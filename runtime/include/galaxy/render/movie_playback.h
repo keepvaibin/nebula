@@ -15,6 +15,7 @@
 //   replacement's resolution, in place of the cooked one once its first frame is decoded.
 
 #include "galaxy/render/gpu_texture_backend.h"
+#include "galaxy/render/movie_upscale.h"
 
 #include <nebula_movie.h>
 
@@ -44,6 +45,9 @@ struct MovieFrameMark {
     std::uint64_t size = 0;
     std::uint32_t width = 0;  // the Y plane; U and V are half each way
     std::uint32_t height = 0;
+    // The moment of the game step that named `frame`, in seconds on the presentation clock (qpc_now's); below 0 not
+    // known. With it each picture shows the frame of its own present moment (MovieFrameClock), not the step's.
+    double step_seconds = -1.0;
 };
 
 // A decoded frame: Y (width x height) and U, V (half each way), a byte per texel, in one upload buffer.
@@ -126,18 +130,22 @@ public:
     MoviePlayback& operator=(const MoviePlayback&) = delete;
     ~MoviePlayback();
 
-    // The folders searched for replacements (a later folder wins) and the upload buffers' maker (any thread).
+    // The folders searched for replacements (a later folder wins) and the upload buffers' maker (any thread). The
+    // folders are read on the movie thread (ST9): a movie that opens before they are read plays the disc's own.
     void configure(std::vector<std::filesystem::path> folders,
                    std::function<TextureBackend::UploadChunk(std::uint64_t)> stager);
+    // The movie closed and every decoder of it ended, before the upload buffers' maker goes (the renderer's end).
     void shutdown() noexcept;
 
-    // Render thread, each submission: the frame the mark names, or null (no movie, or no frame). Valid until the next
-    // call.
-    [[nodiscard]] const MovieFrame* frame(const MovieFrameMark& mark);
+    // Render thread, each picture: the frame for a picture presented at `present_seconds` (the mark's clock; below 0:
+    // not known, the frame the mark names) on a display refreshing at `refresh_hz` (0: not known), or null (no movie,
+    // or no frame). Valid until the next call.
+    [[nodiscard]] const MovieFrame* frame(const MovieFrameMark& mark, double present_seconds = -1.0,
+                                          double refresh_hz = 0.0);
 
     // The replacement file for a disc movie path (none: empty): `<name>.nmov`, a cooked movie (`nebula-import movie`)
     // played on every system; on Windows also a video file Media Foundation reads (kExtensions). In a folder a .nmov
-    // comes before a video of its name.
+    // comes before a video of its name. Reads the folders on the calling thread; frame() reads the movie thread's index.
     [[nodiscard]] std::filesystem::path find(const char* disc_path) const;
 
     struct Stats {
@@ -153,29 +161,49 @@ public:
         std::uint64_t cooked_seeks = 0;
         std::uint64_t cooked_failed = 0;  // frames whose data did not decode
         double cooked_decode_ms = 0.0;
+        std::uint64_t cadence_resyncs = 0;  // the picture's cadence started again at the sound (a seek, a pause)
     };
     [[nodiscard]] Stats stats() const;
 
 private:
     class Decoder;
     class CookedDecoder;
+    // The movie thread (ST9): what must not wait on the render thread, in order: the replacement folders' index, a
+    // cooked replacement's file read, and the end of a closed movie's decoders (each joins its own thread).
+    class Worker;
+    // What the movie thread hands back: the folders' index, a .nmov read (shared with its jobs).
+    struct Found;
     void close() noexcept;
+    // A closed movie's decoder, ended on the movie thread (its thread joined there, not on the render thread).
+    template <class D>
+    void retire(std::unique_ptr<D> decoder) noexcept;
+    // The opening's replacement from the movie thread's index, once it is read (render thread).
+    void resolve(const std::string& name, double frame_rate);
+    // The opening's .nmov, once the movie thread has read it: it plays in place of the disc's (render thread).
+    void take_loose(const std::string& name);
 
     std::vector<std::filesystem::path> folders_;
     std::function<TextureBackend::UploadChunk(std::uint64_t)> stager_;
+    std::shared_ptr<Found> found_;
+    std::uint64_t index_serial_ = 0;  // each configure() with other folders: the index the openings look up
+    std::uint64_t opening_ = 0;       // each opening and close: a read for another is dropped
+    bool resolving_ = false;          // the opening waits for the folders' index
+    bool loose_pending_ = false;      // the opening's .nmov is being read (the disc's own plays meanwhile)
+    bool loose_active_ = false;       // cooked_ plays the opening's .nmov
     std::unique_ptr<Decoder> decoder_;
     std::unique_ptr<CookedDecoder> cooked_;
     const std::uint8_t* cooked_data_ = nullptr;
-    std::vector<std::uint8_t> loose_;  // a .nmov replacement, read whole (cooked_ plays it in place of the disc's)
     float loose_rate_ = 0.0f;
     std::string current_name_;
     bool current_missing_ = false;  // no file for current_name_ (looked up once per opening)
     MovieFrame shown_;
     MovieFrame cooked_shown_;
+    MovieFrameClock clock_;
     std::uint64_t shown_count_ = 0;
     std::uint64_t late_ = 0;
     std::uint64_t opened_ = 0;
     Stats retired_;  // the closed decoders' counts
+    std::unique_ptr<Worker> worker_;  // declared last, so it ends first: the decoders it ends go before the rest
 };
 
 }  // namespace galaxy::render

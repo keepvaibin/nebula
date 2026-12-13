@@ -33,6 +33,7 @@
 // slot (slot_due), so no picture is shown early. Its lead is at most the queue's depth above its least
 // (present_slots.h), the most the queue lets a picture wait for its refresh.
 
+#include "galaxy/game_step.h"
 #include "galaxy/render/present_slots.h"
 
 #include <algorithm>
@@ -217,7 +218,12 @@ struct ScheduleSequence {
     unsigned generated = 0;      // generated pictures it may show
     unsigned next = 0;           // generated pictures shown
     std::int64_t frame_qpc = 0;  // its reference: t = lead there (start; on locked vblanks the next vblank)
-    double lead = 0.0;           // t of a slot at the reference: 1/k on a locked clock, else 0 (begin_waiting)
+    // t of a slot at the reference (begin_waiting): 1/k on a locked clock; half a slot's share of a step on any other
+    // clock with in-between pictures (`nearest`); 0 with none (no generated pictures, an unlimited rate).
+    double lead = 0.0;
+    // A clock the step is not locked to (144 Hz, 119.88 Hz, a variable refresh's cap off a multiple of 60): the frame
+    // shows at the slot nearest t = 1, the step's edge, at most half a slot (t within the lead) from it (PW3).
+    bool nearest = false;
     std::int64_t step_qpc = 0;   // the moment its frame's step began (the step clock), 0 unknown
     bool stopping = false;       // no generated pictures (FrameSchedule::start)
 };
@@ -255,6 +261,7 @@ struct ScheduleCounts {
     std::uint64_t cadence_drops = 0;
     std::uint64_t history_resets = 0;
     std::uint64_t history_carried = 0;
+    std::uint64_t clock_steps = 0;  // the clock read back further than clock_horizon(): every moment kept moved with it
     double delay_ms_max = 0.0;  // the step clock's largest delay
 };
 
@@ -386,6 +393,29 @@ private:
     void note_cadence(std::int64_t now, std::uint64_t waited_total);
     // The slot clock's length, kept and published to the host (g_slot_period_qpc).
     void set_slot_period(std::int64_t period) noexcept;
+    // The slot clock's length to count waits and skips in: a game step where none is kept (configure(0) with a sequence
+    // still playing), so no wait or skip divides by a slot length of 0 (PW13).
+    [[nodiscard]] std::int64_t slot_step() const noexcept {
+        return slot_period_ > 0 ? slot_period_ : std::max<std::int64_t>(1, frequency_ / kGameStepsPerSecond);
+    }
+    // t at or past which the playing sequence shows its frame: the slot nearest t = 1 where its clock is not locked
+    // (ScheduleSequence::nearest: its lead is half a slot), else t = 1 (within a thousandth, the slots' rounding).
+    [[nodiscard]] double frame_edge() const noexcept {
+        return sequence_.nearest ? 1.0 - sequence_.lead : 1.0 - 1e-3;
+    }
+
+    // How far back of the latest `now` a reading may be and still be the same clock: a display lead, four steps and a
+    // slot (a caller's own moments, a slot or a reference, lie within it). Further back the clock stepped back.
+    [[nodiscard]] std::int64_t clock_horizon() const noexcept {
+        return display_lead_ + 4 * (frequency_ / kGameStepsPerSecond) + slot_step();
+    }
+    // Each call's `now` (start, begin_waiting, next): a clock that went back further than clock_horizon() moves every
+    // moment kept by the same step, so the schedule goes on as if no time had passed across it (a sequence a second
+    // ahead of now showed no picture for that second; a window, a trial or a back-off waited a second more), counted in
+    // ScheduleCounts::clock_steps. A clock that went on (a sleep, a stall) is time that passed: the stall rules take it.
+    void follow_clock(std::int64_t now) noexcept;
+    // Every moment kept, moved by `by` ticks (follow_clock); 0, a moment's "none", stays.
+    void shift_moments(std::int64_t by) noexcept;
 
     // t at `slot` of a sequence whose reference is `reference`.
     [[nodiscard]] double t_at(std::int64_t slot, std::int64_t reference, double lead) const noexcept;
@@ -404,6 +434,8 @@ private:
 
     // The present slot clock: the next slot and a slot's length (on the display's vblanks when they are timed).
     std::int64_t slot_due_ = 0;
+    std::int64_t last_slot_ = 0;  // the slot of the last picture given on its slot (not flushed); 0 none yet
+    std::int64_t last_now_ = 0;   // the latest `now` given (follow_clock); 0 none yet
     std::int64_t slot_period_ = 0;
     // The slot of the last sequence with no generated pictures on a display at n x 60 Hz: the frames' own clock, every
     // n-th refresh from it (P-316, begin_waiting). 0: none yet.

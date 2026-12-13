@@ -284,3 +284,38 @@ galaxy_test(galaxy_pipeline_part_state_tests SOURCES ${render_src}/core/pipeline
 # The pipeline cache files' headers (header-only; both backends' caches).
 galaxy_test(galaxy_pipeline_cache_file_tests SOURCES ${render_src}/core/pipeline_cache_file_tests.cpp)
 target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_root}/runtime/src")
+
+# The core frame model's contract: World Snapshot, Picture Request, the shot and its reset once per shot (F3, F5,
+# galaxy/render/frame_snapshot.h).
+galaxy_test(galaxy_frame_snapshot_tests SOURCES ${render_src}/frame_snapshot_tests.cpp ${render_src}/frame_snapshot.cpp
+    ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
+# AD1/AD4/AD5/AD6/AD7: the native sound path's signal processing (galaxy/audio_dsp.h), through the output's limiter.
+galaxy_test(galaxy_audio_dsp_tests SOURCES ${rt}/audio_dsp_tests.cpp ${rt}/audio_dsp.cpp)
+# The mixer's Native profile runs the DSP (audio_dsp.cpp): its tests take the source until galaxy_audio_mixer lists it
+# (cmake/runtime_libs.cmake, the integration patch W2-AD-build-lists); a library member already defined is never pulled.
+target_sources(galaxy_audio_mixer_tests PRIVATE ${rt}/audio_dsp.cpp)
+target_sources(galaxy_speaker_law_tests PRIVATE ${rt}/audio_dsp.cpp)
+# MV1-MV5: the movie pass's colour, upscale and dither (its reference beside runtime/shaders/movie/movie_upscale.hlsl)
+# and the frame each picture shows against the sound (galaxy/render/movie_upscale.h).
+galaxy_test(galaxy_movie_upscale_tests SOURCES ${render_src}/movie_upscale_tests.cpp ${render_src}/movie_upscale.cpp)
+target_compile_definitions(galaxy_movie_upscale_tests PRIVATE
+    GALAXY_MOVIE_UPSCALE_HLSL="${galaxy_root}/runtime/shaders/movie/movie_upscale.hlsl")
+# The movie pass compiles as a compute shader for D3D12 (dxc, DXIL cs_6_6, every warning an error) and for Vulkan
+# (glslang's HLSL front end, the renderer's own compiler, SPIR-V for Vulkan 1.2). The Windows build has both: dxc is
+# found before this file, glslang (cmake/vulkan_deps.cmake, outside `all`) after it, so its test is registered at the
+# end of the configure, and the movie test's build builds the glslang it runs.
+if(GALAXY_DXC)
+    add_test(NAME galaxy_movie_upscale_shader_dxil
+        COMMAND "${GALAXY_DXC}" -T cs_6_6 -E main -WX -HV 2021 -Fo "${CMAKE_CURRENT_BINARY_DIR}/movie_upscale_test.dxil"
+            "${galaxy_root}/runtime/shaders/movie/movie_upscale.hlsl")
+endif()
+function(galaxy_movie_upscale_spirv_test)
+    if(TARGET glslang-standalone)
+        add_dependencies(galaxy_movie_upscale_tests glslang-standalone)
+        add_test(NAME galaxy_movie_upscale_shader_spirv
+            COMMAND glslang-standalone -D -V -S comp -e main --target-env vulkan1.2 -DNEBULA_VULKAN=1
+                -o "${CMAKE_CURRENT_BINARY_DIR}/movie_upscale_test.spv"
+                "${galaxy_root}/runtime/shaders/movie/movie_upscale.hlsl")
+    endif()
+endfunction()
+cmake_language(DEFER CALL galaxy_movie_upscale_spirv_test)

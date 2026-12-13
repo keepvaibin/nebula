@@ -755,6 +755,64 @@ void test_channel_maps() {
            "7.1: Windows and SDL report the same speakers");
 }
 
+// The Native profile on the speakers: the game sends its rear amounts on every form but mono; the profile published for
+// the mixer reads back whole; the subwoofer feed reaches the low-frequency speaker and only it, silent in Authored.
+void test_native_profile() {
+    using galaxy::audio::DspProfile;
+    using galaxy::audio::DspSettings;
+    using galaxy::audio::SpaceChoice;
+    const std::uint8_t two = galaxy::audio::kSpeakersFront;
+    expect(galaxy::audio::game_sound_mode(galaxy::audio::resolve_speakers(SpeakerChoice::Stereo, two), DspProfile::Native) == 2u,
+           "Native: the game sends rear amounts on two channels (the mix is placed inside)");
+    expect(galaxy::audio::game_sound_mode(galaxy::audio::resolve_speakers(SpeakerChoice::Mono, two), DspProfile::Native) == 0u,
+           "Native: mono stays mono");
+    expect(galaxy::audio::game_sound_mode(galaxy::audio::resolve_speakers(SpeakerChoice::Stereo, two), DspProfile::Authored) == 1u,
+           "Authored: stereo stays mode 1");
+    expect(galaxy::audio::dsp_settings() == DspSettings{}, "nothing published: the Authored default");
+    galaxy::audio::publish_dsp_settings({DspProfile::Native, SpaceChoice::Cave, true});
+    expect(galaxy::audio::dsp_settings() == DspSettings{DspProfile::Native, SpaceChoice::Cave, true}, "the published profile reads back whole");
+    galaxy::audio::publish_dsp_settings({});
+
+    const Layout* side = nullptr;
+    for (const Layout& layout : layouts()) {
+        if (std::string(layout.name) == "5.1 side") side = &layout;
+    }
+    expect(side != nullptr, "the 5.1 side layout");
+    if (side == nullptr) return;
+    const std::size_t channels = side->speakers.size();
+    const std::size_t lfe = static_cast<std::size_t>(std::find(side->speakers.begin(), side->speakers.end(), Speaker::LowFrequency) -
+                                                     side->speakers.begin());
+    for (const DspProfile profile : {DspProfile::Authored, DspProfile::Native}) {
+        Scene scene;
+        scene.centre(0.2f);  // 0.5 x 0.2 = 0.1 on the centre bus
+        AudioMixer mixer(kRate);
+        mixer.setup(scene.voices.data(), static_cast<std::uint32_t>(scene.voices.size()), scene.effects.data());
+        mixer.set_dsp({profile, SpaceChoice::OpenSpace, false});
+        SpeakerStage stage;
+        const std::uint8_t kinds = galaxy::audio::speaker_kinds(side->speakers);
+        std::vector<float> out(4u * 960u * channels);
+        for (std::size_t call = 0; call < 4u; ++call) {
+            stage.render(out.data() + call * 960u * channels, side->speakers, kinds, SpeakerChoice::Auto, 960u, kRate,
+                         [&] {
+                             for (int i = 0; i < 8; ++i) mixer.mix(1.0f);
+                             const std::span<const float> front = mixer.end_frame();
+                             stage.push(front, mixer.surround(), mixer.low_frequency());
+                             return !front.empty();
+                         },
+                         [&](const PlayedLayout& played) { mixer.set_layout(played.placed(), played.rear()); });
+        }
+        const float at = out[3u * 960u * channels + lfe];
+        if (profile == DspProfile::Authored) {
+            expect(at == 0.0f, "Authored: the low-frequency speaker is silent", at);
+        } else {
+            expect(std::fabs(at - 0.1 * 0.31622777) < 2e-3, "Native: the low-frequency speaker takes the buses' lows at -10 dB", at);
+            const std::size_t centre = static_cast<std::size_t>(std::find(side->speakers.begin(), side->speakers.end(), Speaker::Center) -
+                                                                side->speakers.begin());
+            expect(std::fabs(out[3u * 960u * channels + centre] - 0.1) < 2e-3, "Native: the centre still plays the centre", out[3u * 960u * channels + centre]);
+        }
+    }
+}
+
 int main() {
     test_channel_maps();
     test_law_grid();
@@ -764,6 +822,7 @@ int main() {
     test_no_inversion();
     test_ramp_and_order();
     test_device_change();
+    test_native_profile();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failures\n", g_failures);
         return 1;

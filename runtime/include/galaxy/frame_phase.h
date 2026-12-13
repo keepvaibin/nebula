@@ -19,6 +19,8 @@ class FramePhase {
 public:
     // Before a refresh, to be sure of it.
     static constexpr std::int64_t kMarginNs = 1'500'000;
+    // The shortest frame period taken (FrameDue::kLeastPeriodNs): a period of 0 or less is a caller's fault.
+    static constexpr std::int64_t kLeastPeriodNs = 1'000'000;
     // How far one frame's start moves towards its place: unseen, since a present lands on a refresh anyway.
     static constexpr std::int64_t kSlewNs = 500'000;
     // A frame past its budget has missed its refresh (in-between pictures off): plain pacing for this many frames.
@@ -45,6 +47,9 @@ public:
     [[nodiscard]] bool plain() const noexcept { return plain_frames_ != 0; }
 
 private:
+    // next_start with its period and refresh checked.
+    [[nodiscard]] std::int64_t start_from(std::int64_t last_start_ns, std::int64_t work_ns, std::int64_t period_ns,
+                                          const std::optional<DisplayRefresh>& refresh, bool in_between) noexcept;
     std::int64_t budget_ns_ = 8'000'000;
     int plain_frames_ = 0;
     std::int64_t ideal_ns_ = 0;  // locked: this frame's start on the game's own clock (0: not locked)

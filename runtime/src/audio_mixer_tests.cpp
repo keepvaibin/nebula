@@ -11,6 +11,7 @@
 #include <cstring>
 #include <functional>
 #include <new>
+#include <span>
 #include <vector>
 
 // A sanitizer that tracks memory brings its own operator new and delete: a second definition does not link (TSan's
@@ -310,6 +311,139 @@ void test_placed_surround() {
     mixer.mix(1.0f);
     (void)mixer.end_frame();
     expect(mixer.surround().empty(), "matrix again: nothing apart", static_cast<double>(mixer.surround().size()));
+}
+
+// The Authored profile is the default and the old mix sample for sample; a space or headphones chosen under it change
+// nothing.
+void test_dsp_authored_null() {
+    const auto make = [](bool touched) {
+        Game game;
+        for (std::uint32_t i = 0; i < 8192u; ++i) {
+            game.put16(i * 2u, static_cast<std::int16_t>(12000.0 * std::sin(2.0 * kPi * 440.0 * i / 32000.0)));
+        }
+        game.pcm16(0u, 0u, 8192u, NEBULA_AUDIO_BUS_EFFECT0, 30000);
+        NebulaVoice& v = game.pcm16(1u, 0u, 8192u, NEBULA_AUDIO_BUS_NONE, 0);
+        v.panner = 1u;
+        v.pan = 0.3f;
+        v.rear = 0.6f;
+        v.panner_volume = 0.3f;
+        v.panner_target = 0.3f;
+        NebulaEffectLine& e = game.effects[0];
+        e.filter = 1u;
+        e.subframes = 20u;
+        e.bus_a = NEBULA_AUDIO_BUS_LEFT;
+        e.volume_a = 0.4f;
+        e.fir[7] = 0.6f;
+        e.generation = 1u;
+        AudioMixer mixer(48000u);
+        game.attach(mixer);
+        if (touched) {
+            mixer.set_dsp({galaxy::audio::DspProfile::Authored, galaxy::audio::SpaceChoice::Cave, true});
+        }
+        return run(mixer, 200u);
+    };
+    expect(AudioMixer(48000u).dsp() == galaxy::audio::DspSettings{}, "the default profile is Authored");
+    expect(make(false) == make(true), "Authored: a space or headphones chosen leave every sample as it was");
+}
+
+// The Native profile: echo-line sends go through the network, not the authored lines; a sound dies away and stays finite.
+void test_dsp_native_reverb() {
+    const auto tail = [](float loop_gain, galaxy::audio::DspProfile profile) {
+        Game game;
+        for (std::uint32_t i = 0; i < 8192u; ++i) {
+            game.put16(i * 2u, i < 1600u ? static_cast<std::int16_t>(16000.0 * std::sin(2.0 * kPi * 500.0 * i / 32000.0)) : 0);
+        }
+        game.pcm16(0u, 0u, 8192u, NEBULA_AUDIO_BUS_EFFECT0, 32767);
+        NebulaEffectLine& e = game.effects[0];
+        e.filter = 1u;
+        e.subframes = 40u;  // 100 ms
+        e.bus_a = NEBULA_AUDIO_BUS_LEFT;
+        e.bus_b = NEBULA_AUDIO_BUS_RIGHT;
+        e.volume_a = 0.5f;
+        e.volume_b = 0.5f;
+        e.fir[7] = loop_gain;
+        e.generation = 1u;
+        AudioMixer mixer(48000u);
+        game.attach(mixer);
+        mixer.set_dsp({profile, galaxy::audio::SpaceChoice::Auto, false});
+        std::vector<float> all;
+        for (int f = 0; f < 60; ++f) {  // 60 frames of 20 subframes: 3 s
+            const std::vector<float> out = run(mixer, 20u);
+            all.insert(all.end(), out.begin(), out.end());
+        }
+        return all;
+    };
+    const auto energy = [](const std::vector<float>& x, double from_s, double to_s) {
+        double s = 0.0;
+        for (std::size_t i = static_cast<std::size_t>(from_s * 48000.0) * 2u; i < static_cast<std::size_t>(to_s * 48000.0) * 2u; ++i) {
+            s += static_cast<double>(x[i]) * x[i];
+        }
+        return s;
+    };
+    const std::vector<float> ringing = tail(0.9f, galaxy::audio::DspProfile::Native);
+    const std::vector<float> dry = tail(0.2f, galaxy::audio::DspProfile::Native);
+    expect(std::all_of(ringing.begin(), ringing.end(), [](float v) { return std::isfinite(v); }), "Native: every sample finite");
+    expect(energy(ringing, 0.1, 0.4) > 0.0, "Native: the echo-line send sounds through the network");
+    expect(energy(ringing, 1.5, 2.0) > energy(dry, 1.5, 2.0) * 100.0,
+           "Native, Auto: a line ringing at 0.9 makes a far longer space than one at 0.2 (the space from the game's lines)",
+           energy(ringing, 1.5, 2.0) / std::max(energy(dry, 1.5, 2.0), 1e-30));
+    expect(energy(dry, 2.5, 3.0) < energy(dry, 0.1, 0.4) * 1e-6, "Native: a short space dies away");
+    // The authored line's discrete echo at 100 ms is not there: Authored rings the line, Native does not.
+    const std::vector<float> authored = tail(0.9f, galaxy::audio::DspProfile::Authored);
+    expect(energy(authored, 2.5, 3.0) > 0.0 && ringing != authored, "the two profiles differ");
+}
+
+// The Native profile on each form: a voice panned hard into the rear left.
+void test_dsp_native_forms() {
+    const auto rear_left = [](galaxy::audio::DspSettings dsp, bool placed, std::span<const float>* apart_out,
+                              std::span<const float>* low_out, AudioMixer& mixer, Game& game) {
+        for (std::uint32_t i = 0; i < 8192u; ++i) {
+            game.put16(i * 2u, 16384);
+        }
+        NebulaVoice& v = game.pcm16(0u, 0u, 8192u, NEBULA_AUDIO_BUS_NONE, 0);
+        v.panner = 1u;
+        v.pan = 0.0f;
+        v.rear = 1.0f;
+        v.panner_volume = 0.25f;
+        v.panner_target = 0.25f;
+        game.attach(mixer);
+        mixer.set_layout(placed, placed);
+        mixer.set_dsp(dsp);
+        std::vector<float> out;
+        for (int f = 0; f < 3; ++f) out = run(mixer, 20u);
+        *apart_out = mixer.surround();
+        *low_out = mixer.low_frequency();
+        return out;
+    };
+    const double level = 0.5 * 16384.0 / 65536.0;
+    std::span<const float> apart, low;
+    {
+        Game game;
+        AudioMixer mixer(48000u);
+        const std::vector<float> out = rear_left({galaxy::audio::DspProfile::Native, galaxy::audio::SpaceChoice::Auto, false}, false, &apart, &low, mixer, game);
+        expect(near(out[2u * 400u], level * 0.70710678, 2e-4), "Native, two speakers: the rear left folds to the left at -3 dB (BS.775)",
+               out[2u * 400u]);
+        expect(near(out[2u * 400u + 1u], 0.0, 1e-6), "Native, two speakers: nothing on the right", out[2u * 400u + 1u]);
+        expect(apart.empty() && low.empty(), "Native, two speakers: nothing apart");
+        expect(mixer.placed() == false, "the device's form is still two channels");
+    }
+    {
+        Game game;
+        AudioMixer mixer(48000u);
+        const std::vector<float> out = rear_left({galaxy::audio::DspProfile::Native, galaxy::audio::SpaceChoice::Auto, true}, false, &apart, &low, mixer, game);
+        // A steady level from 110 degrees left: both ears hear it at DC (the head shadows only the highs), each at
+        // 1 / sqrt 2.
+        expect(near(out[2u * 400u], level * 0.70710678, 2e-3) && near(out[2u * 400u + 1u], level * 0.70710678, 2e-3),
+               "Native, headphones: a steady rear-left level reaches both ears at -3 dB", out[2u * 400u + 1u]);
+    }
+    {
+        Game game;
+        AudioMixer mixer(48000u);
+        const std::vector<float> out = rear_left({galaxy::audio::DspProfile::Native, galaxy::audio::SpaceChoice::Auto, false}, true, &apart, &low, mixer, game);
+        expect(apart.size() == out.size() / 2u * 3u && low.size() == out.size() / 2u, "Native, placed: three buses apart and the subwoofer feed");
+        expect(near(apart[3u * 400u + 1u], level, 2e-4) && near(out[2u * 400u], 0.0, 1e-6), "Native, placed: the rear left as it is");
+        expect(near(low[400u], level * 0.31622777, 2e-3), "Native, placed: the subwoofer takes the lows at -10 dB", low[400u]);
+    }
 }
 
 // FIR {1 at 8 samples back}: a delay of 8 samples at 32 kHz, 12 at 48 kHz.
@@ -1296,6 +1430,9 @@ int main() {
     test_fill_low_latency_buffer();
     test_gain_ramp();
     test_pull_in_pieces();
+    test_dsp_authored_null();
+    test_dsp_native_reverb();
+    test_dsp_native_forms();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);
         return 1;

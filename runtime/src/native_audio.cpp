@@ -117,6 +117,7 @@ struct NativeGameAudio::State {
     galaxy::audio::SpeakerStage stage;
     std::vector<float> front;  // a frame's left and right, then its center and rear (placed), on their way to the stage
     std::vector<float> apart;
+    std::vector<float> low_frequency;  // the Native profile's subwoofer feed (placed), on its way to the stage
     std::function<void()> tick;
     std::atomic<bool> running{false};
     bool started{};
@@ -215,6 +216,9 @@ void NativeGameAudio::frame() {
     State& s = *state_;
     const std::span<const float> samples = s.mixer->end_frame();
     const std::span<const float> apart = s.mixer->surround();
+    const std::span<const float> low_frequency = s.mixer->low_frequency();
+    // The player's sound profile (audio_dsp.h), taken between frames: the next frame is mixed in it.
+    s.mixer->set_dsp(galaxy::audio::dsp_settings());
     const galaxy::RuntimeAudioSettings audio = galaxy::get_runtime_settings().audio;
     // A mod's music (audio.music) fades the game's own out and back.
     s.mixer->set_category_gains({1.0f, audio.music * galaxy::luma_audio::game_music_share(), audio.voice, audio.sfx, audio.ambience, audio.cutscene});
@@ -253,6 +257,11 @@ void NativeGameAudio::frame() {
             }
         }
     }
+    s.low_frequency.resize(low_frequency.size() == frames ? frames : 0u);
+    for (std::size_t i = 0; i < s.low_frequency.size(); ++i) {
+        const float gain = start + (target - start) * static_cast<float>(i + 1u) / static_cast<float>(frames);
+        s.low_frequency[i] = low_frequency[i] * gain;
+    }
     // The remote speaker is summed after the master, so the mute fades it on its own; silent, it stops listening and
     // drops what arrived meanwhile.
     galaxy::input::speaker::Speaker& speaker = galaxy::input::speaker::game_speaker();
@@ -290,7 +299,7 @@ void NativeGameAudio::frame() {
     // AD2/AU7: no clip here. The stage's true-peak limiter, on the device's speakers as placed, keeps the sound under
     // -1 dBTP without clipping it (audio_limiter.h). Without a device nothing pulls: the frame goes no further than the extensions.
     if (s.device != nullptr) {
-        s.stage.push(out, s.apart);
+        s.stage.push(out, s.apart, s.low_frequency);
     }
 }
 

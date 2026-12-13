@@ -11,7 +11,6 @@ namespace {
 
 constexpr float kPi = 3.14159265358979f;
 
-
 // Unit quaternion (x, y, z, w) of an orthonormal 3x3 (row-major, Affine34
 // layout); false when the matrix is not a rotation within tolerance.
 bool rotation_quaternion(const Affine34& m, float q[4]) noexcept {
@@ -87,7 +86,46 @@ bool finite(const Affine34& m) noexcept {
     return true;
 }
 
+// Degrees between two unit-length (or zero) vectors; 0 when either has no length.
+float degrees_between(const float* u, const float* v) noexcept {
+    const float lu = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    const float lv = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (!(lu > 1e-20f) || !(lv > 1e-20f)) return 0.0f;
+    const float c = std::clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (lu * lv), -1.0f, 1.0f);
+    return std::acos(c) * 180.0f / kPi;
+}
+
+// F3: the view direction's turn and the up vector's roll from eye-to-world `a` to `b` (columns: the eye's x, y and z
+// axes in the world; the view looks down -z). The roll is the angle between the up vectors once both are laid in the
+// plane across b's view direction (the twist about it); an up that crossed to the other side (a pole: the dot of the two
+// up vectors below 0) counts as 180.
+void look_and_roll(const Affine34& a, const Affine34& b, float& look, float& roll) noexcept {
+    const float fa[3]{-a[2], -a[6], -a[10]};
+    const float fb[3]{-b[2], -b[6], -b[10]};
+    const float ua[3]{a[1], a[5], a[9]};
+    const float ub[3]{b[1], b[5], b[9]};
+    look = degrees_between(fa, fb);
+    const float lb = std::sqrt(fb[0] * fb[0] + fb[1] * fb[1] + fb[2] * fb[2]);
+    if (!(lb > 1e-20f)) {
+        roll = 0.0f;
+        return;
+    }
+    const float f[3]{fb[0] / lb, fb[1] / lb, fb[2] / lb};
+    const float da = ua[0] * f[0] + ua[1] * f[1] + ua[2] * f[2];
+    const float db = ub[0] * f[0] + ub[1] * f[1] + ub[2] * f[2];
+    const float pa[3]{ua[0] - da * f[0], ua[1] - da * f[1], ua[2] - da * f[2]};
+    const float pb[3]{ub[0] - db * f[0], ub[1] - db * f[1], ub[2] - db * f[2]};
+    roll = degrees_between(pa, pb);
+    if (ua[0] * ub[0] + ua[1] * ub[1] + ua[2] * ub[2] < 0.0f) {
+        roll = 180.0f;
+    }
+}
+
 }  // namespace
+
+bool affine_rotation_quaternion(const Affine34& m, float q[4]) noexcept {
+    return finite(m) && rotation_quaternion(m, q);
+}
 
 // One frame of an object's motion: its origin moved less than half its
 // distance from the eye plus 200 units, no axis scaled by more than 8x (so
@@ -162,7 +200,10 @@ void camera_motion(const Affine34* a, const Affine34* b, float previous_move,
             out.inv_sin_theta = 1.0f / std::sin(out.theta);
         }
     }
-    out.cut = out.moved > limits.max_move_units && out.moved > limits.relative * previous_move + limits.slack;
+    look_and_roll(out.a_inverse, out.b_inverse, out.look_degrees, out.roll_degrees);
+    const bool teleport = out.moved > limits.max_move_units && out.moved > limits.relative * previous_move + limits.slack;
+    out.turned = out.look_degrees > limits.max_look_degrees || out.roll_degrees > limits.max_roll_degrees;
+    out.cut = teleport || out.turned;
 }
 
 Affine34 camera_at(const CameraMotion& m, float t) noexcept {
@@ -275,22 +316,60 @@ void tex_matrix_at(const float* a, const float* b, bool spatial, float t, float*
     float to[12];
     std::memcpy(to, b, sizeof(to));
     if (!spatial) {
+        // q is 1 for (s, t, 1, 1) in both: row 2 is (0, 0, c2, c3), the same in a and b, with c2 + c3 = 1, or all zero
+        // (a two-row matrix: the stage takes q as 1).
+        const bool q_row_same = a[8] == b[8] && a[9] == b[9] && a[10] == b[10] && a[11] == b[11];
+        const bool q_one = q_row_same && a[8] == 0.0f && a[9] == 0.0f &&
+                           ((a[10] == 0.0f && a[11] == 0.0f) || std::fabs(a[10] + a[11] - 1.0f) < 1e-6f);
         for (unsigned i = 0; i < 12u; ++i) {
             if (a[i] == b[i]) continue;
-            if ((i & 3u) == 3u) {
+            const bool translation = q_one && i < 8u && (i & 3u) >= 2u;  // s and t rows, columns 2 and 3
+            if (translation) {
                 const float d = b[i] - a[i];
                 if (std::fabs(d) > 0.5f) to[i] -= std::round(d);
                 if (std::fabs(to[i] - a[i]) > kTexStepLimit) {
                     std::memcpy(out, b, 12u * sizeof(float));
                     return;
                 }
-            } else if (std::fabs(b[i] - a[i]) > 1.0f) {
+            } else if ((i & 3u) == 3u ? std::fabs(b[i] - a[i]) > kTexStepLimit : std::fabs(b[i] - a[i]) > 1.0f) {
+                // A translation that cannot be unwrapped (a projective q) and moved past the step limit, or another
+                // element that jumped: a discrete change.
                 std::memcpy(out, b, 12u * sizeof(float));
                 return;
             }
         }
     }
     for (unsigned i = 0; i < 12u; ++i) out[i] = a[i] * (1.0f - t) + to[i] * t;
+}
+
+float row_component_at(RowKind kind, float a, float b, float t, float period) noexcept {
+    if (!std::isfinite(a) || !std::isfinite(b) || !(t > 0.0f)) {
+        // t of 0 (or not a number) is the older step, unless a end is not a value.
+        return std::isfinite(a) && std::isfinite(b) && t == 0.0f ? a : b;
+    }
+    if (t >= 1.0f) return b;
+    switch (kind) {
+    case RowKind::Selector:
+    case RowKind::Size:
+        return b;
+    case RowKind::Wrapped:
+        if (std::isfinite(period) && period > 0.0f) {
+            float d = std::fmod(b - a, period);
+            if (d > 0.5f * period) d -= period;
+            if (d < -0.5f * period) d += period;
+            return a + d * t;
+        }
+        return a + (b - a) * t;
+    case RowKind::Continuous:
+    case RowKind::RunningSum:
+        break;
+    }
+    return a + (b - a) * t;
+}
+
+void row_at(RowKind kind, const float* a, const float* b, std::uint32_t count, float t, float period,
+            float* out) noexcept {
+    for (std::uint32_t i = 0; i < count; ++i) out[i] = row_component_at(kind, a[i], b[i], t, period);
 }
 
 void light_at(const float* a, const float* b, const CameraMotion& camera, float t, float* out) noexcept {

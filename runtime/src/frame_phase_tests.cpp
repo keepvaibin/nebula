@@ -396,6 +396,30 @@ void test_held_budget() {
 
 }  // namespace
 
+// A period of 0 or less, or a refresh of 0 or less (a caller's fault): every next start is after the last by the shortest
+// period at least (never at or before it: frames due at once without end), and the budget never goes below 0, so frames
+// with a sound period after it are paced as before.
+void test_bad_period() {
+    FramePhase phase;
+    std::int64_t start = 1'000'000'000;
+    bool after = true;
+    for (int i = 0; i < 100; ++i) {
+        const std::int64_t next = phase.next_start(start, 2'000'000, i % 2 == 0 ? 0 : -kFrame, std::nullopt, false);
+        after &= next - start >= FramePhase::kLeastPeriodNs;
+        start = next;
+    }
+    expect(after, "a period of 0 or less: each start the shortest period after the last at least");
+    expect(phase.budget_ns() >= 0, "the budget never below 0");
+    const DisplayRefresh none{start, 0, false};
+    const std::int64_t next = phase.next_start(start, 2'000'000, kFrame, none, false);
+    expect(next == start + kFrame, "a refresh period of 0 is no refresh: plain pacing at the frame period");
+    expect(phase.budget_ns() == 2'000'000 + FramePhase::kMarginNs, "a sound period: the budget is the work's again");
+    const DisplayRefresh display{0, kFrame, false};
+    const Result r = run(display, 4'000'000);
+    expect(r.shortest >= kFrame - FramePhase::kSlewNs && r.longest <= kFrame + FramePhase::kSlewNs,
+           "a sound period after it is paced on the display as ever");
+}
+
 int main() {
     test_counts();
     test_lock_rule();
@@ -408,6 +432,7 @@ int main() {
     test_every_rate();
     test_game_clock();
     test_held_budget();
+    test_bad_period();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;
