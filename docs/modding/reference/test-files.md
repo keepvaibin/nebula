@@ -145,7 +145,7 @@ With `"time": "real"`, the game steps on the computer's own clock, as when you p
 
 ## Steps
 
-Each step has `at` (a frame) or `after` (a condition), and exactly one action. Steps on the same frame run in the order written. Input steps can overlap: the buttons held are all the buttons of every input step that is running.
+Each step has `at` (a frame) or `after` (a condition), and exactly one action. A [menu step](#menu-steps) has neither. Steps on the same frame run in the order written. Input steps can overlap: the buttons held are all the buttons of every input step that is running.
 
 A step with `systems` (any of `windows`, `linux`, `macos`, `android` and `ios`) is taken on those systems only, for a menu whose buttons differ by system: the **Mods** page's row of buttons is shorter on Android, so one key press fewer reaches **DETAILS** there. Such a step has `at`, and is not an `end` or `picture` step.
 
@@ -191,6 +191,26 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `lose_device` | `{"lose_device": true}` | Loses the graphics device at the renderer's next frame, as a driver reset does. The game must make it again and go on. |
 | `end` | `{"end": true}` | Ends the test on this frame. |
 
+### Menu steps
+
+A menu step works Nebula's settings and the questions over them by name. It has no `at` and no `after`: it comes after the steps before it, as soon as the menu shows what it needs. The steps after it wait for it. Menu steps also run before frame 0, while a question holds the game's start.
+
+| Step | Example | Description |
+|---|---|---|
+| `menu` | `{"menu": "mods"}` | Opens the settings on a page: `display`, `graphics`, `controls`, `audio`, `general`, `mods`, `system` or `advanced`. |
+| `select` | `{"select": {"mod": "gold-throw"}}` | Selects a mod's line in the lists by the mod's ID, or a row by its text ID: `{"select": {"row": "S.CODE_MODS"}}`. |
+| `press` | `{"press": "S.DETAILS"}` | Presses the button with that text ID: the selected row's, else another row's, else one at the bottom of the page. A button that cannot be pressed is waited for. |
+| `choose` | `{"choose": {"row": "Permission.system.clipboard", "value": "Consent.Denied"}}` | Turns the row until it shows the value. |
+| `answer` | `{"answer": "yes"}` | Answers the question over the page: `yes` (Enter), `no` (Escape) or `other` (the question's third answer). |
+| `wait` | `{"wait": {"screen": "consent"}}` | Waits until a screen, window or page shows; until a row (`{"row": "S.REMOVED_MODS"}`) or a button that can be pressed (`{"button": "S.UNBLOCK"}`) shows; or until the menu is closed (`{"closed": true}`). |
+| `expect` | `{"expect": {"fact": "modscreen.gold-throw", "has": "OFF"}}` | Waits until a fact holds. It takes the checks of [Fact checks](#fact-checks) except `far`. |
+
+The screens of `wait` are the eight pages and `leave`, `joy_con`, `arrange`, `keep_display`, `restart`, `download`, `mod_question`, `benchmark`, `calibration`, `capture`, `text`, `mod_offer`, `mod_install`, `import_result`, `mod_crash`, `mod_common`, `consent`, `mod_log`, `mod_page`, `importing`, `save_ask` and `save_writing`.
+
+A text ID is the first column of `localization/NebulaText.tsv`. The ID of one of the settings' own words is `S.`, then the English words in capitals with `_` for each space and `#` for each number: `S.REMOVED_MODS`. A count in brackets at the end is left out: `S.LOG` names the button `LOG (2)`. The buttons at the bottom of a page are `SettingsBack` and `SettingsApply`. A row that shows a name, not a word, is named as it reads. An ID that the table does not have stops the test before the game starts.
+
+`limit_ms` is the longest the step waits, in milliseconds of real time: 4000 by default, 10000 at most. It stands in the step, or in the object of `select`, `wait`, `choose` and `expect`. A step that is not done in time fails the test, with what the menu shows as the reason.
+
 ### Calling game functions
 
 `signature` is the function's type as the game writes it, such as `bool()` or `void(s32, const char *)`. `args` holds one value for each parameter:
@@ -218,6 +238,8 @@ A fact is a value with a key and a frame. The run writes them to `facts.jsonl`, 
 | `import.FILE` | The import screen shows a line about that file: `{"line", "text", "code", "file", "at"}`. |
 | `modlog` | The mod log shows a line: `{"mod", "file", "line", "text"}`. |
 | `modscreen.ID` | The **MODS** page shows a line about that mod. |
+| `modlog.page` | The **LOG** page shows a row: `{"row", "label", "value"}`, and for a log line its `"place"`, the file and line it names. |
+| `mods.device_sign` | The sign for an open microphone or camera shows: its words. |
 | `input.motor` | The controller's rumble changes, from 0 to 255, with `"device": "pad"`. |
 | `file.created`, `file.loaded`, `file.copied`, `file.erased` | A save-file step finishes. |
 

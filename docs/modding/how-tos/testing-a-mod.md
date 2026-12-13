@@ -156,7 +156,29 @@ In the game's menus, A presses the button that is highlighted or under the point
 { "at": 120, "hold": ["A"], "frames": 4 }
 ```
 
-`pointer` takes the place on the screen from 0 to 1, left to right and top to bottom. Take a `picture` of the menu to find the place. In Nebula's own menus and settings, use `key` steps such as `{"key": "enter"}`.
+`pointer` takes the place on the screen from 0 to 1, left to right and top to bottom. Take a `picture` of the menu to find the place. Nebula's own menus take [menu steps](#working-nebulas-settings-and-questions) instead.
+
+## Working Nebula's settings and questions
+
+A menu step names what a player would look for: a page, a mod, a row or a button. It needs no frame number. It runs after the steps before it, as soon as the menu shows what it needs, also while a question holds the game's start.
+
+This test blocks a mod on its page and applies it:
+
+```json
+{ "menu": "mods" },
+{ "select": { "mod": "gold-throw" } },
+{ "press": "S.DETAILS" },
+{ "wait": { "screen": "mod_page" } },
+{ "press": "S.BLOCK" },
+{ "wait": { "button": "S.UNBLOCK" } },
+{ "press": "SettingsBack" },
+{ "wait": { "screen": "mods" } },
+{ "press": "SettingsApply" }
+```
+
+Rows and buttons are named by their text ID in `localization/NebulaText.tsv`, so the test works in every language and on every system. A menu step waits up to 4 seconds of real time, or its `limit_ms`, up to 10 seconds. When the menu never shows what the step needs, the test fails, names the step and says what the menu shows.
+
+For every menu step, see [Menu steps](../reference/test-files.md#menu-steps).
 
 ## Testing a mod that must fail
 

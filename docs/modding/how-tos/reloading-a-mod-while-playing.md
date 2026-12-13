@@ -188,6 +188,10 @@ The game checks for a reload request every 30 frames, at the start of a frame. W
 
 If the mods are not taken out within 600 frames, the reload ends and is not done.
 
+The new code runs only when it is the code that was checked. The game checks each new library in Dev Mode as it checks an import, and refuses one that fails or that changed after its check. Outside Dev Mode, the game runs only the code the player allowed.
+
+Reloads run one at a time. While one runs, up to 32 wait for their turn; the next is answered at once with "32 reloads wait already".
+
 On Windows, the game runs each mod's code from a copy, so LumaLink can replace the installed files while the game runs.
 
 ## Troubleshooting

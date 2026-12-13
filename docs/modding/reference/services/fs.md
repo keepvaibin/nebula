@@ -58,9 +58,10 @@ A path outside these rules, or the empty path `""` where the function does not a
 |---|---|---|
 | A mod's data folder | 256 MiB | An event with `LUMA_E_LIMIT`, reported once a session for each mod and folder |
 | The Exchange folder | 1 GiB | An event with `LUMA_E_LIMIT`, reported once a session for each mod |
+| One mod's files in the Exchange folder | 256 MiB | An event with `LUMA_E_LIMIT`, reported once a session for each mod |
 | A list | 65536 lines and 1 MiB | An event with `LUMA_E_TOO_LARGE` |
 
-A folder's space is measured at each write, without the old bytes of the file the write replaces.
+A folder's space is measured at each write, without the old bytes of the file the write replaces. A file in the Exchange folder counts as the mod's that wrote it last. A file the player put there counts as no mod's.
 
 ## Statuses of events
 
@@ -72,7 +73,7 @@ Every event carries one of these statuses:
 | `LUMA_E_NOT_FOUND` | `NotFound` | No such file or folder. |
 | `LUMA_E_EXISTS` | `Exists` | A move whose new path is taken, or a write where a folder has that path. |
 | `LUMA_E_TOO_LARGE` | `TooLarge` | A file over 64 MiB, or a list over 1 MiB or 65536 entries. |
-| `LUMA_E_LIMIT` | `Limit` | The folder's space is full: 256 MiB for a data folder, 1 GiB for the Exchange folder. |
+| `LUMA_E_LIMIT` | `Limit` | The folder's space is full: 256 MiB for a data folder, 1 GiB for the Exchange folder, or 256 MiB for your mod's part of it. |
 | `LUMA_E_DENIED` | `Denied` | A path through a link or junction, or a file the system refuses to open. |
 | `LUMA_E_IO` | `Io` | The system failed to read or write it. |
 | `LUMA_E_ABSENT` | `Absent` | The folder cannot be: this platform has no data folder, or the mod has no installed folder for `read_package` and `list_package`. |
