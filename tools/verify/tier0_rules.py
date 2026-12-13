@@ -178,7 +178,7 @@ def notices(tree, say=print):
 # ---- validator-doc ----
 
 # Why the document may differ for now; empty once it has been mended.
-OWED_DOC = "the documents: run tools/verify/validator_doc.py --write"
+OWED_DOC = ""
 
 
 def validator_doc(tree, say=print):
