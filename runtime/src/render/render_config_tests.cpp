@@ -574,10 +574,9 @@ int main() {
                              load("ray_tracing_denoiser=dlss-rr").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
                              load("ray_tracing_denoiser=built-in").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
                              load("ray_tracing_denoiser=off").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
-                             load("ray_tracing_denoiser=nrd").ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd &&
-                             load("ray_tracing_denoiser=3").ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd &&
-                             load("ray_tracing_denoiser=nrd\nray_tracing_denoiser=sharpest").ray_tracing_denoiser ==
-                                 RenderConfig::kRtDenoiserNrd,
+                             load("ray_tracing_denoiser=2").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
+                             load("ray_tracing_denoiser=dlss\nray_tracing_denoiser=sharpest").ray_tracing_denoiser ==
+                                 RenderConfig::kRtDenoiserDlss,
                          "the denoiser by name or number; anything else keeps what it was");
         passed &= expect(load("ray_tracing_reconstruction=2").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
                              load("ray_tracing_reconstruction=1").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
@@ -619,22 +618,36 @@ int main() {
                                  galaxy::render::get_render_config().ray_tracing_landing_shadow == mode,
                              "each landing shadow is written by name and read back");
         }
+        // The denoiser Nebula no longer has: its name in any case, and its number, load as auto over whatever came before,
+        // and the next save writes auto.
+        for (const char* const old_choice : {"nrd", "NRD", "3"}) {
+            const std::string line = std::string("ray_tracing_denoiser=built-in\nray_tracing_denoiser=") + old_choice + "\n";
+            const RenderConfig read = load(line.c_str());
+            galaxy::render::set_render_config(read);
+            const bool saved = galaxy::render::save_render_config_to_file();
+            std::ifstream file(root / "config.ini", std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            passed &= expect(read.ray_tracing_denoiser == RenderConfig::kRtDenoiserAuto && saved &&
+                                 text.find("ray_tracing_denoiser=auto\n") != std::string::npos &&
+                                 text.find("ray_tracing_denoiser=nrd") == std::string::npos,
+                             "a removed denoiser in an old file loads as auto and is written back as auto");
+        }
         {
-            RenderConfig nrd = galaxy::render::get_render_config();
-            nrd.ray_tracing_denoiser = RenderConfig::kRtDenoiserNrd;
-            galaxy::render::set_render_config(nrd);
+            RenderConfig named = galaxy::render::get_render_config();
+            named.ray_tracing_denoiser = RenderConfig::kRtDenoiserBuiltIn;
+            galaxy::render::set_render_config(named);
             const bool saved = galaxy::render::save_render_config_to_file();
             std::string text;
             {
                 std::ifstream file(root / "config.ini", std::ios::binary);
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
-            nrd.ray_tracing_denoiser = RenderConfig::kRtDenoiserAuto;
-            galaxy::render::set_render_config(nrd);
+            named.ray_tracing_denoiser = RenderConfig::kRtDenoiserAuto;
+            galaxy::render::set_render_config(named);
             galaxy::render::load_render_config_from_file();
-            passed &= expect(saved && text.find("ray_tracing_denoiser=nrd\n") != std::string::npos &&
+            passed &= expect(saved && text.find("ray_tracing_denoiser=built-in\n") != std::string::npos &&
                                  text.find("ray_tracing_reconstruction=") == std::string::npos &&
-                                 galaxy::render::get_render_config().ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd,
+                                 galaxy::render::get_render_config().ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn,
                              "the denoiser is written by name under its own key, and read back");
         }
 

@@ -22,7 +22,6 @@ public:
     bool dynamic_offered = false;
     bool ray_tracing = false;
     bool reconstruction = false;  // DLSS Ray Reconstruction installed and supported
-    bool nrd = false;             // the build holds NRD
     unsigned msaa_max = 8;
     const char* fsr3_needs = nullptr;
     unsigned refresh_hz = 144;
@@ -42,7 +41,6 @@ public:
         state.dynamic_resolution_offered = dynamic_offered;
         state.ray_tracing_offered = ray_tracing;
         state.ray_reconstruction_offered = reconstruction;
-        state.nrd_offered = nrd;
         state.temporal_upscaling = temporal;
         state.folders_open = folders;
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
@@ -270,15 +268,15 @@ int main() {
         row(rows, "RAY TRACING PRESET").change(config, -1);
         check(config.ray_tracing_enabled && !config.ray_tracing_custom && config.ray_tracing_quality == 3u, "custom then back: Ultra");
         check(!has(rows, "  RAY RECONSTRUCTION"), "no reconstruction row without DLSS Ray Reconstruction");
-        // The denoiser, under the six parts: AUTO and BUILT-IN on every device that traces; Ray Reconstruction and NRD
-        // only where they run, in the order AUTO, RAY RECONSTRUCTION, NRD, BUILT-IN; a choice the device does not offer
+        // The denoiser, under the six parts: AUTO and BUILT-IN on every device that traces; Ray Reconstruction
+        // only where it runs, in the order AUTO, RAY RECONSTRUCTION, BUILT-IN; a choice the device does not offer
         // shows what runs in its place and steps from there.
         rows = galaxy::ui::graphics_page(config, host);
         check(row(rows, "  DENOISER").value == "AUTO" && at(rows, "  DENOISER") == at(rows, "  FOG AND LIGHT BEAMS") + 1u,
               "the denoiser follows the six parts, AUTO by default");
         row(rows, "  DENOISER").change(config, 1);
         check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn,
-              "with neither Ray Reconstruction nor NRD, AUTO steps to the game's own filters");
+              "without Ray Reconstruction, AUTO steps to the game's own filters");
         rows = galaxy::ui::graphics_page(config, host);
         check(row(rows, "  DENOISER").value == "BUILT-IN", "BUILT-IN shows");
         row(rows, "  DENOISER").change(config, 1);
@@ -323,17 +321,16 @@ int main() {
             config.ray_tracing_enabled = true;
         }
         host.reconstruction = true;
-        host.nrd = true;
         config.upscaler = 3u;
-        unsigned order[4]{};
+        unsigned order[3]{};
         for (unsigned& choice : order) {
             rows = galaxy::ui::graphics_page(config, host);
             row(rows, "  DENOISER").change(config, 1);
             choice = config.ray_tracing_denoiser;
         }
-        check(order[0] == galaxy::ui::RenderConfig::kRtDenoiserDlss && order[1] == galaxy::ui::RenderConfig::kRtDenoiserNrd &&
-                  order[2] == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn && order[3] == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn,
-              "with both offered: AUTO, RAY RECONSTRUCTION, NRD, BUILT-IN, the end");
+        check(order[0] == galaxy::ui::RenderConfig::kRtDenoiserDlss && order[1] == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn &&
+                  order[2] == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn,
+              "with Ray Reconstruction offered: AUTO, RAY RECONSTRUCTION, BUILT-IN, the end");
         config.ray_tracing_denoiser = galaxy::ui::RenderConfig::kRtDenoiserDlss;
         rows = galaxy::ui::graphics_page(config, host);
         check(row(rows, "  DENOISER").value == "RAY RECONSTRUCTION", "Ray Reconstruction with DLSS upscaling shows as it is");
@@ -344,8 +341,7 @@ int main() {
         rows = galaxy::ui::graphics_page(config, host);
         check(row(rows, "  DENOISER").value == "BUILT-IN", "on a device without it, what runs in its place shows");
         row(rows, "  DENOISER").change(config, -1);
-        check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserNrd, "and steps from there");
-        host.nrd = false;
+        check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserAuto, "and steps from there");
         config.ray_tracing_denoiser = galaxy::ui::RenderConfig::kRtDenoiserAuto;
         config.upscaler = 0u;
         config.ray_tracing_enabled = false;
@@ -385,7 +381,6 @@ int main() {
             Host traced;
             traced.ray_tracing = true;
             traced.reconstruction = true;
-            traced.nrd = true;
             RenderConfig live;
             live.upscaler = 3u;
             live.max_fps = 60;

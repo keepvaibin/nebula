@@ -694,6 +694,8 @@ galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphi
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
+# The DLSS and XeSS downloader over a zip served from memory.
+galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_os_hdr_tests SOURCES ${rt}/render/os_hdr_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_window_owner_tests SOURCES ${render_src}/window_owner_tests.cpp ${render_src}/window_owner.cpp)
 target_link_libraries(galaxy_window_owner_tests PRIVATE dwmapi)

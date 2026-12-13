@@ -88,13 +88,13 @@ struct RenderConfig {
     bool     ray_tracing_custom = false;
     unsigned ray_tracing_levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};
     // What cleans the traced light's noise (the menu's DENOISER; rt/rt_denoiser.h select_denoiser_tier): 0 auto (DLSS
-    // Ray Reconstruction with DLSS upscaling where it is installed and supported, else NRD where this build holds it,
-    // else the tracer's own filters), 1 DLSS Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it
-    // cannot run), 2 the tracer's own filters always, 3 NRD (the tracer's own filters where this build holds none).
-    // config.ini's ray_tracing_denoiser by name (auto, dlss, built-in, nrd) or number; a file from before it keeps its
-    // ray_tracing_reconstruction (0 auto, 1 on, 2 off: the same numbers).
+    // Ray Reconstruction with DLSS upscaling where it is installed and supported, else the tracer's own filters), 1 DLSS
+    // Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it cannot run), 2 the tracer's own filters
+    // always. config.ini's ray_tracing_denoiser by name (auto, dlss, built-in) or number; a file from before it keeps its
+    // ray_tracing_reconstruction (0 auto, 1 on, 2 off: the same numbers). A file that names the denoiser Nebula no longer
+    // has (the fourth, also written 3) reads as auto.
     unsigned ray_tracing_denoiser = 0;
-    static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u, kRtDenoiserNrd = 3u;
+    static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u;
     // config.ini's ray_tracing_landing_shadow by name (off, airborne, classic) or number: the landing shadow
     // under the player (rt_apply.hlsl landing_cue). 1 airborne by default.
     unsigned ray_tracing_landing_shadow = 1;

@@ -169,7 +169,7 @@ static constexpr const char* kRtLevelKeys[6] = {"ray_tracing_sun",         "ray_
                                                 "ray_tracing_reflections", "ray_tracing_clear",  "ray_tracing_volume"};
 static constexpr const char* kRtLevelNames[5] = {"off", "low", "medium", "high", "ultra"};
 // The denoiser's names in config.ini, by RenderConfig::ray_tracing_denoiser.
-static constexpr const char* kRtDenoiserNames[4] = {"auto", "dlss", "built-in", "nrd"};
+static constexpr const char* kRtDenoiserNames[3] = {"auto", "dlss", "built-in"};
 // The landing shadow's names in config.ini, by RenderConfig::ray_tracing_landing_shadow.
 static constexpr const char* kRtLandingShadowNames[3] = {"off", "airborne", "classic"};
 
@@ -220,7 +220,10 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
     else if (std::strcmp(key, "ray_tracing_custom") == 0) cfg.ray_tracing_custom = parse_bool(val, false);
     else if (std::strcmp(key, "ray_tracing_denoiser") == 0) {
         // Its names, its numbers, and the names a player may write for them.
-        cfg.ray_tracing_denoiser = ::galaxy::text_iequal(val, "dlss-rr") || ::galaxy::text_iequal(val, "on") ? RenderConfig::kRtDenoiserDlss
+        // An old file's removed denoiser (the one line that may name it) loads as auto.
+        const bool removed = ::galaxy::text_iequal(val, "nrd") || std::strcmp(val, "3") == 0;
+        cfg.ray_tracing_denoiser = removed ? RenderConfig::kRtDenoiserAuto
+                                   : ::galaxy::text_iequal(val, "dlss-rr") || ::galaxy::text_iequal(val, "on") ? RenderConfig::kRtDenoiserDlss
                                    : ::galaxy::text_iequal(val, "builtin") || ::galaxy::text_iequal(val, "off")
                                        ? RenderConfig::kRtDenoiserBuiltIn
                                        : parse_choice(val, kRtDenoiserNames, cfg.ray_tracing_denoiser);
@@ -727,7 +730,7 @@ bool save_render_config_to_file() {
     for (unsigned p = 0; p < 6u; ++p) {
         contents << kRtLevelKeys[p] << '=' << kRtLevelNames[std::min(cfg.ray_tracing_levels[p], 4u)] << '\n';
     }
-    contents << "ray_tracing_denoiser=" << kRtDenoiserNames[std::min(cfg.ray_tracing_denoiser, 3u)] << '\n'
+    contents << "ray_tracing_denoiser=" << kRtDenoiserNames[cfg.ray_tracing_denoiser < std::size(kRtDenoiserNames) ? cfg.ray_tracing_denoiser : 0u] << '\n'
              << "ray_tracing_landing_shadow=" << kRtLandingShadowNames[std::min(cfg.ray_tracing_landing_shadow, 2u)] << '\n'
              << "post_process=" << (cfg.post_process ? 1u : 0u) << '\n'
              << "aa=" << cfg.aa_mode << '\n'

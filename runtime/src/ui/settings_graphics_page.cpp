@@ -329,25 +329,24 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                 },
                                 kPartHelp[p]});
             }
-            // What cleans the traced light's noise: AUTO, DLSS Ray Reconstruction where it is installed and supported, NRD
-            // where this build holds it, the game's own filters. A choice this device does not offer shows what runs in
+            // What cleans the traced light's noise: AUTO, DLSS Ray Reconstruction where it is installed and supported,
+            // the game's own filters. A choice this device does not offer shows what runs in
             // its place (BUILT-IN) and steps from there; Ray Reconstruction without DLSS upscaling says it needs it.
             {
-                static constexpr const char* kDenoisers[4] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN", "NRD"};
-                const auto denoisers_offered = [](const GraphicsPageState& now, unsigned (&options)[4]) {
+                static constexpr const char* kDenoisers[3] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN"};
+                const auto denoisers_offered = [](const GraphicsPageState& now, unsigned (&options)[3]) {
                     unsigned count = 0u;
                     options[count++] = RenderConfig::kRtDenoiserAuto;
                     if (now.ray_reconstruction_offered) options[count++] = RenderConfig::kRtDenoiserDlss;
-                    if (now.nrd_offered) options[count++] = RenderConfig::kRtDenoiserNrd;
                     options[count++] = RenderConfig::kRtDenoiserBuiltIn;
                     return count;
                 };
                 const auto denoiser_shown = [denoisers_offered](const GraphicsPageState& now, unsigned denoiser) {
-                    unsigned options[4]{};
+                    unsigned options[3]{};
                     const unsigned count = denoisers_offered(now, options);
                     return std::find(options, options + count, denoiser) != options + count ? denoiser : RenderConfig::kRtDenoiserBuiltIn;
                 };
-                const unsigned denoiser = denoiser_shown(state, std::min(render.ray_tracing_denoiser, 3u));
+                const unsigned denoiser = denoiser_shown(state, std::min(render.ray_tracing_denoiser, 2u));
                 std::string value = kDenoisers[denoiser];
                 if (denoiser == RenderConfig::kRtDenoiserDlss && render.upscaler != 3u) {
                     value += " (NEEDS DLSS)";
@@ -355,9 +354,9 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                 rows.push_back({"  DENOISER", value,
                                 [&host, denoisers_offered, denoiser_shown](RenderConfig& draft, int delta) {
                                     const GraphicsPageState now = host.query(draft);
-                                    unsigned options[4]{};
+                                    unsigned options[3]{};
                                     const unsigned count = denoisers_offered(now, options);
-                                    const unsigned at = denoiser_shown(now, std::min(draft.ray_tracing_denoiser, 3u));
+                                    const unsigned at = denoiser_shown(now, std::min(draft.ray_tracing_denoiser, 2u));
                                     const unsigned index = static_cast<unsigned>(std::find(options, options + count, at) - options);
                                     draft.ray_tracing_denoiser = options[settings_step(index, count, delta)];
                                 },

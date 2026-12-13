@@ -15,13 +15,12 @@
 
 namespace galaxy::render::rt {
 
-// The three tiers (spec section 4), best first, and none: the built-in filters. One is chosen from what the device and
+// The two outside denoisers, best first, and none: the built-in filters. One is chosen from what the device and
 // the build report, never from which device it is. 0 stays the default a build without the others runs.
 enum class DenoiserTier : std::uint8_t {
     None = 0,               // the tracer's own filters (the default, and the fallback of every tier below)
     RayReconstruction = 1,  // DLSS Ray Reconstruction through Streamline (NVIDIA RTX, Direct3D 12 and Vulkan)
-    Nrd = 2,                // NVIDIA NRD: SIGMA, RELAX, REBLUR (any GPU of the Direct3D 12 or Vulkan renderer)
-    MetalFxDenoised = 3,    // MTLFXTemporalDenoisedScaler (macOS 16 and later)
+    MetalFxDenoised = 2,    // MTLFXTemporalDenoisedScaler (macOS 16 and later)
 };
 
 enum class DenoiserApi : std::uint8_t { D3D12, Vulkan, Metal };
@@ -31,17 +30,16 @@ struct DenoiserCaps {
     DenoiserApi api = DenoiserApi::D3D12;
     bool dlss_rr_supported = false;    // Streamline's DLSS-D plug-in is installed and reports support on this GPU
     bool player_chose_dlss = false;    // the player's upscaler is DLSS (Ray Reconstruction replaces it too)
-    bool nrd_built = false;            // this build holds NRD's dispatches and shaders (not vendored yet: false today)
     bool metalfx_denoised = false;     // metalfx_denoised_scaler_available(): macOS 16 and the scaler's own check
     // The player's DENOISER (RenderConfig::ray_tracing_denoiser): 0 auto (the best tier the facts above allow), 1 DLSS
-    // Ray Reconstruction alone, 2 the built-in filters alone, 3 NRD alone; a tier chosen that cannot run falls back to
-    // the built-in filters, never to another tier.
+    // Ray Reconstruction alone, 2 the built-in filters alone; a tier chosen that cannot run falls back to the built-in
+    // filters.
     std::uint8_t choice = 0u;
 };
-inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u, kDenoiseNrd = 3u;
+inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u;
 
 // The tier this run uses. None unless the device can trace (rt_capable); then, on Direct3D 12 and Vulkan,
-// RayReconstruction when the plug-in supports it and the player chose DLSS, else Nrd when this build holds it, else None;
+// RayReconstruction when the plug-in supports it and the player chose DLSS, else None;
 // on Metal, MetalFxDenoised when macOS has it, else None (the fallback below). The player's choice (DenoiserCaps::choice)
 // narrows it: the built-in filters alone, or only the one tier named.
 [[nodiscard]] DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept;
@@ -55,28 +53,6 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // The Metal hook, defined in mtl/rt_mtl_backend.mm on Apple (an @available(macOS 16.0, *) check and the device's own
 // capability for the scaler), false everywhere else. The renderer fills DenoiserCaps::metalfx_denoised from it.
 [[nodiscard]] bool metalfx_denoised_scaler_available() noexcept;
-
-// The denoisers NRD is asked for (spec 4.2), one instance each: which signals of this header it takes, by the names
-// NRD's own Denoiser enum gives them. The sun's visibility goes to SIGMA (variable penumbra, a coloured translucent
-// shadow), the lamps' diffuse and specular to RELAX (fast-changing fireballs, Star Bits), indirect light and reflections to
-// REBLUR in its spherical-harmonics form (the resolve keeps the normal maps' detail).
-enum class NrdDenoiser : std::uint8_t { SigmaShadowTranslucency, RelaxDiffuseSpecular, ReblurDiffuseSpecularSh };
-struct NrdInstance {
-    NrdDenoiser denoiser;
-    const char* nrd_name;      // nrd::Denoiser's enumerator
-    std::uint32_t signals;     // the Signal bits it takes (below)
-    const char* inputs;        // what the pass packs for it, in the tracer's own names
-};
-inline constexpr std::size_t kNrdInstanceCount = 3u;
-[[nodiscard]] const NrdInstance* nrd_instances() noexcept;  // kNrdInstanceCount of them
-
-// The guide pass's packing for NRD (rt_nrd_pack.hlsl, the shader lane's): what each NRD input is made from.
-struct NrdPacking {
-    const char* in_viewz;             // linear eye-space Z, positive ahead
-    const char* in_normal_roughness;  // NRD_FrontEnd_PackNormalAndRoughness(world normal, roughness, material class)
-    const char* in_mv;                // 3D motion: x and y in uv, z in view-space depth
-};
-[[nodiscard]] NrdPacking nrd_packing() noexcept;
 
 // The signals an outside denoiser takes raw (all of them for one that takes the composited picture).
 enum Signal : std::uint32_t {
