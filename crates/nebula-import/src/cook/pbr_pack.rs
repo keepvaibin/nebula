@@ -21,7 +21,7 @@
 
 use super::art_split::{self, Cover, Split};
 use super::celestial::{self, Painted, SkyBodies, Stage, STAGE_BYTES};
-use super::census_invariants::{albedo_range, each_model, pulses, stages, stem, walk, written, Tables};
+use super::census_invariants::{albedo_range, each_model_of, pulses, stage_of, stem, walk, Files, Tables};
 use super::debake::{luma, srgb_to_linear, V3};
 use super::debake_map::{clean_model, Art, Laid};
 use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, SurfaceRecord, ART_MOST, NO_TEXTURE};
@@ -36,6 +36,9 @@ use std::path::Path;
 
 pub const MAGIC: [u8; 4] = *b"NPBR";
 pub const VERSION: u32 = 1;
+/// The section's file in the store, and the folder of the skies' streams, each by its sky's name.
+pub const PATH: &str = "NebulaData/Surfaces.npbr";
+pub const SKIES: &str = "NebulaData/Sky";
 const HEADER: usize = 64;
 const SECTION: usize = 32;
 /// How long each section's rows are, in the file's order.
@@ -150,7 +153,12 @@ pub fn model_key(name: &str, file: u64) -> u64 {
 pub struct SkyStream {
     pub name: String,
     pub bytes: Vec<u8>,
+    /// SkyRow.sum: two skies of one sum and one length are one picture.
+    pub sum: u64,
 }
+
+/// Takes each sky's texels as they are cooked, half a gigabyte of them at the most: no two skies are held at once.
+pub type TakeSky<'a> = dyn FnMut(SkyStream) -> Result<()> + 'a;
 
 fn put_name(out: &mut Vec<u8>, name: &str) {
     let mut cell = [0u8; NAME];
@@ -405,42 +413,41 @@ impl Pack {
 
     /// Adds a cooked sky: its row, its levels, its stars; its texels are the stream that comes back. A sky's name is
     /// past every one before it.
-    pub fn add_sky(&mut self, name: &str, sky: &Sky) -> SkyStream {
+    /// `levels`: the sky and its halves (Sky::levels).
+    pub fn add_sky(&mut self, name: &str, levels: &[Sky]) -> SkyStream {
+        let sky = &levels[0];
         let (cells, stars) = if sky.stars.is_empty() { Default::default() } else { sky.cells() };
         let mut row = SkyRow {
             name: name.to_string(),
             side: sky.side as u32,
             mip_first: self.mips.len() as u32,
-            mip_count: 0,
+            mip_count: levels.len() as u32,
             cell_first: self.cells.len() as u32,
             cell_count: cells.len() as u32,
             star_first: self.stars.len() as u32,
             star_count: stars.len() as u32,
-            fill: sky.fill().map(|v| v as f32),
+            fill: wide_level(levels).fill().map(|v| v as f32),
             bytes: 0,
             sum: 0,
         };
-        let mut bytes = Vec::with_capacity(sky.light.len() * 16 / 3 + 64);
-        let mut half: Option<Sky> = None;
-        loop {
-            let now = half.as_ref().unwrap_or(sky);
+        let mut bytes = Vec::with_capacity(sky.light.len() * 16 / 3 + 16 * levels.len());
+        for level in levels {
             let at = bytes.len();
-            now.light.iter().for_each(|c| bytes.extend(shared_exponent(c.map(|v| v as f32)).to_le_bytes()));
-            self.mips.push(Mip { at: at as u64, side: now.side as u32, bytes: (bytes.len() - at) as u32 });
-            row.mip_count += 1;
+            level.light.iter().for_each(|c| bytes.extend(shared_exponent(*c).to_le_bytes()));
+            self.mips.push(Mip { at: at as u64, side: level.side as u32, bytes: (bytes.len() - at) as u32 });
             bytes.resize(bytes.len().next_multiple_of(16), 0);
-            if now.side == 1 {
-                break;
-            }
-            let next = now.halved();
-            half = Some(next);
         }
         (row.bytes, row.sum) = (bytes.len() as u64, sum(&bytes));
         self.cells.extend(cells);
         self.stars.extend(stars.iter().map(|s| StarRow { toward: s.toward.map(|v| v as f32), light: shared_exponent(s.light.map(|v| v as f32)) }));
         self.skies.push(row);
-        SkyStream { name: name.to_string(), bytes }
+        SkyStream { name: name.to_string(), sum: self.skies[self.skies.len() - 1].sum, bytes }
     }
+}
+
+/// The level a sky's wide means are taken from: texels of a third of a degree are fine enough for thirty degrees.
+fn wide_level(levels: &[Sky]) -> &Sky {
+    levels.iter().find(|l| l.side <= 256).unwrap_or(&levels[0])
 }
 
 // ---- What a stage takes from its sky.
@@ -450,8 +457,9 @@ const AIR_DENSITY: f32 = 2.0;
 /// How far a channel of the air's tint may go past what the sky itself shows somewhere.
 const AIR_ROOM: f64 = 1.25;
 
-/// `sky`: the stage's cooked sky, None where it has none; `record` its `Celestial`.
-pub fn stage_sky(stage: &Stage, sky: Option<&Sky>, record: &[u8; STAGE_BYTES]) -> StageSky {
+/// `levels`: the stage's cooked sky and its halves, None where it has none; `record` its `Celestial`.
+pub fn stage_sky(stage: &Stage, levels: Option<&[Sky]>, record: &[u8; STAGE_BYTES]) -> StageSky {
+    let sky = levels.map(wide_level);
     let rows = celestial::turn_rows(stage.turn);
     let about = |within: &dyn Fn(f64) -> bool| -> V3 {
         let mean = sky.and_then(|s| s.mean(&|d| f64::from(u8::from(within(celestial::turned(&rows, d)[1])))));
@@ -472,7 +480,7 @@ pub fn stage_sky(stage: &Stage, sky: Option<&Sky>, record: &[u8; STAGE_BYTES]) -
         air_high: end(&f64::max).map(|v| (v * AIR_ROOM).min(4.0) as f32),
         air_density: AIR_DENSITY,
         star_seed: star_seed(stage),
-        star_density: sky.map_or(0.0, |s| (s.stars.len() as f64 / (4.0 * std::f64::consts::PI)) as f32),
+        star_density: levels.map_or(0.0, |l| (l[0].stars.len() as f64 / (4.0 * std::f64::consts::PI)) as f32),
         sun: celestial::sun_of(record),
     }
 }
@@ -666,24 +674,38 @@ pub struct Report {
 
 type Models = Vec<(String, u64, Vec<Made>)>;
 
-/// Cooks the whole disc by the tables: the section, the skies' texels and what it did. `side_most`: the largest a sky's
-/// face may be (SIDE_MOST for the game; a test takes less).
-pub fn cook(disc: &Path, tables: &Tables, side_most: usize) -> Result<(Pack, Vec<SkyStream>, Report)> {
-    let written = written(disc)?;
+/// Cooks the whole disc by the tables: the section and what it did, each sky's texels to `take`. `side_most`: the largest
+/// a sky's face may be (SIDE_MOST for the game; a test takes less).
+pub fn cook(disc: &Path, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
+    cook_files(&mut |each| walk(disc, each), tables, side_most, take)
+}
+
+/// What the cook learns of a disc before it reads a surface.
+struct Disc {
+    /// The colours its clips move.
+    written: Written,
+    stages: BTreeSet<String>,
+    /// The sky models the stages name.
+    skies: BTreeMap<String, ModelIr>,
+}
+
+/// `cook` over any reader of the disc's files, which are read twice.
+pub fn cook_files(files: &mut Files, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
+    let disc = read_ahead(files, tables)?;
     let mut report = Report::default();
-    let made = each_model(disc, &|file, hash, ir| -> Result<(String, u64, Vec<Made>)> {
+    let made = each_model_of(files, &|file, hash, ir| -> Result<(String, u64, Vec<Made>)> {
         let model = stem(file);
         let laid = Laid::new(ir).with_context(|| file.to_string())?;
-        let made = made_of(&model, &laid, tables, &written)?;
+        let made = made_of(&model, &laid, tables, &disc.written)?;
         let key = model_key(&model, hash);
         Ok((model, key, made))
     })?;
     let made = made.into_iter().collect::<Result<Models>>()?;
     let mut pack = Pack::default();
     surfaces(&mut pack, &made, &mut report);
-    let streams = skies(&mut pack, disc, tables, side_most, &mut report)?;
+    skies(&mut pack, &disc, tables, side_most, take, &mut report)?;
     pack.check()?;
-    Ok((pack, streams, report))
+    Ok((pack, report))
 }
 
 /// The record table: one record for every one that is different, by signature and then by words.
@@ -716,33 +738,35 @@ fn surfaces(pack: &mut Pack, made: &Models, report: &mut Report) {
     report.fits = each().map(|(model, _, m)| (model.clone(), m.material, m.fit)).collect();
 }
 
-/// The sky models the stages name, read whole.
-fn sky_models(disc: &Path, tables: &Tables) -> Result<BTreeMap<String, ModelIr>> {
+fn read_ahead(files: &mut Files, tables: &Tables) -> Result<Disc> {
     let wanted: BTreeSet<&str> = tables.celestial.iter().flat_map(|s| s.sky.iter().map(String::as_str)).collect();
-    let mut models = BTreeMap::new();
-    walk(disc, &mut |file, bytes| {
+    let mut disc = Disc { written: Written::default(), stages: BTreeSet::new(), skies: BTreeMap::new() };
+    files(&mut |file, bytes| {
         let model = stem(file);
-        if wanted.contains(model.as_str()) && !models.contains_key(&model) {
+        disc.stages.extend(stage_of(file));
+        // C-13: the file's kind, by its ending.
+        if file.to_ascii_lowercase().ends_with(".brk") {
+            disc.written.add(&super::clip::read(&bytes).with_context(|| file.to_string())?);
+        } else if wanted.contains(model.as_str()) && !disc.skies.contains_key(&model) {
             let source = model_ir::Source::of(&bytes);
             if source != model_ir::Source::Table {
                 // A clip or a table beside the model has its name and is no model.
                 if let Ok(ir) = model_ir::read_file(&bytes, source, &mut Stats::default()) {
-                    models.insert(model, ir);
+                    disc.skies.insert(model, ir);
                 }
             }
         }
         Ok(())
     })?;
-    Ok(models)
+    Ok(disc)
 }
 
 /// What makes two stages' skies one: the models, and the painted bodies that are drawn by the record or marked.
 type Shared = (Vec<String>, Vec<(Painted, celestial::Kind)>);
 
 /// Every sky's cube and every stage's record.
-fn skies(pack: &mut Pack, disc: &Path, tables: &Tables, side_most: usize, report: &mut Report) -> Result<Vec<SkyStream>> {
-    let models = sky_models(disc, tables)?;
-    let laid: BTreeMap<&str, Laid> = models.iter().map(|(n, ir)| Ok((n.as_str(), Laid::new(ir).with_context(|| n.clone())?))).collect::<Result<_>>()?;
+fn skies(pack: &mut Pack, disc: &Disc, tables: &Tables, side_most: usize, take: &mut TakeSky, report: &mut Report) -> Result<()> {
+    let laid: BTreeMap<&str, Laid> = disc.skies.iter().map(|(n, ir)| Ok((n.as_str(), Laid::new(ir).with_context(|| n.clone())?))).collect::<Result<_>>()?;
     let model = |name: &str| laid.get(name).with_context(|| format!("the disc has no sky {name}"));
     let mut bodies = SkyBodies::new();
     for p in tables.celestial.iter().flat_map(|s| &s.bodies).filter_map(|b| b.painted.as_ref()) {
@@ -751,7 +775,7 @@ fn skies(pack: &mut Pack, disc: &Path, tables: &Tables, side_most: usize, report
             bodies.insert(p.clone(), seen);
         }
     }
-    let faults = celestial::faults(&tables.celestial, &stages(disc)?, &bodies);
+    let faults = celestial::faults(&tables.celestial, &disc.stages, &bodies);
     ensure!(faults.is_empty(), "{}", faults.join("\n"));
 
     let shared = |s: &Stage| -> Shared { (s.sky.clone(), s.bodies.iter().filter_map(|b| Some((b.painted.clone()?, b.kind))).collect()) };
@@ -764,7 +788,6 @@ fn skies(pack: &mut Pack, disc: &Path, tables: &Tables, side_most: usize, report
         ensure!(called.len() < NAME, "{called}: a name of more than 31 letters");
         names.insert(called, key);
     }
-    let mut streams = Vec::new();
     let mut rows: BTreeMap<&str, StageRow> = BTreeMap::new();
     for (called, key) in names {
         let parts: Vec<(&str, &Laid)> = key.0.iter().map(|m| Ok((m.as_str(), model(m)?))).collect::<Result<_>>()?;
@@ -775,18 +798,19 @@ fn skies(pack: &mut Pack, disc: &Path, tables: &Tables, side_most: usize, report
         let faint = sky.add_faint_stars(star_seed(under[0]));
         report.skies.push((called.clone(), side, own, faint));
         let number = pack.skies.len() as u32;
+        let levels = sky.levels();
         for s in under {
             let record = celestial::record(s, Some(number), &bodies).map_err(anyhow::Error::msg)?;
-            rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&sky), &record), celestial: Box::new(record) });
+            rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&levels), &record), celestial: Box::new(record) });
         }
-        streams.push(pack.add_sky(&called, &sky));
+        take(pack.add_sky(&called, &levels))?;
     }
     for s in tables.celestial.iter().filter(|s| s.sky.is_empty()) {
         let record = celestial::record(s, None, &bodies).map_err(anyhow::Error::msg)?;
         rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
     }
     pack.stages = rows.into_values().collect();
-    Ok(streams)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -806,7 +830,7 @@ mod tests {
         let seen = celestial::Seen { toward: [0.0, 0.0, -1.0], radius: 9.0, mean: [0.1; 3], material: 3 };
         let bodies = SkyBodies::from([(Painted { model: "orbit".into(), material: "Sun".into() }, seen)]);
         let part = |n: usize, by: usize| (n % by) as f64 / by as f64;
-        let mut sky = Sky { side: 8, light: (0..384).map(|n| [part(n, 7), 3.0 * part(n, 5), 0.25]).collect(), own: (0..384).map(|n| n % 3 == 0).collect(), stars: Vec::new() };
+        let mut sky = Sky { side: 8, light: (0..384).map(|n| [part(n, 7) as f32, 3.0 * part(n, 5) as f32, 0.25]).collect(), own: (0..384).map(|n| n % 3 == 0).collect(), stars: Vec::new() };
         let mut random = Random(11);
         sky.stars = (0..4).map(|n| Star { toward: random.direction(), light: [1e-4 * f64::from(n + 1), 2e-4, 3e-4] }).collect();
 
@@ -816,11 +840,12 @@ mod tests {
         pack.keys = vec![Key { signature: 0x11, first: 0, count: 2 }, Key { signature: 0xF000_0000_0000_0001, first: 2, count: 1 }];
         pack.records = [materials_table::Surface { roughness: 0.2, ..rock }, rock, lamp].iter().map(SurfaceRecord::pack).collect();
         pack.uses = vec![Use { model: 5, material: 0, record: 1 }, Use { model: 5, material: 1, record: 2 }, Use { model: 9, material: 0, record: 0 }];
-        for (s, sky) in stages.iter().zip([Some(&sky), None]) {
+        let levels = sky.levels();
+        for (s, sky) in stages.iter().zip([Some(levels.as_slice()), None]) {
             let record = celestial::record(s, sky.map(|_| 0), &bodies).unwrap();
             pack.stages.push(StageRow { name: s.name.clone(), sky: stage_sky(s, sky, &record), celestial: Box::new(record) });
         }
-        let stream = pack.add_sky("orbit", &sky);
+        let stream = pack.add_sky("orbit", &levels);
         (pack, vec![stream])
     }
 

@@ -176,6 +176,16 @@ inline SurfaceRecord pack_surface(const SurfaceNumbers& s) {
     return r;
 }
 
+// The record with its maps' numbers replaced: albedo, mask, normal, emission and height, kNoTexture for one that is not
+// there. A height map past what its sixteen bits hold is none.
+inline SurfaceRecord with_maps(SurfaceRecord r, const std::uint32_t (&maps)[5]) {
+    for (int k = 0; k < 4; ++k) {
+        r.words[11 + k] = (r.words[11 + k] & ~kNoTexture) | (maps[k] & kNoTexture);
+    }
+    r.words[15] = (r.words[15] & ~kNoHeight) | (maps[4] < kNoHeight ? maps[4] : kNoHeight);
+    return r;
+}
+
 inline SurfaceNumbers unpack_surface(const SurfaceRecord& r) {
     using namespace record_detail;
     const std::uint32_t* w = r.words;

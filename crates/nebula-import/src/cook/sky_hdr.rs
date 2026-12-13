@@ -22,10 +22,17 @@ pub struct Star {
     pub light: V3,
 }
 
+/// A texel's light. A sky of 4096 a side has a hundred million.
+pub type Texel = [f32; 3];
+
+fn wide(c: Texel) -> V3 {
+    c.map(f64::from)
+}
+
 pub struct Sky {
     pub side: usize,
     /// Six faces (+x -x +y -y +z -z), rows down, linear, the art's white as 1.
-    pub light: Vec<V3>,
+    pub light: Vec<Texel>,
     /// Whether a body of the record shines in the texel's stead.
     pub own: Vec<bool>,
     pub stars: Vec<Star>,
@@ -59,8 +66,14 @@ pub fn place(d: V3) -> (usize, f64, f64) {
     (face, (u / m + 1.0) / 2.0, (v / m + 1.0) / 2.0)
 }
 
-/// The solid angle of a texel.
+/// The solid angle of a texel: exact, or for one so small that the two are one to a millionth, its middle's.
 pub fn texel_angle(side: usize, x: usize, y: usize) -> f64 {
+    if side >= 1024 {
+        let middle = |n: usize| (2 * n + 1) as f64 / side as f64 - 1.0;
+        let (u, v) = (middle(x), middle(y));
+        let far = u * u + v * v + 1.0;
+        return 4.0 / (side * side) as f64 / (far * far.sqrt());
+    }
     let at = |x: f64, y: f64| (x * y).atan2((x * x + y * y + 1.0).sqrt());
     let c = |n: usize| 2.0 * n as f64 / side as f64 - 1.0;
     let (x0, x1, y0, y1) = (c(x), c(x + 1), c(y), c(y + 1));
@@ -112,6 +125,30 @@ fn bounds(face: usize, side: usize, p: [V3; 3]) -> Option<[usize; 4]> {
     }
     let held = |v: f64| v.clamp(0.0, side as f64) as usize;
     (lo[0] < hi[0]).then(|| [held(lo[0].floor()), held(hi[0].ceil()), held(lo[1].floor()), held(hi[1].ceil())]).filter(|b| b[0] < b[1] && b[2] < b[3])
+}
+
+/// Does each job once, on every core.
+fn on_every_core<T: Send>(jobs: Vec<T>, work: &(dyn Fn(T) + Sync)) {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(jobs.len());
+    let jobs = std::sync::Mutex::new(jobs.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let Some(job) = jobs.lock().unwrap().next() else { return };
+                work(job);
+            });
+        }
+    });
+}
+
+/// How many rows of a face are drawn or halved at once.
+const BAND: usize = 64;
+
+/// A cube's texels in bands of rows, each with its face and its first row: every core writes its own.
+fn bands<'a>(side: usize, light: &'a mut [Texel], own: &'a mut [bool]) -> Vec<(usize, usize, &'a mut [Texel], &'a mut [bool])> {
+    let rows = BAND.min(side);
+    let one = light.chunks_mut(rows * side).zip(own.chunks_mut(rows * side));
+    one.enumerate().map(|(n, (light, own))| (n * rows / side, n * rows % side, light, own)).collect()
 }
 
 /// The largest side a face is cooked at.
@@ -176,10 +213,10 @@ impl<'a> Drawn<'a> {
         (side.ceil().min(SIDE_MOST as f64) as usize).next_power_of_two().clamp(SIDE_LEAST, SIDE_MOST)
     }
 
-    /// One face, from where the models all stand: the camera. `stage` says which painted bodies go and which stay
-    /// marked.
-    fn face(&self, stage: &Stage, face: usize, side: usize) -> (Vec<V3>, Vec<bool>) {
-        let count = side * side;
+    /// Some rows of a face, from where the models all stand: the camera. `stage` says which painted bodies go and which
+    /// stay marked.
+    fn band(&self, stage: &Stage, face: usize, side: usize, rows: std::ops::Range<usize>) -> (Vec<Texel>, Vec<bool>) {
+        let count = rows.len() * side;
         let (mut light, mut own) = (vec![[0.0; 3]; count], vec![false; count]);
         for (name, laid, splits) in &self.models {
             let mut depth = vec![f64::MAX; count];
@@ -205,16 +242,16 @@ impl<'a> Drawn<'a> {
                     let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
                     let p = corner.map(|c| posed.positions[c]);
                     let Some([x0, x1, y0, y1]) = bounds(face, side, p) else { continue };
-                    for y in y0..y1 {
+                    for y in y0.max(rows.start)..y1.min(rows.end) {
                         for x in x0..x1 {
                             let d = direction(face, (x as f64 + 0.5) / side as f64, (y as f64 + 0.5) / side as f64);
-                            let n = y * side + x;
+                            let n = (y - rows.start) * side + x;
                             let Some((far, share)) = meet(d, p).filter(|m| m.0 <= depth[n]) else { continue };
                             let [r, g, b, a] = art.show(k, &At { corner, share }, false);
                             let a = a.clamp(0.0, 1.0);
                             let c = [r, g, b].map(|v| srgb_to_linear(v.clamp(0.0, 1.0)));
-                            let under = light[n];
-                            light[n] = match split.cover {
+                            let under = wide(light[n]);
+                            let shown = match split.cover {
                                 Cover::Opaque => c,
                                 Cover::Cutout if a < 0.5 => continue,
                                 Cover::Cutout => c,
@@ -223,6 +260,7 @@ impl<'a> Drawn<'a> {
                                 Cover::Add => [0, 1, 2].map(|k: usize| under[k] + c[k] * if m.blend_src == 1 { 1.0 } else { a }),
                                 Cover::Modulate => [0, 1, 2].map(|k: usize| under[k] * c[k]),
                             };
+                            light[n] = shown.map(|v| v as f32);
                             if matches!(split.cover, Cover::Opaque | Cover::Cutout) {
                                 depth[n] = far;
                                 own[n] = body.is_some();
@@ -237,31 +275,22 @@ impl<'a> Drawn<'a> {
         (light, own)
     }
 
-    /// The whole sky at a side, each face drawn at twice it and halved, its stars still in the picture.
+    /// The whole sky at a side, drawn at twice it and halved, its stars still in the picture.
     pub fn draw(&self, stage: &Stage, side: usize) -> Sky {
-        let faces: Vec<(Vec<V3>, Vec<bool>)> = std::thread::scope(|scope| {
-            let drawn: Vec<_> = (0..6)
-                .map(|face| {
-                    scope.spawn(move || {
-                        let (light, own) = self.face(stage, face, side * 2);
-                        halve(side * 2, &light, &own)
-                    })
-                })
-                .collect();
-            drawn.into_iter().map(|d| d.join().expect("a face of the sky")).collect()
+        let mut sky = Sky { side, light: vec![[0.0; 3]; 6 * side * side], own: vec![false; 6 * side * side], stars: Vec::new() };
+        on_every_core(bands(side, &mut sky.light, &mut sky.own), &|(face, row, light, own)| {
+            let (drawn, marked) = self.band(stage, face, side * 2, 2 * row..2 * (row + light.len() / side));
+            halve(side * 2, row, (&drawn, &marked), light, own);
         });
-        let mut sky = Sky { side, light: Vec::with_capacity(6 * side * side), own: Vec::with_capacity(6 * side * side), stars: Vec::new() };
-        for (light, own) in faces {
-            sky.light.extend(light);
-            sky.own.extend(own);
-        }
         sky
     }
 
-    /// A stage's sky, cooked: its stars taken out of the picture.
+    /// A stage's sky, cooked: its stars taken out of the picture. The walls of a room have none.
     pub fn cook(&self, stage: &Stage, side: usize) -> Sky {
         let mut sky = self.draw(stage, side);
-        sky.take_stars();
+        if !stage.interior {
+            sky.take_stars();
+        }
         sky
     }
 }
@@ -273,34 +302,103 @@ fn solid_angle(p: [V3; 3]) -> f64 {
     2.0 * dot(d[0], cross(d[1], d[2])).abs().atan2(over)
 }
 
-/// Whole faces at half their side, each texel the mean of its four by their solid angles: drawn large and halved, a map
-/// finer than the cube's texels keeps its mean and does not alias.
-fn halve(from: usize, light: &[V3], own: &[bool]) -> (Vec<V3>, Vec<bool>) {
+/// Rows of a face at half its side, from `row` on, out of its own rows from twice `row` on: each texel the mean of its
+/// four by their solid angles. Drawn large and halved, a map finer than the cube's texels keeps its mean and does not
+/// alias.
+fn halve(from: usize, row: usize, (large, marks): (&[Texel], &[bool]), light: &mut [Texel], own: &mut [bool]) {
     let side = from / 2;
-    let faces = light.len() / (from * from);
-    // Every face's texels have the same angles.
-    let angles: Vec<f64> = (0..from * from).map(|n| texel_angle(from, n % from, n / from)).collect();
-    let mut out = (Vec::with_capacity(faces * side * side), Vec::with_capacity(faces * side * side));
-    for n in 0..faces * side * side {
-        let (face, y, x) = (n / (side * side), n / side % side, n % side);
+    for (n, (light, own)) in light.iter_mut().zip(own).enumerate() {
+        let (x, y) = (n % side, n / side);
         let (mut sum, mut over, mut marked) = ([0.0; 3], 0.0, 0);
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let on = (2 * y + dy) * from + 2 * x + dx;
-            let m = face * from * from + on;
-            over += angles[on];
-            marked += usize::from(own[m]);
-            (0..3).for_each(|k| sum[k] += light[m][k] * angles[on]);
+            let m = (2 * y + dy) * from + 2 * x + dx;
+            let angle = texel_angle(from, 2 * x + dx, 2 * (row + y) + dy);
+            over += angle;
+            marked += usize::from(marks[m]);
+            (0..3).for_each(|k| sum[k] += f64::from(large[m][k]) * angle);
         }
-        out.0.push(sum.map(|v| v / over));
-        out.1.push(marked >= 2);
+        *light = sum.map(|v| (v / over) as f32);
+        *own = marked >= 2;
     }
-    out
 }
 
 /// Whether a body stays painted in the sky (celestial_sky.hlsl in_the_cube): one that fills a part of it does; a sun's
 /// or a moon's disc the renderer draws.
 pub fn in_the_picture(kind: Kind) -> bool {
     matches!(kind, Kind::PlanetShine | Kind::LavaSun | Kind::GalaxyCore)
+}
+
+/// The mean of a block of a face's texels, `by` a side, its column and row counted in blocks.
+fn block_mean(texels: &[Texel], side: usize, by: usize, x: usize, y: usize) -> V3 {
+    let mut sum = [0.0; 3];
+    for row in y * by..(y + 1) * by {
+        texels[row * side + x * by..][..by].iter().for_each(|c| (0..3).for_each(|k| sum[k] += f64::from(c[k])));
+    }
+    sum.map(|v| v / (by * by) as f64)
+}
+
+/// Takes a face's stars out of its texels (Sky::take_stars): the narrowest first, then wider ones in blocks of two texels,
+/// four and so on while a block is no wider than a third of a degree.
+fn stars_of(face: usize, side: usize, texels: &mut [Texel], body: &[bool]) -> Vec<Star> {
+    let mut found = Vec::new();
+    // What a block shows, kept as its texels change.
+    let mut shown: Vec<f32> = texels.iter().map(|c| luma(wide(*c)) as f32).collect();
+    let mut by = 1;
+    loop {
+        let across = side / by;
+        for y in 2..across - 2 {
+            for x in 2..across - 2 {
+                let own = shown[y * across + x];
+                if own < 0.02 || body[(y * side + x) * by] {
+                    continue;
+                }
+                let at = |dx: isize, dy: isize| y.wrapping_add_signed(dy) * across + x.wrapping_add_signed(dx);
+                let near = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
+                if near.clone().any(|(dx, dy)| shown[at(dx, dy)] > own) {
+                    continue;
+                }
+                let ring = (-2..=2).flat_map(|dy: isize| (-2..=2).map(move |dx: isize| (dx, dy))).filter(|(dx, dy)| dx.abs().max(dy.abs()) == 2);
+                let brightest = ring.clone().map(|(dx, dy)| shown[at(dx, dy)]).fold(0.0, f32::max);
+                if own < 3.0 * brightest.max(0.005) {
+                    continue;
+                }
+                let blocks = ring.map(|(dx, dy)| block_mean(texels, side, by, x.wrapping_add_signed(dx), y.wrapping_add_signed(dy)));
+                let under = blocks.fold([0.0; 3], |s, c| [0, 1, 2].map(|k: usize| s[k] + c[k] / 16.0));
+                let (mut star, mut toward) = ([0.0; 3], [0.0; 3]);
+                for row in (y - 1) * by..(y + 2) * by {
+                    for column in (x - 1) * by..(x + 2) * by {
+                        let n = row * side + column;
+                        if body[n] {
+                            continue;
+                        }
+                        let a = texel_angle(side, column, row);
+                        let over = [0, 1, 2].map(|k: usize| (f64::from(texels[n][k]) - under[k]).max(0.0) * a);
+                        let d = direction(face, (column as f64 + 0.5) / side as f64, (row as f64 + 0.5) / side as f64);
+                        for k in 0..3 {
+                            star[k] += over[k];
+                            toward[k] += d[k] * luma(over);
+                            texels[n][k] = (f64::from(texels[n][k]) - over[k] / a) as f32;
+                        }
+                    }
+                }
+                for (dx, dy) in near {
+                    shown[at(dx, dy)] = luma(block_mean(texels, side, by, x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))) as f32;
+                }
+                found.push(Star { toward: unit(toward), light: star });
+            }
+        }
+        if across / 2 < STAR_SIDE {
+            return found;
+        }
+        let half = across / 2;
+        shown = (0..half * half)
+            .map(|n| {
+                let at = (n / half * 2 * across) + n % half * 2;
+                (shown[at] + shown[at + 1] + shown[at + across] + shown[at + across + 1]) / 4.0
+            })
+            .collect();
+        by *= 2;
+    }
 }
 
 impl Sky {
@@ -311,8 +409,22 @@ impl Sky {
 
     /// The sky at half the side.
     pub fn halved(&self) -> Sky {
-        let (light, own) = halve(self.side, &self.light, &self.own);
-        Sky { side: self.side / 2, light, own, stars: self.stars.clone() }
+        let (from, side) = (self.side, self.side / 2);
+        let mut sky = Sky { side, light: vec![[0.0; 3]; 6 * side * side], own: vec![false; 6 * side * side], stars: self.stars.clone() };
+        on_every_core(bands(side, &mut sky.light, &mut sky.own), &|(face, row, light, own)| {
+            let at = (face * from + 2 * row) * from;
+            halve(from, row, (&self.light[at..at + 4 * light.len()], &self.own[at..at + 4 * light.len()]), light, own);
+        });
+        sky
+    }
+
+    /// The sky and its every half, down to one texel a face.
+    pub fn levels(self) -> Vec<Sky> {
+        let mut levels = vec![self];
+        while let Some(half) = levels.last().filter(|l| l.side > 1).map(Sky::halved) {
+            levels.push(half);
+        }
+        levels
     }
 
     /// All the light of the sky over the sphere, its stars with it.
@@ -320,7 +432,7 @@ impl Sky {
         let mut sum = [0.0; 3];
         for (n, c) in self.light.iter().enumerate() {
             let a = self.angle(n);
-            (0..3).for_each(|k| sum[k] += c[k] * a);
+            (0..3).for_each(|k| sum[k] += f64::from(c[k]) * a);
         }
         for s in &self.stars {
             (0..3).for_each(|k| sum[k] += s.light[k]);
@@ -335,72 +447,46 @@ impl Sky {
             let a = self.angle(n);
             over += a;
             if !self.own[n] {
-                (0..3).for_each(|k| sum[k] += c[k] * a);
+                (0..3).for_each(|k| sum[k] += f64::from(c[k]) * a);
             }
         }
         sum.map(|v| v / f64::max(over, 1e-9))
     }
 
-    /// Takes the stars out of the picture: a texel brighter than all its neighbours and three times the ring two texels
-    /// out, no wider than that ring, is a star, and what it has over the ring is its light. The picture keeps the ring's
-    /// light in its place, so the whole stays the same.
+    /// Takes the stars out of the picture: a texel, or a wider block of them, brighter than all its neighbours and three
+    /// times the ring two away, no wider than that ring, is a star, and what it has over the ring is its light. The
+    /// picture keeps the ring's light in its place, so the whole stays the same. The brightest STARS_MOST are the
+    /// catalogue; what a fine picture holds past them stays in it, each on one texel.
     pub fn take_stars(&mut self) {
         let side = self.side;
-        let mut found: Vec<(usize, Star)> = Vec::new();
-        let light = self.light.clone();
-        let mut taken = vec![false; light.len()];
-        for face in 0..6 {
-            for y in 2..side - 2 {
-                for x in 2..side - 2 {
-                    let at = |dx: isize, dy: isize| (face * side + y.wrapping_add_signed(dy)) * side + x.wrapping_add_signed(dx);
-                    let n = at(0, 0);
-                    let own = luma(light[n]);
-                    if own < 0.02 || self.own[n] || taken[n] {
-                        continue;
-                    }
-                    let near = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
-                    if near.clone().any(|(dx, dy)| (dx, dy) != (0, 0) && luma(light[at(dx, dy)]) > own) {
-                        continue;
-                    }
-                    let ring: Vec<V3> =
-                        (-2..=2).flat_map(|dy: isize| (-2..=2).map(move |dx: isize| (dx, dy))).filter(|(dx, dy)| dx.abs().max(dy.abs()) == 2).map(|(dx, dy)| light[at(dx, dy)]).collect();
-                    let brightest = ring.iter().map(|c| luma(*c)).fold(0.0, f64::max);
-                    if own < 3.0 * brightest.max(0.005) {
-                        continue;
-                    }
-                    let under = [0, 1, 2].map(|k: usize| ring.iter().map(|c| c[k]).sum::<f64>() / ring.len() as f64);
-                    let (mut star, mut toward) = ([0.0; 3], [0.0; 3]);
-                    for (dx, dy) in near {
-                        let n = at(dx, dy);
-                        if taken[n] {
-                            continue;
-                        }
-                        let a = self.angle(n);
-                        let over = [0, 1, 2].map(|k: usize| (light[n][k] - under[k]).max(0.0) * a);
-                        let d = direction(face, (n % side) as f64 / side as f64 + 0.5 / side as f64, ((n / side) % side) as f64 / side as f64 + 0.5 / side as f64);
-                        for k in 0..3 {
-                            star[k] += over[k];
-                            toward[k] += d[k] * luma(over);
-                            self.light[n][k] = light[n][k] - over[k] / a;
-                        }
-                        taken[n] = true;
-                    }
-                    found.push((n, Star { toward: unit(toward), light: star }));
-                }
-            }
+        let mut found: Vec<Vec<Star>> = vec![Vec::new(); 6];
+        let faces = self.light.chunks_mut(side * side).zip(self.own.chunks(side * side)).zip(&mut found).enumerate();
+        on_every_core(faces.collect(), &|(face, ((light, own), found))| *found = stars_of(face, side, light, own));
+        self.stars = found.concat();
+        self.stars.sort_by(|a, b| luma(b.light).total_cmp(&luma(a.light)));
+        for s in self.stars.split_off(self.stars.len().min(STARS_MOST)) {
+            let n = self.texel(s.toward);
+            let a = self.angle(n);
+            (0..3).for_each(|k| self.light[n][k] += (s.light[k] / a) as f32);
         }
-        self.stars = found.into_iter().map(|f| f.1).collect();
+    }
+
+    /// The texel a direction falls on.
+    fn texel(&self, d: V3) -> usize {
+        let (face, u, v) = place(d);
+        let on = |x: f64| ((x * self.side as f64) as usize).min(self.side - 1);
+        (face * self.side + on(v)) * self.side + on(u)
     }
 
     /// The brightest spot that stands out of the sky about it: its place and how many times the sky's mean it is. A
     /// painted sun left in shows here.
     pub fn brightest(&self) -> (V3, f64) {
         let mean = luma(self.whole()) / (4.0 * std::f64::consts::PI);
-        let n = (0..self.light.len()).max_by(|&a, &b| luma(self.light[a]).total_cmp(&luma(self.light[b]))).unwrap_or(0);
+        let n = (0..self.light.len()).max_by(|&a, &b| luma(wide(self.light[a])).total_cmp(&luma(wide(self.light[b])))).unwrap_or(0);
         let on = n % (self.side * self.side);
         let half = 0.5 / self.side as f64;
         let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
-        (d, luma(self.light[n]) / mean.max(1e-9))
+        (d, luma(wide(self.light[n])) / mean.max(1e-9))
     }
 
     /// The cells' first star and count, and the stars in the cells' order (a star near an edge is in both cells).
@@ -441,7 +527,7 @@ impl Sky {
             let w = weight(d) * self.angle(n);
             if w > 0.0 {
                 over += w;
-                (0..3).for_each(|k| sum[k] += c[k] * w);
+                (0..3).for_each(|k| sum[k] += f64::from(c[k]) * w);
             }
         }
         (over > 0.0).then(|| sum.map(|v| v / over))
@@ -459,17 +545,16 @@ impl Sky {
         let mut count = own as f64;
         for _ in 0..2 {
             light *= 0.5;
-            let more = count * (2.0 * std::f64::consts::SQRT_2 - 1.0);
+            // As many as the catalogue has room for.
+            let more = (count * (2.0 * std::f64::consts::SQRT_2 - 1.0)).min((STARS_MOST - self.stars.len()) as f64);
             count += more;
             for _ in 0..more as usize {
                 let d = random.direction();
-                let (face, u, v) = place(d);
-                let texel = |x: f64| ((x * self.side as f64) as usize).min(self.side - 1);
-                let n = (face * self.side + texel(v)) * self.side + texel(u);
+                let n = self.texel(d);
                 let like = self.stars[(random.next() % own as u64) as usize].light;
                 // Between this step's light and the last's.
                 let light = light * (1.0 + random.share());
-                if !self.own[n] && luma(self.light[n]) < STAR_SKY_MOST {
+                if !self.own[n] && luma(wide(self.light[n])) < STAR_SKY_MOST {
                     let over = light / luma(like).max(1e-30);
                     self.stars.push(Star { toward: d, light: like.map(|v| v * over) });
                 }
@@ -479,6 +564,10 @@ impl Sky {
     }
 }
 
+/// The most stars a sky has, twice what an eye can see of the real one: few enough that a pixel looks through a handful.
+pub const STARS_MOST: usize = 16384;
+/// The side at which a texel is a third of a degree: as wide as a star is painted.
+const STAR_SIDE: usize = 256;
 /// A sky with fewer stars of its own than this is a day's or a room's, and gets no faint ones.
 pub const STARS_LEAST: usize = 64;
 /// The brightest sky a faint star shows before.
@@ -550,9 +639,9 @@ mod tests {
         assert_eq!(sky.stars.len(), 2);
         let after = sky.whole();
         assert!((0..3).all(|k| (after[k] / before[k] - 1.0).abs() < 1e-9), "{before:?} {after:?}");
-        assert!(luma(sky.light[spot(20, 30)]) < 0.02 && luma(sky.light[spot(36, 46)]) > 0.49);
+        assert!(luma(wide(sky.light[spot(20, 30)])) < 0.02 && luma(wide(sky.light[spot(36, 46)])) > 0.49);
         // Between the two texels, nearer the brighter.
-        let (_, u, _) = place(sky.stars[1].toward);
+        let (_, u, _) = place(sky.stars[0].toward);
         assert!(u * 64.0 > 20.5 && u * 64.0 < 21.0, "{}", u * 64.0);
         // Every star is found through the cell its own place and its edges fall in.
         let (cells, listed) = sky.cells();
@@ -561,6 +650,51 @@ mod tests {
             let c = cells[(face * STAR_CELLS + (v * 64.0) as usize) * STAR_CELLS + (u * 64.0) as usize];
             assert!(listed[c[0] as usize..(c[0] + c[1]) as usize].contains(s));
         }
+    }
+
+    /// One painted star is one star of one light, however many texels it lies over.
+    #[test]
+    fn a_star_is_one_at_every_side() {
+        let toward = direction(4, 0.4013, 0.3021);
+        let light = |side: usize| {
+            let mut sky = dark(side);
+            for (n, c) in sky.light.iter_mut().enumerate().skip(4 * side * side).take(side * side) {
+                let on = n % (side * side);
+                let d = direction(4, ((on % side) as f64 + 0.5) / side as f64, ((on / side) as f64 + 0.5) / side as f64);
+                let off = [0, 1, 2].map(|k: usize| d[k] - toward[k]);
+                let spot = 0.6 * (-dot(off, off) / (2.0 * 0.0025 * 0.0025)).exp() as f32;
+                *c = c.map(|v| v + spot);
+            }
+            let before = sky.whole();
+            sky.take_stars();
+            let after = sky.whole();
+            assert!((0..3).all(|k| (after[k] / before[k] - 1.0).abs() < 1e-6), "{side}: {before:?} {after:?}");
+            let near: Vec<&Star> = sky.stars.iter().filter(|s| dot(s.toward, toward) > 0.9999).collect();
+            assert!(near.len() == sky.stars.len() && !near.is_empty() && near.len() < 4, "{side}: {} stars", near.len());
+            let of: f64 = near.iter().map(|s| luma(s.light)).sum();
+            assert!(luma(near[0].light) > 0.8 * of, "{side}: one star in pieces");
+            of
+        };
+        let whole = 0.6 * 2.0 * std::f64::consts::PI * 0.0025 * 0.0025;
+        for side in [256, 512, 1024] {
+            assert!((light(side) / whole - 1.0).abs() < 0.2, "{side}: {} of {whole}", light(side));
+        }
+    }
+
+    #[test]
+    fn a_sky_has_no_more_stars_than_a_pixel_can_look_through() {
+        let mut sky = dark(512);
+        // A star on every fifth texel each way: sixty thousand.
+        for (n, c) in sky.light.iter_mut().enumerate().filter(|(n, _)| n % 512 % 5 == 2 && n / 512 % 512 % 5 == 2) {
+            *c = [0.5 + (n % 97) as f32 / 97.0; 3];
+        }
+        let before = sky.whole();
+        sky.take_stars();
+        assert_eq!(sky.stars.len(), STARS_MOST);
+        let after = sky.whole();
+        assert!((0..3).all(|k| (after[k] / before[k] - 1.0).abs() < 1e-6), "{before:?} {after:?}");
+        assert_eq!(sky.add_faint_stars(3), 0, "the catalogue is full");
+        assert!(sky.light.iter().any(|c| c[0] > 0.4), "the rest are in the picture");
     }
 
     #[test]
@@ -595,10 +729,11 @@ mod tests {
     fn a_sky_halved_keeps_its_light() {
         let mut sky = dark(16);
         for (n, c) in sky.light.iter_mut().enumerate() {
-            *c = [(n % 7) as f64 / 7.0, (n % 5) as f64, 0.3];
+            *c = [(n % 7) as f32 / 7.0, (n % 5) as f32, 0.3];
         }
         let (a, b) = (sky.whole(), sky.halved().whole());
-        assert!((0..3).all(|k| (a[k] / b[k] - 1.0).abs() < 1e-9), "{a:?} {b:?}");
+        // To one step of a texel's 32 bits.
+        assert!((0..3).all(|k| (a[k] / b[k] - 1.0).abs() < 1e-7), "{a:?} {b:?}");
     }
 
     #[test]

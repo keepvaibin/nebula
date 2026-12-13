@@ -278,7 +278,16 @@ fn the_discs_section_is_one_form() {
     let side = std::env::var("PBR_SIDE").map_or(nebula_import::cook::sky_hdr::SIDE_MOST, |s| s.parse().unwrap());
     let tables = nebula_import::cook::census_invariants::shipped().unwrap();
     let disc = std::env::var("PBR_DISC").unwrap();
-    let (pack, streams, report) = cook(disc.as_ref(), &tables, side).unwrap();
+    let mut sums = Vec::new();
+    let began = std::time::Instant::now();
+    let (pack, report) = cook(disc.as_ref(), &tables, side, &mut |s| {
+        assert_eq!(sum(&s.bytes), s.sum);
+        std::fs::write(out.join(format!("{}.sky", s.name)), &s.bytes)?;
+        sums.push((s.name, s.bytes.len() as u64, s.sum));
+        Ok(())
+    })
+    .unwrap();
+    println!("cooked in {:.0} s", began.elapsed().as_secs_f64());
     let bytes = pack.to_bytes();
     assert_eq!(Pack::read(&bytes).unwrap(), pack);
     println!(
@@ -309,13 +318,10 @@ fn the_discs_section_is_one_form() {
         println!("{}: {:.3?}", s.name, s.sky);
     }
     std::fs::write(out.join("pbr.npbr"), &bytes).unwrap();
-    for (s, row) in streams.iter().zip(&pack.skies) {
-        assert_eq!((s.name.as_str(), s.bytes.len() as u64, sum(&s.bytes)), (row.name.as_str(), row.bytes, row.sum));
-        std::fs::write(out.join(format!("{}.sky", s.name)), &s.bytes).unwrap();
-    }
-    let (again, streams_again, _) = cook(disc.as_ref(), &tables, side).unwrap();
+    assert_eq!(sums, pack.skies.iter().map(|r| (r.name.clone(), r.bytes, r.sum)).collect::<Vec<_>>());
+    // The skies' sums are in the section: one form of it is one form of them.
+    let (again, _) = cook(disc.as_ref(), &tables, side, &mut |_| Ok(())).unwrap();
     assert!(again.to_bytes() == bytes, "cooked twice, one form");
-    assert!(streams.iter().zip(&streams_again).all(|(a, b)| a.bytes == b.bytes) && streams.len() == streams_again.len());
 }
 
 /// PBR_DISC, PBR_OUT: the fifteen rules over the whole disc. Prints each rule's counts and writes what it lists

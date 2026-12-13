@@ -24,6 +24,15 @@ pub(super) fn walk(disc: &Path, visit: &mut dyn FnMut(&str, Vec<u8>) -> Result<(
 /// Every model of the disc read once and given to `visit`, many at a time; what it makes comes back in the order of the
 /// files' names, the same on every run. A file that is no model is left out; one that cannot be read is an error.
 pub fn each_model<T: Send>(disc: &Path, visit: &(dyn Fn(&str, u64, &ModelIr) -> T + Sync)) -> Result<Vec<T>> {
+    each_model_of(&mut |each| walk(disc, each), visit)
+}
+
+/// The disc's files, by name and whole, each given to the visitor it is called with: a disc walked (`walk`), or the
+/// importer's own reader of one.
+pub type Files<'a> = dyn FnMut(&mut dyn FnMut(&str, Vec<u8>) -> Result<()>) -> Result<()> + 'a;
+
+/// each_model over any reader of the disc's files.
+pub(super) fn each_model_of<T: Send>(files: &mut Files, visit: &(dyn Fn(&str, u64, &ModelIr) -> T + Sync)) -> Result<Vec<T>> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let (send, take) = mpsc::sync_channel::<(String, Vec<u8>)>(threads * 4);
     let take = Mutex::new(take);
@@ -41,7 +50,7 @@ pub fn each_model<T: Send>(disc: &Path, visit: &(dyn Fn(&str, u64, &ModelIr) -> 
                 made.lock().unwrap().push((name, one));
             });
         }
-        let walked = walk(disc, &mut |name, bytes| {
+        let walked = files(&mut |name, bytes| {
             let table = model_ir::Source::of(&bytes) == model_ir::Source::Table;
             // C-13: the file's kind, by its ending.
             if table || name.to_ascii_lowercase().ends_with(".brk") || bytes.starts_with(b"RLYT") {
@@ -350,15 +359,17 @@ fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> V
 pub(super) fn stages(disc: &Path) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     walk(disc, &mut |name, _| {
-        let mut parts = name.trim_start_matches('/').split('/');
-        if let (Some(folder), Some(stage), Some(archive)) = (parts.next(), parts.next(), parts.next()) {
-            if folder.eq_ignore_ascii_case("StageData") && archive.eq_ignore_ascii_case(&format!("{stage}Scenario.arc")) {
-                out.insert(stage.to_string());
-            }
-        }
+        out.extend(stage_of(name));
         Ok(())
     })?;
     Ok(out)
+}
+
+/// The stage whose scenario table a file is.
+pub(super) fn stage_of(name: &str) -> Option<String> {
+    let mut parts = name.trim_start_matches('/').split('/');
+    let (folder, stage, archive) = (parts.next()?, parts.next()?, parts.next()?);
+    (folder.eq_ignore_ascii_case("StageData") && archive.eq_ignore_ascii_case(&format!("{stage}Scenario.arc"))).then(|| stage.to_string())
 }
 
 /// Reads the whole disc by the tables.

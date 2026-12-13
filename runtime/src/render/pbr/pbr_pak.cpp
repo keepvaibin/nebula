@@ -261,13 +261,10 @@ std::optional<std::uint32_t> PbrPak::map_of(std::uint64_t image, std::uint64_t p
 }
 
 SurfaceRecord PbrPak::resolved(std::uint32_t record, std::span<const std::uint32_t> slots) const {
-    SurfaceRecord out = records_[record];
-    for (int k = 11; k < 15; ++k) {
-        const std::uint32_t map = out.words[k] & kNoTexture;
-        const std::uint32_t slot = map < slots.size() ? slots[map] & kNoTexture : kNoTexture;
-        out.words[k] = (out.words[k] & ~kNoTexture) | slot;
-    }
-    return out;
+    const SurfaceRecord& cooked = records_[record];
+    const auto slot = [&](std::uint32_t map) { return map < slots.size() ? slots[map] & kNoTexture : kNoTexture; };
+    return with_maps(cooked, {slot(cooked.words[11] & kNoTexture), slot(cooked.words[12] & kNoTexture), slot(cooked.words[13] & kNoTexture),
+                              slot(cooked.words[14] & kNoTexture), slot(cooked.words[15] & kNoHeight)});
 }
 
 const PakStage* PbrPak::stage(std::string_view name) const {

@@ -126,6 +126,18 @@ void the_record_is_the_importers(const std::map<std::string, SurfaceRecord>& gol
            "every field: the maps");
     expect(s.height_slot == 42u && near(s.height_scale, 4.0f, 0.1f) && near(s.height_mid, 0.5f, 0.01f) && s.height_mode == HeightMode::Parallax,
            "every field: the height map");
+    // Its maps' numbers become slots: every other bit of it stays, and a height map past sixteen bits is none.
+    const SurfaceRecord placed = with_maps(pack_surface(s), {700u, kNoTexture, 900u, 1u, 43u});
+    const SurfaceNumbers p = unpack_surface(placed);
+    expect((p.texture[0] & kNoTexture) == 700u && (p.texture[1] & kNoTexture) == kNoTexture && (p.texture[2] & kNoTexture) == 900u &&
+               (p.texture[3] & kNoTexture) == 1u && p.height_slot == 43u,
+           "a record's maps in their slots");
+    std::uint32_t others = 0u;
+    for (int k = 0; k < 16; ++k) {
+        others |= (placed.words[k] ^ pack_surface(s).words[k]) & ~(k >= 11 && k < 15 ? kNoTexture : k == 15 ? kNoHeight : 0u);
+    }
+    expect(others == 0u, "and no other bit of it");
+    expect(unpack_surface(with_maps(placed, {0u, 0u, 0u, 0u, 0x10005u})).height_slot == kNoHeight, "a height map past its bits is none");
 }
 
 // V-14, C-15.
