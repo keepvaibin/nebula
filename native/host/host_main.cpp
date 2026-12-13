@@ -354,11 +354,10 @@ char gCrashActivityFile[512];
 char gCrashModRead[640];
 char gCrashPlugin[128];
 
+// On the failing thread: what it knows, into fixed buffers. The pads' rumble is stopped by the report's writer
+// (report_crash_facts), not here: its HID writes take locks the failing thread may hold (ST3).
 void gather_crash_facts(galaxy::crash::Facts::Kind kind, const char* text, bool in_game = false,
                         bool stack_overflow = false) noexcept {
-#if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
-    galaxy::host::stop_all_rumble();
-#endif
     // While mods change the game: the crash record for the next start (mod_crash.h). The mod is named after, when it
     // can be (note_crash_plugin).
     galaxy::mod_crash::write(nullptr);
@@ -441,9 +440,133 @@ void flush_progress_bounded(unsigned wait_ms) {
 }
 #endif
 
+#if defined(_WIN32)
+// The crash folder in a fixed buffer, taken when the reporter starts (crash_folder() makes its path on the heap, which
+// the thread that failed may hold the lock of).
+wchar_t gCrashFolder[galaxy::crash::kCrashPathChars];
+LONG gCrashFiles = 0;  // the reports this process wrote with no dump beside them: each name carries its count
+
+const wchar_t* crash_folder_fixed() {
+    if (gCrashFolder[0] == L'\0') {
+        std::size_t at = 0;
+        if (!galaxy::crash::append_whole(gCrashFolder, std::size(gCrashFolder), &at, crash_folder().wstring().c_str())) {
+            gCrashFolder[0] = L'\0';
+        }
+    }
+    return gCrashFolder;
+}
+
+// The file name in `path` (after its last separator).
+const wchar_t* file_name_of(const wchar_t* path) {
+    const wchar_t* name = path;
+    for (const wchar_t* at = path; *at != L'\0'; ++at) {
+        if (*at == L'\\' || *at == L'/') name = at + 1;
+    }
+    return name;
+}
+
+// `folder` and every folder above it made, one level at a time, with no heap.
+void make_folders(const wchar_t* folder) {
+    wchar_t part[galaxy::crash::kCrashPathChars];
+    std::size_t at = 0;
+    if (!galaxy::crash::append_whole(part, std::size(part), &at, folder)) return;
+    for (std::size_t i = 3; i < at; ++i) {  // past "C:\"
+        if (part[i] == L'\\' || part[i] == L'/') {
+            const wchar_t kept = part[i];
+            part[i] = L'\0';
+            (void)CreateDirectoryW(part, nullptr);
+            part[i] = kept;
+        }
+    }
+    (void)CreateDirectoryW(part, nullptr);
+}
+
 // gCrashFacts as a report: its code logged, its text written beside `dump` (or as nebula-<time>.txt in the crash
-// folder) and, for the player, shown by a new instance of this executable (this process may be what failed; it ends
-// right after). The SDL hosts show it in a message box here.
+// folder) and, for the player and when `show` asks, shown by a new instance of this executable (this process may be
+// what failed; it ends right after). From the crash writer's thread, in fixed buffers: no heap but log_line's (ST3).
+// The rumble is stopped here, off the thread that failed.
+void report_crash_facts(const wchar_t* dump, bool show = true) {
+#if defined(NEBULA_HOST_RENDERER)
+    galaxy::host::stop_all_rumble();
+#endif
+    const galaxy::crash::Report report = galaxy::crash::classify(gCrashFacts);
+    char line[galaxy::crash::kCrashPathChars * 3u + 32u];
+    std::snprintf(line, sizeof(line), "%s %s", report.code, report.title);
+    log_line("crash:", line);
+    static char dump_name[galaxy::crash::kCrashPathChars * 3u];
+    dump_name[0] = '\0';
+    if (dump != nullptr) (void)galaxy::crash::utf8_of_wide(file_name_of(dump), dump_name, sizeof(dump_name));
+    static char technical[1600 + sizeof(dump_name)];
+    std::snprintf(technical, sizeof(technical), "%s%s%s%s%s", gCrashText,
+                  gCrashFacts.last_mod_read.empty() ? "" : "\nLast file read from a mod: ", gCrashModRead,
+                  dump == nullptr ? "" : "\nDump: ", dump_name);
+    static char text[8192];
+    const std::size_t length = galaxy::crash::format_report(report, technical, text, sizeof(text));
+    // The report's file: the dump's name with .txt, or a name of its own in the crash folder.
+    static wchar_t file[galaxy::crash::kCrashPathChars];
+    std::size_t at = 0;
+    bool named = false;
+    if (dump != nullptr) {
+        named = galaxy::crash::append_whole(file, std::size(file), &at, dump);
+        wchar_t* dot = nullptr;
+        for (wchar_t* c = const_cast<wchar_t*>(file_name_of(file)); *c != L'\0'; ++c) {
+            if (*c == L'.') dot = c;
+        }
+        if (dot == nullptr) dot = file + at;
+        named = named && static_cast<std::size_t>(dot - file) + 5u <= std::size(file);
+        if (named) std::wmemcpy(dot, L".txt", 5u);
+    } else {
+        const wchar_t* folder = crash_folder_fixed();
+        make_folders(folder);
+        SYSTEMTIME now;
+        GetLocalTime(&now);
+        const galaxy::crash::DumpStamp stamp{now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds};
+        wchar_t name[96];
+        named = folder[0] != L'\0' &&
+                galaxy::crash::dump_file_name(name, std::size(name), L"nebula", stamp, GetCurrentProcessId(),
+                                              static_cast<unsigned>(InterlockedIncrement(&gCrashFiles)), L".txt") &&
+                galaxy::crash::append_whole(file, std::size(file), &at, folder) &&
+                galaxy::crash::append_whole(file, std::size(file), &at, L"\\") &&
+                galaxy::crash::append_whole(file, std::size(file), &at, name);
+    }
+    if (!named) {
+        log_line("crash:", "no report file: its path is longer than the report's room");
+        return;
+    }
+    const HANDLE out = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        const BOOL wrote = WriteFile(out, text, static_cast<DWORD>(length), &written, nullptr);
+        CloseHandle(out);
+        static char report_name[galaxy::crash::kCrashPathChars * 3u];
+        (void)galaxy::crash::utf8_of_wide(file_name_of(file), report_name, sizeof(report_name));
+        std::snprintf(line, sizeof(line), "%s %s", wrote != FALSE && written == length ? "report" : "report cut short:", report_name);
+        log_line("crash:", line);
+    }
+    if (!show || !crash_dialog_wanted()) return;
+#if defined(NEBULA_HOST_RENDERER)
+    static wchar_t exe[galaxy::crash::kCrashPathChars];
+    const DWORD exe_length = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+    static wchar_t command[galaxy::crash::kCrashPathChars * 2u + 32u];
+    std::size_t used = 0;
+    if (exe_length != 0u && exe_length < std::size(exe) && galaxy::crash::append_whole(command, std::size(command), &used, L"\"") &&
+        galaxy::crash::append_whole(command, std::size(command), &used, exe) &&
+        galaxy::crash::append_whole(command, std::size(command), &used, L"\" --crash-report \"") &&
+        galaxy::crash::append_whole(command, std::size(command), &used, file) &&
+        galaxy::crash::append_whole(command, std::size(command), &used, L"\"")) {
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (CreateProcessW(exe, command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+    }
+#endif
+}
+#else
+// gCrashFacts as a report: its code logged, its text written beside `dump` (or as nebula-<time>.txt in the crash
+// folder) and, for the player, shown in a message box here (the SDL hosts).
 void report_crash_facts(const fs::path& dump) {
     const galaxy::crash::Report report = galaxy::crash::classify(gCrashFacts);
     char line[160];
@@ -474,23 +597,14 @@ void report_crash_facts(const fs::path& dump) {
         log_line("crash:", line);
     }
     if (!crash_dialog_wanted()) return;
-#if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
-    const std::wstring exe = ::galaxy::windows::executable_path();
-    std::wstring command = L"\"" + exe + L"\" --crash-report \"" + file.wstring() + L"\"";
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    if (!exe.empty() && CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-#elif defined(NEBULA_HOST_SDL)
+#if defined(NEBULA_HOST_SDL)
     const std::string_view shown(text, length);
     const std::size_t technical_at = shown.find("\nTechnical details:");
     const std::string message(shown.substr(0, technical_at));
     galaxy::sdl::show_fatal(message.c_str());
 #endif
 }
+#endif
 
 // What the game thread is inside on the host's side when it can wait there: named in the log when a start stops (the main
 // loop's start watch), and by its own line when it took a second or more. A length of time only, so steady_clock.
@@ -973,6 +1087,7 @@ bool open_pak(const fs::path& path) {
 void name_thread(const wchar_t* name) {
     galaxy::signal_stack::enter();
 #if defined(_WIN32)
+    (void)galaxy::host::set_thread_stack_guarantee();  // ST4: room for its own stack overflow's report
     ::galaxy::win::set_thread_description(GetCurrentThread(), name);
 #else
     char narrow[16];
@@ -1645,9 +1760,68 @@ void report_thread_cpu(double tsc_hz) {
 }
 #endif
 
-std::string gSceneStage;
+// The stage the game reports (svc_game_stage): the game thread's own copy, and the one any thread reads with no lock
+// and no heap, the crash handler's (ST12).
+std::string gSceneStage;  // the game thread's only
+galaxy::crash::SharedText gCrashStage;
 
 #if defined(_WIN32)
+// The lines the failing thread has to say, kept in a fixed buffer for the crash writer to log (log_line takes the heap,
+// whose lock the failing thread may hold). Written only by the thread that won gCrashing, before it hands over.
+char gCrashNotes[4096];
+std::size_t gCrashNotesUsed = 0;
+std::atomic<bool> gCrashNotesLogged{false};
+// A second fault while the first is written: its code and thread, said by the writer.
+std::atomic<DWORD> gCrashSecondCode{0};
+std::atomic<DWORD> gCrashSecondThread{0};
+
+void crash_note(const char* tag, const char* text) noexcept {
+    for (const char* part : {tag, " ", text}) {
+        for (; *part != '\0' && gCrashNotesUsed + 2u < sizeof(gCrashNotes); ++part) gCrashNotes[gCrashNotesUsed++] = *part;
+    }
+    gCrashNotes[gCrashNotesUsed++] = '\n';
+    gCrashNotes[gCrashNotesUsed] = '\0';
+}
+
+// The noted lines, logged once, on the writer's thread (or, with no writer, the failing thread's own as a last resort).
+void log_crash_notes() {
+    if (gCrashNotesLogged.exchange(true)) return;
+    if (const DWORD second = gCrashSecondThread.load(std::memory_order_acquire); second != 0u) {
+        char text[96];
+        std::snprintf(text, sizeof(text), "another fault 0x%08lX (thread %lu) waits for the dump",
+                      gCrashSecondCode.load(std::memory_order_relaxed), second);
+        log_line("crash:", text);
+    }
+    char line[sizeof(gCrashNotes)];
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < gCrashNotesUsed; ++i) {
+        if (gCrashNotes[i] != '\n') continue;
+        const std::size_t length = i - start;
+        std::memcpy(line, gCrashNotes + start, length);
+        line[length] = '\0';
+        // "crash: stage <name>", "crash: guard: <text>" and "crash: <text>": the tag ends at the space after its last colon.
+        char* space = std::strchr(line, ' ');
+        if (space != nullptr && std::strncmp(line, "crash: stage ", 13u) == 0) space = line + 12;
+        if (space != nullptr && std::strncmp(line, "crash: guard: ", 14u) == 0) space = line + 13;
+        if (space != nullptr) {
+            *space = '\0';
+            log_line(line, space + 1);
+        }
+        start = i + 1u;
+    }
+}
+
+// Who the dumps are for (galaxy::crash::DumpPolicy), set when the reporter starts.
+galaxy::crash::DumpPolicy gDumpPolicy;
+// MINIDUMP_TYPE bits every dump has: the threads, their stacks and what they point at; a region that cannot be read
+// is left out, not the end of the dump (without it a wide dump stopped at ERROR_PARTIAL_COPY with no module list,
+// p0479 kit-replay).
+constexpr unsigned kBaseDump = MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo | MiniDumpIgnoreInaccessibleMemory;
+unsigned dump_type_for(bool foreign) {
+    return galaxy::crash::dump_type(kBaseDump, MiniDumpWithPrivateReadWriteMemory | MiniDumpWithHandleData, MiniDumpFilterModulePaths,
+                                    foreign, gDumpPolicy);
+}
+
 // Crash reports. A fatal exception in the game module or the host, or the game's own fatal call, writes a minidump and
 // the report (report_crash_facts) to the crash folder from a thread kept for it (the failing thread's stack may be what
 // failed), logs where it happened and the game's threads, and ends the process.
@@ -1666,7 +1840,7 @@ bool gCrashForeign = false;
 constexpr DWORD kHeapCorruption = 0xC0000374u;  // STATUS_HEAP_CORRUPTION (ntstatus.h, which windows.h leaves out)
 
 // After the dump: the report beside it, the progress written, the crashed thread let go, and the process ended.
-[[noreturn]] void finish_crash_report(const fs::path& dump) {
+[[noreturn]] void finish_crash_report(const wchar_t* dump) {
     report_crash_facts(dump);
 #if defined(NEBULA_HOST_RENDERER)
     flush_progress_bounded(1500u);
@@ -1681,28 +1855,29 @@ constexpr DWORD kHeapCorruption = 0xC0000374u;  // STATUS_HEAP_CORRUPTION (ntsta
 }
 
 void crash_writer() {
+    galaxy::host::name_current_thread(L"Nebula Crash Writer");
     gCrashWriterThread.store(GetCurrentThreadId());
     for (;;) {
         WaitForSingleObject(gCrashRequest, INFINITE);
         // Stacks and what they point at (the module's data segments would add its half-gigabyte image window); for a
-        // fault outside our code, the private memory and the handles as well. A region that cannot be read (freed or
-        // made inaccessible while the dump is written) is left out, not the end of the dump: without it a wide dump
-        // stopped at ERROR_PARTIAL_COPY with no module list (p0479 kit-replay).
-        const unsigned dump_type = MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo | MiniDumpIgnoreInaccessibleMemory |
-                                   (gCrashForeign ? MiniDumpWithPrivateReadWriteMemory | MiniDumpWithHandleData : 0u);
-        // The watcher writes the dump from outside (crash_watch.h), asked with no heap and no lock of this process.
-        static wchar_t watched[1024];
+        // fault outside our code, the private memory and the handles as well where the policy allows (dump_type_for).
+        const unsigned dump_type = dump_type_for(gCrashForeign);
+        // The watcher writes the dump from outside (crash_watch.h), asked with no heap and no lock of this process. The
+        // dump first: what follows may meet a lock the failing thread holds.
+        static wchar_t watched[galaxy::crash::kCrashPathChars];
         DWORD watch_error = 0;
         DWORD watch_snapshot = 0;
         const galaxy::crash_watch::Result watch = galaxy::crash_watch::write_dump(
-            gCrashThread, gCrashInfo, dump_type, watched, sizeof(watched) / sizeof(watched[0]), &watch_error, &watch_snapshot, 30000u);
+            gCrashThread, gCrashInfo, dump_type, watched, std::size(watched), &watch_error, &watch_snapshot, 30000u);
+        log_crash_notes();
+        char text[galaxy::crash::kCrashPathChars * 3u + 64u];
+        static char name[galaxy::crash::kCrashPathChars * 3u];
         if (watch != galaxy::crash_watch::Result::kNoWatcher) {
-            const fs::path path(watched);
-            char text[MAX_PATH + 64];
+            (void)galaxy::crash::utf8_of_wide(file_name_of(watched), name, sizeof(name));
             if (watch == galaxy::crash_watch::Result::kWritten) {
-                std::snprintf(text, sizeof(text), "minidump %ls", path.filename().c_str());
+                std::snprintf(text, sizeof(text), "minidump %s", name);
             } else {
-                std::snprintf(text, sizeof(text), "minidump failed (0x%08lX): %ls", watch_error, path.filename().c_str());
+                std::snprintf(text, sizeof(text), "minidump failed (0x%08lX): %s", watch_error, name);
             }
             log_line("crash:", text);
             // How it was read: a snapshot (the process held still), or the live process and why no snapshot.
@@ -1712,41 +1887,51 @@ void crash_writer() {
                 std::snprintf(text, sizeof(text), "the dump read the live process: no snapshot (0x%08lX)", watch_snapshot);
             }
             log_line("crash:", text);
-            finish_crash_report(path);
+            finish_crash_report(watch == galaxy::crash_watch::Result::kWritten ? watched : nullptr);
         }
-        const fs::path folder = crash_folder();
-        std::error_code ignored;
-        fs::create_directories(folder, ignored);
+        // No watcher (it could not start): written here, which can stop on a lock a suspended thread holds. The path in
+        // fixed buffers: the folder, then the kind, the time to the millisecond, the process and a count.
+        static wchar_t path[galaxy::crash::kCrashPathChars];
+        const wchar_t* folder = crash_folder_fixed();
+        make_folders(folder);
         SYSTEMTIME now;
         GetLocalTime(&now);
-        // The file name is fixed width (a date, a time and a process id); the folder is any length.
-        wchar_t dump_name[64];
-        std::swprintf(dump_name, sizeof(dump_name) / sizeof(dump_name[0]), L"nebula-native-%04u%02u%02u-%02u%02u%02u-%lu.dmp", now.wYear,
-                      now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, GetCurrentProcessId());
-        const std::wstring path = (folder / dump_name).wstring();
+        const galaxy::crash::DumpStamp stamp{now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds};
+        wchar_t dump_name[96];
+        std::size_t at = 0;
+        if (folder[0] == L'\0' ||
+            !galaxy::crash::dump_file_name(dump_name, std::size(dump_name), L"nebula-native", stamp, GetCurrentProcessId(),
+                                           static_cast<unsigned>(InterlockedIncrement(&gCrashFiles)), L".dmp") ||
+            !galaxy::crash::append_whole(path, std::size(path), &at, folder) ||
+            !galaxy::crash::append_whole(path, std::size(path), &at, L"\\") ||
+            !galaxy::crash::append_whole(path, std::size(path), &at, dump_name)) {
+            log_line("crash:", "no minidump: the crash folder's path is longer than the dump's room");
+            finish_crash_report(nullptr);
+        }
         const HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
         const auto write = dbghelp != nullptr
                                ? reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"))
                                : nullptr;
-        const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        BOOL ok = FALSE;
         if (write != nullptr && file != INVALID_HANDLE_VALUE) {
-            // No watcher (it could not start): written here, which can stop on a lock a suspended thread holds.
             MINIDUMP_EXCEPTION_INFORMATION exception{gCrashThread, gCrashInfo, FALSE};
-            const BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, static_cast<MINIDUMP_TYPE>(dump_type),
-                                  gCrashInfo != nullptr ? &exception : nullptr, nullptr, nullptr);
-            char text[MAX_PATH + 32];
-            std::snprintf(text, sizeof(text), "%s %ls", ok ? "minidump" : "minidump failed:", fs::path(path).filename().c_str());
+            ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, static_cast<MINIDUMP_TYPE>(dump_type),
+                       gCrashInfo != nullptr ? &exception : nullptr, nullptr, nullptr);
+            (void)galaxy::crash::utf8_of_wide(dump_name, name, sizeof(name));
+            std::snprintf(text, sizeof(text), "%s %s", ok ? "minidump" : "minidump failed:", name);
             log_line("crash:", text);
         }
         if (file != INVALID_HANDLE_VALUE) {
             CloseHandle(file);
         }
-        finish_crash_report(fs::path(path));
+        finish_crash_report(ok ? path : nullptr);
     }
 }
 
 void report_crash(EXCEPTION_POINTERS* info) {
     if (gCrashRequest == nullptr) {
+        log_crash_notes();  // no writer thread: said here, the last resort
         return;
     }
     gCrashInfo = info;
@@ -1803,7 +1988,7 @@ __declspec(noinline) const char* plugin_in_fault(const EXCEPTION_POINTERS* info,
 void note_crash_plugin(const EXCEPTION_POINTERS* info) noexcept {
     // A fault the guard saw in a mod's code and did not resume: its sentence, and the mod is the guard's.
     if (const char* guard = galaxy::luma_guard::note_text(info->ExceptionRecord->ExceptionAddress)) {
-        log_line("crash: guard:", guard);
+        crash_note("crash: guard:", guard);
         std::snprintf(gCrashPlugin, sizeof(gCrashPlugin), "%s", galaxy::luma_guard::note_mod());
         gCrashFacts.plugin_mod = gCrashPlugin;
         gCrashFacts.in_plugin = true;
@@ -1818,7 +2003,7 @@ void note_crash_plugin(const EXCEPTION_POINTERS* info) noexcept {
         galaxy::mod_crash::write(gCrashPlugin);
         char line[192];
         std::snprintf(line, sizeof(line), in_plugin ? "in the code of the mod %s" : "in a call the code of the mod %s made", gCrashPlugin);
-        log_line("crash:", line);
+        crash_note("crash:", line);
     }
 }
 
@@ -1826,20 +2011,24 @@ void note_crash_plugin(const EXCEPTION_POINTERS* info) noexcept {
 [[noreturn]] __declspec(noinline) void report_fatal_exception(EXCEPTION_POINTERS* info, HMODULE owner) {
     const DWORD code = info->ExceptionRecord->ExceptionCode;
     const void* address = info->ExceptionRecord->ExceptionAddress;
-    wchar_t name[MAX_PATH] = {};
-    GetModuleFileNameW(owner, name, MAX_PATH);
+    // Fixed buffers only from here to the hand-over: this thread may hold the heap's lock (ST3).
+    wchar_t name[MAX_PATH] = L"?";
+    if (owner != nullptr) GetModuleFileNameW(owner, name, MAX_PATH);
     char text[MAX_PATH + 160];
-    std::snprintf(text, sizeof(text), "exception 0x%08lX at %ls+0x%llx (thread %lu), address 0x%llx", code,
-                  fs::path(name).filename().c_str(),
+    std::snprintf(text, sizeof(text), "exception 0x%08lX at %ls+0x%llx (thread %lu), address 0x%llx", code, file_name_of(name),
                   static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(address) - reinterpret_cast<uintptr_t>(owner)),
                   GetCurrentThreadId(),
                   static_cast<unsigned long long>(info->ExceptionRecord->NumberParameters >= 2
                                                       ? info->ExceptionRecord->ExceptionInformation[1]
                                                       : 0));
-    log_line("crash:", text);
-    log_line("crash: stage", gSceneStage.c_str());
+    crash_note("crash:", text);
+    char stage[galaxy::crash::SharedText::kSize];
+    (void)gCrashStage.read(stage, sizeof(stage));  // empty when the game thread stopped mid-write
+    crash_note("crash: stage", stage);
     gather_crash_facts(galaxy::crash::Facts::Kind::Fault, text, owner == static_cast<HMODULE>(gModule.module),
                        code == EXCEPTION_STACK_OVERFLOW);
+    gCrashFacts.game_data_unreadable = code == EXCEPTION_IN_PAGE_ERROR && info->ExceptionRecord->NumberParameters >= 2 &&
+                                       galaxy::assets::in_store_view(info->ExceptionRecord->ExceptionInformation[1]);
     note_crash_plugin(info);
     report_crash(info);
     galaxy::whole_lines::flush(1000u);
@@ -1947,12 +2136,17 @@ LONG CALLBACK crash_handler(EXCEPTION_POINTERS* info) {
         code != EXCEPTION_IN_PAGE_ERROR) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    // Only faults in the game module or this executable: drivers and system libraries handle their own.
+    // Only faults in the game module or this executable: drivers and system libraries handle their own. ST8: an in-page
+    // error in a view of the game content's file is the drive's, whichever code touched it (the C runtime's copy, a
+    // driver uploading a texture from the view): reported here as the content unreadable.
     HMODULE owner = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            static_cast<LPCWSTR>(info->ExceptionRecord->ExceptionAddress), &owner) ||
-        (owner != GetModuleHandleW(nullptr) && owner != static_cast<HMODULE>(gModule.module) &&
-         galaxy::mods::plugin_at(info->ExceptionRecord->ExceptionAddress) == nullptr)) {
+    const bool found_owner = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                                static_cast<LPCWSTR>(info->ExceptionRecord->ExceptionAddress), &owner) != FALSE;
+    const bool store_unreadable = code == EXCEPTION_IN_PAGE_ERROR && info->ExceptionRecord->NumberParameters >= 2 &&
+                                  galaxy::assets::in_store_view(info->ExceptionRecord->ExceptionInformation[1]);
+    if (!store_unreadable &&
+        (!found_owner || (owner != GetModuleHandleW(nullptr) && owner != static_cast<HMODULE>(gModule.module) &&
+                          galaxy::mods::plugin_at(info->ExceptionRecord->ExceptionAddress) == nullptr))) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     if (gCrashing.exchange(1) != 0) {
@@ -1964,20 +2158,20 @@ LONG CALLBACK crash_handler(EXCEPTION_POINTERS* info) {
 // abort(), which std::terminate calls for an uncaught C++ exception: no exception filter sees it. Logs what was
 // thrown, when that is why, and writes the dump from the aborting thread's context.
 void abort_handler(int) {
+    static char what[640];
     const char* text = "abort";
-    std::string what;
     if (const std::exception_ptr active = std::current_exception()) {
         try {
             std::rethrow_exception(active);
         } catch (const std::exception& error) {
-            what = std::string("uncaught exception: ") + error.what();
-            text = what.c_str();
+            std::snprintf(what, sizeof(what), "uncaught exception: %s", error.what());
+            text = what;
         } catch (...) {
             text = "uncaught exception of unknown type";
         }
     }
-    log_line("crash:", text);
     if (gCrashing.exchange(1) == 0) {
+        crash_note("crash:", text);
         gather_crash_facts(galaxy::crash::Facts::Kind::Abort, text);
         CONTEXT context{};
         RtlCaptureContext(&context);
@@ -1986,6 +2180,8 @@ void abort_handler(int) {
         record.ExceptionAddress = _ReturnAddress();
         EXCEPTION_POINTERS pointers{&record, &context};
         report_crash(&pointers);
+    } else {
+        log_line("crash:", text);  // another crash is being written: this one is only said
     }
     galaxy::whole_lines::flush(1000u);
     TerminateProcess(GetCurrentProcess(), 3);
@@ -2001,10 +2197,9 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
         // after them), so the first fault's dump is whole. Passed on, the system would end the process mid-write (an
         // empty dump). The writer's own fault is passed on: nothing would be left to wait for.
         if (GetCurrentThreadId() != gCrashWriterThread.load() && gCrashDone != nullptr) {
-            char line[96];
-            std::snprintf(line, sizeof(line), "another fault 0x%08lX (thread %lu) waits for the dump",
-                          info->ExceptionRecord->ExceptionCode, GetCurrentThreadId());
-            log_line("crash:", line);
+            // Said by the writer (log_crash_notes): this thread too may hold the heap's lock.
+            gCrashSecondCode.store(info->ExceptionRecord->ExceptionCode, std::memory_order_relaxed);
+            gCrashSecondThread.store(GetCurrentThreadId(), std::memory_order_release);
             WaitForSingleObject(gCrashDone, 60000);
             Sleep(INFINITE);
         }
@@ -2039,10 +2234,13 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
     }
     char line[640];
     std::snprintf(line, sizeof(line), "%s (thread %lu)", text, GetCurrentThreadId());
-    log_line("crash:", line);
+    crash_note("crash:", line);
     gather_crash_facts(cpp ? galaxy::crash::Facts::Kind::Exception : galaxy::crash::Facts::Kind::Fault, line,
                        !cpp && owner != nullptr && owner == static_cast<HMODULE>(gModule.module),
                        info->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW);
+    gCrashFacts.game_data_unreadable = info->ExceptionRecord->ExceptionCode == EXCEPTION_IN_PAGE_ERROR &&
+                                       info->ExceptionRecord->NumberParameters >= 2 &&
+                                       galaxy::assets::in_store_view(info->ExceptionRecord->ExceptionInformation[1]);
     if (!cpp) {
         note_crash_plugin(info);
     }
@@ -2108,7 +2306,34 @@ int show_crash_report_dialog() {
 }
 #endif
 
+// ST1: the player is asked, on a thread of its own (the loop that found the stall goes on watching), whether to start
+// again. Yes: the loop ends the game with a new start (finish_and_exit(true), whose waits are each bounded).
+std::atomic<bool> gHangRestart{false};
+void hang_offer() {
+#if defined(NEBULA_HOST_RENDERER)
+    std::thread([] {
+        const std::string language = crash_dialog_language();
+        const std::wstring text = wide_of(galaxy::crash::translated(
+            "NEB-N05: The game has shown no new picture for 10 seconds.\n\nStart it again? Your progress up to the last save is kept. The report is in the crash folder.",
+            language));
+        const std::wstring caption = wide_of(galaxy::crash::translated("Nebula stopped responding", language));
+        if (MessageBoxW(nullptr, text.c_str(), caption.c_str(), MB_ICONWARNING | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST) == IDYES) {
+            gHangRestart.store(true, std::memory_order_release);
+        }
+    }).detach();
+#endif
+}
+
 void install_crash_reporter() {
+    // The crash folder in a fixed buffer now, and who the dumps are for: the crash path makes no path on the heap.
+    (void)crash_folder_fixed();
+    gDumpPolicy.test_run = !::galaxy::launch_args().extensions.empty();
+    std::error_code missing;
+    gDumpPolicy.opted_in = fs::exists(crash_folder() / "full-dumps.txt", missing);
+    if (gDumpPolicy.opted_in) {
+        log_line("crash:", "full dumps: the player asked for them (full-dumps.txt in the crash folder)");
+    }
+    (void)galaxy::host::set_thread_stack_guarantee();  // ST4: the main thread's own (the reporter starts on it)
     gCrashRequest = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     gCrashDone = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 #if defined(NEBULA_HOST_RENDERER)
@@ -2552,6 +2777,7 @@ void submit_frame(bool present, bool black, bool list_shows = false) {
 void svc_game_stage(void*, const char* name) {
     if (name != nullptr && gSceneStage != name) {
         gSceneStage = name;
+        gCrashStage.write(gSceneStage);  // the crash handler's copy, read whole from any thread
 #if defined(NEBULA_HOST_RENDERER)
         galaxy::render::rt::note_rt_stage(name);  // the tracer's row for the stage (render/core/rt_stages.h)
 #endif
@@ -5649,17 +5875,16 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #if defined(_WIN32)
         // The render thread did not answer: every thread's stack, as the stall watch writes them, so the call that
         // held it is named (ledger P-322).
-        static wchar_t held[1024];
+        static wchar_t held[galaxy::crash::kCrashPathChars];
         DWORD held_error = 0;
         DWORD held_snapshot = 0;
         const galaxy::crash_watch::Result written = galaxy::crash_watch::write_dump(
-            GetCurrentThreadId(), nullptr,
-            MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo | MiniDumpIgnoreInaccessibleMemory, held,
-            sizeof(held) / sizeof(held[0]), &held_error, &held_snapshot, 30000u, L"nebula-hang");
+            GetCurrentThreadId(), nullptr, dump_type_for(false), held, std::size(held), &held_error, &held_snapshot, 30000u,
+            L"nebula-hang");
         char text[MAX_PATH + 160];
         std::snprintf(text, sizeof(text), "the render thread held at exit: %s %ls (0x%08lX, snapshot 0x%08lX)",
                       written == galaxy::crash_watch::Result::kWritten ? "every thread's stack in" : "no dump",
-                      fs::path(held).filename().c_str(), held_error, held_snapshot);
+                      file_name_of(held), held_error, held_snapshot);
         log_line("host:", text);
 #endif
     }
@@ -8081,15 +8306,18 @@ int main(int argc, char** argv) {
     uint32_t reported = 0;
     auto next_report = Clock::now() + std::chrono::seconds(1);
 #if defined(_WIN32)
-    // A test run's stall: the game made no frame for kStall while in sight. Once per run, every thread's stack is
-    // dumped from outside (crash_watch, nebula-hang-*.dmp beside the crash dumps), for d/tools/read_dump.py; the run
-    // goes on, and the runner fails it for the stall. Test runs only (an extension loaded): a player's long stop (a
-    // debugger, a sleeping laptop) is not a fault worth a file.
+    // A stall (ST1): the game made no frame for kStall while in sight. Once per run, every thread's stack is dumped
+    // from outside (crash_watch, nebula-hang-*.dmp beside the crash dumps), for d/tools/read_dump.py, with a report
+    // (NEB-N05) beside it. A test run goes on, and the runner fails it for the stall; a player is offered a new start
+    // (hang_offer). Not a stall: a debugger attached, a laptop asleep (this loop itself stopped for the time), a
+    // minimised window, a graphics device being made again.
     constexpr auto kStall = std::chrono::seconds(10);
     // A new graphics device after a loss is no stall while it is being made (a loaded PC's driver can take seconds,
     // N-1072), for up to kRebuild: a driver call that never returns is still one.
     constexpr auto kRebuild = std::chrono::seconds(60);
-    const bool watch_stalls = !::galaxy::launch_args().extensions.empty();
+    // This loop ticks each second: a gap this long between two ticks is the machine asleep, not the game stalled.
+    constexpr auto kAsleep = std::chrono::seconds(3);
+    auto last_tick = Clock::now();
     uint32_t stall_frames = 0;
     auto stall_since = Clock::now();
     auto rebuild_since = Clock::time_point{};
@@ -8247,25 +8475,42 @@ int main(int argc, char** argv) {
         } else if (rebuild_since == Clock::time_point{}) {
             rebuild_since = Clock::now();
         }
-        if (frames != stall_frames || frames == 0u || gSuspended || (rebuilding && Clock::now() - rebuild_since < kRebuild)) {
+        const auto tick = Clock::now();
+        const bool slept = tick - last_tick >= kAsleep;
+        last_tick = tick;
+        if (frames != stall_frames || frames == 0u || gSuspended || slept || IsDebuggerPresent() ||
+            (rebuilding && tick - rebuild_since < kRebuild)) {
             stall_frames = frames;
-            stall_since = Clock::now();
-        } else if (watch_stalls && !stall_dumped && gCrashing.load() == 0 && Clock::now() - stall_since >= kStall) {
+            stall_since = tick;
+        } else if (!stall_dumped && gCrashing.load() == 0 && tick - stall_since >= kStall) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
-            static wchar_t hang[1024];
+            static wchar_t hang[galaxy::crash::kCrashPathChars];
             DWORD hang_error = 0;
             DWORD hang_snapshot = 0;
             const galaxy::crash_watch::Result written = galaxy::crash_watch::write_dump(
-                GetCurrentThreadId(), nullptr,
-                MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo | MiniDumpIgnoreInaccessibleMemory, hang,
-                sizeof(hang) / sizeof(hang[0]), &hang_error, &hang_snapshot, 30000u, L"nebula-hang");
+                GetCurrentThreadId(), nullptr, dump_type_for(false), hang, std::size(hang), &hang_error, &hang_snapshot, 30000u,
+                L"nebula-hang");
             char text[MAX_PATH + 160];
             std::snprintf(text, sizeof(text), "the game made no frame for %lld s at frame %u: %s %ls (0x%08lX, snapshot 0x%08lX)",
                           static_cast<long long>(kStall.count()), frames,
                           written == galaxy::crash_watch::Result::kWritten ? "every thread's stack in" : "no stall dump",
-                          fs::path(hang).filename().c_str(), hang_error, hang_snapshot);
+                          file_name_of(hang), hang_error, hang_snapshot);
             log_line("host:", text);
+            const char* const inside = gHostWait.load(std::memory_order_acquire);
+            char facts[384];
+            std::snprintf(facts, sizeof(facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
+                          static_cast<long long>(kStall.count()), frames,
+                          inside != nullptr ? inside : "the game's own code, or a wait not named here");
+            if (gCrashing.load() == 0) {
+                gather_crash_facts(galaxy::crash::Facts::Kind::Hang, facts);
+                report_crash_facts(written == galaxy::crash_watch::Result::kWritten ? hang : nullptr, false);
+            }
+            if (crash_dialog_wanted()) hang_offer();
+        }
+        if (gHangRestart.load(std::memory_order_acquire)) {
+            log_line("host:", "the player chose to start again after the stall");
+            finish_and_exit(true);
         }
 #endif
 #if defined(NEBULA_HOST_RENDERER)

@@ -5,7 +5,9 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/render/mtl/command_buffer_failure.h"
 
+#include <atomic>
 #include <cstring>
+#include <cwchar>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -55,7 +57,118 @@ void allocation_failures() {
     expect(code_of(facts) == "NEB-G01", "a device loss that could not be borne is reported as one");
 }
 
+// ST13: a crash path's text in fixed buffers, whole or refused; dump names a millisecond and a count apart.
+void fixed_buffers() {
+    wchar_t path[16];
+    std::size_t at = 0;
+    expect(append_whole(path, 16u, &at, L"C:\\crashes") && append_whole(path, 16u, &at, L"\\") && at == 11u &&
+               std::wcscmp(path, L"C:\\crashes\\") == 0,
+           "appended whole");
+    expect(!append_whole(path, 16u, &at, L"nebula.dmp") && at == 15u && path[15] == L'\0',
+           "a text that does not fit is refused, the buffer ended");
+    std::size_t full = 16u;
+    expect(!append_whole(path, 16u, &full, L"x"), "a buffer already full refuses");
+    char utf8[16];
+    expect(utf8_of_wide(L"Ren\u00e9e \u65e5", utf8, sizeof(utf8)) && std::strcmp(utf8, "Ren\xC3\xA9" "e \xE6\x97\xA5") == 0,
+           "wide text as UTF-8");
+    const wchar_t astral[] = {static_cast<wchar_t>(sizeof(wchar_t) == 2u ? 0xD83Du : 0x1F600u),
+                              static_cast<wchar_t>(sizeof(wchar_t) == 2u ? 0xDE00u : 0u), 0};
+    expect(utf8_of_wide(astral, utf8, sizeof(utf8)) && std::strcmp(utf8, "\xF0\x9F\x98\x80") == 0, "a character past U+FFFF");
+    char small[5];
+    expect(!utf8_of_wide(L"ab\u65e5", small, sizeof(small)) && std::strcmp(small, "ab") == 0,
+           "UTF-8 that does not fit ends after the last whole character");
+    const DumpStamp when{2026, 12, 13, 9, 5, 7, 42};
+    wchar_t name[64], other[64];
+    expect(dump_file_name(name, 64u, L"nebula-hang", when, 4242u, 1u, L".dmp") &&
+               std::wcscmp(name, L"nebula-hang-20261213-090507-042-4242-1.dmp") == 0,
+           "a dump's name: date, time, milliseconds, process and count");
+    expect(dump_file_name(other, 64u, L"nebula-hang", when, 4242u, 2u, L".dmp") && std::wcscmp(name, other) != 0,
+           "two dumps in one millisecond are two files");
+    expect(!dump_file_name(name, 20u, L"nebula-hang", when, 4242u, 1u, L".dmp") && name[0] == L'\0',
+           "a name that does not fit is refused");
+}
+
+// ST12: the stage the game thread names is read whole by another thread (the crash handler's), never torn.
+void shared_text() {
+    SharedText stage;
+    char out[SharedText::kSize];
+    expect(stage.read(out, sizeof(out)) && out[0] == '\0', "nothing written: an empty text");
+    stage.write("CosmosGardenGalaxy");
+    expect(stage.read(out, sizeof(out)) && std::strcmp(out, "CosmosGardenGalaxy") == 0, "the text written");
+    stage.write(std::string(100u, 'x'));
+    expect(stage.read(out, sizeof(out)) && std::strlen(out) == SharedText::kSize - 1u, "a long text is cut to 63");
+    char tiny[4];
+    expect(stage.read(tiny, sizeof(tiny)) && std::strcmp(tiny, "xxx") == 0, "a short buffer is cut and ended");
+    // One thread writes two texts by turns, the other reads: every read is one of them whole. Counted, not timed: the
+    // reader reads until it has seen each text many times.
+    const std::string a(SharedText::kSize - 1u, 'a'), b(SharedText::kSize - 1u, 'b');
+    stage.write(a);
+    std::atomic<bool> stop{false};
+    std::thread writer([&] {
+        for (unsigned n = 0; !stop.load(std::memory_order_relaxed); ++n) stage.write((n & 1u) != 0u ? b : a);
+    });
+    unsigned seen_a = 0, seen_b = 0, torn = 0, busy = 0;
+    for (unsigned n = 0; n < 4'000'000u && (seen_a < 20000u || seen_b < 20000u); ++n) {
+        if (!stage.read(out, sizeof(out), 4u)) {
+            ++busy;
+            continue;
+        }
+        if (a == out) {
+            ++seen_a;
+        } else if (b == out) {
+            ++seen_b;
+        } else {
+            ++torn;
+        }
+    }
+    stop.store(true);
+    writer.join();
+    std::cout << "shared text: " << seen_a << " + " << seen_b << " whole reads, " << torn << " torn, " << busy << " met a write\n";
+    expect(torn == 0u, "no read is torn");
+    expect(seen_a > 0u && seen_b > 0u, "both texts were read while the writer ran");
+}
+
+// ST5: a player's dump never holds the process's private memory unless they asked, and never the modules' folders.
+void dump_policy() {
+    constexpr unsigned kBase = 0x1u, kPrivate = 0x2u, kFilter = 0x4u;
+    expect(dump_type(kBase, kPrivate, kFilter, true, {}) == (kBase | kFilter),
+           "a player's dump of a driver fault: no private memory, the module paths filtered");
+    expect(dump_type(kBase, kPrivate, kFilter, true, {false, true}) == (kBase | kPrivate | kFilter),
+           "a player who opted in: the private memory too, the paths still filtered");
+    expect(dump_type(kBase, kPrivate, kFilter, false, {false, true}) == (kBase | kFilter),
+           "a fault in Nebula's own code never needs the private memory");
+    expect(dump_type(kBase, kPrivate, kFilter, true, {true, false}) == (kBase | kPrivate),
+           "a test run's driver fault: the private memory and the module paths (for the symbols)");
+    expect(dump_type(kBase, kPrivate, kFilter, false, {true, false}) == kBase, "a test run's own fault: the base dump");
+}
+
+// The codes for a hang, a window that did not open and game content that could not be read.
+void stall_and_start_codes() {
+    Facts hang;
+    hang.kind = Facts::Kind::Hang;
+    hang.text = "the game made no frame for 10 s at frame 4242";
+    const Report report = classify(hang);
+    expect(std::string(report.code) == "NEB-N05" && std::string(report.detail).find("frame 4242") != std::string::npos,
+           "a hang is NEB-N05 with what the watch saw");
+    Facts window;
+    window.kind = Facts::Kind::Startup;
+    window.text = "the renderer did not start: the window did not open in 10000 ms: the system's window creation did not return";
+    expect(code_of(window) == "NEB-S07", "a window that did not open is NEB-S07, though the renderer's line names it");
+    window.text = "the renderer did not start: no adapter";
+    expect(code_of(window) == "NEB-S04", "another renderer start failure stays NEB-S04");
+    Facts data;
+    data.kind = Facts::Kind::Fault;
+    data.in_game = true;
+    data.game_data_unreadable = true;
+    data.mods_change_game = true;
+    expect(code_of(data) == "NEB-S08", "an in-page error in the game content is NEB-S08, before the game's own codes");
+}
+
 int main() {
+    fixed_buffers();
+    shared_text();
+    stall_and_start_codes();
+    dump_policy();
     allocation_failures();
     metal_command_buffer_failures();
     expect(galaxy::crash::translated("The game crashed", "EuGerman") == "Das Spiel ist abgest\xC3\xBCrzt", "a row in a language");
