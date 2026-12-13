@@ -5,6 +5,7 @@
 // O10's culling of unseen bodies, R1's path cut on the expected contribution (T18), and the frame plan that puts the
 // water's compute work beside Pass 2 and the shadow maps (O1).
 
+#include "galaxy/render/water/water_geometry.h"
 #include "galaxy/render/water/water_types.h"
 #include "galaxy/render/water/water_waves.h"
 
@@ -92,6 +93,64 @@ struct PathDecision {
 
 // Exact dielectric Fresnel, both polarizations averaged (water_optics.hlsli fresnel_dielectric).
 [[nodiscard]] float fresnel_dielectric(float cos_i, float n1, float n2) noexcept;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The optics' twins (water_optics.hlsli, water_meniscus.hlsli): the tracer's and the raster's water take these from the
+// shader library; water_tests.cpp proves them here and holds the shader's numbers equal to these (its source guard).
+
+inline constexpr std::uint32_t kPanesLow = 2;    // Low and Medium: the panes a walk crosses
+inline constexpr std::uint32_t kPanesHigh = 4;   // High and Ultra
+inline constexpr float kMeniscusPixels = 1.5f;
+inline constexpr float kFallRoughnessLip = 0.05f;
+inline constexpr float kFallRoughnessAerated = 0.5f;
+inline constexpr float kFallOpacityLip = 0.2f;
+inline constexpr float kFallOpacityAerated = 0.9f;
+inline constexpr float kFallAerationLength = 400.0f;   // fluid_pack.rs FALL_AERATION_LENGTH
+inline constexpr float kFallFlowPeriod = 1.5f;         // seconds a flow phase
+inline constexpr float kFallFlowSpeed = 450.0f;        // units/s down a fall's sheet
+// The calibrated water (rt_common.hlsli kWaterAbsorb, kWaterScatterWay, kWaterBody): its absorption's colour ratios to
+// green, its particles' way in clear ways, and what it sends back where deep.
+inline constexpr Vec3 kClearAbsorbRatio{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f};
+inline constexpr float kClearParticleWays = 8.0f;
+inline constexpr Vec3 kWaterDeepBody{0.0300f, 0.2960f, 0.3560f};
+
+[[nodiscard]] float luminance(Vec3 c) noexcept;
+// Snell's window from below: the cosine to the vertical at its edge (asin(1 / n) from it: 48.6 degrees at 1.333).
+[[nodiscard]] float snell_window_cos(float ior) noexcept;
+// Snell's law; false (and the mirror direction) past the critical angle.
+[[nodiscard]] bool refract_dielectric(Vec3 incident, Vec3 normal, float eta, Vec3& refracted) noexcept;
+
+// R1 over a walk's panes: which branch a pixel follows and what the others give (never zero; water_optics.hlsli).
+struct PaneChoice {
+    bool traced = false;    // a branch is followed (a pane was left)
+    bool reflect = false;   // the mirror (else the refraction)
+    float weight = 0.0f;    // the followed branch's weight over the probability it was picked with
+    Vec3 fallback{};        // the branches not followed, each its share times its prefiltered radiance
+};
+[[nodiscard]] PaneChoice choose_pane(float fresnel, Vec3 reflect_prefiltered, Vec3 refract_prefiltered, float xi,
+                                     std::uint32_t panes_left) noexcept;
+
+// Flow (Vlachos 2010): two phases half a period apart.
+struct FlowPhases {
+    Vec2 offset0{};
+    Vec2 offset1{};
+    float weight0 = 0.0f;   // weight1 = 1 - weight0
+};
+[[nodiscard]] FlowPhases flow_phases(Vec2 flow, float time, float period) noexcept;
+
+// What a fall's aeration (water_geometry.h fall_aeration: a(s) = 1 - exp(-s / L_a)) sets.
+[[nodiscard]] float fall_roughness(float aeration) noexcept;
+[[nodiscard]] float fall_opacity(float aeration) noexcept;
+// The view through a fall's sheet by its flow-advected face `n` (in by it, out by it mirrored over the sheet's normal).
+[[nodiscard]] Vec3 fall_refract(Vec3 look, Vec3 n, Vec3 sheet, float ior) noexcept;
+
+// The water's medium as the passes show it: the pak's held to the stage's clear way and the calibrated water's hue
+// bounds (clearer, never bluer), or the calibrated water's (water_optics.hlsli clear_medium). The froxels' constants.
+struct ClearMedium {
+    Vec3 sigma_a{};
+    Vec3 sigma_s{};
+};
+[[nodiscard]] ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The frame plan (O1, O3, O4, O5, O9, O10).

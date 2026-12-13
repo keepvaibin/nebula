@@ -202,6 +202,128 @@ float shade_paths(const InterfacePaths& p, const PathDecision& d, float reflect_
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The optics' twins.
+
+float luminance(Vec3 c) noexcept {
+    return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+}
+
+float snell_window_cos(float ior) noexcept {
+    const float s = 1.0f / ior;
+    return std::sqrt(std::max(1.0f - s * s, 0.0f));
+}
+
+bool refract_dielectric(Vec3 incident, Vec3 normal, float eta, Vec3& refracted) noexcept {
+    const float cos_i = -dot(incident, normal);
+    const float sin_t2 = eta * eta * (1.0f - cos_i * cos_i);
+    if (sin_t2 >= 1.0f) {
+        refracted = incident - normal * (2.0f * dot(incident, normal));
+        return false;
+    }
+    refracted = incident * eta + normal * (eta * cos_i - std::sqrt(1.0f - sin_t2));
+    return true;
+}
+
+PaneChoice choose_pane(float fresnel, Vec3 reflect_prefiltered, Vec3 refract_prefiltered, float xi,
+                       std::uint32_t panes_left) noexcept {
+    InterfacePaths p;
+    p.fresnel = std::clamp(fresnel, 0.0f, 1.0f);
+    p.transmittance = 1.0f;
+    p.reflect_prefiltered = luminance(reflect_prefiltered);
+    p.refract_estimate = luminance(refract_prefiltered);
+    const PathDecision d = decide_paths(p);
+    PaneChoice c;
+    c.traced = panes_left > 0;
+    const Vec3 r_part = reflect_prefiltered * p.fresnel;
+    const Vec3 t_part = refract_prefiltered * (1.0f - p.fresnel);
+    if (!c.traced) {
+        c.fallback = r_part + t_part;
+        return c;
+    }
+    if (d.trace_reflection && d.trace_refraction) {
+        const float lr = p.fresnel * p.reflect_prefiltered;
+        const float lt = (1.0f - p.fresnel) * p.refract_estimate;
+        const float pick = lr / std::max(lr + lt, 1e-12f);
+        c.reflect = xi < pick;
+        c.weight = c.reflect ? p.fresnel / pick : (1.0f - p.fresnel) / (1.0f - pick);
+    } else if (d.trace_reflection) {
+        c.reflect = true;
+        c.weight = p.fresnel;
+        c.fallback = t_part;
+    } else if (d.trace_refraction) {
+        c.weight = 1.0f - p.fresnel;
+        c.fallback = r_part;
+    } else {
+        c.reflect = p.fresnel >= 1.0f;
+        c.weight = c.reflect ? 1.0f : 1.0f - p.fresnel;
+        c.fallback = c.reflect ? t_part : r_part;
+    }
+    return c;
+}
+
+namespace {
+float frac(float x) noexcept {
+    return x - std::floor(x);
+}
+}  // namespace
+
+FlowPhases flow_phases(Vec2 flow, float time, float period) noexcept {
+    const float t0 = frac(time / period);
+    const float t1 = frac(time / period + 0.5f);
+    FlowPhases f;
+    f.offset0 = flow * ((t0 - 0.5f) * period);
+    f.offset1 = flow * ((t1 - 0.5f) * period);
+    f.weight0 = 1.0f - std::fabs(2.0f * t0 - 1.0f);
+    return f;
+}
+
+float fall_roughness(float aeration) noexcept {
+    return kFallRoughnessLip + (kFallRoughnessAerated - kFallRoughnessLip) * aeration;
+}
+
+float fall_opacity(float aeration) noexcept {
+    return kFallOpacityLip + (kFallOpacityAerated - kFallOpacityLip) * aeration;
+}
+
+Vec3 fall_refract(Vec3 look, Vec3 n, Vec3 sheet, float ior) noexcept {
+    const Vec3 back = normalize(sheet * (2.0f * dot(n, sheet)) - n);
+    Vec3 in;
+    Vec3 out;
+    if (!refract_dielectric(look, n, 1.0f / ior, in)) {
+        return look;
+    }
+    if (!refract_dielectric(normalize(in), back, ior, out)) {
+        return look;
+    }
+    return normalize(out);
+}
+
+ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given) noexcept {
+    ClearMedium m;
+    const float clear = std::max(clear_way, 1e-3f);
+    const float green_t = 1.0f + 1.0f / kClearParticleWays;
+    const bool usable = given && pak_a.y > 0.0f && pak_a.x >= 0.0f && pak_a.z >= 0.0f && pak_s.x >= 0.0f &&
+                        pak_s.y >= 0.0f && pak_s.z >= 0.0f;
+    if (usable) {
+        const float scale = green_t / (1.0f + pak_s.y / pak_a.y);
+        Vec3 a = pak_a * (scale / pak_a.y);
+        Vec3 s = pak_s * (scale / pak_a.y);
+        const float red_most = kClearAbsorbRatio.x + 1.0f / kClearParticleWays;
+        const float blue_least = kClearAbsorbRatio.z + 1.0f / kClearParticleWays;
+        s.x = std::min(s.x, red_most);
+        a.x = std::min(a.x, red_most - s.x);
+        a.z = std::max(a.z, blue_least - s.z);
+        m.sigma_a = a * (1.0f / clear);
+        m.sigma_s = s * (1.0f / clear);
+    } else {
+        m.sigma_a = kClearAbsorbRatio * (1.0f / clear);
+        const float s = 1.0f / kClearParticleWays / clear;
+        m.sigma_s = {s, s, s};
+    }
+    return m;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The frame plan.
 
 WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vector<FluidBodyDesc>& bodies,

@@ -218,4 +218,152 @@ float fall_speed(float v0, float s) {
     return sqrt(v0 * v0 + 2.0f * kWaterGravity * max(s, 0.0f));
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The media and the falls' shared numbers (the cook's: crates/nebula-import fluid_bodies.rs MEDIA, fluid_pack.rs; the
+// shader guard test fluid_shader_guard_tests.rs holds both sides equal).
+
+// The sea (MEDIA "sea": pure water's absorption, Pope and Fry 1997, and the open sea's particles' scattering), per
+// metre / 100 at the 2200 water clear: what a pass takes where the stage's pak gives no medium.
+static const float3 kSeaSigmaA = float3(0.2224f, 0.0565f, 0.0092f) / 100.0f;
+static const float3 kSeaSigmaS = float3(0.010f, 0.012f, 0.015f) / 100.0f;
+static const float kFallAerationLength = 400.0f;           // fluid_pack.rs FALL_AERATION_LENGTH (L_a)
+// Aerated white water's albedo: air bubbles in clear water scatter every wavelength alike many times (no tint: the
+// owner's bar, clearer and never bluer).
+static const float3 kFoamAlbedo = float3(0.86f, 0.86f, 0.86f);
+// The falls' two-phase flow (Vlachos 2010): each phase's period, seconds, and the sheet's speed, units/s (a fall some
+// metres high: 4 to 5 m/s at its foot). A phase's offset never passes half a period of flow, so the field keeps its
+// precision however long the stage runs.
+static const float kFallFlowPeriod = 1.5f;
+static const float kFallFlowSpeed = 450.0f;
+
+// The water as the passes show it (the owner's bar, 12-08: clearer each pass, never bluer). The stage's clear way (its
+// green 1/e way: rt_common.hlsli rt_water_clear, the raster's EnhancedConstants clear_way) sets how far one sees; the
+// pak's medium (NFLD v1) sets its hue within the calibrated water's bounds (kClearAbsorbRatio's absorption, pure water's
+// as the stage's water shows it, and its particles): its whole green extinction (absorption and scattering) held to the
+// calibrated water's, 1 + 1 / kClearParticleWays per clear way, so no medium the pak gives reads murkier; its red
+// extinction never over the calibrated water's and its blue never under it, so none reads bluer. What the water sends back where it is deep is the calibrated
+// kWaterDeepBody of the light it takes in (matched to the path tracer, RTAAA-029), every medium alike; the medium shapes
+// how it grows with the way (each colour by its own extinction) and the sun's single-scattered forward lobe.
+// rt_common.hlsli kWaterAbsorb, kWaterScatterWay and kWaterBody are these (water_tests.cpp holds them equal).
+static const float3 kClearAbsorbRatio = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
+static const float kClearParticleWays = 8.0f;
+static const float3 kWaterDeepBody = float3(0.0300f, 0.2960f, 0.3560f);
+
+struct ClearMedium {
+    float3 sigma_a;
+    float3 sigma_s;
+};
+
+// The medium a pass uses, per unit, from the pak's (`given`: its sigma_a, sigma_s per unit, green absorption above 0)
+// or the calibrated water's, at the stage's clear way.
+ClearMedium clear_medium(float3 pak_a, float3 pak_s, float clear_way, bool given) {
+    ClearMedium m;
+    const float clear_ = max(clear_way, 1e-3f);
+    const float green_t = 1.0f + 1.0f / kClearParticleWays;
+    if (given && pak_a.y > 0.0f && all(pak_a >= 0.0f) && all(pak_s >= 0.0f)) {
+        // Its colours to green, scaled to the calibrated green extinction; then its red extinction never over the
+        // calibrated water's and its blue never under it (what is seen through it never bluer), the absorption taking
+        // the change (the particles' own red held to the bound too).
+        const float scale = green_t / (1.0f + pak_s.y / pak_a.y);
+        float3 a = pak_a / pak_a.y * scale;
+        float3 s = pak_s / pak_a.y * scale;
+        const float red_most = kClearAbsorbRatio.r + 1.0f / kClearParticleWays;
+        const float blue_least = kClearAbsorbRatio.b + 1.0f / kClearParticleWays;
+        s.r = min(s.r, red_most);
+        a.r = min(a.r, red_most - s.r);
+        a.b = max(a.b, blue_least - s.b);
+        m.sigma_a = a / clear_;
+        m.sigma_s = s / clear_;
+    } else {
+        m.sigma_a = kClearAbsorbRatio / clear_;
+        m.sigma_s = (1.0f / kClearParticleWays / clear_).xxx;
+    }
+    return m;
+}
+
+// The water's own light toward the eye over `length` units of view: the sun scattered once (single_scatter) and the
+// diffuse light it takes in (`diffuse`: the sky's and the sun's, in the pass's units) sent back at `deep` of it where it
+// is deep, each colour growing by its own extinction.
+float3 water_light(float3 sigma_a, float3 sigma_s, float g, float cos_theta, float3 sun_at_surface, float view_sink,
+                   float sun_sink, float3 diffuse, float3 deep, float length) {
+    const float3 sigma_t = sigma_a + sigma_s;
+    const float3 sun = single_scatter(sigma_s, sigma_t, cos_theta, g, sun_at_surface, 0.0f, view_sink, sun_sink, length);
+    return sun + diffuse * deep * (1.0f - exp(-sigma_t * max(length, 0.0f)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The multi-interface walk (§5.4-§5.6): at each interface a path meets (a water surface from either side, a glass or a
+// bubble's face) R1 decides its branches by their expected contribution. A branch at or above kPathCut of the sum is
+// traced; one below takes its prefiltered radiance (the sky or the probe along it, the medium's own light), never zero.
+// Both at or above: one walk a pixel follows one, picked by its share (the other frames' picks trace the other: the
+// clear layer's filter over time averages them, unbiased). A walk with no pane left takes both prefiltered. Total
+// internal reflection is the Fresnel term's own 1 (fresnel_dielectric): the refraction carries nothing and is never
+// followed.
+static const uint kPanesLow = 2u;    // Low and Medium: two panes (a surface and the face behind it)
+static const uint kPanesHigh = 4u;   // High and Ultra: four (a bubble in water behind glass, a ring seen through a bowl)
+
+struct PaneChoice {
+    bool traced;       // a branch is followed (a pane was left)
+    bool reflect;      // the mirror is followed (else the refraction)
+    float weight;      // the followed branch's weight: its Fresnel share over the probability it was picked with
+    float3 fallback;   // what the branches not followed give, each its share times its prefiltered radiance
+};
+
+PaneChoice choose_pane(float fresnel, float3 reflect_prefiltered, float3 refract_prefiltered, float xi, uint panes_left) {
+    InterfacePaths p;
+    p.fresnel = saturate(fresnel);
+    p.transmittance = 1.0f;
+    p.reflect_prefiltered = luminance(reflect_prefiltered);
+    p.refract_estimate = luminance(refract_prefiltered);
+    const PathDecision d = decide_paths(p);
+    PaneChoice c;
+    c.traced = panes_left > 0u;
+    c.reflect = false;
+    c.weight = 0.0f;
+    c.fallback = float3(0.0f, 0.0f, 0.0f);
+    const float3 r_part = p.fresnel * reflect_prefiltered;
+    const float3 t_part = (1.0f - p.fresnel) * refract_prefiltered;
+    if (!c.traced) {
+        c.fallback = r_part + t_part;
+        return c;
+    }
+    if (d.trace_reflection && d.trace_refraction) {
+        const float lr = p.fresnel * p.reflect_prefiltered;
+        const float lt = (1.0f - p.fresnel) * p.refract_estimate;
+        const float pick = lr / max(lr + lt, 1e-12f);   // within [kPathCut, 1 - kPathCut]: both are at or above the cut
+        c.reflect = xi < pick;
+        c.weight = c.reflect ? p.fresnel / pick : (1.0f - p.fresnel) / (1.0f - pick);
+    } else if (d.trace_reflection) {
+        c.reflect = true;
+        c.weight = p.fresnel;
+        c.fallback = t_part;
+    } else if (d.trace_refraction) {
+        c.weight = 1.0f - p.fresnel;
+        c.fallback = r_part;
+    } else {
+        // Neither carries light by its estimate (a black sky over black water): the refraction is followed for what
+        // the estimate cannot see, the mirror's own estimate kept.
+        c.reflect = p.fresnel >= 1.0f;
+        c.weight = c.reflect ? 1.0f : 1.0f - p.fresnel;
+        c.fallback = c.reflect ? t_part : r_part;
+    }
+    return c;
+}
+
+// The view through a fall's sheet: in by its flow-advected face `n` (the falls' Vlachos normals), out by its back (`n`
+// mirrored over the sheet's own normal `sheet`: a rib is a lens across it), so what lies behind wavers twice the face's
+// turn and moves down with the flow. `look` toward the sheet; `n` and `sheet` toward the eye. Turned back whole at
+// either face: the look goes on unbent.
+float3 fall_refract(float3 look, float3 n, float3 sheet, float ior) {
+    const float3 back = normalize(2.0f * dot(n, sheet) * sheet - n);
+    float3 in_, out_;
+    if (!refract_dielectric(look, n, 1.0f / ior, in_)) {
+        return look;
+    }
+    if (!refract_dielectric(normalize(in_), back, ior, out_)) {
+        return look;
+    }
+    return normalize(out_);
+}
+
 #endif  // NEBULA_WATER_OPTICS_HLSLI
