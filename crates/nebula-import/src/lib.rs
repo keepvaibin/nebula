@@ -10,11 +10,14 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 mod c_api;
 pub mod cook;
 pub mod cook_c;
+mod destination;
+mod disc_source;
+#[cfg(test)]
+mod disc_tests;
 pub mod export_c;
 mod jni;
 pub mod patch_c;
@@ -23,6 +26,8 @@ pub mod store_view;
 pub mod validate_c;
 #[cfg(all(windows, target_env = "msvc"))]
 pub mod windows7;
+
+pub use disc_source::DiscSource;
 
 /// Super Mario Galaxy, North America.
 pub const RMGE01_GAME_ID: &str = "RMGE01";
@@ -44,16 +49,25 @@ pub const RELEASES: [Release; 3] = [
 ];
 const RELEASE_REVISION: u8 = 0;
 
+/// The releases a disc is compared with: the tests' own synthetic disc is one more, in the tests only.
+fn known_releases() -> impl Iterator<Item = &'static Release> {
+    #[cfg(test)]
+    let own = Some(&disc_tests::RELEASE);
+    #[cfg(not(test))]
+    let own = None;
+    RELEASES.iter().chain(own)
+}
+
 /// The release a game id names, if the native game plays it.
 pub fn release(game_id: &str) -> Option<&'static Release> {
-    RELEASES.iter().find(|release| release.game_id == game_id)
+    known_releases().find(|release| release.game_id == game_id)
 }
 
 /// The release whose main.dol has this SHA-1: the executable decides what a copy is. A copy with its disc id renamed
 /// (a translation or other changed copy, such as RMGR01: RMGP01's main.dol, a Russian EuEnglish) plays as that
 /// release.
 pub fn release_of_dol(sha1: &str) -> Option<&'static Release> {
-    RELEASES.iter().find(|release| release.dol_sha1 == sha1)
+    known_releases().find(|release| release.dol_sha1 == sha1)
 }
 
 /// The release a copy is: its id's, or for a renamed Super Mario Galaxy id ("RMG..."), its main.dol's.
@@ -82,6 +96,11 @@ const TMD_SIGNATURE_TYPE: u32 = 0x0001_0001;
 const TMD_CONTENT_COUNT_OFFSET: usize = 0x1de;
 const TMD_CONTENT_RECORD_OFFSET: usize = 0x1e4;
 const TMD_CONTENT_RECORD_SIZE: usize = 36;
+/// The content record's hash: the SHA-1 of the partition's last hash table.
+const TMD_CONTENT_HASH: std::ops::Range<usize> = TMD_CONTENT_RECORD_OFFSET + 16..TMD_CONTENT_RECORD_OFFSET + 36;
+/// A sector of a Wii disc, and how much of it is the partition's data (the rest is its hash tables).
+const DISC_SECTOR: u64 = 0x8000;
+const DISC_SECTOR_DATA: u64 = 0x7C00;
 /// The game partition's size in RMGE01's title metadata (the tests' disc); every release's is whole clusters.
 #[cfg(test)]
 const RMGE01_PARTITION_DATA_BYTES: u64 = 0xff7c_0000;
@@ -89,17 +108,7 @@ const PARTITION_CLUSTER: u64 = 0x8000;
 const COPY_CHUNK: usize = 1 << 20;
 
 
-/// What a disc image is, as Android's setup shows it before importing.
-#[derive(Debug, Clone)]
-pub struct Identity {
-    pub format: String,
-    pub game_id: String,
-    pub title: String,
-    pub supported: bool,
-    pub message: String,
-}
-
-/// What a disc image or extracted folder is, as Windows Setup shows it before importing.
+/// What a disc image or extracted folder is, as every setup shows it before importing.
 #[derive(Debug, Clone)]
 pub struct InputIdentity {
     /// The disc image format, or `folder`.
@@ -277,58 +286,6 @@ fn json_string(text: &str) -> String {
     out
 }
 
-/// A disc image read with positional reads, so nod's clones of the stream never share a file position.
-#[derive(Clone)]
-pub struct DiscFile {
-    file: Arc<File>,
-    position: u64,
-}
-
-impl DiscFile {
-    pub fn new(file: File) -> Self {
-        DiscFile { file: Arc::new(file), position: 0 }
-    }
-
-    /// The same file from its start.
-    fn again(&self) -> Self {
-        DiscFile { file: Arc::clone(&self.file), position: 0 }
-    }
-
-    fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileExt;
-            self.file.read_at(buffer, offset)
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileExt;
-            self.file.seek_read(buffer, offset)
-        }
-    }
-}
-
-impl Read for DiscFile {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let read = self.read_at(buffer, self.position)?;
-        self.position += read as u64;
-        Ok(read)
-    }
-}
-
-impl Seek for DiscFile {
-    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
-        let length = self.file.metadata()?.len();
-        let target = match from {
-            SeekFrom::Start(offset) => Some(offset),
-            SeekFrom::End(delta) => length.checked_add_signed(delta),
-            SeekFrom::Current(delta) => self.position.checked_add_signed(delta),
-        };
-        self.position = target.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"))?;
-        Ok(self.position)
-    }
-}
-
 /// A build for extracted folders only reads no disc image.
 fn refuse_images() -> Result<()> {
     if cfg!(feature = "folders-only") {
@@ -337,48 +294,12 @@ fn refuse_images() -> Result<()> {
     Ok(())
 }
 
-fn open_disc(disc: DiscFile) -> Result<Disc> {
-    open_disc_checked(disc, true)
-}
-
 /// `validate_hashes`: each block read is checked against the partition's hash tables.
-fn open_disc_checked(disc: DiscFile, validate_hashes: bool) -> Result<Disc> {
+fn open_disc_checked(disc: &DiscSource, validate_hashes: bool) -> Result<Disc> {
     refuse_images()?;
-    Disc::new_stream_with_options(Box::new(disc), &OpenOptions { rebuild_encryption: false, validate_hashes })
-        .map_err(|error| anyhow!("this is not a readable GameCube or Wii disc image: {error}"))
-}
-
-/// The disc's game and whether Nebula can play it.
-pub fn identify(disc: DiscFile) -> Result<Identity> {
-    let disc = open_disc(disc)?;
-    let header = disc.header();
-    let format = disc.meta().format.to_string();
-    let game_id = header.game_id_str().to_owned();
-    let title = header.game_title_str().to_owned();
-    let renamed = if header.is_wii() && release(&game_id).is_none() && game_id.starts_with("RMG") {
-        disc.open_partition_kind(PartitionKind::Data)
-            .and_then(|mut partition| partition.meta())
-            .ok()
-            .and_then(|meta| release_of_dol(&sha1_hex(&meta.raw_dol)))
-    } else {
-        None
-    };
-    let (supported, message) = if !header.is_wii() {
-        (false, format!("{title} is a GameCube game, not Super Mario Galaxy."))
-    } else if let Some(known) = renamed {
-        (true, format!("Super Mario Galaxy ({}; {game_id} on this disc, a changed copy of it), {format}", known.game_id))
-    } else if release(&game_id).is_none() {
-        (
-            false,
-            format!(
-                "{title} ({game_id}) is not Super Mario Galaxy for North America (RMGE01), Europe (RMGP01) or Japan \
-                 (RMGJ01)."
-            ),
-        )
-    } else {
-        (true, format!("Super Mario Galaxy ({game_id}), {format}"))
-    };
-    Ok(Identity { format, game_id, title, supported, message })
+    disc.whole()?;
+    Disc::new_stream_with_options(Box::new(disc.again()), &OpenOptions { rebuild_encryption: false, validate_hashes })
+        .map_err(|error| anyhow::Error::new(error).context(format!("{} is not a readable GameCube or Wii disc image", disc.name())))
 }
 
 /// The game of a disc image or extracted folder, with its disc revision and main.dol's SHA-1.
@@ -389,10 +310,13 @@ pub fn identify_input(input: &Path) -> Result<InputIdentity> {
     if !input.is_file() {
         bail!("{} does not exist", input.display());
     }
-    refuse_images()?;
-    let file = File::open(input).with_context(|| format!("{} cannot be opened", input.display()))?;
-    let disc = Disc::new_stream(Box::new(DiscFile::new(file)))
-        .map_err(|error| anyhow!("{} is not a readable GameCube/Wii disc image: {error}", input.display()))?;
+    identify_disc(&DiscSource::open(input)?)
+}
+
+/// The same of a disc image already open (Android's, which its file picker gives). Its data is read without its hash
+/// tables, as the import reads a copy whose tables are wrong: main.dol's SHA-1 says what it is.
+pub fn identify_disc(source: &DiscSource) -> Result<InputIdentity> {
+    let disc = open_disc_checked(source, false)?;
     let header = disc.header();
     let game_id = header.game_id_str().to_owned();
     let mut main_dol_sha1 = None;
@@ -693,8 +617,7 @@ impl ChangedGame {
             let read = |relative: &str| fs::read(data.join(relative)).with_context(|| format!("{relative} cannot be read"));
             (read("sys/boot.bin")?, read("sys/main.dol")?, read("sys/fst.bin")?, Source::Folder(data.clone()))
         } else {
-            let file = File::open(input).with_context(|| format!("{} cannot be opened", input.display()))?;
-            let disc = open_disc_checked(DiscFile::new(file), false)?;
+            let disc = open_disc_checked(&DiscSource::open(input)?, false)?;
             if !disc.header().is_wii() {
                 bail!("this is a GameCube disc, not Super Mario Galaxy");
             }
@@ -727,6 +650,16 @@ impl ChangedGame {
     }
 }
 
+/// Why a file of the game could not be read. One whose data is not what the disc's own hash tables say is damaged, and the
+/// player is told which, so that a second dump can be compared.
+fn read_failed(error: io::Error, path: &str, origin: &str) -> anyhow::Error {
+    let damaged = error.kind() == io::ErrorKind::InvalidData;
+    anyhow::Error::new(error).context(match damaged {
+        true => format!("{path} is damaged in this disc image (its data is not what the disc's hash tables say). Dump the disc again"),
+        false => format!("{path} cannot be read from {origin}"),
+    })
+}
+
 /// A release's game partition (RELEASES), checked: its system files at their offsets, the files of its file table, and
 /// where to read them.
 pub struct Partition {
@@ -735,6 +668,12 @@ pub struct Partition {
     source: Source,
     /// game.pak's logical size: the end of the last file.
     size: u64,
+}
+
+/// What a read against a disc's hash tables fails with when a block is not the one they name (nod's verify_hashes): an I/O
+/// error of this kind, whether opening the disc or reading a file met it.
+fn is_hash_mismatch(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.downcast_ref::<io::Error>().is_some_and(|io| io.kind() == io::ErrorKind::InvalidData))
 }
 
 impl Partition {
@@ -746,24 +685,26 @@ impl Partition {
         if !input.is_file() {
             bail!("{} does not exist", input.display());
         }
-        let file = File::open(input).with_context(|| format!("{} cannot be opened", input.display()))?;
-        Partition::from_disc(DiscFile::new(file))
+        Partition::from_disc(DiscSource::open(input)?)
     }
 
-    /// The game partition of a disc image. A partition whose hash tables do not match its data (a copy re-packed
-    /// after dumping) is read without them: main.dol's SHA-1 still names the release (Partition::new).
-    pub fn from_disc(disc: DiscFile) -> Result<Partition> {
-        match Partition::from_disc_checked(disc.again(), true) {
-            Err(error) if format!("{error:#}").contains(" hash") => {
-                println!("NOTE the disc's hash tables do not match its data (a re-packed copy): it is read without them");
-                Partition::from_disc_checked(disc, false)
-            }
-            result => result,
+    /// The game partition of a disc image, its data read against its hash tables where those are the disc's own. They are not
+    /// in a copy re-packed after dumping: their last one is not the one its title metadata names, or what is read on opening
+    /// does not match them. Such a copy is read without them: main.dol's SHA-1 still names the release (Partition::new).
+    /// Where they are, a block that does not match is damage, and the file it is in is named (`read_failed`).
+    pub fn from_disc(disc: DiscSource) -> Result<Partition> {
+        match Partition::from_disc_checked(&disc, true) {
+            Ok(Some(partition)) => return Ok(partition),
+            Err(error) if !is_hash_mismatch(&error) => return Err(error),
+            _ => {}
         }
+        println!("NOTE the disc's hash tables do not match its data (a re-packed copy): it is read without them");
+        Partition::from_disc_checked(&disc, false)?.context("the game partition has no title metadata")
     }
 
-    fn from_disc_checked(disc: DiscFile, validate_hashes: bool) -> Result<Partition> {
-        let disc = open_disc_checked(disc, validate_hashes)?;
+    /// The same; None when its data was to be read against hash tables that are not the disc's own.
+    fn from_disc_checked(source: &DiscSource, validate_hashes: bool) -> Result<Option<Partition>> {
+        let disc = open_disc_checked(source, validate_hashes)?;
         let header = disc.header();
         // A renamed id ("RMG...") is checked by its main.dol in Partition::new.
         if !header.is_wii() || !header.game_id_str().starts_with("RMG") {
@@ -773,6 +714,9 @@ impl Partition {
             disc.open_partition_kind(PartitionKind::Data).context("the disc's game partition cannot be opened")?;
         let meta = *partition.meta().context("the game partition cannot be read")?;
         let tmd = meta.raw_tmd.context("the game partition has no title metadata")?;
+        if validate_hashes && !meta.raw_h3_table.is_some_and(|table| tmd.get(TMD_CONTENT_HASH) == Some(&Sha1::digest(&table)[..])) {
+            return Ok(None);
+        }
         let system = SystemFiles {
             boot: meta.raw_boot,
             bi2: meta.raw_bi2,
@@ -781,7 +725,12 @@ impl Partition {
             fst: meta.raw_fst,
             tmd,
         };
-        Partition::new(system, Source::Disc(partition))
+        let partition = Partition::new(system, Source::Disc(partition))?;
+        if disc.meta().format == nod::Format::Iso {
+            let data = disc.partitions().iter().find(|p| p.kind == PartitionKind::Data).context("the disc has no game partition")?;
+            source.holds(u64::from(data.data_start_sector) * DISC_SECTOR + partition.size.div_ceil(DISC_SECTOR_DATA) * DISC_SECTOR)?;
+        }
+        Ok(Some(partition))
     }
 
     fn from_folder(data: &Path) -> Result<Partition> {
@@ -876,26 +825,22 @@ impl Partition {
         Ok(Partition { system, files, source, size })
     }
 
+    /// The bytes of its files and system files.
+    fn file_bytes(&self) -> u64 {
+        self.files.iter().map(|file| file.length).sum::<u64>() + self.system.iter().map(|(_, _, bytes)| bytes.len() as u64).sum::<u64>()
+    }
+
     /// Writes game.pak at `output`. `progress(done, total)` reports bytes copied and returns false to stop. The
     /// destination is replaced only when the whole image was written and flushed.
     pub fn write_pak(&mut self, output: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<u64> {
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("{} cannot be created", parent.display()))?;
-        }
-        let name = output.file_name().context("the destination has no file name")?.to_string_lossy();
-        let temporary = output.with_file_name(format!(".{name}.importing"));
-        if let Err(error) = self.write_pak_to(&temporary, progress) {
-            let _ = fs::remove_file(&temporary);
-            return Err(error);
-        }
-        fs::rename(&temporary, output).with_context(|| format!("{} cannot be replaced", output.display()))?;
+        // Unwritten ranges stay holes: it takes its files' bytes.
+        destination::Destination::claim(output, self.file_bytes())?.write(|temporary| self.write_pak_to(temporary, progress))?;
         Ok(self.size)
     }
 
     fn write_pak_to(&mut self, path: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<()> {
-        let Partition { system, files, source, size } = self;
-        let total = files.iter().map(|file| file.length).sum::<u64>()
-            + system.iter().map(|(_, _, bytes)| bytes.len() as u64).sum::<u64>();
+        let total = self.file_bytes();
+        let Partition { system, files, source, size, .. } = self;
         let mut pak = File::create(path).with_context(|| format!("{} cannot be created", path.display()))?;
         #[cfg(windows)]
         set_sparse(&pak).context("game.pak cannot be made a sparse file (it needs an NTFS drive)")?;
@@ -918,9 +863,7 @@ impl Partition {
             let mut left = file.length;
             while left > 0 {
                 let chunk = left.min(COPY_CHUNK as u64) as usize;
-                reader
-                    .read_exact(&mut buffer[..chunk])
-                    .with_context(|| format!("{} cannot be read from {origin}", file.path))?;
+                reader.read_exact(&mut buffer[..chunk]).map_err(|error| read_failed(error, &file.path, origin))?;
                 pak.write_all(&buffer[..chunk]).with_context(|| format!("{} cannot be written", file.path))?;
                 left -= chunk as u64;
                 done += chunk as u64;
@@ -963,22 +906,11 @@ impl Partition {
         output: &Path,
         progress: &mut dyn FnMut(u64, u64) -> bool,
     ) -> Result<(u64, cook::Stats)> {
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("{} cannot be created", parent.display()))?;
-        }
-        let name = output.file_name().context("the destination has no file name")?.to_string_lossy();
-        let temporary = output.with_file_name(format!(".{name}.importing"));
-        let mut stats = cook::Stats::default();
-        let result = self.read_files(|system, read| cook::write_cooked_pak(system, read, &temporary, progress, &mut stats));
-        let size = match result {
-            Ok(size) => size,
-            Err(error) => {
-                let _ = fs::remove_file(&temporary);
-                return Err(error);
-            }
-        };
-        fs::rename(&temporary, output).with_context(|| format!("{} cannot be replaced", output.display()))?;
-        Ok((size, stats))
+        destination::Destination::claim(output, cooked_size(self.file_bytes()))?.write(|temporary| {
+            let mut stats = cook::Stats::default();
+            let size = self.read_files(|system, read| cook::write_cooked_pak(system, read, temporary, progress, &mut stats))?;
+            Ok((size, stats))
+        })
     }
 
     /// The partition's system area, as a cooked pak starts with it, and a reader of its files' bytes by their file
@@ -1010,11 +942,17 @@ impl Partition {
             let game_file = by_offset.get(&file.offset).context("a file the file table lists twice")?;
             let mut reader = source.open(game_file)?;
             let mut bytes = vec![0u8; file.length as usize];
-            reader.read_exact(&mut bytes).with_context(|| format!("{} cannot be read from {origin}", file.path))?;
+            reader.read_exact(&mut bytes).map_err(|error| read_failed(error, &file.path, origin))?;
             Ok(bytes)
         };
         walk(&system, &mut read)
     }
+}
+
+/// The most a cooked pak takes for `files` bytes of a disc's: its textures and compressed files are stored expanded (a
+/// release's 3.3 GB make 4.0 GB), and its own tables.
+fn cooked_size(files: u64) -> u64 {
+    files.saturating_add(files / 4).saturating_add(64 << 20)
 }
 
 /// Marks `file` sparse (FSCTL_SET_SPARSE), so ranges never written take no space on the drive.

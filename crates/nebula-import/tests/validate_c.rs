@@ -301,9 +301,13 @@ fn a_placed_folder_is_checked_as_its_luma() {
     let strip = |f: &Vec<(u32, u32, Option<String>, String, u32, u32, Option<String>, String, String)>| -> Vec<(u32, Option<String>)> { f.iter().map(|r| (r.0, r.6.clone())).collect() };
     assert_eq!(strip(&got.findings), strip(&rust_call(&luma, "windows-x64")));
     assert!(!got.findings.is_empty());
-    // A kept report never stands for a folder: every rule runs again.
+    // A kept report stands for a folder as it does for a .luma: until a byte of one of its files is another (M-9).
     let again = c_call(Some(&call.input(Some(&got.kept))));
-    assert_eq!((again.state, again.findings), (0, got.findings));
+    assert_eq!((again.state, &again.findings), (1, &got.findings));
+    let mut changed = fixture("pe-x64/missing.dll");
+    *changed.last_mut().unwrap() ^= 1;
+    write(&placed.join("code/windows-x64"), "mod.dll", &changed);
+    assert_eq!(c_call(Some(&call.input(Some(&got.kept)))).state, 0);
 }
 
 #[test]
