@@ -1,0 +1,487 @@
+//! Each stage's sun, moon and planets: one fixed record a stage, in the stage's own space (data/celestial.tsv), read
+//! once as the stage loads. Nothing in it knows the camera, the player or an area. The light a surface gets, the disc
+//! the eye sees, the flare and the shadow read the same direction, and that direction is held to the body the sky model
+//! paints (C-14). The renderer's side is runtime/include/galaxy/render/pbr/celestial.h: the same bytes.
+
+use super::debake::{cross, dot, luma, unit, V3};
+use super::debake_map::{Art, At, Laid};
+use super::materials_table::{Table, TableError};
+use super::tev_split;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a body is. The numbers are the record's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Sun = 0,
+    /// A lit planet that fills part of the sky: a wide soft light.
+    PlanetShine = 1,
+    LavaSun = 2,
+    GalaxyCore = 3,
+    Moon = 4,
+    /// A sun the sky's picture does not show and the renderer draws: the player can look up and find it.
+    AuthoredSkySun = 5,
+}
+
+const KINDS: [(&str, Kind); 6] = [
+    ("sun", Kind::Sun),
+    ("planet-shine", Kind::PlanetShine),
+    ("lava-sun", Kind::LavaSun),
+    ("galaxy-core", Kind::GalaxyCore),
+    ("moon", Kind::Moon),
+    ("sky-sun", Kind::AuthoredSkySun),
+];
+
+/// Where a body stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Toward {
+    /// A unit vector of the stage.
+    At(V3),
+    /// The middle of the painted body's own mesh, turned with the sky: the cook reads it.
+    Mesh,
+}
+
+/// A body painted in a sky model.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Painted {
+    pub model: String,
+    pub material: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Body {
+    pub kind: Kind,
+    pub toward: Toward,
+    /// Degrees from its middle to its rim.
+    pub radius: f64,
+    /// Lux on a face square to it, linear Rec.709: 314 lights a white wall to 100 cd/m2.
+    pub light: V3,
+    pub painted: Option<Painted>,
+    pub line: usize,
+}
+
+/// A window of a room: light from outside through one place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Portal {
+    pub toward: V3,
+    pub radius: f64,
+    pub light: V3,
+}
+
+/// A scripted change of the stage's light, the only kind there is: `celestial_set_phase(id, seconds)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phase {
+    pub id: u32,
+    /// What the bodies' light, and the sky's, are times.
+    pub light: V3,
+    pub sky: f64,
+    pub exposure: [f64; 2],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stage {
+    pub name: String,
+    /// The sky's models, the outermost first; empty: none.
+    pub sky: Vec<String>,
+    /// The sky's turn in degrees about x, then y, then z, its painted bodies with it.
+    pub turn: V3,
+    /// cd/m2 a unit of the sky's art.
+    pub scale: f64,
+    /// The least and the most luminance the eye settles to as white, cd/m2.
+    pub exposure: [f64; 2],
+    /// No body and no sky light comes in but through its portals.
+    pub interior: bool,
+    pub bodies: Vec<Body>,
+    pub portals: Vec<Portal>,
+    pub phases: Vec<Phase>,
+    pub line: usize,
+}
+
+pub const BODIES_MOST: usize = 4;
+pub const PORTALS_MOST: usize = 8;
+pub const PHASES_MOST: usize = 4;
+
+const FILE: &str = "celestial.tsv";
+
+/// The sky's turn as rows: a point of the sky model times it is where the stage has it.
+pub fn turn_rows(degrees: V3) -> [V3; 3] {
+    let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|d| d.to_radians().sin_cos());
+    // Rz Ry Rx, as the game turns a placed model.
+    [[cy * cz, sx * sy * cz - cx * sz, cx * sy * cz + sx * sz], [cy * sz, sx * sy * sz + cx * cz, cx * sy * sz - sx * cz], [-sy, sx * cy, cx * cy]]
+}
+
+pub fn turned(rows: &[V3; 3], v: V3) -> V3 {
+    rows.map(|r| dot(r, v))
+}
+
+fn degrees_between(a: V3, b: V3) -> f64 {
+    // By the chord and not the cosine, which has no digits left near 1.
+    let (a, b) = (unit(a), unit(b));
+    let c = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (2.0 * (0.5 * dot(c, c).sqrt()).min(1.0).asin()).to_degrees()
+}
+
+/// Reads the table: a `stage` or `interior` row opens a stage, the rows after it with its name are its bodies, portals
+/// and phases.
+pub fn parse(text: &str) -> Result<Vec<Stage>, TableError> {
+    let table = Table::read(FILE, text, &["stage", "row", "toward", "radius", "light", "of", "turn", "exposure", "sky", "note"])?;
+    let mut out: Vec<Stage> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for c in table.rows() {
+        let wide = |v: [f32; 3]| v.map(f64::from);
+        let (name, row) = (c.text("stage").to_string(), c.text("row"));
+        let exposure = c.numbers::<2>("exposure")?.map(|e| e.map(f64::from));
+        if let Some(e) = exposure.filter(|e| !(1.0 <= e[0] && e[0] <= e[1] && e[1] <= 10000.0)) {
+            return Err(c.fault(format!("exposure {e:?} is not a range of cd/m2")));
+        }
+        if matches!(row, "stage" | "interior") {
+            if name.is_empty() || name.len() >= 32 || !seen.insert(name.clone()) {
+                return Err(c.fault(format!("stage {name:?} has no name of its own")));
+            }
+            out.push(Stage {
+                name,
+                sky: c.text("of").split_ascii_whitespace().map(str::to_string).collect(),
+                turn: c.numbers::<3>("turn")?.map_or([0.0; 3], wide),
+                scale: f64::from(c.number("sky", 100.0, 0.0, 10000.0)?),
+                exposure: exposure.ok_or_else(|| c.fault("a stage needs its exposure"))?,
+                interior: row == "interior",
+                bodies: Vec::new(),
+                portals: Vec::new(),
+                phases: Vec::new(),
+                line: c.line,
+            });
+            continue;
+        }
+        let Some(stage) = out.last_mut().filter(|s| s.name == name) else {
+            return Err(c.fault(format!("a row of {name:?} before its stage row")));
+        };
+        let light = c.numbers::<3>("light")?.map(wide).filter(|l| l.iter().all(|v| *v >= 0.0)).ok_or_else(|| c.fault("no light"))?;
+        if row == "phase" {
+            let id: u32 = c.text("of").parse().ok().filter(|i| *i > 0).ok_or_else(|| c.fault("a phase's number, from 1, goes under `of`"))?;
+            if stage.phases.iter().any(|p| p.id == id) || stage.phases.len() == PHASES_MOST {
+                return Err(c.fault("the phase is there already, or there are four"));
+            }
+            let exposure = exposure.unwrap_or(stage.exposure);
+            stage.phases.push(Phase { id, light, sky: f64::from(c.number("sky", 1.0, 0.0, 100.0)?), exposure });
+            continue;
+        }
+        let radius = f64::from(c.number("radius", 0.0, 0.0, 89.0)?);
+        if radius <= 0.0 {
+            return Err(c.fault("a light needs its size: a point has no penumbra"));
+        }
+        let toward = match c.text("toward") {
+            "mesh" => Toward::Mesh,
+            _ => {
+                let v = c.numbers::<3>("toward")?.map(wide).ok_or_else(|| c.fault("toward what?"))?;
+                let long = dot(v, v).sqrt();
+                if (long - 1.0).abs() > 0.002 {
+                    return Err(c.fault(format!("toward {v:?} is {long:.4} long, not 1")));
+                }
+                Toward::At(unit(v))
+            }
+        };
+        if row == "portal" {
+            let Toward::At(toward) = toward else { return Err(c.fault("a portal's place is given in numbers")) };
+            if !stage.interior || stage.portals.len() == PORTALS_MOST {
+                return Err(c.fault("a portal is a room's, and a room has eight at most"));
+            }
+            stage.portals.push(Portal { toward, radius, light });
+            continue;
+        }
+        let kind = KINDS.iter().find(|k| k.0 == row).map(|k| k.1).ok_or_else(|| c.fault(format!("unknown row {row:?}")))?;
+        let painted = match c.text("of") {
+            "" => None,
+            of => {
+                let (model, material) = of.split_once('/').ok_or_else(|| c.fault("the painted body is model/material"))?;
+                if !stage.sky.iter().any(|s| s == model) {
+                    return Err(c.fault(format!("{model:?} is not one of the stage's skies")));
+                }
+                Some(Painted { model: model.to_string(), material: material.to_string() })
+            }
+        };
+        if stage.interior {
+            return Err(c.fault("no body lights a room: give it portals"));
+        }
+        if stage.bodies.len() == BODIES_MOST {
+            return Err(c.fault("a stage has four bodies at most"));
+        }
+        if toward == Toward::Mesh && painted.is_none() {
+            return Err(c.fault("no painted body to take the place from"));
+        }
+        stage.bodies.push(Body { kind, toward, radius, light, painted, line: c.line });
+    }
+    Ok(out)
+}
+
+pub fn shipped() -> Result<Vec<Stage>, TableError> {
+    parse(include_str!("../../data/celestial.tsv"))
+}
+
+/// A painted body as its sky model has it, seen from the model's middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    /// The middle of its light, a unit vector of the sky model.
+    pub toward: V3,
+    /// The half angle of the round cap with its solid angle, degrees.
+    pub radius: f64,
+    /// Its mean light over that solid angle, linear, 1 at the art's white.
+    pub mean: V3,
+    /// Which material of the model it is.
+    pub material: usize,
+}
+
+const SEEN_POINTS: usize = 16384;
+
+/// A material of a sky model seen from the middle: where it shines from, and how wide it is. None: nothing of it is
+/// there to see.
+pub fn seen(laid: &Laid, material: usize) -> Option<Seen> {
+    let m = laid.ir.materials.get(material)?;
+    let split = tev_split::split(m).ok()?;
+    let art = Art { laid, m, split: &split };
+    let (points, area) = art.points(material, SEEN_POINTS);
+    let each = area / points.len().max(1) as f64;
+    let (mut toward, mut solid, mut mean) = ([0.0; 3], 0.0, [0.0; 3]);
+    for (shape, at) in &points {
+        let At { corner, share } = *at;
+        let posed = &laid.posed[*shape];
+        let place = |v: usize| posed.positions[v];
+        let p = [0, 1, 2].map(|k: usize| (0..3).map(|c| share[c] * place(corner[c])[k]).sum::<f64>());
+        let side = |c: usize| [0, 1, 2].map(|k: usize| place(corner[c])[k] - place(corner[0])[k]);
+        let far = dot(p, p);
+        if far <= 0.0 {
+            continue;
+        }
+        // The solid angle a piece of the mesh covers.
+        let face = unit(cross(side(1), side(2)));
+        let angle = each * dot(face, p).abs() / (far * far.sqrt());
+        let [r, g, b, a] = art.show(*shape, at, false);
+        let light = [r, g, b].map(|v| super::debake::srgb_to_linear(v.clamp(0.0, 1.0)) * a);
+        solid += angle;
+        let d = unit(p);
+        for k in 0..3 {
+            mean[k] += light[k] * angle;
+            toward[k] += d[k] * luma(light) * angle;
+        }
+    }
+    if solid <= 0.0 || dot(toward, toward) <= 0.0 {
+        return None;
+    }
+    let cap = (1.0 - (solid / std::f64::consts::TAU).min(1.0)).acos().to_degrees();
+    Some(Seen { toward: unit(toward), radius: cap, mean: mean.map(|v| v / solid), material })
+}
+
+/// The painted bodies of the skies, by model and material.
+pub type SkyBodies = BTreeMap<Painted, Seen>;
+
+/// The most a body's light may point past the disc the sky paints for it, degrees.
+pub const DISC_MOST: f64 = 0.5;
+
+/// A body's place in its stage: the record's, or the painted mesh's turned with the sky; and how far off the painted
+/// disc it is (0 where the renderer draws the body itself).
+pub fn place_of(stage: &Stage, body: &Body, skies: &SkyBodies) -> Result<(V3, f64, u32), String> {
+    let Some(painted) = &body.painted else {
+        let Toward::At(toward) = body.toward else { return Err(format!("{}: a body of no mesh and no place", stage.name)) };
+        return Ok((toward, 0.0, u32::MAX));
+    };
+    let seen = skies.get(painted).ok_or_else(|| format!("{}: {}/{} is not in the sky's model", stage.name, painted.model, painted.material))?;
+    let disc = turned(&turn_rows(stage.turn), seen.toward);
+    let toward = match body.toward {
+        Toward::At(v) => v,
+        Toward::Mesh => disc,
+    };
+    Ok((toward, degrees_between(toward, disc), seen.material as u32))
+}
+
+/// What is wrong with the stages' records against the game's own stages and skies (C-14): a stage with none, a record
+/// of no stage, a body off its painted disc.
+pub fn faults(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> Vec<String> {
+    let have: BTreeSet<&str> = stages.iter().map(|s| s.name.as_str()).collect();
+    let mut out: Vec<String> = game.iter().filter(|g| !have.contains(g.as_str())).map(|g| format!("{g}: no celestial record")).collect();
+    out.extend(stages.iter().filter(|s| !game.contains(&s.name)).map(|s| format!("{}: the game has no such stage", s.name)));
+    for s in stages {
+        if s.bodies.is_empty() && !s.interior {
+            out.push(format!("{}: nothing lights it, and it is no room", s.name));
+        }
+        for b in &s.bodies {
+            match place_of(s, b, skies) {
+                Ok((_, off, _)) if off > DISC_MOST => out.push(format!("{}: its {:?} points {off:.2} degrees off the disc the sky paints", s.name, b.kind)),
+                Ok(_) => {}
+                Err(e) => out.push(e),
+            }
+        }
+    }
+    out
+}
+
+/// The cooked records: `NCEL`, version 1, how many stages, how many skies; the skies' names (32 bytes each); then each
+/// stage's name (32 bytes) and its `Celestial`, word for word celestial.h's. An error is a faulty stage: the cook stops.
+pub fn cook(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> Result<Vec<u8>, String> {
+    let faults = faults(stages, game, skies);
+    if !faults.is_empty() {
+        return Err(faults.join("\n"));
+    }
+    let names: BTreeSet<&str> = stages.iter().flat_map(|s| s.sky.iter().map(String::as_str)).collect();
+    let names: Vec<&str> = names.into_iter().collect();
+    let mut out = b"NCEL".to_vec();
+    [1u32, stages.len() as u32, names.len() as u32].iter().for_each(|w| out.extend(w.to_le_bytes()));
+    let named = |out: &mut Vec<u8>, n: &str| {
+        let mut cell = [0u8; 32];
+        cell[..n.len().min(31)].copy_from_slice(&n.as_bytes()[..n.len().min(31)]);
+        out.extend(cell);
+    };
+    names.iter().for_each(|n| named(&mut out, n));
+    for s in stages {
+        named(&mut out, &s.name);
+        let start = out.len();
+        let f = |out: &mut Vec<u8>, v: f64| out.extend((v as f32).to_le_bytes());
+        let w = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
+        for k in 0..BODIES_MOST {
+            match s.bodies.get(k) {
+                Some(b) => {
+                    let (toward, _, material) = place_of(s, b, skies)?;
+                    toward.iter().for_each(|v| f(&mut out, *v));
+                    f(&mut out, b.radius.to_radians());
+                    b.light.iter().for_each(|v| f(&mut out, *v));
+                    w(&mut out, b.kind as u32);
+                    w(&mut out, material);
+                    (0..3).for_each(|_| w(&mut out, 0));
+                }
+                None => out.extend([0u8; 48]),
+            }
+        }
+        for k in 0..PORTALS_MOST {
+            match s.portals.get(k) {
+                Some(p) => {
+                    p.toward.iter().for_each(|v| f(&mut out, *v));
+                    f(&mut out, p.radius.to_radians());
+                    p.light.iter().for_each(|v| f(&mut out, *v));
+                    w(&mut out, 0);
+                }
+                None => out.extend([0u8; 32]),
+            }
+        }
+        for k in 0..PHASES_MOST {
+            match s.phases.get(k) {
+                Some(p) => {
+                    p.light.iter().for_each(|v| f(&mut out, *v));
+                    f(&mut out, p.sky);
+                    p.exposure.iter().for_each(|v| f(&mut out, *v));
+                    w(&mut out, p.id);
+                    w(&mut out, 0);
+                }
+                None => out.extend([0u8; 32]),
+            }
+        }
+        for row in turn_rows(s.turn) {
+            row.iter().for_each(|v| f(&mut out, *v));
+            f(&mut out, 0.0);
+        }
+        f(&mut out, s.scale);
+        s.exposure.iter().for_each(|v| f(&mut out, *v));
+        w(&mut out, s.sky.first().map_or(u32::MAX, |n| names.iter().position(|m| m == n).unwrap_or(0) as u32));
+        for v in [s.bodies.len(), s.portals.len(), s.phases.len(), usize::from(s.interior)] {
+            w(&mut out, v as u32);
+        }
+        debug_assert_eq!(out.len() - start, STAGE_BYTES);
+    }
+    Ok(out)
+}
+
+/// The bytes of a stage's `Celestial`.
+pub const STAGE_BYTES: usize = BODIES_MOST * 48 + PORTALS_MOST * 32 + PHASES_MOST * 32 + 48 + 16 + 16;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tnote\n";
+
+    fn read(rows: &str) -> Result<Vec<Stage>, TableError> {
+        parse(&format!("{HEAD}{rows}"))
+    }
+
+    fn sky(toward: V3) -> SkyBodies {
+        BTreeMap::from([(
+            Painted { model: "orbit".into(), material: "Sun".into() },
+            Seen { toward: unit(toward), radius: 9.0, mean: [0.1; 3], material: 3 },
+        )])
+    }
+
+    #[test]
+    fn the_sky_turns_and_its_sun_with_it() {
+        // The orbit sky's sun on the horizon, turned 30 degrees about x, then the stage's own bearing.
+        let sun = [0.003, -0.012, -1.0];
+        let up = turned(&turn_rows([30.0, 0.0, 0.0]), sun);
+        assert!((0..3).all(|k| (up[k] - [0.003, 0.490, -0.872][k]).abs() < 0.001), "{up:?}");
+        let egg = turned(&turn_rows([30.0, 43.312305, 0.0]), sun);
+        assert!((0..3).all(|k| (egg[k] - [-0.596, 0.490, -0.636][k]).abs() < 0.001), "{egg:?}");
+        let blast = turned(&turn_rows([30.0, 45.0, 0.0]), sun);
+        assert!((0..3).all(|k| (blast[k] - [-0.614, 0.490, -0.619][k]).abs() < 0.001), "{blast:?}");
+    }
+
+    #[test]
+    fn a_stage_with_no_record_or_a_sun_off_its_disc_is_refused() {
+        let game = BTreeSet::from(["One".to_string()]);
+        let good = read("One\tstage\t\t\t\torbit\t30 0 0\t60 120\nOne\tsun\t0.0 0.5 -0.8660\t1\t314 300 280\torbit/Sun\n").unwrap();
+        let bytes = cook(&good, &game, &sky([0.0, 0.0, -1.0])).unwrap();
+        assert_eq!(bytes.len(), 16 + 32 + 32 + STAGE_BYTES);
+        // A disc a degree away.
+        let off = cook(&good, &game, &sky([0.0, 0.0175, -1.0])).unwrap_err();
+        assert!(off.contains("off the disc"), "{off}");
+        let two = BTreeSet::from(["One".to_string(), "Two".to_string()]);
+        assert!(cook(&good, &two, &sky([0.0, 0.0, -1.0])).unwrap_err().contains("Two: no celestial record"));
+        assert!(cook(&good, &BTreeSet::new(), &sky([0.0, 0.0, -1.0])).unwrap_err().contains("no such stage"));
+        let mesh = read("One\tstage\t\t\t\torbit\t30 0 0\t60 120\nOne\tsun\tmesh\t1\t314 300 280\torbit/Sun\n").unwrap();
+        let (toward, off, material) = place_of(&mesh[0], &mesh[0].bodies[0], &sky([0.0, 0.0, -1.0])).unwrap();
+        assert!((toward[1] - 0.5).abs() < 1e-9 && off == 0.0 && material == 3);
+    }
+
+    /// Two stages, cooked: what celestial.h reads (runtime/src/render/pbr/pbr_tests.cpp), as words.
+    fn golden_words() -> String {
+        let stages = read(
+            "OrbitGalaxy\tstage\t\t\t\torbit\t30 0 0\t60 120\t80\nOrbitGalaxy\tsun\tmesh\t1\t314 300 280\torbit/Sun\nOrbitGalaxy\tsky-sun\t0 1 0\t0.5\t20 20 30\nOrbitGalaxy\tphase\t\t\t1 0.5 0.25\t1\t\t30 60\t0.5\nRoomGalaxy\tinterior\t\t\t\t\t\t40 90\nRoomGalaxy\tportal\t1 0 0\t20\t90 100 120\n",
+        )
+        .unwrap();
+        let game = stages.iter().map(|s| s.name.clone()).collect();
+        let bytes = cook(&stages, &game, &sky([0.0, 0.0, -1.0])).unwrap();
+        let words: Vec<String> = bytes.chunks_exact(4).map(|w| format!("{:08x}", u32::from_le_bytes(w.try_into().unwrap()))).collect();
+        let rows: Vec<String> = words.chunks(8).map(|r| r.join(" ")).collect();
+        format!("# Two stages' records as the importer cooks them: celestial.rs makes them and celestial.h reads them.\n{}\n", rows.join("\n"))
+    }
+
+    #[test]
+    fn the_cooked_records_are_the_golden_file_s() {
+        assert_eq!(golden_words(), include_str!("../../../../runtime/src/render/pbr/celestial_golden.txt").replace('\r', ""));
+    }
+
+    /// Writes celestial_golden.txt anew after the record is changed on purpose.
+    #[test]
+    #[ignore = "writes celestial_golden.txt"]
+    fn write_the_golden_stages() {
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/src/render/pbr/celestial_golden.txt"), golden_words()).unwrap();
+    }
+
+    #[test]
+    fn a_faulty_row_is_refused() {
+        let stage = "One\tstage\t\t\t\torbit\t\t60 120\n";
+        assert!(read("One\tsun\t0 1 0\t1\t1 1 1\n").is_err());
+        assert!(read(&format!("{stage}One\tsun\t0 1 1\t1\t1 1 1\n")).unwrap_err().what.contains("long"));
+        assert!(read(&format!("{stage}One\tsun\t0 1 0\t0\t1 1 1\n")).unwrap_err().what.contains("penumbra"));
+        assert!(read(&format!("{stage}One\tsun\tmesh\t1\t1 1 1\n")).unwrap_err().what.contains("no painted body"));
+        assert!(read(&format!("{stage}One\tportal\t0 1 0\t1\t1 1 1\n")).unwrap_err().what.contains("room"));
+        assert!(read(&format!("{stage}One\tglow\t0 1 0\t1\t1 1 1\n")).unwrap_err().what.contains("unknown row"));
+        let room = "One\tinterior\t\t\t\t\t\t60 120\n";
+        assert!(read(&format!("{room}One\tsun\t0 1 0\t1\t1 1 1\n")).unwrap_err().what.contains("room"));
+    }
+
+    #[test]
+    fn the_shipped_table_has_every_stage_of_the_audit() {
+        let stages = shipped().unwrap();
+        assert_eq!(stages.len(), 48);
+        let of = |name: &str| stages.iter().find(|s| s.name == name).unwrap();
+        assert!(of("FactoryGalaxy").interior && of("DarkRoomGalaxy").interior && of("LibraryRoom").interior);
+        assert!(stages.iter().filter(|s| s.interior).all(|s| !s.portals.is_empty()));
+        assert_eq!(of("HellProminenceGalaxy").bodies.iter().filter(|b| b.kind == Kind::LavaSun).count(), 2);
+        assert_eq!(of("BattleShipGalaxy").bodies[0].kind, Kind::PlanetShine);
+        assert_eq!(of("CocoonExGalaxy").bodies[0].toward, Toward::Mesh);
+    }
+}

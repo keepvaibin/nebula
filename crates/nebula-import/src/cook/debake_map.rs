@@ -21,7 +21,9 @@ use super::hit_record;
 use super::limits::NONE;
 use super::model_ir::{MaterialIr, ModelIr};
 use super::model_write::MeshStreams;
+use super::tev_split::{self, Atom, Fetch, Inputs, Row, Split};
 use super::texture;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far a map's coordinate may run over its mesh and still be one tile (an unwrapped map: its brightness can be
 /// light painted for that mesh; a tiled one's is its pattern).
@@ -206,6 +208,668 @@ fn map_at_vertices(ir: &ModelIr, material: usize, s: &MeshStreams) -> Option<Vec
         .collect();
     let mean = seen.iter().map(|&c| luma(c)).sum::<f64>() / seen.len() as f64;
     (mean > MAP_LEAST_MEAN).then_some(seen)
+}
+
+// ---- A map's own light, taken out of its texels --------------------------------------------------------------------
+//
+// The other half of debake.rs's whole split: a surface the game draws with no light holds it in its map. The mesh's
+// bind normals are laid into the map through its unwrapping; where the islands of the map each face one way, the same
+// fit that cleans a vertex colour cleans the texels, and what comes out is an albedo map, not a gain: filters, mips and
+// a texture pack read one clean picture. A map whose texels lie on faces that look different ways is a pattern, and
+// its light cannot have been painted for one of them: it is left as it is.
+
+/// The least a texel's normals agree for its light to be one thing (the length of their mean).
+const FACES_ONE_WAY: f64 = 0.85;
+/// The least share of the map's drawn area that such texels must hold.
+const UNWRAPPED: f64 = 0.6;
+/// The least of the map's light that the facing must explain before any is taken out (the correlation, not its square):
+/// under it the art varies for its own reasons.
+const MAP_FOLLOWS: f64 = 0.3;
+
+/// A mesh that draws a map: its bind pose, its own coordinate and each vertex's openness (Occluders::open).
+pub struct MapUse<'a> {
+    pub posed: &'a debake::Posed,
+    pub uv: Vec<[f64; 2]>,
+    pub open: &'a [f64],
+}
+
+/// What came of a map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MapState {
+    /// A pattern over faces that look many ways: no light of one sun can be in it.
+    Pattern,
+    /// Unwrapped, and its brightness does not follow the facing: art alone.
+    Art,
+    /// Light taken out, and what is left follows the facing no more.
+    Clean,
+    /// Light taken out; the tints themselves lie by side.
+    TintBySide,
+    /// Something still follows the facing.
+    Left,
+}
+
+pub struct MapCleaned {
+    pub state: MapState,
+    /// The albedo map (sRGB, alpha as it was); empty where nothing was taken out.
+    pub texels: Vec<[u8; 4]>,
+    pub before: f64,
+    pub after: f64,
+    /// The share of the drawn area whose texels face one way.
+    pub unwrapped: f64,
+}
+
+/// The coordinate number a material's stage reads a map through where it is the mesh's own, unmoved: sources 4 to 11
+/// of the plain kinds, through no matrix.
+pub fn plain_coordinate(m: &MaterialIr, coord: u8) -> Option<usize> {
+    let c = m.coords.get(usize::from(coord))?;
+    (c.matrix == NONE && (4..=11).contains(&c.source) && c.kind <= 1).then(|| usize::from(c.source - 4))
+}
+
+fn to_srgb_byte(v: f64) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let s = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0).round() as u8
+}
+
+/// A map's painted light taken out of its texels. `wrap` as TextureIr's (0 clamp, 1 repeat, 2 mirror). `range`: the
+/// albedo its substance keeps.
+pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2], uses: &[MapUse], range: [f64; 2]) -> MapCleaned {
+    let count = width * height;
+    let mut out = MapCleaned { state: MapState::Pattern, texels: Vec::new(), before: 0.0, after: 0.0, unwrapped: 0.0 };
+    if count == 0 || texels.len() < count {
+        return out;
+    }
+    // Each texel's normals, openness, height and area, gathered from every triangle that draws it.
+    #[derive(Clone, Copy, Default)]
+    struct Cell {
+        normal: [f64; 3],
+        open: f64,
+        height: f64,
+        area: f64,
+    }
+    let mut cells = vec![Cell::default(); count];
+    let place = |i: i64, n: usize, mode: u8| -> usize {
+        let n = n as i64;
+        (match mode {
+            1 => i.rem_euclid(n),
+            2 => {
+                let k = i.rem_euclid(2 * n);
+                if k < n { k } else { 2 * n - 1 - k }
+            }
+            _ => i.clamp(0, n - 1),
+        }) as usize
+    };
+    for mesh in uses {
+        let (bottom, top) = mesh.posed.positions.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+        let rise = (top - bottom).max(1e-9);
+        for t in mesh.posed.indices.chunks_exact(3) {
+            let v = [0, 1, 2].map(|k: usize| t[k] as usize);
+            let uv = v.map(|v| [mesh.uv[v][0] * width as f64, mesh.uv[v][1] * height as f64]);
+            if uv.iter().flatten().any(|x| !x.is_finite() || x.abs() > 1e6) {
+                continue;
+            }
+            let p = v.map(|v| mesh.posed.positions[v]);
+            let side = |a: usize| [0, 1, 2].map(|k: usize| p[a][k] - p[0][k]);
+            let face = debake::cross(side(1), side(2));
+            let area = debake::dot(face, face).sqrt() / 2.0;
+            if area <= 0.0 {
+                continue;
+            }
+            let mut put = |x: i64, y: i64, at: [f64; 3], share: f64| {
+                let cell = &mut cells[place(y, height, wrap[1]) * width + place(x, width, wrap[0])];
+                let w = area * share;
+                for k in 0..3 {
+                    cell.normal[k] += w * (0..3).map(|c| at[c] * mesh.posed.normals[v[c]][k]).sum::<f64>();
+                }
+                cell.open += w * (0..3).map(|c| at[c] * mesh.open[v[c]]).sum::<f64>();
+                cell.height += w * (0..3).map(|c| at[c] * ((p[c][1] - bottom) / rise - 0.5)).sum::<f64>();
+                cell.area += w;
+            };
+            let (x0, x1) = uv.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q[0]), h.max(q[0])));
+            let (y0, y1) = uv.iter().fold((f64::MAX, f64::MIN), |(l, h), q| (l.min(q[1]), h.max(q[1])));
+            let whole = (uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]);
+            // A triangle over more texels than the map has many times over is a tiled pattern: a grid of points of it.
+            let boxed = ((x1 - x0).ceil() + 1.0) * ((y1 - y0).ceil() + 1.0);
+            let mut inside: Vec<(i64, i64, [f64; 3])> = Vec::new();
+            if whole.abs() > 1e-9 && boxed <= 4.0 * count as f64 + 64.0 {
+                for y in (y0 - 0.5).floor() as i64..=(y1 + 0.5).ceil() as i64 {
+                    for x in (x0 - 0.5).floor() as i64..=(x1 + 0.5).ceil() as i64 {
+                        let q = [x as f64 + 0.5, y as f64 + 0.5];
+                        let edge = |a: [f64; 2], b: [f64; 2]| ((a[0] - q[0]) * (b[1] - q[1]) - (b[0] - q[0]) * (a[1] - q[1])) / whole;
+                        let at = [edge(uv[1], uv[2]), edge(uv[2], uv[0]), edge(uv[0], uv[1])];
+                        if at.iter().all(|&b| b >= -1e-9) {
+                            inside.push((x, y, at));
+                        }
+                    }
+                }
+            }
+            if inside.is_empty() {
+                // Too small to hold a texel's middle, or too large to walk: its own middle points.
+                const POINTS: usize = 8;
+                for i in 0..POINTS {
+                    for j in 0..POINTS - i {
+                        let (a, b) = ((i as f64 + 1.0 / 3.0) / POINTS as f64, (j as f64 + 1.0 / 3.0) / POINTS as f64);
+                        let at = [1.0 - a - b, a, b];
+                        let q = [0, 1].map(|k: usize| at[0] * uv[0][k] + at[1] * uv[1][k] + at[2] * uv[2][k]);
+                        inside.push((q[0].floor() as i64, q[1].floor() as i64, at));
+                    }
+                }
+            }
+            let share = 1.0 / inside.len() as f64;
+            for (x, y, at) in inside {
+                put(x, y, at, share);
+            }
+        }
+    }
+    let total: f64 = cells.iter().map(|c| c.area).sum();
+    if total <= 0.0 {
+        return out;
+    }
+    // The texels whose light is one thing: their faces look one way, and the map shows there.
+    let mut at: Vec<usize> = Vec::new();
+    let mut one_way = 0.0;
+    for (i, c) in cells.iter().enumerate() {
+        if c.area > 0.0 && debake::dot(c.normal, c.normal).sqrt() >= FACES_ONE_WAY * c.area {
+            one_way += c.area;
+            if texels[i][3] > 8 {
+                at.push(i);
+            }
+        }
+    }
+    out.unwrapped = one_way / total;
+    if out.unwrapped < UNWRAPPED || at.len() < FIT_LEAST {
+        return out;
+    }
+    let normals: Vec<[f64; 3]> = at.iter().map(|&i| debake::unit(cells[i].normal)).collect();
+    let of = |f: &dyn Fn(&Cell) -> f64| -> Vec<f64> { at.iter().map(|&i| f(&cells[i]) / cells[i].area).collect() };
+    let (open, rise) = (of(&|c| c.open), of(&|c| c.height));
+    let area: f64 = at.iter().map(|&i| cells[i].area).sum();
+    let weight: Vec<f64> = at.iter().map(|&i| cells[i].area / area).collect();
+    let paint: Vec<[f64; 3]> =
+        at.iter().map(|&i| [0, 1, 2].map(|c: usize| srgb_to_linear(f64::from(texels[i][c]) / 255.0))).collect();
+    let (mut found, painted) =
+        debake::light_in(&debake::Samples { paint: &paint, normals: &normals, height: &rise, open: &open, weight: &weight, places: at.len(), flat: false });
+    (out.before, out.after) = (found.before, found.after);
+    if found.before < MAP_FOLLOWS {
+        out.state = MapState::Art;
+        out.after = found.before;
+        return out;
+    }
+    out.state = match found.state {
+        debake::Cleaned::Even | debake::Cleaned::Clean => MapState::Clean,
+        debake::Cleaned::TintBySide => MapState::TintBySide,
+        debake::Cleaned::Flat | debake::Cleaned::Left => MapState::Left,
+    };
+    let light: Vec<f64> = paint.iter().map(|&c| luma(c)).collect();
+    let mean: f64 = light.iter().zip(&weight).map(|(l, w)| l * w).sum();
+    debake::level(&mut found, mean, range, &light, &weight, &painted);
+    // The gain of every texel: where nothing was fitted, that of the nearest texels that were, grown ring by ring, so a
+    // filter's reach over an island's edge reads the island's own.
+    let mut gain: Vec<Option<f64>> = vec![None; count];
+    for (&i, &g) in at.iter().zip(&found.stops) {
+        gain[i] = Some(g);
+    }
+    let mut front: Vec<usize> = at;
+    while !front.is_empty() {
+        let mut next: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+        for &i in &front {
+            let Some(g) = gain[i] else { continue };
+            let (x, y) = ((i % width) as i64, (i / width) as i64);
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let k = place(y + dy, height, wrap[1]) * width + place(x + dx, width, wrap[0]);
+                if gain[k].is_none() {
+                    let sum = next.entry(k).or_default();
+                    *sum = (sum.0 + g, sum.1 + 1.0);
+                }
+            }
+        }
+        front = next.keys().copied().collect();
+        for (k, (g, n)) in next {
+            gain[k] = Some(g / n);
+        }
+    }
+    out.texels = texels[..count]
+        .iter()
+        .zip(&gain)
+        .map(|(t, g)| {
+            let lift = 2f64.powf(g.unwrap_or(0.0));
+            let c = [0, 1, 2].map(|c: usize| srgb_to_linear(f64::from(t[c]) / 255.0) * lift);
+            // A channel past white would turn the hue: the colour is scaled, not cut.
+            let over = c[0].max(c[1]).max(c[2]).max(1.0);
+            let c = c.map(|v| to_srgb_byte(v / over));
+            [c[0], c[1], c[2], t[3]]
+        })
+        .collect();
+    out
+}
+
+// ---- A model, cleaned whole ----
+//
+// Every model goes the same way, jointed or not: its stages are split (tev_split.rs), its meshes posed at rest, its
+// vertex paint or its unwrapped map cleaned, and each material measured as it is drawn. Nothing here asks what the
+// model is called or whether it moves: the light was painted for the rest pose and is taken out in the rest pose.
+
+/// A texture's level 0.
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub texels: Vec<[u8; 4]>,
+    /// Its mean (0 to 1, as stored).
+    pub mean: [f64; 4],
+    /// What it holds: its size and texels, whatever file or name it came from.
+    pub hash: u64,
+}
+
+impl Picture {
+    pub fn new(width: usize, height: usize, texels: Vec<[u8; 4]>) -> Picture {
+        let mut sum = [0.0f64; 4];
+        let mut bytes = Vec::with_capacity(8 + texels.len() * 4);
+        bytes.extend((width as u32).to_le_bytes());
+        bytes.extend((height as u32).to_le_bytes());
+        for t in &texels {
+            bytes.extend(t);
+            for (s, &v) in sum.iter_mut().zip(t) {
+                *s += f64::from(v) / 255.0;
+            }
+        }
+        let n = texels.len().max(1) as f64;
+        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::xxh64(&bytes), texels }
+    }
+    /// The texel at a coordinate, wrapped as the texture is (0 clamp, 1 repeat, 2 mirror).
+    pub fn at(&self, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
+        let place = |v: f64, n: usize, mode: u8| -> usize {
+            let i = (v * n as f64).floor().clamp(-1e9, 1e9) as i64;
+            let n = n as i64;
+            (match mode {
+                1 => i.rem_euclid(n),
+                2 => {
+                    let k = i.rem_euclid(2 * n);
+                    if k < n { k } else { 2 * n - 1 - k }
+                }
+                _ => i.clamp(0, n - 1),
+            }) as usize
+        };
+        match self.texels.get(place(uv[1], self.height, wrap[1]) * self.width + place(uv[0], self.width, wrap[0])) {
+            Some(t) => t.map(|v| f64::from(v) / 255.0),
+            None => [1.0; 4],
+        }
+    }
+}
+
+/// A model read for cleaning: its pictures, its meshes and their rest pose.
+pub struct Laid<'a> {
+    pub ir: &'a ModelIr,
+    /// By texture number; None where the record is none.
+    pub pictures: Vec<Option<Picture>>,
+    /// By shape.
+    pub meshes: Vec<MeshStreams>,
+    pub posed: Vec<debake::Posed>,
+}
+
+impl Laid<'_> {
+    pub fn new(ir: &ModelIr) -> anyhow::Result<Laid<'_>> {
+        let pictures = ir
+            .textures
+            .iter()
+            .map(|t| ir.records.get(t.record).and_then(|r| texture::record_level0(r)).map(|(w, h, texels)| Picture::new(w as usize, h as usize, texels)))
+            .collect();
+        let meshes = ir.shapes.iter().map(|s| super::model_write::flatten(&ir.arrays, s, None)).collect::<anyhow::Result<Vec<_>>>()?;
+        let joints = debake::rest_joints(ir);
+        let posed = meshes
+            .iter()
+            .map(|s| {
+                let matrix = |v: usize| {
+                    let n = s.matrices.get(v).copied().unwrap_or(s.single_matrix);
+                    ir.draw_matrices.get(n as usize).copied().unwrap_or((1, 0))
+                };
+                debake::pose(&s.positions, &s.normals, &s.indices, &joints, &matrix)
+            })
+            .collect();
+        Ok(Laid { ir, pictures, meshes, posed })
+    }
+
+    pub fn picture(&self, m: &MaterialIr, map: u8) -> Option<(&Picture, [u8; 2])> {
+        let n = *m.textures.get(usize::from(map))? as usize;
+        Some((self.pictures.get(n)?.as_ref()?, self.ir.textures.get(n).map(|t| [t.wrap_s, t.wrap_t])?))
+    }
+
+    /// A surface's signature (materials_table.rs `signature`): the split program, what its kept maps hold, and its
+    /// constants that are not a tint. The program's own hash comes with it.
+    pub fn signature(&self, m: &MaterialIr, split: &Split) -> (u64, u64) {
+        let program = texture::xxh64(split.canonical().as_bytes());
+        let maps: Vec<u64> = split.maps_in_order().into_iter().map(|n| self.picture(m, n).map_or(0, |p| p.0.hash)).collect();
+        let constants: Vec<u8> =
+            split.rows_in_order().into_iter().filter(|r| !r.1).map(|(row, _)| (tev_split::row_value(m, row) * 255.0).round().clamp(0.0, 255.0) as u8).collect();
+        (super::materials_table::signature(program, &maps, &constants, &texture::xxh64), program)
+    }
+
+    /// The shapes a material draws.
+    pub fn shapes_of(&self, material: usize) -> impl Iterator<Item = usize> + '_ {
+        self.ir.shapes.iter().enumerate().filter(move |(_, s)| s.material as usize == material).map(|(k, _)| k)
+    }
+}
+
+/// A point of a mesh: a triangle's corners and their shares.
+#[derive(Clone, Copy, Debug)]
+pub struct At {
+    pub corner: [usize; 3],
+    pub share: [f64; 3],
+}
+
+/// A material's split stages over its meshes: what they show at a point, in the Wii's own encoded values.
+pub struct Art<'a> {
+    pub laid: &'a Laid<'a>,
+    pub m: &'a MaterialIr,
+    pub split: &'a Split,
+}
+
+struct ArtAt<'a> {
+    m: &'a MaterialIr,
+    maps: &'a dyn Fn(Fetch) -> [f64; 4],
+    ramp: &'a dyn Fn(u8) -> [f64; 4],
+    vertex: [[f64; 4]; 2],
+}
+
+impl Inputs for ArtAt<'_> {
+    fn map(&self, fetch: Fetch) -> f64 {
+        (self.maps)(fetch)[fetch.channel as usize]
+    }
+    fn ramp_top(&self, map: u8, channel: u8) -> f64 {
+        (self.ramp)(map)[channel as usize]
+    }
+    fn row(&self, row: Row) -> f64 {
+        tev_split::row_value(self.m, row)
+    }
+    fn atom(&self, atom: Atom) -> f64 {
+        match atom {
+            Atom::Vertex(n, c) => self.vertex[usize::from(n & 1)][usize::from(c & 3)],
+            // At full light; nothing looked up by the view is left in the parts read here.
+            _ => 1.0,
+        }
+    }
+}
+
+impl Art<'_> {
+    fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
+        let open = |c: Option<&u32>| c.map_or([1.0; 4], |c| [24, 16, 8, 0].map(|s| f64::from(c >> s & 255) / 255.0));
+        [open(mesh.colors.get(v)), open(mesh.colors1.get(v))]
+    }
+
+    /// Where a coordinate stands at a point: the mesh's own, through its matrix where that is a plain one.
+    fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
+        let (mesh, posed) = (&self.laid.meshes[shape], &self.laid.posed[shape]);
+        let Some(c) = self.m.coords.get(usize::from(coord)) else { return [0.0; 2] };
+        let of = |f: &dyn Fn(usize) -> [f64; 2]| -> [f64; 2] {
+            let mut out = [0.0; 2];
+            for (&v, s) in at.corner.iter().zip(at.share) {
+                let uv = f(v);
+                out = [out[0] + uv[0] * s, out[1] + uv[1] * s];
+            }
+            out
+        };
+        let uv = match c.source {
+            4..=11 if mesh.has_coord(usize::from(c.source - 4)) => of(&|v| mesh.coord(v, usize::from(c.source - 4)).map(f64::from)),
+            0 => of(&|v| [posed.positions[v][0] / 1000.0, posed.positions[v][2] / 1000.0]),
+            _ => [0.5; 2],
+        };
+        match self.m.matrices.iter().find(|x| c.matrix != NONE && u32::from(x.slot) == c.matrix && x.info & 0x3F == 0) {
+            Some(x) => {
+                let (s, k) = (f64::from(x.rotation)).sin_cos();
+                let p = [uv[0] - f64::from(x.center[0]), uv[1] - f64::from(x.center[1])];
+                let q = [p[0] * f64::from(x.scale[0]), p[1] * f64::from(x.scale[1])];
+                [
+                    k * q[0] - s * q[1] + f64::from(x.center[0]) + f64::from(x.translation[0]),
+                    s * q[0] + k * q[1] + f64::from(x.center[1]) + f64::from(x.translation[1]),
+                ]
+            }
+            None => uv,
+        }
+    }
+
+    /// The material's colour and alpha at a point of a shape, at full light. `neutral`: every map at its mean, its colour as one grey, so
+    /// what is left to vary is the paint on the mesh.
+    pub fn show(&self, shape: usize, at: &At, neutral: bool) -> [f64; 4] {
+        let mesh = &self.laid.meshes[shape];
+        let mut vertex = [[0.0; 4]; 2];
+        for (&v, s) in at.corner.iter().zip(at.share) {
+            let own = self.colours(mesh, v);
+            for n in 0..2 {
+                for c in 0..4 {
+                    vertex[n][c] += own[n][c] * s;
+                }
+            }
+        }
+        let maps = |f: Fetch| -> [f64; 4] {
+            match self.laid.picture(self.m, f.map) {
+                Some((p, _)) if neutral => {
+                    let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
+                    [grey, grey, grey, p.mean[3]]
+                }
+                Some((p, wrap)) => p.at(self.coordinate(shape, f.coord, at), wrap),
+                None => [1.0; 4],
+            }
+        };
+        let ramp = |map: u8| -> [f64; 4] {
+            self.laid.picture(self.m, map).map_or([1.0; 4], |(p, _)| {
+                let top = p.texels.iter().max_by_key(|t| u32::from(t[0]) + u32::from(t[1]) + u32::from(t[2])).copied().unwrap_or([255; 4]);
+                top.map(|v| f64::from(v) / 255.0)
+            })
+        };
+        let inputs = ArtAt { m: self.m, maps: &maps, ramp: &ramp, vertex };
+        self.split.art.map(|id| self.split.full.run(id, &inputs))
+    }
+
+    /// Points spread evenly over the material's area, `count` in all, the same on every run: (shape, point), and the
+    /// area in square units.
+    pub fn points(&self, material: usize, count: usize) -> (Vec<(usize, At)>, f64) {
+        let mut triangles: Vec<(usize, [usize; 3], f64)> = Vec::new();
+        let mut area = 0.0;
+        for shape in self.laid.shapes_of(material) {
+            let posed = &self.laid.posed[shape];
+            for t in posed.indices.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k: usize| t[k] as usize);
+                let side = |a: usize| [0, 1, 2].map(|k: usize| posed.positions[v[a]][k] - posed.positions[v[0]][k]);
+                let face = debake::cross(side(1), side(2));
+                area += debake::dot(face, face).sqrt() / 2.0;
+                triangles.push((shape, v, area));
+            }
+        }
+        if !(area > 0.0) {
+            return (Vec::new(), 0.0);
+        }
+        // Rows of a golden-ratio lattice: even over each triangle, and even from one to the next.
+        let points = (0..count)
+            .map(|i| {
+                let along = (i as f64 + 0.5) / count as f64 * area;
+                let n = triangles.partition_point(|t| t.2 < along).min(triangles.len() - 1);
+                let (a, b) = (((i as f64 + 0.5) * 0.754_877_666_246_69).fract(), ((i as f64 + 0.5) * 0.569_840_290_998_05).fract());
+                let (a, b) = if a + b > 1.0 { (1.0 - a, 1.0 - b) } else { (a, b) };
+                (triangles[n].0, At { corner: triangles[n].1, share: [1.0 - a - b, a, b] })
+            })
+            .collect();
+        (points, area)
+    }
+
+    fn at_vertex(v: usize) -> At {
+        At { corner: [v; 3], share: [1.0, 0.0, 0.0] }
+    }
+}
+
+/// What was done to a material's art.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum How {
+    /// Not a surface that holds light: it glows, or it is not drawn.
+    Kept,
+    /// Neither a vertex colour nor a map of its own: one colour, or a tiled pattern.
+    Plain,
+    Vertex(debake::Cleaned),
+    Map(MapState),
+}
+
+/// A material, cleaned.
+pub struct CleanMaterial {
+    pub how: How,
+    /// The correlation of its luminance with the bind normal before and after (the worst of its meshes), and after with
+    /// each tint's own level set aside.
+    pub before: f64,
+    pub after: f64,
+    pub within: f64,
+    /// Each shape's gains in stops and cavity, a vertex each; empty where nothing was painted on the mesh.
+    pub shapes: Vec<(usize, Vec<f64>, Vec<f64>)>,
+    /// The clean texels of a map that held light, by texture number.
+    pub map: Option<(u32, Vec<[u8; 4]>)>,
+    /// One gain for the whole material, in stops: its mean albedo brought into its substance's range.
+    pub level: f64,
+    /// The brightest the art goes at full light where that is past white (an overbright stage), else 1.
+    pub over: f64,
+    /// Mean linear colour over its area as the disc has it at full light, and clean.
+    pub painted: [f64; 3],
+    pub albedo: [f64; 3],
+    /// Whether any map or vertex colour is in it: false is one constant.
+    pub varies: bool,
+}
+
+/// Points a material's means are taken over.
+const MEAN_POINTS: usize = 2048;
+
+fn three<T: Copy>(v: [T; 4]) -> [T; 3] {
+    [v[0], v[1], v[2]]
+}
+
+fn linear3(c: [f64; 3], over: f64) -> [f64; 3] {
+    c.map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)))
+}
+
+/// Every material of a model cleaned. `splits` by material; `range` gives the mean albedo its substance keeps, None for a
+/// material whose art is light or that is not drawn (kept as it is).
+pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) -> Option<[f64; 2]>) -> Vec<CleanMaterial> {
+    let solid: Vec<&debake::Posed> = laid
+        .ir
+        .shapes
+        .iter()
+        .zip(&laid.posed)
+        .filter(|(s, _)| {
+            splits.get(s.material as usize).and_then(Option::as_ref).is_some_and(|x| matches!(x.cover, tev_split::Cover::Opaque | tev_split::Cover::Cutout))
+        })
+        .map(|(_, p)| p)
+        .collect();
+    // Built when the first painted mesh asks for it.
+    let occluders = std::cell::OnceCell::new();
+    let occluders = || occluders.get_or_init(|| debake::Occluders::new(&solid));
+    laid.ir
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let mut out = CleanMaterial {
+                how: How::Kept,
+                before: 0.0,
+                after: 0.0,
+                within: 0.0,
+                shapes: Vec::new(),
+                map: None,
+                level: 0.0,
+                over: 1.0,
+                painted: [0.0; 3],
+                albedo: [0.0; 3],
+                varies: false,
+            };
+            let Some(split) = splits.get(i).and_then(Option::as_ref) else { return out };
+            let art = Art { laid, m, split };
+            let (points, _) = art.points(i, MEAN_POINTS);
+            let mut shown: Vec<[f64; 3]> = points.iter().map(|(shape, at)| three(art.show(*shape, at, false))).collect();
+            let mut tops: Vec<f64> = shown.iter().map(|c| c[0].max(c[1]).max(c[2])).collect();
+            tops.sort_by(f64::total_cmp);
+            out.over = tops.get(tops.len().saturating_sub(1 + tops.len() / 50)).copied().unwrap_or(1.0).max(1.0);
+            let (mut has_paint, mut fetches) = (false, BTreeSet::new());
+            for id in three(split.art) {
+                split.full.maps(id, &mut fetches);
+                split.full.walk(id, &mut |n| has_paint |= matches!(n, tev_split::Node::Vertex(..)));
+            }
+            out.varies = has_paint || !fetches.is_empty();
+            let mean = |list: &[[f64; 3]]| -> [f64; 3] {
+                let n = list.len().max(1) as f64;
+                [0, 1, 2].map(|c: usize| list.iter().map(|v| v[c]).sum::<f64>() / n)
+            };
+            let over = out.over;
+            shown.iter_mut().for_each(|c| *c = linear3(*c, over));
+            out.painted = mean(&shown);
+            out.albedo = out.painted;
+            let Some(range) = range(i) else { return out };
+            // The range is of the luminance; a strong hue's own channel is held to it as well.
+            let strongest = out.painted.iter().fold(0.0f64, |a, &v| a.max(v));
+            let most = if strongest > 0.0 { range[1] * (luma(out.painted) / strongest).min(1.0) } else { range[1] };
+            let (own, range) = (range, [range[0].min(most), most]);
+            out.how = How::Plain;
+            if has_paint {
+                out.how = How::Vertex(debake::Cleaned::Even);
+                for shape in laid.shapes_of(i) {
+                    let posed = &laid.posed[shape];
+                    if posed.positions.is_empty() {
+                        continue;
+                    }
+                    let neutral: Vec<[f64; 3]> = (0..posed.positions.len()).map(|v| three(art.show(shape, &Art::at_vertex(v), true))).collect();
+                    // Its own overbright.
+                    let top = neutral.iter().flatten().fold(1.0f64, |a, &v| a.max(v));
+                    let paint = neutral.iter().map(|&c| linear3(c, top)).collect();
+                    let found = debake::unpaint(&debake::Part { posed, paint, albedo: luma(out.painted), range }, occluders());
+                    out.how = out.how.max(How::Vertex(found.state));
+                    out.before = out.before.max(found.before);
+                    out.after = out.after.max(found.after);
+                    out.within = out.within.max(found.within);
+                    out.shapes.push((shape, found.stops, found.cavity));
+                }
+                for ((shape, at), c) in points.iter().zip(&mut shown) {
+                    if let Some((_, stops, _)) = out.shapes.iter().find(|s| s.0 == *shape) {
+                        let g = 2f64.powf(at.corner.iter().zip(at.share).map(|(&v, s)| stops[v] * s).sum());
+                        *c = c.map(|v| v * g);
+                    }
+                }
+            } else if let (Some(first), tev_split::Cover::Opaque) = (fetches.iter().next().copied(), split.cover) {
+                let one = fetches.iter().all(|f| (f.map, f.coord, f.warped) == (first.map, first.coord, false));
+                if let (true, Some(k), Some((picture, wrap))) = (one, plain_coordinate(m, first.coord), laid.picture(m, first.map)) {
+                    let shapes: Vec<usize> = laid.shapes_of(i).filter(|&s| laid.meshes[s].has_coord(k)).collect();
+                    let open: Vec<Vec<f64>> = shapes
+                        .iter()
+                        .map(|&s| laid.posed[s].positions.iter().zip(&laid.posed[s].normals).enumerate().map(|(v, (&p, &n))| occluders().open(p, n, v as u32)).collect())
+                        .collect();
+                    let uses: Vec<MapUse> = shapes
+                        .iter()
+                        .zip(&open)
+                        .map(|(&s, open)| MapUse {
+                            posed: &laid.posed[s],
+                            uv: (0..laid.posed[s].positions.len()).map(|v| laid.meshes[s].coord(v, k).map(f64::from)).collect(),
+                            open,
+                        })
+                        .collect();
+                    let found = unpaint_map(picture.width, picture.height, &picture.texels, wrap, &uses, range);
+                    out.how = How::Map(found.state);
+                    (out.before, out.after, out.within) = (found.before, found.after, found.after);
+                    if !found.texels.is_empty() {
+                        let clean = Picture::new(picture.width, picture.height, found.texels);
+                        for ((shape, at), c) in points.iter().zip(&mut shown) {
+                            let uv = art.coordinate(*shape, first.coord, at);
+                            let (was, is) = (picture.at(uv, wrap), clean.at(uv, wrap));
+                            *c = [0, 1, 2].map(|k: usize| {
+                                let (was, is) = (srgb_to_linear(was[k]), srgb_to_linear(is[k]));
+                                if was > 1e-4 { c[k] * is / was } else { c[k] }
+                            });
+                        }
+                        out.map = Some((m.textures[usize::from(first.map)], clean.texels));
+                    }
+                }
+            }
+            out.albedo = mean(&shown);
+            let light = luma(out.albedo);
+            if light > 0.0 {
+                let strongest = out.albedo.iter().fold(light, |a, &v| a.max(v));
+                let gain = (light.clamp(range[0], range[1]) / light).min(own[1] / strongest);
+                out.level = gain.log2();
+                out.albedo = out.albedo.map(|v| v * gain);
+            }
+            out
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -491,5 +1155,66 @@ mod tests {
         let (mut ir, meshes) = map_model(1.0, false);
         ir.records[0] = record_of(&|_, _| 0);
         assert!(map_at_vertices(&ir, 0, &meshes[0]).is_none());
+    }
+
+    // ---- the map's own texels
+
+    /// A ball unwrapped over one tile, or over `tiles` of them, and a map painted by its normal.
+    fn unwrapped_ball(side: usize, tiles: f64, paint: &dyn Fn([f64; 3]) -> [f64; 3]) -> (debake::Posed, Vec<[f64; 2]>, Vec<[u8; 4]>) {
+        let rings = 24usize;
+        let mut p = debake::Posed { positions: Vec::new(), normals: Vec::new(), indices: Vec::new() };
+        let mut uv = Vec::new();
+        let at = |u: f64, v: f64| {
+            let (a, b) = (std::f64::consts::PI * v, std::f64::consts::TAU * u);
+            [a.sin() * b.cos(), a.cos(), a.sin() * b.sin()]
+        };
+        for i in 0..=rings {
+            for j in 0..=2 * rings {
+                let (u, v) = (j as f64 / (2 * rings) as f64, i as f64 / rings as f64);
+                p.positions.push(at(u, v).map(|x| 100.0 * x));
+                p.normals.push(at(u, v));
+                uv.push([u * tiles, v * tiles]);
+                if i < rings && j < 2 * rings {
+                    let (row, k) = ((2 * rings + 1) as u32, (i * (2 * rings + 1) + j) as u32);
+                    p.indices.extend([k, k + 1, k + row, k + 1, k + row + 1, k + row]);
+                }
+            }
+        }
+        let texels = (0..side * side)
+            .map(|i| {
+                let c = paint(at(((i % side) as f64 + 0.5) / side as f64, ((i / side) as f64 + 0.5) / side as f64));
+                let c = c.map(to_srgb_byte);
+                [c[0], c[1], c[2], 255]
+            })
+            .collect();
+        (p, uv, texels)
+    }
+
+    #[test]
+    fn light_painted_in_a_map_comes_out_of_its_texels() {
+        let (p, uv, texels) = unwrapped_ball(64, 1.0, &|n| [0.5, 0.35, 0.2].map(|c| c * (0.2 + 0.8 * n[1].max(0.0))));
+        let open = vec![1.0; p.positions.len()];
+        let out = unpaint_map(64, 64, &texels, [1, 0], &[MapUse { posed: &p, uv, open: &open }], [0.02, 0.9]);
+        assert_eq!(out.state, MapState::Clean, "before {} after {}", out.before, out.after);
+        assert!(out.before > 0.8 && out.after < 0.1);
+        let row = |t: &[[u8; 4]], y: usize| srgb_to_linear(f64::from(t[y * 64 + 10][0]) / 255.0);
+        assert!(row(&texels, 4) / row(&texels, 60) > 4.0, "painted bright above");
+        let ratio = row(&out.texels, 4) / row(&out.texels, 60);
+        assert!((0.5..2.0).contains(&ratio), "even after: {ratio}");
+        let hue = |t: [u8; 4]| srgb_to_linear(f64::from(t[0]) / 255.0) / srgb_to_linear(f64::from(t[2]) / 255.0);
+        assert!((hue(out.texels[10 * 64]) / 2.5 - 1.0).abs() < 0.1, "the hue is the art's");
+    }
+
+    #[test]
+    fn art_and_patterns_are_left() {
+        let stripes = |n: [f64; 3]| if (n[0].atan2(n[2]) * 6.0).sin() > 0.0 { [0.6; 3] } else { [0.1; 3] };
+        let (p, uv, texels) = unwrapped_ball(64, 1.0, &stripes);
+        let open = vec![1.0; p.positions.len()];
+        let out = unpaint_map(64, 64, &texels, [1, 0], &[MapUse { posed: &p, uv, open: &open }], [0.02, 0.9]);
+        assert_eq!((out.state, out.texels.len()), (MapState::Art, 0), "{}", out.before);
+        // The same lit map laid eight times over the ball: a texel lies on faces that look every way.
+        let (p, uv, texels) = unwrapped_ball(64, 8.0, &|n| [0.2 + 0.6 * n[1].max(0.0); 3]);
+        let out = unpaint_map(64, 64, &texels, [1, 1], &[MapUse { posed: &p, uv, open: &open }], [0.02, 0.9]);
+        assert_eq!(out.state, MapState::Pattern, "{}", out.unwrapped);
     }
 }
