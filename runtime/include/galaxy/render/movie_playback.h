@@ -15,6 +15,7 @@
 //   replacement's resolution, in place of the cooked one once its first frame is decoded.
 
 #include "galaxy/render/gpu_texture_backend.h"
+#include "galaxy/render/movie_upscale.h"
 
 #include <nebula_movie.h>
 
@@ -44,6 +45,9 @@ struct MovieFrameMark {
     std::uint64_t size = 0;
     std::uint32_t width = 0;  // the Y plane; U and V are half each way
     std::uint32_t height = 0;
+    // The moment of the game step that named `frame`, in seconds on the presentation clock (qpc_now's); below 0 not
+    // known. With it each picture shows the frame of its own present moment (MovieFrameClock), not the step's.
+    double step_seconds = -1.0;
 };
 
 // A decoded frame: Y (width x height) and U, V (half each way), a byte per texel, in one upload buffer.
@@ -131,9 +135,11 @@ public:
                    std::function<TextureBackend::UploadChunk(std::uint64_t)> stager);
     void shutdown() noexcept;
 
-    // Render thread, each submission: the frame the mark names, or null (no movie, or no frame). Valid until the next
-    // call.
-    [[nodiscard]] const MovieFrame* frame(const MovieFrameMark& mark);
+    // Render thread, each picture: the frame for a picture presented at `present_seconds` (the mark's clock; below 0:
+    // not known, the frame the mark names) on a display refreshing at `refresh_hz` (0: not known), or null (no movie,
+    // or no frame). Valid until the next call.
+    [[nodiscard]] const MovieFrame* frame(const MovieFrameMark& mark, double present_seconds = -1.0,
+                                          double refresh_hz = 0.0);
 
     // The replacement file for a disc movie path (none: empty): `<name>.nmov`, a cooked movie (`nebula-import movie`)
     // played on every system; on Windows also a video file Media Foundation reads (kExtensions). In a folder a .nmov
@@ -153,6 +159,7 @@ public:
         std::uint64_t cooked_seeks = 0;
         std::uint64_t cooked_failed = 0;  // frames whose data did not decode
         double cooked_decode_ms = 0.0;
+        std::uint64_t cadence_resyncs = 0;  // the picture's cadence started again at the sound (a seek, a pause)
     };
     [[nodiscard]] Stats stats() const;
 
@@ -172,6 +179,7 @@ private:
     bool current_missing_ = false;  // no file for current_name_ (looked up once per opening)
     MovieFrame shown_;
     MovieFrame cooked_shown_;
+    MovieFrameClock clock_;
     std::uint64_t shown_count_ = 0;
     std::uint64_t late_ = 0;
     std::uint64_t opened_ = 0;

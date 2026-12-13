@@ -1199,6 +1199,7 @@ void MoviePlayback::close() noexcept {
     loose_rate_ = 0.0f;
     shown_ = {};
     cooked_shown_ = {};
+    clock_.close();
     current_name_.clear();
     current_missing_ = false;
 }
@@ -1230,7 +1231,7 @@ std::filesystem::path MoviePlayback::find(const char* disc_path) const {
     return {};
 }
 
-const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark) {
+const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark, double present_seconds, double refresh_hz) {
     if (mark.frame == MovieFrameMark::kNone) {
         if (!current_name_.empty() || cooked_) close();
         return nullptr;
@@ -1282,15 +1283,17 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark) {
     if (mark.frame < 0) {
         return nullptr;
     }
+    // The frame of this picture's present moment, from the cadence locked to the sound (the mark's frame without one).
+    const std::int32_t wanted = clock_.frame(mark.frame, mark.frame_rate, mark.step_seconds, present_seconds, refresh_hz);
     // A replacement's frame once it has one.
     if (!current_missing_ && decoder_ != nullptr && !decoder_->failed()) {
         decoder_->set_rate(mark.frame_rate);
         MovieFrame next{};
-        if (decoder_->take(mark.frame, shown_.frame, next)) {
+        if (decoder_->take(wanted, shown_.frame, next)) {
             shown_ = std::move(next);
         }
         if (shown_.frame >= 0 && shown_.staging) {
-            if (shown_.frame + decoder_->frame_step() <= mark.frame) {
+            if (shown_.frame + decoder_->frame_step() <= wanted) {
                 ++late_;  // the game's frame is not decoded yet: an older one shows
             }
             ++shown_count_;
@@ -1302,8 +1305,8 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark) {
     }
     // A replacement's frame at the game movie's time.
     const std::int32_t at = !loose_.empty() && mark.frame_rate > 0.0f && loose_rate_ > 0.0f
-                                ? static_cast<std::int32_t>(std::floor(static_cast<double>(mark.frame) * loose_rate_ / mark.frame_rate + 1e-6))
-                                : mark.frame;
+                                ? static_cast<std::int32_t>(std::floor(static_cast<double>(wanted) * loose_rate_ / mark.frame_rate + 1e-6))
+                                : wanted;
     const std::int32_t frame = cooked_->wrap(at);
     if (!cooked_shown_.staging || cooked_shown_.frame != frame) {
         MovieFrame next{};
@@ -1319,6 +1322,7 @@ MoviePlayback::Stats MoviePlayback::stats() const {
     stats.opened += opened_;
     stats.shown += shown_count_;
     stats.late += late_;
+    stats.cadence_resyncs += clock_.resyncs();
     if (decoder_) decoder_->add_stats(stats);
     if (cooked_) cooked_->add_stats(stats);
     return stats;
