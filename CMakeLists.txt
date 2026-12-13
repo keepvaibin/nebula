@@ -449,6 +449,7 @@ add_library(galaxy_render STATIC
     runtime/src/render/renderer_choice.cpp
     runtime/src/render/renderer_check_win32.cpp
 runtime/src/render/host_window_win32.cpp
+    runtime/src/ui/menu_steps.cpp
     runtime/src/ui/native_settings.cpp
     runtime/src/ui/launcher.cpp
     runtime/src/ui/settings_model.cpp
@@ -461,6 +462,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/settings_general_page.cpp
     runtime/src/ui/settings_graphics_page.cpp
     runtime/src/ui/settings_save_model.cpp
+    runtime/src/ui/settings_transaction.cpp
     runtime/src/render/vblank_clock_win32.cpp
     runtime/src/render/renderer_d3d12.cpp
     runtime/src/render/renderer_common.cpp
@@ -698,8 +700,41 @@ galaxy_test(galaxy_inflate_chunk_tests SOURCES ${rt}/inflate_chunk_tests.cpp LIB
 # The settings menu's view per page: the same rows on every ask, and an ask's time (P-088).
 galaxy_test(galaxy_native_settings_view_tests SOURCES ${rt}/ui/native_settings_view_tests.cpp LIBS galaxy_render)
 # The MODS page with Dev Mode's toolkit: its row, the mod it stands in for, and its page without REMOVE or BLOCK.
+# The menu steps a mod UI test is written in (tools/lumacore/luma_test.py), on real mods in a folder of its own.
+galaxy_test(galaxy_menu_steps_tests SOURCES ${rt}/ui/menu_steps_tests.cpp LIBS galaxy_render)
+target_compile_definitions(galaxy_menu_steps_tests PRIVATE MODS_TESTS_DIR="${galaxy_root}/tests/mods"
+    TEXT_TABLE="${galaxy_root}/localization/NebulaText.tsv")
 galaxy_test(galaxy_native_settings_mods_tests SOURCES ${rt}/ui/native_settings_mods_tests.cpp LIBS galaxy_render)
 target_compile_definitions(galaxy_native_settings_mods_tests PRIVATE MODS_FIXTURES_DIR="${galaxy_root}/runtime/tests")
+# Every setting of galaxy/ui/settings_keys.inc from its row to the files and back, all or nothing.
+galaxy_test(galaxy_settings_transaction_tests SOURCES ${rt}/ui/settings_transaction_tests.cpp LIBS galaxy_render)
+target_compile_definitions(galaxy_settings_transaction_tests PRIVATE
+    SETTINGS_TABLE="${CMAKE_CURRENT_SOURCE_DIR}/${rt}/ui/settings_table.tsv")
+# What must not compile (runtime/src/ui/refused): a settings member with no line in the list, a setter called without
+# Apply's token, a token made or kept. allowed.cpp does the same things rightly and must compile.
+if(MSVC)
+    set(refused_compile "${CMAKE_CXX_COMPILER}" /nologo /Zs /std:c++20 /EHsc /permissive- /utf-8 /DNOMINMAX
+        "/I${CMAKE_CURRENT_SOURCE_DIR}/runtime/include" "/I${CMAKE_CURRENT_SOURCE_DIR}/native/include")
+else()
+    set(refused_compile "${CMAKE_CXX_COMPILER}" -fsyntax-only -std=c++20 "-I${CMAKE_CURRENT_SOURCE_DIR}/runtime/include"
+        "-I${CMAKE_CURRENT_SOURCE_DIR}/native/include")
+endif()
+string(REPLACE ";" "\\;" refused_include "INCLUDE=$ENV{INCLUDE}")
+add_test(NAME galaxy_settings_refused_allowed_tests COMMAND ${refused_compile} "${CMAKE_CURRENT_SOURCE_DIR}/${rt}/ui/refused/allowed.cpp")
+set_tests_properties(galaxy_settings_refused_allowed_tests PROPERTIES ENVIRONMENT "${refused_include}")
+function(galaxy_refused name words)
+    add_test(NAME galaxy_settings_refused_${name}_tests COMMAND ${refused_compile}
+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/ui/refused/${name}.cpp")
+    set_tests_properties(galaxy_settings_refused_${name}_tests PROPERTIES ENVIRONMENT "${refused_include}"
+        PASS_REGULAR_EXPRESSION "${words}")
+endfunction()
+set(refused_engine "only_apply_writes_settings_make_the_change_in_the_settings_draft")
+galaxy_refused(member_without_setting "Choices has a member with no SETTING")
+galaxy_refused(render_setter_without_token "${refused_engine}")
+galaxy_refused(runtime_setter_without_token "${refused_engine}")
+galaxy_refused(mods_setter_without_token "set_mods")
+galaxy_refused(token_made "private")
+galaxy_refused(token_kept "deleted function|deleted constructor")
 # Run benchmark: started from its question, refused with its reason under a mod's live pause.
 galaxy_test(galaxy_benchmark_menu_tests SOURCES ${rt}/ui/benchmark_menu_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
@@ -799,6 +834,7 @@ if(NEBULA_VULKAN)
             runtime/src/render/renderer_choice.cpp
             runtime/src/render/renderer_check_win32.cpp
 runtime/src/render/host_window_win32.cpp
+    runtime/src/ui/menu_steps.cpp
     runtime/src/ui/native_settings.cpp
     runtime/src/ui/launcher.cpp
     runtime/src/ui/settings_model.cpp
@@ -811,6 +847,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/settings_general_page.cpp
     runtime/src/ui/settings_graphics_page.cpp
     runtime/src/ui/settings_save_model.cpp
+    runtime/src/ui/settings_transaction.cpp
         runtime/src/render/vblank_clock_win32.cpp
         runtime/src/render/renderer_common.cpp
         runtime/src/render/gpu_upload_ring.cpp
@@ -947,6 +984,7 @@ if(NEBULA_D3D11)
         runtime/src/render/renderer_choice.cpp
         runtime/src/render/renderer_check_win32.cpp
         runtime/src/render/host_window_win32.cpp
+        runtime/src/ui/menu_steps.cpp
         runtime/src/ui/native_settings.cpp
         runtime/src/ui/settings_model.cpp
         runtime/src/ui/settings_system_page.cpp
@@ -958,6 +996,7 @@ if(NEBULA_D3D11)
         runtime/src/ui/settings_general_page.cpp
         runtime/src/ui/settings_graphics_page.cpp
         runtime/src/ui/settings_save_model.cpp
+        runtime/src/ui/settings_transaction.cpp
         runtime/src/ui/launcher.cpp
         runtime/src/render/vblank_clock_win32.cpp
         runtime/src/render/renderer_common.cpp

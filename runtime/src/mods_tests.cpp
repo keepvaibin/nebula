@@ -9,6 +9,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/dolphin_pack.h"
 #include "galaxy/texture_categories.h"
+#include "galaxy/mod_consent.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/luma.h"
 #include "galaxy/test_temp.h"
@@ -19,6 +20,7 @@
 #include "galaxy/game_module.h"
 #include "galaxy/mod_reload_rules.h"
 #include "galaxy/mod_load_sentence.h"
+#include "galaxy/ui/settings_journal.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -60,6 +62,33 @@ void write(const fs::path& path, std::string_view text) {
     fs::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+std::string whole_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// What the Mods page starts from, as its files have it.
+galaxy::mods::ModSettings settings_now() {
+    galaxy::mods::ModSettings now;
+    now.list = galaxy::mods::scan_mods();
+    now.blocked = galaxy::mods::blocked_mods();
+    now.save_copies = galaxy::mods::save_copies_of(now.list);
+    return now;
+}
+
+// Its files written as an Apply writes them (galaxy/ui/settings_transaction.h).
+bool write_settings(const galaxy::mods::ModSettings& next) {
+    std::vector<galaxy::settings::StagedFile> files;
+    return galaxy::mods::mod_settings_files(next, settings_now(), files) &&
+           galaxy::settings::commit_files(galaxy::mods::mods_settings_file().parent_path(), files) != galaxy::settings::Committed::No;
+}
+
+// Profile `n` taken in the draft, and that applied.
+bool take_and_write(unsigned n) {
+    galaxy::mods::ModSettings next = settings_now();
+    return galaxy::mods::take_profile(next, n) && write_settings(next);
 }
 
 bool xml() {
@@ -2017,11 +2046,15 @@ bool pack_import() {
     }
 
     // Reset Pack Defaults: the player's choices for the members go, the answers stay; each member follows the pack.
-    std::vector<galaxy::mods::ModInfo> answered = chosen;
-    for (galaxy::mods::ModInfo& mod : answered) {
+    galaxy::mods::ModSettings answered = settings_now();
+    answered.list = chosen;
+    for (galaxy::mods::ModInfo& mod : answered.list) {
         if (mod.id == "test-pack+pack-beta") mod.install_ask_never = true;
     }
-    ok &= expect(galaxy::mods::reset_pack_choices(answered, "test-pack"), "the pack's choices reset");
+    const std::string before_reset = whole_file(root / "mods.ini");
+    galaxy::mods::reset_pack(answered, "test-pack");
+    ok &= expect(whole_file(root / "mods.ini") == before_reset, "a reset is a change of the draft: no file is written by it");
+    ok &= expect(write_settings(answered), "the pack's choices reset");
     const std::vector<galaxy::mods::ModInfo> reset = galaxy::mods::scan_mods();
     const auto reset_member = [&reset](const char* key) {
         const auto it = std::find_if(reset.begin(), reset.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
@@ -2035,9 +2068,17 @@ bool pack_import() {
 
     // Copy Vanilla Save Here: asked once, taken once by the start that plays the pack's saves.
     ok &= expect(!galaxy::mods::main_save_copy_requested("test-pack"), "no copy asked at first");
-    ok &= expect(galaxy::mods::request_main_save_copy("test-pack") && galaxy::mods::main_save_copy_requested("test-pack"),
-                 "the copy asked");
-    ok &= expect(!galaxy::mods::request_main_save_copy("../outside"), "a pack id that is no folder name is refused");
+    galaxy::mods::ModSettings copies = settings_now();
+    copies.save_copies.insert("test-pack");
+    ok &= expect(!galaxy::mods::main_save_copy_requested("test-pack"), "asked in the draft only: the start would take none");
+    ok &= expect(write_settings(copies) && galaxy::mods::main_save_copy_requested("test-pack"), "the copy asked");
+    ok &= expect(settings_now().save_copies == copies.save_copies, "and read back");
+    copies.save_copies.clear();
+    ok &= expect(write_settings(copies) && !galaxy::mods::main_save_copy_requested("test-pack"), "the copy taken back");
+    copies.save_copies = {"test-pack"};
+    ok &= expect(write_settings(copies) && galaxy::mods::main_save_copy_requested("test-pack"), "and asked again");
+    copies.save_copies.insert("../outside");
+    ok &= expect(!write_settings(copies), "a pack id that is no folder name is refused");
     ok &= expect(galaxy::mods::take_main_save_copy(plan.save_folder), "the start takes the copy");
     ok &= expect(!galaxy::mods::take_main_save_copy(plan.save_folder) && !galaxy::mods::main_save_copy_requested("test-pack"),
                  "taken once");
@@ -2092,11 +2133,17 @@ bool mod_profiles_test() {
     const fs::path root = galaxy::test_temp_path("nebula_mods_profiles");
     std::error_code ec;
     fs::remove_all(root, ec);
-    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    // Alpha has code and asks for a permission: the player answered both.
+    write(root / "mods" / "alpha" / "luma.json",
+          R"({"format":"1.0","id":"alpha","name":"Alpha","version":"1.0.0","game":{"id":"RMG"},"layers":[{"name":"layer"}],"code":{"platforms":[")" +
+              std::string(galaxy::luma::plugin_target()) +
+              R"("]},"permissions":[{"name":"net.internet","why":"Uploads times.","hosts":["api.example.org"]}]})");
+    write(root / "mods" / "alpha" / fs::path(galaxy::luma::code_entry(galaxy::luma::plugin_target())), "code");
+    write(root / "mods" / "alpha" / "layer" / "files" / "a.txt", "a");
     write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
     write(root / "mods" / "Gamma" / "StageData" / "GammaGalaxy" / "GammaGalaxyScenario.arc", "c");
-    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\ncode_ok=token-a\n[Beta]\nenabled=1\norder=2\ntext=game\n"
-                             "[Gamma]\nenabled=0\norder=3\npermission.net.internet=yes digest\n");
+    write(root / "mods.ini", "[alpha]\nenabled=1\norder=1\n[Beta]\nenabled=1\norder=2\ntext=game\n"
+                             "[Gamma]\nenabled=0\norder=3\n");
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     const auto read_file = [](const fs::path& file) {
         std::ifstream in(file, std::ios::binary);
@@ -2110,12 +2157,25 @@ bool mod_profiles_test() {
         return ids;
     };
     std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    const auto alpha = std::find_if(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "alpha"; });
+    ok &= expect(alpha != mods.end() && !alpha->code_token.empty(), "a mod with code");
+    if (alpha == mods.end()) return false;
+    galaxy::mods::record_code_answer(*alpha, true);
+    galaxy::mods::record_answer(*alpha, "net.internet", true);
+    ok &= expect(galaxy::mods::save_mod_settings(mods), "its answers saved");
+    const std::string code_answer = "code_ok=" + alpha->code_token + "\n";
+    const std::string net_answer = "permission.net.internet=yes " + galaxy::mods::permission_digest({"net.internet", "", {"api.example.org"}}) + "\n";
+    const auto keeps_answers = [&](const std::string& ini) {
+        return ini.find(code_answer) != std::string::npos && ini.find(net_answer) != std::string::npos;
+    };
+    ok &= expect(keeps_answers(read_file(root / "mods.ini")), "both are in mods.ini");
+    mods = galaxy::mods::scan_mods();
     ok &= expect(galaxy::mods::mod_profiles().empty() && !galaxy::mods::matching_mod_profile(mods), "no profile at first");
     const unsigned first = galaxy::mods::save_mod_profile(mods);
     ok &= expect(first == 1u && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
                  "the list saved as profile 1, which it now matches");
     const std::string text = read_file(root / "mods" / ".profiles" / "1.ini");
-    ok &= expect(text.find("[Alpha]") != std::string::npos && text.find("[Beta]") != std::string::npos &&
+    ok &= expect(text.find("[alpha]") != std::string::npos && text.find("[Beta]") != std::string::npos &&
                      text.find("text=game") != std::string::npos && text.find("[Gamma]") == std::string::npos &&
                      text.find("code_ok") == std::string::npos && text.find("permission.") == std::string::npos,
                  "a profile holds the mods on and their choices, no answers");
@@ -2131,28 +2191,38 @@ bool mod_profiles_test() {
         const std::vector<galaxy::mods::ModInfo> seen = galaxy::mods::scan_mods();
         ok &= expect(ids_on(seen).find("Delta") != std::string::npos, "a .luma with no line in mods.ini is on");
     }
-    ok &= expect(galaxy::mods::keep_own_list(mods) && galaxy::mods::apply_mod_profile(galaxy::mods::kVanilla), "Vanilla applied");
+    {
+        galaxy::mods::ModSettings next = settings_now();
+        const std::string before = whole_file(root / "mods.ini");
+        ok &= expect(galaxy::mods::take_profile(next, galaxy::mods::kVanilla) &&
+                         galaxy::mods::profile_of(next) == std::optional<unsigned>(galaxy::mods::kVanilla) && !next.own_list.empty(),
+                     "Vanilla taken in the draft, the own list kept with it");
+        ok &= expect(whole_file(root / "mods.ini") == before && galaxy::mods::mod_profiles() == std::vector<unsigned>{1u},
+                     "no file is written by it");
+        ok &= expect(galaxy::mods::take_profile(next, galaxy::mods::kOwnList) &&
+                         galaxy::mods::mod_settings_text(next.list).find("[alpha]\nenabled=1") != std::string::npos,
+                     "and the own list is there to go back to before anything was applied");
+        ok &= expect(galaxy::mods::take_profile(next, galaxy::mods::kVanilla) && write_settings(next), "Vanilla applied");
+    }
     mods = galaxy::mods::scan_mods();
     const std::string vanilla_ini = read_file(root / "mods.ini");
     ok &= expect(ids_on(mods).empty() && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(galaxy::mods::kVanilla),
                  "Vanilla: every mod off");
-    ok &= expect(vanilla_ini.find("code_ok=token-a") != std::string::npos &&
-                     vanilla_ini.find("permission.net.internet=yes digest") != std::string::npos &&
-                     vanilla_ini.find("text=game") != std::string::npos,
+    ok &= expect(keeps_answers(vanilla_ini) && vanilla_ini.find("text=game") != std::string::npos,
                  "Vanilla keeps the answers and the choices");
     ok &= expect(galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u}, "the own list kept as profile 0");
     // A profile of Gamma alone, then profile 1 again: its mods on in its order, the rest off.
     for (galaxy::mods::ModInfo& mod : mods) mod.enabled = mod.id == "Gamma";
     ok &= expect(galaxy::mods::save_mod_profile(mods) == 2u, "a second profile");
-    ok &= expect(galaxy::mods::apply_mod_profile(1u), "profile 1 applied");
+    ok &= expect(take_and_write(1u), "profile 1 applied");
     mods = galaxy::mods::scan_mods();
-    ok &= expect(ids_on(mods) == "Alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+    ok &= expect(ids_on(mods) == "alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
                  "profile 1's mods on in its order");
     const std::string applied = read_file(root / "mods.ini");
-    ok &= expect(applied.find("code_ok=token-a") != std::string::npos && applied.find("permission.net.internet=yes digest") != std::string::npos,
+    ok &= expect(keeps_answers(applied),
                  "applying a profile keeps every answer");
-    ok &= expect(galaxy::mods::apply_mod_profile(2u) && ids_on(galaxy::mods::scan_mods()) == "Gamma ", "profile 2: Gamma alone");
-    ok &= expect(!galaxy::mods::apply_mod_profile(9u), "a profile that is not there changes nothing");
+    ok &= expect(take_and_write(2u) && ids_on(galaxy::mods::scan_mods()) == "Gamma ", "profile 2: Gamma alone");
+    ok &= expect(!take_and_write(9u), "a profile that is not there changes nothing");
     ok &= expect(ids_on(galaxy::mods::scan_mods()) == "Gamma ", "still Gamma alone");
     ok &= expect(galaxy::mods::delete_mod_profile(2u) && galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u},
                  "a profile deleted");

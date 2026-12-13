@@ -723,6 +723,16 @@ int main() {
     galaxy::RuntimeSettings french = galaxy::get_runtime_settings();
     french.language = "French";
     galaxy::set_runtime_settings(french);
+    passed &= expect(galaxy::language_restart_pending(french) && !galaxy::language_restart_pending(spanish), "which waits for a restart");
+    {
+        galaxy::RuntimeSettings other = spanish;
+        other.language = "Korean";
+        other.story_language = "Spanish";
+        passed &= expect(galaxy::language_restart_pending(other), "the menus' language alone waits for one too");
+        passed &= expect(galaxy::text_column_for_boot() == galaxy::host_text_language() &&
+                             galaxy::text_column_for_boot().ends_with("Spanish"),
+                         "the session keeps its column");
+    }
     passed &= expect(galaxy::game_language_for_boot() == "Spanish" && galaxy::running_game_language(running) &&
                          running == "Spanish" && galaxy::get_runtime_settings().language == "French",
                      "a change while playing is saved but the session keeps its language");
@@ -757,7 +767,8 @@ int main() {
                      "North America's release reads its own folders");
 
     // P-106: the host's own texts read the column of the language, in the system's region where the table has two.
-    passed &= expect(galaxy::host_text_column("English", "GB") == "UsEnglish" && galaxy::host_text_column("german", "AT") == "EuGerman" &&
+    passed &= expect(galaxy::host_text_column("English", "GB") == "EuEnglish" && galaxy::host_text_column("English", "IN") == "UsEnglish" &&
+                         galaxy::host_text_column("english", "US") == "UsEnglish" && galaxy::host_text_column("german", "AT") == "EuGerman" &&
                          galaxy::host_text_column("Japanese", "") == "JpJapanese",
                      "a language the host table has: its column");
     passed &= expect(galaxy::host_text_column("French", "CA") == "UsFrench" && galaxy::host_text_column("French", "FR") == "EuFrench" &&
@@ -773,11 +784,79 @@ int main() {
                      "no column: none (the system's language, then English)");
     {
         const std::string column = galaxy::host_text_language();
-        static constexpr std::string_view kColumns[] = {"UsEnglish", "UsFrench", "EuFrench", "UsSpanish", "EuSpanish",
-                                                        "EuGerman", "EuItalian", "EuDutch", "UsPortuguese", "JpJapanese",
-                                                        "KrKorean", "CnSimpChinese", "TwTradChinese"};
-        passed &= expect(std::find(std::begin(kColumns), std::end(kColumns), column) != std::end(kColumns),
+        passed &= expect(std::any_of(std::begin(galaxy::kTextLanguages), std::end(galaxy::kTextLanguages),
+                                     [&column](const galaxy::TextLanguage& language) { return language.column == column; }),
                          "the host's language is always one of the table's columns");
+    }
+    {
+        // The systems' names: the script first, then the region.
+        struct Case {
+            std::string_view locale, language, region, column;
+        };
+        static constexpr Case kCases[] = {
+            {"zh-Hant", "TradChinese", "", "TwTradChinese"},        {"zh-Hans", "SimpChinese", "", "CnSimpChinese"},
+            {"zh-Hant-TW", "TradChinese", "TW", "TwTradChinese"},   {"zh-Hant-CN", "TradChinese", "CN", "TwTradChinese"},
+            {"zh-Hans-HK", "SimpChinese", "HK", "CnSimpChinese"},   {"zh_TW.UTF-8", "TradChinese", "TW", "TwTradChinese"},
+            {"zh-HK", "TradChinese", "HK", "TwTradChinese"},        {"zh_CN.GB18030", "SimpChinese", "CN", "CnSimpChinese"},
+            {"zh", "SimpChinese", "", "CnSimpChinese"},             {"zh-CHT", "TradChinese", "", "TwTradChinese"},
+            {"yue-Hant-HK", "TradChinese", "HK", "TwTradChinese"},  {"fr-CA", "French", "CA", "UsFrench"},
+            {"fr_BE@euro", "French", "BE", "EuFrench"},             {"es-419", "Spanish", "419", "UsSpanish"},
+            {"es-ES", "Spanish", "ES", "EuSpanish"},                {"en_GB.UTF-8", "English", "GB", "EuEnglish"},
+            {"pt-BR", "Portuguese", "BR", "UsPortuguese"},          {"ko-KR", "Korean", "KR", "KrKorean"},
+            {"ja", "Japanese", "", "JpJapanese"},                   {"uz-Latn-UZ", "", "UZ", ""},
+            {"ru-RU", "Russian", "RU", ""},                         {"C.UTF-8", "", "", ""},
+            {"POSIX", "", "", ""},                                  {"", "", "", ""},
+        };
+        for (const Case& one : kCases) {
+            const galaxy::SystemLanguage read = galaxy::read_locale(one.locale);
+            passed &= expect(read.language == one.language && read.region == one.region &&
+                                 galaxy::host_text_column(read.language, read.region) == one.column,
+                             std::string("the system's \"").append(one.locale).append("\" is ").append(one.column).c_str());
+        }
+    }
+    {
+        // All 14 can be chosen with each disc, are saved, and come back: the menus in that column, the story in what the
+        // disc has.
+        const std::vector<std::vector<std::string>> discs = {{"UsEnglish", "UsFrench", "UsSpanish"},
+                                                             {"EuEnglish", "EuFrench", "EuGerman", "EuItalian", "EuSpanish"},
+                                                             {"JpJapanese"}};
+        for (const std::vector<std::string>& disc : discs) {
+            galaxy::set_game_languages(disc);
+            for (const galaxy::TextLanguage& language : galaxy::kTextLanguages) {
+                galaxy::RuntimeSettings chosen = galaxy::get_runtime_settings();
+                chosen.language = language.name;
+                chosen.story_language.clear();
+                galaxy::set_runtime_settings(chosen);
+                passed &= expect(galaxy::save_runtime_settings_to_file(), "the language is written");
+                galaxy::set_runtime_settings(galaxy::RuntimeSettings{});
+                galaxy::load_runtime_settings_from_file();
+                const galaxy::RuntimeSettings back = galaxy::get_runtime_settings();
+                const std::string name(language.name);
+                passed &= expect(back.language == language.name && back.story_language.empty(), (name + " comes back").c_str());
+                passed &= expect(galaxy::text_column(back.language) == language.column, (name + ": its own column with any disc").c_str());
+                const GameLanguage story = galaxy::story_language_resolved(back.language, back.story_language);
+                const std::string folder = galaxy::game_language_folder(disc[0][0] == 'E' ? "RMGP01" : disc[0][0] == 'J' ? "RMGJ01" : "RMGE01", story);
+                passed &= expect(std::find(disc.begin(), disc.end(), folder) != disc.end(), (name + ": the story from a folder the disc has").c_str());
+                passed &= expect(!galaxy::game_language_available(language.game) || story == language.game,
+                                 (name + ": the story in it where the disc has it").c_str());
+            }
+        }
+        galaxy::set_game_languages(discs[1]);
+        passed &= expect(galaxy::story_language_resolved("Korean", "German") == "German" &&
+                             galaxy::story_language_resolved("German", "Korean") == "German" &&
+                             galaxy::story_language_resolved("FrenchCanada", "") == "French",
+                         "the story's own choice where the disc has it, else the one that fits the menus");
+        galaxy::set_game_languages(std::vector<std::string>{"EuEnglish", "CnChinese"});
+        passed &= expect(galaxy::story_language_resolved("TradChinese", "") == "Chinese", "a pack's one Chinese serves both scripts");
+        write_text(settings_path, "language=simp_chinese\nstory_language=english\n");
+        galaxy::load_runtime_settings_from_file();
+        passed &= expect(galaxy::get_runtime_settings().language == "SimpChinese" && galaxy::get_runtime_settings().story_language == "English",
+                         "the two languages load by name");
+        write_text(settings_path, "language=tradchinese\nstory_language=_\n");
+        galaxy::load_runtime_settings_from_file();
+        passed &= expect(galaxy::get_runtime_settings().language == "TradChinese" && galaxy::get_runtime_settings().story_language.empty(),
+                         "a name as one word loads; a name of no letters does not");
+        galaxy::set_runtime_settings(galaxy::RuntimeSettings{});
     }
 
     // P-234: a language a pack or mod adds is one more name in the list, read from its own folder; a release's own

@@ -8,6 +8,15 @@
 #include <string_view>
 #include <vector>
 
+#include "galaxy/ui/commit_token.h"
+
+namespace galaxy::settings {
+struct Descriptor;
+}  // namespace galaxy::settings
+namespace galaxy::input {
+struct ControlsConfig;
+}  // namespace galaxy::input
+
 namespace galaxy {
 
 // Auto: keyboard, mouse and every controller are live together and the pointer follows whichever moved
@@ -58,6 +67,33 @@ using GameLanguage = std::string;
 // name.
 inline constexpr std::string_view kGameLanguages[] = {"English", "German", "French", "Spanish", "Italian", "Dutch", "Japanese"};
 
+
+// The languages Nebula itself speaks, one for each column of NebulaText.tsv, in the order the LANGUAGE row steps through
+// them. The player can choose any of them with any disc; which language the story is in is the disc's to say
+// (story_language_resolved).
+struct TextLanguage {
+    std::string_view name;    // the value of RuntimeSettings::language
+    std::string_view column;  // the column of NebulaText.tsv
+    std::string_view game;    // the game's language it goes with
+    std::string_view shown;   // the language's name for itself
+};
+inline constexpr TextLanguage kTextLanguages[] = {
+    {"EnglishUs", "UsEnglish", "English", "English (US)"},
+    {"EnglishUk", "EuEnglish", "English", "English (UK)"},
+    {"German", "EuGerman", "German", "Deutsch"},
+    {"FrenchFrance", "EuFrench", "French", "Fran\xC3\xA7" "ais (France)"},
+    {"FrenchCanada", "UsFrench", "French", "Fran\xC3\xA7" "ais (Canada)"},
+    {"SpanishSpain", "EuSpanish", "Spanish", "Espa\xC3\xB1" "ol (Espa\xC3\xB1" "a)"},
+    {"SpanishLatinAmerica", "UsSpanish", "Spanish", "Espa\xC3\xB1" "ol (Latinoam\xC3\xA9rica)"},
+    {"Italian", "EuItalian", "Italian", "Italiano"},
+    {"Dutch", "EuDutch", "Dutch", "Nederlands"},
+    {"Portuguese", "UsPortuguese", "Portuguese", "Portugu\xC3\xAAs"},
+    {"Japanese", "JpJapanese", "Japanese", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"},
+    {"Korean", "KrKorean", "Korean", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4"},
+    {"SimpChinese", "CnSimpChinese", "SimpChinese", "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87"},
+    {"TradChinese", "TwTradChinese", "TradChinese", "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87"},
+};
+
 // What the game does while its window is not in front (another program is; Windows): goes on, pauses through its own pause menu
 // (the pause button's path, so its timers stop), or goes on with its sound silent. A minimised window holds the game in every
 // case, as it always has.
@@ -73,8 +109,12 @@ struct RuntimeSettings {
     RuntimeAudioSettings audio{};
     // Steps of dialogue text revealed per frame: 1 the game's pace, 2 or 3; 4 each page at once (instant).
     unsigned text_speed = 1u;
-    // Takes effect at the next start; empty: Auto.
+    // Nebula's own language: one of kTextLanguages, or a language alone ("French": the system's region picks its
+    // column); empty: Auto, the system's. Takes effect at the next start.
     GameLanguage language;
+    // The language of the story and dialogue, one the game's data has; empty: Auto, the one that fits `language`. Takes
+    // effect at the next start.
+    GameLanguage story_language;
     // Discord shows what the player is doing (galaxy, star, Power Stars) while Discord runs.
     bool discord_status = false;
     ButtonIcons button_icons = ButtonIcons::Auto;
@@ -86,6 +126,9 @@ struct RuntimeSettings {
     FocusLoss focus_loss = FocusLoss::KeepRunning;
     // The frame counter (runtime_settings.ini: show_fps=off|fps|fps_frame_time).
     ShowFps show_fps = ShowFps::Off;
+    // A mod the player let read the picture or the microphone goes on doing so while the window is minimised
+    // (runtime_settings.ini: capture_while_hidden). Off: it reads nothing until the window is back.
+    bool capture_while_hidden = false;
 
     friend bool operator==(const RuntimeSettings&, const RuntimeSettings&) = default;
 };
@@ -100,20 +143,45 @@ void set_game_languages(std::span<const std::string> folders);
 // letters of a release, then a capital).
 [[nodiscard]] GameLanguage folder_language(std::string_view folder);
 [[nodiscard]] bool game_language_available(std::string_view language);
-// The language `setting` plays in with this data: itself where the data has it; else (and for Auto) the system's
-// language where the data has it, else English, else the first the data has.
+// The language `setting` plays in with this data: itself where the data has it ("FrenchCanada": French); else (and for
+// Auto) the system's language where the data has it, else English, else the first the data has.
 [[nodiscard]] GameLanguage game_language_resolved(std::string_view setting);
+// The language the story and dialogue are in with these two settings: `story` where the data has it, else what fits
+// `language`.
+[[nodiscard]] GameLanguage story_language_resolved(std::string_view language, std::string_view story);
+// A language's name for itself, without a region: "Deutsch"; one with no column (a language pack's) by its name.
+[[nodiscard]] constexpr std::string_view language_shown(std::string_view language) noexcept {
+    for (const TextLanguage& own : kTextLanguages) {
+        if (language == own.game || language == own.name) return own.shown.substr(0, own.shown.find(" ("));
+    }
+    return language;
+}
 // The folder the game reads `language` from for the release `game_id` names (its fourth letter): the release's own
 // (UsFrench for RMGE01), else the Americas', Europe's, Japan's or Korea's, else any the data has; with no folder of it
 // known, the release's own name.
 [[nodiscard]] std::string game_language_folder(std::string_view game_id, std::string_view language);
 
+// What a system's locale name says: "zh-Hant-TW", "fr_CA.UTF-8", "es-419". The language as the game names it (empty: none it
+// names); Chinese by its script, and by its region when it names no script. The region, as capitals or digits; empty when
+// it names none.
+struct SystemLanguage {
+    GameLanguage language;
+    std::string region;
+};
+[[nodiscard]] SystemLanguage read_locale(std::string_view locale);
+
 // The column of NebulaText.tsv (a language folder's spelling) that `language` reads in for a system of `region` (two
-// letters, "CA"): French is Canada's in Canada, Spanish Spain's in Spain, Chinese Traditional in Taiwan, Hong Kong and
+// letters, "CA"): a language of kTextLanguages its own; "English" Europe's in Britain, Ireland, Australia, New Zealand and
+// South Africa, "French" Canada's in Canada, "Spanish" Spain's in Spain, "Chinese" Traditional in Taiwan, Hong Kong and
 // Macau. Empty for a language the table has no column for.
 [[nodiscard]] std::string_view host_text_column(std::string_view language, std::string_view region) noexcept;
-// The column the host's own texts (its windows, menus, dialogs, setup) use: the language the game runs in once it has
-// asked, else the setting; Auto, or a language with no column, the system's; else English (P-106).
+// The column Nebula's texts are in with this `language` setting; Auto, or a language with no column: the system's, else
+// English.
+[[nodiscard]] std::string_view text_column(std::string_view language);
+// The column of this session: the setting's when the game first asks (at boot), then fixed with the game's language. The
+// host's own texts (its windows, menus, dialogs, setup) and the game's menus both use it; before the game has asked, the
+// setting's.
+[[nodiscard]] std::string text_column_for_boot();
 [[nodiscard]] std::string host_text_language();
 
 // The language the game runs in this session: the setting when the game first asks (at boot), then
@@ -121,7 +189,9 @@ void set_game_languages(std::span<const std::string> folders);
 [[nodiscard]] GameLanguage game_language_for_boot();
 // Whether the game has asked yet, and if so, its language.
 [[nodiscard]] bool running_game_language(GameLanguage& language);
-// "auto", or the language's name in lower case ("english", "portuguese") (runtime_settings.ini).
+// Whether the next start would speak or play another language than this session does.
+[[nodiscard]] bool language_restart_pending(const RuntimeSettings& settings);
+// "auto", or the language's name in lower case, its words apart ("english", "simp_chinese") (runtime_settings.ini).
 [[nodiscard]] std::string game_language_key(std::string_view language);
 // "auto", "game", "xbox", "nintendo", "playstation" or "keyboard" (runtime_settings.ini; "wii" is read as "game").
 [[nodiscard]] const char* button_icons_key(ButtonIcons icons) noexcept;
@@ -162,7 +232,24 @@ struct RuntimeInputModeState {
 
 [[nodiscard]] RuntimeSettings get_runtime_settings();
 [[nodiscard]] RuntimeInputModeState get_runtime_input_mode_state();
-void set_runtime_settings(const RuntimeSettings& settings);
+// The settings as Apply or the start's file sets them: only the settings transaction and the start's loader can make the
+// token (galaxy/ui/commit_token.h).
+void set_runtime_settings(const RuntimeSettings& settings, const ui::CommitToken&);
+// The engine's own writes, from the files galaxy/ui/commit_token.h names.
+void set_runtime_settings(const RuntimeSettings& settings, ui::EngineCaller = NEBULA_ENGINE_CALLER);
+// runtime_settings.ini's settings in the order the file has them (galaxy/ui/settings_keys.inc, SETTING_RUNTIME), of a
+// RuntimeSettings. The controls' own lines (tune., bind., modbind.) are input_bindings.h's and mod_actions.h's.
+[[nodiscard]] std::span<const settings::Descriptor> runtime_descriptors();
+// runtime_settings.ini's text for these settings and controls. `mod_bindings`: the mods' own lines
+// (input::mod_actions::format_settings).
+[[nodiscard]] std::string runtime_settings_text(const RuntimeSettings& settings, const input::ControlsConfig& controls,
+                                                std::string_view mod_bindings);
+// The same for an Apply: the file's input mode stays what it names while the player has not changed it here (a file edited
+// while the game runs; see save_runtime_settings_to_file), and what was written is noted once it is.
+[[nodiscard]] std::string runtime_settings_text_to_apply(const RuntimeSettings& settings, const input::ControlsConfig& controls,
+                                                         std::string_view mod_bindings);
+void note_runtime_settings_written(const RuntimeSettings& settings);
+[[nodiscard]] std::filesystem::path runtime_settings_file() noexcept;
 // Missing files keep the defaults. Invalid explicit paths and read failures throw before any setting is
 // published. Gains use the C numeric locale and complete finite tokens. A malformed value keeps its prior
 // or default gain.

@@ -3,6 +3,7 @@
 // update_transport_*.cpp and update_install_*.cpp.
 #include "update_internal.h"
 #include "galaxy/path_text.h"
+#include "galaxy/ui/settings_journal.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/platform_paths.h"
@@ -613,8 +614,7 @@ void load_kept(Service& s) {
     if (!s.kept) s.kept = std::move(read);
 }
 
-void write_kept(const std::filesystem::path& path, const Kept& kept) {
-    if (path.empty()) return;
+std::string kept_text(const Kept& kept) {
     std::string out = "{\n  \"checkedUtc\": ";
     write_json_string(out, format_time(kept.checked));
     if (!kept.enabled) out += ",\n  \"update_check\": false";
@@ -638,9 +638,16 @@ void write_kept(const std::filesystem::path& path, const Kept& kept) {
         out += is_beta(r.version) ? "true" : "false";
     }
     out += "\n}\n";
+    return out;
+}
+
+void write_kept(const std::filesystem::path& path, const Kept& kept) {
+    if (path.empty()) return;
     std::error_code ignored;
     std::filesystem::create_directories(path.parent_path(), ignored);
-    (void)io::write_file_atomically(path, out);
+    // Never between an Apply's text of this file and its place (settings_journal.h).
+    const std::lock_guard<std::mutex> writing(settings::files_mutex());
+    (void)io::write_file_atomically(path, kept_text(kept));
 }
 
 // The kept answer as it is now to update-check.json, outside `mutex`. Writers queue on file_mutex and each takes the
@@ -791,17 +798,42 @@ bool check_enabled() {
     return !s.kept || s.kept->enabled;
 }
 
-void set_check_enabled(bool on) {
+namespace {
+// With s.mutex held. False: that is the answer already.
+bool take_check_enabled(Service& s, bool on) {
+    if (!s.kept) s.kept = Kept{};
+    if (s.kept->enabled == on) return false;
+    s.kept->enabled = on;
+    if (!s.kept->readable) s.kept->checked = 0;  // no answer yet: the next start checks
+    return true;
+}
+}  // namespace
+
+void set_check_enabled(bool on, const ui::CommitToken&) {
+    Service& s = service();
+    load_kept(s);
+    std::lock_guard lock(s.mutex);
+    (void)take_check_enabled(s, on);
+}
+
+void set_check_enabled(bool on, ui::EngineCaller) {
     Service& s = service();
     load_kept(s);
     {
         std::lock_guard lock(s.mutex);
-        if (!s.kept) s.kept = Kept{};
-        if (s.kept->enabled == on) return;
-        s.kept->enabled = on;
-        if (!s.kept->readable) s.kept->checked = 0;  // no answer yet: the next start checks
+        if (!take_check_enabled(s, on)) return;
     }
     persist_kept(s);
+}
+
+CheckFile check_file_with(bool on) {
+    Service& s = service();
+    load_kept(s);
+    std::lock_guard lock(s.mutex);
+    Kept kept = s.kept.value_or(Kept{});
+    if (kept.enabled != on && !kept.readable) kept.checked = 0;
+    kept.enabled = on;
+    return {cache_path(s), kept_text(kept)};
 }
 
 bool check_now(std::string_view installed_version) {

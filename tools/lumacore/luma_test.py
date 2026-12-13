@@ -105,10 +105,12 @@ BUTTONS = {"A", "B", "Z", "C", "PLUS", "MINUS", "ONE", "TWO", "HOME", "UP", "DOW
 # "home": a controller's HOME button as the host's menus take it (it closes the HOME menu; {"hold": ["HOME"]} is the
 # game's Wii remote, which opens it from the game but never reaches the host's menu).
 KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace", "home"}
+# Each of Nebula's 14 languages by its own name (runtime_settings.h kTextLanguages), never one the system's region picks.
 LANGUAGES = {
-    "UsEnglish": "english", "EuEnglish": "english", "UsFrench": "french", "EuFrench": "french",
-    "UsSpanish": "spanish", "EuSpanish": "spanish", "EuGerman": "german", "EuItalian": "italian",
-    "EuDutch": "dutch", "JpJapanese": "japanese",
+    "UsEnglish": "english_us", "EuEnglish": "english_uk", "UsFrench": "french_canada", "EuFrench": "french_france",
+    "UsSpanish": "spanish_latin_america", "EuSpanish": "spanish_spain", "EuGerman": "german", "EuItalian": "italian",
+    "EuDutch": "dutch", "UsPortuguese": "portuguese", "JpJapanese": "japanese", "KrKorean": "korean",
+    "CnSimpChinese": "simp_chinese", "TwTradChinese": "trad_chinese",
 }
 FORMS = {"normal", "rainbow", "fire", "ice", "bee", "spring", "boo", "flying", "tornado"}
 # The parameter types the game half passes (tools/test_driver/luma_test/luma_test.c do_call).

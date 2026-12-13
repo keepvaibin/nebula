@@ -146,7 +146,8 @@ void benchmark_rows(std::vector<SettingsRow>& rows, const BenchmarkView& view) {
 
 std::vector<SettingsRow> system_page(const render::RenderFeatureCaps& caps, std::string post, void (*record_diagnostics)(),
                                      const GpuTimingView* timing, const GpuPickerView* gpus, const UpdatesView* updates,
-                                     const BenchmarkView* benchmark, const RendererPickerView* renderers) {
+                                     const BenchmarkView* benchmark, const RendererPickerView* renderers,
+                                     const CaptureView* capture) {
     std::vector<SettingsRow> rows;
     {
         const auto shown_name = [](const std::string& text) {
@@ -202,6 +203,12 @@ std::vector<SettingsRow> system_page(const render::RenderFeatureCaps& caps, std:
     if (record_diagnostics != nullptr) {
         rows.push_back(button_row("DIAGNOSTICS", {"RECORD"},
                                   [record_diagnostics](RenderConfig&, unsigned) { record_diagnostics(); }, {}));
+    }
+    if (capture != nullptr && capture->toggle) {
+        const std::function<void()> toggle = capture->toggle;
+        rows.push_back({"CAPTURE WHILE HIDDEN", capture->while_hidden ? "ON" : "OFF",
+                        [toggle](RenderConfig&, int delta) { if (delta != 0) toggle(); },
+                        "A MOD THAT MAY READ THE PICTURE OR THE MICROPHONE GOES ON WHILE THE WINDOW IS MINIMISED"});
     }
     if (benchmark != nullptr) benchmark_rows(rows, *benchmark);
     if (updates != nullptr) {

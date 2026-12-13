@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// The CONTROLS page's rows that change a setting: which of them a controller has, and what a step of each does to the draft.
+// Every row here is one of galaxy/ui/settings_keys.inc by its name; settings_transaction_tests.cpp holds the two together.
+
+#include "galaxy/input_bindings.h"
+#include "galaxy/ui/settings_transaction.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace galaxy::ui {
+
+enum class ControlsRow {
+    InputMode,
+    CoStar,  // runtime_settings co_star: the last of two or more controllers is a second player (input/co_star.h)
+    Device,
+    Binding,
+    PointerSpeed,
+    InvertPointerY,
+    StickDeadzone,
+    PointerDeadzone,
+    PointerHide,
+    Vibration,
+    VibrationStrength,
+    MotionShake,
+    ShakeSensitivity,
+    Pointer,
+    GyroSensitivity,
+    TouchSensitivity,
+    WiimoteStatus,  // the Wii Remote modes: what the remote has and how it points (shown, not changed)
+    PairJoyCon,
+    ArrangeTouch,
+    TouchSize,  // the phone's on-screen controls
+    TouchOpacity,
+    TouchVibration,
+    TouchPlaces,
+    ModAction,  // a mod's input action (services/input.md): its place in mod_actions::list
+    Reset,
+};
+
+// What the controller being set up has: its family's sensors, less what this one lacks.
+struct ControlsSensors {
+    bool sensors = false;
+    bool gyro = false;
+    bool touch = false;
+};
+
+// BUTTON SIZE's steps, in percent; 0 (Auto): as large as the game makes them for this screen. Kept for the screen as it
+// is now: each size and turn of a screen has its own.
+inline constexpr unsigned kTouchSizes[] = {0u,   40u,  50u,  60u,  70u,  80u,  90u,  100u,
+                                           110u, 120u, 130u, 140u, 150u, 160u, 180u, 200u};
+
+// The rows under a controller's bindings.
+inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, const input::SchemeTuning& tuning,
+                                                   const ControlsSensors& have) {
+    std::vector<ControlsRow> rows{ControlsRow::PointerSpeed, ControlsRow::InvertPointerY};
+    if (input::scheme_is_gamepad(scheme)) {
+        rows.push_back(ControlsRow::StickDeadzone);
+        rows.push_back(ControlsRow::PointerDeadzone);
+        rows.push_back(ControlsRow::PointerHide);
+        // A generic controller has no standard motor report: no vibration.
+        if (scheme != input::ControlScheme::Generic) {
+            rows.push_back(ControlsRow::Vibration);
+            rows.push_back(ControlsRow::VibrationStrength);
+        }
+    }
+    // The pointer's source where the controller has more than its stick, each source's sensitivity while it points.
+    if (have.gyro || have.touch) {
+        rows.push_back(ControlsRow::Pointer);
+        if (tuning.gyro_pointer && have.gyro) rows.push_back(ControlsRow::GyroSensitivity);
+        if (tuning.touch_pointer && have.touch) rows.push_back(ControlsRow::TouchSensitivity);
+    }
+    if (have.sensors) {
+        rows.push_back(ControlsRow::MotionShake);
+        rows.push_back(ControlsRow::ShakeSensitivity);
+    }
+    rows.push_back(ControlsRow::Reset);
+    return rows;
+}
+
+// `delta` steps of a row that sets a controller's tuning. False: another kind of row.
+inline bool change_tuning(ControlsRow row, input::SchemeTuning& tuning, const ControlsSensors& have, int delta) {
+    const auto step = [delta](unsigned value, unsigned count) {
+        return static_cast<unsigned>(std::clamp(static_cast<int>(value) + delta, 0, static_cast<int>(count) - 1));
+    };
+    const auto step_float = [delta](float value, float increment, float lo, float hi) {
+        const float snapped = std::round(value / increment) * increment;
+        return std::clamp(snapped + static_cast<float>(delta) * increment, lo, hi);
+    };
+    switch (row) {
+    case ControlsRow::PointerSpeed: tuning.pointer_speed = step_float(tuning.pointer_speed, 0.2f, 0.2f, 6.0f); return true;
+    case ControlsRow::InvertPointerY: tuning.invert_pointer_y = !tuning.invert_pointer_y; return true;
+    case ControlsRow::StickDeadzone: tuning.stick_deadzone = step_float(tuning.stick_deadzone, 0.02f, 0.0f, 0.5f); return true;
+    case ControlsRow::PointerDeadzone:
+        tuning.pointer_deadzone = step_float(tuning.pointer_deadzone, 0.02f, 0.0f, 0.5f);
+        return true;
+    case ControlsRow::PointerHide:
+        tuning.pointer_hide_seconds = step_float(tuning.pointer_hide_seconds, 1.0f, 0.0f, 30.0f);
+        return true;
+    case ControlsRow::Vibration: tuning.vibration = !tuning.vibration; return true;
+    case ControlsRow::VibrationStrength: {
+        // 10..100 percent in steps of 10 (rumble.h).
+        const unsigned index = std::min(9u, (std::max<unsigned>(tuning.rumble, 10u) - 5u) / 10u);
+        tuning.rumble = static_cast<std::uint8_t>(10u + step(index, 10u) * 10u);
+        return true;
+    }
+    case ControlsRow::MotionShake:
+        tuning.motion_shake = static_cast<input::MotionShake>(step(static_cast<unsigned>(tuning.motion_shake), 3u));
+        return true;
+    case ControlsRow::ShakeSensitivity:
+        tuning.shake_sensitivity =
+            static_cast<std::uint8_t>(step(tuning.shake_sensitivity - 1u, input::kShakeSensitivitySteps) + 1u);
+        return true;
+    case ControlsRow::Pointer: {
+        // Its sources by the controller's sensors: bit 0 motion, bit 1 the touchpad.
+        std::vector<unsigned> choices{0u};
+        if (have.gyro) choices.push_back(1u);
+        if (have.touch) choices.push_back(2u);
+        if (choices.size() == 3u) choices.push_back(3u);
+        const unsigned current = (tuning.gyro_pointer && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u);
+        unsigned index = 0u;
+        for (unsigned i = 0; i < choices.size(); ++i) {
+            if (choices[i] == current) index = i;
+        }
+        const unsigned next = choices[step(index, static_cast<unsigned>(choices.size()))];
+        tuning.gyro_pointer = (next & 1u) != 0u;
+        tuning.touch_pointer = (next & 2u) != 0u;
+        return true;
+    }
+    case ControlsRow::GyroSensitivity:
+        tuning.gyro_sensitivity = step_float(tuning.gyro_sensitivity, 0.1f, 0.2f, 5.0f);
+        return true;
+    case ControlsRow::TouchSensitivity:
+        tuning.touch_sensitivity = step_float(tuning.touch_sensitivity, 0.1f, 0.2f, 5.0f);
+        return true;
+    default: return false;
+    }
+}
+
+// The same of the phone's on-screen controls.
+inline bool change_touch(ControlsRow row, TouchChoices& touch, int delta) {
+    const auto step = [delta](unsigned value, unsigned count) {
+        return static_cast<unsigned>(std::clamp(static_cast<int>(value) + delta, 0, static_cast<int>(count) - 1));
+    };
+    switch (row) {
+    case ControlsRow::TouchSize: {
+        unsigned index = 0u;
+        for (unsigned i = 0u; i < std::size(kTouchSizes); ++i) {
+            if (kTouchSizes[i] == touch.size) index = i;
+        }
+        touch.size = kTouchSizes[step(index, static_cast<unsigned>(std::size(kTouchSizes)))];
+        return true;
+    }
+    case ControlsRow::TouchOpacity:
+        // 20..100 percent in steps of 10.
+        touch.opacity = 20u + step((std::clamp(touch.opacity, 20u, 100u) - 20u) / 10u, 9u) * 10u;
+        return true;
+    case ControlsRow::TouchVibration: touch.vibration = !touch.vibration; return true;
+    default: return false;
+    }
+}
+
+}  // namespace galaxy::ui

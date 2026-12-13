@@ -147,6 +147,29 @@ int main() {
         row(failed, "UPDATE NEBULA").press(config, 0);
         check(installed == 2 && row(failed, "UPDATE NEBULA").buttons.front() == "TRY AGAIN", "a failed install tries again");
 
+        // CAPTURE WHILE HIDDEN: no row where nothing can be captured; its value is the setting, a step turns it over.
+        {
+            const auto with = [&](const galaxy::ui::CaptureView* view) {
+                return galaxy::ui::system_page(caps, "POST: SMAA", record, nullptr, nullptr, nullptr, nullptr, nullptr, view);
+            };
+            const auto shown = [](const std::vector<galaxy::ui::SettingsRow>& page) {
+                return std::any_of(page.begin(), page.end(), [](const auto& r) { return r.label == "CAPTURE WHILE HIDDEN"; });
+            };
+            galaxy::ui::CaptureView capture;
+            check(!shown(with(nullptr)) && !shown(with(&capture)), "no capture row without a host that captures");
+            int turned = 0;
+            capture.toggle = [&turned] { ++turned; };
+            auto shut = with(&capture);
+            check(row(shut, "CAPTURE WHILE HIDDEN").value == "OFF", "a mod reads nothing while the window is hidden");
+            row(shut, "CAPTURE WHILE HIDDEN").change(config, 0);
+            check(turned == 0, "no step, no change");
+            row(shut, "CAPTURE WHILE HIDDEN").change(config, 1);
+            check(turned == 1, "a step turns it over");
+            capture.while_hidden = true;
+            auto open = with(&capture);
+            check(row(open, "CAPTURE WHILE HIDDEN").value == "ON", "allowed by the player");
+        }
+
         // BENCHMARK: nothing where the game cannot start again and there is no result.
         galaxy::ui::BenchmarkView bench;
         const auto bench_page = [&] { return galaxy::ui::system_page(caps, "POST: SMAA", record, nullptr, nullptr, nullptr, &bench); };

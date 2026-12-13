@@ -329,7 +329,13 @@ BenchmarkView rows(const render::RenderConfig& draft, std::string_view adapter,
     };
 
     render::RenderConfig recommended = draft;
-    if (!bench::parse_recommendation(state.newest_text, recommended)) {
+    const bool parsed = bench::parse_recommendation(state.newest_text, recommended);
+    if (parsed) {
+        // It names what the renderers read: the player's choices that stand for it, and those fields as they follow.
+        render::choices_from_engine(recommended, render::auto_upscaler());
+        render::derive_engine_fields(recommended, render::auto_upscaler());
+    }
+    if (!parsed) {
         view.apply = BenchmarkApply::NoResult;
     } else if (!last.gpu.empty() && !adapter.empty() && last.gpu != adapter) {
         view.apply = BenchmarkApply::OtherGpu;

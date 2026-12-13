@@ -37,10 +37,14 @@ void save_import_step(SaveImportTargets& targets, unsigned file, int delta);
 
 struct GeneralPageState {
     ButtonIcons auto_icons = ButtonIcons::Game;
-    GameLanguage display_language = "English";
-    std::vector<GameLanguage> languages;
+    // LANGUAGE: the column Nebula's texts would be in with these settings, and what the settings that run say.
+    std::string_view column = "UsEnglish";
     GameLanguage saved_language;  // empty: Auto
-    GameLanguage resolved_saved_language = "English";
+    std::string_view saved_column = "UsEnglish";
+    std::string language_help;  // which language the story is in, in the played language already
+    // STORY LANGUAGE: the languages the game's data has, and "Auto (English)" in the played language.
+    std::vector<GameLanguage> story_languages;
+    std::string story_auto;
     std::string mii_status;
     bool choosing_miis = false;
     int mii_count = 0;
