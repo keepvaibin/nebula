@@ -5,17 +5,22 @@
 
 namespace galaxy::audio {
 
+void MovieAudio::clear_locked() {
+    head_.store(tail_.load(std::memory_order_relaxed), std::memory_order_release);
+    started_ = false;
+    ends_first_ = 0u;
+    ends_count_ = 0u;
+    made_ = 0;
+    unplayed_.store(0u, std::memory_order_relaxed);
+    heard_ = 0;
+}
+
 void MovieAudio::open(bool mono, std::uint32_t rate) {
     std::lock_guard<std::mutex> lock(mutex_);
     open_ = true;
     mono_ = mono;
     rate_ = std::clamp(rate, kLowestRate, kHighestRate);
-    queue_.clear();
-    started_ = false;
-    ends_.clear();
-    made_ = 0;
-    unplayed_ = 0u;
-    heard_ = 0;
+    clear_locked();
     gain_ = target_ = 1.0f;
     ramp_ = 0;
     resuming_ = false;
@@ -27,22 +32,12 @@ void MovieAudio::close() {
     std::lock_guard<std::mutex> lock(mutex_);
     open_ = false;
     rate_ = 0u;
-    queue_.clear();
-    started_ = false;
-    ends_.clear();
-    made_ = 0;
-    unplayed_ = 0u;
-    heard_ = 0;
+    clear_locked();
 }
 
 void MovieAudio::reset() {
     std::lock_guard<std::mutex> lock(mutex_);
-    queue_.clear();
-    started_ = false;
-    ends_.clear();
-    made_ = 0;
-    unplayed_ = 0u;
-    heard_ = 0;
+    clear_locked();
     gain_ = target_;
     ramp_ = 0;
 }
@@ -52,7 +47,7 @@ void MovieAudio::set_gain(float gain, std::int32_t milliseconds) {
     target_ = gain > 0.0f ? std::min(gain, 1.0f) : 0.0f;  // NaN is silence
     milliseconds = std::clamp(milliseconds, 0, 60000);
     // The ramp's samples at the movie's rate; with none open the gain is set at once (an open sets it to 1 anyway).
-    ramp_ = static_cast<std::int32_t>(static_cast<std::int64_t>(rate_) * milliseconds / 1000);
+    ramp_ = static_cast<std::int32_t>(static_cast<std::int64_t>(rate_.load(std::memory_order_relaxed)) * milliseconds / 1000);
     if (ramp_ > 0) {
         step_ = (target_ - gain_) / static_cast<float>(ramp_);
     } else {
@@ -62,8 +57,7 @@ void MovieAudio::set_gain(float gain, std::int32_t milliseconds) {
 }
 
 std::uint32_t MovieAudio::rate() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return rate_;
+    return rate_.load(std::memory_order_relaxed);
 }
 
 void MovieAudio::resume() {
@@ -71,9 +65,10 @@ void MovieAudio::resume() {
     resuming_ = true;
 }
 
+// The producer's: no lock. The slot at the tail is the producer's until the tail moves past it.
 bool MovieAudio::push(const std::uint8_t* record, std::size_t size) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (queue_.size() >= kQueueFrames) {
+    const std::size_t tail = tail_.load(std::memory_order_relaxed);
+    if (tail - head_.load(std::memory_order_acquire) >= kQueueFrames) {
         return false;
     }
     if (record == nullptr) {
@@ -87,32 +82,36 @@ bool MovieAudio::push(const std::uint8_t* record, std::size_t size) {
     if (samples > (size - sizeof(samples)) / (2u * sizeof(std::int16_t))) {
         return false;
     }
-    Frame frame;
+    Frame& frame = slot(tail);
     frame.samples.resize(static_cast<std::size_t>(samples) * 2u);
     std::memcpy(frame.samples.data(), record + sizeof(samples), frame.samples.size() * sizeof(std::int16_t));
-    queue_.push_back(std::move(frame));
+    frame.read = 0u;
+    frame.start = 0;
+    tail_.store(tail + 1u, std::memory_order_release);
     return true;
 }
 
 void MovieAudio::set_unplayed(std::uint64_t frames, std::uint32_t output_rate) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    unplayed_ = output_rate != 0u ? static_cast<std::size_t>(frames * rate_ / output_rate) : 0u;
+    const std::uint32_t rate = rate_.load(std::memory_order_relaxed);
+    unplayed_.store(output_rate != 0u ? static_cast<std::size_t>(frames * rate / output_rate) : 0u, std::memory_order_relaxed);
 }
 
 double MovieAudio::position() {
     std::lock_guard<std::mutex> lock(mutex_);
-    const std::int64_t reached = made_ - static_cast<std::int64_t>(unplayed_);
-    while (!ends_.empty() && ends_.front().end <= reached) {
-        ends_.pop_front();
+    const std::int64_t reached = made_ - static_cast<std::int64_t>(unplayed_.load(std::memory_order_relaxed));
+    while (ends_count_ != 0u && ends_[ends_first_].end <= reached) {
+        ends_first_ = (ends_first_ + 1u) % kEnds;
+        --ends_count_;
         ++heard_;
     }
-    // The next frame: one finished and not yet heard, else the one playing (its end from where it started).
+    // The next frame: one finished and not yet heard, else the one playing (its end from where it started). The
+    // playing one is the consumer's: read under the lock, which pull holds while it plays.
     Span next{0, 0};
-    if (!ends_.empty()) {
-        next = ends_.front();
-    } else if (!queue_.empty() && queue_.front().read != 0u) {
-        next = {queue_.front().start,
-                queue_.front().start + static_cast<std::int64_t>(queue_.front().samples.size() / 2u)};
+    const std::size_t head = head_.load(std::memory_order_relaxed);
+    if (ends_count_ != 0u) {
+        next = ends_[ends_first_];
+    } else if (tail_.load(std::memory_order_acquire) != head && slot(head).read != 0u) {
+        next = {slot(head).start, slot(head).start + static_cast<std::int64_t>(slot(head).samples.size() / 2u)};
     }
     if (next.end <= next.start || reached <= next.start) {
         return heard_;
@@ -121,31 +120,33 @@ double MovieAudio::position() {
 }
 
 std::size_t MovieAudio::room() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return queue_.size() < kQueueFrames ? kQueueFrames - queue_.size() : 0u;
+    const std::size_t waiting = queued();
+    return waiting < kQueueFrames ? kQueueFrames - waiting : 0u;
 }
 
 void MovieAudio::pull(float* out, std::size_t count, std::uint32_t rate) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!open_ || rate != rate_) {
+    if (!open_ || rate != rate_.load(std::memory_order_relaxed)) {
         return;
     }
     const std::int64_t base = made_;
     made_ += static_cast<std::int64_t>(count);
+    std::size_t head = head_.load(std::memory_order_relaxed);
+    const std::size_t tail = tail_.load(std::memory_order_acquire);
     if (resuming_) {
         resuming_ = false;
         fade_ = 0.0f;
-        fade_step_ = 200.0f / static_cast<float>(rate_);  // 5 ms
-        if (queue_.size() < 3u) {
+        fade_step_ = 200.0f / static_cast<float>(rate_.load(std::memory_order_relaxed));  // 5 ms
+        if (tail - head < 3u) {
             return;
         }
-    } else if (!started_ && queue_.size() < 2u) {
+    } else if (!started_ && tail - head < 2u) {
         return;
     }
     started_ = true;
     std::int64_t at = base;
-    while (count != 0u && !queue_.empty()) {
-        Frame& frame = queue_.front();
+    while (count != 0u && head != tail) {
+        Frame& frame = slot(head);
         if (frame.read == 0u) {
             frame.start = at;
         }
@@ -181,8 +182,16 @@ void MovieAudio::pull(float* out, std::size_t count, std::uint32_t rate) {
         at += static_cast<std::int64_t>(n);
         count -= n;
         if (frame.read >= frame.samples.size()) {
-            ends_.push_back(Span{frame.start, at});
-            queue_.pop_front();
+            if (ends_count_ == kEnds) {
+                // Never reached (position() is asked each step); the oldest is taken as heard rather than lost.
+                ends_first_ = (ends_first_ + 1u) % kEnds;
+                --ends_count_;
+                ++heard_;
+            }
+            ends_[(ends_first_ + ends_count_) % kEnds] = Span{frame.start, at};
+            ++ends_count_;
+            ++head;
+            head_.store(head, std::memory_order_release);  // the slot is the producer's again
         }
     }
 }
