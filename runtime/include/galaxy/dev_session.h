@@ -21,6 +21,8 @@ inline constexpr std::uintmax_t kMostBytes = 64u * 1024u;
 // How old the session may be at the start (and how far ahead of this computer's clock), in seconds.
 inline constexpr std::int64_t kMostAgeSeconds = 120;
 inline constexpr std::int64_t kMostAheadSeconds = 5;
+// `created` is in whole seconds, and so is when the parent started: a session written in the parent's first second.
+inline constexpr std::int64_t kParentSlackSeconds = 2;
 
 // The saves a dev session plays on (--dev-save, or the session's "save").
 enum class Saves : std::uint8_t { Isolated, Main, Preset120 };
@@ -47,6 +49,9 @@ struct Session {
 // What the start knows to check a session against.
 struct Facts {
     std::uint64_t parent_pid = 0;  // the game's parent process (0: unknown, which no session matches)
+    // When it started, in Unix seconds (0: unknown, which no session matches): a session from before that was written by
+    // another process that had its number.
+    std::int64_t parent_started = 0;
     std::int64_t now = 0;          // Unix seconds
     std::vector<std::filesystem::path> folders;  // where a session file may be (the temporary folder, LumaLink's)
 };
@@ -63,7 +68,11 @@ struct Verdict {
 // This start's facts: its parent process, the clock, the temporary folder and LumaLink's data folders.
 [[nodiscard]] Facts this_start();
 
-// The start's whole step: reads `file` (at most kMostBytes), checks it against this_start(); when it is taken, writes
+// The bytes of a session file, its size and what it is read from one handle: at most kMostBytes of a plain file that is this
+// user's, which no other user can write to, and no link. Nothing, and `why` in English, for anything else.
+[[nodiscard]] std::optional<std::string> read_own(const std::filesystem::path& file, std::string& why);
+
+// The start's whole step: reads `file` (read_own), checks it against this_start(); when it is taken, writes
 // `<file>.ack` holding the nonce and removes the file. `why` says what stood in the way otherwise.
 [[nodiscard]] Verdict take(const std::filesystem::path& file);
 

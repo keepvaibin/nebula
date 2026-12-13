@@ -10,6 +10,10 @@
 #include <optional>
 #include <string>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -99,6 +103,7 @@ void place_and_age() {
     fs::create_directories(base / "other");
     ds::Facts facts;
     facts.parent_pid = 4242;
+    facts.parent_started = kCreated - 3600;
     facts.now = kCreated + 30;
     facts.folders = {base / "allowed"};
     const std::string text = session(4242);
@@ -112,6 +117,14 @@ void place_and_age() {
     ds::Facts unknown = facts;
     unknown.parent_pid = 0;
     check(!ds::check(base / "allowed" / "s.json", session(0), unknown).ok, "an unknown parent matches nothing");
+    // The parent's number may have been another process's when the session was written.
+    ds::Facts reused = facts;
+    reused.parent_started = kCreated + ds::kParentSlackSeconds + 1;
+    check(!ds::check(base / "allowed" / "s.json", text, reused).ok, "a session older than the parent");
+    reused.parent_started = kCreated + 1;
+    check(ds::check(base / "allowed" / "s.json", text, reused).ok, "one written in the parent's first second");
+    reused.parent_started = 0;
+    check(!ds::check(base / "allowed" / "s.json", text, reused).ok, "a parent whose start cannot be read");
     ds::Facts late = facts;
     late.now = kCreated + ds::kMostAgeSeconds + 1;
     check(!ds::check(base / "allowed" / "s.json", text, late).ok, "older than 120 s");
@@ -127,6 +140,7 @@ void take() {
     // The start's own facts: its temporary folder is allowed; the session names this process's parent and now.
     const ds::Facts facts = ds::this_start();
     check(facts.parent_pid != 0, "this process's parent is known");
+    check(facts.parent_started > facts.now - 400 * 86400 && facts.parent_started <= facts.now, "and when it started");
     check(!facts.folders.empty(), "the temporary folder is allowed");
     const fs::path base = galaxy::test_temp_path("nebula-dev-take");
     std::error_code error;
@@ -160,6 +174,29 @@ void take() {
     write(large, std::string(ds::kMostBytes + 1, ' '));
     check(!ds::take(large).ok, "a file over 64 KiB is refused");
     check(!ds::take(base / "absent.json").ok, "an absent file is refused");
+
+    const fs::path exact = base / "exact.json";
+    const std::string mine = session(facts.parent_pid, "", stamp);
+    write(exact, mine + std::string(ds::kMostBytes - mine.size(), ' '));
+    std::string why;
+    check(ds::read_own(exact, why).value_or("").size() == ds::kMostBytes && why.empty(), "64 KiB exactly is read whole");
+    write(large, mine + std::string(ds::kMostBytes + 1 - mine.size(), ' '));
+    check(!ds::read_own(large, why) && why == "it is larger than 64 KiB", "one byte more is not");
+    check(!ds::read_own(base, why) && why.find("a folder") != std::string::npos, "a folder is no session");
+#if !defined(_WIN32)
+    const fs::path shared = base / "shared.json";
+    write(shared, mine);
+    fs::permissions(shared, fs::perms::others_write, fs::perm_options::add);
+    check(!ds::take(shared).ok && !ds::read_own(shared, why) && why == "other users can write to it", "a file others can write to is refused");
+    check(fs::exists(shared) && !fs::exists(base / "shared.json.ack"), "and left, with no .ack");
+    fs::permissions(shared, fs::perms::owner_read | fs::perms::owner_write);
+    const fs::path linked = base / "linked.json";
+    fs::create_symlink(shared, linked);
+    check(!ds::take(linked).ok && !ds::read_own(linked, why) && why.find("a link") != std::string::npos, "a link to this user's own session is refused");
+    if (geteuid() != 0) {
+        check(!ds::read_own("/etc/passwd", why) && why == "it is another user's file", "another user's file is refused");
+    }
+#endif
 
     const fs::path good = base / "good.json";
     write(good, session(facts.parent_pid, R"(,"dev_mods":["my-mod"])", stamp));
