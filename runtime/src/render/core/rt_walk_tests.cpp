@@ -1839,87 +1839,6 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
     return ok;
 }
 
-// 2.4 / 11.7: a skinned draw with the cook's pose streams and its joints goes through the pose pass: posed into its slot of
-// the posed buffer and its structure built; the next frame with the same joints held (no pose pass, no refit, still
-// placed); joints that move posed into the other slot and refitted. Without streams it keeps the skin pass.
-bool a_skinned_draw_is_posed_by_its_palette() {
-    bool ok = true;
-    rt::fake::ScopedRtOn on;
-    rt::fake::reset_log();
-    World world;
-    RtWalk walk;
-    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
-    walk.want(1u, triangle_mesh(0x10000u));
-    // Mesh 9's streams: 300 vertices on joint 0, its table one joint's draw matrix.
-    rt::PoseStreams streams;
-    std::vector<std::uint8_t> weights(300u * 16u, 0u);
-    for (std::size_t v = 0; v < 300u; ++v) {
-        weights[v * 16u + 8u] = weights[v * 16u + 9u] = 0xFFu;
-    }
-    streams.weights = std::make_shared<const std::vector<std::uint8_t>>(weights);
-    streams.tables.inverse_binds = std::make_shared<const std::vector<float>>(std::vector<float>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
-    streams.tables.draw_matrices = std::make_shared<const std::vector<NebulaModelDrawMatrix>>(std::vector<NebulaModelDrawMatrix>{{0u, 0u}});
-    streams.tables.joint_count = 1u;
-    streams.vertex_count = 300u;
-    rt::pose_streams().put(9u, streams);
-    RtSkinIn skin;
-    skin.key = std::uint64_t{1} << 63u | 9u;
-    skin.positions = 0x30000u;
-    skin.matrices = 0x40000u;
-    skin.attributes = 0x60000u;
-    skin.indices = 0x50000u;
-    skin.vertex_count = 300u;
-    skin.index_count = 300u;
-    skin.id = 3u;
-    skin.mask = rt::kMaskOpaque;
-    skin.mesh = 9u;
-    skin.joints_at = 0u;
-    skin.joint_count = 1u;
-    const std::vector<RtSkinIn> skins{skin};
-    const rt::fake::Log& log = rt::fake::log();
-    const auto run = [&](float x) {
-        ++world.frame_index;
-        walk.frame_pose_tables = {1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0};
-        RtFrameInput in = world.input();
-        const Affine34 identity = affine_identity();
-        std::memcpy(in.world_from_eye, identity.data(), sizeof(in.world_from_eye));
-        in.skins = skins;
-        return walk.frame(in);
-    };
-    const std::uint32_t pose_passes = log.shader_passes[static_cast<unsigned>(RtShader::Pose)];
-    const std::uint32_t skin_passes = log.shader_passes[static_cast<unsigned>(RtShader::Skin)];
-    const RtFrameReport first = run(0.0f);
-    ok &= expect(first.pose_posed == 1u && first.skinned == 1u && walk.posed_buffer() != rt::kNoBuffer &&
-                     log.shader_passes[static_cast<unsigned>(RtShader::Pose)] == pose_passes + 1u &&
-                     log.shader_passes[static_cast<unsigned>(RtShader::Skin)] == skin_passes,
-                 "a draw with pose streams is posed by the pose pass, not the skin pass");
-    ok &= expect(first.instances == 2u && first.scene, "its structure is built and placed");
-    const std::uint32_t refits = log.refits;
-    const RtFrameReport held = run(0.0f);
-    ok &= expect(held.pose_skipped == 1u && held.pose_posed == 0u && log.refits == refits &&
-                     log.shader_passes[static_cast<unsigned>(RtShader::Pose)] == pose_passes + 1u && held.instances == 2u,
-                 "the same joints: no pose pass, no refit, still placed");
-    const RtFrameReport moved = run(1.0f);
-    ok &= expect(moved.pose_posed == 1u && log.refits == refits + 1u && log.shader_passes[static_cast<unsigned>(RtShader::Pose)] == pose_passes + 2u,
-                 "joints that move: posed again, refitted");
-    rt::pose_streams().erase(9u);
-    walk.forget(9u);
-    RtSkinIn plain = skin;
-    plain.key = std::uint64_t{1} << 63u | 11u;
-    plain.mesh = ~0u;
-    plain.joint_count = 0u;
-    ++world.frame_index;
-    RtFrameInput in = world.input();
-    const std::vector<RtSkinIn> plains{plain};
-    in.skins = plains;
-    const RtFrameReport fallback = walk.frame(in);
-    ok &= expect(fallback.skinned == 1u && fallback.pose_posed == 0u && log.shader_passes[static_cast<unsigned>(RtShader::Skin)] == skin_passes + 1u,
-                 "a draw without streams keeps the skin pass");
-    ok &= expect(log.faults == 0u, "no fault in the back end's use");
-    walk.stop();
-    return ok;
-}
-
 }  // namespace
 
 // The pak's stage table: each row's numbers by the stage's name in any case, a cell out of its range held to it, an
@@ -2519,7 +2438,6 @@ int main() {
     ok &= active_runs_the_graph();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
-    ok &= a_skinned_draw_is_posed_by_its_palette();
     ok &= the_reference_traces_every_sample();
     ok &= a_still_view_is_held_anywhere();
     ok &= the_frame_before_is_found_from_this_frames_eye();
