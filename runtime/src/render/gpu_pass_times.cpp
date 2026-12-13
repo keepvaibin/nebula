@@ -5,6 +5,8 @@
 #include "galaxy/benchmark.h"
 #include "galaxy/render_api.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -26,6 +28,203 @@ GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned
         }
     }
     return ms;
+}
+
+const char* const kFrameBucketKeys[kFrameBucketCount] = {
+    "async_simulation", "visibility", "top_level", "surface", "world_cache", "direct_light",
+    "paths", "water", "volume", "finish", "denoise", "post"};
+const char* const kFrameBucketNames[kFrameBucketCount] = {
+    "Async simulation", "Visibility and shadows", "Top level", "Surface", "World cache", "Direct light",
+    "Paths", "Water and glass", "Volume", "Finish", "Denoise and upscale", "Post"};
+
+namespace {
+
+struct BucketName {
+    std::string_view pass;
+    FrameBucket bucket;
+};
+
+constexpr BucketName kBucketOf[] = {
+    // The raster's (GpuPass). The scene's own light and its ambient occlusion are part of drawing it; what comes after
+    // the picture is whole is post.
+    {"scene", FrameBucket::Visibility}, {"uploads", FrameBucket::Visibility},
+    {"scene ao", FrameBucket::Visibility}, {"scene-ao", FrameBucket::Visibility},
+    {"ao distance", FrameBucket::Visibility}, {"ao-distance", FrameBucket::Visibility},
+    {"ao occlusion", FrameBucket::Visibility}, {"ao-occlusion", FrameBucket::Visibility},
+    {"ao denoise", FrameBucket::Visibility}, {"ao-denoise", FrameBucket::Visibility},
+    {"ao upsample", FrameBucket::Visibility}, {"ao-upsample", FrameBucket::Visibility},
+    {"ao apply", FrameBucket::Visibility}, {"ao-apply", FrameBucket::Visibility},
+    {"poses", FrameBucket::AsyncSimulation},
+    {"upscale", FrameBucket::Denoise},
+    {"resolve", FrameBucket::Post}, {"frame read", FrameBucket::Post}, {"frame-read", FrameBucket::Post},
+    {"display copy", FrameBucket::Post}, {"display-copy", FrameBucket::Post}, {"bloom", FrameBucket::Post},
+    {"scene aa", FrameBucket::Post}, {"scene-aa", FrameBucket::Post}, {"present", FrameBucket::Post},
+    {"camera", FrameBucket::Post},
+    // The tracer's walk (core/rt_walk.h kRtNodes). A filter is the denoiser's, whichever light it filters.
+    {"tlas", FrameBucket::TopLevel}, {"builds", FrameBucket::AsyncSimulation},
+    {"primary-vis", FrameBucket::Visibility}, {"surface", FrameBucket::Surface},
+    {"sun", FrameBucket::DirectLight}, {"lights", FrameBucket::DirectLight},
+    {"sharc-clear", FrameBucket::WorldCache}, {"sharc-update", FrameBucket::WorldCache},
+    {"sharc-resolve", FrameBucket::WorldCache},
+    {"near", FrameBucket::Paths}, {"indirect", FrameBucket::Paths}, {"indirect-up", FrameBucket::Paths},
+    {"reflect", FrameBucket::Paths}, {"paths", FrameBucket::Paths},
+    {"volume", FrameBucket::Volume}, {"volume-paths", FrameBucket::Volume}, {"scatter", FrameBucket::Volume},
+    {"primary-vis-clear", FrameBucket::Water}, {"surface-clear", FrameBucket::Water},
+    {"sun-clear", FrameBucket::Water}, {"transmit", FrameBucket::Water}, {"transmit-paths", FrameBucket::Water},
+    {"clear", FrameBucket::Water}, {"apply", FrameBucket::Finish}, {"apply-lit", FrameBucket::Finish},
+    {"apply-reference", FrameBucket::Finish}, {"reflect-out", FrameBucket::Finish},
+    {"paths-out", FrameBucket::Finish}, {"accumulate-first", FrameBucket::Finish},
+    {"accumulate", FrameBucket::Finish}, {"accumulate-back", FrameBucket::Finish},
+    {"sun-tiles", FrameBucket::Denoise}, {"sun-time", FrameBucket::Denoise}, {"sun-blur", FrameBucket::Denoise},
+    {"sun-blur-last", FrameBucket::Denoise}, {"near-time", FrameBucket::Denoise},
+    {"lights-time", FrameBucket::Denoise}, {"lights-space-1", FrameBucket::Denoise},
+    {"lights-space-2", FrameBucket::Denoise}, {"lights-space-4", FrameBucket::Denoise},
+    {"indirect-time", FrameBucket::Denoise}, {"indirect-space-1", FrameBucket::Denoise},
+    {"indirect-space-2", FrameBucket::Denoise}, {"indirect-space-4", FrameBucket::Denoise},
+    {"reflect-time", FrameBucket::Denoise}, {"reflect-space-1", FrameBucket::Denoise},
+    {"reflect-space-2", FrameBucket::Denoise}, {"clear-time", FrameBucket::Denoise},
+    {"rr-guides", FrameBucket::Denoise},
+    // The frame graph's (rt/rt_frame_graph.h FgPass; "tlas", "surface" and "volume" are above). The wait for the compute
+    // queue is for what the top level is built from.
+    {"pose", FrameBucket::AsyncSimulation}, {"water-fft", FrameBucket::AsyncSimulation},
+    {"ripple-wake", FrameBucket::AsyncSimulation}, {"clipmap-displace", FrameBucket::AsyncSimulation},
+    {"caustic-splats", FrameBucket::AsyncSimulation}, {"blas-refits", FrameBucket::AsyncSimulation},
+    {"visibility", FrameBucket::Visibility}, {"async-wait", FrameBucket::TopLevel},
+    {"world-cache", FrameBucket::WorldCache}, {"restir-direct", FrameBucket::DirectLight},
+    {"unified-path", FrameBucket::Paths}, {"water-walk", FrameBucket::Water}, {"finish-16", FrameBucket::Finish},
+    {"dlss-rr", FrameBucket::Denoise}, {"denoise-temporal", FrameBucket::Denoise},
+    {"denoise-variance", FrameBucket::Denoise}, {"denoise-atrous-1", FrameBucket::Denoise},
+    {"denoise-atrous-2", FrameBucket::Denoise}, {"denoise-atrous-4", FrameBucket::Denoise},
+    {"post", FrameBucket::Post},
+};
+
+std::size_t index(FrameBucket bucket) noexcept {
+    return static_cast<std::size_t>(bucket);
+}
+
+void add(FrameTable& table, const PassMs& pass, double ms) {
+    const FrameBucket bucket = frame_bucket(pass.name);
+    if (bucket == FrameBucket::Count) {
+        if (std::find(table.unnamed.begin(), table.unnamed.end(), pass.name) == table.unnamed.end()) {
+            table.unnamed.emplace_back(pass.name);
+        }
+        return;
+    }
+    table.ms[index(bucket)] += ms;
+    table.ran[index(bucket)] = true;
+}
+
+bool usable(double ms) noexcept {
+    return std::isfinite(ms) && ms > 0.0;
+}
+
+std::string ms_text(double ms) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.3f ms", ms);
+    return text;
+}
+
+}  // namespace
+
+FrameBucket frame_bucket(std::string_view pass) noexcept {
+    for (const BucketName& name : kBucketOf) {
+        if (name.pass == pass) return name.bucket;
+    }
+    return FrameBucket::Count;
+}
+
+FrameTable frame_table(std::span<const PassMs> raster, std::span<const PassMs> tracer, double walk_ms,
+                       std::string_view holder, std::span<const PassMs> compute) {
+    FrameTable table;
+    const double walk = usable(walk_ms) ? walk_ms : 0.0;
+    table.traced = walk > 0.0;
+    for (const PassMs& pass : raster) {
+        if (!usable(pass.ms)) continue;
+        table.frame_ms += pass.ms;
+        add(table, pass, table.traced && pass.name == holder ? pass.ms - walk : pass.ms);
+    }
+    double inside = 0.0;
+    for (const PassMs& pass : tracer) {
+        if (!usable(pass.ms)) continue;
+        inside += pass.ms;
+        add(table, pass, pass.ms);
+    }
+    table.untimed_ms = walk - inside;
+    for (const PassMs& pass : compute) {
+        if (!usable(pass.ms)) continue;
+        table.async_ms += pass.ms;
+        add(table, pass, pass.ms);
+    }
+    return table;
+}
+
+FrameBucketSet needed_buckets(bool traced, bool water) noexcept {
+    FrameBucketSet needed = bucket_bit(FrameBucket::Visibility) | bucket_bit(FrameBucket::Post);
+    if (traced) {
+        for (const FrameBucket bucket :
+             {FrameBucket::AsyncSimulation, FrameBucket::TopLevel, FrameBucket::Surface, FrameBucket::WorldCache,
+              FrameBucket::DirectLight, FrameBucket::Paths, FrameBucket::Volume, FrameBucket::Finish, FrameBucket::Denoise}) {
+            needed |= bucket_bit(bucket);
+        }
+        if (water) needed |= bucket_bit(FrameBucket::Water);
+    }
+    return needed;
+}
+
+std::vector<std::string> check_frame_table(const FrameTable& table, FrameBucketSet needed) {
+    std::vector<std::string> faults;
+    for (const std::string& name : table.unnamed) {
+        faults.push_back("no bucket takes the pass \"" + name + "\"");
+    }
+    double sum = table.untimed_ms;
+    for (std::size_t bucket = 0u; bucket < kFrameBucketCount; ++bucket) {
+        sum += table.ms[bucket];
+        if ((needed & bucket_bit(static_cast<FrameBucket>(bucket))) != 0u && !table.ran[bucket]) {
+            faults.push_back(std::string("no pass was timed for ") + kFrameBucketKeys[bucket]);
+        }
+        if (table.ms[bucket] < -kFrameTableSlackMs) {
+            faults.push_back(std::string("the tracer took longer than the pass that holds it (") + kFrameBucketKeys[bucket] + ")");
+        }
+    }
+    const double whole = table.frame_ms + table.async_ms;
+    const double slack = std::max(kFrameTableSlackMs, whole * 0.01);
+    if (!(std::fabs(sum - whole) <= slack)) {
+        faults.push_back("the buckets add up to " + ms_text(sum) + " of a frame of " + ms_text(whole));
+    }
+    if (table.untimed_ms < -kFrameTableSlackMs) {
+        faults.push_back("the tracer's passes took " + ms_text(-table.untimed_ms) + " longer than the walk that held them");
+    }
+    return faults;
+}
+
+AsyncOverlap async_overlap(std::span<const GpuSpan> spans) {
+    std::vector<std::pair<double, double>> queues[2];
+    for (const GpuSpan& span : spans) {
+        if (std::isfinite(span.begin_ms) && std::isfinite(span.end_ms) && span.end_ms > span.begin_ms) {
+            queues[span.compute ? 1u : 0u].emplace_back(span.begin_ms, span.end_ms);
+        }
+    }
+    // The time at least one of a list's spans covers.
+    const auto covered = [](std::vector<std::pair<double, double>> list) {
+        std::sort(list.begin(), list.end());
+        double total = 0.0, until = -HUGE_VAL;
+        for (const auto& [begin, end] : list) {
+            if (end <= until) continue;
+            total += end - std::max(begin, until);
+            until = end;
+        }
+        return total;
+    };
+    AsyncOverlap overlap;
+    overlap.graphics_ms = covered(queues[0]);
+    overlap.async_ms = covered(queues[1]);
+    std::vector<std::pair<double, double>> both = queues[0];
+    both.insert(both.end(), queues[1].begin(), queues[1].end());
+    overlap.frame_ms = covered(std::move(both));
+    overlap.exposed_ms = std::max(0.0, overlap.frame_ms - overlap.graphics_ms);
+    overlap.hidden_ms = std::max(0.0, overlap.async_ms - overlap.exposed_ms);
+    overlap.efficiency = overlap.async_ms > 0.0 ? std::clamp(overlap.hidden_ms / overlap.async_ms, 0.0, 1.0) : 0.0;
+    return overlap;
 }
 
 bool GpuPassTimes::begin_frame(bool timed) noexcept {

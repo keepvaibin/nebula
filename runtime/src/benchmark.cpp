@@ -123,6 +123,8 @@ constexpr double kHeatJudgedGpuMs = 1.0;      // below this, a GPU's clocks rise
 constexpr std::size_t kSlowestFrames = 10u;   // slow frames kept per stage, with their causes
 constexpr std::uint32_t kGpuReadbackFrames = 4u;  // a frame's GPU time arrives this many pictures late at most
 constexpr std::size_t kPassSlots = 24u;
+constexpr std::size_t kTracerSlots = 72u;  // the tracer's passes by name (core/rt_walk.h kRtNodes has 47)
+constexpr double kStepMs = 1000.0 / static_cast<double>(kGameStepsPerSecond);
 
 struct Stage {
     std::string id;
@@ -407,6 +409,37 @@ std::size_t pass_slot(const char* name) {
     return g_pass_count++;
 }
 
+// The tracer's passes over a window, summed as they are read back (note_tracer_frame): each pass's milliseconds by slot,
+// its name's, the walks' and how many frames told theirs.
+struct TracerSum {
+    std::array<const char*, kTracerSlots> names{};
+    std::array<double, kTracerSlots> ms{};
+    std::array<double, kTracerSlots> worst{};
+    std::size_t count = 0u;
+    double walk_ms = 0.0;
+    std::uint64_t frames = 0u;
+    bool full = false;  // more names than slots: the table would be short
+};
+
+// The compute queue's share of each frame that told its queues' spans (note_queue_spans), summed, and its passes'.
+struct QueueSum {
+    render::AsyncOverlap overlap;  // sums over `frames`, the efficiency left out
+    std::array<const char*, kTracerSlots> names{};
+    std::array<double, kTracerSlots> ms{};
+    std::size_t count = 0u;
+    std::uint64_t frames = 0u;
+};
+
+// The slot of `name` in a list of them; `names.size()` when it is full.
+std::size_t named_slot(std::array<const char*, kTracerSlots>& names, std::size_t& count, const char* name) {
+    for (std::size_t i = 0; i < count; ++i) {
+        if (names[i] == name || std::strcmp(names[i], name) == 0) return i;
+    }
+    if (count == names.size()) return names.size();
+    names[count] = name;
+    return count++;
+}
+
 // ---- the run -------------------------------------------------------------------------------------------------------
 
 enum class Kind { Scene, Probe, Thermal };
@@ -433,6 +466,9 @@ struct Window {
     std::uint32_t load_pipelines = 0u;
     std::vector<Picture> pictures;
     std::vector<GpuFrame> gpu;
+    TracerSum tracer;
+    QueueSum queues;
+    std::uint64_t transient_heap = 0u, transient_unaliased = 0u;  // g_transient_heap as the window ends
     std::int64_t audio_start = -1, audio_end = -1;  // fine units
     std::int64_t start_ns = 0;                      // steady_ns when the window began
     std::uint32_t game_frames = 0u;                 // the game frames it measured
@@ -524,6 +560,8 @@ std::int64_t g_render_fine_start = -1, g_render_coarse_start = -1;
 std::mutex g_picture_mutex;
 std::vector<Picture> g_pictures;
 std::vector<GpuFrame> g_gpu_frames;
+TracerSum g_tracer_sum;
+QueueSum g_queue_sum;
 std::atomic<bool> g_measuring{false};
 // The GPU memory high-water of the window and the last budget read, sampled on the render thread every 30 pictures.
 std::atomic<std::uint64_t> g_gpu_peak{0u};
@@ -615,6 +653,47 @@ void on_gpu_frame(const char* const* names, const double* ms, std::size_t count,
     g_gpu_frames.push_back(frame);
 }
 
+void on_tracer_frame(const char* const* names, const double* ms, std::size_t count, double walk_ms) {
+    if (!g_measuring.load(std::memory_order_relaxed) || !(walk_ms > 0.0) || !std::isfinite(walk_ms)) return;
+    const std::lock_guard<std::mutex> lock(g_picture_mutex);
+    TracerSum& sum = g_tracer_sum;
+    for (std::size_t i = 0; i < count; ++i) {
+        // A pass that was recorded and told no time keeps its name: its bucket is then missed (analyse_measures).
+        const std::size_t slot = named_slot(sum.names, sum.count, names[i]);
+        if (slot == kTracerSlots) {
+            sum.full = true;
+            continue;
+        }
+        if (!(ms[i] > 0.0) || !std::isfinite(ms[i])) continue;
+        sum.ms[slot] += ms[i];
+        sum.worst[slot] = std::max(sum.worst[slot], ms[i]);
+    }
+    sum.walk_ms += walk_ms;
+    ++sum.frames;
+}
+
+void on_queue_spans(const char* const* names, const double* begin_ms, const double* end_ms, const bool* compute,
+                    std::size_t count) {
+    if (!g_measuring.load(std::memory_order_relaxed)) return;
+    std::vector<render::GpuSpan> spans;
+    spans.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) spans.push_back({begin_ms[i], end_ms[i], compute[i]});
+    const render::AsyncOverlap one = render::async_overlap(spans);
+    const std::lock_guard<std::mutex> lock(g_picture_mutex);
+    QueueSum& sum = g_queue_sum;
+    sum.overlap.graphics_ms += one.graphics_ms;
+    sum.overlap.async_ms += one.async_ms;
+    sum.overlap.hidden_ms += one.hidden_ms;
+    sum.overlap.exposed_ms += one.exposed_ms;
+    sum.overlap.frame_ms += one.frame_ms;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!compute[i] || !(end_ms[i] > begin_ms[i])) continue;
+        const std::size_t slot = named_slot(sum.names, sum.count, names[i]);
+        if (slot < kTracerSlots) sum.ms[slot] += end_ms[i] - begin_ms[i];
+    }
+    ++sum.frames;
+}
+
 void on_audio() {
     if (!g_audio.known.load(std::memory_order_acquire)) {
         g_audio.clock = this_thread_clock();
@@ -695,6 +774,8 @@ void begin_window(Window& window, std::size_t expected_pictures) {
         g_pictures.reserve(expected_pictures);
         g_gpu_frames.clear();
         g_gpu_frames.reserve(expected_pictures);
+        g_tracer_sum = TracerSum{};
+        g_queue_sum = QueueSum{};
     }
     window.start_ns = steady_ns();
     g_gpu_peak.store(0u, std::memory_order_relaxed);
@@ -712,6 +793,10 @@ void end_window(Window& window) {
     const std::lock_guard<std::mutex> lock(g_picture_mutex);
     window.pictures.swap(g_pictures);
     window.gpu.swap(g_gpu_frames);
+    window.tracer = g_tracer_sum;
+    window.queues = g_queue_sum;
+    window.transient_heap = g_transient_heap.load(std::memory_order_relaxed);
+    window.transient_unaliased = g_transient_unaliased.load(std::memory_order_relaxed);
 }
 
 // ---- the analysis --------------------------------------------------------------------------------------------------
@@ -774,7 +859,19 @@ struct Analysis {
     const char* limiter = "waiting";
     bool display_limited = false;
     bool generated = false;  // interpolated frames were shown between the game's
+    SceneMeasures measures;        // its table and overlap: the two below (set by link_measures)
+    render::FrameTable table;
+    render::AsyncOverlap overlap;
+    bool timed = false, queued = false;  // the passes were timed; a compute queue told its spans
+    std::vector<PassCost> tracer;  // the tracer's passes, heaviest first: p99 not known, `worst` their longest
 };
+
+// The measures' table and overlap are the analysis's own: pointed at where it now stands (it is moved into its list).
+const SceneMeasures& link_measures(Analysis& a) {
+    a.measures.table = a.timed ? &a.table : nullptr;
+    a.measures.overlap = a.queued ? &a.overlap : nullptr;
+    return a.measures;
+}
 
 // The busiest of the GPU and the two threads, as cause_of judges a frame: the limiter when it took at least half the
 // average frame; "waiting" when none did. A frame rate that stood at a ceiling (ceiling_of) is that ceiling's.
@@ -815,6 +912,84 @@ const char* ceiling_of(const FrameStats& frames, double refresh_hz, bool generat
     if (at(refresh_hz)) return "display";
     if (!generated && at(static_cast<double>(kGameStepsPerSecond))) return "game frames";
     return nullptr;
+}
+
+// The window's measures beside the frame statistics: the missed slots, where the frame's time went, the twelve-bucket
+// table, the compute queue's overlap, the memory, and every reason they are not whole.
+void analyse_measures(Analysis& a, const Window& w) {
+    SceneMeasures& m = a.measures;
+    if (std::string fault = check_frame_stats(a.frames, a.frame_ms); !fault.empty()) m.faults.push_back(std::move(fault));
+    m.missed_pictures = missed_slots(a.frame_ms, kStepMs);
+    m.missed_steps = missed_slots(a.step_ms, kStepMs);
+
+    double parts[kRenderParts] = {};
+    for (std::size_t part = 0; part < kRenderParts; ++part) parts[part] = a.parts[part].average;
+    m.breakdown = frame_breakdown(a.frames.average_ms, parts, a.render.count != 0u ? a.render.average : -1.0,
+                                  a.gpu.count != 0u ? a.gpu.average : -1.0);
+    if (std::string fault = check_breakdown(m.breakdown); !fault.empty()) m.faults.push_back(std::move(fault));
+
+    m.memory = {w.gpu_memory_peak, w.transient_heap, w.transient_unaliased};
+    if (std::string fault = check_memory(m.memory); !fault.empty()) m.faults.push_back(std::move(fault));
+
+    // The table's frames: those that drew the scene, a game step's or one between two (the tracer runs in both), so that
+    // the raster's passes and the tracer's are averaged over the same ones.
+    const std::size_t scene = [] {
+        for (std::size_t slot = 0; slot < g_pass_count; ++slot) {
+            if (std::strcmp(g_pass_names[slot], "scene") == 0) return slot;
+        }
+        return kPassSlots;
+    }();
+    std::array<double, kPassSlots> raster{};
+    std::uint64_t drawn = 0u;
+    for (const GpuFrame& f : w.gpu) {
+        if (scene == kPassSlots || f.pass_ms[scene] <= 0.0f) continue;
+        ++drawn;
+        for (std::size_t slot = 0; slot < g_pass_count; ++slot) raster[slot] += f.pass_ms[slot];
+    }
+    if (drawn != 0u) {
+        const double frames = static_cast<double>(drawn);
+        std::vector<render::PassMs> raster_ms, tracer_ms, compute_ms;
+        for (std::size_t slot = 0; slot < g_pass_count; ++slot) raster_ms.push_back({g_pass_names[slot], raster[slot] / frames});
+        for (std::size_t slot = 0; slot < w.tracer.count; ++slot) {
+            tracer_ms.push_back({w.tracer.names[slot], w.tracer.ms[slot] / frames});
+            a.tracer.push_back({w.tracer.names[slot], {w.tracer.ms[slot] / frames, 0.0, w.tracer.worst[slot], w.tracer.frames}, 0.0});
+        }
+        std::sort(a.tracer.begin(), a.tracer.end(),
+                  [](const PassCost& x, const PassCost& y) { return x.ms.average > y.ms.average; });
+        if (w.queues.frames != 0u) {
+            const double queued = static_cast<double>(w.queues.frames);
+            for (std::size_t slot = 0; slot < w.queues.count; ++slot) {
+                compute_ms.push_back({w.queues.names[slot], w.queues.ms[slot] / queued});
+            }
+        }
+        a.table = render::frame_table(raster_ms, tracer_ms, w.tracer.walk_ms / frames, "scene", compute_ms);
+        a.timed = true;
+        // A frame's times arrive a few frames late at the window's ends; more than that apart, one of them is not timed.
+        const std::uint64_t apart = drawn > w.tracer.frames ? drawn - w.tracer.frames : w.tracer.frames - drawn;
+        if (w.tracer.frames != 0u && apart > 8u + drawn / 50u) {
+            m.faults.push_back("the tracer timed " + std::to_string(w.tracer.frames) + " of " + std::to_string(drawn) + " frames");
+        }
+        if (w.tracer.full) m.faults.push_back("the tracer has more passes than the benchmark keeps");
+        // What must have been timed: the picture's drawing and its end in every frame, the bucket of each pass the tracer
+        // says it recorded, and with the frame graph ("unified-path": rt/rt_frame_graph.h) its whole chain.
+        render::FrameBucketSet needed = render::needed_buckets(false, false);
+        bool graph = false, water = false;
+        for (std::size_t slot = 0; slot < w.tracer.count; ++slot) {
+            const render::FrameBucket bucket = render::frame_bucket(w.tracer.names[slot]);
+            if (bucket != render::FrameBucket::Count) needed |= render::bucket_bit(bucket);
+            graph = graph || std::strcmp(w.tracer.names[slot], "unified-path") == 0;
+            water = water || bucket == render::FrameBucket::Water;
+        }
+        if (graph) needed |= render::needed_buckets(true, water);
+        for (std::string& fault : render::check_frame_table(a.table, needed)) m.faults.push_back(std::move(fault));
+    }
+    if (w.queues.frames != 0u) {
+        const double frames = static_cast<double>(w.queues.frames);
+        const render::AsyncOverlap& sum = w.queues.overlap;
+        a.overlap = {sum.graphics_ms / frames, sum.async_ms / frames, sum.hidden_ms / frames,
+                     sum.exposed_ms / frames,  sum.frame_ms / frames, sum.async_ms > 0.0 ? sum.hidden_ms / sum.async_ms : 0.0};
+        a.queued = true;
+    }
 }
 
 Analysis analyse(const Window& w, double scale, double refresh_hz) {
@@ -904,6 +1079,8 @@ Analysis analyse(const Window& w, double scale, double refresh_hz) {
                              facts.render_ms, facts.game_ms, cause_of(facts), parts_ms(p[i - 1u], p[i])});
     }
 
+    analyse_measures(a, w);
+
     // More pictures than game frames (a tenth over: the window's edges) had interpolated frames between them.
     a.generated = w.game_frames != 0u && static_cast<double>(p.size()) > 1.1 * static_cast<double>(w.game_frames);
     const char* ceiling = ceiling_of(a.frames, refresh_hz, a.generated);
@@ -979,6 +1156,11 @@ public:
     void null(std::string_view key) {
         prefix(key);
         out_ += "null";
+    }
+    // A value written already (scene_measures_json).
+    void raw(std::string_view key, std::string_view json) {
+        prefix(key);
+        out_ += json;
     }
     [[nodiscard]] const std::string& text() const noexcept { return out_; }
 
@@ -1068,7 +1250,7 @@ void write_frame_summary(JsonWriter& j, const FrameStats& f) {
 
 constexpr double kMiB = 1024.0 * 1024.0;
 
-void write_scene(JsonWriter& j, const Item& item, const Window& w, const Analysis& a) {
+void write_scene(JsonWriter& j, const Item& item, const Window& w, Analysis& a) {
     j.begin_object();
     j.text("stage", item.stage.id);
     j.whole("scenario", item.stage.scenario);
@@ -1124,6 +1306,17 @@ void write_scene(JsonWriter& j, const Item& item, const Window& w, const Analysi
         j.end_object();
     }
     j.end_object();
+    if (!a.tracer.empty()) {
+        j.begin_object("tracer_passes");
+        for (const PassCost& pass : a.tracer) {
+            j.begin_object(clean(pass.name));
+            j.number("average", pass.ms.average);
+            j.number("worst", pass.ms.worst);
+            j.end_object();
+        }
+        j.end_object();
+    }
+    j.raw("measures", scene_measures_json(link_measures(a)));
     j.whole("gpu_memory_peak_mb", w.gpu_memory_peak >> 20u);
     j.whole("process_peak_mb", w.process_peak >> 20u);
     j.whole("process_mb", w.process_own >> 20u);
@@ -1304,11 +1497,20 @@ void write_result(bool complete) {
     analyses.reserve(finished_items());
     for (std::size_t i = 0; i < finished_items(); ++i) {
         analyses.push_back(analyse(run.windows[i], scale, refresh));
-        const Analysis& a = analyses.back();
+        Analysis& a = analyses.back();
         std::printf("[benchmark] %s %s: %zu pictures (%.1f a second), %zu game steps (%.1f a second), GPU times for %zu\n",
                     run.items[i].stage.id.c_str(), item_label(run.items[i]), a.frames.frames, a.frames.average_fps,
                     a.steps.frames, a.steps.average_fps, a.gpu.count);
+        std::printf("[benchmark]   %s: average %.3f ms, p50 %.3f, p95 %.3f, p99 %.3f, worst %.3f; %.1f FPS, 1%% low %.1f, 0.1%% low %.1f\n",
+                    run.items[i].stage.id.c_str(), a.frames.average_ms, a.frames.p50_ms, a.frames.p95_ms, a.frames.p99_ms,
+                    a.frames.worst_ms, a.frames.average_fps, a.frames.low_1_fps, a.frames.low_01_fps);
+        std::fputs(scene_measures_text(run.items[i].stage.id, link_measures(a)).c_str(), stdout);
     }
+    const ColdCompile compiled = [] {
+        const std::lock_guard<std::mutex> lock(g_pipeline_log.mutex);
+        return cold_compile(g_pipeline_log.builds, g_pipeline_log.left_out);
+    }();
+    std::fputs(cold_compile_text(compiled).c_str(), stdout);
 
     const render::RenderAdapter adapter = render::render_adapter();
     const std::uint64_t budget = g_gpu_budget.load(std::memory_order_relaxed);
@@ -1354,6 +1556,7 @@ void write_result(bool complete) {
     j.end_object();
     j.boolean("mods_loaded", run.options.mods_loaded);
     write_settings(j, "settings", run.chosen);
+    j.raw("cold_compile", cold_compile_json(compiled));  // the pipelines made since the process started
 
     // What the numbers mean, for whoever reads the file.
     std::vector<const Analysis*> yours;
@@ -1607,6 +1810,8 @@ void finish(bool complete) {
     // saves; reset_done hands the result on.
     g_picture_hook.store(nullptr, std::memory_order_release);
     g_gpu_frame_hook.store(nullptr, std::memory_order_release);
+    g_tracer_frame_hook.store(nullptr, std::memory_order_release);
+    g_queue_spans_hook.store(nullptr, std::memory_order_release);
     g_audio_hook.store(nullptr, std::memory_order_release);
     g_ending.store(true, std::memory_order_release);
     g_cover_level.store(0u, std::memory_order_relaxed);
@@ -1698,6 +1903,8 @@ void clear_last_run() {
         const std::lock_guard<std::mutex> lock(g_picture_mutex);
         g_pictures.clear();
         g_gpu_frames.clear();
+        g_tracer_sum = TracerSum{};
+        g_queue_sum = QueueSum{};
     }
     {
         const std::lock_guard<std::mutex> lock(g_recent_mutex);
@@ -1782,6 +1989,8 @@ bool start(const Options& options) {
     g_here.store(options.here, std::memory_order_relaxed);
     g_picture_hook.store(on_picture, std::memory_order_release);
     g_gpu_frame_hook.store(on_gpu_frame, std::memory_order_release);
+    g_tracer_frame_hook.store(on_tracer_frame, std::memory_order_release);
+    g_queue_spans_hook.store(on_queue_spans, std::memory_order_release);
     g_audio_hook.store(on_audio, std::memory_order_release);
     g_running.store(true, std::memory_order_release);
     // Running first: the reset's saves are the run's blank ones.
