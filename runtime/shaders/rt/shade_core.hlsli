@@ -1,50 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The one shading model under ray tracing: what a surface is (ShadeMaterial), what it does with the light that reaches
-// it (shade_lobes, shade_surface, shade_highlight), and what water does to light inside it (ShadeMedium). The
-// programs on screen and every pass of the tracer that shades a hit include this file, so a surface shows the same on
-// screen, in a mirror, through water and in a bounce.
+// The shading model's plain form, for a pass that knows a surface only by its colour, roughness, metalness and index (the
+// surface images of the screen, a clear face): a ShadeMaterial, its lobes and a light's highlight. Every number comes
+// from the one closure (pbr/surface_closure.hlsli), so the picture, a mirror, a bounce and the enhanced raster picture
+// agree; a hit that knows its whole 64-byte record is shaded by the closure itself (rt_shade.hlsli rt_hit_lit). Below
+// them, what a medium (water) does to light inside it.
 //
-// Units: linear radiance, one scale; a white Lambert surface square to the stage's sun, open to its whole sky, shows 1
-// (the host turns the game's light set into these inputs once a frame). Light arriving at a surface is given as
-// "light": what a white Lambert surface shows under it, irradiance / pi (the tracer's signals are all in it). Lengths
-// in game units (1 unit = 1 cm).
+// Units: linear radiance; 1 is 100 cd/m2, what a white wall shows under 314 lux. Light arriving at a surface is given as
+// "light": what a white Lambert surface shows under it, irradiance / pi. Lengths in game units (1 unit = 1 cm).
 //
-// The model:
-//   diffuse   Lambert;
-//   specular  GGX (Trowbridge-Reitz) with height-correlated Smith masking (Heitz 2014), Schlick's Fresnel for the
-//             lobe and the exact dielectric Fresnel where a clear surface is a mirror;
-//   energy    the split sum (Karis 2013) from a measured table (shade_dfg.hlsli), multiple scattering in the lobe
-//             and the diffuse's share of what the lobe leaves (Fdez-Aguera 2019), so a surface never sends back more
-//             than it receives and rough metal does not go dark;
-//   media     Beer-Lambert extinction and single scattering with the analytic integral along a straight way,
-//             isotropic and Henyey-Greenstein phases.
-//
-// Written so C++ compiles it too (runtime/src/render/shade_core_tests.cpp): no out parameters, no swizzles, no
-// HLSL-only intrinsics beyond those the test defines.
+// No surface has a floor: what no light reaches shows black. No surface is without its mirror: grass, earth and cloth
+// keep the reflectance of their index at their own roughness.
 #ifndef NEBULA_SHADE_CORE_HLSLI
 #define NEBULA_SHADE_CORE_HLSLI
 
-#include "shade_dfg.hlsli"
+#include "../pbr/surface_closure.hlsli"
 
-static const float kShadePi = 3.14159265f;
-// The least n.v the lobe's terms take: a look within 0.3 degrees of the surface (the table's first column).
-static const float kShadeNvLeast = 0.005f;
-// The least GGX alpha a light's highlight takes (perceptual roughness 0.045): a point light on a mirror is a dot of a
-// few pixels, not an infinitely thin peak.
-static const float kShadeAlphaLeast = 0.002f;
-// The most a surface's base colour reflects (no real surface sends back all it receives; fresh snow some 0.9).
-static const float kShadeMetalMost = 0.98f;  // a whole metal's F0 at most (shade_material)
-static const float kShadeBaseMost = 0.85f;  // a closed room's sum of bounces, sum 0.85^k, converges (spec 3.2)
-// Index of refraction of water and the default of a dielectric.
+static const float kShadePi = kPbrPi;
+static const float kShadeNvLeast = kPbrNvLeast;
+// The most a surface's colour reflects: no real one sends back all it receives (fresh snow some 0.9), and a closed
+// room's sum of bounces converges.
+static const float kShadeBaseMost = 0.9f;
 static const float kShadeIorWater = 1.33f;
 static const float kShadeIorDefault = 1.5f;
-// A surface the game shows matte: a lit opaque material with no highlight and no painted reflection (grass, earth,
-// sand, stone; the cook's roughness 1, hit_record.rs) and white water's foam. Its art is all the light it sends back,
-// as the game sums it (ambient and lights by n.l, no mirror), so it mirrors nothing: a clear coat of 4% over it took
-// the sky's grey and blue into dark and deep-hued art (lava rock, Tamakoro's cyan floor, the honey hive's walls), as
-// bright as the rock's own red, and the sun's grazing sheen paled Dusty Dune's sand. A PBR material's roughness stops
-// under it (pbr_reading), so a mod's rough plastic keeps its Fresnel; a metal always mirrors.
-static const float kShadeMatte = 0.95f;
 
 // What lies behind a surface (ShadeMaterial::behind).
 static const uint kShadeBehindOpaque = 0u;  // nothing is seen through it
@@ -54,7 +31,7 @@ static const uint kShadeBehindBody = 3u;    // a clear body: refracts at its fac
 static const uint kShadeBehindWater = 4u;   // water: a clear body with water's medium
 
 struct ShadeMaterial {
-    float3 base;   // linear albedo (dielectric) or specular colour (metal), at most kShadeBaseMost
+    float3 base;   // a dielectric's albedo, a metal's reflectance straight on; linear
     float rough;   // perceptual roughness 0..1 (GGX alpha = rough^2)
     float metal;   // 0 dielectric .. 1 metal
     float ior;     // a dielectric's index of refraction
@@ -64,37 +41,47 @@ struct ShadeMaterial {
 
 ShadeMaterial shade_material(float3 base, float rough, float metal, float ior, float3 emit, uint behind) {
     ShadeMaterial m;
-    // A metal's colour is its F0, not an albedo a bounce keeps: gold's red at 1.0 cut to kShadeBaseMost turned its G/R
-    // from 0.766 to 0.901, olive, and dimmed silver, copper and brass (RTAAA-035, RTAAA-021). Its cap rises with its metal
-    // to kShadeMetalMost; the diffuse lobe still takes (1 - metal) of the base, so the bounces' sum still converges.
-    const float most = lerp(kShadeBaseMost, kShadeMetalMost, saturate(metal));
+    m.metal = saturate(metal);
+    // A metal's colour is its reflectance and may near 1 (silver 0.97); an albedo stops at kShadeBaseMost.
+    const float most = lerp(kShadeBaseMost, 1.0f, m.metal);
     m.base = clamp(base, float3(0.0f, 0.0f, 0.0f), float3(most, most, most));
     m.rough = saturate(rough);
-    m.metal = saturate(metal);
     m.ior = max(ior, 1.0f);
     m.emit = max(emit, float3(0.0f, 0.0f, 0.0f));
     m.behind = behind;
     return m;
 }
 
+// The closure's surface with nothing but these numbers: no coat, no sheen, no film, opaque.
+PbrSurface shade_surface_of(ShadeMaterial m) {
+    PbrSurface s;
+    s.albedo = m.base;
+    s.roughness = m.rough;
+    s.metalness = m.metal;
+    s.ior = m.ior;
+    s.f0 = m.base;
+    s.edge_tint = float3(1.0f, 1.0f, 1.0f);
+    s.anisotropy = 0.0f;
+    s.coat = 0.0f;
+    s.coat_roughness = 0.0f;
+    s.coat_ior = kShadeIorDefault;
+    s.sheen = float3(0.0f, 0.0f, 0.0f);
+    s.sheen_roughness = 0.0f;
+    s.transport = kPbrOpaque;
+    s.through = float3(0.0f, 0.0f, 0.0f);
+    s.thin_spread = 0.0f;
+    s.depth = 0.0f;
+    s.scatter = float3(0.0f, 0.0f, 0.0f);
+    s.film_nm = 0.0f;
+    s.emission = float3(0.0f, 0.0f, 0.0f);
+    return s;
+}
+
 // ---- Fresnel ----
 
 // A dielectric's reflectance head-on from its index (in air).
 float shade_f0_of_ior(float ior) {
-    const float r = (ior - 1.0f) / (ior + 1.0f);
-    return r * r;
-}
-
-// The reflectance head-on: a dielectric's from its index, a metal's its colour.
-float3 shade_f0(ShadeMaterial m) {
-    const float d = shade_f0_of_ior(m.ior);
-    return lerp(float3(d, d, d), m.base, m.metal);
-}
-
-float3 shade_schlick(float3 f0, float cos_i) {
-    const float g = 1.0f - saturate(cos_i);
-    const float g5 = g * g * g * g * g;
-    return f0 + (float3(1.0f, 1.0f, 1.0f) - f0) * g5;
+    return pbr_f0_of(ior);
 }
 
 // The cosine of the refracted ray's angle for a ray meeting a face at cos_i (>= 0) from a medium of index n_i into
@@ -102,7 +89,7 @@ float3 shade_schlick(float3 f0, float cos_i) {
 float shade_refracted_cos(float cos_i, float eta) {
     const float c = saturate(cos_i);
     const float s2 = (1.0f - c * c) / (eta * eta);
-    return s2 >= 1.0f ? -1.0f : sqrt(1.0f - s2);
+    return s2 >= 1.0f ? -1.0f : sqrt(max(1.0f - s2, 0.0f));
 }
 
 // The exact reflectance of a smooth dielectric face for unpolarized light (the mean of s and p), eta = n_t / n_i;
@@ -110,164 +97,63 @@ float shade_refracted_cos(float cos_i, float eta) {
 float shade_fresnel_exact(float cos_i, float eta) {
     const float ci = saturate(cos_i);
     const float ct = shade_refracted_cos(ci, eta);
-    if (ct < 0.0f) {
-        return 1.0f;
-    }
-    const float rs = (ci - eta * ct) / (ci + eta * ct);
-    const float rp = (eta * ci - ct) / (eta * ci + ct);
-    return 0.5f * (rs * rs + rp * rp);
+    const float c = max(ct, 0.0f);
+    const float rs = (ci - eta * c) / (ci + eta * c);
+    const float rp = (eta * ci - c) / (eta * ci + c);
+    return ct < 0.0f ? 1.0f : 0.5f * (rs * rs + rp * rp);
 }
 
-// ---- Metals ----
-
-// A metal's F0 by its kind (the cooker's hit_record.rs METAL_KINDS, the same numbers; linear): gold, silver, copper,
-// iron, chrome, brass, platinum; 0 or past 7: none (the caller takes the art's colour).
-static const float kShadeMetalTint = 0.25f;  // hit_record.rs METAL_TINT: how far the art's hue tints a kind's F0
-float3 shade_metal_f0(uint kind) {
-    if (kind == 1u) { return float3(1.000f, 0.766f, 0.336f); }
-    if (kind == 2u) { return float3(0.972f, 0.960f, 0.915f); }
-    if (kind == 3u) { return float3(0.955f, 0.638f, 0.538f); }
-    if (kind == 4u) { return float3(0.562f, 0.565f, 0.578f); }
-    if (kind == 5u) { return float3(0.550f, 0.556f, 0.554f); }
-    if (kind == 6u) { return float3(0.910f, 0.778f, 0.423f); }
-    return float3(0.673f, 0.637f, 0.585f);
-}
-// A metal's colour (its F0) from its kind and the art's linear colour: a kind's F0 tinted kShadeMetalTint toward the
-// art's hue; with no kind, the art's hue at no less than half its strength: no metal reflects less than about half the
-// light at normal incidence (iron 0.56, aluminium 0.91, silver 0.97), and a dark painted base under a painted
-// reflection is a metal whose look the reflection carried (Battlerock's saucers: a mirror, not a dark one).
-// A hue counts as far as the art is bright enough to carry one (kShadeHueSure): a near-black art's channels differ
-// by a unit or two of the map's, and taken whole that difference is a saturated colour. Freezeflame's stone tower
-// (hyouga03_v, its traced colour 4 0 6 of 255) mirrored at its hue, 0.67 0 1, read solid magenta (RTAAA-019).
-static const float kShadeHueSure = 0.01f;
-// A linear colour's hue, largest channel 1, as far as it is bright enough to carry one; white where it is black.
-float3 shade_sure_hue(float3 art) {
-    art = max(art, 0.0f);
-    const float top = max(max(art.x, art.y), art.z);
-    return top > 1e-4f ? lerp(float3(1.0f, 1.0f, 1.0f), art / top, saturate(top / kShadeHueSure)) : float3(1.0f, 1.0f, 1.0f);
-}
+// A metal's reflectance as the surface images hold it: the record's own, or the art's where the record says so. The
+// kind (item word 15) names no colour of its own any more.
 float3 shade_metal_colour(uint kind, float3 art) {
-    const float top = max(max(art.x, art.y), art.z);
-    const float3 hue = shade_sure_hue(art);
-    if (kind >= 1u && kind <= 7u) {
-        return shade_metal_f0(kind) * lerp(float3(1.0f, 1.0f, 1.0f), hue, kShadeMetalTint);
-    }
-    return hue * max(top, 0.5f);
+    return art;
 }
 
-// ---- The lobe's terms over the environment (split sum) ----
+// ---- The surface ----
 
-// A and B at n.v and the perceptual roughness: what the lobe reflects of even light is F0 A + B. Bilinear between the
-// table's nodes (n.v = least + (1 - least) (i / 31)^2, roughness j / 31).
-float2 shade_dfg(float nv, float rough) {
-    const float u = sqrt(saturate((max(nv, kShadeNvLeast) - kShadeNvLeast) / (1.0f - kShadeNvLeast))) * 31.0f;
-    const float w = saturate(rough) * 31.0f;
-    const uint x0 = min(uint(u), 30u);
-    const uint y0 = min(uint(w), 30u);
-    const float fx = u - float(x0);
-    const float fy = w - float(y0);
-    const float2 a = lerp(kShadeDfg[y0 * 32u + x0], kShadeDfg[y0 * 32u + x0 + 1u], fx);
-    const float2 b = lerp(kShadeDfg[(y0 + 1u) * 32u + x0], kShadeDfg[(y0 + 1u) * 32u + x0 + 1u], fx);
-    return lerp(a, b, fy);
-}
-
-// How a surface splits what reaches it, at one n.v (Fdez-Aguera 2019, "A Multiple-Scattering Microfacet Model for
-// Real-Time Image Based Lighting"):
+// How a surface splits what reaches it, at one n.v (pbr_look):
 //   mirror   what it mirrors of even light over its lobe, the lobe's multiple scattering included: times the radiance
 //            the reflection brings (filtered over the lobe);
-//   diffuse  what its body sends back of the light that enters it, times irradiance / pi: the base colour times what
-//            the lobe leaves (a metal none);
-//   boost    the factor a light's single-scattering highlight takes for the lobe's multiple scattering: mirror over
-//            the single-scattering share, so a light's highlight summed over every direction is what the surface
-//            mirrors of even light (the same energy on both ways).
+//   diffuse  what its body sends back of the light that enters it, times irradiance / pi (a metal none);
+//   boost    what a light's single-scattering highlight is times, so that highlights summed over every direction are
+//            what the surface mirrors of even light.
 struct ShadeLobes {
     float3 mirror;
     float3 diffuse;
     float3 boost;
 };
 
-bool shade_matte(ShadeMaterial m) {
-    return m.rough >= kShadeMatte && m.metal < 0.5f;
-}
-
 ShadeLobes shade_lobes(ShadeMaterial m, float nv) {
-    if (shade_matte(m)) {
-        ShadeLobes matte;
-        matte.mirror = float3(0.0f, 0.0f, 0.0f);
-        matte.diffuse = m.base * (1.0f - m.metal);
-        matte.boost = float3(0.0f, 0.0f, 0.0f);
-        return matte;
-    }
-    const float2 dfg = shade_dfg(nv, m.rough);
-    const float3 f0 = shade_f0(m);
-    const float3 single = f0 * dfg.x + float3(dfg.y, dfg.y, dfg.y);  // F E: the single-scattering share
-    const float e = max(dfg.x + dfg.y, 1e-4f);                         // E: the lobe's energy at F = 1
-    const float3 f_avg = f0 + (float3(1.0f, 1.0f, 1.0f) - f0) / 21.0f;
-    const float3 f_ms = single * f_avg / (float3(1.0f, 1.0f, 1.0f) - (1.0f - e) * f_avg);
+    const PbrLook look = pbr_look(shade_surface_of(m), nv, 0.0f, 1.0e6f);
     ShadeLobes l;
-    l.mirror = single + f_ms * (1.0f - e);
-    l.diffuse = m.base * (1.0f - m.metal) * (float3(1.0f, 1.0f, 1.0f) - l.mirror);
-    l.boost = l.mirror / max(single, float3(1e-4f, 1e-4f, 1e-4f));
+    l.mirror = look.mirror;
+    l.diffuse = look.diffuse;
+    l.boost = look.mirror_boost;
     return l;
 }
 
-// ---- A light's highlight ----
-
-float shade_ggx_d(float nh, float alpha) {
-    const float a2 = alpha * alpha;
-    const float t = nh * nh * (a2 - 1.0f) + 1.0f;
-    return a2 / (kShadePi * t * t);
-}
-
-// The height-correlated Smith visibility G2 / (4 n.l n.v) (Heitz 2014).
-float shade_smith_vis(float nv, float nl, float alpha) {
-    const float a2 = alpha * alpha;
-    const float gv = nl * sqrt(nv * nv * (1.0f - a2) + a2);
-    const float gl = nv * sqrt(nl * nl * (1.0f - a2) + a2);
-    return 0.5f / max(gv + gl, 1e-7f);
+// The GGX width of a lobe that meets a light `spread` wide (its radius over its distance): the lobe and the light's face
+// folded together. The lobe stays a whole one, so the light's highlight keeps its energy at every size.
+float shade_widened(float rough, float spread) {
+    return saturate(max(rough * rough, kPbrAlphaLeast) + 0.5f * max(spread, 0.0f));
 }
 
 // The radiance a light sends to the eye off the lobe, per unit of the light's light on a face square to it (its
-// irradiance there / pi): pi D Vis F n.l with the multiple-scattering boost. `spread`: the light's radius over its distance; the lobe widens
-// by half of it and keeps its energy (Karis 2013, sphere lights: (alpha / alpha')^2), so a lamp's highlight on a mirror
-// is the lamp's size.
+// irradiance there / pi): pi D Vis F n.l with the multiple-scattering boost.
 float3 shade_highlight(ShadeMaterial m, ShadeLobes lobes, float3 n, float3 v, float3 l, float spread) {
-    const float nl = dot(n, l);
-    const float nv = dot(n, v);
-    if (nl <= 0.0f || nv <= 0.0f || shade_matte(m)) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
+    const float nl = saturate(dot(n, l));
+    const float nv = saturate(dot(n, v));
     const float3 h = normalize(l + v);
-    const float alpha = max(m.rough * m.rough, kShadeAlphaLeast);
-    const float wide = saturate(alpha + 0.5f * spread);
-    const float keep = (alpha / wide) * (alpha / wide);
-    const float3 f = shade_schlick(shade_f0(m), dot(v, h));
-    return f * lobes.boost * (kShadePi * shade_ggx_d(saturate(dot(n, h)), wide) * keep * shade_smith_vis(nv, nl, wide) * nl);
-}
-
-// ---- The surface ----
-
-// What a surface sends to the eye:
-//   light        the light that reaches it from every source but its mirror (the sun by its visibility and n.l, the
-//                local lights, the sky and the bounce light), on its face, as light (irradiance / pi);
-//   reflected    the radiance its mirror brings, filtered over its lobe;
-//   highlights   the lights' highlights (shade_highlight times each light's light square to it, shadowed).
-float3 shade_surface(ShadeMaterial m, ShadeLobes lobes, float3 light, float3 reflected, float3 highlights) {
-    return lobes.diffuse * light + lobes.mirror * reflected + highlights + m.emit;
-}
-
-// ---- Thin clear sheets (glass panes, bubbles' walls) ----
-
-// A thin slab of reflectance r a face and inner transmittance tau, every inner reflection summed (Remix's thin-walled
-// series): what it lets through and what it mirrors.
-float3 shade_sheet_through(float r, float3 tau) {
-    const float3 rt = r * tau;
-    return (1.0f - r) * (1.0f - r) * tau / (float3(1.0f, 1.0f, 1.0f) - rt * rt);
-}
-
-float3 shade_sheet_mirror(float r, float3 tau) {
-    const float3 rt = r * tau;
-    return float3(r, r, r) + (1.0f - r) * (1.0f - r) * r * tau * tau / (float3(1.0f, 1.0f, 1.0f) - rt * rt);
+    const float alpha = shade_widened(m.rough, spread);
+    const float nh = saturate(dot(n, h));
+    const float at_nh = sqrt(max(1.0f - nh * nh, 0.0f)), at_nv = sqrt(max(1.0f - nv * nv, 0.0f)), at_nl = sqrt(max(1.0f - nl * nl, 0.0f));
+    const float d = pbr_ggx(nh, at_nh, 0.0f, alpha, alpha);
+    const float vis = pbr_smith(nv, at_nv, 0.0f, nl, at_nl, 0.0f, alpha, alpha);
+    const float f0d = pbr_f0_of(m.ior);
+    const float3 f0 = lerp(float3(f0d, f0d, f0d), m.base, m.metal);
+    const float3 f = f0 + (float3(1.0f, 1.0f, 1.0f) - f0) * pbr_pow5(1.0f - saturate(dot(v, h)));
+    const float seen = nl > 0.0f && nv > 0.0f ? kShadePi * d * vis * nl : 0.0f;
+    return f * lobes.boost * seen;
 }
 
 // ---- Media ----
