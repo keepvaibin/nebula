@@ -26,8 +26,8 @@
 namespace {
 
 constexpr std::size_t kHeader = 64u;
-constexpr unsigned kStored = 10u;       // kProgramStored
-constexpr unsigned kBoundOffset = 5u;   // kProgramBoundOffset: a pixel program's bound-table forms, 5 to 9
+constexpr unsigned kStored = 12u;       // kProgramStored: six forms (the sixth the vis form) and their bound forms
+constexpr unsigned kBoundOffset = 6u;   // kProgramBoundOffset: a pixel program's bound-table forms, 6 to 11
 constexpr std::size_t kRow = 16u + 8u * kStored;
 
 std::uint32_t word(const std::vector<unsigned char>& bytes, std::size_t at) {
@@ -155,7 +155,7 @@ int main(int argc, char** argv) {
     const bool ios = std::strcmp(argv[3], "ios") == 0;
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<unsigned char> in((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    if (in.size() < kHeader || std::memcmp(in.data(), "NBPROG04", 8u) != 0) {
+    if (in.size() < kHeader || std::memcmp(in.data(), "NBPROG05", 8u) != 0) {
         std::fprintf(stderr, "%s is not a programs file\n", argv[1]);
         return 1;
     }

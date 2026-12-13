@@ -52,7 +52,7 @@ uint triangle_by_ray(uint item, float2 centre, float away) {
     ray.TMin = 0.0f;
     ray.TMax = away > 0.0f ? away * 1.01f + 1.0f : 1.0e30f;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, 0xFFu, ray);
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskDraws, ray);
     uint found = kItemNoTriangle;
     float best = 1.0e30f;
     while (query.Proceed()) {

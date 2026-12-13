@@ -27,11 +27,11 @@ int main(int argc, char** argv) {
         const unsigned shown = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 5u;
         std::ifstream input(argv[1], std::ios::binary);
         const std::vector<char> in((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        // core/program_table.h: a 64-byte header, then a row per program of 16 bytes and kProgramStored (10) variants
-        // of offset and size; a pixel program's bound-table forms are variants 5 to 9, its other forms read arrays.
-        constexpr std::size_t kStored = 10u, kRow = 16u + 8u * kStored;
-        constexpr unsigned kBoundOffset = 5u;
-        if (in.size() < 64u || std::memcmp(in.data(), "NBPROG04", 8u) != 0) {
+        // core/program_table.h: a 64-byte header, then a row per program of 16 bytes and kProgramStored (12) variants
+        // of offset and size; a pixel program's bound-table forms are variants 6 to 11, its other forms read arrays.
+        constexpr std::size_t kStored = 12u, kRow = 16u + 8u * kStored;
+        constexpr unsigned kBoundOffset = 6u;
+        if (in.size() < 64u || std::memcmp(in.data(), "NBPROG05", 8u) != 0) {
             std::fprintf(stderr, "%s is not a programs file\n", argv[1]);
             return 1;
         }

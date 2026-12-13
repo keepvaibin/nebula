@@ -3,6 +3,8 @@
 // (any hit ends it), 1 a camera ray and a short occlusion ray, 2 a camera ray and a bounce ray (nearest hit), 3 the
 // camera ray alone. One float a pixel, so the dispatch has an output.
 RaytracingAccelerationStructure tlas : register(t0);
+// Every draw's instance bit, the particle quads' (4, rt_scene.h kMaskParticles) not: the rays measured are the scene's.
+static const uint kMaskDraws = 0xFBu;
 RWStructuredBuffer<float> out_values : register(u0);
 
 cbuffer Probe : register(b0) {
@@ -48,7 +50,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     ray.TMin = 0.1;
     ray.TMax = 1.0e7;
     RayQuery<RAY_FLAG_FORCE_OPAQUE> primary;
-    primary.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
+    primary.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE, kMaskDraws, ray);
     primary.Proceed();
     float result = 0.0;
     if (primary.CommittedStatus() == COMMITTED_TRIANGLE_HIT && mode != 3u) {
@@ -63,7 +65,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             second.Direction = normalize(sun + (float3(next(state), next(state), next(state)) - 0.5) * 0.01);
             second.TMax = 1.0e7;
             RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadow;
-            shadow.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, second);
+            shadow.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, kMaskDraws, second);
             shadow.Proceed();
             result = shadow.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
         } else {
@@ -75,13 +77,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (mode == 1u) {
                 second.TMax = occlusion_range;
                 RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> occlusion;
-                occlusion.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xFF, second);
+                occlusion.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, kMaskDraws, second);
                 occlusion.Proceed();
                 result = occlusion.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
             } else {
                 second.TMax = 1.0e7;
                 RayQuery<RAY_FLAG_FORCE_OPAQUE> bounce;
-                bounce.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE, 0xFF, second);
+                bounce.TraceRayInline(tlas, RAY_FLAG_FORCE_OPAQUE, kMaskDraws, second);
                 bounce.Proceed();
                 result = bounce.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? bounce.CommittedRayT() : -1.0;
             }
