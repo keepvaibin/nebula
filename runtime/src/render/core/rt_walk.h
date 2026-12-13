@@ -891,9 +891,6 @@ public:
     std::chrono::steady_clock::time_point frame_clock{};
     bool frame_clock_known = false;
     float frame_interval = 0.0f;
-    // The game frame of the last cut list the history dropped at (cut_seen: one has): a list's pictures are one shot.
-    std::uint32_t cut_game_frame = 0u;
-    bool cut_seen = false;
     // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
     std::vector<std::uint32_t> frame_items;
     // The census's names (--diagnostics rt-items): each item's material, by its row, this frame's and those of the

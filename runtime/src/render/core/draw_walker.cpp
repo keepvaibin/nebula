@@ -2524,7 +2524,12 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
         }
     }
     motion_scene_ = renderer_.begin_motion_scene();
-    if (walk_.time.reset || walk_.now->cut) {
+    follow_vis_forms();
+    // F5: the temporal histories start over on a shot's first picture alone (core/temporal_continuity.h), not on each
+    // picture of its list (four at 240 Hz).
+    walk_resets_ = continuity_.picture(walk_.now->list->game_frame, walk_.time.t, walk_.now->cut || walk_.time.reset,
+                                       walk_.now->cut ? CutReason::GameCut : CutReason::Resume);
+    if (walk_resets_.upscaler) {
         renderer_.reset_temporal_history();
     }
     if (pass.scene_view != NEBULA_NONE32) {

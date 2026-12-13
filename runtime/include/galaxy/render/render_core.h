@@ -33,6 +33,7 @@
 #include "render/core/material_block.h"
 #include "render/core/pass_replay.h"
 #include "render/core/pipelines.h"
+#include "render/core/temporal_continuity.h"
 
 #include <algorithm>
 #include <array>
@@ -229,6 +230,9 @@ private:
     bool temporal_scene_ = false;
     // The temporal scene writes motion vectors (the motion target is live).
     bool motion_scene_ = false;
+    // F5: the shot each scene picture is of, and which temporal histories start over at it (walk_scene_begin).
+    core::TemporalContinuity continuity_;
+    core::TemporalContinuity::Resets walk_resets_{};
     // Ambient occlusion (RenderConfig::ambient_occlusion), sampled at each frame start.
     bool ambient_occlusion_ = false;
     // The view of a perspective scene draw for ambient occlusion: its projection with the upscaler's jitter, depth

@@ -1171,6 +1171,8 @@ void RenderCore::rt_start() {
     curved_refine_ = get_render_config().curved_surfaces;
     rt_curved_ = curved_refine_;
     rt_->micromap_pack_key = texture_store_.texture_pack_replace_key();
+    // A tracer started anew holds no history: its first picture is a shot's first to it (F5, core/temporal_continuity.h).
+    continuity_.forget_rt();
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
     // here); a test's start waits for them, so its pictures are traced from the scene's first frame. It waits in this
@@ -1382,14 +1384,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->view_before = view_now;
         rt_->view_before_known = invertible;
         // A cut list is drawn once a picture: in real time many pictures of one game frame, all the new shot. The history
-        // drops at its first picture only, as the shot starts.
-        const bool shot_starts = walk_.now->cut && (!rt_->cut_seen || rt_->cut_game_frame != list.game_frame);
-        if (walk_.now->cut) {
-            rt_->cut_game_frame = list.game_frame;
-            rt_->cut_seen = true;
-        }
-        in.cut = shot_starts || walk_.time.reset || !invertible;
-        if (shot_starts) {
+        // drops at its first picture only, as the shot starts (F5: core/temporal_continuity.h, walk_scene_begin).
+        const bool shot_starts = walk_resets_.rt;
+        in.cut = shot_starts || !invertible;
+        if (shot_starts && walk_.now->cut) {
             // Where the game's camera cut (the cut stops' frames, tools/rt_verify/capture.py).
             std::fprintf(stderr, "[rt] camera cut at game frame %u\n", static_cast<unsigned>(list.game_frame));
         }
