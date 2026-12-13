@@ -15,6 +15,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -42,6 +43,8 @@ struct AudioMixerStats {
     std::uint64_t stream_frames{};
     std::uint64_t unresolved_reads{};
     std::uint64_t mix_ns{};
+    // AU5: the movie's kernels made, at the output's open and at each change of its rate (never at a movie's start).
+    std::uint64_t stream_kernels_made{};
 };
 
 // A first-in first-out delay of whole samples (the surround fold and the panner's effect sends).
@@ -70,6 +73,28 @@ private:
     std::uint32_t phases_;
     std::vector<float> table_;
 };
+
+// The voices' 16-tap kernels, one set for the whole host (AU6: the game's voices and the mods' sounds and streams read
+// through the same): the one for a step of `step` source samples an output. Above one source sample an output the cutoff
+// comes down with the step, so a raised pitch does not fold back. Made at the first call: make_voice_kernels() makes
+// them on a thread that is not the device's.
+inline constexpr std::uint32_t kVoiceKernelTaps = 16u;
+[[nodiscard]] const InterpolationKernel& voice_kernel(double step);
+void make_voice_kernels();
+
+// One output read through `kernel` at source place `place` (in frames): `sample(j)` gives source frame j for any j the
+// taps reach, from floor(place) - (taps/2 - 1) on (the caller says what lies outside the sound: silence or its loop).
+template <class Sample>
+[[nodiscard]] float kernel_read(const InterpolationKernel& kernel, double place, Sample&& sample) {
+    const double floor_place = std::floor(place);
+    const float* w = kernel.weights(place - floor_place);
+    const std::int64_t first = static_cast<std::int64_t>(floor_place) - static_cast<std::int64_t>(kernel.taps() / 2u - 1u);
+    float sum = 0.0f;
+    for (std::uint32_t k = 0; k < kernel.taps(); ++k) {
+        sum += w[k] * sample(first + static_cast<std::int64_t>(k));
+    }
+    return sum;
+}
 
 class AudioMixer {
 public:
@@ -111,10 +136,10 @@ public:
 
 private:
     static constexpr std::size_t kMaxSubframe = 512u;  // output samples of one subframe at 192 kHz, rounded up
-    static constexpr std::uint32_t kVoiceTaps = 16u;
+    static constexpr std::uint32_t kVoiceTaps = kVoiceKernelTaps;
     // A voice's FIR reaches at most this many 32 kHz samples back (the filter's five bits; fir_taps above it is cut).
     static constexpr std::uint32_t kMostFirTaps = 31u;
-    // The movie's interpolation (stream_kernel_).
+    // The movie's interpolation (stream_kernel_ and stream_kernels_above_).
     static constexpr std::uint32_t kStreamTaps = 128u;
     static constexpr double kStreamBeta = 7.0;
     static constexpr std::uint32_t kStreamPhases = 512u;
@@ -209,10 +234,22 @@ private:
 
     std::uint32_t rate_;
     double authored_ratio_;  // output samples per 32 kHz sample
-    std::array<InterpolationKernel, 4> voice_kernels_;
-    // The movie's: cut off at the lower of its Nyquist and the output's (stream_cutoff_ of the input's).
+    // The movie's: cut off at the lower of its Nyquist and the output's. A movie at or under the output's rate takes the
+    // whole band (stream_kernel_). AU5: for a movie above it, one kernel per standard rate above the output's
+    // (kStreamRates), made with the output's rate on the thread that sets it, never the device's at a movie's start; a
+    // movie between two standard rates takes the higher one's (a lower cutoff: nothing folds back).
+    static constexpr std::array<std::uint32_t, 14> kStreamRates = {8000u,  11025u, 16000u,  22050u,  24000u,  32000u,  44100u,
+                                                                   48000u, 64000u, 88200u, 96000u, 128000u, 176400u, 192000u};
+    void make_stream_kernels();
+    // The kernel for a movie's rate: -1 for stream_kernel_, else its index in stream_kernels_above_.
+    [[nodiscard]] int stream_kernel_for(std::uint32_t movie_rate) const noexcept;
     InterpolationKernel stream_kernel_;
-    double stream_cutoff_ = 1.0;
+    struct RateKernel {
+        std::uint32_t rate;
+        InterpolationKernel kernel;
+    };
+    std::vector<RateKernel> stream_kernels_above_;   // kStreamRates above the output's, in order
+    int stream_kernel_in_use_{-1};  // stream_kernel_for of the movie playing
 
     NebulaVoice* voices_{};
     std::uint32_t voice_count_{};

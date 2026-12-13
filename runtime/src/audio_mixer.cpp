@@ -156,15 +156,26 @@ const float* InterpolationKernel::weights(double fraction) const noexcept {
     return table_.data() + static_cast<std::size_t>(row) * taps_;
 }
 
+const InterpolationKernel& voice_kernel(double step) {
+    static const std::array<InterpolationKernel, 4> kernels = {
+        InterpolationKernel(kVoiceKernelTaps, 0.96, 8.0, 1024u), InterpolationKernel(kVoiceKernelTaps, 0.72, 8.0, 1024u),
+        InterpolationKernel(kVoiceKernelTaps, 0.48, 8.0, 1024u), InterpolationKernel(kVoiceKernelTaps, 0.24, 8.0, 1024u)};
+    return kernels[step <= 1.04 ? 0u : step <= 1.39 ? 1u : step <= 2.08 ? 2u : 3u];
+}
+
+void make_voice_kernels() {
+    (void)voice_kernel(1.0);
+}
+
 AudioMixer::AudioMixer(std::uint32_t rate)
     : rate_(std::clamp<std::uint32_t>(rate, 8000u, 192000u)),
       authored_ratio_(static_cast<double>(rate_) / kAuthoredRate),
-      voice_kernels_{InterpolationKernel(kVoiceTaps, 0.96, 8.0, 1024u), InterpolationKernel(kVoiceTaps, 0.72, 8.0, 1024u),
-                     InterpolationKernel(kVoiceTaps, 0.48, 8.0, 1024u), InterpolationKernel(kVoiceTaps, 0.24, 8.0, 1024u)},
-      // The movie's sound: 128 taps, at a cutoff of 1 its top third-octave band within 0.3 dB of a brick wall. Made
-      // again for a movie above the output's rate (end_frame).
+      // The movie's sound: 128 taps, at a cutoff of 1 its top third-octave band within 0.3 dB of a brick wall. A movie
+      // above the output's rate takes one of stream_kernels_above_ (make_stream_kernels).
       stream_kernel_(kStreamTaps, 1.0, kStreamBeta, kStreamPhases),
       source_(kMaxSourceSamples, 0.0f) {
+    make_voice_kernels();
+    make_stream_kernels();
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
     fold_right_.reset(subframe);
@@ -181,9 +192,42 @@ void AudioMixer::size_fir_scratch() {
     fir_scratch_.assign(reach + subframe, 0.0f);
 }
 
+// AU5: a kernel for each standard movie rate above the output's, cut at the output's Nyquist; those already made for
+// this rate are kept.
+void AudioMixer::make_stream_kernels() {
+    std::vector<RateKernel> made;
+    for (const std::uint32_t movie_rate : kStreamRates) {
+        if (movie_rate <= rate_) {
+            continue;
+        }
+        const double cutoff = static_cast<double>(rate_) / movie_rate;
+        made.push_back(RateKernel{movie_rate, InterpolationKernel(kStreamTaps, cutoff, kStreamBeta, kStreamPhases)});
+        ++stats_.stream_kernels_made;
+    }
+    stream_kernels_above_ = std::move(made);
+    stream_kernel_in_use_ = -1;
+}
+
+int AudioMixer::stream_kernel_for(std::uint32_t movie_rate) const noexcept {
+    if (movie_rate <= rate_) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < stream_kernels_above_.size(); ++i) {
+        if (stream_kernels_above_[i].rate >= movie_rate) {
+            return static_cast<int>(i);
+        }
+    }
+    // Past the highest standard rate (MovieAudio takes none above it): the highest's, the lowest cutoff.
+    return static_cast<int>(stream_kernels_above_.size()) - 1;
+}
+
 void AudioMixer::set_rate(std::uint32_t rate) {
+    const std::uint32_t was = rate_;
     rate_ = std::clamp<std::uint32_t>(rate, 8000u, 192000u);
     authored_ratio_ = static_cast<double>(rate_) / kAuthoredRate;
+    if (rate_ != was) {
+        make_stream_kernels();
+    }
     size_fir_scratch();
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
@@ -343,22 +387,20 @@ std::span<const float> AudioMixer::end_frame() {
     }
     ++stats_.stream_frames;
     // History: taps - 1 earlier samples' room, then the new ones; outputs from position taps/2 - 1.
-    const std::size_t taps = stream_kernel_.taps();
+    const std::size_t taps = kStreamTaps;
     const std::size_t keep = taps + 1u;
     // A movie's start, or a movie at another rate: the history and the place start over. Above the output's rate the
-    // kernel is cut at the output's Nyquist; it is made again only when that changes (a movie above the output's rate).
+    // kernel is the one made at the output's open for the movie's rate (AU5): nothing is made here.
     if (!stream_running_ || movie_rate != stream_rate_ || stream_history_.size() != keep * 2u) {
         stream_history_.assign(keep * 2u, 0.0f);
         stream_running_ = true;
         stream_place_ = 0.0;
         stream_carry_ = 0u;
         stream_rate_ = movie_rate;
-        const double cutoff = std::min(1.0, static_cast<double>(rate_) / movie_rate);
-        if (cutoff != stream_cutoff_) {
-            stream_kernel_ = InterpolationKernel(kStreamTaps, cutoff, kStreamBeta, kStreamPhases);
-            stream_cutoff_ = cutoff;
-        }
+        stream_kernel_in_use_ = stream_kernel_for(movie_rate);
     }
+    const InterpolationKernel& stream_kernel =
+        stream_kernel_in_use_ < 0 ? stream_kernel_ : stream_kernels_above_[static_cast<std::size_t>(stream_kernel_in_use_)].kernel;
     // The movie's samples for these subframes at its rate; where a subframe is no whole number of them, the part over
     // carries to the next frame.
     const std::uint64_t made = static_cast<std::uint64_t>(subframes) * movie_rate + stream_carry_;
@@ -375,7 +417,7 @@ std::span<const float> AudioMixer::end_frame() {
     for (std::size_t j = 0; j < outputs; ++j) {
         const double at = origin + static_cast<double>(j) * step;
         const auto whole = static_cast<std::size_t>(at);
-        const float* w = stream_kernel_.weights(at - static_cast<double>(whole));
+        const float* w = stream_kernel.weights(at - static_cast<double>(whole));
         // Under the movie's rate the carried remainder can be below -1 (a step over one sample), putting the first tap
         // before the history: the taps then start at its first sample.
         const std::size_t lead = taps / 2u - 1u;
@@ -491,7 +533,7 @@ void AudioMixer::render_source(VoiceState& state, NebulaVoice& voice, float* out
     // more than one source sample an output takes a lower cutoff, so a raised pitch does not fold back.
     const double start = state.phase;
     const double step = span / n;
-    const InterpolationKernel& kernel = voice_kernels_[step <= 1.04 ? 0u : step <= 1.39 ? 1u : step <= 2.08 ? 2u : 3u];
+    const InterpolationKernel& kernel = voice_kernel(step);
     for (std::uint32_t i = 0; i < n; ++i) {
         const double at = start + i * step;
         const auto whole = static_cast<std::uint32_t>(at);

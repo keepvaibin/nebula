@@ -9,6 +9,7 @@
 // audio thread never allocates and never frees: it reads, mixes, marks a voice ended or silent and posts its event
 // node (the kernel's queue links nodes and allocates nothing). Items are made and freed on the game thread only.
 #include "galaxy/luma_audio_service.h"
+#include "galaxy/audio_mixer.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/luma_mod_memory.h"
 
@@ -19,8 +20,10 @@
 #include <luma_audio.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -119,6 +122,7 @@ struct Item {
     std::uint32_t loop_start = 0;
     std::uint32_t loop_end = 0;  // not played
     double place = 0.0;          // in the sound's frames
+    bool looped = false;         // the place has gone round the loop: before loop_start lies the loop's end
     std::uint32_t warm_from = 0u;   // the audio thread's: a music stream's frames asked of the drive, [from, until)
     std::uint32_t warm_until = 0u;
     std::uint32_t planar_frames = 0u;   // a stream's: its channels one after another, each this many frames; 0:
@@ -152,8 +156,10 @@ struct Item {
     std::size_t read = 0;        // frame index of the oldest
     std::size_t count = 0;       // frames held
     std::size_t need_below = 0;  // frames: under this, NEED
-    float previous[2] = {0.0f, 0.0f};
-    double fraction = 0.0;       // between `previous` and the oldest held
+    // The frames last taken from the ring, left and right interleaved, the newest last: the kernel's taps before the
+    // place (AU6). Zero after a dry spell, so the next push starts from silence.
+    std::array<float, galaxy::audio::kVoiceKernelTaps> taken{};
+    double fraction = 0.0;       // between the newest taken and the oldest held
     bool need = false;           // NEED to give
     bool need_armed = false;     // a push since the last NEED
     bool draining = false;       // closed with drain: silent once empty
@@ -372,10 +378,31 @@ float next_gain(Item* item, const Ramp& ramp) noexcept {
     return static_cast<float>(value) * (1.0f / 32768.0f);
 }
 
+// A voice's frame `j` of `channel` as its kernel's taps see it (AU6): silence before the sound and past its end; a loop
+// goes on from loop_start past loop_end, and once gone round, before loop_start lies the loop's end.
+[[nodiscard]] float voice_tap(const Item* item, std::int64_t j, std::uint32_t channel) noexcept {
+    if (item->looping && item->loop_end > item->loop_start) {
+        const auto start = static_cast<std::int64_t>(item->loop_start);
+        const auto end = static_cast<std::int64_t>(item->loop_end);
+        const std::int64_t length = end - start;
+        if (j >= end) {
+            j = start + (j - start) % length;
+        } else if (j < start && item->looped) {
+            j = end - 1 - (start - 1 - j) % length;
+        }
+    }
+    if (j < 0 || j >= static_cast<std::int64_t>(item->frames)) {
+        return 0.0f;
+    }
+    return sample_at(item, static_cast<std::uint32_t>(j), channel);
+}
+
 bool mix_voice(Item* item, float* stereo, std::size_t frames, std::uint32_t rate, float target) noexcept {
     const Ramp ramp = ramp_for(item, target, rate);
     const double step = static_cast<double>(item->rate) / static_cast<double>(rate) * static_cast<double>(item->pitch);
     const std::uint32_t right = item->channels >= 2u ? 1u : 0u;
+    // The game's voices' kernel for this step (made before the device's thread runs: set_store).
+    const galaxy::audio::InterpolationKernel& kernel = galaxy::audio::voice_kernel(step);
     // The place's gains, from the last block's to the game thread's latest over this block.
     const float pan_l = item->pan[0];
     const float pan_r = item->pan[1];
@@ -389,6 +416,7 @@ bool mix_voice(Item* item, float* stereo, std::size_t frames, std::uint32_t rate
             const double length = static_cast<double>(item->loop_end - item->loop_start);
             while (item->place >= static_cast<double>(item->loop_end)) {
                 item->place -= length;
+                item->looped = true;
             }
         } else if (item->place >= static_cast<double>(item->frames)) {
             item->ended = true;
@@ -401,21 +429,14 @@ bool mix_voice(Item* item, float* stereo, std::size_t frames, std::uint32_t rate
             finish_locked(item);
             return true;
         }
-        const auto at = static_cast<std::uint32_t>(item->place);
-        const float t = static_cast<float>(item->place - static_cast<double>(at));
-        std::uint32_t next = at + 1u;
-        bool past = false;
-        if (item->looping && next >= item->loop_end) {
-            next = item->loop_start;
-        } else if (next >= item->frames) {
-            past = true;  // the sound's last frame toward silence
-        }
-        const float l0 = sample_at(item, at, 0u);
-        const float r0 = sample_at(item, at, right);
-        const float l1 = past ? 0.0f : sample_at(item, next, 0u);
-        const float r1 = past ? 0.0f : sample_at(item, next, right);
-        float left = l0 + (l1 - l0) * t;
-        float right_sample = r0 + (r1 - r0) * t;
+        // AU6: the 16-tap windowed sinc the game's voices take, not a straight line between two frames (which dulls
+        // the top octave and folds a raised pitch back into the band).
+        float left = galaxy::audio::kernel_read(kernel, item->place,
+                                                [item](std::int64_t j) { return voice_tap(item, j, 0u); });
+        float right_sample = right == 0u ? left
+                                         : galaxy::audio::kernel_read(kernel, item->place, [item, right](std::int64_t j) {
+                                               return voice_tap(item, j, right);
+                                           });
         if (placed) {  // a placed sound is one point: its channels together, then aimed
             left = (left + right_sample) * 0.5f;
             right_sample = left;
@@ -433,6 +454,8 @@ bool mix_stream(Item* item, float* stereo, std::size_t frames, std::uint32_t rat
     const double step = static_cast<double>(item->rate) / static_cast<double>(rate);
     const std::size_t channels = item->channels;
     const std::size_t right = channels == 2u ? 1u : 0u;
+    const galaxy::audio::InterpolationKernel& kernel = galaxy::audio::voice_kernel(step);
+    constexpr std::size_t kBehind = galaxy::audio::kVoiceKernelTaps / 2u;  // frames in `taken`
     for (std::size_t i = 0; i < frames; ++i) {
         const float gain = next_gain(item, ramp);
         if (gain < 0.0f) {
@@ -441,8 +464,7 @@ bool mix_stream(Item* item, float* stereo, std::size_t frames, std::uint32_t rat
         }
         if (item->count == 0u) {
             // Dry: silence, and the next push starts from silence (no step from the last frame heard).
-            item->previous[0] = 0.0f;
-            item->previous[1] = 0.0f;
+            item->taken.fill(0.0f);
             item->fraction = 0.0;
             if (item->draining) {
                 finish_locked(item);
@@ -450,15 +472,29 @@ bool mix_stream(Item* item, float* stereo, std::size_t frames, std::uint32_t rat
             }
             continue;
         }
-        const float* oldest = item->ring.data() + item->read * channels;
-        const auto t = static_cast<float>(item->fraction);
-        stereo[i * 2u] += (item->previous[0] + (oldest[0] - item->previous[0]) * t) * gain;
-        stereo[i * 2u + 1u] += (item->previous[1] + (oldest[right] - item->previous[1]) * t) * gain;
+        // AU6: the 16-tap windowed sinc. Taps 0..7 are the frames taken (the newest at the place's whole frame), taps
+        // 8..15 the frames held from the oldest on; a ring holding fewer (about to run dry) reads silence past them.
+        const auto tap = [item, channels, right](std::int64_t j, std::size_t side) {
+            const auto k = static_cast<std::size_t>(j + static_cast<std::int64_t>(kBehind - 1u));
+            if (k < kBehind) {
+                return item->taken[k * 2u + side];
+            }
+            const std::size_t ahead = k - kBehind;
+            if (ahead >= item->count) {
+                return 0.0f;
+            }
+            const float* frame = item->ring.data() + ((item->read + ahead) % item->capacity) * channels;
+            return frame[side == 0u ? 0u : right];
+        };
+        stereo[i * 2u] += galaxy::audio::kernel_read(kernel, item->fraction, [&tap](std::int64_t j) { return tap(j, 0u); }) * gain;
+        stereo[i * 2u + 1u] +=
+            galaxy::audio::kernel_read(kernel, item->fraction, [&tap](std::int64_t j) { return tap(j, 1u); }) * gain;
         item->fraction += step;
         while (item->fraction >= 1.0 && item->count > 0u) {
             const float* gone = item->ring.data() + item->read * channels;
-            item->previous[0] = gone[0];
-            item->previous[1] = gone[right];
+            std::copy(item->taken.begin() + 2, item->taken.end(), item->taken.begin());
+            item->taken[kBehind * 2u - 2u] = gone[0];
+            item->taken[kBehind * 2u - 1u] = gone[right];
             item->read = (item->read + 1u) % item->capacity;
             item->count--;
             item->fraction -= 1.0;
@@ -1993,6 +2029,12 @@ const LumaServiceProvider* const kProviders[] = {&kAudioProvider};
 }  // namespace
 
 void set_store(const galaxy::assets::AssetStore* store) noexcept {
+    // The kernels the mix reads through, made here and not on the device's thread at the first sound (AU6).
+    try {
+        galaxy::audio::make_voice_kernels();
+    } catch (...) {
+        std::abort();  // out of memory at start: nothing would play
+    }
     g_store.store(store, std::memory_order_release);
 }
 
