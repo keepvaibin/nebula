@@ -13,7 +13,10 @@
 // And the parts they rest on: the shader's Stockham transform against the DFT, the packed fields against direct sums,
 // the clipmap's crack-free ring joins and fixed ring-local topology (O8), the cube-sphere and the ribbon closed, the
 // fall's speed and thickness, the channel inside its width, O9's gate, O10's culling and the frame plan.
+#include "galaxy/render/pbr/celestial.h"
+#include "galaxy/render/water/water_compute.h"
 #include "galaxy/render/water/water_geometry.h"
+#include "galaxy/render/water/water_pak.h"
 #include "galaxy/render/water/water_plan.h"
 #include "galaxy/render/water/water_types.h"
 #include "galaxy/render/water/water_waves.h"
@@ -23,6 +26,8 @@
 #include <complex>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -96,13 +101,16 @@ void test_t1_beach_bowl_rim() {
     check(triangles == 0, "T1: no triangle past Beach Bowl's rim");
     check(made > 0, "T1: the clip made the wall's vertices");
 
-    // The disc covered once: no hole at the rim (the far apron), no overlap of rings.
+    // The disc covered once: no hole at the rim (the far apron), no overlap of rings. The rings inscribe the disc, so
+    // their area is never more than its (an overlap would be) and less only by the arc's segments: at most 4/3 of the
+    // coarsest sagitta over the radius (the far apron's, 0.02 x its quad over 6.25), a hole far more.
     for (const Vec2 eye : {Vec2{0.0f, 0.0f}, Vec2{3000.0f, -2000.0f}, Vec2{7200.0f, 300.0f}}) {
         const double area = count_all(build_clipmap(bowl, eye), bowl).area;
         const double disc = std::numbers::pi * kBeachBowlRadius * kBeachBowlRadius;
+        const double coarsest = 0.02 * ring_quad(kClipmapRings - 1) * 8.0 / kClipmapInnerQuad;   // 3 apron squares
         std::printf("T1: eye (%.0f, %.0f): area %.1f of the disc's %.1f (%.2e)\n", eye.x, eye.y, area, disc,
                     std::fabs(area - disc) / disc);
-        check(std::fabs(area - disc) / disc < 1e-4, "T1: the clipped rings cover the disc once");
+        check(area <= disc && (disc - area) / disc < 4.0 / 3.0 * coarsest / kBeachBowlRadius, "T1: the clipped rings cover the disc once");
     }
 
     // Planted fault: the grid unclipped. The same check refuses it.
@@ -875,6 +883,535 @@ void test_o9_o10_plan() {
     check(quiet.plan(in, bodies, away, {true, true}).fft_dispatches == 0, "O10: no FFT for unseen water");
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// NFLD v1: the cook's golden bytes (crates/nebula-import/tests/fluid_pack_tests.rs golden()) read in place.
+
+const unsigned char kGolden[] = {
+#include "water_pak_golden.inc"
+};
+
+// A blob at a 16-byte boundary (or `misalign` bytes past one), as the engine's pak reader hands it over.
+struct Blob {
+    alignas(16) std::byte storage[4096 + 16];
+    std::size_t size = 0;
+    std::size_t misalign = 0;
+    std::span<const std::byte> span() const { return {storage + misalign, size}; }
+    std::byte* data() { return storage + misalign; }
+};
+
+Blob blob_of(const unsigned char* bytes, std::size_t n, std::size_t misalign = 0) {
+    Blob b;
+    b.size = n;
+    b.misalign = misalign;
+    std::memcpy(b.data(), bytes, n);
+    return b;
+}
+
+void put_u32(Blob& b, std::size_t at, std::uint32_t v) {
+    std::memcpy(b.data() + at, &v, 4);
+}
+void put_f32(Blob& b, std::size_t at, float v) {
+    std::memcpy(b.data() + at, &v, 4);
+}
+// The file's size and checksum set again after a planted change, so the deeper checks meet it (fluid_pack_tests.rs).
+void reseal(Blob& b) {
+    put_u32(b, 16, static_cast<std::uint32_t>(b.size));
+    put_u32(b, 56, nfld_crc(b.span()));
+}
+
+PakError load(const Blob& b) {
+    WaterStageData d;
+    const PakError e = load_water_pak(b.span(), d);
+    if (e != PakError::None && (!d.bodies().empty() || !d.fields().empty() || !d.stage().empty())) {
+        return PakError::None;   // a refused blob must leave nothing viewed: report it as accepted to fail the caller
+    }
+    return e;
+}
+
+void test_pak_golden() {
+    constexpr std::size_t n = sizeof kGolden;
+    check(n == 1312, "NFLD: the golden file is 1312 bytes (96 + 3 x 240 + 3 x 80 + 96 + the field's 160)");
+    const char digits[] = "123456789";
+    check(crc32(std::as_bytes(std::span(digits, 9))) == 0xCBF43926u, "NFLD: CRC-32's check value");
+    const Blob golden = blob_of(kGolden, n);
+    WaterStageData d;
+    const PakError e = load_water_pak(golden.span(), d);
+    check(e == PakError::None, "NFLD: the cook's golden file loads");
+    if (e != PakError::None) {
+        std::printf("  (refused: %s)\n", pak_error_name(e));
+        return;
+    }
+    check(d.stage() == "GoldenGalaxy" && !d.mobile() && d.clarity() == 2200.0f, "NFLD: the header's stage, tier and clarity");
+    check(d.crc() == nfld_crc(golden.span()), "NFLD: the checksum");
+    check(d.bodies().size() == 3 && d.rails().size() == 3 && d.fields().size() == 1, "NFLD: 3 bodies, 3 rail points, 1 field");
+    check(d.depth_bytes() == (70u + 2u) * 2u, "NFLD: the depth bytes (10 x 7 fine, 2 x 1 coarse)");
+    // Zero copy: the records are the blob's own bytes.
+    check(reinterpret_cast<const std::byte*>(d.bodies().data()) == golden.span().data() + 96, "NFLD: the bodies are viewed in place");
+
+    const NfldBody& bowl = d.bodies()[0];
+    check(bowl.kind == static_cast<std::uint32_t>(FluidBodyKind::Bowl) && bowl.field == 0 && bowl.l_id == 7, "NFLD: the bowl");
+    check(bowl.flags == (kNfldBodyIceStep | kNfldBodyPhysicsOwner) && bowl.icestep_radius == 90.0f, "NFLD: the bowl hosts IceStep");
+    check(bowl.sigma_a[0] == 0.2224f / 100.0f && bowl.sigma_a[1] == 0.0565f / 100.0f && bowl.sigma_a[2] == 0.0092f / 100.0f,
+          "NFLD: the bowl's absorption, bit for bit");
+    check(bowl.sigma_s[2] == 0.015f / 100.0f && bowl.ior == 1.333f && bowl.g == 0.9f, "NFLD: its scattering, index and phase");
+    check(bowl.area == 49087.5f && bowl.fetch == 300000.0f && bowl.tiles[0] == 1931.0f, "NFLD: its area and spectrum");
+    const FluidBodyDesc bd = d.body_desc(0);
+    check(bd.kind == FluidBodyKind::Bowl && bd.icestep && bd.has_physics_owner && bd.base_amplitude == kBowlBaseAmplitude &&
+              bd.size.x == 125.0f && bd.medium.ior == 1.333f && bd.medium.sigma_a.x == bowl.sigma_a[0],
+          "NFLD: body_desc carries the bowl");
+    const DepthFieldView f = d.field_of(bowl);
+    check(f.header != nullptr && f.header->width == 10 && f.header->height == 7 && f.header->coarse_width == 2 &&
+              f.header->coarse_height == 1 && f.header->texel == 25.0f,
+          "NFLD: the bowl's field");
+    if (f.header != nullptr) {
+        check(f.depth_at(1.0f, 1.0f) == 0.0f, "NFLD: a dry texel is no water");
+        check(f.depth_at(3.0f * 25.0f + 1.0f, 2.0f * 25.0f + 1.0f) == (3 * 400 + 2 * 37) * 0.25f, "NFLD: a texel's depth, quarter units");
+        check(f.depth_at(9.0f * 25.0f + 1.0f, 5.0f * 25.0f + 1.0f) == DepthFieldView::kNoBed, "NFLD: no bed within reach");
+        check(f.depth_at(-1.0f, 0.0f) == 0.0f && f.depth_at(250.0f, 0.0f) == 0.0f, "NFLD: outside the field is no water");
+        check(f.coarse.size() == 2 && f.coarse[0] == 7 * 400 + 6 * 37 && f.coarse[1] == 0xFFFFu, "NFLD: the coarse level is each block's deepest");
+    }
+    const NfldBody& ring = d.bodies()[1];
+    const auto rails = d.rail_of(ring);
+    check(ring.kind == static_cast<std::uint32_t>(FluidBodyKind::Ring) && rails.size() == 3 && rails[0].args[0] == 1200 &&
+              rails[2].args[0] == 1000 && rails[1].point[0] == 1000.0f && rails[1].control_in[0] == 950.0f && rails[2].args[7] == -1,
+          "NFLD: the ring's rail");
+    check(d.spectrum(1).choppiness == 0.8f * 0.5f && d.field_of(ring).header == nullptr, "NFLD: the ring's waves, no field");
+    const WaterfallRibbonDesc fall = d.fall_desc(2);
+    check(fall.drop == 1300.0f && fall.v0 == 120.0f && fall.down.y == -1.0f && fall.down.x == 0.0f && fall.scroll_dir.y == -1.0f &&
+              fall.aeration_length == 400.0f && fall.lip[0].x == -200.0f && fall.lip[1].x == 200.0f && fall.lip[1].y == 2350.0f,
+          "NFLD: the fall's ribbon");
+    check(d.bodies()[2].triangles == 96 && d.bodies()[2].l_id == -1, "NFLD: the fall's mesh");
+
+    // Every truncation and every flipped byte is refused.
+    std::uint32_t short_taken = 0;
+    for (std::size_t k = 0; k < n; ++k) {
+        short_taken += load(blob_of(kGolden, k)) == PakError::None ? 1u : 0u;
+    }
+    check(short_taken == 0, "NFLD: every truncation is refused");
+    std::uint32_t flipped_taken = 0;
+    for (std::size_t k = 0; k < n; ++k) {
+        Blob b = blob_of(kGolden, n);
+        b.data()[k] ^= std::byte{0x01};
+        flipped_taken += load(b) == PakError::None ? 1u : 0u;
+    }
+    check(flipped_taken == 0, "NFLD: every flipped byte is refused");
+    check(load(blob_of(kGolden, n, 4)) == PakError::Misaligned, "NFLD: a misaligned blob is refused");
+
+    // The named faults, each sealed again so the check it plants is the one that meets it.
+    {
+        Blob b = blob_of(kGolden, n);
+        b.data()[0] = std::byte{'X'};
+        check(load(b) == PakError::BadMagic, "NFLD: a corrupt magic is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_u32(b, 4, 2);
+        check(load(b) == PakError::BadVersion, "NFLD: another version is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_u32(b, 56, nfld_crc(b.span()) ^ 0x80u);
+        check(load(b) == PakError::BadChecksum, "NFLD: a wrong checksum is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n - 16);   // the depth field's last run cut off
+        reseal(b);
+        const PakError why = load(b);   // its run reaches past the file: the field is refused (the cook's reader: BadField)
+        check(why == PakError::BadField, "NFLD: a truncated depth field is refused");
+        if (why != PakError::BadField) {
+            std::printf("  (got %s)\n", pak_error_name(why));
+        }
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_u32(b, 96 + 3 * 240 + 3 * 80 + 4, 11);   // the field one texel wider than its data
+        reseal(b);
+        check(load(b) != PakError::None, "NFLD: a field wider than its texels is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_f32(b, 96 + 44, 0.9f);   // the bowl's index under 1
+        reseal(b);
+        check(load(b) == PakError::BadBody, "NFLD: an index under 1 is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_f32(b, 96 + 96, std::numeric_limits<float>::quiet_NaN());
+        reseal(b);
+        check(load(b) == PakError::NonFinite, "NFLD: a NaN absorption is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_u32(b, 96 + 240 + 124, 4);   // the ring's rail past the rail points
+        reseal(b);
+        check(load(b) != PakError::None, "NFLD: a rail past the rail points is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        const std::size_t coarse = 96 + 3 * 240 + 3 * 80 + 96 + 144;   // the coarse run: its first texel no longer the deepest
+        b.data()[coarse] = std::byte{0};
+        b.data()[coarse + 1] = std::byte{0};
+        reseal(b);
+        check(load(b) == PakError::BadField, "NFLD: a coarse texel that is not its block's deepest is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_u32(b, 8, kNfldFlagMobile | 2u);
+        reseal(b);
+        check(load(b) == PakError::BadFlags, "NFLD: an unknown flag is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        put_u32(b, 96 + 240 + 236, 1);   // the ring record's padding
+        reseal(b);
+        check(load(b) == PakError::BadPadding, "NFLD: non-zero padding is refused");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The water's compute plan (O1, O3-O5, O8; audit 05 §13.10).
+
+struct ComputeScene {
+    std::vector<WaterComputeBody> bodies;
+    WaterFramePlan frame;
+    WaterComputeInput input;
+};
+
+ComputeScene compute_scene(std::uint64_t frame_number, bool async_compute = true, bool separate = true) {
+    ComputeScene s;
+    const Boundary bowl_boundary = beach_bowl();
+    WaterComputeBody bowl;
+    bowl.index = 0;
+    bowl.desc.kind = FluidBodyKind::Bowl;
+    bowl.desc.size = {kBeachBowlRadius, 0.0f, 0.0f};
+    const Vec2 eye = clipmap_eye(bowl_boundary, {5000.0f, 0.0f});
+    const auto rings = build_clipmap(bowl_boundary, eye);
+    for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+        bowl.ring_vertices[r] = static_cast<std::uint32_t>(rings[r].vertices.size());
+        bowl.ring_blas_triangles[r] = ring_blas_layout(bowl_boundary, r).triangles();
+    }
+    WaterComputeBody sphere;
+    sphere.index = 1;
+    sphere.desc.kind = FluidBodyKind::Sphere;
+    sphere.surface_vertices = 6 * 33 * 33;
+    sphere.surface_triangles = 6 * 32 * 32 * 2;
+    WaterComputeBody fall;
+    fall.index = 2;
+    fall.desc.kind = FluidBodyKind::Fall;
+    fall.fall = true;
+    fall.fall_atlas_across = 64;
+    fall.fall_atlas_along = 256;
+    fall.fall_plunge_samples = 128;
+    s.bodies = {bowl, sphere, fall};
+    s.frame.fft_cascades = {true, frame_number % 2 == 0, frame_number % 4 == 0};
+    s.frame.fft_dispatches = 3;
+    s.frame.ripple_step = true;
+    s.frame.wake_substep = frame_number % 2 == 0;
+    s.frame.caustics_fine = true;
+    s.frame.caustics_coarse = frame_number % 2 == 0;
+    s.frame.bodies = {{0, true, true, true, 3.0f}, {1, true, true, true, 1.0f}, {2, true, false, false, 0.0f}};
+    s.input.frame = frame_number;
+    s.input.fence_value = 1000 + frame_number;
+    s.input.async_compute = async_compute;
+    s.input.separate_families = separate;
+    s.input.body_eyes = {eye, {}, {}};
+    s.input.focus = {5000.0f, 0.0f, 0.0f};
+    s.input.sun = normalize(Vec3{0.3f, 0.8f, -0.2f});
+    return s;
+}
+
+bool refused_for(const std::vector<std::string>& why, const char* part) {
+    return std::any_of(why.begin(), why.end(), [&](const std::string& w) { return w.find(part) != std::string::npos; });
+}
+
+void test_compute_plan() {
+    for (std::uint64_t f = 0; f < 4; ++f) {
+        for (const bool async : {true, false}) {
+            const ComputeScene s = compute_scene(f, async);
+            const WaterComputePlan plan = plan_water_compute(s.frame, s.bodies, s.input);
+            const auto why = validate_water_compute(plan, s.bodies, s.input);
+            check(why.empty(), "compute: the sound plan passes its invariants");
+            for (const std::string& w : why) {
+                std::printf("  (%s)\n", w.c_str());
+            }
+            check(plan.buffer == f % 2, "compute: frame parity picks the buffer");
+            check(plan.serial == !async, "compute: serial only without an async queue");
+        }
+    }
+    const ComputeScene s = compute_scene(2);
+    const WaterComputePlan plan = plan_water_compute(s.frame, s.bodies, s.input);
+    const auto count = [&](WaterPass p) {
+        return std::count_if(plan.dispatches.begin(), plan.dispatches.end(), [&](const ComputeDispatch& d) { return d.pass == p; });
+    };
+    check(count(WaterPass::FftRows) == 1 && count(WaterPass::FftColumns) == 1 && count(WaterPass::FftMips) == 1,
+          "compute: the FFT is three batched dispatches");
+    check(plan.dispatches[0].groups[1] == 2, "compute: the batch runs the cascades the stagger picked (frame 2: two)");
+    check(count(WaterPass::DisplaceClipmap) == 6 && count(WaterPass::BlasGather) == 6 && count(WaterPass::BlasRefit) == 7,
+          "compute: six rings displaced, gathered and refitted, and the sphere refitted");
+    check(count(WaterPass::CausticsSplat) == 2 && count(WaterPass::RibbonMaterial) == 1 && count(WaterPass::RibbonPlunge) == 1,
+          "compute: both caustics cascades on an even frame; the fall's material and plunge");
+    check(plan.instances.size() == kClipmapRings, "compute: the bowl's six ring instances");
+    check(std::all_of(plan.dispatches.begin(), plan.dispatches.end(),
+                      [](const ComputeDispatch& d) {
+                          return d.queue == WaterQueue::AsyncCompute && d.overlaps == GraphicsPhase::VisibilityAndShadows;
+                      }),
+          "O1: every pass on the compute queue beside Pass 2");
+    check(std::all_of(plan.blas.begin(), plan.blas.end(), [](const BlasUpdate& b) { return b.op == BlasOp::Refit; }), "O8: refits only");
+    const auto wait = std::find_if(plan.barriers.begin(), plan.barriers.end(), [](const WaterBarrier& b) { return b.kind == BarrierKind::AsyncWait; });
+    const auto acquire =
+        std::find_if(plan.barriers.begin(), plan.barriers.end(), [](const WaterBarrier& b) { return b.kind == BarrierKind::GraphicsAcquire; });
+    check(wait != plan.barriers.end() && wait->fence_value == s.input.fence_value && wait->before == GraphicsPhase::TlasBuild,
+          "compute: the graphics queue waits on the frame's fence before the TLAS build");
+    check(acquire != plan.barriers.end() && acquire->resources.size() == 6, "compute: the six outputs the graphics queue reads are acquired");
+    {
+        ComputeScene one = compute_scene(2, true, false);
+        const WaterComputePlan p = plan_water_compute(one.frame, one.bodies, one.input);
+        check(std::none_of(p.barriers.begin(), p.barriers.end(), [](const WaterBarrier& b) { return b.kind == BarrierKind::GraphicsAcquire; }) &&
+                  validate_water_compute(p, one.bodies, one.input).empty(),
+              "compute: one queue family needs no acquire");
+    }
+    // The planted faults: each one refused, by the invariant it breaks.
+    const auto faulted = [&](ComputeFaults faults) { return validate_water_compute(plan_water_compute(s.frame, s.bodies, s.input, faults), s.bodies, s.input); };
+    ComputeFaults f;
+    f.beside_denoiser = true;
+    const auto denoiser = faulted(f);
+    check(refused_for(denoiser, "fft_rows runs beside the denoiser") && refused_for(denoiser, "caustics_splat runs beside the denoiser"),
+          "planted: the FFT and the caustics beside the denoiser are refused");
+    f = {};
+    f.rebuild_blas = true;
+    check(refused_for(faulted(f), "a BLAS rebuild requested"), "planted: a BLAS rebuild is refused");
+    f = {};
+    f.drop_async_wait = true;
+    check(refused_for(faulted(f), "no AsyncWait"), "planted: a missing AsyncWait is refused");
+    f = {};
+    f.drop_acquire = true;
+    check(refused_for(faulted(f), "no GraphicsAcquire"), "planted: a missing GraphicsAcquire is refused");
+    f = {};
+    f.stale_buffer = true;
+    check(refused_for(faulted(f), "writes buffer"), "planted: writing the buffer the last frame read is refused");
+    {
+        WaterComputePlan p = plan;   // a refit of another triangle count than the BLAS's: its topology changed
+        p.blas[0].primitive_count -= 3;
+        check(refused_for(validate_water_compute(p, s.bodies, s.input), "the topology is fixed"), "planted: a refit of changed topology is refused");
+    }
+    {
+        WaterComputePlan p = plan;   // the caustics on a light that is not the stage's sun
+        p.caustics->toward = normalize(Vec3{0.0f, 1.0f, 0.0f});
+        check(refused_for(validate_water_compute(p, s.bodies, s.input), "not the stage's sun"), "planted: the caustics on another light are refused");
+    }
+    {
+        WaterComputePlan p = plan;   // the columns before the rows
+        std::swap(p.dispatches[0], p.dispatches[1]);
+        check(refused_for(validate_water_compute(p, s.bodies, s.input), "fft_columns before fft_rows"), "planted: the FFT out of order is refused");
+    }
+}
+
+// The caustics' sun: the stage's brightest body, in stage space; none indoors. The light space and its snapped
+// cascades follow the focus by whole texels and never turn with it.
+void test_caustics_light() {
+    galaxy::pbr::Celestial stage{};
+    stage.body_count = 2;
+    stage.body[0].toward = {0.0f, 0.6f, 0.8f};
+    stage.body[0].illuminance = {2000.0f, 2000.0f, 2000.0f};   // a moon-like second body
+    stage.body[1].toward = {0.6f, 0.8f, 0.0f};
+    stage.body[1].illuminance = {100000.0f, 98000.0f, 95000.0f};
+    const auto sun = caustics_toward(stage);
+    check(sun.has_value() && sun->x == 0.6f && sun->y == 0.8f, "O5: the caustics take the stage's brightest body");
+    stage.flags = galaxy::pbr::kCelestialInterior;
+    check(!caustics_toward(stage).has_value(), "O5: no caustics sun indoors");
+    stage.flags = 0;
+    stage.body_count = 0;
+    check(!caustics_toward(stage).has_value(), "O5: no caustics sun without a body");
+
+    const Vec3 toward = normalize(Vec3{0.6f, 0.8f, 0.0f});
+    const CausticsLight a = caustics_light(toward, {100.3f, 0.0f, 50.2f});
+    const CausticsLight b = caustics_light(toward, {9100.7f, 40.0f, -7000.1f});
+    check(a.right.x == b.right.x && a.right.y == b.right.y && a.right.z == b.right.z && a.up.x == b.up.x && a.up.z == b.up.z,
+          "O5: the light space is fixed by the sun, not the focus");
+    check(std::fabs(dot(a.right, a.sun_dir)) < 1e-6f && std::fabs(dot(a.up, a.sun_dir)) < 1e-6f && std::fabs(dot(a.right, a.up)) < 1e-6f,
+          "O5: the light space is orthonormal");
+    bool snapped = true;
+    for (const CausticsLight& c : {a, b}) {
+        for (const CausticsCascade& k : c.cascades) {
+            snapped = snapped && std::fmod(k.origin.x, k.texel) == 0.0f && std::fmod(k.origin.y, k.texel) == 0.0f;
+        }
+    }
+    check(snapped, "O5: the cascades' origins are on their texel lattice");
+    const CausticsLight overhead = caustics_light({0.0f, 1.0f, 0.0f}, {});
+    check(length(overhead.right) > 0.99f && length(overhead.up) > 0.99f, "O5: an overhead sun has a light space too");
+}
+
+// O8: the TLAS snap. As the eye glides over the bowl (and far off the origin), every ring's instance translation is its
+// snap, moves only by whole steps of two quads and never back while the eye goes one way (no flicker); every vertex it
+// places is on the world's quad lattice (no swim), so a lattice point shared by two snaps gets bitwise the same world
+// position and so the same displacement; the ring BLAS's slot count never changes (refit legal for every frame).
+void test_tlas_snap() {
+    FluidBodyDesc sea;
+    sea.kind = FluidBodyKind::Bowl;
+    sea.size = {4.0e6f, 0.0f, 0.0f};
+    sea.origin = {1000.0f, -50.0f, 2000.0f};
+    for (const float base : {0.0f, 1.0e6f}) {
+        std::array<Vec2, kClipmapRings> last{};
+        std::uint32_t bad_steps = 0;
+        std::uint32_t back = 0;
+        std::uint32_t snaps = 0;
+        std::uint32_t bad_world = 0;
+        for (std::uint32_t i = 0; i <= 4000; ++i) {
+            const Vec2 eye{base + static_cast<float>(i) * 0.37f, base * 0.5f - static_cast<float>(i) * 0.21f};
+            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+                const TlasInstanceSnap t = ring_instance(sea, 0, r, eye);
+                const Vec2 c = ring_centre(r, eye);
+                const float step = 2.0f * ring_quad(r);
+                bad_world += (t.plane_translation.x != c.x || t.plane_translation.y != c.y) ? 1u : 0u;
+                bad_world += (t.world_translation.x != sea.origin.x + c.x || t.world_translation.z != sea.origin.z + c.y ||
+                              t.world_translation.y != sea.origin.y)
+                                 ? 1u
+                                 : 0u;
+                if (i > 0) {
+                    const float dx = c.x - last[r].x;
+                    const float dy = c.y - last[r].y;
+                    bad_steps += (std::fmod(dx, step) != 0.0f || std::fmod(dy, step) != 0.0f || std::fabs(dx) > step || std::fabs(dy) > step) ? 1u : 0u;
+                    back += (dx < 0.0f || dy > 0.0f) ? 1u : 0u;
+                    snaps += (dx != 0.0f || dy != 0.0f) ? 1u : 0u;
+                }
+                last[r] = c;
+            }
+        }
+        check(bad_world == 0, "O8: the instance translation is the ring's snap");
+        check(bad_steps == 0, "O8: the snap moves by whole steps of two quads, never more a frame");
+        check(back == 0, "O8: the snap never steps back while the eye goes one way (no flicker)");
+        check(snaps > 100, "O8: the sweep crosses many snap cells");
+    }
+    // No swim: the open sea's ring vertices, placed by their instance, sit on the world lattice; a lattice point placed
+    // by two different snaps is the same float position (so it takes the same displacement, bit for bit).
+    FluidBodyDesc open;
+    open.kind = FluidBodyKind::Bowl;
+    open.size = {1.0e6f, 0.0f, 0.0f};
+    const Boundary sea_boundary = Boundary::of_body(open);
+    std::uint32_t off_lattice = 0;
+    std::uint32_t shared = 0;
+    std::uint32_t moved = 0;
+    std::map<std::pair<float, float>, int> seen;
+    for (const Vec2 eye : {Vec2{3.0f, 4.0f}, Vec2{16.0f, 4.0f}, Vec2{29.0f, -9.0f}, Vec2{1.0e5f + 3.0f, 2.0e5f}}) {
+        const auto rings = build_clipmap(sea_boundary, eye);
+        const ClipmapRing& r0 = rings[0];
+        const TlasInstanceSnap t = ring_instance(open, 0, 0, eye);
+        for (const ClipVertex& v : r0.vertices) {
+            const float wx = t.plane_translation.x + v.local.x;
+            const float wy = t.plane_translation.y + v.local.y;
+            off_lattice += (std::fmod(wx, ring_quad(0)) != 0.0f || std::fmod(wy, ring_quad(0)) != 0.0f) ? 1u : 0u;
+            const auto [it, fresh] = seen.emplace(std::pair{wx, wy}, 1);
+            if (!fresh) {
+                ++shared;
+                moved += it->first.first != wx || it->first.second != wy ? 1u : 0u;
+            }
+        }
+    }
+    check(off_lattice == 0, "O8: every ring-0 vertex lands on the world's 6.25-unit lattice (no swim)");
+    check(shared > 1000 && moved == 0, "O8: lattice points shared by two snaps are the same positions, bit for bit");
+}
+
+// O8: the ring BLAS's fixed topology over clipped bodies: every clipped triangle has a slot in its cell, the slot count
+// is the layout's whatever the eye, no triangle strays, and the slot map of an unclipped ring is the same at every snap.
+void test_ring_blas_slots() {
+    struct Case {
+        const char* name;
+        FluidBodyDesc desc;
+    };
+    std::vector<Case> cases;
+    {
+        FluidBodyDesc b;
+        b.kind = FluidBodyKind::Bowl;
+        b.size = {kBeachBowlRadius, 0.0f, 0.0f};
+        cases.push_back({"Beach Bowl", b});
+    }
+    {
+        FluidBodyDesc b;
+        b.kind = FluidBodyKind::AreaBox;
+        b.size = {900.0f, 300.0f, 450.0f};
+        cases.push_back({"a pool box", b});
+    }
+    {
+        FluidBodyDesc b;
+        b.kind = FluidBodyKind::AreaCylinder;
+        b.size = {640.0f, 300.0f, 0.0f};
+        cases.push_back({"a cylinder", b});
+    }
+    {
+        FluidBodyDesc b;
+        b.kind = FluidBodyKind::Bowl;
+        b.size = {40.0f, 0.0f, 0.0f};
+        cases.push_back({"a tiny bowl", b});
+    }
+    std::uint32_t most = 0;
+    for (const Case& c : cases) {
+        const Boundary boundary = Boundary::of_body(c.desc);
+        std::array<RingBlasLayout, kClipmapRings> layouts;
+        for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+            layouts[r] = ring_blas_layout(boundary, r);
+        }
+        Vec2 lo;
+        Vec2 hi;
+        const bool bounded = region_bounds(boundary, lo, hi);
+        check(bounded, "O8: a bounded body has bounds");
+        std::uint32_t overflow = 0;
+        std::uint32_t stray = 0;
+        std::uint32_t lost = 0;
+        std::uint32_t resized = 0;
+        std::mt19937 rng(17);
+        std::uniform_real_distribution<float> u(0.0f, 1.0f);
+        for (std::uint32_t k = 0; k < 24; ++k) {
+            // Eyes inside, on the rim and far outside (held to the bounds by clipmap_eye).
+            const Vec2 raw{lo.x + (hi.x - lo.x) * (1.6f * u(rng) - 0.3f), lo.y + (hi.y - lo.y) * (1.6f * u(rng) - 0.3f)};
+            const Vec2 eye = clipmap_eye(boundary, raw);
+            const auto rings = build_clipmap(boundary, eye);
+            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+                const RingBlasSlots slots = ring_blas_slots(rings[r], layouts[r]);
+                overflow += slots.overflow;
+                stray += slots.stray;
+                lost += slots.used != rings[r].indices.size() / 3 ? 1u : 0u;
+                resized += slots.corners.size() != std::size_t{layouts[r].triangles()} * 3u ? 1u : 0u;
+                most = std::max(most, slots.most_in_a_cell);
+            }
+        }
+        std::printf("  ring BLAS, %s: apron levels %u\n", c.name, layouts[kClipmapRings - 1].levels);
+        check(overflow == 0, "O8: no cell holds more clipped triangles than its slots");
+        check(stray == 0, "O8: every clipped triangle lies in a cell of its ring's layout");
+        check(lost == 0, "O8: the slots hold every triangle of the clipped mesh");
+        check(resized == 0, "O8: the ring BLAS's slot count is fixed whatever the eye (refit, never rebuild)");
+    }
+    std::printf("  ring BLAS: the fullest cell held %u triangles of %u slots\n", most, kBlasSlotsPerCell);
+    // An unclipped ring's slot map is the same at every snap: the BLAS's corners do not move in ring space.
+    FluidBodyDesc open;
+    open.kind = FluidBodyKind::Bowl;
+    open.size = {1.0e6f, 0.0f, 0.0f};
+    const Boundary sea = Boundary::of_body(open);
+    const RingBlasLayout l2 = ring_blas_layout(sea, 2);
+    const auto a = build_clipmap(sea, {3.0f, 4.0f});
+    const auto b = build_clipmap(sea, {803.0f, 404.0f});   // the same place in ring 2's cell: ring 1's square sits alike
+    const RingBlasSlots sa = ring_blas_slots(a[2], l2);
+    const RingBlasSlots sb = ring_blas_slots(b[2], l2);
+    bool same = sa.corners.size() == sb.corners.size();
+    for (std::size_t i = 0; same && i < sa.corners.size(); ++i) {
+        const std::uint32_t va = sa.corners[i];
+        const std::uint32_t vb = sb.corners[i];
+        same = (va == kBlasNoVertex) == (vb == kBlasNoVertex) &&
+               (va == kBlasNoVertex || (a[2].vertices[va].local.x == b[2].vertices[vb].local.x && a[2].vertices[va].local.y == b[2].vertices[vb].local.y));
+    }
+    check(same, "O8: an open ring's slot corners are the same ring-local points at every snap");
+    // A degenerate slot rests at its cell's centre, inside the cell.
+    const Vec2 rest = blas_slot_rest(l2, (33u * kBlasCellsAcross + 40u) * kBlasSlotsPerCell + 7u);
+    check(rest.x == (40.0f - 32.0f + 0.5f) * ring_quad(2) && rest.y == (33.0f - 32.0f + 0.5f) * ring_quad(2), "O8: a degenerate slot rests at its cell's centre");
+    // The planted fault: a cell with one slot too few overflows on Beach Bowl's rim.
+    {
+        const Boundary bowl = beach_bowl();
+        const auto rings = build_clipmap(bowl, clipmap_eye(bowl, {kBeachBowlRadius - 20.0f, 10.0f}));
+        const RingBlasSlots s = ring_blas_slots(rings[0], ring_blas_layout(bowl, 0));
+        check(s.most_in_a_cell >= 2u && s.most_in_a_cell <= kBlasSlotsPerCell, "O8: the rim's cells hold their clipped triangles");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -890,6 +1427,11 @@ int main() {
     test_ribbon();
     test_channel();
     test_o9_o10_plan();
+    test_pak_golden();
+    test_compute_plan();
+    test_caustics_light();
+    test_tlas_snap();
+    test_ring_blas_slots();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

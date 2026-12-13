@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// A stage's fluid pak, NFLD v1 (audit 03 §4, §5.1; the cook's crates/nebula-import/src/cook/fluid_pack.rs): every fluid
+// body of the stage (kind, frame, analytic size, medium optics, wave spectrum, IceStep hosting, rail, waterfall ribbon)
+// and the bed depth fields under the planar bodies, read in place. load_water_pak validates a blob once, by the same
+// rules the cook's reader applies (canonical layout, zero padding, CRC-32, ranges, cross references, budgets), and
+// WaterStageData then views it with no copy: its spans point into the caller's blob, which must outlive it.
+//
+// The records below are the file's own bytes (little-endian, the host's order on every platform the engine runs on):
+// a blob 16-byte aligned holds them at their natural alignment. They are implicit-lifetime types (trivial, standard
+// layout), so viewing the blob's bytes as them is defined (C++20 implicit object creation, P0593R6).
+
+#include "galaxy/render/water/water_types.h"
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <type_traits>
+
+namespace galaxy::render::water {
+
+static_assert(std::endian::native == std::endian::little, "NFLD is little-endian and read in place");
+
+inline constexpr std::uint32_t kNfldVersion = 1;
+inline constexpr std::size_t kNfldAlign = 16;
+inline constexpr std::uint32_t kNfldFlagMobile = 1u;
+inline constexpr std::uint32_t kNfldNoField = 0xFFFFFFFFu;
+inline constexpr float kNfldDepthQuantum = 0.25f;
+inline constexpr std::size_t kNfldDesktopDepthBytes = std::size_t{8} << 20;
+inline constexpr std::size_t kNfldMobileDepthBytes = std::size_t{2} << 20;
+
+// Body flags.
+inline constexpr std::uint32_t kNfldBodyIceStep = 1u << 0;
+inline constexpr std::uint32_t kNfldBodyPhysicsOwner = 1u << 1;
+inline constexpr std::uint32_t kNfldBodyFall = 1u << 2;
+inline constexpr std::uint32_t kNfldBodyRail = 1u << 3;
+inline constexpr std::uint32_t kNfldBodyRailClosed = 1u << 4;
+
+// The gameplay height function's largest amplitude of a code-drawn bowl (OceanBowl: 30 + 40 units).
+inline constexpr float kBowlBaseAmplitude = 70.0f;
+
+struct NfldHeader {
+    char magic[4];
+    std::uint32_t version;
+    std::uint32_t flags;
+    std::uint32_t header_bytes;
+    std::uint32_t file_bytes;
+    std::uint32_t body_count;
+    std::uint32_t rail_count;
+    std::uint32_t field_count;
+    float clarity;
+    std::uint32_t depth_bytes;
+    std::uint32_t bodies_offset;
+    std::uint32_t rails_offset;
+    std::uint32_t fields_offset;
+    std::uint32_t data_offset;
+    std::uint32_t crc32;
+    std::uint32_t reserved;
+    char stage[32];
+};
+
+struct NfldBody {
+    std::uint32_t kind;          // FluidBodyKind
+    std::uint32_t fluid_class;   // FluidClass
+    std::uint32_t flags;
+    std::uint32_t field;         // kNfldNoField: none
+    float origin[3];
+    float waves;
+    float side[3];
+    float ior;
+    float up[3];
+    float g;
+    float front[3];
+    float area;
+    float size[3];
+    std::uint32_t triangles;
+    float sigma_a[3];            // per unit
+    std::uint32_t rail_first;
+    float sigma_s[3];            // per unit
+    std::uint32_t rail_count;
+    float wind_speed;
+    float fetch;
+    float direction;
+    float peak_enhancement;
+    float spread;
+    float choppiness;
+    float icestep_radius;
+    std::uint32_t physics_count;
+    float tiles[3];
+    std::int32_t l_id;
+    float lip0[3];
+    float drop;
+    float lip1[3];
+    float width;
+    float v0;
+    float scroll[2];
+    float aeration_length;
+    float down[3];
+    std::uint32_t zero;
+};
+
+struct NfldRailPoint {
+    float point[3];
+    float control_in[3];
+    float control_out[3];
+    std::int32_t args[8];
+    std::uint32_t zero[3];
+};
+
+struct NfldField {
+    std::uint32_t body;
+    std::uint32_t width;
+    std::uint32_t height;
+    std::uint32_t coarse_width;
+    std::uint32_t coarse_height;
+    std::uint32_t coarse_factor;
+    float texel;
+    float quantum;
+    float origin[3];
+    float axis_u[3];
+    float axis_v[3];
+    float up[3];
+    std::uint32_t fine_offset;
+    std::uint32_t coarse_offset;
+    std::uint32_t zero[2];
+};
+
+// The file's layout (fluid_pack.rs's header, put_body, put_rail and field record).
+static_assert(sizeof(NfldHeader) == 96 && offsetof(NfldHeader, crc32) == 56 && offsetof(NfldHeader, stage) == 64);
+static_assert(sizeof(NfldBody) == 240);
+static_assert(offsetof(NfldBody, rail_first) == 108 && offsetof(NfldBody, rail_count) == 124);
+static_assert(offsetof(NfldBody, wind_speed) == 128 && offsetof(NfldBody, physics_count) == 156);
+static_assert(offsetof(NfldBody, tiles) == 160 && offsetof(NfldBody, l_id) == 172);
+static_assert(offsetof(NfldBody, lip0) == 176 && offsetof(NfldBody, drop) == 188 && offsetof(NfldBody, width) == 204);
+static_assert(offsetof(NfldBody, v0) == 208 && offsetof(NfldBody, aeration_length) == 220 && offsetof(NfldBody, down) == 224);
+static_assert(sizeof(NfldRailPoint) == 80 && offsetof(NfldRailPoint, args) == 36);
+static_assert(sizeof(NfldField) == 96 && offsetof(NfldField, fine_offset) == 80);
+static_assert(std::is_trivially_copyable_v<NfldBody> && std::is_standard_layout_v<NfldBody>);
+static_assert(std::is_trivially_copyable_v<NfldRailPoint> && std::is_standard_layout_v<NfldRailPoint>);
+static_assert(std::is_trivially_copyable_v<NfldField> && std::is_standard_layout_v<NfldField>);
+
+enum class PakError : std::uint8_t {
+    None,
+    TooSmall,
+    Misaligned,     // the blob is not 16-byte aligned: its records cannot be viewed in place
+    BadMagic,
+    BadVersion,
+    BadHeaderSize,
+    SizeMismatch,
+    BadChecksum,
+    BadFlags,
+    BadName,
+    BadLayout,
+    BadPadding,
+    NonFinite,
+    BadBody,
+    BadRail,
+    BadField,
+    OverBudget,
+};
+[[nodiscard]] const char* pak_error_name(PakError e) noexcept;
+
+// CRC-32 (IEEE 802.3) of a blob, the header's checksum field taken as zero (fluid_pack.rs pack_crc).
+[[nodiscard]] std::uint32_t nfld_crc(std::span<const std::byte> blob) noexcept;
+// Plain CRC-32 (the check value of "123456789" is 0xCBF43926).
+[[nodiscard]] std::uint32_t crc32(std::span<const std::byte> bytes) noexcept;
+
+// A depth field, in place: the fine texels (quarter units; 0 no water, 0xFFFF no bed within reach) and the coarse
+// level (each the deepest of its coarse_factor^2 block).
+struct DepthFieldView {
+    const NfldField* header = nullptr;
+    std::span<const std::uint16_t> fine;
+    std::span<const std::uint16_t> coarse;
+
+    // The bed's depth under the surface at frame-plane coordinates (u, v) from the field's origin (units), nearest
+    // texel; kNoBed where no bed lies within reach, 0 outside the field or where no water is.
+    static constexpr float kNoBed = 1.0e6f;
+    [[nodiscard]] float depth_at(float u, float v) const noexcept;
+};
+
+class WaterStageData {
+public:
+    [[nodiscard]] std::string_view stage() const noexcept { return stage_; }
+    [[nodiscard]] bool mobile() const noexcept { return mobile_; }
+    [[nodiscard]] float clarity() const noexcept { return clarity_; }
+    [[nodiscard]] std::uint32_t crc() const noexcept { return crc_; }
+    [[nodiscard]] std::span<const NfldBody> bodies() const noexcept { return bodies_; }
+    [[nodiscard]] std::span<const NfldRailPoint> rails() const noexcept { return rails_; }
+    [[nodiscard]] std::span<const NfldField> fields() const noexcept { return fields_; }
+    [[nodiscard]] std::size_t depth_bytes() const noexcept { return depth_bytes_; }
+
+    // A body's rail points (empty where it has no rail) and its depth field (header null where none).
+    [[nodiscard]] std::span<const NfldRailPoint> rail_of(const NfldBody& body) const noexcept;
+    [[nodiscard]] DepthFieldView field(std::uint32_t index) const noexcept;
+    [[nodiscard]] DepthFieldView field_of(const NfldBody& body) const noexcept;
+
+    // The engine's descriptions of a body (water_types.h): its frame, size and medium (the depth pointer left null:
+    // the field is field_of's view), its wave spectrum, and a fall's ribbon.
+    [[nodiscard]] FluidBodyDesc body_desc(std::uint32_t index) const noexcept;
+    [[nodiscard]] WaveSpectrum spectrum(std::uint32_t index) const noexcept;
+    [[nodiscard]] WaterfallRibbonDesc fall_desc(std::uint32_t index) const;
+
+private:
+    friend PakError load_water_pak(std::span<const std::byte> blob, WaterStageData& out) noexcept;
+    const std::byte* base_ = nullptr;
+    std::string_view stage_{};
+    bool mobile_ = false;
+    float clarity_ = 0.0f;
+    std::uint32_t crc_ = 0;
+    std::size_t depth_bytes_ = 0;
+    std::span<const NfldBody> bodies_{};
+    std::span<const NfldRailPoint> rails_{};
+    std::span<const NfldField> fields_{};
+};
+
+// Validates `blob` (NFLD v1) and views it in `out`. On any error `out` is left empty and the error says why: a short or
+// misaligned blob, another magic or version, a size or checksum that does not match, an unknown flag, a stage name
+// that is not 1 to 31 ASCII bytes, a section not where the canonical layout puts it, a non-zero padding byte, a number
+// that is not finite, a body, rail point or field out of range or naming what does not name it back, a coarse texel
+// that is not its block's deepest, or depth texels past the tier's budget.
+[[nodiscard]] PakError load_water_pak(std::span<const std::byte> blob, WaterStageData& out) noexcept;
+
+}  // namespace galaxy::render::water
