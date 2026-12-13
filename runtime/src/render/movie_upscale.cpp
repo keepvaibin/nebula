@@ -61,7 +61,7 @@ float linear_to_srgb(float linear) noexcept {
     return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
 }
 
-float pq_encode(float nits) noexcept {
+float movie_pq_signal(float nits) noexcept {
     constexpr double m1 = 2610.0 / 16384.0, m2 = 2523.0 / 4096.0 * 128.0;
     constexpr double c1 = 3424.0 / 4096.0, c2 = 2413.0 / 4096.0 * 32.0, c3 = 2392.0 / 4096.0 * 32.0;
     const double y = std::isfinite(nits) ? std::clamp(static_cast<double>(nits) / 10000.0, 0.0, 1.0) : 0.0;
@@ -292,7 +292,7 @@ std::array<float, 4> movie_reference_pixel(const MovieUpscaleConstants& c, const
             out[r] = linear;
             continue;
         }
-        const float signal = mode == MovieOutput::Hdr10 ? pq_encode(linear * c.paper_white_nits) : linear_to_srgb(linear);
+        const float signal = mode == MovieOutput::Hdr10 ? movie_pq_signal(linear * c.paper_white_nits) : linear_to_srgb(linear);
         const std::uint32_t bits = mode == MovieOutput::Sdr8 ? 8u : 10u;
         const float offset = blue_noise_offset(ranks, x + kChannelShift[r][0], y + kChannelShift[r][1], c.frame);
         out[r] = static_cast<float>(quantize(signal, bits, offset)) / static_cast<float>((1u << bits) - 1u);

@@ -39,8 +39,9 @@ struct YcbcrDecode {
 // Encoded 0..1 to linear 0..1 (input clamped to 0..1: the light a display could make of it).
 [[nodiscard]] float transfer_to_linear(TransferCurve curve, float encoded) noexcept;
 [[nodiscard]] float linear_to_srgb(float linear) noexcept;
-// SMPTE ST 2084: absolute nits (0..10000) to the PQ signal 0..1.
-[[nodiscard]] float pq_encode(float nits) noexcept;
+// SMPTE ST 2084: absolute nits (0..10000) to the PQ signal 0..1, in doubles, a value that is not a number black (the
+// movie pass's reference; post_process_settings.h pq_encode is the post pass's, in floats).
+[[nodiscard]] float movie_pq_signal(float nits) noexcept;
 
 // ---- MV2 ----
 

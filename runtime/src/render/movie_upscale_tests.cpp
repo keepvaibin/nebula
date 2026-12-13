@@ -99,10 +99,10 @@ void test_colour() {
     }
     check(round < 2e-6, "linear to sRGB is sRGB to linear's inverse");
     // PQ (ST 2084): its published points.
-    check(close_to(pq_encode(10000.0f), 1.0, 1e-6), "PQ 10000 nits is 1");
-    check(close_to(pq_encode(100.0f), 0.508078, 2e-5), "PQ 100 nits is 0.508");
-    check(close_to(pq_encode(1000.0f), 0.751827, 2e-5), "PQ 1000 nits is 0.752");
-    check(pq_encode(0.0f) < 1e-6f && pq_encode(-5.0f) == pq_encode(0.0f), "PQ black");
+    check(close_to(movie_pq_signal(10000.0f), 1.0, 1e-6), "PQ 10000 nits is 1");
+    check(close_to(movie_pq_signal(100.0f), 0.508078, 2e-5), "PQ 100 nits is 0.508");
+    check(close_to(movie_pq_signal(1000.0f), 0.751827, 2e-5), "PQ 1000 nits is 0.752");
+    check(movie_pq_signal(0.0f) < 1e-6f && movie_pq_signal(-5.0f) == movie_pq_signal(0.0f), "PQ black");
 }
 
 // ---- MV2 ----
@@ -336,7 +336,7 @@ void test_constants_and_reference() {
     std::fill(y.begin(), y.end(), 1.0f);
     const MovieUpscaleConstants hdr = make_movie_constants(jpeg, 96u, 72u, MovieOutput::Hdr10, 203.0f, 0u);
     const std::array<float, 4> white = movie_reference_pixel(hdr, y.data(), cb.data(), cr.data(), 40u, 30u);
-    check(close_to(white[1] * 1023.0, pq_encode(203.0f) * 1023.0, 0.51), "HDR10: the movie's white at paper white, to a 10-bit code");
+    check(close_to(white[1] * 1023.0, movie_pq_signal(203.0f) * 1023.0, 0.51), "HDR10: the movie's white at paper white, to a 10-bit code");
     const MovieUpscaleConstants sdr = make_movie_constants(jpeg, 96u, 72u, MovieOutput::Sdr8, 203.0f, 0u);
     check(movie_reference_pixel(sdr, y.data(), cb.data(), cr.data(), 40u, 30u)[0] == 1.0f, "SDR 8-bit: white is code 255");
     // A studio-range movie's black and white read as full range would be grey and dim: its constants decode them.
