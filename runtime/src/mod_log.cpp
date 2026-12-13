@@ -1113,8 +1113,9 @@ CheckGame import_game() {
         side = CheckGame{std::string(galaxy::luma::plugin_target()), galaxy::mods::mods_game_id(), "UsEnglish",
                          g_check_store.load(std::memory_order_acquire), &game_row_words};
 #if defined(NEBULA_HOST_RENDERER)  // a headless host has no language setting: its words stay in English
-        std::string played = galaxy::game_language_folder(
-            side.region, galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
+        const galaxy::RuntimeSettings settings = galaxy::get_runtime_settings();
+        std::string played =
+            galaxy::game_language_folder(side.region, galaxy::story_language_resolved(settings.language, settings.story_language));
         if (!played.empty()) side.played = std::move(played);
 #endif
     }

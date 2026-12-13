@@ -48,6 +48,7 @@
 #include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaPrepare.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Screen/NebulaDeviceSign.hpp"
 #include "Game/Screen/NebulaFrameCounter.hpp"
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
@@ -269,6 +270,8 @@ void GameSystem::draw() {
     NebulaFrameCounter::draw();
     // The mods' present point: every frame shown, over the game's screens and under Nebula's settings menu.
     luma::draw::point(LUMA_DRAW_PRESENT);
+    // Which mod hears or sees the player: over everything a mod draws (M-16).
+    NebulaDeviceSign::draw();
     if (isSettingsShown) {
         drawOwn(Own_Settings);
         NebulaSettingsMenu::draw();

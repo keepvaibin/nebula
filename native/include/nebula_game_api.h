@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 179u
+#define NEBULA_GAME_API_VERSION 180u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -475,6 +475,8 @@ enum {
        game last took, the game reads its messages again from the store as it is now, then reports
        NEBULA_CONTEXT_DEV_TEXT_READ with it. */
     NEBULA_OPTION_DEV_TEXT_RELOAD,
+    /* NEBULA_OPTION_SAFE_TOP_RIGHT's for the top left corner: the left inset in the high 16 bits. */
+    NEBULA_OPTION_SAFE_TOP_LEFT,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
@@ -1206,6 +1208,14 @@ typedef struct NebulaHostServices {
        data holds it (UsEnglish, EuGerman, JpJapanese, a language pack's EuPortuguese). Written into `folder` with its 0;
        returns its length, 0 when it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*language_folder)(void* user, char* folder, uint32_t capacity);
+    /* The column of localization/NebulaText.tsv Nebula's own words are in this session (UsEnglish, KrKorean, CnSimpChinese),
+       fixed with language_folder: the player's language, which the disc need not have. Written and returned as
+       language_folder's. Game thread. */
+    uint32_t (*text_column)(void* user, char* column, uint32_t capacity);
+    /* The sign of the microphone or camera number `index` a mod has open now, in the player's language with the mod's own
+       name, UTF-8 ("Voice Chat is using the microphone"), written with its terminator; its length, 0 past the last (and
+       for one that does not fit). Asked each picture (NebulaDeviceSign). Game thread. */
+    uint32_t (*device_sign)(void* user, uint32_t index, char* text, uint32_t capacity);
     /* The game step's worker threads (P-040): work(context, first, last) over items [0, count) in ranges of `grain`
        items (the last may be shorter; a range may also be several of them, or the whole pass), each starting at a multiple
        of `grain`, on the host's worker threads and on the calling thread, each item once; returns once every item is

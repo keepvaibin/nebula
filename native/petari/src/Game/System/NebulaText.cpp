@@ -210,15 +210,25 @@ namespace {
     // once.
     void load();
 
+    // The column of Nebula's own words: the player's language as the host names it (text_column), which the disc need
+    // not have (Korean words over a game in English); a language a pack adds has the folder's own column.
+    s32 playedColumn(const char* pPrefix) {
+        const s32 folder = findColumn(pPrefix, lengthOf(pPrefix));
+        char name[32];
+        const NebulaHostServices* const host = nebula_host();
+        const u32 length = host->text_column(host->user, name, sizeof(name));
+        const s32 named = length > 0 ? findColumn(name, static_cast< s32 >(length)) : -1;
+        // English is also what the host names for a folder it has no words for.
+        return named > 0 || folder < 0 ? (named >= 0 ? named : 0) : folder;
+    }
+
     bool ready() {
         if (sLoaded) {
             return true;
         }
         const GameSystem* const pSystem = SingletonHolder< GameSystem >::get();
         if (pSystem == nullptr || pSystem->mObjHolder == nullptr) {
-            const char* const pPrefix = MR::getCurrentLanguagePrefix();
-            const s32 column = findColumn(pPrefix, lengthOf(pPrefix));
-            sColumn = column >= 0 ? column : 0;
+            sColumn = playedColumn(MR::getCurrentLanguagePrefix());
             return false;
         }
         load();
@@ -228,8 +238,7 @@ namespace {
     void load() {
         sLoaded = true;
         const char* pPrefix = MR::getCurrentLanguagePrefix();
-        const s32 column = findColumn(pPrefix, lengthOf(pPrefix));
-        sColumn = column >= 0 ? column : 0;
+        sColumn = playedColumn(pPrefix);
         nebula_log("NebulaText: %s\n", pPrefix);
 
         MR::FormattedName path("/%s/MessageData/NebulaText.txt", pPrefix);

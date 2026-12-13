@@ -28,6 +28,7 @@
 #include "galaxy/atomic_file.h"
 #include "galaxy/luma_assets_service.h"
 #include "galaxy/luma_audio_service.h"
+#include "galaxy/luma_capture_service.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/dev_session.h"
 #include "galaxy/host_extension.h"
@@ -81,6 +82,7 @@
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/ui/benchmark_menu.h"
+#include "galaxy/ui/device_sign.h"
 #include "galaxy/ui/menu_steps.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
@@ -4193,6 +4195,15 @@ uint32_t svc_option(void*, uint32_t what) {
         const uint64_t right = uint64_t{display.safe_right} * 1000u / display.width;
         return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(right, 0xFFFFu) << 16));
     }
+    case NEBULA_OPTION_SAFE_TOP_LEFT: {
+        const LumaSystemDisplay display = galaxy::luma_system::current_display();
+        if (display.width == 0u || display.height == 0u) {
+            return 0u;
+        }
+        const uint64_t top = uint64_t{display.safe_top} * 1000u / display.height;
+        const uint64_t left = uint64_t{display.safe_left} * 1000u / display.width;
+        return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(left, 0xFFFFu) << 16));
+    }
     case NEBULA_OPTION_DEV_PRESET_SAVE:
         return dev_preset_saves() ? 1u : 0u;
     case NEBULA_OPTION_DEV_TEXT_RELOAD:
@@ -4347,6 +4358,41 @@ void worker_start(unsigned index) {
 // A pass of the game step on the process's worker threads.
 void svc_parallel_for(void*, uint32_t count, uint32_t grain, void (*work)(void*, uint32_t, uint32_t), void* context) {
     galaxy::process_workers().run(count, grain, work, context);
+}
+
+#if defined(NEBULA_HOST_RENDERER)
+// The language the disc's words and voices are in: the player's story language, else the one that fits Nebula's language.
+galaxy::GameLanguage story_language() {
+    const galaxy::RuntimeSettings settings = galaxy::get_runtime_settings();
+    return galaxy::story_language_resolved(settings.language, settings.story_language);
+}
+#endif
+
+// The sign of a mod's open microphone or camera (M-16).
+uint32_t svc_device_sign(void*, uint32_t index, char* text, uint32_t capacity) {
+#if defined(NEBULA_HOST_RENDERER)
+    const std::string line = galaxy::ui::device_sign(index);
+    if (text == nullptr || line.size() >= capacity) return 0;
+    std::memcpy(text, line.c_str(), line.size() + 1u);
+    return static_cast<uint32_t>(line.size());
+#else
+    (void)index;
+    (void)text;
+    (void)capacity;
+    return 0;
+#endif
+}
+
+// The column of localization/NebulaText.tsv Nebula's own words are in, fixed with the language folder.
+uint32_t svc_text_column(void*, char* column, uint32_t capacity) {
+#if defined(NEBULA_HOST_RENDERER)
+    const std::string name = galaxy::text_column_for_boot();
+#else
+    const std::string name = "UsEnglish";
+#endif
+    if (column == nullptr || name.size() >= capacity) return 0;
+    std::memcpy(column, name.c_str(), name.size() + 1u);
+    return static_cast<uint32_t>(name.size());
 }
 
 uint32_t svc_language_folder(void*, char* folder, uint32_t capacity) {
@@ -6127,7 +6173,7 @@ void svc_mods_start(void*) {
 #endif
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::mods::set_message_language(galaxy::game_language_folder(
-        gPak.store.game_id(), galaxy::game_language_resolved(galaxy::get_runtime_settings().language)));
+        gPak.store.game_id(), story_language()));
 #endif  // a headless host has no language setting: refusals stay in English, the default
     galaxy::mods::start_plugins(gPlugins, gModRows, game_api(),
                                 [](const char* name) -> void* {
@@ -6231,7 +6277,7 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
 // `mods`: the start's scan (scan_mods(game_id) with the played language set).
 void prepare_mod_files(const fs::path& settings_folder, const std::string& game_id, std::vector<galaxy::mods::ModInfo> mods) {
     const std::string language =
-        galaxy::game_language_folder(game_id, galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
+        galaxy::game_language_folder(game_id, story_language());
     // Started again because a mod's code chose other layers: read once and gone, so this start never starts again for
     // them.
     {
@@ -6542,6 +6588,12 @@ galaxy::mods::OverlayRecook dev_recook(bool shaders) {
         }
         galaxy::render::load_mod_program_flags(sources / "flags.tsv");
         out.programs = built.built;
+    }
+    // The game stopped waiting and said the reload failed: what runs stays (M-8).
+    if (!galaxy::mods::overlay_recook_turn()) {
+        out = {};
+        out.why = "the game no longer waits for this reload";
+        return out;
     }
     if (!gPak.store.replace_overlay(overlay)) {
         out = {};
@@ -7729,7 +7781,7 @@ int main(int argc, char** argv) {
 #endif
             const auto played = [&game_id] {
                 return galaxy::game_language_folder(game_id,
-                                                    galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
+                                                    story_language());
             };
             const std::string scanned_in = played();
             galaxy::mods::set_played_language(scanned_in);
@@ -7907,6 +7959,8 @@ int main(int argc, char** argv) {
     services.asset_read_ahead = svc_asset_read_ahead;
     services.system_setting = svc_system_setting;
     services.language_folder = svc_language_folder;
+    services.text_column = svc_text_column;
+    services.device_sign = svc_device_sign;
     // The worker threads: threads_for the processors the process may use (galaxy::logical_cores), or a test's count.
     {
         const std::uint32_t tested = galaxy::extensions::worker_threads();
@@ -8130,6 +8184,8 @@ int main(int argc, char** argv) {
         // old when the game reads it once a frame, and a phone's main thread wakes 125 times a second, not 250.
 #if defined(NEBULA_HOST_SDL)
         galaxy::sdl::pump_events(8);
+        // Out of sight, no mod hears or sees the player unless they allowed it (M-16).
+        galaxy::luma_capture::set_window_hidden(galaxy::sdl::in_background(), galaxy::get_runtime_settings().capture_while_hidden);
         if (const bool away = galaxy::sdl::in_background(); away != gSuspended) {
             {
                 std::lock_guard<std::mutex> lock(gSuspendLock);
@@ -8191,6 +8247,8 @@ int main(int argc, char** argv) {
             apply_power_wish(covered, minimised_now);
         }
         const bool minimised = galaxy::render::host_window::is_minimized();
+        // Out of sight, no mod hears or sees the player unless they allowed it (M-16).
+        galaxy::luma_capture::set_window_hidden(minimised, galaxy::get_runtime_settings().capture_while_hidden);
         if (minimised != gSuspended) {
             galaxy::render::set_window_hidden(minimised);
             {
