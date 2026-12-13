@@ -2,6 +2,7 @@
 #pragma once
 
 // DLSS Frame Generation, Reflex and the latency markers: the same on both renderers (streamline_bridge.cpp, streamline_vk.cpp).
+// Reflex and the markers run whenever their plugins loaded; Frame Generation only where it loaded (streamline_plugins.h).
 
 #include "galaxy/platform_time.h"
 #include "galaxy/render/streamline_bridge.h"
@@ -40,32 +41,25 @@ public:
     PFun_slGetNewFrameToken* get_new_frame_token{};
     PFun_slSetTagForFrame* set_tag_for_frame{};
 
-    // Frame generation on the attached adapter: its functions, Reflex low latency (it requires it), the most frames it generates.
-    void attach(const sl::AdapterInfo& adapter) {
-        sl::Result result = is_feature_supported(sl::kFeatureDLSS_G, adapter);
+    // Reflex low latency and the PCL latency markers on the attached adapter (streamline_plugins.h: loaded whenever
+    // installed, with or without Frame Generation; they cost microseconds a frame and stand in for nothing). Each frame
+    // then sleeps to its best start (sleep) and marks its stages (marker).
+    void attach_latency(const sl::AdapterInfo& adapter) {
+        sl::Result result = is_feature_supported(sl::kFeatureReflex, adapter);
         if (result != sl::Result::eOk) {
-            std::cerr << "[streamline] DLSS Frame Generation unavailable: " << result_name(result) << '\n';
+            std::cerr << "[streamline] Reflex unavailable: " << result_name(result) << '\n';
             return;
         }
-        void* set_options = nullptr;
-        void* get_state = nullptr;
         void* reflex_options = nullptr;
         void* reflex_sleep = nullptr;
         void* pcl_marker = nullptr;
-        if (get_feature_function(sl::kFeatureDLSS_G, "slDLSSGSetOptions", set_options) != sl::Result::eOk ||
-            get_feature_function(sl::kFeatureDLSS_G, "slDLSSGGetState", get_state) != sl::Result::eOk ||
-            get_feature_function(sl::kFeatureReflex, "slReflexSetOptions", reflex_options) != sl::Result::eOk ||
+        if (get_feature_function(sl::kFeatureReflex, "slReflexSetOptions", reflex_options) != sl::Result::eOk ||
             get_feature_function(sl::kFeatureReflex, "slReflexSleep", reflex_sleep) != sl::Result::eOk ||
-            get_feature_function(sl::kFeaturePCL, "slPCLSetMarker", pcl_marker) != sl::Result::eOk ||
-            set_options == nullptr || get_state == nullptr || reflex_options == nullptr || reflex_sleep == nullptr ||
-            pcl_marker == nullptr) {
-            std::cerr << "[streamline] DLSS Frame Generation plugin functions missing\n";
+            get_feature_function(sl::kFeaturePCL, "slPCLSetMarker", pcl_marker) != sl::Result::eOk || reflex_options == nullptr ||
+            reflex_sleep == nullptr || pcl_marker == nullptr) {
+            std::cerr << "[streamline] Reflex or PCL plugin functions missing\n";
             return;
         }
-        set_options_ = reinterpret_cast<PFun_slDLSSGSetOptions*>(set_options);
-        get_state_ = reinterpret_cast<PFun_slDLSSGGetState*>(get_state);
-        reflex_sleep_ = reinterpret_cast<PFun_slReflexSleep*>(reflex_sleep);
-        pcl_set_marker_ = reinterpret_cast<PFun_slPCLSetMarker*>(pcl_marker);
         sl::ReflexOptions reflex{};
         reflex.mode = sl::ReflexMode::eLowLatency;
         result = reinterpret_cast<PFun_slReflexSetOptions*>(reflex_options)(reflex);
@@ -73,6 +67,34 @@ public:
             std::cerr << "[streamline] Reflex: " << result_name(result) << '\n';
             return;
         }
+        reflex_sleep_ = reinterpret_cast<PFun_slReflexSleep*>(reflex_sleep);
+        pcl_set_marker_ = reinterpret_cast<PFun_slPCLSetMarker*>(pcl_marker);
+        markers_ = true;
+        std::cerr << "[streamline] Reflex low latency and latency markers ready\n";
+    }
+
+    // Frame generation on the attached adapter (after attach_latency: it requires Reflex): its functions, the most frames
+    // it generates.
+    void attach(const sl::AdapterInfo& adapter) {
+        if (!markers_) {
+            std::cerr << "[streamline] DLSS Frame Generation unavailable: it requires Reflex\n";
+            return;
+        }
+        sl::Result result = is_feature_supported(sl::kFeatureDLSS_G, adapter);
+        if (result != sl::Result::eOk) {
+            std::cerr << "[streamline] DLSS Frame Generation unavailable: " << result_name(result) << '\n';
+            return;
+        }
+        void* set_options = nullptr;
+        void* get_state = nullptr;
+        if (get_feature_function(sl::kFeatureDLSS_G, "slDLSSGSetOptions", set_options) != sl::Result::eOk ||
+            get_feature_function(sl::kFeatureDLSS_G, "slDLSSGGetState", get_state) != sl::Result::eOk ||
+            set_options == nullptr || get_state == nullptr) {
+            std::cerr << "[streamline] DLSS Frame Generation plugin functions missing\n";
+            return;
+        }
+        set_options_ = reinterpret_cast<PFun_slDLSSGSetOptions*>(set_options);
+        get_state_ = reinterpret_cast<PFun_slDLSSGGetState*>(get_state);
         sl::DLSSGState state{};
         if (get_state_(sl::ViewportHandle{0u}, state, nullptr) == sl::Result::eOk) {
             max_ = std::max(state.numFramesToGenerateMax, 1u);
@@ -81,7 +103,6 @@ public:
         } else {
             max_ = 1u;
         }
-        markers_ = true;
         supported_ = true;
         std::cerr << "[streamline] DLSS Frame Generation ready (up to " << max_ + 1u << "x" << (dynamic_ ? ", dynamic" : "")
                   << (vsync_ ? ", vsync" : "") << ")\n";
@@ -93,6 +114,7 @@ public:
     }
 
     [[nodiscard]] bool supported() const noexcept { return supported_; }
+    [[nodiscard]] bool latency() const noexcept { return markers_; }
     [[nodiscard]] unsigned max() const noexcept { return supported_ ? max_ : 0u; }
     [[nodiscard]] bool dynamic() const noexcept { return supported_ && dynamic_; }
     [[nodiscard]] bool vsync() const noexcept { return vsync_; }
@@ -122,7 +144,7 @@ public:
     }
 
     void sleep() {
-        if (supported_ && reflex_sleep_ != nullptr) {
+        if (markers_ && reflex_sleep_ != nullptr) {
             if (sl::FrameToken* const frame = token(); frame != nullptr) {
                 (void)reflex_sleep_(*frame);
             }

@@ -31,6 +31,7 @@
 #include "galaxy/render/rt/rt_shaders.h"
 #endif
 #include "galaxy/render/streamline_bridge.h"
+#include "streamline_plugins.h"
 #include "galaxy/render/xess_library.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/texture_store.h"
@@ -2151,7 +2152,8 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
         if (::galaxy::launch_args().software_device) {
             expect_rtx = false;
         }
-        const bool frame_generation = get_render_config().frame_generation != 0u;
+        // DLSS Frame Generation's plugins load only when the game starts with it chosen (streamline_plugins.h).
+        const bool frame_generation = streamline_plugins::wants_dlss_g(get_render_config().frame_generation);
         std::thread streamline_start;
         if (expect_rtx) {
             streamline_start = std::thread([frame_generation] {
@@ -3614,9 +3616,8 @@ void RendererD3D12::begin_frame() {
         const RenderConfig fg_cfg = get_render_config();
         set_frame_generation_running(fsr_swap_chain_ || (streamline::frame_generation_supported() && fg_cfg.frame_generation == 1u &&
                                                          fg_cfg.upscaler == 3u && streamline::dlss_supported()));
-        if (frame_generation_running()) {
-            streamline::reflex_sleep();
-        }
+        // Reflex low latency runs whenever its plugin loaded (streamline_plugins.h), generating or not.
+        streamline::reflex_sleep();
         streamline::marker(streamline::Marker::kSimulationStart);
         streamline_frame_open_ = true;
     }
