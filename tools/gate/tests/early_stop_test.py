@@ -112,6 +112,7 @@ class Runs(unittest.TestCase):
         self.assertEqual((record_of(g, "b")["kind"], g.verdict, len(self.s.flake_lines())), ("flake", "pass", 1))
         self.assertEqual((g.work / "runs-tour-d3d12" / "runs" / "x" / "b" / "d3d12" / "phase.txt").read_text(), "again", "the pictures are its second play's")
         self.assertEqual(g.ended[CHECK]["b"], ("pass", ""))
+        self.assertFalse((g.work / "rerun" / "tour-d3d12").exists(), "and it is not played a third time at the end")
 
     def test_a_busy_machines_verdict_is_settled_alone(self):
         self.s.plan({"a": {"first": "fail:timeout: 180 s", "again": "fail:timeout: 180 s"}})
