@@ -1200,12 +1200,11 @@ public:
     // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
     // how many of each the scene drew and how many the list took (the audit's G6).
     std::vector<RtLamp> frame_effect_lamps, frame_glow_lamps;
-    // The particles a mirror shows (rt_glue.cpp rt_mirror_sprites; rt_reflect.hlsl mirror_sprites): each its place in
-    // the eye's space, its half side, its colours, its colour mode and blend, its sprite map; the frame keeps the
-    // kRtSpritesMost that look largest from the eye.
+    // The particles a mirror shows (rt_glue.cpp rt_mirror_sprites; rt_reflect.hlsl mirror_sprites), every one the scene
+    // draws: each its place in the eye's space, its half side, its colours, its colour mode and blend, its sprite map,
+    // the light it takes and gives (rt_particles.h RtSpriteLight).
     struct MirrorSprite {
-        float score;
-        std::uint32_t words[8];
+        std::uint32_t words[12];
     };
     std::vector<MirrorSprite> frame_sprites;
     // The item the particles' structure is placed as (rt_glue.cpp rt_scene_items: one of its own, no mesh the tracer
@@ -1288,8 +1287,8 @@ public:
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
 
     static constexpr std::uint32_t kGiveUpAfter = 30u;
-    // The particles' structure: the frame's mirror sprites (at most rt_glue.cpp kRtSpritesMost), each a quad.
-    static constexpr std::uint32_t kParticleQuadsMost = 128u;
+    // The particles' structure: the frame's mirror sprites, as many as there are; the room it starts with.
+    static constexpr std::uint32_t kParticleQuadsLeast = 128u;
     static constexpr std::uint64_t kParticlesKey = std::uint64_t{1} << 62u;  // no mesh's, skin's or site's key
 
 private:
@@ -1316,7 +1315,7 @@ private:
     // One skinned draw through the pose pass; false where it could not be (no streams, upload memory full): the caller
     // poses it by its draw matrices.
     bool pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport& report);
-    // The frame's mirror sprites as quads facing the eye, in the particles' structure (refitted, never rebuilt).
+    // The frame's mirror sprites in the particles' structure (rt::ParticleQuads; built anew each frame).
     void pose_particles(const RtFrameInput& in, RtFrameReport& report);
     // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
     bool pose_skins(const RtFrameInput& in, RtFrameReport& report);
@@ -1405,9 +1404,11 @@ private:
     std::uint32_t posed_buffer_ = rt::kNoBuffer;
     std::unordered_map<std::uint32_t, PoseStreamBuffer> pose_streams_;
     std::vector<float> pose_palette_scratch_, pose_tracer_scratch_;
-    // The particles' quads (rt::ParticleQuads) and the index buffer their structure reads, made once.
-    rt::ParticleQuads particles_{kParticleQuadsMost};
+    // The particles' bodies (rt::ParticleQuads) and the index buffer their structure reads, made again where their room
+    // changes.
+    rt::ParticleQuads particles_{kParticleQuadsLeast};
     std::uint32_t particle_indices_ = rt::kNoBuffer;
+    std::uint32_t particle_index_room_ = 0u;
     bool particles_live_ = false;
     const char* told_ = nullptr;  // the last `why` logged
     // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame

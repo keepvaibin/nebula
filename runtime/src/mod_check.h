@@ -56,6 +56,9 @@ struct Validator {
     // A .lumas made from installed mods (luma_export_pack). Optional: without them nothing is exported.
     std::int32_t (*export_pack)(const char*, const char*, const LumaExportMember*, std::uint32_t) = nullptr;
     const char* (*export_error)() = nullptr;
+    // What a mod's table sets, by the validator's reader (luma_table_rows). Optional: without it two mods' tables that set
+    // one row are not shown as meeting.
+    std::int32_t (*table_rows)(const char*, const std::uint8_t*, std::uint64_t, LumaTableRowSink, void*) = nullptr;
 };
 
 // Null when the importer's library is missing or lacks luma_validate (said once on stderr).

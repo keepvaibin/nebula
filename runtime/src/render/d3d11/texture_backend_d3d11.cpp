@@ -92,6 +92,7 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
     const DXGI_FORMAT dxgi = format == TexelFormat::Bc1   ? DXGI_FORMAT_BC1_UNORM
                              : format == TexelFormat::R8  ? DXGI_FORMAT_R8_UNORM
                              : format == TexelFormat::Rg8 ? DXGI_FORMAT_R8G8_UNORM
+                             : format == TexelFormat::R16 ? DXGI_FORMAT_R16_UNORM
                                                           : DXGI_FORMAT_R8G8B8A8_UNORM;
     MadeTexture made;
     const bool fills = fill != nullptr && fill->staging != nullptr && fill->staging->cpu_base != nullptr && levels != 0u;

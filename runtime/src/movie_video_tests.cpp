@@ -2,12 +2,187 @@
 #include "galaxy/fused_multiply_add.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <iostream>
+#include <string>
 #include <random>
 #include <vector>
 
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+double wave(int k, int n) { return (k == 0 ? std::sqrt(0.125) : 0.5) * std::cos((2 * n + 1) * k * kPi / 16.0); }
+
+// A block of a mean and one wave across: the planes are the transform's own values, rounded. (The console's decoder has
+// two of its eight columns changed over.)
+bool one_wave_across() {
+    for (const int q1 : {3, 17}) {
+        for (int ac = -15; ac <= 15; ++ac) {
+            if (std::abs(ac) < 8) continue;  // a size of 4 bits says 8 to 15 either way
+            std::vector<std::uint8_t> image{0xFF, 0xD8};
+            const auto put = [&image](std::uint8_t marker, std::vector<std::uint8_t> bytes) {
+                const auto length = bytes.size() + 2;
+                image.insert(image.end(), {0xFF, marker, static_cast<std::uint8_t>(length >> 8), static_cast<std::uint8_t>(length)});
+                image.insert(image.end(), bytes.begin(), bytes.end());
+            };
+            std::vector<std::uint8_t> table(65, 1);
+            table[0] = 0;
+            table[1] = 11;
+            table[2] = static_cast<std::uint8_t>(q1);
+            put(0xDB, table);
+            put(0xC0, {8, 0, 16, 0, 16, 3, 1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0});
+            std::vector<std::uint8_t> dc(17, 0), ac_table(17, 0);
+            dc[0] = 0x00; dc[1] = 2; dc.push_back(0x04); dc.push_back(0x00);
+            ac_table[0] = 0x10; ac_table[1] = 2; ac_table.push_back(0x00); ac_table.push_back(0x04);
+            put(0xC4, dc);
+            put(0xC4, ac_table);
+            put(0xDA, {3, 1, 0, 2, 0, 3, 0, 0, 63, 0});
+            std::vector<bool> bits;
+            const auto value = [&bits](int v) {
+                const unsigned code = static_cast<unsigned>(v > 0 ? v : v + 15);
+                for (int b = 3; b >= 0; --b) bits.push_back(((code >> b) & 1u) != 0u);
+            };
+            for (int block = 0; block < 6; ++block) {
+                // Four luma blocks share one mean (the first says it, the rest change nothing); each has the wave.
+                if (block == 0 || block >= 4) { bits.push_back(false); value(9); } else { bits.push_back(true); }
+                bits.push_back(true); value(ac);
+                bits.push_back(false);
+            }
+            for (std::size_t i = 0; i < bits.size(); i += 8) {
+                std::uint8_t byte = 0;
+                for (std::size_t j = 0; j < 8; ++j) byte = static_cast<std::uint8_t>((byte << 1) | (i + j < bits.size() && bits[i + j] ? 1 : 0));
+                image.push_back(byte);
+                if (byte == 0xFF) image.push_back(0);
+            }
+            std::array<std::uint8_t, 256> y{};
+            std::array<std::uint8_t, 64> u{}, v{};
+            for (const auto kernel : {galaxy::movie::VideoKernel::Automatic, galaxy::movie::VideoKernel::ExactSse2}) {
+                if (galaxy::movie::decode_video(image, 16, 16, y, u, v, kernel, {}, galaxy::movie::VideoCleanup::None) != 0) return false;
+                for (int row = 0; row < 8; ++row) {
+                    for (int x = 0; x < 8; ++x) {
+                        const double want = 128.0 + 9 * 11 * wave(0, 0) * wave(0, 0) + ac * q1 * wave(1, x) * wave(0, row);
+                        const int got = y[static_cast<std::size_t>(row) * 16u + static_cast<std::size_t>(x)];
+                        if (std::abs(got - std::clamp(want, 0.0, 255.0)) > 0.51) {
+                            std::cerr << "column " << x << " of a wave of " << ac << " x " << q1 << ": " << got << " for " << want << '\n';
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// A picture of soft shading with hard shapes on it, quantized block by block as a movie's are.
+struct Picture {
+    static constexpr int kWidth = 128, kHeight = 96;
+    std::vector<std::uint8_t> before, after;  // as it was, and as quantized
+    galaxy::movie::BlockSteps steps;
+};
+Picture quantized_picture(double coarse) {
+    Picture p;
+    const auto index = [](int x, int y) { return static_cast<std::size_t>(y) * Picture::kWidth + static_cast<std::size_t>(x); };
+    p.before.resize(index(0, Picture::kHeight));
+    p.after.resize(p.before.size());
+    for (int y = 0; y < Picture::kHeight; ++y) {
+        for (int x = 0; x < Picture::kWidth; ++x) {
+            double v = 90.0 + 0.45 * x + 22.0 * std::sin(y / 17.0);
+            if (std::hypot(x - 83.3, y - 47.1) < 21.0) v = 225.0 - 0.6 * y;
+            if (x > 14 && x < 18 && y > 10 && y < 80) v = 20.0;
+            p.before[index(x, y)] = static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0, 255.0)));
+        }
+    }
+    static constexpr int kLuma[64] = {16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57,
+                                      69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64,
+                                      81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99};
+    const auto step = [coarse](int i) { return std::max(1.0, std::floor(kLuma[i] * coarse + 0.5)); };
+    p.steps = {static_cast<float>(step(0) / 8.0), static_cast<float>(step(1) / 4.0), static_cast<float>(step(8) / 4.0)};
+    for (int by = 0; by < Picture::kHeight; by += 8) {
+        for (int bx = 0; bx < Picture::kWidth; bx += 8) {
+            double f[64] = {};
+            for (int v = 0; v < 8; ++v) {
+                for (int u = 0; u < 8; ++u) {
+                    double sum = 0.0;
+                    for (int y = 0; y < 8; ++y) {
+                        for (int x = 0; x < 8; ++x) sum += (p.before[index(bx + x, by + y)] - 128.0) * wave(u, x) * wave(v, y);
+                    }
+                    f[v * 8 + u] = std::round(sum / step(v * 8 + u)) * step(v * 8 + u);
+                }
+            }
+            for (int y = 0; y < 8; ++y) {
+                for (int x = 0; x < 8; ++x) {
+                    double sum = 128.0;
+                    for (int v = 0; v < 8; ++v) {
+                        for (int u = 0; u < 8; ++u) sum += f[v * 8 + u] * wave(u, x) * wave(v, y);
+                    }
+                    p.after[index(bx + x, by + y)] = static_cast<std::uint8_t>(std::lround(std::clamp(sum, 0.0, 255.0)));
+                }
+            }
+        }
+    }
+    return p;
+}
+
+double psnr(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) sum += (a[i] - b[i]) * (a[i] - b[i]);
+    return 10.0 * std::log10(255.0 * 255.0 * static_cast<double>(a.size()) / std::max(sum, 1e-9));
+}
+
+// The mean step across the blocks' edges less the mean step beside them, over the picture's soft part.
+double blockiness(const std::vector<std::uint8_t>& p) {
+    double at = 0.0, beside = 0.0;
+    int count = 0;
+    for (int y = 0; y < Picture::kHeight; ++y) {
+        for (int x = 24; x <= 56; x += 8) {
+            const std::size_t i = static_cast<std::size_t>(y) * Picture::kWidth + static_cast<std::size_t>(x);
+            at += std::abs(p[i] - p[i - 1]);
+            beside += 0.5 * (std::abs(p[i - 2] - p[i - 3]) + std::abs(p[i + 2] - p[i + 1]));
+            ++count;
+        }
+    }
+    return (at - beside) / count;
+}
+
+bool blocks_smoothed() {
+    for (const double coarse : {0.5, 1.0, 1.6}) {
+        const Picture p = quantized_picture(coarse);
+        std::vector<std::uint8_t> made = p.after;
+        galaxy::movie::smooth_blocks(made.data(), Picture::kWidth, Picture::kWidth, Picture::kHeight, p.steps);
+        const double was = psnr(p.before, p.after), now = psnr(p.before, made);
+        const double marks = blockiness(p.after), left = blockiness(made);
+        int moved = 0;
+        for (std::size_t i = 0; i < made.size(); ++i) moved = std::max(moved, std::abs(made[i] - p.after[i]));
+        std::cout << "blocks at " << coarse << ": " << was << " -> " << now << " dB, marks " << marks << " -> " << left << ", moved " << moved << '\n';
+        if (now < was + (coarse < 1.0 ? 0.05 : 0.2) || left > 0.5 * std::max(marks, 0.0) + 0.05) {
+            std::cerr << "the blocks' marks stay\n";
+            return false;
+        }
+        // The dark bar's hard sides stay: their own step keeps nine tenths.
+        for (int y = 24; y < 64; ++y) {
+            const std::size_t i = static_cast<std::size_t>(y) * Picture::kWidth + 14u;
+            if (std::abs(made[i + 1] - made[i]) < 0.9 * std::abs(p.after[i + 1] - p.after[i]) - 2.0) {
+                std::cerr << "a hard edge is softened\n";
+                return false;
+            }
+        }
+    }
+    // A plane without quantization marks is left alone, and nothing past a row or a plane is written.
+    std::vector<std::uint8_t> flat(40 * 20, 0xA5);
+    for (int y = 0; y < 17; ++y) for (int x = 0; x < 33; ++x) flat[static_cast<std::size_t>(y * 40 + x)] = 90;
+    const std::vector<std::uint8_t> copy = flat;
+    galaxy::movie::smooth_blocks(flat.data(), 40, 33, 17, {2.0f, 4.0f, 4.0f});
+    return flat == copy;
+}
+
+}  // namespace
+
 int main() {
+    if (!one_wave_across()) return 40;
+    if (!blocks_smoothed()) return 41;
     // Baseline 4:2:0 THP image: six blocks with zero DC and EOB, hence 128.
     std::vector<std::uint8_t> input{0xFF, 0xD8};
     const auto segment = [&input](std::uint8_t marker, std::vector<std::uint8_t> bytes) {

@@ -4,8 +4,23 @@
 #include <string.h>
 
 namespace Ui {
+    void makeGlyphSheet(GlyphSheet& rSheet, void* pImage, u16 width, u16 height) {
+        memset(&rSheet, 0, sizeof(rSheet));
+        SiteTexture& rSite = rSheet.site;
+        rSite.mImage = pImage;
+        rSite.mWidth = width;
+        rSite.mHeight = height;
+        rSite.mWrapS = NEBULA_WRAP_CLAMP;
+        rSite.mWrapT = NEBULA_WRAP_CLAMP;
+        rSite.mMinFilter = NEBULA_FILTER_LINEAR;
+        rSite.mMagFilter = NEBULA_FILTER_LINEAR;
+        rSite.mSampler = nebula_sampler_from_codes(rSite.mWrapS, rSite.mWrapT, rSite.mMinFilter, rSite.mMagFilter, rSite.mMaxAniso,
+                                                   rSite.mMinLod, rSite.mMaxLod, rSite.mLodBias);
+        rSheet.generation = 0xFFFFFFFFu;
+    }
+
     namespace detail {
-        ResFontBase::ResFontBase() : mResource(nullptr), mFile(nullptr), mSheets(nullptr), mMissingBeyondNum(0) {
+        ResFontBase::ResFontBase() : mResource(nullptr), mFile(nullptr), mSheets(nullptr), mFit(), mMissingBeyondNum(0) {
             mTables.pSheets = nullptr;
             mTables.sheetNum = 0;
             mTables.pGlyphs = nullptr;
@@ -33,7 +48,18 @@ namespace Ui {
             mTables.pRanges = reinterpret_cast< FontCodeRange* >(pBase + pFile->ranges);
             mTables.rangeNum = pFile->rangeNum;
             mTables.pCodeGlyphs = reinterpret_cast< GlyphIndex* >(pBase + pFile->codeGlyphs);
+            mFit = OutlineFit();
+            mIcons = nullptr;
             MakeSheets();
+        }
+
+        bool ResFontBase::DrawFrom(const OutlineFace& rFace) {
+            OutlineFit fit = {};
+            if (mFile == nullptr || !fit.measure(*this, rFace)) {
+                return false;
+            }
+            mFit = fit;
+            return true;
         }
 
         void ResFontBase::SetTables(const Tables& rTables) {
@@ -41,24 +67,12 @@ namespace Ui {
             MakeSheets();
         }
 
-        // Each sheet's sampler, decided here once: clamped, linear at both sizes, its one level.
+        // Each sheet's sampler, decided here once.
         void ResFontBase::MakeSheets() {
             delete[] mSheets;
             mSheets = new GlyphSheet[mTables.sheetNum != 0 ? mTables.sheetNum : 1];
             for (u32 i = 0; i < mTables.sheetNum; i++) {
-                GlyphSheet& rSheet = mSheets[i];
-                memset(&rSheet, 0, sizeof(rSheet));
-                SiteTexture& rSite = rSheet.site;
-                rSite.mImage = mTables.pSheets + i * mFile->sheetSize;
-                rSite.mWidth = mFile->sheetWidth;
-                rSite.mHeight = mFile->sheetHeight;
-                rSite.mWrapS = NEBULA_WRAP_CLAMP;
-                rSite.mWrapT = NEBULA_WRAP_CLAMP;
-                rSite.mMinFilter = NEBULA_FILTER_LINEAR;
-                rSite.mMagFilter = NEBULA_FILTER_LINEAR;
-                rSite.mSampler = nebula_sampler_from_codes(rSite.mWrapS, rSite.mWrapT, rSite.mMinFilter, rSite.mMagFilter,
-                                                           rSite.mMaxAniso, rSite.mMinLod, rSite.mMaxLod, rSite.mLodBias);
-                rSheet.generation = 0xFFFFFFFFu;
+                makeGlyphSheet(mSheets[i], mTables.pSheets + i * mFile->sheetSize, mFile->sheetWidth, mFile->sheetHeight);
             }
         }
 
@@ -66,6 +80,8 @@ namespace Ui {
             void* pUserData = mResource;
             mResource = nullptr;
             mFile = nullptr;
+            mFit = OutlineFit();
+            mIcons = nullptr;
             mTables.pSheets = nullptr;
             mTables.sheetNum = 0;
             mTables.pGlyphs = nullptr;
@@ -147,20 +163,31 @@ namespace Ui {
             mFile->linefeed = static_cast< s16 >(linefeed);
         }
 
-        int ResFontBase::GetCharWidth(CharCode c) const {
+        f32 ResFontBase::GetCharWidth(CharCode c) const {
             return GetCharWidths(c).charWidth;
         }
 
-        const CharWidths ResFontBase::GetCharWidths(CharCode c) const {
+        const GlyphWidths ResFontBase::GetCharWidths(CharCode c) const {
+            GlyphWidths widths;
+            if (mFit.widths(c, &widths)) {
+                return widths;
+            }
             return GetCharWidthsFromIndex(GetGlyphIndex(c));
         }
 
+        f32 ResFontBase::GetKerning(CharCode left, CharCode right) const {
+            return mFit.kern(left, right);
+        }
+
         void ResFontBase::GetGlyph(Glyph* pGlyph, CharCode ch) const {
+            if (mFit.glyph(ch, static_cast< f32 >(mFile->baselinePos), pGlyph)) {
+                return;
+            }
             GetGlyphFromIndex(pGlyph, GetGlyphIndex(ch));
         }
 
         bool ResFontBase::HasGlyph(CharCode c) const {
-            return FindGlyphIndex(c) != cNoGlyph;
+            return FindGlyphIndex(c) != cNoGlyph || (mFit.face != nullptr && mFit.face->find(c, nullptr) != nullptr);
         }
 
         FontEncoding ResFontBase::GetEncoding() const {
@@ -327,6 +354,11 @@ namespace Ui {
             pGlyph->scale = 1.0f;
             pGlyph->lift = 0.0f;
             pGlyph->fieldRange = mFile->fieldRange;
+            pGlyph->grow = 0.0f;
+            pGlyph->ring = 0.0f;
+            pGlyph->top = Color8();
+            pGlyph->bottom = Color8();
+            pGlyph->pIcon = mIcons != nullptr && index >= mIconFirst && index < mTables.glyphNum ? &mIcons[index - mIconFirst] : nullptr;
         }
     };  // namespace detail
 }  // namespace Ui

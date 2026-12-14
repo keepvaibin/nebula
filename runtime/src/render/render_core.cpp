@@ -2201,6 +2201,7 @@ void RenderCore::report_movie_stats() {
 void RenderCore::begin_walk_frame(ListEntry& entry) {
     const RenderConfig render = get_render_config();
     enhanced_lighting_ = render.enhanced_lighting;
+    effects_lit_ = lights_effects(render);
     pixel_lit_ = lights_at_pixel(render);
     curved_refine_ = render.curved_surfaces;
     // G10.15: the renderer's last choice (dynamic_resolution.h: 0 in a run of fixed steps unless a test's switch walks it).

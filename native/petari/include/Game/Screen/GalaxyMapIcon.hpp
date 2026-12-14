@@ -29,6 +29,8 @@ public:
     bool isBlink(int) const;
     bool isNewOnDiscoverMode() const;
     bool isPointing() const;
+    bool isShown() const;              // on the map now, with a size
+    void offerToMenuFocus() const;     // a place the D-pad and stick can move to this frame
     void syncStatus();
 
     ButtonPaneController* mButtonPaneController;

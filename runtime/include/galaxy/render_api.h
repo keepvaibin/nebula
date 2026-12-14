@@ -251,6 +251,7 @@ struct NativeSettingsViewRow {
     bool held = false;        // a mod picked up to move
     bool shared = false;      // shown red: a binding with an input another control is bound to as well (both act
                               // together), or a mod on the MODS page's lists with errors
+    bool changed = false;     // the player changed it and has not applied it
     unsigned slider_steps = 0u;  // a setting along a range: its steps, and the one it is at
     unsigned slider_at = 0u;
 };
@@ -270,7 +271,8 @@ enum class NativeSettingsStatus : unsigned {
     LanguageRestart,  // the new language applies at the next start
     ModsRestart,      // the mod changes apply at the next start
     GpuRestart,       // the new graphics card applies at the next start
-    Leave,            // leaving with changes not applied: apply or discard them first
+    Leave,            // leaving with changes not applied: apply or discard them first? status_number: how many, its page
+                      // of the list << 16, the list's pages << 24; long_text: the page (ui/settings_diff.h changes_text)
     ModsRestartAsk,   // mod changes applied: restart now? (yes: Apply, later: Close)
     JoyCon,           // Pair Joy-Con: status_number has the halves (kJoyCon* bits); Close leaves
     DiagnosticsAsk,   // restart and record a diagnostics run? (yes: Apply, no: Close)

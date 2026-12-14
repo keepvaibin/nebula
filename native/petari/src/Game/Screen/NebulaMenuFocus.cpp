@@ -4,6 +4,7 @@
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Screen/MenuFocusSearch.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include <Game/Ui/Pane.hpp>
@@ -102,63 +103,49 @@ namespace {
         *pY = direction == NebulaMenuFocus::Direction_Up ? 1.0f : direction == NebulaMenuFocus::Direction_Down ? -1.0f : 0.0f;
     }
 
+    // The places' centres, for the search: those of sEntries with one (its index beside it).
+    MR::GrowBuffer< Vec2f > sPlaces;
+    MR::GrowBuffer< s32 > sPlaceEntry;
+
+    s32 collectPlaces(const Entry* pFrom, s32* pFromPlace) {
+        Vec2f* const pPlaces = sPlaces.room(sEntryCount);
+        s32* const pPlaceEntry = sPlaceEntry.room(sEntryCount);
+        s32 count = 0;
+        *pFromPlace = -1;
+        for (s32 i = 0; i < sEntryCount; i++) {
+            if (!getCentre(sEntries[i], &pPlaces[count])) {
+                continue;
+            }
+            if (&sEntries[i] == pFrom) {
+                *pFromPlace = count;
+            }
+            pPlaceEntry[count++] = i;
+        }
+        return count;
+    }
+
     // With nothing highlighted: the button under the pointer, else the place farthest in the pressed direction.
     const Entry* findStart(Direction direction) {
-        f32 dx, dy;
-        toVector(direction, &dx, &dy);
-        const Entry* pBest = nullptr;
-        f32 bestAlong = 0.0f;
-        f32 bestAcross = 0.0f;
         for (s32 i = 0; i < sEntryCount; i++) {
             if (sEntries[i].mButton != nullptr && sEntries[i].mButton->isPointing()) {
                 return &sEntries[i];
             }
         }
-        for (s32 i = 0; i < sEntryCount; i++) {
-            Vec2f centre;
-            if (!getCentre(sEntries[i], &centre)) {
-                continue;
-            }
-            const f32 along = centre.x * dx + centre.y * dy;
-            const f32 across = absolute(centre.x * dy - centre.y * dx);
-            if (pBest == nullptr || along > bestAlong + 1.0f || (along > bestAlong - 1.0f && across < bestAcross)) {
-                pBest = &sEntries[i];
-                bestAlong = along;
-                bestAcross = across;
-            }
-        }
-        return pBest;
-    }
-
-    // The nearest place in the pressed direction: distance along it plus twice the distance across it, so one
-    // straight ahead wins over a closer one off to the side. None ahead: the highlight stays.
-    const Entry* findNext(const Entry& rFrom, Direction direction) {
-        Vec2f from;
-        if (!getCentre(rFrom, &from)) {
-            return &rFrom;
-        }
         f32 dx, dy;
         toVector(direction, &dx, &dy);
-        const Entry* pBest = &rFrom;
-        f32 bestScore = 0.0f;
-        for (s32 i = 0; i < sEntryCount; i++) {
-            Vec2f centre;
-            if (&sEntries[i] == &rFrom || !getCentre(sEntries[i], &centre)) {
-                continue;
-            }
-            const f32 x = centre.x - from.x;
-            const f32 y = centre.y - from.y;
-            const f32 along = x * dx + y * dy;
-            if (along <= 1.0f) {
-                continue;
-            }
-            const f32 score = along + 2.0f * absolute(x * dy - y * dx);
-            if (pBest == &rFrom || score < bestScore) {
-                pBest = &sEntries[i];
-                bestScore = score;
-            }
-        }
-        return pBest;
+        s32 from;
+        const s32 count = collectPlaces(nullptr, &from);
+        const s32 found = MenuFocusSearch::start(&sPlaces[0], count, dx, dy);
+        return found < 0 ? nullptr : &sEntries[sPlaceEntry[found]];
+    }
+
+    // The nearest place in the pressed direction. None ahead: the highlight stays.
+    const Entry* findNext(const Entry& rFrom, Direction direction) {
+        f32 dx, dy;
+        toVector(direction, &dx, &dy);
+        s32 from;
+        const s32 count = collectPlaces(&rFrom, &from);
+        return from < 0 ? &rFrom : &sEntries[sPlaceEntry[MenuFocusSearch::next(&sPlaces[0], count, from, dx, dy)]];
     }
 
     void addOffered(const Entry& rEntry) {
@@ -333,6 +320,12 @@ namespace NebulaMenuFocus {
 
     void setFocus(const ButtonPaneController* pButton) {
         sFocus = pButton;
+        sActive = true;
+        sPointerAnchor = *MR::getStarPointerScreenPosition(PLAYER_1);
+    }
+
+    void setTargetFocus(const void* pKey) {
+        sFocus = pKey;
         sActive = true;
         sPointerAnchor = *MR::getStarPointerScreenPosition(PLAYER_1);
     }

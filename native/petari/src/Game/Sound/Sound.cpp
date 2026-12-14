@@ -55,6 +55,7 @@ void SoundControls::mixOutAll(const SoundParams& inParams, SoundParams* outParam
     outParams->mPitch = mMove.mParams.mPitch * (inParams.mPitch * mProperty.mPitch);
     outParams->mPan = (inParams.mPan + mMove.mParams.mPan) - 0.5f;
     outParams->mDolby = inParams.mDolby + mMove.mParams.mDolby;
+    outParams->mPlace = inParams.mPlace;
 }
 
 Sound::Sound() : mParams() {

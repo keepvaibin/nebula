@@ -244,6 +244,13 @@ if ($rowsModule) {
     Copy-Item -LiteralPath $placementFacts -Destination $assetLuma
 }
 
+# The fonts that draw the game's text in its 14 languages (GameFiles.textFonts unpacks them), made on this machine from the
+# table of texts, with their own license beside the others below.
+$assetFonts = Join-Path $Work "assets/fonts"
+New-Item -ItemType Directory -Force $assetFonts | Out-Null
+& cargo run --release --locked --manifest-path "$root/Cargo.toml" -p nebula-import --bin nebula-import -- text-fonts "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" --output "$assetFonts/nebula-fonts.pak"
+if ($LASTEXITCODE) { throw "The fonts of the game's text could not be made" }
+
 # The mods that come with the game (GameFiles.shippedMods unpacks them, the game installs them).
 $assetMods = Join-Path $Work "assets/mods"
 if (Test-Path -LiteralPath $assetMods) { Remove-Item -Recurse -Force -LiteralPath $assetMods }
@@ -275,6 +282,7 @@ $texts = [ordered]@{
     "volk.txt" = @("$Deps/volk-vulkan-sdk-1.4.350.1/LICENSE.md")
     "VulkanMemoryAllocator.txt" = @("$Deps/VulkanMemoryAllocator-v3.4.0/LICENSE.txt")
     "libadrenotools.txt" = @("$Deps/libadrenotools-8fae8ce/LICENSE", "$Deps/libadrenotools-8fae8ce/lib/linkernsbypass/LICENSE")
+    "NebulaText-OFL.txt" = @("$root/assets/fonts/nebula-text/OFL.txt")
     "rust-dependencies-android.txt" = @("$root/docs/licenses/rust-dependencies-android.txt")
     "libarchive.txt" = @("$root/third_party/archive/libarchive/COPYING")
     "xz.txt" = @("$root/third_party/archive/xz/COPYING.0BSD")

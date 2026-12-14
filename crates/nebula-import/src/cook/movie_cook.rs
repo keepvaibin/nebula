@@ -2,7 +2,7 @@
 //! video beside it (WebM or IVF) and, if it has sound, a WAV, FLAC or Ogg Vorbis file. The cook writes
 //! `Luma/<id>/<name>.nmov`, the game's cooked movie (thp.rs's NMOV) with codec 1 (AV1, the run time decodes it with
 //! dav1d): each frame's video one temporal unit, the first a key frame carrying the sequence header; the sound as the
-//! game's movie records (stereo PCM16 at 32 kHz, a frame's share with each frame). With `replace`, the same file takes
+//! game's movie records (stereo PCM16 at 48 kHz, or 96 kHz from a file above 48 kHz, a frame's share with each frame). With `replace`, the same file takes
 //! a game movie's place (`MovieData/<name>.thp`). Subtitles go beside it as `<name>.subs` (a table: text key, from,
 //! to, in seconds).
 //!
@@ -11,7 +11,7 @@
 //!
 //! NMOV's header as the game reads it (little-endian, thp.rs): 0 `NMOV`, 4 frames, 8 frame rate (f32), 12 largest frame,
 //! 16 the frame table's offset, 20 width, 24 height, 28 audio tracks, 32 shape (f32, width / height), 0x24 codec (1 AV1),
-//! 0x28 colour (0 BT.601 full range, 1 BT.709 limited), 0x2C flags (1 loops, 2 may be skipped), 0x30 the sound's rate
+//! 0x28 colour (0 BT.601 full range, 1 BT.709 limited, 2 HDR10: BT.2020 limited through PQ, 10 bits), 0x2C flags (1 loops, 2 may be skipped), 0x30 the sound's rate
 //! (Hz, 0 with no sound), zeros to 0x40.
 
 use super::particle_json::{as_f32, at_key, missing, object, only, text};
@@ -19,12 +19,15 @@ use super::refuse::refuse;
 use anyhow::Result;
 use serde_json::Value;
 
-pub const MOST_WIDTH: u32 = 1920;
-pub const MOST_PIXELS: u64 = 1920 * 1080;
-pub const MOST_RATE: f64 = 60.0;
+/// A movie's longest side and its most pixels: 4K, as a television or a cinema has it, either way up.
+pub const MOST_SIDE: u32 = 4096;
+pub const MOST_PIXELS: u64 = 4096 * 2160;
+pub const MOST_RATE: f64 = 120.0;
 /// A movie's longest: an hour.
 pub const MOST_SECONDS: f64 = 3600.0;
-const AUDIO_RATE: u32 = 32_000;
+/// The sound's two rates: the second for a file above the first.
+const AUDIO_RATE: u32 = 48_000;
+const HIGH_AUDIO_RATE: u32 = 96_000;
 const PARTS: [&str; 6] = ["file", "audio", "replace", "loop", "skip", "subtitles"];
 
 /// What `cook.movie` says of a movie.
@@ -317,6 +320,8 @@ struct Sequence {
     height: u32,
     high_bitdepth: bool,
     mono: bool,
+    primaries: u64,
+    transfer: u64,
     matrix: u64,
     full_range: bool,
 }
@@ -399,7 +404,7 @@ fn sequence_header(b: &[u8]) -> Option<Sequence> {
         matrix = r.f(8)?;
     }
     let full_range = if primaries == 1 && transfer == 13 && matrix == 0 { true } else { r.f(1)? == 1 };
-    Some(Sequence { profile, reduced, width, height, high_bitdepth, mono, matrix, full_range })
+    Some(Sequence { profile, reduced, width, height, high_bitdepth, mono, primaries, transfer, matrix, full_range })
 }
 
 /// Whether a frame (or frame header) OBU starts a key frame that is shown, read as far as its type.
@@ -471,16 +476,21 @@ fn check_video(v: &mut Video, file: &str) -> Result<(Sequence, u32)> {
         v.frames[i] = kept;
     }
     let (s, _) = sequence.ok_or_else(|| bad(file, "no sequence header"))?;
-    if s.profile != 0 || s.high_bitdepth || s.mono {
-        let what = format!("profile {}, {} bits{}", s.profile, if s.high_bitdepth { "10 or 12" } else { "8" }, if s.mono { ", grey" } else { "" });
+    if s.profile != 0 || s.mono {
+        let what = format!("profile {}, {} bits{}", s.profile, if s.high_bitdepth { if s.profile == 2 { "10 or 12" } else { "10" } } else { "8" }, if s.mono { ", grey" } else { "" });
         return Err(refuse("Cook.Movie.Form", &[("uri", file.to_string()), ("found", what)]));
     }
-    // 1: BT.709 limited (or unspecified, limited); 0: BT.601 full (or unspecified, full).
+    // 2: HDR10 (BT.2020 through PQ, which eight bits would band: ten only); 1: BT.709 limited (or unspecified,
+    // limited); 0: BT.601 full (or unspecified, full).
+    const PQ: u64 = 16;
+    const HLG: u64 = 18;
     let colour = match (s.matrix, s.full_range) {
-        (1 | 2, false) => 1,
-        (5 | 6 | 2, true) => 0,
+        (9, false) if s.primaries == 9 && s.transfer == PQ && s.high_bitdepth => 2,
+        (1 | 2, false) if s.transfer != PQ && s.transfer != HLG => 1,
+        (5 | 6 | 2, true) if s.transfer != PQ && s.transfer != HLG => 0,
         (m, full) => {
-            let what = format!("matrix {m}, {} range", if full { "full" } else { "limited" });
+            let bits = if s.high_bitdepth { 10 } else { 8 };
+            let what = format!("primaries {}, transfer {}, matrix {m}, {} range, {bits} bits", s.primaries, s.transfer, if full { "full" } else { "limited" });
             return Err(refuse("Cook.Movie.Colour", &[("uri", file.to_string()), ("found", what)]));
         }
     };
@@ -489,8 +499,13 @@ fn check_video(v: &mut Video, file: &str) -> Result<(Sequence, u32)> {
 
 // ---- sound
 
-/// The sound as the game's movie records: stereo, 32 kHz, PCM16, interleaved.
-fn sound(bytes: &[u8], file: &str) -> Result<Vec<i16>> {
+/// The sound as the game's movie records: stereo, PCM16, interleaved, and its rate.
+struct Sound {
+    samples: Vec<i16>,
+    rate: u32,
+}
+
+fn sound(bytes: &[u8], file: &str) -> Result<Sound> {
     let pcm = super::sound_effect::decode(bytes, file)?;
     if pcm.channels == 0 || pcm.channels > 2 {
         return Err(refuse("Cook.Sound.Channels", &[("uri", file.to_string()), ("count", pcm.channels.to_string()), ("max", "2".into())]));
@@ -506,13 +521,15 @@ fn sound(bytes: &[u8], file: &str) -> Result<Vec<i16>> {
     if pcm.samples.iter().any(|s| !s.is_finite()) {
         return Err(refuse("Cook.Sound.NotANumber", &[("uri", file.to_string())]));
     }
-    let (samples, _) = super::sound_effect::resample_at(&pcm, None, AUDIO_RATE);
+    let rate = if pcm.rate > AUDIO_RATE { HIGH_AUDIO_RATE } else { AUDIO_RATE };
+    let (samples, _) = super::sound_effect::resample_at(&pcm, None, rate);
     let round = |s: f32| (s * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
-    Ok(if pcm.channels == 1 { samples.iter().flat_map(|&s| [round(s), round(s)]).collect() } else { samples.iter().map(|&s| round(s)).collect() })
+    let samples = if pcm.channels == 1 { samples.iter().flat_map(|&s| [round(s), round(s)]).collect() } else { samples.iter().map(|&s| round(s)).collect() };
+    Ok(Sound { samples, rate })
 }
 
 /// The NMOV file: each frame's video and its share of the sound.
-fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32, audio: Option<&[i16]>) -> Result<Vec<u8>> {
+fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32, audio: Option<&Sound>) -> Result<Vec<u8>> {
     let mut out = super::thp::Writer::new(frames.len(), frames.iter().map(|f| f.len() + super::thp::FRAME_ALIGN).sum());
     for (i, video) in frames.iter().enumerate() {
         // Frame i's sound: from its start to the next one's, in stereo samples; past the sound, silence.
@@ -520,12 +537,12 @@ fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32
             out.frame(video, 0, 0)?;
             continue;
         };
-        let at = |k: usize| ((k as f64) * f64::from(AUDIO_RATE) / rate).round() as usize;
+        let at = |k: usize| ((k as f64) * f64::from(a.rate) / rate).round() as usize;
         let (from, to) = (at(i), at(i + 1));
         let room = out.frame(video, 4 + (to - from) * 4, 1)?;
         room[..4].copy_from_slice(&((to - from) as u32).to_le_bytes());
         for (j, target) in room[4..].chunks_exact_mut(2).enumerate() {
-            target.copy_from_slice(&a.get(from * 2 + j).copied().unwrap_or(0).to_le_bytes());
+            target.copy_from_slice(&a.samples.get(from * 2 + j).copied().unwrap_or(0).to_le_bytes());
         }
     }
     out.finish(&super::thp::Header {
@@ -537,7 +554,7 @@ fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32
         codec: 1,
         colour,
         flags,
-        audio_rate: if audio.is_some() { AUDIO_RATE } else { 0 },
+        audio_rate: audio.map_or(0, |a| a.rate),
     })
 }
 
@@ -615,7 +632,7 @@ pub fn cook(json: &[u8], around: &Around) -> Result<(Vec<(Made, Vec<u8>)>, Movie
     }
     let (sequence, colour) = check_video(&mut video, file)?;
     let (width, height) = (sequence.width, sequence.height);
-    if width > MOST_WIDTH.max(1080) || height > MOST_WIDTH || u64::from(width) * u64::from(height) > MOST_PIXELS {
+    if width.max(height) > MOST_SIDE || u64::from(width) * u64::from(height) > MOST_PIXELS {
         return Err(refuse("Cook.Movie.Size", &[("uri", file.to_string()), ("width", width.to_string()), ("height", height.to_string())]));
     }
     if let Some((w, h)) = video.size {
@@ -651,14 +668,14 @@ pub fn cook(json: &[u8], around: &Around) -> Result<(Vec<(Made, Vec<u8>)>, Movie
             subtitle_rows.push(serde_json::json!({"text": key, "from": from, "to": to}));
         }
     }
-    let out = nmov(&video.frames, video.rate, (width, height), colour, flags, sound_samples.as_deref())?;
+    let out = nmov(&video.frames, video.rate, (width, height), colour, flags, sound_samples.as_ref())?;
     let facts = MovieFacts {
         frames: video.frames.len() as u32,
         width,
         height,
         rate: video.rate as f32,
         seconds: seconds as f32,
-        audio_seconds: sound_samples.as_ref().map_or(0.0, |s| s.len() as f32 / 2.0 / AUDIO_RATE as f32),
+        audio_seconds: sound_samples.as_ref().map_or(0.0, |s| s.samples.len() as f32 / 2.0 / s.rate as f32),
         colour,
         subtitles: subtitle_rows.len() as u32,
         replaces: replaces.clone(),

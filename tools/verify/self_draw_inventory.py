@@ -21,7 +21,7 @@ CLASSES = [
         "MapObj/AstroDomeOrbit", "MapObj/ClipAreaDropLaser", "MapObj/GCaptureRibbon", "MapObj/SnowFloor",
         "MapObj/SnowFloorTile", "MapObj/SpiderThread", "MapObj/SpinDriverPathDrawer", "MapObj/TrampleStar",
         "MapObj/WarpPod", "MapObj/WhirlPool", "Player/MarioShadow", "Ride/BigBubble", "Ride/Creeper", "Ride/PlantStalk",
-        "Ride/SpaceCocoon", "Ride/SwingRope", "Ride/Trapeze", "Screen/StarPointerBlur", "Util/FootPrint",
+        "Ride/SpaceCocoon", "Ride/SwingRope", "Ride/Trapeze", "Screen/StarPointerBlur", "Screen/WipeRing", "Util/FootPrint",
     ]),
     ("kept mesh", "a mesh written once and drawn by id (FRAME-MODEL 2.12)", ["P-195"], [
         "Map/OceanRingDrawer", "Map/OceanRingPipeInside", "Map/OceanRingPipeOutside", "Map/OceanSphere", "Map/WaterRoad",

@@ -392,11 +392,31 @@ namespace Ui {
         }
     }
 
+    void Layout::ScaleBranch(const Order& rOrder, u32 place, f32 scale, f32 x, f32 y) {
+        for (u32 i = place; i < rOrder.mEnd[place];) {
+            Pane* const pPane = rOrder.mPanes[i];
+            if (!pPane->IsVisible()) {
+                i = rOrder.mEnd[i];
+                continue;
+            }
+            Mtx34f& rScreen = pPane->mGlbMtx;
+            for (s32 col = 0; col < 4; col++) {
+                rScreen.mMtx[0][col] *= scale;
+                rScreen.mMtx[1][col] *= scale;
+            }
+            rScreen.mMtx[0][3] += x * (1.0f - scale);
+            rScreen.mMtx[1][3] += y * (1.0f - scale);
+            i++;
+        }
+    }
+
     // An anchor applies to a pane drawn this pass (it and every ancestor visible), the sizes of the backings and
     // cinema bars to one on a wide canvas whatever it shows.
     void Layout::ApplyAnchors(const Order& rOrder) {
         const Canvas& rCanvas = mCanvas;
-        const bool enlarged = rCanvas.mHorizontalDelta != 0.0f || rCanvas.mVerticalDelta != 0.0f;
+        const HudFrame::Edges& rEdges = rCanvas.mEdges;
+        const bool enlarged = rCanvas.mHorizontalDelta != 0.0f || rCanvas.mVerticalDelta != 0.0f || rEdges.mLeft != 0.0f || rEdges.mRight != 0.0f ||
+                              rEdges.mTop != 0.0f || rEdges.mBottom != 0.0f || rEdges.mScale != 1.0f;
         for (u32 n = 0; n < mAnchorNum; n++) {
             const Anchor& rAnchor = mpAnchors[n];
             Pane* const pPane = rAnchor.mpPane;
@@ -495,14 +515,23 @@ namespace Ui {
                 pPane->mHasDrawSize = true;
             }
         }
-        f32 x = (rAnchor.mFit & AnchorLeft) ? -deltaX : (rAnchor.mFit & AnchorRight) ? deltaX : 0.0f;
+        const HudFrame::Edges& rEdges = rCanvas.mEdges;
+        f32 x = (rAnchor.mFit & AnchorLeft) ? -rEdges.mLeft : (rAnchor.mFit & AnchorRight) ? rEdges.mRight : 0.0f;
         // A pane the game slides off the 16:9 canvas (local x reaching mWidth) must leave the wider one too.
         if (rAnchor.mFit & AnchorSlide) {
             x += pPane->mTranslate.x * deltaX / rAnchor.mWidth;
         }
-        const f32 y = (rAnchor.mFit & AnchorTop) ? rCanvas.mVerticalDelta : (rAnchor.mFit & AnchorBottom) ? -rCanvas.mVerticalDelta : 0.0f;
+        const f32 y = (rAnchor.mFit & AnchorTop) ? rEdges.mTop : (rAnchor.mFit & AnchorBottom) ? -rEdges.mBottom : 0.0f;
         if (x != 0.0f || y != 0.0f) {
             TranslateBranch(rOrder, place, x, y);
+        }
+        if ((rAnchor.mFit & AnchorHud) && rEdges.mScale != 1.0f) {
+            // About the corner it sits in, so it grows into the picture.
+            const f32 halfWidth = HudFrame::cAuthoredWidth * 0.5f;
+            const f32 halfHeight = HudFrame::cAuthoredHeight * 0.5f;
+            ScaleBranch(rOrder, place, rEdges.mScale,
+                        (rAnchor.mFit & AnchorLeft) ? -halfWidth - rEdges.mLeft : (rAnchor.mFit & AnchorRight) ? halfWidth + rEdges.mRight : 0.0f,
+                        (rAnchor.mFit & AnchorTop) ? halfHeight + rEdges.mTop : (rAnchor.mFit & AnchorBottom) ? -halfHeight - rEdges.mBottom : 0.0f);
         }
     }
 

@@ -3,6 +3,7 @@
 #include <nebula_geometry.hpp>
 #include "Game/Particle/EmitterDynamics.hpp"
 #include "Game/Particle/EmitterCallBack.hpp"
+#include "Game/Particle/ParticleLighting.hpp"
 #include "Game/Particle/ParticleList.hpp"
 #include "Game/Particle/ParticleMath.hpp"
 #include "Game/Particle/ParticleRandom.hpp"
@@ -288,6 +289,7 @@ public:
     u32 mDrawSlot;  // names its draws from frame to frame
     u32 mEffectName;  // its effect's name for its draws (MotionSignal::emitterName), set when it is made
     u32 mMotionEpoch;  // counts the pooled emitter's effects (MotionSignal)
+    ParticleLight mLight;  // what its particles are made of and the light where it is
     // The workers' pass (G3.5): the calc it was handed to (the manager's count), the next emitter of its resource's
     // bucket, and its calc's answer.
     u32 mWorkerStamp;

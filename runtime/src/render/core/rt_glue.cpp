@@ -14,11 +14,13 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
+#include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_records.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_sphere.h"
 #include "render/core/rt_walk.h"
+#include "render/core/traced_shapes.h"
 #include "rt_game_bridge.h"
 
 #include <algorithm>
@@ -2859,15 +2861,16 @@ bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
 // ray never met them, and a glass floor or a lake showed Rosalina without her bubble (RTQA-024), a torch without its
 // flame. Each particle of the scene camera's particle draws: its place in the eye's space, its half side (as the lamps
 // take it: rt_effect_lamps), its prm and env colours, its colour mode, whether it adds (the raster's blend: one
-// to the destination), and its map. A ray sees it as a square facing the ray. The frame keeps the
-// kRtSpritesMost that look largest from the eye (half side over the way to it).
+// to the destination), its map, and the light its draw gives it (rt_particles.h), all at the picture's own time between
+// its two game frames. A ray sees it as a square facing the ray, and finds it through the particles' structure
+// (rt_pose_pass.h ParticleQuads), so the frame holds every one the scene draws.
 // Its map and alpha as particle.hlsl takes them, from its params row (MaterialConstants row 21: y the alpha mode, z the
 // flags): a child particle reads map 1, not map 0 (flags 8); alpha mode 1 is prm's alpha alone, not the map's by it
 // (kRtSpriteAlphaPrm); a second map (flags 2, map 3) multiplies colour and alpha, its index in word 6's bits 12-31
 // (kRtSpriteHasMask). Map 0 alone, unmasked, Rosalina's bubble's sparkles mirrored as some 25 opaque rainbow squares.
-constexpr std::size_t kRtSpritesMost = 128u;
-constexpr std::uint32_t kRtSpriteWords = 8u, kRtSpriteAdds = 1u << 8u, kRtSpriteAlphaPrm = 1u << 9u, kRtSpriteHasMask = 1u << 10u;
-constexpr std::uint32_t kRtParticleParamsRow = 21u;
+constexpr std::uint32_t kRtSpriteWords = 12u, kRtSpriteAdds = 1u << 8u, kRtSpriteAlphaPrm = 1u << 9u, kRtSpriteHasMask = 1u << 10u;
+constexpr std::uint32_t kRtParticleParamsRow = 21u, kRtParticleSubstanceRow = 23u;
+static_assert(sizeof(core::RtWalk::MirrorSprite) == kRtSpriteWords * 4u);
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     rt_->frame_sprites.clear();
     if (list.instance_rows == nullptr || pass.scene_camera >= walk_cameras_.size()) {
@@ -2895,12 +2898,16 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             }
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
             std::uint32_t alpha_mode = 0u, flags = 0u;
+            core::RtSpriteLight light;
             if (item.constants < list.constants_count && list.constants != nullptr) {
                 const NebulaFrameConstants& constants = list.constants[item.constants];
                 if (constants.rows != nullptr && constants.vertex_rows + constants.pixel_rows > kRtParticleParamsRow) {
                     const float* const params = constants.rows[kRtParticleParamsRow];
                     alpha_mode = std::isfinite(params[1]) && params[1] > 0.0f ? static_cast<std::uint32_t>(params[1]) : 0u;
                     flags = std::isfinite(params[2]) && params[2] > 0.0f ? static_cast<std::uint32_t>(params[2]) : 0u;
+                }
+                if (constants.rows != nullptr && constants.vertex_rows + constants.pixel_rows >= kRtParticleSubstanceRow + 4u) {
+                    light = core::rt_sprite_light(constants.rows[kRtParticleSubstanceRow], eye.data());
                 }
             }
             // A map of the draw's table at `slot`, kRtNoMap where it binds none or a target.
@@ -2922,6 +2929,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             for (std::uint32_t k = 0; k < item.ring_count; ++k) {
                 NebulaParticleShape s;
                 std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
+                s = core::rt_particle_at(s, walk_.time.t);
                 float r = 0.0f;
                 switch (s.kind & 255u) {
                 case NEBULA_PARTICLE_WORLD:
@@ -2940,23 +2948,17 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 for (unsigned c = 0; c < 3u; ++c) {
                     at[c] = eye[c * 4u] * s.now[0] + eye[c * 4u + 1u] * s.now[1] + eye[c * 4u + 2u] * s.now[2] + eye[c * 4u + 3u];
                 }
-                const float way = std::sqrt(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]);
                 core::RtWalk::MirrorSprite sprite{};
-                sprite.score = r / std::max(way, 100.0f);
                 std::memcpy(&sprite.words[0], at, sizeof(at));
                 std::memcpy(&sprite.words[3], &r, sizeof(r));
                 sprite.words[4] = s.prm;
                 sprite.words[5] = s.env;
                 sprite.words[6] = (s.colour_mode & 255u) | look_bits;
                 sprite.words[7] = map;
+                std::copy_n(light.words, 4u, &sprite.words[8]);
                 rt_->frame_sprites.push_back(sprite);
             }
         }
-    }
-    if (rt_->frame_sprites.size() > kRtSpritesMost) {
-        std::nth_element(rt_->frame_sprites.begin(), rt_->frame_sprites.begin() + kRtSpritesMost, rt_->frame_sprites.end(),
-                         [](const core::RtWalk::MirrorSprite& a, const core::RtWalk::MirrorSprite& b) { return a.score > b.score; });
-        rt_->frame_sprites.resize(kRtSpritesMost);
     }
 }
 
@@ -3019,7 +3021,7 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
             const auto shape_of = [&](std::uint32_t k) {
                 NebulaParticleShape shape;
                 std::memcpy(&shape, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(shape));
-                return shape;
+                return core::rt_particle_at(shape, walk_.time.t);  // where the picture shows it
             };
             const auto face_of = [](const NebulaParticleShape& s, float& r) {
                 const auto length3 = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
@@ -4181,7 +4183,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 const std::uint32_t row = base + walk_block_rows_[item.block];
                 std::uint32_t words[core::kRtItemWords]{};
                 words[0] = item.block;
-                words[1] = kRtItemSurface | (program_lit(site.desc.pixel) ? kRtItemLit : 0u) |
+                // A mod's shape is lit as the world is: its program, which only the raster reads, sums no lights.
+                words[1] = kRtItemSurface | (program_lit(site.desc.pixel) || core::traced_shape(item) ? kRtItemLit : 0u) |
                            (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                            ((site.desc.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
                            (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
@@ -4293,7 +4296,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 if (census) {
                     // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
                     // its painted environment; lit where its program sums the lights.
-                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : prop_lit ? "code-drawn prop, lit" : site_prop ? "code-drawn prop" : "code-drawn solid";
+                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : prop_lit ? "code-drawn prop, lit"
+                                       : site_prop ? "code-drawn prop" : core::traced_shape(item) ? "a mod's shape" : "code-drawn solid";
                     if (words[17] != 0u) {
                         const std::uint32_t* const sea = seas.data() + std::size_t{words[17] - 1u} * kRtSeaWords;
                         float value[12];
@@ -5332,11 +5336,16 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
         }
         items.insert(items.end(), fogs.begin(), fogs.end());
     }
-    // The mirror sprites (rt_mirror_sprites): a head of four words (how many), then kRtSpriteWords each.
+    // The mirror sprites (rt_mirror_sprites): a head of four words (how many, the largest half side), then kRtSpriteWords
+    // each.
     if (!rt_->frame_sprites.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
         in.clip[3] = static_cast<std::uint32_t>(items.size() * 4u);
-        const std::uint32_t head[4] = {static_cast<std::uint32_t>(rt_->frame_sprites.size()), 0u, 0u, 0u};
+        std::uint32_t widest = 0u;  // a positive float's bits keep its order
+        for (const core::RtWalk::MirrorSprite& sprite : rt_->frame_sprites) {
+            widest = std::max(widest, sprite.words[3]);
+        }
+        const std::uint32_t head[4] = {static_cast<std::uint32_t>(rt_->frame_sprites.size()), widest, 0u, 0u};
         items.insert(items.end(), std::begin(head), std::end(head));
         for (const core::RtWalk::MirrorSprite& sprite : rt_->frame_sprites) {
             items.insert(items.end(), std::begin(sprite.words), std::end(sprite.words));

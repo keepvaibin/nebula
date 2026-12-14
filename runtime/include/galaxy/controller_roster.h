@@ -6,6 +6,7 @@
 // bindings are those of its scheme (controller family).
 
 #include "galaxy/input_bindings.h"
+#include "galaxy/pad_battery.h"
 
 #include <array>
 #include <cstddef>
@@ -29,6 +30,7 @@ struct ControllerInfo {
     bool gyro = true;
     bool touch = true;
     ButtonIconModel icons = ButtonIconModel::Standard;
+    PadBattery battery{};
 };
 
 // The keyboard and the phone's screen are the two slots at the top of the 32-bit range; a controller's slot counts up from 0.

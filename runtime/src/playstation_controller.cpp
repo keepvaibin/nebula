@@ -274,6 +274,17 @@ bool bluetooth_crc_valid(std::span<const std::uint8_t> report) noexcept {
     return report_crc(0xa1, report.first(kBluetoothReportBytes - 4)) == u32(&report[kBluetoothReportBytes - 4]);
 }
 
+PadBattery report_battery(Model model, Transport transport, std::span<const std::uint8_t> report) noexcept {
+    const bool dualsense = model != Model::DualShock4;
+    if (report.empty()) return {};
+    const bool bluetooth = transport == Transport::Bluetooth;
+    if (bluetooth && (report[0] == kReportState || report.size() < kBluetoothReportBytes)) return {};
+    const std::size_t base = !bluetooth ? 1u : dualsense ? 2u : 3u;
+    if (report.size() <= base) return {};
+    const std::span<const std::uint8_t> state = report.subspan(base);
+    return dualsense ? dualsense_battery(state) : dualshock4_battery(state);
+}
+
 bool decode_report(Model model, Transport transport, std::span<const std::uint8_t> r, const ImuCal& cal,
                    SensorClock& clock, switch_hid::DecodedState& out, const Capabilities& caps) noexcept {
     if (r.empty()) return false;

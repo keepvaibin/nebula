@@ -304,7 +304,7 @@ bool game_data_opens(const std::string& pak) {
     }
     // The releases the game plays (host_main.cpp open_pak).
     const std::string_view id = store.game_id();
-    return id == "RMGE01" || id == "RMGP01" || id == "RMGJ01";
+    return id == "RMGE01" || id == "RMGP01" || id == "RMGJ01" || id == "RMGK01";
 }
 
 bool ensure_game_data(int argc, char** argv) {

@@ -2151,6 +2151,24 @@ bool the_particles_are_placed_under_their_own_bit() {
         placed_with = particle_instances();
     }
     ok &= expect(placed_with == 1u, "the quads are one instance, under kMaskParticles alone, by the camera's view, as their item");
+    // A storm of them: every one is in the structure, none past the first 128 dropped.
+    ++world.frame_index;
+    walk.frame_sprites.assign(5000u, RtWalk::MirrorSprite{});
+    for (std::size_t n = 0; n < walk.frame_sprites.size(); ++n) {
+        const float at[4] = {static_cast<float>(n) * 3.0f, 0.0f, -5.0f, 1.0f};
+        std::memcpy(walk.frame_sprites[n].words, at, sizeof(at));
+    }
+    {
+        RtFrameInput in = world.input();
+        in.items = items;
+        for (int c = 0; c < 12; ++c) {
+            in.world_from_eye[c / 4][c % 4] = c % 5 == 0 ? 1.0f : 0.0f;
+        }
+        ok &= expect(walk.frame(in).particles == 5000u && walk.particle_quads().live() == 5000u, "every particle of a storm is in the structure");
+        const std::span<const float> points = walk.particle_quads().positions();
+        ok &= expect(points.size() >= 5000u * 18u && std::fabs(points[4999u * 18u + 3u] - points[4999u * 18u] - 2.0f * rt::kParticleReach) < 1e-2f,
+                     "the last has its own body, as wide as its square turned");
+    }
     ++world.frame_index;
     walk.frame_sprites.clear();
     walk.frame_particles_item = RtWalk::kNoParticlesItem;

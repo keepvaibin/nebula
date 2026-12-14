@@ -1,5 +1,6 @@
 #include "galaxy/portable.h"
 #include "galaxy/runtime_settings.h"
+#include "galaxy/render/colour_assist.h"
 #include "galaxy/atomic_file.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/input_bindings.h"
@@ -55,6 +56,9 @@ constexpr const char* kSoundSpaceNames[] = {"auto", "observatory", "underwater",
 constexpr const char* kButtonIconNames[] = {"auto", "game", "xbox", "nintendo", "playstation", "keyboard"};
 constexpr const char* kFocusLossNames[] = {"keep", "pause", "mute"};
 constexpr const char* kShowFpsNames[] = {"off", "fps", "fps_frame_time"};
+constexpr const char* kHudShapeNames[] = {"match", "16:9", "21:9"};
+constexpr const char* kBatterySignNames[] = {"off", "low", "always"};
+constexpr const char* kColourFilterNames[] = {"off", "protanopia", "deuteranopia", "tritanopia"};
 
 // The menu's range is 0 to 2; a file may name up to 4. A gain that is no number at all is its default again.
 constexpr NumberCodec Gain() noexcept { return Number(0.0f, 2.0f, 0.05f, 0.0f, 4.0f); }
@@ -165,6 +169,10 @@ static_assert(named_members(kDescribedMembers, "") == member_count<RuntimeSettin
               "RuntimeSettings has a member with no SETTING and no SETTING_EXEMPT(reason)");
 static_assert(named_members(kDescribedMembers, "audio.") == member_count<RuntimeAudioSettings>(),
               "RuntimeAudioSettings has a member with no SETTING and no SETTING_EXEMPT(reason)");
+static_assert(named_members(kDescribedMembers, "hud.") == member_count<HudSettings>(),
+              "HudSettings has a member with no SETTING and no SETTING_EXEMPT(reason)");
+static_assert(named_members(kDescribedMembers, "access.") == member_count<AccessSettings>(),
+              "AccessSettings has a member with no SETTING and no SETTING_EXEMPT(reason)");
 
 // Every value into its range; a gain that is no number is its default.
 RuntimeSettings sanitize_settings(RuntimeSettings settings) {
@@ -665,6 +673,9 @@ void publish_runtime_settings(const RuntimeSettings& settings) {
     }
     s_settings = sanitized;
     s_settings_lock.unlock();
+    render::g_colour_assist.store(render::colour_assist_word(static_cast<std::uint32_t>(sanitized.access.colour_filter),
+                                                             sanitized.access.colour_strength),
+                                  std::memory_order_relaxed);
 }
 }  // namespace
 

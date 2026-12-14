@@ -131,38 +131,54 @@ final class GameFiles {
      * log): a stage patch that gives arguments by name is then refused, and says so.
      */
     static File lumaFacts(Context context) {
-        final File folder = new File(context.getNoBackupFilesDir(), "luma");
-        final File facts = new File(folder, LUMA_FACTS);
+        return unpacked(context, "luma", LUMA_FACTS);
+    }
+
+    static final String TEXT_FONTS = "nebula-fonts.pak";
+
+    /**
+     * The fonts that draw the game's text (its assets' fonts folder), unpacked as lumaFacts is; the game takes them by
+     * --text-fonts. Null when the app has none: the fonts of the game's disc then draw its text.
+     */
+    static File textFonts(Context context) {
+        return unpacked(context, "fonts", TEXT_FONTS);
+    }
+
+    // The asset folder/name, copied into the app's private storage once for each install or update of the app. Null when
+    // the app has none or it could not be copied (said in the log).
+    private static File unpacked(Context context, String assets, String name) {
+        final File folder = new File(context.getNoBackupFilesDir(), assets);
+        final File whole = new File(folder, name);
         final File stamp = new File(folder, ".unpacked");
         try {
             final String version = String.valueOf(
                 context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime);
-            final String[] names = context.getAssets().list("luma");
-            if (names == null || !java.util.Arrays.asList(names).contains(LUMA_FACTS)) {
+            final String[] names = context.getAssets().list(assets);
+            if (names == null || !java.util.Arrays.asList(names).contains(name)) {
                 return null;
             }
-            if (facts.isFile() && stamp.isFile()
+            if (whole.isFile() && stamp.isFile()
                     && version.equals(new String(Files.readAllBytes(stamp.toPath()), StandardCharsets.UTF_8))) {
-                return facts;
+                return whole;
             }
             if (!folder.isDirectory() && !folder.mkdirs()) {
                 throw new IOException("could not make " + folder.getPath());
             }
-            final File part = new File(folder, LUMA_FACTS + ".part");
+            final File part = new File(folder, name + ".part");
             final byte[] buffer = new byte[1 << 16];
-            try (InputStream in = context.getAssets().open("luma/" + LUMA_FACTS);
+            try (InputStream in = context.getAssets().open(assets + "/" + name);
                  OutputStream out = new FileOutputStream(part)) {
                 for (int n; (n = in.read(buffer)) > 0; ) {
                     out.write(buffer, 0, n);
                 }
             }
-            if (!part.renameTo(facts)) {
-                throw new IOException("could not name " + LUMA_FACTS);
+            if (!part.renameTo(whole)) {
+                throw new IOException("could not name " + name);
             }
             Files.write(stamp.toPath(), version.getBytes(StandardCharsets.UTF_8));
-            return facts;
+            return whole;
         } catch (IOException | PackageManager.NameNotFoundException e) {
-            Log.e("GameFiles", "the game's placement facts were not unpacked: " + e);
+            Log.e("GameFiles", name + " was not unpacked: " + e);
             return null;
         }
     }

@@ -158,6 +158,55 @@ void export_with_a_change(int buttons) {
     expect(view().status != galaxy::render::NativeSettingsStatus::Pending, "and the change is undone");
 }
 
+// The rows the player changed are marked, on a page and in the mods' lists, and leaving with them lists each with its
+// value before and now, whatever page shows; staying keeps them, undoing takes the marks away.
+void changes_marked_and_listed() {
+    const auto marked = [] {
+        std::string rows;
+        for (const auto& r : view().rows) rows += r.changed ? r.label + "=" + r.value + ";" : std::string();
+        return rows;
+    };
+    NativeSettingsView v = view();
+    const unsigned mods = v.page;
+    expect(marked().empty(), "no mod is marked before a change");
+    const int helper = row_of(v, "Helper Mod");
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, helper);
+    galaxy::render::native_settings_input(NativeSettingsInput::MoveMod, 2 << 16);
+    expect(marked().rfind("Helper Mod", 0) == 0, "a mod turned on is marked in its list");
+    int audio = -1;
+    for (std::size_t i = 0; i < v.pages.size(); ++i) audio = v.pages[i] == "AUDIO" ? static_cast<int>(i) : audio;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, audio);
+    v = view();
+    expect(marked().empty(), "nothing on AUDIO is marked yet");
+    int row = -1;
+    for (std::size_t i = 0; i < v.rows.size() && row < 0; ++i) row = !v.rows[i].heading && v.rows[i].changes && v.rows[i].slider_steps > 1u ? static_cast<int>(i) : -1;
+    expect(row >= 0, "AUDIO has a level to change");
+    const std::string label = v.rows[static_cast<std::size_t>(row)].label;
+    const std::string before = v.rows[static_cast<std::size_t>(row)].value;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+    galaxy::render::native_settings_input(NativeSettingsInput::Change, v.rows[static_cast<std::size_t>(row)].slider_at == 0u ? 1 : -1);
+    v = view();
+    const std::string now = v.rows[static_cast<std::size_t>(row)].value;
+    expect(now != before && marked() == label + "=" + now + ";", "the level changed is the one row marked");
+    galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+    v = view();
+    expect(v.status == galaxy::render::NativeSettingsStatus::Leave && v.open, "leaving with changes asks");
+    expect((v.status_number & 0xffff) >= 2 && (v.status_number >> 16 & 0xff) == 0 && (v.status_number >> 24 & 0x7f) == 1,
+           "it counts them and their pages");
+    expect(v.long_text.find("0\t" + label + "\t" + before + "\t" + now) != std::string::npos, "it lists the level before and now");
+    expect(v.long_text.find("1\tHelper Mod\tOFF\tON") != std::string::npos, "it lists the mod turned on");
+    if (v.long_text.empty() || s_failures != 0) std::fprintf(stderr, "  listed: %s\n", v.long_text.c_str());
+    galaxy::render::native_settings_input(NativeSettingsInput::Change, 1);
+    expect(view().status_number == v.status_number, "one page turns to itself");
+    galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+    v = view();
+    expect(v.open && v.status != galaxy::render::NativeSettingsStatus::Leave && marked() == label + "=" + now + ";", "staying keeps the changes");
+    galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
+    expect(marked().empty(), "undoing takes the marks away");
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, static_cast<int>(mods));
+    expect(marked().empty() && view().page == mods, "in the mods' lists too");
+}
+
 // EXPORT AS MODPACK's members (MODQA-051): a .luma the start's check refused, or one that could not be read, is left
 // out and named; what is no .luma is counted; the rest goes in, in order.
 void export_choice() {
@@ -262,6 +311,7 @@ void profile_buttons() {
     expect(before > 3 && vanilla < before, "PROFILE moves on to Vanilla: the mods off");
     if (vanilla >= before) std::fprintf(stderr, "  on before %d, after %d\n", static_cast<int>(before), static_cast<int>(vanilla));
     export_with_a_change(row);
+    changes_marked_and_listed();
     for (int turn = 0; turn < 8 && on() != before; ++turn) next_profile();
     expect(on() == before, "and round again to the player's list");
     expect(view().status != galaxy::render::NativeSettingsStatus::ModsRestartAsk, "with no question left up");

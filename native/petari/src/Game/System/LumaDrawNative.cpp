@@ -2,8 +2,10 @@
 #include "Game/System/LumaModEnum.hpp"
 
 #include "Game/Render/FrameList.hpp"
+#include "Game/Render/TypedDraw.hpp"
 #include "Game/System/LumaHook.hpp"
 #include "Game/System/LumaModLog.hpp"
+#include "Game/System/LumaTracedMesh.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include <luma_draw_native.h>
 #include <luma_modlog.h>
@@ -24,7 +26,12 @@
 // game thread never waits for a call: the trampoline is counted as a call reading a hook list is (CodeHold), so a mod
 // taken out while its function runs keeps its library and memory until the call has returned (M-013).
 //
-// No cost with no mod: point() is one load while no function is set.
+// The shapes for the tracer (trace): registered meshes, each placed by the mod, given to the frame's list at WORLD_BEFORE
+// under the scene's camera. The host draws them in the pictures the tracer lights and leaves them out of every other
+// (NEBULA_ITEM_TRACED), as the frame tells the mod's function (LumaDrawNativeFrame::traced). A mesh the mod ends is freed
+// at once: the host keeps it until the last list naming it has gone.
+//
+// No cost with no mod: point() is one load while no function is set, and one more at WORLD_BEFORE while no shape is.
 
 namespace luma {
     namespace draw {
@@ -47,6 +54,27 @@ namespace luma {
                 const LumaServiceKernel* sKernel = nullptr;
                 Fn sFns[kMost];
                 u32 sSet = 0;  // slots in use
+
+                const u32 kTracedMost = LUMA_DRAW_NATIVE_TRACED_ALL_MOST;
+                const u32 cNotTracedCode = 544;  // Draw.Native.NotTraced {where}: luma.json does not ask for it
+                // The host grants it to a mod whose luma.json has "renderer": {"trace": true} (mod_consent.cpp).
+                const char* const cTraceGrant = "renderer.trace";
+
+                struct Traced {
+                    LumaHandle handle;  // 0: free
+                    const LumaMod* mod;
+                    u32 mesh;       // the renderer's
+                    u32 indices;
+                    u32 slot;       // its draws' name from frame to frame
+                    u32 generation; // moved on where it comes back into the scene: no motion from where it last stood
+                    bool placed;
+                    u32 facts;
+                    f32 matrix[3][4];
+                };
+                Traced sTraced[kTracedMost];
+                u32 sTracedLive = 0;
+                u32 sTriangles = 0;  // of every live shape
+                LumaHandle sNextTraced = 0;
 
                 void report(const LumaMod* pMod, const char* pWhere, u32 code, const char* pArg0) {
                     const char* args[1] = {pArg0};
@@ -193,10 +221,220 @@ namespace luma {
                     return LUMA_OK;
                 }
 
+                s32 limit(const LumaMod* pMod, const char* pWhere, u32 most) {
+                    char text[16];
+                    nebula_snprintf(text, sizeof(text), "%u", most);
+                    report(pMod, pWhere, 104u, text);
+                    return LUMA_E_LIMIT;
+                }
+
+                void endTraced(Traced& rTraced) {
+                    const NebulaHostServices* pHost = nebula_host();
+                    pHost->mesh_free(pHost->user, rTraced.mesh);
+                    sTriangles -= rTraced.indices / 3u;
+                    sTracedLive--;
+                    rTraced = Traced();
+                }
+
+                Traced* tracedOf(const LumaMod* pMod, LumaHandle handle) {
+                    for (u32 i = 0; handle != 0 && i < kTracedMost; i++) {
+                        if (sTraced[i].handle == handle) {
+                            return sTraced[i].mod == pMod ? &sTraced[i] : nullptr;
+                        }
+                    }
+                    return nullptr;
+                }
+
+                int32_t svcTrace(const LumaMod* pMod, const LumaDrawNativeMesh* pGiven, LumaDrawNativeTraced* pOut) {
+                    const char* const pWhere = "draw.native.trace";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    if (sKernel->granted(pMod, cTraceGrant) == 0) {
+                        report(pMod, pWhere, cNotTracedCode, nullptr);
+                        return LUMA_E_DENIED;
+                    }
+                    // The mod's struct, corners and indices through the kernel (M-029).
+                    LumaDrawNativeMesh mesh = {};
+                    uint32_t size = 0;
+                    if (pGiven == nullptr || luma_struct_size(sKernel, pMod, pGiven, &size) != LUMA_OK) {
+                        return badArgument(pMod, pWhere, "mesh");
+                    }
+                    if (size < sizeof(LumaDrawNativeMesh)) {
+                        char found[16];
+                        char expected[16];
+                        nebula_snprintf(found, sizeof(found), "%u", size);
+                        nebula_snprintf(expected, sizeof(expected), "%u", static_cast< u32 >(sizeof(LumaDrawNativeMesh)));
+                        const char* args[3] = {"LumaDrawNativeMesh", found, expected};
+                        sKernel->report(pMod, pWhere, 103u, args, 3);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (luma_struct_in(sKernel, pMod, pGiven, size, &mesh) != LUMA_OK) {
+                        return badArgument(pMod, pWhere, "mesh");
+                    }
+                    if (luma_out_ready(sKernel, pMod, pOut) != LUMA_OK) {
+                        return badArgument(pMod, pWhere, "out");
+                    }
+                    if (const char* const pWrong = tracedCountsWrong(mesh); pWrong != nullptr) {
+                        return badArgument(pMod, pWhere, pWrong);
+                    }
+                    u32 own = 0;
+                    Traced* pFree = nullptr;
+                    for (u32 i = 0; i < kTracedMost; i++) {
+                        if (sTraced[i].handle == 0) {
+                            pFree = pFree == nullptr ? &sTraced[i] : pFree;
+                        } else if (sTraced[i].mod == pMod) {
+                            own++;
+                        }
+                    }
+                    if (own >= LUMA_DRAW_NATIVE_TRACED_MOST) {
+                        return limit(pMod, pWhere, LUMA_DRAW_NATIVE_TRACED_MOST);
+                    }
+                    if (pFree == nullptr) {
+                        return limit(pMod, pWhere, kTracedMost);
+                    }
+                    const u32 triangles = mesh.index_count / 3u;
+                    if (tracedTooLarge(mesh) || sTriangles + triangles > LUMA_DRAW_NATIVE_TRACED_TRIANGLES_MOST) {
+                        return limit(pMod, pWhere, LUMA_DRAW_NATIVE_TRACED_TRIANGLES_MOST);
+                    }
+                    const u64 indexBytes = static_cast< u64 >(mesh.index_count) * sizeof(u32);
+                    const u64 vertexBytes = static_cast< u64 >(mesh.vertex_count) * sizeof(VertexPNC);
+                    u8* const pRoom = static_cast< u8* >(sKernel->alloc(pMod, vertexBytes + indexBytes, 16));
+                    if (pRoom == nullptr) {
+                        return LUMA_E_MEMORY;
+                    }
+                    VertexPNC* const pVertices = reinterpret_cast< VertexPNC* >(pRoom);
+                    u32* const pIndices = reinterpret_cast< u32* >(pRoom + vertexBytes);
+                    const char* pWrong = nullptr;
+                    for (u32 at = 0; at < mesh.vertex_count && pWrong == nullptr;) {
+                        LumaDrawNativeVertex some[32];
+                        const u32 left = mesh.vertex_count - at;
+                        const u32 count = left < 32u ? left : 32u;
+                        if (sKernel->copy_in(pMod, some, mesh.vertices + at, count * sizeof(some[0])) != LUMA_OK) {
+                            pWrong = "vertices";
+                            break;
+                        }
+                        for (u32 i = 0; i < count; i++) {
+                            if (!tracedVertexOk(some[i])) {
+                                pWrong = "vertices";
+                                break;
+                            }
+                            f32 normal[3];
+                            tracedNormal(some[i], normal);
+                            pVertices[at + i] = VertexPNC{some[i].position[0], some[i].position[1], some[i].position[2],
+                                                          normal[0], normal[1], normal[2], Rgba8(some[i].colour | 0xFFu)};
+                        }
+                        at += count;
+                    }
+                    if (pWrong == nullptr && (sKernel->copy_in(pMod, pIndices, mesh.indices, indexBytes) != LUMA_OK ||
+                                              !tracedIndicesOk(pIndices, mesh.index_count, mesh.vertex_count))) {
+                        pWrong = "indices";
+                    }
+                    if (pWrong != nullptr) {
+                        sKernel->free(pMod, pRoom);
+                        return badArgument(pMod, pWhere, pWrong);
+                    }
+                    NebulaFrameMesh made;
+                    made.vertices = pVertices;
+                    made.vertex_bytes = static_cast< u32 >(vertexBytes);
+                    made.stride = sizeof(VertexPNC);
+                    made.indices = pIndices;
+                    made.index_count = mesh.index_count;
+                    const NebulaHostServices* pHost = nebula_host();
+                    Traced& rTraced = *pFree;
+                    rTraced = Traced();
+                    rTraced.mesh = pHost->mesh_register(pHost->user, &made);  // the renderer takes a copy
+                    sKernel->free(pMod, pRoom);
+                    if (rTraced.mesh == 0) {
+                        return LUMA_E_MEMORY;
+                    }
+                    rTraced.handle = ++sNextTraced;
+                    rTraced.mod = pMod;
+                    rTraced.indices = mesh.index_count;
+                    rTraced.slot = Frame::newSlot();
+                    sTracedLive++;
+                    sTriangles += triangles;
+                    (void)luma_value_out(sKernel, pMod, pOut, rTraced.handle);
+                    return LUMA_OK;
+                }
+
+                int32_t svcTracePlace(const LumaMod* pMod, LumaDrawNativeTraced shape, const float* pMatrixGiven) {
+                    const char* const pWhere = "draw.native.trace_place";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    Traced* const pTraced = tracedOf(pMod, shape);
+                    if (pTraced == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr);
+                        return LUMA_E_HANDLE;
+                    }
+                    if (pMatrixGiven == nullptr) {
+                        pTraced->placed = false;
+                        return LUMA_OK;
+                    }
+                    f32 matrix[3][4];
+                    if (sKernel->copy_in(pMod, matrix, pMatrixGiven, sizeof(matrix)) != LUMA_OK || !tracedMatrixOk(matrix[0])) {
+                        return badArgument(pMod, pWhere, "matrix");
+                    }
+                    memcpy(pTraced->matrix, matrix, sizeof(matrix));
+                    if (!pTraced->placed) {
+                        pTraced->generation++;
+                        pTraced->placed = true;
+                    }
+                    return LUMA_OK;
+                }
+
+                int32_t svcTraceEnd(const LumaMod* pMod, LumaDrawNativeTraced shape) {
+                    const char* const pWhere = "draw.native.trace_end";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    Traced* const pTraced = tracedOf(pMod, shape);
+                    if (pTraced == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr);
+                        return LUMA_E_HANDLE;
+                    }
+                    endTraced(*pTraced);
+                    return LUMA_OK;
+                }
+
+                // The placed shapes into the frame's list, under the scene's camera.
+                void traced() {
+                    const u32 slot = Frame::objectSlot();
+                    const u32 generation = Frame::objectGeneration();
+                    const bool facts = luma::modlog::facts();
+                    for (u32 i = 0; i < kTracedMost; i++) {
+                        Traced& rTraced = sTraced[i];
+                        if (rTraced.handle == 0 || !rTraced.placed || sKernel->mod_live(rTraced.mod) == 0) {
+                            continue;
+                        }
+                        Frame::setObject(rTraced.slot, rTraced.generation);
+                        SiteMaterial material;
+                        material.init(NEBULA_SHADER_VERTEX_COLOR, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_LEQUAL, true, NEBULA_CULL_NONE);
+                        TypedDraw site(material, rTraced.matrix);
+                        site.drawSiteMesh(rTraced.mesh, rTraced.indices, sizeof(VertexPNC), VertexLayout< VertexPNC >::inputs(),
+                                          VertexLayout< VertexPNC >::count, NEBULA_ITEM_ONE_MATRIX | NEBULA_ITEM_TRACED);
+                        if (facts && rTraced.facts < kFactFrames) {
+                            rTraced.facts++;
+                            char key[56];
+                            nebula_snprintf(key, sizeof(key), "draw.native.traced.%llu", static_cast< unsigned long long >(rTraced.handle));
+                            char mod[80];
+                            luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rTraced.mod));
+                            char json[140];
+                            nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"triangles\":%u}", mod, rTraced.indices / 3u);
+                            luma::modlog::fact(key, json);
+                        }
+                    }
+                    Frame::setObject(slot, generation);
+                }
+
                 const LumaDrawNativeService cTable = {
                     {sizeof(LumaDrawNativeService), LUMA_DRAW_NATIVE_MAJOR, LUMA_DRAW_NATIVE_MINOR},
                     svcAt,
                     svcBackend,
+                    svcTrace,
+                    svcTracePlace,
+                    svcTraceEnd,
                 };
 
                 // ---- The provider ----
@@ -211,6 +449,11 @@ namespace luma {
                             clear(sFns[i]);
                         }
                     }
+                    for (u32 i = 0; sTracedLive != 0 && i < kTracedMost; i++) {
+                        if (sTraced[i].handle != 0 && sTraced[i].mod == pMod) {
+                            endTraced(sTraced[i]);
+                        }
+                    }
                 }
 
                 void registered(void* pUser, const LumaServiceKernel* pKernel) {
@@ -218,14 +461,18 @@ namespace luma {
                     sKernel = pKernel;
                 }
 
-                // No rows of its own: the registry's (100 to 104). The permission `native` is the catalog's.
+                // Beside the registry's (100 to 104). The permission `native` is the catalog's.
+                const LumaServiceRow cRows[] = {
+                    {cNotTracedCode, "Draw.Native.NotTraced", {"where", nullptr, nullptr, nullptr}},
+                };
+
                 const LumaServiceProvider cProvider = {
                     sizeof(LumaServiceProvider),
                     LUMA_DRAW_NATIVE_NAME,
                     &cTable.base,
                     nullptr,
-                    nullptr,
-                    0,
+                    cRows,
+                    sizeof(cRows) / sizeof(cRows[0]),
                     nullptr,
                     nullptr,
                     modGone,
@@ -235,6 +482,9 @@ namespace luma {
             }  // namespace
 
             void point(u32 point) {
+                if (point == LUMA_DRAW_WORLD_BEFORE && sTracedLive != 0) {
+                    traced();
+                }
                 if (sSet == 0) {
                     return;
                 }

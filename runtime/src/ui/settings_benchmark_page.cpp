@@ -2,6 +2,7 @@
 // settings_benchmark_page.h: the benchmark's results window, page by page.
 #include "galaxy/ui/settings_benchmark_page.h"
 
+#include "galaxy/benchmark_compare.h"
 #include "galaxy/ui/gpu_pass_label.h"
 
 #include <algorithm>
@@ -246,7 +247,62 @@ BenchmarkPage runs_page(const std::vector<bench::ResultView>& runs, std::size_t 
     return page;
 }
 
+// The shown run beside another: each figure of both, the better one marked, and how far apart they are in percent of the
+// other run's; then each stage's average.
+BenchmarkPage compare_page(const std::vector<bench::ResultView>& runs, std::size_t shown, std::size_t other,
+                           const BenchmarkClock& clock) {
+    BenchmarkPage page{"TWO RUNS COMPARED", {}, false, static_cast<int>(other)};
+    const bench::ResultView& a = runs[shown];
+    const bench::ResultView& b = runs[other];
+    const bench::Comparison compared = bench::compare_results(a, b);
+    const auto when = [&](const bench::ResultView& r) {
+        const std::string time = clock ? clock(r.created_utc) : std::string();
+        return heading(name_cell(time.empty() ? "-" : time));
+    };
+    line(page.table, {"", when(a), when(b), heading("CHANGE")});
+    line(page.table, {"RENDERER", name_cell(renderer_name(a.backend)), name_cell(renderer_name(b.backend))});
+    const auto row = [&](const std::string& label, const bench::Compared& c) {
+        const auto value = [&](double v) {
+            return c.unit == "fps" ? fps(v) : c.unit == "ms" ? ms(v) : fixed(v, c.unit == "per_s" ? 1u : 0u);
+        };
+        const bench::Better better = c.better();
+        // A count has no percent of nothing: how many more.
+        const bool percent = c.second != 0.0;
+        const double change = percent ? c.percent() : c.difference();
+        std::string apart = fixed(change, percent ? 1u : 0u);
+        if (change > 0.0 && apart.find_first_not_of("0.") != std::string::npos) apart.insert(apart.begin(), '+');
+        line(page.table, {label, (better == bench::Better::First ? "*" : "") + value(c.first),
+                          (better == bench::Better::Second ? "*" : "") + value(c.second), "\"" + apart + (percent ? "%" : "")});
+    };
+    static constexpr std::pair<std::string_view, const char*> kRows[] = {
+        {"average_fps", "AVERAGE"},        {"low_10_fps", "10% LOW"},           {"low_1_fps", "1% LOW"},
+        {"p99_ms", "99TH PERCENTILE"},     {"stutters", "STUTTERS (OVER 25 MS)"}, {"gpu_ms", "GRAPHICS CARD"},
+        {"game_thread_ms", "GAME THREAD"}, {"render_thread_ms", "RENDER THREAD"}};
+    for (const auto& [name, label] : kRows) {
+        for (const bench::Compared& c : compared.run) {
+            if (c.name == name) row(label, c);
+        }
+    }
+    if (!compared.stages.empty()) {
+        line(page.table, {left_heading("STAGE"), heading("AVERAGE"), heading("AVERAGE"), ""});
+        for (const bench::ComparedStage& stage : compared.stages) {
+            for (const bench::Compared& c : stage.figures) {
+                if (c.name == "average_fps") row(stage_cell(stage.stage), c);
+            }
+        }
+    }
+    return page;
+}
+
 }  // namespace
+
+void add_export_line(BenchmarkPage& page, std::string_view name) {
+    if (name.empty()) {
+        line(page.table, {"THE FILE COULD NOT BE WRITTEN"});
+    } else {
+        line(page.table, {"SAVED AS", name_cell(name, 80u)});
+    }
+}
 
 std::string benchmark_local_time(const std::string& created_utc) {
     // benchmark.cpp writes %Y-%m-%dT%H:%M:%SZ.
@@ -305,6 +361,9 @@ std::vector<BenchmarkPage> benchmark_pages(const std::vector<bench::ResultView>&
     pages.push_back(stages_page(r));
     pages.push_back(time_page(r));
     pages.push_back(runs_page(runs, shown, clock));
+    for (std::size_t other = 0u; other < runs.size() && other < bench::kKeptResults; ++other) {
+        if (other != shown && bench::can_compare(r, runs[other])) pages.push_back(compare_page(runs, shown, other, clock));
+    }
     return pages;
 }
 

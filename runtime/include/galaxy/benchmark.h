@@ -9,6 +9,7 @@
 // point leaves the player's files as they were. A start with --benchmark 1 applies no mod; a run in the running game
 // keeps the mods it started with and its result says so (mods_loaded).
 
+#include "galaxy/benchmark_live.h"
 #include "galaxy/benchmark_stats.h"
 #include "galaxy/render/gpu_pass_times.h"
 
@@ -671,6 +672,7 @@ struct LiveState {
     std::uint32_t progress = 0u;          // the whole run, 0 to 10000, never going back
     bool stopping = false;                // the player stopped it: the game is about to start again
     std::string stage;                    // the step's stage (the game's name: CosmosGardenGalaxy)
+    LiveSample times;                     // the last moments' frame times, and where the time goes
 };
 // Game thread: the run now; false when no benchmark runs or it has ended.
 [[nodiscard]] bool live_state(LiveState& out);

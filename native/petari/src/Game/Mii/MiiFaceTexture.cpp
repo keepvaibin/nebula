@@ -1,8 +1,10 @@
 // A Mii's face texture (eyes, eyebrows, mouth, mustache, mole: textured quads into a target pass, through
 // runtime/src/render/materials/mii_texture.hlsl) and its icon (the head drawn into a target pass).
+#include "Game/Mii/MiiFaceLevels.hpp"
 #include "Game/Mii/MiiHead.hpp"
 #include "Game/Mii/MiiParts.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Render/GameTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include <ModelFileNumbers.h>
@@ -218,33 +220,71 @@ namespace {
         TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
         MR::fillScreenArea(site, Vec2f(0.0f, 0.0f), Vec2f(static_cast< f32 >(size), static_cast< f32 >(size)));
     }
-}  // namespace
 
-namespace Mii {
-    void makeFaceTexture(const void* pKey, const Character& rMii, Expression expression, u32 size) {
-        const Parts* pParts = parts();
-        if (pParts == nullptr) {
-            return;
-        }
-        const Character m = expressed(rMii, expression);
-        const FaceLayout face = layout(m, *pParts, size);
+    // Opens the target pass `pKey` of `width` by `height` pixels, empty, its layout `across` by `down` units.
+    void beginLayout(const void* pKey, u32 width, u32 height, f32 across, f32 down) {
         Mtx44 proj;
-
-        const u32 before = Frame::viewId();
-        // Twice the texels the parts are laid out in, whatever the frame's size.
-        Frame::targetBeginPixels(pKey, size * 2u, size * 2u, 0x00000000u);
-        NebulaMtxOrtho(proj, 0.0f, static_cast< f32 >(size), 0.0f, static_cast< f32 >(size), 0.0f, 1.0f);
+        Frame::targetBeginPixels(pKey, width, height, 0x00000000u);
+        NebulaMtxOrtho(proj, 0.0f, down, 0.0f, across, 0.0f, 1.0f);
         Frame::View layoutView = Frame::View::whole();
         layoutView.orthographic(proj);
         Frame::useView(layoutView);
+    }
 
+    const u32 cFormLevel = 3;  // mii_texture.hlsl params.x
+
+    // The face drawn into `pFace` as its levels into the open target (mii_levels.hlsli).
+    void drawLevels(const GameTexture* pFace, u32 side) {
+        for (u32 n = 0; n < Mii::FaceLevels::count(side); n++) {
+            const Mii::FaceLevels::Level level = Mii::FaceLevels::level(side, n);
+            SiteMaterial material;
+            material.init(NEBULA_SHADER_MII_TEXTURE, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+            material.takeState(PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 0, NEBULA_COMPARE_ALWAYS, 0, NEBULA_CULL_NONE, 1, 1));
+            material.constants[8] = static_cast< f32 >(cFormLevel);
+            material.constants[9] = static_cast< f32 >(n);
+            material.constants[10] = static_cast< f32 >(level.x);
+            material.constants[11] = static_cast< f32 >(level.y);
+            material.setTexture(0, pFace);
+            Mtx place;
+            ScreenQuads::place(place, nullptr, static_cast< f32 >(level.x), static_cast< f32 >(level.y),
+                               static_cast< f32 >(level.x + level.side), static_cast< f32 >(level.y + level.side));
+            TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
+            ScreenQuads::drawPCT(site, 0xFFFFFFFFu, false, place);
+        }
+    }
+}  // namespace
+
+namespace Mii {
+    GameTexture* makeFaceTexture(const Character& rMii, Expression expression, u32 size) {
+        const Parts* pParts = parts();
+        if (pParts == nullptr) {
+            return nullptr;
+        }
+        const Character m = expressed(rMii, expression);
+        const FaceLayout face = layout(m, *pParts, size);
+        const u32 side = FaceLevels::side(size);
+        const u32 before = Frame::viewId();
+
+        // The face at its full size, which its levels are then made of: this frame's alone.
+        GameTexture* const pDrawn = GameTexture::createPixelTarget(side, side);
+        pDrawn->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_NEAREST, NEBULA_FILTER_NEAREST);
+        beginLayout(pDrawn->image(), side, side, static_cast< f32 >(size), static_cast< f32 >(size));
         // The parts' colours over each other, then their alpha again on an alpha channel set to none.
         drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_DST_ALPHA, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 1, 1));
         clearAlpha(size);
         drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_ONE, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 0, 1));
+        Frame::targetEnd(pDrawn->image());
 
-        Frame::targetEnd(pKey);
+        const u32 width = FaceLevels::width(side), height = FaceLevels::height(side);
+        GameTexture* const pLevels = GameTexture::createPixelTarget(width, height);
+        pLevels->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+        beginLayout(pLevels->image(), width, height, static_cast< f32 >(width), static_cast< f32 >(height));
+        drawLevels(pDrawn, side);
+        Frame::targetEnd(pLevels->image());
+        delete pDrawn;
+
         Frame::useViewId(before);
+        return pLevels;
     }
 
     void initIconLight() {

@@ -42,7 +42,7 @@ static const uint kSharcCells = 1048576u;                 // rt_backend.h kSharc
 // Instance masks (rt_scene.h).
 static const uint kMaskOpaque = 1u;
 static const uint kMaskBlended = 2u;
-static const uint kMaskParticles = 4u;  // the frame's particle quads (one instance, rt_walk.cpp): no ray here asks for them
+static const uint kMaskParticles = 4u;  // the frame's particles (one instance, rt_walk.cpp): mirror_sprites alone asks for them
 static const uint kMaskSolid = 8u;
 static const uint kMaskGlow = 16u;  // a glowing body: the rays that see and the sun's shadow rays meet it, the lamps' pass it
 static const uint kMaskCutout = 32u;

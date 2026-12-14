@@ -144,11 +144,16 @@ AudioMixer::AudioMixer(std::uint32_t rate)
         vbap_gains(SpeakerSet::Surround51, kNetworkAzimuths[k], network_gains_[k].data());
     }
     configure_native();
+    apply_form();
 }
 
 void AudioMixer::configure_native() {
     network_.configure(rate_, native_space());
     headphones_.configure(rate_);
+    for (VoiceState& state : voice_states_) {
+        state.ears.configure(headphones_.head());
+        state.place_set = false;
+    }
     fold_down_.configure(rate_);
     low_frequency_.configure(rate_);
 }
@@ -156,7 +161,7 @@ void AudioMixer::configure_native() {
 // The longest FIR's reach at this rate (kMostFirTaps samples back at 32 kHz, delays_to_weights' size) and a subframe.
 void AudioMixer::size_fir_scratch() {
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
-    const auto reach = static_cast<std::size_t>(std::ceil(kMostFirTaps * authored_ratio_)) + 2u;
+    const auto reach = static_cast<std::size_t>(std::ceil(kMostFirTaps * authored_ratio_)) + 2u * kCarriedLead + 2u;
     fir_scratch_.assign(reach + subframe, 0.0f);
 }
 
@@ -222,16 +227,18 @@ void AudioMixer::set_rate(std::uint32_t rate) {
 
 void AudioMixer::setup(NebulaVoice* voices, std::uint32_t count, const NebulaEffectLine* effects) {
     ++stats_.setups;
-    voices_ = voices;
-    voice_count_ = count;
-    voice_states_.resize(count);
+    set_voices(voices, count);
     effects_ = effects;
 }
 
 void AudioMixer::set_voices(NebulaVoice* voices, std::uint32_t count) {
     voices_ = voices;
     voice_count_ = count;
+    const std::size_t had = voice_states_.size();
     voice_states_.resize(count);
+    for (std::size_t i = had; i < voice_states_.size(); ++i) {
+        voice_states_[i].ears.configure(headphones_.head());
+    }
 }
 
 void AudioMixer::set_category_gains(const NativeAudioBusGains& gains) noexcept {
@@ -280,7 +287,9 @@ void AudioMixer::apply_form() noexcept {
     }
     for (VoiceState& state : voice_states_) {
         state.placed_set = false;
+        state.place_set = false;
     }
+    ramp_samples_ = 0u;  // the profiles ramp volumes over different parts of a subframe
 }
 
 void AudioMixer::mix(float gain, std::uint32_t used) {
@@ -299,6 +308,8 @@ void AudioMixer::mix(float gain, std::uint32_t used) {
     for (auto& b : buses_) {
         std::fill_n(b.begin(), n, 0.0f);
     }
+    std::fill_n(ears_left_.begin(), n, 0.0f);
+    std::fill_n(ears_right_.begin(), n, 0.0f);
     effects_begin();
 
     const std::uint32_t mixed = std::min(used, voice_count_);
@@ -402,7 +413,7 @@ std::span<const float> AudioMixer::end_frame() {
     for (std::size_t j = 0; j < outputs; ++j) {
         const double at = origin + static_cast<double>(j) * step;
         const auto whole = static_cast<std::size_t>(at);
-        const float* w = stream_kernel.weights(at - static_cast<double>(whole));
+        const InterpolationKernel::Phase p = stream_kernel.phase(at - static_cast<double>(whole));
         // Under the movie's rate the carried remainder can be below -1 (a step over one sample), putting the first tap
         // before the history: the taps then start at its first sample.
         const std::size_t lead = taps / 2u - 1u;
@@ -410,8 +421,9 @@ std::span<const float> AudioMixer::end_frame() {
         float l = 0.0f;
         float r = 0.0f;
         for (std::size_t k = 0; k < taps; ++k) {
-            l += w[k] * x[(first + k) * 2u];
-            r += w[k] * x[(first + k) * 2u + 1u];
+            const float w = p.from[k] + (p.to[k] - p.from[k]) * p.part;
+            l += w * x[(first + k) * 2u];
+            r += w * x[(first + k) * 2u + 1u];
         }
         out[j * 2u] += l;
         out[j * 2u + 1u] += r;
@@ -437,6 +449,7 @@ void AudioMixer::render_voice(std::uint32_t index, NebulaVoice& voice) {
         state.iir.x1 = state.iir.x2 = state.iir.y1 = state.iir.y2 = 0.0f;
         state.iir_valid = false;  // the new sound's filter as asked, with no fade from the last sound's
         state.placed_set = false;
+        state.place_set = false;
     }
     if (paused) {
         std::fill_n(out, samples_, state.last);
@@ -447,6 +460,9 @@ void AudioMixer::render_voice(std::uint32_t index, NebulaVoice& voice) {
     apply_iir(state, voice, out);
     if (category_gains_set_) {
         apply_category(state, voice, out);
+    }
+    if (native() && voice.has_place != 0u) {
+        apply_way(state, voice, out);
     }
     // A note with a rear amount on its sends is placed by the panner on speakers of their own (the law, point 3); the
     // path not taken keeps its volumes at their targets, so a change of output starts from them.
@@ -520,33 +536,12 @@ void AudioMixer::render_source(VoiceState& state, NebulaVoice& voice, float* out
     const double start = state.phase;
     const double step = span / n;
     const InterpolationKernel& kernel = voice_kernel(step);
+    // A kernel of fewer taps reads round the same sample as the longest, so a change of pitch moves nothing in time.
+    const std::uint32_t lead = (kVoiceTaps - kernel.taps()) / 2u;
     for (std::uint32_t i = 0; i < n; ++i) {
         const double at = start + i * step;
         const auto whole = static_cast<std::uint32_t>(at);
-        const float* w = kernel.weights(at - whole);
-        const float* s = x + whole;
-#if defined(__clang__) || defined(__GNUC__)
-        // The four running sums as one vector, lane j the scalar form's sum[j]: the same multiply-adds in the same order,
-        // which the compiler fuses or not exactly as it does the scalar ones (it fused two lanes and left two scalar).
-        using Lanes = float __attribute__((vector_size(16)));
-        Lanes sum{};
-        for (std::uint32_t k = 0; k < kVoiceTaps; k += 4u) {
-            Lanes a;
-            Lanes b;
-            std::memcpy(&a, s + k, sizeof(a));
-            std::memcpy(&b, w + k, sizeof(b));
-            sum += a * b;
-        }
-#else
-        float sum[4] = {};
-        for (std::uint32_t k = 0; k < kVoiceTaps; k += 4u) {
-            sum[0] += s[k] * w[k];
-            sum[1] += s[k + 1u] * w[k + 1u];
-            sum[2] += s[k + 2u] * w[k + 2u];
-            sum[3] += s[k + 3u] * w[k + 3u];
-        }
-#endif
-        out[i] = sum[0] + sum[1] + sum[2] + sum[3];
+        out[i] = kernel.read(x + whole + lead, at - whole);
     }
     state.last = out[n - 1u];
     state.phase = end_position - needed;
@@ -633,6 +628,37 @@ void AudioMixer::render_oscillator(VoiceState& state, const NebulaVoice& voice, 
         cycle += by;
         cycle -= std::floor(cycle);
     };
+    if (native()) {
+        // The waveforms without the images of their jumps and corners; the modulated square at each sample's own step.
+        const auto play = [&](Waveform wave, float level) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                out[i] = level * band_limited_wave(wave, cycle, step);
+                advance(step);
+            }
+            state.cycle = cycle;
+        };
+        switch (voice.oscillator) {
+        case NEBULA_AUDIO_SQUARE: play(Waveform::Square, 1.0f); return;
+        case NEBULA_AUDIO_SAWTOOTH: play(Waveform::Sawtooth, 1.0f); return;
+        case NEBULA_AUDIO_PULSE25: play(Waveform::Pulse25, 1.0f); return;
+        case NEBULA_AUDIO_TRIANGLE: play(Waveform::Triangle, kUnit); return;
+        case NEBULA_AUDIO_SINE:
+        case NEBULA_AUDIO_SINE_PM: play(Waveform::Sine, kUnit); return;
+        case NEBULA_AUDIO_SQUARE_FM: {
+            float* modulator = buses_[kSurroundRight].data();
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const double m = std::clamp(modulator[i], -1.0f, 1.0f) * (32767.0 / 131072.0);
+                modulator[i] = 0.0f;
+                const double by = std::max(per_authored_sample + m, 0.0) / authored_ratio_;
+                out[i] = band_limited_wave(Waveform::Square, cycle, by);
+                advance(by);
+            }
+            state.cycle = cycle;
+            return;
+        }
+        default: break;  // a constant and the noises have no images to keep out
+        }
+    }
     switch (voice.oscillator) {
     case NEBULA_AUDIO_SQUARE:
         for (std::uint32_t i = 0; i < n; ++i) {
@@ -717,7 +743,8 @@ void AudioMixer::apply_fir(VoiceState& state, const NebulaVoice& voice, float* s
             coefficients[k] = voice.fir[k];
             delays[k] = static_cast<double>(taps - k);
         }
-        state.fir = delays_to_weights(coefficients.data(), delays.data(), used, authored_ratio_);
+        state.fir = native() ? carried_fir(coefficients.data(), delays.data(), used, authored_ratio_)
+                             : delays_to_weights(coefficients.data(), delays.data(), used, authored_ratio_);
         state.fir_key_mode = static_cast<std::uint16_t>(taps);
         state.fir_key = key;
     }
@@ -734,6 +761,16 @@ AudioMixer::Biquad AudioMixer::make_iir(const std::array<float, 4>& key) const n
     const double b1 = key[1];
     const double a1 = key[2];
     const double a2 = key[3];
+    if (native()) {
+        const BiquadCoefficients c = matched_biquad(kAuthoredRate, rate_, b0, b1, a1, a2);
+        f.b0 = c.b0;
+        f.b1 = c.b1;
+        f.b2 = c.b2;
+        f.a1 = -c.a1;
+        f.a2 = -c.a2;
+        f.through = false;
+        return f;
+    }
     // z^-1 at 32 kHz = (A + B q) / (B + A q), q = z^-1 at the output rate.
     const double r = static_cast<double>(rate_) / kAuthoredRate;
     const double A = 1.0 - r;
@@ -861,12 +898,54 @@ void AudioMixer::make_ramp() {
         return;
     }
     ramp_samples_ = samples_;
+    if (native()) {
+        // One line from the last target to this one, its last sample on it: the game's envelopes have no flat steps.
+        for (std::uint32_t i = 0; i < samples_; ++i) {
+            ramp_[i] = static_cast<float>(i + 1u) / static_cast<float>(samples_);
+        }
+        return;
+    }
     // The volume reaches its target 65 samples of 32 kHz into the subframe.
     const double authored_per_output = static_cast<double>(kAuthoredTickSamples) / samples_;
     for (std::uint32_t i = 0; i < samples_; ++i) {
         const double t = std::clamp((i * authored_per_output - 1.0) / 64.0, 0.0, 1.0);
         ramp_[i] = static_cast<float>(t);
     }
+}
+
+void AudioMixer::apply_way(VoiceState& state, const NebulaVoice& voice, float* samples) {
+    const std::array<float, 3> asked{voice.place[0], voice.place[1], voice.place[2]};
+    if (!std::isfinite(asked[0]) || !std::isfinite(asked[1]) || !std::isfinite(asked[2])) {
+        return;
+    }
+    const bool first = !state.place_set;
+    // The game says where once a frame: the sound glides there over the frame's subframes.
+    constexpr float kGlide = 0.25f;
+    for (std::size_t k = 0; k < 3u; ++k) {
+        state.place[k] = first ? asked[k] : state.place[k] + (asked[k] - state.place[k]) * kGlide;
+    }
+    state.place_set = true;
+    const float level = std::hypot(state.place[0], state.place[2]);
+    const float distance = std::hypot(level, state.place[1]);
+    if (distance > 1e-3f) {
+        constexpr float kDegrees = 57.29577951f;
+        state.ears.set_direction(std::atan2(state.place[0], -state.place[2]) * kDegrees,
+                                 std::atan2(state.place[1], level) * kDegrees);
+    }
+    const BiquadCoefficients way = path_lowpass(rate_, distance, voice.occlusion);
+    const float gain = occlusion_gain(voice.occlusion);
+    if (first) {
+        (void)state.way.reset(way);
+        state.way_gain = gain;
+        state.ears.clear();
+    } else if (!(way == state.way.target())) {
+        (void)state.way.set_target(way, samples_);
+    }
+    const float was = state.way_gain;
+    for (std::uint32_t i = 0; i < samples_; ++i) {
+        samples[i] = state.way.process_sample(samples[i]) * (was + (gain - was) * ramp_[i]);
+    }
+    state.way_gain = gain;
 }
 
 void AudioMixer::mix_sends(NebulaVoice& voice, const float* samples) {
@@ -912,9 +991,19 @@ void AudioMixer::mix_panner(NebulaVoice& voice, VoiceState& state, const float* 
         const float target = voice.panner_target;
         const std::array<std::uint32_t, 4> dry{kLeft, kRight, kSurroundLeft, kSurroundRight};
         const std::array<std::uint32_t, 4> wet{kEffect0 + 2u, kEffect0 + 3u, kPannerSendLeft, kPannerSendRight};
+        const bool in_place = heard_in_place(voice);
+        if (in_place) {
+            std::array<float, kMaxSubframe> heard;
+            for (std::uint32_t i = 0; i < samples_; ++i) {
+                heard[i] = samples[i] * (current + (target - current) * ramp_[i]);
+            }
+            state.ears.process(headphones_.head(), heard.data(), ears_left_.data(), ears_right_.data(), samples_);
+        }
         for (std::size_t i = 0; i < 4u; ++i) {
             const float start = was[i] * current;
-            ramp_mix(bus(dry[i]), samples, start, gains[i] * target - start);
+            if (!in_place) {
+                ramp_mix(bus(dry[i]), samples, start, gains[i] * target - start);
+            }
             ramp_mix(bus(wet[i]), samples, start * send_was, gains[i] * target * send - start * send_was);
         }
         state.placed_gains = gains;
@@ -1096,6 +1185,11 @@ void AudioMixer::set_dsp(const DspSettings& settings) {
             state.subframes = 0xFFFFu;
             state.fir.clear();
         }
+        // The voices' filters are carried another way: taken anew, each from where its sound is.
+        for (VoiceState& state : voice_states_) {
+            state.fir_key_mode = 0xFFFFu;
+            state.iir_valid = false;
+        }
         network_.clear();
         headphones_.clear();
         fold_down_.clear();
@@ -1105,6 +1199,9 @@ void AudioMixer::set_dsp(const DspSettings& settings) {
     }
     if (was.headphones != dsp_.headphones) {
         headphones_.clear();
+        for (VoiceState& state : voice_states_) {
+            state.place_set = false;
+        }
     }
     network_.set_params(native_space());
 }
@@ -1221,6 +1318,10 @@ void AudioMixer::render_native(float gain) {
     std::array<float, kMaxSubframe> out_right;
     if (dsp_.headphones) {
         headphones_.process(made.data(), out_left.data(), out_right.data(), n);
+        for (std::size_t i = 0; i < n; ++i) {
+            out_left[i] += ears_left_[i];
+            out_right[i] += ears_right_[i];
+        }
     } else {
         const std::array<const float*, 8> channels{made[0], made[1], made[2], nullptr, made[3], made[4], nullptr, nullptr};
         fold_down_.process(channels.data(), out_left.data(), out_right.data(), n);

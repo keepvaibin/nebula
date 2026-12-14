@@ -98,7 +98,7 @@ int main() {
         const std::vector<bench::ResultView> runs = {result("2026-11-15T09:43:00Z", "d3d12"),
                                                     result("2026-11-14T09:43:00Z", "vulkan")};
         const std::vector<ui::BenchmarkPage> pages = ui::benchmark_pages(runs, 0u, clock);
-        check(pages.size() == 4u, "four pages");
+        check(pages.size() == 5u, "four pages and the comparison with the other run");
         check(pages[0].title == "SUMMARY" && pages[0].graph, "the summary has the graph");
         check(pages[1].title == "STAGES" && !pages[1].graph, "the stages page has none");
         check(pages[2].title == "WHERE THE TIME GOES" && pages[3].title == "EARLIER RUNS", "the other pages");
@@ -149,6 +149,35 @@ int main() {
         check(lines[0] == "#DATE\t#<RENDERER\t#AVERAGE\t#10% LOW\t#1% LOW", "the runs heading");
         check(lines[1].rfind("\"2026-11-15 01:43\t<\"Direct3D 12\t", 0) == 0, "a run not shown: no mark");
         check(lines[2].rfind("*\"2026-11-15 01:43\t*<\"Vulkan\t*", 0) == 0, "the shown run: marked, renderer left aligned");
+
+        // Two runs compared: both dates, the better figure marked, the change in percent of the other run's.
+        {
+            std::vector<bench::ResultView> two = runs;
+            two[1].yours = part(130.0, 2u);
+            two[1].yours.stutters = 0u;
+            two[1].yours.game_ms = 1.0;
+            ui::BenchmarkPage page = ui::benchmark_pages(two, 0u, clock)[4];
+            check(page.title == "TWO RUNS COMPARED" && page.against == 1 && !page.graph, "the comparison's page");
+            check(pages[0].against == -1 && pages[3].against == -1, "the other pages compare nothing");
+            check_marks(page.table, 4u, "comparison marks");
+            for (const std::string& line : split(page.table, '\n')) {
+                const std::vector<std::string> cells = split(line, '\t');
+                check(cells.size() < 3u || cells[2].empty() || (cells[2][0] != '<' && cells[2].rfind("#<", 0) != 0),
+                      "the third column is never taken for a second group");
+            }
+            check(page.table.rfind("\t#\"2026-11-15 01:43\t#\"2026-11-15 01:43\t#CHANGE\n", 0) == 0, "the dates over the columns");
+            check(page.table.find("\nAVERAGE\t*143 FPS\t130 FPS\t\"+10.0%\n") != std::string::npos, "the better average marked");
+            check(page.table.find("\nSTUTTERS (OVER 25 MS)\t3\t*0\t\"+3\n") != std::string::npos, "stutters against none: how many more");
+            check(page.table.find("\nGAME THREAD\t2.00 MS\t*1.00 MS\t\"+100.0%\n") != std::string::npos, "a shorter time is better");
+            check(page.table.find("\nRENDER THREAD\t3.00 MS\t3.00 MS\t\"0.0%") != std::string::npos, "equal: neither marked");
+            check(page.table.find("\n<@HeavenlyBeachGalaxy\t98.6 FPS\t*130 FPS\t\"-24.2%") != std::string::npos, "each stage's average");
+            ui::add_export_line(page, "compare-a-b.json, .csv");
+            check(page.table.size() > 9u && page.table.find("\nSAVED AS\t\"compare-a-b.json, .csv") != std::string::npos, "where it was written");
+            ui::add_export_line(page, "");
+            check(page.table.find("\nTHE FILE COULD NOT BE WRITTEN") != std::string::npos, "or that it was not");
+            two[1].status = "aborted";
+            check(ui::benchmark_pages(two, 0u, clock).size() == 4u, "a stopped run is not compared");
+        }
 
         // Outcomes.
         bench::ResultView r = runs[0];

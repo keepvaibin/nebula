@@ -15,6 +15,9 @@ public:
     void exeTalkWait();
 
 private:
+    void form();
+
+    const char* mMessageId = nullptr;
     TalkTextFormer* mFormerText;
     s32 mAppearTime;
 };

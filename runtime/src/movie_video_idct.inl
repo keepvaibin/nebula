@@ -60,11 +60,7 @@ struct OddHalf {
   const float a1 = madd(ac, kC2, -ac);
   const float a2 = madd(ac, kSqrt2, -a1);
   const float a3 = madd(-ac, kC6, a2);
-  if constexpr (kBuggyQuarterIdct) {
-    return {dc + ac, dc + a1, dc + a2, dc + a3, dc - a3, dc - a2, dc - a1, dc - ac};
-  } else {
-    return {dc + ac, dc + a1, dc + a2, dc - a3, dc + a3, dc - a2, dc - a1, dc - ac};
-  }
+  return {dc + ac, dc + a1, dc + a2, dc - a3, dc + a3, dc - a2, dc - a1, dc - ac};
 }
 
 [[maybe_unused]] FloatRow transform_column(const FloatRow& x) noexcept {

@@ -66,7 +66,8 @@ struct PostConstants {
     std::int32_t origin[4];
     // turn[0]: the target turned by 0-3 quarter turns clockwise (a pre-rotated Vulkan swap chain image), so the passes
     // turn its pixels back to the picture's; turn[1..2]: the picture's width and height (every last write's, set_post_output);
-    // turn[3]: 1 where the last write draws the HDR calibration's still (hdr_still_picture), else 0.
+    // turn[3]: bit 0 where the last write draws the HDR calibration's still (hdr_still_picture); above it the player's colour
+    // filter (colour_assist_word).
     std::int32_t turn[4];
 };
 // 128 bytes: Vulkan's least push constant size.
@@ -222,6 +223,7 @@ struct PostOutput {
     HdrPattern pattern = HdrPattern::None;
     bool still = false;   // the calibration's still over the test box's rows (turn[3])
     bool ten_bit = false;  // an SDR window of 10 bits a channel (RenderConfig::ten_bit_output): origin[2] 3
+    bool capture = false;  // a picture kept, not shown: without the player's colour filter
     friend bool operator==(const PostOutput&, const PostOutput&) = default;
 };
 // What the display reports and what the renderer made of it: published by the renderer for the settings page and the logs.
@@ -248,7 +250,8 @@ void set_display_hdr(const DisplayHdr& display);
 // A capture of an HDR picture: its SDR picture drawn again, with the calibration's test box as its HDR10 signal's levels
 // in grey (a star at 325 nits a mid grey in the white box, at 0.5 nits a dark grey on black), so the picture shows it.
 // `highlights` (an HDR picture without a test box): the capture shows its light past white (HdrPattern::Highlights) instead.
-// The calibration's still is drawn in the capture too, its light past white held at white.
+// The calibration's still is drawn in the capture too, its light past white held at white; the player's colour filter is not:
+// a picture kept is for other eyes too.
 [[nodiscard]] PostOutput capture_output(const PostOutput& shown, bool highlights = false) noexcept;
 // Sets origin[2] and origin[3] for the chain's last write (the SDR window write for output.hdr false, at 10 bits for
 // output.ten_bit; its origin[3] is the

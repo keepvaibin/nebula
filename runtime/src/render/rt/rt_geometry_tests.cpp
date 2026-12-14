@@ -718,50 +718,138 @@ bool the_pose_schedule_skips_unchanged_palettes() {
     return ok;
 }
 
-// 2.4 / 11.7: the particles' quads in a buffer of fixed capacity: the live ones in place, every other slot collapsed onto
-// its own first corner (two degenerate triangles, v0 == v1 == v2), so the structure keeps its count and is only refitted.
-bool particle_quads_collapse_and_only_refit() {
+// The particles' bodies: every live one in place, however many; every other slot collapsed onto its own first point (its
+// triangles v0 == v1 == v2); the room doubles for a storm and halves long after it; a ray leaves each body by one face,
+// the one rt_mirror_sprites.hlsli counts; the structure is built anew each frame.
+bool particle_quads_hold_every_particle() {
     ParticleQuads quads(16u);
-    const auto quad = [](float x) {
+    const auto quad = [](float x, float r) {
         ParticleQuad q;
-        const float c[4][3] = {{x, 1, 0}, {x + 1, 1, 0}, {x + 1, 0, 0}, {x, 0, 0}};
-        std::memcpy(q.corners, c, sizeof(c));
+        for (unsigned p = 0; p < 6u; ++p) {
+            q.points[p][0] = x;
+            q.points[p][1] = 1.0f;
+            q.points[p][p / 2u] += ((p & 1u) != 0u ? r : -r) * kParticleReach;
+        }
         return q;
     };
     std::vector<ParticleQuad> live;
     for (unsigned i = 0; i < 10u; ++i) {
-        live.push_back(quad(static_cast<float>(i) * 3.0f));
+        live.push_back(quad(static_cast<float>(i) * 30.0f, 1.0f));
     }
     quads.update(live);
-    bool ok = expect(quads.live() == 10u && quads.positions().size() == 16u * 12u && quads.indices().size() == 16u * 6u, "ten live of sixteen");
+    bool ok = expect(quads.live() == 10u && quads.positions().size() == 16u * 18u && quads.indices().size() == 16u * 24u, "ten live of sixteen");
     bool live_whole = true, rest_collapsed = true;
     for (std::uint32_t q = 0; q < 16u; ++q) {
         (q < 10u ? live_whole : rest_collapsed) &= q < 10u ? !quads.collapsed(q) : quads.collapsed(q);
     }
-    ok &= expect(live_whole && rest_collapsed, "the live quads whole, every unused one a point");
-    ok &= expect(quads.indices()[6] == 4u && quads.indices()[7] == 5u && quads.indices()[8] == 6u && quads.indices()[11] == 7u,
-                 "two triangles a quad, 0 1 2 and 0 2 3");
+    ok &= expect(live_whole && rest_collapsed, "the live particles whole, every unused one a point");
     live.resize(3u);
     quads.update(live);
-    const float* fourth = quads.positions().data() + 3u * 12u;
-    ok &= expect(quads.live() == 3u && quads.collapsed(3u) && fourth[0] == 9.0f && fourth[1] == 1.0f,
-                 "a quad that goes is collapsed in place, onto its own first corner (its bound does not grow)");
-    live.assign(20u, quad(0.0f));
+    const float* fourth = quads.positions().data() + 3u * 18u;
+    ok &= expect(quads.live() == 3u && quads.collapsed(3u) && std::fabs(fourth[0] - (90.0f - kParticleReach)) < 1e-3f && fourth[1] == 1.0f,
+                 "a particle that goes is collapsed in place, onto its own first point");
+    // A storm of 20,000: all of them, the room doubled to hold them; calm again, it halves step by step, never under 16.
+    live.clear();
+    for (unsigned i = 0; i < 20000u; ++i) {
+        live.push_back(quad(static_cast<float>(i), 1.0f));
+    }
     quads.update(live);
-    ok &= expect(quads.live() == 16u && quads.dropped() == 4u, "past the capacity, dropped and counted");
-    // Over the geometry: 60 frames of a changing number of particles: one build, then refits only, never a rebuild.
+    ok &= expect(quads.live() == 20000u && quads.capacity() == 32768u && quads.positions()[19999u * 18u + 1u] == 1.0f &&
+                     quads.positions()[19999u * 18u + 6u] == 19999.0f,
+                 "a storm's last particle is there as its first is");
+    ok &= expect(quads.indices().size() == 32768u * 24u && quads.indices()[19999u * 24u] == 19999u * 6u, "and so are its faces");
+    live.resize(2u);
+    for (unsigned frame = 0; frame < ParticleQuads::kFramesToShrink; ++frame) {
+        quads.update(live);
+    }
+    ok &= expect(quads.capacity() == 16384u && quads.live() == 2u && !quads.collapsed(1u), "long after a storm its room is given back");
+    for (unsigned frame = 0; frame < ParticleQuads::kFramesToShrink * 10u; ++frame) {
+        quads.update(live);
+    }
+    ok &= expect(quads.capacity() == 16u, "down to the room it starts with");
+
+    // Rays at one body from every side, within the square and past its corners: one way out each, and none that meets the
+    // square misses the body.
+    live.assign(1u, quad(0.0f, 2.0f));
+    quads.update(live);
+    const std::span<const float> points = quads.positions();
+    const std::span<const std::uint32_t> indices = quads.indices();
+    const auto cross3 = [](const float* a, const float* b, float* o) {
+        o[0] = a[1] * b[2] - a[2] * b[1];
+        o[1] = a[2] * b[0] - a[0] * b[2];
+        o[2] = a[0] * b[1] - a[1] * b[0];
+    };
+    const auto dot3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    bool one_way_out = true, held = true;
+    unsigned rays = 0u;
+    std::uint32_t seed = 1u;
+    const auto next = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8u) / 16777216.0f;
+    };
+    for (unsigned n = 0; n < 20000u; ++n) {
+        const float z = 2.0f * next() - 1.0f, turn = 6.2831853f * next(), flat = std::sqrt(1.0f - z * z);
+        const float dir[3] = {flat * std::cos(turn), flat * std::sin(turn), z};
+        const float off = 5.0f * next(), round = 6.2831853f * next();
+        const float hint[3] = {std::fabs(dir[1]) < 0.9f ? 0.0f : 1.0f, std::fabs(dir[1]) < 0.9f ? 1.0f : 0.0f, 0.0f};
+        float across[3], up[3], from[3];
+        cross3(hint, dir, across);
+        const float length = std::sqrt(dot3(across, across));
+        for (float& c : across) c /= length;
+        cross3(dir, across, up);
+        const float qx = off * std::cos(round), qy = off * std::sin(round);
+        const float back = (n & 1u) != 0u ? 50.0f : 0.0f;  // from well before it, or from beside its middle
+        for (int c = 0; c < 3; ++c) from[c] = (c == 1 ? 1.0f : 0.0f) + across[c] * qx + up[c] * qy - dir[c] * back;
+        unsigned ways_out = 0u;
+        for (std::uint32_t f = 0; f < kParticleFaces; ++f) {
+            const float* v[3];
+            for (unsigned c = 0; c < 3u; ++c) v[c] = points.data() + std::size_t{indices[f * 3u + c]} * 3u;
+            const float e1[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]}, e2[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+            const float s[3] = {from[0] - v[0][0], from[1] - v[0][1], from[2] - v[0][2]};
+            float p[3], q[3];
+            cross3(dir, e2, p);
+            cross3(s, e1, q);
+            const float det = dot3(e1, p);
+            if (std::fabs(det) < 1e-9f) continue;
+            const float u = dot3(s, p) / det, w = dot3(dir, q) / det, t = dot3(e2, q) / det;
+            const float way[3] = {(f & 1u) != 0u ? 1.0f : -1.0f, (f & 2u) != 0u ? 1.0f : -1.0f, (f & 4u) != 0u ? 1.0f : -1.0f};
+            ways_out += u >= 0.0f && w >= 0.0f && u + w <= 1.0f && t > 0.0f && dot3(way, dir) > 0.0f ? 1u : 0u;
+        }
+        one_way_out &= ways_out <= 1u;
+        if (std::fabs(qx) < 2.0f && std::fabs(qy) < 2.0f) {
+            ++rays;
+            held &= ways_out == 1u;
+        }
+    }
+    ok &= expect(one_way_out, "a ray leaves a particle's body by one face at most");
+    ok &= expect(held && rays > 2000u, "every ray that meets the square leaves the body");
+
+    // Over the geometry: 60 frames of a changing number of particles: built anew each frame, outside the moving meshes'
+    // cycle; only a change of room makes another structure.
     Run run;
     const fake::Log& log = fake::log();
     for (unsigned frame = 0; frame < 60u; ++frame) {
-        live.assign(frame % 17u, quad(static_cast<float>(frame)));
+        live.assign(frame % 17u, quad(static_cast<float>(frame), 1.0f));
         quads.update(live);
         ++run.frame;
         run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
-        run.geometry.move_refitted(77u, quads.input(0x100000u + frame * 0x1000u, 0x900000u));
+        run.geometry.move_remade(77u, quads.input(0x100000u + frame * 0x1000u, 0x900000u));
         run.geometry.refit();
     }
-    ok &= expect(log.builds == 1u && log.refits == 59u, "the particles' structure: built once, refitted every frame after, never rebuilt");
+    ok &= expect(log.builds == 60u && log.refits == 0u, "the particles' structure is built anew each frame, never refitted");
+    ok &= expect(quads.input(1u, 1u).once, "a ray names each of its triangles once");
     ok &= expect(run.geometry.name(77u) != 0u && log.faults == 0u, "named, and nothing a back end refuses was recorded");
+    // The other way a moving mesh is named, its triangles the same ones each frame (a water ring's): built once, then
+    // refitted for good.
+    const auto [builds, refits] = std::pair{log.builds, log.refits};
+    for (std::uint32_t frame = 0; frame < 60u; ++frame) {
+        ++run.frame;
+        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+        run.geometry.move_refitted(78u, quads.input(0x100000u + frame * 0x1000u, 0x900000u));
+        run.geometry.refit();
+    }
+    ok &= expect(log.builds == builds + 1u && log.refits == refits + 59u && log.faults == 0u,
+                 "a mesh of the same triangles is built once and refitted every frame after");
     return ok;
 }
 
@@ -1357,7 +1445,7 @@ int main() {
     ok &= no_detail_level_drops_curved_geometry();
     ok &= the_pose_palette_places_vertices_as_the_joints_do();
     ok &= the_pose_schedule_skips_unchanged_palettes();
-    ok &= particle_quads_collapse_and_only_refit();
+    ok &= particle_quads_hold_every_particle();
     ok &= moving_rebuilds_are_staggered_and_capped();
     ok &= a_held_moving_mesh_stays_without_refits();
     ok &= a_cooked_micromap_is_chosen_by_its_triangles();

@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "fn-native-untraced",
+  "name": "fn-native-untraced",
+  "version": "1.0.0",
+  "summary": "J's test mod fn-native-untraced.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "native",
+      "why": "The draw.native test asks for the tracer without renderer.trace."
+    }
+  ]
+}

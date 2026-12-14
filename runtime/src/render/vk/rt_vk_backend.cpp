@@ -512,7 +512,7 @@ VkAccelerationStructureGeometryKHR geometry_of(VkDevice device, const TriangleIn
     VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
     // Opaque here; an instance whose material tests alpha says so itself.
-    g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR | (input.once ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR : 0u);
     g.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
     g.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
     g.geometry.triangles.vertexData.deviceAddress = own != 0u ? own + input.positions : device_address(device, input.positions);

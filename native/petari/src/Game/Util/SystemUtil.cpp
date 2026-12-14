@@ -59,6 +59,10 @@ namespace MR {
         return SingletonHolder< GameSystem >::get()->mFontHolder->mCinemaFont;
     }
 
+    Ui::Font* getMiiFont() {
+        return SingletonHolder< GameSystem >::get()->mFontHolder->getMiiFont();
+    }
+
     ParticleResourceHolder* getParticleResourceHolder() {
         return getGameSystemObjHolder()->mParticleResHolder;
     }

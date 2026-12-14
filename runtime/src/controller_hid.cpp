@@ -287,6 +287,7 @@ struct Device {
     std::uint64_t post_started_us = 0;
     std::uint64_t post_limit_us = 0;  // past this it is cancelled
 
+    input::PadBattery battery{};  // as its last report said it
     Device() = default;
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
@@ -1830,6 +1831,7 @@ private:
     void publish_device(Device& device) {
         const std::uint64_t now = steady_us();
         device.published = true;
+        device.battery = {};
         device.last_report_us = 0;
         device.steam_clock = {};
         {
@@ -2138,6 +2140,15 @@ private:
         device.motion_peak_rate = 0.0f;
     }
 
+    // The battery a report names, published when it moves.
+    static void note_battery(Device& device, input::PadBattery battery) noexcept {
+        if (battery == device.battery || !device.published) return;
+        device.battery = battery;
+        AcquireSRWLockExclusive(&hub().lock);
+        hub().pads[device.slot].info.battery = battery;
+        ReleaseSRWLockExclusive(&hub().lock);
+    }
+
     bool decode(Device& device, std::span<const std::uint8_t> report, sw::DecodedState& decoded) {
         if (device.simple != simple::Layout::None) {
             return simple::decode_report(device.simple, report, device.simple_state, decoded);
@@ -2148,8 +2159,12 @@ private:
             if (device.gamecube) sw::apply_gamecube_triggers(report, device.gamecube_zero, decoded);
             return true;
         case ControlScheme::PlayStation:
-            return ps::decode_report(device.ps_model, device.ps_transport, report, device.ps_cal, device.ps_clock,
-                                     decoded, device.ps_caps);
+            if (!ps::decode_report(device.ps_model, device.ps_transport, report, device.ps_cal, device.ps_clock, decoded,
+                                   device.ps_caps)) {
+                return false;
+            }
+            note_battery(device, ps::report_battery(device.ps_model, device.ps_transport, report));
+            return true;
         case ControlScheme::Steam: {
             const bool classic = device.steam_model == sv::Model::Classic;
             if (classic && device.bluetooth) {
@@ -2178,7 +2193,9 @@ private:
         case ControlScheme::Generic:
             return decode_generic(device, report, decoded);
         default:
-            return sw::decode_pro_report(report, device.imu, decoded);
+            if (!sw::decode_pro_report(report, device.imu, decoded)) return false;
+            note_battery(device, input::switch_battery(report));
+            return true;
         }
     }
 
@@ -2869,6 +2886,7 @@ struct Presence {
     std::once_flag start;
     std::atomic<bool> running{false};
     std::atomic<std::uint32_t> xinput{0u};
+    std::array<std::atomic<std::uint16_t>, XUSER_MAX_COUNT> batteries{};  // pack(PadBattery), of the slots `xinput` has
     SRWLOCK lock = SRWLOCK_INIT;
     std::vector<input::ControllerInfo> hid;  // under `lock`
     UniqueHandle changed;
@@ -2885,11 +2903,24 @@ void probe_xinput(Presence& p) noexcept {
     for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
         XINPUT_STATE state{};
         const std::uint32_t bit = 1u << slot;
-        const std::uint32_t was = XInputGetState(slot, &state) == ERROR_SUCCESS
-                                      ? p.xinput.fetch_or(bit, std::memory_order_acq_rel)
-                                      : ~p.xinput.fetch_and(~bit, std::memory_order_acq_rel);
+        const bool there = XInputGetState(slot, &state) == ERROR_SUCCESS;
+        const std::uint32_t was = there ? p.xinput.fetch_or(bit, std::memory_order_acq_rel)
+                                        : ~p.xinput.fetch_and(~bit, std::memory_order_acq_rel);
         // `was` holds the slot's old bit, inverted for a slot asked to go: a change when it was not as it is now.
         changed = changed || (was & bit) == 0u;
+        if (there) {
+            // The library this links (xinput9_1_0) has no battery call; the system's own XInput does.
+            static const auto read_battery = [] {
+                const HMODULE library = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+                return library != nullptr ? reinterpret_cast<decltype(&XInputGetBatteryInformation)>(
+                                                reinterpret_cast<void*>(GetProcAddress(library, "XInputGetBatteryInformation")))
+                                          : nullptr;
+            }();
+            XINPUT_BATTERY_INFORMATION battery{};
+            const bool told = read_battery != nullptr && read_battery(slot, BATTERY_DEVTYPE_GAMEPAD, &battery) == ERROR_SUCCESS;
+            p.batteries[slot].store(input::pack(told ? input::xinput_battery(battery.BatteryType, battery.BatteryLevel) : input::PadBattery{}),
+                                    std::memory_order_relaxed);
+        }
     }
     if (changed) controllers_changed();
 }
@@ -2959,6 +2990,13 @@ std::uint32_t xinput_present_mask() noexcept {
 
 void xinput_slot_lost(std::uint32_t slot) noexcept {
     if (slot < XUSER_MAX_COUNT) presence().xinput.fetch_and(~(1u << slot), std::memory_order_acq_rel);
+}
+
+input::PadBattery xinput_battery(std::uint32_t slot) noexcept {
+    if (slot >= XUSER_MAX_COUNT || (xinput_present_mask() & (1u << slot)) == 0u) return {};
+    const Presence& p = presence();
+    if (!p.running.load(std::memory_order_acquire)) return {};
+    return input::unpack_battery(p.batteries[slot].load(std::memory_order_relaxed));
 }
 
 std::size_t hid_controllers(std::span<input::ControllerInfo> out) noexcept {

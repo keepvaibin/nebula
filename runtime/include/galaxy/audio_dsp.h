@@ -8,9 +8,12 @@
 // - AD1: an 8-line feedback delay network (FeedbackDelayNetwork): a Hadamard feedback matrix, mutually prime delays
 //   scaled to the rate and the space's size, a first-order shelf in each line so highs die faster than lows, every
 //   parameter ramped. Four spaces (Observatory, Underwater, Cave, Open Space) and one made from the game's own echo lines.
-// - AD4: headphones: a spherical head (Woodworth's interaural time difference by a fractional delay, Brown and Duda's
-//   head-shadow shelf for the interaural level difference) placing the five mix buses as five virtual speakers; on
-//   speakers, constant-power pairwise panning (VBAP) for stereo, 5.1 and 7.1.
+// - AD4: headphones: a measured head (HeadResponse, the MIT Media Lab's KEMAR) that places a sound anywhere on the sphere,
+//   above and below too (SpatialVoice): each sound with a place on its own, and the five mix buses as five virtual
+//   speakers; on speakers, constant-power pairwise panning (VBAP) for stereo, 5.1 and 7.1.
+// - Waveforms without the images a naive one folds back (band_limited_wave), the voices' 32 kHz filters carried to the
+//   output's rate (matched_biquad, carried_fir), what the air and a wall take of a sound (path_lowpass), and the noise
+//   shaping of an output that takes 16-bit samples (NoiseShaper).
 // - AD6: the fold-down of 5.1 or 7.1 to two channels with ITU-R BS.775 coefficients, the low-frequency channel through
 //   its 120 Hz low-pass.
 // Every state is flushed below 1e-30, so no tail ever runs in denormals; NaN or infinite input never reaches a state.
@@ -25,17 +28,16 @@
 
 namespace galaxy::audio {
 
-// Which response the game's sound has. Authored: the console's echo lines, filters and two-channel matrix, sample for
-// sample (the default: the owner's decision, audit 01 section 8.4). Native: the mix placed on five buses inside the
-// mixer, the echo lines' sends into the feedback delay network, rendered to the device's form (headphones, two
-// speakers, or speakers of their own).
+// Which response the game's sound has. Native (the default): the mix placed on five buses inside the mixer, the echo lines'
+// sends into the feedback delay network, rendered to the device's form (headphones, two speakers, or speakers of their own).
+// Authored: the console's echo lines, filters, waveforms and two-channel matrix, sample for sample.
 enum class DspProfile : std::uint8_t { Authored, Native };
 
 // The space the native profile's reverb takes: Auto from the game's echo lines, or one fixed.
 enum class SpaceChoice : std::uint8_t { Auto, Observatory, Underwater, Cave, OpenSpace };
 
 struct DspSettings {
-    DspProfile profile = DspProfile::Authored;
+    DspProfile profile = DspProfile::Native;
     SpaceChoice space = SpaceChoice::Auto;
     bool headphones = false;  // two channels on headphones: the binaural render in place of the speaker fold-down
     friend bool operator==(const DspSettings&, const DspSettings&) = default;
@@ -238,56 +240,119 @@ private:
     std::array<float, kLines> feedback_{};
 };
 
-// ---- AD4: the spherical head and the speakers' panning ----
+// ---- The voices' waveforms and filters at the output's rate ----
 
-struct HeadModel {
-    float radius_m = 0.0875f;
-    float speed_of_sound = 343.0f;
-};
+// One cycle each: the square and the quarter pulse at +-0.5, the sawtooth, the triangle and the sine at +-1.
+enum class Waveform : std::uint8_t { Square, Pulse25, Sawtooth, Triangle, Sine };
+// The waveform at `cycle` (0..1) of its cycle, `step` cycles an output sample. Each jump and each corner is rounded over the
+// two samples on either side of it (the polynomial step and ramp of a cubic B-spline), so the overtones above the output's
+// Nyquist frequency do not fold back as tones of their own. A fundamental above that frequency is silent.
+[[nodiscard]] float band_limited_wave(Waveform wave, double cycle, double step) noexcept;
 
-// Azimuths in degrees: 0 ahead, positive to the right, +-180 behind.
-// Woodworth's interaural time difference in seconds, positive when the right ear hears first (the source on the right):
-// (a / c)(phi + sin phi), phi the lateral angle (front and back alike).
-[[nodiscard]] float woodworth_itd_seconds(float azimuth_degrees, const HeadModel& head = {}) noexcept;
-// Brown and Duda's head-shadow shelf for an ear `incidence_degrees` from the source (0: facing it, 180: behind the head):
-// H(s) = (1 + alpha s / (2 w0)) / (1 + s / (2 w0)), w0 = c / a, alpha = 1.05 + 0.95 cos(incidence / 150 * 180 degrees),
-// by the bilinear transform. Unity at DC; at high frequencies +6 dB facing the source, -20 dB at 150 degrees.
-[[nodiscard]] BiquadCoefficients head_shadow(double rate, float incidence_degrees, const HeadModel& head = {}) noexcept;
-// Each ear's incidence for a source at `azimuth_degrees` (the left ear points at -90, the right at +90).
-[[nodiscard]] float ear_incidence_degrees(float azimuth_degrees, bool right_ear) noexcept;
+// The filter y[n] = b0 x[n] + b1 x[n-1] + a1 y[n-1] + a2 y[n-2] of `from_rate` carried to `rate` by matched z: the poles
+// where the same resonance is at the new rate, the zeros from the gain the filter had at 0 Hz, at the top of its band and
+// between. (The bilinear transform bends the band: a corner near its top comes out lower.) A single pole on the negative
+// side has no place of its own at another rate: that filter is carried by the bilinear transform.
+[[nodiscard]] BiquadCoefficients matched_biquad(double from_rate, double rate, double b0, double b1, double a1, double a2) noexcept;
 
-// One source to two ears: the far ear delayed by the ITD (fractional), each ear through its head-shadow shelf, both at
-// 1 / sqrt 2 (one unit of power). set_azimuth ramps the delays and the shelves together.
-class BinauralPanner {
+// Weights by delay in output samples for taps `delays` samples back at another rate, `ratio` output samples to one of
+// theirs: each a windowed sinc round its place between two samples, so a tap there takes nothing off the highs (a straight
+// line between the two halves them at the top). Everything comes kCarriedLead samples later.
+inline constexpr std::size_t kCarriedLead = 8u;
+[[nodiscard]] std::vector<float> carried_fir(const float* coefficients, const double* delays, std::size_t count, double ratio);
+
+// What reaches a listener `metres` away with `occlusion` (0: clear, 1: wholly behind something) in between: the air's
+// 0.1 dB a metre at 8 kHz, and round an obstacle the highs least. Unity at 0 Hz; nothing in the way at 0 m changes nothing.
+[[nodiscard]] BiquadCoefficients path_lowpass(double rate, float metres, float occlusion) noexcept;
+// The level an occluded sound keeps: -8 dB when it is wholly behind something.
+[[nodiscard]] float occlusion_gain(float occlusion) noexcept;
+
+// Float samples onto the 65536 steps of an output that takes 16 bits, 1/32768 apart: two uniform randoms of one step each
+// (triangular noise, so no distortion is left of a quiet sound) and the last two errors fed back, which moves the noise up
+// out of the ear's most sensitive band. Digital silence stays silence.
+class NoiseShaper {
 public:
-    static constexpr double kRampSeconds = 0.02;
-    void configure(std::uint32_t rate, float azimuth_degrees, const HeadModel& head = {});
-    void set_azimuth(float azimuth_degrees) noexcept;
-    [[nodiscard]] float azimuth() const noexcept { return azimuth_; }
-    // Adds the source's `n` samples into left and right.
-    void process(const float* in, float* left, float* right, std::size_t n) noexcept;
+    static constexpr std::size_t kMostChannels = 32u;
+    // `frames` interleaved frames of `channels` samples.
+    void process(float* samples, std::size_t frames, std::size_t channels) noexcept;
     void clear() noexcept;
 
 private:
+    struct Channel {
+        float e1 = 0.0f, e2 = 0.0f;
+        std::uint32_t silent = 0;
+    };
+    std::array<Channel, kMostChannels> channels_{};
+    std::uint32_t seed_ = 0x9E3779B9u;
+};
+
+// ---- AD4: the head and the speakers' panning ----
+
+// Directions: azimuths in degrees, 0 ahead, positive to the right, +-180 behind; elevations in degrees, positive up.
+//
+// What a head's two ears hear of a sound, by its direction: the delay to each ear and a minimum-phase filter (the head's
+// shadow, the shoulders' and the outer ear's echoes, which say how high a sound is and whether it is behind), measured on
+// the KEMAR dummy head at 710 directions from 40 degrees down to straight up (runtime/src/audio/head_response_kemar.inc),
+// made at the output's rate. Between directions the four round it are mixed; further down than 40 degrees is heard from there.
+class HeadResponse {
+public:
+    static constexpr float kLowest = -40.0f;
+    void configure(std::uint32_t rate);
+    [[nodiscard]] std::uint32_t rate() const noexcept { return rate_; }
+    // Taps of each filter, a multiple of 4.
+    [[nodiscard]] std::size_t taps() const noexcept { return taps_; }
+    // The longest delay to an ear, in samples.
+    [[nodiscard]] float most_delay() const noexcept { return most_delay_; }
+    // One ear's filter for a direction, newest tap last (taps() values into `weights`); returns its delay in samples.
+    float ear(float azimuth, float elevation, bool right, float* weights) const noexcept;
+
+private:
     std::uint32_t rate_ = 0;
-    HeadModel head_{};
-    float azimuth_ = 0.0f;
-    FractionalDelay left_delay_, right_delay_;
-    RampedBiquad left_shadow_, right_shadow_;
+    std::size_t taps_ = 0;
+    float most_delay_ = 0.0f;
+    std::vector<float> delays_;   // by direction
+    std::vector<float> weights_;  // by direction, taps_ each, newest tap last
+};
+
+// One sound at its place on headphones. A new direction is reached over the next piece processed: the old filters fade
+// into the new, the delays glide.
+class SpatialVoice {
+public:
+    static constexpr std::size_t kMostPiece = 512u;
+    // Silent, with room for `head`'s filters.
+    void configure(const HeadResponse& head);
+    void set_direction(float azimuth, float elevation) noexcept;
+    [[nodiscard]] float azimuth() const noexcept { return azimuth_; }
+    [[nodiscard]] float elevation() const noexcept { return elevation_; }
+    // Adds the source's `n` samples into left and right, at 1 / sqrt 2 (one unit of power).
+    void process(const HeadResponse& head, const float* in, float* left, float* right, std::size_t n) noexcept;
+    void clear() noexcept;
+
+private:
+    struct Ear {
+        FractionalDelay delay;
+        std::vector<float> now, old;  // the filter, and the one fading out
+        std::vector<float> line;      // the delayed sound: taps - 1 samples behind, then a piece
+    };
+    std::array<Ear, 2> ears_{};
+    float azimuth_ = 0.0f, elevation_ = 0.0f;
+    bool moved_ = true, placed_ = false;
 };
 
 // The mixer's five buses as five virtual speakers on headphones: left -30, right +30, centre 0, rear left -110, rear
-// right +110 (ITU-R BS.775 positions).
+// right +110 (ITU-R BS.775 positions), level with the ears.
 class HeadphoneRenderer {
 public:
     static constexpr std::array<float, 5> kAzimuths = {-30.0f, 30.0f, 0.0f, -110.0f, 110.0f};
-    void configure(std::uint32_t rate, const HeadModel& head = {});
+    void configure(std::uint32_t rate);
+    [[nodiscard]] const HeadResponse& head() const noexcept { return head_; }
     // buses: left, right, centre, rear left, rear right, `n` samples each; left and right overwritten.
     void process(const float* const* buses, float* left, float* right, std::size_t n) noexcept;
     void clear() noexcept;
 
 private:
-    std::array<BinauralPanner, 5> panners_{};
+    HeadResponse head_;
+    std::array<SpatialVoice, 5> speakers_{};
 };
 
 enum class SpeakerSet : std::uint8_t { Stereo, Surround51, Surround71 };

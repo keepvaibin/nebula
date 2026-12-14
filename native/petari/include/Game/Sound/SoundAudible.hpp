@@ -21,6 +21,9 @@ public:
         mVolume = 1.0f;
         mPan = 0.5f;
         mDolby = 0.0f;
+        mOcclusion = 0.0f;
+        mOcclusionTarget = 0.0f;
+        mOcclusionWait = 0;
         mIsResetting = true;
     }
 
@@ -68,5 +71,9 @@ public:
     f32 mVolume;
     f32 mPan;
     f32 mDolby;
+    // How hidden the sound is now, what it goes to, and the frames until the way to it is tried again.
+    f32 mOcclusion;
+    f32 mOcclusionTarget;
+    s32 mOcclusionWait;
     bool mIsResetting;
 };

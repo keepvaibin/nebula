@@ -1,0 +1,122 @@
+{
+  "harness": 1,
+  "name": "2495-native-trace",
+  "about": "fn-native-trace (native granted, renderer.trace in its luma.json): draw.native 1.1's shape for the tracer given, refused where it is wrong, placed, taken out and ended; the game lists it among the frame's items (draw.native.traced.1, eight triangles) and the mod's function at WORLD_BEFORE is told the render contract, the game's time, which moves on, and whether the tracer lights the picture. fn-native-untraced, without renderer.trace, is refused and the mod log says so",
+  "proves": [
+    "draw.native.trace"
+  ],
+  "mods": [
+    "../mods/fn-native-trace",
+    "../mods/fn-native-untraced"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2496
+      ]
+    },
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2497
+      ]
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fn-native-trace.trace",
+      "is": 0
+    },
+    {
+      "fact": "mod.fn-native-trace.at",
+      "is": 0
+    },
+    {
+      "fact": "mod.fn-native-trace.bad_index",
+      "is": -1
+    },
+    {
+      "fact": "mod.fn-native-trace.cut_short",
+      "is": -1
+    },
+    {
+      "fact": "mod.fn-native-trace.bad_place",
+      "is": -1
+    },
+    {
+      "fact": "mod.fn-native-trace.no_shape",
+      "is": -3
+    },
+    {
+      "fact": "mod.fn-native-trace.place",
+      "is": 0
+    },
+    {
+      "fact": "mod.fn-native-trace.hide",
+      "is": 0
+    },
+    {
+      "fact": "mod.fn-native-trace.again",
+      "is": 0
+    },
+    {
+      "fact": "mod.fn-native-trace.end",
+      "is": 0
+    },
+    {
+      "fact": "mod.fn-native-trace.ended",
+      "is": -3
+    },
+    {
+      "fact": "mod.fn-native-trace.calls",
+      "at_least": 20
+    },
+    {
+      "fact": "mod.fn-native-trace.contract",
+      "is": 1
+    },
+    {
+      "fact": "mod.fn-native-trace.forward",
+      "is": 1
+    },
+    {
+      "fact": "mod.fn-native-trace.traced_known",
+      "is": 1
+    },
+    {
+      "fact": "draw.native.traced.1",
+      "has": {
+        "mod": "fn-native-trace",
+        "triangles": 8
+      },
+      "when": "any"
+    },
+    {
+      "fact": "mod.fn-native-untraced.trace",
+      "is": -5
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fn-native-untraced",
+        "code": 544
+      },
+      "when": "any"
+    }
+  ]
+}

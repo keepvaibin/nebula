@@ -2,6 +2,7 @@
 
 #include <nebula_geometry.hpp>
 #include <NebulaGpu.h>
+#include "Game/Particle/ParticleMotion.hpp"
 
 class NebulaArena;
 class EmitterCore;
@@ -106,9 +107,9 @@ public:
     u32 mTexAnmIdx;  // a place in the resource's texture list
     u8 mAnmRandom;
     u8 mPrmColorAlphaAnm;
-    // Where it was drawn (ParticleDraw): its matrix, or up to four corners; this game frame and the one before.
-    f32 mDrawnNow[12];
-    f32 mDrawnBefore[12];
+    // What it drew (ParticleDraw): this game frame and the one before.
+    ParticleDrawn mDrawnNow;
+    ParticleDrawn mDrawnBefore;
     u32 mDrawnFrame;
     bool mDrawnContinues;
 };

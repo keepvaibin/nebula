@@ -10,6 +10,7 @@
 #include "galaxy/test_temp.h"
 #include "galaxy/ui/controls_rows.h"
 #include "galaxy/ui/graphics_rules.h"
+#include "galaxy/ui/settings_access_page.h"
 #include "galaxy/ui/settings_display_page.h"
 #include "galaxy/ui/settings_general_page.h"
 #include "galaxy/ui/settings_graphics_page.h"
@@ -974,7 +975,11 @@ void pages() {
         starts.push_back(settle(base));
         const Display host;
         std::set<std::string> reached;
-        page_rows("DISPLAY", starts, [&host](SettingsValues& v) { return display_page(v.config.render, host); }, reached);
+        page_rows("DISPLAY", starts, [&host](SettingsValues& v) {
+            std::vector<SettingsRow> rows = display_page(v.config.render, host);
+            for (SettingsRow& row : hud_rows(v.runtime, v.runtime)) rows.push_back(std::move(row));
+            return rows;
+        }, reached);
         // The calibration's own screen sets these two (hdr_calibration_tests.cpp).
         all_reached(Page::Display, reached, {"HdrPeak", "HdrBlack"});
     }
@@ -1005,6 +1010,17 @@ void pages() {
         SettingsValues base;
         page_rows("GENERAL", {base}, [&host](SettingsValues& v) { return general_page(v.runtime, v.runtime, host); }, reached);
         all_reached(Page::General, reached);
+    }
+    {
+        // With a colour filter on the page has its strength too; values off their ends move both ways.
+        std::set<std::string> reached;
+        SettingsValues base;
+        SettingsValues other;
+        other.runtime.access.colour_filter = galaxy::ColourFilter::Deuteranopia;
+        other.runtime.access.colour_strength = 50u;
+        other.runtime.access.screen_shake = 0u;
+        page_rows("ACCESSIBILITY", {base, other}, [](SettingsValues& v) { return access_page(v.runtime, v.runtime); }, reached);
+        all_reached(Page::Accessibility, reached);
     }
     {
         // SYSTEM: its views change the draft through the menu's calls; here each call is the setting it stands for.

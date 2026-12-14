@@ -3,6 +3,7 @@
 #include <nebula_geometry.hpp>
 
 class EffectSystem;
+class GameTexture;
 
 // Draws an effect system's particles in each of the scene's particle passes.
 class ParticleDrawExecutor {
@@ -26,4 +27,9 @@ public:
 
 private:
     void connectToScene();
+    void copySceneDepth() const;
+    void drawInScene(const Pos3f& rViewMtx, u32 group) const;
+
+    GameTexture* mSceneDepth;
+    mutable u32 mSceneDepthFrame;  // the game frame the depth was copied in
 };

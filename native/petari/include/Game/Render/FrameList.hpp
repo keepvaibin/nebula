@@ -225,6 +225,9 @@ namespace Frame {
     u32 shapePipeline(u32 pixelShader, u32 state);
 
     bool pixelLit();
+    // Whether the effects take the light about them, give their own past white and meet surfaces softly this frame
+    // (NEBULA_OPTION_EFFECT_LIGHT): enhanced lighting and ray tracing.
+    bool effectLight();
     void notDrawn(const ModelData* pData, u32 material, u32 replace, u32 pass);
 
     // Whose drawing follows, from frame to frame.

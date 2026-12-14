@@ -98,7 +98,7 @@ struct PlayedLayout {
 void publish_device_speakers(std::uint8_t kinds) noexcept;
 [[nodiscard]] std::uint8_t device_speakers() noexcept;
 // The sound profile, space and headphones the player chose (audio_dsp.h), published by whoever reads the settings for
-// the mixer (it takes them at its next frame) and the game's sound mode; any thread. Before any: the Authored default.
+// the mixer (it takes them at its next frame) and the game's sound mode; any thread. Before any: the defaults.
 void publish_dsp_settings(const DspSettings& settings) noexcept;
 [[nodiscard]] DspSettings dsp_settings() noexcept;
 

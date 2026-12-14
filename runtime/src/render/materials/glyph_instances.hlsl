@@ -21,11 +21,25 @@ NativeVaryings native_vs(GlyphVertexIn input) {
     const uint4 words = asuint(rows[at + 2u]);
     // Selects, not an indexed vector: some drivers put an indexed one in private memory.
     const uint word = corner == 0u ? words.x : (corner == 1u ? words.y : (corner == 2u ? words.z : words.w));
-    const float3 pos = float3(right ? box.z : box.x, bottom ? box.w : box.y, 0.0);
+    // A ring past the field's end (form.w texels): the quad is that much wider on every side, and the pixel stage has the
+    // glyph's own cell to end its field at.
+    const float2 wider = material.form.w;
+    const float2 texels = max(abs(st.zw - st.xy) * material.form.yz, 1e-5);
+    const float2 side = float2(right ? 1.0 : -1.0, bottom ? 1.0 : -1.0);
+    const float2 corner_at = float2(right ? box.z : box.x, bottom ? box.w : box.y) + side * wider * (box.zw - box.xy) / texels;
+    const float2 corner_uv = float2(right ? st.z : st.x, bottom ? st.w : st.y) + side * wider * (st.zw - st.xy) / texels;
+    const float3 pos = float3(corner_at, 0.0);
     const Place place = native_place_moved(pos, pos, 0u, 0u);
     NativeVaryings o = (NativeVaryings)0;
     PLACE_OUT(o, place);
     o.color = float4(uint4(word >> 24u, word >> 16u, word >> 8u, word) & 255u) / 255.0;
-    o.uv[0] = float4(right ? st.z : st.x, bottom ? st.w : st.y, 1.0, 0.0);
+    if (material.form.x == 2.0) {
+        // An icon: its rows' first (named from the run's), how many layers, and its size in its own pixels.
+        o.uv[0] = float4(right ? st.z : 0.0, bottom ? st.w : 0.0, 1.0, 0.0);
+        o.uv[1] = float4(float(instances[draw_first_instance].z) + st.x, st.y, 0.0, 0.0);
+    } else {
+        o.uv[0] = float4(corner_uv, 1.0, 0.0);
+        o.uv[1] = st;
+    }
     return o;
 }

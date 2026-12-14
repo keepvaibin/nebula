@@ -33,9 +33,17 @@ namespace {
         // The particle being drawn; whether this is its first draw of the game frame.
         ParticleCore* mParticle = nullptr;
         bool mFresh = false;
+        // Its emitter's scale, by which its velocity moves it.
+        f32 mMoveScale[3] = {1.0f, 1.0f, 1.0f};
         u32 mTexMtxMode = TexMtx_None;
-        // The image in place 0 (a particle's animation changes it; repeats do not end the run).
+        // The image of the particles that follow, and the run's: what it shows and what it showed a game frame ago, from
+        // which a flipbook goes over to it (the same does not end the run).
+        s32 mImage = -1;
         s32 mBatchImage = -1;
+        s32 mBatchImageBefore = -1;
+        ParticleResources* mpImages = nullptr;
+        // The particles of the stripe that follows.
+        u32 mStripeCount = 0;
         // The animation frame of the coordinates that follow; a point's or line's size in lines of the 456-line picture.
         f32 mCoordFrame = 0.0f;
         f32 mShapeSize = 0.0f;
@@ -48,15 +56,8 @@ namespace {
         return Frame::local< DrawState >(Frame::Local_ParticleDraw);
     }
 
-    // A move beyond this in one game frame is a jump, not motion: nothing draws the way between.
-    const f32 cJumpSquared = 2000.0f * 2000.0f;
-
-    bool jumped(const f32* pFrom, f32 x, f32 y, f32 z) {
-        const f32 dx = x - pFrom[0];
-        const f32 dy = y - pFrom[1];
-        const f32 dz = z - pFrom[2];
-        return dx * dx + dy * dy + dz * dz > cJumpSquared;
-    }
+    // The pieces a stripe's curve from one particle to the next is cut into.
+    const u32 cStripeCuts = 8;
 
     // The particle's first write of a game frame. It continues from the game frame before only if it wrote then: what it
     // wrote becomes its place a frame ago. A particle that was reached and skipped (invisible, no direction) wrote
@@ -68,23 +69,33 @@ namespace {
         pParticle->mDrawnContinues = pParticle->mDrawnFrame + 1 == frame;
         pParticle->mDrawnFrame = frame;
         if (pParticle->mDrawnContinues) {
-            memcpy(pParticle->mDrawnBefore, pParticle->mDrawnNow, sizeof(pParticle->mDrawnBefore));
+            pParticle->mDrawnBefore = pParticle->mDrawnNow;
         }
     }
 
-    // Place `index` (0-3) of the particle: kept with where it was a game frame ago, which starts over at a jump or
-    // after a frame it was not drawn in.
-    void keep(u32 index, f32 x, f32 y, f32 z, f32*& rpNow, f32*& rpBefore) {
+    // Whether this game frame is the particle's first, or its first again: nothing it drew stands before it.
+    bool starts() {
         DrawState& rLocal = drawerState();
         if (rLocal.mFresh) {
             startFrame(rLocal.mParticle);
         }
-        rpNow = rLocal.mParticle->mDrawnNow + index * 3;
-        rpBefore = rLocal.mParticle->mDrawnBefore + index * 3;
+        return !rLocal.mParticle->mDrawnContinues;
+    }
+
+    // Place `index` (0-3) of the particle: kept with where it was a game frame ago; a first one where its velocity has it
+    // from, one that jumped where it is.
+    void keep(u32 index, f32 x, f32 y, f32 z, f32*& rpNow, f32*& rpBefore) {
+        const bool first = starts();
+        ParticleCore* const pParticle = drawerState().mParticle;
+        rpNow = pParticle->mDrawnNow.mPlaces + index * 3;
+        rpBefore = pParticle->mDrawnBefore.mPlaces + index * 3;
         rpNow[0] = x;
         rpNow[1] = y;
         rpNow[2] = z;
-        if (!rLocal.mParticle->mDrawnContinues || jumped(rpBefore, x, y, z)) {
+        if (first) {
+            const f32 velocity[3] = {pParticle->mVelocity.x, pParticle->mVelocity.y, pParticle->mVelocity.z};
+            ParticleMotion::placeBefore(rpBefore, rpNow, velocity, drawerState().mMoveScale);
+        } else if (ParticleMotion::jumped(rpBefore, rpNow)) {
             rpBefore[0] = x;
             rpBefore[1] = y;
             rpBefore[2] = z;
@@ -104,10 +115,47 @@ namespace {
         pOut[2] = pIn[2];
     }
 
-    // The run's next shape, its colours and frame filled: a run is consecutive rows of one vertex count; a stripe's
-    // stands alone.
-    NebulaParticleShape& shapeOut(u32 kind, u32 vertices, bool stripe, const f32* pNow, const f32* pBefore) {
+    // The images the run shows: this game frame's, and the one before's where a flipbook changed it.
+    void useImages(s32 now, s32 before) {
         DrawState& rLocal = drawerState();
+        if (before < 0) {
+            before = now;
+        }
+        if (now < 0 || (now == rLocal.mBatchImage && before == rLocal.mBatchImageBefore)) {
+            return;
+        }
+        ParticleDraw::flush();
+        rLocal.mpImages->use(now, 0);
+        if (before != now) {
+            rLocal.mpImages->use(before, ParticleMaterial::Slot_ImageBefore);
+        }
+        ParticleMaterial::imageChanges(before != now);
+        rLocal.mBatchImage = now;
+        rLocal.mBatchImageBefore = before;
+    }
+
+    // The run's next shape, its values, colours, frame and image kept with those of the game frame before: a run is
+    // consecutive rows of one vertex count; a stripe's stands alone. `pFirst`: a first shape's values before it (its turn
+    // a step back), or none: as they are.
+    NebulaParticleShape& shapeOut(u32 kind, u32 vertices, bool stripe, const f32* pNow, const f32* pBefore, const ParticleShapeValues& rValues,
+                                  const ParticleShapeValues* pFirst) {
+        DrawState& rLocal = drawerState();
+        ParticleDrawn& rNow = rLocal.mParticle->mDrawnNow;
+        ParticleDrawn& rBefore = rLocal.mParticle->mDrawnBefore;
+        rNow.mValues = rValues;
+        rNow.mPrm = ParticleMaterial::prmWord();
+        rNow.mEnv = ParticleMaterial::envWord();
+        rNow.mFrame = rLocal.mCoordFrame;
+        rNow.mImage = rLocal.mImage;
+        if (!rLocal.mParticle->mDrawnContinues) {
+            rBefore.mValues = pFirst != nullptr ? *pFirst : rValues;
+            rBefore.mPrm = rNow.mPrm;
+            rBefore.mEnv = rNow.mEnv;
+            rBefore.mFrame = ParticleMotion::frameBefore(rNow.mFrame);
+            rBefore.mImage = rNow.mImage;
+        }
+        useImages(rNow.mImage, rBefore.mImage);
+
         const u32 rows = sizeof(NebulaParticleShape) / 16;
         if (rLocal.mRunCount != 0 &&
             (rLocal.mRunVertices != vertices || rLocal.mRunStripe != stripe || FrameRing::instanceRowCount() != rLocal.mRunFirst + rLocal.mRunCount * rows)) {
@@ -124,24 +172,28 @@ namespace {
         put3(rOut.now, pNow);
         rOut.kind = kind | coordBits();
         put3(rOut.before, pBefore);
-        rOut.prm = ParticleMaterial::prmWord();
-        rOut.env = ParticleMaterial::envWord();
-        rOut.frame = rLocal.mCoordFrame;
+        rOut.prm = rNow.mPrm;
+        put3(rOut.a, rValues.mA);
+        rOut.env = rNow.mEnv;
+        put3(rOut.b, rValues.mB);
+        rOut.frame = rNow.mFrame;
+        put3(rOut.c, rValues.mC);
         rOut.colour_mode = ParticleMaterial::colourMode() + 1;
+        put3(rOut.a_before, rBefore.mValues.mA);
+        rOut.prm_before = rBefore.mPrm;
+        put3(rOut.b_before, rBefore.mValues.mB);
+        rOut.env_before = rBefore.mEnv;
+        put3(rOut.c_before, rBefore.mValues.mC);
+        rOut.frame_before = rBefore.mFrame;
         return rOut;
     }
 
     // A point, or a line's or stripe's second corner (the first waits): its shape.
-    const f32 cZero[3] = {0.0f, 0.0f, 0.0f};
-
     void cornerShape(u32 index, const f32* pNow, const f32* pBefore, f32 t) {
         DrawState& rLocal = drawerState();
+        ParticleShapeValues values = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {rLocal.mShapeSize, 0.0f, 0.0f}};
         if (rLocal.mBatchPrimitive == NEBULA_PRIMITIVE_POINTS) {
-            NebulaParticleShape& rOut = shapeOut(NEBULA_PARTICLE_POINT, 6, false, pNow, pBefore);
-            put3(rOut.a, cZero);
-            put3(rOut.b, cZero);
-            const f32 c[3] = {rLocal.mShapeSize, 0.0f, 0.0f};
-            put3(rOut.c, c);
+            shapeOut(NEBULA_PARTICLE_POINT, 6, false, pNow, pBefore, values, nullptr);
             return;
         }
         if ((index & 1) == 0) {
@@ -150,11 +202,22 @@ namespace {
             return;
         }
         const bool stripe = rLocal.mBatchPrimitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP;
-        NebulaParticleShape& rOut = shapeOut(stripe ? NEBULA_PARTICLE_STRIPE : NEBULA_PARTICLE_LINE, 6, stripe, rLocal.mPendingNow, rLocal.mPendingBefore);
+        u32 kind = NEBULA_PARTICLE_LINE;
+        if (stripe) {
+            kind = NEBULA_PARTICLE_STRIPE;
+            values.mC[0] = t;
+            values.mC[1] = cStripeCuts;
+            if (rLocal.mRunCount == 0) {
+                kind |= NEBULA_PARTICLE_STRIPE_FIRST;
+            }
+            if (rLocal.mRunCount + 2 >= rLocal.mStripeCount) {
+                kind |= NEBULA_PARTICLE_STRIPE_LAST;
+            }
+        }
+        NebulaParticleShape& rOut = shapeOut(kind, stripe ? 6 * cStripeCuts : 6, stripe, rLocal.mPendingNow, rLocal.mPendingBefore, values, nullptr);
+        // The second corner's places, whole: no value of the shape's goes between them.
         put3(rOut.a, pNow);
         put3(rOut.b, pBefore);
-        const f32 c[3] = {stripe ? t : rLocal.mShapeSize, 0.0f, 0.0f};
-        put3(rOut.c, c);
     }
 }  // namespace
 
@@ -164,13 +227,14 @@ namespace ParticleDraw {
         memcpy(rLocal.mCamera, pMtx, sizeof(Mtx));
     }
 
-    void primitive(u8 primitive) {
+    void primitive(u8 primitive, u32 stripeCount) {
         DrawState& rLocal = drawerState();
         // A stripe starts a run of its own; points and lines join the run.
         if (primitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP) {
             flush();
         }
         rLocal.mBatchPrimitive = primitive;
+        rLocal.mStripeCount = stripeCount;
     }
 
     // The particle to draw next; its first write of the game frame starts its frame.
@@ -178,6 +242,17 @@ namespace ParticleDraw {
         DrawState& rLocal = drawerState();
         rLocal.mParticle = pParticle;
         rLocal.mFresh = pParticle->mDrawnFrame != NebulaFrameClock::count();
+    }
+
+    void emitter(const EmitterCore* pEmitter) {
+        DrawState& rLocal = drawerState();
+        rLocal.mMoveScale[0] = pEmitter->mGlobalScl.x;
+        rLocal.mMoveScale[1] = pEmitter->mGlobalScl.y;
+        rLocal.mMoveScale[2] = pEmitter->mGlobalScl.z;
+    }
+
+    const f32 (*cameraRows())[4] {
+        return drawerState().mCamera;
     }
 
     void corner(u32 index, f32 x, f32 y, f32 z, f32 /*s*/, f32 t) {
@@ -199,11 +274,8 @@ namespace ParticleDraw {
 
     void image(EmitterWork* pWork, s32 image) {
         DrawState& rLocal = drawerState();
-        if (image != rLocal.mBatchImage) {
-            flush();
-            rLocal.mBatchImage = image;
-            pWork->mpResMgr->use(image, 0);
-        }
+        rLocal.mImage = image;
+        rLocal.mpImages = pWork->mpResMgr;
     }
 
     void begin() {
@@ -211,26 +283,22 @@ namespace ParticleDraw {
         flush();
         rLocal.mParticle = nullptr;
         rLocal.mTexMtxMode = TexMtx_None;
+        rLocal.mImage = -1;
         rLocal.mBatchImage = -1;
+        rLocal.mBatchImageBefore = -1;
         rLocal.mCoordFrame = 0.0f;
         rLocal.mShapeSize = 0.0f;
     }
 
-    void shape(u32 kind, const Vec3f& rAt, const f32* pA, const f32* pB, const f32* pC, bool crossed) {
+    bool isFirst() {
+        return starts();
+    }
+
+    void shape(u32 kind, const Vec3f& rAt, const ParticleShapeValues& rValues, bool crossed, const ParticleShapeValues* pFirst) {
         f32* pNow;
         f32* pBefore;
         keep(0, rAt.x, rAt.y, rAt.z, pNow, pBefore);
-        NebulaParticleShape& rOut = shapeOut(kind, crossed ? 12 : 6, false, pNow, pBefore);
-        put3(rOut.a, pA);
-        put3(rOut.b, pB);
-        put3(rOut.c, pC);
-    }
-
-    void shapeMatrix(const f32 (*pMtx)[4], bool crossed) {
-        const f32 a[3] = {pMtx[0][0], pMtx[1][0], pMtx[2][0]};
-        const f32 b[3] = {pMtx[0][1], pMtx[1][1], pMtx[2][1]};
-        const f32 c[3] = {pMtx[0][2], pMtx[1][2], pMtx[2][2]};
-        shape(NEBULA_PARTICLE_WORLD, Vec3f(pMtx[0][3], pMtx[1][3], pMtx[2][3]), a, b, c, crossed);
+        shapeOut(kind, crossed ? 12 : 6, false, pNow, pBefore, rValues, pFirst);
     }
 
     void setCoordFrame(f32 frame) {
@@ -263,9 +331,8 @@ namespace ParticleDraw {
 }  // namespace ParticleDraw
 
 namespace {
-    // The emitter's projection under the shape's coordinate animation at the emitter's age (its type 2).
-    void prjAnim(EmitterWork const* pWork, Mtx out) {
-        f32 frame = pWork->mpEmtr->getAge();
+    // The emitter's projection under the shape's coordinate animation at `frame`, the emitter's age (its type 2).
+    void prjAnim(EmitterWork const* pWork, f32 frame, Mtx out) {
         const ParticleShape* pShape = pWork->mpRes->getBsp();
         f32 pivotS = 0.5f * (1.0f + pShape->getTilingS());
         f32 pivotT = 0.5f * (1.0f + pShape->getTilingT());
@@ -299,12 +366,16 @@ void ParticleDraw::projection(EmitterWork* pWork) {
         return;
     }
     Mtx rows;
+    Mtx before;
     if (pWork->mPrjType == 2) {
-        prjAnim(pWork, rows);
+        const f32 age = pWork->mpEmtr->getAge();
+        prjAnim(pWork, age, rows);
+        prjAnim(pWork, ParticleMotion::frameBefore(age), before);
     } else {
         NebulaMtxCopy(pWork->mPrjMtx, rows);
+        NebulaMtxCopy(pWork->mPrjMtx, before);
     }
-    ParticleMaterial::projection(rows);
+    ParticleMaterial::projection(rows, before);
     rLocal.mTexMtxMode = TexMtx_Projection;
 }
 
@@ -491,45 +562,126 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    // The particle's size on its shape's plane.
+    f32 sizeX(const EmitterWork* pWork, const ParticleCore* pParticle) {
+        return pWork->mGlobalPtclScl.x * pParticle->mParticleScaleX;
+    }
+    f32 sizeY(const EmitterWork* pWork, const ParticleCore* pParticle) {
+        return pWork->mGlobalPtclScl.y * pParticle->mParticleScaleY;
+    }
+
+    // The angle a game frame before: the one its turn's speed comes from.
+    s16 angleBefore(const ParticleCore* pParticle) {
+        return static_cast< s16 >(pParticle->mRotateAngle - pParticle->mRotateSpeed);
+    }
+
+    // A matrix's columns as a world shape's values.
+    void columns(const f32 (*pMtx)[4], ParticleShapeValues* pOut) {
+        for (u32 row = 0; row < 3; row++) {
+            pOut->mA[row] = pMtx[row][0];
+            pOut->mB[row] = pMtx[row][1];
+            pOut->mC[row] = pMtx[row][2];
+        }
+    }
+
+    // A billboard turned by `angle`: the size and the turn's sine, its cosine.
+    ParticleShapeValues turnedBillboard(const EmitterWork* pWork, const ParticleCore* pParticle, s16 angle) {
+        f32 sinRot, cosRot;
+        Angle::sinCosShort(angle, &sinRot, &cosRot);
+        return {{sizeX(pWork, pParticle), sizeY(pWork, pParticle), sinRot}, {cosRot, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    }
+
+    void drawTurned(u32 kind, EmitterWork* pWork, ParticleCore* pParticle) {
+        ParticleShapeValues first;
+        const bool isFirst = ParticleDraw::isFirst();
+        if (isFirst) {
+            first = turnedBillboard(pWork, pParticle, angleBefore(pParticle));
+        }
+        ParticleDraw::shape(kind, pParticle->mPosition, turnedBillboard(pWork, pParticle, pParticle->mRotateAngle), false, isFirst ? &first : nullptr);
+    }
+
+    // The shape turned by `angle` on its plane, in the frame `pFrame` (null: the world's axes).
+    ParticleShapeValues turnedPlane(const EmitterWork* pWork, const ParticleCore* pParticle, s16 angle, const f32 (*pFrame)[4]) {
+        f32 sinRot, cosRot;
+        Angle::sinCosShort(angle, &sinRot, &cosRot);
+        Mtx matrix;
+        rotationOf(pWork->mRotType, sinRot, cosRot, matrix);
+        scalePlane(pWork->mPlaneType, matrix, sizeX(pWork, pParticle), sizeY(pWork, pParticle));
+        if (pFrame != nullptr) {
+            NebulaMtxConcat(pFrame, matrix, matrix);
+        }
+        ParticleShapeValues values;
+        columns(matrix, &values);
+        return values;
+    }
+
+    void drawTurnedPlane(EmitterWork* pWork, ParticleCore* pParticle, const f32 (*pFrame)[4]) {
+        ParticleShapeValues first;
+        const bool isFirst = ParticleDraw::isFirst();
+        if (isFirst) {
+            first = turnedPlane(pWork, pParticle, angleBefore(pParticle), pFrame);
+        }
+        ParticleDraw::shape(NEBULA_PARTICLE_WORLD, pParticle->mPosition, turnedPlane(pWork, pParticle, pParticle->mRotateAngle, pFrame),
+                            pWork->mListType != 0, isFirst ? &first : nullptr);
+    }
+
+    // The axes of a shape that faces the particle's direction: its base axis made square to it, the direction, the side;
+    // false where there is no direction or it runs along the base axis.
+    bool facingFrame(EmitterWork* pWork, ParticleCore* pParticle, Mtx matrix) {
+        Vec3f direction;
+        Vec3f side;
+        particleDirection(pWork, pParticle, &direction);
+        if (MR::isNearZero(direction)) {
+            return false;
+        }
+
+        MR::normalize(&direction);
+        side.cross(pParticle->mBaseAxis, direction);
+        if (MR::isNearZero(side)) {
+            return false;
+        }
+
+        MR::normalize(&side);
+        // The axis square to the direction and side, as the step rebuilt it (P-262: the draw only reads the particle's).
+        Vec3f axis;
+        axis.cross(direction, side);
+        MR::normalize(&axis);
+        matrix[0][0] = axis.x;
+        matrix[0][1] = direction.x;
+        matrix[0][2] = side.x;
+        matrix[0][3] = 0.0f;
+        matrix[1][0] = axis.y;
+        matrix[1][1] = direction.y;
+        matrix[1][2] = side.y;
+        matrix[1][3] = 0.0f;
+        matrix[2][0] = axis.z;
+        matrix[2][1] = direction.z;
+        matrix[2][2] = side.z;
+        matrix[2][3] = 0.0f;
+        return true;
+    }
+}  // namespace
+
 // A camera-facing quad at the particle, scaled, in view space.
 void ParticleDrawBillboard(EmitterWork* work, ParticleCore* ptcl) {
     if (ptcl->checkStatus(ParticleStatus_Invisible) == 0) {
-        const f32 a[3] = {work->mGlobalPtclScl.x * ptcl->mParticleScaleX, work->mGlobalPtclScl.y * ptcl->mParticleScaleY, 0.0f};
-        const f32 b[3] = {1.0f, 0.0f, 0.0f};
-        const f32 c[3] = {0.0f, 0.0f, 0.0f};
-        ParticleDraw::shape(NEBULA_PARTICLE_BILLBOARD, ptcl->mPosition, a, b, c, false);
-        return;
+        ParticleDraw::shape(NEBULA_PARTICLE_BILLBOARD, ptcl->mPosition,
+                            {{sizeX(work, ptcl), sizeY(work, ptcl), 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}}, false, nullptr);
     }
 }
 
 // The billboard turned by the particle's angle about the view axis.
 void ParticleDrawRotBillboard(EmitterWork* work, ParticleCore* ptcl) {
     if (ptcl->checkStatus(ParticleStatus_Invisible) == 0) {
-        f32 sinRot, cosRot;
-        Angle::sinCosShort(ptcl->mRotateAngle, &sinRot, &cosRot);
-        const f32 a[3] = {work->mGlobalPtclScl.x * ptcl->mParticleScaleX, work->mGlobalPtclScl.y * ptcl->mParticleScaleY, sinRot};
-        const f32 b[3] = {cosRot, 0.0f, 0.0f};
-        const f32 c[3] = {0.0f, 0.0f, 0.0f};
-        ParticleDraw::shape(NEBULA_PARTICLE_BILLBOARD, ptcl->mPosition, a, b, c, false);
-        return;
+        drawTurned(NEBULA_PARTICLE_BILLBOARD, work, ptcl);
     }
 }
 
 // A world-space plane: the emitter's rotation axis and plane type, at the particle.
 void ParticleDrawRotation(EmitterWork* work, ParticleCore* ptcl) {
     if (ptcl->checkStatus(ParticleStatus_Invisible) == 0) {
-        f32 sinRot, cosRot;
-        Angle::sinCosShort(ptcl->mRotateAngle, &sinRot, &cosRot);
-        f32 particleX = work->mGlobalPtclScl.x * ptcl->mParticleScaleX;
-        f32 particleY = work->mGlobalPtclScl.y * ptcl->mParticleScaleY;
-        Mtx mtx;
-        rotationOf(work->mRotType, sinRot, cosRot, mtx);
-        scalePlane(work->mPlaneType, mtx, particleX, particleY);
-        mtx[0][3] = ptcl->mPosition.x;
-        mtx[1][3] = ptcl->mPosition.y;
-        mtx[2][3] = ptcl->mPosition.z;
-        ParticleDraw::shapeMatrix(mtx, work->mListType != 0);
-        return;
+        drawTurnedPlane(work, ptcl, nullptr);
     }
 }
 
@@ -547,41 +699,14 @@ void ParticleDrawDirection(EmitterWork* pWork, ParticleCore* pParticle) {
         return;
     }
 
-    Vec3f direction;
-    Vec3f side;
-    particleDirection(pWork, pParticle, &direction);
-    if (MR::isNearZero(direction)) {
-        return;
-    }
-
-    MR::normalize(&direction);
-    side.cross(pParticle->mBaseAxis, direction);
-    if (MR::isNearZero(side)) {
-        return;
-    }
-
-    MR::normalize(&side);
-    // The axis square to the direction and side, as the step rebuilt it (P-262: the draw only reads the particle's).
-    Vec3f axis;
-    axis.cross(direction, side);
-    MR::normalize(&axis);
-    f32 scaleX = pWork->mGlobalPtclScl.x * pParticle->mParticleScaleX;
-    f32 scaleY = pWork->mGlobalPtclScl.y * pParticle->mParticleScaleY;
     Mtx matrix;
-    matrix[0][0] = axis.x;
-    matrix[0][1] = direction.x;
-    matrix[0][2] = side.x;
-    matrix[0][3] = pParticle->mPosition.x;
-    matrix[1][0] = axis.y;
-    matrix[1][1] = direction.y;
-    matrix[1][2] = side.y;
-    matrix[1][3] = pParticle->mPosition.y;
-    matrix[2][0] = axis.z;
-    matrix[2][1] = direction.z;
-    matrix[2][2] = side.z;
-    matrix[2][3] = pParticle->mPosition.z;
-    scalePlane(pWork->mPlaneType, matrix, scaleX, scaleY);
-    ParticleDraw::shapeMatrix(matrix, pWork->mListType != 0);
+    if (!facingFrame(pWork, pParticle, matrix)) {
+        return;
+    }
+    scalePlane(pWork->mPlaneType, matrix, sizeX(pWork, pParticle), sizeY(pWork, pParticle));
+    ParticleShapeValues values;
+    columns(matrix, &values);
+    ParticleDraw::shape(NEBULA_PARTICLE_WORLD, pParticle->mPosition, values, pWork->mListType != 0, nullptr);
 }
 
 void ParticleDrawRotDirection(EmitterWork* pWork, ParticleCore* pParticle) {
@@ -589,46 +714,10 @@ void ParticleDrawRotDirection(EmitterWork* pWork, ParticleCore* pParticle) {
         return;
     }
 
-    f32 sin = Angle::sinShort(pParticle->mRotateAngle);
-    f32 cos = Angle::cosShort(pParticle->mRotateAngle);
-    Vec3f direction;
-    Vec3f side;
-    particleDirection(pWork, pParticle, &direction);
-    if (MR::isNearZero(direction)) {
-        return;
-    }
-
-    MR::normalize(&direction);
-    side.cross(pParticle->mBaseAxis, direction);
-    if (MR::isNearZero(side)) {
-        return;
-    }
-
-    MR::normalize(&side);
-    // The axis square to the direction and side, as the step rebuilt it (P-262: the draw only reads the particle's).
-    Vec3f axis;
-    axis.cross(direction, side);
-    MR::normalize(&axis);
-    f32 scaleX = pWork->mGlobalPtclScl.x * pParticle->mParticleScaleX;
-    f32 scaleY = pWork->mGlobalPtclScl.y * pParticle->mParticleScaleY;
-    Mtx rotation;
     Mtx matrix;
-    rotationOf(pWork->mRotType, sin, cos, rotation);
-    scalePlane(pWork->mPlaneType, rotation, scaleX, scaleY);
-    matrix[0][0] = axis.x;
-    matrix[0][1] = direction.x;
-    matrix[0][2] = side.x;
-    matrix[0][3] = pParticle->mPosition.x;
-    matrix[1][0] = axis.y;
-    matrix[1][1] = direction.y;
-    matrix[1][2] = side.y;
-    matrix[1][3] = pParticle->mPosition.y;
-    matrix[2][0] = axis.z;
-    matrix[2][1] = direction.z;
-    matrix[2][2] = side.z;
-    matrix[2][3] = pParticle->mPosition.z;
-    NebulaMtxConcat(matrix, rotation, rotation);
-    ParticleDraw::shapeMatrix(rotation, pWork->mListType != 0);
+    if (facingFrame(pWork, pParticle, matrix)) {
+        drawTurnedPlane(pWork, pParticle, matrix);
+    }
 }
 
 void ParticleDrawDBillboard(EmitterWork* pWork, ParticleCore* pParticle) {
@@ -638,31 +727,24 @@ void ParticleDrawDBillboard(EmitterWork* pWork, ParticleCore* pParticle) {
 
     Vec3f direction;
     particleDirection(pWork, pParticle, &direction);
-    const f32 a[3] = {pWork->mGlobalPtclScl.x * pParticle->mParticleScaleX, pWork->mGlobalPtclScl.y * pParticle->mParticleScaleY, 0.0f};
-    const f32 b[3] = {direction.x, direction.y, direction.z};
-    const f32 c[3] = {0.0f, 0.0f, 0.0f};
-    ParticleDraw::shape(NEBULA_PARTICLE_D_BILLBOARD, pParticle->mPosition, a, b, c, false);
+    ParticleDraw::shape(NEBULA_PARTICLE_D_BILLBOARD, pParticle->mPosition,
+                        {{sizeX(pWork, pParticle), sizeY(pWork, pParticle), 0.0f}, {direction.x, direction.y, direction.z}, {0.0f, 0.0f, 0.0f}}, false,
+                        nullptr);
 }
 
 void ParticleDrawYBillboard(EmitterWork* pWork, ParticleCore* pParticle) {
     if (pParticle->checkStatus(8)) {
         return;
     }
-    const f32 a[3] = {pWork->mGlobalPtclScl.x * pParticle->mParticleScaleX, pWork->mGlobalPtclScl.y * pParticle->mParticleScaleY, 0.0f};
-    const f32 b[3] = {1.0f, 0.0f, 0.0f};
-    const f32 c[3] = {0.0f, 0.0f, 0.0f};
-    ParticleDraw::shape(NEBULA_PARTICLE_Y_BILLBOARD, pParticle->mPosition, a, b, c, false);
+    ParticleDraw::shape(NEBULA_PARTICLE_Y_BILLBOARD, pParticle->mPosition,
+                        {{sizeX(pWork, pParticle), sizeY(pWork, pParticle), 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}}, false, nullptr);
 }
 
 void ParticleDrawRotYBillboard(EmitterWork* pWork, ParticleCore* pParticle) {
     if (pParticle->checkStatus(8)) {
         return;
     }
-    const f32 a[3] = {pWork->mGlobalPtclScl.x * pParticle->mParticleScaleX, pWork->mGlobalPtclScl.y * pParticle->mParticleScaleY,
-                      Angle::sinShort(pParticle->mRotateAngle)};
-    const f32 b[3] = {Angle::cosShort(pParticle->mRotateAngle), 0.0f, 0.0f};
-    const f32 c[3] = {0.0f, 0.0f, 0.0f};
-    ParticleDraw::shape(NEBULA_PARTICLE_Y_BILLBOARD, pParticle->mPosition, a, b, c, false);
+    drawTurned(NEBULA_PARTICLE_Y_BILLBOARD, pWork, pParticle);
 }
 
 void ParticleDrawLine(EmitterWork* pWork, ParticleCore* pParticle) {
@@ -711,7 +793,7 @@ void ParticleDrawStripe(EmitterWork* pWork) {
     Vec3f side;
     Vec3f vertices[2];
     Mtx matrix;
-    ParticleDraw::primitive(NEBULA_PRIMITIVE_TRIANGLE_STRIP);
+    ParticleDraw::primitive(NEBULA_PRIMITIVE_TRIANGLE_STRIP, count);
     for (ParticleSlot* pNode = pFirst; pNode != pWork->mpAlivePtcl->getEnd();) {
         ParticleCore* pParticle = pNode->getObject();
         pWork->mpCurNode = pNode;
@@ -792,7 +874,7 @@ void ParticleDrawStripeX(EmitterWork* pWork) {
     Vec3f side;
     Vec3f vertices[2];
     Mtx matrix;
-    ParticleDraw::primitive(NEBULA_PRIMITIVE_TRIANGLE_STRIP);
+    ParticleDraw::primitive(NEBULA_PRIMITIVE_TRIANGLE_STRIP, count);
     for (ParticleSlot* pNode = pFirst; pNode != pWork->mpAlivePtcl->getEnd();) {
         ParticleCore* pParticle = pNode->getObject();
         pWork->mpCurNode = pNode;
@@ -846,7 +928,7 @@ void ParticleDrawStripeX(EmitterWork* pWork) {
     }
 
     texCoord = startTexCoord;
-    ParticleDraw::primitive(NEBULA_PRIMITIVE_TRIANGLE_STRIP);
+    ParticleDraw::primitive(NEBULA_PRIMITIVE_TRIANGLE_STRIP, count);
     for (ParticleSlot* pNode = pFirst; pNode != pWork->mpAlivePtcl->getEnd();) {
         ParticleCore* pParticle = pNode->getObject();
         pWork->mpCurNode = pNode;

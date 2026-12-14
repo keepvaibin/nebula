@@ -390,6 +390,7 @@ private:
         gpu::TextureRef texture;
         std::uint32_t srv_index = ~0u;
         std::uint32_t width = 0u, height = 0u;
+        bool hdr10 = false;
         bool uploaded = false;
     };
     static constexpr unsigned kMovieRing = 4u;  // frames a plane's texture rests before it is written again

@@ -21,6 +21,8 @@ namespace MR {
     Ui::Font* getMenuFont();
     Ui::Font* getNumberFont();
     Ui::Font* getCinemaFont();
+    // The release's own font for Mii names; null when it has none.
+    Ui::Font* getMiiFont();
     ParticleResourceHolder* getParticleResourceHolder();
     void callMethodAllSceneNameObj(void (NameObj::*)());
     void suspendAllSceneNameObj();

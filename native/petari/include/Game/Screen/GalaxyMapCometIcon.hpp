@@ -23,4 +23,5 @@ private:
     const char* mGalaxyName;
     LayoutActor* mHost;
     const char* mPaneName;
+    s32 mCometId = -1;
 };

@@ -310,6 +310,7 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
     rd.MipLevels        = static_cast<UINT16>(levels);
     rd.Format           = format == TexelFormat::R8    ? DXGI_FORMAT_R8_UNORM
                           : format == TexelFormat::Rg8 ? DXGI_FORMAT_R8G8_UNORM
+                          : format == TexelFormat::R16 ? DXGI_FORMAT_R16_UNORM
                           : format == TexelFormat::Bc1 ? DXGI_FORMAT_BC1_UNORM
                                                        : DXGI_FORMAT_R8G8B8A8_UNORM;
     rd.SampleDesc.Count = 1;

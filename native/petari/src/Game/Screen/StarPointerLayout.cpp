@@ -4,6 +4,7 @@
 #include "Game/System/PointerTrail.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/LiveActor/Nerve.hpp"
+#include "Game/Screen/AssistMarks.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/Screen/StarPointerBlur.hpp"
@@ -685,6 +686,7 @@ void StarPointerLayout::drawDecoration() const {
 void StarPointerLayout::control() {
     mAppearTime++;
     mNumber->movement();
+    AssistMarks::pointer(this);
     MR::convertPaneLocalPosToScreenPos(&mPosition, MR::getRootPane(this), Vec2f(0.0f, 0.0f));
 
     if (isNerve(GET_NERVE(StarPointerLayout, HostTypeNrvNotConnected))) {

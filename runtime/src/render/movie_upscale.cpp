@@ -21,8 +21,8 @@ constexpr std::array<std::array<std::uint32_t, 2>, 3> kChannelShift = {{{0u, 0u}
 // ---- MV1 ----
 
 YcbcrDecode ycbcr_decode(YcbcrMatrix matrix, YcbcrRange range) noexcept {
-    const double kr = matrix == YcbcrMatrix::Bt709 ? 0.2126 : 0.299;
-    const double kb = matrix == YcbcrMatrix::Bt709 ? 0.0722 : 0.114;
+    const double kr = matrix == YcbcrMatrix::Bt2020 ? 0.2627 : matrix == YcbcrMatrix::Bt709 ? 0.2126 : 0.299;
+    const double kb = matrix == YcbcrMatrix::Bt2020 ? 0.0593 : matrix == YcbcrMatrix::Bt709 ? 0.0722 : 0.114;
     const double kg = 1.0 - kr - kb;
     const bool studio = range == YcbcrRange::Studio;
     const double sy = studio ? 255.0 / 219.0 : 1.0;
@@ -53,6 +53,7 @@ std::array<float, 3> ycbcr_to_rgb(const YcbcrDecode& d, float y, float cb, float
 float transfer_to_linear(TransferCurve curve, float encoded) noexcept {
     const float v = clamp01(encoded);
     if (curve == TransferCurve::Bt1886) return std::pow(v, 2.4f);
+    if (curve == TransferCurve::Pq) return movie_pq_nits(v) / kHdrReferenceWhite;
     return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
@@ -67,6 +68,31 @@ float movie_pq_signal(float nits) noexcept {
     const double y = std::isfinite(nits) ? std::clamp(static_cast<double>(nits) / 10000.0, 0.0, 1.0) : 0.0;
     const double p = std::pow(y, m1);
     return static_cast<float>(std::pow((c1 + c2 * p) / (1.0 + c3 * p), m2));
+}
+
+float movie_pq_nits(float signal) noexcept {
+    constexpr double m1 = 2610.0 / 16384.0, m2 = 2523.0 / 4096.0 * 128.0;
+    constexpr double c1 = 3424.0 / 4096.0, c2 = 2413.0 / 4096.0 * 32.0, c3 = 2392.0 / 4096.0 * 32.0;
+    const double p = std::pow(static_cast<double>(clamp01(signal)), 1.0 / m2);
+    return static_cast<float>(10000.0 * std::pow(std::max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1));
+}
+
+std::array<float, 3> bt2020_to_bt709(const std::array<float, 3>& c) noexcept {
+    return {1.660491f * c[0] - 0.587641f * c[1] - 0.072850f * c[2], -0.124550f * c[0] + 1.132900f * c[1] - 0.008349f * c[2],
+            -0.018151f * c[0] - 0.100579f * c[1] + 1.118730f * c[2]};
+}
+
+std::array<float, 3> bt709_to_bt2020(const std::array<float, 3>& c) noexcept {
+    return {0.627404f * c[0] + 0.329283f * c[1] + 0.043313f * c[2], 0.069097f * c[0] + 0.919540f * c[1] + 0.011362f * c[2],
+            0.016391f * c[0] + 0.088013f * c[1] + 0.895595f * c[2]};
+}
+
+std::array<float, 3> movie_highlights(const std::array<float, 3>& light) noexcept {
+    constexpr float knee = 0.75f;
+    const float most = std::max({light[0], light[1], light[2]});
+    if (!(most > knee)) return light;
+    const float scale = (1.0f - (1.0f - knee) * std::exp(-(most - knee) / (1.0f - knee))) / most;
+    return {light[0] * scale, light[1] * scale, light[2] * scale};
 }
 
 // ---- MV2 ----
@@ -237,11 +263,23 @@ MovieSource video_movie_source(std::uint32_t width, std::uint32_t height, bool b
     return s;
 }
 
+MovieSource hdr10_movie_source(std::uint32_t width, std::uint32_t height) noexcept {
+    MovieSource s = video_movie_source(width, height, true, false);
+    s.matrix = YcbcrMatrix::Bt2020;
+    s.transfer = TransferCurve::Pq;
+    return s;
+}
+
 MovieUpscaleConstants make_movie_constants(const MovieSource& source, std::uint32_t output_width, std::uint32_t output_height,
                                            MovieOutput output, float paper_white_nits, std::uint32_t frame,
                                            bool anti_ringing) noexcept {
     MovieUpscaleConstants c{};
-    const YcbcrDecode d = ycbcr_decode(source.matrix, source.range);
+    YcbcrDecode d = ycbcr_decode(source.matrix, source.range);
+    if (source.transfer == TransferCurve::Pq) {
+        // Ten-bit codes over 1023 (studio: Y 64 to 940, C 64 to 960): four times the eight-bit codes, not 1023 / 255.
+        for (float& m : d.matrix) m *= 1023.0f / 1020.0f;
+        for (float& o : d.offset) o *= 1020.0f / 1023.0f;
+    }
     float* rows[3] = {c.decode_row0, c.decode_row1, c.decode_row2};
     for (std::size_t r = 0; r < 3u; ++r) {
         rows[r][0] = d.matrix[r * 3u];
@@ -285,14 +323,23 @@ std::array<float, 4> movie_reference_pixel(const MovieUpscaleConstants& c, const
     const auto curve = static_cast<TransferCurve>(c.transfer);
     const auto mode = static_cast<MovieOutput>(c.output);
     const auto& ranks = blue_noise_ranks();
+    std::array<float, 3> light{};
     for (std::size_t r = 0; r < 3u; ++r) {
         const float encoded = rows[r][0] * (v[0] - rows[0][3]) + rows[r][1] * (v[1] - rows[1][3]) + rows[r][2] * (v[2] - rows[2][3]);
-        const float linear = transfer_to_linear(curve, encoded);
+        light[r] = transfer_to_linear(curve, encoded);
+    }
+    if (curve == TransferCurve::Pq) {
+        light = bt2020_to_bt709(light);
+        for (float& l : light) l = std::max(l, 0.0f);
+        if (mode == MovieOutput::Sdr8 || mode == MovieOutput::Sdr10) light = movie_highlights(light);
+    }
+    if (mode == MovieOutput::Hdr10) light = bt709_to_bt2020(light);
+    for (std::size_t r = 0; r < 3u; ++r) {
         if (mode == MovieOutput::LinearFloat) {
-            out[r] = linear;
+            out[r] = light[r];
             continue;
         }
-        const float signal = mode == MovieOutput::Hdr10 ? movie_pq_signal(linear * c.paper_white_nits) : linear_to_srgb(linear);
+        const float signal = mode == MovieOutput::Hdr10 ? movie_pq_signal(light[r] * c.paper_white_nits) : linear_to_srgb(light[r]);
         const std::uint32_t bits = mode == MovieOutput::Sdr8 ? 8u : 10u;
         const float offset = blue_noise_offset(ranks, x + kChannelShift[r][0], y + kChannelShift[r][1], c.frame);
         out[r] = static_cast<float>(quantize(signal, bits, offset)) / static_cast<float>((1u << bits) - 1u);
@@ -304,7 +351,8 @@ std::array<float, 4> movie_reference_pixel(const MovieUpscaleConstants& c, const
 
 MovieRate movie_rate_from_fps(float fps) noexcept {
     if (!std::isfinite(fps) || fps <= 0.0f) return {30u, 1u};
-    for (const MovieRate ntsc : {MovieRate{24000u, 1001u}, MovieRate{30000u, 1001u}, MovieRate{60000u, 1001u}}) {
+    for (const MovieRate ntsc : {MovieRate{24000u, 1001u}, MovieRate{30000u, 1001u}, MovieRate{60000u, 1001u},
+                                 MovieRate{120000u, 1001u}}) {
         if (std::fabs(static_cast<double>(fps) - ntsc.hz()) < 0.01) return ntsc;
     }
     const double whole = std::round(static_cast<double>(fps));

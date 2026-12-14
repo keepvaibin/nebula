@@ -806,7 +806,8 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
                     },
                 };
                 let current = String::from_utf8(current).with_context(|| format!("the game's {} is not text", table.path()))?;
-                let text = super::rt_data::merge(table, &current, &pack_table_text(change)?, &change.path)?;
+                let pack = super::pack_tables::one_reader(kind, &change.path, &pack_table_text(change)?)?;
+                let text = super::rt_data::merge(table, &current, &pack, &change.path)?;
                 cased.insert(key.clone(), table.path().to_string());
                 merged.insert(key, text.into_bytes());
                 return Ok(());

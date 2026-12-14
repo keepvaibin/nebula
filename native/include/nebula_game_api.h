@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 180u
+#define NEBULA_GAME_API_VERSION 181u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -141,7 +141,11 @@ typedef struct NebulaVoice {
     float panner_target;     /* gain reached over the next subframe */
     uint8_t category;        /* NEBULA_SOUND_*: the volume setting it follows */
     uint8_t named;           /* the game knows the sound playing it (else its source's format chose the category) */
-    uint16_t reserved_category;
+    uint8_t has_place;       /* the sound comes from `place`; panner is then PANNER or PLACED with the same sound's pan and rear */
+    uint8_t reserved_place;
+    /* Where the sound is from the listener, in metres: to the right, up, behind. */
+    float place[3];
+    float occlusion;         /* 0: nothing between them .. 1: wholly behind something */
 } NebulaVoice;
 
 /* One of the four effect lines: a delay of `subframes` subframes fed by its input bus, an 8-tap FIR over the delayed
@@ -477,10 +481,39 @@ enum {
     NEBULA_OPTION_DEV_TEXT_RELOAD,
     /* NEBULA_OPTION_SAFE_TOP_RIGHT's for the top left corner: the left inset in the high 16 bits. */
     NEBULA_OPTION_SAFE_TOP_LEFT,
+    /* The safe area's insets inside the picture (what the bars beside a fitted picture already keep clear taken off), in
+       thousandths of the picture's height in the low 16 bits and of its width in the high 16: top and left, bottom and
+       right. */
+    NEBULA_OPTION_PICTURE_SAFE_TOP_LEFT,
+    NEBULA_OPTION_PICTURE_SAFE_BOTTOM_RIGHT,
+    /* The corner displays (runtime settings HUD SHAPE, MARGIN and SIZE): bits 0-7 NEBULA_HUD_*, 8-15 the margin in
+       hundredths of the picture's height, 16-31 the size in percent. */
+    NEBULA_OPTION_HUD,
+    /* The controller's battery to show in the corner (CONTROLLER BATTERY): bits 0-7 its percent plus 1, 0 nothing to show;
+       bit 8 it charges. 0 while a benchmark runs and while a test's extension is attached. */
+    NEBULA_OPTION_PAD_BATTERY,
+    NEBULA_OPTION_PLAY_AIDS,    /* NEBULA_AID_* (the ACCESSIBILITY page) */
+    NEBULA_OPTION_SCREEN_SHAKE, /* percent of the game's own */
+    NEBULA_OPTION_DIALOGUE,     /* bits 0-15 the dialogue's letters in percent, 16-31 the plate behind a story scene's text in percent */
+    NEBULA_OPTION_EFFECT_LIGHT, /* 1: the effects take the light about them, shine past white and meet surfaces softly */
     /* The look the frame is drawn in: 0 Original, 1 Enhanced, 2 ray traced (the setting on and the tracer drawing; a
        tracer that could not start draws the enhanced look, 1). Draw code that only stands in for what the enhanced or
        traced picture does itself (the player's wall shade) reads it; game steps never do. */
     NEBULA_OPTION_LOOK,
+};
+
+/* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */
+enum { NEBULA_HUD_MATCH = 0, NEBULA_HUD_16_9 = 1, NEBULA_HUD_21_9 = 2 };
+
+/* NEBULA_OPTION_PLAY_AIDS. */
+enum {
+    NEBULA_AID_GIVEN = 1u << 0,         /* always set by a host that has the settings */
+    NEBULA_AID_SPEAKER_NAMES = 1u << 1, /* who speaks, above what they say */
+    NEBULA_AID_TOGGLE_CROUCH = 1u << 2, /* a press of crouch crouches, the next one stands up */
+    NEBULA_AID_HOLD_TO_SPIN = 1u << 3,  /* a held spin button spins again whenever Mario can */
+    NEBULA_AID_EARLY_SPIN = 1u << 4,    /* a spin asked for a moment too early is kept until it can start */
+    NEBULA_AID_COMET_BADGES = 1u << 5,  /* each Prankster Comet's own shape beside its colour */
+    NEBULA_AID_CLEAR_POINTER = 1u << 6, /* the star pointer in two plain colours with a thick edge */
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
@@ -554,6 +587,7 @@ enum {
     NEBULA_SETTINGS_ROW_BINDING = 1024,  /* a control's binding: changing it waits for an input */
     NEBULA_SETTINGS_ROW_SHARED = 2048,   /* shown red: a binding with an input another control is bound to as well, or
                                             (with MOD_OFF or MOD_ON) a mod with errors */
+    NEBULA_SETTINGS_ROW_CHANGED = 4096,  /* the player changed it and has not applied it: marked */
 };
 
 /* The game's button icons (its picture font's A, B, C, Z, 1, 2, Plus, Minus, HOME and Control Pad, in this order):
@@ -677,7 +711,11 @@ enum {
     NEBULA_SETTINGS_STATUS_LANGUAGE_RESTART, /* the new language applies at the next start */
     NEBULA_SETTINGS_STATUS_MODS_RESTART,     /* the mod changes apply at the next start */
     NEBULA_SETTINGS_STATUS_GPU_RESTART,      /* the new graphics card applies at the next start */
-    NEBULA_SETTINGS_STATUS_LEAVE,            /* leaving with changes not applied: apply them or discard them? */
+    NEBULA_SETTINGS_STATUS_LEAVE,            /* leaving with changes not applied: apply them or discard them?
+                                                `status_number`: how many in its low 16 bits, then the page of the list
+                                                shown (8 bits, from 0) and the list's pages; `long_text`: the page, a line
+                                                a change (NEBULA_SETTINGS_LEAVE_LINES at most), its cells split by '\t':
+                                                NEBULA_SETTINGS_LEAVE_* in decimal, the setting, its value before, now */
     NEBULA_SETTINGS_STATUS_MODS_RESTART_ASK, /* mod changes applied: restart now? yes: APPLY, later: CLOSE */
     NEBULA_SETTINGS_STATUS_JOYCON,           /* Pair Joy-Con: `status_number` NEBULA_JOYCON_* bits; CLOSE leaves */
     NEBULA_SETTINGS_STATUS_DIAGNOSTICS_ASK,  /* restart and record a diagnostics run (the launcher's recording)? yes:
@@ -730,6 +768,12 @@ enum {
                                                 the picture (NEBULA_HDR_BOX_*) on black, the window under it; at the
                                                 paper white step the game shows as it is over the window. */
 };
+/* A line of the leave question's list: which of its words are shown as they are, not translated. */
+#define NEBULA_SETTINGS_LEAVE_LINES 8
+#define NEBULA_SETTINGS_LEAVE_LABEL_NAME 1
+#define NEBULA_SETTINGS_LEAVE_VALUE_NAME 2
+#define NEBULA_SETTINGS_LEAVE_INPUTS 4
+
 /* The benchmark's results table (NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS' `long_text`): lines split by '\n', cells by
    '\t'. A cell starts with any of these, in this order: '*' the shown run's line (the menu's blue), '#' a heading (the
    help's grey), '<' left aligned (column 0 always is), then '@' a stage, named in the game's own words, or '"' a name
@@ -743,6 +787,9 @@ enum { NEBULA_BENCHMARK_RESULTS_SENDABLE = 1 << 16, NEBULA_BENCHMARK_RESULTS_SEN
 /* The send's question and screens' `status_number`: they were opened from the results window, which they replace in
    place (its size) and which shows again after them. */
 enum { NEBULA_BENCHMARK_FROM_RESULTS = 1 << 18 };
+/* NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS' `status_number` on a page that compares two runs, in SENDABLE's and SENT's
+   place: Export offered (PRESS writes the comparison to a file), or greyed, as it was written or is being written. */
+enum { NEBULA_BENCHMARK_RESULTS_EXPORT = 1 << 19, NEBULA_BENCHMARK_RESULTS_EXPORTED = 1 << 20 };
 /* Why a report was not sent (NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_FAILED). */
 enum {
     NEBULA_BENCHMARK_SEND_NO_CONNECTION = 1, /* the server did not answer */
@@ -893,6 +940,19 @@ enum {
     NEBULA_BENCHMARK_PART_AGAIN,     /* the first stage again, the device warmed up */
 };
 
+/* The run panel's line and bars (galaxy/benchmark_live.h, which the host checks these against): the line's pieces, and
+   where a frame's time goes, the processor's parts first. */
+enum { NEBULA_BENCHMARK_COLUMNS = 96, NEBULA_BENCHMARK_BUCKETS = 7, NEBULA_BENCHMARK_CPU_BUCKETS = 3 };
+enum {
+    NEBULA_BENCHMARK_BUCKET_GAME_THREAD,
+    NEBULA_BENCHMARK_BUCKET_RENDER_THREAD,
+    NEBULA_BENCHMARK_BUCKET_AUDIO,
+    NEBULA_BENCHMARK_BUCKET_SCENE,
+    NEBULA_BENCHMARK_BUCKET_RAY_TRACING,
+    NEBULA_BENCHMARK_BUCKET_EFFECTS,
+    NEBULA_BENCHMARK_BUCKET_OUTPUT,
+};
+
 /* A benchmark run as the game's run panel shows it (benchmark_state). */
 typedef struct NebulaBenchmarkState {
     uint32_t step;       /* the step running, from 1 */
@@ -906,6 +966,9 @@ typedef struct NebulaBenchmarkState {
     uint32_t input;      /* what the player last used, for the stop hint: NEBULA_SETTINGS_INPUT_* */
     uint32_t cover;      /* black over the game, under the panel, 0 to 255: a step's settings change under full black */
     char stage[64];      /* the step's stage, the game's name for it (CosmosGardenGalaxy), NUL-ended */
+    float frame_ms[NEBULA_BENCHMARK_COLUMNS];  /* the last moments, oldest first: the longest frame on screen in each 25
+                                                  milliseconds; 0: none was shown */
+    float bucket_ms[NEBULA_BENCHMARK_BUCKETS]; /* milliseconds for each shown picture; below 0: not known */
 } NebulaBenchmarkState;
 
 /* The player's input to the settings menu (settings_input); the keyboard and controllers reach it through the host. */
@@ -1001,7 +1064,7 @@ typedef struct NebulaHostServices {
        Each ends with asset_unmap. */
     void* (*asset_map_private)(void* user, int32_t file);
     void (*asset_unmap)(void* user, void* data, uint64_t size);
-    /* The game's id ("RMGE01", "RMGP01" or "RMGJ01", NUL-terminated), valid for the process's life: the release
+    /* The game's id ("RMGE01", "RMGP01", "RMGJ01" or "RMGK01", NUL-terminated), valid for the process's life: the release
        whose few differences the module follows (NebulaRegion.hpp) and whose folder holds its saves. */
     const char* (*game_id)(void* user);
 
@@ -1244,7 +1307,18 @@ typedef struct NebulaHostServices {
        "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
        action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
+    /* The fonts made from outlines that draw the game's text in the session's language (text_column), each a cooked file
+       mapped read-only for the process's life: `part` NEBULA_TEXT_FONT_*. *size gets its bytes. Null, and 0, when the
+       program has none: the game's own fonts then draw everything. Any thread. */
+    const void* (*text_font)(void* user, uint32_t part, uint64_t* size);
 } NebulaHostServices;
+
+/* text_font's parts. */
+enum {
+    NEBULA_TEXT_FONT_SET = 0,     /* the language's characters (NFNT version 4) */
+    NEBULA_TEXT_FONT_WIDE = 1,    /* its region's others (NFNT version 4) */
+    NEBULA_TEXT_FONT_KERNING = 2, /* the first file's pairs (NTBL left, right, x in its own pixels) */
+};
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */
 enum {

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 const DISC_ID: &str = "RMGT01";
 /// The release these discs play as: `dol()`'s SHA-1 stands in for the real one's.
-pub(crate) const RELEASE: Release = Release { game_id: RMGE01_GAME_ID, dol_sha1: "1280e530e60293aae983b11bf452f0f0863aa9ff", region: "the tests" };
+pub(crate) const RELEASE: Release = Release { game_id: RMGE01_GAME_ID, dol_sha1: &["a34111b0b43f3804a636b9485f649098da00e432"], region: "the tests" };
 
 const SECTOR: usize = 0x8000;
 const DATA: usize = 0x7C00;
@@ -21,17 +21,9 @@ fn file(path: &str) -> Vec<u8> {
     (0..*length).map(|i| (i.wrapping_mul(31) ^ (i >> 8) ^ offset) as u8).collect()
 }
 
-/// A main.dol with the two tables the cook takes from it, empty (as in lib.rs's table_partition).
+/// A main.dol with the blocks the cook takes from it (cook/dol.rs), as in lib.rs's table_partition.
 fn dol() -> Vec<u8> {
-    let mut dol = vec![0u8; 0x100 + 0xE000];
-    dol[0x1C..0x20].copy_from_slice(&0x100u32.to_be_bytes());
-    dol[0x48 + 0x1C..0x48 + 0x20].copy_from_slice(&0x8053_A000u32.to_be_bytes());
-    dol[0x90 + 0x1C..0x90 + 0x20].copy_from_slice(&0xE000u32.to_be_bytes());
-    for address in [0x8053_C620u32, 0x8053_C800] {
-        let at = 0x100 + (address - 0x8053_A000) as usize;
-        dol[at + 8..at + 12].copy_from_slice(&16u32.to_be_bytes());
-    }
-    dol
+    crate::cook::dol::sample(0)
 }
 
 /// The game partition's data, as the game reads it.
@@ -266,7 +258,7 @@ fn own_files() -> BTreeMap<&'static str, Vec<u8>> {
 
 #[test]
 fn the_tests_game_is_its_own_release() {
-    assert_eq!(sha1_hex(&dol()), RELEASE.dol_sha1);
+    assert_eq!(sha1_hex(&dol()), RELEASE.dol_sha1[0]);
     // FIPS 197's example.
     let mut block: [u8; 16] = std::array::from_fn(|i| (i * 0x11) as u8);
     Aes::new(std::array::from_fn(|i| i as u8)).block(&mut block);
@@ -391,4 +383,21 @@ fn a_dumped_disc_opens() {
         println!("{path}: {} Its hash tables are its own: {own}.", identify_disc(&source).unwrap().message);
         Partition::from_disc(source).unwrap();
     }
+}
+
+/// The American release's blocks of main.dol, where Petari's symbols have them and byte for byte as long:
+/// NEBULA_DISC_ISO=<US disc> cargo test --release -p nebula-import american -- --ignored
+#[test]
+#[ignore = "needs a disc"]
+fn the_american_discs_blocks_are_petaris() {
+    let path = std::env::var("NEBULA_DISC_ISO").expect("NEBULA_DISC_ISO names the American disc");
+    let mut partition = Partition::open(Path::new(&path)).unwrap();
+    partition
+        .read_files(|system, _| {
+            let found = cook::dol::blocks(cook::system_dol(system)?)?;
+            let places: Vec<(u32, usize)> = found.iter().map(|b| (b.1, b.2.len())).collect();
+            assert_eq!(places, [(0x8053_C620, 0x1E0), (0x8053_C800, 0xD20), (0x8053_DFE0, 0x9AC0)]);
+            Ok(())
+        })
+        .unwrap();
 }

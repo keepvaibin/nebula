@@ -8,6 +8,7 @@ public:
 
     virtual void init(const TableIter&) override;
     virtual void calcAnim() override;
+    virtual void draw() const override;
     virtual void wipe(s32) override;
     virtual void forceClose() override;
     virtual void forceOpen() override;

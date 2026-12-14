@@ -1777,15 +1777,16 @@ void TextureStore::set_movie_override(const MovieFrameMark& mark, const MovieFra
             const std::uint32_t w = p == 0u ? frame->width : (frame->width + 1u) / 2u;
             const std::uint32_t h = p == 0u ? frame->height : (frame->height + 1u) / 2u;
             MoviePlane& plane = movie_ring_[movie_ring_at_][p];
-            if (!plane.texture || plane.width != w || plane.height != h) {
+            if (!plane.texture || plane.width != w || plane.height != h || plane.hdr10 != frame->hdr10) {
                 if (plane.texture) {
-                    // Another size: the old texture and its slot retire after the frames that may still read them.
+                    // Another size or form: the old texture and its slot retire after the frames that may still read them.
                     retire(std::move(plane.texture), plane.srv_index);
                 }
                 std::uint64_t bytes = 0;
-                plane.texture = backend_.create_texture(w, h, 1u, bytes, TexelFormat::R8);
+                plane.texture = backend_.create_texture(w, h, 1u, bytes, frame->hdr10 ? TexelFormat::R16 : TexelFormat::R8);
                 plane.width = w;
                 plane.height = h;
+                plane.hdr10 = frame->hdr10;
                 plane.uploaded = false;
                 plane.srv_index = allocate_srv_index();
                 backend_.write_view(plane.srv_index, gpu::raw(plane.texture), 1u);

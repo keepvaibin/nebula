@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The movie pass at the output's resolution (audit 01 section 8.3), and when each movie frame is shown.
-// - MV1: a movie's YCbCr (BT.601 or BT.709, full or studio range) to R'G'B' and on to linear light through the
-//   source's transfer (the game's JPEG frames are sRGB-encoded pictures; a BT.709 video is BT.1886).
+// - MV1: a movie's YCbCr (BT.601, BT.709 or BT.2020, full or studio range) to R'G'B' and on to linear light through the
+//   source's transfer (the game's JPEG frames are sRGB-encoded pictures; a BT.709 video is BT.1886; an HDR10 movie is PQ
+//   in BT.2020), in BT.709's primaries with the picture's white at 1 (HDR10's: 203 nits, BT.2408), lights above it kept.
 // - MV2: each plane upscaled straight to the output by a separable Lanczos-3 (six taps each way, the chroma at its own
 //   siting), every result held inside the four nearest source texels' range (anti-ringing: an edge never overshoots), and
 //   the output quantised with a 64x64 blue-noise threshold map for 8- or 10-bit SDR and 10-bit HDR (PQ).
@@ -22,11 +23,12 @@ namespace galaxy::render {
 
 // ---- MV1 ----
 
-enum class YcbcrMatrix : std::uint8_t { Bt601, Bt709 };
+enum class YcbcrMatrix : std::uint8_t { Bt601, Bt709, Bt2020 };
 // Full: Y and C use every code (JPEG). Studio: Y 16..235, C 16..240 (video).
 enum class YcbcrRange : std::uint8_t { Full, Studio };
-// The source's encoding of light: sRGB's piecewise curve, or BT.1886's 2.4 power (a reference display, black at 0).
-enum class TransferCurve : std::uint8_t { Srgb, Bt1886 };
+// The source's encoding of light: sRGB's piecewise curve, BT.1886's 2.4 power (a reference display, black at 0), or
+// HDR10's (SMPTE ST 2084, absolute nits), whose primaries are BT.2020's.
+enum class TransferCurve : std::uint8_t { Srgb, Bt1886, Pq };
 
 // R'G'B' = matrix (code - offset), codes normalised to 0..1 (code / 255); row-major 3x3.
 struct YcbcrDecode {
@@ -42,6 +44,15 @@ struct YcbcrDecode {
 // SMPTE ST 2084: absolute nits (0..10000) to the PQ signal 0..1, in doubles, a value that is not a number black (the
 // movie pass's reference; post_process_settings.h pq_encode is the post pass's, in floats).
 [[nodiscard]] float movie_pq_signal(float nits) noexcept;
+// And back: the signal 0..1 to nits.
+[[nodiscard]] float movie_pq_nits(float signal) noexcept;
+// The white of an HDR10 picture (BT.2408's reference white): 1 in linear light.
+inline constexpr float kHdrReferenceWhite = 203.0f;
+[[nodiscard]] std::array<float, 3> bt2020_to_bt709(const std::array<float, 3>& light) noexcept;
+[[nodiscard]] std::array<float, 3> bt709_to_bt2020(const std::array<float, 3>& light) noexcept;
+// A picture with lights above its white on a display that has none: every colour up to 0.75 as it is, what is above
+// brought under 1 along a curve that starts at the same slope, the three channels by one scale (a light keeps its hue).
+[[nodiscard]] std::array<float, 3> movie_highlights(const std::array<float, 3>& light) noexcept;
 
 // ---- MV2 ----
 
@@ -81,7 +92,7 @@ struct MovieUpscaleConstants {
     std::uint32_t chroma_size[2];
     std::uint32_t output_size[2];
     float chroma_siting[2];
-    std::uint32_t transfer;  // TransferCurve
+    std::uint32_t transfer;  // TransferCurve (Pq: the primaries are BT.2020's)
     std::uint32_t output;    // MovieOutput
     float paper_white_nits;
     std::uint32_t frame;
@@ -108,6 +119,8 @@ struct MovieSource {
 // The game's cooked movies (JPEG: full-range BT.601, centred chroma, sRGB pictures) and a BT.709 video's.
 [[nodiscard]] MovieSource cooked_movie_source(std::uint32_t width, std::uint32_t height) noexcept;
 [[nodiscard]] MovieSource video_movie_source(std::uint32_t width, std::uint32_t height, bool bt709, bool full_range) noexcept;
+// An HDR10 movie's: ten bits as 16-bit codes (code / 1023), BT.2020 studio range, PQ.
+[[nodiscard]] MovieSource hdr10_movie_source(std::uint32_t width, std::uint32_t height) noexcept;
 
 [[nodiscard]] MovieUpscaleConstants make_movie_constants(const MovieSource& source, std::uint32_t output_width,
                                                          std::uint32_t output_height, MovieOutput output,
@@ -130,7 +143,7 @@ struct MovieRate {
     std::uint32_t denominator = 1u;
     [[nodiscard]] double hz() const noexcept { return static_cast<double>(numerator) / static_cast<double>(denominator); }
 };
-// A header's frames a second as the rate it stands for: within 0.01 of 23.976, 29.97 or 59.94 the NTSC fraction,
+// A header's frames a second as the rate it stands for: within 0.01 of 23.976, 29.97, 59.94 or 119.88 the NTSC fraction,
 // within 0.01 of a whole number that number, else the value to a thousandth.
 [[nodiscard]] MovieRate movie_rate_from_fps(float fps) noexcept;
 

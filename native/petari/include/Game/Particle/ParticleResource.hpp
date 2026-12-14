@@ -6,6 +6,7 @@ class NebulaArena;
 struct EmitterWork;
 class EmitterCore;
 class ParticleCore;
+struct ParticleList;
 
 struct ParticleKey;
 struct ParticleShape;
@@ -23,6 +24,7 @@ public:
     void draw(EmitterWork*, EmitterCore*);
     void drawP(EmitterWork*);
     void drawC(EmitterWork*);
+    void drawEach(EmitterWork*, const ParticleList&, void (ParticleResource::*draw)(EmitterWork*, ParticleCore*));
     void setPTev();
     void setCTev(EmitterWork*);
     void calc_p(EmitterWork*, ParticleCore*);

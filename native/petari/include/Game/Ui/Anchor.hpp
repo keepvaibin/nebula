@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Screen/HudFrame.hpp"
 #include "Game/Ui/UiTypes.hpp"
 
 namespace Ui {
@@ -24,6 +25,7 @@ namespace Ui {
         AnchorFill = 1 << 12,         // a full-screen backing: its draw size is the canvas (wide canvas only)
         AnchorCinemaUpper = 1 << 13,  // a cinema bar at the canvas top (wide canvas only)
         AnchorCinemaLower = 1 << 14,  // a cinema bar at the canvas bottom (wide canvas only)
+        AnchorHud = 1 << 15,          // a corner display: the player's size, about the edges it follows
     };
 
     struct Anchor {
@@ -42,5 +44,6 @@ namespace Ui {
         f32 mScaleX;  // mWidth over the authored width
         f32 mScaleY;
         bool mWide;  // a 16:9 picture on a wide display: the backings and cinema bars follow it
+        HudFrame::Edges mEdges;  // where AnchorLeft, Right, Top and Bottom go
     };
 }  // namespace Ui

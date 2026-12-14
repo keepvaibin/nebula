@@ -97,7 +97,7 @@ void GalaxyMapController::init(const TableIter& /*rIter*/) {
     {
         NebulaArena::CurrentScope heapRestorer(Arenas::scene());
 
-        mCaptureTexture = GameTexture::createTarget(0.5f, 0.5f);
+        mCaptureTexture = GameTexture::createTarget(1.0f, 1.0f);
     }
 
     capture();

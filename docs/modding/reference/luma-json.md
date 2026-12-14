@@ -225,7 +225,11 @@ For how the game uses them, see [net service](services/net.md).
 
 ### renderer
 
-`renderer` has one key, `features`: the graphics features the mod cannot do without, for example `{"features": ["FEATURE-NAME"]}`.
+`renderer` has two keys. It needs at least one of them (L203).
+
+`trace` is `true` or `false` (L204 `Expect.Bool`). `true` lets the mod's code give shapes it draws with [`draw.native`](services/draw-native.md#shapes-in-the-ray-traced-scene) to the ray tracer. Without it `draw.native`'s `trace` is refused. The player is asked nothing more than the `native` permission.
+
+`features` lists the graphics features the mod cannot do without, for example `{"features": ["FEATURE-NAME"]}`.
 
 * 1 to 64 names (L204 `Expect.Count`). Each name matches `[a-z][a-z0-9_]*`, is at most 32 bytes, has no `__` and does not end in `_` (L204 `Expect.FeatureName`). Each appears once (L204 `Expect.Once`).
 * A name the game's renderer does not list is an error (L204 `Expect.Feature`).

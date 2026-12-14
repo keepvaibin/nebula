@@ -7,6 +7,7 @@
 #include "Game/Particle/ParticleKey.hpp"
 #include "Game/Particle/ParticleResource.hpp"
 #include "Game/Particle/ParticleShape.hpp"
+#include "Game/Particle/ParticleSubstance.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include <cstring>
@@ -65,6 +66,8 @@ ParticleResources::ParticleResources(void const* pFile, NebulaArena* pHeap) : mp
     }
     mResNum = pHeader->mResourceCount;
     mTexNum = pHeader->mTextureCount;
+    mpSubstances = particleRecord< ParticleSubstanceData >(pFile, pHeader->mSubstances);
+    mSubstanceCount = pHeader->mSubstances != 0 ? pHeader->mSubstanceCount : 0;
     mpResArr = new (pHeap, 0) ParticleResource*[mResNum];
     mpTexArr = new (pHeap, 0) ParticleTexture*[mTexNum];
 
@@ -130,6 +133,10 @@ ParticleResources::ParticleResources(void const* pFile, NebulaArena* pHeap) : mp
         mpTexArr[i] = new (pHeap, 0) ParticleTexture(particleRecord< char >(pFile, pTextures[i].mName),
                                                      particleRecord< NebulaTextureInfo >(pFile, pTextures[i].mInfo));
     }
+}
+
+const ParticleSubstanceData* ParticleResources::substanceOf(u32 effectHash) const {
+    return ParticleSubstance::find(mpSubstances, mSubstanceCount, effectHash);
 }
 
 void ParticleResources::swapTexture(const GameTexture& rTexture, const char* pName) {

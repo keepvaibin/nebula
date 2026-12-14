@@ -1,8 +1,8 @@
 // Adapted from encounter/aurora 3227d76c60e1e782ca576610bce61c9e7744d8be
 // lib/dolphin/thp/THPDec.cpp and lib/internal.hpp::ByteReader.
 // Copyright (c) 2022 Luke Street. MIT; full notice in THIRD-PARTY-NOTICES.md.
-// Changes: bounded input and planes, validated dimensions, EOF propagation, restart streams refused, the SDK's
-// quarter-IDCT behaviour, no Aurora runtime, fused multiply-adds without the C runtime (galaxy/fused_multiply_add.h),
+// Changes: bounded input and planes, validated dimensions, EOF propagation, restart streams refused, rounded texels, the
+// blocks' marks smoothed, no Aurora runtime, fused multiply-adds without the C runtime (galaxy/fused_multiply_add.h),
 // table-driven Huffman codes with folded AC values, word refills, DC-only blocks, the row pass in SIMD, pitched planes.
 #include "galaxy/movie_video.h"
 #include "galaxy/fused_multiply_add.h"
@@ -79,7 +79,8 @@ constexpr float kC2MinusC6 = 1.082392200f; // 2 cos(pi/8) - 2 cos(3pi/8)
 constexpr float kC2PlusC6 = 2.613125930f;  // 2 cos(pi/8) + 2 cos(3pi/8)
 constexpr float kC6 = kC2 - kC2MinusC6;
 
-constexpr float kOutputBias = 128.0f * 8.0f;
+// The middle grey, and half a step so that the cast to a whole texel rounds (both before the last eighth).
+constexpr float kOutputBias = 128.0f * 8.0f + 4.0f;
 
 // Huffman codes up to this many bits decode by one table lookup.
 constexpr unsigned kFastBits = 9;
@@ -100,9 +101,6 @@ s32 extend_value(u32 value, u8 bitCount) noexcept {
   }
   return static_cast<s32>(value);
 }
-
-// The SDK's THP _quarterIDCT swaps columns 3 and 4; the decoder does the same.
-constexpr bool kBuggyQuarterIdct = true;
 
 bool read_segment(ByteReader& reader, const u8*& data, size_t& size) noexcept {
   u16 encodedSize = 0;
@@ -627,13 +625,8 @@ inline void transform_rows(const Vec* c, const Vec* q, Vec at2, Vec at3, Vec at5
     pair[0] = Ops::add(x0, x1);
     pair[1] = Ops::add(x0, a1);
     pair[2] = Ops::add(x0, a2);
-    if constexpr (kBuggyQuarterIdct) {
-      pair[3] = Ops::add(x0, a3);
-      pair[4] = Ops::sub(x0, a3);
-    } else {
-      pair[3] = Ops::sub(x0, a3);
-      pair[4] = Ops::add(x0, a3);
-    }
+    pair[3] = Ops::sub(x0, a3);
+    pair[4] = Ops::add(x0, a3);
     pair[5] = Ops::sub(x0, a2);
     pair[6] = Ops::sub(x0, a1);
     pair[7] = Ops::sub(x0, x1);
@@ -908,8 +901,95 @@ inline void idct_simd(const s16* coefficients, const float* quantization, u8* ou
 } // namespace
 
 namespace galaxy::movie {
+namespace {
+// One line across a block's edge: `p` the first texel past it, `by` the way along the line. `most`: the largest step the
+// quantizer makes there.
+inline void smooth_edge(u8* p, std::ptrdiff_t by, int most) noexcept {
+  const int p0 = p[-by], q0 = p[0];
+  const int step = q0 - p0;
+  if (step == 0 || std::abs(step) > most) return;
+  const int p1 = p[-2 * by], p2 = p[-3 * by], q1 = p[by], q2 = p[2 * by];
+  const int side = std::max(1, most / 4);
+  const auto put = [](int v) { return static_cast<u8>(std::clamp(v, 0, 255)); };
+  if (std::abs(p2 - p0) <= side && std::abs(q2 - q0) <= side) {
+    // Flat either side: the step becomes a ramp six texels long.
+    p[-3 * by] = put(p2 + (step + (step > 0 ? 6 : -6)) / 12);
+    p[-2 * by] = put(p1 + step / 4);
+    p[-by] = put(p0 + (step * 5 + (step > 0 ? 6 : -6)) / 12);
+    p[0] = put(q0 - (step * 5 + (step > 0 ? 6 : -6)) / 12);
+    p[by] = put(q1 - step / 4);
+    p[2 * by] = put(q2 - (step + (step > 0 ? 6 : -6)) / 12);
+    return;
+  }
+  // Detail there: what the step is more than the slopes on its two sides would make, and only the two texels at it.
+  const int slope = (p0 - p1 + q1 - q0) / 2;
+  const int extra = step - slope;
+  if (std::abs(extra) > most || std::abs(p1 - p0) > most || std::abs(q1 - q0) > most) return;
+  const int move = std::clamp(extra / 3, -side, side);
+  p[-by] = put(p0 + move);
+  p[0] = put(q0 - move);
+}
+}  // namespace
+
+void smooth_blocks(u8* plane, size_t pitch, u16 width, u16 height, const BlockSteps& steps) {
+  // The largest step between two blocks of one even colour: half a step each of the mean, and of the first wave at its end.
+  const int across = static_cast<int>(std::clamp(steps.mean + steps.across, 0.0f, 48.0f));
+  const int down = static_cast<int>(std::clamp(steps.mean + steps.down, 0.0f, 48.0f));
+  const auto by = static_cast<std::ptrdiff_t>(pitch);
+  if (across > 0) {
+    for (size_t y = 0; y < height; ++y) {
+      u8* const row = plane + y * pitch;
+      for (size_t x = 8; x + 3 <= width; x += 8) smooth_edge(row + x, 1, across);
+    }
+  }
+  if (down > 0) {
+    for (size_t y = 8; y + 3 <= height; y += 8) {
+      u8* const row = plane + y * pitch;
+      for (size_t x = 0; x < width; ++x) smooth_edge(row + x, by, down);
+    }
+  }
+  // Ripples: in a block with a hard edge (its range far over what the quantizer makes alone), each texel takes the mean of
+  // itself and those of its eight neighbours within the quantizer's error of it. An edge's own two sides never mix.
+  const int error = static_cast<int>(std::clamp((steps.across + steps.down) * 0.75f, 0.0f, 32.0f));
+  if (error < 2 || width < 8 || height < 8) return;
+  std::array<u8, 100> block;  // a block and the texels round it, as they were before this one
+  for (size_t y0 = 0; y0 + 8 <= height; y0 += 8) {
+    for (size_t x0 = 0; x0 + 8 <= width; x0 += 8) {
+      u8* const at = plane + y0 * pitch + x0;
+      int least = 255, most = 0;
+      for (size_t y = 0; y < 8; ++y) {
+        for (size_t x = 0; x < 8; ++x) {
+          least = std::min<int>(least, at[y * pitch + x]);
+          most = std::max<int>(most, at[y * pitch + x]);
+        }
+      }
+      if (most - least < 4 * error) continue;
+      for (size_t y = 0; y < 10; ++y) {
+        const size_t from = std::min<size_t>(std::max<size_t>(y0 + y, 1) - 1, size_t{height} - 1);
+        for (size_t x = 0; x < 10; ++x) {
+          block[y * 10 + x] = plane[from * pitch + std::min<size_t>(std::max<size_t>(x0 + x, 1) - 1, size_t{width} - 1)];
+        }
+      }
+      for (size_t y = 0; y < 8; ++y) {
+        for (size_t x = 0; x < 8; ++x) {
+          const u8* const c = &block[(y + 1) * 10 + x + 1];
+          const int here = *c;
+          int sum = 4 * here, count = 4;
+          for (const std::ptrdiff_t n : {-11, -10, -9, -1, 1, 9, 10, 11}) {
+            if (std::abs(int{c[n]} - here) <= error) {
+              sum += c[n];
+              ++count;
+            }
+          }
+          at[y * pitch + x] = static_cast<u8>((sum + count / 2) / count);
+        }
+      }
+    }
+  }
+}
+
 s32 decode_video(std::span<const u8> file, u16 width, u16 height, std::span<u8> planeY, std::span<u8> planeU, std::span<u8> planeV,
-                 VideoKernel kernel, std::array<std::uint32_t, 3> pitches) {
+                 VideoKernel kernel, std::array<std::uint32_t, 3> pitches, VideoCleanup cleanup) {
   if (file.empty()) {
     return kNoInput;
   }
@@ -937,7 +1017,19 @@ s32 decode_video(std::span<const u8> file, u16 width, u16 height, std::span<u8> 
   const bool instruction = GALAXY_FUSED_MULTIPLY_ADD_IS_BASE || galaxy::host_has_fma3();
   const bool fma = kernel == VideoKernel::Fma3 || (kernel == VideoKernel::Automatic && instruction);
   if (fma && !instruction) return kNoOutput;
-  return fma ? fma3::decode_scan(file, context, planeY.data(), planeU.data(), planeV.data(), pitch)
-             : exact_sse2::decode_scan(file, context, planeY.data(), planeU.data(), planeV.data(), pitch);
+  const s32 result = fma ? fma3::decode_scan(file, context, planeY.data(), planeU.data(), planeV.data(), pitch)
+                         : exact_sse2::decode_scan(file, context, planeY.data(), planeU.data(), planeV.data(), pitch);
+  if (result != 0 || cleanup == VideoCleanup::None) return result;
+  const std::array<u8*, 3> planes{planeY.data(), planeU.data(), planeV.data()};
+  for (size_t i = 0; i < planes.size(); ++i) {
+    // The tables hold each step times the transform's own scale; a mean's step is an eighth of its coefficient's, a wave's
+    // a quarter (its two ends are at 0.98 of sqrt(2) / 8 either side of nothing).
+    const QuantizationTable& table = context.quantizationTables[context.components[i].quantizationTable];
+    const auto scale = static_cast<float>(kAanScale[1]);
+    const BlockSteps steps{table.values[0] / 8.0f, table.values[1] / scale * 0.25f, table.values[8] / scale * 0.25f};
+    smooth_blocks(planes[i], pitch[i], i == 0 ? width : static_cast<u16>(chromaWidth), i == 0 ? height : static_cast<u16>(chromaHeight),
+                  steps);
+  }
+  return 0;
 }
 }

@@ -119,6 +119,8 @@ std::size_t read_hid_pads(std::vector<HidPadState>& out, bool consume_gyro) noex
 // The HID controllers attached now, by model name (settings UI, button icons). With the worker running these are its
 // devices and slots; without it, the presence thread's list (made at its start and at each device change), numbered in
 // order. Never enumerates or opens a device on the caller's thread.
+// The battery of the controller in an XInput slot, as the presence thread last read it.
+[[nodiscard]] input::PadBattery xinput_battery(std::uint32_t slot) noexcept;
 std::size_t hid_controllers(std::span<input::ControllerInfo> out) noexcept;
 
 // XInput user slots with a controller (bit per slot), as the presence thread last found them: it asks every slot every

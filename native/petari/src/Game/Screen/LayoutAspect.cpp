@@ -1,143 +1,21 @@
 #include "Game/Screen/LayoutAspect.hpp"
+#include "Game/Screen/LayoutFitRules.hpp"
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include <cstring>
 #include <nebula_game_api.h>
 #include <Game/Ui/Layout.hpp>
 #include <Game/Ui/Pane.hpp>
+#include <Game/Ui/PaneUnits.hpp>
 
 namespace {
     using namespace Ui;
 
-    // How a pane follows a canvas wider or taller than the authored 608x456 (Game/Ui/Anchor.hpp).
-    enum {
-        FitLeft = AnchorLeft,
-        FitRight = AnchorRight,
-        FitTop = AnchorTop,
-        FitBottom = AnchorBottom,
-        FitWidth = AnchorWidth,
-        FitHeight = AnchorHeight,
-        FitCover = AnchorCover,
-        FitFrame = AnchorFrame,
-        FitExtendUp = AnchorExtendUp,
-        FitExtendDown = AnchorExtendDown,
-        FitSlide = AnchorSlide,
-        FitFlipSlide = AnchorFlipSlide,
-    };
-
-    struct FitRule {
-        const char* mLayout;
-        const char* mPane;
-        u16 mFit;
-        f32 mWidth = 0.0f;
-        f32 mHeight = 0.0f;
-    };
-
-    // From the authored pane trees: location-adjusted panes in the outer part of the canvas follow their edge,
-    // full-canvas fills span it, menus keep their centred composition. Layouts the game positions every frame
-    // (balloons, map icons, pointers) are absent.
-    const FitRule cFitRules[] = {
-        {"AllStarList", "PicBG", FitWidth | FitHeight},
-        {"AllStarList", "PicBelt1", FitWidth},
-        {"AllStarList", "PicBelt2", FitWidth},
-        {"AllStarList", "PicBelt3", FitWidth},
-        {"AllStarList", "PicBelt4Base", FitWidth},
-        {"AllStarList", "PicTitleBase", FitWidth | FitExtendUp},
-        {"AllStarList", "PicButtonbase", FitWidth | FitExtendDown},
-        {"BackButton", "Back", FitLeft | FitBottom},
-        {"BallGuidance", "BallGuidance", FitRight},  // PlayerActionGuidance's name for it
-        {"BallGuidanceReplace", "BallGuidance", FitRight},
-        {"BatteryInfo", "BatteryInfo", FitLeft},
-        {"BrosButton", "BrosButton", FitRight},
-        {"CameraInfo", "CameraInfo", FitRight},
-        {"CameraInfo", "Cross", FitRight},
-        {"CoinCounter", "CoinCounter", FitRight | FitBottom},
-        {"CometScreenFilter", "PicRedComet", FitWidth | FitHeight},
-        {"CometScreenFilter", "PicBlueComet", FitWidth | FitHeight},
-        {"CometScreenFilter", "PicYellowComet", FitWidth | FitHeight},
-        {"CometScreenFilter", "PicPurpleComet", FitWidth | FitHeight},
-        {"CometScreenFilter", "PicWhiteComet", FitWidth | FitHeight},
-        {"FileSelect", "StartButton", FitRight | FitBottom},
-        {"FileSelect", "CopyButton", FitTop},
-        {"FileSelect", "MiiButton", FitTop},
-        {"FileSelect", "DeleteButton", FitTop},
-        {"FileInfo", "FileInfo", FitTop},
-        {"FileSelect", "P2ManualButton", FitRight},
-        {"GalaxyDetail", "BG", FitWidth | FitHeight},
-        {"GalaxyInfo", "InfoWindowUp", FitRight | FitTop},
-        {"GalaxySelect", "Star", FitLeft | FitTop},
-        {"GalaxySelect", "StartButton", FitRight | FitBottom},
-        {"GameOver", "Color", FitWidth | FitHeight},
-        {"HitPointMeter", "MoveMeter", FitRight | FitTop},
-        {"LuigiLetter", "BG", FitWidth | FitHeight},
-        {"MapButton", "MapList", FitRight | FitBottom},
-        {"MapGalaxyBg", "PicSmoke", FitCover},
-        {"MapGalaxyBg", "PicStar", FitCover},
-        {"MapGalaxyBg", "PicGrid", FitCover},
-        {"MapGrandGalaxy", "Counter", FitLeft | FitTop},
-        {"MapTitle", "PicTitle", FitWidth | FitExtendUp},
-        {"MapTitle", "TextTitle", FitLeft | FitTop},
-        {"MapTitle", "Guidance", FitRight | FitTop},
-        {"MiiSelect", "BG", FitWidth | FitHeight},
-        {"MiiSelect", "MiiWindow", FitSlide, 660.0f},
-        {"MiiSelect", "Text", FitSlide, 660.0f},
-        {"MiiSelect", "MiiPosition", FitSlide, 660.0f},
-        {"MiiSelect", "Arrow", FitSlide, 660.0f},
-        {"MiiSelect", "MiiGroupA", FitSlide, NebulaFrameClock::cLayoutWidth},
-        {"MiiSelect", "MiiGroupB", FitSlide, NebulaFrameClock::cLayoutWidth},
-        // Nebula's achievement pop-up (NebulaAchievementToast) in the bottom-right corner.
-        {"NebulaAchievementToast", "InfoWindowCenter", FitRight | FitBottom},
-        // The file select's Quit and Settings (NebulaFileSelectButton): its Start button in the top-left
-        // and top-right corners, sliding in from above as the file select's top buttons do.
-        {"NebulaQuitButton", "StartButton", FitLeft | FitTop},
-        {"NebulaQuitButton", "SButton", FitFlipSlide},
-        {"NebulaSettingsButton", "StartButton", FitRight | FitTop},
-        {"NebulaSettingsButton", "SButton", FitFlipSlide},
-        {"P2Manual", "BG", FitWidth | FitHeight},
-        {"PauseMenu", "BG", FitWidth | FitHeight},
-        {"PauseMenu", "PicStagebase", FitWidth | FitExtendUp},
-        {"PauseMenu", "PicStagebase1", FitWidth | FitExtendDown},
-        // The pause menu's counters sit where the HUD's do, so they follow the same edges.
-        {"PauseMenu", "Star", FitLeft},
-        {"PauseMenu", "Mario", FitLeft},
-        {"PauseMenu", "Coin", FitRight},
-        {"PauseMenu", "Piece", FitRight},
-        {"PeachLetter", "BG", FitWidth | FitHeight},
-        {"PictureBook", "Base", FitWidth | FitHeight},
-        {"PictureBook", "PicToneDown", FitWidth | FitHeight},
-        {"PlayerLeft", "PlayerLeft", FitLeft | FitBottom},
-        {"PointerGuidance", "WinPointFrame1", FitFrame, 720.0f, 378.0f},
-        {"PointerGuidance", "WinPointFrame2", FitFrame, 720.0f, 365.0f},
-        {"PointerGuidance", "WinGuide1", FitTop},
-        {"PointerGuidance", "WinGuide2", FitTop},
-        {"PointerGuidance", "Guide1", FitTop},
-        {"PointerGuidance", "Guide2", FitTop},
-        {"PointerGuidance", "NPointerGuide", FitTop},
-        {"PrologueStarSteward", "FrameUp", FitWidth | FitExtendUp},
-        {"PrologueStarSteward", "FrameDown", FitWidth | FitExtendDown},
-        {"PrologueStarSteward", "FadeOut", FitWidth | FitHeight},
-        {"PurpleCoinCounter", "PCoinCounter", FitLeft | FitBottom},
-        {"RetryButton", "BG", FitWidth | FitHeight},
-        {"ScenarioSelect", "BG", FitWidth | FitHeight},
-        {"ScenarioSelect", "FrameU", FitWidth | FitExtendUp},
-        {"ScenarioSelect", "FrameD", FitWidth | FitExtendDown},
-        {"SpinGuidance", "SpinGuidance", FitRight},  // PlayerActionGuidance's name for it
-        {"SpinGuidanceReplace", "SpinGuidance", FitRight},
-        {"StaffRollPicture", "PicBG", FitWidth | FitHeight},
-        {"StaffRollTitle", "PicFlash", FitWidth | FitHeight},
-        {"StarCounter", "StarCounter", FitLeft | FitTop},
-        {"StarPieceCounter", "StarPieceCounter", FitRight | FitBottom},
-        {"StarPieceCounter", "TSPiece", FitBottom},
-        {"StarPieceTargetCounter", "SPTargetCounter", FitRight},
-        {"SuddenDeathMeter", "MoveMeter", FitRight | FitTop},
-        {"SysInfoWindow", "BG", FitWidth | FitHeight},
-        {"SysInfoWindowMini", "BG", FitWidth | FitHeight},
-        {"TiltGuidance", "TiltGuidance", FitRight},  // the game's name for it
-        {"TiltGuidanceReplace", "TiltGuidance", FitRight},
-    };
+    using namespace LayoutFit;
 
     bool isNamed(const Pane* pPane, const char* pName) {
         return MR::isEqualString(pPane->mName, pName);
@@ -204,9 +82,23 @@ namespace {
         }
     }
 
+    // The edges the player's choices and the display's safe area leave the corner displays.
+    HudFrame::Edges getEdges(f32 width, f32 height) {
+        const PlayOptions& rOptions = PlayOptionsOf::now();
+        HudFrame::Wish wish;
+        wish.mShape = rOptions.mHudShape;
+        wish.mMargin = rOptions.mHudMargin;
+        wish.mScale = rOptions.mHudScale;
+        wish.mSafeLeft = rOptions.mSafeLeft;
+        wish.mSafeTop = rOptions.mSafeTop;
+        wish.mSafeRight = rOptions.mSafeRight;
+        wish.mSafeBottom = rOptions.mSafeBottom;
+        return HudFrame::edges(wish, width, height);
+    }
+
     // The canvas setupDrawForLayout projects, in the layouts' authored units: 608x456 at 16:9.
     Canvas getCanvas() {
-        Canvas canvas = {NebulaFrameClock::cLayoutWidth, NebulaFrameClock::cScreenHeight, 0.0f, 0.0f, 1.0f, 1.0f, false};
+        Canvas canvas = {NebulaFrameClock::cLayoutWidth, NebulaFrameClock::cScreenHeight, 0.0f, 0.0f, 1.0f, 1.0f, false, {}};
         if (MR::getDisplay().wide) {
             canvas.mWide = true;
             canvas.mWidth = MR::getDisplay().layout_width;
@@ -216,6 +108,7 @@ namespace {
         }
         canvas.mScaleX = canvas.mWidth / NebulaFrameClock::cLayoutWidth;
         canvas.mScaleY = canvas.mHeight / NebulaFrameClock::cScreenHeight;
+        canvas.mEdges = getEdges(canvas.mWidth * Ui::cAuthoredToSquare, canvas.mHeight);
         return canvas;
     }
 };  // namespace

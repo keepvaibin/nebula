@@ -221,7 +221,7 @@ fn resample(pcm: &Pcm, loop_points: Option<(u64, u64)>) -> (Vec<f32>, Option<(u6
     resample_at(pcm, loop_points, RATE)
 }
 
-/// The same to any rate (a movie's sound is 32 kHz).
+/// The same to any rate (a movie's sound is 48 or 96 kHz).
 pub(super) fn resample_at(pcm: &Pcm, loop_points: Option<(u64, u64)>, rate: u32) -> (Vec<f32>, Option<(u64, u64)>) {
     let ch = pcm.channels;
     let frames = pcm.samples.len() / ch;

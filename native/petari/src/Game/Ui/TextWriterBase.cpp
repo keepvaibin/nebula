@@ -144,7 +144,7 @@ namespace Ui {
                 if (IsWidthFixed()) {
                     dx += GetFixedWidth();
                 } else {
-                    const int kern = prevCode != 0 ? GetFont()->GetKerning(prevCode, code) : 0;
+                    const f32 kern = prevCode != 0 ? GetFont()->GetKerning(prevCode, code) : 0.0f;
                     dx += (GetFont()->GetCharWidth(code) + kern) * GetScaleH();
                 }
 
@@ -184,7 +184,7 @@ namespace Ui {
         CharCode code = 0;
         const MessageTagRecord* pTag = nullptr;
         while (reader.Next(&code, &pTag) == TextRunReader::Item_Char && code > ' ') {
-            const int kern = prevCode != 0 ? GetFont()->GetKerning(prevCode, code) : 0;
+            const f32 kern = prevCode != 0 ? GetFont()->GetKerning(prevCode, code) : 0.0f;
             width += GetCharSpace() + (IsWidthFixed() ? GetFixedWidth() : (GetFont()->GetCharWidth(code) + kern) * GetScaleH());
             prevCode = code;
         }

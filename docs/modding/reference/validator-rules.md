@@ -433,7 +433,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Save.RegionNotOfMod` | its region is not in game.regions |
 | `Save.Short` | it is too short to be a save |
 | `Save.Table` | its table of parts is damaged |
-| `Save.UnknownRegion` | its region must be RMGE01, RMGP01 or RMGJ01 |
+| `Save.UnknownRegion` | its region must be RMGE01, RMGP01, RMGJ01 or RMGK01 |
 | `Save.Unreadable` | the file cannot be read |
 | `Save.Version` | it is a save of a version this game does not read |
 
@@ -842,15 +842,15 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Model.WeightsOver4` | the mesh {mesh} weighs {vertices} vertices on more than four joints; a vertex follows up to four |
 | `Cook.Movie.AudioTrack` | {uri}: its own sound track ({found}) is not read; give the sound as a WAV, FLAC or Ogg Vorbis file in audio |
 | `Cook.Movie.Codec` | {uri} is {found}; give the video as AV1 in WebM or IVF (the game decodes AV1 itself on every system) |
-| `Cook.Movie.Colour` | {uri} has the color {found}; give BT.709 limited range or BT.601 full range |
+| `Cook.Movie.Colour` | {uri} has the color {found}; give BT.709 limited range, BT.601 full range, or HDR10 (BT.2020 limited range, PQ, 10 bits) |
 | `Cook.Movie.File` | {uri} cannot be read as a WebM or IVF movie: {detail} |
 | `Cook.Movie.FirstKey` | {uri} does not start with a key frame |
-| `Cook.Movie.Form` | {uri} is AV1 {found}; the game decodes AV1 main profile, 8 bits, 4:2:0 |
+| `Cook.Movie.Form` | {uri} is AV1 {found}; the game decodes AV1 main profile, 8 or 10 bits, 4:2:0 |
 | `Cook.Movie.Name` | {where}: "{name}" is not a game movie's name (its file name in MovieData without .thp) |
 | `Cook.Movie.NoGameMovie` | {where} names the game movie "{name}", which the game does not have |
 | `Cook.Movie.NotAsset` | {file}: a movie goes in a layer's assets folder (assets/<path>.movie.json) |
 | `Cook.Movie.Rate` | {uri} plays at {value} frames a second; a movie plays at more than 0 and at most {max} |
-| `Cook.Movie.Size` | {uri} is {width} x {height}; a movie is at most 1920 x 1080 (or 1080 x 1920) |
+| `Cook.Movie.Size` | {uri} is {width} x {height}; a movie is at most 4096 x 2160 (or 2160 x 4096) |
 | `Cook.Movie.Subtitle` | {where}: the subtitle's time {value} is not inside the movie's {seconds} seconds, or ends before it starts |
 | `Cook.Movie.TooLong` | the movie lasts {seconds} seconds; a movie lasts at most {max} |
 | `Cook.NotArchive` | {file} is named as an archive (.arc) but is not one |

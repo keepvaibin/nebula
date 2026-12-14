@@ -459,6 +459,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/hdr_calibration.cpp
     runtime/src/ui/settings_advanced_page.cpp
     runtime/src/ui/settings_display_page.cpp
+    runtime/src/ui/settings_access_page.cpp
     runtime/src/ui/settings_general_page.cpp
     runtime/src/ui/settings_graphics_page.cpp
     runtime/src/ui/settings_save_model.cpp
@@ -473,6 +474,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/benchmark.cpp
     runtime/src/benchmark_stats.cpp
     runtime/src/benchmark_results.cpp
+    runtime/src/benchmark_compare.cpp
     runtime/src/render/window_owner.cpp
     runtime/src/render/texture_store.cpp
     runtime/src/render/texture_pack.cpp
@@ -757,6 +759,8 @@ galaxy_refused(token_made "private")
 galaxy_refused(token_kept "deleted function|deleted constructor")
 # Run benchmark: started from its question, refused with its reason under a mod's live pause.
 galaxy_test(galaxy_benchmark_menu_tests SOURCES ${rt}/ui/benchmark_menu_tests.cpp LIBS galaxy_render)
+target_compile_definitions(galaxy_benchmark_menu_tests PRIVATE
+    NEBULA_BENCHMARK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry/testdata/benchmark.json")
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
 galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphics_page_tests.cpp
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)
@@ -846,6 +850,14 @@ if(NEBULA_VULKAN)
         DEPENDS galaxy_utility_spirv VERBATIM)
 
 
+    # The barriers round a mod's own GPU commands (native_call_pass.h) on a software Direct3D 12 device and as Vulkan's
+    # commands are given them, and which pictures draw a mod's traced shape (core/traced_shapes.h).
+    if(WIN32)
+        galaxy_test(galaxy_native_call_pass_tests SOURCES ${render_src}/native_call_pass_tests.cpp LIBS nebula_vulkan_deps)
+        target_include_directories(galaxy_native_call_pass_tests PRIVATE runtime/src native/include)
+        target_link_libraries(galaxy_native_call_pass_tests PRIVATE d3d12 dxgi)
+    endif()
+
     # galaxy_render on Vulkan: the API-neutral renderer sources with the Vulkan renderer, pipeline cache and texture backend.
     add_library(galaxy_render_vk STATIC
         runtime/src/render/render_api.cpp
@@ -864,6 +876,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/ui/hdr_calibration.cpp
     runtime/src/ui/settings_advanced_page.cpp
     runtime/src/ui/settings_display_page.cpp
+    runtime/src/ui/settings_access_page.cpp
     runtime/src/ui/settings_general_page.cpp
     runtime/src/ui/settings_graphics_page.cpp
     runtime/src/ui/settings_save_model.cpp
@@ -902,6 +915,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/benchmark.cpp
         runtime/src/benchmark_stats.cpp
         runtime/src/benchmark_results.cpp
+        runtime/src/benchmark_compare.cpp
         runtime/src/render/frame_interpolation.cpp
         runtime/src/render/streamline_bridge.cpp
         runtime/src/frame_telemetry.cpp
@@ -1015,6 +1029,7 @@ if(NEBULA_D3D11)
         runtime/src/ui/hdr_calibration.cpp
         runtime/src/ui/settings_advanced_page.cpp
         runtime/src/ui/settings_display_page.cpp
+        runtime/src/ui/settings_access_page.cpp
         runtime/src/ui/settings_general_page.cpp
         runtime/src/ui/settings_graphics_page.cpp
         runtime/src/ui/settings_save_model.cpp
@@ -1054,6 +1069,7 @@ if(NEBULA_D3D11)
         runtime/src/benchmark.cpp
         runtime/src/benchmark_stats.cpp
         runtime/src/benchmark_results.cpp
+        runtime/src/benchmark_compare.cpp
         runtime/src/render/frame_interpolation.cpp
         runtime/src/render/streamline_bridge.cpp
         runtime/src/render/xess_library.cpp

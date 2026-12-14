@@ -21,6 +21,8 @@ namespace {
 
 using galaxy::SpeakerChoice;
 using galaxy::audio::AudioMixer;
+using galaxy::audio::DspProfile;
+using galaxy::audio::SpaceChoice;
 using galaxy::audio::PlayedLayout;
 using galaxy::audio::Speaker;
 using galaxy::audio::SpeakerStage;
@@ -81,6 +83,7 @@ constexpr std::uint32_t kRate = 48000u;
     effects[3] = {1u, 3u, NEBULA_AUDIO_BUS_LEFT, NEBULA_AUDIO_BUS_RIGHT, 0.0f, 0.875f, {0, 0, 0, 0, 0, 0, 0.25f, 0}, 1u};
     AudioMixer mixer(kRate);
     mixer.setup(voices.data(), 64u, effects.data());
+    mixer.set_dsp({DspProfile::Authored, SpaceChoice::Auto, false});
     std::uint64_t hash = 1469598103934665603ull;
     for (int frame = 0; frame < 6; ++frame) {
         for (int i = 0; i < 8; ++i) {
@@ -391,6 +394,7 @@ bool make_frame(AudioMixer& mixer, SpeakerStage& stage) {
 std::vector<float> render(Scene& scene, const Layout& layout, SpeakerChoice choice, std::size_t calls, std::size_t frames) {
     AudioMixer mixer(kRate);
     mixer.setup(scene.voices.data(), static_cast<std::uint32_t>(scene.voices.size()), scene.effects.data());
+    mixer.set_dsp({DspProfile::Authored, SpaceChoice::Auto, false});
     SpeakerStage stage;
     const std::uint8_t kinds = galaxy::audio::speaker_kinds(layout.speakers);
     std::vector<float> out(calls * frames * layout.speakers.size());
@@ -521,9 +525,10 @@ void test_renders() {
 // runtime/src/audio_mixer.cpp at c8820d8be, built alone with this function): stereo, and its mean for mono.
 // Recorded with MSVC x64 and the mixer's own flags (/O2 /arch:AVX2): another compiler or processor may round the same
 // code differently, so the recorded numbers are checked where they were made; everywhere the stage's copy of the
-// mixer's two channels is checked bit for bit.
-[[maybe_unused]] constexpr std::uint64_t kTwoChannelsBefore = 0xd87b50e3aab53cfeull;
-[[maybe_unused]] constexpr std::uint64_t kMonoBefore = 0x1f4148eaa86e7dffull;
+// mixer's two channels is checked bit for bit. Recorded again with the voices' 32-tap kernel, read on the line between two
+// of its phases (audio_kernels.h): the buses and the matrix after it are the same code.
+[[maybe_unused]] constexpr std::uint64_t kTwoChannelsBefore = 0x1946e648fda822cfull;
+[[maybe_unused]] constexpr std::uint64_t kMonoBefore = 0x282c24196ba51937ull;
 
 // Test 10 c: the two-channel forms, bit for bit as before, through the stage onto the front pair of every layout.
 void test_two_channels() {
@@ -541,6 +546,7 @@ void test_two_channels() {
             AudioMixer reference(kRate);
             Scene same = scene;
             reference.setup(same.voices.data(), 64u, same.effects.data());
+            reference.set_dsp({DspProfile::Authored, SpaceChoice::Auto, false});
             std::vector<float> made;
             for (int frame = 0; frame < 4; ++frame) {
                 for (int i = 0; i < 8; ++i) {
@@ -600,6 +606,7 @@ void test_ramp_and_order() {
     scene.panner(0.0f, 0.0f, 0.25f);
     AudioMixer mixer(kRate);
     mixer.setup(scene.voices.data(), 64u, scene.effects.data());
+    mixer.set_dsp({DspProfile::Authored, SpaceChoice::Auto, false});
     mixer.set_layout(true, true);
     for (int i = 0; i < 8; ++i) {
         mixer.mix(1.0f);
@@ -641,6 +648,7 @@ void test_device_change() {
     scene.panner(0.3f, 0.4f, 0.25f);
     AudioMixer mixer(kRate);
     mixer.setup(scene.voices.data(), 64u, scene.effects.data());
+    mixer.set_dsp({DspProfile::Authored, SpaceChoice::Auto, false});
     SpeakerStage stage;
     const std::size_t fade = SpeakerStage::fade_frames(kRate);
     const double bound = 0.25 / static_cast<double>(fade + 1u) * 1.05 + 1e-6;
@@ -758,9 +766,7 @@ void test_channel_maps() {
 // The Native profile on the speakers: the game sends its rear amounts on every form but mono; the profile published for
 // the mixer reads back whole; the subwoofer feed reaches the low-frequency speaker and only it, silent in Authored.
 void test_native_profile() {
-    using galaxy::audio::DspProfile;
     using galaxy::audio::DspSettings;
-    using galaxy::audio::SpaceChoice;
     const std::uint8_t two = galaxy::audio::kSpeakersFront;
     expect(galaxy::audio::game_sound_mode(galaxy::audio::resolve_speakers(SpeakerChoice::Stereo, two), DspProfile::Native) == 2u,
            "Native: the game sends rear amounts on two channels (the mix is placed inside)");
@@ -768,7 +774,7 @@ void test_native_profile() {
            "Native: mono stays mono");
     expect(galaxy::audio::game_sound_mode(galaxy::audio::resolve_speakers(SpeakerChoice::Stereo, two), DspProfile::Authored) == 1u,
            "Authored: stereo stays mode 1");
-    expect(galaxy::audio::dsp_settings() == DspSettings{}, "nothing published: the Authored default");
+    expect(galaxy::audio::dsp_settings() == DspSettings{}, "nothing published: the defaults, the Native profile");
     galaxy::audio::publish_dsp_settings({DspProfile::Native, SpaceChoice::Cave, true});
     expect(galaxy::audio::dsp_settings() == DspSettings{DspProfile::Native, SpaceChoice::Cave, true}, "the published profile reads back whole");
     galaxy::audio::publish_dsp_settings({});

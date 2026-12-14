@@ -45,6 +45,7 @@ namespace {
 VkFormat vulkan_format_of(TexelFormat format) noexcept {
     return format == TexelFormat::R8    ? VK_FORMAT_R8_UNORM
            : format == TexelFormat::Rg8 ? VK_FORMAT_R8G8_UNORM
+           : format == TexelFormat::R16 ? VK_FORMAT_R16_UNORM
            : format == TexelFormat::Bc1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK
            : format == TexelFormat::Astc4x4 ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK
            : format == TexelFormat::Rgb565 ? VK_FORMAT_R5G6B5_UNORM_PACK16

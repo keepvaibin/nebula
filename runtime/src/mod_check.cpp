@@ -43,7 +43,7 @@ std::optional<Validator> load_validator() {
              &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start,
              &luma_post_check, &luma_cross_plan, &luma_cross_of, &luma_cross_free, &luma_validate_pack,
              &luma_report_version, &luma_pack_member_count, &luma_pack_member_at, &luma_pack_name,
-             &luma_pack_saves_own, &luma_export_pack, &luma_export_error};
+             &luma_pack_saves_own, &luma_export_pack, &luma_export_error, &luma_table_rows};
 #else
 #if defined(_WIN32)
     void* const library =
@@ -81,6 +81,7 @@ std::optional<Validator> load_validator() {
     found.pack_saves_own = reinterpret_cast<decltype(found.pack_saves_own)>(symbol("luma_pack_saves_own"));
     found.export_pack = reinterpret_cast<decltype(found.export_pack)>(symbol("luma_export_pack"));
     found.export_error = reinterpret_cast<decltype(found.export_error)>(symbol("luma_export_error"));
+    found.table_rows = reinterpret_cast<decltype(found.table_rows)>(symbol("luma_table_rows"));
 #endif
     const bool ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
          found.at != nullptr && found.kept != nullptr && found.release != nullptr;
@@ -207,6 +208,15 @@ bool check_post_text(std::string_view text, std::string& why) {
         return true;
     why = reason;
     return false;
+}
+
+std::vector<std::string> table_rows(std::string_view path, std::string_view text) {
+    std::vector<std::string> rows;
+    if (const Validator* const v = validator(); v != nullptr && v->table_rows != nullptr) {
+        (void)v->table_rows(std::string(path).c_str(), reinterpret_cast<const std::uint8_t*>(text.data()), text.size(),
+                            [](void* into, const char* key) { static_cast<std::vector<std::string>*>(into)->emplace_back(key); }, &rows);
+    }
+    return rows;
 }
 
 Description read_tables(const std::filesystem::path& package) {

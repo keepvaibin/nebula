@@ -315,8 +315,26 @@ bool setting_overlaps() {
     write(root / "mods" / "B" / "layers" / "layer" / "merge" / "objectdata" / "things.bcsv.json",
           R"({"remove":[{"id":1,"name":"Kuribo"}],"rows":[{"name":"New"}]})");
     write(root / "mods" / "B" / "layers" / "layer" / "merge" / "MessageData" / "messages.json", R"({"lines":{"Talk_A":"Yo","Talk_B":"Hey"}})");
+    // Two tables of lamps with one row in common, read by what set_table_reader gave (the game: the validator's reader).
+    write(root / "mods" / "A" / "layers" / "layer" / "merge" / "NebulaData" / "Glow.tsv", "lamp\nfire\n");
+    write(root / "mods" / "B" / "layers" / "layer" / "merge" / "nebuladata" / "RtGlow.tsv", "torch\nLAMP\n");
+    galaxy::luma::set_table_reader([](std::string_view path, std::string_view text) {
+        std::vector<std::string> rows;
+        if (path != "nebuladata/glow.tsv" && path != "nebuladata/rtglow.tsv") return rows;
+        for (std::size_t at = 0; at < text.size();) {
+            const std::size_t end = std::min(text.find('\n', at), text.size());
+            std::string row(text.substr(at, end - at));
+            for (char& c : row) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            rows.push_back("glow " + row);
+            at = end + 1u;
+        }
+        return rows;
+    });
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     const std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    ok &= expect(galaxy::luma::merge_keys("NebulaData/Glow.tsv", "lamp\n") == std::vector<std::string>{"row\tglow lamp"}, "a table's row is a key");
+    galaxy::luma::set_table_reader(nullptr);
+    ok &= expect(galaxy::luma::merge_keys("NebulaData/Glow.tsv", "lamp\n").empty(), "and none without the reader");
     const auto find = [&](const char* id) {
         return std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == id; });
     };
@@ -324,11 +342,11 @@ bool setting_overlaps() {
     const auto b = find("B");
     ok &= expect(a != mods.end() && b != mods.end() && a->problem.empty() && b->problem.empty(), "two .luma mods read");
     if (a != mods.end() && b != mods.end()) {
-        ok &= expect(a->overlaps.size() == 1u && a->overlaps[0].other == "B" && a->overlaps[0].settings == 3u &&
+        ok &= expect(a->overlaps.size() == 1u && a->overlaps[0].other == "B" && a->overlaps[0].settings == 4u &&
                          a->overlaps[0].files == 0u,
-                     "A shares a tunable, a cell of a removed row and an English line with B");
-        ok &= expect(b->overlaps.size() == 1u && b->overlaps[0].other == "A" && b->overlaps[0].settings == 3u,
-                     "B shares the same three with A");
+                     "A shares a tunable, a cell of a removed row, an English line and a lamp with B");
+        ok &= expect(b->overlaps.size() == 1u && b->overlaps[0].other == "A" && b->overlaps[0].settings == 4u,
+                     "B shares the same four with A");
     }
     const std::vector<std::string> cells = galaxy::luma::merge_keys("ObjectData/Things.bcsv.json",
                                                                     R"({"change":[{"where":{"id":1.5},"set":{"a":1,"b":"x"}}]})");

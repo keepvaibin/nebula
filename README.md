@@ -33,8 +33,8 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 - **Platforms and renderers:** Windows 7 SP1–11 (Direct3D 12, Direct3D 11 and Vulkan in one install), Linux (x86-64 and
   ARM64, Vulkan), macOS 12+ (Apple Silicon and Intel, Metal) and Android 8+ (Vulkan, including custom Turnip drivers).
-- **Regions and languages:** North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01) discs, with Nebula's menus
-  translated into all 14 of the game's languages.
+- **Regions and languages:** North America (RMGE01), Europe (RMGP01), Japan (RMGJ01) and Korea (RMGK01) discs,
+  with Nebula's menus translated into all 14 of the game's languages.
 - **Graphics:** Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader pipelines, arbitrary
   aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface smoothing, Dolphin-format
   texture packs and replacement movies (MP4, MKV, WebM).
@@ -75,8 +75,8 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 ## Requirements
 
-- Super Mario Galaxy (revision 0) as a disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ) or extracted folder:
-  North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01)
+- Super Mario Galaxy (revision 0; Korea also revision 1) as a disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ) or extracted folder:
+  North America (RMGE01), Europe (RMGP01), Japan (RMGJ01) or Korea (RMGK01)
 - Windows 7 SP1 or later, 64-bit (Direct3D 12 needs Windows 10); a CPU with SSE4.2; 4 GB of RAM; a GPU with Direct3D 12 or
   Direct3D 11
 - Linux on x86-64 with glibc 2.39 or later (for example Ubuntu 24.04 or Fedora 40) and a Vulkan 1.1 driver
@@ -108,7 +108,7 @@ the settings in the game. Every setting is available on every platform.
 ## Saves
 
 Each release of the game keeps its save as `<code>/Nebula.sav` in the saves folder (`RMGE` North America, `RMGP`
-Europe, `RMGJ` Japan). On Windows the saves folder is `%LOCALAPPDATA%\Nebula\saves`; on Linux,
+Europe, `RMGJ` Japan, `RMGK` Korea). On Windows the saves folder is `%LOCALAPPDATA%\Nebula\saves`; on Linux,
 `~/.local/share/Nebula/saves`.
 
 To import or export saves, open **Settings > GENERAL > SAVES**. **Import saves** reads a `.zip` exported by Nebula, a
@@ -129,6 +129,7 @@ game's languages.
 | North America (RMGE01) | English, French, Spanish |
 | Europe (RMGP01) | English, French, German, Spanish, Italian, Dutch |
 | Japan (RMGJ01) | Japanese |
+| Korea (RMGK01) | Korean |
 
 ## Mods
 
@@ -156,7 +157,7 @@ cargo build --release --locked -p nebula-import
 .\target\release\nebula-import.exe import D:\Games\SMG.rvz --output D:\nebula\content
 ```
 
-`identify` must report RMGE01, RMGP01 or RMGJ01. An extracted game folder also works. The content folder then holds
+`identify` must report RMGE01, RMGP01, RMGJ01 or RMGK01. An extracted game folder also works. The content folder then holds
 `game.pak`.
 
 ### Build the host

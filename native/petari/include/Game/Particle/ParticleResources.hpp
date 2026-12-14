@@ -7,6 +7,7 @@
 class NebulaArena;
 class ParticleResource;
 class GameTexture;
+struct ParticleSubstanceData;
 
 // A cooked particle file's resources and textures (Game/Particle/ParticleData.hpp), read in place.
 class ParticleResources {
@@ -17,6 +18,9 @@ public:
     }
     // The texture named `pName` draws `rTexture` from now on (the screen's copy in place of IndDummy).
     void swapTexture(const GameTexture& rTexture, const char* pName);
+
+    // What the effect is made of, by its name's hash (MotionSignal::emitterName); null: no row.
+    const ParticleSubstanceData* substanceOf(u32 effectHash) const;
 
     void use(u32 idx, u32 slot) {
         mpTexArr[idx]->use(slot);
@@ -31,4 +35,6 @@ public:
     u32 mResNum;
     u32 mTexNum;
     u32 mUserIndexCount;
+    const ParticleSubstanceData* mpSubstances;
+    u32 mSubstanceCount;
 };

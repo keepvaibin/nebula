@@ -36,6 +36,7 @@ enum class Format : std::uint32_t {
     Bgra8 = 80u,
     Rgb10a2 = 90u,   // the scene: 10 bits a channel (Vulkan's A2B10G10R10)
     Bgr10a2 = 94u,
+    R16 = 20u,
     R16f = 25u,
     Rg16f = 65u,
     Rgba16f = 115u,  // the effects layer; an extended-range (HDR) drawable

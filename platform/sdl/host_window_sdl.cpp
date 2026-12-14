@@ -1093,6 +1093,11 @@ void pad_button_down(const SDL_GamepadButtonEvent& event) {
     }
 }
 
+// When each pad's battery is next read, and the pad it was read from (g_input_mutex held).
+std::array<std::uint64_t, kMaxPads> g_battery_due_ms{};
+std::array<SDL_JoystickID, kMaxPads> g_battery_pad{};
+static_assert(SDL_POWERSTATE_ON_BATTERY == 1 && SDL_POWERSTATE_CHARGING == 3 && SDL_POWERSTATE_CHARGED == 4);
+
 void sample_gamepads() {
     namespace pad = galaxy::input::pad;
     for (std::size_t i = 0; i < kMaxPads; ++i) {
@@ -1108,6 +1113,13 @@ void sample_gamepads() {
         sample.connected = true;
         sample.scheme = scheme_of(gamepad);
         g_input.pad_icons[i] = icon_model_of(gamepad);
+        if (const std::uint64_t now_ms = galaxy::steady_ms(); g_battery_pad[i] != g_input.pad_ids[i] || now_ms >= g_battery_due_ms[i]) {
+            g_battery_pad[i] = g_input.pad_ids[i];
+            g_battery_due_ms[i] = now_ms + 1000u;
+            int percent = -1;
+            const SDL_PowerState power = SDL_GetGamepadPowerInfo(gamepad, &percent);
+            g_input.pad_batteries[i] = galaxy::input::sdl_battery(static_cast<int>(power), percent);
+        }
         std::uint32_t bits = 0;
         for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
             if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(b))) {
@@ -3315,6 +3327,7 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
             info.scheme = state.pads[i].scheme;
             info.slot = static_cast<std::uint8_t>(i);
             info.icons = state.pad_icons[i];
+            info.battery = state.pad_batteries[i];
             // The kind's name in the player's language (a view of a static string ended by a 0).
             info.model = galaxy::host_text(state.pads[i].scheme == input::ControlScheme::PlayStation ? "PlayStation controller"
                                            : state.pads[i].scheme == input::ControlScheme::SwitchPro  ? "Switch controller"

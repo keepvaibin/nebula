@@ -17,9 +17,19 @@ struct ParticleFileHeader {
     u32 mTextureCount;
     u32 mResources;  // ParticleResourceData[mResourceCount]
     u32 mTextures;   // ParticleTextureEntry[mTextureCount]
-    u32 mReserved[2];
+    u32 mSubstances;      // ParticleSubstanceData[mSubstanceCount], by mEffect; 0 in a file cooked before it had them
+    u32 mSubstanceCount;
 };
 static_assert(sizeof(ParticleFileHeader) == 32);
+
+// What an effect is made of (crates/nebula-import/data/particles_substances.tsv; ParticleSubstance.hpp).
+struct ParticleSubstanceData {
+    u32 mEffect;     // the hash of "Effect/<its name>" in lower case (MotionSignal::emitterName)
+    u16 mEmission;   // cd/m2 at the brightest of its sprite; 0 it gives no light
+    u8 mSubstance;   // ParticleSubstance::Kind
+    u8 mLights;      // 1: it lights what is about it
+};
+static_assert(sizeof(ParticleSubstanceData) == 8);
 
 struct ParticleResourceData {
     u32 mUserIndex;

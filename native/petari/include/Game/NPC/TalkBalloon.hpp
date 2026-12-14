@@ -7,6 +7,10 @@ class TalkTextFormer;
 class TableIter;
 class IconAButton;
 
+namespace Ui {
+    class Pane;
+}  // namespace Ui
+
 class TalkBalloon : public LayoutActor {
 public:
     TalkBalloon(const char*);
@@ -25,6 +29,8 @@ public:
     virtual bool isTextAppearedAll();
 
     void create(const char* pLayoutName, bool hasBeak, bool isTalkLayout);
+    // The name of who speaks `pCtrl`'s message for the text to come, where the settings show it.
+    void nameSpeaker(const TalkMessageCtrl* pCtrl, bool ownLine);
 
     TalkMessageCtrl* mMessageCtrl;
     TalkTextFormer* mTextFormer;
@@ -46,6 +52,8 @@ public:
     void exeClose();
     void exeOpen();
     void keepBodyOnScreen();
+    void keepHeightOnScreen();
+    void scaleBalloon();
 
     u32 mInterval;
     // The body's and text's panes' own places across the layout (keepBodyOnScreen moves them from there), read once.
@@ -71,8 +79,21 @@ public:
     void updateBeak();
     void exeClose();
 
+    // The balloon as tall as its page: the window grows about its middle, its foot (the beak, the A button) goes down
+    // with its lower edge, and the whole balloon goes down so that its top stays.
+    void fitBody();
+
     u32 mFormMode;
     IconAButton* mAButton;
+
+private:
+    static const s32 cGrown = 7;
+    static const s32 cLowered = 4;
+    Ui::Pane* mGrownPanes[cGrown];
+    f32 mGrownHeights[cGrown];
+    Ui::Pane* mLoweredPanes[cLowered];
+    f32 mLoweredPlaces[cLowered];
+    bool mBodyRead;
 };
 
 class TalkBalloonSign : public TalkBalloonEvent {

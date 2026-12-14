@@ -9,6 +9,9 @@
 #include "Game/Ui/WideTextWriter.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
+#include "Game/Render/TypedDraw.hpp"
+#include "Game/Util/DirectDraw.hpp"
+#include "Game/Util/DrawUtil.hpp"
 #include <cstdio>
 
 extern "C" {
@@ -141,10 +144,32 @@ namespace Ui {
 
         Rect textRect = GetTextDrawRect(&writer);
 
+        if (mPlateColor.a != 0) {
+            DrawPlate(textRect);
+        }
+
         SetupTextColors(&writer);
 
         writer.SetCursor(textRect.left, textRect.top);
         writer.PrintRuns(mRunsView, TextRunReader::begin(), TextRunReader::end(mRunsView));
+    }
+
+    void TextBox::DrawPlate(const Rect& rText) const {
+        const Color8 color = detail::MultipleAlpha(mPlateColor, mGlbAlpha);
+        if (color.a == 0 || rText.GetWidth() <= 0.0f) {
+            return;
+        }
+        SiteMaterial material;
+        material.init(NEBULA_SHADER_VERTEX_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+        material.constants[0] = 0.0f;
+        TypedDraw site = TypedDraw::eyeSpace(material, detail::GetDrawMtx());
+        const f32 left = rText.left - mPlatePad;
+        const f32 top = rText.top - mPlatePad * 0.5f;
+        const f32 right = rText.right + mPlatePad;
+        const f32 bottom = rText.bottom + mPlatePad * 0.5f;
+        const Vec3f corners[4] = {Vec3f(left, top, 0.0f), Vec3f(right, top, 0.0f), Vec3f(right, bottom, 0.0f), Vec3f(left, bottom, 0.0f)};
+        TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f,
+                         static_cast< u32 >(color.r) << 24 | static_cast< u32 >(color.g) << 16 | static_cast< u32 >(color.b) << 8 | color.a);
     }
 
     void TextBox::SetupTextColors(WideTextWriter* pWriter) const {

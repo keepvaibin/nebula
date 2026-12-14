@@ -4,10 +4,11 @@
 //! same model and material (and add rows for the pack's own models): a row of a pack decides, where several packs have
 //! one the later layer (the plan's order, as for every file of a pack) decides, the shipped table last.
 //!
-//! The tables are read once, before the pack's models cook (overlay.rs write_overlay), by the readers of the shipped
-//! tables (hit_record.rs ReviewTable, WaterTable, check_glow_table; debake.rs Overrides): one reader a table, so a
-//! pack's row is checked as the shipped one is. A table with a fault is left out whole and refused, naming its file and
-//! line (overlay.rs run_merges, which the check before a pack runs too).
+//! The tables are read once, before the pack's models cook (overlay.rs write_overlay). One reader takes a mod's file apart,
+//! the validator's (luma_validate::tables, rules L311 to L318), so what passed the check reads here: `one_reader`. Its
+//! rows then go to the meaning the shipped tables have (hit_record.rs ReviewTable, WaterTable, check_glow_table;
+//! debake.rs Overrides; rt_data.rs). A table with a fault is left out whole and refused, naming its file and line (overlay.rs
+//! run_merges, which the check before a pack runs too).
 //!
 //! The tables of the cook in hand are held for the thread that cooks (a pack's cook is one thread, under the cook
 //! lock), so a test that holds a pack's tables never changes what another test's cook reads, and a game's cook (its own
@@ -16,7 +17,8 @@
 use super::debake::Overrides;
 use super::hit_record::{check_glow_table, ReviewTable, WaterTable};
 use super::rt_data::{self, Parsed};
-use anyhow::Result;
+use anyhow::{bail, Result};
+use luma_validate::tables;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -58,11 +60,41 @@ pub struct PackTables {
     pub effects: Vec<Parsed>,
 }
 
+impl Kind {
+    /// The same table as the validator names it.
+    pub fn checked(self) -> tables::Kind {
+        match self {
+            Kind::Materials => tables::Kind::OldMaterials,
+            Kind::Glow => tables::Kind::OldGlow,
+            Kind::Water => tables::Kind::OldWater,
+            Kind::Stages => tables::Kind::OldStages,
+            Kind::Effects => tables::Kind::OldEffects,
+        }
+    }
+}
+
+/// A mod's table through the validator's reader: its rows as that read them, at the lines they were on. A fault refuses the
+/// table, in the words of the meaning's own check where that has a say about the same line.
+pub fn one_reader(kind: Kind, label: &str, text: &str) -> Result<String> {
+    let faults = match tables::read(kind.checked(), text) {
+        Ok(read) => return Ok(read.plain()),
+        Err(faults) => faults,
+    };
+    PackTables::default().take(kind, label, text.trim_start_matches('\u{feff}'))?;
+    let fault = &faults[0];
+    let args: Vec<String> = fault.args.iter().map(|(name, value)| format!("{name} \"{value}\"")).collect();
+    bail!("{label} line {}: {} {}", fault.line, luma_validate::phrase(fault.why, "UsEnglish"), args.join(", "))
+}
+
 impl PackTables {
     /// A pack's table as its layer comes after the ones added before. `label` is the file as the pack names it (it
     /// begins the refusal: `NebulaData/RtWater.tsv line 3 ...`). A table with a fault adds nothing.
     pub fn add(&mut self, kind: Kind, label: &str, text: &str) -> Result<()> {
-        let text = text.trim_start_matches('\u{feff}');
+        self.take(kind, label, &one_reader(kind, label, text)?)
+    }
+
+    /// The meaning of a table's rows.
+    pub(crate) fn take(&mut self, kind: Kind, label: &str, text: &str) -> Result<()> {
         match kind {
             Kind::Materials => {
                 let review = ReviewTable::parse(text, label)?;

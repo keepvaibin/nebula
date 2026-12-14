@@ -139,6 +139,10 @@ namespace check {
 // library did not load (M-162: the path skips none of the cook's checks). What the host installs as the renderers'
 // post check (galaxy::render::set_mod_post_checker).
 bool check_post_text(std::string_view text, std::string& why);
+
+// What the table at `path` in a layer's merge/ sets, a key a row: luma::set_table_reader's reader. Empty without the
+// importer's library, for what is none of the tables, and for one with a fault (the check at import says it).
+std::vector<std::string> table_rows(std::string_view path, std::string_view text);
 }  // namespace check
 
 // After add_not_started: the start's check's findings, each a VALIDATOR entry (Error or Note as the validator's).

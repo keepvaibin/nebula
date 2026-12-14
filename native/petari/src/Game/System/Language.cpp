@@ -66,8 +66,8 @@ namespace MR {
         return ::sFolder;
     }
 
-    // A folder's release is its first two letters ("Jp", "Us", "Eu"); another release's (a language pack's "Kr") has
-    // none of the game's.
+    // A folder's release is its first two letters ("Jp", "Us", "Eu", "Kr"); one no release has (a language pack's "Cn")
+    // is none of the game's.
     const char* getCurrentRegionPrefix() {
         ::ask();
         if (std::strncmp(::sFolder, "Jp", 2) == 0) {
@@ -78,6 +78,9 @@ namespace MR {
         }
         if (std::strncmp(::sFolder, "Eu", 2) == 0) {
             return "Eu";
+        }
+        if (std::strncmp(::sFolder, "Kr", 2) == 0) {
+            return "Kr";
         }
         return nullptr;
     }

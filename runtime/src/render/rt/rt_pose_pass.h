@@ -10,8 +10,8 @@
 //  - PoseSchedule: where each draw's posed vertices lie, double-buffered (this frame's and the last's, for motion
 //    vectors), and whether it is posed at all: a draw whose hash matches its last posed one is skipped (no dispatch, no
 //    refit; Geometry::hold keeps its structure).
-//  - ParticleQuads: the frame's particle quads in a buffer of fixed capacity, the unused ones collapsed to a point each,
-//    so the particles' structure keeps its triangle count and is only ever refitted (Geometry::move_refitted).
+//  - ParticleQuads: every particle of the frame as a body its square turns in, in a buffer whose room doubles as they
+//    grow in number, the unused ones a point each (Geometry::move_remade).
 // The rebuild of moving structures every Geometry::kRefitsToRebuild refits, staggered by key and at most
 // Geometry::kMostRebuildsPerFrame a frame, is the geometry's (rt_geometry.h).
 
@@ -106,33 +106,42 @@ private:
     std::uint32_t posed_ = 0u, skipped_ = 0u;
 };
 
-// One particle's quad, its corners in the tracer's world in drawing order (top left, top right, bottom right, bottom
-// left: two triangles 0 1 2 and 0 2 3).
+// A particle's square faces whatever ray meets it (rt_mirror_sprites.hlsli), so what stands for it in the structure is a
+// body that holds it turned every way: an eight-sided one about the ball of its corners (half side r, the ball r sqrt 2,
+// the points r sqrt 6 out along the eye's axes). A ray leaves it by exactly one of its faces: the sprites on a ray are
+// the faces it leaves by, the sprite's number the triangle's over eight.
+constexpr std::uint32_t kParticleFaces = 8u;
+constexpr float kParticleReach = 2.4494898f;  // sqrt 6: rt_mirror_sprites.hlsli kSpriteReach
+
+// One particle's body, its points in the tracer's world: along the eye's x, y and z, the far side of each first
+// (-x, +x, -y, +y, -z, +z). Face f takes the positive point of axis a where its bit a is set.
 struct ParticleQuad {
-    float corners[4][3]{};
+    float points[6][3]{};
 };
 
 class ParticleQuads {
 public:
-    explicit ParticleQuads(std::uint32_t capacity);
-    // The frame's quads: the first `capacity` of them in slots 0 up, in place; every other slot collapsed onto its own
-    // first corner as it lay (its two triangles points, active and never met, its bound unchanged). Past the capacity,
-    // dropped (counted). The vertex and index counts never change: the structure is only refitted.
-    void update(std::span<const ParticleQuad> live) noexcept;
-    [[nodiscard]] std::span<const float> positions() const noexcept { return positions_; }        // 12 floats a quad
-    [[nodiscard]] std::span<const std::uint32_t> indices() const noexcept { return indices_; }    // 6 a quad
+    // `least`: the room it starts with and never goes under.
+    explicit ParticleQuads(std::uint32_t least);
+    // The frame's particles, all of them, in slots 0 up; every other slot collapsed onto its own first point as it lay
+    // (its triangles points, active and never met). Where they outgrow the room it doubles till it holds them; where a
+    // quarter of it would have done for kFramesToShrink frames it halves: the vertex and index counts change only then.
+    void update(std::span<const ParticleQuad> live);
+    static constexpr std::uint32_t kFramesToShrink = 300u;
+    [[nodiscard]] std::span<const float> positions() const noexcept { return positions_; }        // 18 floats a particle
+    [[nodiscard]] std::span<const std::uint32_t> indices() const noexcept { return indices_; }    // 24 a particle
     [[nodiscard]] std::uint32_t capacity() const noexcept { return capacity_; }
     [[nodiscard]] std::uint32_t live() const noexcept { return live_; }
-    [[nodiscard]] std::uint64_t dropped() const noexcept { return dropped_; }
-    // Whether a slot's four corners are one point (both its triangles degenerate: v0 == v1 == v2).
+    // Whether a slot's points are one (each of its triangles degenerate: v0 == v1 == v2).
     [[nodiscard]] bool collapsed(std::uint32_t slot) const noexcept;
     // The structure's input over the positions at `positions` (an upload of positions()) and the indices at `indices` (a
-    // buffer holding indices(), made once: an update needs the same index buffer every frame).
+    // buffer holding indices(), made again where the capacity changed).
     [[nodiscard]] TriangleInput input(gpu::Address positions, gpu::Address indices) const noexcept;
 
 private:
-    std::uint32_t capacity_ = 0u, live_ = 0u;
-    std::uint64_t dropped_ = 0u;
+    void resize(std::uint32_t capacity);
+    std::uint32_t least_ = 0u, capacity_ = 0u, live_ = 0u;
+    std::uint32_t roomy_ = 0u;  // the frames in a row a quarter of the room would have done
     std::vector<float> positions_;
     std::vector<std::uint32_t> indices_;
 };

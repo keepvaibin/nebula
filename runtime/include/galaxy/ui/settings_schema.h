@@ -31,14 +31,15 @@ namespace galaxy::settings {
 // phone's on-screen controls (the host's), the update check's file, mods.ini.
 enum class Store : std::uint8_t { Config, Runtime, Controls, Touch, Update, Mods };
 // None: read from the file and offered nowhere.
-enum class Page : std::uint8_t { None, Display, Graphics, Controls, Audio, General, Mods, System };
+enum class Page : std::uint8_t { None, Display, Graphics, Controls, Audio, General, Mods, System, Accessibility };
 // When an applied change takes effect. Confirm: at once, kept only when the player says so within 15 seconds. Rebuild: the
 // device and swap chain are made again by Apply. NextStart: at the next start of Nebula, nothing to do now. Restart: the
 // menu offers the restart it needs.
 enum class Scope : std::uint8_t { Now, Confirm, Rebuild, NextStart, Restart };
 
 inline constexpr const char* kStoreNames[] = {"config", "runtime", "controls", "touch", "update", "mods"};
-inline constexpr const char* kPageNames[] = {"-", "Display", "Graphics", "Controls", "Audio", "General", "Mods", "System"};
+inline constexpr const char* kPageNames[] = {"-", "Display", "Graphics", "Controls", "Audio", "General", "Mods", "System",
+                                             "Accessibility"};
 inline constexpr const char* kScopeNames[] = {"now", "confirm", "rebuild", "next start", "restart"};
 
 // ---- Reading and writing one value. Each codec has read (false: the text is no value of this setting, which then keeps

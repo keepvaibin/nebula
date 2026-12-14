@@ -68,7 +68,8 @@ bool open_results(const std::filesystem::path& result);
 [[nodiscard]] bool results_up() noexcept;
 // A key while up(): Enter or Space (a controller's Y) answers yes or turns to the next page, Backspace (X) shows the
 // report or turns back, Escape (B) answers no or leaves the window; Right, Page Down (A, RB) and Left, Page Up (LB)
-// turn the pages too. While the window offers Send to developer, Space (A: settings_pad::kKeyAccept) asks it instead.
+// turn the pages too. While the window offers Send to developer, Space (A: settings_pad::kKeyAccept) asks it instead; on
+// a page that compares two runs it writes the comparison beside the results, as JSON and as CSV (benchmark_compare.h).
 // After a yes to the send the screen shows the send until it ends (no key answers it), then how it ended until any of
 // Enter, Space, Escape or Backspace (or A) goes back. True when taken. `message` shows a line under the page (a
 // restart that could not start).

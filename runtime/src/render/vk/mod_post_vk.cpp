@@ -6,6 +6,7 @@
 #include "galaxy/render/vk/renderer_vk.h"
 
 #include "galaxy/render/mod_post.h"
+#include "native_call_vk.h"
 #include "renderer_vk_internal.h"
 
 #include <nebula_frame_list.h>
@@ -405,7 +406,8 @@ void RendererVk::record_native_call(const NebulaCall& call, LumaDrawNativeFrame&
             frame.projection[4u + c] = -frame.projection[4u + c];
         }
     }
-    call.fn(call.user, &frame);
+    NativeCallVk barriers{commands_, target.image, depth != nullptr ? depth->image : VkImage{VK_NULL_HANDLE}, depth_aspects(depth_format_)};
+    native_call_pass(barriers, depth != nullptr, [&] { call.fn(call.user, &frame); });
     reset_draw_bindings();
     if (msaa) {
         // What the function drew into the samples reaches the scene's colour at the end of the scene's pass (its

@@ -202,6 +202,8 @@ target_include_directories(galaxy_rt_denoiser_tests SYSTEM PRIVATE "${CMAKE_CURR
 if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
 endif()
+galaxy_test(galaxy_rt_particles_tests SOURCES "${galaxy_rt_render_dir}/core/rt_particles_tests.cpp")
+target_include_directories(galaxy_rt_particles_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
 galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_tests.cpp" "${galaxy_rt_render_dir}/core/rt_walk.cpp"
     "${galaxy_rt_render_dir}/affine.cpp" "${galaxy_rt_render_dir}/frame_interpolation.cpp"
     "${galaxy_rt_render_dir}/core/rt_emitters.cpp" "${galaxy_rt_render_dir}/core/rt_stages.cpp"
@@ -213,7 +215,7 @@ galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_t
 galaxy_test(galaxy_rt_records_tests SOURCES "${galaxy_rt_render_dir}/core/rt_records_tests.cpp" "${galaxy_rt_render_dir}/core/rt_records.cpp"
     "${galaxy_rt_render_dir}/core/rt_stages.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")
 galaxy_test(galaxy_world_lights_tests SOURCES "${galaxy_rt_render_dir}/core/world_lights_tests.cpp" "${galaxy_rt_render_dir}/core/world_lights.cpp")
-foreach(name rt_caps rt_geometry rt_backend_fake rt_frame_graph rt_shader_rules rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk rt_records world_lights)
+foreach(name rt_caps rt_geometry rt_backend_fake rt_frame_graph rt_shader_rules rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk rt_particles rt_records world_lights)
     target_include_directories(galaxy_${name}_tests PRIVATE ${galaxy_rt_test_includes})
 endforeach()
 # The water's GPU pass on the tracer's back end (rt_water_device.h), over the stand-in, inside the water's own tests (the

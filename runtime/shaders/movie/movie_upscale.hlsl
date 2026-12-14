@@ -3,9 +3,10 @@
 // movie_reference_pixel, the same arithmetic). One thread a pixel, 8 x 8 a group:
 // - each plane (Y full size, Cb and Cr half size at their siting) read by a separable Lanczos-3, six taps each way, the
 //   result held inside the four nearest texels' range (anti-ringing);
-// - YCbCr to R'G'B' by the source's matrix and range (BT.601 or BT.709, full or studio), then to linear light through
-//   its transfer (sRGB or BT.1886);
-// - written as linear light, or sRGB-encoded 8 or 10 bits, or HDR10 (PQ, white at the paper-white level), each quantised
+// - YCbCr to R'G'B' by the source's matrix and range (BT.601, BT.709 or BT.2020, full or studio), then to linear light
+//   through its transfer (sRGB, BT.1886, or PQ: HDR10, brought to BT.709's primaries with 203 nits at 1);
+// - written as linear light, or sRGB-encoded 8 or 10 bits (an HDR10 source's highlights brought under white), or HDR10 (PQ
+//   in BT.2020, white at the paper-white level), each quantised
 //   with the 64 x 64 blue-noise threshold map, every channel at its own place in it, moved each frame by the golden ratio.
 // dxc -T cs_6_6 -E main (DXIL), and with -spirv -fspv-target-env=vulkan1.2 (SPIR-V; the vk::binding numbers below);
 // glslang's HLSL front end (-D -V -S comp, NEBULA_VULKAN) takes it too.
@@ -18,7 +19,7 @@ struct MovieUpscaleConstants {
     uint2 chroma_size;
     uint2 output_size;
     float2 chroma_siting;
-    uint transfer;  // 0 sRGB, 1 BT.1886
+    uint transfer;  // 0 sRGB, 1 BT.1886, 2 PQ in BT.2020
     uint output;    // 0 linear float, 1 SDR 8-bit, 2 SDR 10-bit, 3 HDR10
     float paper_white_nits;
     uint frame;
@@ -110,7 +111,27 @@ float transfer_to_linear(uint curve, float encoded) {
     if (curve == 1u) {
         return pow(v, 2.4f);
     }
+    if (curve == 2u) {
+        const float p = pow(v, 32.0f / 2523.0f);
+        return 10000.0f / 203.0f * pow(max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 16384.0f / 2610.0f);
+    }
     return v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+float3 bt2020_to_bt709(float3 c) {
+    return float3(dot(c, float3(1.660491f, -0.587641f, -0.072850f)), dot(c, float3(-0.124550f, 1.132900f, -0.008349f)),
+                  dot(c, float3(-0.018151f, -0.100579f, 1.118730f)));
+}
+
+float3 bt709_to_bt2020(float3 c) {
+    return float3(dot(c, float3(0.627404f, 0.329283f, 0.043313f)), dot(c, float3(0.069097f, 0.919540f, 0.011362f)),
+                  dot(c, float3(0.016391f, 0.088013f, 0.895595f)));
+}
+
+// movie_highlights: lights above white on a display that has none.
+float3 highlights(float3 light) {
+    const float most = max(light.r, max(light.g, light.b));
+    return most > 0.75f ? light * ((1.0f - 0.25f * exp(-(most - 0.75f) / 0.25f)) / most) : light;
 }
 
 float linear_to_srgb(float light) {
@@ -157,13 +178,23 @@ float quantize(float value, uint bits, float offset) {
                                   dot(g_movie.decode_row2.xyz, centred));
     const uint2 shift[3] = {uint2(0u, 0u), uint2(21u, 43u), uint2(42u, 21u)};
     float4 result = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    float3 light = float3(transfer_to_linear(g_movie.transfer, encoded.r), transfer_to_linear(g_movie.transfer, encoded.g),
+                          transfer_to_linear(g_movie.transfer, encoded.b));
+    if (g_movie.transfer == 2u) {
+        light = max(bt2020_to_bt709(light), 0.0f);
+        if (g_movie.output == 1u || g_movie.output == 2u) {
+            light = highlights(light);
+        }
+    }
+    if (g_movie.output == 3u) {
+        light = bt709_to_bt2020(light);
+    }
     [unroll] for (uint c = 0u; c < 3u; ++c) {
-        const float light = transfer_to_linear(g_movie.transfer, encoded[c]);
         if (g_movie.output == 0u) {
-            result[c] = light;
+            result[c] = light[c];
             continue;
         }
-        const float signal = g_movie.output == 3u ? pq_encode(light * g_movie.paper_white_nits) : linear_to_srgb(light);
+        const float signal = g_movie.output == 3u ? pq_encode(light[c] * g_movie.paper_white_nits) : linear_to_srgb(light[c]);
         const uint bits = g_movie.output == 1u ? 8u : 10u;
         result[c] = quantize(signal, bits, blue_noise_offset(id.x + shift[c].x, id.y + shift[c].y, g_movie.frame));
     }

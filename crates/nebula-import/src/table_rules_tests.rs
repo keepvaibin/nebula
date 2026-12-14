@@ -1,7 +1,8 @@
-//! The validator's reader of a mod's tables (luma_validate::tables) against the cook's readers of the same tables: what one
-//! refuses the other does, at the same line, so no table passes the check and fails in the cook (M-5).
+//! The one reader of a mod's tables (luma_validate::tables, which the cook's one_reader calls) against the meaning the cook
+//! gives their rows, which reads the shipped tables too: what one refuses the other does, at the same line, so no table
+//! passes the check and fails in the cook (M-5), and what both read is the same rows.
 
-use crate::cook::pack_tables::{kind_of, Kind, PackTables};
+use crate::cook::pack_tables::{kind_of, one_reader, Kind, PackTables};
 use luma_validate::tables;
 
 const PATHS: [(&str, Kind); 5] = [
@@ -14,7 +15,7 @@ const PATHS: [(&str, Kind); 5] = [
 
 /// The line each reader refuses `text` at; None: it reads.
 fn lines(path: &str, text: &str) -> (Option<u32>, Option<u32>) {
-    let cook = PackTables::default().add(kind_of(path).unwrap(), "T", text).err().map(|error| {
+    let cook = PackTables::default().take(kind_of(path).unwrap(), "T", text).err().map(|error| {
         let said = format!("{error:#}");
         // `T line 3 ...`; a table with no header is refused with no line.
         said.strip_prefix("T line ").map_or(1, |rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap())
@@ -106,4 +107,35 @@ fn the_games_tables_read_in_both() {
             assert!(faults.is_empty(), "{path}: {:?}", &faults[..faults.len().min(5)]);
         }
     }
+}
+
+/// What the cook keeps of a table read by the one reader is what its meaning alone keeps of the file.
+#[test]
+fn the_cook_keeps_the_same_rows_through_the_one_reader() {
+    for (path, text) in [
+        (PATHS[0].0, include_str!("../data/rt_materials.tsv")),
+        (PATHS[1].0, include_str!("../data/rt_glow.tsv")),
+        (PATHS[2].0, include_str!("../data/rt_water.tsv")),
+        (PATHS[3].0, include_str!("../data/rt_stages.tsv")),
+        (PATHS[4].0, include_str!("../data/rt_effects.tsv")),
+        (PATHS[0].0, "\u{feff}# a note\r\nmodel\tmaterial\tclass\tdebake\r\n\r\nkuribo\tbody\tgloss\t0.5\r\n"),
+    ] {
+        let kind = kind_of(path).unwrap();
+        let (mut through, mut alone) = (PackTables::default(), PackTables::default());
+        through.add(kind, "T", text).unwrap();
+        alone.take(kind, "T", text.trim_start_matches('\u{feff}')).unwrap();
+        assert_eq!(through.materials, alone.materials, "{path}");
+        assert_eq!(through.debake, alone.debake, "{path}");
+        assert_eq!(through.water, alone.water, "{path}");
+        assert_eq!(through.stages, alone.stages, "{path}");
+        assert_eq!(through.effects, alone.effects, "{path}");
+        let rows = |tables: &PackTables| -> Vec<Vec<String>> {
+            let lines = tables.glow.iter().flat_map(|t| t.lines()).filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+            lines.map(|l| l.trim_end().split('\t').map(|c| c.trim().to_string()).collect()).collect()
+        };
+        assert_eq!(rows(&through), rows(&alone), "{path}");
+    }
+    // A table the one reader refuses is refused, in the meaning's words where it has some.
+    let said = format!("{:#}", one_reader(Kind::Water, "NebulaData/RtWater.tsv", "model\tmaterial\twave_scale\nsea\tWater\t2\n").unwrap_err());
+    assert!(said.starts_with("NebulaData/RtWater.tsv line 2 (sea Water): wave_scale"), "{said}");
 }

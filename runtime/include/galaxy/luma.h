@@ -82,7 +82,7 @@ struct Achievement {
 // A layer's `when` (luma-format): every condition given holds. versions, mods, not_any and any_of come only from
 // pre_standard (OLD-ROWS.md); a pre_standard `when` is one any_of entry, so it is and-ed with the form's.
 struct When {
-    std::vector<std::string> regions;    // the discs: RMGE01, RMGP01, RMGJ01
+    std::vector<std::string> regions;    // the discs: RMGE01, RMGP01, RMGJ01, RMGK01
     std::vector<std::string> versions;   // pre_standard: the disc's letter E, P, J, K
     std::vector<std::string> languages;  // the game's folders: UsEnglish
     std::vector<std::string> platforms;  // windows-x64...; an operating system's name alone (pre_standard) is each of its
@@ -273,7 +273,7 @@ struct Manifest : Rows {
     Text name;         // "name", and text.<language>.name
     std::string version;
     std::string game;  // game.id: "RMG"
-    // game.regions: the discs it is made for (RMGE01, RMGP01, RMGJ01); empty when not given (every disc).
+    // game.regions: the discs it is made for (RMGE01, RMGP01, RMGJ01, RMGK01); empty when not given (every disc).
     std::vector<std::string> regions;
     std::vector<std::string> authors;
     Text description;  // "summary", and text.<language>.summary
@@ -324,7 +324,12 @@ struct Manifest : Rows {
     // code/<platform>/ (they need the permission `native`; the loader loads them before the entry library).
     std::map<std::string, std::vector<std::string>> code_libraries;
     std::vector<Permission> permissions;  // in the manifest's order
+    bool trace = false;                   // renderer.trace: draw.native's shapes for the tracer (granted as kTraceGrant)
 };
+
+// The name a mod that asked for it finds among its granted permissions (draw.native asks for it); the player is asked
+// nothing more: the tracer draws what `native` already lets the mod draw.
+inline constexpr std::string_view kTraceGrant = "renderer.trace";
 
 // The luma.json format this game reads: "1.1" (and 1.0, which it extends). A newer one is read no further than its
 // format and id (the validator's L205 refuses it).
@@ -436,7 +441,12 @@ struct Situation {
 // The same for a file in a layer's merge/ folder (`path` relative to merge/, using "/"): cells set by a "change", rows
 // taken by a "remove" ("row\t<table>\t<row>"), and the lines and flows of a messages merge. A row is identified by its
 // "where" columns. Invalid JSON gives no keys.
-[[nodiscard]] std::vector<std::string> merge_keys(std::string_view path, std::string_view json);
+// A table of surfaces, lamps, water or skies (.tsv) gives its rows through the reader set below, and none without it.
+[[nodiscard]] std::vector<std::string> merge_keys(std::string_view path, std::string_view text);
+// What the validator's reader says the table at `path` sets: a key a row (nebula_import's luma_table_rows), empty for what is
+// none of its tables or has a fault. Set once at the start, before the mods are first listed (modlog::check::table_rows).
+using TableReader = std::vector<std::string> (*)(std::string_view path, std::string_view text);
+void set_table_reader(TableReader reader) noexcept;
 
 // A mod's id as luma.json gives it (the validator's id_ok, luma.md 4): 3 to 64 of a-z 0-9 - ., a letter first, no "..",
 // no "." at the end, and no first part Windows keeps for itself (con, com1...), so it names a folder on every device.

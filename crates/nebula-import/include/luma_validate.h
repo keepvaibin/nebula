@@ -60,7 +60,7 @@ typedef struct LumaValidateInput {
     const char* path;       /* the .luma, or a placed mod's folder laid out as one; UTF-8 */
     const char* platform;   /* "windows-x64", "android-arm64"... (luma-format 6) */
     const char* nebula;     /* this release, "2.0.0" */
-    const char* region;     /* "RMGE01", "RMGP01", "RMGJ01" */
+    const char* region;     /* "RMGE01", "RMGP01", "RMGJ01", "RMGK01" */
     const char* const* languages; /* languages beyond the 14 that installed language mods add */
     uint32_t language_count;
     const char* names;      /* the game's names as `.rows` lines (name, signature, hook|tell, line); null: not checked */
@@ -135,6 +135,12 @@ const char* luma_report_id(const LumaReport* report);
    write, #include and the other directives, the loops' turns. 0: it passes; 1: refused, the reason (English) in `why`,
    cut to `capacity` bytes with its NUL. */
 int32_t luma_post_check(const uint8_t* text, uint64_t size, char* why, uint32_t capacity);
+/* What a mod's table at `path` in a layer's merge/ sets (NebulaData/Materials.tsv and the others of rules L311 to L318),
+   read by the validator's own reader: each row's key through `sink`, once, in order, text read only during the call. Two
+   mods whose tables give the same key set the same row. Returns how many, or -1: the path is none of these tables, or
+   the table has a fault. */
+typedef void (*LumaTableRowSink)(void* context, const char* key);
+int32_t luma_table_rows(const char* path, const uint8_t* text, uint64_t size, LumaTableRowSink sink, void* context);
 const char* luma_report_version(const LumaReport* report);
 /* How far the mod reaches: 0 assets only, 1 data and stages, 2 code importing only services and other mods' functions,
    3 code importing the game's own functions, hooks, records or fields. -1 with no report (luma_report_state below 0, or

@@ -7,7 +7,11 @@
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Render/Clip.hpp"
+#include "Game/Render/TypedDraw.hpp"
+#include "Game/Util/DrawUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Screen/WipeHole.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/System/LumaCore.hpp"
@@ -55,6 +59,48 @@ void WipeRing::calcAnim() {
         pRing->mScreenScale = ringCanvasScale();
     }
     LayoutActor::calcAnim();
+}
+
+namespace {
+    void drawRect(const SiteMaterial& rMaterial, const WipeHole::Rect& rRect) {
+        TypedDraw site = TypedDraw::eyeSpace(rMaterial, ::cIdentityMtx);
+        Mtx place;
+        ScreenQuads::place(place, nullptr, rRect.mLeft, rRect.mBottom, rRect.mRight, rRect.mTop);
+        ScreenQuads::drawPCT(site, 0x000000FFu, false, place);
+    }
+}  // namespace
+
+// The hole is a circle the pixels work out (j2d_picture.hlsl), as round and as sharp at any picture size and shape; the
+// layout's mask has 128 texels to a quarter. The layout still says where it is and how large.
+void WipeRing::draw() const {
+    if (!MR::isExecuteDrawLayout(this) || mLayoutManager->mIsScreenHidden) {
+        return;
+    }
+    const Ui::Pane* const pRing = mLayoutManager->findPaneByName("Ring");
+    if (pRing == nullptr) {
+        LayoutActor::draw();
+        return;
+    }
+    MotionSignal::drawObject(mDrawSlot, mMotionEpoch);
+    MR::setupDrawForLayout();
+
+    const Mtx34f& rPlace = pRing->mGlbMtx;
+    const f32 radius = WipeHole::radius(pRing->GetDrawSize().width, rPlace.mMtx[0][0]);
+    const WipeHole::Shape shape = WipeHole::shape(rPlace.mMtx[0][3], rPlace.mMtx[1][3], radius, MR::getLayoutCanvasWidth() * 0.5f,
+                                                  MR::getLayoutCanvasHeight() * 0.5f);
+
+    SiteMaterial material;
+    material.init(NEBULA_SHADER_J2D_PICTURE, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+    material.setColor(12, 255, 255, 255, 255);
+    // Positive: the circle of radius 1 is clear in a square this many radii each way. Negative: the colour alone.
+    material.constants[18] = -1.0f;
+    for (u32 i = 0; i < shape.mBlackCount; i++) {
+        drawRect(material, shape.mBlack[i]);
+    }
+    if (shape.mHole) {
+        material.constants[18] = WipeHole::cReach;
+        drawRect(material, shape.mSquare);
+    }
 }
 
 void WipeRing::exeWipeIn() {

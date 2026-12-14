@@ -5,6 +5,7 @@
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace {
@@ -119,7 +120,9 @@ void CameraShaker::setOffset() {
     addSinglyHorizontalTaskOffset(&offset);
     addInfinityTaskOffset(&offset);
     adjustOffsetToScreen(&offset);
-    MR::setShakeOffset(offset.x, offset.y);
+    // SCREEN SHAKE: the share of it the player wants.
+    const f32 share = PlayOptionsOf::now().mScreenShake;
+    MR::setShakeOffset(offset.x * share, offset.y * share);
 }
 
 void CameraShaker::addSinglyVerticalTaskOffset(Vec2f* pOffset) {

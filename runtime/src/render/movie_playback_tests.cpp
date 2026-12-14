@@ -202,6 +202,49 @@ std::vector<std::uint8_t> cooked_movie(std::uint32_t frames) {
     return out;
 }
 
+// Ten-bit pictures: HDR10's codes as they are in 16 bits; BT.709's in bytes, the steps between two bytes kept by noise.
+void test_ten_bits() {
+    std::array<std::uint64_t, 3> offsets{};
+    std::array<std::uint32_t, 3> pitches{};
+    constexpr std::uint32_t w = 256u, h = 130u;
+    std::vector<std::uint16_t> y(static_cast<std::size_t>(w) * h), c(static_cast<std::size_t>(w / 2u) * (h / 2u), 512u);
+    for (std::size_t i = 0; i < y.size(); ++i) y[i] = static_cast<std::uint16_t>(i % 1024u);
+    c[5] = 1023u;
+    const auto bytes = [](const std::vector<std::uint16_t>& v) { return reinterpret_cast<const std::uint8_t*>(v.data()); };
+    std::vector<std::uint8_t> out(movie_plane_layout(w, h, offsets, pitches, 2u), 0u);
+    expect(pitches[0] >= w * 2u && pitches[1] >= w, "two bytes a texel");
+    copy_hdr10_to_movie_planes(bytes(y), w * 2u, bytes(c), bytes(c), w, w, h, out.data(), offsets, pitches);
+    bool same = true;
+    for (std::uint32_t row = 0; row < h; ++row) {
+        const auto* line = reinterpret_cast<const std::uint16_t*>(out.data() + offsets[0] + static_cast<std::size_t>(row) * pitches[0]);
+        for (std::uint32_t x = 0; x < w; ++x) same &= std::lround(line[x] * 1023.0 / 65535.0) == y[static_cast<std::size_t>(row) * w + x];
+    }
+    expect(same, "HDR10: every ten-bit code, whole");
+    expect(reinterpret_cast<const std::uint16_t*>(out.data() + offsets[2])[5] == 65535u, "code 1023 is 1");
+
+    const MovieYuvTransform hd = movie_yuv_transform(true, false);
+    std::vector<std::uint8_t> planes(movie_plane_layout(w, h, offsets, pitches), 0u);
+    c[5] = 512u;
+    for (const std::uint16_t code : {std::uint16_t{64}, std::uint16_t{401}, std::uint16_t{402}, std::uint16_t{403}, std::uint16_t{404}, std::uint16_t{940}}) {
+        std::fill(y.begin(), y.end(), code);
+        convert_i420_10_to_movie_planes(bytes(y), w * 2u, bytes(c), bytes(c), w, w, h, hd, 3u, planes.data(), offsets, pitches);
+        double sum = 0.0;
+        int least = 255, most = 0;
+        for (std::uint32_t row = 0; row < 128u; ++row) {
+            for (std::uint32_t x = 0; x < w; ++x) {
+                const int v = planes[offsets[0] + static_cast<std::size_t>(row) * pitches[0] + x];
+                sum += v;
+                least = std::min(least, v);
+                most = std::max(most, v);
+            }
+        }
+        const double want = (code - 64) / 876.0 * 255.0;
+        expect(std::abs(sum / (128.0 * w) - want) < 0.02 + (code == 940 ? 0.5 : 0.0) && most - least <= 1,
+               "a ten-bit grey's mean is its own between two bytes");
+        expect(planes[offsets[1]] == 128u && planes[offsets[2] + 7u] == 128u, "grey stays grey");
+    }
+}
+
 void test_index() {
     const std::vector<std::uint8_t> movie = cooked_movie(3);
     const CookedMovieIndex index = index_cooked_movie(movie.data(), movie.size());
@@ -240,7 +283,10 @@ void test_index() {
                                  : av1_index.empty(),
            "an AV1 movie: a table only where the build decodes AV1");
     av1[0x28] = 2;
-    expect(index_cooked_movie(av1.data(), av1.size()).empty(), "an AV1 movie's colour word past 1: no table");
+    const CookedMovieIndex hdr = index_cooked_movie(av1.data(), av1.size());
+    expect(movie_av1_supported() ? hdr.hdr10 && !hdr.bt709_limited && hdr.frames == 3u : hdr.empty(), "colour word 2: HDR10");
+    av1[0x28] = 3;
+    expect(index_cooked_movie(av1.data(), av1.size()).empty(), "an AV1 movie's colour word past 2: no table");
     // I420 in JPEG's own YCbCr: the planes are its bytes.
     {
         std::uint8_t y[4 * 2] = {10, 20, 30, 40, 50, 60, 70, 80};
@@ -472,6 +518,7 @@ int main() {
     test_colours();
     test_nv12();
     test_find();
+    test_ten_bits();
     test_index();
     test_movie_thread();
     if (failures == 0) std::cout << "movie playback tests passed\n";

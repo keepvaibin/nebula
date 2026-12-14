@@ -1,6 +1,7 @@
 #include "Game/Screen/GalaxyMapCometIcon.hpp"
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
+#include "Game/Screen/AssistMarks.hpp"
 #include "Game/System/LumaCore.hpp"
 
 GalaxyMapCometIcon::GalaxyMapCometIcon(const char* pName, LayoutActor* pParam2, const char* pParam3)
@@ -24,6 +25,7 @@ void GalaxyMapCometIcon::calcAnimForCapture(const Ui::DrawInfo& rDrawInfo) {
 }
 
 void GalaxyMapCometIcon::control() {
+    AssistMarks::comet(this, mCometId);
 }
 
 GalaxyMapCometIcon::~GalaxyMapCometIcon() {
@@ -40,6 +42,9 @@ void GalaxyMapCometIcon::syncStatus() {
     if (MR::isGalaxyCometLandInStage(mGalaxyName)) {
         cometId = MR::getEncounterGalaxyCometNameId(mGalaxyName);
     }
+
+    mCometId = cometId;
+    AssistMarks::comet(this, cometId);
 
     if (cometId < 0) {
         MR::hideLayout(this);

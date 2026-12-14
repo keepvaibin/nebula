@@ -16,7 +16,78 @@
 #error CASE
 #endif
 
-#if CASE == 3 || CASE == 4
+#if CASE == 5 || CASE == 6
+/* fn-native-trace (CASE 5, native and "renderer": {"trace": true}) and fn-native-untraced (CASE 6, native alone): draw.native
+   1.1's shapes for the tracer. 2496: k 1 its function at WORLD_BEFORE and a shape of eight triangles given ("trace": 0, or
+   E_DENIED for CASE 6, which stops there), what trace refuses ("bad_index", "bad_place", "cut_short": E_ARGUMENT, "no_shape":
+   E_HANDLE), the shape placed ("place").
+   k 2 the shape out of the scene and back ("hide", "again"), ended ("end"), ended twice ("ended": E_HANDLE); then what the
+   render thread saw ("contract" 1 when every frame named this header's, "forward" 1 when the time never went back and
+   moved, "traced_known" 1 when every frame's `traced` was 0 or 1). */
+static const LumaDrawNativeService* native;
+static long long calls, wrong_contract, wrong_traced, backward;
+static double first_time = -1.0, last_time = -1.0; /* the render thread's; read once the function is removed */
+
+static void look(void* user, const LumaDrawNativeFrame* frame) {
+    (void)user;
+    if (frame->contract != LUMA_RENDER_CONTRACT) __atomic_add_fetch(&wrong_contract, 1, __ATOMIC_RELEASE);
+    if (frame->traced > 1u) __atomic_add_fetch(&wrong_traced, 1, __ATOMIC_RELEASE);
+    if (first_time < 0.0) first_time = frame->time;
+    if (frame->time < last_time) __atomic_add_fetch(&backward, 1, __ATOMIC_RELEASE);
+    last_time = frame->time;
+    __atomic_add_fetch(&calls, 1, __ATOMIC_RELEASE);
+}
+
+static int32_t trigger(LumaCall* call, void* user) {
+    static const LumaDrawNativeVertex corners[6] = {
+        {{200, 0, 0}, {1, 0, 0}, 0xFF4020FFu}, {{-200, 0, 0}, {-1, 0, 0}, 0xFF4020FFu}, {{0, 200, 0}, {0, 1, 0}, 0xFFC020FFu},
+        {{0, -200, 0}, {0, -1, 0}, 0xFFC020FFu}, {{0, 0, 200}, {0, 0, 1}, 0x2040FFFFu}, {{0, 0, -200}, {0, 0, -1}, 0x2040FFFFu},
+    };
+    static const uint32_t faces[24] = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+    static const uint32_t past[3] = {0, 1, 6};
+    static const float at[12] = {1, 0, 0, 0, 0, 1, 0, 500, 0, 0, 1, 0};
+    static const float far_off[12] = {1, 0, 0, 2e7f, 0, 1, 0, 0, 0, 0, 1, 0};
+    static LumaDrawNativeTraced shape;
+    (void)user;
+    const int32_t k = LUMA_ARG(call, 2, int32_t) - 2495;
+    if (LUMA_ARG(call, 1, int32_t) != 0 || k < 1 || k > 2) return 0;
+    if (k == 1) {
+        LumaDrawNativeMesh mesh = {sizeof(LumaDrawNativeMesh), 6, 24, 0, corners, faces};
+        lt_fact("trace", native->trace(lt_mod, &mesh, &shape));
+        if (CASE == 6) return 0;
+        LumaDrawNativeTraced none = 0;
+        lt_fact("at", native->at(lt_mod, LUMA_DRAW_WORLD_BEFORE, look, 0));
+        mesh.indices = past;
+        mesh.index_count = 3;
+        lt_fact("bad_index", native->trace(lt_mod, &mesh, &none));
+        mesh.indices = faces;
+        mesh.index_count = 23;
+        lt_fact("cut_short", native->trace(lt_mod, &mesh, &none));
+        lt_fact("bad_place", native->trace_place(lt_mod, shape, far_off));
+        lt_fact("no_shape", native->trace_place(lt_mod, shape + 100, at));
+        lt_fact("place", native->trace_place(lt_mod, shape, at));
+    }
+    if (k == 2 && CASE == 5) {
+        lt_fact("hide", native->trace_place(lt_mod, shape, 0));
+        lt_fact("again", native->trace_place(lt_mod, shape, at));
+        lt_fact("end", native->trace_end(lt_mod, shape));
+        lt_fact("ended", native->trace_end(lt_mod, shape));
+        const long long seen = __atomic_load_n(&calls, __ATOMIC_ACQUIRE);
+        lt_fact("calls", seen);
+        lt_fact("contract", __atomic_load_n(&wrong_contract, __ATOMIC_ACQUIRE) == 0);
+        lt_fact("forward", __atomic_load_n(&backward, __ATOMIC_ACQUIRE) == 0 && last_time > first_time);
+        lt_fact("traced_known", __atomic_load_n(&wrong_traced, __ATOMIC_ACQUIRE) == 0);
+    }
+    return 0;
+}
+
+static const LumaImport imports[] = {
+    LUMA_SERVICE(native, LUMA_DRAW_NATIVE_NAME, "1.1"),
+    LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, trigger),
+};
+LT_START((void)0)
+LUMA_MOD(imports, start, 0);
+#elif CASE == 3 || CASE == 4
 /* fn-late (CASE 3, native) and fn-late-clock (CASE 4, a library) for M-013: fn-late's function at PRESENT, at its
    first call, says so (entered) and holds the render thread until its mod's stop has run; then it waits there until
    fn-late-clock's count of LiveActor::calcAnim calls (on the game thread) has moved on (facts late_waited,

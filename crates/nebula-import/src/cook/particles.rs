@@ -5,9 +5,10 @@
 //! table), and reading the same bytes keeps every table as the game built it. Packed fields are split, the game's
 //! blend, compare and factor codes become the host's, colour tables and the rates the loader derived are built here.
 
-use super::{formats, native_data, Stats};
+use super::{formats, materials_table, native_data, Stats};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 pub const MAGIC: u32 = 0x4354_504E; // NPTC
 pub const VERSION: u32 = 2;
@@ -23,6 +24,8 @@ const CHILD: usize = 0x4C;
 const EXTEX: usize = 0x28;
 const FIELD: usize = 0x4C;
 const TEXTURE_INFO: usize = 64;
+/// ParticleSubstanceData.
+const SUBSTANCE: usize = 8;
 const TEXTURE_INFO_MAGIC: u32 = 0x4954_424E; // NBTI, nebula_cooked_texture.h
 
 // nebula_game_api.h
@@ -562,6 +565,34 @@ fn append(out: &mut Vec<u8>, bytes: &[u8]) -> u32 {
     at
 }
 
+/// FNV-1a over lower-case ASCII, as the game hashes an effect's name (MotionSignal's hashName).
+fn effect_hash(effect: &str) -> u32 {
+    let hash = format!("Effect/{effect}").bytes().fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0193));
+    hash.max(1)
+}
+
+/// What each effect is made of (data/particles_substances.tsv), as the game looks it up: ParticleSubstanceData by the
+/// hash of the effect's name, in order. The same in every cooked file, a merged one too.
+fn substances() -> &'static [u8] {
+    static ROWS: OnceLock<Vec<u8>> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        let table = materials_table::shipped().expect("the importer's own tables are read by its tests").particles;
+        let mut rows: Vec<(u32, u16, u8, u8)> = table
+            .iter()
+            .map(|p| {
+                let kind = materials_table::PARTICLE_SUBSTANCES.iter().position(|s| s.0 == p.substance).unwrap_or(0);
+                (effect_hash(&p.effect), p.emission.round() as u16, kind as u8 + 1, u8::from(p.light != materials_table::ParticleLight::None))
+            })
+            .collect();
+        rows.sort_unstable();
+        let mut out = Rec::default();
+        for (hash, emission, substance, lights) in rows {
+            out.u32(hash).u16(emission).u8(substance).u8(lights);
+        }
+        out.0
+    })
+}
+
 /// The cooked file.
 pub fn write(ir: &ParticleIr) -> Vec<u8> {
     let mut out = vec![0u8; HEADER + RESOURCE * ir.resources.len()];
@@ -646,7 +677,18 @@ pub fn write(ir: &ParticleIr) -> Vec<u8> {
         put32(&mut out, entries + 8 * i, names[i]);
         put32(&mut out, entries + 8 * i + 4, info as u32);
     }
-    let header = [MAGIC, VERSION, ir.resources.len() as u32, ir.textures.len() as u32, HEADER as u32, entries as u32, 0, 0];
+    let substances = substances();
+    let substances_at = append(&mut out, substances);
+    let header = [
+        MAGIC,
+        VERSION,
+        ir.resources.len() as u32,
+        ir.textures.len() as u32,
+        HEADER as u32,
+        entries as u32,
+        substances_at,
+        (substances.len() / SUBSTANCE) as u32,
+    ];
     for (k, w) in header.iter().enumerate() {
         put32(&mut out, 4 * k, *w);
     }
@@ -779,6 +821,31 @@ mod tests {
         assert_eq!(write(&back), bytes);
         assert_eq!(back.resources[1].user_index, 7);
         assert_eq!(back.textures[1].name, b"b");
+    }
+
+    #[test]
+    fn every_cooked_file_holds_what_each_effect_is_made_of() {
+        let base = ParticleIr { resources: vec![resource(0, 0)], textures: vec![texture("a", 1)] };
+        let written = write(&base);
+        let merged = write(&merge(&read_nptc(&written).unwrap(), &base, 1).unwrap());
+        let shipped = materials_table::shipped().unwrap().particles;
+        for file in [&written, &merged] {
+            let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+            let (at, count) = (word(24) as usize, word(28) as usize);
+            assert_eq!(count, shipped.iter().count());
+            assert_eq!(at % 4, 0);
+            let rows: Vec<&[u8]> = file[at..at + SUBSTANCE * count].chunks_exact(SUBSTANCE).collect();
+            // In order with no two alike: the game finds a row by halves.
+            assert!(rows.windows(2).all(|w| w[0][..4].iter().rev().lt(w[1][..4].iter().rev())));
+            for p in shipped.iter() {
+                let hash = effect_hash(&p.effect).to_le_bytes();
+                let row = rows.iter().find(|r| r[..4] == hash).unwrap();
+                assert_eq!(f64::from(u16::from_le_bytes([row[4], row[5]])), f64::from(p.emission), "{}", p.effect);
+                assert_eq!(materials_table::PARTICLE_SUBSTANCES[row[6] as usize - 1].0, p.substance);
+            }
+        }
+        // The game's own number for this name (ParticleSubstance.hpp's test holds the same).
+        assert_eq!(effect_hash("AppleHit00"), effect_hash("applehit00"));
     }
 
     #[test]

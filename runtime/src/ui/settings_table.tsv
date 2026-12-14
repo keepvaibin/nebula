@@ -84,7 +84,7 @@ audio_ambience_gain	runtime	audio.ambience	float	0..2/0.0500000007	1	Audio	Audio
 audio_cutscene_gain	runtime	audio.cutscene	float	0..2/0.0500000007	1	Audio	AudioCutscene	now	-	y	y	-	Cutscenes
 audio_wiimote_speaker_gain	runtime	audio.wiimote_speaker	float	0..2/0.0500000007	0	Audio	AudioWiimoteSpeaker	now	-	y	y	-	Wiimote sounds
 audio_speakers	runtime	audio.speakers	enum	auto|mono|stereo|encoded|3.1|5.1|7.1	auto	Audio	AudioSpeakers	now	-	y	y	the layouts the device has speakers for	Speakers
-audio_profile	runtime	audio.profile	enum	authored|native	authored	Audio	AudioProfile	now	-	y	y	-	Sound
+audio_profile	runtime	audio.profile	enum	authored|native	native	Audio	AudioProfile	now	-	y	y	-	Sound
 audio_space	runtime	audio.space	enum	auto|observatory|underwater|cave|open_space	auto	Audio	AudioSpace	now	-	y	y	with audio_profile native	Reverb
 audio_headphones	runtime	audio.headphones	bool	0|1	0	Audio	AudioHeadphones	now	-	y	y	with audio_profile native, on two channels	Headphones
 audio_sound_output	runtime	audio_speakers	old	mono|stereo|surround	-	-	-	-	-	-	-	audio_speakers mono, auto, encoded; from before audio_speakers, never written	-
@@ -97,6 +97,22 @@ focus_loss	runtime	focus_loss	enum	keep|pause|mute	keep	General	FocusLoss	now	-	
 show_fps	runtime	show_fps	enum	off|fps|fps_frame_time	off	General	ShowFps	now	-	y	y	-	Show FPS
 discord_status	runtime	discord_status	bool	0|1	0	General	DiscordStatus	now	-	y	y	desktop	Discord status
 capture_while_hidden	runtime	capture_while_hidden	bool	0|1	0	System	CaptureWhileHidden	now	-	y	-	a mod may read the picture or the microphone while the window is minimised	Capture while hidden
+hud_shape	runtime	hud.shape	enum	match|16:9|21:9	match	Display	HudShape	now	-	y	y	-	HUD shape
+hud_scale	runtime	hud.scale	int	70..160/10	100	Display	HudScale	now	-	y	y	-	HUD size
+hud_margin	runtime	hud.margin	int	0..15	0	Display	HudMargin	now	-	y	y	-	HUD margin
+battery_sign	runtime	hud.battery	enum	off|low|always	low	Display	BatterySign	now	-	y	y	a controller that reports its battery	Controller battery
+colour_filter	runtime	access.colour_filter	enum	off|protanopia|deuteranopia|tritanopia	off	Accessibility	ColourFilter	now	-	y	y	-	Colour filter
+colour_strength	runtime	access.colour_strength	int	0..100/10	100	Accessibility	ColourStrength	now	-	y	y	a colour filter on	Filter strength
+comet_badges	runtime	access.comet_badges	bool	0|1	0	Accessibility	CometBadges	now	-	y	y	-	Comet shapes
+clear_pointer	runtime	access.clear_pointer	bool	0|1	0	Accessibility	ClearPointer	now	-	y	y	-	High-contrast pointer
+screen_shake	runtime	access.screen_shake	int	0..100/10	100	Accessibility	ScreenShake	now	-	y	y	-	Screen shake
+subtitle_scale	runtime	access.subtitle_scale	int	80..180/10	100	Accessibility	SubtitleScale	now	-	y	y	-	Dialogue size
+subtitle_backing	runtime	access.subtitle_backing	int	0..100/10	0	Accessibility	SubtitleBacking	now	-	y	y	-	Dialogue background
+speaker_names	runtime	access.speaker_names	bool	0|1	0	Accessibility	SpeakerNames	now	-	y	y	-	Speaker names
+toggle_crouch	runtime	access.toggle_crouch	bool	0|1	0	Accessibility	ToggleCrouch	now	-	y	y	-	Crouch
+hold_to_spin	runtime	access.hold_to_spin	bool	0|1	0	Accessibility	HoldToSpin	now	-	y	y	-	Spin while held
+early_spin	runtime	access.early_spin	bool	0|1	0	Accessibility	EarlySpin	now	-	y	y	-	Spin help
+mono_audio	runtime	access.mono_audio	bool	0|1	0	Accessibility	MonoAudio	now	-	y	y	-	Mono sound
 controls_version	runtime	-	state	-	-	-	-	-	-	-	-	the layout of the default bindings when the file was saved	-
 tune.*.stick_deadzone	runtime	stick_deadzone	float	0..0.5/0.0199999996	scheme	Controls	StickDeadzone	now	-	y	y	a controller	Stick deadzone %
 tune.*.pointer_deadzone	runtime	pointer_deadzone	float	0..0.5/0.0199999996	scheme	Controls	PointerDeadzone	now	-	y	y	a controller	Pointer stick deadzone %

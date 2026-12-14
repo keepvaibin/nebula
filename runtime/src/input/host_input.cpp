@@ -197,6 +197,7 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
         info.scheme = input::ControlScheme::Xbox;
         info.slot = static_cast<std::uint32_t>(slot);
         info.model = "Xbox controller";
+        info.battery = xinput_battery(static_cast<std::uint32_t>(slot));
     }
     return count + hid_controllers(out.subspan(count));
 }
@@ -608,7 +609,7 @@ struct NativeHidControllerState {
 
 // Runs the settings-overlay controller chord and navigation on one pad sample (live or replayed).
 // `buttons` is what the game sees; true means sticks and triggers must read neutral too.
-bool route_native_settings_pad(std::uint16_t& buttons, float stick_x, float stick_y) {
+bool route_native_settings_pad(std::uint16_t& buttons, float stick_x, float stick_y, float right_y) {
     const NativeSettingsVisibleProvider visible =
         g_native_settings_visible.load(std::memory_order_acquire);
     const NativeSettingsKeySink sink =
@@ -619,7 +620,7 @@ bool route_native_settings_pad(std::uint16_t& buttons, float stick_x, float stic
     static galaxy::input::NativeSettingsPadState s_state{};
     const galaxy::input::NativeSettingsPadStep step =
         galaxy::input::native_settings_pad_step(
-            s_state, buttons, stick_x, stick_y, visible(), GetTickCount64());
+            s_state, buttons, stick_x, stick_y, visible(), GetTickCount64(), right_y);
     for (std::size_t i = 0; i < step.key_count; ++i) {
         sink(step.keys[i] | (((step.repeats >> i) & 1u) != 0u ? galaxy::render::kMenuKeyRepeat : 0u));
     }
@@ -759,6 +760,7 @@ bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) 
     std::uint16_t word = 0u;
     float stick_x = 0.0f;
     float stick_y = 0.0f;
+    float right_y = 0.0f;
     for (const LivePad& pad : pads) {
         if (!pad.sample.connected) {
             continue;
@@ -767,6 +769,7 @@ bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) 
             word | galaxy::input::settings_pad_buttons(pad.sample.scheme, pad.sample.buttons));
         if (std::fabs(pad.sample.axes[0]) > std::fabs(stick_x)) stick_x = pad.sample.axes[0];
         if (std::fabs(pad.sample.axes[1]) > std::fabs(stick_y)) stick_y = pad.sample.axes[1];
+        if (std::fabs(pad.sample.axes[3]) > std::fabs(right_y)) right_y = pad.sample.axes[3];
     }
     // A capture's press stays away from the overlay's navigation until it is
     // released, and while capturing the pad reaches neither overlay nor game.
@@ -787,7 +790,7 @@ bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) 
         return false;
     }
     std::uint16_t game_word = word;
-    const bool neutral = route_native_settings_pad(game_word, stick_x, stick_y) || hold_neutral;
+    const bool neutral = route_native_settings_pad(game_word, stick_x, stick_y, right_y) || hold_neutral;
     for (LivePad& pad : pads) {
         if (!pad.sample.connected) {
             continue;

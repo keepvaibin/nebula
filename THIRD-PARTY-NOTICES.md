@@ -227,6 +227,14 @@ The importer turns those fonts' outlines into distance fields with three channel
 <https://github.com/Chlumsky/msdfgen> (MIT) and in his thesis "Shape Decomposition for Multi-channel Distance Fields"
 (2015). The code is Nebula's own; nothing of msdfgen's is in it, so no licence of it applies, and the credit is given here.
 
+## KEMAR head-related measurements (no usage restrictions)
+
+The 3D sound's head responses (`runtime/src/audio/head_response_kemar.inc`) are made by `tools/dev/cook_head_response.py`
+from "HRTF Measurements of a KEMAR Dummy-Head Microphone" by Bill Gardner and Keith Martin, MIT Media Lab Perceptual
+Computing Technical Report 280, 1994 (<https://sound.media.mit.edu/resources/KEMAR.html>). The measurements are copyright
+1994 by the MIT Media Laboratory, and are provided free with no restrictions on use, provided the authors are cited when the
+data is used in research or commercial applications.
+
 ## DirectX Shader Compiler (NCSA and MIT; dxil.dll under Microsoft's terms)
 
 Windows installs carry `dxc\dxc.exe`, `dxc\dxcompiler.dll` and `dxc\dxil.dll` from Microsoft's release v1.9.2609,

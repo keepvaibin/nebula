@@ -6,6 +6,7 @@
 #include "render/core/utility_pipeline_d3d12.h"
 
 #include "barriers_d3d12.h"
+#include "native_call_d3d12.h"
 #include "galaxy/render/mod_post.h"
 
 #include <nebula_frame_list.h>
@@ -277,7 +278,8 @@ void RendererD3D12::record_native_call(const NebulaCall& call, LumaDrawNativeFra
         frame.d3d12.depth_dsv = live_->dsv.ptr;
         frame.d3d12.depth_format = static_cast<std::uint32_t>(kSceneDepthFormat);
     }
-    call.fn(call.user, &frame);
+    NativeCallD3D12 barriers{command_list_.Get(), target, depth};
+    native_call_pass(barriers, depth != nullptr, [&] { call.fn(call.user, &frame); });
     // What the function drew is in the targets it was given; its bindings, heaps and state are its own.
     if (msaa) {
         live_->msaa.color_dirty = true;

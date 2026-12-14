@@ -955,3 +955,28 @@ impl CloneMember for nebula_import::export_c::LumaExportMember {
         nebula_import::export_c::LumaExportMember { ..*self }
     }
 }
+
+/// A mod's table gives its rows' keys through C, each once, and -1 for a table with a fault or a file that is none.
+#[test]
+fn a_table_gives_its_rows_keys() {
+    unsafe extern "C" fn take(context: *mut c_void, key: *const c_char) {
+        (*context.cast::<Vec<String>>()).push(CStr::from_ptr(key).to_str().unwrap().to_string());
+    }
+    let rows = |path: &str, text: &[u8]| {
+        let path = CString::new(path).unwrap();
+        let mut keys: Vec<String> = Vec::new();
+        let count = unsafe { luma_table_rows(path.as_ptr(), text.as_ptr(), text.len() as u64, Some(take), (&mut keys as *mut Vec<String>).cast()) };
+        (count, keys)
+    };
+    let glow = "only\tcolour\tcandela\nLamp\town\t5\nfire\town\t9\n";
+    assert_eq!(rows("nebuladata/glow.tsv", glow.as_bytes()), (2, vec!["NebulaData/Glow.tsv\u{1f}fire".to_string(), "NebulaData/Glow.tsv\u{1f}lamp".to_string()]));
+    assert_eq!(rows("nebuladata/glow.tsv", b"only\tsparkle\nlamp\t5\n"), (-1, vec![]));
+    assert_eq!(rows("nebuladata/glow.tsv", b"\xff\xfe").0, -1);
+    assert_eq!(rows("objectdata/things.tsv", glow.as_bytes()).0, -1);
+    unsafe {
+        assert_eq!(luma_table_rows(null(), glow.as_ptr(), glow.len() as u64, Some(take), std::ptr::null_mut()), -1);
+        let path = CString::new("NebulaData/Glow.tsv").unwrap();
+        assert_eq!(luma_table_rows(path.as_ptr(), null(), 4, Some(take), std::ptr::null_mut()), -1);
+        assert_eq!(luma_table_rows(path.as_ptr(), glow.as_ptr(), glow.len() as u64, None, std::ptr::null_mut()), 2, "counted without a sink");
+    }
+}

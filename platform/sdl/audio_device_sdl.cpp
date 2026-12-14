@@ -4,6 +4,7 @@
 // device end, SDL_audio.c UpdateAudioStreamFormatsPhysical), which the callback reads and follows. The callback
 // allocates nothing: it makes what SDL asks for in pieces no larger than the buffer made at start.
 #include "galaxy/audio_device.h"
+#include "galaxy/audio_dsp.h"
 #include "galaxy/audio_pacing.h"
 
 #include <SDL3/SDL.h>
@@ -219,9 +220,15 @@ private:
         if (device->rise_.exchange(false, std::memory_order_acquire)) {
             device->ramp_.from_silence();
         }
+        // A device that takes 16 bits at this rate: its steps are made here, with noise shaping, and SDL's conversion then
+        // changes nothing. (At another rate SDL makes the samples the device gets.)
+        const bool sixteen = output.format == SDL_AUDIO_S16 && output.freq == input.freq;
         const auto render = [&](float* out, std::uint32_t piece) {
             device->render_(out, piece, device->rate_);
             device->ramp_.apply(out, piece, channels);
+            if (sixteen) {
+                device->shaper_.process(out, piece, channels);
+            }
         };
         const auto put = [&](const float* out, std::size_t samples) {
             (void)SDL_PutAudioStreamData(stream, out, static_cast<int>(samples * sizeof(float)));
@@ -239,6 +246,7 @@ private:
     std::uint32_t piece_frames_ = 0u;
     std::atomic<std::uint32_t> queued_{0u};
     GainRamp ramp_;                        // the device's thread
+    galaxy::audio::NoiseShaper shaper_;    // the device's thread
     std::atomic<bool> rise_{false};        // the next pull rises from silence (started, or a pause ended)
 };
 

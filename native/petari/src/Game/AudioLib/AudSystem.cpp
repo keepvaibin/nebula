@@ -26,6 +26,8 @@
 #include "Game/Sound/SoundEngine.hpp"
 #include "Game/Sound/SoundManager.hpp"
 #include "Game/Sound/SoundSystem.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Util/MapUtil.hpp"
 #include <nebula_geometry.hpp>
 #include "Game/System/AssetFolder.hpp"
 #include "Game/System/LumaGameSound.hpp"
@@ -105,6 +107,15 @@ AudSystem::AudSystem(SoundArchive* pSoundArchive, AssetFolder* pChordArchive, As
     getSeqMgr().setSeqDataMgr(pSoundArchive);
 
     setAudience(&mAudience);
+    // The scene's collision hides what is behind it. A scene without any (the title, a movie) hides nothing.
+    mAudience.setBlocked([](const Vec3f& rFrom, const Vec3f& rTo) {
+        if (!MR::isExistSceneObj(SceneObj_CollisionDirector)) {
+            return false;
+        }
+        Vec3f way;
+        way.sub(rTo, rFrom);
+        return MR::isExistMapCollision(rFrom, way);
+    });
 
     // Every sound's start reads the table.
     if (mSoundArchive->getSoundTable() == nullptr) {
@@ -165,6 +176,7 @@ void AudSystem::frameWork() {
     mBgmMgr.movement();
     mRhythmMeSystem->update();
     mRemixMgr->update();
+    mAudience.beginFrame();
     SoundManager::calc();
     mixOut();
     mSoundObjHolder->update();

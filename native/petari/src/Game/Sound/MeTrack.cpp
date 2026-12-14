@@ -407,6 +407,7 @@ void MeTrack::updateChannelParams() {
         rParams.mFxMix = fxmix;
         rParams.mDolby = dolby;
         rParams.mBend = bend;
+        rParams.mPlace = rSound.mPlace;
     } else {
         const NoteParams& rParent = mParent->mMgr.mParams;
         rParams.mVolume = rParent.mVolume * vol;
@@ -415,6 +416,7 @@ void MeTrack::updateChannelParams() {
         rParams.mFxMix = rParent.mFxMix + fxmix;
         rParams.mDolby = rParent.mDolby + dolby;
         rParams.mBend = rParent.mBend + bend;
+        rParams.mPlace = rSound.mPlace.mSet != 0 ? rSound.mPlace : rParent.mPlace;
     }
     rParams.mPan += 0.5f;
 }

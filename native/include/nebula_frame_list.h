@@ -195,6 +195,8 @@ enum {
     NEBULA_ITEM_REFLECT_AO = 1u << 2,  /* writes depth and colour before the opaque end: an object for occlusion */
     NEBULA_ITEM_PLAIN_MESH = 1u << 3,  /* never the curved form of its mesh */
     NEBULA_ITEM_NO_CULL = 1u << 4,     /* not culled by its bounds */
+    NEBULA_ITEM_TRACED = 1u << 5,      /* draw.native's shape for the tracer: drawn only in a picture the tracer lights; in
+                                          every other the mod's own commands draw it */
     NEBULA_ITEM_DISCRETE_VERTICES = 1u << 6, /* regenerated or sorted topology: vertex ordinals have no identity */
     NEBULA_ITEM_INSTANCES = 1u << 7,   /* `ring_count` instances of `mesh` rows each from row `ring_at` of the list's
                                           `instance_rows`, `count` vertices each: the pipeline's vertex stage reads them */
@@ -278,7 +280,7 @@ enum {
    - NEBULA_PARTICLE_POINT: a point widened by c[0] lines of the 456-line picture (the draw's point scale).
    - NEBULA_PARTICLE_LINE: from now to a (a game frame ago: before and b), widened by c[0] lines (the line scale).
    - NEBULA_PARTICLE_STRIPE: a stripe's two corners now and a (before and b), joined to the next instance's as the old
-     strip's two triangles; c[0] their t.
+     strip's two triangles; c[0] their t, c[1] how many pieces the curve to the next one is cut into.
    Bits 8-9: the coordinates: the corner's own; NEBULA_PARTICLE_COORD_ROWS, the shape's animation at `frame`;
    NEBULA_PARTICLE_COORD_PROJECTION, the emitter's projection of the corner's place in the view. Colours
    R << 24 | G << 16 | B << 8 | A. */
@@ -291,7 +293,9 @@ enum NebulaParticleKind {
     NEBULA_PARTICLE_LINE = 5,
     NEBULA_PARTICLE_STRIPE = 6,
     NEBULA_PARTICLE_COORD_ROWS = 1u << 8,
-    NEBULA_PARTICLE_COORD_PROJECTION = 2u << 8
+    NEBULA_PARTICLE_COORD_PROJECTION = 2u << 8,
+    NEBULA_PARTICLE_STRIPE_FIRST = 1u << 10, /* no particle of the stripe is before this one */
+    NEBULA_PARTICLE_STRIPE_LAST = 1u << 11   /* none is after the next one */
 };
 
 typedef struct NebulaParticleShape {
@@ -306,6 +310,14 @@ typedef struct NebulaParticleShape {
     float c[3];
     uint32_t colour_mode; /* the material's colour mode (particle.hlsl params.x) plus one; 0 not given. The shapes
                              program does not read it: the tracer lights by an effect's particles in the colour they show */
+    /* a, b, c (a stripe's and a line's a and b aside), the colours and the frame a game frame ago: a picture between
+       two game frames shows the particle's size, turn, way, colours and coordinates between theirs. */
+    float a_before[3];
+    uint32_t prm_before;
+    float b_before[3];
+    uint32_t env_before;
+    float c_before[3];
+    float frame_before;
 } NebulaParticleShape;
 
 /* A glyph a NEBULA_ITEM_INSTANCES draw places (glyph_instances.hlsl, Ui::CharWriter's runs): three rows of four. Its

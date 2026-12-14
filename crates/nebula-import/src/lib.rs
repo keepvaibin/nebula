@@ -1,4 +1,4 @@
-//! The game partition of a Super Mario Galaxy disc (RMGE01, RMGP01 or RMGJ01) as the native game reads it: `game.pak`,
+//! The game partition of a Super Mario Galaxy disc (RMGE01, RMGP01, RMGJ01 or RMGK01) as the native game reads it: `game.pak`,
 //! the partition's decrypted data at its own offsets, with the gaps left sparse. Android's setup calls it through JNI
 //! (`jni.rs`); Windows Setup runs the `nebula-import` program (`main.rs`).
 
@@ -36,20 +36,39 @@ pub const RMGE01_GAME_ID: &str = "RMGE01";
 /// SHA-1 of RMGE01's main.dol.
 pub const RMGE01_DOL_SHA1: &str = "9a71008ae1ee9010e267fa67d1f0b0d4f0e895dd";
 
-/// A release the native game plays: its game id, its main.dol's SHA-1 (the one Petari's build of it matches,
-/// config/<id>/build.sha1) and its region's name. Each has one disc revision, 0.
+/// A release the native game plays: its game id, the SHA-1 of each disc revision's main.dol, revision 0 first (the ones
+/// Petari's build matches, config/<id>/build.sha1; Petari calls the Korean revision 1 RMGK02), and its region's name.
 pub struct Release {
     pub game_id: &'static str,
-    pub dol_sha1: &'static str,
+    pub dol_sha1: &'static [&'static str],
     pub region: &'static str,
 }
 
-pub const RELEASES: [Release; 3] = [
-    Release { game_id: RMGE01_GAME_ID, dol_sha1: RMGE01_DOL_SHA1, region: "USA" },
-    Release { game_id: "RMGP01", dol_sha1: "9bd1daa520bd1f573b6a4b82e03336e9c51b511f", region: "Europe" },
-    Release { game_id: "RMGJ01", dol_sha1: "604d0b47d446caec0aab9ac370014f132e1b4016", region: "Japan" },
+pub const RELEASES: [Release; 4] = [
+    Release { game_id: RMGE01_GAME_ID, dol_sha1: &[RMGE01_DOL_SHA1], region: "USA" },
+    Release { game_id: "RMGP01", dol_sha1: &["9bd1daa520bd1f573b6a4b82e03336e9c51b511f"], region: "Europe" },
+    Release { game_id: "RMGJ01", dol_sha1: &["604d0b47d446caec0aab9ac370014f132e1b4016"], region: "Japan" },
+    Release {
+        game_id: "RMGK01",
+        dol_sha1: &["25c5959534b3c21246c6c7e42021b916b41fb578", "54b71431af0d509097bfdef4ec28617afc487e89"],
+        region: "Korea",
+    },
 ];
-const RELEASE_REVISION: u8 = 0;
+/// The releases as every message that refuses a disc names them.
+macro_rules! releases_named {
+    ($last:literal) => {
+        concat!("North America (RMGE01), Europe (RMGP01), Japan (RMGJ01) ", $last, " Korea (RMGK01)")
+    };
+}
+
+impl Release {
+    /// "revision 0 (main.dol SHA-1 ...)", or each revision's, for a copy that is none of them.
+    fn revisions(&self) -> String {
+        let each: Vec<String> =
+            self.dol_sha1.iter().enumerate().map(|(revision, sha1)| format!("revision {revision} (main.dol SHA-1 {sha1})")).collect();
+        each.join(" and ")
+    }
+}
 
 /// The releases a disc is compared with: the tests' own synthetic disc is one more, in the tests only.
 fn known_releases() -> impl Iterator<Item = &'static Release> {
@@ -69,7 +88,7 @@ pub fn release(game_id: &str) -> Option<&'static Release> {
 /// (a translation or other changed copy, such as RMGR01: RMGP01's main.dol, a Russian EuEnglish) plays as that
 /// release.
 pub fn release_of_dol(sha1: &str) -> Option<&'static Release> {
-    known_releases().find(|release| release.dol_sha1 == sha1)
+    known_releases().find(|release| release.dol_sha1.contains(&sha1))
 }
 
 /// The release a copy is: its id's, or for a renamed Super Mario Galaxy id ("RMG..."), its main.dol's.
@@ -138,20 +157,20 @@ impl InputIdentity {
         let known = release_of_copy(&game_id, main_dol_sha1.as_deref());
         let message = match known {
             None if game_id.starts_with("RMG") => format!(
-                "This is Super Mario Galaxy for {} ({game_id}, revision {revision}){}. Nebula plays the releases for \
-                 North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01).",
+                "This is Super Mario Galaxy for {} ({game_id}, revision {revision}){}. Nebula plays the releases for {}.",
                 region_name(&game_id),
-                in_languages(&languages)
+                in_languages(&languages),
+                releases_named!("and")
             ),
             None => format!(
-                "This is {title} ({game_id}), not Super Mario Galaxy. Nebula plays Super Mario Galaxy for North \
-                 America (RMGE01), Europe (RMGP01) and Japan (RMGJ01)."
+                "This is {title} ({game_id}), not Super Mario Galaxy. Nebula plays Super Mario Galaxy for {}.",
+                releases_named!("and")
             ),
-            Some(known) if revision != RELEASE_REVISION || main_dol_sha1.as_deref() != Some(known.dol_sha1) => format!(
-                "This {game_id} copy is revision {revision} with main.dol SHA-1 {}. Nebula supports only revision \
-                 {RELEASE_REVISION} (main.dol SHA-1 {}). The image may be modified, patched or a different revision.",
+            Some(known) if known.dol_sha1.get(usize::from(revision)).is_none_or(|&own| main_dol_sha1.as_deref() != Some(own)) => format!(
+                "This {game_id} copy is revision {revision} with main.dol SHA-1 {}. Nebula supports only {}. The image may \
+                 be modified, patched or a different revision.",
                 main_dol_sha1.as_deref().unwrap_or("unknown"),
-                known.dol_sha1
+                known.revisions()
             ),
             Some(_) => String::new(),
         };
@@ -710,7 +729,7 @@ impl Partition {
         let header = disc.header();
         // A renamed id ("RMG...") is checked by its main.dol in Partition::new.
         if !header.is_wii() || !header.game_id_str().starts_with("RMG") {
-            bail!("this disc is not Super Mario Galaxy for North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01)");
+            bail!(concat!("this disc is not Super Mario Galaxy for ", releases_named!("or")));
         }
         let mut partition =
             disc.open_partition_kind(PartitionKind::Data).context("the disc's game partition cannot be opened")?;
@@ -766,7 +785,7 @@ impl Partition {
         let SystemFiles { mut boot, bi2, apploader, dol, fst, tmd } = system;
         let dol_sha1 = sha1_hex(&dol);
         let known = name_release(&mut boot, &dol_sha1)
-            .context("the game partition's boot header is not Super Mario Galaxy's (RMGE01, RMGP01 or RMGJ01)")?;
+            .context("the game partition's boot header is not Super Mario Galaxy's (RMGE01, RMGP01, RMGJ01 or RMGK01)")?;
         if bi2.len() != BI2_BIN_SIZE || apploader.len() < APPLOADER_HEADER_SIZE {
             bail!("the game partition's system files have unexpected sizes");
         }
@@ -775,7 +794,7 @@ impl Partition {
         if apploader.len() != apploader_size {
             bail!("the game partition's apploader has an unexpected size");
         }
-        if dol_sha1 != known.dol_sha1 {
+        if !known.dol_sha1.contains(&dol_sha1.as_str()) {
             bail!(
                 "main.dol differs from Super Mario Galaxy's ({}, SHA-1 {dol_sha1}): the disc image may be damaged",
                 known.game_id
@@ -1239,17 +1258,8 @@ mod tests {
         fst.resize(fst_words as usize * 4, 0);
         boot[0x428..0x42c].copy_from_slice(&fst_words.to_be_bytes());
         boot[0x42c..0x430].copy_from_slice(&fst_words.to_be_bytes());
-        // main.dol: one data section over the tables' addresses (cook/dol.rs), zeros.
-        let mut dol = vec![0u8; 0x100];
-        dol[0x1C..0x20].copy_from_slice(&0x100u32.to_be_bytes());
-        dol[0x48 + 0x1C..0x48 + 0x20].copy_from_slice(&0x8053_A000u32.to_be_bytes());
-        dol[0x90 + 0x1C..0x90 + 0x20].copy_from_slice(&0xE000u32.to_be_bytes());
-        dol.resize(0x100 + 0xE000, 0);
-        // The two tables as empty tables (16-byte header: no entries, no fields, data at 16), as the cook reads them.
-        for address in [0x8053_C620u32, 0x8053_C800] {
-            let at = 0x100 + (address - 0x8053_A000) as usize;
-            dol[at + 8..at + 12].copy_from_slice(&16u32.to_be_bytes());
-        }
+        // main.dol with the blocks the cook takes from it (cook/dol.rs).
+        let dol = cook::dol::sample(0);
         let system = vec![
             ("boot.bin", 0, boot.into_boxed_slice()),
             ("main.dol", 0x2480, dol.into_boxed_slice()),
@@ -1311,8 +1321,8 @@ mod tests {
             other.to_json(),
             "{\"format\":\"ISO\",\"gameId\":\"RMCP01\",\"title\":\"Mario \\\"Kart\\\"\\u000a\",\"revision\":0,\
              \"mainDolSha1\":null,\"languages\":[],\"supported\":false,\"message\":\"This is Mario \\\"Kart\\\"\\u000a \
-             (RMCP01), not Super Mario Galaxy. Nebula plays Super Mario Galaxy for North America (RMGE01), Europe (RMGP01) \
-             and Japan (RMGJ01).\"}"
+             (RMCP01), not Super Mario Galaxy. Nebula plays Super Mario Galaxy for North America (RMGE01), Europe (RMGP01), \
+             Japan (RMGJ01) and Korea (RMGK01).\"}"
         );
         let us = vec!["UsEnglish".to_owned(), "UsFrench".to_owned(), "UsSpanish".to_owned()];
         let supported = InputIdentity::new(
@@ -1370,10 +1380,28 @@ mod tests {
             InputIdentity::new("ISO".into(), "RMGP01".into(), "x".into(), 0, Some(RMGE01_DOL_SHA1.into()), europe);
         assert!(!other_dol.supported && other_dol.message.starts_with("This RMGP01 copy is revision 0 with main.dol"));
         assert_eq!(
-            InputIdentity::new("ISO".into(), "RMGK01".into(), "x".into(), 0, None, Vec::new()).message,
-            "This is Super Mario Galaxy for Korea (RMGK01, revision 0). Nebula plays the releases for North America \
-             (RMGE01), Europe (RMGP01) and Japan (RMGJ01)."
+            InputIdentity::new("ISO".into(), "RMGW01".into(), "x".into(), 0, None, Vec::new()).message,
+            "This is Super Mario Galaxy for region W (RMGW01, revision 0). Nebula plays the releases for North America \
+             (RMGE01), Europe (RMGP01), Japan (RMGJ01) and Korea (RMGK01)."
         );
+        // Korea's two revisions, each with its own main.dol and not the other's.
+        let korea = |revision: u8, dol: usize| {
+            let sha1 = release("RMGK01").unwrap().dol_sha1[dol];
+            InputIdentity::new("ISO".into(), "RMGK01".into(), "x".into(), revision, Some(sha1.into()), vec!["KrKorean".to_owned()])
+        };
+        for revision in [0, 1] {
+            let own = korea(revision, usize::from(revision));
+            assert!(own.supported);
+            assert_eq!(own.message, format!("Supported: Super Mario Galaxy (Korea, RMGK01, revision {revision}), in Korean."));
+            assert!(!korea(revision, 1 - usize::from(revision)).supported);
+        }
+        assert_eq!(
+            korea(2, 1).message,
+            "This RMGK01 copy is revision 2 with main.dol SHA-1 54b71431af0d509097bfdef4ec28617afc487e89. Nebula supports only \
+             revision 0 (main.dol SHA-1 25c5959534b3c21246c6c7e42021b916b41fb578) and revision 1 (main.dol SHA-1 \
+             54b71431af0d509097bfdef4ec28617afc487e89). The image may be modified, patched or a different revision."
+        );
+        assert!(!InputIdentity::new("ISO".into(), "RMGK01".into(), "x".into(), 7, None, Vec::new()).supported);
         let revision = InputIdentity::new(
             "ISO".into(),
             RMGE01_GAME_ID.into(),

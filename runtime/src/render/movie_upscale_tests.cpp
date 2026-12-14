@@ -107,6 +107,46 @@ void test_colour() {
 
 // ---- MV2 ----
 
+// An HDR10 movie: its codes to light and out again.
+void test_hdr10() {
+    for (const float nits : {0.0f, 0.5f, 5.0f, 100.0f, 203.0f, 1000.0f, 10000.0f}) {
+        check(close_to(movie_pq_nits(movie_pq_signal(nits)), nits, 1e-3 + nits * 2e-4), "PQ there and back");
+    }
+    const std::array<float, 3> colour{0.2f, 0.7f, 0.4f};
+    const std::array<float, 3> back = bt2020_to_bt709(bt709_to_bt2020(colour));
+    for (std::size_t c = 0; c < 3u; ++c) check(close_to(back[c], colour[c], 1e-4), "the primaries there and back");
+    const auto code = [](float r, float g, float b) {  // BT.2020 nits to ten-bit codes over 1023
+        const double pr = movie_pq_signal(r), pg = movie_pq_signal(g), pb = movie_pq_signal(b);
+        const double y = 0.2627 * pr + 0.6780 * pg + 0.0593 * pb;
+        return std::array<float, 3>{static_cast<float>((64.0 + 876.0 * y) / 1023.0), static_cast<float>((512.0 + 896.0 * (pb - y) / 1.8814) / 1023.0),
+                                    static_cast<float>((512.0 + 896.0 * (pr - y) / 1.4746) / 1023.0)};
+    };
+    const auto shown = [&](std::array<float, 3> nits, MovieOutput output) {
+        const std::array<float, 3> c = code(nits[0], nits[1], nits[2]);
+        return movie_reference_pixel(make_movie_constants(hdr10_movie_source(1u, 1u), 1u, 1u, output, 203.0f, 0u), &c[0], &c[1], &c[2], 0u, 0u);
+    };
+    // Linear: white at 1, a 1,000-nit light at its own height.
+    check(close_to(shown({203, 203, 203}, MovieOutput::LinearFloat)[1], 1.0, 2e-3), "203 nits is the picture's white");
+    check(close_to(shown({1000, 1000, 1000}, MovieOutput::LinearFloat)[1], 1000.0 / 203.0, 2e-2), "a highlight keeps its height");
+    // HDR10 out with the paper white at 203: the signal that came in.
+    for (const std::array<float, 3> nits : {std::array<float, 3>{1000, 1000, 1000}, {203, 203, 203}, {50, 120, 80}}) {
+        const std::array<float, 4> out = shown(nits, MovieOutput::Hdr10);
+        for (std::size_t c = 0; c < 3u; ++c) check(close_to(out[c], movie_pq_signal(nits[c]), 2.5e-3), "HDR10 in, HDR10 out");
+    }
+    // On a display without: never clipped, dark colours untouched, hues kept.
+    const float bright = shown({1000, 1000, 1000}, MovieOutput::Sdr10)[1], brighter = shown({4000, 4000, 4000}, MovieOutput::Sdr10)[1];
+    check(bright < brighter + 1e-6f && bright > shown({203, 203, 203}, MovieOutput::Sdr10)[1] && bright < 1.0001f, "highlights under white, in order");
+    const std::array<float, 3> held = movie_highlights({3.0f, 1.5f, 0.3f});
+    check(close_to(held[1] / held[0], 0.5, 1e-5) && close_to(held[2] / held[0], 0.1, 1e-5), "a light keeps its hue");
+    const std::array<float, 3> dark = movie_highlights({0.74f, 0.1f, 0.2f});
+    check(dark[0] == 0.74f && dark[1] == 0.1f, "up to the knee as it is");
+    // A BT.709 picture's HDR10 output is in BT.2020: red has some green.
+    const float y = 63.0f / 255.0f, cb = 102.0f / 255.0f, cr = 240.0f / 255.0f;
+    const std::array<float, 4> red = movie_reference_pixel(make_movie_constants(video_movie_source(1u, 1u, true, false), 1u, 1u, MovieOutput::Hdr10, 203.0f, 0u), &y, &cb, &cr, 0u, 0u);
+    check(close_to(red[0], movie_pq_signal(203.0f * 0.6274f), 4e-3) && close_to(red[1], movie_pq_signal(203.0f * 0.0691f), 6e-3), "a BT.709 red in BT.2020");
+    check(movie_rate_from_fps(119.88f).numerator == 120000u, "119.88 is 120000 / 1001");
+}
+
 void test_lanczos() {
     check(lanczos3(0.0f) == 1.0f, "Lanczos-3 is 1 at its centre");
     for (int k = 1; k < 3; ++k) {
@@ -586,6 +626,7 @@ void test_frame_clock() {
 
 int main() {
     test_colour();
+    test_hdr10();
     test_lanczos();
     test_upscale();
     test_blue_noise();

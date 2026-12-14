@@ -1,6 +1,8 @@
 #include "Game/Ui/Layout.hpp"
 #include "Game/Ui/Material.hpp"
+#include "Game/Ui/TexMap.hpp"
 #include "Game/Ui/Window.hpp"
+#include "Game/Ui/WindowCoords.hpp"
 
 namespace Ui {
     namespace {
@@ -123,6 +125,25 @@ namespace Ui {
                 polSize.height / ((flipInfo.coords[1][iy] - flipInfo.coords[3][iy]) * Axis(tSz, iy)) + flipInfo.coords[3][iy];
         }
 
+        // The piece whose outer corner is `corner` (as it is drawn: left top, right top, left bottom, right bottom).
+        void KeepFrameEdges(Vec2f (&rCoords)[4], Material* pMaterial, u32 corner) {
+            const TexMap& rMap = pMaterial->GetTexture(0);
+            const bool repeats[2] = {rMap.GetWrapModeS() == NEBULA_WRAP_REPEAT, rMap.GetWrapModeT() == NEBULA_WRAP_REPEAT};
+            if (!repeats[0] && !repeats[1]) {
+                return;
+            }
+            const Size size = detail::GetTextureSize(pMaterial, 0);
+            const f32 texels[2] = {size.width, size.height};
+            f32 coords[4][2];
+            for (u32 i = 0; i < 4; i++) {
+                coords[i][0] = rCoords[i].x;
+                coords[i][1] = rCoords[i].y;
+            }
+            WindowCoords::keepPieceInside(coords, texels, repeats, corner);
+            for (u32 i = 0; i < 4; i++) {
+                rCoords[i] = Vec2f(coords[i][0], coords[i][1]);
+            }
+        }
     };  // namespace
 
 
@@ -287,18 +308,22 @@ namespace Ui {
 
         GetLTFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
         GetLTTexCoord(texCds[0], polSize, texSize, 0);
+        KeepFrameEdges(texCds[0], frame.pMaterial, 0);
         detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
 
         GetRTFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
         GetRTTexCoord(texCds[0], polSize, texSize, 1);
+        KeepFrameEdges(texCds[0], frame.pMaterial, 1);
         detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
 
         GetRBFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
         GetRBTexCoord(texCds[0], polSize, texSize, 4);
+        KeepFrameEdges(texCds[0], frame.pMaterial, 3);
         detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
 
         GetLBFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
         GetLBTexCoord(texCds[0], polSize, texSize, 2);
+        KeepFrameEdges(texCds[0], frame.pMaterial, 2);
         detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
     }
 
@@ -315,6 +340,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[0].pMaterial->Setup(bModVtxCol, alpha);
             GetLTFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
             GetLTTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[0].pMaterial, 0), frames[0].textureFlip);
+            KeepFrameEdges(texCds[0], frames[0].pMaterial, 0);
             detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
 
@@ -322,6 +348,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[1].pMaterial->Setup(bModVtxCol, alpha);
             GetRTFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
             GetRTTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[1].pMaterial, 0), frames[1].textureFlip);
+            KeepFrameEdges(texCds[0], frames[1].pMaterial, 1);
             detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
 
@@ -329,6 +356,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[3].pMaterial->Setup(bModVtxCol, alpha);
             GetRBFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
             GetRBTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[3].pMaterial, 0), frames[3].textureFlip);
+            KeepFrameEdges(texCds[0], frames[3].pMaterial, 3);
             detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
 
@@ -336,6 +364,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[2].pMaterial->Setup(bModVtxCol, alpha);
             GetLBFrameSize(&polPt, &polSize, basePt, GetDrawSize(), frameSize);
             GetLBTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[2].pMaterial, 0), frames[2].textureFlip);
+            KeepFrameEdges(texCds[0], frames[2].pMaterial, 2);
             detail::DrawQuad(polPt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
     }
@@ -351,6 +380,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[0].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(frameSize.l, frameSize.t);
             GetLTTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[0].pMaterial, 0), frames[0].textureFlip);
+            KeepFrameEdges(texCds[0], frames[0].pMaterial, 0);
             detail::DrawQuad(basePt, polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
 
@@ -358,6 +388,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[6].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(GetDrawSize().width - frameSize.l - frameSize.r, frameSize.t);
             GetLTTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[6].pMaterial, 0), frames[6].textureFlip);
+            KeepFrameEdges(texCds[0], frames[6].pMaterial, 0);
             detail::DrawQuad(Vec2f(basePt.x + frameSize.l, basePt.y), polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
 
@@ -365,6 +396,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[1].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(frameSize.r, frameSize.t);
             GetRTTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[1].pMaterial, 0), frames[1].textureFlip);
+            KeepFrameEdges(texCds[0], frames[1].pMaterial, 1);
             detail::DrawQuad(Vec2f(basePt.x + GetDrawSize().width - frameSize.r, basePt.y), polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0,
                              alpha);
         }
@@ -373,6 +405,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[5].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(frameSize.r, GetDrawSize().height - frameSize.t - frameSize.b);
             GetRTTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[5].pMaterial, 0), frames[5].textureFlip);
+            KeepFrameEdges(texCds[0], frames[5].pMaterial, 1);
             detail::DrawQuad(Vec2f(basePt.x + GetDrawSize().width - frameSize.r, basePt.y + frameSize.t), polSize, texCoordNum, texCds,
                              bUseVtxCol ? vtxColors : 0, alpha);
         }
@@ -381,6 +414,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[3].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(frameSize.r, frameSize.b);
             GetRBTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[3].pMaterial, 0), frames[3].textureFlip);
+            KeepFrameEdges(texCds[0], frames[3].pMaterial, 3);
             detail::DrawQuad(Vec2f(basePt.x + GetDrawSize().width - frameSize.r, basePt.y + GetDrawSize().height - frameSize.b), polSize, texCoordNum,
                              texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
@@ -389,6 +423,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[7].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(GetDrawSize().width - frameSize.l - frameSize.r, frameSize.b);
             GetRBTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[7].pMaterial, 0), frames[7].textureFlip);
+            KeepFrameEdges(texCds[0], frames[7].pMaterial, 3);
             detail::DrawQuad(Vec2f(basePt.x + frameSize.l, basePt.y + GetDrawSize().height - frameSize.b), polSize, texCoordNum, texCds,
                              bUseVtxCol ? vtxColors : 0, alpha);
         }
@@ -397,6 +432,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[2].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(frameSize.l, frameSize.b);
             GetLBTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[2].pMaterial, 0), frames[2].textureFlip);
+            KeepFrameEdges(texCds[0], frames[2].pMaterial, 2);
             detail::DrawQuad(Vec2f(basePt.x, basePt.y + GetDrawSize().height - frameSize.b), polSize, texCoordNum, texCds,
                              bUseVtxCol ? vtxColors : 0, alpha);
         }
@@ -405,6 +441,7 @@ namespace Ui {
             const bool bUseVtxCol = frames[4].pMaterial->Setup(bModVtxCol, alpha);
             polSize = Size(frameSize.l, GetDrawSize().height - frameSize.t - frameSize.b);
             GetLBTexCoord(texCds[0], polSize, detail::GetTextureSize(frames[4].pMaterial, 0), frames[4].textureFlip);
+            KeepFrameEdges(texCds[0], frames[4].pMaterial, 2);
             detail::DrawQuad(Vec2f(basePt.x, basePt.y + frameSize.t), polSize, texCoordNum, texCds, bUseVtxCol ? vtxColors : 0, alpha);
         }
     }

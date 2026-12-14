@@ -760,6 +760,16 @@ void Voices::effectorParams(SoundNote& rNote, NebulaVoice* pVoice, f32* pVolumes
     pan = SoundMath::clamp01(pan);
     fxmix = SoundMath::clamp01(fxmix);
     dolby = SoundMath::clamp01(dolby);
+    // Where the sound is, for an output that places each one for itself (headphones). Mono places nothing.
+    const SoundPlace& rPlace = rNote.mParams.mPlace;
+    const bool placed = rPlace.mSet != 0 && mEngine->outputMode() != 0;
+    pVoice->has_place = placed;
+    if (placed) {
+        pVoice->place[0] = rPlace.mRight;
+        pVoice->place[1] = rPlace.mUp;
+        pVoice->place[2] = rPlace.mBehind;
+        pVoice->occlusion = rPlace.mOcclusion;
+    }
     if (rNote.isPannerMode()) {
         if (mEngine->outputMode() == 0) {
             volume *= 0.707f;
@@ -772,8 +782,9 @@ void Voices::effectorParams(SoundNote& rNote, NebulaVoice* pVoice, f32* pVolumes
         pVoice->panner = NEBULA_VOICE_PANNER;
     } else {
         mixerVolumes(rNote, volume, pan, fxmix, dolby, pVolumes);
-        // Sends with a rear amount: the panner's pan, rear and volume too, which speakers of their own play instead.
-        if (mEngine->outputMode() == 2 && SoundSends::carriesRear(rNote.mSends)) {
+        // Sends with a rear amount, or a sound with a place: the panner's pan, rear and volume too, which speakers of their
+        // own play instead.
+        if (placed || (mEngine->outputMode() == 2 && SoundSends::carriesRear(rNote.mSends))) {
             pVoice->pan = pan;
             pVoice->rear = dolby;
             pVoice->panner_send = fxmix;

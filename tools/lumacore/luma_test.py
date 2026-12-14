@@ -9,7 +9,7 @@
 starts the game hidden and silent with the plan for the host half (tools/test_driver/extension/harness.cpp), waits,
 checks the run's files against the test's `expect` and the checks every test has, and writes result.json (its "kind":
 pass, fail, tool or env, kind_of below). One line per test and renderer; exit 0 only when every verdict is `pass`, 3 when
-the machine is not fit to start (the run lock is held, the device does not answer) and no result is written. A test with a "disc" (RMGE01, RMGP01 or RMGJ01: one that
+the machine is not fit to start (the run lock is held, the device does not answer) and no result is written. A test with a "disc" (RMGE01, RMGP01, RMGJ01 or RMGK01: one that
 needs that release's languages or files) runs on --pak when that pak is of its disc, else on the pak --pak-for (or
 LUMA_TEST_PAKS, DISC=path joined by the path separator) names for it, else its verdict is `not-run`, naming the disc.
 
@@ -2051,7 +2051,7 @@ def pak_of(args, bin_folder):
 
 
 # The releases a game.pak may be imported from, by their discs' ids.
-DISCS = ("RMGE01", "RMGP01", "RMGJ01")
+DISCS = ("RMGE01", "RMGP01", "RMGJ01", "RMGK01")
 
 
 def pak_header(pak):
@@ -2065,7 +2065,7 @@ def pak_header(pak):
 
 
 def pak_disc(pak):
-    """The disc a game.pak was imported from (RMGE01, RMGP01, RMGJ01), or None when the header has none."""
+    """The disc a game.pak was imported from (RMGE01, RMGP01, RMGJ01, RMGK01), or None when the header has none."""
     return pak_disc_of(pak_header(pak))
 
 

@@ -2,6 +2,7 @@
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
+#include "Game/Screen/AssistMarks.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace NrvIconComet {
@@ -22,16 +23,18 @@ bool IconComet::appearIfLanding(const char* pStageName) {
         return false;
     }
 
-    MR::setCometAnimFromId(this, MR::getEncounterGalaxyCometNameId(pStageName), 0);
-    LayoutActor::appear();
+    appearByCometNameId(MR::getEncounterGalaxyCometNameId(pStageName));
 
     return true;
 }
 
 void IconComet::appearByCometNameId(int id) {
+    mCometId = id;
     MR::setCometAnimFromId(this, id, 0);
+    AssistMarks::comet(this, id);
     LayoutActor::appear();
 }
 
 void IconComet::exeWait() {
+    AssistMarks::comet(this, mCometId);
 }

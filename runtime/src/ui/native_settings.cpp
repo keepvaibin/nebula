@@ -68,7 +68,10 @@
 #include "galaxy/ui/settings_model.h"
 #include "galaxy/ui/settings_transaction.h"
 #include "galaxy/ui/settings_graphics_page.h"
+#include "galaxy/ui/settings_access_page.h"
 #include "galaxy/ui/settings_general_page.h"
+#include "galaxy/ui/menu_keys.h"
+#include "galaxy/ui/settings_diff.h"
 #include "galaxy/ui/settings_display_page.h"
 #include "galaxy/ui/settings_advanced_page.h"
 #include "galaxy/ui/settings_system_page.h"
@@ -346,6 +349,10 @@ std::atomic<unsigned> s_native_settings_button_row{~0u};
 std::atomic<bool> s_settings_drawn_by_game{false};
 // Leaving with changes not applied asks first: apply them, discard them, or stay. Under s_native_settings_mutex.
 bool s_settings_leave_asking = false;
+// The leave question's list of changes, as it was when it was asked, and the page of it shown.
+std::vector<ui::SettingChange> s_leave_changes;
+unsigned s_leave_page = 0u;
+std::vector<ui::SettingChange> settings_changes();
 // HDR was just turned on with Apply: the calibration opens by itself once the picture is HDR (the next frame, or when
 // frame generation stops holding it SDR), after any question already up; closing the menu drops it.
 bool s_hdr_calibration_due = false;
@@ -362,11 +369,10 @@ std::atomic<bool> s_diagnostics_ask{false};
 bool restart_asking() {
     return s_mods_restart_ask.load(std::memory_order_acquire) || s_diagnostics_ask.load(std::memory_order_acquire);
 }
-// The pages, in order.
+// The pages by their numbers.
 constexpr const char* kNativeSettingsTabNames[] = {"DISPLAY", "GRAPHICS", "CONTROLS", "AUDIO", "GENERAL", "MODS", "SYSTEM",
-                                                   "ADVANCED"};
-// The pages that can be shown, in order.
-constexpr unsigned kPages[] = {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u};
+                                                   "ADVANCED", "ACCESSIBILITY"};
+static_assert(std::size(kNativeSettingsTabNames) == ui::kSettingsTabCount);
 constexpr unsigned kSystemTab = 6u;
 constexpr unsigned kAdvancedTab = 7u;
 
@@ -382,7 +388,7 @@ bool advanced_shown() {
 
 // The pages shown.
 struct ShownTabs {
-    unsigned tabs[std::size(kPages)]{};
+    unsigned tabs[ui::kSettingsTabCount]{};
     unsigned count = 0u;
     [[nodiscard]] const unsigned* begin() const { return tabs; }
     [[nodiscard]] const unsigned* end() const { return tabs + count; }
@@ -478,7 +484,7 @@ std::uint32_t s_handled_key_normalized = 0u;
 // The controller key being handled is a held direction's repeat (native_settings_pad_key): the rows stop at the ends.
 bool s_pad_key_repeat = false;
 
-constexpr unsigned kNativeSettingsTabCount = 8;
+constexpr unsigned kNativeSettingsTabCount = ui::kSettingsTabCount;
 
 // Each language in its own name (UTF-8: Ç, Ñ, 日本語); a disc offers only its own, whose letters its font has.
 using ui::game_language_name;
@@ -1826,6 +1832,8 @@ void request_native_settings_close() {
     const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
     settle_settings_apply(true);  // what is being written is no change left to ask about
     if (pending_settings_changes() != 0u) {
+        s_leave_changes = settings_changes();
+        s_leave_page = 0u;
         s_settings_leave_asking = true;
         return;
     }
@@ -1869,6 +1877,20 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     if (!from_pad) {
         galaxy::host::note_keyboard_input();
     }
+    if (s_settings_leave_asking && (key == galaxy::input::settings_pad::kKeyRowsBack || key == galaxy::input::settings_pad::kKeyRowsOn)) {
+        key = key == galaxy::input::settings_pad::kKeyRowsBack ? VK_PRIOR : VK_NEXT;
+    }
+    // A screenful of rows at once (the right stick), and the list's two ends (Home and End): the arrows again and again,
+    // as a held one, so every screen takes them as it takes those and the list stops at its ends.
+    if (const ui::MenuMove move = ui::menu_move(key, from_pad);
+        move.steps != 0u && s_native_settings_visible.load(std::memory_order_relaxed) && !s_text_editing.load(std::memory_order_acquire)) {
+        for (unsigned step = 0u; step < move.steps; ++step) {
+            const unsigned row = s_native_settings_row.load(std::memory_order_relaxed);
+            (void)handle_native_settings_key(move.back ? VK_UP : VK_DOWN, true, from_pad);
+            if (s_native_settings_row.load(std::memory_order_relaxed) == row) break;
+        }
+        return true;
+    }
     s_last_key_from_pad.store(from_pad, std::memory_order_relaxed);
     if (s_text_editing.load(std::memory_order_acquire) && s_native_settings_visible.load(std::memory_order_relaxed)) {
         return text_edit_key(key, was_down, accept, from_pad);
@@ -1906,10 +1928,15 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     }
     if (s_settings_leave_asking && s_native_settings_visible.load(std::memory_order_relaxed)) {
         // Changes not applied: Enter, Space or Y applies them and closes, Backspace or X discards them and closes,
-        // Escape or B goes back to the page. Every other key (F1 too: MODQA-063) waits for the answer.
+        // Escape or B goes back to the page; the arrows, the shoulders and the right stick turn the list of changes.
+        // Every other key (F1 too: MODQA-063) waits for the answer.
         if (was_down) {
             return true;
         }
+        if (key == VK_RIGHT && accept) key = VK_RETURN;
+        const unsigned pages = ui::change_pages(s_leave_changes.size(), ui::kChangesAPage);
+        if (key == VK_DOWN || key == VK_RIGHT || key == VK_NEXT) s_leave_page = std::min(s_leave_page + 1u, pages - 1u);
+        if (key == VK_UP || key == VK_LEFT || key == VK_PRIOR) s_leave_page -= s_leave_page != 0u ? 1u : 0u;
         if (key == VK_RETURN || key == VK_SPACE) {
             s_settings_leave_asking = false;
             // It closes once the files hold the changes (settle_settings_apply), unless something then waits for an answer.
@@ -6198,7 +6225,12 @@ std::vector<SettingsRow> settings_page(unsigned tab, const RenderConfig& draft, 
                                        const RenderFeatureCaps& caps) {
     std::vector<SettingsRow> rows;
     switch (tab % kNativeSettingsTabCount) {
-    case 0: rows = display_page(draft); break;
+    case 0: {
+        rows = display_page(draft);
+        std::vector<SettingsRow> hud = ui::hud_rows(runtime, s_runtime_draft);
+        std::move(hud.begin(), hud.end(), std::back_inserter(rows));
+        break;
+    }
     case 1:
         rows = graphics_page(draft);
         std::erase_if(rows, [](const SettingsRow& row) { return graphics_row_hidden(std::string(row.label).c_str()); });
@@ -6209,6 +6241,7 @@ std::vector<SettingsRow> settings_page(unsigned tab, const RenderConfig& draft, 
     case 7:
         if (advanced_shown()) rows = advanced_page();
         break;
+    case ui::kSettingsTabAccessibility: rows = ui::access_page(runtime, s_runtime_draft); break;
     default: break;
     }
     std::erase_if(rows, [](const SettingsRow& row) { return row_hidden(std::string(row.label).c_str()); });
@@ -6421,6 +6454,110 @@ std::string native_settings_row_text(
     default:
         return {};
     }
+}
+
+// A page's rows as a list of label and value, for the settings in `s_transaction`'s draft now.
+std::vector<ui::SettingLine> settings_page_lines(unsigned tab) {
+    std::vector<ui::SettingLine> lines;
+    const RenderFeatureCaps caps = get_render_feature_caps();
+    const auto add_text = [&lines](const std::string& text, bool setting) {
+        ui::SettingLine& line = lines.emplace_back();
+        line.setting = setting;
+        const std::size_t colon = text.find(": ");
+        line.label = text.substr(0u, colon);
+        if (colon != std::string::npos) line.value = text.substr(colon + 2u);
+    };
+    if (settings_page_tab(tab)) {
+        const std::vector<SettingsRow> page = settings_page(tab, s_settings_draft, s_runtime_draft, caps);
+        for (unsigned row = 0u; row < page.size(); ++row) {
+            const SettingsRow& from = page[row];
+            ui::SettingLine& line = lines.emplace_back();
+            line.key = from.key;
+            line.label = from.label;
+            line.value = from.value;
+            line.words = from.names & 3u;
+            line.at = settings_slider(tab, row, page).at;
+            line.setting = !from.heading && from.buttons.empty() && static_cast<bool>(from.change) && from.list == 0u;
+            if (tab == 0u && from.label == "MONITOR") line.words |= ui::SettingLine::kValueName;
+        }
+    } else if (tab == kControlsTab) {
+        const std::vector<ControlsRowInfo> rows = controls_rows();
+        std::vector<galaxy::input::mod_actions::Listed> actions;
+        if (std::any_of(rows.begin(), rows.end(), [](const ControlsRowInfo& info) { return info.kind == ControlsRow::ModAction; })) {
+            actions = mod_action_list();
+        }
+        for (const ControlsRowInfo& info : rows) {
+            add_text(controls_row_text(info, actions), info.kind != ControlsRow::Device && info.kind != ControlsRow::WiimoteStatus);
+            ui::SettingLine& line = lines.back();
+            if (info.kind == ControlsRow::Binding) {
+                line.value = menu_bindings(s_controls_scheme, s_controls_draft.table(s_controls_scheme)[info.target]);
+                line.words = ui::SettingLine::kInputs;
+            } else if (info.kind == ControlsRow::ModAction && info.action < actions.size()) {
+                const galaxy::input::mod_actions::Listed& action = actions[info.action];
+                const galaxy::input::TargetBindings bindings = mod_action_draft(s_controls_scheme, action);
+                line.key = mod_action_key(action);
+                line.label = action.name.empty() ? action.id : action.name;
+                line.value = no_bindings(bindings) ? mod_action_follows(action) : menu_bindings(s_controls_scheme, bindings);
+                line.words = ui::SettingLine::kLabelName | (no_bindings(bindings) ? unsigned{ui::SettingLine::kValueName} : unsigned{ui::SettingLine::kInputs});
+            }
+        }
+    } else {
+        const unsigned count = native_settings_row_count(tab);
+        for (unsigned row = 0u; row < count; ++row) {
+            add_text(native_settings_row_text(tab, row, s_settings_draft, s_runtime_draft, caps), true);
+            lines.back().at = settings_slider(tab, row, {}).at;
+        }
+    }
+    return lines;
+}
+
+// The same with the settings as they were before the player changed them.
+std::vector<ui::SettingLine> settings_page_lines_before(unsigned tab) {
+    ui::SettingsValues draft = std::exchange(s_transaction.draft(), s_transaction.base());
+    std::vector<ui::SettingLine> lines = settings_page_lines(tab);
+    s_transaction.draft() = std::move(draft);
+    return lines;
+}
+
+// The mods the player changed, on or off as they were and as they are.
+std::vector<std::pair<std::string, ui::SettingChange>> mod_changes() {
+    std::vector<std::pair<std::string, ui::SettingChange>> list;
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    if (!s_mods_scanned || mods_draft_changes_locked() == 0u) return list;
+    for (const galaxy::mods::ModInfo& mod : s_mods) {
+        const auto was = std::find_if(s_mods_saved.begin(), s_mods_saved.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == mod.id; });
+        if (mod.mandatory || mod.shadowed || was == s_mods_saved.end()) continue;
+        if (was->enabled != mod.enabled) {
+            list.push_back({mod.id, {mod_title(mod), was->enabled ? "ON" : "OFF", mod.enabled ? "ON" : "OFF", ui::SettingLine::kLabelName}});
+            continue;
+        }
+        for (std::size_t o = 0; o < mod.options.size() && o < was->options.size(); ++o) {
+            if (mod.options[o].selected == was->options[o].selected && mod.options[o].text == was->options[o].text) continue;
+            list.push_back({mod.id, {mod_title(mod), "OPTIONS", "CHANGED", ui::SettingLine::kLabelName}});
+            break;
+        }
+    }
+    return list;
+}
+
+// Every change waiting to be applied, in the order of the pages; the controls of every kind of controller.
+std::vector<ui::SettingChange> settings_changes() {
+    std::vector<ui::SettingChange> list;
+    for (const unsigned tab : shown_tabs()) {
+        if (tab == kControlsTab) {
+            const galaxy::input::ControlScheme shown = s_controls_scheme;
+            for (std::size_t s = 0u; s < galaxy::input::kControlSchemeCount; ++s) {
+                s_controls_scheme = static_cast<galaxy::input::ControlScheme>(s);
+                ui::add_changes(list, settings_page_lines_before(tab), settings_page_lines(tab));
+            }
+            s_controls_scheme = shown;
+        } else if (tab == kModsTab) {
+            for (auto& [id, change] : mod_changes()) list.push_back(std::move(change));
+        } else {
+            ui::add_changes(list, settings_page_lines_before(tab), settings_page_lines(tab));
+        }
+    }
+    return list;
 }
 
 enum class VendorOffer : std::uint8_t { None, Ask, License, Downloading, Ready, Failed };
@@ -7515,6 +7652,29 @@ NativeSettingsView build_native_settings_view() {
         }
         view.rows.push_back(std::move(shown));
     }
+    // The rows the player changed and has not applied. What they said before is made again a few times a second.
+    static unsigned s_before_tab = ~0u;
+    static std::uint64_t s_before_ms = 0u;
+    static galaxy::input::ControlScheme s_before_scheme{};
+    static std::vector<ui::SettingLine> s_before;
+    if (pending_settings_changes() == 0u) {
+        s_before_tab = ~0u;
+    } else if (tab == kModsTab) {
+        const std::vector<std::pair<std::string, ui::SettingChange>> changed = mod_changes();
+        for (unsigned row = 0u; row < view.rows.size() && row < page.size(); ++row) {
+            view.rows[row].changed = page[row].list != 0u && std::any_of(changed.begin(), changed.end(), [&](const auto& c) { return page[row].key == "mod:" + c.first; });
+        }
+    } else {
+        const std::uint64_t now = galaxy::steady_ms();
+        if (s_before_tab != tab || s_before_scheme != s_controls_scheme || now - s_before_ms > 250u) {
+            s_before = settings_page_lines_before(tab);
+            s_before_tab = tab;
+            s_before_scheme = s_controls_scheme;
+            s_before_ms = now;
+        }
+        const std::vector<bool> changed = ui::changed_lines(s_before, settings_page_lines(tab));
+        for (std::size_t row = 0u; row < view.rows.size() && row < changed.size(); ++row) view.rows[row].changed = changed[row];
+    }
     view.selected_button = view.selected < view.rows.size() && view.rows[view.selected].buttons ? selected_settings_button() : 0u;
     for (unsigned row = 0; row < view.rows.size(); ++row) {
         const SliderPlace place = settings_slider(tab, row, page);
@@ -7555,7 +7715,10 @@ NativeSettingsView build_native_settings_view() {
         // The benchmark's questions and results window.
     } else if (s_settings_leave_asking) {
         view.status = NativeSettingsStatus::Leave;
-        view.status_number = static_cast<int>(pending_settings_changes());
+        const unsigned pages = ui::change_pages(s_leave_changes.size(), ui::kChangesAPage);
+        s_leave_page = std::min(s_leave_page, pages - 1u);
+        view.status_number = static_cast<int>(std::min(pending_settings_changes(), 0xffffu) | (s_leave_page & 0xffu) << 16u | (pages & 0x7fu) << 24u);
+        view.long_text = ui::changes_text(s_leave_changes, s_leave_page, ui::kChangesAPage);
     } else if (s_mods_restart_ask.load(std::memory_order_acquire)) {
         view.status = NativeSettingsStatus::ModsRestartAsk;
     } else if (s_diagnostics_ask.load(std::memory_order_acquire)) {
@@ -7982,6 +8145,12 @@ void native_settings_input(NativeSettingsInput input, int arg) {
     }
     // The HDR calibration's slider.
     if (visible && ui::hdr_calibration::input(input, arg)) {
+        return;
+    }
+    // The leave question's list: the wheel, a click or a tap on it turns its pages, round from the last to the first.
+    if (visible && s_settings_leave_asking && input == NativeSettingsInput::Change && arg != 0) {
+        const unsigned pages = ui::change_pages(s_leave_changes.size(), ui::kChangesAPage);
+        s_leave_page = (s_leave_page + (arg > 0 ? 1u : pages - 1u)) % pages;
         return;
     }
     // The page and its rows wait while a question is up (keep the display? leave without applying?).

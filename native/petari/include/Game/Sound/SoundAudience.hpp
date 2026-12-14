@@ -33,7 +33,22 @@ public:
 // that turn an audible's place into its volume, pan, dolby, pitch, effect mix and priority.
 class SoundAudience {
 public:
+    // Whether something solid is between two places of the world.
+    using Blocked = bool (*)(const Vec3f& rFrom, const Vec3f& rTo);
+    // Ways tried a frame over every sound, and the frames between two tries for one sound.
+    static const s32 cRaysPerFrame = 6;
+    static const s32 cRayFrames = 8;
+
     SoundAudience();
+
+    // Once a frame, before the sounds are mixed: the frame's tries start over.
+    void beginFrame() {
+        mRaysLeft = cRaysPerFrame;
+    }
+
+    void setBlocked(Blocked blocked) {
+        mBlocked = blocked;
+    }
 
     // Listeners start at the identity matrix.
     void setListenerCount(s32 count);
@@ -69,7 +84,11 @@ private:
     f32 calcPan_(f32 dist, const Vec3f& rPos) const;
     f32 calcPitch(SoundDopplerChannel* pChannel, const SoundAudible* pAudible, const SoundListener& rListener) const;
     f32 calcFxMix(const SoundDopplerChannel* pChannel, const SoundAudible* pAudible) const;
+    // Moves the sound's occlusion toward what the last try found, a new try when one is due and the frame has one left.
+    f32 calcOcclusion_(SoundAudible* pAudible, const SoundListener& rListener) const;
 
+    Blocked mBlocked;
+    mutable s32 mRaysLeft;
     MR::GrowTable< SoundListener, 1 > mListeners;
     s32 mListenerCount;
 };

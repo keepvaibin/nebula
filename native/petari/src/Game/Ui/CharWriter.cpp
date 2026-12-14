@@ -1,6 +1,5 @@
 #include "Game/Ui/CharWriter.hpp"
 #include "Game/Render/RenderTexture.hpp"
-#include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Ui/UiCommon.hpp"
@@ -18,6 +17,12 @@ namespace {
         // would over a draw before it, so a run draws what a draw a glyph drew.
         MR::GrowBuffer< NebulaGlyphInstance > mRun;
         u32 mRunGlyphs;
+        // The rows of the run's icons (Ui::IconInk), listed after its glyphs.
+        struct IconRow {
+            f32 values[4];
+        };
+        MR::GrowBuffer< IconRow > mIconRows;
+        u32 mIconRowNum;
         f32 mRunMtx[3][4];
     };
 
@@ -32,11 +37,20 @@ namespace {
             return;
         }
         u32 first;
-        void* pRows = FrameRing::instanceRows(rLocal.mRunGlyphs * (sizeof(NebulaGlyphInstance) / 16), &first);
+        const u32 glyphRows = rLocal.mRunGlyphs * static_cast< u32 >(sizeof(NebulaGlyphInstance) / 16);
+        for (u32 i = 0; rLocal.mIconRowNum != 0 && i < rLocal.mRunGlyphs; i++) {
+            // An icon names its rows from the run's first (glyph_instances.hlsl).
+            rLocal.mRun[i].s0 += static_cast< f32 >(glyphRows);
+        }
+        u8* const pRows = static_cast< u8* >(FrameRing::instanceRows(glyphRows + rLocal.mIconRowNum, &first));
         memcpy(pRows, rLocal.mRun.mItems, rLocal.mRunGlyphs * sizeof(NebulaGlyphInstance));
+        if (rLocal.mIconRowNum != 0) {
+            memcpy(pRows + glyphRows * 16, rLocal.mIconRows.mItems, rLocal.mIconRowNum * 16);
+        }
         TypedDraw site = TypedDraw::eyeSpace(rLocal.mMaterial, rLocal.mRunMtx);
         site.drawGlyphs(first, rLocal.mRunGlyphs);
         rLocal.mRunGlyphs = 0;
+        rLocal.mIconRowNum = 0;
     }
 
     // The next glyph's instance; the run is sent first when the matrix moved. The glyph's plane z is the
@@ -71,6 +85,16 @@ namespace {
     }
 
     // `range`: the font's distance range in sheet texels, 0 for sheets that are images.
+    // How a glyph's sheet is drawn, the part of font_text.hlsl's constants the glyph decides.
+    struct SheetForm {
+        f32 params[4];  // an intensity font; its distance range, 0 a picture; how far the letter grows; its ring
+        f32 form[4];    // 1 fields made from outlines, 2 icons of shapes; the sheet's width and height; what its quad is widened by
+    };
+
+    void SetForm(WriterState& rLocal, const SheetForm& rForm) {
+        memcpy(rLocal.mMaterial.constants + 8, &rForm, sizeof(rForm));
+    }
+
     void SetupMaterial(Color8 min, Color8 max, bool intensity, u8 range) {
         WriterState& rLocal = drawerState();
         SendRun();
@@ -80,12 +104,11 @@ namespace {
         rLocal.mMaterial.mState.depth_func = NEBULA_COMPARE_NEVER;
         rLocal.mMaterial.setColor(0, min.r, min.g, min.b, min.a);
         rLocal.mMaterial.setColor(4, max.r, max.g, max.b, max.a);
-        rLocal.mMaterial.constants[8] = intensity ? 1.0f : 0.0f;
-        rLocal.mMaterial.constants[9] = static_cast< f32 >(range);
+        SetForm(rLocal, SheetForm{{intensity ? 1.0f : 0.0f, static_cast< f32 >(range), 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}});
     }
 
-    // The material as Setup chooses it for a font whose sheets are the glyph's (a mod font's fallback glyph comes from
-    // another font): when it differs from the run's, the run so far is sent first. The game's fonts never differ.
+    // The material as Setup chooses it for a font whose sheets are the glyph's (a mod font's fallback glyph and a letter
+    // drawn from its outline come from another): when it differs from the run's, the run so far is sent first.
     void UseSheet(const Ui::Glyph& glyph, bool mapped) {
         WriterState& rLocal = drawerState();
         bool intensity = false;
@@ -94,13 +117,53 @@ namespace {
             intensity = glyph.sheetKind == Ui::SHEET_INTENSITY;
             range = glyph.sheetKind == Ui::SHEET_COLOUR ? 0 : range;
         }
-        const f32 wantIntensity = intensity ? 1.0f : 0.0f;
-        const f32 wantRange = static_cast< f32 >(range);
-        if (rLocal.mMaterial.constants[8] != wantIntensity || rLocal.mMaterial.constants[9] != wantRange) {
-            SendRun();
-            rLocal.mMaterial.constants[8] = wantIntensity;
-            rLocal.mMaterial.constants[9] = wantRange;
+        SheetForm want = {{intensity ? 1.0f : 0.0f, static_cast< f32 >(range), 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
+        if (glyph.pIcon != nullptr) {
+            want = SheetForm{{0.0f, 0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f, 0.0f}};
+        } else if (glyph.sheetKind == Ui::SHEET_FIELDS) {
+            want.params[2] = glyph.grow;
+            want.params[3] = glyph.ring;
+            want.form[0] = 1.0f;
+            want.form[1] = static_cast< f32 >(glyph.texWidth);
+            want.form[2] = static_cast< f32 >(glyph.texHeight);
+            // The field ends half its range outside the outline, at its cell's edge: ink past that, and the pixel its
+            // edge takes, need a wider quad.
+            const f32 past = glyph.grow + glyph.ring + 1.0f - static_cast< f32 >(range) * 0.5f;
+            want.form[3] = glyph.ring > 0.0f && past > 0.0f ? past : 0.0f;
         }
+        if (memcmp(rLocal.mMaterial.constants + 8, &want, sizeof(want)) != 0) {
+            SendRun();
+            SetForm(rLocal, want);
+        }
+    }
+
+    // A colour of the text times the glyph's own there.
+    u32 TintedWord(Color8 color, Color8 tint) {
+        return ColorWord(Color8(static_cast< u8 >(color.r * tint.r / 255), static_cast< u8 >(color.g * tint.g / 255),
+                                static_cast< u8 >(color.b * tint.b / 255), color.a));
+    }
+
+    // What a glyph's instance takes from its sheet: its cell's corners in the sheet's own size (source pixels: a distance
+    // sheet's texels are finer, its coordinates the same), or an icon's rows, their number and its size.
+    void SetSource(NebulaGlyphInstance* pInstance, const Ui::Glyph& rGlyph) {
+        if (rGlyph.pIcon != nullptr) {
+            WriterState& rLocal = drawerState();
+            const Ui::Icon& rIcon = *rGlyph.pIcon;
+            WriterState::IconRow* const pRows = rLocal.mIconRows.room(rLocal.mIconRowNum + rIcon.rowNum);
+            memcpy(pRows + rLocal.mIconRowNum, rIcon.pRows, rIcon.rowNum * sizeof(WriterState::IconRow));
+            pInstance->s0 = static_cast< f32 >(rLocal.mIconRowNum);
+            pInstance->t0 = static_cast< f32 >(rIcon.layerNum);
+            pInstance->s1 = rIcon.width;
+            pInstance->t1 = rIcon.height;
+            rLocal.mIconRowNum += rIcon.rowNum;
+            return;
+        }
+        const f32 sheetWidth = static_cast< f32 >(rGlyph.texWidth);
+        const f32 sheetHeight = static_cast< f32 >(rGlyph.texHeight);
+        pInstance->s0 = rGlyph.cellX / sheetWidth;
+        pInstance->t0 = rGlyph.cellY / sheetHeight;
+        pInstance->s1 = (rGlyph.cellX + rGlyph.widths.glyphWidth) / sheetWidth;
+        pInstance->t1 = (rGlyph.cellY + rGlyph.height) / sheetHeight;
     }
 };  // namespace
 
@@ -126,7 +189,6 @@ namespace Ui {
 
         if (loadInfo != mLoadingTexture) {
             SendRun();
-            NebulaIcons::noteDrawn(glyph.pTexture);
             // The sheet as its font set it up: the sampler decided at load, the id found again only when the
             // renderer's textures moved (P-155).
             const GlyphSheet& rSheet = *glyph.pSheet;
@@ -218,7 +280,7 @@ namespace Ui {
 
         mFont->GetGlyph(&glyph, code);
 
-        CharWidths& widths = glyph.widths;
+        const GlyphWidths& widths = glyph.widths;
 
         if (mIsWidthFixed) {
             f32 margin = (mFixedWidth - widths.charWidth * mScale.x) / 2;
@@ -242,15 +304,15 @@ namespace Ui {
     }
 
     void CharWriter::PrintGlyph(f32 x, f32 y, f32 z, const Glyph& glyph) {
+        // A glyph without ink (a space, a key without a name) draws nothing.
+        if (glyph.widths.glyphWidth <= 0.0f || (glyph.pIcon != nullptr && glyph.pIcon->rowNum == 0)) {
+            return;
+        }
         const f32 posLeft = x;
         const f32 posTop = y + glyph.lift * mScale.y;
         const f32 posRight = posLeft + glyph.widths.glyphWidth * glyph.scale * mScale.x;
         const f32 posBottom = posTop + glyph.height * glyph.scale * mScale.y;
         const f32 posZ = z;
-        // The cell's corners on its sheet, in the sheet's own size (source pixels: a distance sheet's texels are
-        // finer, its coordinates the same).
-        const f32 sheetWidth = static_cast< f32 >(glyph.texWidth);
-        const f32 sheetHeight = static_cast< f32 >(glyph.texHeight);
 
         UseSheet(glyph, (mColorMapping.min != 0x00000000u) || (mColorMapping.max != 0xFFFFFFFFu));
         LoadTexture(glyph, 0);
@@ -260,14 +322,42 @@ namespace Ui {
         pGlyph->top = posTop;
         pGlyph->right = posRight;
         pGlyph->bottom = posBottom;
-        pGlyph->s0 = glyph.cellX / sheetWidth;
-        pGlyph->t0 = glyph.cellY / sheetHeight;
-        pGlyph->s1 = (glyph.cellX + glyph.widths.glyphWidth) / sheetWidth;
-        pGlyph->t1 = (glyph.cellY + glyph.height) / sheetHeight;
-        pGlyph->colors[0] = ColorWord(mVertexColor.lu);
-        pGlyph->colors[1] = ColorWord(mVertexColor.ru);
-        pGlyph->colors[2] = ColorWord(mVertexColor.rd);
-        pGlyph->colors[3] = ColorWord(mVertexColor.ld);
+        SetSource(pGlyph, glyph);
+        pGlyph->colors[0] = TintedWord(mVertexColor.lu, glyph.top);
+        pGlyph->colors[1] = TintedWord(mVertexColor.ru, glyph.top);
+        pGlyph->colors[2] = TintedWord(mVertexColor.rd, glyph.bottom);
+        pGlyph->colors[3] = TintedWord(mVertexColor.ld, glyph.bottom);
+    }
+
+    void CharWriter::DrawGlyphIn(const Glyph& rGlyph, const Vec2f& rBase, const Size& rSize, const Color8 (&rColors)[4], u8 alpha) {
+        const f32 width = rGlyph.pIcon != nullptr ? rGlyph.pIcon->width : rGlyph.widths.glyphWidth;
+        const f32 height = rGlyph.pIcon != nullptr ? rGlyph.pIcon->height : static_cast< f32 >(rGlyph.height);
+        if (width <= 0.0f || height <= 0.0f || (rGlyph.pIcon != nullptr && rGlyph.pIcon->rowNum == 0)) {
+            return;
+        }
+        const f32 scale = rSize.width / width < rSize.height / height ? rSize.width / width : rSize.height / height;
+        const f32 left = rBase.x + (rSize.width - width * scale) * 0.5f;
+        const f32 top = rBase.y + (rSize.height - height * scale) * 0.5f;
+
+        CharWriter writer;
+        writer.ResetTextureCache();
+        SetupMaterial(0x00000000u, 0xFFFFFFFFu, false, 0);
+        UseSheet(rGlyph, false);
+        writer.LoadTexture(rGlyph, 0);
+        NebulaGlyphInstance* const pInstance = RunGlyph(detail::GetDrawMtx(), 0.0f);
+        pInstance->left = left;
+        pInstance->top = top;
+        pInstance->right = left + width * scale;
+        pInstance->bottom = top + height * scale;
+        SetSource(pInstance, rGlyph);
+        constexpr u8 cCorner[4] = {0, 1, 3, 2};
+        for (u32 i = 0; i < 4; i++) {
+            Color8 color = rColors[cCorner[i]];
+            color.a = static_cast< u8 >(color.a * alpha / 255);
+            pInstance->colors[i] = ColorWord(color);
+        }
+        SendRun();
+        writer.ResetTextureCache();
     }
 
     void CharWriter::UpdateVertexColor() {

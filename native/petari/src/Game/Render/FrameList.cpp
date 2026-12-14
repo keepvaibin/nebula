@@ -551,6 +551,7 @@ namespace {
     std::atomic< u32 > sListIds{0};  // the last list id given (Frame::listId): one more at every store taken for writing
 
     bool sPixelLit;
+    bool sEffectLight;
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
     RenderPath::Setting sPaths;
 
@@ -1721,6 +1722,7 @@ namespace Frame {
         store();
         sChunkCount = 0;
         sPixelLit = host()->option(host()->user, NEBULA_OPTION_PIXEL_LIT) != 0;
+        sEffectLight = host()->option(host()->user, NEBULA_OPTION_EFFECT_LIGHT) != 0;
         sPaths.mNew = RenderPath::defaultNew();
         // Draws before the first object's take no object's identity (not the last frame's last object, with its count).
         setObject(0, 0);
@@ -2434,6 +2436,10 @@ namespace Frame {
 
     bool pixelLit() {
         return sPixelLit;
+    }
+
+    bool effectLight() {
+        return sEffectLight;
     }
 
     void notDrawn(const ModelData* pData, u32 material, u32 replace, u32 pass) {

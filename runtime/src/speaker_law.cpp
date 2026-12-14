@@ -14,7 +14,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 
 std::atomic<std::uint8_t> s_device_speakers{kSpeakersFront};
-std::atomic<std::uint32_t> s_dsp_settings{0u};  // the Authored default
+std::atomic<std::uint32_t> s_dsp_settings{static_cast<std::uint32_t>(DspSettings{}.profile)};
 
 constexpr SpeakerChoice kChoices[] = {SpeakerChoice::Auto,     SpeakerChoice::Mono,     SpeakerChoice::Stereo,
                                       SpeakerChoice::Encoded,  SpeakerChoice::Layout31, SpeakerChoice::Layout51,
@@ -165,7 +165,7 @@ DspSettings dsp_settings() noexcept {
     const std::uint32_t word = s_dsp_settings.load(std::memory_order_relaxed);
     DspSettings settings;
     const std::uint32_t profile = word & 0xFFu, space = (word >> 8u) & 0xFFu;
-    settings.profile = profile <= static_cast<std::uint32_t>(DspProfile::Native) ? static_cast<DspProfile>(profile) : DspProfile::Authored;
+    settings.profile = profile <= static_cast<std::uint32_t>(DspProfile::Native) ? static_cast<DspProfile>(profile) : DspSettings{}.profile;
     settings.space = space <= static_cast<std::uint32_t>(SpaceChoice::OpenSpace) ? static_cast<SpaceChoice>(space) : SpaceChoice::Auto;
     settings.headphones = (word & (1u << 16u)) != 0u;
     return settings;

@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// A particle as the tracer takes it (rt_glue.cpp rt_mirror_sprites, rt_effect_lamps): the picture's own between its two
+// game frames, as particle_shapes.hlsl draws it, and the light its draw gives it (particle.hlsl's rows substance to
+// ambient), packed for rt_mirror_sprites.hlsli. Pure (rt_particles_tests.cpp).
+
+#include "nebula_frame_list.h"
+#include "nebula_game_api.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace galaxy::render::core {
+
+// A vector whose length goes from `was` to `now` by `time` and whose way turns the shorter way (particle_shapes.hlsl
+// shape_turn).
+inline void rt_particle_turn(const float* was, const float* now, float time, float* out) noexcept {
+    const auto length = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+    const float l0 = length(was), l1 = length(now);
+    if (l0 <= 1.0e-9f || l1 <= 1.0e-9f) {
+        for (int c = 0; c < 3; ++c) {
+            out[c] = was[c] + (now[c] - was[c]) * time;
+        }
+        return;
+    }
+    float way[3];
+    for (int c = 0; c < 3; ++c) {
+        way[c] = was[c] / l0 + (now[c] / l1 - was[c] / l0) * time;
+    }
+    const float l = length(way);
+    for (int c = 0; c < 3; ++c) {
+        out[c] = (l > 1.0e-3f ? way[c] / l : now[c] / l1) * (l0 + (l1 - l0) * time);
+    }
+}
+
+inline std::uint32_t rt_particle_colour(std::uint32_t was, std::uint32_t now, float time) noexcept {
+    std::uint32_t out = 0u;
+    for (unsigned shift = 0; shift < 32u; shift += 8u) {
+        const float a = static_cast<float>(was >> shift & 255u), b = static_cast<float>(now >> shift & 255u);
+        out |= static_cast<std::uint32_t>(std::clamp(std::lround(a + (b - a) * time), 0l, 255l)) << shift;
+    }
+    return out;
+}
+
+// The particle at `time` (0 the game frame before, 1 this one): its place, values and colours in `now`, `a`, `b`, `prm`
+// and `env`.
+inline NebulaParticleShape rt_particle_at(const NebulaParticleShape& s, float time) noexcept {
+    NebulaParticleShape out = s;
+    const auto between = [time](const float* was, const float* now, float* to) {
+        for (int c = 0; c < 3; ++c) {
+            to[c] = was[c] + (now[c] - was[c]) * time;
+        }
+    };
+    between(s.before, s.now, out.now);
+    switch (s.kind & 255u) {
+    case NEBULA_PARTICLE_WORLD:
+        rt_particle_turn(s.a_before, s.a, time, out.a);
+        rt_particle_turn(s.b_before, s.b, time, out.b);
+        break;
+    case NEBULA_PARTICLE_LINE:
+    case NEBULA_PARTICLE_STRIPE: between(s.b, s.a, out.a); break;  // the other corner: a this game frame, b the one before
+    default: between(s.a_before, s.a, out.a); break;
+    }
+    out.prm = rt_particle_colour(s.prm_before, s.prm, time);
+    out.env = rt_particle_colour(s.env_before, s.env, time);
+    return out;
+}
+
+// The light a draw gives its particles, in four words: the light from all about and the key light with as much of it as
+// reaches the emitter (each ten bits a channel of its root over kRtSpriteLightMost), the way to the key light (each part
+// in ten bits), and the gain over white (sixteenths, 16 bits), Henyey and Greenstein's g (8 bits, 0 to 1) and the
+// scattered share (8 bits). As made: a sprite as painted.
+constexpr float kRtSpriteLightMost = 4.0f;
+struct RtSpriteLight {
+    std::uint32_t words[4] = {0u, 0u, 0u, 16u};
+};
+
+inline std::uint32_t rt_sprite_unit10(const float* v) noexcept {
+    std::uint32_t out = 0u;
+    for (unsigned c = 0; c < 3u; ++c) {
+        const float held = v[c] > 0.0f ? std::min(v[c], 1.0f) : 0.0f;  // what is no number: 0
+        out |= static_cast<std::uint32_t>(std::lround(held * 1023.0f)) << (c * 10u);
+    }
+    return out;
+}
+
+// `rows`: the draw's sixteen numbers from substance on; `eye`: the view's rows (of four), which turn the world's ways.
+inline RtSpriteLight rt_sprite_light(const float* rows, const float* eye) noexcept {
+    const float* const substance = rows;
+    const float* const way = rows + 4;
+    const float* const key = rows + 8;
+    const float* const ambient = rows + 12;
+    float about[3], direct[3], turned[3];
+    for (int c = 0; c < 3; ++c) {
+        about[c] = std::sqrt(std::max(ambient[c], 0.0f) / kRtSpriteLightMost);
+        direct[c] = std::sqrt(std::max(key[c] * way[3], 0.0f) / kRtSpriteLightMost);
+        turned[c] = 0.5f + 0.5f * (eye[c * 4] * way[0] + eye[c * 4 + 1] * way[1] + eye[c * 4 + 2] * way[2]);
+    }
+    const auto byte = [](float v) { return static_cast<std::uint32_t>(std::lround((v > 0.0f ? std::min(v, 1.0f) : 0.0f) * 255.0f)); };
+    const float gain = substance[0] > 1.0f ? std::min(substance[0], 4095.0f) : 1.0f;
+    RtSpriteLight out;
+    out.words[0] = rt_sprite_unit10(about);
+    out.words[1] = rt_sprite_unit10(direct);
+    out.words[2] = rt_sprite_unit10(turned);
+    out.words[3] = static_cast<std::uint32_t>(std::lround(gain * 16.0f)) | byte(substance[2]) << 16u | byte(substance[1]) << 24u;
+    return out;
+}
+
+}  // namespace galaxy::render::core

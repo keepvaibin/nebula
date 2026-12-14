@@ -83,10 +83,13 @@ public:
     // traced; one not named for kFramesToForget frames is forgotten.
     // `rebuild`: its triangles are not last frame's moved (a mesh made anew each frame): built, never refitted.
     void move(std::uint64_t key, const TriangleInput& input, bool rebuild = false);
-    // A moving mesh of a fixed vertex and index count (the particles' quads, rt_pose_pass.h ParticleQuads): as move(),
-    // but only ever refitted after its first build, never rebuilt by the cycle (its triangles keep their count; collapsed
-    // ones are points).
+    // A moving mesh whose triangles stay the same ones (a traced water ring's, water_gpu_pass.h): as move(), but only ever
+    // refitted after its first build, never rebuilt by the cycle.
     void move_refitted(std::uint64_t key, const TriangleInput& input);
+    // A mesh whose triangles are others each frame (the particles', rt_pose_pass.h ParticleQuads): as move(), but built
+    // anew every frame, outside the moving meshes' cycle and its count a frame. A refit keeps the tree of the triangles it
+    // was built from: over particles that come and go, their numbers shifting, its boxes soon span the whole effect.
+    void move_remade(std::uint64_t key, const TriangleInput& input);
     // A moving mesh named this frame with its vertices as they were (its pose unchanged: rt_pose_pass.h PoseSchedule):
     // kept, neither refitted nor rebuilt, its place in the rebuild cycle held. Nothing for a key that is not moving.
     void hold(std::uint64_t key) noexcept;
@@ -150,6 +153,7 @@ private:
         std::uint64_t named_frame = 0u;        // Moving: the last frame move() named it
         bool moved = false;                    // Moving: named this frame, to refit
         bool refit_only = false;               // Moving: never rebuilt after its first build (move_refitted)
+        bool remade = false;                   // Moving: built anew every frame (move_remade)
         bool queued = false;
         mutable std::uint64_t used_frame = 0u;  // Static: the last frame it was built or named in (the ceiling's order)
         MicromapInput omm{};                    // Static: a micromap's input, waiting or under its structure

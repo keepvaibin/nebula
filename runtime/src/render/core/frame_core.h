@@ -60,7 +60,7 @@ inline constexpr std::uint32_t kRowsPerLight = 4u;
 }
 static_assert(sizeof(NebulaFrameLight) == kRowsPerLight * 16u);
 // A particle's shape's rows (NebulaParticleShape), as particle_shapes.hlsl reads them (R4.4).
-inline constexpr std::uint32_t kParticleShapeRows = 5u;
+inline constexpr std::uint32_t kParticleShapeRows = 8u;
 static_assert(sizeof(NebulaParticleShape) == kParticleShapeRows * 16u);
 // An instanced glyph's rows (NebulaGlyphInstance), as glyph_instances.hlsl reads them.
 inline constexpr std::uint32_t kGlyphRows = 3u;
@@ -243,7 +243,7 @@ struct ViewRows {
     float motion[4];
     float raster[4];
     float sky_up[3];          // the player's up in eye space (unit), else the view's up
-    std::uint32_t view_flags; // bit 0 sky up known, bit 1 enhanced, bit 2 wide target
+    std::uint32_t view_flags; // bit 0 sky up known, bit 1 enhanced, bit 2 wide target, bit 3 the effects' light
     float scale[4];
     // The level biases the programs add for a map's SamplerFrameBias: x the scene's, y the lines'; z, w unused.
     float map_bias[4];

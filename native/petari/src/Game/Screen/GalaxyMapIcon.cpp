@@ -1,5 +1,6 @@
 #include "Game/Screen/GalaxyMapIcon.hpp"
 #include "Game/Screen/ButtonPaneController.hpp"
+#include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/System/GalaxyStatusAccessor.hpp"
 #include "Game/System/GameDataFunction.hpp"
 #include "Game/Util/EventUtil.hpp"
@@ -131,7 +132,7 @@ void GalaxyMapIcon::init(const TableIter& /*rIter*/) {
     mButtonPaneController->mIsPointingExternal = true;
 }
 
-bool GalaxyMapIcon::isPointing() const {
+bool GalaxyMapIcon::isShown() const {
     if (MR::isDead(this)) {
         return false;
     }
@@ -144,11 +145,26 @@ bool GalaxyMapIcon::isPointing() const {
 
     MR::copyPaneScale(&paneScale, this, nullptr);
 
-    if (MR::isNearZero(paneScale)) {
+    return !MR::isNearZero(paneScale);
+}
+
+bool GalaxyMapIcon::isPointing() const {
+    if (!isShown()) {
         return false;
     }
 
+    // While the D-pad or stick moves the highlight, it alone says which galaxy is pointed.
+    if (NebulaMenuFocus::isActive()) {
+        return NebulaMenuFocus::isTargetFocused(this);
+    }
+
     return MR::isStarPointerPointingPane(this, "GalaxyIcon", 0, true, "弱");
+}
+
+void GalaxyMapIcon::offerToMenuFocus() const {
+    if (isShown()) {
+        NebulaMenuFocus::offerPane(this, mButtonPaneController->mBoundingPane);
+    }
 }
 
 void GalaxyMapIcon::syncStatus() {

@@ -1115,9 +1115,10 @@ void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
     if (frame_sprites.empty() && !particles_live_) {
         return;  // none now and none to collapse
     }
-    // Each sprite a square facing the eye (as a mirror's ray sees it: rt_reflect.hlsl mirror_sprites), in the tracer's world.
+    // Each sprite the body its square turns in (a mirror's ray sees it square on: rt_reflect.hlsl mirror_sprites), its
+    // points along the eye's axes, in the tracer's world.
     std::vector<rt::ParticleQuad> quads;
-    quads.reserve(std::min<std::size_t>(frame_sprites.size(), kParticleQuadsMost));
+    quads.reserve(frame_sprites.size());
     Affine34 to_tracer{};
     std::memcpy(to_tracer.data(), in.world_from_eye, sizeof(in.world_from_eye));
     for (const MirrorSprite& sprite : frame_sprites) {
@@ -1125,16 +1126,20 @@ void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
         std::memcpy(at, &sprite.words[0], sizeof(at));
         std::memcpy(&r, &sprite.words[3], sizeof(r));
         rt::ParticleQuad quad;
-        const float sx[4] = {-r, r, r, -r}, sy[4] = {r, r, -r, -r};
-        for (unsigned c = 0; c < 4u; ++c) {
-            const float eye[3] = {at[0] + sx[c], at[1] + sy[c], at[2]};
-            affine_transform_point(to_tracer, eye, quad.corners[c]);
+        for (unsigned p = 0; p < 6u; ++p) {
+            float eye[3] = {at[0], at[1], at[2]};
+            eye[p / 2u] += ((p & 1u) != 0u ? r : -r) * rt::kParticleReach;
+            affine_transform_point(to_tracer, eye, quad.points[p]);
         }
         quads.push_back(quad);
     }
     particles_.update(quads);
     particles_live_ = particles_.live() != 0u;
     report.particles = particles_.live();
+    if (particle_indices_ != rt::kNoBuffer && particle_index_room_ != particles_.capacity()) {
+        retired_buffers_.emplace_back(in.frame_index, particle_indices_);  // the last frames may still read it
+        particle_indices_ = rt::kNoBuffer;
+    }
     if (particle_indices_ == rt::kNoBuffer) {
         const std::span<const std::uint32_t> indices = particles_.indices();
         particle_indices_ = backend_.make_filled_buffer(
@@ -1142,6 +1147,7 @@ void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
         if (particle_indices_ == rt::kNoBuffer) {
             return;
         }
+        particle_index_room_ = particles_.capacity();
         backend_.buffer_for(particle_indices_, true);
     }
     const std::span<const float> positions = particles_.positions();
@@ -1150,7 +1156,7 @@ void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
         return;
     }
     std::memcpy(upload.cpu, positions.data(), positions.size_bytes());
-    geometry_.move_refitted(kParticlesKey, particles_.input(upload.gpu, backend_.buffer_address(particle_indices_)));
+    geometry_.move_remade(kParticlesKey, particles_.input(upload.gpu, backend_.buffer_address(particle_indices_)));
 }
 
 // The frame's skinned draws: those with the cook's pose streams and their joints through the pose pass (each in its two

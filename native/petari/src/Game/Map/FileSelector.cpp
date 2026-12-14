@@ -20,6 +20,7 @@
 #include "Game/Screen/MiiSelect.hpp"
 #include "Game/Screen/SysInfoWindow.hpp"
 #include "Game/Screen/TitleSequenceProduct.hpp"
+#include "Game/System/NebulaRegion.hpp"
 #include "Game/System/ConfigDataMii.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/UserFile.hpp"
@@ -183,6 +184,7 @@ bool FileSelector::initStep(const TableIter& rIter, LoadSlice& rSlice) {
         case 16:
             initNerve(GET_NERVE(FileSelector, FileSelectorNrvWaitBind));
             MR::tryRegisterDemoCast(this, rIter);
+            takeMiiFont();
             appear();
             ++mInitStep;
             return true;
@@ -191,6 +193,17 @@ bool FileSelector::initStep(const TableIter& rIter, LoadSlice& rSlice) {
         ++mInitStep;
     } while (!rSlice.spend());
     return false;
+}
+
+// A release with a font of its own for Mii names draws them in it wherever this scene shows one.
+void FileSelector::takeMiiFont() {
+    Ui::Font* const pFont = MR::getMiiFont();
+    if (pFont == nullptr) {
+        return;
+    }
+    MR::setTextBoxFontRecursive(mFileInfo, "FileName", pFont);
+    MR::setTextBoxFontRecursive(mMiiSelect, "TxtName", pFont);
+    MR::setTextBoxFontRecursive(mMiiConfirmIcon, "MiiName", pFont);
 }
 
 void FileSelector::appear() {
@@ -1443,6 +1456,12 @@ void FileSelector::exeCopySelect() {
     mSelectEffect[::getItemArrayIndex(mDecidedItem->mFileNo)].disappear();
     mInfoMessage->disappear();
     MR::deactiveStarPointerGuidance();
+    if (NebulaRegion::isKorea()) {
+        // The Korean release's own: the file copied onto is shown while the copy is confirmed.
+        setFileInfo(mSelectedItem->mFileNo);
+        mFileInfo->appear();
+        mFileInfo->forceChange();
+    }
     setNerve(GET_NERVE(FileSelector, FileSelectorNrvFileConfirmStart));
 }
 

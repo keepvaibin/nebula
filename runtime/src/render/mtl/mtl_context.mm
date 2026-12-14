@@ -41,6 +41,7 @@ static_assert(static_cast<std::uint32_t>(Format::Rgba8) == MTLPixelFormatRGBA8Un
 static_assert(static_cast<std::uint32_t>(Format::Bgra8) == MTLPixelFormatBGRA8Unorm);
 static_assert(static_cast<std::uint32_t>(Format::Rgb10a2) == MTLPixelFormatRGB10A2Unorm);
 static_assert(static_cast<std::uint32_t>(Format::Bgr10a2) == MTLPixelFormatBGR10A2Unorm);
+static_assert(static_cast<std::uint32_t>(Format::R16) == MTLPixelFormatR16Unorm);
 static_assert(static_cast<std::uint32_t>(Format::R16f) == MTLPixelFormatR16Float);
 static_assert(static_cast<std::uint32_t>(Format::Rg16f) == MTLPixelFormatRG16Float);
 static_assert(static_cast<std::uint32_t>(Format::Rgba16f) == MTLPixelFormatRGBA16Float);

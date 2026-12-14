@@ -1,6 +1,23 @@
 #include "Game/Player/MarioActor.hpp"
+#include "Game/Player/PlayAids.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
+
+namespace {
+    // Each channel's crouch and spin as the accessibility settings ask for them, carried from frame to frame.
+    struct ChannelAids {
+        PlayAids::CrouchToggle mCrouch;
+        PlayAids::EarlySpin mEarly;
+        bool mCrouched;
+    };
+    const s32 cAidChannels = 2;
+    ChannelAids sAids[cAidChannels];
+
+    ChannelAids* aidsOf(s32 channel) {
+        return channel >= 0 && channel < cAidChannels ? &sAids[channel] : nullptr;
+    }
+}  // namespace
 
 void MarioActor::resetPadSwing() {
     mSubSpinTrigger = false;
@@ -218,6 +235,10 @@ bool MarioActor::checkButtonType(u16 type, bool isObeyDisable) const {
         break;
 
     case 9:
+        if (const ChannelAids* const pAids = aidsOf(MR::getPlayerChannel()); pAids != nullptr && PlayOptionsOf::now().mToggleCrouch) {
+            return pAids->mCrouched;
+        }
+
         if (MR::getPlayerHeldCrouch()) {
             return true;
         }
@@ -290,6 +311,15 @@ void MarioActor::updateControllerSwing() {
         mMainSpinBlock--;
     } else if (isMainSpin && F20 == 0) {
         mMainSpinTrigger = true;
+    }
+
+    if (ChannelAids* const pAids = aidsOf(channel)) {
+        const PlayOptions& rOptions = PlayOptionsOf::now();
+        pAids->mCrouched = pAids->mCrouch.update(rOptions.mToggleCrouch, MR::getPlayerPressedCrouch(), MR::getPlayerHeldCrouch(),
+                                                 getMovementStates().onGround && !mMario->isSwimming());
+        if (pAids->mEarly.update(rOptions.mEarlySpin, isMainSpin && !F20, mSpinIntervalTimer != 0 || mSwingInhibitTimer != 0)) {
+            mMainSpinTrigger = true;
+        }
     }
 
     if (isMainSpin && mSpinIntervalTimer > 10 && mMainSpinBlock < 8) {

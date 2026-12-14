@@ -608,6 +608,7 @@ void SeqTrack::updateTrack(f32 pan) {
             fxmix += params->mFxMix;
             dolby += params->mDolby;
         }
+        const SoundPlace* place = params != nullptr && params->mPlace.mSet != 0 ? &params->mPlace : nullptr;
         panValue *= pan;
         if (mParent == nullptr) {
             rMgr.mParams.mVolume = volume;
@@ -616,6 +617,7 @@ void SeqTrack::updateTrack(f32 pan) {
             rMgr.mParams.mFxMix = fxmix;
             rMgr.mParams.mDolby = dolby;
             rMgr.mParams.mBend = bend;
+            rMgr.mParams.mPlace = place != nullptr ? *place : SoundPlace();
         } else {
             const ChannelMgr* parent = i < mParent->mMgrCount ? &mParent->mMgrs[i] : &mParent->mMgrs[0];
             rMgr.mParams.mVolume = parent->mParams.mVolume * volume;
@@ -624,6 +626,7 @@ void SeqTrack::updateTrack(f32 pan) {
             rMgr.mParams.mFxMix = parent->mParams.mFxMix + fxmix;
             rMgr.mParams.mDolby = parent->mParams.mDolby + dolby;
             rMgr.mParams.mBend = parent->mParams.mBend + bend;
+            rMgr.mParams.mPlace = place != nullptr ? *place : parent->mParams.mPlace;
         }
         rMgr.mParams.mPan += 0.5f;
     }

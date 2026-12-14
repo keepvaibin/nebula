@@ -9,28 +9,66 @@
 // a square of its half side facing the ray, read from its sprite map and coloured as the raster colours it
 // (particle.hlsl: its colour mode, prm and env); hidden where the ray met a thing before the near side of its round. One
 // that adds adds its light; the others lie over what the ray met by their weighted mean (their order along the ray is
-// not kept: few overlap in a mirror).
+// not kept: few overlap in a mirror). The ray finds them in the scene's structure (kMaskParticles), where each is an
+// eight-sided body round its square turned every way (rt_pose_pass.h ParticleQuads): however many the frame has, a ray
+// reads only those it passes. It leaves each body by one face, the one whose way out goes with the ray.
 // The sprite's look word (z): its colour mode (bits 0-7), kSpriteAdds, kSpriteAlphaPrm (its alpha the prim colour's
 // alone, not the map's by it), kSpriteHasMask (a second map, TEX(3), masks it: particle.hlsl flags bit 2, c and a by
 // its colour and alpha) and that map's index in bits 12-31. Rosalina's aura is an opaque rainbow square in its first
 // map shaped into soft sparkles by the second: by the first alone a mirror drew it as hard rainbow squares.
-static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHasMask = 1u << 10u, kSpritesMost = 128u;
+static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHasMask = 1u << 10u;
+static const uint kSpriteBytes = 48u, kSpriteFaces = 8u;
+static const float kSpriteReach = 2.4494898f;     // rt_pose_pass.h kParticleReach
+static const float kSpriteLightMost = 4.0f;      // rt_particles.h kRtSpriteLightMost
 float4 sprite_rgba(uint w) {
     return float4(float(w >> 24u), float(w >> 16u & 255u), float(w >> 8u & 255u), float(w & 255u)) / 255.0f;
+}
+float3 sprite_unit10(uint w) {
+    return float3(float(w & 1023u), float(w >> 10u & 1023u), float(w >> 20u & 1023u)) / 1023.0f;
+}
+// The light the sprite shows for a ray along `dir`, by its draw's (rt_particles.h RtSpriteLight): what particle.hlsl and
+// particle_shapes.hlsl's particle_light give it for the eye, here for the ray. `peak`: its brightest channel as painted.
+float3 sprite_light(uint4 light, float3 dir, float peak) {
+    const float gain = max(float(light.w & 0xFFFFu) / 16.0f, 1.0f);
+    const float g = float(light.w >> 16u & 255u) / 255.0f, scatter = float(light.w >> 24u) / 255.0f;
+    float3 about = sprite_unit10(light.x), direct = sprite_unit10(light.y);
+    about *= about * kSpriteLightMost;
+    direct *= direct * kSpriteLightMost;
+    const float3 key = sprite_unit10(light.z) * 2.0f - 1.0f;
+    const float turn = max(1.0f + g * g - 2.0f * g * dot(key, dir), 1e-4f);
+    const float phase = min((1.0f - g * g) / (turn * sqrt(turn)), 4.0f);
+    const float wrapped = 0.35f + 0.65f * saturate((0.5f - dot(dir, key)) / 1.5f);
+    const float3 taken = about * (1.0f - 0.3f * dot(dir, g_up.xyz)) + direct * (phase * wrapped);
+    return lerp(float3(1.0f, 1.0f, 1.0f), clamp(taken, 0.15f, 3.0f), scatter) * lerp(1.0f, gain, peak * peak);
 }
 float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 behind) {
     if (g_clip.w == 0u) {
         return behind;
     }
     const uint head = g_at.x + g_clip.w;
-    const uint count = min(g_items.Load(head), kSpritesMost);
+    const uint count = g_items.Load(head);
+    const float widest = asfloat(g_items.Load(head + 4u));
     const float3 hint = abs(dir.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     const float3 across = normalize(cross(hint, dir));
     const float3 up = cross(dir, across);
     float3 added = float3(0.0f, 0.0f, 0.0f), laid = float3(0.0f, 0.0f, 0.0f);
     float weight = 0.0f, clear = 1.0f;
-    [loop] for (uint i = 0u; i < count; ++i) {
-        const uint at = head + 16u + i * 32u;
+    RayDesc ray;
+    ray.Origin = from;
+    ray.Direction = dir;
+    ray.TMin = 0.0f;
+    ray.TMax = reach + widest * (1.0f + kSpriteReach);  // a square before the reach may have its body's far side past it
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskParticles, ray);
+    while (query.Proceed()) {
+        const uint primitive_ = query.CandidatePrimitiveIndex();
+        const uint i = primitive_ / kSpriteFaces, face = primitive_ % kSpriteFaces;
+        // The face's way out, along the eye's axes by its bits: the ray comes in by the faces against it.
+        const float3 out_ = float3((face & 1u) != 0u ? 1.0f : -1.0f, (face & 2u) != 0u ? 1.0f : -1.0f, (face & 4u) != 0u ? 1.0f : -1.0f);
+        if (i >= count || dot(out_, dir) <= 0.0f) {
+            continue;
+        }
+        const uint at = head + 16u + i * kSpriteBytes;
         const float4 place = asfloat(g_items.Load4(at));
         const float t = dot(place.xyz - from, dir);
         if (t <= 0.0f || t - place.w >= reach) {
@@ -71,7 +109,8 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
             c *= t3.rgb;
             a *= t3.a;
         }
-        const float3 light = rt_lin(saturate(c)) * a;
+        c = saturate(c);
+        const float3 light = rt_lin(c) * sprite_light(g_items.Load4(at + 32u), dir, max(c.r, max(c.g, c.b))) * a;
         if ((look.z & kSpriteAdds) != 0u) {
             added += light;
         } else {

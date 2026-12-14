@@ -236,25 +236,42 @@ void PoseSchedule::end_frame(std::uint64_t frame) {
     });
 }
 
-ParticleQuads::ParticleQuads(std::uint32_t capacity)
-    : capacity_(capacity), positions_(std::size_t{capacity} * 12u, 0.0f), indices_(std::size_t{capacity} * 6u, 0u) {
+ParticleQuads::ParticleQuads(std::uint32_t least) : least_(std::max(least, 1u)) { resize(least_); }
+
+void ParticleQuads::resize(std::uint32_t capacity) {
+    capacity_ = capacity;
+    positions_.resize(std::size_t{capacity} * 18u, 0.0f);
+    indices_.resize(std::size_t{capacity} * kParticleFaces * 3u);
     for (std::uint32_t q = 0; q < capacity; ++q) {
-        const std::uint32_t v = q * 4u;
-        const std::uint32_t quad[6] = {v, v + 1u, v + 2u, v, v + 2u, v + 3u};
-        std::copy_n(quad, 6u, indices_.begin() + static_cast<std::ptrdiff_t>(std::size_t{q} * 6u));
+        for (std::uint32_t f = 0; f < kParticleFaces; ++f) {
+            for (std::uint32_t axis = 0; axis < 3u; ++axis) {
+                indices_[(std::size_t{q} * kParticleFaces + f) * 3u + axis] = q * 6u + axis * 2u + (f >> axis & 1u);
+            }
+        }
     }
 }
 
-void ParticleQuads::update(std::span<const ParticleQuad> live) noexcept {
-    live_ = static_cast<std::uint32_t>(std::min<std::size_t>(live.size(), capacity_));
-    dropped_ += live.size() - live_;
+void ParticleQuads::update(std::span<const ParticleQuad> live) {
+    live_ = static_cast<std::uint32_t>(live.size());
+    std::uint32_t room = capacity_;
+    while (room < live_) {
+        room *= 2u;
+    }
+    roomy_ = room / 2u >= least_ && live_ <= room / 4u ? roomy_ + 1u : 0u;
+    if (roomy_ >= kFramesToShrink) {
+        room /= 2u;
+        roomy_ = 0u;
+    }
+    if (room != capacity_) {
+        resize(room);
+    }
     for (std::uint32_t q = 0; q < live_; ++q) {
-        std::memcpy(positions_.data() + std::size_t{q} * 12u, live[q].corners, sizeof(live[q].corners));
+        std::memcpy(positions_.data() + std::size_t{q} * 18u, live[q].points, sizeof(live[q].points));
     }
     for (std::uint32_t q = live_; q < capacity_; ++q) {
-        float* corners = positions_.data() + std::size_t{q} * 12u;
-        for (unsigned c = 1; c < 4u; ++c) {
-            std::copy_n(corners, 3u, corners + c * 3u);
+        float* points = positions_.data() + std::size_t{q} * 18u;
+        for (unsigned c = 1; c < 6u; ++c) {
+            std::copy_n(points, 3u, points + c * 3u);
         }
     }
 }
@@ -263,9 +280,9 @@ bool ParticleQuads::collapsed(std::uint32_t slot) const noexcept {
     if (slot >= capacity_) {
         return false;
     }
-    const float* corners = positions_.data() + std::size_t{slot} * 12u;
-    for (unsigned c = 1; c < 4u; ++c) {
-        if (std::memcmp(corners, corners + c * 3u, 12u) != 0) {
+    const float* points = positions_.data() + std::size_t{slot} * 18u;
+    for (unsigned c = 1; c < 6u; ++c) {
+        if (std::memcmp(points, points + c * 3u, 12u) != 0) {
             return false;
         }
     }
@@ -276,10 +293,11 @@ TriangleInput ParticleQuads::input(gpu::Address positions, gpu::Address indices)
     TriangleInput in;
     in.positions = positions;
     in.position_stride = 12u;
-    in.vertex_count = capacity_ * 4u;
+    in.vertex_count = capacity_ * 6u;
     in.indices = indices;
-    in.index_count = capacity_ * 6u;
+    in.index_count = capacity_ * kParticleFaces * 3u;
     in.index_bytes = 4u;
+    in.once = true;
     return in;
 }
 

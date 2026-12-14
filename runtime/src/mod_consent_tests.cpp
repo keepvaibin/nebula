@@ -130,6 +130,19 @@ bool facts() {
     ok &= expect(!galaxy::mods::record_answer(mod, "audio.microphone", true), "an undeclared permission is not recorded");
     const std::vector<std::string> granted = galaxy::mods::granted_permissions(mod);
     ok &= expect(granted.size() == 1u && granted[0] == "net.internet", "only the granted, in the manifest's order");
+    // A manifest's renderer.trace is granted with the rest and asks the player nothing; false or no key is none.
+    for (const auto& [renderer, wanted] : {std::pair{R"({"trace":true})", true}, std::pair{R"({"trace":false})", false}, std::pair{R"({"trace":1})", false},
+                                           std::pair{R"({"features":["ray_tracing"]})", false}}) {
+        std::string text = manifest(R"([{"name":"net.internet","why":"Uploads times.","hosts":["api.example.org","*.example.net"]}])");
+        text.insert(text.size() - 1u, std::string(R"(,"renderer":)") + renderer);
+        const auto traced = galaxy::luma::parse_manifest(text);
+        galaxy::mods::ModInfo one = mod;
+        one.luma = traced ? std::make_shared<const galaxy::luma::Manifest>(*traced) : nullptr;
+        const std::vector<std::string> names = galaxy::mods::granted_permissions(one);
+        ok &= expect(traced.has_value() && !galaxy::mods::consent_needed(one) &&
+                         names == (wanted ? std::vector<std::string>{"net.internet", "renderer.trace"} : std::vector<std::string>{"net.internet"}),
+                     "renderer.trace is granted where the manifest asks for it");
+    }
     mod.required_permissions = {"net.internet"};
     ok &= expect(galaxy::mods::consent_facts(mod).permissions[1].required, "required from the kept report's list");
 

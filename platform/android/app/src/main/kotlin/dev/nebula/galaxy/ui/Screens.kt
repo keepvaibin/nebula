@@ -365,12 +365,13 @@ private fun WelcomeScreen(outdated: Boolean, onChoose: () -> Unit) {
     }
 }
 
-/** The disc's region by its id's fourth letter (E, P, J); null for any other. */
+/** The disc's region by its id's fourth letter (E, P, J, K); null for any other. */
 @Composable
 private fun region(gameId: String): String? = when (gameId.getOrNull(3)) {
     'E' -> stringResource(R.string.RegionE)
     'P' -> stringResource(R.string.RegionP)
     'J' -> stringResource(R.string.RegionJ)
+    'K' -> stringResource(R.string.RegionK)
     else -> null
 }
 

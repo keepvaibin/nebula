@@ -30,10 +30,10 @@ static const unsigned char nebula_shader_rows[] = {
     3, /* TEX_ALPHA_LERP */
     6, /* TRAMPLE_STAR */
     1, /* TEX_CONST_ALPHA */
-    3, /* FONT_TEXT */
+    4, /* FONT_TEXT */
     5, /* J2D_PICTURE */
     16, /* FUR */
-    23, /* PARTICLE */
+    27, /* PARTICLE */
     3, /* OCEAN_BOWL_BLOOM */
     5, /* MII_FACE */
     3, /* MII_TEXTURE */

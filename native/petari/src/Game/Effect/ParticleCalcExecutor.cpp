@@ -6,6 +6,7 @@
 #include "Game/Util/Functor.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Particle/EmitterManager.hpp"
+#include "Game/Particle/ParticleLighting.hpp"
 
 namespace {
     void connectToSceneCalcAnimAdaptor(NameObjAdaptor* pAdaptor, const MR::FunctorBase& rFunctor, int calcAnimType) {
@@ -33,6 +34,7 @@ void ParticleCalcExecutor::movementNormal() {
         for (u8 group = 0; group <= 8; group++) {
             mEffectSystem->mEmitterManager->calc(group);
         }
+        ParticleLighting::update(mEffectSystem);
     }
 
     mUpdateRequested = false;

@@ -1,0 +1,22 @@
+{
+  "format": "1.0",
+  "id": "fn-native-trace",
+  "name": "fn-native-trace",
+  "version": "1.0.0",
+  "summary": "J's test mod fn-native-trace.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "native",
+      "why": "The draw.native test gives the tracer a shape."
+    }
+  ],
+  "renderer": {
+    "trace": true
+  }
+}

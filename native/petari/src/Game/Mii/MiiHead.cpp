@@ -30,6 +30,15 @@ namespace {
 
     const NebulaColor8 cBlack = {0, 0, 0, 255};
 
+    // What a part is made of (mii_face.hlsl params.w): how it takes light under enhanced lighting and ray tracing.
+    enum {
+        SubstanceSkin = 0,
+        SubstanceHair = 1,
+        SubstanceCloth = 2,
+        SubstanceDrawn = 3,
+        SubstanceGlasses = 4
+    };
+
     // A shape placed for one Mii: scaled, mirrored across x when `flip`, then moved to `place`.
     SiteMesh< VertexPNT >* placeShape(const Mii::Shape* pShape, f32 scale, const f32* place, bool flip) {
         if (pShape == nullptr) {
@@ -122,18 +131,19 @@ namespace Mii {
             bool flip;
             u8 form;
             u8 cull;
+            u8 substance;
             NebulaColor8 color;
         };
         const Plan plans[PartCount] = {
-            {ShapeBeard, rMii.beard_type, 1.0f, pBeard, false, FormColor, front, cHairColors[rMii.beard_color & 7]},
-            {ShapeNose, rMii.nose_type, noseScale, nosePlace, false, FormColor, front, skin},
-            {ShapeForehead, rMii.hair_type, 1.0f, pHair, flip, FormColor, hairCull, skin},
-            {ShapeHair, rMii.hair_type, 1.0f, pHair, flip, FormColor, hairCull, cHairColors[rMii.hair_color & 7]},
-            {ShapeCap, rMii.hair_type, 1.0f, pHair, flip, FormCap, hairCull, favoriteColor(rMii.favorite_color)},
-            {ShapeFaceLine, rMii.face_type, 1.0f, cZero, false, FormFace, front, skin},
-            {ShapeMask, rMii.face_type, 1.0f, cZero, false, FormMask, front, cBlack},
-            {ShapeNoseLine, rMii.nose_type, noseScale, nosePlace, false, FormNoseLine, front, cBlack},
-            {ShapeGlasses, 0, glassScale, glassPlace, false, FormGlasses, MODEL_FILE_CULL_NONE,
+            {ShapeBeard, rMii.beard_type, 1.0f, pBeard, false, FormColor, front, SubstanceHair, cHairColors[rMii.beard_color & 7]},
+            {ShapeNose, rMii.nose_type, noseScale, nosePlace, false, FormColor, front, SubstanceSkin, skin},
+            {ShapeForehead, rMii.hair_type, 1.0f, pHair, flip, FormColor, hairCull, SubstanceSkin, skin},
+            {ShapeHair, rMii.hair_type, 1.0f, pHair, flip, FormColor, hairCull, SubstanceHair, cHairColors[rMii.hair_color & 7]},
+            {ShapeCap, rMii.hair_type, 1.0f, pHair, flip, FormCap, hairCull, SubstanceCloth, favoriteColor(rMii.favorite_color)},
+            {ShapeFaceLine, rMii.face_type, 1.0f, cZero, false, FormFace, front, SubstanceSkin, skin},
+            {ShapeMask, rMii.face_type, 1.0f, cZero, false, FormMask, front, SubstanceDrawn, cBlack},
+            {ShapeNoseLine, rMii.nose_type, noseScale, nosePlace, false, FormNoseLine, front, SubstanceDrawn, cBlack},
+            {ShapeGlasses, 0, glassScale, glassPlace, false, FormGlasses, MODEL_FILE_CULL_NONE, SubstanceGlasses,
              cGlassColors[rMii.glass_color < 6 ? rMii.glass_color : 0]},
         };
         for (u32 i = 0; i < PartCount; i++) {
@@ -143,6 +153,7 @@ namespace Mii {
             rPart.present = rPart.mesh != nullptr;
             rPart.form = rPlan.form;
             rPart.cull = rPlan.cull;
+            rPart.substance = rPlan.substance;
             rPart.color = rPlan.color;
             rPart.texture = nullptr;
         }
@@ -173,9 +184,7 @@ namespace Mii {
             if ((expressions & (1u << e)) == 0) {
                 continue;
             }
-            mFaceTextures[e] = GameTexture::createPixelTarget(faceSize, faceSize);
-            mFaceTextures[e]->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
-            makeFaceTexture(mFaceTextures[e]->image(), rMii, static_cast< Expression >(e), faceSize);
+            mFaceTextures[e] = makeFaceTexture(rMii, static_cast< Expression >(e), faceSize);
             if (mExpressions == 0) {
                 mExpression = static_cast< Expression >(e);
             }
@@ -216,6 +225,7 @@ namespace Mii {
         material.constants[4] = static_cast< f32 >(rPart.form);
         material.constants[5] = static_cast< f32 >(rStyle.chain);
         material.constants[6] = static_cast< f32 >(rStyle.alphaTest);
+        material.constants[7] = static_cast< f32 >(rPart.substance);
         material.setColor(8, rStyle.material.r, rStyle.material.g, rStyle.material.b, rStyle.material.a);
         material.setColor(12, rStyle.ambient.r, rStyle.ambient.g, rStyle.ambient.b, rStyle.ambient.a);
         material.constants[16] = static_cast< f32 >(rStyle.lightMask);

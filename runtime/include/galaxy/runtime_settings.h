@@ -39,8 +39,8 @@ enum class RuntimeInputMode : std::uint32_t {
 // matrix-encoded for a receiver that decodes it) on the front pair; 3.1, 5.1 and 7.1 where the device has them.
 enum class SpeakerChoice : std::uint8_t { Auto, Mono, Stereo, Encoded, Layout31, Layout51, Layout71 };
 
-// The game's sound response (audio_dsp.h DspProfile): Authored, the console's echo lines and matrix sample for sample (the
-// default), or Native, the reverb network and the device's own render. The space Native's reverb takes (audio_dsp.h
+// The game's sound response (audio_dsp.h DspProfile): Native, every sound at its place, a reverb network and the device's
+// own render (the default), or Authored, the console's echo lines and matrix sample for sample. The space Native's reverb takes (audio_dsp.h
 // SpaceChoice): Auto from the game's echo lines, or one fixed.
 enum class SoundProfile : std::uint8_t { Authored, Native };
 enum class SoundSpace : std::uint8_t { Auto, Observatory, Underwater, Cave, OpenSpace };
@@ -56,7 +56,7 @@ struct RuntimeAudioSettings {
     // What the game plays on the Wii Remote speaker, mixed into the output; off unless chosen.
     float wiimote_speaker = 0.0f;
     SpeakerChoice speakers = SpeakerChoice::Auto;
-    SoundProfile profile = SoundProfile::Authored;
+    SoundProfile profile = SoundProfile::Native;
     SoundSpace space = SoundSpace::Auto;
     bool headphones = false;  // two channels heard on headphones: Native renders them binaurally
 
@@ -112,6 +112,42 @@ enum class FocusLoss : std::uint8_t { KeepRunning = 0, Pause = 1, Mute = 2 };
 // long each picture took.
 enum class ShowFps : std::uint8_t { Off = 0, Rate = 1, RateAndTime = 2 };
 
+// How wide the corner displays (stars, coins, lives, the meters) and the menus' corner buttons spread on a picture wider
+// than 16:9: to its edges, or as far as a 16:9 or 21:9 picture's.
+enum class HudShape : std::uint8_t { Match = 0, Wide16x9 = 1, Wide21x9 = 2 };
+
+// The sign of the controller's battery in the picture's corner: never, when little is left, or always.
+enum class BatterySign : std::uint8_t { Off = 0, Low = 1, Always = 2 };
+
+struct HudSettings {
+    HudShape shape = HudShape::Match;
+    unsigned margin = 0u;   // further in from the edges, in percent of the picture's height (0 to 15)
+    unsigned scale = 100u;  // the corner displays' size in percent (70 to 160)
+    BatterySign battery = BatterySign::Low;
+
+    friend bool operator==(const HudSettings&, const HudSettings&) = default;
+};
+
+// The colours moved apart for eyes that see fewer of them (render/colour_assist.h), by the kind of sight.
+enum class ColourFilter : std::uint8_t { Off = 0, Protanopia = 1, Deuteranopia = 2, Tritanopia = 3 };
+
+struct AccessSettings {
+    ColourFilter colour_filter = ColourFilter::Off;
+    unsigned colour_strength = 100u;   // percent
+    bool comet_badges = false;         // each Prankster Comet's own shape beside its colour
+    bool clear_pointer = false;        // the star pointer in two plain colours with a thick edge
+    unsigned screen_shake = 100u;      // percent of the game's own; 0 none
+    unsigned subtitle_scale = 100u;    // the dialogue's and captions' letters, percent (80 to 180)
+    unsigned subtitle_backing = 0u;    // a dark plate behind them, percent
+    bool speaker_names = false;        // who speaks, above what they say
+    bool toggle_crouch = false;        // a press crouches, the next one stands up
+    bool hold_to_spin = false;         // the spin goes on as long as its button is held
+    bool early_spin = false;           // a spin asked for a moment too early is kept until it can start
+    bool mono_audio = false;           // both sides play the same sum
+
+    friend bool operator==(const AccessSettings&, const AccessSettings&) = default;
+};
+
 struct RuntimeSettings {
     // Auto: whatever is attached and in use.
     RuntimeInputMode input_mode = RuntimeInputMode::Auto;
@@ -138,6 +174,8 @@ struct RuntimeSettings {
     // A mod the player let read the picture or the microphone goes on doing so while the window is minimised
     // (runtime_settings.ini: capture_while_hidden). Off: it reads nothing until the window is back.
     bool capture_while_hidden = false;
+    HudSettings hud{};
+    AccessSettings access{};
 
     friend bool operator==(const RuntimeSettings&, const RuntimeSettings&) = default;
 };

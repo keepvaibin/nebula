@@ -17,6 +17,7 @@
 #include "Game/Screen/NebulaRichPage.hpp"
 #include "Game/Screen/NebulaModsPage.hpp"
 #include "Game/Screen/NebulaRowButtons.hpp"
+#include "Game/Screen/NebulaRunGraph.hpp"
 #include "Game/Screen/NebulaRunParts.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
@@ -38,6 +39,8 @@
 #include "Game/System/MessageHolder.hpp"
 #include "Game/Screen/NebulaHomeMenu.hpp"
 #include "Game/Screen/NebulaLauncher.hpp"
+#include "Game/Screen/NebulaSettingsLayout.hpp"
+#include "Game/Screen/NebulaSettingsPalette.hpp"
 #include <cstdio>
 #include <cstring>
 #include <nebula_game_api.h>
@@ -46,38 +49,37 @@
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Render/RenderTexture.hpp"
+#include "Game/Render/TypedDraw.hpp"
 #include <nebula_cooked_texture.h>
 
 using namespace NebulaUi;
 
 namespace {
     // Screen units (NebulaUi::readScreen): 456 high, 810 wide at 16:9.
-    const f32 cMargin = 16.0f;     // the window from the screen's edges
+    using namespace NebulaSettingsPalette;
+    using NebulaSettingsLayout::cMargin;
+    using NebulaSettingsLayout::cRowGap;
+    using NebulaSettingsLayout::cTabHeight;
     const f32 cMaxWidth = 900.0f;  // a wide screen keeps a window that reads as one
     const f32 cMinWindowWidth = 480.0f;  // the tabs and the footer keep their shape down to this
     const f32 cReadableTextDp = 14.0f;  // a row's text on the screen, at the least, unless the player chooses otherwise
     const f32 cZoomMax = 1.8f;
-    const f32 cPad = 26.0f;        // the window's inside
+    const f32 cPad = 26.0f;  // the HOME Menu's and a notice's window: its inside
     const f32 cTitleSize = 21.0f;
-    const f32 cTabHeight = 30.0f;
     const f32 cTabSize = 12.5f;
     const f32 cTabGap = 5.0f;
-    const f32 cRowHeight = 52.0f;
     const s32 cSwipeHoverFrames = 12;
-    const f32 cRowGap = 3.0f;  // between two rows' frames
-    const f32 cModHeight = 40.0f;  // a mod in the MODS page's lists
     const f32 cTextSize = 15.5f;
     const f32 cHeadingSize = 13.5f;
     const f32 cFooterSize = 12.0f;
-    const f32 cFooterLine = 19.0f;
     const f32 cButtonHeight = 30.0f;
     const f32 cButtonSize = 12.5f;
     const f32 cButtonGap = 10.0f;
-    const f32 cRowButtonHeight = 36.0f;  // a row's own buttons (IMPORT, OPEN) and a setting's arrows
-    const f32 cRowButtonSize = 14.0f;
+    const f32 cRowButtonMost = 38.0f;  // a row's own buttons (IMPORT, OPEN) and a setting's arrows, at their highest
+    const f32 cRowButtonSize = 13.5f;
     const f32 cRowButtonGap = NebulaRowButtons::cGap;
-    const f32 cArrowWidth = 58.0f;
-    const f32 cArrowSize = 20.0f;
+    const f32 cArrowWidth = 46.0f;
+    const f32 cArrowSize = 17.0f;
     const f32 cValueMin = 120.0f;  // a setting's value between its arrows, the same on every row
     const f32 cValueMax = 250.0f;
     const f32 cSliderHeight = 8.0f;  // a slider's track; its knob is the game's round button
@@ -88,7 +90,14 @@ namespace {
     const f32 cEdgeDrop = 2.0f;  // a row's own button's darker edge under it; the two centred together on the row
     const f32 cRowButtonRadius = 11.0f;  // a row's own buttons have the rows' corners, near enough (the rows': 12)
     const f32 cReach = 8.0f;  // how far past a button's edge above and below the pointer still has it
-    const f32 cMinSqueeze = 0.6f;  // the narrowest a line of text is drawn; past it the line is cut short (cutLine)
+    // A text is never narrowed. Too long for its place it is drawn a little smaller, down to cOneLine of its size; then on
+    // two lines (cTwoLines down to cLeastScale). Past that (a mod's own long name) it ends in an ellipsis.
+    const f32 cOneLine = 0.88f;
+    const f32 cTwoLines = 0.84f;
+    const f32 cLeastScale = 0.7f;
+    const f32 cMarkWidth = 4.0f;  // a changed row's mark
+    const f32 cTabEnds = 24.0f;   // a page button's round ends beside its word
+    const f32 cTabArrow = 20.0f;  // the room of the arrow to the pages that do not fit
     const f32 cKeyGap = 6.0f;  // a key from its word
     const f32 cBadgeScale = 1.35f;  // a controller's button: its height for the text's size
     const f32 cBadgeGap = 3.0f;
@@ -141,28 +150,15 @@ namespace {
     const s32 cRowChipsFirst = 48;   // the rows' buttons made with the screen; more when the rows in sight need them
 
     // The quit question's window and text; the game's blue for what is chosen.
-    const u32 cText = 0x4A5274FF;
-    const u32 cSubText = 0x737B9AFF;
-    const u32 cAccent = 0x2F6FD0FF;
-    const u32 cDisabled = NEBULA_RGBA(0x9A, 0xA2, 0xBC, 0xFF);
-    const u32 cWarning = NEBULA_RGBA(0xC8, 0x40, 0x2E, 0xFF);
-    const u32 cHighlightFill = 0xFFFFFFFF;
-    const u32 cFrameFill = 0xFFFFFFB4;   // a row's frame
-    const u32 cFrameFixed = 0xFFFFFF5A;  // a row that only shows something
     const u32 cFrameRing = NEBULA_RGBA(0xC6, 0xD3, 0xEB, 0xFF);
     const u32 cHighlightRing = 0x7EC8F4FF;
     const u32 cRule = 0xB4C2DEFF;
     const u32 cTrack = 0x4A527428;
     const u32 cSliderTrack = NEBULA_RGBA(0xCB, 0xD6, 0xEB, 0xFF);
     const u32 cSliderFill = 0x6FA6EAFF;
-    const u32 cRowButtonFill = 0xE4F6FFFF;  // a row's own button: its face, its ring, the edge under it
     const u32 cRowButtonRing = 0x5CC4F0FF;
-    const u32 cRowButtonLit = 0xFFFFFFFF;  // focused
     const u32 cRowButtonLitRing = 0x2F9AEEFF;
     const u32 cRowButtonEdge = 0x3E86C8FF;
-    const u32 cRowButtonOff = 0xEEF1F6FF;  // unavailable
-    const u32 cThumb = 0x7EA8E8FF;
-    const u32 cButtonText = 0x505050FF;
 
     enum { FooterApply, FooterBack, FooterNum };
     enum { ChoiceNum = 4 };  // the most answers a screen shows: the launcher's four rows
@@ -173,7 +169,7 @@ namespace {
 
     // The questions the host asks over the page (NEBULA_SETTINGS_STATUS_*), with their answers: each one's word, what it
     // sends and the key or button that gives it; and when its status has two, which one its number picks.
-    enum { QuestionAny, QuestionNumberOne, QuestionNumberOther, QuestionSendable, QuestionNotSendable, QuestionHdrPeak,
+    enum { QuestionAny, QuestionNumberOne, QuestionNumberOther, QuestionSendable, QuestionExport, QuestionNotSendable, QuestionHdrPeak,
            QuestionHdrBlack, QuestionHdrPaper, QuestionNumberBelowTwo, QuestionNumberTwo, QuestionNumberThree };
     struct Question {
         u32 mStatus;
@@ -307,6 +303,11 @@ namespace {
          {"SettingsChoicePrevious", "SettingsChoiceNext", "S.SEND_TO_DEVELOPER", "SettingsBack"},
          {NEBULA_SETTINGS_REVERT, NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_PRESS, NEBULA_SETTINGS_CLOSE},
          {KeyUndo, KeyApply, KeyPress, KeyBack}, QuestionSendable},
+        // Two runs compared: Export writes them to a file, greyed once it did.
+        {NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS, nullptr, nullptr, 4,
+         {"SettingsChoicePrevious", "SettingsChoiceNext", "S.EXPORT", "SettingsBack"},
+         {NEBULA_SETTINGS_REVERT, NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_PRESS, NEBULA_SETTINGS_CLOSE},
+         {KeyUndo, KeyApply, KeyPress, KeyBack}, QuestionExport},
         // The HDR calibration's steps over the game: a title and what to do, then the level over its slider
         // (fillHdr, placeHdr).
         {NEBULA_SETTINGS_STATUS_HDR_CALIBRATION, "SettingsHdrPeak", "SettingsHdrPeak", 2,
@@ -381,8 +382,11 @@ namespace {
             return (number & 0xFFFF) != 1;
         case QuestionSendable:
             return (number & (NEBULA_BENCHMARK_RESULTS_SENDABLE | NEBULA_BENCHMARK_RESULTS_SENT)) != 0;
+        case QuestionExport:
+            return (number & (NEBULA_BENCHMARK_RESULTS_EXPORT | NEBULA_BENCHMARK_RESULTS_EXPORTED)) != 0;
         case QuestionNotSendable:
-            return (number & (NEBULA_BENCHMARK_RESULTS_SENDABLE | NEBULA_BENCHMARK_RESULTS_SENT)) == 0;
+            return (number & (NEBULA_BENCHMARK_RESULTS_SENDABLE | NEBULA_BENCHMARK_RESULTS_SENT | NEBULA_BENCHMARK_RESULTS_EXPORT |
+                              NEBULA_BENCHMARK_RESULTS_EXPORTED)) == 0;
         case QuestionHdrPeak:
             return (number & NEBULA_HDR_STEP_MASK) == NEBULA_HDR_STEP_PEAK;
         case QuestionHdrBlack:
@@ -448,14 +452,17 @@ namespace {
         f32 mWidth;
     };
 
-    // A line the menu fits again only when its text or its room changes (fitLine): the whole text, its width, the room
-    // it was fitted to (0: not yet) and the width drawn. Zeroed memory is an empty line.
+    // A text the menu fits again only when it or its room changes (fitLine): the whole text and its width, the room it was
+    // fitted to (0: not yet), then as drawn: its scale, its width at it, on one line as given or broken or cut short.
+    // Zeroed memory is an empty one.
     struct FitLine {
         MR::GrowBuffer< char16_t > mText;
         f32 mFullWidth;
         f32 mRoom;
+        f32 mHigh;
+        f32 mScale;
         f32 mWidth;
-        bool mCut;
+        bool mBroken;
     };
 
     struct Row {
@@ -482,6 +489,23 @@ namespace {
         f32 mSliderRight;
         Window* mSliderTrack;
         Window* mSliderFill;
+        Window* mMark;  // the player changed it and has not applied it
+    };
+
+    // A scroll bar: its thumb is dragged, its track pages (readBar).
+    struct Bar {
+        Window* mTrack;
+        Window* mThumb;
+        bool mShown;
+        bool mHover;
+        bool mDrag;
+        f32 mX;
+        f32 mTop;
+        f32 mHigh;
+        f32 mThumbHigh;
+        f32 mThumbY;
+        f32 mOver;
+        f32 mGrab;  // the pointer from the thumb's middle, as it was taken
     };
 
     // The row's next button, its word and place empty: the room for them grows with the row's buttons.
@@ -570,6 +594,7 @@ namespace {
     enum { LineFirst = 1, LineSecond = 2, LineFirstHeading = 4, LineSecondHeading = 8 };
 
     struct Hint {
+        Pane* mGroup;
         KeyCap mKey;
         TextBox* mWord;
         f32 mWordWidth;
@@ -743,34 +768,38 @@ namespace {
         pDst[i] = 0;
     }
 
-    // The lines fitted since the fit test (MR::checkSettingsFit) last asked: those cut short, and those still wider than
-    // their room at cMinSqueeze (none should be).
+    // The texts fitted since the fit test (MR::checkSettingsFit) last asked: those cut short, and those still wider than
+    // their room at cLeastScale (none should be).
     struct FitCount {
         u32 mCut;
         u32 mOver;
     };
     FitCount sFitCount = {0, 0};
 
-    // How narrow a line `width` wide is drawn in `room`: whole when it fits, else narrowed, down to cMinSqueeze (a line
+    // How small a line `width` wide is drawn in `room`: whole when it fits, else smaller, down to cLeastScale (a line
     // wider than that was cut first: cutLine).
-    f32 squeezeOf(f32 width, f32 room) {
+    f32 scaleOf(f32 width, f32 room) {
         if (width <= room || width <= 0.0f) {
             return 1.0f;
         }
-        if (width * cMinSqueeze > room) {
+        if (width * cLeastScale > room) {
             sFitCount.mOver++;
         }
-        return clamp(room / width, cMinSqueeze, 1.0f);
+        return clamp(room / width, cLeastScale, 1.0f);
     }
 
-    // The one rule of every line the menu fits (P-162): `pText` in pBox, whole when it fits `room` narrowed to
-    // cMinSqueeze, else its longest start that fits so with an ellipsis. Its width as measured.
+    Vec2f uniform(f32 scale) {
+        return Vec2f(scale, scale);
+    }
+
+    // One line of a small window: `pText` in pBox, whole when it fits `room` at cLeastScale, else its longest start that
+    // fits so with an ellipsis. Its width as measured.
     f32 cutLine(TextBox* pBox, const char16_t* pText, f32 room) {
         f32 width = 0.0f;
         f32 height = 0.0f;
         setText(pBox, pText);
         measure(pBox, 4000.0f, &width, &height);
-        if (width * cMinSqueeze <= room) {
+        if (width * cLeastScale <= room) {
             return width;
         }
         sFitCount.mCut++;
@@ -782,7 +811,7 @@ namespace {
             shorten(cut, pText, length);
             setText(pBox, cut.c_str());
             measure(pBox, 4000.0f, &width, &height);
-            if (width * cMinSqueeze <= room) {
+            if (width * cLeastScale <= room) {
                 fits = length;
             } else {
                 longest = length - 1;
@@ -794,6 +823,8 @@ namespace {
         return width;
     }
 
+    void breakLines(TextBox* pBox, const char16_t* pSource, f32 limit, f32* pWidth, f32* pHeight);
+
     // pBox's whole text from now on: `pText`, measured; fitted at its next fitLine.
     void setLine(TextBox* pBox, FitLine& rLine, const char16_t* pText) {
         const u32 units = static_cast< u32 >(MR::textLength(pText)) + 1;
@@ -803,20 +834,93 @@ namespace {
         measure(pBox, 4000.0f, &rLine.mFullWidth, &height);
         rLine.mWidth = rLine.mFullWidth;
         rLine.mRoom = 0.0f;
-        rLine.mCut = false;
+        rLine.mHigh = 0.0f;
+        rLine.mScale = 1.0f;
+        rLine.mBroken = false;
     }
 
-    // rLine in `room` (cutLine when its text or room changed); its narrowing.
-    f32 fitLine(TextBox* pBox, FitLine& rLine, f32 room) {
-        if (room != rLine.mRoom) {
-            rLine.mRoom = room;
-            const bool cut = rLine.mFullWidth * cMinSqueeze > room;
-            if (cut || rLine.mCut) {
-                rLine.mWidth = cutLine(pBox, &rLine.mText[0], room);
-                rLine.mCut = cut;
+    // `pText` in pBox on as many lines as `high` holds (two at most), at the largest scale that fits `room`. False: none
+    // down to cLeastScale does.
+    bool breakToFit(TextBox* pBox, const char16_t* pText, FitLine& rLine, f32 room, f32 high) {
+        const f32 size = pBox->mFontSize.height;
+        const f32 two = size * (2.0f + cLineSpace);
+        f32 scale = two * cTwoLines <= high ? cTwoLines : high / two;
+        const bool one = scale < cLeastScale;  // no room for a second line
+        scale = one ? cOneLine : scale;
+        for (;;) {
+            f32 width = 0.0f;
+            f32 height = 0.0f;
+            if (one) {
+                setText(pBox, pText);
+                measure(pBox, 4000.0f, &width, &height);
+            } else {
+                breakLines(pBox, pText, room / scale, &width, &height);
+            }
+            if (width * scale <= room + 0.25f && countLines(height, size) <= (one ? 1 : 2)) {
+                rLine.mScale = scale;
+                rLine.mWidth = width * scale;
+                return true;
+            }
+            if (scale <= cLeastScale) {
+                return false;
+            }
+            scale = scale * 0.94f > cLeastScale ? scale * 0.94f : cLeastScale;
+        }
+    }
+
+    // The one rule of every text the menu fits (P-162): rLine in a place `room` wide and `high` high, never narrowed
+    // (cOneLine, cTwoLines, cLeastScale). Its scale; its lines are centred on the box's place as one line is.
+    f32 fitLine(TextBox* pBox, FitLine& rLine, f32 room, f32 high) {
+        if (pBox == nullptr || rLine.mText.mItems == nullptr || (room == rLine.mRoom && high == rLine.mHigh)) {
+            return rLine.mText.mItems == nullptr ? 1.0f : rLine.mScale;
+        }
+        rLine.mRoom = room;
+        rLine.mHigh = high;
+        const char16_t* const pText = &rLine.mText[0];
+        if (rLine.mFullWidth * cOneLine <= room) {
+            if (rLine.mBroken) {
+                f32 height = 0.0f;
+                setText(pBox, pText);
+                measure(pBox, 4000.0f, &rLine.mFullWidth, &height);
+                rLine.mBroken = false;
+            }
+            rLine.mScale = rLine.mFullWidth > room ? room / rLine.mFullWidth : 1.0f;
+            rLine.mWidth = rLine.mFullWidth * rLine.mScale;
+            return rLine.mScale;
+        }
+        rLine.mBroken = true;
+        if (breakToFit(pBox, pText, rLine, room, high)) {
+            return rLine.mScale;
+        }
+        sFitCount.mCut++;
+        MR::Text16 cut;
+        s32 fits = 0;
+        s32 longest = static_cast< s32 >(MR::textLength(pText)) - 1;
+        while (fits < longest) {
+            const s32 length = (fits + longest + 1) / 2;
+            shorten(cut, pText, length);
+            if (breakToFit(pBox, cut.c_str(), rLine, room, high)) {
+                fits = length;
+            } else {
+                longest = length - 1;
             }
         }
-        return squeezeOf(rLine.mWidth, room);
+        shorten(cut, pText, fits);
+        if (!breakToFit(pBox, cut.c_str(), rLine, room, high)) {
+            rLine.mScale = cLeastScale;
+            rLine.mWidth = room;
+        }
+        return rLine.mScale;
+    }
+
+    // fitLine, drawn: its left end, middle or right end (the box's anchor) at `x`, its capitals' middle at `y`.
+    void placeLine(TextBox* pBox, FitLine& rLine, f32 x, f32 y, f32 room, f32 high) {
+        if (pBox == nullptr) {
+            return;
+        }
+        const f32 scale = fitLine(pBox, rLine, room, high);
+        pBox->mScale = Vec2f(scale, scale);
+        pBox->mTranslate = Vec3f(x, textCentre(y, pBox->mFontSize.height * scale), 0.0f);
     }
 
     // A sentence's first letter as a capital (the Latin letters the game's font has; other scripts have none).
@@ -1155,6 +1259,11 @@ namespace {
         }
     }
 
+    // The pages of the leave question's list (NEBULA_SETTINGS_STATUS_LEAVE).
+    s32 leavePages(const NebulaSettingsView& rView) {
+        return rView.status_number >> 24 & 0x7F;
+    }
+
     // The host's view kept by the game: its strings, page names and rows are copies in this view's own storage, valid
     // until the next copyFrom.
     struct ShownView : NebulaSettingsView {
@@ -1421,7 +1530,9 @@ private:
     f32 modButtonY(s32 i) const;
     void showMods(bool shown);
     void readModsPointer(const NebulaSettingsView& rView, f32 x, f32 y, f32 wheel);
-    void fitStatus(f32 room);
+    void placeBar(Bar& rBar, f32 x, f32 top, f32 bottom, f32 over, f32 scroll);
+    bool readBar(Bar& rBar, f32 x, f32 y, f32 page, f32* pScroll);
+    void fillLeave(const NebulaSettingsView& rView, MR::Text16& rText);
     void place(const NebulaSettingsView& rView);
     void placeHome();
     void hideQuestionExtras();
@@ -1461,9 +1572,9 @@ private:
     Window* mPanel;
     TextBox* mTitle;
     TextBox* mCrumb;  // a screen of its own's place, in the pages' buttons' place ("Mods » Log")
-    f32 mCrumbWidth;
     MR::GrowBuffer< Chip > mTabs;  // the page buttons, made as the pages need them
     MR::GrowBuffer< FitLine > mTabLines;  // the page buttons' words
+    MR::GrowBuffer< f32 > mTabNeeds;  // and widths
     s32 mTabsMade;
     Pane* mList;
     Window* mHighlight;
@@ -1519,12 +1630,19 @@ private:
     s32 mDropPlace;
     f32 mClipTop;  // the list's rows are cut to these
     f32 mClipBottom;
-    Window* mTrack;
-    Window* mThumb;
     TextBox* mStatus;
     MR::Text16 mStatusText;     // the line under the page, whole
-    f32 mStatusWidth;          // as shown
-    f32 mStatusRoom;           // the room it was fitted to
+    FitLine mStatusLine;
+    FitLine mCrumbLine;
+    Bar mBar;         // the page's
+    Bar mModBars[2];  // the MODS page's two lists'
+    TextBox* mTabMore[2];  // the arrows to the pages that do not fit, before and after
+    f32 mTabMoreX[2];
+    s32 mHoverTabMore;  // the pointer on one: -1 before, 1 after
+    bool mTouchRows;  // arranged for fingers
+    f32 mRowHeight;
+    f32 mRowButton;  // a row's button's height
+    f32 mKnob;       // a row's slider's
     Hint mHints[cHintsMax];
     Button mFooter[FooterNum];
     Pane* mQuestion;
@@ -1757,7 +1875,6 @@ private:
     f32 mListTop;
     f32 mListBottom;
     f32 mStatusY;
-    f32 mHintsY;
     f32 mFooterY;
     f32 mValueRight;
 };
@@ -1772,19 +1889,31 @@ namespace {
 
 NebulaSettingsScreen::NebulaSettingsScreen()
     : LayoutActor("NebulaSettingsMenu", true), mBuilt(false), mRoot(nullptr), mDim(nullptr), mMenu(nullptr), mPage(nullptr), mShadow(nullptr),
-      mPanel(nullptr), mTitle(nullptr), mCrumb(nullptr), mCrumbWidth(0.0f), mList(nullptr), mHighlight(nullptr), mTrack(nullptr), mThumb(nullptr), mStatus(nullptr),
-      mStatusWidth(0.0f), mStatusRoom(-1.0f), mQuestion(nullptr), mQuestionDim(nullptr), mQuestionShadow(nullptr), mQuestionPanel(nullptr),
+      mPanel(nullptr), mTitle(nullptr), mCrumb(nullptr), mList(nullptr), mHighlight(nullptr), mStatus(nullptr),
+      mQuestion(nullptr), mQuestionDim(nullptr), mQuestionShadow(nullptr), mQuestionPanel(nullptr),
       mQuestionText(nullptr), mProgressTrack(nullptr), mProgressFill(nullptr), mChoiceCount(0), mJoyCon(nullptr), mJoyConPaired(false), mJoyConBits(0), mQuestionInk(0.0f), mModPicture(nullptr), mModPictureRecord(nullptr), mModPictureRoom(0), mModPictureFrom(nullptr), mModPictureWidth(0), mModPictureHeight(0), mModPictureReady(false), mModPictureNew(false), mOpen(0.0f), mClosing(false), mFading(false), mQuestionShown(-1), mHome(false), mHomeView(-1),
       mFocusButton(nullptr), mFrame(0), mScroll(0.0f),
       mScrollTarget(0.0f), mHighlightY(0.0f), mPointerMode(false), mPointerX(0.0f), mPointerY(0.0f), mPointerRow(-1), mHoverRow(-1),
       mHoverTab(-1), mPressing(false), mPressRow(-1), mPressArrow(0), mPressSlider(false), mPressX(0.0f), mPressY(0.0f), mPressScroll(0.0f), mScrollDrag(false), mSwipeFrames(0), mDraggedAt(-1), mHoverArrow(0),
       mHoverSlider(false), mHeldArrow(0), mHeldFrames(0), mSliderRow(-1), mHoverRowButton(-1), mHoverButton(nullptr), mWidth(0.0f), mHeight(0.0f), mPanelWidth(0.0f),
       mPanelHeight(0.0f), mLeft(0.0f), mRight(0.0f), mTitleY(0.0f), mTabY(0.0f), mListTop(0.0f), mListBottom(0.0f), mStatusY(0.0f),
-      mHintsY(0.0f), mFooterY(0.0f), mValueRight(0.0f) {
+      mFooterY(0.0f), mValueRight(0.0f) {
+    memset(static_cast< void* >(&mStatusLine), 0, sizeof(mStatusLine));
+    memset(static_cast< void* >(&mCrumbLine), 0, sizeof(mCrumbLine));
+    memset(&mBar, 0, sizeof(mBar));
+    memset(mModBars, 0, sizeof(mModBars));
+    memset(mTabMore, 0, sizeof(mTabMore));
+    mTabMoreX[0] = mTabMoreX[1] = 0.0f;
+    mHoverTabMore = 0;
+    mTouchRows = false;
+    mRowHeight = NebulaSettingsLayout::cRowLeast;
+    mRowButton = cRowButtonMost;
+    mKnob = cKnobSize;
     memset(&mTabs, 0, sizeof(mTabs));
     mTabsMade = 0;
     memset(mHalves, 0, sizeof(mHalves));
     memset(&mTabLines, 0, sizeof(mTabLines));
+    memset(&mTabNeeds, 0, sizeof(mTabNeeds));
     mFitAll = false;
     memset(&mRows, 0, sizeof(mRows));
     mRowsMade = 0;
@@ -2020,13 +2149,16 @@ bool NebulaSettingsScreen::addRow() {
     rRow.mSliderTrack = makeWindow(mKits, rRow.mRoot, name);
     nebula_snprintf(name, sizeof(name), "NsFill%d", static_cast< int >(i));
     rRow.mSliderFill = makeWindow(mKits, rRow.mRoot, name);
+    nebula_snprintf(name, sizeof(name), "NsMark%d", static_cast< int >(i));
+    rRow.mMark = makeWindow(mKits, rRow.mRoot, name);
     if (rRow.mFrame == nullptr || rRow.mRule == nullptr || rRow.mLabel == nullptr || rRow.mValue == nullptr ||
-        rRow.mSliderTrack == nullptr || rRow.mSliderFill == nullptr) {
+        rRow.mSliderTrack == nullptr || rRow.mSliderFill == nullptr || rRow.mMark == nullptr) {
         return false;
     }
     paint(rRow.mRule, cRule, cRule);
     paint(rRow.mSliderTrack, cSliderTrack, cSliderTrack);
     paint(rRow.mSliderFill, cSliderFill, cSliderFill);
+    paint(rRow.mMark, cChanged, cChanged);
     setInfluencedAlphaRecursive(rRow.mRoot, 0);
     mRowsMade++;
     return true;
@@ -2175,23 +2307,46 @@ bool NebulaSettingsScreen::build() {
         return false;
     }
     showMods(false);
-    mTrack = makeWindow(mKits, mPage, "NsTrack");
-    mThumb = makeWindow(mKits, mPage, "NsThumb");
+    static const char* const cBars[3][2] = {{"NsTrack", "NsThumb"}, {"NsOffTr", "NsOffTh"}, {"NsOnTr", "NsOnTh"}};
+    static const char* const cMore[2] = {"NsTabLess", "NsTabMore"};
+    for (s32 i = 0; i < 3; i++) {
+        Bar& rBar = i == 0 ? mBar : mModBars[i - 1];
+        rBar.mTrack = makeWindow(mKits, mPage, cBars[i][0]);
+        rBar.mThumb = makeWindow(mKits, mPage, cBars[i][1]);
+        if (rBar.mTrack == nullptr || rBar.mThumb == nullptr) {
+            return false;
+        }
+        paint(rBar.mTrack, cTrack, cTrack);
+        paint(rBar.mThumb, cThumb, cThumb);
+        placeBar(rBar, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    for (s32 i = 0; i < 2; i++) {
+        mTabMore[i] = makeText(mKits, mPage, cMore[i], 2);
+        if (mTabMore[i] == nullptr) {
+            return false;
+        }
+        setTextStyle(mTabMore[i], cTabSize, cAccent, cAccent, 4);
+        setText(mTabMore[i], u"\u25B2");
+        mTabMore[i]->mRotate.z = i == 0 ? 90.0f : -90.0f;
+        f32 width = 0.0f;
+        f32 height = 0.0f;
+        measure(mTabMore[i], 4000.0f, &width, &height);
+        mTabMore[i]->SetVisible(false);
+    }
     mStatus = makeText(mKits, mPage, "NsStatus", 256);
-    if (mTrack == nullptr || mThumb == nullptr || mStatus == nullptr) {
+    if (mStatus == nullptr) {
         return false;
     }
-    paint(mTrack, cTrack, cTrack);
-    paint(mThumb, cThumb, cThumb);
     setTextStyle(mStatus, cFooterSize, cSubText, cSubText, 3);
     for (s32 i = 0; i < cHintsMax; i++) {
         char name[16];
         nebula_snprintf(name, sizeof(name), "NsHint%d", static_cast< int >(i));
-        if (!makeKeyCap(mKits, mPage, &mHints[i].mKey, name, cFooterSize)) {
+        mHints[i].mGroup = makeGroup(mPage, MR::FormattedName("%sG", name).c_str());
+        if (mHints[i].mGroup == nullptr || !makeKeyCap(mKits, mHints[i].mGroup, &mHints[i].mKey, name, cFooterSize)) {
             return false;
         }
         nebula_snprintf(name, sizeof(name), "NsHintW%d", static_cast< int >(i));
-        mHints[i].mWord = makeText(mKits, mPage, name, 48);
+        mHints[i].mWord = makeText(mKits, mHints[i].mGroup, name, 48);
         if (mHints[i].mWord == nullptr) {
             return false;
         }
@@ -2371,9 +2526,9 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
     }
     // What is not rows, in the menu's units: the margins, the window's inside, the tabs and the footer. The title goes
     // first on a short screen; whatever size is asked for, rows stay: three for the size the screen chose, two for the player's.
-    const f32 titleRoom = cTitleSize + 14.0f;
-    const f32 around = cMargin * 2.0f + cPad * 1.8f + cTabHeight + 8.0f + cButtonHeight * 0.5f + cFooterLine * 0.5f + 3.0f + cFooterSize * 0.5f + 8.0f;
-    const f32 largest = mHeight / (around + cRowHeight * (chosen != 0 ? 2.0f : 3.0f) + 1.0f);
+    const f32 titleRoom = cTitleSize + 12.0f;
+    const f32 around = NebulaSettingsLayout::around();
+    const f32 largest = mHeight / (around + NebulaSettingsLayout::cRowLeast * (chosen != 0 ? 2.0f : NebulaSettingsLayout::cRowsLeast) + 1.0f);
     const f32 widest = mWidth / (cMinWindowWidth + cMargin * 2.0f);
     mZoom = mZoom > largest ? largest : mZoom;
     mZoom = mZoom > widest ? widest : mZoom;
@@ -2382,7 +2537,9 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
         // the whole menu instead).
         mWidth = (cMinWindowWidth + cMargin * 2.0f) * mZoom;
     }
-    const bool titled = mHeight / mZoom >= around + titleRoom + cRowHeight * 3.0f;
+    // The title where the list keeps its ten rows beside it (a picture higher than 16:9's).
+    const bool titled = mHeight / mZoom >= around + titleRoom + NebulaSettingsLayout::cRowLeast * 10.0f;
+    const f32 dpUnit = wide > 0 ? static_cast< f32 >(wide) / mScreenWidth * mZoom : 0.0f;
     mTitle->SetVisible(titled);
     mWidth /= mZoom;
     mHeight /= mZoom;
@@ -2390,18 +2547,21 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
     mPanelWidth = mWidth - cMargin * 2.0f;
     mPanelWidth = mPanelWidth > cMaxWidth ? cMaxWidth : mPanelWidth;
     mPanelHeight = mHeight - cMargin * 2.0f;
-    const f32 top = mPanelHeight * 0.5f - cPad;
-    mLeft = -mPanelWidth * 0.5f + cPad;
-    mRight = mPanelWidth * 0.5f - cPad;
+    const f32 top = mPanelHeight * 0.5f - NebulaSettingsLayout::cPadY;
+    mLeft = -mPanelWidth * 0.5f + NebulaSettingsLayout::cPadX;
+    mRight = mPanelWidth * 0.5f - NebulaSettingsLayout::cPadX;
     mTitleY = top - cTitleSize * 0.5f;
     mTabY = top - (titled ? titleRoom : 0.0f) - cTabHeight * 0.5f;
-    mListTop = mTabY - cTabHeight * 0.5f - 8.0f;
-    mFooterY = -mPanelHeight * 0.5f + cPad * 0.8f + cButtonHeight * 0.5f;
-    mHintsY = mFooterY - cFooterLine * 0.5f + 3.0f;
-    mStatusY = mHintsY + cFooterLine;
+    mListTop = mTabY - cTabHeight * 0.5f - NebulaSettingsLayout::cTabFoot;
+    mFooterY = -mPanelHeight * 0.5f + NebulaSettingsLayout::cPadY + cButtonHeight * 0.5f;
+    mStatusY = mFooterY + cButtonHeight * 0.5f + NebulaSettingsLayout::cStatusGap + NebulaSettingsLayout::cStatusHeight * 0.5f;
+    mListBottom = mStatusY + NebulaSettingsLayout::cStatusHeight * 0.5f + NebulaSettingsLayout::cStatusGap;
     // The list holds whole rows: at rest none is cut at its edges.
-    const f32 listRoom = mListTop - (mStatusY + cFooterSize * 0.5f + 8.0f);
-    mListBottom = mListTop - cRowHeight * static_cast< s32 >(listRoom / cRowHeight);
+    const f32 room = mListTop - mListBottom;
+    mTouchRows = mShown.input == NEBULA_SETTINGS_INPUT_TOUCH;
+    mRowHeight = NebulaSettingsLayout::rows(room, NebulaSettingsLayout::leastRow(mTouchRows, dpUnit, room)).mHeight;
+    mRowButton = clamp(mRowHeight - cRowGap - 5.0f, 20.0f, cRowButtonMost);
+    mKnob = clamp(mRowHeight - cRowGap - 5.0f, 20.0f, cKnobSize);
     mValueRight = mRight - 16.0f;
 
     mDim->mSize = Ui::Size(mWidth * 1.5f, mHeight * 1.5f);
@@ -2495,8 +2655,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             getExpanded(joined[1 - at], "SettingsJoinCrumb", args, 2);
             at = 1 - at;
         }
-        setText(mCrumb, joined[at].c_str());
-        measure(mCrumb, 4000.0f, &mCrumbWidth, &height);
+        setLine(mCrumb, mCrumbLine, joined[at].c_str());
     }
     const bool samePage = pShown != nullptr && pShown->page == rView.page && pShown->input == rView.input;
     s32 onPlace = 0;  // the mods on, counted
@@ -2554,7 +2713,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         rRow.mValueWidth = 0.0f;
         rRow.mValueLine.mFullWidth = 0.0f;
         rRow.mValueLine.mWidth = 0.0f;
-        rRow.mValueLine.mCut = false;
+        rRow.mMark->SetVisible(!heading && (rData.flags & NEBULA_SETTINGS_ROW_CHANGED) != 0);
         rRow.mButtonCount = 0;
         rRow.mButtonsVersion++;
         if (hasButtons(&rData)) {
@@ -2675,7 +2834,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         translateLine(mStatusText, pStatusText, false);
     }
     setTextColor(mStatus, statusColor, statusColor);
-    mStatusRoom = -1.0f;  // fitted again where it is placed
+    setLine(mStatus, mStatusLine, mStatusText.c_str());
 
     // The hints: changing (pressing, on a row of buttons; moving a mod), the page's own key, the pages.
     const bool controls = rView.page == rView.controls_page;
@@ -2767,7 +2926,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         }
         return;
     }
-    if (rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_ASK || isSendScreen(rView.status)) {
+    if (rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_ASK || rView.status == NEBULA_SETTINGS_STATUS_LEAVE || isSendScreen(rView.status)) {
         fillLongQuestion(rView, rQuestion);
         return;
     }
@@ -2928,10 +3087,10 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             measure(mQuestionText, 4000.0f, &width, &height);
         }
     }
-    // Still too wide (a word longer than the window): smaller, down to cMinSqueeze of its size, as the long questions.
+    // Still too wide (a word longer than the window): smaller, down to cLeastScale of its size, as the long questions.
     f32 size = cTextSize + 1.0f;
     if (width > room) {
-        size *= clamp(room / width, cMinSqueeze, 1.0f);
+        size *= clamp(room / width, cLeastScale, 1.0f);
         setTextSize(mQuestionText, size);
         measure(mQuestionText, 4000.0f, &width, &height);
         if (width > room) {
@@ -3086,11 +3245,11 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
         measure(mQuestionText, (notice ? cQuestionWidth : cHomeWidth) - 48.0f, &width, &height);
         if (notice) {
             // Notes (a translation, a language pack's, the host's) taller than the screen offers at this menu size: the
-            // text smaller, step by step, down to cMinSqueeze of its size (the menu's floor for any narrowed text),
+            // text smaller, step by step, down to cLeastScale of its size (the menu's floor for any narrowed text),
             // until the window fits between the margins.
             const f32 textRoom = mHeight - cMargin * 2.0f - (cPad * 2.0f + cQuestionMargin + cButtonHeight);
             const f32 fullSize = cTextSize + 1.0f;
-            const f32 smallest = fullSize * cMinSqueeze;
+            const f32 smallest = fullSize * cLeastScale;
             f32 size = fullSize;
             while (height > textRoom && size > smallest) {
                 size = size * 0.92f > smallest ? size * 0.92f : smallest;
@@ -3321,13 +3480,13 @@ void NebulaSettingsScreen::hideQuestionExtras() {
 
 void NebulaSettingsScreen::setOff(Button& rButton, bool off) {
     rButton.mOff = off;
-    setTextColor(rButton.mChip.mText, off ? cDisabled : cButtonText, off ? cDisabled : cButtonText);
+    setTextColor(rButton.mChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
 }
 
 // The benchmark's questions and the send's screens, longer than the others: what is asked, then what it means (what the
 // run does, and the unsaved progress a file in play loses; what a report holds and never holds), or how the send went
 // (why it failed and the error), one under the other, in a window as wide as cLongQuestionWidth and as tall as its text,
-// or in the results window's place when asked from it; the text smaller, down to cMinSqueeze of its size, when the
+// or in the results window's place when asked from it; the text smaller, down to cLeastScale of its size, when the
 // screen is too short for it. The send's question and its failure are paragraphs, a blank line between them, their
 // lines aligned left in a block centred on the window; the others are short, each line centred.
 void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, const Question& rQuestion) {
@@ -3343,6 +3502,10 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
         pParts[1] = "SettingsBenchmarkAbout";
         pParts[2] = "UnsavedLost";
         parts = rView.status_number == 1 ? 3 : 2;
+    } else if (status == NEBULA_SETTINGS_STATUS_LEAVE) {
+        pParts[0] = (rView.status_number & 0xFFFF) == 1 ? rQuestion.mTextOne : rQuestion.mText;
+        parts = rView.long_text != nullptr && rView.long_text[0] != 0 ? 2 : 1;
+        paragraphs = true;
     } else if (status == NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_ASK) {
         pParts[0] = "Diag.Question";
         pParts[1] = "Diag.WhatSent";
@@ -3374,7 +3537,13 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
     u32 used = 0;
     for (s32 i = 0; i < parts + (pDetail != nullptr ? 1 : 0); i++) {
         MR::Text16 part;
-        if (i < parts) {
+        if (status == NEBULA_SETTINGS_STATUS_LEAVE) {
+            if (i == 0) {
+                getNumbered(part, pParts[0], rView.status_number & 0xFFFF);
+            } else {
+                fillLeave(rView, part);
+            }
+        } else if (i < parts) {
             (void)getText(part, pParts[i]);
         } else {
             fromUtf8(part, 0, pDetail);
@@ -3404,7 +3573,7 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
     // The text, the answers under it and the window's margins above, between and below them.
     const f32 around = cQuestionMargin * 3.0f + cButtonHeight;
     const f32 fullSize = cTextSize + 1.0f;
-    const f32 smallest = fullSize * cMinSqueeze;
+    const f32 smallest = fullSize * cLeastScale;
     f32 size = fullSize;
     f32 width = 0.0f;
     f32 height = 0.0f;
@@ -3422,6 +3591,60 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
     mAskHeight = height + around < tallest ? height + around : tallest;
     for (s32 i = 0; i < mChoiceCount; i++) {
         fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+    }
+}
+
+// The leave question's list: each change on its line, its setting with its value before and now, in the played language;
+// under it, when it has more pages than this one, which page it is between the keys that turn it.
+void NebulaSettingsScreen::fillLeave(const NebulaSettingsView& rView, MR::Text16& rText) {
+    rText.room(1)[0] = 0;
+    u32 used = 0;
+    const auto add = [&](const char16_t* pText) {
+        const u32 length = static_cast< u32 >(MR::textLength(pText));
+        char16_t* const pTo = rText.grow(used + 1, used + length + 1);
+        for (u32 i = 0; i <= length; i++) {
+            pTo[used + i] = pText[i];
+        }
+        used += length;
+    };
+    for (const char* pLine = rView.long_text; pLine != nullptr && *pLine != 0;) {
+        const char* const pEnd = strchr(pLine, '\n');
+        const s32 length = pEnd != nullptr ? static_cast< s32 >(pEnd - pLine) : static_cast< s32 >(strlen(pLine));
+        const MR::FormattedName line("%.*s", static_cast< int >(length), pLine);
+        MR::Text16 cells[3];
+        const char* pCell = line.c_str();
+        const s32 words = static_cast< s32 >(strtol(pCell, nullptr, 10));
+        for (s32 c = 0; c < 3; c++) {
+            const char* const pTab = strchr(pCell, '\t');
+            if (pTab == nullptr) {
+                break;
+            }
+            pCell = pTab + 1;
+            const char* const pNext = strchr(pCell, '\t');
+            const MR::FormattedName cell("%.*s", static_cast< int >(pNext != nullptr ? pNext - pCell : static_cast< s32 >(strlen(pCell))), pCell);
+            const bool name = (words & (c == 0 ? NEBULA_SETTINGS_LEAVE_LABEL_NAME : NEBULA_SETTINGS_LEAVE_VALUE_NAME)) != 0;
+            const char* pWords = cell.c_str();
+            while (*pWords == ' ') {
+                pWords++;  // a mod's own option's indent
+            }
+            translateLine(cells[c], pWords, name);
+        }
+        MR::Text16 change;
+        const char16_t* const args[] = {cells[0].c_str(), cells[1].c_str(), cells[2].c_str()};
+        getExpanded(change, "SettingsLeaveChange", args, 3);
+        if (used > 0) {
+            add(u"\n");
+        }
+        add(change.c_str());
+        pLine = pEnd != nullptr ? pEnd + 1 : nullptr;
+    }
+    if (leavePages(rView) > 1) {
+        const MR::FormattedName page("%d / %d", static_cast< int >((rView.status_number >> 16 & 0xFF) + 1), static_cast< int >(leavePages(rView)));
+        MR::Text16 number;
+        fromUtf8(number, 0, page.c_str());
+        add(u"\n\n\u2190   ");
+        add(number.c_str());
+        add(u"   \u2192");
     }
 }
 
@@ -3466,7 +3689,7 @@ void NebulaSettingsScreen::fillHdr(const NebulaSettingsView& rView, const Questi
     setAnchor(mQuestionText, 4);
     const f32 room = mHdrWidth - cQuestionMargin * 2.0f;
     const f32 fullSize = cTextSize + 1.0f;
-    const f32 smallest = fullSize * cMinSqueeze;
+    const f32 smallest = fullSize * cLeastScale;
     f32 size = fullSize;
     for (;;) {
         setTextSize(mQuestionText, size);
@@ -3520,8 +3743,8 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     const f32 titleY = top - cResultsTitleSize * cCapHeight * 0.5f;
     const f32 numberRoom = mResultsNumberWidth + cResultsGap;
     const f32 titleRoom = panelWidth - cQuestionMargin * 2.0f - numberRoom;
-    const f32 squeeze = squeezeOf(mHdrTitleWidth, titleRoom);
-    mHdrTitle->mScale = Vec2f(squeeze, 1.0f);
+    const f32 squeeze = scaleOf(mHdrTitleWidth, titleRoom);
+    mHdrTitle->mScale = uniform(squeeze);
     mHdrTitle->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, textCentre(titleY, cResultsTitleSize), 0.0f);
     mResultsNumber->mTranslate = Vec3f(panelWidth * 0.5f - cQuestionMargin, textCentre(titleY, cResultsNumberSize), 0.0f);
     const f32 textTop = top - cResultsTitleSize * cCapHeight - cHdrGap;
@@ -3532,10 +3755,10 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     const f32 key = mHdrKey.mWidth;
     const f32 gap = key > 0.0f ? cKeyGap * 1.5f : 0.0f;
     const f32 valueRoom = panelWidth - cQuestionMargin * 2.0f - key - gap;
-    const f32 valueSqueeze = squeezeOf(mHdrValueWidth, valueRoom);
+    const f32 valueSqueeze = scaleOf(mHdrValueWidth, valueRoom);
     const f32 line = key + gap + mHdrValueWidth * valueSqueeze;
     placeKeyCap(mHdrKey, -line * 0.5f, valueY);
-    mHdrValue->mScale = Vec2f(valueSqueeze, 1.0f);
+    mHdrValue->mScale = uniform(valueSqueeze);
     mHdrValue->mTranslate = Vec3f(-line * 0.5f + key + gap, textCentre(valueY, cHdrValueSize), 0.0f);
 
     // The slider: a row's, across the window.
@@ -3606,7 +3829,7 @@ void NebulaSettingsScreen::fillResults(const NebulaSettingsView& rView) {
     setOff(mChoices[0], page <= 0);
     setOff(mChoices[1], page + 1 >= pages);
     if (mChoiceCount == 4) {
-        setOff(mChoices[2], (rView.status_number & NEBULA_BENCHMARK_RESULTS_SENT) != 0);
+        setOff(mChoices[2], (rView.status_number & (NEBULA_BENCHMARK_RESULTS_SENT | NEBULA_BENCHMARK_RESULTS_EXPORTED)) != 0);
     }
     readTable(rView.long_text);
     readGraph(rView);
@@ -3875,8 +4098,8 @@ void NebulaSettingsScreen::placeResults(f32 panelWidth, f32 height, f32 answersY
     const f32 titleY = top - cResultsTitleSize * cCapHeight * 0.5f;
     const f32 numberRoom = mResultsNumber->IsVisible() ? mResultsNumberWidth + cResultsGap : 0.0f;
     const f32 titleRoom = panelWidth - cQuestionMargin * 2.0f - numberRoom * 2.0f;
-    const f32 squeeze = squeezeOf(mResultsTitleWidth, titleRoom);
-    mQuestionText->mScale = Vec2f(squeeze, 1.0f);
+    const f32 squeeze = scaleOf(mResultsTitleWidth, titleRoom);
+    mQuestionText->mScale = uniform(squeeze);
     mQuestionText->mTranslate = Vec3f(0.0f, textCentre(titleY, cResultsTitleSize), 0.0f);
     mResultsNumber->mTranslate = Vec3f(panelWidth * 0.5f - cQuestionMargin, textCentre(titleY, cResultsNumberSize), 0.0f);
 
@@ -4190,11 +4413,15 @@ void NebulaSettingsScreen::glideList() {
 void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
     mHoverRow = -1;
     mHoverTab = -1;
+    mHoverTabMore = 0;
     mHoverRowButton = -1;
     mHoverArrow = 0;
     mHoverSlider = false;
     mHoverButton = nullptr;
     mHoverModButton = -1;
+    mBar.mHover = false;
+    mModBars[0].mHover = false;
+    mModBars[1].mHover = false;
     glideList();
     if (mSwipeFrames > 0) {
         mSwipeFrames--;
@@ -4250,6 +4477,16 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
     }
 
     if (mQuestionShown >= 0) {
+        // The leave question's list of changes: the wheel and a click on it turn its pages.
+        if (rView.status == NEBULA_SETTINGS_STATUS_LEAVE && leavePages(rView) > 1) {
+            const s32 notches = NebulaHost::pointerWheel();
+            const bool onList = mTapped && __builtin_fabsf(x) <= mQuestionPanel->mSize.width * 0.5f &&
+                                y <= mQuestionPanel->mSize.height * 0.5f &&
+                                y >= -mQuestionPanel->mSize.height * 0.5f + cQuestionMargin + cButtonHeight + cReach;
+            if (notches != 0 || onList) {
+                NebulaHost::settingsInput(NEBULA_SETTINGS_CHANGE, notches > 0 ? -1 : 1);
+            }
+        }
         // The HDR calibration's window is moved and scaled: the pointer in its own units.
         const bool hdr = rView.status == NEBULA_SETTINGS_STATUS_HDR_CALIBRATION;
         const f32 scale = hdr ? mHdrScale : 1.0f;
@@ -4282,6 +4519,33 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
                 mHoverTab = static_cast< s32 >(i);
             }
         }
+        for (s32 i = 0; i < 2 && rView.locked == 0; i++) {
+            if (mTabMore[i]->IsVisible() && isOnButton(x, y, mTabMoreX[i], mTabY, cTabArrow, cTabHeight, cTabGap)) {
+                mHoverTabMore = i == 0 ? -1 : 1;
+            }
+        }
+        // The scroll bars before what is under them.
+        const bool lists = hasModLists(rView);
+        if (!mScrollDrag && mSliderRow < 0 && !mDragging && !mPressing) {
+            f32 scroll = lists ? mModPageTarget : mScrollTarget;
+            if (readBar(mBar, x, y, (mListTop - mListBottom) - mRowHeight, &scroll)) {
+                mGlide = 0.0f;
+                (lists ? mModPageTarget : mScrollTarget) = scroll;
+                mDraggedAt = static_cast< s32 >(rView.selected);
+                return;
+            }
+            for (s32 l = 0; l < 2 && lists; l++) {
+                scroll = mModFree[l] ? mModFreeScroll[l] : mModScroll[l];
+                if (readBar(mModBars[l], x, y, mModBars[l].mHigh - mRowHeight, &scroll)) {
+                    mModGlide[l] = 0.0f;
+                    mModFree[l] = true;
+                    mModFreeScroll[l] = scroll;
+                    mDragRow = -1;
+                    mModSwipeList = -1;
+                    return;
+                }
+            }
+        }
         for (s32 i = 0; i < FooterNum; i++) {
             if (footerShown(rView, i) && !mFooter[i].mOff &&
                 isOnButton(x, y, mFooter[i].mChip.mX, mFooterY, mFooter[i].mChip.mWidth, cButtonHeight, cButtonGap)) {
@@ -4291,7 +4555,7 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
         if (hasModLists(rView)) {
             readModsPointer(rView, x, y, wheel);
         } else if (x >= mLeft && x <= mRight && y <= mListTop && y >= mListBottom && !mScrollDrag && mSwipeFrames == 0) {
-            const s32 row = static_cast< s32 >((mListTop - y + mScroll) / cRowHeight);
+            const s32 row = static_cast< s32 >((mListTop - y + mScroll) / mRowHeight);
             const NebulaSettingsRow* pData = row >= 0 ? rowAt(rView, static_cast< u32 >(row)) : nullptr;
             if (pData != nullptr && (pData->flags & NEBULA_SETTINGS_ROW_HEADING) == 0) {
                 mHoverRow = row;
@@ -4307,8 +4571,8 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
                         mHoverArrow = i == 0 ? -1 : 1;
                     }
                 }
-                mHoverSlider = rRow.mSliderRight > rRow.mSliderLeft && x >= rRow.mSliderLeft - cKnobSize &&
-                               x <= rRow.mSliderRight + cKnobSize;
+                mHoverSlider = rRow.mSliderRight > rRow.mSliderLeft && x >= rRow.mSliderLeft - mKnob &&
+                               x <= rRow.mSliderRight + mKnob;
             }
         }
     }
@@ -4421,6 +4685,13 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
         NebulaHost::settingsInput(mHoverButton->mAction, 0);
     } else if (mTapped && mHoverTab >= 0 && rView.locked == 0) {
         NebulaHost::settingsInput(NEBULA_SETTINGS_SELECT_PAGE, mHoverTab);
+    } else if (mTapped && mHoverTabMore != 0 && rView.locked == 0) {
+        // The next page that way that does not show.
+        s32 page = static_cast< s32 >(rView.page);
+        while (page + mHoverTabMore >= 0 && page + mHoverTabMore < static_cast< s32 >(rView.page_count) && mTabs[page].mWidth > 0.0f) {
+            page += mHoverTabMore;
+        }
+        NebulaHost::settingsInput(NEBULA_SETTINGS_SELECT_PAGE, page);
     } else if (mPressed && !hasModLists(rView) && mQuestionShown < 0 && x >= mLeft && x <= mRight && y <= mListTop &&
                y >= mListBottom) {
         mPressing = true;
@@ -4533,7 +4804,7 @@ void NebulaSettingsScreen::readModsPointer(const NebulaSettingsView& rView, f32 
     }
     s32 hovered = -1;
     if (overList >= 0 && y <= mClipTop && y >= mClipBottom) {
-        const s32 place = static_cast< s32 >((mModItemsTop - y + mModScroll[overList]) / cModHeight);
+        const s32 place = static_cast< s32 >((mModItemsTop - y + mModScroll[overList]) / mRowHeight);
         for (s32 i = 0; i < static_cast< s32 >(rView.total_rows); i++) {
             if (mItemList[i] == overList && mItemPlace[i] == place) {
                 hovered = i;
@@ -4648,7 +4919,7 @@ void NebulaSettingsScreen::readModsPointer(const NebulaSettingsView& rView, f32 
             mEdgeScrollNs = 0u;
         }
         if (mDropList >= 0) {
-            const s32 place = static_cast< s32 >((mModItemsTop - y + mModScroll[mDropList]) / cModHeight + 0.5f);
+            const s32 place = static_cast< s32 >((mModItemsTop - y + mModScroll[mDropList]) / mRowHeight + 0.5f);
             mDropPlace = place < 0 ? 0 : place > mModCounts[mDropList] ? mModCounts[mDropList] : place;
         }
         if (!mHeld) {
@@ -4726,7 +4997,7 @@ void NebulaSettingsScreen::edgeScroll(s32 list, f32 y) {
     const f32 seconds = mEdgeScrollNs != 0u && now > mEdgeScrollNs ? static_cast< f32 >(now - mEdgeScrollNs) * 1.0e-9f : 0.0f;
     mEdgeScrollNs = now;
     // > 0 toward the top, < 0 toward the bottom: from the middle of the first or last row in sight (0) to the edge (1).
-    const f32 band = cModHeight * 0.5f;
+    const f32 band = mRowHeight * 0.5f;
     f32 depth = 0.0f;
     if (y > mClipTop - band) {
         depth = (y - (mClipTop - band)) / band;
@@ -4737,7 +5008,7 @@ void NebulaSettingsScreen::edgeScroll(s32 list, f32 y) {
     if (depth == 0.0f || seconds <= 0.0f) {
         return;
     }
-    const f32 step = depth * cEdgeScrollRows * cModHeight * (seconds < 0.1f ? seconds : 0.1f);
+    const f32 step = depth * cEdgeScrollRows * mRowHeight * (seconds < 0.1f ? seconds : 0.1f);
     if (!mModFree[list]) {
         mModFree[list] = true;
         mModFreeScroll[list] = mModScroll[list];
@@ -4773,11 +5044,58 @@ void NebulaSettingsScreen::readHomePointer(f32 x, f32 y) {
     }
 }
 
-// The line under the page in the room beside Apply and Back: narrowed down to cMinSqueeze, then cut short with an
-// ellipsis (a mod's long list of conflicts).
-void NebulaSettingsScreen::fitStatus(f32 room) {
-    mStatusRoom = room;
-    mStatusWidth = cutLine(mStatus, mStatusText.c_str(), room);
+// A scroll bar from `top` to `bottom` at `x` for a list scrolled `scroll` of `over`; hidden when the list does not scroll.
+void NebulaSettingsScreen::placeBar(Bar& rBar, f32 x, f32 top, f32 bottom, f32 over, f32 scroll) {
+    using namespace NebulaSettingsLayout;
+    rBar.mShown = over > 0.5f && top - bottom > 8.0f;
+    rBar.mTrack->SetVisible(rBar.mShown);
+    rBar.mThumb->SetVisible(rBar.mShown);
+    if (!rBar.mShown) {
+        rBar.mDrag = false;
+        rBar.mHover = false;
+        return;
+    }
+    rBar.mX = x;
+    rBar.mTop = top;
+    rBar.mHigh = top - bottom;
+    rBar.mOver = over;
+    rBar.mThumbHigh = thumbHeight(rBar.mHigh, rBar.mHigh, over);
+    rBar.mThumbY = thumbMiddle(top, rBar.mHigh, rBar.mThumbHigh, over, scroll);
+    const bool lit = rBar.mHover || rBar.mDrag;
+    const f32 width = lit ? cBarWidth + 2.0f : cBarWidth;
+    paint(rBar.mThumb, lit ? cThumbLit : cThumb, lit ? cThumbLit : cThumb);
+    shape(rBar.mTrack, x, (top + bottom) * 0.5f, width, rBar.mHigh, width * 0.5f);
+    shape(rBar.mThumb, x, rBar.mThumbY, width, rBar.mThumbHigh, width * 0.5f);
+}
+
+// The pointer at (x, y) and a scroll bar: its thumb taken and dragged, the track above or below it pressed for `page`
+// that way. True: the bar has the pointer's press, and *pScroll is where the list goes.
+bool NebulaSettingsScreen::readBar(Bar& rBar, f32 x, f32 y, f32 page, f32* pScroll) {
+    using namespace NebulaSettingsLayout;
+    if (!rBar.mShown) {
+        return false;
+    }
+    if (rBar.mDrag) {
+        if (mHeld) {
+            *pScroll = scrollAt(rBar.mTop, rBar.mHigh, rBar.mThumbHigh, rBar.mOver, y - rBar.mGrab);
+        } else {
+            rBar.mDrag = false;
+        }
+        return true;
+    }
+    rBar.mHover = __builtin_fabsf(x - rBar.mX) <= cBarReach && y <= rBar.mTop && y >= rBar.mTop - rBar.mHigh && !(mTouch && !mHeld);
+    if (!rBar.mHover || !mPressed) {
+        return false;
+    }
+    mPointerMode = true;
+    const f32 from = y - rBar.mThumbY;
+    if (__builtin_fabsf(from) <= rBar.mThumbHigh * 0.5f) {
+        rBar.mDrag = true;
+        rBar.mGrab = from;
+    } else {
+        *pScroll = clamp(*pScroll + (from < 0.0f ? page : -page), 0.0f, rBar.mOver);
+    }
+    return true;
 }
 
 // A button's art `width` x `height` centred on (x, y); it grows and shines while focused (under the pointer, or the
@@ -4817,15 +5135,15 @@ void NebulaSettingsScreen::placeRowBox(RowChip& rPooled, f32 x, f32 y, f32 width
 void NebulaSettingsScreen::placeButton(Button& rButton, f32 x, f32 y, f32 width) {
     Chip& rChip = rButton.mChip;
     placeChip(rChip, x, y, width, cButtonHeight, mHoverButton == &rButton || mFocusButton == &rButton);
-    // Narrowed together when a language runs longer than the button's middle (its rounded ends stay clear).
+    // Its word a little smaller when a language runs longer than the button's middle (its rounded ends stay clear).
     const f32 key = rButton.mKey.mWidth;
     const f32 gap = key > 0.0f ? cKeyGap : 0.0f;
     const f32 wordRoom = width - cButtonHeight - key - gap;
     const f32 word = rButton.mWordWidth;
-    const f32 squeeze = squeezeOf(word, wordRoom);
+    const f32 squeeze = scaleOf(word, wordRoom);
     const f32 total = key + gap + word * squeeze;
     placeKeyCap(rButton.mKey, -total * 0.5f, 0.0f);
-    rChip.mText->mScale = Vec2f(squeeze, 1.0f);
+    rChip.mText->mScale = uniform(squeeze);
     rChip.mText->mTranslate = Vec3f(total * 0.5f - word * squeeze * 0.5f, textCentre(0.0f, cButtonSize), 0.0f);
 }
 
@@ -4931,7 +5249,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         const s32 perRow = (mModButtonCount + lines - 1) / lines;
         bool fits = true;
         for (s32 i = 0; i < mModButtonCount && fits; i++) {
-            fits = mModButtons[i].mText->mSize.width * cMinSqueeze <= modButtonWidth(perRow) - 20.0f;
+            fits = mModButtons[i].mText->mSize.width * cOneLine <= modButtonWidth(perRow) - 20.0f;
         }
         mModButtonsPerRow = perRow;
         if (fits) {
@@ -4944,7 +5262,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     // into the room and a mod's selection the lists; the wheel or a swipe off the lists moves it.
     const f32 buttonsHeight = buttonRows * cButtonHeight + (buttonRows - 1) * cModButtonsGap;
     const NebulaModsPage::Layout page =
-        NebulaModsPage::layout(mListTop - mListBottom, mListTop - frameTop, buttonsHeight, cModHeight * 2.0f + 10.0f, 10.0f);
+        NebulaModsPage::layout(mListTop - mListBottom, mListTop - frameTop, buttonsHeight, mRowHeight * 2.0f + 10.0f, 10.0f);
     mModPageMax = page.over;
     if (page.over > 0.0f && !mPointerMode && !mModPageSwipe) {
         if (pButtons != nullptr && mModButtonsRow == static_cast< s32 >(rView.selected)) {
@@ -4973,9 +5291,9 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
 
     // Each list scrolled to keep the selection in sight: when the keys move it, a row of room past it, or as much of
     // one as the list's height has beside the selection (a list lower than three rows).
-    const f32 spare = (inner - cModHeight) * 0.5f;
+    const f32 spare = (inner - mRowHeight) * 0.5f;
     for (s32 l = 0; l < 2; l++) {
-        const f32 content = mModCounts[l] * cModHeight;
+        const f32 content = mModCounts[l] * mRowHeight;
         const f32 maxScroll = content > inner ? content - inner : 0.0f;
         f32 target = mModScroll[l];
         if (mModFree[l] && !mPointerMode) {
@@ -4985,15 +5303,15 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
             mModFreeScroll[l] = clamp(mModFreeScroll[l], 0.0f, maxScroll);
             target = mModFreeScroll[l];
         } else if (l == selectedList && !mDragging) {
-            const f32 top = selectedPlace * cModHeight;
-            const f32 room = mPointerMode || spare <= 0.0f ? 0.0f : spare < cModHeight ? spare : cModHeight;
+            const f32 top = selectedPlace * mRowHeight;
+            const f32 room = mPointerMode || spare <= 0.0f ? 0.0f : spare < mRowHeight ? spare : mRowHeight;
             target = top - room < target ? top - room : target;
-            target = top + cModHeight + room > target + inner ? top + cModHeight + room - inner : target;
+            target = top + mRowHeight + room > target + inner ? top + mRowHeight + room - inner : target;
         }
         target = clamp(target, 0.0f, maxScroll);
         mModMaxScroll[l] = maxScroll;
         // Under a finger or gliding, the list is where it is taken to; otherwise it eases there.
-        const bool taken = mModFree[l] && ((mModSwipeList == l && mModSwipeLive) || mModGlide[l] != 0.0f);
+        const bool taken = mModFree[l] && ((mModSwipeList == l && mModSwipeLive) || mModGlide[l] != 0.0f || mModBars[l].mDrag);
         mModScroll[l] = mFrame <= 1 || taken ? target : mModScroll[l] + (target - mModScroll[l]) * 0.35f;
     }
 
@@ -5008,7 +5326,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         const s32 row = i;
         const s32 list = mItemList[i];
         f32 x = mModLeft[list];
-        f32 y = mModItemsTop - mItemPlace[i] * cModHeight - cModHeight * 0.5f + mModScroll[list];
+        f32 y = mModItemsTop - mItemPlace[i] * mRowHeight - mRowHeight * 0.5f + mModScroll[list];
         const bool dragged = mDragging && row == mDragRow;
         bool settling = false;
         if (mSettleFrames > 0) {
@@ -5026,7 +5344,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         }
         if (settling) {
             x = mModLeft[mSettleList];
-            y = mModItemsTop - mSettlePlace * cModHeight - cModHeight * 0.5f + mModScroll[mSettleList];
+            y = mModItemsTop - mSettlePlace * mRowHeight - mRowHeight * 0.5f + mModScroll[mSettleList];
         } else if (dragged) {
             x += mPointerX - mDragFromX;
             y = mPointerY;
@@ -5034,7 +5352,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
             y += 2.0f;  // picked up
         }
         rRow.mRoot->mTranslate = Vec3f(x, y, 0.0f);
-        const bool inView = dragged || (y < mModItemsTop + cModHeight && y > mModItemsBottom - cModHeight);
+        const bool inView = dragged || (y < mModItemsTop + mRowHeight && y > mModItemsBottom - mRowHeight);
         rRow.mRoot->SetVisible(inView);
         if (row == static_cast< s32 >(rView.selected)) {
             highlightX = x + mModWidth * 0.5f;
@@ -5043,9 +5361,8 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         if (!inView) {
             continue;  // out of sight: nothing of it is laid out until it scrolls in
         }
-        const f32 room = mModWidth - 28.0f;
-        rRow.mLabel->mScale = Vec2f(fitLine(rRow.mLabel, rRow.mLabelLine, room), 1.0f);
-        rRow.mLabel->mTranslate = Vec3f(14.0f, textCentre(0.0f, cTextSize), 0.0f);
+        placeLine(rRow.mLabel, rRow.mLabelLine, 16.0f, 0.0f, mModWidth - 36.0f, mRowHeight - cRowGap);
+        shape(rRow.mMark, 9.0f, 0.0f, cMarkWidth, mRowHeight - 14.0f, cMarkWidth * 0.5f);
         rRow.mValue->SetVisible(false);
         rRow.mFrame->SetVisible(false);
         rRow.mRule->SetVisible(false);
@@ -5062,7 +5379,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     const bool lifted = held || mDragging;
     mHighlightY = mFrame <= 1 || mDragging ? highlightY : mHighlightY + (highlightY - mHighlightY) * 0.45f;
     paint(mHighlight, cHighlightFill, lifted ? cAccent : cHighlightRing);
-    shape(mHighlight, highlightX, mHighlightY, mModWidth - 8.0f, cModHeight - 2.0f, 9.0f);
+    shape(mHighlight, highlightX, mHighlightY, mModWidth - 8.0f, mRowHeight - 2.0f, 9.0f);
     mHighlight->SetVisible(selectedList >= 0 && mQuestionShown < 0);
     for (s32 i = 0; i < static_cast< s32 >(rView.total_rows); i++) {
         if (mItemList[i] >= 0 && mRows[i].mRoot->IsVisible()) {
@@ -5086,7 +5403,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         const f32 titleRoom = mModWidth - 8.0f;
         const f32 titleWidth = mModTitleWidths[l];
         mModTitles[l]->SetVisible(titleSeen);
-        mModTitles[l]->mScale = Vec2f(squeezeOf(titleWidth, titleRoom), 1.0f);
+        mModTitles[l]->mScale = uniform(scaleOf(titleWidth, titleRoom));
         mModTitles[l]->mTranslate = Vec3f(mModLeft[l] + 4.0f, textCentre(titleY + shift, cHeadingSize), 0.0f);
         const bool none = l == 1 && mModCounts[0] == 0 && mModCounts[1] == 0 && frameSeen;
         mModEmpty[l]->SetVisible(none);
@@ -5105,7 +5422,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     // Where a dragged mod would land.
     mDropLine->SetVisible(mDragging && mDropList >= 0);
     if (mDragging && mDropList >= 0) {
-        const f32 lineY = mModItemsTop - mDropPlace * cModHeight + mModScroll[mDropList];
+        const f32 lineY = mModItemsTop - mDropPlace * mRowHeight + mModScroll[mDropList];
         shape(mDropLine, mModLeft[mDropList] + mModWidth * 0.5f, lineY, mModWidth - 16.0f, 3.0f, 1.5f);
     }
 
@@ -5128,28 +5445,21 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         const f32 x = mLeft + (mModButtonsPerRow - inRow) * (width + cModButtonsGap) * 0.5f + width * 0.5f +
                       (i - row * mModButtonsPerRow) * (width + cModButtonsGap);
         placeChip(rChip, x, modButtonY(i), width, cButtonHeight, focused);
-        setTextColor(rChip.mText, off ? cDisabled : cButtonText, off ? cDisabled : cButtonText);
+        setTextColor(rChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
         const f32 word = rChip.mText->mSize.width;
         const f32 room = width - 20.0f;
-        rChip.mText->mScale = Vec2f(squeezeOf(word, room), 1.0f);
+        rChip.mText->mScale = uniform(scaleOf(word, room));
         rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cButtonSize), 0.0f);
     }
 
-    // No row's own buttons here; the scroll bar only when the page scrolls.
+    // No row's own buttons here; the scroll bars only where something scrolls.
     for (s32 i = 0; i < mRowChipCount; i++) {
         mRowChips[i].mRow = -1;
         mRowChips[i].mChip.mRoot->SetVisible(false);
     }
-    const bool scrolls = page.over > 0.0f;
-    mTrack->SetVisible(scrolls);
-    mThumb->SetVisible(scrolls);
-    if (scrolls) {
-        const f32 trackX = mRight + 12.0f;
-        const f32 roomHeight = mListTop - mListBottom;
-        shape(mTrack, trackX, (mListTop + mListBottom) * 0.5f, 4.0f, roomHeight, 2.0f);
-        const f32 thumbHeight = roomHeight * roomHeight / (roomHeight + page.over);
-        const f32 thumbY = mListTop - thumbHeight * 0.5f - (roomHeight - thumbHeight) * (shift / page.over);
-        shape(mThumb, trackX, thumbY, 4.0f, thumbHeight, 2.0f);
+    placeBar(mBar, mRight + 11.0f, mListTop, mListBottom, page.over, shift);
+    for (s32 l = 0; l < 2; l++) {
+        placeBar(mModBars[l], mModLeft[l] + mModWidth - 8.0f, mClipTop - 2.0f, mClipBottom + 2.0f, frameSeen ? mModMaxScroll[l] : 0.0f, mModScroll[l]);
     }
 }
 
@@ -5255,7 +5565,7 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             const s32 direction = a == 0 ? -1 : 1;
             const bool focused = !asking && ((row == mHoverRow && mHoverArrow == direction) ||
                                              (row == static_cast< s32 >(rView.selected) && mHeldArrow == direction));
-            placeRowBox(rPooled, rRow.mArrowX[a], y, cArrowWidth, cRowButtonHeight, cRowButtonRadius, focused, false);
+            placeRowBox(rPooled, rRow.mArrowX[a], y, cArrowWidth, mRowButton, cRowButtonRadius, focused, false);
             const f32 dx = rPooled.mInkX;
             const f32 dy = cCapLift * cArrowSize + rPooled.mInkY;
             const f32 turn = a == 0 ? 1.0f : -1.0f;
@@ -5266,7 +5576,7 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             RowChip& rPooled = *pKnob;
             const f32 at = static_cast< f32 >(rData.slider_at) / static_cast< f32 >(rData.slider_steps > 0 ? rData.slider_steps : 1);
             const bool focused = !asking && (row == mSliderRow || (row == mHoverRow && mHoverSlider));
-            placeRowBox(rPooled, rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at, y, cKnobSize, cKnobSize, cKnobSize * 0.5f,
+            placeRowBox(rPooled, rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at, y, mKnob, mKnob, mKnob * 0.5f,
                         focused, false);
             // The knob being dragged follows the pointer or the finger at the picture's moment (P-163), on its track.
             if (row == mSliderRow && mHeld &&
@@ -5292,8 +5602,8 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
                                   !mPointerMode) ||
                                  (row == mHoverRow && b == mHoverRowButton);
             const bool off = rRow.mButtons[b].mOff;
-            placeRowBox(rPooled, x, y, width, cRowButtonHeight, cRowButtonRadius, focused && !off, off);
-            setTextColor(rChip.mText, off ? cDisabled : cButtonText, off ? cDisabled : cButtonText);
+            placeRowBox(rPooled, x, y, width, mRowButton, cRowButtonRadius, focused && !off, off);
+            setTextColor(rChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
             rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cRowButtonSize), 0.0f);
             x -= width * 0.5f + cRowButtonGap;
         }
@@ -5307,11 +5617,11 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
     mClipTop = mListTop + 2.0f;
     mClipBottom = mListBottom - 2.0f;
     const f32 listHeight = mListTop - mListBottom;
-    const f32 content = rView.total_rows * cRowHeight;
+    const f32 content = rView.total_rows * mRowHeight;
     const f32 maxScroll = content > listHeight ? content - listHeight : 0.0f;
-    const f32 selectedTop = rView.selected * cRowHeight;
+    const f32 selectedTop = rView.selected * mRowHeight;
     // A row kept on each side of the selection, when the list has room for all three.
-    const f32 room = mPointerMode || listHeight < cRowHeight * 3.0f ? 0.0f : cRowHeight;
+    const f32 room = mPointerMode || listHeight < mRowHeight * 3.0f ? 0.0f : mRowHeight;
     // The list follows a selection that moved, and only one the keys or a controller moved: a row the pointer chose is
     // where the pointer is. The view a pick is sent from still shows the selection before it: no move, nothing followed.
     const bool selectionMoved =
@@ -5323,14 +5633,14 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         if (selectedTop - room < mScrollTarget) {
             mScrollTarget = selectedTop - room;
         }
-        if (selectedTop + cRowHeight + room > mScrollTarget + listHeight) {
-            mScrollTarget = selectedTop + cRowHeight + room - listHeight;
+        if (selectedTop + mRowHeight + room > mScrollTarget + listHeight) {
+            mScrollTarget = selectedTop + mRowHeight + room - listHeight;
         }
     }
     mMaxScroll = maxScroll;
     mScrollTarget = clamp(mScrollTarget, 0.0f, maxScroll);
     // Under the pointer or gliding, the list is where it is taken to; moved by the keys or the wheel, it eases there.
-    mScroll = mFrame <= 1 || mScrollDrag || mGlide != 0.0f ? mScrollTarget : mScroll + (mScrollTarget - mScroll) * 0.35f;
+    mScroll = mFrame <= 1 || mScrollDrag || mBar.mDrag || mGlide != 0.0f ? mScrollTarget : mScroll + (mScrollTarget - mScroll) * 0.35f;
     // A list the pointer or the finger drags follows it at the picture's moment (P-163): the pointer at `base` puts the
     // list at its top, and the list is held to its ends.
     mList->mpMove = nullptr;
@@ -5345,28 +5655,26 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         const NebulaSettingsRow& rData = rView.rows[i];
         const bool heading = (rData.flags & NEBULA_SETTINGS_ROW_HEADING) != 0;
         const s32 row = i;
-        const f32 y = mListTop - row * cRowHeight - cRowHeight * 0.5f + mScroll;
+        const f32 y = mListTop - row * mRowHeight - mRowHeight * 0.5f + mScroll;
         rRow.mRoot->mTranslate = Vec3f(0.0f, y, 0.0f);
-        const bool inView = mFitAll || (y < mListTop + cRowHeight && y > mListBottom - cRowHeight);
+        const bool inView = mFitAll || (y < mListTop + mRowHeight && y > mListBottom - mRowHeight);
         rRow.mRoot->SetVisible(inView);
         if (!inView) {
             continue;  // out of sight: nothing of it is laid out until it scrolls in
         }
         const f32 labelX = mLeft + (rRow.mIndented ? 30.0f : heading ? 2.0f : 16.0f);
-        rRow.mLabel->mScale = Vec2f(1.0f, 1.0f);
-        rRow.mLabel->mTranslate = Vec3f(labelX, textCentre(heading ? -2.0f : 0.0f, heading ? cHeadingSize : cTextSize), 0.0f);
+        const f32 high = mRowHeight - cRowGap;  // a text's, on two lines
         rRow.mArrows = false;
         rRow.mSliderLeft = 0.0f;
         rRow.mSliderRight = 0.0f;
         rRow.mSliderTrack->SetVisible(false);
         rRow.mSliderFill->SetVisible(false);
         if (heading) {
-            // A line wider than the page (a screen's sentence, a long name) narrowed to it, never past its right edge
+            // A line wider than the page (a screen's sentence, a long name) on two lines, never past its right edge
             // (MODQA-069); its rule after it where room is left.
             const f32 room = mRight - labelX - 4.0f;
-            const f32 squeeze = fitLine(rRow.mLabel, rRow.mLabelLine, room);
-            rRow.mLabel->mScale = Vec2f(squeeze, 1.0f);
-            const f32 start = labelX + rRow.mLabelLine.mWidth * squeeze + 10.0f;
+            placeLine(rRow.mLabel, rRow.mLabelLine, labelX, -2.0f, room, high);
+            const f32 start = labelX + rRow.mLabelLine.mWidth + 10.0f;
             shape(rRow.mRule, (start + mRight) * 0.5f, -2.0f, mRight > start ? mRight - start : 0.0f, 2.0f, 1.0f);
             continue;
         }
@@ -5377,9 +5685,9 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         // The others' ring in their fill: their whole box shows (the ring's colour is near the window's).
         const u32 fill = selected ? cHighlightFill : fixed ? cFrameFixed : cFrameFill;
         paint(rRow.mFrame, fill, selected ? cHighlightRing : fill);
-        shape(rRow.mFrame, (mLeft + mRight) * 0.5f, 0.0f, mRight - mLeft, cRowHeight - cRowGap, 12.0f);
+        shape(rRow.mFrame, (mLeft + mRight) * 0.5f, 0.0f, mRight - mLeft, mRowHeight - cRowGap, 12.0f);
         // A setting's arrows around its value, or its slider with its value after it, at the row's end in the same
-        // place on every row; the label narrowed to the room left.
+        // place on every row; the label in the room left.
         const f32 end = mRight - 6.0f;
         const f32 box = clamp((mRight - mLeft) * 0.3f, cValueMin, cValueMax);
         const f32 start = end - cArrowWidth * 2.0f - cRowButtonGap * 2.0f - box;
@@ -5388,13 +5696,10 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
             rRow.mArrows = true;
             rRow.mArrowX[0] = start + cArrowWidth * 0.5f;
             rRow.mArrowX[1] = end - cArrowWidth * 0.5f;
-            const f32 room = box - 12.0f;
-            rRow.mValue->mScale = Vec2f(fitLine(rRow.mValue, rRow.mValueLine, room), 1.0f);
-            rRow.mValue->mTranslate =
-                Vec3f(end - cArrowWidth - cRowButtonGap - box * 0.5f, textCentre(cEdgeDrop * 0.5f, cTextSize), 0.0f);
+            placeLine(rRow.mValue, rRow.mValueLine, end - cArrowWidth - cRowButtonGap - box * 0.5f, cEdgeDrop * 0.5f, box - 6.0f, high);
             labelRoom = start - labelX - 12.0f;
         } else if (hasSlider(rData)) {
-            rRow.mSliderLeft = start + cKnobSize * 0.5f;
+            rRow.mSliderLeft = start + mKnob * 0.5f;
             rRow.mSliderRight = mValueRight - cSliderValue - 12.0f;
             const f32 at = static_cast< f32 >(rData.slider_at) / static_cast< f32 >(rData.slider_steps);
             const f32 knob = rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at;
@@ -5405,22 +5710,19 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
             shape(rRow.mSliderFill, (trackLeft + knob) * 0.5f, cEdgeDrop * 0.5f, knob - trackLeft, cSliderHeight, cSliderHeight * 0.5f);
             rRow.mSliderTrack->SetVisible(true);
             rRow.mSliderFill->SetVisible(true);
-            rRow.mValue->mScale = Vec2f(fitLine(rRow.mValue, rRow.mValueLine, cSliderValue), 1.0f);
-            rRow.mValue->mTranslate = Vec3f(mValueRight, textCentre(cEdgeDrop * 0.5f, cTextSize), 0.0f);
+            placeLine(rRow.mValue, rRow.mValueLine, mValueRight, cEdgeDrop * 0.5f, cSliderValue, high);
             labelRoom = start - labelX - 12.0f;
         } else {
-            // A value too long for the room its label leaves is narrowed to fit. A label too long for the row even beside
-            // its value at the narrowest (a mod's long refusal, MODQA-012) is narrowed, then cut, so that it ends before
-            // the value, which keeps up to a value box's width; nothing runs past the row. The focused row's whole text
-            // is its help line.
+            // A label and a value too long to stand side by side share the row: the value takes what it needs up to a
+            // little over half, the label the rest, each on two lines where it must.
             const f32 rowRoom = mValueRight - labelX - 24.0f;
             const f32 valueFull = rRow.mValueLine.mFullWidth;
-            if (rRow.mLabelWidth + valueFull * cMinSqueeze > rowRoom) {
-                labelRoom = rowRoom - (valueFull > 0.0f ? (valueFull * cMinSqueeze < box ? valueFull * cMinSqueeze : box) + 24.0f : 0.0f);
+            if (rRow.mLabelWidth + valueFull > rowRoom) {
+                const f32 most = rowRoom * 0.55f;
+                labelRoom = rowRoom - (valueFull < most ? valueFull : most);
             }
             const f32 room = rowRoom - (rRow.mLabelWidth < labelRoom ? rRow.mLabelWidth : labelRoom);
-            rRow.mValue->mScale = Vec2f(fitLine(rRow.mValue, rRow.mValueLine, room), 1.0f);
-            rRow.mValue->mTranslate = Vec3f(mValueRight, textCentre(0.0f, cTextSize), 0.0f);
+            placeLine(rRow.mValue, rRow.mValueLine, mValueRight, 0.0f, room, high);
             // The row's own buttons (placeRowButtons, from mRight - 8): the label ends before them.
             f32 span = 0.0f;
             for (s32 b = 0; b < rRow.mButtonCount; b++) {
@@ -5428,23 +5730,15 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
             }
             labelRoom = NebulaRowButtons::labelRoom(labelX, mRight - 8.0f, span, labelRoom);
         }
-        rRow.mLabel->mScale = Vec2f(fitLine(rRow.mLabel, rRow.mLabelLine, labelRoom), 1.0f);
+        placeLine(rRow.mLabel, rRow.mLabelLine, labelX, 0.0f, labelRoom, high);
+        shape(rRow.mMark, mLeft + 8.0f, 0.0f, cMarkWidth, mRowHeight - 14.0f, cMarkWidth * 0.5f);
     }
 
     placeRowButtons(rView);
     mHighlight->SetVisible(false);
 
     // The scroll bar, when the page is longer than the list.
-    const bool scrolls = maxScroll > 0.5f;
-    mTrack->SetVisible(scrolls);
-    mThumb->SetVisible(scrolls);
-    if (scrolls) {
-        const f32 trackX = mRight + 12.0f;
-        shape(mTrack, trackX, (mListTop + mListBottom) * 0.5f, 4.0f, listHeight, 2.0f);
-        const f32 thumbHeight = listHeight * listHeight / content;
-        const f32 thumbY = mListTop - thumbHeight * 0.5f - (listHeight - thumbHeight) * (mScroll / maxScroll);
-        shape(mThumb, trackX, thumbY, 4.0f, thumbHeight, 2.0f);
-    }
+    placeBar(mBar, mRight + 11.0f, mListTop, mListBottom, maxScroll, mScroll);
 }
 
 // Where each piece is this frame: the drop, the pages' buttons, the rows or the MODS page's lists, the footer, the
@@ -5465,33 +5759,51 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
     mPage->SetVisible(!arranging && rView.status != NEBULA_SETTINGS_STATUS_HDR_CALIBRATION);
     mTitle->mTranslate = Vec3f(mLeft + 2.0f, textCentre(mTitleY, cTitleSize), 0.0f);
 
-    // The pages' buttons share the window's width; a word too long for its button is narrowed, then cut, to fit.
-    // A screen of its own shows where it is in their place instead.
+    // The pages' buttons, each as wide as its word needs and an even share of the room left; where they do not all fit,
+    // the ones around the open page and an arrow at an end that has more. A screen of its own shows where it is in their
+    // place instead.
     const bool crumbed = rView.crumb_count > 0;
     mCrumb->SetVisible(crumbed);
     if (crumbed) {
-        mCrumb->mScale = Vec2f(squeezeOf(mCrumbWidth, mRight - mLeft - 4.0f), 1.0f);
-        mCrumb->mTranslate = Vec3f(mLeft + 2.0f, textCentre(mTabY, cTabSize), 0.0f);
+        placeLine(mCrumb, mCrumbLine, mLeft + 2.0f, mTabY, mRight - mLeft - 4.0f, cTabHeight);
     }
     const s32 pages = static_cast< s32 >(rView.page_count);
-    const f32 tabWidth = pages > 0 ? (mRight - mLeft - cTabGap * (pages - 1)) / pages : 0.0f;
+    f32* const pNeeds = mTabNeeds.room(static_cast< u32 >(pages) + 1);
+    for (s32 i = 0; i < pages; i++) {
+        pNeeds[i] = mTabLines[i].mFullWidth + cTabEnds;
+    }
+    const NebulaSettingsLayout::Tabs shownTabs =
+        NebulaSettingsLayout::tabs(pNeeds, pages, static_cast< s32 >(rView.page), mRight - mLeft, cTabGap, cTabArrow);
+    const bool more[2] = {!crumbed && shownTabs.mFirst > 0, !crumbed && shownTabs.mLast < pages};
+    for (s32 i = 0; i < 2; i++) {
+        mTabMore[i]->SetVisible(more[i]);
+        mTabMoreX[i] = i == 0 ? mLeft + cTabArrow * 0.5f - 3.0f : mRight - cTabArrow * 0.5f + 3.0f;
+        mTabMore[i]->mTranslate = Vec3f(mTabMoreX[i], mTabY, 0.0f);
+    }
+    f32 tabLeft = mLeft + (more[0] ? cTabArrow : 0.0f);
     for (s32 i = 0; i < pages; i++) {
         Chip& rTab = mTabs[i];
-        rTab.mRoot->SetVisible(!crumbed);
+        const bool shown = !crumbed && i >= shownTabs.mFirst && i < shownTabs.mLast;
+        rTab.mRoot->SetVisible(shown);
+        if (!shown) {
+            rTab.mWidth = 0.0f;
+            rTab.mX = -100000.0f;  // under no pointer
+            continue;
+        }
+        const f32 tabWidth = pNeeds[i] + shownTabs.mExtra;
         const bool active = i == static_cast< s32 >(rView.page);
         rTab.mFocusLevel += ((active ? 1.0f : i == mHoverTab ? 0.6f : 0.0f) - rTab.mFocusLevel) * 0.35f;
-        rTab.mX = mLeft + tabWidth * 0.5f + i * (tabWidth + cTabGap);
+        rTab.mX = tabLeft + tabWidth * 0.5f;
+        tabLeft += tabWidth + cTabGap;
         rTab.mWidth = tabWidth;
         rTab.mHeight = cTabHeight;
         shapeChip(rTab, tabWidth, cTabHeight);
-        const f32 grow = 1.0f + 0.05f * rTab.mFocusLevel;
+        const f32 grow = 1.0f + 0.03f * rTab.mFocusLevel;
         rTab.mRoot->mTranslate = Vec3f(rTab.mX, mTabY, 0.0f);
         rTab.mRoot->mScale = Vec2f(grow, grow);
         rTab.mLayers[LayerShine]->SetVisible(rTab.mFocusLevel > 0.02f);
         rTab.mLayers[LayerShine]->SetAlpha(rTab.mFocusLevel * 0.7f);
-        const f32 room = tabWidth - 22.0f;
-        rTab.mText->mScale = Vec2f(fitLine(rTab.mText, mTabLines[i], room), 1.0f);
-        rTab.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cTabSize), 0.0f);
+        placeLine(rTab.mText, mTabLines[i], 0.0f, 0.0f, tabWidth - cTabEnds + 1.0f, cTabHeight);
         setTextColor(rTab.mText, active ? cAccent : cButtonText, active ? cAccent : cButtonText);
     }
 
@@ -5504,8 +5816,8 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         placeRows(rView);
     }
 
-    // The footer: Apply and Back for the pointer on the right; the line under the page and the hints in the room left,
-    // narrowed when a language runs long.
+    // Under the list its line, the window's width and two lines at most; under that the hints on the left, and Apply and
+    // Back for the pointer on the right.
     f32 buttonWidths[FooterNum];
     f32 buttonsWidth = 0.0f;
     s32 footerCount = 0;
@@ -5530,39 +5842,24 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         placeButton(mFooter[i], x - buttonWidths[i] * 0.5f, mFooterY, buttonWidths[i]);
         x -= buttonWidths[i] + cButtonGap;
     }
-    const f32 textRoom = mRight - mLeft - buttonsWidth - 20.0f;
-    if (mStatusRoom != textRoom) {
-        fitStatus(textRoom);
-    }
-    const f32 statusScale = squeezeOf(mStatusWidth, textRoom);
-    mStatus->mScale = Vec2f(statusScale, 1.0f);
-    mStatus->mTranslate = Vec3f(mLeft + 2.0f, textCentre(mStatusY, cFooterSize), 0.0f);
-    // The hints' keys keep their size; their words and the room between them narrow when a language runs long. A hint
-    // with neither key nor word (none for the row, or touch) takes no room.
-    f32 keysWidth = 0.0f;
-    f32 wordsWidth = 0.0f;
-    s32 placed = 0;
-    for (s32 i = 0; i < cHintsMax; i++) {
-        if (mHints[i].mKey.mWidth <= 0.0f && mHints[i].mWordWidth <= 0.0f) {
-            continue;
-        }
-        keysWidth += mHints[i].mKey.mWidth;
-        wordsWidth += cKeyGap + mHints[i].mWordWidth + (placed > 0 ? cHintGap : 0.0f);
-        placed++;
-    }
-    const f32 wordsRoom = textRoom - keysWidth;
-    const f32 hintScale = squeezeOf(wordsWidth, wordsRoom);
+    placeLine(mStatus, mStatusLine, mLeft + 2.0f, mStatusY, mRight - mLeft - 4.0f, NebulaSettingsLayout::cStatusHeight);
+    // The hints in the order they matter; one the room does not hold whole is left out, and those after it. A hint with
+    // neither key nor word (none for the row, or touch) takes no room.
+    const f32 hintsEnd = mRight - buttonsWidth - 14.0f;
     x = mLeft + 2.0f;
+    bool room = true;
     for (s32 i = 0; i < cHintsMax; i++) {
         Hint& rHint = mHints[i];
-        if (rHint.mKey.mWidth <= 0.0f && rHint.mWordWidth <= 0.0f) {
+        const f32 width = rHint.mKey.mWidth + cKeyGap + rHint.mWordWidth;
+        const bool any = rHint.mKey.mWidth > 0.0f || rHint.mWordWidth > 0.0f;
+        room = room && (!any || x + width <= hintsEnd);
+        rHint.mGroup->SetVisible(any && room);
+        if (!any || !room) {
             continue;
         }
-        rHint.mWord->mScale = Vec2f(hintScale, 1.0f);
-        placeKeyCap(rHint.mKey, x, mHintsY);
-        x += rHint.mKey.mWidth + cKeyGap * hintScale;
-        rHint.mWord->mTranslate = Vec3f(x, textCentre(mHintsY, cFooterSize), 0.0f);
-        x += (rHint.mWordWidth + cHintGap) * hintScale;
+        placeKeyCap(rHint.mKey, x, mFooterY);
+        rHint.mWord->mTranslate = Vec3f(x + rHint.mKey.mWidth + cKeyGap, textCentre(mFooterY, cFooterSize), 0.0f);
+        x += width + cHintGap;
     }
 
     // The question, centred on the window, its answers along its foot; Pair Joy-Con's picture over its text.
@@ -5589,7 +5886,19 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         const f32 tallest = mPanelHeight - cLicenseInset * 2.0f;
         const f32 askWidth = mAskWidth > widest ? widest : mAskWidth;
         const f32 askHeight = mAskHeight > tallest ? tallest : mAskHeight;
-        const f32 panelWidth = hdr ? mHdrWidth : license || inResults ? widest : askWidth > 0.0f ? askWidth : cQuestionWidth;
+        // As wide as its answers need, each word whole.
+        f32 needs[ChoiceNum];
+        const f32 answersRoom = cQuestionMargin * 2.0f + cButtonGap * static_cast< f32 >(mChoiceCount > 0 ? mChoiceCount - 1 : 0);
+        f32 answersWidth = answersRoom;
+        for (s32 i = 0; i < mChoiceCount; i++) {
+            const f32 key = mChoices[i].mKey.mWidth;
+            needs[i] = cButtonHeight + key + (key > 0.0f ? cKeyGap : 0.0f) + mChoices[i].mWordWidth + 2.0f;
+            answersWidth += needs[i];
+        }
+        f32 panelWidth = hdr ? mHdrWidth : license || inResults ? widest : askWidth > 0.0f ? askWidth : cQuestionWidth;
+        if (!hdr && panelWidth < answersWidth) {
+            panelWidth = answersWidth < widest ? answersWidth : widest;
+        }
         const f32 resultsHeight = panelWidth * cResultsMostHigh < tallest ? panelWidth * cResultsMostHigh : tallest;
         const f32 height = hdr                   ? mHdrHeight
                            : joycon              ? cQuestionMargin * 2.0f + gap * 2.0f + picture + mQuestionInk + cButtonHeight
@@ -5648,9 +5957,12 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
             shape(mProgressTrack, 0.0f, barY, barWidth, cSliderHeight, cSliderHeight * 0.5f);
             shape(mProgressFill, -barWidth * 0.5f + fill * 0.5f, barY, fill, cSliderHeight, cSliderHeight * 0.5f);
         }
-        const f32 width = (panelWidth - cQuestionMargin * 2.0f - cButtonGap * (mChoiceCount - 1)) / (mChoiceCount > 0 ? mChoiceCount : 1);
+        f32 widths[ChoiceNum];
+        (void)NebulaSettingsLayout::share(needs, mChoiceCount, panelWidth - answersRoom, widths);
+        f32 left = -panelWidth * 0.5f + cQuestionMargin;
         for (s32 i = 0; i < mChoiceCount; i++) {
-            placeButton(mChoices[i], -panelWidth * 0.5f + cQuestionMargin + width * 0.5f + i * (width + cButtonGap), answersY, width);
+            placeButton(mChoices[i], left + widths[i] * 0.5f, answersY, widths[i]);
+            left += widths[i] + cButtonGap;
         }
     }
 }
@@ -5968,7 +6280,9 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     readScreen(&width, &height);
     if (__builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_MENU_TEXT_SIZE)) != mTextSizeChosen ||
-        static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_WINDOW_WIDTH_DP)) != mWindowDp) {
+        static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_WINDOW_WIDTH_DP)) != mWindowDp ||
+        (!mHome && rView.open && (rView.input == NEBULA_SETTINGS_INPUT_TOUCH) != mTouchRows)) {
+        mShown.input = rView.input;
         arrange();
         if (mHome) {
             mHomeView = -1;  // its text measured again for the new screen (fillLauncher fits a notice to it)
@@ -6241,11 +6555,12 @@ namespace NebulaSettingsMenu {
 
 // ---- The benchmark's run panel -------------------------------------------------------------------------------------
 // While a run measures (NebulaHostServices::benchmark_state), a small window at the screen's top left: the stage and the
-// frame rate, the step and what it measures, the whole run's progress, and how to stop it. The host takes the stop
-// (Escape, a controller's B, Android's back); the panel says which.
+// frame rate, the step and what it measures, the whole run's progress, the last moments' frame times and where a frame's
+// time goes on the processor and on the graphics card, and how to stop it. The host takes the stop (Escape, a
+// controller's B, Android's back); the panel says which.
 
 namespace {
-    const f32 cRunWidth = 320.0f;
+    const f32 cRunWidth = 344.0f;
     const f32 cRunPad = 16.0f;
     const f32 cRunTitleSize = 17.0f;
     const f32 cRunLineSize = 13.0f;
@@ -6257,6 +6572,46 @@ namespace {
     const f32 cRunFollow = 0.2f;    // the bar moves this share of the way to the run's progress each frame
     const u32 cRunTrack = NEBULA_RGBA(0xCB, 0xD6, 0xEB, 0xFF);
     const u32 cRunFill = 0x6FA6EAFF;
+    const f32 cRunSmallSize = 10.5f;  // the graph's words
+    const f32 cRunPlotHeight = 34.0f;
+    const f32 cRunGraphGap = 5.0f;    // the graph's words to what they name
+    const f32 cRunPartHeight = 17.0f;  // a part's word and its bar under it
+    const f32 cRunPartBar = 3.5f;
+    const f32 cRunListGap = 16.0f;    // the processor's list to the graphics card's
+    const s32 cRunTimesEvery = 15;    // the times' words a quarter of a second apart, so that they can be read
+
+    // The panel's line and bars (NebulaRunGraph.hpp), drawn in its place among the panel's panes.
+    class RunGraphPane : public Pane {
+    public:
+        explicit RunGraphPane(Ui::Layout& rLayout) : Pane(rLayout) {}
+
+        virtual void DrawSelf(const Ui::DrawInfo& rInfo) override {
+            const u32 count = mQuads.count() * 4;
+            if (count == 0) {
+                return;
+            }
+            LoadMtx(rInfo);
+            SiteMaterial material;
+            material.init(NEBULA_SHADER_VERTEX_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+            material.constants[0] = 0.0f;
+            TypedDraw site = TypedDraw::eyeSpace(material, Ui::detail::GetDrawMtx());
+            VertexPC* const pTo = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, count);
+            if (pTo == nullptr) {
+                return;
+            }
+            const NebulaRunGraph::Corner* const pFrom = mQuads.corners();
+            for (u32 i = 0; i < count; i++) {
+                const u32 color = pFrom[i].color;
+                pTo[i].x = pFrom[i].x;
+                pTo[i].y = pFrom[i].y;
+                pTo[i].z = 0.0f;
+                pTo[i].color = Rgba8(static_cast< u8 >(color >> 24), static_cast< u8 >(color >> 16), static_cast< u8 >(color >> 8),
+                                     static_cast< u8 >((color & 0xFF) * mGlbAlpha / 255));
+            }
+        }
+
+        NebulaRunGraph::Quads mQuads;
+    };
 };  // namespace
 
 class NebulaBenchmarkScreen : public LayoutActor {
@@ -6265,7 +6620,14 @@ public:
         : LayoutActor("NebulaBenchmark", true), mBuilt(false), mRoot(nullptr), mWindow(nullptr), mShadow(nullptr),
           mPanel(nullptr), mName(nullptr), mRate(nullptr), mStep(nullptr), mPart(nullptr), mTrack(nullptr), mFill(nullptr),
           mStop(nullptr), mWidth(0.0f), mHeight(0.0f), mBarY(0.0f), mBarWidth(0.0f), mShown(0.0f), mFrame(0),
-          mScreenWidth(0.0f), mScreenHeight(0.0f), mStopRow(0.0f), mHave(false) {
+          mScreenWidth(0.0f), mScreenHeight(0.0f), mStopRow(0.0f), mHave(false), mGraph(nullptr), mTimeName(nullptr),
+          mTimeValue(nullptr), mBudgetName(nullptr), mTimesAge(0) {
+        memset(mListNames, 0, sizeof(mListNames));
+        memset(mPartNames, 0, sizeof(mPartNames));
+        memset(mPartValues, 0, sizeof(mPartValues));
+        memset(mBars, 0, sizeof(mBars));
+        memset(&mPlot, 0, sizeof(mPlot));
+        memset(mPartBars, 0, sizeof(mPartBars));
         mKits.mText = &mTextKit;
         mKits.mWindow = &mWindowKit;
         mKits.mButton = nullptr;
@@ -6323,7 +6685,13 @@ public:
             mLast = *pState;
             mHave = true;
             fill();
+            mTimesAge = 0;
         }
+        if (mTimesAge-- <= 0) {
+            mTimesAge = cRunTimesEvery;
+            fillTimes(*pState);
+        }
+        drawTimes(*pState);
         const f32 target = clamp(static_cast< f32 >(pState->progress) / 10000.0f, 0.0f, 1.0f);
         if (target > mShown) {
             mShown += (target - mShown) * cRunFollow;
@@ -6372,6 +6740,39 @@ private:
         mTrack = makeWindow(mKits, mWindow, "BrTrack");
         mFill = makeWindow(mKits, mWindow, "BrFill");
         mStop = makeText(mKits, mWindow, "BrStop", 48);
+        mGraph = mWindow->GetLayout()->NewPane< RunGraphPane >();
+        mGraph->SetName("BrGraph");
+        mGraph->mBasePosition = 4;
+        mWindow->AppendChild(mGraph);
+        mTimeName = makeText(mKits, mWindow, "BrTime", 48);
+        mTimeValue = makeText(mKits, mWindow, "BrTimeMs", 24);
+        mBudgetName = makeText(mKits, mWindow, "BrBudget", 24);
+        bool parts = mTimeName != nullptr && mTimeValue != nullptr && mBudgetName != nullptr;
+        for (u32 i = 0; i < 2; i++) {
+            const MR::FormattedName name("BrList%u", i);
+            mListNames[i] = makeText(mKits, mWindow, name.c_str(), 48);
+            parts = parts && mListNames[i] != nullptr;
+        }
+        for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
+            const MR::FormattedName name("BrPartN%u", i);
+            const MR::FormattedName value("BrPartV%u", i);
+            mPartNames[i] = makeText(mKits, mWindow, name.c_str(), 48);
+            mPartValues[i] = makeText(mKits, mWindow, value.c_str(), 24);
+            parts = parts && mPartNames[i] != nullptr && mPartValues[i] != nullptr;
+        }
+        if (!parts) {
+            return false;
+        }
+        setTextStyle(mTimeName, cRunSmallSize, cSubText, cSubText, 3);
+        setTextStyle(mTimeValue, cRunSmallSize, cText, cText, 5);
+        setTextStyle(mBudgetName, cRunSmallSize, cSubText, cSubText, 5);
+        for (u32 i = 0; i < 2; i++) {
+            setTextStyle(mListNames[i], cRunSmallSize, cText, cText, 3);
+        }
+        for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
+            setTextStyle(mPartNames[i], cRunSmallSize, cSubText, cSubText, 3);
+            setTextStyle(mPartValues[i], cRunSmallSize, cText, cText, 5);
+        }
         if (mName == nullptr || mRate == nullptr || mStep == nullptr || mPart == nullptr || mTrack == nullptr ||
             mFill == nullptr || mStop == nullptr || !makeKeyCap(mKits, mWindow, &mKey, "BrKey", cRunLineSize)) {
             return false;
@@ -6428,7 +6829,7 @@ private:
         }
         const f32 nameRoom = inner - (rateWidth > 0.0f ? rateWidth + cRunSideGap : 0.0f);
         const f32 nameWidth = cutLine(mName, text.c_str(), nameRoom);
-        mName->mScale = Vec2f(squeezeOf(nameWidth, nameRoom), 1.0f);
+        mName->mScale = uniform(scaleOf(nameWidth, nameRoom));
 
         // The step and what it measures.
         const MR::FormattedName stepLine("STEP %u OF %u", static_cast< unsigned >(rState.step), static_cast< unsigned >(rState.steps));
@@ -6439,7 +6840,7 @@ private:
         translateLine(text, NebulaRunParts::name(rState.part), false);
         const f32 partRoom = inner - stepWidth - cRunSideGap;
         const f32 partWidth = cutLine(mPart, text.c_str(), partRoom);
-        mPart->mScale = Vec2f(squeezeOf(partWidth, partRoom), 1.0f);
+        mPart->mScale = uniform(scaleOf(partWidth, partRoom));
 
         // How to stop it: the key and Stop; on a touch screen, Back in words; once stopped, Stopping.
         const bool touch = rState.input == NEBULA_SETTINGS_INPUT_TOUCH;
@@ -6448,7 +6849,7 @@ private:
         translateLine(text, rState.stopping != 0 ? "STOPPING" : touch ? "PRESS BACK TO STOP" : "STOP", false);
         const f32 stopRoom = inner - (key ? mKey.mWidth + cRunKeyGap : 0.0f);
         const f32 stopWidth = cutLine(mStop, text.c_str(), stopRoom);
-        mStop->mScale = Vec2f(squeezeOf(stopWidth, stopRoom), 1.0f);
+        mStop->mScale = uniform(scaleOf(stopWidth, stopRoom));
 
         // Top to bottom by what is drawn: the stage's capitals, the step's, the bar, the stop's row (as tall as its
         // controller badge, its keyboard key, or its capitals when it is words alone). Stopping keeps the row's height,
@@ -6463,7 +6864,11 @@ private:
             mStopRow = lineCaps;
         }
         const f32 keyRow = mStopRow;
-        mHeight = cRunPad + titleCaps + cRunRowGap + lineCaps + cRunRowGap + cRunBarHeight + cRunRowGap + keyRow + cRunPad;
+        const f32 smallCaps = cRunSmallSize * cCapHeight;
+        const f32 graphHigh = smallCaps + cRunGraphGap + cRunPlotHeight + cRunRowGap + smallCaps + cRunGraphGap +
+                              cRunPartHeight * static_cast< f32 >(NebulaRunGraph::cRows);
+        mHeight = cRunPad + titleCaps + cRunRowGap + lineCaps + cRunRowGap + cRunBarHeight + cRunRowGap + graphHigh + cRunRowGap + keyRow +
+                  cRunPad;
         mShadow->mSize = Ui::Size(mWidth, mHeight);
         mPanel->mSize = Ui::Size(mWidth, mHeight);
         mShadow->mTranslate = Vec3f(4.0f, -4.0f, 0.0f);
@@ -6477,13 +6882,108 @@ private:
         mBarY = y;
         mBarWidth = inner;
         shape(mTrack, 0.0f, mBarY, mBarWidth, cRunBarHeight, cRunBarHeight * 0.5f);
-        y -= cRunBarHeight * 0.5f + cRunRowGap + keyRow * 0.5f;
+        y -= cRunBarHeight * 0.5f + cRunRowGap;
+        placeTimes(left, right, y);
+        y -= graphHigh + cRunRowGap + keyRow * 0.5f;
         if (key) {
             placeKeyCap(mKey, left, y);
         }
         mStop->mTranslate = Vec3f(left + (key ? mKey.mWidth + cRunKeyGap : 0.0f), textCentre(y, cRunLineSize), 0.0f);
         // The window's top left at the screen's margins.
         mWindow->mTranslate = Vec3f(-mScreenWidth * 0.5f + cMargin + mWidth * 0.5f, mScreenHeight * 0.5f - cMargin - mHeight * 0.5f, 0.0f);
+    }
+
+    // The line and the two lists of parts, from `top` down: their words that stay, and where everything goes.
+    void placeTimes(f32 left, f32 right, f32 top) {
+        MR::Text16 text;
+        f32 width = 0.0f;
+        f32 height = 0.0f;
+        const f32 smallCaps = cRunSmallSize * cCapHeight;
+        f32 y = top - smallCaps * 0.5f;
+        translateLine(text, "FRAME TIME", false);
+        setText(mTimeName, text.c_str());
+        mTimeName->mTranslate = Vec3f(left, textCentre(y, cRunSmallSize), 0.0f);
+        mTimeValue->mTranslate = Vec3f(right, textCentre(y, cRunSmallSize), 0.0f);
+        y -= smallCaps * 0.5f + cRunGraphGap;
+        // The 60 FPS line's name right of the plot, level with the line (drawTimes).
+        translateLine(text, "60 FPS", false);
+        setText(mBudgetName, text.c_str());
+        measure(mBudgetName, 4000.0f, &width, &height);
+        mPlot.mLeft = left;
+        mPlot.mTop = y;
+        mPlot.mWidth = right - left - width - cRunKeyGap;
+        mPlot.mHeight = cRunPlotHeight;
+        y -= cRunPlotHeight + cRunRowGap + smallCaps * 0.5f;
+
+        static const char* const cLists[2] = {"PROCESSOR", "GRAPHICS CARD"};
+        static const char* const cParts[NEBULA_BENCHMARK_BUCKETS] = {"GAME THREAD", "RENDER THREAD", "AUDIO", "SCENE",
+                                                                     "RAY TRACING", "PICTURE EFFECTS", "SCREEN OUTPUT"};
+        const f32 list = (right - left - cRunListGap) * 0.5f;
+        for (u32 i = 0; i < 2; i++) {
+            translateLine(text, cLists[i], false);
+            const f32 wide = cutLine(mListNames[i], text.c_str(), list);
+            mListNames[i]->mScale = uniform(scaleOf(wide, list));
+            mListNames[i]->mTranslate = Vec3f(left + (list + cRunListGap) * static_cast< f32 >(i), textCentre(y, cRunSmallSize), 0.0f);
+        }
+        y -= smallCaps * 0.5f + cRunGraphGap;
+        // A time's widest words, so that a part's name never moves with its time.
+        translateLine(text, "88.8 MS", false);
+        setText(mPartValues[0], text.c_str());
+        measure(mPartValues[0], 4000.0f, &width, &height);
+        const f32 nameRoom = list - width - cRunKeyGap;
+        for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
+            const f32 x = NebulaRunGraph::isCpu(i) ? left : left + list + cRunListGap;
+            const f32 rowTop = y - cRunPartHeight * static_cast< f32 >(NebulaRunGraph::rowOf(i));
+            const f32 middle = rowTop - smallCaps * 0.5f;
+            translateLine(text, cParts[i], false);
+            const f32 wide = cutLine(mPartNames[i], text.c_str(), nameRoom);
+            mPartNames[i]->mScale = uniform(scaleOf(wide, nameRoom));
+            mPartNames[i]->mTranslate = Vec3f(x, textCentre(middle, cRunSmallSize), 0.0f);
+            mPartValues[i]->mTranslate = Vec3f(x + list, textCentre(middle, cRunSmallSize), 0.0f);
+            mPartBars[i].mLeft = x;
+            mPartBars[i].mTop = rowTop - smallCaps - 2.0f;
+            mPartBars[i].mWidth = list;
+            mPartBars[i].mHeight = cRunPartBar;
+        }
+    }
+
+    // A time in words; nothing for one that is not known.
+    void setTime(TextBox* pBox, f32 ms) {
+        MR::Text16 text;
+        if (ms < 0.0f) {
+            text.room(1)[0] = 0;
+        } else if (ms < 9.995f) {
+            const MR::FormattedName value("%.2f MS", static_cast< double >(ms));
+            translateLine(text, value.c_str(), false);
+        } else {
+            const MR::FormattedName value("%.1f MS", static_cast< double >(ms));
+            translateLine(text, value.c_str(), false);
+        }
+        setText(pBox, text.c_str());
+    }
+
+    void fillTimes(const NebulaBenchmarkState& rState) {
+        const bool shown = rState.stopping == 0 && rState.fps_tenths > 0;
+        setTime(mTimeValue, shown ? 10000.0f / static_cast< f32 >(rState.fps_tenths) : -1.0f);
+        for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
+            setTime(mPartValues[i], rState.bucket_ms[i]);
+        }
+    }
+
+    // The line and the bars of this step; a bar goes a share of the way to its time each step.
+    void drawTimes(const NebulaBenchmarkState& rState) {
+        for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
+            const f32 to = rState.bucket_ms[i] > 0.0f ? rState.bucket_ms[i] : 0.0f;
+            mBars[i] += (to - mBars[i]) * cRunFollow;
+        }
+        mGraph->mQuads = NebulaRunGraph::Quads();
+        NebulaRunGraph::line(mGraph->mQuads, mPlot, rState.frame_ms, NEBULA_BENCHMARK_COLUMNS);
+        const f32 most = NebulaRunGraph::barsMs(mBars);
+        for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
+            NebulaRunGraph::bar(mGraph->mQuads, mPartBars[i], mBars[i], most, NebulaRunGraph::isCpu(i));
+        }
+        const f32 budget = NebulaRunGraph::lineY(mPlot, NebulaRunGraph::cBudgetMs, NebulaRunGraph::plotMs(rState.frame_ms, NEBULA_BENCHMARK_COLUMNS));
+        mBudgetName->mTranslate = Vec3f(mPartBars[NEBULA_BENCHMARK_BUCKETS - 1].right(), textCentre(budget, cRunSmallSize), 0.0f);
     }
 
     bool mBuilt;
@@ -6513,6 +7013,17 @@ private:
     f32 mScreenHeight;
     f32 mStopRow;  // the stop row's height: its key's while one was shown
     bool mHave;  // mLast holds what the texts show
+    RunGraphPane* mGraph;
+    TextBox* mTimeName;
+    TextBox* mTimeValue;
+    TextBox* mBudgetName;
+    TextBox* mListNames[2];
+    TextBox* mPartNames[NEBULA_BENCHMARK_BUCKETS];
+    TextBox* mPartValues[NEBULA_BENCHMARK_BUCKETS];
+    f32 mBars[NEBULA_BENCHMARK_BUCKETS];  // the times the bars show
+    NebulaRunGraph::Box mPlot;
+    NebulaRunGraph::Box mPartBars[NEBULA_BENCHMARK_BUCKETS];
+    s32 mTimesAge;  // steps until the times' words are written again
     NebulaBenchmarkState mLast;
 };
 

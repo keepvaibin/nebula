@@ -11,4 +11,7 @@ public:
     bool appearIfLanding(const char*);
     void appearByCometNameId(int);
     void exeWait();
+
+private:
+    s32 mCometId = -1;
 };

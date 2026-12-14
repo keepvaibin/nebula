@@ -59,6 +59,7 @@ struct MovieFrame {
     std::shared_ptr<TextureBackend::UploadChunk> staging;
     std::array<std::uint64_t, 3> offsets{};
     std::array<std::uint32_t, 3> pitches{};
+    bool hdr10 = false;  // two bytes a texel: ten-bit codes over 1023 in 16, BT.2020 studio range, PQ (else as JPEG's)
 };
 
 // Full-range BT.601 planes of a BGRA picture (tightly packed rows of `stride` bytes), a byte per texel at
@@ -90,22 +91,36 @@ void convert_nv12_to_movie_planes(const std::uint8_t* y, std::int32_t y_pitch, c
                                   const MovieYuvTransform& transform, std::uint8_t* out,
                                   const std::array<std::uint64_t, 3>& offsets,
                                   const std::array<std::uint32_t, 3>& pitches) noexcept;
-// The upload layout of the three planes; returns the total size.
+// The upload layout of the three planes, `texel` bytes a texel; returns the total size.
 std::uint64_t movie_plane_layout(std::uint32_t width, std::uint32_t height, std::array<std::uint64_t, 3>& offsets,
-                                 std::array<std::uint32_t, 3>& pitches) noexcept;
+                                 std::array<std::uint32_t, 3>& pitches, std::uint32_t texel = 1u) noexcept;
+// A ten-bit video's I420 (two bytes a texel, pitches in bytes) into byte planes as convert_i420_to_movie_planes makes
+// them, the two bits dropped spread by blue noise (`frame` moves it), so a slow shade keeps its steps apart.
+void convert_i420_10_to_movie_planes(const std::uint8_t* y, std::ptrdiff_t y_pitch, const std::uint8_t* u,
+                                     const std::uint8_t* v, std::ptrdiff_t uv_pitch, std::uint32_t width,
+                                     std::uint32_t height, const MovieYuvTransform& transform, std::uint32_t frame,
+                                     std::uint8_t* out, const std::array<std::uint64_t, 3>& offsets,
+                                     const std::array<std::uint32_t, 3>& pitches) noexcept;
+// HDR10's as it is: each ten-bit code c as the 16-bit unorm nearest c / 1023.
+void copy_hdr10_to_movie_planes(const std::uint8_t* y, std::ptrdiff_t y_pitch, const std::uint8_t* u, const std::uint8_t* v,
+                                std::ptrdiff_t uv_pitch, std::uint32_t width, std::uint32_t height, std::uint8_t* out,
+                                const std::array<std::uint64_t, 3>& offsets,
+                                const std::array<std::uint32_t, 3>& pitches) noexcept;
 
 // One cooked movie's frame table (native/include/nebula_movie.h), read where the file holds it: each entry is checked
 // once when the index is made, then a frame's video is found by its entry. Empty when the bytes are not a whole NMOV, or
 // hold video this build cannot decode.
 // The header's word at 0x24 is the codec: 0 the game's JPEG frames, 1 AV1 (a mod's movie; each frame one
-// temporal unit of OBUs, frame 0 a key frame, 4:2:0 8-bit; only where the build has dav1d, NEBULA_AV1). The word at
-// 0x28 is an AV1 movie's colour: 0 BT.601 full range (JPEG's), 1 BT.709 limited range.
+// temporal unit of OBUs, frame 0 a key frame, 4:2:0, 8 or 10 bits; only where the build has dav1d, NEBULA_AV1). The word at
+// 0x28 is an AV1 movie's colour: 0 BT.601 full range (JPEG's), 1 BT.709 limited range, 2 HDR10 (ten bits, BT.2020 limited
+// range through PQ).
 enum class CookedMovieCodec : std::uint32_t { Jpeg = 0, Av1 = 1 };
 struct CookedMovieIndex {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     CookedMovieCodec codec = CookedMovieCodec::Jpeg;
     bool bt709_limited = false;
+    bool hdr10 = false;
     float frame_rate = 0.0f;  // frames a second, as its header says
     const std::uint8_t* data = nullptr;  // the file (the mapped store, which outlives the index)
     std::uint32_t table_at = 0;

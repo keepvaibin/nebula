@@ -25,6 +25,7 @@ The Start menu shortcut on Windows and `nebula-launch` on Linux pass `--pak` and
 | `--crash-dumps FOLDER` | Crash dumps and crash reports. | `crashes` in the data folder |
 | `--shipped-mods FOLDER` | The `.luma` files that come with the game. Nebula installs each one at start. The Android app passes the folder it unpacks them to. | `luma/mods` in the program folder (in the Mac app, `Contents/Resources/luma/mods`) |
 | `--luma-facts FILE` | The game's placement facts (`smg_game.luma-placement.json`), which a mod's stage patch needs to give an object's arguments by name. The Android app passes the copy it unpacks. | `luma/smg_game.luma-placement.json` in the program folder, else the file beside the cooker |
+| `--text-fonts FILE` | `nebula-fonts.pak`, the fonts that draw the game's text in its 14 languages. Without the file, the fonts of the game's own disc draw it. The Android app passes the copy it unpacks. | `fonts/nebula-fonts.pak` in the program folder (in the Mac app, `Contents/Resources/fonts`) |
 
 ## Starting and renderer
 

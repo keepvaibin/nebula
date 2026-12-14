@@ -81,6 +81,8 @@
 // Thread naming and the stack guarantee (ST4): every host build's threads, the plain host's crash writer among them.
 #include "galaxy/windows_power.h"
 #endif
+#include "galaxy/ui/safe_area.h"
+#include "galaxy/ui/text_fonts.h"
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
@@ -89,9 +91,11 @@
 #include "galaxy/benchmark.h"
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/device_sign.h"
+#include "galaxy/pad_battery.h"
 #include "galaxy/ui/menu_steps.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
+#include "galaxy/ui/settings_diff.h"
 #include "galaxy/ui/settings_threads.h"
 #if defined(NEBULA_DIAG_REPORTS)
 #include "galaxy/diag_report.h"
@@ -117,6 +121,7 @@
 #include "galaxy/perf_hint.h"
 #include "galaxy/power_policy.h"
 #include "galaxy/input/controls_engine.h"
+#include "galaxy/input/spin_hold.h"
 #include "galaxy/input/wiimote_motion.h"
 #include "galaxy/achievements.h"
 #include "galaxy/achievement_hook.h"
@@ -1084,11 +1089,11 @@ bool open_pak(const fs::path& path) {
 #endif
         return false;
     }
-    // The releases the module plays (NebulaRegion.hpp): North America, Europe and Japan.
+    // The releases the module plays (NebulaRegion.hpp): North America, Europe, Japan and Korea.
     std::snprintf(gPak.id, sizeof(gPak.id), "%.6s", std::string(gPak.store.game_id()).c_str());
     if (std::strcmp(gPak.id, "RMGE01") != 0 && std::strcmp(gPak.id, "RMGP01") != 0 &&
-        std::strcmp(gPak.id, "RMGJ01") != 0) {
-        die("%s holds %.6s, not Super Mario Galaxy for North America, Europe or Japan", utf8_of(path.filename()).c_str(), gPak.id);
+        std::strcmp(gPak.id, "RMGJ01") != 0 && std::strcmp(gPak.id, "RMGK01") != 0) {
+        die("%s holds %.6s, not Super Mario Galaxy for North America, Europe, Japan or Korea", utf8_of(path.filename()).c_str(), gPak.id);
     }
     return true;
 }
@@ -3096,6 +3101,7 @@ std::atomic<bool> gSettingsViewOpen{false};  // the menu is open (svc_settings_v
 
 #if defined(NEBULA_HOST_RENDERER)
 static_assert(galaxy::kGameStepsPerSecond == NEBULA_STEPS_PER_SECOND, "the game and the host step at one rate");
+static_assert(galaxy::ui::kChangesAPage == NEBULA_SETTINGS_LEAVE_LINES, "a page of the leave question's changes");
 static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Preparing) == NEBULA_SETTINGS_STATUS_PREPARING &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Arrange) == NEBULA_SETTINGS_STATUS_ARRANGE &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModAbout) == NEBULA_SETTINGS_STATUS_MOD_ABOUT &&
@@ -3186,7 +3192,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
                     (row.mod_list == 2u ? NEBULA_SETTINGS_ROW_MOD_ON : 0u) | (row.held ? NEBULA_SETTINGS_ROW_HELD : 0u) |
                     (row.slider_steps != 0u ? NEBULA_SETTINGS_ROW_SLIDER : 0u) |
                     (row.inputs ? NEBULA_SETTINGS_ROW_BINDING : 0u) |
-                    (row.shared ? NEBULA_SETTINGS_ROW_SHARED : 0u);
+                    (row.shared ? NEBULA_SETTINGS_ROW_SHARED : 0u) | (row.changed ? NEBULA_SETTINGS_ROW_CHANGED : 0u);
         out.slider_steps = static_cast<uint16_t>(row.slider_steps);
         out.slider_at = static_cast<uint16_t>(row.slider_at);
         if (row.mod_list != 0u && row.mod_list <= 2u && !row.heading) ++next.mod_list_count[row.mod_list - 1u];
@@ -3265,7 +3271,9 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
             view->graph_bottom = graph.bottom;
             static_assert(galaxy::ui::kBenchmarkResultsSendable == NEBULA_BENCHMARK_RESULTS_SENDABLE &&
                           galaxy::ui::kBenchmarkResultsSent == NEBULA_BENCHMARK_RESULTS_SENT &&
-                          galaxy::ui::kBenchmarkFromResults == NEBULA_BENCHMARK_FROM_RESULTS);
+                          galaxy::ui::kBenchmarkFromResults == NEBULA_BENCHMARK_FROM_RESULTS &&
+                          galaxy::ui::kBenchmarkResultsExport == NEBULA_BENCHMARK_RESULTS_EXPORT &&
+                          galaxy::ui::kBenchmarkResultsExported == NEBULA_BENCHMARK_RESULTS_EXPORTED);
             using galaxy::ui::benchmark_menu::SendOutcome;
             static_assert(static_cast<int>(SendOutcome::NoConnection) == NEBULA_BENCHMARK_SEND_NO_CONNECTION &&
                           static_cast<int>(SendOutcome::TooMany) == NEBULA_BENCHMARK_SEND_TOO_MANY &&
@@ -3301,6 +3309,19 @@ int32_t svc_benchmark_state(void*, NebulaBenchmarkState* state) {
     state->input = galaxy::render::native_settings_hint_input();
     state->cover = std::min(live.cover, 255u);
     std::snprintf(state->stage, sizeof(state->stage), "%s", live.stage.c_str());
+    using galaxy::bench::LiveBucket;
+    static_assert(galaxy::bench::kLiveColumns == NEBULA_BENCHMARK_COLUMNS && galaxy::bench::kLiveBuckets == NEBULA_BENCHMARK_BUCKETS &&
+                      galaxy::bench::kLiveCpuBuckets == NEBULA_BENCHMARK_CPU_BUCKETS &&
+                      static_cast<int>(LiveBucket::GameThread) == NEBULA_BENCHMARK_BUCKET_GAME_THREAD &&
+                      static_cast<int>(LiveBucket::RenderThread) == NEBULA_BENCHMARK_BUCKET_RENDER_THREAD &&
+                      static_cast<int>(LiveBucket::Audio) == NEBULA_BENCHMARK_BUCKET_AUDIO &&
+                      static_cast<int>(LiveBucket::Scene) == NEBULA_BENCHMARK_BUCKET_SCENE &&
+                      static_cast<int>(LiveBucket::RayTracing) == NEBULA_BENCHMARK_BUCKET_RAY_TRACING &&
+                      static_cast<int>(LiveBucket::Effects) == NEBULA_BENCHMARK_BUCKET_EFFECTS &&
+                      static_cast<int>(LiveBucket::Output) == NEBULA_BENCHMARK_BUCKET_OUTPUT,
+                  "the panel's line and bars are the host's");
+    std::copy(live.times.frame_ms.begin(), live.times.frame_ms.end(), state->frame_ms);
+    std::copy(live.times.bucket_ms.begin(), live.times.bucket_ms.end(), state->bucket_ms);
     return 1;
 #else
     (void)state;
@@ -3386,6 +3407,25 @@ int64_t svc_calendar_ns(void*) {
 }
 
 std::atomic<int32_t> gStarPointerMode{-1};
+
+// The fonts beside the program that draw the game's text (nebula_game_api.h text_font), opened at the first ask.
+const void* svc_text_font(void*, uint32_t part, uint64_t* size) {
+    *size = 0;
+    if (part > NEBULA_TEXT_FONT_KERNING) return nullptr;
+    static const galaxy::ui::TextFonts* const fonts = [] {
+        static galaxy::ui::TextFonts opened;
+        log_line("text fonts:", opened.open(galaxy::ui::text_fonts_file(::galaxy::launch_args().text_fonts, galaxy::package_directory()))
+                                    ? "made from outlines"
+                                    : "none beside the program: the game's own");
+        return &opened;
+    }();
+#if defined(NEBULA_HOST_RENDERER)
+    static const std::string column = galaxy::text_column_for_boot();
+#else
+    static const std::string column = "UsEnglish";
+#endif
+    return fonts->part(column, static_cast<galaxy::ui::TextFonts::Part>(part), *size);
+}
 
 // A mod's action for its keycap (nebula_game_api.h mod_action_keys): on the controller the icons show, the player's
 // first binding there, else its default there.
@@ -4346,6 +4386,22 @@ uint32_t gRenderPathsNew = 0u;
 // NEBULA_OPTION_DEV_PRESET_SAVE: whether the start plays on Dev Mode's 120-star preset saves (after gDevStart).
 bool dev_preset_saves();
 
+// The safe area inside the picture as the game's canvas has it (ui/safe_area.h).
+galaxy::ui::SafeInsets picture_safe_insets() {
+    const LumaSystemDisplay display = galaxy::luma_system::current_display();
+#if defined(NEBULA_HOST_RENDERER)
+    const double aspect = galaxy::latched_content_aspect();
+#else
+    const double aspect = 0.0;
+#endif
+    return galaxy::ui::picture_insets(display.width, display.height,
+                                      {display.safe_left, display.safe_top, display.safe_right, display.safe_bottom}, aspect);
+}
+
+#if defined(NEBULA_HOST_RENDERER)
+galaxy::input::PadBattery hand_battery();  // after the input's own state, below
+#endif
+
 uint32_t svc_option(void*, uint32_t what) {
     switch (what) {
     case NEBULA_OPTION_TEXT_SPEED:
@@ -4360,6 +4416,12 @@ uint32_t svc_option(void*, uint32_t what) {
         const galaxy::render::RenderConfig render = galaxy::render::get_render_config();
         return galaxy::render::lights_at_pixel(render) ? 1u : 0u;
     }
+#else
+        return 0;
+#endif
+    case NEBULA_OPTION_EFFECT_LIGHT:
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::lights_effects(galaxy::render::get_render_config()) ? 1u : 0u;
 #else
         return 0;
 #endif
@@ -4521,6 +4583,59 @@ uint32_t svc_option(void*, uint32_t what) {
         const uint64_t left = uint64_t{display.safe_left} * 1000u / display.width;
         return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(left, 0xFFFFu) << 16));
     }
+    case NEBULA_OPTION_PICTURE_SAFE_TOP_LEFT: {
+        const galaxy::ui::SafeInsets safe = picture_safe_insets();
+        return galaxy::ui::pack_insets(safe.top, safe.left);
+    }
+    case NEBULA_OPTION_PICTURE_SAFE_BOTTOM_RIGHT: {
+        const galaxy::ui::SafeInsets safe = picture_safe_insets();
+        return galaxy::ui::pack_insets(safe.bottom, safe.right);
+    }
+    case NEBULA_OPTION_HUD:
+#if defined(NEBULA_HOST_RENDERER)
+    {
+        const galaxy::HudSettings hud = galaxy::get_runtime_settings().hud;
+        return static_cast<uint32_t>(hud.shape) | std::min(hud.margin, 15u) << 8u | std::clamp(hud.scale, 70u, 160u) << 16u;
+    }
+#else
+        return 100u << 16u;
+#endif
+    case NEBULA_OPTION_PAD_BATTERY:
+#if defined(NEBULA_HOST_RENDERER)
+        if (galaxy::bench::running() || galaxy::extensions::attached()) {
+            return 0u;
+        }
+        return galaxy::input::battery_sign_word(hand_battery(), galaxy::get_runtime_settings().hud.battery);
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_PLAY_AIDS:
+#if defined(NEBULA_HOST_RENDERER)
+    {
+        const galaxy::AccessSettings access = galaxy::get_runtime_settings().access;
+        return NEBULA_AID_GIVEN | (access.speaker_names ? NEBULA_AID_SPEAKER_NAMES : 0u) |
+               (access.toggle_crouch ? NEBULA_AID_TOGGLE_CROUCH : 0u) | (access.hold_to_spin ? NEBULA_AID_HOLD_TO_SPIN : 0u) |
+               (access.early_spin ? NEBULA_AID_EARLY_SPIN : 0u) | (access.comet_badges ? NEBULA_AID_COMET_BADGES : 0u) |
+               (access.clear_pointer ? NEBULA_AID_CLEAR_POINTER : 0u);
+    }
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_SCREEN_SHAKE:
+#if defined(NEBULA_HOST_RENDERER)
+        return std::min(galaxy::get_runtime_settings().access.screen_shake, 100u);
+#else
+        return 100u;
+#endif
+    case NEBULA_OPTION_DIALOGUE:
+#if defined(NEBULA_HOST_RENDERER)
+    {
+        const galaxy::AccessSettings access = galaxy::get_runtime_settings().access;
+        return std::clamp(access.subtitle_scale, 80u, 180u) | std::min(access.subtitle_backing, 100u) << 16u;
+    }
+#else
+        return 100u;
+#endif
     case NEBULA_OPTION_DEV_PRESET_SAVE:
         return dev_preset_saves() ? 1u : 0u;
     case NEBULA_OPTION_DEV_TEXT_RELOAD:
@@ -4824,17 +4939,17 @@ public:
             sample.lean[i] = lean_[i];
             sample.sub_lean[i] = sub_lean_[i];
         }
-        sample.spin_presses = input.shake && !held_ ? 1u : 0u;
-        sample.sub_spin_presses = input.nunchuk_shake && !sub_held_ ? 1u : 0u;
-        held_ = input.shake;
-        sub_held_ = input.nunchuk_shake;
+        const bool again = galaxy::get_runtime_settings().access.hold_to_spin;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        sample.spin_presses = main_spin_.update(input.shake, again, now);
+        sample.sub_spin_presses = sub_spin_.update(input.nunchuk_shake, again, now);
     }
 
 private:
     galaxy::input::Lean lean_{0.0f, 0.0f, 1.0f};
     galaxy::input::Lean sub_lean_{0.0f, 0.0f, 1.0f};
-    bool held_ = false;
-    bool sub_held_ = false;
+    galaxy::input::SpinHold main_spin_;
+    galaxy::input::SpinHold sub_spin_;
 };
 ControlsMotion gControlsMotion;
 galaxy::input::wiimote::Motion gRemoteMotion;
@@ -4846,6 +4961,38 @@ std::atomic<bool> gControlsInput{true};  // player 1 is the controls (not a real
 std::atomic<uint8_t> gInputNunchuk{1};
 std::atomic<uint8_t> gInputBattery{4};
 std::atomic<uint8_t> gInputConnected{1};
+
+#if defined(NEBULA_HOST_RENDERER)
+// The battery of what the player holds: the real Wii Remote's, or the controller that gave input last. Looked at twice a
+// second (game thread).
+galaxy::input::PadBattery hand_battery() {
+    static unsigned tick = 0;
+    static galaxy::input::PadBattery battery;
+    if (tick++ % 30u != 0u) {
+        return battery;
+    }
+    battery = {};
+    if (!gControlsInput.load(std::memory_order_relaxed)) {
+        battery = galaxy::input::remote_battery(gInputBattery.load(std::memory_order_relaxed));
+        return battery;
+    }
+    const std::optional<galaxy::input::DeviceKey> device = galaxy::host::last_input_device();
+    if (!device.has_value() || device->scheme == galaxy::input::ControlScheme::Keyboard) {
+        return battery;
+    }
+    static std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
+    const std::size_t count = galaxy::host::connected_controllers(connected);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (connected[i].scheme == device->scheme && (connected[i].slot == device->slot || !battery.known())) {
+            battery = connected[i].battery;
+            if (connected[i].slot == device->slot) {
+                break;
+            }
+        }
+    }
+    return battery;
+}
+#endif
 
 // The chosen input mode has nothing to play with: the game shows its message (GameSystemErrorWatcher) until that changes.
 // Looked at ten times a second.
@@ -7455,6 +7602,8 @@ void read_launch_args(int argc, char** argv) {
             args.shipped_mods = path_at(i + 1);
         } else if (key == "--luma-facts") {
             args.luma_facts = path_at(i + 1);
+        } else if (key == "--text-fonts") {
+            args.text_fonts = path_at(i + 1);
         } else if (key == "--gpu-driver") {
             args.gpu_driver = path_at(i + 1);
         } else if (key == "--gpu-driver-library") {
@@ -7606,6 +7755,7 @@ void print_version(const char* program) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    galaxy::luma::set_table_reader(&galaxy::modlog::check::table_rows);  // before the mods are first listed
     // Before any thread writes: every line of the log whole (galaxy/whole_lines.h).
     galaxy::whole_lines::install();
     // --help and --version alone: printed, and nothing else runs (no log, no crash report).
@@ -7891,7 +8041,8 @@ int main(int argc, char** argv) {
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
                    key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
                    key == "--imports-taken" ||
-                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
+                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--text-fonts" ||
+                   key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--dev-mode" || key == "--dev-session" || key == "--mandatory-mod" || key == "--dev-save" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
@@ -8262,6 +8413,7 @@ int main(int argc, char** argv) {
     services.texture_hd = svc_texture_hd;
     services.texture_hd_lost = svc_texture_hd_lost;
     services.mod_action_keys = svc_mod_action_keys;
+    services.text_font = svc_text_font;
     services.model_register = svc_model_register;
     services.model_free = svc_model_free;
     services.mesh_register = svc_mesh_register;

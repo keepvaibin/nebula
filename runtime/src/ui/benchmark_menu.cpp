@@ -3,9 +3,11 @@
 #include "galaxy/ui/benchmark_menu.h"
 
 #include "galaxy/benchmark.h"
+#include "galaxy/benchmark_compare.h"
 #include "galaxy/benchmark_recommend.h"
 #include "galaxy/benchmark_results.h"
 #include "galaxy/native_settings_pad.h"
+#include "galaxy/path_text.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/ui/settings_benchmark_page.h"
 #include "galaxy/virtual_keys.h"
@@ -46,6 +48,7 @@ struct State {
     std::size_t shown = 0u;
     std::vector<BenchmarkPage> pages;
     unsigned page = 0u;
+    std::vector<bool> exported;  // the comparisons written, or being written, by the page
     std::shared_ptr<const render::NativeSettingsPicture> graph_picture;
     render::NativeSettingsGraph graph;
     // The newest result's send, while this session sends it, and why the last one failed.
@@ -66,6 +69,10 @@ struct Request {
     bool open = false;
     std::filesystem::path file;
     std::uint64_t number = 0u;
+    // A comparison written instead (its page in the window): the shown run's file and the other's.
+    bool write = false;
+    unsigned page = 0u;
+    std::filesystem::path first, second;
 };
 
 // The reader: one owned thread reads the results' files (by their size) and draws the window's pages and graph off the
@@ -156,7 +163,28 @@ void draw_graph(State& state) {
 
 // The reader's work for one request: the results read, the window's pages and graph drawn; handed over under s_mutex
 // when no newer request came.
+// The reader's work for a comparison to write: both files, and the page's line that says where they are.
+void write_request(const Request& request) {
+    bench::ResultView first, second;
+    const bool written = bench::read_result(request.first, first) && bench::read_result(request.second, second) &&
+                         bench::write_comparison(request.first, first, request.second, second);
+    const std::filesystem::path files = bench::comparison_file(request.first, request.second);
+    if (written) {
+        std::fprintf(stderr, "[settings] comparison written: %s.json and .csv\n", galaxy::path_text(files).c_str());
+    } else {
+        std::fprintf(stderr, "[settings] the comparison could not be written: %s\n", galaxy::path_text(files).c_str());
+    }
+    const std::lock_guard<std::mutex> lock(s_mutex);
+    State& state = s_state;
+    if (state.asked != request.number || !state.window || request.page >= state.pages.size()) return;
+    add_export_line(state.pages[request.page], written ? galaxy::path_text(files.filename()) + ".json, .csv" : std::string());
+}
+
 void read_request(const Request& request) {
+    if (request.write) {
+        write_request(request);
+        return;
+    }
     State read;
     read_results(read);
     bool shown_found = false;
@@ -196,6 +224,7 @@ void read_request(const Request& request) {
     state.shown = read.shown;
     state.page = 0u;
     state.pages = std::move(read.pages);
+    state.exported.assign(state.pages.size(), false);
     state.graph_picture = std::move(read.graph_picture);
     state.graph = std::move(read.graph);
 }
@@ -220,11 +249,8 @@ void reader_loop() {
     }
 }
 
-// Holds s_mutex. A reading asked of the reader (started at the first); false when it could not be started.
-bool ask_read(State& state, bool open, std::filesystem::path file) {
-    Request request;
-    request.open = open;
-    request.file = std::move(file);
+// Holds s_mutex. A request handed to the reader (started at the first); false when it could not be started.
+bool ask_reader(State& state, Request request) {
     request.number = ++state.asked;
     try {
         {
@@ -239,6 +265,13 @@ bool ask_read(State& state, bool open, std::filesystem::path file) {
         return false;
     }
     return true;
+}
+
+bool ask_read(State& state, bool open, std::filesystem::path file) {
+    Request request;
+    request.open = open;
+    request.file = std::move(file);
+    return ask_reader(state, std::move(request));
 }
 
 // Holds s_mutex. The results window opens on the run of `file` (none: the newest) once the reader has read it; until
@@ -275,8 +308,23 @@ int window_send(const State& state) {
     return kBenchmarkResultsSendable;
 }
 
+// The comparison on the page shown: kBenchmarkResultsExport it can be written, kBenchmarkResultsExported it was asked for
+// already, 0 no comparison.
+int window_export(const State& state) {
+    if (!state.window || state.page >= state.pages.size() || state.page >= state.exported.size()) return 0;
+    const int against = state.pages[state.page].against;
+    if (against < 0 || static_cast<std::size_t>(against) >= state.files.size()) return 0;
+    return state.exported[state.page] ? kBenchmarkResultsExported : kBenchmarkResultsExport;
+}
+
+// What the window's third answer does on the page shown: a comparison's Export, else Send to developer.
+int window_answer(const State& state) {
+    const int written = window_export(state);
+    return written != 0 ? written : window_send(state);
+}
+
 bool window_sendable(const State& state) {
-    return state.ask == Ask::None && window_send(state) == kBenchmarkResultsSendable;
+    return state.ask == Ask::None && window_answer(state) == kBenchmarkResultsSendable;
 }
 
 }  // namespace
@@ -419,6 +467,17 @@ bool key(std::uintptr_t key, bool was_down, const std::function<void(const char*
                 if (!was_down) state.ask = Ask::Send;
                 return true;
             }
+            if ((key == VK_SPACE || key == input::settings_pad::kKeyAccept) && window_export(state) != 0) {
+                if (!was_down && window_export(state) == kBenchmarkResultsExport) {
+                    Request request;
+                    request.write = true;
+                    request.page = state.page;
+                    request.first = state.files[state.shown];
+                    request.second = state.files[static_cast<std::size_t>(state.pages[state.page].against)];
+                    state.exported[state.page] = ask_reader(state, std::move(request));
+                }
+                return true;
+            }
             if (key == input::settings_pad::kKeyAccept) key = VK_RIGHT;
             const bool turn_next = key == VK_RETURN || key == VK_SPACE || key == VK_RIGHT || key == VK_NEXT;
             const bool turn_back = key == VK_BACK || key == VK_LEFT || key == VK_PRIOR;
@@ -515,7 +574,7 @@ bool fill(render::NativeSettingsView& view) {
     const BenchmarkPage& page = state.pages[state.page];
     view.status = render::NativeSettingsStatus::BenchmarkResults;
     view.status_text = page.title;
-    view.status_number = static_cast<int>(state.page << 8u | static_cast<unsigned>(state.pages.size())) | window_send(state);
+    view.status_number = static_cast<int>(state.page << 8u | static_cast<unsigned>(state.pages.size())) | window_answer(state);
     view.long_text = page.table;
     if (page.graph && state.graph_picture != nullptr) {
         view.picture = state.graph_picture;

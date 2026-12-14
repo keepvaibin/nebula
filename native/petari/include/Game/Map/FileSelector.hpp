@@ -68,6 +68,7 @@ public:
     void createMiiConfirmIcon();
     void createManual();
     void createSelectEffect();
+    void takeMiiFont();
     void appearAllItems();
     void disappearAllLayout();
     bool isHiddenAllLayout() const;

@@ -6,6 +6,7 @@
 // SDL_hidapi_ps4.c and SDL_hidapi_ps5.c (see docs/using-nebula/keyboard-and-controller-controls.md); this
 // file is an independent implementation.
 
+#include "galaxy/pad_battery.h"
 #include "galaxy/switch_controller.h"
 
 #include <array>
@@ -99,6 +100,9 @@ struct SensorClock {
 [[nodiscard]] bool decode_report(Model model, Transport transport, std::span<const std::uint8_t> report,
                                  const ImuCal& cal, SensorClock& clock, switch_hid::DecodedState& out,
                                  const Capabilities& caps = {}) noexcept;
+
+// The battery a full input report names (pad_battery.h); unknown from a Bluetooth DualShock 4's short one.
+[[nodiscard]] PadBattery report_battery(Model model, Transport transport, std::span<const std::uint8_t> report) noexcept;
 
 // CRC-32 (reflected 0xEDB88320) of `seed` followed by `data`: the Bluetooth
 // report check. Input reports use seed 0xA1, output reports 0xA2.

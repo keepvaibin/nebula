@@ -45,7 +45,8 @@ namespace Mii {
         Head();
         ~Head();
 
-        // Builds the head of `rMii` with the face textures of `expressions` (expressionBit), `faceSize` texels square.
+        // Builds the head of `rMii` with the face textures of `expressions` (expressionBit), laid out `faceSize` units
+        // square (FaceLevels::side texels).
         // False when the parts are not set. The first expression built is the one shown.
         bool build(const Character& rMii, u32 expressions, u32 faceSize);
         bool isBuilt() const { return mBuilt; }
@@ -66,6 +67,7 @@ namespace Mii {
             bool present;
             u8 form;   // mii_face.hlsl params.x
             u8 cull;   // MODEL_FILE_CULL_*, before the style's reverse
+            u8 substance;  // mii_face.hlsl params.w
             NebulaColor8 color;
             const GameTexture* texture;  // the parts file's (Parts::texture), or null
         };
@@ -74,7 +76,7 @@ namespace Mii {
         void drawPart(const Part& rPart, const Style& rStyle, const GameTexture* pTexture) const;
 
         Part mParts[PartCount];
-        // The face texture of each expression built: a target of its own, with its id and sampler (P-155).
+        // The face texture of each expression built, with its levels: a target of its own, with its id and sampler (P-155).
         GameTexture* mFaceTextures[ExpressionCount];
         Mtx mPosMtx;
         u32 mExpressions;
@@ -82,8 +84,9 @@ namespace Mii {
         bool mBuilt;
     };
 
-    // Draws `rMii`'s face texture of `expression` into the target pass named by `pKey`, `size` texels square.
-    void makeFaceTexture(const void* pKey, const Character& rMii, Expression expression, u32 size);
+    // `rMii`'s face of `expression`, laid out `size` units square, with its levels in one picture (MiiFaceLevels.hpp): the
+    // caller's. Null when the parts are not set.
+    GameTexture* makeFaceTexture(const Character& rMii, Expression expression, u32 size);
 
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.

@@ -3,18 +3,20 @@
 // hands it to the output.
 //
 // Per voice: the source (PCM16 or an oscillator) is read at its own rate with the record's
-// position bookkeeping (the stream player reads and moves it), resampled to the output rate with a 4-tap
-// Kaiser-windowed sinc (cutoff 0.753 of the source's Nyquist, beta 7.05: the response the game's sound was made
-// with), through its FIR and IIR filters (their 32 kHz responses carried to the output rate), then into the buses with
-// ramped volumes or through the surround panner (quarter-sine pan law). The effect lines are feedback delays with an
+// position bookkeeping (the stream player reads and moves it), resampled to the output rate with a 32-tap (64 when its
+// pitch is raised) Kaiser-windowed sinc (audio_kernels.h), through its FIR and IIR filters (their 32 kHz responses carried
+// to the output rate), then into the buses with ramped volumes or through the surround panner (quarter-sine pan law). The effect lines are feedback delays with an
 // 8-tap FIR. On two channels the surround buses are matrix-encoded into left and right one subframe later and center
 // and the inverted right join at the output, as made; on speakers of their own (set_layout, speaker_law.h) every note
 // with a rear amount is placed by the panner's law, the surround buses are the rear with no delay, and the panner's rear
 // effect sends feed two rear echo lines unmatrixed. Volume categories (music, voices, effects, ambience, cutscenes) scale each voice. The
 // movie player's sound (movie_audio.h) joins each frame from its own rate through a 128-tap windowed sinc.
 //
-// set_dsp (audio_dsp.h): the Authored profile (the default) is all of the above, sample for sample. The Native profile
-// mixes placed with rear buses whatever the device: the voices' and the panner's sends to the echo lines go, each at its
+// set_dsp (audio_dsp.h): the Authored profile is all of the above, sample for sample. The Native profile (the default)
+// makes the waveforms without folded images (band_limited_wave), carries the filters by matched z and a windowed sinc
+// (matched_biquad, carried_fir), moves every volume in one line over its subframe, and takes off a placed sound what the
+// air and a wall between take (path_lowpass); on headphones a sound with a place is heard from there, above and below too
+// (SpatialVoice). It mixes placed with rear buses whatever the device: the voices' and the panner's sends to the echo lines go, each at its
 // line's return level, into an 8-line feedback delay network in the space the lines describe (or one chosen), whose lines
 // are placed round the listener by VBAP on the five buses; the five buses are then made into the device's form, still in
 // float before the output's limiter: speakers of their own take them as they are and a subwoofer feed, headphones a
@@ -176,6 +178,13 @@ private:
         std::array<float, 4> placed_gains{};
         float placed_send{};
         bool placed_set{};
+        // Native, a voice with a place: where it is heard from now (right, up, behind, metres; it glides to the game's), what
+        // the way to the listener takes off it, and the two ears.
+        std::array<float, 3> place{};
+        bool place_set{};
+        RampedBiquad way;
+        float way_gain{1.0f};
+        SpatialVoice ears;
     };
 
     struct EffectState {
@@ -214,9 +223,15 @@ private:
     // The coefficients for the game's IIR `key` at the output rate.
     [[nodiscard]] Biquad make_iir(const std::array<float, 4>& key) const noexcept;
     void apply_category(VoiceState& state, const NebulaVoice& voice, float* samples);
+    // Native: the voice's place, and what the air and a wall on the way take.
+    void apply_way(VoiceState& state, const NebulaVoice& voice, float* samples);
+    // Native on headphones: a voice with a place is heard from there, not from the buses.
+    [[nodiscard]] bool heard_in_place(const NebulaVoice& voice) const noexcept {
+        return native() && dsp_.headphones && !device_placed_ && voice.has_place != 0u;
+    }
     void mix_sends(NebulaVoice& voice, const float* samples);
     void mix_panner(NebulaVoice& voice, VoiceState& state, const float* samples);
-    // destination += source * (start + ramp over the first 4/5 of the subframe) / 65536
+    // destination += source * (start + ramp over the subframe: its first 4/5 as authored, all of it in the Native profile)
     void ramp_mix(float* destination, const float* source, float start, float delta) const;
     // ramp_'s positions for this subframe's sample count.
     void make_ramp();
@@ -270,6 +285,8 @@ private:
     std::uint32_t ramp_samples_{};
     std::array<std::array<float, kMaxSubframe>, kBusCount> buses_{};
     std::array<float, kMaxSubframe> voice_out_{};
+    // Native on headphones: the subframe's voices with a place, as the two ears hear them.
+    std::array<float, kMaxSubframe> ears_left_{}, ears_right_{};
     // The FIRs' history and samples (run_fir): the longest reach at this rate and a subframe, made with the rate.
     std::vector<float> fir_scratch_;
     std::vector<float> source_;

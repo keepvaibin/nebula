@@ -50,6 +50,7 @@ pub fn debakes(m: &super::model_ir::MaterialIr) -> bool {
 /// begin so; names match whatever their case, as the class columns do) and how much of its painted light comes out, from
 /// 0 to 1 or `auto`, which is all of it. An empty cell gives no row. In one table the first row that matches a material
 /// gives its share (pack_tables.rs takes the highest layer's).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Overrides(Vec<(String, String, f64)>);
 
 impl Overrides {

@@ -2,34 +2,47 @@
 // Particles (Game/Particle: ParticleShape, ParticleResource::setPTev/setCTev): the particle texture (0, or 1
 // for child particles; its lookup moved by the indirect texture 2 when the emitter has one) combined with the
 // emitter's prm and env colours (each particle's or corner's, from the vertex stage) by its colour mode, alpha the
-// texture's by prm's or prm's alone; a second texture (3) multiplied in; the shape's alpha test; fog.
+// texture's by prm's or prm's alone; a second texture (3) multiplied in; the shape's alpha test; fog. A flipbook goes
+// from the image of the game frame before (4) to this one's over the frame. Under enhanced lighting and ray tracing
+// (view_flags bit 3) the sprite takes the light where it is (particle_shapes.hlsl) as far as its substance scatters it,
+// gives its own brightness past white in the wide target, and fades out toward the surface behind it (5: the scene's
+// depth) instead of ending in a hard line.
 struct MaterialConstants {
     float4 prj[4];        // rows 0-2: the emitter's projection of a place in the view (particle_shapes.hlsl, R4.4)
     float4 coord_anim[4]; // the shape's coordinate animation (particle_shapes.hlsl): rows 0-1 the translation's and
                           // scale's start and step a frame (s start, s step, t start, t step), row 2 the turn's start
                           // and step and the tile's centre (s, t)
-    float4 mat_color[2];
-    float4 amb_color[2];
+    float4 prj_before[4]; // rows 0-2: prj a game frame ago
     float4 ind_mtx[6];    // the indirect matrices (rows 2m, 2m + 1; their scale applied)
     float4 fog;
     float4 fog_color;
     float4 alpha_ref;     // the alpha test's references (0-1)
     float4 params;        // x: the colour mode (ParticleShapeData::mColorMode 0-5), y: the alpha mode (0-1), z: flags (1
-                          // indirect, 2 second texture, 4 projected coordinates, 8 child: texture 1), w: an instanced
+                          // indirect, 2 second texture, 4 projected coordinates, 8 child: texture 1, 16 the image
+                          // changed this game frame: texture 4 the one before), w: an instanced
                           // draw's first corner place (particle_quads.hlsli kQuadPlace)
     float4 test;          // x, y: the alpha test's compares 0 and 1, z: its logic (and, or, xor, xnor), w: an instanced
                           // draw's first corner coordinate (kQuadCoord)
+    float4 substance;     // x: its brightness over paper white in linear light, y: the share of its light it scatters
+                          // from the light about it, z: Henyey-Greenstein's g, w: the soft fade's length in the world
+    float4 key_way;       // the way to the scene's key light in the world, w: how much of it reaches the emitter
+    float4 key_light;     // the key light in linear light
+    float4 ambient;       // the light from all about in linear light; w: what the soft fade takes: 1 the alpha, 2 the
+                          // colour, 3 both, 0 no fade
 };
 
 #define NATIVE_PARTICLE 1
+#define NATIVE_BRIGHT 1
 #define NATIVE_COORDS 3
 #include "native_material.hlsli"
 
-// What the vertex stage hands on: coordinate 0 final (with its projection's q in z), 1 the corner's own; prm and env.
+// What the vertex stage hands on: coordinate 0 final (with its projection's q in z), 1 the corner's own, 2 the light it
+// takes (a factor of its colour in linear light) and the soft fade's length there; prm and env.
 void particle_out(float2 uv, float q, float2 corner_uv, float4 prm, float4 env, inout NativeVaryings o) {
     o.color = prm;
     o.uv[0] = float4(uv, q, 1.0);
     o.uv[1] = float4(corner_uv, 1.0, 0.0);
+    o.uv[2] = float4(1.0, 1.0, 1.0, 0.0);
     o.color1 = env;
 }
 
@@ -53,6 +66,21 @@ bool particle_compare(uint op, float a8, float r8) {
     }
 }
 
+// How much of the particle shows against the surface behind it: none where they meet, all from `length` in front of it. A
+// particle that lies along the surface (a ring on the ground) meets it nowhere and keeps its picture; so does one at a
+// jump of the scene's depth, where the change between pixels is no slope.
+float particle_soft(float4 pos, float length) {
+    const float device = TEX(5).Sample(SAMP(5), pos.xy / line_point_raster.xy).r;
+    // The projection's depth row: device = -P22 + P23 / distance, reversed (the farthest 0).
+    const float behind = projection[2][3] / max(device + projection[2][2], 1.0e-9);
+    const float gap = behind - pos.w;
+    const float pixel = pos.w * 2.0 / max(abs(projection[1][1]) * line_point_raster.y, 1.0e-6);
+    const float slope = (abs(ddx(gap)) + abs(ddy(gap))) / max(pixel, 1.0e-6);
+    const float meets = smoothstep(0.1, 0.5, slope) * (1.0 - smoothstep(16.0, 32.0, slope));
+    const float shown = saturate(gap / max(length, 1.0e-3));
+    return lerp(1.0, shown * shown * (3.0 - 2.0 * shown), meets);
+}
+
 float4 material_color(NativeVaryings i) {
     const uint flags = uint(material.params.z);
     float2 uv = i.uv[0].xy;
@@ -66,7 +94,10 @@ float4 material_color(NativeVaryings i) {
         const float3 sv = round(TEX(2).Sample(SAMP(2), i.uv[1].xy).abg * 255.0) - 128.0;
         uv += float2(dot(material.ind_mtx[0].xyz, sv), dot(material.ind_mtx[1].xyz, sv)) / float2(w, h);
     }
-    const float4 t = (flags & 8u) != 0u ? TEX(1).Sample(SAMP(1), uv) : TEX(0).Sample(SAMP(0), uv);
+    float4 t = (flags & 8u) != 0u ? TEX(1).Sample(SAMP(1), uv) : TEX(0).Sample(SAMP(0), uv);
+    if ((flags & 16u) != 0u) {
+        t = lerp(TEX(4).Sample(SAMP(4), uv), t, saturate(view_scale.y));
+    }
     const float3 prm = i.color.rgb;
     const float3 env = i.color1.rgb;
     float3 c;
@@ -93,6 +124,21 @@ float4 material_color(NativeVaryings i) {
     if (!passed) {
         discard;
     }
+    if ((view_flags & 8u) != 0u) {
+        float3 light = pow(abs(c), 2.2) * i.uv[2].rgb;
+        const float peak = max(c.r, max(c.g, c.b));
+        light *= lerp(1.0, max(material.substance.x, 1.0), peak * peak);
+        c = pow(abs(light), 1.0 / 2.2);
+        if ((view_flags & 4u) == 0u) {
+            c = saturate(c);
+        }
+    }
     c = native_fog(c, i.pos, material.fog, material.fog_color);
+    const uint soft = uint(material.ambient.w);
+    if ((view_flags & 8u) != 0u && soft != 0u) {
+        const float shown = particle_soft(i.pos, i.uv[2].w);
+        a *= (soft & 1u) != 0u ? shown : 1.0;
+        c *= (soft & 2u) != 0u ? shown : 1.0;
+    }
     return float4(c, a);
 }

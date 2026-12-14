@@ -99,6 +99,7 @@ struct NoteParams {
     f32 mPan = 0.5f;
     f32 mFxMix = 0.0f;
     f32 mDolby = 0.0f;
+    SoundPlace mPlace;
 };
 
 // Who hears a note's events (NoteEvent): the engine dispatches by kind.

@@ -24,6 +24,7 @@
 #include "galaxy/atomic_file.h"
 #include "galaxy/benchmark_recommend.h"
 #include "galaxy/benchmark_results.h"
+#include "galaxy/benchmark_live.h"
 #include "galaxy/benchmark_stats.h"
 #include "galaxy/benchmark_cover.h"
 #include "galaxy/cpu_count.h"
@@ -579,6 +580,7 @@ constexpr std::int64_t kRateWindowNs = 500'000'000;
 std::mutex g_recent_mutex;
 std::array<std::uint64_t, kRecentPictures> g_recent{};
 std::size_t g_recent_count = 0u;  // pictures noted, all time (the ring holds the last kRecentPictures)
+LiveTimes g_live;                 // the panel's line and bars, under g_recent_mutex too
 std::uint32_t g_progress_shown = 0u;  // live_state's progress so far (it never goes back)
 
 // The game's saves while it runs.
@@ -605,6 +607,8 @@ void on_picture(std::uint64_t ns) {
     {
         const std::lock_guard<std::mutex> lock(g_recent_mutex);
         g_recent[g_recent_count++ % kRecentPictures] = ns;
+        g_live.picture(ns);
+        if (g_live.clocks_due(ns)) g_live.clocks(ns, slot_fine(g_game), slot_fine(g_render), slot_fine(g_audio));
     }
     // --benchmark 1: the player's stop ends the game here, whatever the game is doing (a stage loading counts no scene
     // frames), as does a travel nothing answered. A run in the running game ends at its next scene frame (scene_frame).
@@ -639,6 +643,10 @@ void on_picture(std::uint64_t ns) {
 }
 
 void on_gpu_frame(const char* const* names, const double* ms, std::size_t count, bool game_frame) {
+    {
+        const std::lock_guard<std::mutex> lock(g_recent_mutex);
+        g_live.gpu_frame(names, ms, count);
+    }
     if (!g_measuring.load(std::memory_order_relaxed)) return;
     const std::lock_guard<std::mutex> lock(g_picture_mutex);
     GpuFrame frame;
@@ -654,6 +662,10 @@ void on_gpu_frame(const char* const* names, const double* ms, std::size_t count,
 }
 
 void on_tracer_frame(const char* const* names, const double* ms, std::size_t count, double walk_ms) {
+    {
+        const std::lock_guard<std::mutex> lock(g_recent_mutex);
+        g_live.tracer_frame(walk_ms);
+    }
     if (!g_measuring.load(std::memory_order_relaxed) || !(walk_ms > 0.0) || !std::isfinite(walk_ms)) return;
     const std::lock_guard<std::mutex> lock(g_picture_mutex);
     TracerSum& sum = g_tracer_sum;
@@ -1909,6 +1921,7 @@ void clear_last_run() {
     {
         const std::lock_guard<std::mutex> lock(g_recent_mutex);
         g_recent_count = 0u;
+        g_live.clear();
     }
     g_saves.clear();
     g_progress_shown = 0u;
@@ -2277,11 +2290,13 @@ bool live_state(LiveState& out) {
     // FRAME RATE row shows, measured by the renderer over the last second). A game picture older than the window means
     // the game stalls: no rate is shown then.
     out.fps_tenths = 0u;
+    out.times = {};
     {
         const std::lock_guard<std::mutex> recent(g_recent_mutex);
         if (g_recent_count != 0u) {
             const std::uint64_t newest = g_recent[(g_recent_count - 1u) % kRecentPictures];
             const auto now = static_cast<std::uint64_t>(steady_ns());
+            out.times = g_live.read(now, fine_scale());
             const double presented = render::host_window::measured_present_hz.load(std::memory_order_relaxed);
             if (now >= newest && now - newest < static_cast<std::uint64_t>(kRateWindowNs) && presented > 0.0) {
                 out.fps_tenths = static_cast<std::uint32_t>(std::llround(std::min(presented, 1e8) * 10.0));

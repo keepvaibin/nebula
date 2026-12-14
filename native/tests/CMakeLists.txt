@@ -67,9 +67,21 @@ native_test(native_index_pattern_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/index_
 native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stencil_volume_tests.cpp")
 # The shape program's widened line (R4.5) against TypedDraw::widen's corners as the widened program moved them.
 native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
+# The corner displays' edges, the layouts' fit rules, the ring wipe's shape and the player's choices as the host packs them;
+# a window frame's coordinates (all header only).
+native_test(native_hud_frame_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/hud_frame_tests.cpp")
+native_test(native_window_coords_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/window_coords_tests.cpp")
 native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_tests.cpp")
 native_test(native_row_buttons_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/row_buttons_tests.cpp")
 native_test(native_mods_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mods_page_tests.cpp")
+# The settings menu: its rows, page buttons, answers and scroll bar, and its colours' contrast (header only).
+native_test(native_settings_layout_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/settings_layout_tests.cpp")
+# The benchmark's run panel: its frame-time line and the bars of a frame's parts (header only).
+native_test(native_run_graph_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_graph_tests.cpp")
+# Which release's own code the game follows, by the disc's letter (header only).
+native_test(native_region_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/region_tests.cpp")
+# What draw.native's trace takes of a mod's shape, and its 1.0 structures kept (header only).
+native_test(native_traced_mesh_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/traced_mesh_tests.cpp")
 # A corner panel's key hints: an action of the panel's own mod, or of the mod a kit draws it for (MODQA-023, header only).
 native_test(native_panel_keys_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_keys_tests.cpp")
 # A pack member's kinds by the name its stage files place, "<mod id>/<name>" (MODQA-045, header only).
@@ -139,12 +151,17 @@ native_test(native_collision_index_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/coll
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
     "${game_src}/Map/CollisionPartIndex.cpp" "${game_src}/System/NebulaArena.cpp")
 target_compile_definitions(native_collision_index_tests PRIVATE NEBULA_PLAIN_MODULE=1 NEBULA_COLLISION_INDEX_VERIFY=1)
+# Where a sound is heard from: its pitch by its movement, its place and what hides it.
+native_test(native_sound_audience_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_audience_tests.cpp" "${game_src}/Sound/SoundAudience.cpp"
+    "${game_src}/Sound/SoundAudience3D.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/System/NebulaArena.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # Every test built with the game's arenas (NebulaArena.cpp, which defines operator new/delete as in the module) under
 # the sanitizers: on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the address sanitizer's
 # are weak and give way by themselves, the thread sanitizer's are not (its C++ runtime, tsan_new_delete.cpp), so the
 # program is linked without that runtime and the arena's operators are the program's, as in the module (P-012).
 foreach(arena_test native_arena_tests native_material_sources_tests native_sensor_hit_tests native_binder_tests
-        native_binder_plain_tests native_gravity_bound_tests native_collision_index_tests)
+        native_binder_plain_tests native_gravity_bound_tests native_collision_index_tests native_sound_audience_tests)
     if(NEBULA_SANITIZE AND WIN32)
         target_link_options(${arena_test} PRIVATE LINKER:/force:multiple)
     elseif(NEBULA_SANITIZE MATCHES "thread")
@@ -200,10 +217,26 @@ native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_r
 # A message file (NMSG version 3, MessageHolder.hpp MessageFile) on the file the cook writes (P-202): its runs, and the
 # files attach refuses.
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp")
+set(outline_font_sources "${game_src}/Ui/OutlineFont.cpp" "${game_src}/Ui/GlyphInk.cpp" "${game_src}/Util/Table.cpp"
+    "${game_src}/Util/HashUtil.cpp" "${game_src}/Util/MemoryUtil.cpp" "${game_src}/System/NebulaFormat.c")
 # A character past U+FFFF from the font the cook writes (NFNT version 3, P-187): the font's lookup, its reader and the
 # picture font's widening.
 native_test(native_font_code_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/font_code_points_tests.cpp" "${game_src}/Ui/ResFont.cpp"
-    "${game_src}/Ui/ResFontBase.cpp" "${game_src}/Ui/Font.cpp" "${game_src}/Ui/CharStrmReader.cpp")
+    "${game_src}/Ui/ResFontBase.cpp" "${game_src}/Ui/Font.cpp" "${game_src}/Ui/CharStrmReader.cpp" ${outline_font_sources})
+# The game's text drawn from outlines (NFNT version 4): the files read whole or refused, and a game font's fit to them.
+native_test(native_outline_font_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/outline_font_tests.cpp" "${game_src}/Ui/ResFont.cpp"
+    "${game_src}/Ui/ResFontBase.cpp" "${game_src}/Ui/Font.cpp" "${game_src}/Ui/CharStrmReader.cpp" ${outline_font_sources})
+# The button icons as shapes: every controller's and key's made whole, inside its cell, showing what it names.
+native_test(native_icon_shapes_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/icon_shapes_tests.cpp" "${game_src}/Screen/IconShapes.cpp"
+    "${game_src}/System/NebulaFormat.c")
+# The accessibility settings' rules: crouch, spin, the balloons' size and who speaks (header only).
+native_test(native_play_aids_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/play_aids_tests.cpp")
+# Where the D-pad and stick move a menu's highlight (header only).
+native_test(native_menu_focus_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/menu_focus_tests.cpp")
+# What a particle shows between two game frames, and what it is made of (header only).
+native_test(native_particle_motion_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_motion_tests.cpp")
+# The places of a Mii face's levels (header only).
+native_test(native_mii_face_levels_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_levels_tests.cpp")
 # The benchmark run screen's part names (header only).
 native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_tests.cpp")
 # The pointer's touch ids from a counter, one a target (P-237, header only).

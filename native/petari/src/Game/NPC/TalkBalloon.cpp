@@ -2,8 +2,11 @@
 #include <nebula_game_api.h>
 #include "Game/AudioLib/AudSystemVolumeController.hpp"
 #include "Game/LiveActor/Nerve.hpp"
+#include "Game/NPC/DialogueFit.hpp"
+#include "Game/NPC/SpeakerName.hpp"
 #include "Game/NPC/TalkMessageCtrl.hpp"
 #include "Game/NPC/TalkMessageInfo.hpp"
+#include "Game/NPC/TalkNodeCtrl.hpp"
 #include "Game/NPC/TalkState.hpp"
 #include "Game/NPC/TalkTextFormer.hpp"
 #include "Game/Screen/IconAButton.hpp"
@@ -20,6 +23,8 @@
 
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/PlayOptions.hpp"
+#include "Game/Screen/HudFrame.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Ui/DrawInfo.hpp"
@@ -62,6 +67,11 @@ void TalkBalloon::create(const char* pLayoutName, bool hasBeak, bool isTalkLayou
         mTextFormer = new TalkTextFormer(this, "Text00");
         MR::hideScreen(this);
     }
+}
+
+void TalkBalloon::nameSpeaker(const TalkMessageCtrl* pCtrl, bool ownLine) {
+    const char* const pId = pCtrl->mNodeCtrl != nullptr ? SpeakerName::textId(pCtrl->mNodeCtrl->mFlowName) : nullptr;
+    mTextFormer->setSpeaker(pId, ownLine ? TalkTextFormer::SpeakerPlace_Line : TalkTextFormer::SpeakerPlace_Inline);
 }
 
 void TalkBalloon::init(const TableIter& rIter) {
@@ -193,6 +203,7 @@ void TalkBalloonShort::open(TalkMessageCtrl* pCtrl) {
 
     const TextRuns message = TalkFunction::isComposeTalk(pCtrl) ? TalkFunction::getSubMessage(pCtrl) : TalkFunction::getMessage(pCtrl);
 
+    nameSpeaker(pCtrl, false);
     tempFormer->formMessage(message, TalkTextForm_Talk);
     tempFormer->setArg(pCtrl->mTagArg, 0);
 
@@ -230,6 +241,8 @@ void TalkBalloonShort::updateBalloon() {
     }
 
     setTrans(Vec2f(mMessageCtrl->mBalloonPos.x, mMessageCtrl->mBalloonPos.y));
+    scaleBalloon();
+    keepHeightOnScreen();
     keepBodyOnScreen();
 }
 
@@ -239,18 +252,93 @@ namespace {
     const char* const cBodyPanes[] = {"WinBalloon", "ShaBalloon", "TxtText", "ShaText"};
     const s32 cBodyWindows = 2;
 
-    // A pane's horizontal place in its layout's root pane and the scale its parents give it.
-    void placeInRoot(const Ui::Pane* pPane, const Ui::Pane* pRoot, f32* pX, f32* pParentScale) {
-        f32 x = pPane->mTranslate.x;
+    // A pane's place along one axis of its layout's root pane (0 across, 1 up) and the scale its parents give it.
+    void placeInRoot(const Ui::Pane* pPane, const Ui::Pane* pRoot, f32* pPlace, f32* pParentScale, u32 axis = 0) {
+        const auto at = [axis](const auto& rVec) { return axis == 0 ? rVec.x : rVec.y; };
+        f32 place = at(pPane->mTranslate);
         f32 scale = 1.0f;
         for (const Ui::Pane* parent = pPane->GetParent(); parent != nullptr && parent != pRoot; parent = parent->GetParent()) {
-            x = parent->mTranslate.x + parent->mScale.x * x;
-            scale *= parent->mScale.x;
+            place = at(parent->mTranslate) + at(parent->mScale) * place;
+            scale *= at(parent->mScale);
         }
-        *pX = x;
+        *pPlace = place;
         *pParentScale = scale;
     }
+
+    // The window (and its shadow) from its lower to its higher edge up the root.
+    void heightInRoot(const Ui::Pane* const (&rPanes)[4], const Ui::Pane* pRoot, f32* pLow, f32* pHigh) {
+        for (s32 i = 0; i < cBodyWindows; i++) {
+            f32 y;
+            f32 parentScale;
+            placeInRoot(rPanes[i], pRoot, &y, &parentScale, 1);
+            const f32 height = rPanes[i]->GetDrawSize().height * rPanes[i]->mScale.y * parentScale;
+            const s32 vertical = rPanes[i]->mBasePosition / 3;  // top, centre, bottom
+            const f32 low = vertical == 0 ? y - height : vertical == 1 ? y - height * 0.5f : y;
+            *pLow = i == 0 || low < *pLow ? low : *pLow;
+            *pHigh = i == 0 || low + height > *pHigh ? low + height : *pHigh;
+        }
+    }
 }  // namespace
+
+// DIALOGUE SIZE: the balloon drawn larger or smaller about its speaker's place, never wider than the screen inside its
+// margins. No animation moves or sizes the pane under the root (it only fades).
+void TalkBalloonShort::scaleBalloon() {
+    const LayoutManager* manager = getLayoutManager();
+    Ui::Pane* const root = MR::getRootPane(this);
+    const Ui::Pane* const body = manager->findPaneByName(cBodyPanes[0]);
+    if (root == nullptr || body == nullptr || !(root->GetChildList().begin() != root->GetChildList().end())) {
+        return;
+    }
+    Ui::Pane* const whole = *root->GetChildList().begin();
+    whole->mScale = Vec2f(1.0f, 1.0f);
+    const f32 wish = PlayOptionsOf::now().mDialogueScale;
+    if (wish == 1.0f) {
+        return;
+    }
+    f32 place;
+    f32 parentScale;
+    placeInRoot(body, root, &place, &parentScale);
+    const PlayOptions& rOptions = PlayOptionsOf::now();
+    const f32 screen = MR::getLayoutCanvasWidth() * Ui::cSquareToAuthored;
+    const f32 margin = static_cast< f32 >(MR::getScreenMargin()) / static_cast< f32 >(MR::getScreenWidth());
+    const f32 room = screen * (1.0f - 2.0f * margin - rOptions.mSafeLeft - rOptions.mSafeRight);
+    const f32 scale = DialogueFit::balloonScale(wish, body->GetDrawSize().width * body->mScale.x * parentScale, room);
+    whole->mScale = Vec2f(scale, scale);
+}
+
+// A speaker near the top or the bottom of the screen put part of the body past it. The whole balloon moves up or down, its
+// beak with it, until the body is inside the game's margin and the display's safe area.
+void TalkBalloonShort::keepHeightOnScreen() {
+    const LayoutManager* manager = getLayoutManager();
+    const Ui::Pane* panes[4] = {};
+    for (s32 i = 0; i < cBodyWindows; i++) {
+        panes[i] = manager->findPaneByName(cBodyPanes[i]);
+        if (panes[i] == nullptr) {
+            return;
+        }
+    }
+    f32 low = 0.0f;
+    f32 high = 0.0f;
+    heightInRoot(panes, MR::getRootPane(this), &low, &high);
+
+    const PlayOptions& rOptions = PlayOptionsOf::now();
+    const f32 screen = static_cast< f32 >(MR::getScreenHeight());
+    const f32 margin = static_cast< f32 >(MR::getScreenMargin());
+    const Vec2f place(mMessageCtrl->mBalloonPos.x, mMessageCtrl->mBalloonPos.y);
+    Vec2f top;
+    Vec2f bottom;
+    Vec2f speaker;
+    MR::convertScreenPosToLayoutPos(&top, Vec2f(0.0f, margin + rOptions.mSafeTop * screen));
+    MR::convertScreenPosToLayoutPos(&bottom, Vec2f(0.0f, screen - margin - rOptions.mSafeBottom * screen));
+    MR::convertScreenPosToLayoutPos(&speaker, place);
+    const f32 shift = HudFrame::shiftInside(speaker.y + low, speaker.y + high, bottom.y, top.y);
+    if (shift == 0.0f) {
+        return;
+    }
+    Vec2f moved;
+    MR::convertLayoutPosToScreenPos(&moved, Vec2f(speaker.x, speaker.y + shift));
+    setTrans(Vec2f(place.x, moved.y));
+}
 
 // The balloon stands on its speaker's place on the screen; a speaker near an edge put half the body past it and cut
 // the text (N-1022). The body and its text move along the line, inside the screen's margin, and the beak stays on the
@@ -292,25 +380,20 @@ void TalkBalloonShort::keepBodyOnScreen() {
 
     // The screen inside the game's margin, in the same units; the root stands on the speaker.
     const f32 margin = static_cast< f32 >(MR::getScreenMargin());
+    const f32 screen = static_cast< f32 >(MR::getScreenWidth());
+    const PlayOptions& rOptions = PlayOptionsOf::now();
     Vec2f low;
     Vec2f high;
     Vec2f speaker;
-    MR::convertScreenPosToLayoutPos(&low, Vec2f(margin, 0.0f));
-    MR::convertScreenPosToLayoutPos(&high, Vec2f(static_cast< f32 >(MR::getScreenWidth()) - margin, 0.0f));
+    MR::convertScreenPosToLayoutPos(&low, Vec2f(margin + rOptions.mSafeLeft * screen, 0.0f));
+    MR::convertScreenPosToLayoutPos(&high, Vec2f(screen - margin - rOptions.mSafeRight * screen, 0.0f));
     MR::convertScreenPosToLayoutPos(&speaker, Vec2f(mMessageCtrl->mBalloonPos.x, mMessageCtrl->mBalloonPos.y));
     // In the root's units, the layout's authored ones.
     low.x *= Ui::cSquareToAuthored;
     high.x *= Ui::cSquareToAuthored;
     speaker.x *= Ui::cSquareToAuthored;
 
-    f32 shift = 0.0f;
-    if (right - left >= high.x - low.x) {
-        shift = (low.x + high.x) * 0.5f - (speaker.x + (left + right) * 0.5f);
-    } else if (speaker.x + right > high.x) {
-        shift = high.x - (speaker.x + right);
-    } else if (speaker.x + left < low.x) {
-        shift = low.x - (speaker.x + left);
-    }
+    f32 shift = HudFrame::shiftInside(speaker.x + left, speaker.x + right, low.x, high.x);
 
     // The beak (at the root's line) keeps a beak's width of body on each side of it.
     if (const Ui::Pane* beak = manager->findPaneByName("PicBeak")) {
@@ -363,7 +446,7 @@ void TalkBalloonShort::exeOpen() {
 }
 
 TalkBalloonEvent::TalkBalloonEvent(const char* pName)
-    : TalkBalloon(pName), mFormMode(TalkTextForm_Event), mAButton() {
+    : TalkBalloon(pName), mFormMode(TalkTextForm_Event), mAButton(), mGrownPanes(), mGrownHeights(), mLoweredPanes(), mLoweredPlaces(), mBodyRead(false) {
     lumacore::setClass(this, lumacore::kClassId< TalkBalloonEvent >);
     initNerve(GET_NERVE(TalkBalloonEvent, TalkBalloonEventNrvWait));
 }
@@ -377,8 +460,11 @@ void TalkBalloonEvent::open(TalkMessageCtrl* pCtrl) {
     mMessageCtrl = pCtrl;
     LayoutActor::appear();
     TalkMessageInfo* info = TalkFunction::getMessageInfo(pCtrl);
+    nameSpeaker(pCtrl, true);
+    mTextFormer->setLetterScale(PlayOptionsOf::now().mDialogueScale);
     mTextFormer->formMessage(info->mText, mFormMode);
     mTextFormer->setArg(pCtrl->mTagArg, 0);
+    fitBody();
     mAButton->kill();
     mAButton->setFollowActorPane(this, "AButtonPosition");
     updateBalloon();
@@ -422,9 +508,59 @@ void TalkBalloonEvent::updateBeak() {
     }
 }
 
+void TalkBalloonEvent::fitBody() {
+    // The event balloon's panes and the sign board's: what is as tall as the body, what stands at its foot, and the pane
+    // that holds it all. Their animations move only the pane between.
+    static const char* const cGrownNames[cGrown] = {"WinBalloon", "ShaBalloon", "PicSignboard", "ShaPaper", "PicPaper", nullptr, nullptr};
+    static const char* const cSides[4] = {"ShaPaperL", "ShaPaperR", "PicPaperL", "PicPaperR"};
+    static const char* const cLoweredNames[cLowered] = {"PicBeak", "ShaBeak", "AButtonPosition", nullptr};
+    const LayoutManager* const manager = getLayoutManager();
+    if (!mBodyRead) {
+        mBodyRead = true;
+        s32 num = 0;
+        for (const char* const name : cGrownNames) {
+            Ui::Pane* const pane = name != nullptr ? manager->findPaneByName(name) : nullptr;
+            if (pane != nullptr && num < cGrown) {
+                mGrownPanes[num++] = pane;
+            }
+        }
+        for (const char* const name : cSides) {
+            Ui::Pane* const pane = manager->findPaneByName(name);
+            if (pane != nullptr && num < cGrown) {
+                mGrownPanes[num++] = pane;
+            }
+        }
+        for (s32 i = 0; i < num; i++) {
+            mGrownHeights[i] = mGrownPanes[i]->mSize.height;
+        }
+        for (s32 i = 0; i < cLowered; i++) {
+            mLoweredPanes[i] = cLoweredNames[i] != nullptr ? manager->findPaneByName(cLoweredNames[i]) : nullptr;
+        }
+        Ui::Pane* const root = MR::getRootPane(this);
+        if (root != nullptr && root->GetChildList().begin() != root->GetChildList().end()) {
+            mLoweredPanes[cLowered - 1] = *root->GetChildList().begin();
+        }
+        for (s32 i = 0; i < cLowered; i++) {
+            mLoweredPlaces[i] = mLoweredPanes[i] != nullptr ? mLoweredPanes[i]->mTranslate.y : 0.0f;
+        }
+    }
+    const f32 grown = mTextFormer->getGrown();
+    for (s32 i = 0; i < cGrown; i++) {
+        if (mGrownPanes[i] != nullptr) {
+            mGrownPanes[i]->mSize.height = mGrownHeights[i] + grown;
+        }
+    }
+    for (s32 i = 0; i < cLowered; i++) {
+        if (mLoweredPanes[i] != nullptr) {
+            mLoweredPanes[i]->mTranslate.y = mLoweredPlaces[i] - grown * 0.5f;
+        }
+    }
+}
+
 bool TalkBalloonEvent::turnPage() {
     if (mTextFormer->nextPage()) {
         mTextFormer->setArg(mMessageCtrl->mTagArg, 0);
+        fitBody();
         MR::startSystemSE("SE_SY_TALK_FOCUS_ITEM");
         mAButton->term();
 

@@ -144,6 +144,7 @@ std::uint32_t g_capture_previous = 0u;
 // A controller in a slot: the system's object, the id the game knows it by, and its haptics.
 struct Pad {
     GCController* controller = nil;
+    std::uint64_t battery_due_ms = 0;  // when its battery is next read (steady milliseconds)
     std::uint32_t number = 0u;  // what the game knows it by
     galaxy::input::ControlScheme scheme = galaxy::input::ControlScheme::Xbox;
     galaxy::input::ButtonIconModel icons = galaxy::input::ButtonIconModel::Standard;
@@ -491,6 +492,18 @@ void sample_gamepads() {
         sample.connected = true;
         sample.scheme = pad.scheme;
         g_input.pad_icons[i] = pad.icons;
+        if (const std::uint64_t now_ms = galaxy::steady_ms(); now_ms >= pad.battery_due_ms) {
+            pad.battery_due_ms = now_ms + 1000u;
+            galaxy::input::PadBattery battery;
+            if (@available(macOS 11.0, *)) {
+                GCDeviceBattery* const told = pad.controller.battery;
+                if (told != nil && told.batteryState != GCDeviceBatteryStateUnknown) {
+                    battery.percent = static_cast<std::uint8_t>(std::clamp(told.batteryLevel, 0.0f, 1.0f) * 100.0f + 0.5f);
+                    battery.charging = told.batteryState == GCDeviceBatteryStateCharging;
+                }
+            }
+            g_input.pad_batteries[i] = battery;
+        }
         const std::uint32_t bits = pad_buttons(pad, gamepad);
         sample.buttons = bits;
         // The system's sticks grow upward, as the unified layout's.
@@ -2185,6 +2198,7 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
             info.scheme = state.pads[i].scheme;
             info.slot = static_cast<std::uint8_t>(i);
             info.icons = state.pad_icons[i];
+            info.battery = state.pad_batteries[i];
             // The kind's name in the player's language (a view of a static string ended by a 0).
             info.model = galaxy::host_text(state.pads[i].scheme == input::ControlScheme::PlayStation ? "PlayStation controller"
                                            : state.pads[i].scheme == input::ControlScheme::SwitchPro  ? "Switch controller"

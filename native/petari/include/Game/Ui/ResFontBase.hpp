@@ -2,6 +2,7 @@
 
 #include "Game/Ui/Font.hpp"
 #include "Game/Ui/FontResourceFormat.hpp"
+#include "Game/Ui/OutlineFont.hpp"
 
 namespace Ui {
     namespace detail {
@@ -46,14 +47,23 @@ namespace Ui {
             virtual void SetDefaultCharWidths(const CharWidths& widths);
             virtual bool SetAlternateChar(CharCode c);
             virtual void SetLineFeed(int linefeed);
-            virtual int GetCharWidth(CharCode c) const;
-            virtual const CharWidths GetCharWidths(CharCode c) const;
+            virtual f32 GetCharWidth(CharCode c) const;
+            virtual const GlyphWidths GetCharWidths(CharCode c) const;
             virtual void GetGlyph(Glyph* glyph, CharCode c) const;
             virtual bool HasGlyph(CharCode c) const;
+            virtual f32 GetKerning(CharCode left, CharCode right) const;
             virtual FontEncoding GetEncoding() const;
 
             void SetResourceBuffer(void* pBuffer, FontFile* pFile);
             void* RemoveResourceBuffer();
+            // From now on each character rFace holds is drawn from it, in this font's place and size (OutlineFit); the
+            // line, the size and every other character stay the font's. rFace outlives the font. False, and nothing
+            // changed, for a font it cannot be fitted to.
+            bool DrawFrom(const OutlineFace& rFace);
+            // The face this font's characters are drawn from; its `face` is null without one.
+            const OutlineFit& GetFit() const {
+                return mFit;
+            }
             // A code's glyph, cNoGlyph without one; GetGlyphIndex gives the alternate glyph instead.
             GlyphIndex FindGlyphIndex(CharCode c) const;
             GlyphIndex GetGlyphIndex(CharCode c) const;
@@ -79,6 +89,12 @@ namespace Ui {
             // The tables handed over whole (NebulaIcons gives the picture font more sheets): each sheet's record is made
             // again from them.
             void SetTables(const Tables& rTables);
+            // The glyphs from `first` on are icons of shapes: glyph `first` + i draws pIcons[i], an icon for each glyph the
+            // tables hold past it; one without rows draws nothing. pIcons outlives the font.
+            void SetIcons(u32 first, const Icon* pIcons) {
+                mIconFirst = first;
+                mIcons = pIcons;
+            }
 
             bool IsManaging(const void* pBuffer) const {
                 return mResource == pBuffer;
@@ -90,6 +106,9 @@ namespace Ui {
             // (SetResourceBuffer, SetTables), so a glyph's sheet always has its record.
             GlyphSheet* mSheets;
             Tables mTables;
+            OutlineFit mFit;
+            const Icon* mIcons = nullptr;
+            u32 mIconFirst = 0;
             // The codes text asked this font for without a glyph, below U+10000 a bit each, past it the first
             // cMissingBeyond (every code once in the log; past those, none).
             static const u32 cMissingBeyond = 16;

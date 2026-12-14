@@ -60,7 +60,7 @@ std::string ascii_lower(std::string text) {
 }  // namespace
 
 std::uint64_t movie_plane_layout(std::uint32_t width, std::uint32_t height, std::array<std::uint64_t, 3>& offsets,
-                                 std::array<std::uint32_t, 3>& pitches) noexcept {
+                                 std::array<std::uint32_t, 3>& pitches, std::uint32_t texel) noexcept {
     std::uint64_t size = 0;
     for (unsigned p = 0; p < 3u; ++p) {
         const std::uint32_t w = p == 0u ? width : (width + 1u) / 2u;
@@ -68,7 +68,7 @@ std::uint64_t movie_plane_layout(std::uint32_t width, std::uint32_t height, std:
         size = (size + TextureBackend::kPlacementAlignment - 1u) &
                ~static_cast<std::uint64_t>(TextureBackend::kPlacementAlignment - 1u);
         offsets[p] = size;
-        pitches[p] = (w + TextureBackend::kPitchAlignment - 1u) & ~(TextureBackend::kPitchAlignment - 1u);
+        pitches[p] = (w * texel + TextureBackend::kPitchAlignment - 1u) & ~(TextureBackend::kPitchAlignment - 1u);
         size += static_cast<std::uint64_t>(pitches[p]) * h;
     }
     return size;
@@ -310,6 +310,65 @@ void convert_i420_to_movie_planes(const std::uint8_t* y, std::int32_t y_pitch, c
                                   const std::array<std::uint64_t, 3>& offsets,
                                   const std::array<std::uint32_t, 3>& pitches) noexcept {
     convert_420_to_movie_planes(y, y_pitch, u, v, uv_pitch, 1u, width, height, t, out, offsets, pitches);
+}
+
+void convert_i420_10_to_movie_planes(const std::uint8_t* y, std::ptrdiff_t y_pitch, const std::uint8_t* u,
+                                     const std::uint8_t* v, std::ptrdiff_t uv_pitch, std::uint32_t width,
+                                     std::uint32_t height, const MovieYuvTransform& t, std::uint32_t frame,
+                                     std::uint8_t* out, const std::array<std::uint64_t, 3>& offsets,
+                                     const std::array<std::uint32_t, 3>& pitches) noexcept {
+    const auto& ranks = blue_noise_ranks();
+    // The noise's place moves by the frame, so a still picture's grain never stands.
+    const std::uint32_t sx = frame * 37u, sy = frame * 23u;
+    const std::uint32_t cw = (width + 1u) / 2u, ch = (height + 1u) / 2u;
+    // Sums at 16.16 of ten-bit codes: an eight-bit code is four of them, 18 bits up, and the noise fills those bits.
+    const auto noise = [&ranks](std::uint32_t x, std::uint32_t row) {
+        return static_cast<std::int64_t>(ranks[(row % kBlueNoiseSize) * kBlueNoiseSize + x % kBlueNoiseSize]) * 64 + 32;
+    };
+    const auto byte_of = [](std::int64_t sum) { return static_cast<std::uint8_t>(std::clamp<std::int64_t>(sum >> 18, 0, 255)); };
+    constexpr std::int64_t kMiddle = std::int64_t{128} << 18;
+    row_bands().run(ch, [&](std::uint32_t first, std::uint32_t last) {
+        for (std::uint32_t j = first; j < last; ++j) {
+            const auto* cb_row = reinterpret_cast<const std::uint16_t*>(u + static_cast<std::ptrdiff_t>(j) * uv_pitch);
+            const auto* cr_row = reinterpret_cast<const std::uint16_t*>(v + static_cast<std::ptrdiff_t>(j) * uv_pitch);
+            for (std::uint32_t r = j * 2u; r < std::min(j * 2u + 2u, height); ++r) {
+                const auto* luma = reinterpret_cast<const std::uint16_t*>(y + static_cast<std::ptrdiff_t>(r) * y_pitch);
+                std::uint8_t* luma_out = out + offsets[0] + static_cast<std::uint64_t>(r) * pitches[0];
+                for (std::uint32_t x = 0; x < width; ++x) {
+                    luma_out[x] = byte_of(std::int64_t{t.ky} * (luma[x] - t.y0 * 4) + std::int64_t{t.kyb} * (cb_row[x / 2u] - 512) +
+                                          std::int64_t{t.kyr} * (cr_row[x / 2u] - 512) + noise(x + sx, r + sy));
+                }
+            }
+            std::uint8_t* cb_out = out + offsets[1] + static_cast<std::uint64_t>(j) * pitches[1];
+            std::uint8_t* cr_out = out + offsets[2] + static_cast<std::uint64_t>(j) * pitches[2];
+            for (std::uint32_t x = 0; x < cw; ++x) {
+                const std::int64_t cb = cb_row[x] - 512, cr = cr_row[x] - 512;
+                cb_out[x] = byte_of(kMiddle + t.kbb * cb + t.kbr * cr + noise(x + sx + 21u, j + sy + 43u));
+                cr_out[x] = byte_of(kMiddle + t.krb * cb + t.krr * cr + noise(x + sx + 42u, j + sy + 21u));
+            }
+        }
+    });
+}
+
+void copy_hdr10_to_movie_planes(const std::uint8_t* y, std::ptrdiff_t y_pitch, const std::uint8_t* u, const std::uint8_t* v,
+                                std::ptrdiff_t uv_pitch, std::uint32_t width, std::uint32_t height, std::uint8_t* out,
+                                const std::array<std::uint64_t, 3>& offsets,
+                                const std::array<std::uint32_t, 3>& pitches) noexcept {
+    const std::uint32_t cw = (width + 1u) / 2u, ch = (height + 1u) / 2u;
+    const auto rows = [](const std::uint8_t* in, std::ptrdiff_t in_pitch, std::uint8_t* to, std::uint32_t to_pitch,
+                         std::uint32_t columns, std::uint32_t first, std::uint32_t last) {
+        for (std::uint32_t row = first; row < last; ++row) {
+            const auto* from = reinterpret_cast<const std::uint16_t*>(in + static_cast<std::ptrdiff_t>(row) * in_pitch);
+            auto* target = reinterpret_cast<std::uint16_t*>(to + static_cast<std::uint64_t>(row) * to_pitch);
+            // c * 65535 / 1023, rounded: 64 c and the code's own top bits.
+            for (std::uint32_t x = 0; x < columns; ++x) target[x] = static_cast<std::uint16_t>(from[x] << 6u | from[x] >> 4u);
+        }
+    };
+    row_bands().run(ch, [&](std::uint32_t first, std::uint32_t last) {
+        rows(y, y_pitch, out + offsets[0], pitches[0], width, first * 2u, std::min(last * 2u, height));
+        rows(u, uv_pitch, out + offsets[1], pitches[1], cw, first, last);
+        rows(v, uv_pitch, out + offsets[2], pitches[2], cw, first, last);
+    });
 }
 
 #if defined(_WIN32)
@@ -773,7 +832,7 @@ CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size
         return index;
     }
     // A codec this build has no decoder for: no frames (the caller names it).
-    if (codec > 1u || (codec == 1u && (!movie_av1_supported() || colour > 1u))) {
+    if (codec > 1u || (codec == 1u && (!movie_av1_supported() || colour > 2u))) {
         return index;
     }
     // Every entry inside the file and naming a frame inside it (the table's own bounds are checked first, so a count the
@@ -788,6 +847,7 @@ CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size
     index.height = height;
     index.codec = static_cast<CookedMovieCodec>(codec);
     index.bt709_limited = codec == 1u && colour == 1u;
+    index.hdr10 = codec == 1u && colour == 2u;
     std::memcpy(&index.frame_rate, data + 8, sizeof(index.frame_rate));
     index.data = data;
     index.table_at = table_at;
@@ -1022,7 +1082,7 @@ private:
         const std::uint32_t height = index_.height;
         std::array<std::uint64_t, 3> offsets{};
         std::array<std::uint32_t, 3> pitches{};
-        const std::uint64_t bytes = movie_plane_layout(width, height, offsets, pitches);
+        const std::uint64_t bytes = movie_plane_layout(width, height, offsets, pitches, index_.hdr10 ? 2u : 1u);
         const std::uint32_t chroma_rows = (height + 1u) / 2u;
 #if defined(NEBULA_AV1)
         std::unique_ptr<Av1Frames> av1;
@@ -1091,6 +1151,7 @@ private:
                 entry.picture.staging = std::move(chunk);
                 entry.picture.offsets = offsets;
                 entry.picture.pitches = pitches;
+                entry.picture.hdr10 = index_.hdr10;
             }
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -1135,12 +1196,23 @@ private:
                 }
                 std::int32_t written = -2;
                 if (picture.p.w == static_cast<int>(index_.width) && picture.p.h == static_cast<int>(index_.height) &&
-                    picture.p.layout == DAV1D_PIXEL_LAYOUT_I420 && picture.p.bpc == 8) {
-                    convert_i420_to_movie_planes(
-                        static_cast<const std::uint8_t*>(picture.data[0]), static_cast<std::int32_t>(picture.stride[0]),
-                        static_cast<const std::uint8_t*>(picture.data[1]), static_cast<const std::uint8_t*>(picture.data[2]),
-                        static_cast<std::int32_t>(picture.stride[1]), index_.width, index_.height,
-                        movie_yuv_transform(index_.bt709_limited, !index_.bt709_limited), base, offsets, pitches);
+                    picture.p.layout == DAV1D_PIXEL_LAYOUT_I420 && (picture.p.bpc == 10 || (picture.p.bpc == 8 && !index_.hdr10))) {
+                    const auto* y = static_cast<const std::uint8_t*>(picture.data[0]);
+                    const auto* u = static_cast<const std::uint8_t*>(picture.data[1]);
+                    const auto* v = static_cast<const std::uint8_t*>(picture.data[2]);
+                    const MovieYuvTransform transform = movie_yuv_transform(index_.bt709_limited, !index_.bt709_limited);
+                    if (index_.hdr10) {
+                        copy_hdr10_to_movie_planes(y, picture.stride[0], u, v, picture.stride[1], index_.width, index_.height,
+                                                   base, offsets, pitches);
+                    } else if (picture.p.bpc == 10) {
+                        convert_i420_10_to_movie_planes(y, picture.stride[0], u, v, picture.stride[1], index_.width,
+                                                        index_.height, transform, static_cast<std::uint32_t>(frame), base,
+                                                        offsets, pitches);
+                    } else {
+                        convert_i420_to_movie_planes(y, static_cast<std::int32_t>(picture.stride[0]), u, v,
+                                                     static_cast<std::int32_t>(picture.stride[1]), index_.width,
+                                                     index_.height, transform, base, offsets, pitches);
+                    }
                     written = 0;
                 }
                 dav1d_picture_unref(&picture);

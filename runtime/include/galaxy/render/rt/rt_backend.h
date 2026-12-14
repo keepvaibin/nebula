@@ -41,6 +41,7 @@ struct TriangleInput {
     std::uint32_t micromap_buffer = kNoBuffer;
     std::uint64_t micromap_indices = 0u;
     std::uint32_t micromap_level = 4u;
+    bool once = false;  // a ray query names each triangle it crosses once, where otherwise it may name one twice
     [[nodiscard]] std::uint32_t triangles() const noexcept { return (indices != 0u ? index_count : vertex_count) / 3u; }
 };
 

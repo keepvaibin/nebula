@@ -23,7 +23,8 @@ add_library(galaxy_atomic_file STATIC ${galaxy_rt}/atomic_file.cpp)
 target_link_libraries(galaxy_atomic_file PUBLIC galaxy_runtime_abi)
 
 # The store and the host's reads that do not wait (async_read.h, asset_read_async).
-add_library(galaxy_asset_store STATIC ${galaxy_rt}/asset_store.cpp ${galaxy_rt}/async_read.cpp)
+add_library(galaxy_asset_store STATIC ${galaxy_rt}/asset_store.cpp ${galaxy_rt}/async_read.cpp
+    ${galaxy_rt}/ui/text_fonts.cpp)
 target_link_libraries(galaxy_asset_store PUBLIC galaxy_runtime_abi)
 
 add_library(galaxy_save_files STATIC ${galaxy_rt}/save_files.cpp)

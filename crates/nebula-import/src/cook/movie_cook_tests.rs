@@ -28,6 +28,11 @@ impl Writer {
 
 /// A sequence header's payload: main profile unless said, no timing, one operating point.
 fn sequence_payload(w: u32, h: u32, high_bitdepth: bool, matrix: Option<u64>, full: bool) -> Vec<u8> {
+    coloured_payload(w, h, high_bitdepth, matrix.map(|m| [1, 1, m]), full)
+}
+
+/// The same with its three colour words: primaries, transfer, matrix.
+fn coloured_payload(w: u32, h: u32, high_bitdepth: bool, colour: Option<[u64; 3]>, full: bool) -> Vec<u8> {
     let mut b = Writer::default();
     b.put(3, 0); // profile
     b.put(1, 0); // still picture
@@ -50,12 +55,12 @@ fn sequence_payload(w: u32, h: u32, high_bitdepth: bool, matrix: Option<u64>, fu
     b.put(3, 0); // superres, cdef, restoration
     b.put(1, u64::from(high_bitdepth));
     b.put(1, 0); // mono
-    match matrix {
-        Some(m) => {
+    match colour {
+        Some(words) => {
             b.put(1, 1);
-            b.put(8, 1);
-            b.put(8, 1);
-            b.put(8, m);
+            for w in words {
+                b.put(8, w);
+            }
         }
         None => b.put(1, 0),
     }
@@ -214,7 +219,7 @@ fn an_ivf_movie_round_trips_to_nmov() {
 }
 
 /// The second: a WebM whose blocks leave the sequence header to its av1C gets it put first in frame 0; its Opus
-/// track is named in a Note; the sound file is cut into 32 kHz stereo records, a frame's share each; subtitles and
+/// track is named in a Note; the sound file is cut into 48 kHz stereo records, a frame's share each; subtitles and
 /// the replaced game movie are written beside it.
 #[test]
 fn a_webm_movie_round_trips_with_its_sound_and_subtitles() {
@@ -233,16 +238,16 @@ fn a_webm_movie_round_trips_with_its_sound_and_subtitles() {
     assert_eq!(places, [&Made::Own(".nmov"), &Made::Own(".subs"), &Made::Game("MovieData/PrologueA.thp".into()), &Made::Game("MovieData/PrologueA.subs".into())]);
     let b = &made[0].1;
     assert_eq!((word(b, 4), f32::from_bits(word(b, 8)), word(b, 28), word(b, 0x2C)), (4, 25.0, 1, 1));
-    assert_eq!(word(b, crate::cook::thp::AUDIO_RATE_AT), 32_000, "the sound's rate");
+    assert_eq!(word(b, crate::cook::thp::AUDIO_RATE_AT), 48_000, "the sound's rate");
     let frames = frames_of(b);
     assert_eq!(frames[0].0, [s.clone(), blocks[0].clone()].concat(), "the sequence header first in frame 0");
     for i in 1..4 {
         assert_eq!(frames[i].0, blocks[i]);
     }
-    // 32,000 / 25 = 1,280 stereo samples a frame, the left and right the same (the sound is mono).
+    // 48,000 / 25 = 1,920 stereo samples a frame, the left and right the same (the sound is mono).
     for (i, (_, record)) in frames.iter().enumerate() {
-        assert_eq!(word(record, 0), 1280, "frame {i}");
-        assert_eq!(record.len(), 4 + 1280 * 4);
+        assert_eq!(word(record, 0), 1920, "frame {i}");
+        assert_eq!(record.len(), 4 + 1920 * 4);
         let first: Vec<i16> = record[4..8].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         assert_eq!(first[0], first[1]);
     }
@@ -260,13 +265,19 @@ fn movies_are_refused_by_name() {
     let good = || vec![tu(Some(&s), true, 1), tu(None, false, 2)];
     assert_eq!(refused(r#"{"file":"m.webm"}"#, "m.webm", webm("V_VP9", 64, 48, 33_333_333, &s, &good())), "Cook.Movie.Codec");
     assert_eq!(refused(r#"{"file":"m.mp4"}"#, "m.mp4", b"\0\0\0\x18ftypisom".to_vec()), "Cook.Movie.Codec");
-    let deep = obu(1, &sequence_payload(64, 48, true, Some(1), false));
-    assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 30, &[tu(Some(&deep), true, 1)])), "Cook.Movie.Form");
+    let mut professional = sequence_payload(64, 48, false, Some(1), false);
+    professional[0] |= 2 << 5; // profile 2: 4:2:2 or 12 bits
+    let professional = obu(1, &professional);
+    assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 30, &[tu(Some(&professional), true, 1)])), "Cook.Movie.Form");
+    // PQ in eight bits, PQ under BT.709's matrix, HLG, full-range BT.2020.
+    for (deep, colour, full) in [(false, [9, 16, 9], false), (true, [1, 16, 1], false), (true, [9, 18, 9], false), (true, [9, 16, 9], true)] {
+        let s = obu(1, &coloured_payload(64, 48, deep, Some(colour), full));
+        assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 30, &[tu(Some(&s), true, 1)])), "Cook.Movie.Colour", "{colour:?}");
+    }
     let odd = obu(1, &sequence_payload(64, 48, false, Some(9), false));
     assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 30, &[tu(Some(&odd), true, 1)])), "Cook.Movie.Colour");
-    let wide = seq(3840, 2160);
-    assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(3840, 2160, 30, &[tu(Some(&wide), true, 1)])), "Cook.Movie.Size");
-    assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 120, &good())), "Cook.Movie.Rate");
+    assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(4096, 2176, 30, &[tu(Some(&seq(4096, 2176)), true, 1)])), "Cook.Movie.Size");
+    assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 121, &good())), "Cook.Movie.Rate");
     assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", ivf(64, 48, 30, &[tu(Some(&s), false, 1)])), "Cook.Movie.FirstKey");
     let whole = ivf(64, 48, 30, &good());
     assert_eq!(refused(r#"{"file":"m.ivf"}"#, "m.ivf", whole[..whole.len() - 3].to_vec()), "Cook.Sound.Cut");
@@ -281,11 +292,41 @@ fn movies_are_refused_by_name() {
 #[test]
 fn the_sequence_header_reads_as_written() {
     let s = sequence_header(&sequence_payload(1920, 1080, false, Some(1), false)).unwrap();
-    assert_eq!(s, Sequence { profile: 0, reduced: false, width: 1920, height: 1080, high_bitdepth: false, mono: false, matrix: 1, full_range: false });
+    assert_eq!(s, Sequence { profile: 0, reduced: false, width: 1920, height: 1080, high_bitdepth: false, mono: false, primaries: 1, transfer: 1, matrix: 1, full_range: false });
     let s = sequence_header(&sequence_payload(8, 8, false, None, true)).unwrap();
     assert_eq!((s.matrix, s.full_range), (2, true));
 }
 
+/// 4K at 120 frames a second in HDR10, with a 96 kHz sound: taken as it is, its colour said, its sound not brought down.
+#[test]
+fn a_4k_120_hdr10_movie_cooks_whole() {
+    let s = obu(1, &coloured_payload(3840, 2160, true, Some([9, 16, 9]), false));
+    let source = vec![tu(Some(&s), true, 1), tu(None, false, 2), tu(None, false, 3)];
+    let sound: Vec<i16> = (0..9600).map(|i| ((i % 64) * 400) as i16).collect();
+    let files = [("m.ivf", ivf(3840, 2160, 120, &source)), ("m.wav", mono_wav(96_000, &sound))];
+    let (made, facts) = cook_with(r#"{"file":"m.ivf","audio":"m.wav"}"#, &files).unwrap();
+    let b = &made[0].1;
+    assert_eq!((f32::from_bits(word(b, 8)), word(b, 20), word(b, 24)), (120.0, 3840, 2160));
+    assert_eq!((word(b, 0x24), word(b, 0x28)), (1, 2), "AV1, HDR10");
+    assert_eq!(word(b, crate::cook::thp::AUDIO_RATE_AT), 96_000);
+    let frames = frames_of(b);
+    for (i, (_, record)) in frames.iter().enumerate() {
+        assert_eq!(word(record, 0), 800, "frame {i}: 96,000 / 120");
+        for (j, pair) in record[4..].chunks_exact(4).enumerate() {
+            assert_eq!(i16::from_le_bytes([pair[0], pair[1]]), sound[i * 800 + j], "frame {i}, sample {j}: the file's own");
+        }
+    }
+    assert_eq!((facts.width, facts.height, facts.rate, facts.colour), (3840, 2160, 120.0, 2));
+    assert!((facts.audio_seconds - 0.1).abs() < 1e-5);
+    // Upright, and the cinema's 4K; ten bits of BT.709 too; a 44.1 kHz sound goes to 48.
+    for (w, h) in [(2160u32, 3840u32), (4096, 2160)] {
+        let s = obu(1, &coloured_payload(w, h, true, Some([1, 1, 1]), false));
+        let files = [("m.ivf", ivf(w as u16, h as u16, 60, &[tu(Some(&s), true, 1)])), ("m.wav", mono_wav(44_100, &sound[..441]))];
+        let (made, facts) = cook_with(r#"{"file":"m.ivf","audio":"m.wav"}"#, &files).unwrap();
+        assert_eq!((facts.width, facts.height, facts.colour), (w, h, 1));
+        assert_eq!(word(&made[0].1, crate::cook::thp::AUDIO_RATE_AT), 48_000);
+    }
+}
 
 /// `nebula-import movie`'s cook: a loose video (and sound) as the same NMOV a mod's movie makes; another codec refused.
 #[test]
@@ -299,7 +340,7 @@ fn a_loose_movie_cooks_to_the_same_nmov() {
     assert_eq!((facts.frames, f32::from_bits(word(&nmov, 8))), (2, 24.0));
     let sound: Vec<i16> = vec![0; 800];
     let (nmov, facts) = cook_file("m.ivf", ivf(64, 48, 24, &source), Some(("m.wav", mono_wav(16000, &sound)))).unwrap();
-    assert_eq!(word(&nmov, crate::cook::thp::AUDIO_RATE_AT), 32_000);
+    assert_eq!(word(&nmov, crate::cook::thp::AUDIO_RATE_AT), 48_000);
     assert!((facts.audio_seconds - 0.05).abs() < 0.001, "{facts:?}");
     assert!(cook_file("m.mp4", b"\0\0\0\x18ftypisom".to_vec(), None).is_err());
 }

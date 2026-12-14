@@ -744,8 +744,7 @@ pub fn write_cooked_pak(
     disc_rows.push(("sys/main.dol".to_string(), dol.len() as u64, texture::xxh64(dol)));
     let item = StoreItem { path: String::new(), order: 0, bytes: Some(disc_files_table(&disc_rows)) };
     placed.extend(place(&mut pak, &mut at, DISC_FILES_PATH, vec![item], stats)?);
-    let game_id = String::from_utf8_lossy(&system.bytes[..6]).into_owned();
-    let extra = dol::tables(dol, &game_id, stats)?;
+    let extra = dol::tables(dol, stats)?;
     for (name, items) in extra {
         placed.extend(place(&mut pak, &mut at, &format!("{}/{name}", dol::FOLDER), items, stats)?);
     }
@@ -832,7 +831,7 @@ fn placeholder_source() -> Result<Vec<u8>> {
 }
 
 /// main.dol in a system area (its header's sections give its length).
-fn system_dol(system: &SystemArea) -> Result<&[u8]> {
+pub(crate) fn system_dol(system: &SystemArea) -> Result<&[u8]> {
     let start = (be32(&system.bytes, 0x420) as usize) << 2;
     let header = system.bytes.get(start..start + 0x100).context("main.dol lies past the system area")?;
     let mut end = 0x100usize;

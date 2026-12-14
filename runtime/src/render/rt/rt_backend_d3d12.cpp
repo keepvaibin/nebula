@@ -266,7 +266,8 @@ D3D12_RAYTRACING_GEOMETRY_DESC geometry_of(const TriangleInput& input, std::uint
     D3D12_RAYTRACING_GEOMETRY_DESC g{};
     // Opaque here; an instance whose material tests alpha says so itself. Where a micromap is linked, it decides each
     // triangle's parts instead (the flag stands where an instance turns micromaps off).
-    g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+    g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE |
+              (input.once ? D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE);
     if (input.micromap != 0u && omm_indices != 0u) {
         linkage = {};
         linkage.OpacityMicromapIndexBuffer.StartAddress = omm_indices;

@@ -20,6 +20,7 @@
 #include "render/core/fade_stencil.h"
 #include "render/core/walk_plan.h"
 #include "render/core/frame_plan.h"
+#include "render/core/traced_shapes.h"
 #include "render/core/walk_plan_shape.h"
 
 #include <algorithm>
@@ -1608,7 +1609,7 @@ core::ReplayKey RenderCore::replay_key() {
 #endif
     key.detail = detail_eased_;
     key.flags |= rt_sky_walk_ ? 256u : 0u;
-    key.rt = rt_replay_state();
+    key.rt = rt_replay_state() << 1u | (traced_picture_ ? 1u : 0u);
     return key;
 }
 
@@ -2038,6 +2039,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 continue;
             }
             const NebulaFrameItem& item = list.items[i];
+            if (!core::item_in_picture(item, traced_picture_)) {
+                ++i;
+                continue;
+            }
             const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u;
             const bool instanced = (item.flags & NEBULA_ITEM_INSTANCES) != 0u;
             if (rt_water_vis_walk_ && instanced) {
@@ -2476,7 +2481,7 @@ void RenderCore::set_scene_sky(const NebulaFramePass& scene_begin) {
     const NebulaFrameList& list = *walk_.now->list;
     const bool wide = wide_scene_;
     std::memcpy(sky_up_, list.sky_up, sizeof(sky_up_));
-    view_flags_ = (list.sky_up_known != 0u ? 1u : 0u) | (enhanced_lighting_ ? 2u : 0u) | (wide ? 4u : 0u);
+    view_flags_ = (list.sky_up_known != 0u ? 1u : 0u) | (enhanced_lighting_ ? 2u : 0u) | (wide ? 4u : 0u) | (effects_lit_ ? 8u : 0u);
     if (scene_begin.scene_camera != NEBULA_NONE32 && walk_.between && list.sky_up_known != 0u) {
         eye_direction_at(list.sky_up, affine_of(list.cameras[scene_begin.scene_camera].view),
                          walk_cameras_[scene_begin.scene_camera], sky_up_);
@@ -2525,6 +2530,7 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
         }
     }
     motion_scene_ = renderer_.begin_motion_scene();
+    traced_picture_ = motion_scene_ && renderer_.vis_scene();
     follow_vis_forms();
     // F5: the temporal histories start over on a shot's first picture alone (core/temporal_continuity.h), not on each
     // picture of its list (four at 240 Hz).
@@ -3370,6 +3376,10 @@ void RenderCore::walk_native(const NebulaFrameList& list, const NebulaFramePass&
     frame.point = pass.arg0;
     frame.game_frame = list.game_frame;
     frame.picture = walk_picture_;
+    // As a post program's (walk_post): between the frame before (t = 0) and this one (t = 1) in a generated picture.
+    frame.time = (static_cast<double>(list.game_frame) - 1.0 + static_cast<double>(walk_.time.t)) / kGameStepRate;
+    frame.contract = LUMA_RENDER_CONTRACT;
+    frame.traced = traced_picture_ ? 1u : 0u;
     // Points 0 to 2 are in the scene. view: the game's 3x4 camera and 0 0 0 1. projection: the one the host draws the
     // scene with, in Direct3D's clip space (x right, y up, z 0 to 1 reversed: near 1), with this picture's jitter,
     // and the scene's viewport and depth range folded in: a vertex drawn with projection x view through a viewport

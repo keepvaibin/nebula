@@ -30,7 +30,8 @@ cbuffer PostConstants : register(b0) {
     // (post_process_settings.h post_output_word).
     int4 g_origin;
     // x: the target turned by 0-3 quarter turns clockwise; yz: the picture's width and height (PostConstants.turn; every
-    // last write's); w: 1 where the last write draws the HDR calibration's still (HdrStill).
+    // last write's); w: bit 0 where the last write draws the HDR calibration's still (HdrStill), bits 1-2 the colour
+    // filter and bits 3-9 its strength in percent (ColourAssist).
     int4 g_turn;
 };
 
@@ -194,6 +195,32 @@ float3 HdrStill(float3 color, int2 p) {
     }
     return still;
 }
+// The colour filter of the accessibility settings (colour_assist.h colour_assist_matrix, the same numbers on the CPU): 1
+// protanopia, 2 deuteranopia, 3 tritanopia, in linear light. Light past white keeps its place past it.
+float3 ColourAssist(float3 color) {
+    const uint word = uint(g_turn.w);
+    const uint vision = (word >> 1u) & 3u;
+    if (vision == 0u) {
+        return color;
+    }
+    const float3 light = pow(max(color, 0.0), 2.2);
+    float3 moved;
+    if (vision == 1u) {
+        moved = float3(dot(light, float3(1.000000, 0.000000, 0.000000)),
+                       dot(light, float3(0.478897, 0.476912, 0.044192)),
+                       dot(light, float3(0.597282, -0.688692, 1.091410)));
+    } else if (vision == 2u) {
+        moved = float3(dot(light, float3(1.000000, 0.000000, 0.000000)),
+                       dot(light, float3(0.162790, 0.725046, 0.112165)),
+                       dot(light, float3(0.454695, -0.645392, 1.190698)));
+    } else {
+        moved = float3(dot(light, float3(0.741159, -0.407208, 0.666049)),
+                       dot(light, float3(0.075098, 0.585234, 0.339668)),
+                       dot(light, float3(0.000000, 0.000000, 1.000000)));
+    }
+    const float strength = float((word >> 3u) & 127u) / 100.0;
+    return pow(max(lerp(light, moved, strength), 0.0), 1.0 / 2.2);
+}
 // The last write as HDR10: the code values PQ stores, a triangular noise of a level either way at 10 bits.
 float3 FinalWriteHdr(float3 color, int2 p) {
     const uint word = uint(g_origin.w);
@@ -208,9 +235,10 @@ float3 FinalWriteHdr(float3 color, int2 p) {
         const float level = round(pattern * 1023.0) / 1023.0;
         return float3(level, level, level);
     }
-    if (g_turn.w != 0) {
+    if ((g_turn.w & 1) != 0) {
         color = HdrStill(color, p);
     }
+    color = ColourAssist(color);
     const float3 linear709 = pow(max(color, 0.0), 2.2);
     const float3 linear2020 = float3(dot(linear709, float3(0.627404, 0.329283, 0.043313)),
                                      dot(linear709, float3(0.069097, 0.919540, 0.011362)),
@@ -230,10 +258,11 @@ float3 FinalWrite(float3 color, int2 p) {
     if (g_origin.z == 2) {
         return FinalWriteHdr(color, p);
     }
-    if (g_turn.w != 0) {
+    if ((g_turn.w & 1) != 0) {
         // A capture of the calibration's still (capture_output): its light past white held at white.
         color = saturate(HdrStill(color, p));
     }
+    color = ColourAssist(color);
     if (g_origin.w != 0 && (uint(g_origin.w) >> 30u) == 3u) {
         // A capture's view of the light past white (HdrPattern::Highlights): the picture in grey at half its light, and
         // each pixel past the paper white coloured by its brightest channel in linear light: yellow up to 2 times the

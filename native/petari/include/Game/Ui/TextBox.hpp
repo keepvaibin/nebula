@@ -29,6 +29,7 @@ namespace Ui {
         // The text walked as DrawSelf prints it, with nothing drawn: the tag processor meets every character and tag where
         // the draw would (the step's half of a message's sound tags, CustomTagProcessor, P-214).
         void PrintSilent();
+        void DrawPlate(const Rect& rText) const;
         virtual const Color8 GetVtxColor(u32) const override;
         virtual void SetVtxColor(u32, Color8) override;
         virtual u8 GetVtxColorElement(u32) const override;
@@ -73,6 +74,12 @@ namespace Ui {
         const Rect GetTextDrawRect(const DrawInfo&) const;
 
         void Init(u32);
+        // A plate of one colour drawn behind the text, `pad` past it on each side; alpha 0: none (the story scenes'
+        // subtitles, DIALOGUE BACKGROUND).
+        void SetPlate(Color8 color, f32 pad) {
+            mPlateColor = color;
+            mPlatePad = pad;
+        }
         void SetTagProcessor(TagProcessorBase< char16_t >* pTagProcessor) {
             mpTagProcessor = pTagProcessor;
         }
@@ -115,6 +122,8 @@ namespace Ui {
         TextRunBuffer* mRuns;  // made at the first text
         TextRuns mRunsView;
         u8 mTextPosition;
+        Color8 mPlateColor = Color8(0, 0, 0, 0);
+        f32 mPlatePad = 0.0f;
         union {
             struct {
                 u8 bAllocFont : 1;

@@ -2,14 +2,13 @@
 
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/LumaModLog.hpp"
+#include "Game/Ui/OutlineFont.hpp"
 #include "Game/Ui/ResFont.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
-#include "Game/Util/Table.hpp"
 #include <luma_modlog.h>
 #include <nebula_format.h>
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -18,7 +17,6 @@ namespace luma::font {
     namespace {
         const u32 cMissingFontCode = 672;  // content's block (references.md 6)
         const u32 kMostName = 200;
-        const u32 kMostKerns = 65536;      // a pair of any two codes of a full font's commonest set
 
         // The game fonts a mod font may fall back to (the cook's <path>.fallback names one; MessageFont26 without it).
         enum FallbackFont : u8 { kMessage, kMenu, kNumber, kPicture, kCinema };
@@ -39,17 +37,12 @@ namespace luma::font {
             }
         }
 
-        struct Kern {
-            u32 pair;  // left << 16 | right
-            s32 x;     // source pixels
-        };
-
         // The mod's font, and for a code it has no glyph for, its fallback game font's glyph drawn at this font's height
         // with the baselines met (Glyph::scale, Glyph::lift); widths come in this font's pixels, so measuring and drawing
         // agree. The file is the store's, mapped read-only: the setters change nothing.
         class ModFont : public Ui::Font {
         public:
-            ModFont() : mFallback(kMessage), mKerns(nullptr), mKernCount(0) {
+            ModFont() : mFallback(kMessage) {
             }
 
             virtual ~ModFont() {
@@ -103,10 +96,10 @@ namespace luma::font {
             virtual void SetLineFeed(int lf) override {
                 (void)lf;
             }
-            virtual int GetCharWidth(Ui::CharCode ch) const override {
+            virtual f32 GetCharWidth(Ui::CharCode ch) const override {
                 return GetCharWidths(ch).charWidth;
             }
-            virtual const Ui::CharWidths GetCharWidths(Ui::CharCode ch) const override {
+            virtual const Ui::GlyphWidths GetCharWidths(Ui::CharCode ch) const override {
                 const Ui::Font* const pLender = lender(ch);
                 if (pLender == nullptr) {
                     return mOwn.GetCharWidths(ch);
@@ -123,11 +116,12 @@ namespace luma::font {
                 const f32 scale = scaleOf(*pLender);
                 // Its picture stays its own cell (glyphWidth and height in the lender's sheet pixels): drawn `scale` times
                 // as large, its baseline on this font's; left and advance in this font's pixels.
-                const u16 cell = pGlyph->widths.glyphWidth;
-                pGlyph->widths = scaled(pGlyph->widths, scale);
-                pGlyph->widths.glyphWidth = cell;
-                pGlyph->scale = scale;
-                pGlyph->lift = static_cast< f32 >(mOwn.GetBaselinePos()) - static_cast< f32 >(pLender->GetBaselinePos()) * scale;
+                // A letter the lender draws from an outline has a scale and a lift of its own.
+                pGlyph->widths.left *= scale;
+                pGlyph->widths.charWidth *= scale;
+                pGlyph->lift = static_cast< f32 >(mOwn.GetBaselinePos()) +
+                               (pGlyph->lift - static_cast< f32 >(pLender->GetBaselinePos())) * scale;
+                pGlyph->scale *= scale;
             }
             virtual bool HasGlyph(Ui::CharCode c) const override {
                 return mOwn.HasGlyph(c) || lender(c) != nullptr;
@@ -135,29 +129,13 @@ namespace luma::font {
             virtual Ui::FontEncoding GetEncoding() const override {
                 return mOwn.GetEncoding();
             }
-            virtual int GetKerning(Ui::CharCode left, Ui::CharCode right) const override {
-                // The .kern holds pairs of codes up to U+FFFF (the cook kerns below U+3000).
-                if (left > 0xFFFF || right > 0xFFFF) {
-                    return 0;
-                }
-                const u32 pair = static_cast< u32 >(left) << 16 | right;
-                u32 low = 0;
-                u32 high = mKernCount;
-                while (low < high) {
-                    const u32 middle = low + (high - low) / 2u;
-                    if (mKerns[middle].pair < pair) {
-                        low = middle + 1u;
-                    } else {
-                        high = middle;
-                    }
-                }
-                return low < mKernCount && mKerns[low].pair == pair ? mKerns[low].x : 0;
+            virtual f32 GetKerning(Ui::CharCode left, Ui::CharCode right) const override {
+                return static_cast< f32 >(mKerns.find(left, right));
             }
 
             Ui::ResFont mOwn;
             u8 mFallback;
-            Kern* mKerns;  // sorted by pair; ::malloc, kept with the font
-            u32 mKernCount;
+            Ui::KernPairs mKerns;
 
         private:
             // The game font that draws ch for this one: null when this one has it, or neither does (this one's
@@ -179,16 +157,11 @@ namespace luma::font {
                 return height > 0 ? static_cast< f32 >(mOwn.GetHeight()) / static_cast< f32 >(height) : 1.0f;
             }
 
-            static s32 round(f32 value, s32 least, s32 most) {
-                const s32 at = static_cast< s32 >(value < 0.0f ? value - 0.5f : value + 0.5f);
-                return at < least ? least : at > most ? most : at;
-            }
-
-            static Ui::CharWidths scaled(const Ui::CharWidths& rWidths, f32 scale) {
-                Ui::CharWidths out = rWidths;
-                out.left = static_cast< s16 >(round(rWidths.left * scale, -32768, 32767));
-                out.charWidth = static_cast< s16 >(round(rWidths.charWidth * scale, -32768, 32767));
-                out.glyphWidth = static_cast< u16 >(round(rWidths.glyphWidth * scale, 0, 65535));
+            static Ui::GlyphWidths scaled(const Ui::GlyphWidths& rWidths, f32 scale) {
+                Ui::GlyphWidths out = rWidths;
+                out.left *= scale;
+                out.charWidth *= scale;
+                out.glyphWidth *= scale;
                 return out;
             }
         };
@@ -278,34 +251,7 @@ namespace luma::font {
 
         void readKerns(ModFont& rFont, const char* pName) {
             const s32 entry = sidecar(pName, ".kern");
-            const void* const pData = entry < 0 ? nullptr : GameAssets::map(entry);
-            ::Table table;
-            if (pData == nullptr || !table.attach(pData)) {
-                return;
-            }
-            const u32 rows = static_cast< u32 >(table.getNumEntries());
-            const u32 most = rows < kMostKerns ? rows : kMostKerns;
-            Kern* const pKerns = most == 0 ? nullptr : static_cast< Kern* >(::malloc(most * sizeof(Kern)));
-            if (pKerns == nullptr) {
-                return;
-            }
-            u32 count = 0;
-            for (u32 r = 0; r < most; r++) {
-                s32 left = 0;
-                s32 right = 0;
-                s32 x = 0;
-                if (!table.getValue(static_cast< int >(r), "left", &left) || !table.getValue(static_cast< int >(r), "right", &right) ||
-                    !table.getValue(static_cast< int >(r), "x", &x) || left <= 0 || left > 0xFFFF || right <= 0 || right > 0xFFFF ||
-                    x == 0) {
-                    continue;
-                }
-                pKerns[count].pair = static_cast< u32 >(left) << 16 | static_cast< u32 >(right);
-                pKerns[count].x = x;
-                count++;
-            }
-            std::sort(pKerns, pKerns + count, [](const Kern& rA, const Kern& rB) { return rA.pair < rB.pair; });
-            rFont.mKerns = pKerns;
-            rFont.mKernCount = count;
+            rFont.mKerns.read(entry < 0 ? nullptr : GameAssets::map(entry));
         }
 
         ModFont* load(const char* pName) {
@@ -340,7 +286,7 @@ namespace luma::font {
                 nebula_snprintf(json, sizeof(json), "{\"name\":%s,\"loaded\":false}", name);
             } else {
                 nebula_snprintf(json, sizeof(json), "{\"name\":%s,\"loaded\":true,\"height\":%d,\"kerns\":%u,\"fallback\":\"%s\"}", name,
-                                rLoaded.font->GetHeight(), rLoaded.font->mKernCount, cFallbackNames[rLoaded.font->mFallback]);
+                                rLoaded.font->GetHeight(), rLoaded.font->mKerns.count(), cFallbackNames[rLoaded.font->mFallback]);
             }
             char key[32];
             nebula_snprintf(key, sizeof(key), "font.%u", sCount);

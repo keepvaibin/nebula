@@ -7,8 +7,9 @@
 //! - A table: its count, then one offset per file; 0 for an empty file.
 //! - A shape, 16-byte aligned: its vertex count, index count, flags (1: texture coordinates) and a zero word; the face
 //!   line's nose, beard and hair places (three floats each, zero in other shapes) and three zero floats; then its
-//!   vertices (position, normal, texture coordinate: eight floats) and its triangle list (32-bit indices), in the order
-//!   the parts file draws them.
+//!   vertices (position, normal, texture coordinate: eight floats) and its triangle list (32-bit indices). The surface is
+//!   the parts file's triangles curved as every model's are (pn_aen.rs: watertight cubics from the averaged normals, as
+//!   fine as they bow), so a head up close has no corners at its rim.
 //! - A texture, 64-byte aligned: its NebulaTextureInfo (nebula_cooked_texture.h, as particles cook theirs), then its
 //!   texture record (texture::cook) at image_at 64.
 //!
@@ -19,7 +20,8 @@
 //! kind and each vertex's position, normal and texture coordinate indices (bytes).
 
 use super::formats::timg_record;
-use super::Stats;
+use super::model_ir::{ArraysIr, Corner, GroupIr, ModelIr, ShapeIr, ATTR_NORMAL};
+use super::{model_write, pn_aen, Stats};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
@@ -35,6 +37,7 @@ const ARCHIVES: usize = 18;
 const SHAPES: [usize; 9] = [13, 5, 3, 8, 16, 0, 14, 9, 6];
 const TEXTURES: [usize; 9] = [1, 2, 11, 12, 10, 4, 17, 15, 7];
 const FACE_LINE: usize = 3;
+const MASK: usize = 9;
 const NO_COORDINATES: [usize; 4] = [5, 8, 0, 13];
 const HEADER: usize = 8 + 4 * (SHAPES.len() + TEXTURES.len());
 const SHAPE_HEADER: usize = 64;
@@ -96,8 +99,52 @@ fn fixed(file: &[u8], p: &mut usize, per: usize, scale: f32) -> Result<Vec<f32>>
     Ok(values)
 }
 
-/// One shape file as a cooked shape.
-fn shape(file: &[u8], face_line: bool, coordinates: bool) -> Result<Vec<u8>> {
+type Vertex = [f32; 8];
+
+/// A head is some 80 units tall where a model the refiner's least tolerance is for is thousands: the shapes are refined
+/// this many times as large, so their tolerance is their own extent's (pn_aen::TAU_OF_EXTENT).
+const REFINE_SCALE: f32 = 64.0;
+
+/// A shape's triangles curved (pn_aen): the vertices they name and the list. A shape nothing of which bends is as it was.
+pub fn curved(vertices: &[Vertex], indices: &[u32]) -> Result<(Vec<Vertex>, Vec<u32>)> {
+    let mut ir = ModelIr::default();
+    ir.arrays = ArraysIr {
+        positions: vertices.iter().map(|v| [v[0] * REFINE_SCALE, v[1] * REFINE_SCALE, v[2] * REFINE_SCALE]).collect(),
+        normals: vertices.iter().map(|v| [v[3], v[4], v[5]]).collect(),
+        ..ArraysIr::default()
+    };
+    ir.arrays.coords = vec![vertices.iter().map(|v| [v[6], v[7]]).collect()];
+    let group = GroupIr {
+        attributes: ATTR_NORMAL,
+        coordinates: vec![true],
+        corners: (0..vertices.len() as u32).map(|i| Corner { position: i, normal: i, coord: vec![i], ..Corner::default() }).collect(),
+        indices: indices.to_vec(),
+        ..GroupIr::default()
+    };
+    ir.shapes.push(ShapeIr { groups: vec![group], ..ShapeIr::default() });
+    let refined = pn_aen::refine_model(&ir)?;
+    let Some(shape) = refined.shapes[0].as_ref().filter(|s| !s.indices.is_empty()) else {
+        return Ok((vertices.to_vec(), indices.to_vec()));
+    };
+    let mesh = model_write::flatten(&ir.arrays, &ir.shapes[0], Some(shape))?;
+    // Only what the refined triangles name.
+    let mut place = vec![u32::MAX; mesh.positions.len()];
+    let mut out: Vec<Vertex> = Vec::new();
+    let mut list = Vec::with_capacity(mesh.refined_indices.len());
+    for &i in &mesh.refined_indices {
+        let at = i as usize;
+        if place[at] == u32::MAX {
+            place[at] = out.len() as u32;
+            let (p, n, c) = (mesh.positions[at], mesh.normals[at], mesh.coords[at * mesh.coordinates.len()]);
+            out.push([p[0] / REFINE_SCALE, p[1] / REFINE_SCALE, p[2] / REFINE_SCALE, n[0], n[1], n[2], c[0], c[1]]);
+        }
+        list.push(place[at]);
+    }
+    Ok((out, list))
+}
+
+/// One shape file as the parts file has it: its places, vertices and triangles.
+fn read_shape(file: &[u8], face_line: bool, coordinates: bool) -> Result<([f32; 9], Vec<Vertex>, Vec<u32>)> {
     let mut places = [0f32; 9];
     let mut p = 4;
     if face_line {
@@ -106,7 +153,7 @@ fn shape(file: &[u8], face_line: bool, coordinates: bool) -> Result<Vec<u8>> {
             p += 4;
         }
     }
-    let mut vertices: Vec<[f32; 8]> = Vec::new();
+    let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     if be16(file, p)? != 0 {
         let positions = fixed(file, &mut p, 3, 256.0)?;
@@ -167,6 +214,107 @@ fn shape(file: &[u8], face_line: bool, coordinates: bool) -> Result<Vec<u8>> {
             }
         }
     }
+    Ok((places, vertices, indices))
+}
+
+/// The source's shapes of `kind` (the cooked file's order: nose, forehead, face line, hair, cap, beard, nose line, mask,
+/// glasses), as they are before they are curved; None for an empty file.
+pub fn source_shapes(bytes: &[u8], kind: usize) -> Result<Vec<Option<(Vec<Vertex>, Vec<u32>)>>> {
+    let archive = *SHAPES.get(kind).context("no such kind of shape")?;
+    files(bytes, archive)?
+        .iter()
+        .map(|file| {
+            if file.is_empty() {
+                return Ok(None);
+            }
+            let (_, vertices, indices) = read_shape(file, archive == FACE_LINE, !NO_COORDINATES.contains(&archive))?;
+            Ok(Some((vertices, indices)))
+        })
+        .collect()
+}
+
+/// Each face line's places for the nose, the beard and the hair, three numbers each.
+pub fn face_places(bytes: &[u8]) -> Result<Vec<Option<[f32; 9]>>> {
+    files(bytes, FACE_LINE)?.iter().map(|file| if file.is_empty() { Ok(None) } else { Ok(Some(read_shape(file, true, true)?.0)) }).collect()
+}
+
+/// The mask (the drawn eyes, brows and mouth) is laid over its face by half a unit as the disc has it; two surfaces
+/// curved each by its own points come nearer, and at a cheek's bend can cross. Where the mask is nearer than this to the
+/// face, or under it, its points there move out along their normals until it is not.
+const MASK_LEAST: f32 = 0.3;
+
+pub fn lift(mask: &mut [Vertex], mask_indices: &[u32], face: &[Vertex], face_indices: &[u32]) {
+    // How far before the face (toward +z, the way it looks) a point is, by the nearest of its triangles on that line.
+    let before = |p: [f32; 3]| -> Option<f32> {
+        let mut nearest: Option<f32> = None;
+        for t in face_indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| face[t[k] as usize]);
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            let u = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / area;
+            let v = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / area;
+            if area.abs() < 1e-6 || u < 0.0 || v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let gap = p[2] - (a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]));
+            if nearest.map_or(true, |n| gap.abs() < n.abs()) {
+                nearest = Some(gap);
+            }
+        }
+        nearest
+    };
+    // Vertices at one place move as one: a coordinate seam does not open.
+    let mut places: HashMap<[u32; 3], usize> = HashMap::new();
+    let place: Vec<usize> = mask
+        .iter()
+        .map(|v| {
+            let next = places.len();
+            *places.entry([v[0], v[1], v[2]].map(f32::to_bits)).or_insert(next)
+        })
+        .collect();
+    for _ in 0..16 {
+        let mut short = vec![0f32; places.len()];
+        for t in mask_indices.chunks_exact(3) {
+            let corners = [0, 1, 2].map(|k| mask[t[k] as usize]);
+            for w in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0 / 3.0; 3], [0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6], [0.5, 0.5, 0.0], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5]] {
+                let p = [0, 1, 2].map(|c| (0..3).map(|k| w[k] * corners[k][c]).sum::<f32>());
+                let Some(gap) = before(p).filter(|gap| *gap < MASK_LEAST) else { continue };
+                for k in (0..3).filter(|k| w[*k] > 0.0) {
+                    let at = &mut short[place[t[k] as usize]];
+                    *at = at.max(MASK_LEAST - gap);
+                }
+            }
+        }
+        if short.iter().all(|s| *s < 1e-3) {
+            break;
+        }
+        // One way out a place, whichever of its vertices' normals.
+        let mut way = vec![[0f32; 3]; places.len()];
+        for (v, at) in mask.iter().zip(&place) {
+            for c in 0..3 {
+                way[*at][c] += v[3 + c];
+            }
+        }
+        for (v, at) in mask.iter_mut().zip(&place) {
+            let w = way[*at];
+            let length = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+            if length > 1e-6 {
+                for c in 0..3 {
+                    v[c] += w[c] / length * short[*at].min(1.0);
+                }
+            }
+        }
+    }
+}
+
+/// One shape file as a cooked shape, curved; `face`: the face a mask is laid on, curved.
+fn shape(file: &[u8], face_line: bool, coordinates: bool, face: Option<&[u8]>) -> Result<Vec<u8>> {
+    let (places, vertices, indices) = read_shape(file, face_line, coordinates)?;
+    let (mut vertices, indices) = curved(&vertices, &indices)?;
+    if let Some(face) = face.filter(|f| !f.is_empty()) {
+        let (_, v, i) = read_shape(face, true, true)?;
+        let (v, i) = curved(&v, &i)?;
+        lift(&mut vertices, &indices, &v, &i);
+    }
     let mut out = Vec::with_capacity(SHAPE_HEADER + vertices.len() * 32 + indices.len() * 4);
     for word in [vertices.len() as u32, indices.len() as u32, u32::from(coordinates), 0] {
         out.extend_from_slice(&word.to_le_bytes());
@@ -216,6 +364,7 @@ pub fn cook(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
     for (kind, archive) in SHAPES.iter().chain(TEXTURES.iter()).enumerate() {
         let is_shape = kind < SHAPES.len();
         let parts = files(bytes, *archive)?;
+        let faces = if *archive == MASK { files(bytes, FACE_LINE)? } else { Vec::new() };
         align(&mut out, 16);
         let table = out.len();
         put32(&mut out, 8 + 4 * kind, table as u32);
@@ -226,7 +375,7 @@ pub fn cook(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
                 continue;
             }
             let cooked = if is_shape {
-                shape(part, *archive == FACE_LINE, !NO_COORDINATES.contains(archive))
+                shape(part, *archive == FACE_LINE, !NO_COORDINATES.contains(archive), faces.get(i).copied())
             } else {
                 texture(part, stats)
             }
@@ -306,6 +455,7 @@ mod tests {
     fn face_line_cooks_to_triangles() {
         let mut stats = Stats::default();
         let cooked = cook(&sample(), &mut stats).unwrap();
+        // Flat, one normal: nothing of it bends, and it is as the source has it.
         assert_eq!(&cooked[0..4], MAGIC);
         let table = le32(&cooked, 8 + 4 * 2) as usize; // the face line's kind
         assert_eq!(le32(&cooked, table), 1);
@@ -325,6 +475,96 @@ mod tests {
         assert_eq!(list, [0, 1, 2, 0, 2, 3, 0, 1, 3, 3, 1, 2]);
         let empty = le32(&cooked, 8) as usize; // the nose: no files
         assert_eq!(le32(&cooked, empty), 0);
+    }
+
+    // An egg of `steps` rings and twice as many segments: coarse, with its true normals.
+    fn egg(steps: u32, size: f32, ahead: f32) -> (Vec<Vertex>, Vec<u32>) {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for r in 0..=steps {
+            for s in 0..=2 * steps {
+                let (a, b) = (std::f32::consts::PI * r as f32 / steps as f32, std::f32::consts::PI * s as f32 / steps as f32);
+                // The seam's ends are one place to the bit.
+                let (sin, cos) = if s == 2 * steps { (0.0, 1.0) } else { b.sin_cos() };
+                let ring = if r == 0 || r == steps { 0.0 } else { a.sin() };
+                let n = [ring * cos, a.cos(), ring * sin];
+                vertices.push([n[0] * size, n[1] * size, n[2] * size + ahead, n[0], n[1], n[2], s as f32, r as f32]);
+            }
+        }
+        let row = 2 * steps + 1;
+        for r in 0..steps {
+            for s in 0..2 * steps {
+                let a = r * row + s;
+                if r != 0 {
+                    indices.extend_from_slice(&[a, a + 1, a + row + 1]);
+                }
+                if r != steps - 1 {
+                    indices.extend_from_slice(&[a, a + row + 1, a + row]);
+                }
+            }
+        }
+        (vertices, indices)
+    }
+
+    #[test]
+    fn a_head_is_curved_and_whole() {
+        let (vertices, indices) = egg(6, 40.0, 0.0);
+        let (v, i) = curved(&vertices, &indices).unwrap();
+        assert!(i.len() > indices.len() * 4, "{} triangles to {}", indices.len() / 3, i.len() / 3);
+        // On the round, everywhere: flat, the middles of the coarse pieces are 2.7 units inside it.
+        let off = |v: &[Vertex], i: &[u32]| {
+            i.chunks_exact(3)
+                .map(|t| {
+                    let m = [0, 1, 2].map(|c| t.iter().map(|k| v[*k as usize][c]).sum::<f32>() / 3.0);
+                    (40.0 - (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt()).abs()
+                })
+                .fold(0.0, f32::max)
+        };
+        let (flat, round) = (off(&vertices, &indices), off(&v, &i));
+        assert!(flat > 2.0 && round < 0.35, "{flat} units off flat, {round} curved");
+        assert!(v.iter().all(|p| (p[3] * p[3] + p[4] * p[4] + p[5] * p[5] - 1.0).abs() < 1e-3), "normals of unit length");
+        // Closed: every edge, by place, has two sides.
+        let mut edges: HashMap<([u32; 3], [u32; 3]), i32> = HashMap::new();
+        for t in i.chunks_exact(3) {
+            for k in 0..3 {
+                let at = |n: u32| { let p = v[n as usize]; [p[0] + 0.0, p[1] + 0.0, p[2] + 0.0].map(f32::to_bits) };
+                let (a, b) = (at(t[k]), at(t[(k + 1) % 3]));
+                if a != b {
+                    *edges.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += if a < b { 1 } else { -1 };
+                }
+            }
+        }
+        assert!(edges.values().all(|n| *n == 0), "{} open edges", edges.values().filter(|n| **n != 0).count());
+        // A flat piece stays as it was.
+        let quad: Vec<Vertex> = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].iter().map(|p: &[f32; 2]| [p[0], p[1], 0.0, 0.0, 0.0, 1.0, p[0], p[1]]).collect();
+        assert_eq!(curved(&quad, &[0, 1, 2, 0, 2, 3]).unwrap(), (quad, vec![0, 1, 2, 0, 2, 3]));
+    }
+
+    #[test]
+    fn a_mask_stays_before_its_face() {
+        let (face, faces) = egg(16, 40.0, 0.0);
+        // The front of a coarser egg, a tenth of a unit forward: its middles run under the face.
+        let (mask, all) = egg(8, 40.0, 0.1);
+        let front: Vec<u32> = all.chunks_exact(3).filter(|t| t.iter().all(|k| mask[*k as usize][2] > 15.0)).flatten().copied().collect();
+        let least = |m: &[Vertex]| {
+            front
+                .chunks_exact(3)
+                .map(|t| {
+                    let p = [0, 1, 2].map(|c| t.iter().map(|k| m[*k as usize][c]).sum::<f32>() / 3.0);
+                    p[2] - (1600.0 - p[0] * p[0] - p[1] * p[1]).sqrt()
+                })
+                .fold(f32::MAX, f32::min)
+        };
+        let mut lifted = mask.clone();
+        lift(&mut lifted, &front, &face, &faces);
+        assert!(least(&mask) < -0.5 && least(&lifted) > 0.0, "{} before, {} after", least(&mask), least(&lifted));
+        let most = mask.iter().zip(&lifted).map(|(a, b)| (a[2] - b[2]).abs()).fold(0.0, f32::max);
+        assert!(most < 4.0, "lifted no farther than it must: {most}");
+        // Clear of it already, it does not move.
+        let (clear, _) = egg(8, 43.0, 0.5);
+        let mut still = clear.clone();
+        lift(&mut still, &front, &face, &faces);
+        assert_eq!(still, clear);
     }
 
     #[test]

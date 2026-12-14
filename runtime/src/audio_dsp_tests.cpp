@@ -3,11 +3,13 @@
 // response, ramps with no click, NaN and denormal immunity, and the whole chain under -1 dBTP through the output's
 // true-peak limiter.
 #include "galaxy/audio_dsp.h"
+#include "galaxy/audio_kernels.h"
 #include "galaxy/audio_limiter.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
@@ -401,24 +403,6 @@ void test_fdn_nan_and_space_from_echoes() {
 
 // ---- AD4 ----
 
-void test_head_model() {
-    expect(woodworth_itd_seconds(0.0f) == 0.0f, "AD4: no time difference ahead");
-    const float side = woodworth_itd_seconds(90.0f);
-    expect(std::fabs(side - 0.0875f / 343.0f * (static_cast<float>(kPi) / 2.0f + 1.0f)) < 1e-7f, "AD4: Woodworth's 656 us at the side", side);
-    expect(woodworth_itd_seconds(-90.0f) == -side, "AD4: the left side mirrors it");
-    expect(std::fabs(woodworth_itd_seconds(30.0f) - woodworth_itd_seconds(150.0f)) < 1e-7f, "AD4: front and back alike");
-    const BiquadCoefficients facing = head_shadow(kRate, 0.0f);
-    const BiquadCoefficients shadowed = head_shadow(kRate, 150.0f);
-    expect(std::fabs(db(biquad_magnitude(facing, kRate, 1.0))) < 0.01 && std::fabs(db(biquad_magnitude(shadowed, kRate, 1.0))) < 0.01,
-           "AD4: the head shadow passes the lows");
-    expect(std::fabs(db(biquad_magnitude(facing, kRate, 16000.0)) - 6.0) < 1.0, "AD4: the ear facing the source +6 dB up high",
-           db(biquad_magnitude(facing, kRate, 16000.0)));
-    expect(db(biquad_magnitude(shadowed, kRate, 16000.0)) < -17.0, "AD4: the ear behind the head about -20 dB up high",
-           db(biquad_magnitude(shadowed, kRate, 16000.0)));
-    expect(ear_incidence_degrees(90.0f, true) == 0.0f && ear_incidence_degrees(90.0f, false) == 180.0f,
-           "AD4: a source at the right faces the right ear, the left sees it across the head");
-}
-
 void test_fractional_delay() {
     FractionalDelay d;
     d.configure(64u);
@@ -445,47 +429,266 @@ std::size_t onset(const std::vector<float>& x) {
     return x.size();
 }
 
-void test_binaural_itd_and_ild() {
-    // ITD: a click from the right reaches the right ear first, Woodworth's 31.5 samples sooner at 48 kHz.
-    BinauralPanner right;
-    right.configure(kRate, 90.0f);
+// One tone's power in `x` (a Hann window over the samples from `from`), as an amplitude.
+double tone_level(const std::vector<float>& x, double hz, double rate, std::size_t from) {
+    double re = 0.0, im = 0.0, sum = 0.0;
+    const std::size_t n = x.size() - from;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * kPi * (static_cast<double>(i) + 0.5) / static_cast<double>(n));
+        const double a = 2.0 * kPi * hz * static_cast<double>(i) / rate;
+        re += w * x[from + i] * std::cos(a);
+        im += w * x[from + i] * std::sin(a);
+        sum += w;
+    }
+    return 2.0 * std::sqrt(re * re + im * im) / sum;
+}
+
+struct Ears {
+    std::vector<float> left, right;
+};
+Ears heard(const std::vector<float>& in, float azimuth, float elevation, std::uint32_t rate = kRate) {
+    HeadResponse head;
+    head.configure(rate);
+    SpatialVoice voice;
+    voice.configure(head);
+    voice.set_direction(azimuth, elevation);
+    Ears out{std::vector<float>(in.size(), 0.0f), std::vector<float>(in.size(), 0.0f)};
+    voice.process(head, in.data(), out.left.data(), out.right.data(), in.size());
+    return out;
+}
+
+void test_head_response() {
+    HeadResponse head;
+    head.configure(kRate);
+    expect(head.taps() % 4u == 0u && head.taps() >= 64u, "AD4: the head's filters are whole groups of four taps", static_cast<double>(head.taps()));
+    std::vector<float> left(head.taps()), right(head.taps()), other(head.taps());
+    // Ahead, overhead and behind both ears hear the same; the left side mirrors the right.
+    for (const auto& [az, el] : {std::pair{0.0f, 0.0f}, std::pair{0.0f, 90.0f}, std::pair{180.0f, -20.0f}, std::pair{0.0f, 37.0f}}) {
+        const float dl = head.ear(az, el, false, left.data());
+        const float dr = head.ear(az, el, true, right.data());
+        expect(std::fabs(dl - dr) < 1e-4f, "AD4: a sound in the middle reaches both ears at once", dl - dr);
+        double apart = 0.0;
+        for (std::size_t n = 0; n < head.taps(); ++n) apart = std::max(apart, static_cast<double>(std::fabs(left[n] - right[n])));
+        expect(apart < 1e-5, "AD4: and alike", apart);
+    }
+    const float side = head.ear(63.0f, 12.0f, true, right.data());
+    expect(head.ear(-63.0f, 12.0f, false, other.data()) == side && right == other, "AD4: the left side mirrors the right");
+    // The time between the ears at the side: 600 to 700 us on a head this size, the near ear first.
+    const double lead = (head.ear(90.0f, 0.0f, false, left.data()) - head.ear(90.0f, 0.0f, true, right.data())) / kRate * 1e6;
+    expect(lead > 560.0 && lead < 720.0, "AD4: the far ear hears a sound at the side 600 to 700 us later", lead);
+    // Every filter passes 0 Hz whole.
+    double worst = 0.0;
+    for (float az = -180.0f; az < 180.0f; az += 7.0f) {
+        for (float el = -40.0f; el <= 90.0f; el += 6.5f) {
+            (void)head.ear(az, el, true, right.data());
+            double sum = 0.0;
+            for (const float w : right) sum += w;
+            worst = std::max(worst, std::fabs(sum - 1.0));
+        }
+    }
+    expect(worst < 1e-3, "AD4: every direction's filter passes the lows whole", worst);
+    // A direction between the measured ones moves without a jump.
+    float last = head.ear(0.0f, 0.0f, true, right.data());
+    float jump = 0.0f;
+    for (float az = 0.5f; az <= 360.0f; az += 0.5f) {
+        const float d = head.ear(az, 3.0f + az * 0.1f, true, right.data());
+        if (az > 0.5f) jump = std::max(jump, std::fabs(d - last));
+        last = d;
+    }
+    expect(jump < 1.0f, "AD4: the delay moves on smoothly round the head", jump);
+}
+
+void test_spatial_voice() {
+    // A click from the right: the right ear first, by the head's own time difference.
     std::vector<float> click(512u, 0.0f);
     click[16] = 1.0f;
-    std::vector<float> l(512u, 0.0f), r(512u, 0.0f);
-    right.process(click.data(), l.data(), r.data(), click.size());
-    const double lead = static_cast<double>(onset(l)) - static_cast<double>(onset(r));
-    expect(std::fabs(lead - woodworth_itd_seconds(90.0f) * kRate) < 1.5, "AD4: the far ear hears a side click the ITD later", lead);
-    // Ahead: both ears the same.
-    BinauralPanner ahead;
-    ahead.configure(kRate, 0.0f);
-    std::fill(l.begin(), l.end(), 0.0f);
-    std::fill(r.begin(), r.end(), 0.0f);
-    ahead.process(click.data(), l.data(), r.data(), click.size());
-    expect(l == r, "AD4: a source ahead reaches both ears alike");
-    // ILD: an 8 kHz tone from the right is far louder in the right ear; at 200 Hz the head hardly shadows.
-    for (const auto& [hz, least, most] : {std::tuple{8000.0, 12.0, 30.0}, std::tuple{200.0, 0.0, 1.5}}) {
-        BinauralPanner p;
-        p.configure(kRate, 90.0f);
+    const Ears right = heard(click, 90.0f, 0.0f);
+    const double lead = static_cast<double>(onset(right.left)) - static_cast<double>(onset(right.right));
+    expect(lead > 24.0 && lead < 36.0, "AD4: the far ear hears a side click later", lead);
+    const Ears ahead = heard(click, 0.0f, 0.0f);
+    expect(ahead.left == ahead.right, "AD4: a source ahead reaches both ears alike");
+    // The head shadows the far ear up high and hardly at all down low.
+    for (const auto& [hz, least, most] : {std::tuple{8000.0, 12.0, 40.0}, std::tuple{200.0, 0.0, 3.0}}) {
         const std::vector<float> tone = sine(hz, kRate / 2u, 0.5);
-        std::vector<float> tl(tone.size(), 0.0f), tr(tone.size(), 0.0f);
-        p.process(tone.data(), tl.data(), tr.data(), tone.size());
-        const double ild = db(rms(tr, 4800u, tone.size()) / rms(tl, 4800u, tone.size()));
+        const Ears ears = heard(tone, 90.0f, 0.0f);
+        const double ild = db(rms(ears.right, 4800u, tone.size()) / rms(ears.left, 4800u, tone.size()));
         expect(ild >= least && ild <= most, hz > 1000.0 ? "AD4: the head shadows the far ear up high (ILD)" : "AD4: and hardly at all down low", ild);
+    }
+    // Up and down: the same azimuth, another sound (the outer ear's notch between 6 and 11 kHz moves with the height).
+    double most_apart = 0.0;
+    for (double hz = 5000.0; hz <= 12000.0; hz += 500.0) {
+        const std::vector<float> tone = sine(hz, 9600u, 0.5);
+        const double below = db(rms(heard(tone, 0.0f, -30.0f).left, 2400u, tone.size()));
+        const double above = db(rms(heard(tone, 0.0f, 60.0f).left, 2400u, tone.size()));
+        most_apart = std::max(most_apart, std::fabs(above - below));
+    }
+    expect(most_apart > 6.0, "AD4: a sound above and one below are told apart", most_apart);
+    // The same place at another output rate sounds the same.
+    for (const std::uint32_t rate : {44100u, 96000u, 192000u}) {
+        double worst = 0.0;
+        for (const double hz : {300.0, 2000.0, 6000.0, 10000.0}) {
+            std::vector<float> tone(rate / 5u), here = sine(hz, kRate / 5u, 0.5);
+            for (std::size_t i = 0; i < tone.size(); ++i) tone[i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * hz * static_cast<double>(i) / rate));
+            const double there = rms(heard(tone, 70.0f, 20.0f, rate).left, tone.size() / 4u, tone.size());
+            worst = std::max(worst, std::fabs(db(there / rms(heard(here, 70.0f, 20.0f).left, here.size() / 4u, here.size()))));
+        }
+        expect(worst < 1.5, "AD4: the head is the same at every output rate", worst);
+    }
+    // A sound that crosses the head glides.
+    HeadResponse head;
+    head.configure(kRate);
+    SpatialVoice voice;
+    voice.configure(head);
+    voice.set_direction(-90.0f, 0.0f);
+    const std::vector<float> tone = sine(500.0, kRate, 0.5);
+    std::vector<float> l(tone.size(), 0.0f), r(tone.size(), 0.0f);
+    for (std::size_t at = 0, k = 0; at + 120u <= tone.size(); at += 120u, ++k) {
+        if (k >= 200u && k < 240u) voice.set_direction(-90.0f + 4.5f * static_cast<float>(k - 199u), 0.0f);
+        voice.process(head, tone.data() + at, l.data() + at, r.data() + at, 120u);
+    }
+    const float steady = std::max(most_step(std::vector<float>(l.begin() + 4800, l.begin() + 24000), 0u),
+                                  most_step(std::vector<float>(l.end() - 9600, l.end()), 0u));
+    const float during = most_step(std::vector<float>(l.begin() + 23990, l.begin() + 29000), 0u);
+    expect(during <= steady * 1.25f, "AD4: a source crossing the head glides (delay and filters)", during / steady);
+}
+
+// ---- The voices' waveforms and filters ----
+
+// What of a 2637 Hz waveform at 48 kHz is not one of its own overtones, against the naive one's.
+void test_band_limited_waves() {
+    constexpr double kHz = 2637.0;
+    const double step = kHz / kRate;
+    const auto naive = [](Waveform w, double c) {
+        switch (w) {
+        case Waveform::Square: return c < 0.5 ? 0.5 : -0.5;
+        case Waveform::Pulse25: return c < 0.25 ? 0.5 : -0.5;
+        case Waveform::Sawtooth: return c < 0.5 ? 2.0 * c : 2.0 * c - 2.0;
+        case Waveform::Triangle: return c < 0.25 ? 4.0 * c : c < 0.75 ? 2.0 - 4.0 * c : 4.0 * c - 4.0;
+        case Waveform::Sine: break;
+        }
+        return std::sin(2.0 * kPi * c);
+    };
+    for (const auto& [wave, least] : {std::pair{Waveform::Square, 20.0}, std::pair{Waveform::Pulse25, 20.0}, std::pair{Waveform::Sawtooth, 20.0},
+                                      std::pair{Waveform::Triangle, 15.0}}) {
+        std::vector<float> made(kRate), plain(kRate);
+        double cycle = 0.0;
+        for (std::size_t i = 0; i < made.size(); ++i) {
+            made[i] = band_limited_wave(wave, cycle, step);
+            plain[i] = static_cast<float>(naive(wave, cycle));
+            cycle += step;
+            cycle -= std::floor(cycle);
+        }
+        // The images under 8 kHz, where they are heard: overtones past Nyquist come back at |k hz - m rate|.
+        double images = 0.0, were = 0.0;
+        for (int k = 10; k < 200; ++k) {
+            double at = std::fmod(k * kHz, static_cast<double>(kRate));
+            at = std::min(at, kRate - at);
+            if (at > 8000.0 || at < 100.0) continue;
+            images += std::pow(tone_level(made, at, kRate, 0u), 2.0);
+            were += std::pow(tone_level(plain, at, kRate, 0u), 2.0);
+        }
+        expect(db(std::sqrt(were / images)) > least, "a waveform's folded images are 15 to 20 dB under the naive one's", db(std::sqrt(were / images)));
+        const double loud = tone_level(made, kHz, kRate, 0u), was = tone_level(plain, kHz, kRate, 0u);
+        expect(std::fabs(db(loud / was)) < 0.2, "the tone itself is as loud", db(loud / was));
+    }
+    expect(band_limited_wave(Waveform::Square, 0.3, 0.6) == 0.0f, "a tone above the output's Nyquist frequency is silent");
+    expect(std::fabs(band_limited_wave(Waveform::Sine, 1.0 / 12.0, 0.01) - 0.5f) < 1e-6f, "a sine is a sine, not a table of 64 steps");
+    // At a low pitch, away from the jumps, the shapes are the plain ones.
+    expect(band_limited_wave(Waveform::Square, 0.25, 0.001) == 0.5f && band_limited_wave(Waveform::Pulse25, 0.6, 0.001) == -0.5f &&
+               band_limited_wave(Waveform::Sawtooth, 0.75, 0.001) == -0.5f && band_limited_wave(Waveform::Triangle, 0.5, 0.001) == 0.0f,
+           "away from its jumps a waveform is as drawn");
+}
+
+double authored_magnitude(double b0, double b1, double a1, double a2, double hz) {
+    const std::complex<double> q = std::polar(1.0, -2.0 * kPi * hz / 32000.0);
+    return std::abs((b0 + b1 * q) / (1.0 - a1 * q - a2 * q * q));
+}
+
+void test_matched_biquad() {
+    // One-pole low-passes, a resonance, a zero at the top of the band: each as it was at 32 kHz, to the top octave.
+    struct Case { double b0, b1, a1, a2; };
+    for (const Case& c : {Case{0.2, 0.0, 0.8, 0.0}, Case{0.6, 0.0, 0.4, 0.0}, Case{0.3, 0.3, 0.4, 0.0}, Case{0.2, 0.1, 1.2, -0.6}, Case{0.5, 0.0, 0.3, -0.5}}) {
+        for (const double rate : {44100.0, 48000.0, 96000.0, 192000.0}) {
+            const BiquadCoefficients m = matched_biquad(32000.0, rate, c.b0, c.b1, c.a1, c.a2);
+            expect(biquad_stable(m), "a carried filter is stable");
+            double peak = 0.0;
+            for (double hz = 50.0; hz < 16000.0; hz += 50.0) peak = std::max(peak, authored_magnitude(c.b0, c.b1, c.a1, c.a2, hz));
+            double heard_off = 0.0, quiet_off = 0.0;
+            for (double hz = 50.0; hz <= 13000.0; hz += 50.0) {
+                const double was = authored_magnitude(c.b0, c.b1, c.a1, c.a2, hz);
+                const double off = std::fabs(db(biquad_magnitude(m, rate, hz) / was));
+                double& most = db(was / peak) > -12.0 ? heard_off : quiet_off;
+                most = std::max(most, off);
+            }
+            expect(heard_off < 1.5, "a 32 kHz filter keeps its response at the output's rate within 1.5 dB", heard_off);
+            expect(quiet_off < 4.0, "and within 4 dB where it lets little through", quiet_off);
+        }
+    }
+    const BiquadCoefficients same = matched_biquad(32000.0, 32000.0, 0.2, 0.1, 1.2, -0.6);
+    expect(std::fabs(same.b0 - 0.2f) < 1e-4f && std::fabs(same.b1 - 0.1f) < 1e-4f && std::fabs(same.b2) < 1e-4f && std::fabs(same.a1 + 1.2f) < 1e-6f,
+           "at its own rate it is the filter itself", same.b0);
+    // A single pole on the negative side: by the bilinear transform, stable and right at 0 Hz.
+    const BiquadCoefficients odd = matched_biquad(32000.0, 48000.0, 1.0, 0.0, -0.5, 0.0);
+    expect(biquad_stable(odd) && std::fabs(biquad_magnitude(odd, 48000.0, 1.0) - 1.0 / 1.5) < 1e-3, "a pole with no place of its own is carried too");
+    const BiquadCoefficients down = matched_biquad(32000.0, 48000.0, -0.2, 0.0, 0.8, 0.0);
+    expect(down.b0 < 0.0f, "an inverting filter still inverts");
+}
+
+void test_carried_fir() {
+    // One tap half way between two output samples: every tone up to 12 kHz passes whole (a straight line between the two
+    // neighbours takes 3 dB off 12 kHz).
+    const float one = 1.0f;
+    const double delay = 3.0;  // 4.5 samples at 48 kHz
+    const std::vector<float> w = carried_fir(&one, &delay, 1u, 1.5);
+    for (const double hz : {100.0, 4000.0, 9000.0, 12000.0}) {
+        std::complex<double> h{};
+        for (std::size_t m = 0; m < w.size(); ++m) h += static_cast<double>(w[m]) * std::polar(1.0, -2.0 * kPi * hz / 48000.0 * static_cast<double>(m));
+        expect(std::fabs(db(std::abs(h))) < 0.3, "a tap between two samples takes nothing off the highs", db(std::abs(h)));
+        const double turned = std::remainder(std::arg(h) + 2.0 * kPi * hz / 48000.0 * (4.5 + static_cast<double>(kCarriedLead)), 2.0 * kPi);
+        expect(std::fabs(turned) < 0.02, "and sits at its place in time", turned);
     }
 }
 
-void test_binaural_glides() {
-    BinauralPanner p;
-    p.configure(kRate, -90.0f);
-    const std::vector<float> tone = sine(500.0, kRate, 0.5);
-    std::vector<float> l(tone.size(), 0.0f), r(tone.size(), 0.0f);
-    p.process(tone.data(), l.data(), r.data(), 24000u);
-    p.set_azimuth(90.0f);
-    p.process(tone.data() + 24000, l.data() + 24000, r.data() + 24000, 24000u);
-    const float steady = std::max(most_step(std::vector<float>(l.begin() + 4800, l.begin() + 24000), 0u),
-                                  most_step(std::vector<float>(l.end() - 9600, l.end()), 0u));
-    const float during = most_step(std::vector<float>(l.begin() + 23990, l.begin() + 26000), 0u);
-    expect(during <= steady * 1.1f, "AD4: a source crossing the head glides (delay and shadow ramped)", during / steady);
+void test_path_lowpass() {
+    expect(path_lowpass(kRate, 0.0f, 0.0f) == BiquadCoefficients{}, "nothing in the way changes nothing");
+    const double near8 = db(biquad_magnitude(path_lowpass(kRate, 20.0f, 0.0f), kRate, 8000.0));
+    const double far8 = db(biquad_magnitude(path_lowpass(kRate, 100.0f, 0.0f), kRate, 8000.0));
+    expect(near8 < -1.0 && near8 > -3.0 && far8 < -7.0 && far8 > -13.0, "the air takes about 0.1 dB a metre off 8 kHz", far8);
+    expect(db(biquad_magnitude(path_lowpass(kRate, 100.0f, 0.0f), kRate, 200.0)) > -0.2, "and leaves the lows");
+    expect(db(biquad_magnitude(path_lowpass(kRate, 5.0f, 1.0f), kRate, 5000.0)) < -12.0, "a wall takes the highs");
+    expect(occlusion_gain(0.0f) == 1.0f && std::fabs(db(occlusion_gain(1.0f)) + 8.0) < 0.01, "and 8 dB of the rest", db(occlusion_gain(1.0f)));
+}
+
+// A -94 dBFS tone on an output of 16 bits: rounded alone it is a few square steps, all overtones; shaped it is a tone.
+void test_noise_shaper() {
+    const std::vector<float> in = sine(1000.0, kRate * 2u, 0.00002);
+    std::vector<float> made = in;
+    NoiseShaper shaper;
+    shaper.process(made.data(), made.size(), 1u);
+    bool steps = true;
+    for (const float v : made) steps = steps && v * 32768.0f == std::floor(v * 32768.0f);
+    expect(steps, "every sample is one of the output's 65536 steps");
+    std::vector<float> rounded(in.size());
+    for (std::size_t i = 0; i < in.size(); ++i) rounded[i] = std::floor(in[i] * 32768.0f + 0.5f) / 32768.0f;
+    const double third = db(tone_level(made, 3000.0, kRate, 0u) / 0.00002), was = db(tone_level(rounded, 3000.0, kRate, 0u) / 0.00002);
+    expect(was > -20.0 && third < -35.0, "a quiet tone keeps no overtone of its steps", third);
+    expect(std::fabs(db(tone_level(made, 1000.0, kRate, 0u) / 0.00002)) < 0.5, "and is as loud as it was", db(tone_level(made, 1000.0, kRate, 0u) / 0.00002));
+    // The noise under 2 kHz is less than plain triangular noise would leave there (its whole power is a quarter step squared).
+    SmoothBiquad low;
+    low.configure(kRate, {BiquadType::Lowpass, 2000.0f, 0.7071f, 0.0f});
+    std::vector<float> noise(kRate * 2u, 1e-7f);
+    shaper.clear();
+    shaper.process(noise.data(), noise.size(), 1u);
+    low.process(noise.data(), noise.size());
+    const double plain = 0.5 / 32768.0 * std::sqrt(2000.0 * 1.11 / 24000.0);
+    expect(rms(noise, 4800u, noise.size()) < plain * 0.8, "the noise is moved up out of the band the ear hears best", rms(noise, 4800u, noise.size()) / plain);
+    std::vector<float> silence(8192u, 0.0f);
+    shaper.clear();
+    shaper.process(silence.data(), silence.size(), 1u);
+    expect(silence.back() == 0.0f, "digital silence stays silence");
+    float loud[2] = {1.5f, -1.5f};
+    shaper.process(loud, 1u, 2u);
+    expect(loud[0] <= 1.0f && loud[1] >= -1.0f, "past full scale it holds the end of the range", loud[0]);
 }
 
 void test_vbap() {
@@ -576,15 +779,18 @@ void test_nan_and_denormals_everywhere() {
     (void)f.reset(biquad_peaking(kRate, 100.0, 8.0, 12.0));
     LinkwitzRileyLowpass lr;
     lr.configure(kRate, 120.0);
-    BinauralPanner p;
-    p.configure(kRate, 40.0f);
+    HeadResponse head;
+    head.configure(kRate);
+    SpatialVoice p;
+    p.configure(head);
+    p.set_direction(40.0f, 10.0f);
     bool finite = true, sub = false;
     std::vector<float> l(1u), r(1u);
     for (float x : in) {
         const float a = f.process_sample(x);
         const float b = lr.process_sample(x);
         l[0] = r[0] = 0.0f;
-        p.process(&x, l.data(), r.data(), 1u);
+        p.process(head, &x, l.data(), r.data(), 1u);
         for (float v : {a, b, l[0], r[0]}) {
             finite = finite && std::isfinite(v);
             sub = sub || subnormal(v);
@@ -670,7 +876,24 @@ void test_chain_through_limiter() {
 
 }  // namespace
 
+// MONO SOUND: both sides the same, nothing left out and nothing left apart.
+void mono_tests() {
+    std::vector<float> front{0.5f, 0.0f, 0.0f, -0.5f, 0.25f, 0.25f};
+    galaxy::audio::fold_to_mono(front, {});
+    expect(front[0] == 0.25f && front[1] == 0.25f && front[2] == -0.25f && front[3] == -0.25f && front[4] == 0.25f && front[5] == 0.25f,
+           "mono: each side half of the two");
+    // A sound in one speaker alone is heard on both sides, whichever speaker.
+    for (std::size_t speaker = 0; speaker < 5u; ++speaker) {
+        std::vector<float> pair(2u, 0.0f), apart(3u, 0.0f);
+        (speaker < 2u ? pair[speaker] : apart[speaker - 2u]) = 1.0f;
+        galaxy::audio::fold_to_mono(pair, apart);
+        expect(pair[0] == pair[1] && pair[0] > 0.3f, "mono: one speaker's sound on both sides", pair[0]);
+        expect(apart[0] == 0.0f && apart[1] == 0.0f && apart[2] == 0.0f, "mono: no speaker of its own", static_cast<double>(speaker));
+    }
+}
+
 int main() {
+    mono_tests();
     test_biquad_designs();
     test_coefficient_ramp();
     test_fdn_delays_mutually_prime();
@@ -678,10 +901,14 @@ int main() {
     test_fdn_frequency_damping();
     test_fdn_ramped_parameters();
     test_fdn_nan_and_space_from_echoes();
-    test_head_model();
+    test_head_response();
     test_fractional_delay();
-    test_binaural_itd_and_ild();
-    test_binaural_glides();
+    test_spatial_voice();
+    test_band_limited_waves();
+    test_matched_biquad();
+    test_carried_fir();
+    test_path_lowpass();
+    test_noise_shaper();
     test_vbap();
     test_fold_down();
     test_nan_and_denormals_everywhere();

@@ -1,6 +1,7 @@
 #include "Game/Ui/Layout.hpp"
 #include "Game/Ui/Picture.hpp"
 #include "Game/Ui/UiInlines.hpp"
+#include "Game/Ui/CharWriter.hpp"
 
 namespace Ui {
     Picture::Picture(Layout& rLayout, const TexMap& texMap) : Pane(rLayout) {
@@ -89,8 +90,23 @@ namespace Ui {
 
         LoadMtx(rInfo);
 
+        if (mpGlyph != nullptr) {
+            CharWriter::DrawGlyphIn(*mpGlyph, GetVtxPos(), GetDrawSize(), mVtxColors, mGlbAlpha);
+            return;
+        }
+
         bool useVtxColor = mpMaterial->Setup(detail::IsModulateVertexColor(mVtxColors, mGlbAlpha), mGlbAlpha);
 
         detail::DrawQuad(GetVtxPos(), GetDrawSize(), mTexCoordAry.GetSize(), mTexCoordAry.GetArray(), useVtxColor ? mVtxColors : NULL, mGlbAlpha);
+
+        if (mpMark != nullptr) {
+            const Vec2f base = GetVtxPos();
+            const Size size = GetDrawSize();
+            const Color8 colors[4] = {Color8(0xFF, 0xFF, 0xFF, 0xFF), Color8(0xFF, 0xFF, 0xFF, 0xFF), Color8(0xFF, 0xFF, 0xFF, 0xFF),
+                                      Color8(0xFF, 0xFF, 0xFF, 0xFF)};
+            CharWriter::DrawGlyphIn(*mpMark,
+                                    Vec2f(base.x + size.width * (1.0f - mMarkShare) * 0.5f, base.y + size.height * (1.0f - mMarkShare) * 0.5f),
+                                    Size(size.width * mMarkShare, size.height * mMarkShare), colors, mGlbAlpha);
+        }
     }
 }  // namespace Ui

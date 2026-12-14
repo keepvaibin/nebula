@@ -103,6 +103,11 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    // The groups from this one on are drawn on the screen, not in the scene.
+    const u32 cScreenGroup = 6;
+}  // namespace
+
 EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, u32 group_id, u32 res_mgr_id,
                                                          EmitterCallBack* emtrCB, ParticleCallBack* ptclCB) {
     // P-192: the group and manager indexed their tables with no bound and the manager was read with no null check.
@@ -138,6 +143,7 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, 
         emtr->mGroupID = group_id;
         emtr->mResMgrID = res_mgr_id;
         emtr->mEffectName = MotionSignal::emitterName(emtr);
+        ParticleLighting::start(&emtr->mLight, pResMgrAry[res_mgr_id]->substanceOf(emtr->mEffectName));
         emtr->mGlobalTrs.set(pos);
         return emtr;
     }
@@ -275,11 +281,37 @@ void EmitterManager::draw(ParticleCamera const* drawInfo, u32 group_id) {
     calcYBBCam();
     ParticleDraw::camera(pWd->mPosCamMtx);
 
+    u32 count = 0;
     for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = emtr->mpNextEmtr) {
-        if (!emtr->checkStatus(0x04)) {
-            pWd->mpResMgr = pResMgrAry[emtr->mResMgrID];
-            emtr->mpRes->draw(pWd, emtr);
+        count += emtr->checkStatus(0x04) || emtr->getParticleNumber() == 0 ? 0 : 1;
+    }
+    if (count < 2 || group_id >= cScreenGroup || !Frame::effectLight()) {
+        for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = emtr->mpNextEmtr) {
+            if (!emtr->checkStatus(0x04)) {
+                pWd->mpResMgr = pResMgrAry[emtr->mResMgrID];
+                emtr->mpRes->draw(pWd, emtr);
+            }
         }
+        return;
+    }
+    // With the effects' light on, the effect farthest from the eye goes first. The emitters of one effect are at one
+    // place and keep their order.
+    EmitterCore** const pEmitters = Frame::alloc< EmitterCore* >(count);
+    f32* const pDepths = Frame::alloc< f32 >(count);
+    u32* const pOrder = Frame::alloc< u32 >(count * 2);
+    const f32* const pView = pWd->mPosCamMtx[2];
+    u32 at = 0;
+    for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = emtr->mpNextEmtr) {
+        if (!emtr->checkStatus(0x04) && emtr->getParticleNumber() != 0) {
+            pEmitters[at] = emtr;
+            pDepths[at++] = -(pView[0] * emtr->mGlobalTrs.x + pView[1] * emtr->mGlobalTrs.y + pView[2] * emtr->mGlobalTrs.z);
+        }
+    }
+    ParticleMotion::farthestFirst(pDepths, count, pOrder, pOrder + count);
+    for (u32 i = 0; i < count; i++) {
+        EmitterCore* const emtr = pEmitters[pOrder[i]];
+        pWd->mpResMgr = pResMgrAry[emtr->mResMgrID];
+        emtr->mpRes->draw(pWd, emtr);
     }
 }
 

@@ -4,6 +4,7 @@
 
 #include <nebula_game_api.h>
 #include "Game/System/NebulaSystemSettings.hpp"
+#include "Game/System/PlayOptions.hpp"
 
 extern "C" const NebulaHostServices* nebula_host(void);
 
@@ -52,6 +53,7 @@ namespace {
         const NebulaHostServices* const host = nebula_host();
         host->frame_begun(host->user, sPicture ? 0 : 1, sFrames);
         refreshDisplay();
+        PlayOptionsOf::refresh();
     }
 
 }  // namespace

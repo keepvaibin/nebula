@@ -158,6 +158,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/benchmark.cpp
     ${rt}/benchmark_stats.cpp
     ${rt}/benchmark_results.cpp
+    ${rt}/benchmark_compare.cpp
     ${rt}/strict_json.cpp
     ${rt}/render/frame_interpolation.cpp
     ${rt}/frame_telemetry.cpp

@@ -321,6 +321,12 @@ void note_output_lines(unsigned lines) noexcept;
 
 [[nodiscard]] bool ray_tracing_offered() noexcept;
 
+// Whether the effects take the light about them, shine past white and meet surfaces softly (particle.hlsl): with the
+// enhanced lighting, and over the traced picture.
+[[nodiscard]] constexpr bool lights_effects(const RenderConfig& config) noexcept {
+    return config.enhanced_lighting || config.ray_tracing_enabled;
+}
+
 // Whether the 3D scene is drawn in the wide (FP16) target with its camera: for the enhanced lighting, and for HDR output
 // while ray tracing runs (the traced light's highlights, a star's, lava's, the sun's glint on water, pass the display's
 // white and reach the HDR picture as they are). The SDR picture with ray tracing is unchanged.
@@ -691,7 +697,7 @@ bool reload_render_config_if_changed();
 // The enabled mods' textures/ folders in load order (the host sets them at start); the generation changes with each
 // set.
 void set_texture_pack_mod_folders(std::vector<std::filesystem::path> folders, std::vector<std::uint32_t> categories_off = {});
-// The disc's game id (RMGE01, RMGP01, RMGJ01; the host sets it at start, TexturePacks::kGameId until then): the packs'
+// The disc's game id (RMGE01, RMGP01, RMGJ01, RMGK01; the host sets it at start, TexturePacks::kGameId until then): the packs'
 // game folders and the dumps' are named by it.
 void set_texture_pack_game_id(std::string id);
 [[nodiscard]] std::string texture_pack_game_id();

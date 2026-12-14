@@ -328,6 +328,7 @@ void Geometry::move(std::uint64_t key, const TriangleInput& input, bool rebuild)
     entry.input = input;
     entry.moved = true;
     entry.refit_only = false;  // move_refitted sets it again
+    entry.remade = false;      // move_remade sets it again
     entry.named_frame = frame_index_;
     if (rebuild) {
         entry.refits = kRefitsToRebuild;
@@ -339,6 +340,14 @@ void Geometry::move_refitted(std::uint64_t key, const TriangleInput& input) {
     const auto found = entries_.find(key);
     if (found != entries_.end() && found->second.kind == BuildKind::Moving) {
         found->second.refit_only = true;
+    }
+}
+
+void Geometry::move_remade(std::uint64_t key, const TriangleInput& input) {
+    move(key, input);
+    const auto found = entries_.find(key);
+    if (found != entries_.end() && found->second.kind == BuildKind::Moving) {
+        found->second.remade = true;
     }
 }
 
@@ -647,8 +656,8 @@ void Geometry::refit() {
             ++stats_.moving_waiting;
             continue;
         }
-        bool refit = !first && (entry.refit_only || entry.refits + 1u < kRefitsToRebuild);
-        const bool held_back = !first && !refit && rebuilt >= kMostRebuildsPerFrame;
+        bool refit = !first && !entry.remade && (entry.refit_only || entry.refits + 1u < kRefitsToRebuild);
+        const bool held_back = !first && !refit && !entry.remade && rebuilt >= kMostRebuildsPerFrame;
         if (held_back) {
             refit = true;  // due, past the frame's rebuilds: refitted now, rebuilt in a coming frame
         }
@@ -659,7 +668,7 @@ void Geometry::refit() {
                 stats_.refit_triangles += entry.input.triangles();
                 continue;  // its refits stay where they were: still due
             }
-            rebuilt += !first && !refit ? 1u : 0u;
+            rebuilt += !first && !refit && !entry.remade ? 1u : 0u;
             if (first) {
                 first_built = true;
                 budget_used_ += entry.input.triangles();

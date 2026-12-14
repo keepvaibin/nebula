@@ -5,6 +5,7 @@
 #include "galaxy/launch_args.h"
 
 #include "galaxy/audio_device.h"
+#include "galaxy/audio_kernels.h"
 #include "galaxy/audio_mixer.h"
 #include "galaxy/audio_pacing.h"
 #include "galaxy/benchmark_cover.h"
@@ -280,11 +281,11 @@ void NativeGameAudio::frame() {
     const galaxy::audio::PlayedLayout form =
         s.device != nullptr ? s.stage.form() : galaxy::audio::resolve_speakers(audio.speakers, galaxy::audio::kSpeakersFront);
     if (form.two == galaxy::audio::TwoChannel::Mono) {
-        for (std::size_t i = 0; i < frames; ++i) {
-            const float both = 0.5f * (out[i * 2u] + out[i * 2u + 1u]);
-            out[i * 2u] = both;
-            out[i * 2u + 1u] = both;
-        }
+        galaxy::audio::fold_to_mono(out, {});
+    }
+    // MONO SOUND (accessibility): on any speakers or headphones, the remote speaker's and the mods' sound with the rest.
+    if (galaxy::get_runtime_settings().access.mono_audio) {
+        galaxy::audio::fold_to_mono(out, s.apart);
     }
     galaxy::luma_audio::tap_output(out.data(), frames, s.mixer->rate());  // what the player hears, to mods' taps
     const bool trace_first = ::galaxy::diagnosing(::galaxy::kDiagnoseFileReads);

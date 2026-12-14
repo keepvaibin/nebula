@@ -6,6 +6,7 @@
 namespace Ui {
     struct ResBlockSet;
     class TexMap;
+    struct Glyph;
 
     class Picture : public Pane {
     public:
@@ -26,6 +27,12 @@ namespace Ui {
         void ReserveTexCoord(u32);
         void SetTexCoordNum(u32);
 
+        // Set while a glyph is drawn in the pane's box in place of its textures (NebulaIcons' A button).
+        const Glyph* mpGlyph = nullptr;
+        // Set while a glyph is drawn over the pane's picture, in a box `mMarkShare` of the pane's about its middle
+        // (AssistMarks).
+        const Glyph* mpMark = nullptr;
+        f32 mMarkShare = 1.0f;
         Color8 mVtxColors[4];
         detail::TexCoordAry mTexCoordAry;
     };

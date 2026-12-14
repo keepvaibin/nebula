@@ -40,8 +40,8 @@ namespace {
     };
 
     static const StaffRollParam sStaffRollParamTable[] = {
-        // Jp, Us, Eu
-        {0.8f, 0.5f, 27.5f, 36.0f},  {0.8f, 0.5f, 24.5f, 29.5f}, {0.8f, 0.5f, 23.5f, 30.5f},
+        // Jp, Us, Eu, Kr
+        {0.8f, 0.5f, 27.5f, 36.0f},  {0.8f, 0.5f, 24.5f, 29.5f}, {0.8f, 0.5f, 23.5f, 30.5f}, {0.8f, 0.5f, 24.0f, 30.5f},
     };
     static const PictureTiming sPictureTimingTable[] = {
         {1100, 0, 2, 0},   {1900, 0, 2, 1},   {2000, 1, 1, 0},   {2800, 1, 1, 1},   {2900, 2, 0, 0},   {3700, 2, 0, 1},   {3800, 3, 3, 0},
@@ -111,6 +111,10 @@ namespace {
 
         if (MR::isEqualString(pRegionPrefix, "Eu")) {
             return &::sStaffRollParamTable[2];
+        }
+
+        if (MR::isEqualString(pRegionPrefix, "Kr")) {
+            return &::sStaffRollParamTable[3];
         }
 
         // A region the table lacks rolls as the US one (every caller reads the answer).

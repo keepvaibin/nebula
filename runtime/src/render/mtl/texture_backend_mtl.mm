@@ -28,6 +28,7 @@ id<MTLDevice> device() noexcept {
 mtl::Format format_of(TexelFormat format) noexcept {
     return format == TexelFormat::R8    ? mtl::Format::R8
            : format == TexelFormat::Rg8 ? mtl::Format::Rg8
+           : format == TexelFormat::R16 ? mtl::Format::R16
            : format == TexelFormat::Bc1 ? mtl::Format::Bc1
            : format == TexelFormat::Astc4x4 ? mtl::Format::Astc4x4
                                         : mtl::Format::Rgba8;

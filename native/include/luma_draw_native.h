@@ -9,7 +9,27 @@
    only during the call. The function leaves the target and depth in the states and layouts given, no render pass open,
    nothing submitted on the host's queue; the host sets its own state again after it. No guard runs there (the
    `native` permission's consent says the mod has full access): the game skips the function of a stopped mod; one running
-   goes on, and the mod's library and memory go only after it returned (the game thread does not wait for it). */
+   goes on, and the mod's library and memory go only after it returned (the game thread does not wait for it).
+
+   Render contract 1 (LUMA_RENDER_CONTRACT, also in the frame): what the function finds and what it leaves, whatever order
+   and states the renderer works in. The host puts a barrier on each side of the call.
+   - Found: the target in its state for drawing (the state or layout each backend's struct names), the depth for writing;
+     every write the host made to them, and to anything else on the device, finished and visible to any work the function
+     records (draws, compute, copies). The target is `width` x `height` from its top left corner; a larger resource holds
+     nothing beyond it. On Direct3D 12 the states are as D3D12_RESOURCE_STATE_* barriers know them, whichever kind the host
+     records itself; a function that wants enhanced barriers takes a target to the common state first, and back from there.
+   - Left: the target and depth in those states again, the function's own resources in whatever state it wants. The host
+     waits for all the function recorded before its own next work, so the function needs no barrier at its end but those
+     that bring back a state it changed.
+   - Order: WORLD_BEFORE runs before the game draws its world, WORLD_OPAQUE_AFTER once the opaque world is drawn (with ray
+     tracing on, over the traced picture), WORLD_AFTER after the world's effects and before the scene is scaled to the
+     screen, PRESENT over everything.
+
+   Ray tracing (1.1). The tracer cannot see what a function draws. A mod whose luma.json has "renderer": {"trace": true}
+   gives it the same shape as triangles (trace): from then on the shape is in the traced scene wherever the mod places it,
+   so it is lit, casts shadows and is seen in reflections and through glass, as the game's own code-drawn shapes are. In a
+   picture the tracer lights (the frame's `traced` is 1) the host draws those shapes itself, and the mod's function leaves
+   its own drawing of them out; in every other picture the function draws them, as it would without the tracer. */
 #ifndef LUMA_DRAW_NATIVE_H
 #define LUMA_DRAW_NATIVE_H
 
@@ -24,11 +44,21 @@ extern "C" {
 
 #define LUMA_DRAW_NATIVE_NAME "draw.native"
 #define LUMA_DRAW_NATIVE_MAJOR 1u
-#define LUMA_DRAW_NATIVE_MINOR 0u
+#define LUMA_DRAW_NATIVE_MINOR 1u
 #define LUMA_DRAW_NATIVE_PERMISSION "native"
 
 /* Functions all mods set at once. */
 #define LUMA_DRAW_NATIVE_MOST 16u
+/* 1.1. The render contract this header describes. */
+#define LUMA_RENDER_CONTRACT 1u
+/* 1.1. Shapes for the tracer one mod has at once. */
+#define LUMA_DRAW_NATIVE_TRACED_MOST 64u
+/* 1.1. Shapes for the tracer all mods have at once. */
+#define LUMA_DRAW_NATIVE_TRACED_ALL_MOST 256u
+/* 1.1. Triangles of those shapes together. */
+#define LUMA_DRAW_NATIVE_TRACED_TRIANGLES_MOST 32768u
+/* 1.1. The farthest from 0 a number of a shape or of its place may be. */
+#define LUMA_DRAW_NATIVE_TRACED_FAR 10000000.0f
 
 typedef enum LumaDrawNativeBackend {
     LUMA_DRAW_NATIVE_D3D12 = 1,
@@ -123,10 +153,36 @@ typedef struct LumaDrawNativeFrame {
     LumaDrawNativeD3D12 d3d12;    /* backend D3D12 */
     LumaDrawNativeVulkan vulkan;  /* backend VULKAN */
     LumaDrawNativeD3D11 d3d11;    /* backend D3D11 */
-    LumaDrawNativeMetal metal;    /* backend METAL (last: `size` tells a function built before it how far the struct goes) */
+    LumaDrawNativeMetal metal;    /* backend METAL */
+    double time;            /* 1.1. The game's time at this picture, seconds: it moves on evenly from picture to picture at any
+                               frame rate, so an animation made from it runs at one speed (`picture` is an id only) */
+    uint32_t contract;      /* 1.1. LUMA_RENDER_CONTRACT as the host keeps it */
+    uint32_t traced;        /* 1.1. 1: the tracer lights this picture and the host draws the mod's placed shapes (trace); 0:
+                               it does not, and nothing of them is drawn but by the mod (last: `size` tells a function built
+                               before these how far the struct goes) */
 } LumaDrawNativeFrame;
 
 typedef void (*LumaDrawNativeFn)(void* user, const LumaDrawNativeFrame* frame);
+
+/* A corner of a shape for the tracer. */
+typedef struct LumaDrawNativeVertex {
+    float position[3];
+    float normal[3];  /* the surface's way out there (any length); 0, 0, 0: the triangle's own */
+    LumaColor colour; /* 0xRRGGBBAA, the surface's colour (sRGB); its alpha is not read: a traced shape is solid */
+} LumaDrawNativeVertex;
+
+/* A shape for the tracer: triangles, three indices each. */
+typedef struct LumaDrawNativeMesh {
+    uint32_t size;         /* sizeof(LumaDrawNativeMesh) as the mod was built */
+    uint32_t vertex_count;
+    uint32_t index_count;  /* a multiple of 3 */
+    uint32_t reserved;     /* 0 */
+    const LumaDrawNativeVertex* vertices;
+    const uint32_t* indices;
+} LumaDrawNativeMesh;
+
+/* A shape in the traced scene: owned by the mod until trace_end or its end. */
+typedef LumaHandle LumaDrawNativeTraced;
 
 typedef struct LumaDrawNativeService {
     LumaServiceTable base;
@@ -138,6 +194,19 @@ typedef struct LumaDrawNativeService {
     /* 1.0. Game thread. The host's backend (LumaDrawNativeBackend), the same all session. LUMA_OK and *out; a null out:
        LUMA_E_ARGUMENT, reported. */
     int32_t (*backend)(const LumaMod* mod, uint32_t* out);
+    /* 1.1. Game thread. A shape for the tracer, copied: not in the scene until trace_place. For a mod whose luma.json has
+       "renderer": {"trace": true}; another: LUMA_E_DENIED, reported. LUMA_OK and *out, with ray tracing off too (the shape
+       is there when the player turns it on). A null mesh or out, no corners or triangles, an index past the corners, a
+       number that is not finite or farther than LUMA_DRAW_NATIVE_TRACED_FAR: LUMA_E_ARGUMENT, reported; one of the
+       limits on such shapes: LUMA_E_LIMIT, reported. */
+    int32_t (*trace)(const LumaMod* mod, const LumaDrawNativeMesh* mesh, LumaDrawNativeTraced* out);
+    /* 1.1. Game thread. The shape stands at `matrix` (rows of four: the world from the shape) in every scene from the next
+       frame on, until the next call; a null matrix takes it out of the scene and keeps it. Pictures between two frames
+       show it between its two places, as they show everything. LUMA_OK; an ended shape or another mod's: LUMA_E_HANDLE,
+       reported; a number not finite or too far: LUMA_E_ARGUMENT, reported. */
+    int32_t (*trace_place)(const LumaMod* mod, LumaDrawNativeTraced shape, const float matrix[12]);
+    /* 1.1. Game thread. The shape is gone from the next frame. LUMA_OK; LUMA_E_HANDLE as trace_place. */
+    int32_t (*trace_end)(const LumaMod* mod, LumaDrawNativeTraced shape);
 } LumaDrawNativeService;
 
 #ifdef __cplusplus

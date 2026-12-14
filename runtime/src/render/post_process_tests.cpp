@@ -1,5 +1,6 @@
 // plan_post_process, the AA status texts, the start-up self-test and the scene
 // anti-aliasing on the WARP software device (no GPU or window needed).
+#include "galaxy/render/colour_assist.h"
 #include "galaxy/render/post_process.h"
 #include "galaxy/render/renderer_d3d12.h"
 #include "render/core/utility_pipeline_d3d12.h"
@@ -173,7 +174,9 @@ void hdr_output() {
     ten_bit.ten_bit = true;
     set_post_output(constants, ten_bit, 1920u, 1080u);
     expect(constants.origin[2] == 3 && constants.origin[3] == 0, "a 10-bit SDR window's last write");
-    expect(capture_output(ten_bit) == PostOutput{}, "a 10-bit window's capture: the 8-bit SDR write");
+    PostOutput kept{};  // a picture kept: the plain SDR write, marked so that the colour filter stays off it
+    kept.capture = true;
+    expect(capture_output(ten_bit) == kept, "a 10-bit window's capture: the 8-bit SDR write");
     PostOutput both = levels;
     both.ten_bit = true;
     set_post_output(constants, both, 1920u, 1080u);
@@ -186,7 +189,7 @@ void hdr_output() {
     expect(constants.origin[2] == 1 && constants.origin[3] == post_output_word(capture), "the capture's SDR write draws the box");
     PostOutput no_box = levels;
     no_box.pattern = HdrPattern::None;
-    expect(capture_output(no_box) == PostOutput{} && capture_output(PostOutput{}) == PostOutput{}, "other captures: plain SDR");
+    expect(capture_output(no_box) == kept && capture_output(PostOutput{}) == kept, "other captures: plain SDR");
     // The black level lift: true black to the display's black, the black's rise smooth, white kept.
     const float zero[3] = {0.0f, 0.0f, 0.0f};
     const float near_black[3] = {0.01f, 0.01f, 0.01f};
@@ -295,6 +298,16 @@ void hdr_output() {
     still_shown.still = true;
     set_post_output(constants, still_shown, 1920u, 1080u);
     expect(constants.turn[3] == 1 && constants.origin[2] == 2, "the HDR write draws the still");
+    // The player's colour filter is on what is shown, beside the still, and never in a picture kept.
+    g_colour_assist.store(colour_assist_word(2u, 80u));
+    set_post_output(constants, still_shown, 1920u, 1080u);
+    expect(constants.turn[3] == (1 | 2 << 1 | 80 << 3), "the colour filter reaches the last write");
+    set_post_output(constants, PostOutput{}, 1920u, 1080u);
+    expect(constants.turn[3] == (2 << 1 | 80 << 3), "an SDR write too");
+    set_post_output(constants, capture_output(still_shown), 1920u, 1080u);
+    expect(constants.turn[3] == 1, "a capture is without it");
+    g_colour_assist.store(0u);
+    set_post_output(constants, still_shown, 1920u, 1080u);
     const PostOutput still_capture = capture_output(still_shown);
     expect(!still_capture.hdr && still_capture.still, "a capture keeps the still");
     set_post_output(constants, levels, 1920u, 1080u);

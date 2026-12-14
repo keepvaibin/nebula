@@ -5,6 +5,7 @@
 // and text read with the font's reader (CharStrmReader): U+1F600 finds its own glyph, cell and widths from UTF-16 (a
 // surrogate pair) and from UTF-8 (four bytes); a code the font lacks draws the alternate; the picture font's widening
 // (ResFontBase::WidenCodes, NebulaIcons) keeps every code's glyph and gives its spans entries.
+#include "Game/Ui/GlyphInk.hpp"
 #include "Game/Ui/ResFont.hpp"
 #include <nebula_cooked_texture.h>
 
@@ -14,6 +15,11 @@
 
 extern "C" void nebula_log(const char* format, ...) {
     (void)format;
+}
+
+// The fonts here have no outlines to draw from.
+extern "C" const struct NebulaHostServices* nebula_host(void) {
+    return nullptr;
 }
 
 namespace {
@@ -42,7 +48,7 @@ namespace {
                    !rFont.HasGlyph(0x10FFFF),
                "only the codes it maps", 0);
         // At 8 pixels an em: the glyph's ink 0 to 7 pixels with its 2 of margin each side, its pen step 900 units.
-        const Ui::CharWidths widths = rFont.GetCharWidths(cSmile);
+        const Ui::GlyphWidths widths = rFont.GetCharWidths(cSmile);
         expect(widths.left == -2 && widths.glyphWidth == 11 && widths.charWidth == 7, "U+1F600's widths", widths.glyphWidth);
         Ui::Glyph glyph;
         rFont.GetGlyph(&glyph, cSmile);
@@ -97,7 +103,7 @@ namespace {
         expect(rFont.FindGlyphIndex(0xE003) == 1 && rFont.FindGlyphIndex(0xE004) == Ui::cNoGlyph, "an entry set is the code's glyph", 0);
     }
 
-    // NebulaIcons hands the picture font a block of more sheets (its own first, copied) and glyphs on them: each glyph
+    // A font's owner hands it a block of more sheets (its own first, copied) and glyphs on them: each glyph
     // names the record of its sheet in the new block, so the writer draws what was painted there.
     void testMoreSheetsHandedOver(Ui::ResFont& rFont) {
         const Ui::FontFile& rFile = *rFont.GetFile();
@@ -124,6 +130,37 @@ namespace {
         expect(glyph.pSheet != nullptr && glyph.pSheet->site.mImage == block.data(), "the first sheet's record is the new block's", 0);
         rFont.SetTables(old);
     }
+
+    // NebulaIcons gives the picture font glyphs past its own that are icons of shapes: each draws its icon in the glyph's
+    // box, its ink is the shapes', and the font's own glyphs stay pictures.
+    void testIconsAreGlyphs(Ui::ResFont& rFont) {
+        const Ui::ResFont::Tables old = rFont.GetTables();
+        std::vector< Ui::FontGlyph > glyphs(old.pGlyphs, old.pGlyphs + old.glyphNum);
+        glyphs.push_back(glyphs[0]);
+        glyphs.push_back(glyphs[0]);
+        Ui::ResFont::Tables tables = old;
+        tables.pGlyphs = glyphs.data();
+        tables.glyphNum = static_cast< u32 >(glyphs.size());
+        rFont.SetTables(tables);
+        static Ui::IconInk ink(20.0f, 30.0f);
+        ink.add(Ui::IconInk::box(8.0f, 12.0f, 5.0f, 6.0f, 1.0f, Ui::IconColour{1.0f, 1.0f, 1.0f, 1.0f}));
+        const Ui::Icon icons[2] = {Ui::Icon(), ink.icon()};
+        rFont.SetIcons(old.glyphNum, icons);
+        Ui::Glyph glyph;
+        rFont.GetGlyphFromIndex(&glyph, static_cast< Ui::GlyphIndex >(old.glyphNum + 1u));
+        expect(glyph.pIcon == &icons[1] && glyph.pSheet != nullptr, "a glyph past the font's own draws its icon", 0);
+        Ui::InkBox box;
+        expect(Ui::glyphInk(glyph, Ui::INK_WHOLE, &box) && box.left == 3.0f && box.right == 13.0f && box.top == 6.0f && box.bottom == 18.0f,
+               "an icon's ink is its shapes' box", 0);
+        rFont.GetGlyphFromIndex(&glyph, static_cast< Ui::GlyphIndex >(old.glyphNum));
+        expect(glyph.pIcon == &icons[0] && !Ui::glyphInk(glyph, Ui::INK_WHOLE, &box), "an icon of nothing has no ink", 0);
+        rFont.GetGlyphFromIndex(&glyph, static_cast< Ui::GlyphIndex >(old.glyphNum - 1u));
+        expect(glyph.pIcon == nullptr, "the font's own glyph stays a picture", 0);
+        rFont.GetGlyphFromIndex(&glyph, static_cast< Ui::GlyphIndex >(old.glyphNum + 2u));
+        expect(glyph.pIcon == nullptr, "a glyph past the icons is none of them", 0);
+        rFont.SetIcons(0, nullptr);
+        rFont.SetTables(old);
+    }
 }  // namespace
 
 int main() {
@@ -138,6 +175,7 @@ int main() {
     testTheReaderGivesCodePoints(font);
     testWideningKeepsTheCodes(font);
     testMoreSheetsHandedOver(font);
+    testIconsAreGlyphs(font);
     if (sFailures == 0) {
         printf("Font code point tests passed\n");
     }

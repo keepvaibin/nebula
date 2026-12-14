@@ -642,6 +642,10 @@ bool GalaxyMap::tryFocusIn() {
         return true;
     }
 
+    for (s32 i = 0; i < mIcon.size(); i++) {
+        mIcon[i]->offerToMenuFocus();
+    }
+
     GalaxyMapIcon* pointingGalaxyIcon = getPointingGalaxyIcon();
 
     if (pointingGalaxyIcon != mPointingIcon) {

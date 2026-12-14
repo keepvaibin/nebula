@@ -352,6 +352,9 @@ private:
     // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
     // fading form is drawn (that bit is one of the steps'); the fade switches whole.
     bool rt_stencil_parked_ = false;
+    // The scene being drawn, or the last one, is one the tracer lights: its visibility buffer is written. The shapes mods
+    // give the tracer are drawn in it (core/traced_shapes.h) and their own commands are told (walk_native).
+    bool traced_picture_ = false;
     // The clear layer's first interface (rt_water_vis): walk_draw_items draws the frame's clear draws alone, in their
     // programs' visibility form over the first interface's own depth (aux 7), whatever else holds them back. Their frame
     // list items, sorted.
@@ -1101,6 +1104,7 @@ private:
     // RenderConfig::enhanced_lighting, sampled at each frame start; the last draw's eligibility and
     // material word (enhanced_lighting.h), kept until its keys or eligibility change.
     bool enhanced_lighting_ = false;
+    bool effects_lit_ = false;  // lights_effects, as the frame started
     // scene_wide (render_config.h) for this frame, sampled at each frame start: the scene's target and pipelines.
     bool wide_scene_ = false;
     // Texture-pack settings last applied (render config and the mods' folders, polled at frame begin).

@@ -71,7 +71,7 @@ namespace Ui {
         u32 reserved2[3];
     };
 
-    const u32 cFontVersion = 3;
+    const u32 cFontVersion = 3;  // version 4: OutlineFont.hpp, the same header with other glyphs
     const GlyphIndex cNoGlyph = 0xFFFFFFFFu;
     static_assert(sizeof(CharWidths) == 6 && sizeof(FontGlyph) == 12 && sizeof(FontCodeRange) == 12, "the importer's records");
     static_assert(sizeof(FontFile) == 0x60 && offsetof(FontFile, linefeed) == 0x10 && offsetof(FontFile, defaultWidth) == 0x20 &&

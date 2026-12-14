@@ -173,6 +173,7 @@ std::vector<std::string> granted_permissions(const ModInfo& mod) {
     for (const galaxy::luma::Permission& permission : mod.luma->permissions) {
         if (dev || answer_of(mod, permission, nullptr) == Answer::Granted) out.push_back(permission.name);
     }
+    if (mod.luma->trace) out.emplace_back(galaxy::luma::kTraceGrant);
     return out;
 }
 

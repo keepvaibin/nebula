@@ -86,6 +86,8 @@ target_include_directories(galaxy_luma_guard_walk_tests PRIVATE "${galaxy_root}/
 galaxy_test(galaxy_save_transfer_tests SOURCES ${rt}/save_transfer_tests.cpp LIBS galaxy_save_transfer galaxy_mii_formats)
 galaxy_test(galaxy_asset_store_tests SOURCES ${rt}/asset_store_tests.cpp ${rt}/luma_game_store.cpp LIBS galaxy_asset_store)
 target_include_directories(galaxy_asset_store_tests PRIVATE "${galaxy_root}/crates/nebula-import/include")
+# The fonts of the game's text, found in their own store by language.
+galaxy_test(galaxy_text_fonts_tests SOURCES ${rt}/ui/text_fonts_tests.cpp LIBS galaxy_asset_store)
 # The host's reads that do not wait (asset_read_async, G6.5): many in flight, in order on one file, a missing file, a full
 # queue refused; the status's release and acquire under the thread sanitizer where the Linux set runs it.
 galaxy_test(galaxy_async_read_tests SOURCES ${rt}/async_read_tests.cpp LIBS galaxy_asset_store)
@@ -202,10 +204,18 @@ galaxy_test(galaxy_background_writers_tests SOURCES ${rt}/ui/background_writers_
 galaxy_test(galaxy_home_menu_model_tests SOURCES ${rt}/home_menu_model_tests.cpp)
 galaxy_test(galaxy_launcher_model_tests SOURCES ${rt}/ui/launcher_model_tests.cpp)
 galaxy_test(galaxy_settings_lock_tests SOURCES ${rt}/ui/settings_lock_tests.cpp)
+galaxy_test(galaxy_settings_diff_tests SOURCES ${rt}/ui/settings_diff_tests.cpp)
 galaxy_test(galaxy_resolution_fit_tests SOURCES ${render_src}/resolution_fit_tests.cpp)
 galaxy_test(galaxy_benchmark_recommend_tests SOURCES ${rt}/benchmark_recommend_tests.cpp ${rt}/benchmark_recommend.cpp
     ${rt}/strict_json.cpp)
 galaxy_test(galaxy_benchmark_stats_tests SOURCES ${rt}/benchmark_stats_tests.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp)
+# The run panel's line and bars, and two results side by side.
+galaxy_test(galaxy_benchmark_live_tests SOURCES ${rt}/benchmark_live_tests.cpp)
+galaxy_test(galaxy_benchmark_compare_tests SOURCES ${rt}/benchmark_compare_tests.cpp ${rt}/benchmark_compare.cpp
+    ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp ${rt}/atomic_file.cpp)
+if(WIN32)
+    target_link_libraries(galaxy_benchmark_compare_tests PRIVATE shell32)
+endif()
 # The benchmark's measures (benchmark.h, render/gpu_pass_times.h) and the faults planted for each of their checks.
 galaxy_test(galaxy_benchmark_tests SOURCES ${rt}/benchmark_tests.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp
     ${render_src}/gpu_pass_times.cpp)
@@ -215,6 +225,15 @@ target_compile_definitions(galaxy_diag_report_tests PRIVATE
     NEBULA_BENCHMARK_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark.json")
 galaxy_test(galaxy_settings_model_tests SOURCES ${rt}/ui/settings_model_tests.cpp ${rt}/ui/settings_model.cpp)
 galaxy_test(galaxy_settings_save_model_tests SOURCES ${rt}/ui/settings_save_model_tests.cpp ${rt}/ui/settings_save_model.cpp)
+galaxy_test(galaxy_settings_access_page_tests SOURCES ${rt}/ui/settings_access_page_tests.cpp
+    ${rt}/ui/settings_access_page.cpp ${rt}/ui/settings_model.cpp)
+# The display's safe area inside the picture, and a controller's battery from its reports (both header-only).
+galaxy_test(galaxy_safe_area_tests SOURCES ${rt}/ui/safe_area_tests.cpp)
+galaxy_test(galaxy_pad_battery_tests SOURCES ${rt}/pad_battery_tests.cpp)
+# The accessibility settings' colour filter and spin button (both header-only), and the filter's numbers in the shader.
+galaxy_test(galaxy_colour_assist_tests SOURCES ${rt}/render/colour_assist_tests.cpp
+    ARGS ${CMAKE_SOURCE_DIR}/runtime/src/render/post_process.hlsl)
+galaxy_test(galaxy_spin_hold_tests SOURCES ${rt}/input/spin_hold_tests.cpp)
 galaxy_test(galaxy_settings_general_page_tests SOURCES ${rt}/ui/settings_general_page_tests.cpp
     ${rt}/ui/settings_general_page.cpp ${rt}/ui/settings_model.cpp)
 galaxy_test(galaxy_settings_display_page_tests SOURCES ${rt}/ui/settings_display_page_tests.cpp
@@ -226,7 +245,8 @@ galaxy_test(galaxy_settings_system_page_tests SOURCES ${rt}/ui/settings_system_p
 galaxy_test(galaxy_renderer_choice_tests SOURCES ${render_src}/renderer_choice_tests.cpp ${render_src}/renderer_choice.cpp)
 galaxy_test(galaxy_apple_gpu_features_tests SOURCES ${render_src}/apple_gpu_features_tests.cpp)
 galaxy_test(galaxy_settings_benchmark_page_tests SOURCES ${rt}/ui/settings_benchmark_page_tests.cpp
-    ${rt}/ui/settings_benchmark_page.cpp ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp)
+    ${rt}/ui/settings_benchmark_page.cpp ${rt}/benchmark_compare.cpp ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp
+    ${rt}/strict_json.cpp ${rt}/atomic_file.cpp)
 if(WIN32)
     # The crash watcher (native/host/crash_watch.cpp): the test program is its own watcher process.
     galaxy_test(galaxy_crash_watch_tests SOURCES "${galaxy_root}/native/host/crash_watch.cpp"
@@ -344,6 +364,14 @@ function(galaxy_movie_upscale_spirv_test)
     endif()
 endfunction()
 cmake_language(DEFER CALL galaxy_movie_upscale_spirv_test)
+
+# What the written materials draw, from their own files on Windows' software device (material_shader_harness.h).
+if(WIN32)
+    galaxy_test(galaxy_material_shader_tests SOURCES ${render_src}/material_shader_tests.cpp ${render_src}/movie_upscale.cpp)
+    target_compile_definitions(galaxy_material_shader_tests PRIVATE
+        GALAXY_MATERIALS_DIR="${galaxy_root}/runtime/src/render/materials")
+    target_link_libraries(galaxy_material_shader_tests PRIVATE d3d11 d3dcompiler)
+endif()
 
 # RtEmitterList::bin, the emitters' screen tiles (audit 05 section 4.3): the sort it replaced as the reference on random
 # scenes and edges, no allocation once warm, and the Observatory's load under 0.3 ms. Timed, so it runs alone.

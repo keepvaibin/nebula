@@ -7,7 +7,7 @@ class NebulaArena;
 
 // One request from the game thread to the audio thread: its kind and its values (SoundEngine reads them).
 struct SoundCommand {
-    static const u32 cPayloadBytes = 48;
+    static const u32 cPayloadBytes = 112;
 
     u16 mKind;
     u16 mArg;
@@ -27,13 +27,13 @@ struct SoundCommand {
         return *reinterpret_cast< const T* >(mBytes);
     }
 };
-static_assert(sizeof(SoundCommand) == 64, "a command is one cache line");
+static_assert(sizeof(SoundCommand) == 128, "a command is two cache lines");
 
 // The game thread's commands to the audio thread, in order: one writer, one reader, neither waits. The writer adds a chunk when
 // the last is full and frees each chunk the reader has left; the reader never allocates.
 class SoundRing {
 public:
-    static const u32 cChunkCommands = 255;
+    static const u32 cChunkCommands = 127;
 
     void setup(NebulaArena* pArena);
 
@@ -67,7 +67,7 @@ private:
         NebulaAtomic< Chunk* > mNext;
         alignas(64) SoundCommand mCommands[cChunkCommands];
     };
-    static_assert(sizeof(Chunk) == 64 * (cChunkCommands + 1), "the link on its own line, each command on one line");
+    static_assert(sizeof(Chunk) == 64 * (2 * cChunkCommands + 1), "the link on its own line, each command on two");
 
     Chunk* newChunk();
     void freeLeft();

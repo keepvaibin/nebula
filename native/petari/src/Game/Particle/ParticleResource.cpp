@@ -471,6 +471,7 @@ void ParticleResource::draw(EmitterWork* work, EmitterCore* emtr) {
     work->mpEmtr = emtr;
     work->mpRes = this;
     work->mDrawCount = 0;
+    ParticleDraw::emitter(emtr);
     // P-149: the emitter's draw rotation and direction made at its first draw of a game frame, kept for its others.
     if (emtr->mDrawWorkFrame != NebulaFrameClock::count() || !emtr->mDrawWorkMade) {
         calcWorkData_d(work);
@@ -522,6 +523,7 @@ void ParticleResource::drawP(EmitterWork* work) {
 
     work->mpAlivePtcl = &work->mpEmtr->mAlivePtclBase;
     setPTev();
+    ParticleMaterial::light(work->mpEmtr);
 
     // The emitter's own colours first (P-150: none carries over from the emitter drawn before); its plan's follow.
     ParticleRegistPrmEnv(work);
@@ -568,27 +570,48 @@ void ParticleResource::drawP(EmitterWork* work) {
     ParticleDrawEmitterCallBackB(work);
     stripe(mPlan.mStripe, work);
 
-    if (mpBaseShape->isDrawFwdAhead()) {
-        ParticleSlot* node = work->mpEmtr->mAlivePtclBase.getLast();
-        for (; node != work->mpEmtr->mAlivePtclBase.getEnd(); node = node->getPrev()) {
-            work->mpCurNode = node;
-            ParticleDraw::particle(node->getObject());
-            drawParticle(work, node->getObject());
-        }
-    } else {
-        ParticleSlot* node = work->mpEmtr->mAlivePtclBase.getFirst();
-        for (; node != work->mpEmtr->mAlivePtclBase.getEnd(); node = node->getNext()) {
-            work->mpCurNode = node;
-            ParticleDraw::particle(node->getObject());
-            drawParticle(work, node->getObject());
-        }
-    }
-
+    drawEach(work, work->mpEmtr->mAlivePtclBase, &ParticleResource::drawParticle);
 
     ParticleDraw::flush();
 
     if (work->mpEmtr->mpEmtrCallBack != NULL) {
         work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
+    }
+}
+
+// The list's particles in the shape's order, the newest or the oldest first. With the effects' light on
+// (Frame::effectLight), particles that lie over one another go farthest from the eye first instead, so a near puff is
+// over a far one from every side.
+void ParticleResource::drawEach(EmitterWork* work, const ParticleList& rList, void (ParticleResource::*draw)(EmitterWork*, ParticleCore*)) {
+    const bool fromLast = mpBaseShape->isDrawFwdAhead();
+    const u32 count = rList.getNum();
+    const PassState& rState = ParticleMaterial::material().mState;
+    if (count > 1 && Frame::effectLight() && rState.depth_test != 0 && rState.depth_write == 0 &&
+        ParticleSubstance::isLayered(rState.blend_op, rState.blend_dst)) {
+        ParticleSlot** const pSlots = Frame::alloc< ParticleSlot* >(count);
+        f32* const pDepths = Frame::alloc< f32 >(count);
+        u32* const pOrder = Frame::alloc< u32 >(count * 2);
+        const f32* const pView = ParticleDraw::cameraRows()[2];
+        u32 at = 0;
+        for (ParticleSlot* node = fromLast ? rList.getLast() : rList.getFirst(); node != rList.getEnd() && at < count;
+             node = fromLast ? node->getPrev() : node->getNext()) {
+            const Vec3f& rPlace = node->getObject()->mPosition;
+            pSlots[at] = node;
+            pDepths[at++] = -(pView[0] * rPlace.x + pView[1] * rPlace.y + pView[2] * rPlace.z);
+        }
+        ParticleMotion::farthestFirst(pDepths, at, pOrder, pOrder + count);
+        for (u32 i = 0; i < at; i++) {
+            work->mpCurNode = pSlots[pOrder[i]];
+            ParticleDraw::particle(work->mpCurNode->getObject());
+            (this->*draw)(work, work->mpCurNode->getObject());
+        }
+        return;
+    }
+    for (ParticleSlot* node = fromLast ? rList.getLast() : rList.getFirst(); node != rList.getEnd();
+         node = fromLast ? node->getPrev() : node->getNext()) {
+        work->mpCurNode = node;
+        ParticleDraw::particle(node->getObject());
+        (this->*draw)(work, node->getObject());
     }
 }
 
@@ -621,6 +644,7 @@ void ParticleResource::drawC(EmitterWork* work) {
 
     work->mpAlivePtcl = &work->mpEmtr->mAlivePtclChld;
     setCTev(work);
+    ParticleMaterial::light(work->mpEmtr);
 
     // The emitter's own colours first (P-150), the children's after.
     ParticleRegistPrmEnv(work);
@@ -630,22 +654,7 @@ void ParticleResource::drawC(EmitterWork* work) {
     ParticleDrawEmitterCallBackB(work);
     stripe(mPlan.mChildStripe, work);
 
-    if (mpBaseShape->isDrawFwdAhead()) {
-        ParticleSlot* node = work->mpEmtr->mAlivePtclChld.getLast();
-        for (; node != work->mpEmtr->mAlivePtclChld.getEnd(); node = node->getPrev()) {
-            work->mpCurNode = node;
-            ParticleDraw::particle(node->getObject());
-            drawChild(work, node->getObject());
-        }
-    } else {
-        ParticleSlot* node = work->mpEmtr->mAlivePtclChld.getFirst();
-        for (; node != work->mpEmtr->mAlivePtclChld.getEnd(); node = node->getNext()) {
-            work->mpCurNode = node;
-            ParticleDraw::particle(node->getObject());
-            drawChild(work, node->getObject());
-        }
-    }
-
+    drawEach(work, work->mpEmtr->mAlivePtclChld, &ParticleResource::drawChild);
 
     if (work->mpEmtr->mpEmtrCallBack != NULL) {
         work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
@@ -665,7 +674,9 @@ namespace {
         // corners.
         SiteMaterial mParticle;
         // The textures the emitter's functions chose, by slot.
-        const SiteTexture* mParticleTextures[4] = {nullptr, nullptr, nullptr, nullptr};
+        const SiteTexture* mParticleTextures[ParticleMaterial::Slot_Num] = {};
+        // The depth of the scene the emitters are drawn over, or none.
+        const GameTexture* mSceneDepth = nullptr;
         NebulaColor8 mPrm = {0, 0, 0, 0};
         NebulaColor8 mEnv = {0, 0, 0, 0};
         // The indirect matrix the emitter's extra texture shape gives (its rows scaled by 2^exponent), or none.
@@ -702,16 +713,13 @@ namespace {
         material.constants[91] = static_cast< f32 >(coord);
         material.mState.pixel_shading = nebula_alpha_test_always(pShape->getAlphaCmp0(), pShape->getAlphaCmp1(),
                                                                 pShape->getAlphaOp()) != 0;
-        // The references (whole values; scaled below into the alpha test's slots).
-        material.constants[92] = static_cast< f32 >(pShape->getAlphaRef0());
-        material.constants[93] = static_cast< f32 >(pShape->getAlphaRef1());
         for (u32 row = 0; row < 2; row++) {
             for (u32 c = 0; c < 4; c++) {
                 material.constants[48 + row * 4 + c] = (flags & 1) != 0 ? rLocal.mIndirect[row][c] : 0.0f;
             }
         }
-        material.constants[80] = material.constants[88 + 4] / 255.0f;
-        material.constants[81] = material.constants[88 + 5] / 255.0f;
+        material.constants[80] = pShape->getAlphaRef0() / 255.0f;
+        material.constants[81] = pShape->getAlphaRef1() / 255.0f;
         if (animation) {
             // particle.hlsl's coord_anim: the translation's, scale's and turn's start and step, the tile's centre.
             material.constants[16] = pShape->getInitTransX();
@@ -734,7 +742,8 @@ namespace {
         MaterialState& rLocal = drawerState();
         ParticleDraw::begin();
         rLocal.mParticle = rRecord;
-        for (u32 slot = 0; slot < 4; slot++) {
+        rLocal.mParticleTextures[ParticleMaterial::Slot_ImageBefore] = nullptr;  // each run's own
+        for (u32 slot = 0; slot < ParticleMaterial::Slot_ImageBefore; slot++) {
             if (rLocal.mParticleTextures[slot] != nullptr) {
                 rLocal.mParticle.setTexture(slot, *rLocal.mParticleTextures[slot]);
             }
@@ -817,13 +826,39 @@ namespace ParticleMaterial {
         rLocal.mEnv = rEnv;
     }
 
-    void projection(const f32 (*pRows)[4]) {
+    void projection(const f32 (*pRows)[4], const f32 (*pBefore)[4]) {
         MaterialState& rLocal = drawerState();
         for (u32 row = 0; row < 3; row++) {
             for (u32 c = 0; c < 4; c++) {
                 rLocal.mParticle.constants[row * 4 + c] = pRows[row][c];
+                rLocal.mParticle.constants[32 + row * 4 + c] = pBefore[row][c];
             }
         }
+    }
+
+    void imageChanges(bool changes) {
+        // particle.hlsl's flag 16; the run before it is out (ParticleDraw's useImages).
+        SiteMaterial& rMaterial = drawerState().mParticle;
+        const u32 flags = static_cast< u32 >(rMaterial.constants[86]) & ~16u;
+        rMaterial.constants[86] = static_cast< f32 >(flags | (changes ? 16u : 0u));
+    }
+
+    void sceneDepth(const GameTexture* pDepth) {
+        drawerState().mSceneDepth = pDepth;
+    }
+
+    void light(const EmitterCore* pEmitter) {
+        MaterialState& rLocal = drawerState();
+        SiteMaterial& rMaterial = rLocal.mParticle;
+        const PassState& rState = rMaterial.mState;
+        u32 soft = 0;
+        if (rLocal.mSceneDepth != nullptr && pEmitter->mLight.mOptics.mFade > 0.0f) {
+            soft = ParticleSubstance::softBy(rState.blend_op, rState.blend_src, rState.blend_dst, rState.depth_test != 0, rState.depth_write != 0);
+        }
+        if (soft != 0) {
+            rMaterial.setTexture(Slot_SceneDepth, rLocal.mSceneDepth);
+        }
+        ParticleLighting::rows(pEmitter->mLight, soft, &rMaterial.constants[92]);
     }
 }  // namespace ParticleMaterial
 

@@ -7,6 +7,7 @@
 
 namespace Ui {
     class Font;
+    struct Size;
     class CharWriter;
 
     // Takes each glyph a silent writer meets, with its place (the text-layout test, TextLayoutCheck.cpp); in play none is
@@ -199,6 +200,10 @@ namespace Ui {
         }
 
         static LoadingTexture mLoadingTexture;
+        // A glyph by itself under the pane's draw matrix, as large as fits the box (its top left `rBase`) in the middle of it, in
+        // the corners' colours (a pane's: left to right, top to bottom) at `alpha`.
+        static void DrawGlyphIn(const Glyph& rGlyph, const Vec2f& rBase, const Size& rSize, const Color8 (&rColors)[4], u8 alpha);
+
         static GlyphRecorder* sGlyphRecorder;
 
         ColorMapping mColorMapping;

@@ -1,0 +1,961 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// What the written materials draw, from their own files (material_shader_harness.h): the movie's planes, text, the layouts' pictures.
+#include "material_shader_harness.h"
+
+#include "galaxy/render/movie_upscale.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+
+namespace {
+
+using namespace galaxy::render;
+using namespace galaxy::render::test;
+
+int failures = 0;
+
+void expect(bool ok, const std::string& what) {
+    if (!ok) {
+        std::cerr << "FAILED: " << what << '\n';
+        ++failures;
+    }
+}
+
+const std::string kMaterials = GALAXY_MATERIALS_DIR;
+
+bool open(MaterialShader& shader, const char* name) {
+    const bool ok = shader.open(kMaterials + "/" + name);
+    expect(ok, std::string(name) + ": " + shader.error());
+    return ok;
+}
+
+// ---- movie.hlsl
+
+// One code a plane, as a byte plane (the same in every channel) or an HDR10 one (red alone).
+Sheet plane_of(float code, bool hdr10) {
+    Sheet s{1, 1, {hdr10 ? Texel{code, 0.0f, 0.0f, 1.0f} : Texel{code, code, code, code}}};
+    return s;
+}
+
+void test_movie() {
+    MaterialShader shader;
+    if (!open(shader, "movie.hlsl")) return;
+    const auto shown = [&shader](std::array<float, 3> code, bool hdr10) {
+        for (std::uint32_t s = 0; s < 3u; ++s) shader.texture(s, plane_of(code[s], hdr10));
+        return shader.draw(Pixels{}, {}).front();
+    };
+    // JPEG's own: white, black, and the red of the THP coefficients.
+    const Texel white = shown({1.0f, 128.0f / 255.0f, 128.0f / 255.0f}, false);
+    expect(white[0] > 0.995f && white[1] > 0.995f && white[2] > 0.995f && white[3] == 1.0f, "a byte movie's white");
+    const Texel red = shown({76.0f / 255.0f, 85.0f / 255.0f, 1.0f}, false);
+    expect(red[0] > 0.98f && red[1] < 0.02f && red[2] < 0.02f, "a byte movie's red");
+    // HDR10, against the movie pass's reference in eight bits: greys from black to 4,000 nits and three colours.
+    const auto codes = [](float r, float g, float b) {  // BT.2020 light in nits to ten-bit codes over 1023
+        const float pr = movie_pq_signal(r), pg = movie_pq_signal(g), pb = movie_pq_signal(b);
+        const float y = 0.2627f * pr + 0.6780f * pg + 0.0593f * pb;
+        return std::array<float, 3>{std::round(64.0f + 876.0f * y) / 1023.0f, std::round(512.0f + 896.0f * (pb - y) / 1.8814f) / 1023.0f,
+                                    std::round(512.0f + 896.0f * (pr - y) / 1.4746f) / 1023.0f};
+    };
+    const MovieUpscaleConstants pass = make_movie_constants(hdr10_movie_source(1, 1), 1, 1, MovieOutput::Sdr10, 203.0f, 0);
+    float last = -1.0f;
+    for (const std::array<float, 3> nits : {std::array<float, 3>{0, 0, 0}, {2, 2, 2}, {20, 20, 20}, {100, 100, 100}, {203, 203, 203},
+                                            {600, 600, 600}, {1000, 1000, 1000}, {4000, 4000, 4000}, {203, 20, 20}, {20, 900, 60}, {30, 40, 500}}) {
+        const std::array<float, 3> code = codes(nits[0], nits[1], nits[2]);
+        const Texel made = shown(code, true);
+        const std::array<float, 4> want = movie_reference_pixel(pass, &code[0], &code[1], &code[2], 0, 0);
+        for (std::size_t c = 0; c < 3u; ++c) {
+            expect(std::fabs(made[c] - want[c]) < 0.004f, "HDR10 at " + std::to_string(nits[0]) + " nits, channel " + std::to_string(c) + ": " +
+                                                              std::to_string(made[c]) + " for " + std::to_string(want[c]));
+        }
+        if (nits[0] == nits[1] && nits[1] == nits[2]) {
+            expect(made[1] > last && made[1] <= 1.0f, "brighter greys stay apart under white");
+            last = made[1];
+        }
+    }
+    // The middle of the picture as its maker had it: 20 nits of 203 is 0.0985 of white.
+    expect(std::fabs(shown(codes(20, 20, 20), true)[1] - linear_to_srgb(20.0f / 203.0f)) < 0.004f, "HDR10's dark greys are not moved");
+}
+
+// ---- font_text.hlsl
+
+constexpr float kRange = 6.0f;
+
+struct Box {
+    float left, top, right, bottom;
+};
+
+// A 64 x 64 sheet of one letter, a box, in the cell (4, 4)-(44, 44), as nebula-import's font_mtsdf writes one: each edge in two
+// channels so that the median keeps the corners, alpha the whole outline's distance. `fields` false: cook::distance's, the
+// same distance in every channel. Past the cell a neighbour's ink, at `beyond` (1 drawn, 0 empty).
+Sheet letter_sheet(const Box& b, bool fields, float beyond = 0.0f) {
+    Sheet s{64, 64, std::vector<Texel>(64u * 64u)};
+    const auto encoded = [](float distance) { return std::clamp(distance / kRange + 0.5f, 0.0f, 1.0f); };
+    for (std::uint32_t y = 0; y < 64u; ++y) {
+        for (std::uint32_t x = 0; x < 64u; ++x) {
+            const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+            const float across = std::min(px - b.left, b.right - px), down = std::min(py - b.top, b.bottom - py);
+            const float whole = across < 0.0f && down < 0.0f ? -std::hypot(across, down) : std::min(across, down);
+            Texel& t = s.texels[y * 64u + x];
+            if (x < 4u || y < 4u || x >= 44u || y >= 44u) {
+                const bool gap = x == 3u || y == 3u || x == 44u || y == 44u;
+                t.fill(gap ? 0.0f : beyond);
+            } else if (fields) {
+                t = {encoded(across), encoded(down), encoded(std::min(across, down)), encoded(whole)};
+            } else {
+                t.fill(encoded(whole));
+            }
+        }
+    }
+    return s;
+}
+
+// font_text.hlsl's constants: an unmapped letter of a distance sheet.
+std::vector<float> letter_constants(bool fields, float grow, float ring) {
+    return {0, 0, 0, 0, 1, 1, 1, 1, 0, kRange, grow, ring, fields ? 1.0f : 0.0f, 64, 64, 0};
+}
+
+// `size` x `size` pixels of the sheet from texel (x, y), `pixel` texels each.
+Pixels look(float x, float y, float pixel, std::uint32_t size) {
+    Pixels p;
+    p.width = p.height = size;
+    p.at[0] = {x / 64.0f, y / 64.0f};
+    p.step_x[0] = {pixel / 64.0f, 0.0f};
+    p.step_y[0] = {0.0f, pixel / 64.0f};
+    // The letter's own cell, as the vertex stage hands it on.
+    p.at[1] = {4.0f / 64.0f, 4.0f / 64.0f};
+    p.q[1] = p.w[1] = 44.0f / 64.0f;
+    return p;
+}
+
+void test_text() {
+    MaterialShader shader;
+    if (!open(shader, "font_text.hlsl")) return;
+    const Box box{12.3f, 13.6f, 31.7f, 34.2f};
+    // A corner of the letter at 32 pixels a texel: the letter's share of four texels around it is the box's to a fiftieth.
+    // A field of one channel, read between its texels, rounds the corner off.
+    const auto corner_error = [&](bool fields) {
+        shader.texture(0, letter_sheet(box, fields));
+        const std::vector<Texel> made = shader.draw(look(box.left - 1.0f, box.top - 1.0f, 1.0f / 32.0f, 64), letter_constants(fields, 0, 0));
+        float worst = 0.0f;
+        for (std::uint32_t y = 0; y < 64u; ++y) {
+            for (std::uint32_t x = 0; x < 64u; ++x) {
+                const bool ink = x >= 32u && y >= 32u;
+                worst += std::fabs(made[y * 64u + x][3] - (ink ? 1.0f : 0.0f)) / 1024.0f;
+            }
+        }
+        return worst;
+    };
+    const float sharp = corner_error(true), round = corner_error(false);
+    std::cout << "text corner: " << sharp << " of a texel off with three channels, " << round << " with one\n";
+    expect(sharp < 0.02f, "three channels keep a corner sharp: " + std::to_string(sharp));
+    expect(round > 2.0f * sharp, "one channel rounds it: " + std::to_string(round));
+
+    // At any size the edge is one pixel wide: the pixels of a row that are neither in nor out.
+    shader.texture(0, letter_sheet(box, true));
+    for (const float pixel : {1.0f, 0.5f, 0.125f, 1.0f / 32.0f, 1.0f / 128.0f}) {
+        const std::vector<Texel> made = shader.draw(look(box.left - 16.0f * pixel, 24.0f - 16.0f * pixel, pixel, 32), letter_constants(true, 0, 0));
+        unsigned between = 0;
+        for (std::uint32_t x = 0; x < 32u; ++x) between += made[16u * 32u + x][3] > 0.002f && made[16u * 32u + x][3] < 0.998f ? 1u : 0u;
+        expect(between <= 2u, "an edge at " + std::to_string(pixel) + " texels a pixel takes " + std::to_string(between) + " pixels");
+        expect(made[16u * 32u + 12u][3] < 0.002f && made[16u * 32u + 20u][3] > 0.998f, "out and in, three pixels from an edge at " + std::to_string(pixel) + ": " +
+                   std::to_string(made[16u * 32u + 12u][3]) + ", " + std::to_string(made[16u * 32u + 20u][3]));
+    }
+
+    // Half a pixel of ink mixes as light does: white over black shows half the light, black over white too.
+    Pixels half = look(box.left - 0.5f, 24.0f, 1.0f, 1);
+    const Texel white = shader.draw(half, letter_constants(true, 0, 0)).front();
+    expect(std::fabs(white[3] - linear_to_srgb(0.5f)) < 0.01f, "white ink over half a pixel: " + std::to_string(white[3]));
+    half.color = {0.0f, 0.0f, 0.0f, 1.0f};
+    const Texel black = shader.draw(half, letter_constants(true, 0, 0)).front();
+    expect(std::fabs((1.0f - black[3]) - linear_to_srgb(0.5f)) < 0.01f, "black ink over half a pixel: " + std::to_string(black[3]));
+
+    // Grown by one texel and ringed by three: the ring is dark, ends four texels out (past the field's end, at three), and
+    // the neighbour's ink beyond the cell is not taken into it.
+    shader.texture(0, letter_sheet(box, true, 1.0f));
+    const std::vector<float> ringed = letter_constants(true, 1.0f, 3.0f);
+    const auto at = [&](float x, float y) {
+        Pixels p = look(x - 0.05f, y - 0.05f, 0.1f, 1);
+        return shader.draw(p, ringed).front();
+    };
+    const float middle = 24.0f;
+    expect(at(box.left - 0.8f, middle)[0] > 0.99f && at(box.left - 0.8f, middle)[3] > 0.99f, "the grown letter is in the letter's colour");
+    expect(at(box.left - 1.3f, middle)[0] < 0.01f && at(box.left - 1.3f, middle)[3] > 0.99f, "the ring is dark and whole");
+    expect(at(box.left - 3.6f, middle)[3] > 0.99f && at(box.left - 4.4f, middle)[3] < 0.01f, "the ring ends four texels out");
+    expect(at(box.right + 3.6f, middle)[3] > 0.99f && at(box.right + 4.4f, middle)[3] < 0.01f, "on every side");
+    for (float y = 46.0f; y < 60.0f; y += 2.0f) {
+        expect(at(middle, y)[3] < 0.01f && at(y, middle)[3] < 0.01f, "past its cell a letter draws nothing at " + std::to_string(y));
+    }
+
+    // The disc's letters with their ring (the menu font): the ring's distance in alpha, no growth.
+    Sheet disc = letter_sheet(Box{10.0f, 10.0f, 36.0f, 36.0f}, false);
+    const Sheet inner = letter_sheet(Box{13.0f, 13.0f, 33.0f, 33.0f}, false);
+    for (std::size_t i = 0; i < disc.texels.size(); ++i) disc.texels[i] = {inner.texels[i][0], inner.texels[i][0], inner.texels[i][0], disc.texels[i][3]};
+    shader.texture(0, disc);
+    const auto shown = [&](float x) { return shader.draw(look(x - 0.05f, middle - 0.05f, 0.1f, 1), letter_constants(false, 0, 0)).front(); };
+    expect(shown(14.0f)[0] > 0.99f && shown(11.5f)[0] < 0.01f && shown(11.5f)[3] > 0.99f && shown(9.0f)[3] < 0.01f, "the disc's letter in its ring");
+}
+
+// ---- j2d_picture.hlsl
+
+// The constants of a picture of one texture, its colours as they are.
+std::vector<float> picture_constants(float count = 1.0f, float alphas = 1.0f) {
+    return {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, count, alphas, 0, 0};
+}
+
+// `pixels` x `pixels` of the whole sheet.
+Pixels whole_picture(std::uint32_t pixels) {
+    Pixels p;
+    p.width = p.height = pixels;
+    const float step = 1.0f / static_cast<float>(pixels);
+    p.step_x[0] = {step, 0.0f};
+    p.step_y[0] = {0.0f, step};
+    return p;
+}
+
+void test_picture() {
+    MaterialShader shader;
+    if (!open(shader, "j2d_picture.hlsl")) return;
+    // A disc of red in 24 x 24 texels, its edge covered by parts, green under the transparent texels.
+    constexpr std::uint32_t side = 24;
+    const auto inside = [](float x, float y) { return std::hypot(x - 12.0f, y - 12.0f) < 8.3f; };
+    const auto share = [&](float x, float y, float width) {
+        float in = 0.0f;
+        for (int k = 0; k < 64; ++k) {
+            in += inside(x + width * ((static_cast<float>(k % 8) + 0.5f) / 8.0f), y + width * ((static_cast<float>(k / 8) + 0.5f) / 8.0f)) ? 1.0f / 64.0f : 0.0f;
+        }
+        return in;
+    };
+    Sheet disc{side, side, std::vector<Texel>(side * side)};
+    for (std::uint32_t y = 0; y < side; ++y) {
+        for (std::uint32_t x = 0; x < side; ++x) {
+            const float a = share(static_cast<float>(x), static_cast<float>(y), 1.0f);
+            disc.texels[y * side + x] = a > 0.0f ? Texel{1.0f, 0.0f, 0.0f, a} : Texel{0.0f, 1.0f, 0.0f, 0.0f};
+        }
+    }
+    shader.texture(0, disc);
+    // At its own size and smaller a picture is its texels.
+    const std::vector<Texel> same = shader.draw(whole_picture(side), picture_constants());
+    float worst = 0.0f;
+    for (std::size_t i = 0; i < same.size(); ++i) {
+        const float a = same[i][0] == MaterialShader::kNothing ? 0.0f : same[i][3];
+        worst = std::max(worst, std::fabs(a - disc.texels[i][3]));
+    }
+    expect(worst < 0.0001f, "a picture at its own size is its texels: " + std::to_string(worst));
+
+    // Eight times as large: the circle is nearer a circle than four texels blended give, and no green shows at its edge.
+    constexpr std::uint32_t large = side * 8;
+    const std::vector<Texel> made = shader.draw(whole_picture(large), picture_constants());
+    float sharp_error = 0.0f, blend_error = 0.0f, green = 0.0f;
+    for (std::uint32_t y = 0; y < large; ++y) {
+        for (std::uint32_t x = 0; x < large; ++x) {
+            const Texel& t = made[y * large + x];
+            const bool none = t[0] == MaterialShader::kNothing;
+            const float at_x = (static_cast<float>(x) + 0.5f) / 8.0f, at_y = (static_cast<float>(y) + 0.5f) / 8.0f;
+            const float want = share(at_x - 0.0625f, at_y - 0.0625f, 0.125f);
+            const float tx = std::clamp(at_x - 0.5f, 0.0f, 22.999f), ty = std::clamp(at_y - 0.5f, 0.0f, 22.999f);
+            const std::size_t i = static_cast<std::size_t>(ty) * side + static_cast<std::size_t>(tx);
+            const float fx = tx - std::floor(tx), fy = ty - std::floor(ty);
+            const float blended = (disc.texels[i][3] * (1 - fx) + disc.texels[i + 1][3] * fx) * (1 - fy) +
+                                  (disc.texels[i + side][3] * (1 - fx) + disc.texels[i + side + 1][3] * fx) * fy;
+            sharp_error += std::fabs((none ? 0.0f : t[3]) - want) / 64.0f;
+            blend_error += std::fabs(blended - want) / 64.0f;
+            if (!none) green = std::max(green, t[1]);
+        }
+    }
+    std::cout << "picture edge: " << sharp_error << " texels off along it, " << blend_error << " blended\n";
+    expect(sharp_error < 0.85f * blend_error, "a picture eight times as large is read along its edges");
+    expect(green < 0.001f, "nothing under the transparent texels shows: " + std::to_string(green));
+
+    // A flat picture stays flat at any size, and one that repeats does so across its border.
+    Sheet flat{4, 4, std::vector<Texel>(16, Texel{0.25f, 0.5f, 0.75f, 1.0f})};
+    flat.wrap = true;
+    shader.texture(0, flat);
+    for (const Texel& t : shader.draw(whole_picture(64), picture_constants())) {
+        expect(std::fabs(t[0] - 0.25f) + std::fabs(t[1] - 0.5f) + std::fabs(t[2] - 0.75f) < 0.001f && t[3] > 0.999f, "a flat picture stays flat");
+    }
+    // An alpha below half an eighth-bit code is drawn all the same: a fade on a ten-bit or HDR picture ends where it ends.
+    Pixels faint = whole_picture(4);
+    faint.color[3] = 0.001f;
+    expect(std::fabs(shader.draw(faint, picture_constants()).front()[3] - 0.001f) < 0.00001f, "an alpha of a thousandth is drawn");
+    faint.color[3] = 0.0f;
+    expect(shader.draw(faint, picture_constants()).front()[3] == MaterialShader::kNothing, "an alpha of nothing is not");
+    // The ring wipe's circle: the share of each pixel outside it, at any size.
+    std::vector<float> wipe_constants = picture_constants();
+    wipe_constants[18] = 1.25f;
+    for (const std::uint32_t size : {40u, 333u}) {
+        const std::vector<Texel> ring = shader.draw(whole_picture(size), wipe_constants);
+        const float radius = static_cast<float>(size) * 0.5f / 1.25f;
+        float ring_worst = 0.0f;
+        for (std::uint32_t y = 0; y < size; ++y) {
+            for (std::uint32_t x = 0; x < size; ++x) {
+                float out = 0.0f;
+                for (int k = 0; k < 64; ++k) {
+                    const float sx = static_cast<float>(x) + (static_cast<float>(k % 8) + 0.5f) / 8.0f - static_cast<float>(size) * 0.5f;
+                    const float sy = static_cast<float>(y) + (static_cast<float>(k / 8) + 0.5f) / 8.0f - static_cast<float>(size) * 0.5f;
+                    out += std::hypot(sx, sy) > radius ? 1.0f / 64.0f : 0.0f;
+                }
+                const Texel& t = ring[y * size + x];
+                ring_worst = std::max(ring_worst, std::fabs((t[0] == MaterialShader::kNothing ? 0.0f : t[3]) - out));
+            }
+        }
+        std::cout << "ring " << size << ": " << ring_worst << " of a pixel off at worst\n";
+        expect(ring_worst < 0.16f, "the ring's edge is the circle's");
+    }
+    // Without alpha in its texture a picture is opaque.
+    Sheet bare = flat;
+    for (Texel& t : bare.texels) t[3] = 0.0f;
+    shader.texture(0, bare);
+    expect(shader.draw(whole_picture(16), picture_constants(1.0f, 0.0f)).front()[3] == 1.0f, "a texture without alpha is opaque");
+}
+
+// An icon's rows (native/petari/include/Game/Ui/IconInk.hpp) drawn at any size against the shapes themselves, each pixel
+// the share of 64 places in it.
+void test_icon() {
+    MaterialShader shader;
+    if (!open(shader, "font_text.hlsl")) return;
+    const auto word = [](std::uint32_t value) {
+        float out = 0.0f;
+        std::memcpy(&out, &value, sizeof(out));
+        return out;
+    };
+    constexpr float kAll = 1e6f;
+    constexpr std::uint32_t kRed = 0xFF0000FFu, kGreen = 0x00FF00FFu, kBlue = 0x0000FFFFu, kWhite = 0xFFFFFFFFu;
+    // What another draw listed before, then in an icon 40 across: a ringed circle, red about green; a bar standing with a
+    // dent on its right; a cross cut at its middle; a segment and a quarter turn.
+    std::vector<Texel> rows(7, Texel{9.0f, 9.0f, 9.0f, 9.0f});
+    const auto layer = [&](float kind, float ring, float strokes, Texel place, Texel more, Texel cut, std::uint32_t edge, std::uint32_t face) {
+        rows.insert(rows.end(), {Texel{kind, ring, 0.0f, strokes}, place, more, cut, Texel{word(edge), word(face), word(face), 0.0f}});
+    };
+    const Texel whole{-kAll, -kAll, kAll, kAll};
+    layer(0, 2.0f, 0, {10, 10, 8, 8}, {8, 0, 0, 0}, whole, kRed, kGreen);
+    layer(2, 0.0f, 0, {30, 10, 5, 9}, {0, 1, 1, 0}, whole, kBlue, kBlue);
+    layer(1, 0.0f, 0, {10, 30, 3, 8}, {0, 0, 0, 0}, {-kAll, -kAll, 10, kAll}, kWhite, kWhite);
+    layer(3, 0.0f, 2, {0, 0, 0, 0}, {1, 0, 0, 0}, whole, kWhite, kWhite);
+    rows.insert(rows.end(), {Texel{0, 24, 24, 36}, Texel{24, 0, 0, 0}, Texel{1, 24, 30, 6}, Texel{1, 0, 0, 1}});
+    shader.rows(rows);
+    const auto inside = [](float x, float y, Texel& colour) {
+        colour = Texel{};
+        const float circle = std::hypot(x - 10, y - 10);
+        if (circle < 8) colour = circle < 6 ? Texel{0, 1, 0, 1} : Texel{1, 0, 0, 1};
+        const float beyond = std::max(std::fabs(y - 10) - 4, 0.0f);
+        if (std::hypot(beyond, x - 30) < 5 && std::hypot(y - 10, x - 30 - (5 * 0.3f + 10.8f)) > 10.8f) colour = {0, 0, 1, 1};
+        const float cx = std::fabs(x - 10), cy = std::fabs(y - 30);
+        if (x < 10 && ((cx < 3 && cy < 8) || (cx < 8 && cy < 3))) colour = {1, 1, 1, 1};
+        const float along = std::clamp(x, 24.0f, 36.0f);
+        bool stroke = std::hypot(x - along, y - 24) < 1;
+        const float ax = x - 24, ay = y - 30;
+        stroke = stroke || (ax >= 0 && ay >= 0 && std::fabs(std::hypot(ax, ay) - 6) < 1) || std::hypot(x - 30, y - 30) < 1 || std::hypot(x - 24, y - 36) < 1;
+        if (stroke) colour = {1, 1, 1, 1};
+    };
+    const std::vector<float> constants{0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0, 0, 0};
+    for (const std::uint32_t size : {40u, 320u}) {
+        Pixels p;
+        p.width = p.height = size;
+        const float step = 40.0f / static_cast<float>(size);
+        p.step_x[0] = {step, 0.0f};
+        p.step_y[0] = {0.0f, step};
+        p.at[1] = {7.0f, 4.0f};
+        const std::vector<Texel> made = shader.draw(p, constants);
+        double off = 0.0, alpha_off = 0.0;
+        float worst = 0.0f;
+        for (std::uint32_t y = 0; y < size; ++y) {
+            for (std::uint32_t x = 0; x < size; ++x) {
+                Texel want{};
+                for (int k = 0; k < 64; ++k) {
+                    Texel c;
+                    inside((static_cast<float>(x) + (static_cast<float>(k % 8) + 0.5f) / 8.0f) * step,
+                           (static_cast<float>(y) + (static_cast<float>(k / 8) + 0.5f) / 8.0f) * step, c);
+                    for (std::size_t n = 0; n < 4; ++n) want[n] += c[n] / 64.0f;
+                }
+                const Texel& t = made[y * size + x];
+                for (std::size_t n = 0; n < 3; ++n) off += std::fabs(t[n] * t[3] - want[n]);
+                alpha_off += std::fabs(t[3] - want[3]);
+                worst = std::max(worst, std::fabs(t[3] - want[3]));
+            }
+        }
+        const double pixels = static_cast<double>(size) * size;
+        std::cout << "icon " << size << ": colour " << off / pixels << ", coverage " << alpha_off / pixels << " off a pixel on average, "
+                  << worst << " at worst\n";
+        expect(off / pixels < 0.4 / size && alpha_off / pixels < 0.2 / size, "an icon's shapes are where its rows say");
+    }
+    // The text's own colour tints and fades it whole.
+    Pixels faint;
+    faint.width = faint.height = 1;
+    faint.at[0] = {10.0f, 10.0f};
+    faint.step_x[0] = {0.1f, 0.0f};
+    faint.step_y[0] = {0.0f, 0.1f};
+    faint.at[1] = {7.0f, 4.0f};
+    faint.color = {0.5f, 0.5f, 0.5f, 0.25f};
+    const Texel dim = shader.draw(faint, constants).front();
+    expect(std::fabs(dim[1] - 0.5f) < 0.001f && std::fabs(dim[3] - 0.25f) < 0.001f, "the text's colour tints an icon once");
+}
+
+// --- particles ---
+
+// particle.hlsl's constants (27 rows): a plain sprite whose alpha test lets everything through.
+struct ParticleConstants {
+    std::vector<float> v = std::vector<float>(108, 0.0f);
+    ParticleConstants() {
+        row(21, {0, 0, 0, 0});
+        row(22, {7, 7, 0, 0});
+        row(23, {1, 0, 0, 10});
+        row(24, {0, 1, 0, 1});
+    }
+    void row(std::size_t n, const Texel& t) { std::copy(t.begin(), t.end(), v.begin() + static_cast<std::ptrdiff_t>(n * 4)); }
+};
+
+// A projection as the renderer's: depth reversed, device = -p22 + p23 / distance.
+View particle_view(std::uint32_t flags, float pixels) {
+    View view;
+    view.projection[0] = view.projection[5] = 1.5f;
+    view.projection[10] = 0.001f;
+    view.projection[11] = 10.0f;
+    view.projection[14] = -1.0f;
+    view.projection[15] = 0.0f;
+    view.line_point_raster[0] = view.line_point_raster[1] = pixels;
+    view.flags = flags;
+    return view;
+}
+
+void test_particle_pixel() {
+    MaterialShader shader;
+    if (!shader.open(kMaterials + "/particle.hlsl")) {
+        expect(false, "particle.hlsl compiles");
+        std::cerr << shader.error() << '\n';
+        return;
+    }
+    const std::uint32_t across = 64;
+    Pixels p;
+    p.width = across;
+    p.height = 4;
+    p.eye = 500.0f;
+    p.at[0] = {0.5f, 0.5f};
+    Sheet white{1, 1, {{1, 1, 1, 1}}};
+    white.linear = false;
+    shader.texture(0, white);
+    ParticleConstants constants;
+    constants.row(23, {1, 0, 0, 40});
+
+    // A wall that runs through the sprite: its distance goes from 30 behind the sprite's plane to 33 in front of it.
+    const View lit = particle_view(8u | 4u, static_cast<float>(across));
+    const auto depths = [&](auto distance) {
+        Sheet sheet;
+        sheet.width = across;
+        sheet.height = 4;
+        sheet.linear = false;
+        for (std::uint32_t i = 0; i < across * 4u; ++i) sheet.texels.push_back({-0.001f + 10.0f / distance(static_cast<float>(i % across)), 0, 0, 1});
+        return sheet;
+    };
+    const auto wall = [](float x) { return 500.0f + (x - 20.0f) * 8.0f; };
+    shader.texture(5, depths(wall));
+    shader.view(lit);
+    constants.row(26, {1, 1, 1, 1});
+    p.at[2] = {1.0f, 1.0f};
+    p.q[2] = 1.0f;
+    p.w[2] = 40.0f;
+    std::vector<Texel> out = shader.draw(p, constants.v);
+    float before = 0.0f;
+    bool rises = true;
+    for (std::uint32_t x = 0; x < across - 2u; ++x) {
+        rises = rises && out[across + x][3] >= before - 1e-4f;
+        before = out[across + x][3];
+    }
+    std::cout << "soft edge at the wall, 4, 16, 24, 48 and 160 units before it:";
+    for (const std::uint32_t x : {20u, 21u, 22u, 23u, 26u, 40u}) std::cout << ' ' << out[across + x][3];
+    std::cout << '\n';
+    expect(out[across + 20u][3] < 0.01f, "a sprite is gone where it meets a surface");
+    expect(out[across + 22u][3] > 0.2f && out[across + 22u][3] < 0.8f, "a sprite fades toward a surface");
+    expect(rises && out[across + 40u][3] > 0.999f, "a sprite is whole at its fade's length before a surface");
+    expect(std::fabs(out[across + 22u][0] - 1.0f) < 0.001f, "a fade by alpha keeps the colour");
+    constants.row(26, {1, 1, 1, 2});
+    out = shader.draw(p, constants.v);
+    expect(out[across + 20u][0] < 0.01f && out[across + 20u][3] > 0.999f, "a sprite of added light fades by its colour");
+    // Along a surface, a step before it, it keeps its picture.
+    shader.texture(5, depths([](float) { return 503.0f; }));
+    out = shader.draw(p, constants.v);
+    expect(out[across + 20u][0] > 0.999f, "a sprite that lies along a surface stays whole");
+    // Without the effects' light, the game's own picture.
+    shader.texture(5, depths(wall));
+    shader.view(particle_view(0u, static_cast<float>(across)));
+    out = shader.draw(p, constants.v);
+    expect(out[across + 20u][0] > 0.999f && out[across + 20u][3] > 0.999f, "the game's own picture has no soft edge");
+
+    // Brightness past white: the brightest of the sprite takes the gain, a dim part almost none; not in a narrow target.
+    constants.row(26, {1, 1, 1, 0});
+    constants.row(23, {6, 0, 0, 0});
+    shader.view(lit);
+    const float bright = shader.draw(p, constants.v)[0][0];
+    expect(std::fabs(std::pow(bright, 2.2f) - 6.0f) < 0.02f, "a spark is as bright as its substance says");
+    shader.texture(0, {1, 1, {{0.1f, 0.1f, 0.1f, 1}}});
+    expect(std::pow(shader.draw(p, constants.v)[0][0] / 0.1f, 2.2f) < 1.06f, "a sprite's dim rim stays dim");
+    shader.texture(0, white);
+    shader.view(particle_view(8u, static_cast<float>(across)));
+    expect(shader.draw(p, constants.v)[0][0] == 1.0f, "a narrow target ends at white");
+
+    // A flipbook between two images, at the presented picture's time.
+    shader.texture(4, {1, 1, {{0, 0.5f, 0, 0.2f}}});
+    constants.row(23, {1, 0, 0, 0});
+    constants.row(21, {0, 0, 16, 0});
+    for (const float time : {0.0f, 0.25f, 1.0f}) {
+        View view = particle_view(0u, static_cast<float>(across));
+        view.scale[1] = time;
+        shader.view(view);
+        const Texel t = shader.draw(p, constants.v)[0];
+        expect(std::fabs(t[0] - time) < 0.001f && std::fabs(t[1] - (0.5f + 0.5f * time)) < 0.001f && std::fabs(t[3] - (0.2f + 0.8f * time)) < 0.001f,
+               "a flipbook goes from one image to the next");
+    }
+}
+
+float as_word(std::uint32_t word) {
+    float f;
+    std::memcpy(&f, &word, sizeof(f));
+    return f;
+}
+
+// A particle's rows (NebulaParticleShape): this game frame's, and the one before's.
+struct ParticleRows {
+    std::array<float, 3> now{}, before{}, a{}, b{}, c{}, a0{}, b0{}, c0{};
+    std::uint32_t kind = 0, prm = 0xFFFFFFFFu, prm0 = 0xFFFFFFFFu;
+    float frame = 0.0f, frame0 = 0.0f;
+    void add(std::vector<Texel>& rows) const {
+        const auto row = [&](const std::array<float, 3>& v, float w) { rows.push_back({v[0], v[1], v[2], w}); };
+        row(now, as_word(kind));
+        row(before, as_word(prm));
+        row(a, 0.0f);
+        row(b, frame);
+        row(c, 0.0f);
+        row(a0, as_word(prm0));
+        row(b0, 0.0f);
+        row(c0, frame0);
+    }
+};
+
+// particle_shapes.hlsl's vertex stage, run a pixel a vertex (x) of a particle (y): its place in the view, where it was,
+// its coordinates, its colour, the light it takes, and its place in the picture.
+void test_particle_vertex() {
+    constexpr const char* kProbe = R"(
+float4 probe(NativeVaryings i) {
+    ShapeVertexIn v;
+    v.vertex = uint(i.pos.x);
+    v.instance = uint(i.pos.y);
+    const NativeVaryings o = native_vs(v);
+#if PROBE == 0
+    return o.pos;
+#elif PROBE == 1
+    return float4(o.was, 0.0);
+#elif PROBE == 2
+    return o.uv[0];
+#elif PROBE == 3
+    return o.color;
+#else
+    return o.uv[2];
+#endif
+}
+)";
+    std::array<MaterialShader, 5> probes;
+    for (std::size_t n = 0; n < probes.size(); ++n) {
+        if (!probes[n].open(kMaterials + "/particle_shapes.hlsl", "#define PROBE " + std::to_string(n), "probe(i)", kProbe)) {
+            expect(false, "particle_shapes.hlsl compiles");
+            std::cerr << probes[n].error() << '\n';
+            return;
+        }
+    }
+    const std::vector<Texel> identity{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    ParticleConstants constants;
+    const auto run = [&](std::size_t what, const View& view, const std::vector<Texel>& rows, std::uint32_t vertices, std::uint32_t count) {
+        Pixels p;
+        p.width = vertices;
+        p.height = count;
+        probes[what].rows(rows);
+        probes[what].view(view);
+        return probes[what].draw(p, constants.v);
+    };
+    const auto stands_at = [](const Texel& t, float x, float y, float z) {
+        return std::fabs(t[0] - x) < 0.02f && std::fabs(t[1] - y) < 0.02f && std::fabs(t[2] - z) < 0.02f;
+    };
+
+    // A billboard that moves, grows from 1 to 3, turns a quarter, changes colour and runs its coordinates: each half way
+    // at the half of the game frame, and its motion's other end at the picture's before.
+    ParticleRows quad;
+    quad.kind = 1u | (1u << 8);
+    quad.before = {100, 0, 0};
+    quad.now = {140, 20, 0};
+    quad.a0 = {1, 1, 0};
+    quad.b0 = {1, 0, 0};
+    quad.a = {3, 3, 1};
+    quad.b = {0, 0, 0};
+    quad.prm0 = 0x000000FFu;
+    quad.prm = 0xFF8000FFu;
+    quad.frame0 = 2.0f;
+    quad.frame = 3.0f;
+    constants.row(4, {0, 0.1f, 0, 0});
+    constants.row(5, {1, 0, 1, 0});
+    constants.row(6, {0, 0, 0, 0});
+    std::vector<Texel> rows = identity;
+    quad.add(rows);
+    View view;
+    view.scale[1] = 0.5f;
+    view.scale[2] = 0.0f;
+    // Corner 0 is (-0, 0) on the first quad's plane less 50 down: quad_place(0) = (0, 0); corner 1 = (50, 0).
+    std::vector<Texel> out = run(0, view, rows, 6, 1);
+    const float half_turn = std::sqrt(0.5f);
+    expect(stands_at(out[0], 120, 10, 0), "a particle is half way at half the game frame");
+    expect(stands_at(out[1], 120 + 50 * 2 * half_turn, 10 + 50 * 2 * half_turn, 0), "its size and turn are half way");
+    out = run(1, view, rows, 6, 1);
+    expect(stands_at(out[1], 150, 0, 0), "its motion starts from the place, size and turn of the picture before");
+    out = run(3, view, rows, 6, 1);
+    expect(stands_at(out[0], 0.5f, 0.251f, 0), "its colour is half way");
+    const float first = run(2, view, rows, 6, 1)[0][0];
+    view.scale[1] = 1.0f;
+    expect(std::fabs(run(2, view, rows, 6, 1)[0][0] - first) > 0.04f, "its coordinates move between game frames");
+    view.scale[1] = 0.0f;
+    expect(stands_at(run(0, view, rows, 6, 1)[1], 150, 0, 0), "at the game frame's start it is as it was");
+
+    // A shape in the world turned a half of a right angle keeps its size on the way.
+    ParticleRows plane;
+    plane.kind = 0u;
+    plane.a0 = {1, 0, 0};
+    plane.a = {0, 0, 1};
+    plane.b0 = plane.b = {0, 1, 0};
+    plane.c0 = {0, 0, 1};
+    plane.c = {-1, 0, 0};
+    rows = identity;
+    plane.add(rows);
+    view.scale[1] = 0.5f;
+    out = run(0, view, rows, 6, 1);
+    expect(stands_at(out[1], 50 * half_turn, 0, 50 * half_turn), "a shape turns without shrinking");
+
+    // A stripe through particles on a circle of 100: its curve keeps to the circle between them.
+    rows = identity;
+    const std::uint32_t points = 7;
+    const float apart = 0.6f;
+    for (std::uint32_t i = 0; i < points; ++i) {
+        ParticleRows on;
+        on.kind = 6u | (i == 0 ? 0x400u : 0u) | (i + 2 >= points ? 0x800u : 0u);
+        const float angle = apart * static_cast<float>(i);
+        on.now = on.before = {100 * std::cos(angle), 100 * std::sin(angle), -5};
+        on.a = on.b = {100 * std::cos(angle), 100 * std::sin(angle), 5};
+        on.c = on.c0 = {static_cast<float>(i) / 6.0f, 8, 0};
+        on.add(rows);
+    }
+    view.scale[1] = 1.0f;
+    out = run(0, view, rows, 48, points - 1);
+    float worst_inner = 0.0f, worst_end = 0.0f, gap = 0.0f, farthest = 0.0f;
+    for (std::uint32_t i = 0; i + 1 < points; ++i) {
+        const Texel& start = out[i * 48u];
+        const Texel& end = out[i * 48u + 42u + 2u];
+        const float angle = apart * static_cast<float>(i);
+        gap = std::max(gap, std::hypot(start[0] - 100 * std::cos(angle), start[1] - 100 * std::sin(angle)));
+        gap = std::max(gap, std::hypot(end[0] - 100 * std::cos(angle + apart), end[1] - 100 * std::sin(angle + apart)));
+        for (std::uint32_t v = 0; v < 48u; ++v) {
+            const float off = std::fabs(std::hypot(out[i * 48u + v][0], out[i * 48u + v][1]) - 100.0f);
+            float& worst = i == 0 || i + 2 == points ? worst_end : worst_inner;
+            worst = std::max(worst, off);
+        }
+    }
+    farthest = 100.0f * (1.0f - std::cos(apart * 0.5f));
+    std::cout << "stripe on a circle of 100: " << worst_inner << " off between particles, " << worst_end << " at its ends; straight pieces " << farthest << '\n';
+    expect(gap < 0.01f, "a stripe runs through its particles");
+    expect(worst_inner < 0.1f * farthest && worst_end < 0.25f * farthest, "a stripe is a curve between its particles");
+
+    // A line is as wide whichever way it runs, and never thinner than a pixel.
+    View flat = particle_view(0u, 400.0f);
+    flat.projection[10] = flat.projection[11] = 0.0f;
+    const auto width_at = [&](float angle, float half_line, float& alpha) {
+        ParticleRows line;
+        line.kind = 5u;
+        line.now = line.before = {0, 0, -100};
+        line.a = line.b = {30 * std::cos(angle), 30 * std::sin(angle), -100};
+        line.c = line.c0 = {1, 0, 0};
+        rows = identity;
+        line.add(rows);
+        flat.half_line = half_line;
+        const std::vector<Texel> clip = run(0, flat, rows, 6, 1);
+        alpha = run(3, flat, rows, 6, 1)[0][3];
+        const auto pixel = [&](const Texel& t) { return std::array<float, 2>{t[0] / t[3] * 200.0f, t[1] / t[3] * 200.0f}; };
+        const auto a = pixel(clip[0]), b = pixel(clip[1]);
+        return std::hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    float alpha = 0.0f;
+    bool even = true;
+    for (const float angle : {0.0f, 0.4f, 0.785f, 1.2f, 1.571f, 2.5f}) {
+        even = even && std::fabs(width_at(angle, 4.0f, alpha) - 4.0f) < 0.01f && alpha == 1.0f;
+    }
+    expect(even, "a line is as wide whichever way it runs");
+    const float thin = width_at(0.7f, 0.25f, alpha);
+    const float pixel_wide = width_at(0.7f, 0.5f, alpha);
+    expect(std::fabs(thin - pixel_wide) < 0.001f, "a line is never thinner than its least");
+    static_cast<void>(width_at(0.7f, 0.25f, alpha));
+    expect(std::fabs(alpha - 0.5f) < 0.001f, "a thinner line shows by as much less");
+
+    // Light: smoke between the eye and the sun is brighter than smoke with the sun behind the eye; in the shade it takes
+    // only what comes from all about; what gives its own light takes none.
+    rows = identity;
+    ParticleRows puff;
+    puff.kind = 1u;
+    puff.now = puff.before = {0, 0, -200};
+    puff.a = puff.a0 = {1, 1, 0};
+    puff.b = puff.b0 = {1, 0, 0};
+    puff.add(rows);
+    View lit;
+    lit.flags = 8u | 1u;
+    const auto light = [&](float way_z, float seen, float scatter) {
+        constants.row(23, {1, scatter, 0.5f, 0});
+        constants.row(24, {0, 0, way_z, seen});
+        constants.row(25, {0.5f, 0.5f, 0.5f, 0});
+        constants.row(26, {0.3f, 0.3f, 0.3f, 0});
+        return run(4, lit, rows, 6, 1)[0][0];
+    };
+    const float through = light(-1, 1, 1), front = light(1, 1, 1), shade = light(-1, 0, 1), own = light(-1, 1, 0);
+    std::cout << "smoke: the sun behind it " << through << ", behind the eye " << front << ", in the shade " << shade << '\n';
+    expect(through > 1.5f * front && front > shade, "smoke scatters the sun on toward the eye");
+    expect(shade > 0.2f && shade < 0.4f, "smoke in the shade takes the light from all about");
+    expect(own == 1.0f, "a sprite that scatters nothing is as painted");
+}
+
+// ---- mii_texture.hlsl and mii_face.hlsl
+
+// A face's levels as Game/Mii/MiiFaceLevels.hpp places them: the side of level n and its first pixel.
+struct FaceLevel {
+    std::uint32_t side, x, y;
+};
+FaceLevel face_level(std::uint32_t side, std::uint32_t n) {
+    const std::uint32_t own = side >> n;
+    return n == 0 ? FaceLevel{side, 0, 0} : FaceLevel{own, side - 2 * own, side};
+}
+
+std::vector<float> mii_texture_constants(float form, float level, float x, float y) {
+    return {1, 0, 0, 1, 0, 0, 0, 1, form, level, x, y};
+}
+
+// A face of 256 texels: red bars and a dot where its alpha is 1, green where it is 0.
+bool face_ink(float x, float y) {
+    const float dx = x - 150.0f, dy = y - 120.0f;
+    return dx * dx + dy * dy < 900.0f || (x > 30.0f && x < 60.0f && y > 40.0f && y < 200.0f) || (y > 215.0f && y < 227.0f && x > 70.0f && x < 220.0f);
+}
+
+void test_mii_levels() {
+    constexpr std::uint32_t side = 256, levels = 6;
+    MaterialShader texture, face;
+    if (!open(texture, "mii_texture.hlsl") || !open(face, "mii_face.hlsl")) return;
+    Sheet drawn{side, side, std::vector<Texel>(side * side)};
+    drawn.linear = false;
+    for (std::uint32_t y = 0; y < side; ++y) {
+        for (std::uint32_t x = 0; x < side; ++x) {
+            const bool ink = face_ink(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+            drawn.texels[y * side + x] = ink ? Texel{1, 0, 0, 1} : Texel{0, 1, 0, 0};
+        }
+    }
+    texture.texture(0, drawn);
+    Sheet picture{side, side + side / 2, std::vector<Texel>(side * (side + side / 2))};
+    float worst = 0.0f, green = 0.0f;
+    for (std::uint32_t n = 0; n < levels; ++n) {
+        const FaceLevel level = face_level(side, n);
+        Pixels p;
+        p.width = level.x + level.side;
+        p.height = level.y + level.side;
+        const std::vector<Texel> made = texture.draw(p, mii_texture_constants(3, static_cast<float>(n), static_cast<float>(level.x), static_cast<float>(level.y)));
+        for (std::uint32_t y = 0; y < level.side; ++y) {
+            for (std::uint32_t x = 0; x < level.side; ++x) {
+                const Texel& t = made[(level.y + y) * p.width + level.x + x];
+                float want = 0.0f;
+                for (std::uint32_t k = 0; k < (1u << (2 * n)); ++k) {
+                    want += drawn.texels[((y << n) + (k >> n)) * side + (x << n) + (k & ((1u << n) - 1u))][3];
+                }
+                want /= static_cast<float>(1u << (2 * n));
+                worst = std::max({worst, std::fabs(t[3] - want), std::fabs(t[0] - want)});
+                green = std::max(green, t[1]);
+                picture.texels[(level.y + y) * side + level.x + x] = t;
+            }
+        }
+    }
+    expect(worst < 0.0001f && green == 0.0f, "a face's level is the mean of the face under it: " + std::to_string(worst) + ", " + std::to_string(green));
+
+    // The face at any size shows what it covers, its own colour to its edges: a pixel's share of the ink.
+    face.texture(0, picture);
+    std::vector<float> constants = {0, 0, 0, 1, 3, 0, 0, 3};
+    constants.resize(20, 0.0f);
+    float first_level = 0.0f, all_levels = 0.0f;
+    for (const float over : {1.0f, 2.7f, 5.3f, 11.0f, 24.0f}) {
+        Pixels p = whole_picture(static_cast<std::uint32_t>(static_cast<float>(side) / over));
+        const float step = over / static_cast<float>(side);
+        p.step_x[0] = {step, 0};
+        p.step_y[0] = {0, step};
+        const std::vector<Texel> out = face.draw(p, constants);
+        float error = 0.0f, nearest = 0.0f, colour = 0.0f;
+        for (std::uint32_t y = 0; y < p.height; ++y) {
+            for (std::uint32_t x = 0; x < p.width; ++x) {
+                float want = 0.0f;
+                for (int k = 0; k < 256; ++k) {
+                    want += face_ink((static_cast<float>(x) + (static_cast<float>(k % 16) + 0.5f) / 16.0f) * over,
+                                     (static_cast<float>(y) + (static_cast<float>(k / 16) + 0.5f) / 16.0f) * over) ? 1.0f / 256.0f : 0.0f;
+                }
+                const Texel& t = out[y * p.width + x];
+                const bool none = t[0] == MaterialShader::kNothing;
+                error += std::fabs((none ? 0.0f : t[3]) - want);
+                nearest += std::fabs((face_ink((static_cast<float>(x) + 0.5f) * over, (static_cast<float>(y) + 0.5f) * over) ? 1.0f : 0.0f) - want);
+                if (!none) colour = std::max({colour, std::fabs(t[0] - 1.0f), t[1]});
+            }
+        }
+        expect(colour < 0.001f, "a face's ink keeps its colour " + std::to_string(over) + " times smaller: " + std::to_string(colour));
+        if (over > 5.0f) {
+            all_levels += error;
+            first_level += nearest;
+        }
+    }
+    std::cout << "a face made small: " << all_levels << " pixels off with its levels, " << first_level << " without\n";
+    expect(all_levels < 0.75f * first_level, "a face made small is its levels");
+    // Seen from the side it is read at several places along its long way, so its bars do not run together across it.
+    Pixels slanted = whole_picture(64);
+    slanted.step_x[0] = {4.0f / 256.0f, 0};
+    slanted.step_y[0] = {0, 1.0f / 256.0f};
+    slanted.at[0] = {0, 100.0f / 256.0f};
+    const std::vector<Texel> out = face.draw(slanted, constants);
+    float most = 0.0f;
+    for (std::uint32_t x = 0; x < 64; ++x) most = std::max(most, out[10 * 64 + x][0] == MaterialShader::kNothing ? 0.0f : out[10 * 64 + x][3]);
+    expect(most > 0.99f, "a bar of a slanted face is whole: " + std::to_string(most));
+
+    // A part 16 times as large is read along its edges: no square steps along a slanted line.
+    Sheet part{16, 16, std::vector<Texel>(256)};
+    const auto line = [](float x, float y) { return y > 3.0f + 0.45f * x; };
+    for (std::uint32_t i = 0; i < 256; ++i) {
+        float in = 0.0f;
+        for (int k = 0; k < 64; ++k) in += line(static_cast<float>(i % 16) + (static_cast<float>(k % 8) + 0.5f) / 8.0f, static_cast<float>(i / 16) + (static_cast<float>(k / 8) + 0.5f) / 8.0f) ? 1.0f / 64.0f : 0.0f;
+        part.texels[i] = {1, 1, 1, in};
+    }
+    texture.texture(0, part);
+    const std::vector<Texel> large = texture.draw(whole_picture(256), mii_texture_constants(0, 0, 0, 0));
+    float sharp = 0.0f, blended = 0.0f;
+    for (std::uint32_t y = 32; y < 224; ++y) {
+        for (std::uint32_t x = 32; x < 224; ++x) {
+            const float at_x = (static_cast<float>(x) + 0.5f) / 16.0f, at_y = (static_cast<float>(y) + 0.5f) / 16.0f;
+            const float want = line(at_x, at_y) ? 1.0f : 0.0f;
+            const float tx = at_x - 0.5f, ty = at_y - 0.5f;
+            const std::size_t i = static_cast<std::size_t>(ty) * 16 + static_cast<std::size_t>(tx);
+            const float fx = tx - std::floor(tx), fy = ty - std::floor(ty);
+            const float four = (part.texels[i][3] * (1 - fx) + part.texels[i + 1][3] * fx) * (1 - fy) + (part.texels[i + 16][3] * (1 - fx) + part.texels[i + 17][3] * fx) * fy;
+            const Texel& t = large[y * 256 + x];
+            sharp += std::fabs((t[0] == MaterialShader::kNothing ? 0.0f : t[3]) - want);
+            blended += std::fabs(four - want);
+        }
+    }
+    std::cout << "a part of a face's edge: " << sharp / 256.0f << " texels off, " << blended / 256.0f << " blended\n";
+    expect(sharp < 0.9f * blended, "a face's part is read along its edges");
+}
+
+void test_mii_light() {
+    MaterialShader shader;
+    if (!open(shader, "mii_face.hlsl")) return;
+    const auto unit = [](std::array<float, 3> v) {
+        const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        return std::array<float, 3>{v[0] / l, v[1] / l, v[2] / l};
+    };
+    // The set: a key light to the right of the eye, no light 1, the rim's light 2 behind.
+    std::vector<Texel> rows(1 + 3 * 4, Texel{0, 0, 0, 0});
+    rows[0][0] = 3;
+    const auto light = [&](std::size_t n, float level, std::array<float, 3> at) {
+        rows[1 + n * 4] = {level, level, level, level};
+        rows[3 + n * 4][2] = at[0];
+        rows[3 + n * 4][3] = at[1];
+        rows[4 + n * 4][0] = at[2];
+    };
+    const std::array<float, 3> key = unit({1, 0.3f, 0.6f});
+    light(0, 160, {key[0] * 1e5f, key[1] * 1e5f, key[2] * 1e5f});
+    light(2, 200, {0, 0, -1e5f});
+    shader.rows(rows);
+    const auto shade = [&](std::array<float, 3> normal, float substance, float form, float chain, std::uint32_t flags, Texel colour = {0.8f, 0.6f, 0.45f, 1.0f}) {
+        View view;
+        view.flags = flags;
+        shader.view(view);
+        Pixels p;
+        p.color = {0, 0, -100, 0};
+        p.color1 = {normal[0], normal[1], normal[2], 0};
+        p.q[0] = 0.0f;  // the head's up: +y
+        p.w[0] = 1.0f;
+        const float material = 165.0f / 255.0f, ambient = 128.0f / 255.0f;
+        return shader.draw(p, {colour[0], colour[1], colour[2], 1, form, chain, 0, substance, material, material, material, 1,
+                               ambient, ambient, ambient, ambient, 3, 2, 2, 0}).front();
+    };
+    const auto around = [&](float degrees) {  // from the key light away from it, about the head
+        const float a = degrees * 3.14159265f / 180.0f, at = std::atan2(key[0], key[2]) + a;
+        return unit({std::sin(at), key[1] * std::cos(a), std::cos(at)});
+    };
+    // As the game has it, at the pixel: the sum of the lights over the ambient, doubled, and the rim.
+    for (const float degrees : {-60.0f, -20.0f, 0.0f, 30.0f, 70.0f, 120.0f}) {
+        const std::array<float, 3> n = around(degrees);
+        const float facing = std::max(0.0f, n[0] * key[0] + n[1] * key[1] + n[2] * key[2]);
+        const float lit = 165.0f / 255.0f * std::min(1.0f, 128.0f / 255.0f + 160.0f / 255.0f * facing);
+        const float back = std::clamp(128.0f / 255.0f - 200.0f / 255.0f * n[2], 0.0f, 1.0f);
+        const float rim = std::clamp(-89.0f / 255.0f + 246.0f / 255.0f + (64.0f - 246.0f) / 255.0f * back, 0.0f, 1.0f);
+        const Texel opaque = shade(n, 0, 0, 2, 0), clear = shade(n, 0, 0, 3, 0);
+        expect(std::fabs(opaque[0] - std::min(1.0f, (0.8f + rim) * lit * 2.0f)) < 0.003f && std::fabs(opaque[3] - 128.0f / 255.0f) < 0.001f,
+               "the game's light at the pixel, " + std::to_string(degrees) + " degrees from the light: " + std::to_string(opaque[0]));
+        expect(std::fabs(clear[1] - std::min(1.0f, 0.6f * lit * 2.0f)) < 0.003f, "and the translucent parts'");
+    }
+    // Skin under enhanced lighting: as light as the game's where the light falls on it, and past the light's edge its
+    // light goes on, red farthest.
+    const Texel day = shade(around(0), 0, 0, 3, 2), game = shade(around(0), 0, 0, 3, 0);
+    const Texel past = shade(around(95), 0, 0, 3, 2), dark = shade(around(175), 0, 0, 3, 2);
+    const Texel past_hard = shade(around(95), 4, 0, 3, 2, {0.8f, 0.6f, 0.45f, 1.0f});
+    std::cout << "skin in the light " << day[0] << ' ' << day[1] << ' ' << day[2] << " (the game's " << game[0] << ' ' << game[1] << ' ' << game[2]
+              << "), past its edge " << past[0] << ' ' << past[1] << ' ' << past[2] << ", in the dark " << dark[0] << ' ' << dark[1] << ' ' << dark[2] << '\n';
+    expect(std::fabs(day[1] - game[1]) < 0.08f && std::fabs(day[2] - game[2]) < 0.08f, "skin in the light is as light as the game's");
+    expect(past[0] / dark[0] > past[1] / dark[1] + 0.02f && past[1] / dark[1] > past[2] / dark[2] + 0.01f, "past the light's edge skin is red");
+    expect(past[0] > past_hard[0] + 0.02f, "light goes on in skin past its edge");
+
+    // Highlights. Hair's lies across its strands: it fades far slower along the head's round than down the strands.
+    const auto highlight = [&](std::array<float, 3> n, float substance) {
+        const Texel dull = shade(n, substance, 0, 3, 2, {0.2f, 0.12f, 0.06f, 1.0f});
+        return std::pow(dull[2], 2.2f);
+    };
+    const std::array<float, 3> half_way = unit({key[0], key[1], key[2] + 1.0f});
+    const auto turned = [&](float round, float down) {
+        const float r = round * 3.14159265f / 180.0f, d = down * 3.14159265f / 180.0f;
+        const float at = std::atan2(half_way[0], half_way[2]) + r, high = std::asin(half_way[1]) + d;
+        return std::array<float, 3>{std::sin(at) * std::cos(high), std::sin(high), std::cos(at) * std::cos(high)};
+    };
+    float peak = 0.0f, peak_at = 0.0f, floor = 1.0f;
+    for (float d = -45.0f; d <= 45.0f; d += 1.0f) {
+        const float h = highlight(turned(0, d), 1);
+        if (h > peak) peak = h, peak_at = d;
+        floor = std::min(floor, h);
+    }
+    const float beside = highlight(turned(20, peak_at), 1) - floor, below = std::min(highlight(turned(0, peak_at - 20), 1), highlight(turned(0, peak_at + 20), 1)) - floor;
+    std::cout << "hair's highlight: " << peak - floor << " at its height, " << beside << " 20 degrees round the head, " << below << " 20 degrees along the strands\n";
+    expect(peak > 1.5f * floor && beside > 2.0f * below, "hair's highlight lies across its strands");
+    // Glasses: a small bright spot; skin: a wide faint one.
+    const float glass = highlight(half_way, 4), glass_off = highlight(turned(25, 0), 4), skin = highlight(half_way, 0), skin_off = highlight(turned(25, 0), 0);
+    std::cout << "highlights: glasses " << glass << " and " << glass_off << " beside it, skin " << skin << " and " << skin_off << '\n';
+    expect(glass - glass_off > 4.0f * (skin - skin_off) && skin > skin_off, "glasses shine, skin gleams");
+    // The wide target takes what is past white.
+    expect(shade(half_way, 4, 0, 3, 6)[0] > 1.0f && shade(half_way, 4, 0, 3, 2)[0] <= 1.0f, "a highlight passes white in the wide target only");
+    // Cloth brightens toward its rim.
+    const std::array<float, 3> rim_way = unit({0.97f, 0.1f, 0.18f});
+    const auto threads = [&](std::array<float, 3> n) { return highlight(n, 2) - std::pow(shade(n, 2, 0, 3, 0, {0.2f, 0.12f, 0.06f, 1.0f})[2], 2.2f); };
+    const float at_rim = threads(rim_way), at_middle = threads(half_way);
+    std::cout << "the cap's threads: " << at_rim << " at its rim, " << at_middle << " facing\n";
+    expect(at_rim > 2.0f * std::max(at_middle, 0.0f) && at_rim > 0.002f, "the cap's cloth is lighter at its rim");
+    // The thin lens shows its highlight whole: through a lens that covers a tenth.
+    Sheet lens{1, 1, {Texel{1, 1, 1, 0.1f}}};
+    shader.texture(0, lens);
+    const Texel thin = shade(half_way, 4, 5, 3, 6);
+    expect(thin[0] > 1.0f && std::fabs(thin[3] - 0.1f) < 0.001f, "a thin lens shows its highlight");
+    // A wide target or not, unlit is as painted.
+    expect(shade(half_way, 0, 0, 0, 6)[0] == 0.8f, "an unlit part is its colour");
+}
+
+}  // namespace
+
+int main() {
+    test_mii_levels();
+    test_mii_light();
+    test_particle_pixel();
+    test_particle_vertex();
+    test_movie();
+    test_text();
+    test_picture();
+    test_icon();
+    if (failures == 0) std::cout << "material shaders: all passed\n";
+    return failures == 0 ? 0 : 1;
+}

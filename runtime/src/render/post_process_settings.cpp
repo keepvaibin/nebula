@@ -6,6 +6,7 @@
 #include "galaxy/render/mtl/mtl_context.h"
 #endif
 #include "galaxy/render/post_process_settings.h"
+#include "galaxy/render/colour_assist.h"
 #include "galaxy/render/render_config.h"
 
 #include <cstring>
@@ -207,6 +208,7 @@ PostOutput post_output_for(const RenderConfig& cfg, const DisplayHdr& display) n
 
 PostOutput capture_output(const PostOutput& shown, bool highlights) noexcept {
     PostOutput capture;
+    capture.capture = true;
     if (shown.hdr && shown.pattern != HdrPattern::None) {
         capture.peak_nits = shown.peak_nits;
         capture.black = shown.black;
@@ -233,7 +235,8 @@ void set_post_output(PostConstants& constants, const PostOutput& output, unsigne
     constants.origin[3] = output.hdr || output.pattern != HdrPattern::None ? post_output_word(output) : 0;
     constants.turn[1] = static_cast<std::int32_t>(picture_width);
     constants.turn[2] = static_cast<std::int32_t>(picture_height);
-    constants.turn[3] = output.still ? 1 : 0;
+    const std::uint32_t assist = output.capture ? 0u : g_colour_assist.load(std::memory_order_relaxed);
+    constants.turn[3] = static_cast<std::int32_t>((output.still ? 1u : 0u) | assist);
 }
 
 float pq_encode(float nits) noexcept {

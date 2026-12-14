@@ -4,6 +4,7 @@
 // coordinates) and `float4 material_color(NativeVaryings i)` (its colour, alpha tested by the material itself; native_ps keeps its light above 0 and its alpha 0-1, and leaves light over 1 to a wide target). Bindings
 // and output variants are every program's (program.hlsli); b1 holds the material in both stages. NATIVE_WIDE: the vertices
 // are corners a site's line or point became. NATIVE_PARTICLE: the corners place themselves by the presented frame's time.
+// NATIVE_BRIGHT: it adds up many lights, and itself keeps to white where the target is not wide (view_flags bit 2).
 // NATIVE_OWN_VERTEX: the includer writes its own vertex stage (particle_shapes.hlsl).
 // NATIVE_COORDS (set by the includer before this header): how many texture coordinates the material reads and its
 // varyings carry. Any number: the device's own interpolator count is the limit.
@@ -315,12 +316,16 @@ NativeVaryings native_vs(NativeVertexIn input) {
 
 
 NativeOut native_ps(NativeVaryings i) {
-    // The material's colour as it is, its light unclamped above 1 (W4): in the wide (FP16) scene of the enhanced look
-    // and of ray tracing a sea's glint, a glow's core or a flash keeps its highlight for the HDR picture and the bloom.
-    // Never below 0 (no light is negative; a NaN is 0, as saturate made it); the alpha stays 0-1, for its blend. In the
-    // original look the target is 8-bit UNORM, which clamps the output to 0-1 itself, before any blend too: its pixels
-    // are the same bits as with the old clamp.
+    // The material's colour as it is (the target rounds it once), its light unclamped above 1 (W4): in the wide (FP16)
+    // scene of the enhanced look and of ray tracing a sea's glint, a glow's core or a flash keeps its highlight for the HDR
+    // picture and the bloom. Never below 0 (no light is negative; a NaN is 0, as saturate made it); the alpha stays 0-1, for
+    // its blend. In the original look the target is 8-bit UNORM, which clamps the output to 0-1 itself, before any blend too:
+    // its pixels are the same bits as with the old clamp. A NATIVE_BRIGHT material ends at 64.
     const float4 m = material_color(i);
+#if NATIVE_BRIGHT
+    const float4 c = float4(min(max(m.rgb, 0.0), 64.0), saturate(m.a));
+#else
     const float4 c = float4(max(m.rgb, 0.0), saturate(m.a));
+#endif
     PROGRAM_RETURN(c);
 }

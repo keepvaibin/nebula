@@ -19,6 +19,14 @@ namespace {
         return target;
     }
 
+    // The game's units in a metre (Mario stands 160 tall).
+    const f32 cUnitsPerMeter = 100.0f;
+    // How far short of the sound a way to it ends: what it comes from is solid itself.
+    const f32 cSourceRadius = 150.0f;
+    // The pitches a sound's movement can give it: two octaves either way.
+    const f32 cLeastPitch = 0.25f;
+    const f32 cMostPitch = 4.0f;
+
     // A component under 0.002 from zero becomes 0.002 with its sign.
     f32 awayFromZero(f32 value) {
         if (value > -0.002f && value < 0.002f) {
@@ -58,7 +66,7 @@ void SoundListener::convertAbsToRel(const Vec3f& rPos, SoundDopplerRelPos* pRel)
     pRel->mDist = pRel->mDir.normalize();
 }
 
-SoundAudience::SoundAudience() : mFarCamera(false), mListenerCount(0) {
+SoundAudience::SoundAudience() : mFarCamera(false), mBlocked(nullptr), mRaysLeft(cRaysPerFrame), mListenerCount(0) {
     updateSetting();
 }
 
@@ -152,6 +160,16 @@ void SoundAudience::mixChannelOut(const SoundParams& rParams, SoundAudible* pAud
         params.mPan = 0.5f;
     }
 
+    // One listener: where the sound is from it, for the sounds that follow their place at all.
+    if (mListenerCount == 1 && (rSwitches.mFlags & (SoundAudibleSwitches::PAN | SoundAudibleSwitches::DOLBY)) != 0) {
+        const Vec3f& rRel = pChannel->mRelPos.getPos();
+        params.mPlace.mSet = 1;
+        params.mPlace.mRight = rRel.x / cUnitsPerMeter;
+        params.mPlace.mUp = rRel.y / cUnitsPerMeter;
+        params.mPlace.mBehind = rRel.z / cUnitsPerMeter;
+        params.mPlace.mOcclusion = calcOcclusion_(pAudible, mListeners.begin()[channel]);
+    }
+
     params.mPitch = calcPitch(pChannel, pAudible, mListeners.begin()[channel]);
     params.mFxMix = calcFxMix(pChannel, pAudible);
 
@@ -234,25 +252,46 @@ f32 SoundAudience::calcPitch(SoundDopplerChannel* pChannel, const SoundAudible* 
     f32 vel2 = doppler * pChannel->getDir().dot(pAudible->getVelocity());
     f32 pitch = (mSetting.mSonicSpeed + vel1) / (mSetting.mSonicSpeed + vel2);
 
-    if (pChannel->mPitch > 0.0f) {
-        if (pChannel->mPitch > pitch * mSetting.mPitchDeltaRatioRange) {
-            return pChannel->mPitch;
-        }
-
-        if (pitch > pChannel->mPitch * mSetting.mPitchDeltaRatioRange) {
-            return pChannel->mPitch;
-        }
-
-        pChannel->mPitch = pitch;
-        return pitch;
+    // A pitch further from the last than one frame may take it goes that far, and the rest in the frames after: it arrives,
+    // whatever it left from. At the speed of sound and past it there is no pitch; it then falls as far as a frame takes it.
+    const f32 last = pChannel->mPitch > 0.0f ? pChannel->mPitch : 1.0f;
+    const f32 range = mSetting.mPitchDeltaRatioRange;
+    if (!(pitch > 0.0f)) {
+        pitch = 0.0f;
     }
+    pChannel->mPitch = MR::clamp(MR::clamp(pitch, last / range, last * range), cLeastPitch, cMostPitch);
+    return pChannel->mPitch;
+}
 
-    if (pitch > 0.0f) {
-        pChannel->mPitch = pitch;
-        return pitch;
+f32 SoundAudience::calcOcclusion_(SoundAudible* pAudible, const SoundListener& rListener) const {
+    if (mBlocked == nullptr) {
+        return 0.0f;
     }
-
-    return 1.0f;
+    if (pAudible->mOcclusionWait > 0) {
+        pAudible->mOcclusionWait--;
+    } else if (mRaysLeft > 0) {
+        mRaysLeft--;
+        pAudible->mOcclusionWait = cRayFrames;
+        Vec3f way;
+        way.sub(pAudible->getPos(), rListener.getPos());
+        const f32 length = way.length();
+        bool blocked = false;
+        if (length > 2.0f * cSourceRadius) {
+            way.scale((length - cSourceRadius) / length);
+            Vec3f end;
+            end.add(rListener.getPos(), way);
+            blocked = mBlocked(rListener.getPos(), end);
+        }
+        pAudible->mOcclusionTarget = blocked ? 1.0f : 0.0f;
+        // A sound that starts behind something is hidden from its first frame.
+        if (pAudible->mIsResetting) {
+            pAudible->mOcclusion = pAudible->mOcclusionTarget;
+        }
+    }
+    // About a quarter of a second from clear to hidden.
+    const f32 step = 1.0f / 15.0f;
+    pAudible->mOcclusion += MR::clamp(pAudible->mOcclusionTarget - pAudible->mOcclusion, -step, step);
+    return pAudible->mOcclusion;
 }
 
 f32 SoundAudience::calcFxMix(const SoundDopplerChannel* pChannel, const SoundAudible* pAudible) const {

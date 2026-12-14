@@ -317,6 +317,7 @@ struct Backend::State {
             geometry.indexType = input.index_bytes == 2u ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
         }
         geometry.triangleCount = input.triangles();
+        geometry.allowDuplicateIntersectionFunctionInvocation = input.once ? NO : YES;
         geometry.opaque = YES;  // as the other back ends: an instance's NonOpaque option makes its hits candidates
         MTLPrimitiveAccelerationStructureDescriptor* descriptor = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
         descriptor.geometryDescriptors = @[geometry];
