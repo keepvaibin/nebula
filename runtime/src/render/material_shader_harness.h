@@ -95,7 +95,7 @@ cbuffer Pixels : register(b0) {
 };
 struct NativeVaryings {
     float4 pos : SV_Position; float4 color : COLOR0; float4 color1 : COLOR1; float4 uv[NATIVE_COORDS] : TEXCOORD0;
-    float3 was : PLACE_BEFORE;
+    float3 was : PLACE_BEFORE; float3 fog_eye : TEXCOORD13;
 };
 struct Place { float3 eye; float4 clip; float3 was; uint row; };
 Place native_place_moved(float3 at, float3 before, uint draw_matrix, uint instance) {
@@ -123,7 +123,8 @@ uint native_light_count() { return light_count(g_light_base); }
 float3 native_lit_normal(NativeVertex v) { return v.nrm; }
 float4 channel_light(uint n, uint atten, uint diffuse, float3 pos, float3 nrm) { return light_term(g_light_base, n, atten, diffuse, pos, nrm); }
 float level_line(float value, float level) { return abs(value - level) < 0.002 ? 1.0 : 0.0; }
-float3 native_fog(float3 c, float4 pos, float4 fog, float4 fog_color) { return c; }
+float3 native_fog(float3 c, float4 pos, float3 eye, float4 fog, float4 fog_color) { return c; }
+float4 native_light_row(uint n, uint w) { return n < light_count(g_light_base) ? rows[light_row(g_light_base, n) + w] : float4(0.0, 0.0, 0.0, 0.0); }
 )";
 
 class MaterialShader {

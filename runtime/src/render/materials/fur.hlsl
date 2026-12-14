@@ -22,6 +22,7 @@ struct MaterialConstants {
 #define NATIVE_COORDS 1
 #define NATIVE_LIT 1
 #include "native_material.hlsli"
+#include "../../../shaders/rt/rt_fur.hlsli"
 
 float2 fur_coord(NativeVertex v, uint i) {
     const float4 c = float4(v.uv[0], 1.0, 1.0);
@@ -56,10 +57,9 @@ void fur_light(float3 eye, float3 nrm, float4 color0, out float3 c0, out float3 
 // Enhanced (view_flags bit 1): the strands lit as strands (Kajiya and Kay 1989), along the shell's direction, its
 // normal. A light's diffuse share is the sine between strand and light, the strand lit from every side its cylinder
 // faces, held by the side of the skin it is on (half wrapped, so the dark side keeps the fuzz the light passes into);
-// its highlight the cone of directions the strand mirrors the light into, cos(theta_L - theta_V) to kFurShine. The same
-// masks, sources, colours and clamps as the original channels: only the lights' shapes change.
-static const float kFurShine = 48.0;
-static const float kFurWrap = 0.5;
+// its highlight the cone of directions the strand mirrors the light into: the traced fur's lobe (rt_fur.hlsli
+// rt_fur_lobe, sin(T, H)^kFurShine normalised over every direction of H), held by the same side, the channel's colour its
+// reflectance. The same masks, sources, colours and clamps as the original channels: only the lights' shapes change.
 
 // Light n's colour by its spot and distance attenuation (no facing) at `eye` and the direction to it, one light.
 float3 fur_one_kk(uint n, float3 eye, float3 strand, float3 view, float3 nrm, bool shine) {
@@ -72,13 +72,11 @@ float3 fur_one_kk(uint n, float3 eye, float3 strand, float3 view, float3 nrm, bo
     const float3 ldir = dd > 0.0 ? delta * rsqrt(dd) : strand;
     const float3 lit = channel_light(n, shine ? 1u : 2u, 0u, eye, nrm).rgb;  // its colour by its attenuation alone
     const float tl = dot(strand, ldir);
-    const float sin_tl = sqrt(saturate(1.0 - tl * tl));
+    const float side = saturate(kFurWrap + (1.0 - kFurWrap) * dot(nrm, ldir));
     if (!shine) {
-        return lit * sin_tl * saturate(kFurWrap + (1.0 - kFurWrap) * dot(nrm, ldir));
+        return lit * sqrt(saturate(1.0 - tl * tl)) * side;
     }
-    const float tv = dot(strand, view);
-    const float sin_tv = sqrt(saturate(1.0 - tv * tv));
-    return lit * pow(saturate(tl * tv + sin_tl * sin_tv), kFurShine);
+    return lit * (rt_fur_lobe(strand, ldir, view) * side);
 }
 
 // Light n as light_term sums it: light 4 with the more point lights.

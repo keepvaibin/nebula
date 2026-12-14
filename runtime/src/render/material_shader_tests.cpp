@@ -945,9 +945,59 @@ void test_mii_light() {
     expect(shade(half_way, 0, 0, 0, 6)[0] == 0.8f, "an unlit part is its colour");
 }
 
+// ---- fur.hlsl: the enhanced shells' highlight (W4d). A strand lying across the view (T = +x), one light at 60 degrees
+// from it (T.L = 0.5) in the plane of the strand and the eye; the eye swept through that plane. Kajiya and Kay's cone:
+// the strand mirrors the light into the eyes on T.V = -T.L, the half vector square to the strand; the retro direction
+// (the eye at the light, T.V = T.L) shows the lobe's sine of 60 degrees to the 48th, nearly nothing. The value at the
+// peak is the traced fur's lobe (rt_fur.hlsli): pi / (kFurLobeArea x 4 h.v) by the skin's side, half wrapped.
+void test_fur_highlight() {
+    constexpr const char* kProbe = R"(
+float4 probe(NativeVaryings i) {
+    const float3 strand = float3(1.0, 0.0, 0.0);
+    const float3 view = normalize(i.color.xyz);
+    return float4(fur_one_kk(0u, float3(0.0, 0.0, 0.0), strand, view, strand, true), fur_one_kk(0u, float3(0.0, 0.0, 0.0), strand, view, strand, false).x);
+}
+)";
+    MaterialShader shader;
+    if (!shader.open(kMaterials + "/fur.hlsl", "", "probe(i)", kProbe)) {
+        expect(false, "fur.hlsl compiles with the traced fur's lobe: " + shader.error());
+        return;
+    }
+    // Light 0: colour 255, no distance or spot falloff (cosine and distance rows 1, 0, 0), at T.L = 0.5 far away.
+    std::vector<Texel> rows(1 + 4, Texel{0, 0, 0, 0});
+    rows[0][0] = 1;
+    rows[1] = {255.0f, 255.0f, 255.0f, 255.0f};
+    rows[2] = {1.0f, 0.0f, 0.0f, 1.0f};
+    const float lx = 0.5f, lz = std::sqrt(0.75f);
+    rows[3] = {0.0f, 0.0f, lx * 1e5f, 0.0f};
+    rows[4] = {lz * 1e5f, 1.0f, 0.0f, 0.0f};
+    shader.rows(rows);
+    const auto shine = [&](float degrees) {
+        const float b = degrees * 3.14159265f / 180.0f;
+        Pixels p;
+        p.color = {std::sin(b), 0.0f, std::cos(b), 0.0f};
+        return shader.draw(p, std::vector<float>(64, 0.0f)).front();
+    };
+    float peak = 0.0f, peak_at = 0.0f;
+    for (float d = -80.0f; d <= 80.0f; d += 0.5f) {
+        const float s = shine(d)[0];
+        if (s > peak) peak = s, peak_at = d;
+    }
+    const float retro = shine(30.0f)[0], mirror = shine(-30.0f)[0];
+    const float want = 255.0f * 3.14159265f / (2.2385f * 4.0f * std::sqrt(0.75f)) * 0.75f;
+    std::cout << "fur's highlight: its peak " << peak << " at " << peak_at << " degrees (the mirror cone at -30), " << retro << " toward the light at +30; the diffuse "
+              << shine(-30.0f)[3] << '\n';
+    // The lobe's 1 / (4 h.v) leans the peak a little past the cone (about 1.4 degrees here); the retro form peaked 60 away.
+    expect(std::fabs(peak_at + 30.0f) <= 3.0f, "fur: the highlight peaks on the strand's mirror cone, the half vector square to it: " + std::to_string(peak_at));
+    expect(retro < 0.01f * mirror, "fur: no highlight back toward the light (the retro direction)");
+    expect(std::fabs(mirror - want) < 2e-3f * want, "fur: the peak is the traced fur's normalised lobe: " + std::to_string(mirror) + " of " + std::to_string(want));
+    expect(std::fabs(shine(-30.0f)[3] - 255.0f * std::sqrt(0.75f) * 0.75f) < 0.05f, "fur: the diffuse share is the strand's sine to the light, half wrapped");
+}
+
 }  // namespace
 
 int main() {
+    test_fur_highlight();
     test_mii_levels();
     test_mii_light();
     test_particle_pixel();
