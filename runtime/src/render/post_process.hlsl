@@ -95,12 +95,14 @@ float PqDecode(float code) {
 static const float kHdrHeadroom = 8.0;
 // BT.2390 EETF on the brightest channel (the others follow it, so the hue stays): a display whose peak is under the source
 // range gets the highlights above the knee rolled into it, one with the range gets them untouched; then the black level
-// lift to the display's darkest visible level (true black goes there too, grey). hdr10_encode is the same on the CPU.
+// lift to the display's darkest visible level for what is lit. True black (no light in any channel: letterbox and pillar
+// bars, a fade's end) is no picture to lift: it stays at code 0, as the swap chain's bars outside the picture are, so a
+// bar inside the picture never shows grey beside one outside it. hdr10_encode is the same on the CPU.
 float3 HdrRolloff(float3 nits, float paper, float display_peak, float display_black) {
     const float source_peak = min(paper * kHdrHeadroom, 10000.0);
     const float brightest = max(nits.r, max(nits.g, nits.b));
     if (brightest <= 0.0) {
-        return float3(display_black, display_black, display_black);
+        return float3(0.0, 0.0, 0.0);
     }
     float shown = brightest;
     const bool roll = display_peak < source_peak;
