@@ -105,6 +105,9 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 # Plan 2.9: every platform's release items (permissions, usage texts, file and link associations) are in the tree.
 & $python (Join-Path $root "tools/check_platform_items.py") $root
 if ($LASTEXITCODE -ne 0) { throw "tools/check_platform_items.py: a platform item is missing" }
+# The SDL build holds the shared shading and the water the renderer links (platform/sdl/check_sdl_sources.py).
+& $python (Join-Path $root "platform/sdl/check_sdl_sources.py") $root
+if ($LASTEXITCODE -ne 0) { throw "platform/sdl/check_sdl_sources.py: a shared source is missing from platform/sdl/CMakeLists.txt" }
 
 # A step's output to a UTF-8 log; its errors shown and the build stopped when it fails. Tools write progress to
 # stderr, so stderr lines are output here, not errors.

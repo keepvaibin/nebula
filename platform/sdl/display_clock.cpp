@@ -7,6 +7,7 @@
 #include "galaxy/perf_hint.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/vsync_grid.h"
+#include "present_grid_sdl.h"
 
 #if defined(__ANDROID__)
 #include <android/choreographer.h>
@@ -339,11 +340,12 @@ namespace {
 // the display mode's period; PresentStampFit fits them to that period (galaxy/vsync_grid.h) and the VsyncGrid takes
 // the fit with its period stated, so the frame slots come as on Android. No present seen for a quarter second (out of
 // sight, a renderer without present wait or present timing): no grid, and the host's own clock runs the frames.
+// The grid (present_grid_sdl.h) under g_mutex; g_on_grid: the steps last followed it (said once each time it changes).
 std::mutex g_mutex;
-galaxy::PresentStampFit g_fit;
-galaxy::VsyncGrid g_grid;
+galaxy::sdl::PresentGrid g_present_grid;
 std::atomic<std::int64_t> g_frame_slot_ns{0};
 std::atomic<std::int64_t> g_frame_period_ns{0};
+bool g_on_grid = false;
 
 std::int64_t monotonic_ns() noexcept {
     timespec now{};
@@ -351,29 +353,31 @@ std::int64_t monotonic_ns() noexcept {
     return static_cast<std::int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
 }
 
+// The steps follow the display's refreshes (the frame phase holds each into its slot), or the host's own clock runs
+// them: said when it changes, from the step thread.
+void tell_grid(bool on, std::int64_t interval_ns) noexcept {
+    if (on == g_on_grid) return;
+    g_on_grid = on;
+    if (on) {
+        std::fprintf(stderr, "[pacing] the steps follow the display's refreshes from the presents (%.3f ms)\n",
+                     static_cast<double>(interval_ns) / 1e6);
+    } else {
+        std::fprintf(stderr, "[pacing] no refresh grid from the presents: the host's clock runs the steps\n");
+    }
+}
+
 }  // namespace
 
 void note_present_shown(std::int64_t stamp_ns, std::int64_t mode_period_ns, bool exact) noexcept {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_fit.mode(mode_period_ns);
-    // A load's present wait stamps (the step clock held) are a pause, not judged (PresentStampFit::pause); present
-    // timing's own times are the display's even then.
-    if (!exact && galaxy::render::g_step_clock_held.load(std::memory_order_relaxed)) {
-        g_fit.pause(stamp_ns, exact);
-        return;
-    }
-    // Stamps that do not sit on refreshes give no grid (PresentStampFit::on_refreshes): it lapses, the host's clock
-    // runs.
-    if (g_fit.note(stamp_ns, exact) && g_fit.interval_ns > 0 && g_fit.on_refreshes()) {
-        g_grid.note(g_fit.vsync_ns, g_fit.interval_ns);
-    }
+    g_present_grid.shown(stamp_ns, mode_period_ns, exact, galaxy::render::g_step_clock_held.load(std::memory_order_relaxed));
 }
 
 bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_between) noexcept {
     galaxy::VsyncGrid grid;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        grid = g_grid;
+        grid = g_present_grid.grid();
     }
     std::int64_t target = 0;
     std::int64_t frame_period = 0;
@@ -387,8 +391,10 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
     if (!grid.next_slot(period_ns, last_ns, monotonic_ns(), in_between, off_grid, target, frame_period, &dropped,
                         galaxy::FrameDue::catch_up_limit(covered, period_ns))) {
         g_frame_slot_ns.store(0, std::memory_order_relaxed);
+        tell_grid(false, 0);
         return false;
     }
+    tell_grid(true, grid.interval_ns);
     if (dropped > 0 && (!covered || dropped > galaxy::FrameDue::kCatchUpNs)) {
         std::fprintf(stderr,
                      "[pacing] the game's steps were %.0f ms behind the display's vsync: those steps are dropped\n",
@@ -414,7 +420,7 @@ bool display_grid(std::int64_t& slot_ns, std::int64_t& period_ns, std::int64_t& 
     period_ns = g_frame_period_ns.load(std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        vsync_ns = g_grid.interval_ns;
+        vsync_ns = g_present_grid.grid().interval_ns;
     }
     now_ns = monotonic_ns();
     return slot_ns != 0 && period_ns != 0 && vsync_ns != 0 && now_ns - slot_ns <= 4 * period_ns;
@@ -422,9 +428,7 @@ bool display_grid(std::int64_t& slot_ns, std::int64_t& period_ns, std::int64_t& 
 
 bool vsync_grid(std::int64_t& vsync_ns, std::int64_t& interval_ns) noexcept {
     std::lock_guard<std::mutex> lock(g_mutex);
-    vsync_ns = g_grid.vsync_ns;
-    interval_ns = g_grid.interval_ns;
-    return vsync_ns != 0 && interval_ns != 0 && monotonic_ns() - vsync_ns <= 250000000;
+    return g_present_grid.known(monotonic_ns(), vsync_ns, interval_ns);
 }
 
 // No stated period of the system's own beside SDL's display mode, which the host reads (host_window_sdl.cpp).
