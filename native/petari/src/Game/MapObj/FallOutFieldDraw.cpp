@@ -18,6 +18,8 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/Screen/ScreenLens.hpp"
 
 namespace {
     static Color8 sFillColor = Color8(0, 0, 0, 255);
@@ -81,6 +83,12 @@ void FallOutFieldDraw::deactivate() {
 
 void FallOutFieldDraw::draw() const {
     if (!MR::isActiveClipArea()) {
+        return;
+    }
+    // The enhanced and traced pictures fill by the volumes' distance functions at the picture's whole size, the glow by
+    // the true distance to their edge (ScreenLens.hpp, hdr_lens.hlsli): no half-size mask, blur or copy of the depth.
+    if (!ScreenLens::fallOutFieldMask(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+        ScreenLens::field(ScreenLens::record(), mFillInsideVolume, ::sEdgeColor.r, ::sEdgeColor.g, ::sEdgeColor.b, ::sEdgeColor.a, 0.015f);
         return;
     }
 

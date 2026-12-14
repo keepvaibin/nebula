@@ -93,8 +93,19 @@ set(CMAKE_OBJCXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES}")
 # An iPhone or iPad build takes Xcode's too: LLVM's macOS package has no libclang_rt.ios.a or libclang_rt.iossim.a,
 # and SDL's UIKit code and the host's @available checks call __isPlatformVersionAtLeast.
 set(nebula_apple_xcode_runtime_name)
+# A later LLVM's own libclang_rt.osx.a is universal (x86_64 in it): then the compiler links its own, and Xcode's as well
+# would define __cpu_model and __cpu_indicator_init twice.
 if(NEBULA_APPLE_PLATFORM STREQUAL "macos" AND NEBULA_APPLE_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "arm64")
-    set(nebula_apple_xcode_runtime_name osx)
+    execute_process(COMMAND "${CMAKE_C_COMPILER}" -print-resource-dir OUTPUT_VARIABLE nebula_apple_llvm_resources OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    set(nebula_apple_llvm_archs)
+    if(EXISTS "${nebula_apple_llvm_resources}/lib/darwin/libclang_rt.osx.a")
+        execute_process(COMMAND lipo -archs "${nebula_apple_llvm_resources}/lib/darwin/libclang_rt.osx.a" OUTPUT_VARIABLE nebula_apple_llvm_archs
+                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        separate_arguments(nebula_apple_llvm_archs UNIX_COMMAND "${nebula_apple_llvm_archs}")
+    endif()
+    if(NOT "x86_64" IN_LIST nebula_apple_llvm_archs)
+        set(nebula_apple_xcode_runtime_name osx)
+    endif()
 elseif(NEBULA_APPLE_PLATFORM STREQUAL "ios")
     set(nebula_apple_xcode_runtime_name ios)
 elseif(NEBULA_APPLE_PLATFORM STREQUAL "ios-simulator")

@@ -580,6 +580,13 @@ void GameScene::drawMirror() const {
         ModelSys::mViewRole = NEBULA_CAMERA_MIRROR;
         NebulaMtxCopy(MR::getMirrorCameraViewMtx(), ModelSys::mViewMtx);
         MR::loadProjectionMtx();
+        // The mirror's plane as the view's near plane (MirrorCamera::calcClipPlaneEye, ObliqueClip.hpp): nothing behind
+        // the glass shows in it, whatever its own draw decides; the eye distance (w) fog reads is unchanged.
+        f32 clipPlane[4];
+        MR::getMirrorCamera()->calcClipPlaneEye(clipPlane);
+        Frame::View mirrorView = Frame::view();
+        mirrorView.clipPlane(clipPlane);
+        Frame::useView(mirrorView);
         CategoryList::entryDrawBufferMirror();
         Frame::setPassAlpha(false);
         CategoryList::drawOpa(MR::DrawBufferType_MirrorMapObj);

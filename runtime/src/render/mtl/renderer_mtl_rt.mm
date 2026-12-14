@@ -14,7 +14,8 @@ namespace galaxy::render {
 
 // What the tracer needs of the device (rt/rt_caps.h): inline ray tracing in compute functions and acceleration
 // structures (supportsRaytracing; the back end's MSL 3.1 needs macOS 14 or iOS 17), the texture array (argument
-// buffers of tier 2), and this build's shaders. Metal enables nothing per device.
+// buffers of tier 2: the texture store keeps it for the tracer even where the draws bind tables of sixteen), and this
+// build's shaders. Metal enables nothing per device.
 void RendererMtl::rt_record_caps() {
     RtCaps rt{};
     id<MTLDevice> const device = mtl_detail::metal_device();
@@ -24,7 +25,7 @@ void RendererMtl::rt_record_caps() {
     }
     rt.ray_queries = traces;
     rt.acceleration_structures = traces;
-    rt.bindless = mtl::Context::get().caps().texture_arrays;
+    rt.bindless = mtl::Context::get().caps().texture_arrays || mtl::Context::get().caps().argument_buffers_tier2;
     rt.shaders = rt_shaders_present();
     rt.unified_memory = device != nil && device.hasUnifiedMemory;
     rt.enabled = true;

@@ -119,6 +119,10 @@ struct DeviceCaps {
     // Arrays of every texture and sampler, read by index (argument buffers tier 2, with resource ids written to a
     // buffer: macOS 13, iOS 16); else each draw binds its own table of sixteen.
     bool texture_arrays = false;
+    // Argument buffers of tier 2 (MTLArgumentBuffersTier2: resource ids an index reaches from one buffer). The tracer's
+    // compute passes read every texture through such an array whatever the draws do (texture_arrays may be off for them
+    // while the GPU has the tier): the texture store keeps the array for it (texture_backend_mtl.h texture_array()).
+    bool argument_buffers_tier2 = false;
     std::uint32_t sampler_array_max = 16u;  // samplers one function reaches through an argument buffer
     bool bc_textures = false;          // BC1 (else the store keeps those textures as RGBA8)
     bool depth24 = false;              // Depth24Unorm_Stencil8 (an Intel Mac's discrete GPUs; never needed)

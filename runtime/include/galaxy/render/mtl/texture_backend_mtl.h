@@ -3,8 +3,10 @@
 //
 // A texture's view is a slot, the store's index for it. Where the device reads every texture from one array
 // (mtl::DeviceCaps::texture_arrays) the slots are a buffer of resource ids, texture_array(), which a draw's programs
-// index; elsewhere a draw binds its own table, built from texture_at(). A slot no texture has holds the null texture
-// (one transparent black texel), never nothing.
+// index; elsewhere a draw binds its own table, built from texture_at(). The array is kept where the GPU has argument
+// buffers of tier 2 even when the draws use tables: the tracer's compute passes read it (rt_mtl_backend.mm), and they
+// name its textures to their encoder with use_textures_compute. A slot no texture has holds the null texture (one
+// transparent black texel), never nothing.
 //
 // Metal wants every texture a pass reaches through that array named to the pass. The textures made here come from
 // heaps this class owns, so a pass names the heaps: use_textures(), once for each render command encoder that
@@ -170,6 +172,7 @@ private:
     mtl::Object null_view_ = nullptr;
     std::uint64_t null_id_ = 0u;
     std::shared_ptr<mtl::Buffer> array_;
+    bool draws_read_array_ = false;                   // the draws index array_ (texture_arrays), not the tracer alone
     std::uint32_t array_slots_ = 0u;
     std::uint32_t array_generation_ = 0u;
     mtl::Object open_pass_ = nullptr;                 // id<MTLRenderCommandEncoder>, not retained

@@ -7,6 +7,8 @@
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/Screen/ScreenLens.hpp"
 
 namespace {
     static const Color8 sShapeColor(0, 0, 0, 4);
@@ -31,6 +33,20 @@ void ClipArea::initBaseMatrix(const TableIter& rIter) {
 
 void ClipArea::draw() const {
     if (!MR::isActiveClipArea()) {
+        return;
+    }
+    // The enhanced and traced pictures take the volume as a distance function at each pixel's place (ScreenLens.hpp,
+    // hdr_lens.hlsli): no stencil volume, no mask.
+    if (!ScreenLens::fallOutFieldMask(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+        u32 kind = 0;
+        f32 radius = 0.0f, height = 0.0f;
+        if (mShape->lensShape(&kind, &radius, &height)) {
+            Pos3f toPlace;
+            toPlace.identity();
+            toPlace.invert(mBaseMtx);
+            const f32 scale[3] = {mScale.x, mScale.y, mScale.z};
+            ScreenLens::addShape(ScreenLens::record(), kind, MR::getCameraInvViewMtx().mMtx, toPlace.mMtx, scale, radius, height);
+        }
         return;
     }
 

@@ -9,6 +9,9 @@ struct MaterialConstants {
     float4 tint;       // the screen's tint (rgb)
     float4 warp;       // x: screen texels per indirect step; y: 1 warped, 0 not; zw: the screen texture's size
     float4 coord[12];  // texture matrices, three rows each
+    // The ring's own waves (mWaveTheta0, mWaveTheta1, mWaveHeight1, mWaveHeight2): not read here; the traced water's
+    // clipmap heights follow them (rt_water_scene.h kRtRingWavesRow, rt_take_sea_waves).
+    float4 waves;
 };
 
 #define NATIVE_COORDS 3

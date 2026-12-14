@@ -127,6 +127,7 @@ DeviceCaps caps_of(id<MTLDevice> device) {
         // reset after it left every surface with another's texture (LAB-SIGNOFF.md: 4 of 7 shipped starts, 3 of 6 with
         // tile memory and MetalFX off; with the tables, 0 of 6 and 0 of 10). Tables until the array's fault is understood.
         caps.texture_arrays = false;
+        caps.argument_buffers_tier2 = device.argumentBuffersSupport == MTLArgumentBuffersTier2;
         caps.language_major = 3u;
         caps.language_minor = 0u;
         caps.recommended_memory = device.recommendedMaxWorkingSetSize;
@@ -343,9 +344,9 @@ bool Context::initialize(const std::string& chosen_gpu) {
                  caps_.apple_gpu ? "Apple" : "Mac", caps_.apple_gpu ? caps_.apple_family : 2u, caps_.metal3 ? " Metal3" : "",
                  caps_.unified_memory ? "unified" : "discrete", caps_.language_major, caps_.language_minor);
     std::fprintf(stderr,
-                 "[metal] features: texture-arrays=%d sampler-array=%u bc=%d msaa=%u memoryless=%d metalfx-spatial=%d "
+                 "[metal] features: texture-arrays=%d argument-buffers-tier2=%d sampler-array=%u bc=%d msaa=%u memoryless=%d metalfx-spatial=%d "
                  "metalfx-temporal=%d metalfx-interpolation=%d max-texture=%u budget=%lluMB\n",
-                 caps_.texture_arrays ? 1 : 0, caps_.sampler_array_max, caps_.bc_textures ? 1 : 0, caps_.max_samples,
+                 caps_.texture_arrays ? 1 : 0, caps_.argument_buffers_tier2 ? 1 : 0, caps_.sampler_array_max, caps_.bc_textures ? 1 : 0, caps_.max_samples,
                  caps_.memoryless ? 1 : 0, caps_.metalfx_spatial ? 1 : 0, caps_.metalfx_temporal ? 1 : 0,
                  caps_.metalfx_interpolation ? 1 : 0, caps_.max_texture_size,
                  static_cast<unsigned long long>(caps_.recommended_memory >> 20u));

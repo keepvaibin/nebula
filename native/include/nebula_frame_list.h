@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include "nebula_limits.h"
+#include "../../runtime/include/galaxy/render/pbr/screen_lens_record.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,12 @@ typedef struct NebulaFrameView {
     uint8_t orthographic;
     uint8_t reserved[3];
     uint32_t move;     /* 1 + the index of its move in the list's moves; 0: drawn where the step put it */
+    /* A plane in the view's eye space (a x + b y + c z + d >= 0 kept) the projection's near plane lies on (an oblique
+       near plane: the mirror's view, W4b), or all 0: none. Only the projection's depth row moved onto it: its w row is
+       the eye distance as before, so fog and anything reading the eye distance from w stay linear, while the depth
+       buffer's values no longer follow near_z and far_z (no depth of such a view may be turned back into a distance by
+       them). */
+    float clip_plane[4];
 } NebulaFrameView;
 
 /* What a view's draws follow at the picture's moment, not the step's (P-078, P-163): the render thread moves them by the
@@ -571,6 +578,10 @@ typedef struct NebulaFrameList {
     const NebulaFrameSortEntry* sort_entries; /* the sort runs' entries */
     const NebulaFrameSortRun* sort_runs;      /* draws ordered at a camera, in list order */
     uint32_t sort_entry_count, sort_run_count;
+    /* The step's screen effects for the enhanced and traced pictures' lens (W4b): what the original look draws with
+       copies of the frame, which those pictures take from their own light and depth (galaxy/render/pbr/hdr_post.h
+       post_lens_of). All zero in the original look. */
+    NebulaScreenLens screen_lens;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

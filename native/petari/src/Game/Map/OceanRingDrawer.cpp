@@ -340,6 +340,11 @@ SiteMaterial OceanRingDrawer::loadMaterial() const {
     material.constants[9] = MR::isCameraInWater() ? 0.0f : 1.0f;
     material.constants[10] = static_cast< f32 >(screen.getWidth());
     material.constants[11] = static_cast< f32 >(screen.getHeight());
+    // The ring's waves for the traced water's heights (ocean_ring.hlsl waves, after the twelve coordinate rows).
+    material.constants[60] = mRing->mWaveTheta0;
+    material.constants[61] = mRing->mWaveTheta1;
+    material.constants[62] = mRing->mWaveHeight1;
+    material.constants[63] = mRing->mWaveHeight2;
     material.setTexture(0, mWaterTex);
     material.setTexture(1, &screen);
     material.setTexture(2, mWaterIndTex);

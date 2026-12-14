@@ -408,6 +408,11 @@ SiteMaterial OceanBowl::loadMaterial() const {
     material.constants[28] = sIndirectScale / screenTexture.getWidth();
     material.constants[29] = sIndirectScale / screenTexture.getHeight();
     material.constants[30] = inWater ? 0.0f : 1.0f;
+    // The bowl's waves for the traced water's heights (ocean_bowl.hlsl waves): the phases as they run, never wrapped.
+    material.constants[32] = mWaveX;
+    material.constants[33] = mWaveZ;
+    material.constants[34] = 0.0f;
+    material.constants[35] = 0.0f;
     material.setTexture(0, mWaterTex);
     material.setTexture(1, &screenTexture);
     material.setTexture(2, mWaterIndirectTex);

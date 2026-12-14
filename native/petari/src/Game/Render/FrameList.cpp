@@ -3,6 +3,7 @@
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/Screen/ScreenLens.hpp"
 #include <nebula_format.h>
 #include <atomic>
 #include <string.h>
@@ -1793,6 +1794,9 @@ namespace Frame {
         rList.ring_vertex_bytes = pStore->mRingBytes;
         rList.ring_index_count = pStore->mRingIndices.mCount;
         rList.camera_epoch = R.mCuts;
+        // The step's screen effects go with its list; the next step's draw code writes its own.
+        rList.screen_lens = ScreenLens::record();
+        ScreenLens::clear(ScreenLens::record());
         rList.released = 0;
         host()->submit_frame(host()->user, &rList);
         R.mCurrent = nullptr;
@@ -1980,6 +1984,7 @@ namespace Frame {
         mFar = farZ;
         mFovY = fovYDegrees * (3.14159265f / 180.0f);
         mOrthographic = false;
+        memset(mClipPlane, 0, sizeof(mClipPlane));
     }
 
     void View::orthographic(const f32 (*pMtx)[4]) {
@@ -1988,6 +1993,7 @@ namespace Frame {
         mFar = 0.0f;
         mFovY = 0.0f;
         mOrthographic = true;
+        memset(mClipPlane, 0, sizeof(mClipPlane));
     }
 
     void View::viewport(f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ) {
@@ -2052,6 +2058,7 @@ namespace Frame {
             rView.viewport[5] = R.mView.mViewport[5];
             rView.orthographic = R.mView.mOrthographic ? 1 : 0;
             rView.move = R.mMove;
+            memcpy(rView.clip_plane, R.mView.mClipPlane, sizeof(rView.clip_plane));
             pStore->mViewRecords.add() = R.mView;
             R.mViewIndex = static_cast< u32 >(pStore->mViews.mCount - 1);
             R.mViewListed = true;

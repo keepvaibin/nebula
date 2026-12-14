@@ -300,8 +300,9 @@ bool RendererMtl::make_texture_list_chunk(std::uint32_t pairs, std::uint32_t*& m
 
 gpu::TextureArrays RendererMtl::draw_texture_arrays(gpu::Address lists) {
     gpu::TextureArrays arrays;
+    // The draws read the array only in its form (bindless_); where they bind tables it is the tracer's alone.
     arrays.textures = gpu::Table{reinterpret_cast<std::uint64_t>(
-        mirrored_store_ != nullptr ? mirrored_store_->backend().texture_array() : nullptr)};
+        bindless_ && mirrored_store_ != nullptr ? mirrored_store_->backend().texture_array() : nullptr)};
     arrays.samplers = gpu::Table{reinterpret_cast<std::uint64_t>(sampler_array_ ? sampler_array_->buffer : nullptr)};
     arrays.lists = lists;
     return arrays;

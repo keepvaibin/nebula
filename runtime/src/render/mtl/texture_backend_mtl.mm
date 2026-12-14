@@ -72,7 +72,9 @@ bool TextureBackend::initialize(gpu::Device*, std::uint32_t view_capacity) {
     loose_.clear();
     array_.reset();
     array_slots_ = 0u;
-    if (context.caps().texture_arrays) {
+    // The draws' array, or the tracer's alone where the draws bind tables (texture_backend_mtl.h).
+    draws_read_array_ = context.caps().texture_arrays;
+    if (context.caps().texture_arrays || context.caps().argument_buffers_tier2) {
         const std::uint32_t slots = std::max(view_capacity + 2u, kFirstArraySlots);
         array_ = context.create_buffer(std::uint64_t{slots} * 8u, mtl::Storage::Shared, "texture array");
         if (!array_) {
@@ -83,7 +85,9 @@ bool TextureBackend::initialize(gpu::Device*, std::uint32_t view_capacity) {
         std::fill(ids, ids + slots, null_id_);
     }
     std::fprintf(stderr, "[textures] %s; uploads: staged copies\n",
-                 array_ ? "one array of every texture (resource ids)" : "a table of sixteen a draw");
+                 draws_read_array_ ? "one array of every texture (resource ids)"
+                 : array_          ? "a table of sixteen a draw; the array of every texture for the tracer"
+                                   : "a table of sixteen a draw");
     return true;
 }
 
@@ -91,6 +95,7 @@ void TextureBackend::shutdown() {
     views_.clear();
     loose_.clear();
     array_.reset();
+    draws_read_array_ = false;
     array_slots_ = 0u;
     null_texture_.reset();
     null_view_ = nullptr;
@@ -129,7 +134,7 @@ void TextureBackend::write_view(std::uint32_t index, mtl::Texture* texture, unsi
         loose_.erase(index);
     } else {
         loose_[index] = views_[index];
-        if (open_pass_ != nullptr && array_) {
+        if (open_pass_ != nullptr && draws_read_array_) {
             [(__bridge id<MTLRenderCommandEncoder>)open_pass_ useResource:(__bridge id<MTLTexture>)views_[index]
                                                                     usage:MTLResourceUsageRead
                                                                    stages:MTLRenderStageFragment];
@@ -143,7 +148,7 @@ void TextureBackend::write_view(std::uint32_t index, mtl::Object texture) {
     views_[index] = texture;
     if (texture != nullptr) {
         loose_[index] = texture;
-        if (open_pass_ != nullptr && array_) {
+        if (open_pass_ != nullptr && draws_read_array_) {
             id<MTLTexture> const view = (__bridge id<MTLTexture>)texture;
             id<MTLRenderCommandEncoder> const pass = (__bridge id<MTLRenderCommandEncoder>)open_pass_;
             [pass useResource:view usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
@@ -349,7 +354,7 @@ mtl::Object TextureBackend::allocate(void* descriptor, mtl::Object& heap_out) {
     heap.single = single;
     heaps_.push_back(heap);
     heap_list_.push_back(heap.heap);
-    if (open_pass_ != nullptr && array_) {
+    if (open_pass_ != nullptr && draws_read_array_) {
         // The pass that is open named the heaps there were when it began.
         [(__bridge id<MTLRenderCommandEncoder>)open_pass_ useHeap:fresh stages:MTLRenderStageFragment];
     }

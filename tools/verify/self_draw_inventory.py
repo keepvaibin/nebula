@@ -46,7 +46,7 @@ CLASSES = [
         "System/GameSystemRestartProcess",
     ]),
     ("layout", "a 2-D layout drawn through LayoutManager", ["P-197"], [
-        "Screen/CameraInfo", "Screen/CometRetryButton", "Screen/GalaxyMap", "Screen/GalaxyMapController",
+        "Screen/CameraInfo", "Screen/CometRetryButton", "Screen/GalaxyCometScreenFilter", "Screen/GalaxyMap", "Screen/GalaxyMapController",
         "Screen/GalaxyMapDomeIcon", "Screen/GalaxyMapGalaxyDetail", "Screen/GalaxyMapGalaxyPlain",
         "Screen/GalaxyNamePlateDrawer", "Screen/GalaxySelectInfo", "Screen/IconAButton", "Screen/LayoutActor",
         "Screen/LayoutManager", "Screen/PauseMenu", "Screen/ScenarioSelectLayout", "Screen/StaffRoll",

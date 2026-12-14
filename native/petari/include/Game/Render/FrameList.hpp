@@ -7,6 +7,7 @@
 #include <nebula_model.h>
 #include <new>
 #include "Game/Render/RenderPath.hpp"
+#include "Game/Render/ObliqueClip.hpp"
 
 class ModelData;
 
@@ -144,6 +145,7 @@ namespace Frame {
         f32 mViewport[6];  // left, top, width, height in parts of the pass's target; the depth range's near and far
         f32 mScissor[4];   // left, top, width, height in parts of the pass's target
         bool mOrthographic;
+        f32 mClipPlane[4];  // the near plane's plane in the eye's space (NebulaFrameView clip_plane); all 0: none
 
         // All of the target, depths 0 to 1, under the orthographic projection of [-1, 1] across and down.
         static View whole();
@@ -153,6 +155,15 @@ namespace Frame {
         // The depth range scaled and moved (the console's z scale and offset): near * scale + offset, far likewise.
         void depth(f32 scale, f32 offset);
         void scissor(f32 left, f32 top, f32 width, f32 height);
+        // The near plane moved onto `pPlane` (eye space, its kept side >= 0; ObliqueClip.hpp): only the depth row
+        // changes. A plane that keeps nothing ahead leaves the view as it was.
+        void clipPlane(const f32 pPlane[4]) {
+            if (!mOrthographic && ObliqueClip::apply(mProjection, pPlane, 1.0f, 0.0f)) {
+                for (u32 i = 0; i < 4; i++) {
+                    mClipPlane[i] = pPlane[i];
+                }
+            }
+        }
     };
 
     // The view draws take from now on: a record (listed at the next draw), or one this list holds by its id.
