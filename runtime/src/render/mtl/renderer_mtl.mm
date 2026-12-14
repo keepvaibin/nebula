@@ -376,8 +376,8 @@ bool RendererMtl::configure_layer() {
         std::cerr << "[Renderer] the window has no Metal layer\n";
         return false;
     }
-    const std::uint32_t width = std::max(host_window::backbuffer_width, 1u);
-    const std::uint32_t height = std::max(host_window::backbuffer_height, 1u);
+    const std::uint32_t width = std::max<std::uint32_t>(host_window::backbuffer_width, 1u);
+    const std::uint32_t height = std::max<std::uint32_t>(host_window::backbuffer_height, 1u);
     const bool vsync = wants_vsync();
     const bool hdr_asked = wants_hdr();
     // HDR10 as on Direct3D 12 and Vulkan: the last write gives PQ values of BT.2020 light (post_process.hlsl
