@@ -30,10 +30,15 @@
 #include "render/mtl/rt_mtl_indices.h"
 #include "render/rt/rt_scene.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 #endif
 
@@ -72,22 +77,29 @@ constexpr std::uint64_t kNullBufferBytes = 4096u;
 // A shader's library and pipeline from its MSL (MSL 3.1: rt_shaders_msl.cpp), with the indices it declares (its
 // pipeline's binding reflection) so a pass's empty slots get an object of the declared kind. Nil and a reason when the
 // device refuses it.
+// Metal's texture argument table holds 128 entries on Apple's GPUs (the water's programs number theirs from 0 in register
+// order, translate_rt_shaders_msl.py place_water); buffers 31, samplers 16.
+constexpr std::uint32_t kTextureIndices = 128u;
+
 struct Pipeline {
     id<MTLComputePipelineState> state = nil;
     std::uint32_t buffers = 0u;   // bit n: [[buffer(n)]] declared
-    std::uint32_t textures = 0u;  // bit n: [[texture(n)]] declared
-    MTLTextureType texture_type[32]{};
-    bool texture_uint[32]{};
+    std::uint32_t samplers = 0u;  // bit n: [[sampler(n)]] declared
+    std::array<bool, kTextureIndices> textures{};  // [[texture(n)]] declared
+    std::array<MTLTextureType, kTextureIndices> texture_type{};
+    std::array<bool, kTextureIndices> texture_uint{};
+    unsigned threads[3]{};
 };
 
-Pipeline make_pipeline(id<MTLDevice> device, unsigned index, const char*& why) API_AVAILABLE(macos(14.0), ios(17.0));
-Pipeline make_pipeline(id<MTLDevice> device, unsigned index, const char*& why) {
+// A compute pipeline from MSL text (MSL 3.1, entry main0) with the indices it declares (its binding reflection), so a
+// dispatch's empty slots get an object of the declared kind. Nil and a reason when the device refuses it.
+Pipeline make_compute(id<MTLDevice> device, const char* text, std::size_t size, const unsigned (&threads)[3], const char* label,
+                      const char*& why) API_AVAILABLE(macos(14.0), ios(17.0));
+Pipeline make_compute(id<MTLDevice> device, const char* text, std::size_t size, const unsigned (&threads)[3], const char* label,
+                      const char*& why) {
     Pipeline made;
-#if defined(GALAXY_RT_MSL)
     @autoreleasepool {
-        NSString* source = [[NSString alloc] initWithBytes:kRtShaders[index].data
-                                                    length:kRtShaders[index].size
-                                                  encoding:NSUTF8StringEncoding];
+        NSString* source = [[NSString alloc] initWithBytes:text length:size encoding:NSUTF8StringEncoding];
         MTLCompileOptions* options = [MTLCompileOptions new];
         options.languageVersion = MTLLanguageVersion3_1;
         NSError* error = nil;
@@ -96,47 +108,113 @@ Pipeline make_pipeline(id<MTLDevice> device, unsigned index, const char*& why) {
         if (function == nil) {
             why = "the MSL does not compile";
             if (error != nil) {
-                std::fprintf(stderr, "[rt] metal: shader %u: %s\n", index, error.localizedDescription.UTF8String);
+                std::fprintf(stderr, "[rt] metal: %s: %s\n", label, error.localizedDescription.UTF8String);
             }
             return made;
         }
+        MTLComputePipelineDescriptor* descriptor = [MTLComputePipelineDescriptor new];
+        descriptor.computeFunction = function;
+        descriptor.label = [NSString stringWithUTF8String:label];
         MTLComputePipelineReflection* reflection = nil;
-        made.state = [device newComputePipelineStateWithFunction:function
-                                                         options:MTLPipelineOptionBindingInfo
-                                                      reflection:&reflection
-                                                           error:&error];
+        made.state = [device newComputePipelineStateWithDescriptor:descriptor
+                                                           options:MTLPipelineOptionBindingInfo
+                                                        reflection:&reflection
+                                                             error:&error];
         if (made.state == nil) {
             why = "the pipeline is refused";
+            if (error != nil) {
+                std::fprintf(stderr, "[rt] metal: %s: %s\n", label, error.localizedDescription.UTF8String);
+            }
             return made;
         }
-        const unsigned threads = kRtShaders[index].threads[0] * kRtShaders[index].threads[1] * kRtShaders[index].threads[2];
-        if (threads == 0u || threads > made.state.maxTotalThreadsPerThreadgroup) {
+        const unsigned group = threads[0] * threads[1] * threads[2];
+        if (group == 0u || group > made.state.maxTotalThreadsPerThreadgroup) {
             why = "its threadgroup is larger than the pipeline takes";
             made.state = nil;
             return made;
         }
+        std::memcpy(made.threads, threads, sizeof(made.threads));
         for (id<MTLBinding> binding in reflection.bindings) {
-            if (binding.index >= 32u) {
-                continue;
-            }
-            const std::uint32_t bit = 1u << binding.index;
+            const NSUInteger at = binding.index;
             // The scene is a binding of its own type at its buffer index.
             if (binding.type == MTLBindingTypeBuffer || binding.type == MTLBindingTypeInstanceAccelerationStructure) {
-                made.buffers |= bit;
-            } else if (binding.type == MTLBindingTypeTexture) {
-                made.textures |= bit;
+                made.buffers |= at < 32u ? 1u << at : 0u;
+            } else if (binding.type == MTLBindingTypeSampler) {
+                made.samplers |= at < 32u ? 1u << at : 0u;
+            } else if (binding.type == MTLBindingTypeTexture && at < kTextureIndices) {
+                made.textures[at] = true;
                 const id<MTLTextureBinding> texture = (id<MTLTextureBinding>)binding;
-                made.texture_type[binding.index] = texture.textureType;
-                made.texture_uint[binding.index] = texture.textureDataType == MTLDataTypeUInt;
+                made.texture_type[at] = texture.textureType;
+                made.texture_uint[at] = texture.textureDataType == MTLDataTypeUInt;
             }
         }
     }
+    return made;
+}
+
+Pipeline make_pipeline(id<MTLDevice> device, unsigned index, const char*& why) API_AVAILABLE(macos(14.0), ios(17.0));
+Pipeline make_pipeline(id<MTLDevice> device, unsigned index, const char*& why) {
+#if defined(GALAXY_RT_MSL)
+    char label[32];
+    std::snprintf(label, sizeof(label), "tracer shader %u", index);
+    return make_compute(device, kRtShaders[index].data, kRtShaders[index].size, kRtShaders[index].threads, label, why);
 #else
     (void)device;
     (void)index;
     why = "this build holds no MSL";
+    return {};
 #endif
-    return made;
+}
+
+#if defined(GALAXY_RT_MSL)
+// The water's program of this name in the header (kRtWaterPrograms); null: the build has none of that name.
+const RtMslBinding* water_bindings(std::string_view name, std::size_t& count, std::size_t& at) {
+    for (std::size_t i = 0; i < sizeof(kRtWaterPrograms) / sizeof(kRtWaterPrograms[0]); ++i) {
+        if (name == kRtWaterPrograms[i].name) {
+            count = kRtWaterPrograms[i].binding_count;
+            at = i;
+            return kRtWaterPrograms[i].bindings;
+        }
+    }
+    return nullptr;
+}
+#endif
+
+// A layout binding's register class in the HLSL (b, t, u, s) and its kind in Metal's tables (buffer, texture, sampler).
+char register_class(ProgramBind kind) {
+    switch (kind) {
+    case ProgramBind::Constants: return 'b';
+    case ProgramBind::Texture:
+    case ProgramBind::Buffer: return 't';
+    case ProgramBind::RwTexture:
+    case ProgramBind::RwBuffer: return 'u';
+    case ProgramBind::Sampler: return 's';
+    }
+    return '?';
+}
+char metal_kind(ProgramBind kind) {
+    switch (kind) {
+    case ProgramBind::Constants:
+    case ProgramBind::Buffer:
+    case ProgramBind::RwBuffer: return 'b';
+    case ProgramBind::Texture:
+    case ProgramBind::RwTexture: return 't';
+    case ProgramBind::Sampler: return 's';
+    }
+    return '?';
+}
+MTLTextureType texture_type_of(ProgramDim dim) {
+    switch (dim) {
+    case ProgramDim::Tex2DArray: return MTLTextureType2DArray;
+    case ProgramDim::Tex3D: return MTLTextureType3D;
+    case ProgramDim::Cube: return MTLTextureTypeCube;
+    case ProgramDim::None:
+    case ProgramDim::Tex2D: break;
+    }
+    return MTLTextureType2D;
+}
+std::uint32_t layers_of(const ProgramImageDesc& desc) {
+    return desc.dim == ProgramDim::Cube ? 6u : desc.dim == ProgramDim::Tex2DArray ? desc.layers : 1u;
 }
 
 // A page: a placement heap structures are made in at the caller's offsets, or a scratch buffer.
@@ -201,14 +279,27 @@ struct Backend::State {
     std::vector<std::shared_ptr<mtl::Texture>> images;  // make_image's (the renderer's own kind: image_to_copy/sample)
     // make_heap's: placement heaps, hazards tracked (Metal orders the encoders over the textures placed in them).
     std::vector<id<MTLHeap>> heaps;
-    // make_program_image's: their textures and descriptions (no program runs here: make_program refuses).
+    // make_program_image's: their textures, descriptions, and the views the programs' bindings took of them (by type,
+    // first mip, mips, first layer, layers), made once.
     struct ProgramImage {
         id<MTLTexture> texture = nil;
         ProgramImageDesc desc{};
         std::uint64_t bytes = 0u;
+        std::map<std::array<std::uint32_t, 5>, id<MTLTexture>> views;
     };
     std::vector<ProgramImage> program_images;
-    bool programs_told = false;
+    // The water's programs (make_program): each its pipeline, its layout and each binding's index in Metal's tables, by
+    // the header's binding table (kRtWaterPrograms).
+    struct Program {
+        Pipeline pipeline;
+        std::vector<ProgramBinding> layout;
+        std::vector<std::uint32_t> index;
+    };
+    std::vector<Program> programs;
+    std::vector<std::string> program_refused;  // told once a name
+    const char* program_check_told = nullptr;
+    id<MTLSamplerState> program_samplers[2]{};  // linear, every mip: clamped, wrapped (ProgramSampler)
+    id<MTLSamplerState> wrap = nil;             // the table's s0 (rt_bindings.hlsli): linear, repeating, every mip
     Live live_now{};
     Pipeline pipelines[kShaderCount];
     id<MTLCommandBuffer> commands = nil;
@@ -233,6 +324,81 @@ struct Backend::State {
     // What a pass's empty slots read: zeros (a buffer), and 1x1 textures by type and data type.
     id<MTLBuffer> null_buffer = nil;
     id<MTLTexture> null_2d = nil, null_2d_uint = nil, null_3d = nil, null_3d_uint = nil;
+    id<MTLTexture> null_array = nil, null_array_uint = nil, null_cube = nil, null_cube_uint = nil;
+
+    // GPU times (time_mark): Apple's GPUs sample their clock at stage boundaries only (MTLCounterSamplingPoint), so every
+    // encoder this back end opens while a stretch is open samples it at its start and its end. A stretch runs from the
+    // start of the first such encoder after its begin mark to the end of the last before its end mark; the renderer's
+    // own work between them counts too, as on the other back ends (the clock is the GPU's). frame() reads the slot's
+    // last finished frame into `finished` before its encoders are counted again.
+    static constexpr unsigned kEncodersTimed = 512u;  // a frame slot's encoders that can be timed
+    id<MTLCounterSampleBuffer> samples = nil;
+    struct Times {
+        unsigned encoders = 0u;
+        int first[kTimedStretches];
+        int last[kTimedStretches];
+        bool open[kTimedStretches];
+        bool ended[kTimedStretches];
+        unsigned opened = 0u;  // stretches open now
+        Times() { reset(); }
+        void reset() {
+            encoders = 0u;
+            opened = 0u;
+            for (unsigned i = 0; i < kTimedStretches; ++i) {
+                first[i] = last[i] = -1;
+                open[i] = ended[i] = false;
+            }
+        }
+    };
+    Times times[kFramesInFlight];
+    std::uint64_t finished[kFramesInFlight][kTimedStretches]{};  // ticks a stretch took, the slot's last finished frame
+    std::uint64_t tracer_span[kFramesInFlight][2]{};             // and where kTimedTracer began and ended on the clock
+    double ms_tick = 0.0;
+    MTLTimestamp gpu_base = 0u;  // the GPU's clock against the CPU's steady one: ms_tick
+    std::chrono::steady_clock::time_point steady_base{};
+
+    // The sample indices of the next encoder (its start, then its end) while a stretch is open; false: it is not timed.
+    bool next_samples(NSUInteger& start, NSUInteger& end) {
+        if (samples == nil || commands == nil) {
+            return false;
+        }
+        Times& t = times[frame_slot];
+        if (t.opened == 0u || t.encoders >= kEncodersTimed) {
+            return false;
+        }
+        const int encoder = static_cast<int>(t.encoders++);
+        for (unsigned i = 0; i < kTimedStretches; ++i) {
+            if (t.open[i]) {
+                t.first[i] = t.first[i] < 0 ? encoder : t.first[i];
+                t.last[i] = encoder;
+            }
+        }
+        start = (NSUInteger{frame_slot} * kEncodersTimed + static_cast<NSUInteger>(encoder)) * 2u;
+        end = start + 1u;
+        return true;
+    }
+    // The GPU's ticks in milliseconds, from its clock and the CPU's sampled together at least a fifth of a second apart.
+    void calibrate() {
+        if (@available(macOS 14.0, iOS 17.0, *)) {
+            MTLTimestamp cpu = 0u, gpu = 0u;
+            [device sampleTimestamps:&cpu gpuTimestamp:&gpu];
+            const auto now = std::chrono::steady_clock::now();
+            if (gpu_base == 0u || gpu <= gpu_base) {
+                gpu_base = gpu;
+                steady_base = now;
+                return;
+            }
+            const double ns = std::chrono::duration<double, std::nano>(now - steady_base).count();
+            if (ns < 2.0e8) {
+                return;
+            }
+            ms_tick = ns / static_cast<double>(gpu - gpu_base) / 1.0e6;
+            if (ns > 1.0e10) {  // a new base every ten seconds: the ratio follows the clocks
+                gpu_base = gpu;
+                steady_base = now;
+            }
+        }
+    }
 
     // One open encoder at a time on the frame's command buffer: builds and passes take turns, each closing the other.
     // Metal orders encoders over the tracked resources they share (heaps and buffers made tracked here), so what a
@@ -241,7 +407,16 @@ struct Backend::State {
         if (builds == nil && commands != nil) {
             close_passes();
             @autoreleasepool {
-                builds = [commands accelerationStructureCommandEncoder];
+                NSUInteger start = 0u, end = 0u;
+                if (next_samples(start, end)) {
+                    MTLAccelerationStructurePassDescriptor* pass = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
+                    pass.sampleBufferAttachments[0].sampleBuffer = samples;
+                    pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = start;
+                    pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = end;
+                    builds = [commands accelerationStructureCommandEncoderWithDescriptor:pass];
+                } else {
+                    builds = [commands accelerationStructureCommandEncoder];
+                }
             }
         }
         return builds;
@@ -251,11 +426,34 @@ struct Backend::State {
             close_builds();
             // Serial: each dispatch sees the writes of the one before (Direct3D 12's and Vulkan's per-pass barriers).
             @autoreleasepool {
-                passes = [commands computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial];
+                NSUInteger start = 0u, end = 0u;
+                if (next_samples(start, end)) {
+                    MTLComputePassDescriptor* pass = [MTLComputePassDescriptor computePassDescriptor];
+                    pass.dispatchType = MTLDispatchTypeSerial;
+                    pass.sampleBufferAttachments[0].sampleBuffer = samples;
+                    pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = start;
+                    pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = end;
+                    passes = [commands computeCommandEncoderWithDescriptor:pass];
+                } else {
+                    passes = [commands computeCommandEncoderWithDispatchType:MTLDispatchTypeSerial];
+                }
             }
             passes_resident = false;
         }
         return passes;
+    }
+    // A copy's encoder (the open one closed first), timed as the others.
+    id<MTLBlitCommandEncoder> blit() {
+        close();
+        NSUInteger start = 0u, end = 0u;
+        if (next_samples(start, end)) {
+            MTLBlitPassDescriptor* pass = [MTLBlitPassDescriptor blitPassDescriptor];
+            pass.sampleBufferAttachments[0].sampleBuffer = samples;
+            pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = start;
+            pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = end;
+            return [commands blitCommandEncoderWithDescriptor:pass];
+        }
+        return [commands blitCommandEncoder];
     }
     void close_builds() {
         if (builds != nil) {
@@ -338,18 +536,59 @@ struct Backend::State {
         return 0u;
     }
     id<MTLTexture> null_texture(MTLTextureType type, bool uint_data) {
-        id<MTLTexture> __strong& slot = type == MTLTextureType3D ? (uint_data ? null_3d_uint : null_3d)
-                                                                 : (uint_data ? null_2d_uint : null_2d);
+        const MTLTextureType made = type == MTLTextureType3D || type == MTLTextureType2DArray || type == MTLTextureTypeCube
+                                        ? type
+                                        : MTLTextureType2D;
+        id<MTLTexture> __strong& slot = made == MTLTextureType3D        ? (uint_data ? null_3d_uint : null_3d)
+                                        : made == MTLTextureType2DArray ? (uint_data ? null_array_uint : null_array)
+                                        : made == MTLTextureTypeCube    ? (uint_data ? null_cube_uint : null_cube)
+                                                                        : (uint_data ? null_2d_uint : null_2d);
         if (slot == nil) {
             MTLTextureDescriptor* descriptor = [MTLTextureDescriptor new];
-            descriptor.textureType = type == MTLTextureType3D ? MTLTextureType3D : MTLTextureType2D;
+            descriptor.textureType = made;
             descriptor.pixelFormat = uint_data ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA16Float;
             descriptor.width = descriptor.height = descriptor.depth = 1u;
-            descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            descriptor.arrayLength = 1u;
+            // A cube is only ever read (no read-write binding is a cube: rt_backend.h ProgramBinding).
+            descriptor.usage = made == MTLTextureTypeCube ? MTLTextureUsageShaderRead : MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
             descriptor.storageMode = MTLStorageModePrivate;
             slot = [device newTextureWithDescriptor:descriptor];
         }
         return slot;
+    }
+    // A view of a program's image, made once: `type` over mips [mip, mip + mips) and layers [layer, layer + layers).
+    id<MTLTexture> view_of(ProgramImage& image, MTLTextureType type, std::uint32_t mip, std::uint32_t mips, std::uint32_t layer,
+                           std::uint32_t layers) {
+        const std::array<std::uint32_t, 5> key{static_cast<std::uint32_t>(type), mip, mips, layer, layers};
+        if (const auto found = image.views.find(key); found != image.views.end()) {
+            return found->second;
+        }
+        id<MTLTexture> view = [image.texture newTextureViewWithPixelFormat:image.texture.pixelFormat
+                                                               textureType:type
+                                                                    levels:NSMakeRange(mip, mips)
+                                                                    slices:NSMakeRange(layer, layers)];
+        if (view != nil) {
+            image.views.emplace(key, view);
+        }
+        return view;
+    }
+    // Every slot a pipeline declares and the dispatch left empty reads an object of its kind: zeros (Direct3D 12's null
+    // descriptors, Vulkan's partially bound sets).
+    void fill_empty(id<MTLComputeCommandEncoder> encoder, const Pipeline& pipeline, std::uint32_t buffers_bound,
+                    const std::array<bool, kTextureIndices>& textures_bound, std::uint32_t never_buffer) {
+        for (std::uint32_t at = 0; at < 32u; ++at) {
+            const std::uint32_t bit = 1u << at;
+            if ((pipeline.buffers & bit) != 0u && (buffers_bound & bit) == 0u && at != never_buffer) {
+                [encoder setBuffer:null_buffer offset:0u atIndex:at];
+            }
+        }
+        for (std::uint32_t at = 0; at < kTextureIndices; ++at) {
+            if (pipeline.textures[at] && !textures_bound[at]) {
+                if (id<MTLTexture> empty = null_texture(pipeline.texture_type[at], pipeline.texture_uint[at])) {
+                    [encoder setTexture:empty atIndex:at];
+                }
+            }
+        }
     }
 };
 
@@ -414,9 +653,49 @@ bool Backend::start(gpu::Device*, void*) {
             return refuse("no memory for the empty slots' buffer");
         }
         std::memset(state->null_buffer.contents, 0, kNullBufferBytes);
+        // The samplers: the table's s0 (linear, repeating) and the programs' two (rt_vk_backend.cpp's immutable ones).
+        for (unsigned i = 0; i < 3u; ++i) {
+            MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
+            sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterLinear;
+            sampler.mipFilter = MTLSamplerMipFilterLinear;
+            const MTLSamplerAddressMode mode = i == 0u ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
+            sampler.sAddressMode = sampler.tAddressMode = sampler.rAddressMode = mode;
+            id<MTLSamplerState> made = [device newSamplerStateWithDescriptor:sampler];
+            if (made == nil) {
+                return refuse("no sampler");
+            }
+            if (i < 2u) {
+                state->program_samplers[i] = made;
+            } else {
+                state->wrap = made;
+            }
+        }
+        // The GPU's clock at the encoders' boundaries (time_mark), where the device samples it there; without it no
+        // stretch is timed (timed_ticks 0, ms_per_tick 0, as a device with no timestamps).
+        if ([device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
+            for (id<MTLCounterSet> set in device.counterSets) {
+                if (![set.name isEqualToString:MTLCommonCounterSetTimestamp]) {
+                    continue;
+                }
+                MTLCounterSampleBufferDescriptor* descriptor = [MTLCounterSampleBufferDescriptor new];
+                descriptor.counterSet = set;
+                descriptor.storageMode = MTLStorageModeShared;
+                descriptor.sampleCount = NSUInteger{kFramesInFlight} * State::kEncodersTimed * 2u;
+                descriptor.label = @"Nebula RT times";
+                NSError* error = nil;
+                state->samples = [device newCounterSampleBufferWithDescriptor:descriptor error:&error];
+                if (state->samples == nil) {
+                    std::fprintf(stderr, "[rt] metal: no GPU times: %s\n",
+                                 error != nil ? error.localizedDescription.UTF8String : "the sample buffer is refused");
+                }
+            }
+        } else {
+            std::fprintf(stderr, "[rt] metal: no GPU times: the device samples no counters at stage boundaries\n");
+        }
+        state->calibrate();
         state_ = state.release();
         note_backend_started();
-        std::fprintf(stderr, "[rt] metal: %u pipelines made\n", kShaderCount);
+        std::fprintf(stderr, "[rt] metal: %u pipelines made%s\n", kShaderCount, state_->samples != nil ? ", GPU times at the encoders' boundaries" : "");
         return true;
     }
     return refuse("ray tracing here needs macOS 14 or iOS 17");
@@ -440,8 +719,18 @@ void Backend::stop() noexcept {
         release_later(buffer);
     }
     for (State::ProgramImage& image : s.program_images) {
+        for (auto& view : image.views) {
+            release_later(view.second);
+        }
         release_later(image.texture);
     }
+    for (State::Program& program : s.programs) {
+        release_later(program.pipeline.state);
+    }
+    release_later(s.program_samplers[0]);
+    release_later(s.program_samplers[1]);
+    release_later(s.wrap);
+    release_later(s.samples);
     for (id<MTLHeap> heap : s.heaps) {
         release_later(heap);
     }
@@ -459,6 +748,10 @@ void Backend::stop() noexcept {
     release_later(s.null_2d_uint);
     release_later(s.null_3d);
     release_later(s.null_3d_uint);
+    release_later(s.null_array);
+    release_later(s.null_array_uint);
+    release_later(s.null_cube);
+    release_later(s.null_cube_uint);
     for (Pipeline& pipeline : s.pipelines) {
         release_later(pipeline.state);
     }
@@ -597,6 +890,36 @@ void Backend::frame(unsigned frame_slot) noexcept {
     // The slot's last frame has finished: what its passes counted is kept for read_counters, then zeroed for this one.
     std::memcpy(s.counted[frame_slot], s.counters[frame_slot].contents, std::size_t{s.counter_words} * 4u);
     std::memset(s.counters[frame_slot].contents, 0, std::size_t{s.counter_words} * 4u);
+    // And what its encoders sampled of the GPU's clock: each ended stretch's ticks, before the slot's encoders count again.
+    State::Times& t = s.times[frame_slot];
+    for (unsigned i = 0; i < kTimedStretches; ++i) {
+        s.finished[frame_slot][i] = 0u;
+    }
+    s.tracer_span[frame_slot][0] = s.tracer_span[frame_slot][1] = 0u;
+    if (s.samples != nil && t.encoders != 0u) {
+        @autoreleasepool {
+            NSData* data = [s.samples resolveCounterRange:NSMakeRange(NSUInteger{frame_slot} * State::kEncodersTimed * 2u, NSUInteger{t.encoders} * 2u)];
+            const auto* stamps = data != nil ? static_cast<const MTLCounterResultTimestamp*>(data.bytes) : nullptr;
+            const std::size_t count = data != nil ? data.length / sizeof(MTLCounterResultTimestamp) : 0u;
+            for (unsigned i = 0; i < kTimedStretches && stamps != nullptr; ++i) {
+                if (!t.ended[i] || t.first[i] < 0 || t.last[i] < t.first[i] || std::size_t(t.last[i]) * 2u + 1u >= count) {
+                    continue;
+                }
+                const std::uint64_t begin = stamps[std::size_t(t.first[i]) * 2u].timestamp;
+                const std::uint64_t end = stamps[std::size_t(t.last[i]) * 2u + 1u].timestamp;
+                if (begin == MTLCounterErrorValue || end == MTLCounterErrorValue || end <= begin) {
+                    continue;  // a sample the GPU did not write: no time rather than a wrong one
+                }
+                s.finished[frame_slot][i] = end - begin;
+                if (i == kTimedTracer) {
+                    s.tracer_span[frame_slot][0] = begin;
+                    s.tracer_span[frame_slot][1] = end;
+                }
+            }
+        }
+    }
+    t.reset();
+    s.calibrate();
 }
 
 void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {
@@ -967,7 +1290,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         s.passes_resident = true;
     }
     [encoder setComputePipelineState:pipeline.state];
-    std::uint32_t buffers_bound = 0u, textures_bound = 0u;
+    std::uint32_t buffers_bound = 0u;
+    std::array<bool, kTextureIndices> textures_bound{};
     const auto bind_buffer = [&](id<MTLBuffer> buffer, std::uint64_t offset, std::uint32_t at) {
         if (buffer != nil) {
             [encoder setBuffer:buffer offset:offset atIndex:at];
@@ -983,7 +1307,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     const auto bind_texture = [&](id<MTLTexture> texture, std::uint32_t at) {
         if (texture != nil) {
             [encoder setTexture:texture atIndex:at];
-            textures_bound |= 1u << at;
+            textures_bound[at] = true;
         }
     };
     if (scene != nil) {
@@ -1032,22 +1356,14 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     if ((pipeline.buffers & (1u << mtl_index::kBufferTextureArray)) != 0u) {
         bind_buffer(s.table, 0u, mtl_index::kBufferTextureArray);
     }
-    // Every slot the shader declares and the pass left empty reads an object of its kind: zeros (Direct3D 12's null
-    // descriptors, Vulkan's partially bound sets). The scene is never empty here (above).
-    for (std::uint32_t at = 0; at < 32u; ++at) {
-        const std::uint32_t bit = 1u << at;
-        if ((pipeline.buffers & bit) != 0u && (buffers_bound & bit) == 0u && at != mtl_index::kBufferScene) {
-            [encoder setBuffer:s.null_buffer offset:0u atIndex:at];
-        }
-        if ((pipeline.textures & bit) != 0u && (textures_bound & bit) == 0u) {
-            if (id<MTLTexture> empty = s.null_texture(pipeline.texture_type[at], pipeline.texture_uint[at])) {
-                [encoder setTexture:empty atIndex:at];
-            }
-        }
+    // s0, the text's one sampler (rt_bindings.hlsli): linear, repeating, every mip.
+    if ((pipeline.samplers & 1u) != 0u) {
+        [encoder setSamplerState:s.wrap atIndex:0u];
     }
+    // The scene is never empty here (above).
+    s.fill_empty(encoder, pipeline, buffers_bound, textures_bound, mtl_index::kBufferScene);
     [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1u)
-            threadsPerThreadgroup:MTLSizeMake(kRtShaders[index].threads[0], kRtShaders[index].threads[1],
-                                              kRtShaders[index].threads[2])];
+            threadsPerThreadgroup:MTLSizeMake(pipeline.threads[0], pipeline.threads[1], pipeline.threads[2])];
     return true;
 #else
     (void)binds;
@@ -1111,15 +1427,56 @@ void Backend::read_occluders(unsigned frame_slot, std::uint32_t out[2u * kOcclud
     }
 }
 
-// No GPU times on Metal yet: Apple GPUs sample counters at stage boundaries only, not between two dispatches of one
-// encoder (MTLCounterSamplingPoint); timed_ticks reports "the device has no timestamps".
-void Backend::time_mark(unsigned, bool) {}
-std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
-double Backend::ms_per_tick() const noexcept { return 0.0; }
-// Metal times no stretch and runs no async queue (begin_async): no queues' spans.
-bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {
+// A stretch's marks close the open encoder: it begins with the next encoder this back end opens and ends with the last
+// one before its end mark, each sampling the GPU's clock at its boundaries (State::next_samples).
+void Backend::time_mark(unsigned stretch, bool end) {
+    if (state_ == nullptr || stretch >= kTimedStretches || state_->samples == nil) {
+        return;
+    }
+    State& s = *state_;
+    s.close();
+    State::Times& t = s.times[s.frame_slot];
+    if (!end) {
+        if (!t.open[stretch]) {
+            ++t.opened;
+        }
+        t.open[stretch] = true;
+        t.ended[stretch] = false;
+        t.first[stretch] = t.last[stretch] = -1;
+    } else if (t.open[stretch]) {
+        t.open[stretch] = false;
+        --t.opened;
+        t.ended[stretch] = t.first[stretch] >= 0;  // no encoder of its own inside: nothing timed
+    }
+}
+
+std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const {
+    if (state_ == nullptr || stretch >= kTimedStretches) {
+        return 0u;
+    }
+    std::uint64_t& ticks = state_->finished[frame_slot % kFramesInFlight][stretch];
+    const std::uint64_t read = ticks;
+    ticks = 0u;  // reading clears it
+    return read;
+}
+
+double Backend::ms_per_tick() const noexcept { return state_ != nullptr && state_->samples != nil ? state_->ms_tick : 0.0; }
+
+// The tracer's graphics work as its encoders sampled the GPU's clock (kTimedTracer). Metal runs no async queue here
+// (begin_async): `async` stays false and the water's programs run in the graphics span.
+bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
     out = {};
-    return false;
+    if (state_ == nullptr) {
+        return false;
+    }
+    const std::uint64_t* span = state_->tracer_span[frame_slot % kFramesInFlight];
+    const double ms_tick = ms_per_tick();
+    if (span[1] <= span[0] || ms_tick <= 0.0) {
+        return false;
+    }
+    out.graphics_begin_ms = 0.0;
+    out.graphics_end_ms = static_cast<double>(span[1] - span[0]) * ms_tick;
+    return true;
 }
 void Backend::prepare(const PassBinds*, std::size_t) {}
 
@@ -1265,9 +1622,8 @@ std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width
         release_later(upload);
         return kNoImage;
     }
-    s.close();
     @autoreleasepool {
-        id<MTLBlitCommandEncoder> blit = [s.commands blitCommandEncoder];
+        id<MTLBlitCommandEncoder> blit = s.blit();
         [blit copyFromBuffer:upload sourceOffset:0 sourceBytesPerRow:std::size_t{width} * texel sourceBytesPerImage:texels.size()
                   sourceSize:MTLSizeMake(width, height, 1) toTexture:(__bridge id<MTLTexture>)s.images[image]->texture
             destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
@@ -1277,16 +1633,67 @@ std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width
     return image;
 }
 
-// Programs of their own layout: the water's programs have no Metal form in this build (its shader table is the tracer's
-// MSL, rt_shaders_mtl, with no `extra` rows), so none is made: the water's GPU pass is refused on Metal (told once) and
-// the clear layer traces the calibrated water. Their images are made, so a stage's falls table still reaches t8.
+// Programs of their own layout: the water's (shaders.tsv's water_* rows, kRtWaterPrograms in the header). Each binding
+// of the layout is found in the program's binding table by its register (class, number, space), which names its kind
+// and index in Metal's tables (translate_rt_shaders_msl.py place_water); a binding the MSL does not declare there, or
+// declares as another kind or count, refuses the program. The pipeline is made now, as Vulkan's and Direct3D 12's are.
 std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
-    if (state_ != nullptr && !state_->programs_told) {
-        state_->programs_told = true;
-        std::fprintf(stderr, "[rt] metal: no program of its own layout in this build (%.*s, %zu bindings): the water's compute is off\n",
-                     static_cast<int>(name.size()), name.data(), layout.size());
+    if (state_ == nullptr) {
+        return kNoProgram;
     }
-    return kNoProgram;
+    State& s = *state_;
+    const std::string named(name);
+    if (std::find(s.program_refused.begin(), s.program_refused.end(), named) != s.program_refused.end()) {
+        return kNoProgram;
+    }
+    const auto refuse = [&](std::string_view why) {
+        std::fprintf(stderr, "[rt] metal: program %s: %.*s\n", named.c_str(), static_cast<int>(why.size()), why.data());
+        s.program_refused.push_back(named);
+        return kNoProgram;
+    };
+#if defined(GALAXY_RT_MSL)
+    std::size_t count = 0u, at = 0u;
+    const RtMslBinding* places = water_bindings(name, count, at);
+    if (places == nullptr) {
+        return refuse("not in this build");
+    }
+    if (const std::string_view fault = program_layout_fault(layout); !fault.empty()) {
+        return refuse(fault);
+    }
+    State::Program program;
+    program.layout.assign(layout.begin(), layout.end());
+    for (const ProgramBinding& b : layout) {
+        const RtMslBinding* place = nullptr;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (places[i].reg_class == register_class(b.kind) && places[i].reg == b.reg && places[i].space == b.space) {
+                place = &places[i];
+            }
+        }
+        if (place == nullptr) {
+            return refuse("a binding of its layout is not declared by its MSL");
+        }
+        if (place->metal_kind != metal_kind(b.kind)) {
+            return refuse("a binding of its layout is of another kind in its MSL");
+        }
+        if (std::max(place->count, 1u) != b.count) {
+            return refuse("a binding of its layout has another count in its MSL");
+        }
+        program.index.push_back(place->index);
+    }
+    const char* why = nullptr;
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        program.pipeline = make_compute(s.device, kRtWaterPrograms[at].data, kRtWaterPrograms[at].size, kRtWaterPrograms[at].threads,
+                                        kRtWaterPrograms[at].name, why);
+    }
+    if (program.pipeline.state == nil) {
+        return refuse(why != nullptr ? why : "the pipeline is refused");
+    }
+    s.programs.push_back(std::move(program));
+    return static_cast<std::uint32_t>(s.programs.size() - 1u);
+#else
+    (void)layout;
+    return refuse("this build holds no MSL");
+#endif
 }
 
 std::uint32_t Backend::make_program_image(const ProgramImageDesc& desc, const char* name) {
@@ -1343,10 +1750,9 @@ std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc& desc, s
     }
     const std::size_t row = std::size_t{desc.width} * image_texel_bytes(desc.format);
     const std::size_t slice = row * desc.height;
-    const std::uint32_t layers = desc.dim == ProgramDim::Tex3D ? 1u : desc.layers;
-    s.close();
+    const std::uint32_t layers = desc.dim == ProgramDim::Tex3D ? 1u : layers_of(desc);  // a cube's six
     @autoreleasepool {
-        id<MTLBlitCommandEncoder> blit = [s.commands blitCommandEncoder];
+        id<MTLBlitCommandEncoder> blit = s.blit();
         for (std::uint32_t layer = 0; layer < layers; ++layer) {
             const std::uint32_t depth = desc.dim == ProgramDim::Tex3D ? desc.depth : 1u;
             [blit copyFromBuffer:upload sourceOffset:slice * layer sourceBytesPerRow:row sourceBytesPerImage:slice
@@ -1363,12 +1769,148 @@ void Backend::free_program_image(std::uint32_t image) noexcept {
     if (state_ == nullptr || image >= state_->program_images.size() || state_->program_images[image].texture == nil) {
         return;
     }
+    for (auto& view : state_->program_images[image].views) {
+        release_later(view.second);
+    }
     release_later(state_->program_images[image].texture);
     state_->program_images[image] = State::ProgramImage{};
 }
 
-bool Backend::dispatch_program(std::uint32_t, const ProgramBinds&, std::uint32_t, std::uint32_t, std::uint32_t) { return false; }
-void Backend::program_reads(std::span<const std::uint32_t>, std::span<const std::uint32_t>) {}  // tracked: encoders order it
+// A program's dispatch into the frame's serial compute encoder: each dispatch sees what the one before wrote (Metal
+// tracks the program images and the tracer's buffers, made tracked), so no barrier is recorded between programs.
+bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y,
+                               std::uint32_t groups_z) {
+    if (state_ == nullptr) {
+        return false;
+    }
+    State& s = *state_;
+    if (index >= s.programs.size() || groups_x == 0u || groups_y == 0u || groups_z == 0u || s.commands == nil) {
+        return false;
+    }
+    State::Program& program = s.programs[index];
+    const std::vector<ProgramBinding>& layout = program.layout;
+    const ProgramCheck check = program_check(
+        layout, binds, &s,
+        [](const void* context, std::uint32_t handle) -> const ProgramImageDesc* {
+            const State& st = *static_cast<const State*>(context);
+            return handle < st.program_images.size() && st.program_images[handle].texture != nil ? &st.program_images[handle].desc : nullptr;
+        },
+        [](const void* context, std::uint32_t handle) {
+            const State& st = *static_cast<const State*>(context);
+            return handle < st.buffers.size() && st.buffers[handle] != nil;
+        });
+    if (!check.ok) {
+        if (check.why != s.program_check_told) {
+            s.program_check_told = check.why;
+            std::fprintf(stderr, "[rt] metal: a program's dispatch was refused at binding %u: %s\n", check.binding,
+                         check.why != nullptr ? check.why : "?");
+        }
+        return false;
+    }
+    // Every view first: a view the device refuses records nothing.
+    struct Bound {
+        id<MTLBuffer> buffer = nil;
+        NSUInteger offset = 0u;
+        std::array<id<MTLTexture>, kProgramMipsMost> textures{};
+        std::uint32_t count = 0u;
+        id<MTLSamplerState> sampler = nil;
+    };
+    std::array<Bound, kProgramBindingsMost> bound{};
+    std::uint32_t constants = 0u;
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramBinding& b = layout[i];
+        const ProgramRef& r = binds.refs[i];
+        Bound& to = bound[i];
+        switch (b.kind) {
+        case ProgramBind::Sampler: to.sampler = s.program_samplers[b.sampler == ProgramSampler::Wrap ? 1u : 0u]; break;
+        case ProgramBind::Constants: {
+            const BufferView view = constants < binds.constants.size() ? binds.constants[constants] : BufferView{};
+            ++constants;
+            if (view.at != 0u) {
+                const mtl::Context::BufferOffset place = mtl::Context::get().resolve(view.at);
+                to.buffer = (__bridge id<MTLBuffer>)place.buffer;
+                to.offset = place.offset;
+            }
+            break;
+        }
+        case ProgramBind::Buffer:
+        case ProgramBind::RwBuffer:
+            if (r.kind == ProgramRef::Kind::Buffer) {
+                to.buffer = s.buffers[r.handle];
+            }
+            break;
+        case ProgramBind::Texture:
+            if (r.kind == ProgramRef::Kind::View) {
+                to.textures[0] = (__bridge id<MTLTexture>)r.view.texture;
+                to.count = 1u;
+            } else if (r.kind == ProgramRef::Kind::Image) {
+                State::ProgramImage& image = s.program_images[r.handle];
+                to.textures[0] = s.view_of(image, texture_type_of(b.dim), r.mip, check.read_end[i] - r.mip, 0u, layers_of(image.desc));
+                if (to.textures[0] == nil) {
+                    return false;
+                }
+                to.count = 1u;
+            }
+            break;
+        case ProgramBind::RwTexture:
+            if (r.kind == ProgramRef::Kind::View) {
+                to.textures[0] = (__bridge id<MTLTexture>)r.view.texture;  // the renderer's, whole at mip 0
+                to.count = 1u;
+            } else if (r.kind == ProgramRef::Kind::Image) {
+                State::ProgramImage& image = s.program_images[r.handle];
+                id<MTLTexture> last = nil;
+                for (std::uint32_t k = 0; k < b.count; ++k) {
+                    const std::uint32_t mip = r.mip + k;
+                    id<MTLTexture> view = last;  // an array element past the image's mips repeats its last (never written)
+                    if (mip < image.desc.mips) {
+                        view = r.layer != ProgramRef::kAllLayers
+                                   ? s.view_of(image, MTLTextureType2D, mip, 1u, r.layer, 1u)
+                                   : s.view_of(image, texture_type_of(b.dim), mip, 1u, 0u, layers_of(image.desc));
+                    }
+                    if (view == nil) {
+                        return false;
+                    }
+                    to.textures[k] = view;
+                    last = view;
+                }
+                to.count = b.count;
+            }
+            break;
+        }
+    }
+    id<MTLComputeCommandEncoder> encoder = s.compute();
+    if (encoder == nil) {
+        return false;
+    }
+    const Pipeline& pipeline = program.pipeline;
+    [encoder setComputePipelineState:pipeline.state];
+    std::uint32_t buffers_bound = 0u;
+    std::array<bool, kTextureIndices> textures_bound{};
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const Bound& from = bound[i];
+        const std::uint32_t at = program.index[i];
+        if (from.sampler != nil) {
+            [encoder setSamplerState:from.sampler atIndex:at];
+        }
+        if (from.buffer != nil) {
+            [encoder setBuffer:from.buffer offset:from.offset atIndex:at];
+            buffers_bound |= 1u << at;
+        }
+        for (std::uint32_t k = 0; k < from.count && at + k < kTextureIndices; ++k) {
+            [encoder setTexture:from.textures[k] atIndex:at + k];
+            textures_bound[at + k] = true;
+        }
+    }
+    s.fill_empty(encoder, pipeline, buffers_bound, textures_bound, ~0u);
+    [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, groups_z)
+            threadsPerThreadgroup:MTLSizeMake(pipeline.threads[0], pipeline.threads[1], pipeline.threads[2])];
+    return true;
+}
+
+// Metal orders what reads a tracked resource after the encoder that wrote it: the programs' writes reach the tracer's
+// passes, its builds and the renderer's draws without a barrier (an encoder boundary comes first: image_to_read,
+// program_image_to_read and end close the programs' encoder).
+void Backend::program_reads(std::span<const std::uint32_t>, std::span<const std::uint32_t>) {}
 
 TextureView Backend::program_image_to_read(std::uint32_t image) {
     if (state_ == nullptr || image >= state_->program_images.size() || state_->program_images[image].texture == nil) {

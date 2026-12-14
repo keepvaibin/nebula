@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The tracer on a real Metal device (rt_mtl_backend.mm), as rt_vk_context_tests.cpp is on Vulkan: the device's record as
+// the Metal renderer makes it (renderer_mtl_rt.mm rt_record_caps); start() makes nothing while the setting is off; with it
+// on, the build holds every shader of the table as MSL and the device makes every pass and every water program, none
+// refused (a refusal, or a build without the tracer's MSL, fails the test on a device that can trace); a water program
+// dispatched on the GPU does its work (caustics_clear zeroes what was filled with ones); the GPU's clock is sampled around
+// it (time_mark), so the stretch has a time and the queues' spans a graphics side. A machine without a Metal device that
+// can trace prints SKIPPED and passes.
+#import <Metal/Metal.h>
+
+#include "galaxy/render/mtl/mtl_context.h"
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_caps.h"
+#include "galaxy/render/rt/rt_shaders.h"
+#include "galaxy/render/rt/rt_water_device.h"
+#include "galaxy/render/water/water_compute.h"
+#include "galaxy/render/water/water_gpu_pass.h"
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <thread>
+#include <vector>
+
+namespace {
+
+namespace rt = galaxy::render::rt;
+namespace mtl = galaxy::render::mtl;
+namespace water = galaxy::render::water;
+using galaxy::render::RtCaps;
+using galaxy::render::RtShader;
+
+int failures = 0;
+
+bool expect(bool condition, const char* message) {
+    if (!condition) {
+        std::printf("FAILED: %s\n", message);
+        ++failures;
+    }
+    return condition;
+}
+
+// The record the Metal renderer stores (renderer_mtl_rt.mm rt_record_caps), from the same device.
+RtCaps record_of(id<MTLDevice> device) {
+    RtCaps caps{};
+    bool traces = false;
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        traces = device != nil && device.supportsRaytracing;
+    }
+    caps.ray_queries = traces;
+    caps.acceleration_structures = traces;
+    caps.bindless = mtl::Context::get().caps().texture_arrays;
+    caps.shaders = galaxy::render::rt_shaders_present();
+    caps.unified_memory = device != nil && device.hasUnifiedMemory;
+    caps.enabled = true;
+    return caps;
+}
+
+std::uint32_t table_shaders_held() {
+    std::uint32_t held = 0u;
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        held += galaxy::render::rt_shader(static_cast<RtShader>(index)).size != 0u ? 1u : 0u;
+    }
+    return held;
+}
+
+void start_makes_nothing_while_the_setting_is_off() {
+    rt::set_rt_wanted(false);
+    rt::Backend backend;
+    expect(!backend.start(nullptr, nullptr), "start refuses with the setting off");
+    expect(!backend.started() && !rt::rt_active(), "and nothing runs");
+    expect(backend.make_every_pass() == static_cast<std::uint32_t>(RtShader::Count) - 2u, "a tracer not started has no pass");
+}
+
+// Upload memory for a frame's constants, as the renderer's ring gives it: one shared buffer, carved front to back.
+struct Uploads {
+    std::shared_ptr<mtl::Buffer> buffer;
+    std::uint64_t used = 0u;
+    rt::RtWaterUpload take(std::size_t bytes, std::size_t alignment) {
+        const std::uint64_t at = (used + alignment - 1u) / alignment * alignment;
+        if (buffer == nullptr || at + bytes > buffer->size) {
+            return {};
+        }
+        used = at + bytes;
+        return {buffer->mapped + at, buffer->address + at};
+    }
+};
+
+// A water program run on the GPU through the device the walk uses (rt_water_device.h), between two time marks: the
+// clear zeroes a cascade's three accumulator slices that were filled with ones.
+void a_water_program_runs_and_is_timed(rt::Backend& backend, id<MTLDevice> device) {
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    Uploads uploads;
+    uploads.buffer = mtl::Context::get().create_buffer(1u << 16, mtl::Storage::Shared, "rt test uploads");
+    expect(queue != nil && uploads.buffer != nullptr, "a queue and upload memory for the test");
+    if (queue == nil || uploads.buffer == nullptr) {
+        return;
+    }
+    constexpr std::uint32_t kSize = 64u, kSlices = 3u;
+    rt::RtWaterDevice water(backend);
+    expect(water.make_programs(), "every water program's pipeline is made");
+    id<MTLBuffer> back = [device newBufferWithLength:std::size_t{kSize} * kSize * 4u * kSlices options:MTLResourceStorageModeShared];
+    std::memset(back.contents, 0xAB, back.length);
+    for (unsigned frame = 0; frame < 2u; ++frame) {
+        // Two frames on slot 0: the first's times are read when the slot comes round (frame()).
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        backend.frame(0u);
+        if (frame == 1u) {
+            const std::uint64_t ticks = backend.timed_ticks(rt::kTimedTracer, 0u);
+            rt::QueueTimes spans{};
+            const bool spanned = backend.queue_times(0u, nullptr, spans);
+            std::printf("gpu times: %llu ticks, %.6f ms a tick, the clear's stretch %.4f ms\n", static_cast<unsigned long long>(ticks),
+                        backend.ms_per_tick(), static_cast<double>(ticks) * backend.ms_per_tick());
+            expect(backend.ms_per_tick() > 0.0, "the GPU's ticks have a length in milliseconds");
+            expect(ticks > 0u, "the stretch around the clear has a time on the GPU's clock");
+            expect(spanned && spans.graphics_end_ms > spans.graphics_begin_ms && !spans.async,
+                   "the queues' spans have the tracer's graphics side, and no async side on Metal");
+            expect(backend.timed_ticks(rt::kTimedTracer, 0u) == 0u, "reading a stretch's time clears it");
+            [commands commit];
+            break;
+        }
+        backend.begin((__bridge void*)commands, 0u, nullptr);
+        water.begin_frame(rt::RtWaterFrame{(__bridge void*)commands, 0u, nullptr, nullptr, 1u,
+                                           [&uploads](std::size_t bytes, std::size_t alignment) { return uploads.take(bytes, alignment); }, {}});
+        water::WaterImageDesc desc;
+        desc.format = water::WaterFormat::R32ui;
+        desc.dim = water::WaterDim::Tex2DArray;
+        desc.width = desc.height = kSize;
+        desc.layers = kSlices;
+        desc.name = "rt test accumulators";
+        const std::vector<std::uint8_t> ones(std::size_t{kSize} * kSize * 4u * kSlices, 0xFFu);
+        const water::WaterHandle accumulate = water.make_filled_image(desc, ones);
+        expect(accumulate != water::kNoWaterHandle, "a filled R32_UINT array image of the water's is made");
+        backend.time_mark(rt::kTimedTracer, false);
+        water::WaterBinds binds;
+        water::CausticsConstantsC constants{};
+        constants.size = kSize;
+        constants.cascade = 0u;
+        binds.constants[0].resize(sizeof(constants));
+        std::memcpy(binds.constants[0].data(), &constants, sizeof(constants));
+        const auto at = water::water_binding(water::WaterProgram::CausticsClear, "g_accumulate");
+        expect(at.has_value(), "caustics_clear's layout names g_accumulate");
+        if (at.has_value()) {
+            binds.refs[*at] = water::WaterRef::image(accumulate);
+        }
+        const bool ran = water.dispatch(water::WaterQueue::Graphics, water::WaterProgram::CausticsClear, binds,
+                                        {kSize / 16u, kSize / 16u, 1u});
+        expect(ran, "caustics_clear is recorded on the frame's commands");
+        backend.time_mark(rt::kTimedTracer, true);
+        // What the program wrote, copied where the CPU reads it.
+        const rt::TextureView view = backend.program_image_to_read(accumulate);
+        backend.end();
+        water.end_frame();
+        if (view.texture != nullptr) {
+            id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+            [blit copyFromTexture:(__bridge id<MTLTexture>)view.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                       sourceSize:MTLSizeMake(kSize, kSize, 1) toBuffer:back destinationOffset:0
+                destinationBytesPerRow:kSize * 4u destinationBytesPerImage:std::size_t{kSize} * kSize * 4u];
+            for (std::uint32_t slice = 1; slice < kSlices; ++slice) {
+                [blit copyFromTexture:(__bridge id<MTLTexture>)view.texture sourceSlice:slice sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(kSize, kSize, 1) toBuffer:back
+                    destinationOffset:std::size_t{kSize} * kSize * 4u * slice destinationBytesPerRow:kSize * 4u
+                destinationBytesPerImage:std::size_t{kSize} * kSize * 4u];
+            }
+            [blit endEncoding];
+        }
+        [commands commit];
+        [commands waitUntilCompleted];
+        expect(commands.status == MTLCommandBufferStatusCompleted && commands.error == nil, "the GPU ran the frame without an error");
+        std::uint32_t nonzero = 0u;
+        const auto* words = static_cast<const std::uint32_t*>(back.contents);
+        for (std::size_t i = 0; i < std::size_t{kSize} * kSize * kSlices; ++i) {
+            nonzero += words[i] != 0u ? 1u : 0u;
+        }
+        std::printf("caustics_clear: %u of %u words left unzeroed\n", nonzero, kSize * kSize * kSlices);
+        expect(view.texture != nullptr && nonzero == 0u, "every word the clear covers is zero on the GPU");
+        // The calibration needs its two clock samples a fifth of a second apart.
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+}
+
+void start_with_the_setting_on(id<MTLDevice> device) {
+    const RtCaps real = record_of(device);
+    galaxy::render::set_rt_caps(real);
+    rt::set_rt_wanted(true);
+    if (!galaxy::render::rt_capable(real)) {
+        rt::Backend backend;
+        expect(!backend.start(nullptr, nullptr) && !backend.started(), "a device that cannot trace starts no tracer");
+        std::printf("this device cannot trace (%s): only the refusal is checked\n", galaxy::render::rt_refusal(real));
+        rt::set_rt_wanted(false);
+        return;
+    }
+    const std::uint32_t held = table_shaders_held();
+    std::printf("tracer shaders: %u of %u in this build\n", held, static_cast<unsigned>(RtShader::Count));
+    expect(real.shaders && galaxy::render::rt_shaders_present(), "the build holds the tracer's MSL (platform/apple/metal.cmake makes it)");
+    expect(held == static_cast<std::uint32_t>(RtShader::Count), "every shader of the table is in the build");
+    {
+        rt::Backend backend;
+        expect(backend.start(nullptr, nullptr), "the Metal back end starts on a device that traces");
+        expect(backend.started() && backend.poll() && !backend.failed(), "its passes' pipelines are all made at the start");
+        expect(rt::rt_active(), "and the gate is open");
+        const std::uint32_t missing = backend.make_every_pass();
+        std::printf("tracer passes: %u refused\n", missing);
+        expect(missing == 0u, "the device makes every pass of the table: none refused");
+        a_water_program_runs_and_is_timed(backend, device);
+        backend.stop();
+        expect(!rt::rt_active(), "stopping closes it");
+    }
+    // The same device with the shaders taken as absent: start refuses at the gate, naming them.
+    RtCaps without_shaders = real;
+    without_shaders.shaders = false;
+    galaxy::render::set_rt_caps(without_shaders);
+    {
+        rt::Backend backend;
+        expect(!backend.start(nullptr, nullptr) && !rt::rt_active(), "no shaders, no tracer");
+        expect(std::strstr(galaxy::render::rt_refusal(galaxy::render::rt_caps()), "shaders") != nullptr, "and the refusal names the shaders");
+    }
+    galaxy::render::set_rt_caps(real);
+    rt::set_rt_wanted(false);
+}
+
+}  // namespace
+
+int main() {
+    @autoreleasepool {
+        mtl::Context& context = mtl::Context::get();
+        if (!context.initialize("")) {
+            std::printf("SKIPPED: no Metal device here (%s)\n", context.failure().c_str());
+            return 0;
+        }
+        id<MTLDevice> device = (__bridge id<MTLDevice>)context.device();
+        std::printf("device: %s\n", device.name.UTF8String);
+        start_makes_nothing_while_the_setting_is_off();
+        start_with_the_setting_on(device);
+        if (failures == 0) {
+            std::printf("rt metal context tests passed\n");
+            return 0;
+        }
+        std::printf("rt metal context tests: %d failed\n", failures);
+        return 1;
+    }
+}
