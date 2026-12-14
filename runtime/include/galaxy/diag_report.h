@@ -59,6 +59,10 @@ OpenResult open_report(const std::uint8_t* envelope, std::size_t size, const Key
 // ---- the report (diag_report.cpp) ----
 // Empty when the document holds a field, type or size the benchmark's schema 1 does not have; else the reason.
 std::string schema_error(std::string_view benchmark_json);
+// The schema's rule for a text field (ST13), on its decoded bytes: empty when it is at most `max` bytes of printable ASCII
+// (0x20 to 0x7E) with no quote or backslash unless `quotes` (log lines); else the reason. The JSON reader refuses control
+// characters and escapes outside ASCII already; this holds whatever bytes reach a field, however they were decoded.
+std::string text_error(std::string_view text, std::size_t max, bool quotes);
 // The plaintext a report seals: {"report":1,"benchmark":...,"log":[...]}; schema_error applies to the whole.
 std::string report_error(std::string_view report_json);
 std::string make_report(std::string_view benchmark_json, const std::vector<std::string>& log_lines, bool with_log);

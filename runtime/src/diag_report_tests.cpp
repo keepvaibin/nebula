@@ -193,6 +193,16 @@ void envelope() {
 
 void schema() {
     check(diag::schema_error(kBenchmark).empty(), "the benchmark's own result passes");
+    // ST13: a text field's rule on its decoded bytes: printable ASCII only, quotes only in log lines, its size.
+    check(diag::text_error("CosmosGardenGalaxy 1.5 ms", 48, false).empty(), "printable ASCII passes");
+    check(!diag::text_error(std::string_view("a\x07" "b", 3), 48, false).empty(), "a control byte in a text is refused");
+    check(!diag::text_error(std::string_view("a\0b", 3), 48, true).empty(), "a NUL in a text is refused");
+    check(!diag::text_error("caf\xC3\xA9", 48, true).empty(), "UTF-8 outside ASCII in a text is refused");
+    check(!diag::text_error("\x7F", 48, true).empty(), "DEL in a text is refused");
+    check(!diag::text_error("say \"x\"", 48, false).empty() && diag::text_error("say \"x\"", 48, true).empty(),
+          "a quote only in a log line");
+    check(!diag::text_error(std::string(49, 'a'), 48, false).empty() && diag::text_error(std::string(48, 'a'), 48, false).empty(),
+          "a text past its size is refused");
     check(!diag::schema_error(replaced(kBenchmark, "\"mods_loaded\":false", "\"mods_loaded\":false,\"user\":\"x\"")).empty(),
           "an unknown field is refused");
     check(!diag::schema_error(replaced(kBenchmark, "\"stage\":\"CosmosGardenGalaxy\"", "\"stage\":\"CosmosGardenGalaxy\",\"path\":\"C:/x\"")).empty(),

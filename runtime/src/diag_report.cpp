@@ -68,15 +68,11 @@ Rule number() {
 Rule boolean() {
     return [](const Value& v) { return v.type == Value::Bool ? std::string() : std::string("not true or false"); };
 }
-// Printable ASCII; quotes and backslashes only where `quotes` (log lines).
+// Printable ASCII; quotes and backslashes only where `quotes` (log lines): text_error.
 Rule text(std::size_t max, bool quotes = false) {
     return [max, quotes](const Value& v) {
         if (v.type != Value::String) return std::string("not a text");
-        if (v.text.size() > max) return std::string("text too long");
-        for (const char c : v.text) {
-            if (!quotes && (c == '"' || c == '\\')) return std::string("a quote in a text");
-        }
-        return std::string();
+        return text_error(v.text, max, quotes);
     };
 }
 Rule one_of(std::initializer_list<const char*> names) {
@@ -654,6 +650,16 @@ bool key_from_hex(std::string_view text, Key& key) {
         any |= key[i];
     }
     return any != 0u;
+}
+
+std::string text_error(std::string_view text, std::size_t max, bool quotes) {
+    if (text.size() > max) return "text too long";
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20u || byte > 0x7Eu) return "a byte outside printable ASCII in a text";
+        if (!quotes && (c == '"' || c == '\\')) return "a quote in a text";
+    }
+    return std::string();
 }
 
 std::string schema_error(std::string_view benchmark_json) {
