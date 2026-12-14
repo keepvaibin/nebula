@@ -183,6 +183,10 @@ struct Backend::State {
     // The timed stretch (time_mark): two timestamps a frame slot (none: no measure).
     VkQueryPool times = VK_NULL_HANDLE;
     bool timed[kFramesInFlight][kTimedStretches]{};
+    // The async submission's two timestamps a frame slot, past the stretches' in `times` (kAsyncTimesFirst + slot * 2),
+    // written on the async queue's own commands: on the device's one time domain, as the graphics queue's are.
+    bool async_timed[kFramesInFlight]{};
+    static constexpr std::uint32_t kAsyncTimesFirst = 2u * kTimedStretches * kFramesInFlight;
     // Buffers passes write and builds read. `address` is a multiple of kRangeAlign (a micromap's input), `offset` where
     // it lies in the buffer (a pass binds the buffer from there).
     struct OwnBuffer {
@@ -607,6 +611,24 @@ void Backend::wait() noexcept {
     }
 }
 
+std::uint32_t Backend::make_every_pass() {
+    std::uint32_t missing = 0u;
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        if (index == static_cast<unsigned>(RtShader::Probe) || (index == static_cast<unsigned>(RtShader::Omm) && (state_ == nullptr || !state_->micromaps))) {
+            continue;  // shaders_load's own layout; the micromaps' pass on a device without them
+        }
+        if (state_ == nullptr) {
+            ++missing;
+            continue;
+        }
+        state_->maker.wait();
+        if (state_->pipelines[index] == VK_NULL_HANDLE && !state_->make_pipeline(index)) {
+            ++missing;
+        }
+    }
+    return missing;
+}
+
 bool Backend::State::make_pipeline(unsigned index) {
     if (refused[index] || layout == VK_NULL_HANDLE) {
         return false;  // no layout yet is no refusal: the passes are made with it (make_pipelines)
@@ -802,7 +824,7 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
     if (context.properties().limits.timestampComputeAndGraphics == VK_TRUE) {
         VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        info.queryCount = 2u * kTimedStretches * kFramesInFlight;
+        info.queryCount = State::kAsyncTimesFirst + 2u * kFramesInFlight;
         if (vkCreateQueryPool(state->device, &info, nullptr, &state->times) != VK_SUCCESS) {
             state->times = VK_NULL_HANDLE;
         }
@@ -1599,6 +1621,40 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     return ticks[1] > ticks[0] ? ticks[1] - ticks[0] : 0u;
 }
 
+bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
+    State& s = *state_;
+    const unsigned slot = frame_slot % kFramesInFlight;
+    out = {};
+    const double ms_tick = ms_per_tick();
+    if (s.times == VK_NULL_HANDLE || !s.timed[slot][kTimedTracer] || ms_tick <= 0.0) {
+        return false;
+    }
+    std::uint64_t graphics[2]{};
+    if (vkGetQueryPoolResults(s.device, s.times, (slot * kTimedStretches + kTimedTracer) * 2u, 2u, sizeof(graphics), graphics,
+                              sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS ||
+        graphics[1] <= graphics[0]) {
+        return false;
+    }
+    // Both queues' timestamps count the device's one clock (VK_TIME_DOMAIN_DEVICE_KHR): taken from the graphics
+    // stretch's first, so the milliseconds stay small.
+    const std::uint64_t base = graphics[0];
+    const auto ms_of = [&](std::uint64_t ticks) { return static_cast<double>(static_cast<std::int64_t>(ticks - base)) * ms_tick; };
+    out.graphics_begin_ms = 0.0;
+    out.graphics_end_ms = ms_of(graphics[1]);
+    if (s.async_timed[slot]) {
+        s.async_timed[slot] = false;
+        std::uint64_t async[2]{};
+        out.async = vkGetQueryPoolResults(s.device, s.times, State::kAsyncTimesFirst + slot * 2u, 2u, sizeof(async), async,
+                                          sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
+                    async[1] > async[0];
+        if (out.async) {
+            out.async_begin_ms = ms_of(async[0]);
+            out.async_end_ms = ms_of(async[1]);
+        }
+    }
+    return true;
+}
+
 std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     // Its address a multiple of 256, as a micromap build reads its input (VUID-vkCmdBuildMicromapsEXT-pInfos-07515): the
     // memory under a buffer is aligned only to the buffer's own requirement (vkGetBufferDeviceAddress), so the buffer is
@@ -2086,6 +2142,11 @@ void* Backend::begin_async(unsigned frame_slot) {
     }
     s.async_slot = slot;
     s.async_open = true;
+    if (s.times != VK_NULL_HANDLE) {
+        const std::uint32_t at = State::kAsyncTimesFirst + slot * 2u;
+        vkCmdResetQueryPool(s.async_commands[slot], s.times, at, 2u);
+        vkCmdWriteTimestamp(s.async_commands[slot], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.times, at);
+    }
     return s.async_commands[slot];
 }
 
@@ -2096,6 +2157,9 @@ std::uint64_t Backend::end_async() {
     }
     s.async_open = false;
     VkCommandBuffer commands = s.async_commands[s.async_slot];
+    if (s.times != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.times, State::kAsyncTimesFirst + s.async_slot * 2u + 1u);
+    }
     if (vkEndCommandBuffer(commands) != VK_SUCCESS) {
         return 0u;
     }
@@ -2114,6 +2178,7 @@ std::uint64_t Backend::end_async() {
     }
     s.async_value = value;
     s.async_slot_value[s.async_slot] = value;
+    s.async_timed[s.async_slot] = s.times != VK_NULL_HANDLE;
     return value;
 }
 

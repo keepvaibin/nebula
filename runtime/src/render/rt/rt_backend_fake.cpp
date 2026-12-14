@@ -51,6 +51,13 @@ struct Backend::State {
     std::vector<std::pair<std::uint64_t, std::uint64_t>> scratch;  // (page << 48 | offset, size) since the last barrier
     std::uint64_t answers[kFramesInFlight][kSizeSlots]{};
     unsigned frame_slot = 0u;
+    // The stand-in's timestamps (fake::Log::tick_ms): each stretch's two and the async submission's, a frame slot.
+    std::uint64_t marks[kFramesInFlight][kTimedStretches][2]{};
+    bool timed[kFramesInFlight][kTimedStretches]{};
+    std::uint64_t async_marks[kFramesInFlight][2]{};
+    bool async_timed[kFramesInFlight]{};
+    unsigned async_slot = 0u;
+    [[nodiscard]] static std::uint64_t now() noexcept { return std::uint64_t{g_log.passes} * 2u + g_log.async_submits; }
     // A begin without descriptors leaves the passes none: Direct3D 12 records no pass then (rt_backend_d3d12.cpp
     // dispatch). True until the first begin, for a test that dispatches alone.
     bool descriptors = true;
@@ -96,6 +103,15 @@ bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return started(); }  // (its start makes everything at once)
 bool Backend::clear_ready() noexcept { return started(); }
 void Backend::wait() noexcept {}
+std::uint32_t Backend::make_every_pass() {
+    // Its start makes every pass at once: none is missing once started; without a start every pass of the table is
+    // (the micromaps' pass is never the fake's).
+    std::uint32_t missing = 0u;
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        missing += started() || index == static_cast<unsigned>(RtShader::Probe) || index == static_cast<unsigned>(RtShader::Omm) ? 0u : 1u;
+    }
+    return missing;
+}
 
 bool Backend::start(gpu::Device*, void*) {
     stop();
@@ -162,6 +178,7 @@ void Backend::frame(unsigned) noexcept {}
 
 void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {
     state_->recording = true;
+    g_log.commands = commands;
     state_->async_recording = state_->async_open && commands == reinterpret_cast<void*>(std::uintptr_t{0xA5C0u});
     state_->frame_slot = frame_slot % kFramesInFlight;
     state_->descriptors = descriptors != nullptr;
@@ -342,11 +359,13 @@ void Backend::alias(std::uint32_t before, std::uint32_t after) {
 
 bool Backend::async_compute() const noexcept { return state_ != nullptr && g_log.async_queue; }
 
-void* Backend::begin_async(unsigned) {
+void* Backend::begin_async(unsigned frame_slot) {
     if (!async_compute()) {
         return nullptr;
     }
     state_->async_open = true;
+    state_->async_slot = frame_slot % kFramesInFlight;
+    state_->async_marks[state_->async_slot][0] = State::now();
     return reinterpret_cast<void*>(std::uintptr_t{0xA5C0u});
 }
 
@@ -356,6 +375,8 @@ std::uint64_t Backend::end_async() {
     }
     state_->async_open = false;
     ++g_log.async_submits;
+    state_->async_marks[state_->async_slot][1] = State::now();
+    state_->async_timed[state_->async_slot] = g_log.tick_ms > 0.0;
     return ++state_->async_value;
 }
 
@@ -439,9 +460,43 @@ void Backend::read_occluders(unsigned, std::uint32_t out[2u * kOccluderBins]) co
     }
 }
 
-void Backend::time_mark(unsigned, bool) {}
-std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
-double Backend::ms_per_tick() const noexcept { return 0.0; }
+void Backend::time_mark(unsigned stretch, bool end) {
+    if (state_ == nullptr || g_log.tick_ms <= 0.0 || stretch >= kTimedStretches) {
+        return;
+    }
+    state_->marks[state_->frame_slot][stretch][end ? 1 : 0] = State::now();
+    state_->timed[state_->frame_slot][stretch] = end;
+}
+
+std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const {
+    const unsigned slot = frame_slot % kFramesInFlight;
+    if (state_ == nullptr || stretch >= kTimedStretches || !state_->timed[slot][stretch]) {
+        return 0u;
+    }
+    state_->timed[slot][stretch] = false;
+    const std::uint64_t* const at = state_->marks[slot][stretch];
+    return at[1] > at[0] ? at[1] - at[0] : 0u;
+}
+
+double Backend::ms_per_tick() const noexcept { return state_ != nullptr ? g_log.tick_ms : 0.0; }
+
+bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
+    const unsigned slot = frame_slot % kFramesInFlight;
+    out = {};
+    if (state_ == nullptr || g_log.tick_ms <= 0.0 || !state_->timed[slot][kTimedTracer]) {
+        return false;
+    }
+    const std::uint64_t* const graphics = state_->marks[slot][kTimedTracer];
+    out.graphics_begin_ms = static_cast<double>(graphics[0]) * g_log.tick_ms;
+    out.graphics_end_ms = static_cast<double>(graphics[1]) * g_log.tick_ms;
+    if (state_->async_timed[slot]) {
+        state_->async_timed[slot] = false;
+        out.async = true;
+        out.async_begin_ms = static_cast<double>(state_->async_marks[slot][0]) * g_log.tick_ms;
+        out.async_end_ms = static_cast<double>(state_->async_marks[slot][1]) * g_log.tick_ms;
+    }
+    return true;
+}
 void Backend::prepare(const PassBinds* passes, std::size_t count) {
     if (state_ != nullptr && passes != nullptr && count >= 2u) {
         ++fake::log().prepares;

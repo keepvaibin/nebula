@@ -44,6 +44,7 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
+#include "galaxy/render/rt/rt_frame_graph.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
 #include "galaxy/render/rt/rt_water_device.h"
@@ -63,6 +64,7 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -402,6 +404,16 @@ inline constexpr unsigned kRtBlueNoiseSize = 128u;
 // One instance of the frame's scene as the caller (RenderCore) knows it, all of it the frame's bookkeeping, none of it a
 // pose: `rows_at` its draw matrix's first byte in the frame's rows (RtFrameInput::mesh[8]), `key` the mesh's key in the
 // geometry (rt::Geometry::want), `id` its item (its row of the item table, below rt::kItemsMost).
+// Which of the stage's water bodies a draw is the water of (RtInstanceIn, RtSkinIn water_body): none; 1 + the body's
+// kind (water::FluidBodyKind) for a code-drawn sea of that kind (OceanBowl a bowl, OceanRing a ring, OceanSphere a
+// sphere, WaterRoad a road); kRtWaterBodyModel for a model's water material (a pool, an area's water). Where the stage's
+// water traces its displaced surface for a body (water_gpu_pass.h TracedRing) the ring instances take the item of the
+// first draw of that body's kind (a site kind's code-drawn sea; any other kind a model's water), and those draws' own
+// flat copies are met by no ray that frame (mask 0, every index kept).
+inline constexpr std::uint8_t kRtWaterBodyNone = 0u, kRtWaterBodyModel = 0xFFu;
+// A traced water ring's structure key (rt::Geometry::move_refitted): never a mesh's, a skin's or a code-drawn part's.
+inline constexpr std::uint64_t kRtWaterRingKey = std::uint64_t{1} << 62u | std::uint64_t{0x57A7Eu} << 32u;
+
 struct RtInstanceIn {
     std::uint32_t rows_at = 0u;
     std::uint64_t key = 0u;
@@ -410,6 +422,7 @@ struct RtInstanceIn {
     std::uint32_t kind = 0u;  // rt::kKind*
     rt::Faces faces = rt::Faces::Both;
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
+    std::uint8_t water_body = kRtWaterBodyNone;
 };
 
 // A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
@@ -437,6 +450,7 @@ struct RtSkinIn {
     gpu::Address attributes = 0u;
     std::uint32_t joints_at = 0u, joint_count = 0u;
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
+    std::uint8_t water_body = kRtWaterBodyNone;  // as RtInstanceIn's
 };
 
 // The key under which a draw that shows another model's material is told (RtWalk::material_told): its pipeline and
@@ -741,6 +755,9 @@ struct RtFrameInput {
     bool water = false;
     rt::RtWaterView water_view{};
     void* graphics_queue = nullptr;
+    // The renderer's commands so far sent at the async wait (rt::RtWaterFrame::submit_so_far): Direct3D 12's, so the
+    // frame's graphics work before the wait overlaps the water's async work. Empty elsewhere.
+    std::function<void*()> submit_so_far;
 };
 
 // The eye stands where it stood the frame before (eye_from_before the identity: its turn to 1e-4, its move to 1e-4 and a
@@ -797,6 +814,9 @@ struct RtFrameReport {
     std::uint32_t pose_skipped = 0u; // of the skinned draws, held: the pose pass found their palette as last posed
     std::uint32_t pose_posed = 0u;   // of them, posed by the pose pass (the rest by their draw matrices)
     std::uint32_t particles = 0u;    // particle quads in the particles' structure this frame
+    std::uint32_t water_rings = 0u;  // the water's displaced rings refitted this frame (water_gpu_pass.h TracedRing)
+    std::uint32_t water_placed = 0u; // of them, in the scene under their body's water item
+    std::uint32_t water_hidden = 0u; // the water draws whose flat copies no ray meets (their rings stand in for them)
     bool scene = false;              // the top-level structure was built
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
@@ -813,6 +833,12 @@ struct RtFrameReport {
 };
 
 struct RtPlan;
+// An image's life over a plan's schedule (rt_image_lives, below).
+struct RtImageLife {
+    RtRes res = RtRes::None;
+    std::uint32_t first = 0u, last = 0u;
+    bool shared = false;
+};
 
 // The GPU's time of the walk's passes (--diagnostics rt-pass-times): each frame's passes timed between two marks of
 // their own (rt::kTimedPassFirst + node) and the walk's whole stretch from its first pass to its last (rt::kTimedWalk),
@@ -900,6 +926,10 @@ public:
     [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
     // The pass times' window so far (--diagnostics rt-pass-times; all zero without).
     [[nodiscard]] const RtPassTimes& pass_times() const noexcept { return pass_times_; }
+    // The transient heap's packing as made last (empty heap_bytes: none, every image committed on its own).
+    [[nodiscard]] const rt::FgHeapPlan& transient_heap_plan() const noexcept { return alias_plan_; }
+    // The frames whose queues' spans went to the benchmark (bench::note_queue_spans).
+    [[nodiscard]] std::uint64_t queue_spans_told() const noexcept { return queue_spans_told_; }
     // The image `res` is made as, in this frame's parity (kNoImage: not made).
     [[nodiscard]] std::uint32_t image(RtRes res) const noexcept;
 
@@ -1182,6 +1212,7 @@ private:
     // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
     bool pose_skins(const RtFrameInput& in, RtFrameReport& report);
     void free_images(std::uint64_t frame_index) noexcept;
+    void retire_heap(std::uint64_t frame_index) noexcept;  // the transient heap and its placed images, as retired
     void release_retired(std::uint64_t frame_index) noexcept;
     bool bind_node(const RtNode& node, rt::PassBinds& binds) const;
     bool fill_noise(const RtFrameInput& in, const rt::PassBinds& common);
@@ -1195,6 +1226,23 @@ private:
     std::uint64_t water_changes_ = 0u;          // rt_fluid_stage's count the scene was loaded at
     bool water_programs_ = false;
     std::string water_told_;                  // the last refusal of the water's told (once until it changes)
+    // This frame's traced water rings (water_gpu_pass.h TracedRing): their structure key, the water-body value of the
+    // draws whose item they take (RtInstanceIn::water_body), and their translation in the world.
+    struct WaterRing {
+        std::uint64_t key = 0u;
+        std::uint8_t water_body = kRtWaterBodyNone;
+        float translation[3]{};
+    };
+    std::vector<WaterRing> water_rings_;
+    // The water draws' items by water-body value (find_water_items): which values have rings this frame, the first
+    // draw's item of each, and which values' draws no ray meets (their rings stand in for them).
+    struct WaterItems {
+        std::array<bool, 256> wanted{}, found{}, hidden{};
+        std::array<std::uint32_t, 256> id{};
+    };
+    void refit_water(RtFrameReport& report);
+    [[nodiscard]] WaterItems find_water_items(const RtFrameInput& in) const;
+    void place_water(const WaterItems& items, RtFrameReport& report);
     rt::TextureView falls_now_{};             // this frame's t8 of the clear layer: the water's falls, else in.falls
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
@@ -1204,6 +1252,19 @@ private:
     std::uint64_t skin_capacity_ = 0u;
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
+    // The transient heap: the images rt_image_lives lets share memory, placed in one heap by rt::pack_transient_heap,
+    // with the aliasing barriers due before each level (alias_at_); the lives it was packed for (a plan whose lives
+    // differ packs it again) and the packing (transient_heap_plan). Heaps retired as images are.
+    std::uint32_t alias_heap_ = rt::kNoHeap;
+    std::array<bool, kRtResCount> aliased_{};
+    struct AliasAt {
+        std::uint32_t level = 0u;
+        RtRes before = RtRes::None, after = RtRes::None;
+    };
+    std::vector<AliasAt> alias_at_;
+    std::vector<RtImageLife> alias_lives_;
+    rt::FgHeapPlan alias_plan_;
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_heaps_;  // frame, heap
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
@@ -1244,7 +1305,8 @@ private:
     // slot's last finished frame's into the window and logs a full window.
     bool timing_ = false;
     RtPassTimes pass_times_{};
-    void read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts);
+    void read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts, void* graphics_queue);
+    std::uint64_t queue_spans_told_ = 0u;  // frames whose queues' spans went to the benchmark
 };
 
 // The passes of a frame in the order they run, or none: false rt_active(), or a frame with nothing to trace. Pure, so a
@@ -1302,6 +1364,19 @@ struct RtSchedule {
     std::uint32_t levels = 0u;
 };
 [[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
+
+// The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
+// resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in
+// the walk's transient heap (rt::pack_transient_heap): not a history image, not the noise (filled once and kept), and
+// first touched this frame by a write (every read follows a write: rt_walk_tests checks the graph so). The images the
+// renderer reads after the walk (the factor, the added colour, the clear layer's colour, an outside denoiser's guides,
+// the reactive pass's reads) and the visibility buffers every later pass binds at t6 live to the frame's end (`last`
+// the schedule's level count). Empty for the reference's and the path tracer's plans: not scheduled, their images
+// are committed each on its own.
+// (RtImageLife: above RtWalk.)
+[[nodiscard]] std::vector<RtImageLife> rt_image_lives(const RtPlan& plan);
+// The renderer's and the later passes' reads past a node's own (rt_image_lives keeps them to the frame's end).
+[[nodiscard]] bool rt_res_read_after_walk(RtRes res) noexcept;
 
 // The window's line: "<width>x<height> parts 0x<parts>, mean of <n> frames: walk <ms> ms (<passes> passes in
 // <levels> levels); <node> <ms> <node> <ms> ..." with the nodes in kRtNodes' order (those timed), "" with no frame timed.

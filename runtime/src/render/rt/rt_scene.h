@@ -7,6 +7,7 @@
 
 #include "galaxy/render/rt/rt_backend.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -60,7 +61,10 @@ enum class Micromapped : std::uint8_t { None, Own, Other };
 // as Instance's, but for a one-sided draw's turn, which the pass sets from the rows' determinant (`faces`: 0 both, 1 the
 // front, 2 the back, as Faces). `from`: kPlaceFromRows, or kPlaceFromView for an instance whose vertices are already the
 // world's (a skinned draw posed by the skin pass): its transform is the camera's view, which the pass is given.
-inline constexpr std::uint32_t kPlaceFromRows = 0u, kPlaceFromView = 1u;
+// kPlaceFromViewAt: vertices in the world's space but relative to a place of their own (the water's snapped rings,
+// water_gpu_pass.h TracedRing): the transform is the camera's view by that translation, the scene's translations()
+// entry `rows_at` names (uploaded after the placed instances: rt_instances.hlsl).
+inline constexpr std::uint32_t kPlaceFromRows = 0u, kPlaceFromView = 1u, kPlaceFromViewAt = 2u;
 // PlacedInstance::marks. kPlacedMirrorView: a draw the game made for its own mirror view, under the mirror camera's
 // matrices (the console's reflection copy: the inverted Mario under Freezeflame's ice, a mirror object's double). The
 // traced ice and mirrors reflect the real model, so the copy is kept in the list (every index stays) under mask 0, which
@@ -144,6 +148,12 @@ public:
     // A skinned draw's instance: its vertices are the world's, so the pass gives it the camera's view (kPlaceFromView),
     // and a shadow's ray meets both its faces.
     void place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces, std::uint32_t kind = 0u);
+    // An instance whose vertices are the world's about `translation` (kPlaceFromViewAt): the camera's view by it.
+    void place_in_view_at(const float (&translation)[3], std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces,
+                          std::uint32_t kind = 0u);
+    // The translations of the instances placed at one (float4 each, w 0), in the order placed: uploaded right after
+    // placed(), as rt_instances.hlsl reads them.
+    [[nodiscard]] std::span<const std::array<float, 4>> translations() const noexcept { return translations_; }
     // The instance placed last is the game's mirror-view copy (kPlacedMirrorView): no ray meets it.
     void mark_mirror_view() noexcept {
         if (!placed_.empty()) {
@@ -179,6 +189,7 @@ private:
     Backend& backend_;
     std::vector<Instance> instances_;
     std::vector<PlacedInstance> placed_;
+    std::vector<std::array<float, 4>> translations_;
     std::uint32_t capacity_ = 0u;
     std::uint32_t page_ = ~0u, scratch_page_ = ~0u;
     std::uint64_t structure_bytes_ = 0u, scratch_bytes_ = 0u;

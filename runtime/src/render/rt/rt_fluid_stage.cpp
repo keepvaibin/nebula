@@ -3,7 +3,9 @@
 
 #include "galaxy/render/water/water_gpu_pass.h"
 
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace galaxy::render::rt {
@@ -15,6 +17,50 @@ struct FluidStage {
     RtPakRead read;
     std::string name;
     std::uint64_t changes = 0u;
+    // The preload: the worker reads the pak of change `changes` and leaves it as `ready_bytes` for `ready_change`.
+    std::thread worker;
+    std::condition_variable wake;     // the worker's: a change to read, or the end
+    std::condition_variable settled;  // rt_fluid_preload_settle's: the worker has caught up
+    bool stopping = false;
+    std::uint64_t ready_change = 0u;  // the change whose pak ready_bytes holds (0: none read yet)
+    std::vector<std::byte> ready_bytes;
+    bool handed = false;              // ready_bytes went to the render thread: no second hand-over of the same change
+    std::uint64_t preloads = 0u;
+
+    ~FluidStage() {
+        {
+            const std::lock_guard<std::mutex> hold(lock);
+            stopping = true;
+        }
+        wake.notify_all();
+        if (worker.joinable()) {
+            worker.join();  // a read under way finishes; none is begun after
+        }
+    }
+
+    // The worker: each change not yet read is read with the lock let go (the game's thread notes on, the render thread
+    // asks on); a read that a later change overtook is dropped, never handed out.
+    void run() {
+        std::unique_lock<std::mutex> held(lock);
+        for (;;) {
+            wake.wait(held, [&] { return stopping || ready_change != changes; });
+            if (stopping) {
+                return;
+            }
+            const std::uint64_t change = changes;
+            const std::string stage = name;
+            held.unlock();
+            std::vector<std::byte> bytes = rt_fluid_pak(stage);
+            held.lock();
+            ++preloads;
+            if (change == changes) {
+                ready_change = change;
+                ready_bytes = std::move(bytes);
+                handed = false;
+                settled.notify_all();
+            }
+        }
+    }
 };
 
 FluidStage& fluid_stage() {
@@ -44,6 +90,14 @@ void note_rt_fluid_stage(const char* name) noexcept {
         s.name.clear();  // out of memory: no stage (no water), never a thrown note on the game's thread
     }
     ++s.changes;
+    if (!s.worker.joinable()) {
+        try {
+            s.worker = std::thread([&s] { s.run(); });
+        } catch (...) {
+            return;  // no thread: rt_fluid_pak_ready stays false and the stage keeps no water, never a throw here
+        }
+    }
+    s.wake.notify_all();
 }
 #endif
 
@@ -70,6 +124,37 @@ std::vector<std::byte> rt_fluid_pak(std::string_view stage) {
         out.clear();
     }
     return out;
+}
+
+bool rt_fluid_pak_ready(std::uint64_t change, std::vector<std::byte>& out) {
+    FluidStage& s = fluid_stage();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    if (change == 0u && s.changes == 0u) {
+        out.clear();
+        return true;  // never a stage told: no water, nothing to read
+    }
+    if (s.ready_change != change || change != s.changes || s.handed) {
+        return false;
+    }
+    out = std::move(s.ready_bytes);
+    s.ready_bytes.clear();
+    s.handed = true;
+    return true;
+}
+
+void rt_fluid_preload_settle() {
+    FluidStage& s = fluid_stage();
+    std::unique_lock<std::mutex> held(s.lock);
+    if (!s.worker.joinable()) {
+        return;
+    }
+    s.settled.wait(held, [&] { return s.ready_change == s.changes; });
+}
+
+std::uint64_t rt_fluid_preloads() {
+    FluidStage& s = fluid_stage();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    return s.preloads;
 }
 
 }  // namespace galaxy::render::rt

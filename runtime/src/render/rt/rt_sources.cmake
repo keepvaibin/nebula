@@ -3,12 +3,102 @@
 # every renderer target exists). Direct3D 11 and Android get nothing from here: rt_active() is false there at compile
 # time (galaxy/render/rt/rt_active.h) and no RT source is built into those renderers.
 #
-# The tracer's shader bytes are not made here. A build that has them (the shader lane's rule) sets
-# GALAXY_RT_SHADER_DIR_DXIL and/or GALAXY_RT_SHADER_DIR_SPIRV to the folder holding rt_shaders_dxil.h / rt_shaders_spirv.h;
-# without them rt_shaders.cpp holds no bytes, shaders_load() logs and returns false, and nothing else changes.
+# The tracer's shader bytes are made here, at build (tools/dev/compile_rt_shaders.py, every shader under -WX): the
+# DXIL by the dxc that compiles the programs (GALAXY_DXC), the SPIR-V by a dxc with SPIR-V code generation
+# (galaxy_rt_spirv_dxc below). A build that names a folder of its own (GALAXY_RT_SHADER_DIR_DXIL / _SPIRV, holding
+# rt_shaders_dxil.h / rt_shaders_spirv.h) uses that instead. Without the bytes rt_shaders.cpp holds none and no back end
+# starts: the Vulkan renderer once shipped so, every pass refused on the device while its test passed, so a Vulkan build
+# with no SPIR-V compiler now warns at configure and galaxy_rt_vk_context_tests fails on any ray-tracing device.
 
 set(galaxy_rt_dir "${CMAKE_CURRENT_LIST_DIR}")
 set(galaxy_rt_render_dir "${galaxy_rt_dir}/..")
+
+# The dxc that writes SPIR-V: GALAXY_DXC_SPIRV when given; on a Windows host the pinned release's (checked by
+# SHA-256, as cmake/vulkan_deps.cmake pins its archives); elsewhere one on the PATH or in the Vulkan SDK. Each is kept
+# only when it compiles a compute shader to SPIR-V (the Windows SDK's dxc has no SPIR-V code generation).
+function(galaxy_rt_dxc_writes_spirv dxc out_var)
+    set(probe_dir "${CMAKE_BINARY_DIR}/generated/rt_shaders/probe")
+    file(MAKE_DIRECTORY "${probe_dir}")
+    file(WRITE "${probe_dir}/probe.hlsl" "RWByteAddressBuffer o : register(u0);\n[numthreads(1, 1, 1)] void main() { o.Store(0, 1u); }\n")
+    execute_process(COMMAND "${dxc}" -T cs_6_6 -E main -spirv -fspv-target-env=vulkan1.2 -Fo "${probe_dir}/probe.spv"
+                            "${probe_dir}/probe.hlsl"
+                    RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
+    if(result EQUAL 0 AND EXISTS "${probe_dir}/probe.spv")
+        set(${out_var} TRUE PARENT_SCOPE)
+    else()
+        set(${out_var} FALSE PARENT_SCOPE)
+    endif()
+    file(REMOVE "${probe_dir}/probe.spv")
+endfunction()
+
+set(galaxy_rt_spirv_dxc "")
+if(TARGET galaxy_render_vk AND NOT GALAXY_RT_SHADER_DIR_SPIRV)
+    set(GALAXY_DXC_SPIRV "" CACHE FILEPATH "A dxc with SPIR-V code generation, for the tracer's Vulkan shaders")
+    set(galaxy_rt_spirv_candidates "")
+    if(GALAXY_DXC_SPIRV)
+        list(APPEND galaxy_rt_spirv_candidates "${GALAXY_DXC_SPIRV}")
+    elseif(CMAKE_HOST_WIN32)
+        include(FetchContent)
+        FetchContent_Declare(nebula_dxc
+            URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip
+            URL_HASH SHA256=ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR "nebula-no-cmake")
+        FetchContent_MakeAvailable(nebula_dxc)
+        if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+            list(APPEND galaxy_rt_spirv_candidates "${nebula_dxc_SOURCE_DIR}/bin/arm64/dxc.exe")
+        else()
+            list(APPEND galaxy_rt_spirv_candidates "${nebula_dxc_SOURCE_DIR}/bin/x64/dxc.exe")
+        endif()
+    else()
+        find_program(galaxy_rt_path_dxc NAMES dxc dxc-3 HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin")
+        if(galaxy_rt_path_dxc)
+            list(APPEND galaxy_rt_spirv_candidates "${galaxy_rt_path_dxc}")
+        endif()
+    endif()
+    foreach(candidate IN LISTS galaxy_rt_spirv_candidates)
+        if(NOT galaxy_rt_spirv_dxc AND EXISTS "${candidate}")
+            galaxy_rt_dxc_writes_spirv("${candidate}" galaxy_rt_candidate_writes)
+            if(galaxy_rt_candidate_writes)
+                set(galaxy_rt_spirv_dxc "${candidate}")
+            endif()
+        endif()
+    endforeach()
+    if(NOT galaxy_rt_spirv_dxc)
+        message(WARNING "No dxc with SPIR-V code generation (GALAXY_DXC_SPIRV): the Vulkan renderer holds no tracer shaders, "
+                        "ray tracing will not start on Vulkan and galaxy_rt_vk_context_tests fails on a ray-tracing device")
+    endif()
+endif()
+
+# One header per output, remade when a shader, the shared bindings or the compiler script changes.
+set(galaxy_rt_generated "${CMAKE_BINARY_DIR}/generated/rt_shaders")
+file(GLOB galaxy_rt_shader_inputs CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/rt/*.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/rt/*.hlsli"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/rt/shaders.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/water/*.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/water/*.hlsli"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/pbr/*.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/pbr/*.hlsli")
+list(APPEND galaxy_rt_shader_inputs "${galaxy_rt_dir}/rt_bindings.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/compile_rt_shaders.py")
+function(galaxy_rt_shader_header output dxc)
+    file(MAKE_DIRECTORY "${galaxy_rt_generated}")
+    add_custom_command(OUTPUT "${galaxy_rt_generated}/rt_shaders_${output}.h"
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/compile_rt_shaders.py" ${output} "${dxc}"
+                "${galaxy_rt_generated}/rt_shaders_${output}.h"
+        DEPENDS ${galaxy_rt_shader_inputs}
+        COMMENT "The tracer's ${output} shaders (compile_rt_shaders.py)"
+        VERBATIM)
+    add_custom_target(galaxy_rt_shaders_${output} DEPENDS "${galaxy_rt_generated}/rt_shaders_${output}.h")
+endfunction()
+set(galaxy_rt_made_dxil FALSE)
+set(galaxy_rt_made_spirv FALSE)
+if(TARGET galaxy_render AND NOT GALAXY_RT_SHADER_DIR_DXIL AND GALAXY_DXC)
+    galaxy_rt_shader_header(dxil "${GALAXY_DXC}")
+    set(GALAXY_RT_SHADER_DIR_DXIL "${galaxy_rt_generated}")
+    set(galaxy_rt_made_dxil TRUE)
+endif()
+if(TARGET galaxy_render_vk AND NOT GALAXY_RT_SHADER_DIR_SPIRV AND galaxy_rt_spirv_dxc)
+    galaxy_rt_shader_header(spirv "${galaxy_rt_spirv_dxc}")
+    set(GALAXY_RT_SHADER_DIR_SPIRV "${galaxy_rt_generated}")
+    set(galaxy_rt_made_spirv TRUE)
+endif()
 
 # What every API's build has: the capability record, the gate, the denoiser choice, the shader table, the scene and its
 # geometry. The backends (rt_backend.h) follow per API.
@@ -39,6 +129,9 @@ if(TARGET galaxy_render)
     if(GALAXY_RT_SHADER_DIR_DXIL)
         target_include_directories(galaxy_render PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
         target_compile_definitions(galaxy_render PRIVATE GALAXY_RT_DXIL=1)
+        if(galaxy_rt_made_dxil)
+            add_dependencies(galaxy_render galaxy_rt_shaders_dxil)
+        endif()
     endif()
 endif()
 
@@ -51,6 +144,9 @@ if(TARGET galaxy_render_vk)
     if(GALAXY_RT_SHADER_DIR_SPIRV)
         target_include_directories(galaxy_render_vk PRIVATE "${GALAXY_RT_SHADER_DIR_SPIRV}")
         target_compile_definitions(galaxy_render_vk PRIVATE GALAXY_RT_SPIRV=1)
+        if(galaxy_rt_made_spirv)
+            add_dependencies(galaxy_render_vk galaxy_rt_shaders_spirv)
+        endif()
     endif()
 endif()
 
@@ -63,6 +159,9 @@ galaxy_test(galaxy_rt_caps_tests SOURCES "${galaxy_rt_dir}/rt_caps_tests.cpp" "$
 if(GALAXY_RT_SHADER_DIR_DXIL)
     target_include_directories(galaxy_rt_caps_tests PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
     target_compile_definitions(galaxy_rt_caps_tests PRIVATE GALAXY_RT_DXIL=1)
+    if(galaxy_rt_made_dxil)
+        add_dependencies(galaxy_rt_caps_tests galaxy_rt_shaders_dxil)
+    endif()
 endif()
 galaxy_test(galaxy_rt_geometry_tests SOURCES "${galaxy_rt_dir}/rt_geometry_tests.cpp" "${galaxy_rt_dir}/rt_geometry.cpp"
     "${galaxy_rt_dir}/rt_omm_upload.cpp" "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp" "${galaxy_rt_render_dir}/affine.cpp"
@@ -109,7 +208,7 @@ galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_t
     "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_omm_upload.cpp" "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp"
     "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp" "${galaxy_rt_dir}/rt_program.cpp" "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp"
     "${galaxy_rt_dir}/rt_shaders.cpp" "${galaxy_rt_dir}/rt_water_device.cpp" "${galaxy_rt_dir}/rt_water_scene.cpp"
-    "${galaxy_rt_dir}/rt_fluid_stage.cpp" LIBS galaxy_water)
+    "${galaxy_rt_dir}/rt_fluid_stage.cpp" "${galaxy_rt_dir}/rt_frame_graph.cpp" LIBS galaxy_water)
 # The pak's surfaces and suns on the importer's golden section.
 galaxy_test(galaxy_rt_records_tests SOURCES "${galaxy_rt_render_dir}/core/rt_records_tests.cpp" "${galaxy_rt_render_dir}/core/rt_records.cpp"
     "${galaxy_rt_render_dir}/core/rt_stages.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")

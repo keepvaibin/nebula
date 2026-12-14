@@ -290,6 +290,19 @@ bool rt_sea_block(std::uint32_t shader, const float (*rows)[4], std::uint32_t co
     return true;
 }
 
+// A renderer that can send its frame's commands so far in the middle of a frame (Direct3D 12's rt_commands_submit:
+// RtFrameInput::submit_so_far), and that send.
+template <typename R>
+constexpr bool kRtSubmitsSoFar = requires(R& r) { r.rt_commands_submit(); };
+template <typename R>
+void* rt_submit_so_far(R& renderer) {
+    if constexpr (kRtSubmitsSoFar<R>) {
+        return renderer.rt_commands_submit();
+    } else {
+        return nullptr;
+    }
+}
+
 bool rt_site_water(std::uint64_t vertex_program) noexcept {
     if ((vertex_program & NEBULA_PROGRAM_SITE) == 0u) {
         return false;
@@ -297,6 +310,18 @@ bool rt_site_water(std::uint64_t vertex_program) noexcept {
     const std::uint32_t shader = rt_site_shader(vertex_program);
     return shader == NEBULA_SHADER_OCEAN_BOWL || shader == NEBULA_SHADER_OCEAN_SPHERE || shader == NEBULA_SHADER_OCEAN_RING ||
            shader == NEBULA_SHADER_WATER_ROAD || shader == NEBULA_SHADER_WHIRLPOOL || shader == NEBULA_SHADER_OCEAN_RING_PIPE_INSIDE;
+}
+// The stage's water body a code-drawn sea is the water of (core/rt_walk.h RtSkinIn::water_body): 1 + its kind, by its
+// shader; none for the rest (a whirlpool, a pipe's inside: no body of the water's rings).
+std::uint8_t rt_site_water_body(std::uint32_t site_shader) noexcept {
+    const auto body = [](water::FluidBodyKind kind) { return static_cast<std::uint8_t>(1u + static_cast<unsigned>(kind)); };
+    switch (site_shader) {
+    case NEBULA_SHADER_OCEAN_BOWL: return body(water::FluidBodyKind::Bowl);
+    case NEBULA_SHADER_OCEAN_RING: return body(water::FluidBodyKind::Ring);
+    case NEBULA_SHADER_OCEAN_SPHERE: return body(water::FluidBodyKind::Sphere);
+    case NEBULA_SHADER_WATER_ROAD: return body(water::FluidBodyKind::Road);
+    default: return core::kRtWaterBodyNone;
+    }
 }
 // A big bubble (BigBubbleDrawer, NEBULA_SHADER_BIG_BUBBLE): the clear layer's as code-drawn water is, a thin film of
 // water's index (rt_clear.hlsl kOpticFilm: glass of index 1.33, thickness 0): word 11 glass, roughness 0.015 (4 of
@@ -1462,6 +1487,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // Not in the references: their many samples of one frame would step the simulation each time.
         in.water = !in.reference && !in.paths;
         in.graphics_queue = commands.queue;
+        // The renderers that can send the frame's commands so far in the middle of a frame (Direct3D 12's
+        // rt_commands_submit) do so at the water's async wait: the frame's graphics work before the wait then runs beside
+        // the async work. One without it sends the frame whole at its end, behind the wait.
+        if constexpr (kRtSubmitsSoFar<Renderer>) {
+            if (in.water) {
+                in.submit_so_far = [this]() -> void* { return rt_submit_so_far(renderer_); };
+            }
+        }
         if (in.water) {
             rt::RtWaterView& w = in.water_view;
             const core::ViewProjection& projection = walk_view_projections_[pass.scene_view];
@@ -4250,6 +4283,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.one_matrix = true;
                 skin.id = id;
                 skin.mask = site_clear ? rt::kMaskBlended : site_prop ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskSolid;
+                skin.water_body = site_water ? rt_site_water_body(site_shader) : core::kRtWaterBodyNone;
                 skin.kind = site_prop && (words[1] & kRtItemAlphaTested) != 0u ? rt::kKindCutout : 0u;
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
@@ -5123,6 +5157,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // Water, falling water and glass of the second layer are an interface a ray meets from either side (the
             // camera under the sea, a glass shell's far wall): both faces, their back-face twins left out (RtLook::twin).
             instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
+            // A model's water (not falling water: no ring body is a fall) gives a pool's or an area's traced rings their
+            // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body).
+            instance.water_body = second && look_class == kRtClassWater ? core::kRtWaterBodyModel : core::kRtWaterBodyNone;
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow

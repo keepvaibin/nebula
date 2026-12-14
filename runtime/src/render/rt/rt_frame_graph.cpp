@@ -376,28 +376,16 @@ std::uint32_t memory_before(const std::vector<FgPlacement>& placed, const FgPlac
 
 }  // namespace
 
-FgHeapPlan plan_transient_heap(const FgTimeline& t, std::uint32_t width, std::uint32_t height, const FgFootprintOf& footprint,
-                               const FgFaults& faults) {
+FgHeapPlan pack_transient_heap(std::vector<FgPlacement> transients, std::vector<FgPlacement> own, const FgFaults& faults) {
     FgHeapPlan plan;
-    const std::vector<FgImage>& images = fg_images();
-    std::vector<FgPlacement> transients;
-    for (std::uint32_t i = 0; i < images.size(); ++i) {
-        const FgImage& image = images[i];
-        if (!image_in(image, t.denoiser)) {
-            continue;
-        }
-        std::uint32_t w = 0u, h = 0u, d = 1u;
-        fg_image_extent(image, width, height, w, h, d);
-        const FgFootprint size = footprint(image.format, w, h, d);
-        FgPlacement p{i, step_of(t, image.first), step_of(t, image.last), 0u, size.bytes, size.alignment};
-        plan.committed_bytes += align_up(size.bytes, size.alignment);
-        if (image.history) {
-            plan.own.push_back(p);
-            plan.own_bytes += align_up(size.bytes, size.alignment);
-        } else {
-            transients.push_back(p);
-        }
+    for (const FgPlacement& p : transients) {
+        plan.committed_bytes += align_up(p.bytes, p.alignment);
     }
+    for (const FgPlacement& p : own) {
+        plan.committed_bytes += align_up(p.bytes, p.alignment);
+        plan.own_bytes += align_up(p.bytes, p.alignment);
+    }
+    plan.own = std::move(own);
     // Largest first; each at the lowest aligned offset clear of every placed image whose life meets its own.
     std::stable_sort(transients.begin(), transients.end(), [](const FgPlacement& a, const FgPlacement& b) { return a.bytes > b.bytes; });
     for (FgPlacement& p : transients) {
@@ -429,7 +417,8 @@ FgHeapPlan plan_transient_heap(const FgTimeline& t, std::uint32_t width, std::ui
             }
         }
     }
-    // An aliasing barrier before each image's first step wherever its memory was another's.
+    // An aliasing barrier before each image's first step wherever its memory was another's (this frame's, or at the
+    // frame's start the previous frame's last holder: memory_before).
     for (const FgPlacement& p : plan.placed) {
         const std::uint32_t before = memory_before(plan.placed, p);
         if (before != ~0u) {
@@ -441,6 +430,52 @@ FgHeapPlan plan_transient_heap(const FgTimeline& t, std::uint32_t width, std::ui
         plan.barriers.erase(plan.barriers.begin());
     }
     return plan;
+}
+
+std::vector<std::string> validate_packing(const FgHeapPlan& plan) {
+    std::vector<std::string> why;
+    const auto say = [&](std::string reason) { why.push_back(std::move(reason)); };
+    for (std::size_t a = 0; a < plan.placed.size(); ++a) {
+        const FgPlacement& p = plan.placed[a];
+        if (p.alignment == 0u || p.offset % p.alignment != 0u || p.offset + p.bytes > plan.heap_bytes) {
+            say("image " + std::to_string(p.image) + " is not aligned or not inside the heap");
+        }
+        bool shared = false, barrier = false;
+        for (std::size_t b = 0; b < plan.placed.size(); ++b) {
+            if (a == b || !bytes_meet(p, plan.placed[b])) {
+                continue;
+            }
+            shared = true;
+            if (b > a && lives_meet(p, plan.placed[b])) {
+                say("images " + std::to_string(p.image) + " and " + std::to_string(plan.placed[b].image) + " share memory while both live");
+            }
+        }
+        for (const FgAliasBarrier& x : plan.barriers) {
+            barrier = barrier || (x.after == p.image && x.step == p.first);
+        }
+        if (shared && !barrier) {
+            say("image " + std::to_string(p.image) + " takes memory another image held with no aliasing barrier before its first step");
+        }
+    }
+    return why;
+}
+
+FgHeapPlan plan_transient_heap(const FgTimeline& t, std::uint32_t width, std::uint32_t height, const FgFootprintOf& footprint,
+                               const FgFaults& faults) {
+    const std::vector<FgImage>& images = fg_images();
+    std::vector<FgPlacement> transients, own;
+    for (std::uint32_t i = 0; i < images.size(); ++i) {
+        const FgImage& image = images[i];
+        if (!image_in(image, t.denoiser)) {
+            continue;
+        }
+        std::uint32_t w = 0u, h = 0u, d = 1u;
+        fg_image_extent(image, width, height, w, h, d);
+        const FgFootprint size = footprint(image.format, w, h, d);
+        const FgPlacement p{i, step_of(t, image.first), step_of(t, image.last), 0u, size.bytes, size.alignment};
+        (image.history ? own : transients).push_back(p);
+    }
+    return pack_transient_heap(std::move(transients), std::move(own), faults);
 }
 
 std::vector<std::string> validate_heap_plan(const FgHeapPlan& plan, const FgTimeline& t, std::uint32_t width, std::uint32_t height,

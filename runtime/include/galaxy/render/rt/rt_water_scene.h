@@ -89,6 +89,14 @@ public:
     [[nodiscard]] const water::WaterGpuPass& pass() const noexcept { return pass_; }
     [[nodiscard]] const water::WaterComputePlan& last_plan() const noexcept { return plan_; }
 
+    // A body's kind (none past the stage's bodies, or without a stage).
+    [[nodiscard]] std::optional<water::FluidBodyKind> body_kind(std::uint32_t body) const noexcept {
+        return body < descs_.size() ? std::optional<water::FluidBodyKind>(descs_[body].kind) : std::nullopt;
+    }
+    // The shoreline a clipmap body's surface ends at (Boundary::shore; null where its stage gives it no bed).
+    [[nodiscard]] const water::Boundary* boundary(std::uint32_t body) const noexcept {
+        return body < bodies_.size() && bodies_[body].clipmap ? &bodies_[body].boundary : nullptr;
+    }
     // How many meshes the last record rebuilt (rings, spheres, channels): unchanged ones are kept.
     [[nodiscard]] std::uint32_t rebuilt() const noexcept { return rebuilt_; }
 
@@ -114,6 +122,9 @@ private:
     water::WaterGpuPass pass_;
     std::unique_ptr<water::WaterPlanner> planner_;
     std::vector<Body> bodies_;
+    // Each body's bed (Fluid.nfld's depth field, WaterStageData::field_of) in its surface frame, width 0 where it has
+    // none: the descs' `depth` and so each clipmap Boundary's shoreline point here (sized once a stage, never moved).
+    std::vector<water::DepthField> beds_;
     std::vector<water::FluidBodyDesc> descs_;
     std::vector<water::WaterComputeBody> compute_;
     std::vector<water::WaterBodyGeometry> geometry_;
