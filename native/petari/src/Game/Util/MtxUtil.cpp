@@ -289,11 +289,16 @@ namespace MR {
         flattenMtx(pMtx, pMtx, rNormal);
     }
 
+    // The turn from A to B at `blend` on the sphere (A1.3): an even rate of turn and a unit quaternion at every blend.
+    // The console lerped the quaternions (C_QUATLerp): the turn ran slow at the ends and fast in the middle (a
+    // 170-degree blend is 36 degrees in at a quarter, not 42.5), so Mario's base-matrix blends and his look's homing wobbled in
+    // angular speed; and its unnormalised quaternion, fed back into the next blend as Mario's homing look is, weighed
+    // short against the next.
     void blendMtxRotate(MtxPtr pMtxA, MtxPtr pMtxB, f32 blend, MtxPtr pDst) {
         Quaternion quatA, quatB, quatR;
         NebulaQuatFromMtx(&quatA, pMtxA);
         NebulaQuatFromMtx(&quatB, pMtxB);
-        NebulaQuatLerp(&quatA, &quatB, blend, &quatR);
+        NebulaQuatSlerp(&quatA, &quatB, &quatR, blend);
         NebulaMtxQuat(pDst, &quatR);
     }
 

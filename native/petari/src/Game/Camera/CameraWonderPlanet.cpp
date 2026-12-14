@@ -7,6 +7,7 @@
 #include "Game/Util/ActorMovementUtil.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace {
@@ -82,9 +83,13 @@ CameraTargetObj* CameraWonderPlanet::calc() {
     Vec3f watchFront = watchPos - pos;
     MR::normalize(&watchFront);
 
-    Quat4f frontRot;
-    frontRot.setRotate(front, watchFront);
-    frontRot.transform(up);
+    // The up carried along the view's turn (the shortest turn from front to watchFront), squared to the new view and at
+    // unit length each step (A1.6): carried alone, it drifted off square and off unit a little every step.
+    Vec3f side;
+    Vec3f carried;
+    if (NebulaCameraFrame::carriedAxes(&watchFront.x, &front.x, &up.x, &side.x, &carried.x)) {
+        up = carried;
+    }
 
     Vec3f offset = pos - watchPos;
     f32 dist = offset.length();

@@ -201,72 +201,87 @@ inline constexpr float kDqsRigidTolerance = 1e-3f;
 // quaternions; false when it is not rigid or of mixed handedness: `out` is then the linear blend sum w_k M_k (the weights
 // as given, as the console's envelopes sum them). Weights at or below 0 take no part. No joint with weight: false, `out`
 // zero.
-[[nodiscard]] inline bool dqs_blend(const float* const* joints, const float* weights, unsigned n, float* out) noexcept {
-    for (unsigned i = 0; i < 12u; ++i) out[i] = 0.0f;
-    bool any = false;
-    bool rigid = true;
-    bool mirrored = false;
-    float total = 0.0f;
-    float scale = 0.0f;
-    DualQuat sum{Quat{0.0f, 0.0f, 0.0f, 0.0f}, Quat{0.0f, 0.0f, 0.0f, 0.0f}};
-    Quat first{};
-    for (unsigned k = 0; k < n; ++k) {
-        const float w = weights[k];
+// The blend one joint at a time, for a sum of any length in its own order (compose_rows.hlsl and compose_reference.cpp
+// weigh an envelope's joints in the envelope's order; dqs_blend weighs a vertex's four): the linear sum and the dual
+// quaternions side by side, the dual quaternions' answer where the set stayed rigid and of one handedness.
+class DqsAccumulator {
+public:
+    void add(const float* joint, float w) noexcept {
         if (!(w > 0.0f)) {
-            continue;
+            return;
         }
-        for (unsigned i = 0; i < 12u; ++i) out[i] += w * joints[k][i];
-        if (!rigid) {
-            continue;
+        for (unsigned i = 0; i < 12u; ++i) linear_[i] += w * joint[i];
+        if (!rigid_) {
+            return;
         }
-        const DqsJoint j = dqs_joint(joints[k]);
-        if (!j.rigid || (any && j.mirrored != mirrored)) {
-            rigid = false;
-            continue;
+        const DqsJoint j = dqs_joint(joint);
+        if (!j.rigid || (any_ && j.mirrored != mirrored_)) {
+            rigid_ = false;
+            return;
         }
         DualQuat dq = j.dq;
-        if (!any) {
-            first = dq.real;
-            mirrored = j.mirrored;
-        } else if (quat_dot(first, dq.real) < 0.0f) {
+        if (!any_) {
+            first_ = dq.real;
+            mirrored_ = j.mirrored;
+        } else if (quat_dot(first_, dq.real) < 0.0f) {
             dq.real = Quat{-dq.real.x, -dq.real.y, -dq.real.z, -dq.real.w};
             dq.dual = Quat{-dq.dual.x, -dq.dual.y, -dq.dual.z, -dq.dual.w};
         }
-        any = true;
-        total += w;
-        scale += w * j.scale;
-        sum.real = Quat{sum.real.x + w * dq.real.x, sum.real.y + w * dq.real.y, sum.real.z + w * dq.real.z,
-                        sum.real.w + w * dq.real.w};
-        sum.dual = Quat{sum.dual.x + w * dq.dual.x, sum.dual.y + w * dq.dual.y, sum.dual.z + w * dq.dual.z,
-                        sum.dual.w + w * dq.dual.w};
+        any_ = true;
+        total_ += w;
+        scale_ += w * j.scale;
+        real_ = Quat{real_.x + w * dq.real.x, real_.y + w * dq.real.y, real_.z + w * dq.real.z, real_.w + w * dq.real.w};
+        dual_ = Quat{dual_.x + w * dq.dual.x, dual_.y + w * dq.dual.y, dual_.z + w * dq.dual.z, dual_.w + w * dq.dual.w};
     }
-    if (!any || !rigid) {
-        return false;
+
+    // The blend in `out` (3x4): true for the dual quaternions', false for the linear sum (not rigid, mixed handedness or
+    // no joint with weight: then zero).
+    [[nodiscard]] bool result(float* out) const noexcept {
+        for (unsigned i = 0; i < 12u; ++i) out[i] = linear_[i];
+        if (!any_ || !rigid_) {
+            return false;
+        }
+        const float len = std::sqrt(quat_dot(real_, real_));
+        if (!(len > 1e-30f)) {
+            return false;
+        }
+        const Quat real{real_.x / len, real_.y / len, real_.z / len, real_.w / len};
+        const Quat dual{dual_.x / len, dual_.y / len, dual_.z / len, dual_.w / len};
+        // t = 2 dual real*: the part of dual along real only reaches the scalar, so the translation needs no correction.
+        const Quat t = quat_multiply(dual, quat_conjugate(real));
+        float r[3][3];
+        rotation_from_quat(real, r);
+        // The scales on a line by the weights as given (sum w_k s_k), as the linear blend applies them: a set whose weights
+        // sum to 1 keeps its scale; the console's envelopes always do.
+        const float flip = mirrored_ ? -1.0f : 1.0f;
+        for (unsigned row = 0; row < 3u; ++row) {
+            out[row * 4u + 0u] = r[row][0] * scale_ * flip;
+            out[row * 4u + 1u] = r[row][1] * scale_;
+            out[row * 4u + 2u] = r[row][2] * scale_;
+        }
+        // Weights that do not sum to 1 scale the translation as the linear blend does.
+        out[3] = 2.0f * t.x * total_;
+        out[7] = 2.0f * t.y * total_;
+        out[11] = 2.0f * t.z * total_;
+        return true;
     }
-    const float len = std::sqrt(quat_dot(sum.real, sum.real));
-    if (!(len > 1e-30f)) {
-        return false;
-    }
-    const Quat real{sum.real.x / len, sum.real.y / len, sum.real.z / len, sum.real.w / len};
-    const Quat dual{sum.dual.x / len, sum.dual.y / len, sum.dual.z / len, sum.dual.w / len};
-    // t = 2 dual real*: the part of dual along real only reaches the scalar, so the translation needs no correction.
-    const Quat t = quat_multiply(dual, quat_conjugate(real));
-    float r[3][3];
-    rotation_from_quat(real, r);
-    // The scales on a line by the weights as given (sum w_k s_k), as the linear blend applies them: a set whose weights
-    // sum to 1 keeps its scale; the console's envelopes always do.
-    const float s = scale;
-    const float flip = mirrored ? -1.0f : 1.0f;
-    for (unsigned row = 0; row < 3u; ++row) {
-        out[row * 4u + 0u] = r[row][0] * s * flip;
-        out[row * 4u + 1u] = r[row][1] * s;
-        out[row * 4u + 2u] = r[row][2] * s;
-    }
-    // Weights that do not sum to 1 scale the translation as the linear blend does.
-    out[3] = 2.0f * t.x * total;
-    out[7] = 2.0f * t.y * total;
-    out[11] = 2.0f * t.z * total;
-    return true;
+
+private:
+    float linear_[12]{};
+    Quat real_{0.0f, 0.0f, 0.0f, 0.0f};
+    Quat dual_{0.0f, 0.0f, 0.0f, 0.0f};
+    Quat first_{};
+    float total_ = 0.0f;
+    float scale_ = 0.0f;
+    bool any_ = false;
+    bool rigid_ = true;
+    bool mirrored_ = false;
+};
+
+[[nodiscard]] inline bool dqs_blend(const float* const* joints, const float* weights, unsigned n, float* out) noexcept {
+    DqsAccumulator sum;
+    for (unsigned k = 0; k < n; ++k) sum.add(joints[k], weights[k]);
+    return sum.result(out);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
