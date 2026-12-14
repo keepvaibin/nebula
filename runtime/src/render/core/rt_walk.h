@@ -56,6 +56,9 @@
 #include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
 
+#include <nebula_frame_list.h>
+#include <nebula_game_api.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -605,6 +608,99 @@ enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
     }
     return metal_byte != 0u || framed ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
 }
+
+// A raster draw while the tracer draws (RenderCore::rt_review_hidden), by what the game draws it for:
+//   MirrorView:    the game's own picture of the world from its mirror camera (GameScene::drawMirror: the mirror
+//                  layer's draws into the "Indirect" capture, any draw under the mirror camera, a mirror object). The
+//                  traced surfaces reflect the world itself and every material that read the capture is the tracer's
+//                  (RtLook::hidden: Freezeflame's FaceMat, RTAAA-022), so the whole second scene was drawn for nothing.
+//                  Only where the clear layer is traced (`clear_traced`): with it off (the setting, the reference) a
+//                  silvered sheet of the clear class (Freezeflame's lake, BackFaceMat) is the raster's and reads the
+//                  capture again.
+//   ShadowCapture: a game shadow's draw into a texture target (CollisionShadow::drawAndCaptureTex: the player's
+//                  silhouette from the sun into his shadow texture, and its circle's fade). Its readers are the alpha
+//                  shadow (a game shadow, left out) and TrampleStar's darkening (trample_star.hlsl: 1 - the texture):
+//                  the target, cleared and never drawn, is 0, so the star is not darkened a second time under the
+//                  traced shadow.
+//   GameShadow:    a game shadow drawn into the scene, but its fill (the phase that darkens where the player's mark
+//                  stands behind a surface, L-SIL): the traced sun and lamps cast every caster's shadow.
+//   WallShade:     the player's wall shade (MarioActor::drawWallShade: the mask texture's fan behind the wall he
+//                  stands at, NEBULA_SHADER_TEX_VERTEX_ALPHA, drawn only where the wall is nearer, depth GREATER and
+//                  unwritten): the traced wall's own light darkens the wall about him.
+//   None:          any other draw.
+enum class RtStandsFor : unsigned { None, MirrorView, ShadowCapture, GameShadow, WallShade };
+struct RtRasterDraw {
+    std::uint32_t layer = NEBULA_LAYER_SCENE;  // its pass's NEBULA_LAYER_*
+    bool target = false;                       // its pass draws into a texture target
+    std::uint8_t phase = 0u;                   // its pass's phase (NebulaFramePass.phase)
+    std::uint32_t category = 0u;               // its NEBULA_CATEGORY_*
+    bool mirror_camera = false;                // drawn under a camera of role NEBULA_CAMERA_MIRROR
+    std::uint32_t site_shader = 0u;            // its site program's NEBULA_SHADER_*, 0 for a model's
+    std::uint32_t state = 0u;                  // its pipeline's state word (NEBULA_STATE_* in nebula_model.h)
+    bool clear_traced = false;                 // the tracer draws the clear layer this frame
+};
+// The fill's phase (NebulaFramePass.phase: MotionSignal::ScenePhase_SilhouetteAndFillShadow).
+inline constexpr std::uint8_t kRtFillPhase = 6u;
+[[nodiscard]] constexpr RtStandsFor rt_stands_for(const RtRasterDraw& d) noexcept {
+    if (d.layer == NEBULA_LAYER_MIRROR || d.mirror_camera || d.category == NEBULA_CATEGORY_MIRROR_MAP_OBJ) {
+        return d.clear_traced ? RtStandsFor::MirrorView : RtStandsFor::None;
+    }
+    if (d.category == NEBULA_CATEGORY_GAME_SHADOW) {
+        if (d.target || d.layer == NEBULA_LAYER_TARGET) {
+            return RtStandsFor::ShadowCapture;
+        }
+        return d.phase == kRtFillPhase ? RtStandsFor::None : RtStandsFor::GameShadow;
+    }
+    // Depth tested (bit 10), GREATER (bits 11-13), unwritten (bit 14).
+    const bool behind_wall = (d.state >> 10u & 1u) != 0u && (d.state >> 11u & 7u) == NEBULA_COMPARE_GREATER && (d.state >> 14u & 1u) == 0u;
+    if (d.category == NEBULA_CATEGORY_DRAW_PLAYER && d.site_shader == NEBULA_SHADER_TEX_VERTEX_ALPHA && behind_wall) {
+        return RtStandsFor::WallShade;
+    }
+    return RtStandsFor::None;
+}
+
+// A code-drawn prop while tracing (the eight the game builds itself: Flag, Creeper, PlantStalk, SpaceCocoon, SwingRope and
+// Trapeze, NEBULA_SHADER_TEX_MODULATE; WaterPlant, WATER_PLANT; SpiderThread, SPIDER_THREAD), by how the game draws it
+// (`depth_written`: its state writes the depth; `before_point`: its pass is before the tracer's, so its depth is in the
+// depth the tracer reads):
+//   Lit:     written into that depth: a surface of the traced scene to every ray, the eye's too (rt::kMaskOpaque and
+//            kMaskSolid), shaded by the tracer's closure under the traced sun, sky and lamps with its first map's colour
+//            and its smooth normals, alpha-tested by that map; its raster draw left out (rt_review_hidden), as a blended
+//            normal-mapped object's is. Before W4 its pixels were the raster's flat vertex-lit strip over the traced
+//            picture, which met it only as a shadow caster.
+//   Shadow:  a thread drawn into no depth, or a prop drawn after the point: the raster's pixels stay (no traced pixel is
+//            it), and the tracer's other rays meet it (kMaskSolid: shadows, the bounce, reflections).
+//   None:    any other code-drawn mesh.
+enum class RtSiteProp : unsigned { None, Shadow, Lit };
+[[nodiscard]] constexpr RtSiteProp rt_site_prop(std::uint32_t shader, bool depth_written, bool before_point) noexcept {
+    const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT;
+    if (!modulated && shader != NEBULA_SHADER_SPIDER_THREAD) {
+        return RtSiteProp::None;
+    }
+    if (depth_written && before_point) {
+        return RtSiteProp::Lit;
+    }
+    return modulated && !depth_written ? RtSiteProp::None : RtSiteProp::Shadow;
+}
+
+// A normal-mapped object's maps as the tracer reads them (NormalMapBase, normal_map.hlsl), from its draw's table
+// (`pairs`: two words a map, its texture first, `target_bit` set for a target's; `count` maps) and its constants' rows:
+//   colour: texture 2 (the shape's colour map), read through coordinate matrix 2 (MaterialConstants::coord rows 16 and
+//           17: the material's texture matrix, the identity where it has none), item words 8 and 20;
+//   relief: texture 0, an object-space normal map read at the mesh's own coordinate (the game sets no matrix for it:
+//           params3.x stays 0), item word 16 with kRtObjectRelief (rt_shade.hlsli rt_object_relief).
+// A map that is missing or a target is none; with no coordinate in its vertices (`coordinate` false) neither is read.
+// Before W4 the tracer read neither: a normal-mapped object (Snow Cap's island) traced as a flat vertex-coloured shell.
+inline constexpr std::uint32_t kRtObjectRelief = 1u << 31u;
+inline constexpr std::uint32_t kRtNormalMapColourRow = 16u;
+struct RtNormalMapMaps {
+    std::uint32_t colour = 0xFFFFFFFFu;  // item word 8 (all ones: none)
+    std::uint32_t relief = 0u;           // item word 16: kRtObjectRelief | its texture; 0 none
+    float rows[2][4]{};                  // the colour map's coordinate rows (s, t), where `moved`
+    bool moved = false;
+};
+[[nodiscard]] RtNormalMapMaps rt_normal_map_maps(std::span<const std::uint32_t> pairs, std::uint32_t count, const float (*rows)[4],
+                                                 std::uint32_t row_count, bool coordinate, std::uint32_t target_bit) noexcept;
 
 // The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive
 // mask in the tracer's write use (u7: Direct3D 12 its resource and format; Vulkan a storage view, general layout).

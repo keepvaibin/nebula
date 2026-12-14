@@ -152,6 +152,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 
         // Its maps' place: the mesh's coordinate as the draw moves it, then where the look meets its height map.
         float4 steps = float4(hit.duv_dx, hit.duv_dy);
+        const float4 own_steps = steps;
         float2 uv = rt_moved(at, f.uv, steps);
         const float3 smooth_ = f.ns;
         float relief_shade = 1.0f;
@@ -170,7 +171,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             f.ns = raised.normal;
             relief_shade = raised.shade;
         }
-        const RtPaint paint = rt_paint_at(at, m, f, uv, steps, kSurfaceTaps);
+        const RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
 
         // Where the point was: both layers, each by its own surfaces.
         const float away_before = before.z < -1.0f ? -before.z : 0.0f;

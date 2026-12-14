@@ -71,6 +71,7 @@ PbrPixel pbr_pixel_read(PbrFrame f, int2 pixel) {
         const float3 view = -normalize(ray);
         RtFace face = rt_face(c, hit.weight, view, m.grey);
         float4 steps = float4(hit.duv_dx, hit.duv_dy);
+        const float4 own_steps = steps;
         float2 uv = rt_moved(d.at, face.uv, steps);
         p.relief = 1.0f;
         [branch] if ((m.height & kPbrNoHeight) != kPbrNoHeight) {
@@ -87,7 +88,7 @@ PbrPixel pbr_pixel_read(PbrFrame f, int2 pixel) {
             face.ns = raised.normal;
             p.relief = raised.shade;
         }
-        const RtPaint paint = rt_paint_at(d.at, m, face, uv, steps, kPbrTaps);
+        const RtPaint paint = rt_paint_at(d.at, m, face, uv, steps, own_steps, kPbrTaps);
         p.there = true;
         p.s = m.s;
         p.s.albedo = paint.colour;

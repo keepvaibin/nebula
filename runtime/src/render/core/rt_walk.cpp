@@ -2350,4 +2350,37 @@ void rt_smooth_corner_normals(const std::uint32_t* places, std::uint32_t corners
     }
 }
 
+RtNormalMapMaps rt_normal_map_maps(std::span<const std::uint32_t> pairs, std::uint32_t count, const float (*rows)[4], std::uint32_t row_count,
+                                   bool coordinate, std::uint32_t target_bit) noexcept {
+    RtNormalMapMaps maps;
+    if (!coordinate) {
+        return maps;
+    }
+    constexpr std::uint32_t kTexture = 0x000FFFFFu;  // pbr/surface_record.hlsli kPbrNoTexture: a map word's texture
+    const auto map = [&](std::uint32_t n) -> std::optional<std::uint32_t> {
+        const std::size_t at = std::size_t{n} * 2u;
+        if (n >= count || at + 1u >= pairs.size() || (pairs[at] & target_bit) != 0u) {
+            return std::nullopt;
+        }
+        return pairs[at];
+    };
+    if (const std::optional<std::uint32_t> relief = map(0u)) {
+        maps.relief = kRtObjectRelief | (*relief & kTexture);
+    }
+    if (const std::optional<std::uint32_t> colour = map(2u)) {
+        maps.colour = *colour;
+        if (rows != nullptr && row_count >= kRtNormalMapColourRow + 2u) {
+            bool finite = true;
+            for (unsigned r = 0; r < 2u; ++r) {
+                for (unsigned c = 0; c < 4u; ++c) {
+                    finite = finite && std::isfinite(rows[kRtNormalMapColourRow + r][c]);
+                    maps.rows[r][c] = rows[kRtNormalMapColourRow + r][c];
+                }
+            }
+            maps.moved = finite;
+        }
+    }
+    return maps;
+}
+
 }  // namespace galaxy::render::core

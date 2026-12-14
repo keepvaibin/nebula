@@ -1081,6 +1081,21 @@ bool the_water_rings_are_traced_under_their_draw() {
     ok &= expect(last.refused == 0u && last.water_rings != 0u, "the bowl's rings are refitted from this frame's streams");
     ok &= expect(last.water_placed == last.water_rings, "each in the scene under its body's water item once built");
     ok &= expect(last.water_hidden == 2u, "the bowl's and the channel's code-drawn seas are met by no ray: their rings stand in for them");
+    // As placed: each sea's own copy with no mask (no ray meets it), each ring under its id with the sea's mask.
+    std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
+    for (const rt::PlacedInstance& placed : walk.scene().placed()) {
+        const std::uint32_t id = placed.id_mask & (rt::kItemsMost - 1u), mask = placed.id_mask >> 24u;
+        if (id != sea.id && id != channel.id) {
+            continue;
+        }
+        if (placed.from == rt::kPlaceFromViewAt) {
+            (mask == rt::kMaskBlended ? rings_masked : rings_unmasked) += 1u;
+        } else {
+            (mask == 0u ? flat_unmasked : flat_masked) += 1u;
+        }
+    }
+    ok &= expect(flat_unmasked == 2u && flat_masked == 0u, "the bowl's and the channel's flat copies are placed with no mask: no ray meets them");
+    ok &= expect(rings_masked == last.water_placed && rings_unmasked == 0u, "every ring is placed with its sea's mask, met as the water");
     ok &= expect(rt::fake::log().faults == 0u, "no buffer is both read and written, no structure named before it was built");
     const RtFrameReport undrawn = water_frame(false);
     ok &= expect(undrawn.water_rings != 0u && undrawn.water_placed == 0u && undrawn.water_hidden == 0u,
@@ -2914,6 +2929,128 @@ bool the_raster_names_list_items() {
     return ok;
 }
 
+// The game's passes the traced picture stands for (rt_stands_for): its mirror view, its shadow capture and scene
+// shadows, the player's wall shade; never its fill, nor a draw that only shares one of their marks.
+bool the_game_passes_the_trace_stands_for_are_left_out() {
+    bool ok = true;
+    constexpr std::uint32_t kPlayer = NEBULA_CATEGORY_DRAW_PLAYER;
+    // NEBULA_STATE_DEPTH(test, func, write): bit 10 the test, 11-13 its function, 14 the write.
+    constexpr auto depth = [](bool test, std::uint32_t func, bool write) {
+        return (test ? 1u << 10u | func << 11u : 0u) | (write ? 1u << 14u : 0u);
+    };
+    const auto draw = [](std::uint32_t layer, std::uint32_t category, std::uint32_t shader, std::uint32_t state) {
+        RtRasterDraw d;
+        d.layer = layer;
+        d.target = layer == NEBULA_LAYER_TARGET;
+        d.category = category;
+        d.site_shader = shader;
+        d.state = state;
+        d.clear_traced = true;
+        return d;
+    };
+    // GameScene::drawMirror: the mirror layer's draws into the capture, a draw under the mirror camera, a mirror object.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_MIRROR, NEBULA_CATEGORY_DRAW + 9u, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true))) ==
+                     RtStandsFor::MirrorView,
+                 "the mirror layer's second scene is left out while tracing (GameScene::drawMirror)");
+    RtRasterDraw under_mirror = draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_DRAW + 9u, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true));
+    under_mirror.mirror_camera = true;
+    ok &= expect(rt_stands_for(under_mirror) == RtStandsFor::MirrorView, "a draw under the mirror camera is the mirror's view");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_MIRROR_MAP_OBJ, 0u, 0u)) == RtStandsFor::MirrorView,
+                 "a mirror object is the mirror's view");
+    RtRasterDraw unclear = draw(NEBULA_LAYER_MIRROR, NEBULA_CATEGORY_DRAW + 9u, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true));
+    unclear.clear_traced = false;
+    ok &= expect(rt_stands_for(unclear) == RtStandsFor::None,
+                 "with the clear layer untraced the mirror's view stays: the clear class's silvered sheets read it again");
+    // CollisionShadow::drawAndCaptureTex: the player drawn from the sun into his shadow texture, and its circle's fade.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_TARGET, NEBULA_CATEGORY_GAME_SHADOW, 0u, 0u)) == RtStandsFor::ShadowCapture,
+                 "the player's shadow capture into its texture is left out (its alpha shadow and TrampleStar's darkening read it)");
+    RtRasterDraw capture_circle = draw(NEBULA_LAYER_SCREEN, NEBULA_CATEGORY_GAME_SHADOW, NEBULA_SHADER_VERTEX_COLOR, 0u);
+    capture_circle.target = true;
+    ok &= expect(rt_stands_for(capture_circle) == RtStandsFor::ShadowCapture, "a game shadow into any target is the capture's");
+    // The scene's game shadows, but the fill.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_GAME_SHADOW, 0u, 0u)) == RtStandsFor::GameShadow,
+                 "a game shadow in the scene is left out");
+    RtRasterDraw fill = draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_GAME_SHADOW, 0u, 0u);
+    fill.phase = kRtFillPhase;
+    ok &= expect(rt_stands_for(fill) == RtStandsFor::None, "the fill stays: the player's shape where a surface hides him (L-SIL)");
+    // MarioActor::drawWallShade: TEX_VERTEX_ALPHA, depth GREATER, unwritten, in the player's draws.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(true, NEBULA_COMPARE_GREATER, false))) ==
+                     RtStandsFor::WallShade,
+                 "the player's wall shade is left out while tracing (the traced wall darkens itself)");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(true, NEBULA_COMPARE_LEQUAL, false))) ==
+                         RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(true, NEBULA_COMPARE_GREATER, true))) ==
+                         RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(false, NEBULA_COMPARE_GREATER, false))) ==
+                         RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_DRAW + 9u, NEBULA_SHADER_TEX_VERTEX_ALPHA,
+                                        depth(true, NEBULA_COMPARE_GREATER, false))) == RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_VERTEX_COLOR, depth(true, NEBULA_COMPARE_GREATER, false))) ==
+                         RtStandsFor::None,
+                 "a draw sharing only some of the wall shade's marks stays (another test, a write, another category or program)");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true))) == RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCREEN, 0u, NEBULA_SHADER_TEX_VERTEX_ALPHA, 0u)) == RtStandsFor::None,
+                 "the player's body and a screen draw stay");
+    return ok;
+}
+
+// The eight code-drawn props (rt_site_prop): written into the depth before the tracer's point, each is a lit surface of
+// the traced scene (Flag, Creeper, PlantStalk, SpaceCocoon, SwingRope, Trapeze by TEX_MODULATE, WaterPlant, SpiderThread);
+// a thread in no depth, or a prop after the point, casts and reflects only.
+bool the_code_drawn_props_are_lit_and_traced() {
+    bool ok = true;
+    for (const std::uint32_t shader : {std::uint32_t{NEBULA_SHADER_TEX_MODULATE}, std::uint32_t{NEBULA_SHADER_WATER_PLANT},
+                                       std::uint32_t{NEBULA_SHADER_SPIDER_THREAD}}) {
+        ok &= expect(rt_site_prop(shader, true, true) == RtSiteProp::Lit,
+                     "a prop written into the depth before the tracer's point is a lit traced surface, the eye's rays' too");
+        ok &= expect(rt_site_prop(shader, true, false) == RtSiteProp::Shadow,
+                     "a prop drawn after the tracer's point keeps its raster pixels and casts the traced shadow");
+    }
+    ok &= expect(rt_site_prop(NEBULA_SHADER_SPIDER_THREAD, false, true) == RtSiteProp::Shadow,
+                 "a spider's thread drawn into no depth casts and reflects only");
+    ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_MODULATE, false, true) == RtSiteProp::None &&
+                     rt_site_prop(NEBULA_SHADER_WATER_PLANT, false, false) == RtSiteProp::None,
+                 "a blended sheet of the modulate programs drawn into no depth (a glow sheet, a beam) is no prop");
+    ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_VERTEX_ALPHA, true, true) == RtSiteProp::None &&
+                     rt_site_prop(NEBULA_SHADER_NORMAL_MAP, true, true) == RtSiteProp::None,
+                 "another program's mesh is no prop");
+    return ok;
+}
+
+// A normal-mapped object's maps (rt_normal_map_maps): its colour map (texture 2, through coordinate matrix 2) and its
+// object-space relief (texture 0, the mesh's own coordinate) both reach the tracer.
+bool a_normal_mapped_object_keeps_its_colour_and_relief() {
+    bool ok = true;
+    constexpr std::uint32_t kTarget = 0x80000000u;
+    // Texture 0 the normal map (number 7), texture 1 the ramp (a target of the game's: 0x80000003), texture 2 the colour (9).
+    const std::array<std::uint32_t, 6> pairs = {7u, 0u, kTarget | 3u, 0u, 9u, 0u};
+    float rows[18][4]{};
+    rows[16][0] = 2.0f;  // the colour map scaled twice across, moved a quarter down
+    rows[16][3] = 0.0f;
+    rows[17][1] = 1.0f;
+    rows[17][3] = 0.25f;
+    const RtNormalMapMaps maps = rt_normal_map_maps(pairs, 3u, rows, 18u, true, kTarget);
+    ok &= expect(maps.relief == (kRtObjectRelief | 7u), "its normal map is the tracer's object-space relief (item word 16)");
+    ok &= expect(maps.colour == 9u, "its colour map is texture 2 (item word 8), not the normal map");
+    ok &= expect(maps.moved && maps.rows[0][0] == 2.0f && maps.rows[1][1] == 1.0f && maps.rows[1][3] == 0.25f,
+                 "its colour map's coordinate is moved by coordinate matrix 2 (constant rows 16 and 17)");
+    // A target where a map would be, too few maps, too few rows, no coordinate.
+    const std::array<std::uint32_t, 6> targets = {kTarget | 7u, 0u, 3u, 0u, kTarget | 9u, 0u};
+    const RtNormalMapMaps none = rt_normal_map_maps(targets, 3u, rows, 18u, true, kTarget);
+    ok &= expect(none.relief == 0u && none.colour == 0xFFFFFFFFu && !none.moved, "a target is never read as a map");
+    const RtNormalMapMaps short_ = rt_normal_map_maps(pairs, 2u, rows, 16u, true, kTarget);
+    ok &= expect(short_.relief == (kRtObjectRelief | 7u) && short_.colour == 0xFFFFFFFFu && !short_.moved,
+                 "a table of two maps has no colour map; its relief stays");
+    const RtNormalMapMaps unrowed = rt_normal_map_maps(pairs, 3u, rows, 17u, true, kTarget);
+    ok &= expect(unrowed.colour == 9u && !unrowed.moved, "with its matrix's rows missing the colour map reads the mesh's own coordinate");
+    rows[17][2] = std::numeric_limits<float>::quiet_NaN();
+    const RtNormalMapMaps unfinite = rt_normal_map_maps(pairs, 3u, rows, 18u, true, kTarget);
+    ok &= expect(unfinite.colour == 9u && !unfinite.moved, "a matrix that is not finite moves nothing");
+    const RtNormalMapMaps uncoordinated = rt_normal_map_maps(pairs, 3u, rows, 18u, false, kTarget);
+    ok &= expect(uncoordinated.relief == 0u && uncoordinated.colour == 0xFFFFFFFFu, "with no coordinate in its vertices neither map is read");
+    return ok;
+}
+
 int main() {
     bool ok = true;
     ok &= the_raster_names_list_items();
@@ -2960,6 +3097,9 @@ int main() {
     ok &= a_pictures_camera_is_logged_as_the_camera_step_takes_it();
     ok &= the_stage_rows_are_read();
     ok &= the_effect_rows_are_read();
+    ok &= the_game_passes_the_trace_stands_for_are_left_out();
+    ok &= the_code_drawn_props_are_lit_and_traced();
+    ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;
