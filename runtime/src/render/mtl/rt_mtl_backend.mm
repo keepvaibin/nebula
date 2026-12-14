@@ -527,15 +527,20 @@ struct Backend::State {
                                : MTLAccelerationStructureUsageNone;
         return descriptor;
     }
-    // What a structure of `bytes` takes in a placement heap (its size there and its alignment): every size this back end
-    // reports (sizes, scene_sizes, compacted_size) is the heap's, so the core's ranges hold the placed structure.
+    // What a structure of `bytes` takes in a placement heap, as a range of the core's: every size this back end reports
+    // (sizes, scene_sizes, compacted_size) is this, so the core's ranges hold the placed structure. A range's offset is a
+    // multiple of kRangeAlign; where the heap's alignment is coarser (Apple's GPUs from the M3 on ask 1024 bytes), the
+    // range holds the most that rounding its offset up to it can take as well (make_structure places it there).
     std::uint64_t placed(std::uint64_t bytes) const {
         if (bytes == 0u) {
             return 0u;
         }
         if (@available(macOS 14.0, iOS 17.0, *)) {
             const MTLSizeAndAlign need = [device heapAccelerationStructureSizeAndAlignWithSize:bytes];
-            return need.align <= kRangeAlign ? need.size : 0u;  // 0: no range of the core's alignment can hold it
+            if (need.align == 0u || (need.align & (need.align - 1u)) != 0u) {
+                return 0u;  // no alignment a range's offset can be rounded to
+            }
+            return need.size + (need.align > kRangeAlign ? need.align - kRangeAlign : 0u);
         }
         return 0u;
     }
@@ -843,16 +848,19 @@ Structure Backend::make_structure(const Range& range, bool) {
     }
     State& s = *state_;
     if (@available(macOS 14.0, iOS 17.0, *)) {
-        // Placed at the caller's offset: the range is a heap size this back end reported (placed()), and must hold what
-        // the heap asks for a structure of that size at that offset.
-        const MTLSizeAndAlign need = [s.device heapAccelerationStructureSizeAndAlignWithSize:range.size];
-        if (need.align == 0u || range.offset % need.align != 0u || need.size > range.size) {
+        // Placed in the caller's range (a size this back end reported, placed(), at a multiple of kRangeAlign): at its
+        // first offset the heap's alignment allows, the structure taking the rest of the range.
+        const std::uint64_t end = range.offset + range.size;
+        const NSUInteger align = [s.device heapAccelerationStructureSizeAndAlignWithSize:range.size].align;
+        const std::uint64_t at = align == 0u ? end : (range.offset + align - 1u) / align * align;
+        const std::uint64_t size = at < end ? end - at : 0u;
+        const MTLSizeAndAlign need = [s.device heapAccelerationStructureSizeAndAlignWithSize:size];
+        if (size == 0u || need.align == 0u || at % need.align != 0u || need.size > size) {
             std::fprintf(stderr, "[rt] metal: a structure's range does not hold its placement (%llu bytes at %llu)\n",
                          static_cast<unsigned long long>(range.size), static_cast<unsigned long long>(range.offset));
             return {};
         }
-        id<MTLAccelerationStructure> made = [s.pages[range.page].heap newAccelerationStructureWithSize:range.size
-                                                                                                offset:range.offset];
+        id<MTLAccelerationStructure> made = [s.pages[range.page].heap newAccelerationStructureWithSize:size offset:at];
         if (made == nil) {
             return {};
         }

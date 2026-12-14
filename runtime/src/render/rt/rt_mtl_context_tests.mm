@@ -91,6 +91,34 @@ struct Uploads {
     }
 };
 
+// A structure is made in a range of the core's wherever that range lies: its offset is any multiple of kRangeAlign and its
+// size what the back end reported (scene_sizes, placed()), whatever alignment the device's heap asks (1024 bytes on
+// Apple's GPUs from the M3 on, coarser than kRangeAlign).
+void a_structure_is_placed_in_any_range_of_the_core(rt::Backend& backend, id<MTLDevice> device) {
+    const std::uint64_t bytes = backend.scene_sizes(4u).structure;
+    expect(bytes != 0u, "a scene of four instances has a size in a placement heap");
+    std::uint64_t align = 0u;
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        align = [device heapAccelerationStructureSizeAndAlignWithSize:bytes].align;
+    }
+    std::printf("structures: a scene of four instances takes %llu bytes of a range; the heap aligns them to %llu\n",
+                static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(align));
+    const std::uint64_t page_bytes = 16u * (bytes + 4096u);
+    const std::uint32_t page = backend.make_page(page_bytes, false);
+    expect(page != ~0u, "a structure page for the test");
+    if (page == ~0u) {
+        return;
+    }
+    unsigned made = 0u;
+    for (std::uint64_t k = 1u; k <= 8u; ++k) {
+        rt::Structure s = backend.make_structure(rt::Range{page, k * rt::kRangeAlign + (k - 1u) * (bytes + rt::kRangeAlign) / rt::kRangeAlign * rt::kRangeAlign, bytes}, true);
+        made += s ? 1u : 0u;
+        backend.free_structure(s);
+    }
+    expect(made == 8u, "a scene's structure is made in a range at every multiple of kRangeAlign, 256 to 2048 bytes in");
+    backend.free_page(page);
+}
+
 // A water program run on the GPU through the device the walk uses (rt_water_device.h), between two time marks: the
 // clear zeroes a cascade's three accumulator slices that were filled with ones.
 void a_water_program_runs_and_is_timed(rt::Backend& backend, id<MTLDevice> device) {
@@ -208,6 +236,7 @@ void start_with_the_setting_on(id<MTLDevice> device) {
         std::printf("tracer passes: %u refused\n", missing);
         expect(missing == 0u, "the device makes every pass of the table: none refused");
         a_water_program_runs_and_is_timed(backend, device);
+        a_structure_is_placed_in_any_range_of_the_core(backend, device);
         backend.stop();
         expect(!rt::rt_active(), "stopping closes it");
     }
