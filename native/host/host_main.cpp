@@ -5047,11 +5047,21 @@ void input_thread() {
 #include "galaxy/wiimote_speaker.h"
 #endif
 
-// The remote speaker's sound, player 1's (6 kHz blocks): the audio output mixes it at the speaker gain.
+// The remote speaker's sound, player 1's (6 kHz blocks): the real remote's own speaker plays it while that remote is in
+// use and its speaker took its setup (RC12); otherwise the audio output mixes it at the speaker gain.
 void svc_speaker_samples(void*, uint32_t player, const int16_t* samples, uint32_t count) {
 #if defined(NEBULA_HOST_RENDERER)
-    if (player == 0u && samples != nullptr) {
-        galaxy::input::speaker::game_speaker().push(std::span<const std::int16_t>(samples, count), 6000u);
+    if (samples == nullptr) return;
+    const std::span<const std::int16_t> sound(samples, count);
+#if defined(NEBULA_REAL_WIIMOTE)
+    if (galaxy::audio::remote_speaker_sink(player, galaxy::host::real_wiimote_in_use(), galaxy::host::real_wiimote_speaker_ready()) ==
+        galaxy::audio::RemoteSpeakerSink::Remote) {
+        galaxy::host::real_wiimote_speaker_push(sound);
+        return;
+    }
+#endif
+    if (player == 0u) {
+        galaxy::input::speaker::game_speaker().push(sound, 6000u);
     }
 #else
     (void)player, (void)samples, (void)count;

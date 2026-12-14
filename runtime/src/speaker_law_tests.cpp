@@ -39,7 +39,7 @@ constexpr std::uint32_t kRate = 48000u;
 
 // The scene of test 10 c: a sends voice with an effect send, a panner voice with a rear amount and echo, and sends to the
 // surround buses, the centre and the inverted right; 48 subframes at 48 kHz. Its two channels are hashed.
-std::uint64_t two_channel_hash(bool mono) {
+[[maybe_unused]] std::uint64_t two_channel_hash(bool mono) {  // read only where its numbers were recorded
     std::vector<NebulaVoice> voices(64);
     std::vector<NebulaEffectLine> effects(4);
     std::vector<std::int16_t> sound(32000);
@@ -522,8 +522,8 @@ void test_renders() {
 // Recorded with MSVC x64 and the mixer's own flags (/O2 /arch:AVX2): another compiler or processor may round the same
 // code differently, so the recorded numbers are checked where they were made; everywhere the stage's copy of the
 // mixer's two channels is checked bit for bit.
-constexpr std::uint64_t kTwoChannelsBefore = 0xd87b50e3aab53cfeull;
-constexpr std::uint64_t kMonoBefore = 0x1f4148eaa86e7dffull;
+[[maybe_unused]] constexpr std::uint64_t kTwoChannelsBefore = 0xd87b50e3aab53cfeull;
+[[maybe_unused]] constexpr std::uint64_t kMonoBefore = 0x1f4148eaa86e7dffull;
 
 // Test 10 c: the two-channel forms, bit for bit as before, through the stage onto the front pair of every layout.
 void test_two_channels() {
@@ -813,7 +813,19 @@ void test_native_profile() {
     }
 }
 
+// RC12: player 1's speaker sound plays on the real remote only while it is in use and its speaker took its setup.
+void test_remote_speaker_sink() {
+    using galaxy::audio::RemoteSpeakerSink;
+    using galaxy::audio::remote_speaker_sink;
+    static_assert(remote_speaker_sink(0u, true, true) == RemoteSpeakerSink::Remote);
+    expect(remote_speaker_sink(0u, true, true) == RemoteSpeakerSink::Remote, "RC12: the remote in use with its speaker set up plays it");
+    expect(remote_speaker_sink(0u, false, true) == RemoteSpeakerSink::Output, "RC12: switched to a pad: the computer plays it");
+    expect(remote_speaker_sink(0u, true, false) == RemoteSpeakerSink::Output, "RC12: a speaker that refused its setup: the computer");
+    expect(remote_speaker_sink(1u, true, true) == RemoteSpeakerSink::Output, "RC12: another player's sound: the computer");
+}
+
 int main() {
+    test_remote_speaker_sink();
     test_channel_maps();
     test_law_grid();
     test_choices();
