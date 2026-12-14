@@ -111,8 +111,11 @@ void ShadowVolumeDrawer::draw() const {
         SiteMaterial material;
         MR::initShadowVolumeMaterial(material, shapeColor);
         const u32 first = shapeVariant() * 2 * ::cPartsPerPass;
-        // One draw (P-143): back faces add and front faces take, wrapping, no face culled (NEBULA_STENCIL_VOLUME).
-        material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME);
+        // One draw (P-143), no face culled: back faces add and front faces take, wrapping, where the depth passes, which
+        // under the volume material's GEQUAL is behind the surface (Carmack's reverse: right with the camera inside the
+        // shadow too). Clamped (NEBULA_STENCIL_VOLUME_CLAMPED): the shape's depth clamped, never clipped, so a long
+        // shadow reaching past the far plane keeps its back faces and its count.
+        material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME_CLAMPED);
         material.mState.cull = NEBULA_CULL_NONE;
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         loadModelDrawMtx(site);

@@ -34,15 +34,15 @@ void ClipArea::draw() const {
         return;
     }
 
+    // One draw of the closed shape, no face culled (NEBULA_STENCIL_VOLUME_CLAMPED): back faces add and front faces take,
+    // wrapping, where the depth passes, behind the surface under the volume material's GEQUAL (Carmack's reverse), the
+    // shape's depth clamped, never clipped. The console's two saturating passes counted the same faces but lost an area
+    // reaching past the far plane (its back faces clipped) and a take clamped at zero before its add.
     SiteMaterial material;
     MR::initShadowVolumeMaterial(material, ::sShapeColor);
-    material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ADD);
-    material.mState.cull = NEBULA_CULL_FRONT;
+    material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME_CLAMPED);
+    material.mState.cull = NEBULA_CULL_NONE;
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-    mShape->drawVolumeShape(site, mBaseMtx, mScale);
-    material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_TAKE);
-    material.mState.cull = NEBULA_CULL_BACK;
-    site.setMaterial(material);
     mShape->drawVolumeShape(site, mBaseMtx, mScale);
 }
 

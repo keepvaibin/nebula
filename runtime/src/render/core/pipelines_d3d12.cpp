@@ -429,6 +429,11 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         };
         pd.DepthStencilState.FrontFace = face(stencil.front);
         pd.DepthStencilState.BackFace = face(stencil.back);
+        // A clamped volume (NEBULA_STENCIL_VOLUME_CLAMPED): its depth clamped, never clipped (a back face past the far
+        // plane still counts).
+        if (stencil.depth_clamp) {
+            pd.RasterizerState.DepthClipEnable = FALSE;
+        }
     }
 
     pd.SampleMask = UINT_MAX;

@@ -517,6 +517,18 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         };
         depth.front = face(stencil.front);
         depth.back = face(stencil.back);
+        // A clamped volume (NEBULA_STENCIL_VOLUME_CLAMPED): its depth clamped, never clipped (a back face past the far
+        // plane still counts). The clip control off where the device has it; plain depthClampEnable clamps without
+        // clipping otherwise. A device without depthClamp clips a face past the far plane as before.
+        if (stencil.depth_clamp && layout->depth_clamp) {
+            raster.depthClampEnable = VK_TRUE;
+            if (layout->depth_clip_enable) {
+                depth_clip.depthClipEnable = VK_FALSE;
+                raster.pNext = &depth_clip;
+            } else {
+                raster.pNext = nullptr;
+            }
+        }
     }
     if (bound == kAuxFirstInterface) {
         // The first interface's own depth: the nearest water or glass draw stands (reversed: greater is nearer), whatever

@@ -32,6 +32,8 @@
 #include <cstdlib>
 #include <limits>
 #include <random>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -2518,26 +2520,132 @@ void test_detail_governor() {
               ease_detail_level(1.0f, 4u, -5.0) == 1.0f,
           "fade: the ease stops at the level and never runs backwards");
     check(DetailGovernor::kSettleMs >= kDetailFadeMs, "fade: a level holds until its fade has ended");
+    // The far scenery governor's switch: distance models only on Auto at the console's level.
+    check(!detail_allows_distance_models(false, static_cast<float>(kLast)) && !detail_allows_distance_models(true, 0.0f) &&
+              !detail_allows_distance_models(true, static_cast<float>(kLast) - 0.5f) &&
+              detail_allows_distance_models(true, static_cast<float>(kLast)),
+          "far scenery: distance models only on Auto at the last level");
 }
 
+
+// The stipple is spatiotemporal blue noise (core/fade_stencil.h kFadeNoise, materials/fade_pattern.hlsl): the tile's ranks
+// are each of 0-255 once; every threshold's pixels (a fade of f steps) spread with no strong frequency (a 4x4 ordered
+// pattern puts up to all of a threshold's energy in one frequency, the cross-hatch: 1.0 at half its steps; the tile's
+// largest share is under 0.04) and no low-frequency clumps (under half white noise's); the shader holds the same
+// numbers; the tile moves each frame, through every place.
+void test_fade_noise() {
+    using namespace galaxy::render::core;
+    constexpr unsigned kPixels = kFadeTile * kFadeTile;
+    bool each_once = true;
+    unsigned seen[kPixels]{};
+    for (unsigned p = 0; p < kPixels; ++p) {
+        each_once = each_once && seen[kFadeNoise[p]]++ == 0u;
+    }
+    check(each_once, "fade noise: the tile's ranks are 0-255, each once");
+    // What the stencil holds is fade_step's: the tile read at the frame's shift. Measured at the first frame's place and
+    // another frame's, so a step that reads anything but the tile (a 4x4 ordered pattern) is caught.
+    bool no_grid = false, tile_read = true;
+    double worst_peak = 0.0, worst_low = 0.0;
+    for (const unsigned shift : {0u, fade_shift(3u)}) {
+        unsigned steps[kPixels]{};
+        for (unsigned p = 0; p < kPixels; ++p) {
+            const unsigned x = p % kFadeTile, y = p / kFadeTile;
+            steps[p] = fade_step(x, y, shift);
+            tile_read = tile_read && steps[p] == (unsigned{kFadeNoise[((y + (shift >> 4u)) % kFadeTile) * kFadeTile +
+                                                                       (x + (shift & 15u)) % kFadeTile]} >> 4u);
+        }
+        for (unsigned p = 0; p < kPixels; ++p) {
+            no_grid = no_grid || steps[p] != steps[(p / kFadeTile) * kFadeTile + (p % kFadeTile + 4u) % kFadeTile];
+        }
+        for (unsigned f = 1u; f < kFadeSteps; ++f) {
+            double mean = 0.0;
+            for (unsigned p = 0; p < kPixels; ++p) {
+                mean += steps[p] < f ? 1.0 : 0.0;
+            }
+            mean /= kPixels;
+            double total = 0.0, peak = 0.0, low = 0.0;
+            for (unsigned v = 0; v < kFadeTile; ++v) {
+                for (unsigned u = 0; u < kFadeTile; ++u) {
+                    if (u == 0u && v == 0u) {
+                        continue;
+                    }
+                    double re = 0.0, im = 0.0;
+                    for (unsigned p = 0; p < kPixels; ++p) {
+                        const double m = (steps[p] < f ? 1.0 : 0.0) - mean;
+                        const double a = -2.0 * 3.14159265358979 * (u * (p % kFadeTile) + v * (p / kFadeTile)) / kFadeTile;
+                        re += m * std::cos(a);
+                        im += m * std::sin(a);
+                    }
+                    const double power = re * re + im * im;
+                    const double fu = (u < kFadeTile / 2u ? u : kFadeTile - u) / double(kFadeTile);
+                    const double fv = (v < kFadeTile / 2u ? v : kFadeTile - v) / double(kFadeTile);
+                    total += power;
+                    peak = std::max(peak, power);
+                    low += fu * fu + fv * fv <= 0.04 ? power : 0.0;
+                }
+            }
+            worst_peak = std::max(worst_peak, peak / total);
+            worst_low = std::max(worst_low, low / total);
+        }
+    }
+    check(tile_read, "fade noise: a pixel's step is the tile's rank at the frame's place");
+    check(no_grid, "fade noise: the steps do not repeat every four pixels");
+    char line[160];
+    std::snprintf(line, sizeof line, "fade noise: no strong frequency (largest share %.3f, under 0.05)", worst_peak);
+    check(worst_peak < 0.05, line);
+    std::snprintf(line, sizeof line, "fade noise: no clumps (low frequencies' share %.3f, under 0.07)", worst_low);
+    check(worst_low < 0.07, line);
+#ifdef GALAXY_FADE_PATTERN_HLSL
+    std::FILE* file = nullptr;
+#if defined(_MSC_VER)
+    (void)fopen_s(&file, GALAXY_FADE_PATTERN_HLSL, "rb");
+#else
+    file = std::fopen(GALAXY_FADE_PATTERN_HLSL, "rb");
+#endif
+    std::string text;
+    if (file != nullptr) {
+        char buffer[4096];
+        for (std::size_t got; (got = std::fread(buffer, 1, sizeof buffer, file)) != 0;) {
+            text.append(buffer, got);
+        }
+        std::fclose(file);
+    }
+    std::string table;
+    for (unsigned p = 0; p < kPixels; ++p) {
+        table += (p % kFadeTile == 0u ? "\n    " : " ") + std::to_string(kFadeNoise[p]) + "u,";
+    }
+    check(text.find("static const uint kFadeNoise[256] = {" + table + "\n};") != std::string::npos,
+          "fade noise: the shader's tile is the header's");
+    check(text.find("kBayer") == std::string::npos && text.find("& 3u;") == std::string::npos,
+          "fade noise: the shader reads no 4x4 ordered pattern");
+#endif
+    std::set<unsigned> places;
+    for (std::uint64_t frame = 0; frame < 256u; ++frame) {
+        places.insert(fade_shift(frame));
+    }
+    check(fade_shift(0u) != fade_shift(1u) && places.size() >= 200u, "fade noise: the tile moves each frame, through most places");
+}
 
 // G10.15: the fade pattern the stencil holds (core/fade_stencil.h). The pattern's four writes give each pixel its
 // step; a fading draw at step f keeps the pixels below f and its other side those at or above it: together every pixel
 // once, none twice; the game's stencil keeps its own four bits.
 void test_fade_stencil() {
     using namespace galaxy::render::core;
-    unsigned steps[16]{};
+    constexpr unsigned kPixels = kFadeTile * kFadeTile;
+    const unsigned shift = fade_shift(5u);
+    unsigned steps[kPixels]{};
     for (unsigned b = 0; b < 4u; ++b) {
         const StencilState write = stencil_state(kStatePatternWrite | b << kStatePatternShift);
-        for (unsigned p = 0; p < 16u; ++p) {
-            if (((kBayer4[p] >> b) & 1u) != 0u) {  // the program keeps the pixel: REPLACE through the write mask
+        for (unsigned p = 0; p < kPixels; ++p) {
+            if (((fade_step(p % kFadeTile, p / kFadeTile, shift) >> b) & 1u) != 0u) {  // the program keeps the pixel: REPLACE
                 steps[p] = (steps[p] & ~static_cast<unsigned>(write.write_mask)) | (kPatternReference & write.write_mask);
             }
         }
     }
     bool every_step = true, one_side = true;
-    for (unsigned p = 0; p < 16u; ++p) {
-        every_step = every_step && (steps[p] >> kFadeStencilShift) == kBayer4[p] && (steps[p] & kGameStencilMask) == 0u;
+    for (unsigned p = 0; p < kPixels; ++p) {
+        every_step = every_step && (steps[p] >> kFadeStencilShift) == fade_step(p % kFadeTile, p / kFadeTile, shift) &&
+                     (steps[p] & kGameStencilMask) == 0u;
     }
     const StencilState below = stencil_state(kStateFadeBelow), above = stencil_state(kStateFadeAbove);
     const auto passes = [](const StencilState& s, unsigned reference, unsigned value) {
@@ -2546,7 +2654,7 @@ void test_fade_stencil() {
     };
     unsigned shown[kFadeSteps + 1u]{};
     for (unsigned f = 1u; f < kFadeSteps; ++f) {
-        for (unsigned p = 0; p < 16u; ++p) {
+        for (unsigned p = 0; p < kPixels; ++p) {
             const bool a = passes(below, fade_reference(f), steps[p]), b = passes(above, fade_reference(f), steps[p]);
             one_side = one_side && a != b;
             shown[f] += a ? 1u : 0u;
@@ -2554,17 +2662,28 @@ void test_fade_stencil() {
     }
     bool share = true;
     for (unsigned f = 1u; f < kFadeSteps; ++f) {
-        share = share && shown[f] == f;
+        share = share && shown[f] == f * kPixels / kFadeSteps;
     }
     check(every_step, "fade pattern: the pattern's four writes give each pixel its step and leave the game's bits");
     check(one_side, "fade pattern: a cross-fade's two sides share no pixel and leave none");
     check(share, "fade pattern: a fade of f steps keeps f pixels of every 16");
+    test_fade_noise();
     check(below.write_mask == 0u && above.write_mask == 0u && below.draw_reference && below.compare_mask == kFadeStencilMask,
           "fade pattern: a fading draw tests the steps alone and writes nothing");
     const StencilState erase = stencil_state(kStatePatternErase);
     check(erase.write_mask == kFadeStencilMask && erase.front.pass == StencilOp::Replace && erase.front.compare == StencilCompare::Always,
           "fade pattern: the erase writes the four steps' bits, all of them");
+    // NEBULA_STENCIL_VOLUME_CLAMPED: the volume's count (back faces add, front faces take, wrapping, where the depth passes,
+    // behind the surface under the volume material's GEQUAL), in the game's four bits, the shape's depth clamped.
+    const StencilState clamped = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME_CLAMPED));
+    check(clamped.enabled && clamped.front.pass == StencilOp::TakeWrap && clamped.back.pass == StencilOp::AddWrap &&
+              clamped.depth_clamp && clamped.write_mask == kGameStencilMask && clamped.compare_mask == kGameStencilMask,
+          "clamped volume: the volume's count, its depth clamped");
+    check(NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME_CLAMPED) ==
+              (NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME) | 1u << 22u),
+          "clamped volume: the volume's bit with operation bits 1");
     const StencilState volume = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME));
+    check(!volume.depth_clamp, "volume: clipped as ever");
     const StencilState if_zero = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_ZERO, NEBULA_STENCIL_KEEP));
     check(volume.enabled && volume.front.pass == StencilOp::TakeWrap && volume.back.pass == StencilOp::AddWrap &&
               volume.write_mask == kGameStencilMask && if_zero.front.compare == StencilCompare::Equal &&

@@ -575,7 +575,10 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         case NEBULA_CULL_FRONT: pipeline->cull = static_cast<std::uint8_t>(MTLCullModeFront); break;
         default: pipeline->cull = static_cast<std::uint8_t>(MTLCullModeNone); break;
         }
-        pipeline->depth_clip = static_cast<std::uint8_t>(MTLDepthClipModeClip);
+        // A clamped volume (NEBULA_STENCIL_VOLUME_CLAMPED) clamps its depth, never clipped (a back face past the far
+        // plane still counts).
+        pipeline->depth_clip = static_cast<std::uint8_t>(core::stencil_state(state).depth_clamp ? MTLDepthClipModeClamp
+                                                                                                  : MTLDepthClipModeClip);
         pipeline->fill = static_cast<std::uint8_t>(MTLTriangleFillModeFill);
         const std::lock_guard<std::mutex> guard(lock_);
         owned_.push_back(pipeline);

@@ -313,6 +313,11 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         depth.FrontFace.StencilFunc = kCompare[static_cast<unsigned>(stencil.front.compare)];
         depth.BackFace.StencilPassOp = kOp[static_cast<unsigned>(stencil.back.pass)];
         depth.BackFace.StencilFunc = kCompare[static_cast<unsigned>(stencil.back.compare)];
+        // A clamped volume (NEBULA_STENCIL_VOLUME_CLAMPED): its depth clamped, never clipped (a back face past the far
+        // plane still counts).
+        if (stencil.depth_clamp) {
+            raster.DepthClipEnable = FALSE;
+        }
     }
 
     auto pipeline = std::make_unique<gpu::Pipeline>();

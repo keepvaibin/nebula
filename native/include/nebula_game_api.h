@@ -167,7 +167,11 @@ typedef struct NebulaEffectLine {
    not. The operation runs where the test and the depth test pass; add and take stop at the ends. Volume: one draw of a
    closed shape, no face culled: back faces add and front faces take, both wrapping past the ends (the faces of its two
    saturating passes: add with front faces culled, take with back faces culled). Where the camera is outside every
-   shape and at most 15 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). The count is
+   shape and at most 15 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). A volume's
+   material tests the depth GEQUAL (MR::initShadowVolumeMaterial): its faces pass behind the surface, so the count is of
+   the faces behind it (Carmack's reverse), right with the camera inside a shape too. Volume clamped: the same, the
+   shape's depth clamped at the near and far planes instead of clipped, so a back face past the far plane still counts
+   and a shape reaching past it keeps its count. The count is
    four bits: the stencil's other four are the renderer's (the fade of its own far scenery, G10.15). */
 enum {
     NEBULA_STENCIL_OFF = 0,
@@ -181,6 +185,7 @@ enum {
     NEBULA_STENCIL_TAKE,
     NEBULA_STENCIL_ZERO,
     NEBULA_STENCIL_VOLUME,
+    NEBULA_STENCIL_VOLUME_CLAMPED,
 };
 /* A light: colour, angle and distance terms, position and direction in view space. */
 typedef struct NebulaLight {
@@ -255,7 +260,7 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_PARTICLE_SHAPES = 49, /* the particle material's vertex stage building each shape from the picture's camera */
     NEBULA_SHADER_FIELD_MASK = 50, /* FallOutFieldDraw: where the field marked the nearest depth, as a mask (the frame's
                                       depth read by name) */
-    NEBULA_SHADER_FADE_PATTERN = 51, /* the renderer's own, never the game's: the fade's dither steps into the stencil's
+    NEBULA_SHADER_FADE_PATTERN = 51, /* the renderer's own, never the game's: the fade's stipple steps into the stencil's
                                         high bits (G10.15, runtime/src/render/core/fade_stencil.h) */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
@@ -500,6 +505,10 @@ enum {
        tracer that could not start draws the enhanced look, 1). Draw code that only stands in for what the enhanced or
        traced picture does itself (the player's wall shade) reads it; game steps never do. */
     NEBULA_OPTION_LOOK,
+    /* 1 when an actor may show its distance model ("<name>Low", LodCtrl) where its view group says far: the far scenery
+       governor is on Auto and at its last level (the console's picture, detail_governor.h). 0: every actor keeps its full
+       model at every distance (nebula_view_policy.h). Read each step. */
+    NEBULA_OPTION_DISTANCE_MODELS,
 };
 
 /* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */

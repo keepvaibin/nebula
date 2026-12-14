@@ -35,7 +35,8 @@ enum {
     ((uint32_t)(func) << 20 | (uint32_t)((func) != 0 ? (op) & 3u : 0u) << 22 | (uint32_t)((func) != 0 ? (op) >> 2 & 1u : 0u) << 26)
 #define NEBULA_STATE_STENCIL_OWN (1u << 24) /* its stencil, not the pass's; gone from the state a pipeline takes */
 #define NEBULA_STATE_PIXEL_SHADING (1u << 25) /* alpha test cannot reject: shade per pixel, keep MSAA coverage */
-#define NEBULA_STATE_STENCIL_VOLUME (1u << 26) /* the stencil's operation is NEBULA_STENCIL_VOLUME (bits 22-23 zero) */
+#define NEBULA_STATE_STENCIL_VOLUME (1u << 26) /* the stencil's operation is a volume's: bits 22-23 0 NEBULA_STENCIL_VOLUME, 1
+                                                  NEBULA_STENCIL_VOLUME_CLAMPED */
 /* Bits 27-31 are the renderer's, never a game's or a mod's (its fade of far scenery, G10.15: runtime core/fade_stencil.h). */
 
 /* A conservative proof independent of alpha and both reference values. Other compares may vary; NEVER and ALWAYS

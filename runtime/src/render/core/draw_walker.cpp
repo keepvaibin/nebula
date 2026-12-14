@@ -1512,7 +1512,8 @@ bool RenderCore::fade_pattern(Draws& encoder, bool erase, std::uint8_t aux) {
         encoder.set_pipeline(made[b]);
         encoder.set_stencil_reference(erase ? 0u : core::kPatternReference);
         gpu::DrawRoot root;
-        root.flags = erase ? 1u << 10u : b << 8u;
+        // The bit, and the frame's shift of the blue-noise tile (core::fade_shift): every write of a pass the same.
+        root.flags = erase ? 1u << 10u : b << 8u | core::fade_shift(frame_index_) << 12u;
         encoder.set_root(root);
         encoder.set_scissor(gpu::rect(0, 0, static_cast<std::int32_t>(map.width), static_cast<std::int32_t>(map.height)));
         encoder.set_viewport(whole);
