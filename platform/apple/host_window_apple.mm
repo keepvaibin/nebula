@@ -1708,8 +1708,8 @@ void start_thread_sampler() noexcept {}
 // The window as the renderer and the settings menu ask for it (host_window.h).
 namespace galaxy::render::host_window {
 
-unsigned backbuffer_width = 0;
-unsigned backbuffer_height = 0;
+SharedDimension backbuffer_width{0u};
+SharedDimension backbuffer_height{0u};
 std::atomic<bool> borderless_active{false};
 std::atomic<bool> move_size_active{false};
 std::atomic<bool> quit_request{false};

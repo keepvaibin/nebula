@@ -393,6 +393,11 @@ private:
         return !gone_;
     }
 
+    // The link as a sender of one output report (wm::RemoteMotor).
+    auto link_sender() {
+        return [this](std::span<const std::uint8_t> report) { return link_->send(report); };
+    }
+
     // RC12: the speaker on and configured (muted until sound plays). A remote that refuses it leaves the game's speaker
     // sound on the computer's output.
     void setup_speaker() {
@@ -430,11 +435,6 @@ private:
             return std::min<std::uint32_t>(wait_ms, due > now ? static_cast<std::uint32_t>((due - now + 999u) / 1000u) : 0u);
         }
         return speaker_.waiting() != 0u || !shared().speaker_samples.empty() ? std::min<std::uint32_t>(wait_ms, 5u) : wait_ms;
-    }
-
-    // The link as a sender of one output report (wm::RemoteMotor).
-    auto link_sender() {
-        return [this](std::span<const std::uint8_t> report) { return link_->send(report); };
     }
 
     // CT1: whatever ends the serving (the input switched away, the remote set up again, a disconnect), the remote is
