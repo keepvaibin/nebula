@@ -5,7 +5,7 @@
 //!    material's test, at every level a sampler of the texture can reach; TRANSPARENT (0) only when every one fails;
 //!    else UNKNOWN-OPAQUE (3), and the ray asks the material as before.
 //!  - Every texture of the model counts for every slot (a texture-pattern clip swaps a slot's texture for another of
-//!    the model's own, J3D TPT1): a state holds for all of them or it is unknown.
+//!    the model's own): a state holds for all of them or it is unknown.
 //!  - Only a cutout whose test is a function of one map's texel alpha alone gets a micromap (opacity_symbolic
 //!    TexelAlpha with a threshold): a varying, lit (C-15) or register-animated alpha has none, which is all-unknown.
 //!    Only meshes of one draw matrix (static structures) take one (rt_geometry.h give_micromap).

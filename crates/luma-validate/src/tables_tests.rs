@@ -132,3 +132,30 @@ fn a_tables_place_is_its_kind_in_any_case() {
         assert_eq!(kind_of(other), None, "{other}");
     }
 }
+
+/// A table as it was read: the same rows at the same lines, whatever stood about them (a mark at the start, notes, spaces
+/// round a cell, cells past an old table's header).
+#[test]
+fn a_table_read_gives_itself_again() {
+    for (kind, text) in [
+        (Kind::OldMaterials, "\u{feff}# a note\nmodel\tmaterial\tclass\tdebake\n\nkuribo\t body \tgloss\t0.5\r\n# more\nsea\tWater\t\t\tpast\n"),
+        (Kind::OldGlow, "# lamps\nlamp\town\t40\n\nfire\t1 0.5 0.2\t9\t20 30\n"),
+        (Kind::OldStages, "stage\twater_clear\nSurfingLv1Galaxy\t900\n"),
+    ] {
+        let first = read(kind, text).unwrap();
+        let again = read(kind, &first.plain()).unwrap();
+        let cells = |r: &Read| r.rows.iter().map(|row| (row.line, r.columns.iter().map(|c| row.text(c).to_string()).collect::<Vec<_>>())).collect::<Vec<_>>();
+        assert_eq!(cells(&first), cells(&again), "{text:?}");
+        assert!(first.rows.len() >= 1 && first.columns == again.columns);
+    }
+}
+
+/// What a table sets is said by the table its rows end in and what they are for, so an old table's row meets the new one's.
+#[test]
+fn rows_of_two_tables_meet_by_what_they_set() {
+    let old = row_keys("nebuladata/RTGLOW.tsv", b"Lamp\town\t40\nfire\town\t9\n").unwrap();
+    let new = row_keys("NebulaData/Glow.tsv", b"only\tcolour\tcandela\nlamp\town\t5\n").unwrap();
+    assert_eq!(old.intersection(&new).cloned().collect::<Vec<_>>(), vec!["NebulaData/Glow.tsv\u{1f}lamp".to_string()]);
+    assert_eq!(row_keys("NebulaData/Glow.tsv", b"only\tsparkle\nlamp\t5\n"), None, "a table with a fault sets nothing");
+    assert_eq!(row_keys("ObjectData/Things.tsv", b"a\tb\n"), None);
+}

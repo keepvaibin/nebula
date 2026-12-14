@@ -4,7 +4,7 @@
 //! alpha test is decided by one map's alpha alone (opacity_symbolic::TexelAlpha with a threshold). Each card is cut
 //! down to a convex polygon of at most 8 sides that holds every point a sample could take a passing texel from:
 //!  - every texture of the model counts, not only the one bound: a texture-pattern clip swaps a slot's texture for
-//!    another of the model's own (J3D TPT1 frames index the model's texture table), so the kept region is the union;
+//!    another of the model's own (its frames are numbers in the model's texture table), so the kept region is the union;
 //!  - every level a sampler can reach (the texture's min_lod to max_lod, all its levels when it mips) counts, each with
 //!    its own texels;
 //!  - each passing texel is grown by its sampler's footprint: half a texel for a bilinear tap, plus eight texels when
