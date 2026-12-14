@@ -58,36 +58,32 @@ inline float pbr_decal_print(float2 q) {
 inline float3 pbr_decal_row(float4 row) { return float3(row.x, row.y, row.z); }
 inline float pbr_decal_dot(float4 row, float3 at) { return row.x * at.x + row.y * at.y + row.z * at.z + row.w; }
 
-// One decal on a surface at `at` (the eye's space), its normal `s.n` facing the eye.
+// One decal on a surface at `at` (the eye's space), its normal `s.n` facing the eye. One way out: the tracer's main pass
+// takes this in a loop, and returns from the middle of it make dxc's SPIR-V branch on a switch, which that pass may not
+// hold (pbr_shader_tests judge); a surface the decal does not take is given back as it came.
 inline PbrDecalSurface pbr_decal_apply(PbrDecal d, float3 at, PbrDecalSurface s) {
     const float3 q = float3(pbr_decal_dot(d.to_box[0], at), pbr_decal_dot(d.to_box[1], at), pbr_decal_dot(d.to_box[2], at));
-    if (abs(q.x) >= 1.0f || abs(q.y) >= 1.0f || abs(q.z) >= 1.0f || d.look.w <= 0.0f) {
-        return s;
-    }
     const float3 across = pbr_decal_row(d.to_box[0]), along = pbr_decal_row(d.to_box[1]), out_of = pbr_decal_row(d.to_box[2]);
     const float out_size = dot(out_of, out_of);
-    if (out_size <= 0.0f) {
-        return s;
-    }
+    const bool inside = abs(q.x) < 1.0f && abs(q.y) < 1.0f && abs(q.z) < 1.0f && d.look.w > 0.0f && out_size > 0.0f;
     // Only a face that turns the way the print was pressed takes it (not a wall the box reaches over), and the box's top
     // and bottom fade it.
-    const float facing = dot(s.n, out_of) / sqrt(out_size);
-    const float w = d.look.w * pbr_decal_step(0.35f, 0.7f, facing) * pbr_decal_step(0.0f, 0.25f, 1.0f - abs(q.z));
+    const float facing = inside ? dot(s.n, out_of) / sqrt(out_size) : 0.0f;
+    const float w = inside ? d.look.w * pbr_decal_step(0.35f, 0.7f, facing) * pbr_decal_step(0.0f, 0.25f, 1.0f - abs(q.z)) : 0.0f;
     const float2 p = float2(q.x, q.y);
-    const float depth = pbr_decal_print(p);
-    if (w <= 0.0f || depth <= 0.0f) {
-        return s;
+    const float depth = inside ? pbr_decal_print(p) : 0.0f;
+    PbrDecalSurface o = s;
+    if (w > 0.0f && depth > 0.0f) {
+        // The depth's slope over the eye's space: its change along the box's x and y, by the rows that give them.
+        const float dx = (pbr_decal_print(float2(p.x + kPbrDecalStep, p.y)) - pbr_decal_print(float2(p.x - kPbrDecalStep, p.y))) / (2.0f * kPbrDecalStep);
+        const float dy = (pbr_decal_print(float2(p.x, p.y + kPbrDecalStep)) - pbr_decal_print(float2(p.x, p.y - kPbrDecalStep))) / (2.0f * kPbrDecalStep);
+        const float3 slope = across * dx + along * dy;
+        // A ground lowered by `depth` x the dent's depth: its normal leans by the depth's slope toward the floor.
+        const float3 lean = (slope - s.n * dot(s.n, slope)) * (d.look.z * w);
+        o.n = normalize(s.n + lean);
+        o.albedo = s.albedo * (1.0f - saturate(d.look.x) * w * depth);
+        o.roughness = saturate(s.roughness + d.look.y * w * depth);
     }
-    // The depth's slope over the eye's space: its change along the box's x and y, by the rows that give them.
-    const float dx = (pbr_decal_print(float2(p.x + kPbrDecalStep, p.y)) - pbr_decal_print(float2(p.x - kPbrDecalStep, p.y))) / (2.0f * kPbrDecalStep);
-    const float dy = (pbr_decal_print(float2(p.x, p.y + kPbrDecalStep)) - pbr_decal_print(float2(p.x, p.y - kPbrDecalStep))) / (2.0f * kPbrDecalStep);
-    const float3 slope = across * dx + along * dy;
-    // A ground lowered by `depth` x the dent's depth: its normal leans by the depth's slope toward the floor.
-    const float3 lean = (slope - s.n * dot(s.n, slope)) * (d.look.z * w);
-    PbrDecalSurface o;
-    o.n = normalize(s.n + lean);
-    o.albedo = s.albedo * (1.0f - saturate(d.look.x) * w * depth);
-    o.roughness = saturate(s.roughness + d.look.y * w * depth);
     return o;
 }
 
