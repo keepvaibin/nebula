@@ -121,6 +121,8 @@ if(NEBULA_LUMA_HOOKS)
     if(NOT CMAKE_CROSSCOMPILING)
         add_executable(luma_describe tools/luma_describe.c)
         target_include_directories(luma_describe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        # A tool of the build, outside the module's diagnostics below: it too builds warning free.
+        target_compile_options(luma_describe PRIVATE -Wall -Wextra -Werror)
         target_link_libraries(luma_describe PRIVATE ${CMAKE_DL_LIBS})
         add_custom_command(OUTPUT "${luma_types}/luma_types_described.json"
             COMMAND luma_describe "$<TARGET_FILE:smg_game>" "${luma_types}/luma_types_described.json"
