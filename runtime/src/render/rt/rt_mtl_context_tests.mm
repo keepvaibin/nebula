@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -107,6 +108,130 @@ void a_tracer_buffer_has_an_address_the_builds_resolve(rt::Backend& backend) {
     expect(address != 0u && place.buffer != nullptr && place.offset == 72u, "its address resolves to it, byte for byte");
     backend.free_buffer(buffer);
     expect(mtl::Context::get().resolve(address).buffer == nullptr, "and resolves to nothing once it is let go");
+}
+
+// The instances pass (rt_instances.hlsl) run on the GPU in the back end's form: what it writes, read through Apple's
+// MTLIndirectAccelerationStructureInstanceDescriptor, is each instance's matrix by columns, its options from the flags and
+// the turn its matrix gives its faces, its mask (0 for the game's mirror copy and for a matrix that is not finite, which
+// keeps the identity), no intersection function, its item as userID and its structure's resource id.
+void the_instances_pass_writes_metal_descriptors(rt::Backend& backend, id<MTLDevice> device) {
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        using Metal = MTLIndirectAccelerationStructureInstanceDescriptor;
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        Uploads uploads;
+        uploads.buffer = mtl::Context::get().create_buffer(1u << 16, mtl::Storage::Shared, "rt test instance rows");
+        constexpr std::uint32_t kCount = 4u;
+        const std::uint32_t out = backend.make_buffer(kCount * sizeof(Metal), "rt test instances");
+        id<MTLBuffer> back = [device newBufferWithLength:kCount * sizeof(Metal) options:MTLResourceStorageModeShared];
+        expect(queue != nil && uploads.buffer != nullptr && out != rt::kNoBuffer && back != nil, "a queue, upload memory and a tracer buffer for the test");
+        if (queue == nil || uploads.buffer == nullptr || out == rt::kNoBuffer || back == nil) {
+            backend.free_buffer(out);
+            return;
+        }
+        constexpr std::uint32_t kNoCull = 1u, kFlip = 2u, kNotOpaque = 8u;  // rt_scene.h's instance flags
+        constexpr std::uint32_t kMirrorView = 1u;                           // rt_scene.h kPlacedMirrorView
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        // Rows of three float4s an instance: a scale with a translation (it keeps its triangles' turn), a mirror, (the
+        // view's, unused), a matrix with a NaN.
+        const float rows[kCount][3][4] = {
+            {{2.0f, 0.0f, 0.0f, 10.0f}, {0.0f, 3.0f, 0.0f, 20.0f}, {0.0f, 0.0f, 4.0f, 30.0f}},
+            {{-1.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f, 2.0f}, {0.0f, 0.0f, 1.0f, 3.0f}},
+            {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}},
+            {{nan, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}},
+        };
+        const float view[3][4] = {{0.0f, 1.0f, 0.0f, 5.0f}, {-1.0f, 0.0f, 0.0f, 6.0f}, {0.0f, 0.0f, 1.0f, 7.0f}};
+        // rt_scene.h PlacedInstance: rows' byte, id and mask, flags (high byte), faces (0 both, 1 front, 2 back);
+        // structure (two words), from (0 the rows, 1 the view), marks.
+        const std::uint32_t placed[kCount][8] = {
+            {0u, 0x5A123456u, (kNoCull | kNotOpaque) << 24u, 0u, 0x11111111u, 0x01020304u, 0u, 0u},
+            {48u, 0x01000007u, kNoCull << 24u, 1u, 0x22222222u, 0x05060708u, 0u, 0u},
+            {96u, 0xFF0000ABu, kNotOpaque << 24u, 2u, 0x33333333u, 0x090A0B0Cu, 1u, kMirrorView},
+            {144u, 0x80000042u, 0u, 0u, 0x44444444u, 0x0D0E0F10u, 0u, 0u},
+        };
+        const rt::RtWaterUpload row_memory = uploads.take(sizeof(rows), 256u);
+        const rt::RtWaterUpload placed_memory = uploads.take(sizeof(placed), 256u);
+        const rt::RtWaterUpload constant_memory = uploads.take(256u, 256u);
+        std::memcpy(row_memory.cpu, rows, sizeof(rows));
+        std::memcpy(placed_memory.cpu, placed, sizeof(placed));
+        rt::PassBinds binds;
+        std::uint32_t placed_at = 0u, rows_at = 0u;
+        binds.buffers[0] = backend.view_of(placed_memory.gpu, sizeof(placed), placed_at);
+        binds.mesh[rt::kPassMeshArenas] = backend.view_of(row_memory.gpu, sizeof(rows), rows_at);
+        binds.write_buffer = out;
+        // rt_walk.cpp InstanceConstants.
+        struct {
+            std::uint32_t count[4];
+            float view[3][4];
+            std::uint32_t form[4];
+        } constants{};
+        constants.count[0] = kCount;
+        constants.count[1] = placed_at;
+        constants.count[2] = rows_at;
+        std::memcpy(constants.view, view, sizeof(view));
+        constants.form[0] = static_cast<std::uint32_t>(backend.instance_form());
+        std::memcpy(constant_memory.cpu, &constants, sizeof(constants));
+        binds.constants = {constant_memory.gpu, 256u};
+
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        backend.frame(0u);
+        backend.begin((__bridge void*)commands, 0u, nullptr);
+        backend.buffer_for(out, false);
+        const bool ran = backend.dispatch(RtShader::Instances, binds, 1u, 1u);
+        backend.buffer_for(out, true);
+        backend.end();
+        expect(ran, "the instances pass is recorded");
+        const mtl::Context::BufferOffset written = mtl::Context::get().resolve(backend.buffer_address(out));
+        if (written.buffer != nullptr) {
+            id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+            [blit copyFromBuffer:(__bridge id<MTLBuffer>)written.buffer sourceOffset:written.offset toBuffer:back destinationOffset:0
+                            size:back.length];
+            [blit endEncoding];
+        }
+        [commands commit];
+        [commands waitUntilCompleted];
+        expect(written.buffer != nullptr && commands.status == MTLCommandBufferStatusCompleted && commands.error == nil,
+               "the GPU ran the pass without an error");
+
+        // What each should be: the matrix (the view's for the third, the identity for the fourth), and the options from
+        // the flags with the turn rt_instances.hlsl gives: kFlip where the matrix's turn and the faces' (front unless
+        // the draw shows its back) agree, kNoCull kept only for a draw of both faces; a matrix that is not finite takes
+        // no turn.
+        const float identity[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+        const float (*matrix[kCount])[4] = {rows[0], rows[1], view, identity};
+        const std::uint32_t options[kCount] = {
+            MTLAccelerationStructureInstanceOptionDisableTriangleCulling | MTLAccelerationStructureInstanceOptionTriangleFrontFacingWindingCounterClockwise |
+                MTLAccelerationStructureInstanceOptionNonOpaque,
+            MTLAccelerationStructureInstanceOptionNone,
+            MTLAccelerationStructureInstanceOptionNonOpaque,
+            MTLAccelerationStructureInstanceOptionNone,  // not finite: the identity, no turn taken
+        };
+        const std::uint32_t masks[kCount] = {0x5Au, 0x01u, 0u, 0u};
+        const auto* got = static_cast<const Metal*>(back.contents);
+        unsigned right = 0u;
+        for (std::uint32_t i = 0; i < kCount; ++i) {
+            bool same = true;
+            for (unsigned column = 0; column < 4u; ++column) {
+                for (unsigned row = 0; row < 3u; ++row) {
+                    same = same && got[i].transformationMatrix.columns[column].elements[row] == matrix[i][row][column];
+                }
+            }
+            std::uint64_t structure = 0u;
+            static_assert(sizeof(got[i].accelerationStructureID) == sizeof(structure));
+            std::memcpy(&structure, &got[i].accelerationStructureID, sizeof(structure));
+            same = same && got[i].options == options[i] && got[i].mask == masks[i] && got[i].intersectionFunctionTableOffset == 0u &&
+                   got[i].userID == (placed[i][1] & 0xFFFFFFu) && structure == (std::uint64_t{placed[i][5]} << 32u | placed[i][4]);
+            if (!same) {
+                std::printf("instance %u: options %u (want %u), mask %u (want %u), userID 0x%x, structure 0x%llx, column 3 %g %g %g\n", i,
+                            static_cast<unsigned>(got[i].options), options[i], got[i].mask, masks[i], got[i].userID,
+                            static_cast<unsigned long long>(structure), got[i].transformationMatrix.columns[3].elements[0],
+                            got[i].transformationMatrix.columns[3].elements[1], got[i].transformationMatrix.columns[3].elements[2]);
+            }
+            right += same ? 1u : 0u;
+        }
+        std::printf("instances pass: %u of %u Metal descriptors as written\n", right, kCount);
+        expect(right == kCount, "every instance the pass writes is Metal's descriptor of it, field by field");
+        backend.free_buffer(out);
+    }
 }
 
 // A structure is made in a range of the core's wherever that range lies: its offset is any multiple of kRangeAlign and its
@@ -256,6 +381,7 @@ void start_with_the_setting_on(id<MTLDevice> device) {
         a_water_program_runs_and_is_timed(backend, device);
         a_structure_is_placed_in_any_range_of_the_core(backend, device);
         a_tracer_buffer_has_an_address_the_builds_resolve(backend);
+        the_instances_pass_writes_metal_descriptors(backend, device);
         backend.stop();
         expect(!rt::rt_active(), "stopping closes it");
     }
