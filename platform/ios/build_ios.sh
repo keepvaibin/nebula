@@ -164,6 +164,13 @@ for library in programs_2_4.metallib programs_3_0.metallib utility.metallib; do
     fi
 done
 
+# The fonts that draw the game's text in its 14 languages, a file of their own beside their license (SIL OFL 1.1), where
+# the game looks for them (galaxy/platform_paths.h package_directory: the bundle's top on iOS). Made by the importer on this Mac.
+mkdir -p "$app/fonts"
+cargo run --release --locked --manifest-path "$root/Cargo.toml" -p nebula-import --bin nebula-import -- text-fonts \
+    "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" --output "$app/fonts/nebula-fonts.pak"
+cp "$root/assets/fonts/nebula-text/OFL.txt" "$app/fonts/"
+
 # The Info.plist, with the version and the platform; its player texts in every language the game ships.
 if [ -n "$nomods" ]; then
     sed -e "s/@NEBULA_VERSION@/$version/g" -e "s/@NEBULA_IOS_PLATFORM@/$plist_platform/g" "$here/Info.ios.plist.in" |
