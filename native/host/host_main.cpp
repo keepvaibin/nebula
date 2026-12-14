@@ -74,6 +74,10 @@
 #include "galaxy/render/mod_shaders.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/pointer_control.h"
+#if defined(_WIN32)
+// Thread naming and the stack guarantee (ST4): every host build's threads, the plain host's crash writer among them.
+#include "galaxy/windows_power.h"
+#endif
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
 #include "galaxy/render/rt/rt_stage.h"
@@ -103,9 +107,6 @@
 #endif
 #include "galaxy/perf_hint.h"
 #include "galaxy/power_policy.h"
-#if defined(_WIN32)
-#include "galaxy/windows_power.h"
-#endif
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/wiimote_motion.h"
 #include "galaxy/achievements.h"
