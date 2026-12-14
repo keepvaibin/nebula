@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 #include "nebula_limits.h"
-#include "../../runtime/include/galaxy/render/pbr/screen_lens_record.h"
+#include "nebula_screen_lens_record.h"
 
 #ifdef __cplusplus
 extern "C" {

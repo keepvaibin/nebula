@@ -14,7 +14,7 @@ public:
 
     virtual bool isInArea(const Vec3f&) const;
     virtual void calcVolumeMatrix(Pos3f*, const Pos3f&, const Vec3f&) const;
-    // The shape as the lens's distance function takes it (NEBULA_LENS_SHAPE_*, screen_lens_record.h); false: none.
+    // The shape as the lens's distance function takes it (NEBULA_LENS_SHAPE_*, nebula_screen_lens_record.h); false: none.
     virtual bool lensShape(u32* pKind, f32* pRadius, f32* pHeight) const {
         (void)pKind, (void)pRadius, (void)pHeight;
         return false;
