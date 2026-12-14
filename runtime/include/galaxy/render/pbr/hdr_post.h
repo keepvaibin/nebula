@@ -23,7 +23,7 @@
 #include "galaxy/render/pbr/bloom.h"
 #include "galaxy/render/pbr/celestial.h"
 #include "galaxy/render/pbr/display_transform.h"
-#include "galaxy/render/pbr/screen_lens_record.h"
+#include <nebula_screen_lens_record.h>
 
 namespace galaxy::pbr {
 #include "../../../../shaders/pbr/hdr_core.hlsli"
@@ -99,7 +99,7 @@ struct PostView {
     float3 view[3];                                   // rows: the stage to the eye (x right, y up, the look down -z)
 };
 
-// The game's screen effects of a step (screen_lens_record.h) into a frame's choices: its PostLens, all but the depth's
+// The game's screen effects of a step (nebula_screen_lens_record.h) into a frame's choices: its PostLens, all but the depth's
 // terms (SkyPostGpu's), and the flare's share, times the game's. `clock`: seconds, for the haze's flow.
 void post_lens_of(const NebulaScreenLens& record, float clock, PostChoices& choices);
 

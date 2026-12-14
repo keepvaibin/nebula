@@ -207,7 +207,9 @@ void hdr_output() {
     expect(pq_decode(lifted[0]) >= 0.05f * 0.99f, "the faintest light lifts to the display's black");
     {
         std::ifstream file(GALAXY_POST_PROCESS_HLSL, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        // A checkout under core.autocrlf writes CRLF: the anchors below are LF, so the text is read as LF.
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
         const std::size_t at = text.find("float3 HdrRolloff(");
         const std::size_t end = at == std::string::npos ? std::string::npos : text.find("float shown", at);
         const std::string head = end == std::string::npos ? std::string() : text.substr(at, end - at);

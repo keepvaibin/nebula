@@ -4,6 +4,7 @@
 // written with the swap chain's levels; AMD's context is made for the swap chain's format and encoding (HDR colour input
 // for HDR10) and made again when either changes. What the GPU then shows needs the game run (not in Wave 4); what decides
 // it is here, and each check fails when its line is changed back (the W4 report's planted faults).
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -21,7 +22,10 @@ void check(bool ok, const char* what) {
 
 std::string read(const char* path) {
     std::ifstream file(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    // A checkout under core.autocrlf writes CRLF: the anchors below are LF, so the text is read as LF.
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    return text;
 }
 
 // The text of the function whose definition starts with `head`, to its closing brace at the line's start.

@@ -833,7 +833,7 @@ void the_lens_plan() {
 
 }  // namespace
 
-// The game's record of a step's screen effects (screen_lens_record.h, Game/Screen/ScreenLens.hpp) as the frame's lens
+// The game's record of a step's screen effects (nebula_screen_lens_record.h, Game/Screen/ScreenLens.hpp) as the frame's lens
 // (post_lens_of): every number held to what the lens takes, the comet's tint at luminance 1, the field's edge in linear
 // light, a volume of no kind or no size left out as the game's own test leaves it, the flare scaled by the game's.
 void the_lens_record() {

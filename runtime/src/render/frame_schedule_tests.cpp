@@ -2610,6 +2610,8 @@ void test_fade_noise() {
         }
         std::fclose(file);
     }
+    // A checkout under core.autocrlf writes CRLF: the anchors below are LF, so the text is read as LF.
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     std::string table;
     for (unsigned p = 0; p < kPixels; ++p) {
         table += (p % kFadeTile == 0u ? "\n    " : " ") + std::to_string(kFadeNoise[p]) + "u,";
