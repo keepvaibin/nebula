@@ -301,7 +301,12 @@ void clear_pixel(uint3 id, bool lone) {
     g_look_shells = false;
     g_look_shells_own = 0xFFFFFFFFu;
     const float3 o = l.hit ? rt_sharc_find_smooth(l.h.at, l.h.ns, rt_sky_mean()) : rt_sky_mean();
-    float3 r = mirror_traced ? rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, o, seed) : rt_sky_light(dir);
+    // Shaded whether the mirror was traced or not (a look not traced is empty: nothing pending, no hit, nothing shown),
+    // the sky's light chosen after: a branch around the inlined hit shading with its sun and light rays made Apple's GPU
+    // compiler stop in its instruction emission (MTLCompilerService, XPC_ERROR_CONNECTION_INTERRUPTED; Apple M6, macOS
+    // 27), and Metal made no pipeline of this pass. The same light on every API.
+    const float3 shaded = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, o, seed);
+    float3 r = mirror_traced ? shaded : rt_sky_light(dir);
     if (mirror_traced && !under_look) {
         // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
