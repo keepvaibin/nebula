@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <cstdio>
 #include <map>
 #include <sstream>
@@ -345,6 +347,49 @@ void the_bloom_keeps_the_light() {
     expect(near(after.at(3, 3), {0.5f, 0.4f, 3.0f}, 1e-4f) && near(after.at(160, 90), {0.5f, 0.4f, 3.0f}, 1e-4f), "an even picture stays as it is");
 }
 
+// Every written site material ends in native_ps (materials/native_material.hlsli): its light reaches a wide target
+// unclamped above 1 (FP16 HDR, W4), never below 0, its alpha 0-1. The original look's 8-bit target clamps the rest
+// itself, so its pixels are unchanged.
+void the_sites_reach_hdr(const std::string& folder) {
+    std::ifstream in(folder + "/../materials/native_material.hlsli", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t at = text.find("NativeOut native_ps(NativeVaryings i) {");
+    const std::size_t end = at == std::string::npos ? std::string::npos : text.find("\n}", at);
+    expect(at != std::string::npos && end != std::string::npos, "native_material.hlsli has its native_ps");
+    if (at == std::string::npos || end == std::string::npos) {
+        return;
+    }
+    std::string body;
+    for (std::size_t i = at; i < end; ++i) {  // the code alone: comments and spaces out
+        if (text.compare(i, 2, "//") == 0) {
+            i = text.find('\n', i);
+            if (i == std::string::npos || i >= end) {
+                break;
+            }
+            continue;
+        }
+        if (text[i] != ' ' && text[i] != '\n' && text[i] != '\r') {
+            body += text[i];
+        }
+    }
+    expect(body.find("saturate(material_color") == std::string::npos && body.find("saturate(m)") == std::string::npos &&
+               body.find("saturate(m.rgb") == std::string::npos && body.find("min(m.rgb") == std::string::npos,
+           "the site materials' light is not clamped to 1 (FP16 HDR)");
+    expect(body.find("max(m.rgb,0.0)") != std::string::npos, "the site materials' light is held at 0 and above");
+    expect(body.find("saturate(m.a)") != std::string::npos, "the site materials' alpha stays 0-1 for its blend");
+
+    // The heat and cold water ripples (frame_ripple.hlsl) bend the frame in two dimensions, the column wave in row units
+    // (Hor+): not the console's row shear alone.
+    std::ifstream ripple_in(folder + "/../materials/frame_ripple.hlsl", std::ios::binary);
+    std::string ripple((std::istreambuf_iterator<char>(ripple_in)), std::istreambuf_iterator<char>());
+    std::erase_if(ripple, [](char c) { return c == ' ' || c == '\n' || c == '\r'; });
+    expect(ripple.find("constfloat2offset=float2(ripple_wave(row,") != std::string::npos &&
+               ripple.find("0.5*ripple_wave(column,") != std::string::npos &&
+               ripple.find("constfloat2uv=i.uv[0].xy-offset/float2(material.wave.z,material.wave.y);") != std::string::npos &&
+               ripple.find("(material.wave.y/max(material.wave.z,1.0))") != std::string::npos,
+           "the ripples bend the frame across and down, the column wave in rows (Hor+)");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -361,5 +406,6 @@ int main(int argc, char** argv) {
     the_bloom_keeps_the_light();
     the_cooked_section(folder);
     the_last_steps();
+    the_sites_reach_hdr(folder);
     return result();
 }
