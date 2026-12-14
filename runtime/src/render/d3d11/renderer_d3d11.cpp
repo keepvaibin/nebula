@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Direct3D 11 renderer (d3d11/renderer_d3d11.h): device, swap chain, frames, present, the draws' replay, samplers and
 // tables. The scene target, its passes, copies, pictures and the renderer's parts are renderer_d3d11_scene.cpp.
+#include "galaxy/game_step.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
@@ -19,6 +20,7 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/texture_store.h"
+#include "galaxy/render/variable_refresh.h"
 
 #include "sm50/utility_shaders_dxbc.h"
 #include "compose_cs.h"
@@ -788,8 +790,11 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
     double present_ms = 0.0;
     if (presenting) {
         const RenderConfig cfg = get_render_config();
-        // The presents' proof: presents held at the probe rate, with VSync on (renderer_d3d12.cpp).
-        refresh_probe_hz_ = refresh_answer_.probe(tearing_, cfg.vsync_interval != 0u);
+        // The presents' proof: presents held at the probe rate, with VSync on (renderer_d3d12.cpp). PW1: only on a mode
+        // whose probe rate keeps the game's steps (probe_keeps_steps: 75 Hz or more): presents held at 48 a second on a
+        // 60 Hz mode held the steps to 48 a second for as long as the proof ran, the step clock falling behind.
+        refresh_probe_hz_ = refresh_answer_.probe(tearing_, cfg.vsync_interval != 0u,
+                                                  probe_keeps_steps(display_refresh_hz_, static_cast<double>(kGameStepsPerSecond)));
         const UINT vsync = present_sync_interval(std::min(2u, cfg.vsync_interval), cfg.max_fps);
         const UINT flags = vsync == 0u && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0u;
         // Interpolation presents on the render core's slot clock; otherwise the pacer holds presents to the cap, whole
