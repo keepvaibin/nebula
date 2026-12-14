@@ -285,8 +285,9 @@ endif()
 # The list's walker for Metal, in the renderer's library; and the list walked on this Mac's own GPU with the game's own
 # programs (runtime/src/render/pbr/sky_post_mtl_tests.mm): the picture of a small scene against looks from its pixels.
 set(nebula_apple_sky_post "${nebula_root}/runtime/src/render/pbr/sky_post_mtl.mm")
-target_sources(galaxy_render_mtl PRIVATE "${nebula_apple_sky_post}")
-set_source_files_properties("${nebula_apple_sky_post}" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+set(nebula_apple_sky_post_seat "${nebula_root}/runtime/src/render/pbr/sky_post_seat_mtl.mm")
+target_sources(galaxy_render_mtl PRIVATE "${nebula_apple_sky_post}" "${nebula_apple_sky_post_seat}")
+set_source_files_properties("${nebula_apple_sky_post}" "${nebula_apple_sky_post_seat}" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 if(nebula_apple_builds_tools AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(nebula_apple_pbr_dir "${nebula_root}/runtime/src/render/pbr")
     add_executable(galaxy_sky_post_mtl_tests "${nebula_apple_pbr_dir}/sky_post_mtl_tests.mm" "${nebula_apple_sky_post}"
@@ -295,6 +296,14 @@ if(nebula_apple_builds_tools AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_compile_features(galaxy_sky_post_mtl_tests PRIVATE cxx_std_20)
     target_include_directories(galaxy_sky_post_mtl_tests PRIVATE "${nebula_root}/runtime/include" "${nebula_apple_pbr_dir}")
     target_link_libraries(galaxy_sky_post_mtl_tests PRIVATE galaxy_pbr "-framework Metal" "-framework Foundation")
+    # And through the renderer's seat (sky_post_seat_mtl.mm): its context's device, ring and deferred releases.
+    add_executable(galaxy_sky_post_seat_mtl_tests "${nebula_apple_pbr_dir}/sky_post_mtl_tests.mm" "${nebula_apple_pbr_dir}/gpu_scene.cpp"
+        "${nebula_apple_pbr_dir}/pbr_test_tools.cpp")
+    target_compile_definitions(galaxy_sky_post_seat_mtl_tests PRIVATE GALAXY_PBR_SEAT=1)
+    target_compile_features(galaxy_sky_post_seat_mtl_tests PRIVATE cxx_std_20)
+    target_include_directories(galaxy_sky_post_seat_mtl_tests PRIVATE "${nebula_root}/runtime/include" "${nebula_root}/runtime/src" "${nebula_apple_pbr_dir}"
+        "${nebula_root}/native/include")
+    target_link_libraries(galaxy_sky_post_seat_mtl_tests PRIVATE galaxy_render_mtl galaxy_pbr galaxy_water "-framework Metal" "-framework Foundation")
 endif()
 # The game's version, from the main project's file (as platform/sdl reads it for its own targets).
 file(STRINGS "${nebula_root}/CMakeLists.txt" nebula_apple_project_line REGEX "^project\\(Nebula VERSION ")
@@ -432,12 +441,14 @@ foreach(program IN ITEMS main nebula_metal nebula_native)
     add_dependencies(${program} nebula_apple_importer_file)
     target_link_libraries(${program} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security")
 endforeach()
-if(TARGET galaxy_rt_mtl_context_tests)
-    # The tracer's test links the renderer's library whole, as the programs do: the importer it calls, Apple's frameworks.
-    add_dependencies(galaxy_rt_mtl_context_tests nebula_apple_importer_file)
-    target_link_libraries(galaxy_rt_mtl_context_tests PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security"
-        "-framework AppKit" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")
-endif()
+foreach(nebula_apple_renderer_test galaxy_rt_mtl_context_tests galaxy_sky_post_seat_mtl_tests)
+    if(TARGET ${nebula_apple_renderer_test})
+        # A test that links the renderer's library whole, as the programs do: the importer it calls, Apple's frameworks.
+        add_dependencies(${nebula_apple_renderer_test} nebula_apple_importer_file)
+        target_link_libraries(${nebula_apple_renderer_test} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security"
+            "-framework AppKit" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")
+    endif()
+endforeach()
 target_link_libraries(nebula_native PRIVATE galaxy_render_mtl
     "-framework AppKit" "-framework GameController" "-framework CoreHaptics" "-framework AudioToolbox"
     "-framework CoreAudio" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")

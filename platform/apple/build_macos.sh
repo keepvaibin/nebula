@@ -28,7 +28,8 @@
 #            pbr_bound.tsv in it), gives the enhanced picture's programs the same way.
 #   -T       after the build, the tests on this Mac's GPU: the tracer's (galaxy_rt_mtl_context_tests: every pass and water
 #            program made, none refused, a program run and timed on the GPU) and the enhanced picture's list walked
-#            (galaxy_sky_post_mtl_tests), where -R gave its programs; a failure stops the build.
+#            (galaxy_sky_post_mtl_tests, and through the renderer's seat), where -R gave its programs; a failure stops
+#            the build.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -58,11 +59,11 @@ while getopts "t:w:a:rs:j:x:m:nR:T" option; do
     n) nomods=1 ;;
     R) rt_spirv=$OPTARG ;;
     T) rt_test=1 ;;
-    *) sed -n '6,33p' "$0" >&2; exit 2 ;;
+    *) sed -n '6,34p' "$0" >&2; exit 2 ;;
     esac
 done
 if [ -z "$tools" ] || [ -z "$work" ]; then
-    sed -n '6,33p' "$0" >&2
+    sed -n '6,34p' "$0" >&2
     exit 2
 fi
 rt_option=
@@ -137,8 +138,9 @@ for arch in $ordered; do
         "$tree/galaxy_rt_mtl_context_tests"
         if [ -f "$rt_spirv/pbr/pbr_bound.tsv" ]; then
             # shellcheck disable=SC2086
-            cmake --build "$tree" --target galaxy_sky_post_mtl_tests $jobs
+            cmake --build "$tree" --target galaxy_sky_post_mtl_tests galaxy_sky_post_seat_mtl_tests $jobs
             "$tree/galaxy_sky_post_mtl_tests" "$root/runtime/src/render/pbr"
+            "$tree/galaxy_sky_post_seat_mtl_tests" "$root/runtime/src/render/pbr"
         fi
     fi
 done

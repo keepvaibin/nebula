@@ -13,6 +13,11 @@
 
 #include "galaxy/render/pbr/pbr_shaders.h"
 #include "galaxy/render/pbr/sky_post_mtl.h"
+#if defined(GALAXY_PBR_SEAT)
+#include "galaxy/render/gpu_upload_ring.h"
+#include "galaxy/render/mtl/mtl_context.h"
+#include "galaxy/render/pbr/sky_post_seat_mtl.h"
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -46,11 +51,69 @@ std::uint32_t texel_bytes(MTLPixelFormat format) {
     }
 }
 
+#if defined(GALAXY_PBR_SEAT)
+using galaxy::render::mtl::Context;
+
+// The walker through the renderer's own ring, context and deferred releases (sky_post_seat_mtl.h), as the game has it. The
+// device is the one the renderer's context makes; the scene's tables lie in a buffer of the context's, by its address.
+class Walker {
+public:
+    bool start(id<MTLDevice>, const ShaderMsl& shaders, std::string& why) {
+        uploads_.initialize(static_cast<galaxy::render::gpu::Device*>(Context::get().device()), "sky and post test", std::size_t{64} << 10, kFrames, 0, true);
+        seat_.emplace(SkyPostSeatMtl::Renderer{&uploads_});
+        return seat_->start(shaders, why);
+    }
+    // `room`: the buffer the scene's tables lie in, and its address.
+    void tables(id<MTLBuffer> room, std::uint64_t address) { room_ = room, address_ = address; }
+    bool begin(const GpuPlan& plan, MtlHost& host, std::string& why) {
+        uploads_.begin_frame(++frame_ % kFrames);
+        const MtlHost::Scene from = host.scene();
+        const auto at = [&](const MtlHost::Buffer& b) { return b.buffer == room_ ? galaxy::render::rt::BufferView{address_ + b.offset, 256} : galaxy::render::rt::BufferView{}; };
+        scene_ = {};
+        scene_.tables.constants = at(from.frame);
+        scene_.tables.buffers[0] = at(from.items);
+        for (std::size_t n = 0; n < from.meshes.size(); ++n) {
+            scene_.tables.mesh[n] = at(from.meshes[n]);
+        }
+        scene_.casters = host.casters();
+        for (const GpuImage i : {GpuImage::Depth, GpuImage::Visibility, GpuImage::Motion, GpuImage::Interface, GpuImage::Upscaled, GpuImage::Output}) {
+            scene_.image(i) = {(__bridge void*)host.image(i), 0};
+        }
+        return seat_->begin(plan, scene_, {from.textures.buffer, from.textures.offset, from.compute_resident, from.render_resident}, why);
+    }
+    bool next(id<MTLCommandBuffer> commands, MtlHost&, const GpuPass*& step, std::string& why) { return seat_->next(commands, step, why); }
+    id<MTLTexture> image(GpuImage image) const { return seat_->made(image); }
+    void forget(MtlHost&) { seat_->forget(); }
+    void stop(MtlHost&) { seat_->stop(), uploads_.reset(); }
+    bool started() const { return seat_ && seat_->started(); }
+
+private:
+    static constexpr unsigned kFrames = 2;
+    unsigned frame_ = 0;
+    id<MTLBuffer> room_ = nil;
+    std::uint64_t address_ = 0;
+    galaxy::render::UploadRing uploads_;
+    std::optional<SkyPostSeatMtl> seat_;
+    SkyPostScene scene_;
+};
+#else
+using Walker = SkyPostMtl;
+#endif
+
 class TestHost final : public MtlHost {
 public:
     // False: no Metal device here has what the passes need.
     bool start() {
+#if defined(GALAXY_PBR_SEAT)
+        if (!Context::get().initialize("")) {
+            return false;
+        }
+        device_ = (__bridge id<MTLDevice>)Context::get().device();
+        queue_ = (__bridge id<MTLCommandQueue>)Context::get().queue();
+#else
         device_ = MTLCreateSystemDefaultDevice();
+        queue_ = [device_ newCommandQueue];
+#endif
         if (device_ == nil || device_.argumentBuffersSupport != MTLArgumentBuffersTier2) {
             return false;
         }
@@ -59,8 +122,13 @@ public:
             return false;
         }
         name_ = device_.name.UTF8String;
-        queue_ = [device_ newCommandQueue];
+#if defined(GALAXY_PBR_SEAT)
+        tables_memory_ = Context::get().create_buffer(kRoom, galaxy::render::mtl::Storage::Shared, "scene tables");
+        room_ = (__bridge id<MTLBuffer>)tables_memory_->buffer;
+        walker_.tables(room_, tables_memory_->address);
+#else
         room_ = [device_ newBufferWithLength:kRoom options:MTLResourceStorageModeShared];
+#endif
         stain_ = [device_ newBufferWithLength:kStain options:MTLResourceStorageModeShared];
         auto* words = static_cast<std::uint32_t*>(stain_.contents);
         std::fill(words, words + kStain / 4, kNoNumber);
@@ -154,9 +222,17 @@ public:
         }
         expect(walked, "the list is walked: " + why);
         const Back shown = quiet ? Back{} : read_back(images_[GpuImage::Output], GpuScene::width, GpuScene::height, 4);
+        std::vector<std::string> said;
+#if defined(GALAXY_PBR_SEAT)
+        Context& context = Context::get();
+        if (!context.wait(context.commit_frame((__bridge void*)commands_))) {
+            said.push_back("the frame's command buffer failed");
+        }
+        context.collect();
+#else
         [commands_ commit];
         [commands_ waitUntilCompleted];
-        std::vector<std::string> said;
+#endif
         if (commands_.status == MTLCommandBufferStatusError) {
             said.push_back(commands_.error != nil ? commands_.error.localizedDescription.UTF8String : "the command buffer failed");
         }
@@ -186,6 +262,12 @@ public:
         walker_.stop(*this);
         gone_.clear();
         expect(!walker_.started(), "the passes stop");
+#if defined(GALAXY_PBR_SEAT)
+        tables_memory_.reset();
+        Context::get().wait(Context::get().submitted_value());
+        Context::get().collect();
+        Context::get().shutdown();
+#endif
     }
 
     Room upload(std::size_t bytes, std::size_t align) override {
@@ -391,7 +473,10 @@ private:
     bool filled_ = false;
     std::vector<Gone> gone_;
     std::vector<New> new_;  // since the last list
-    SkyPostMtl walker_;
+#if defined(GALAXY_PBR_SEAT)
+    std::shared_ptr<galaxy::render::mtl::Buffer> tables_memory_;
+#endif
+    Walker walker_;
 
     const GpuPlan* plan_ = nullptr;
     const GpuScene::Picture* picture_ = nullptr;
@@ -411,7 +496,11 @@ int main(int argc, char** argv) {
             std::printf("NOT RUN: no Metal device here has argument buffers of tier 2 and macOS 14\n");
             return 0;
         }
+#if defined(GALAXY_PBR_SEAT)
+        std::printf("Metal on %s, through the renderer's seat (its context, ring and deferred releases)\n", host.name().c_str());
+#else
         std::printf("Metal on %s\n", host.name().c_str());
+#endif
         host.the_refused_starts();
         const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };
         the_picture("metal", walk, [&] { host.forget(); }, argc > 2 ? argv[2] : "");
