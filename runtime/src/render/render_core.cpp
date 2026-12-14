@@ -1244,7 +1244,7 @@ void RenderCore::report_interp_stats() {
             << " lists-skipped=" << interp_lists_skipped_
             << " presents-during-sequence=" << interp_present_skipped_
             << " failed=" << interp_failed_
-            << " history-resets=" << counts.history_resets << " shot-resets=" << continuity_.resets()
+            << " history-resets=" << counts.history_resets << " shot-resets=" << picture_continuity_.resets()
             << " history-carried=" << counts.history_carried
             << " clock-steps=" << counts.clock_steps
             << " real-only=" << real_only
@@ -1328,7 +1328,7 @@ core::WalkTime RenderCore::interp_walk_time(const ListEntry& entry, float t, boo
                       entry.before->data.list->camera_epoch != entry.data.list->camera_epoch);
     const ScheduleWalk walk = schedule_.walk_time(&entry, entry.before, cut, t, count);
     // F5: the history starts over at the first picture of a newer shot only, however many pictures its step has.
-    const ShotTransition shot = continuity_.picture(entry.snapshot.get(), walk.t);
+    const ShotTransition shot = picture_continuity_.picture(entry.snapshot.get(), walk.t);
     core::WalkTime time;
     time.t = walk.t;
     time.t_prev = walk.t_prev;
@@ -1535,7 +1535,7 @@ void RenderCore::drop_device_state() {
     retired_tables_.clear();
 
     schedule_.forget();
-    continuity_.forget();
+    picture_continuity_.forget();
     interp_entry_ = nullptr;
     interp_next_entry_ = nullptr;
     interp_list_shown_ = false;
@@ -2067,7 +2067,7 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         lists_.pop_back();
     }
     entry->before = lists_.empty() ? nullptr : lists_.back().get();
-    entry->snapshot = continuity_.arrive(*chunk.list);  // F3: its step's snapshot, the shot read on its scene camera
+    entry->snapshot = picture_continuity_.arrive(*chunk.list);  // F3: its step's snapshot, the shot read on its scene camera
     entry->pointer_response = chunk.pointer_response;
     entry->prerecorded_movie = chunk.prerecorded_movie;
     entry->movie_frame = chunk.movie_frame;
@@ -2687,7 +2687,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         galaxy::pacing::walk_began();
         // Its one picture, at its own step: the history starts over where it begins a newer shot (F5).
         core::WalkTime time;
-        time.reset = continuity_.picture(entry.snapshot.get(), 1.0f).reset;
+        time.reset = picture_continuity_.picture(entry.snapshot.get(), 1.0f).reset;
         walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, time);
         galaxy::pacing::walk_ended();
         galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);

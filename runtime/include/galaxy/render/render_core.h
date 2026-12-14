@@ -696,7 +696,7 @@ private:
 
     core::Registries registries_;
     core::Pairing pairing_;
-    PictureContinuity continuity_;
+    PictureContinuity picture_continuity_;
     // --diagnostics present-stats ([interp-coverage]): each list drawn between steps (not a cut), its items by category
     // (NEBULA_ITEM_CATEGORY_*): those shown at the newest step only, because no item or block of the list before is
     // theirs (new; missed: the list before held an item of the same slot, so it was there but did not pair), because
