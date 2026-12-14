@@ -16,6 +16,16 @@
 #include <dlfcn.h>
 #endif
 
+/* OUT opened to write, or NULL. The Windows C library deprecates fopen for fopen_s, which reports the failure itself. */
+static FILE* open_out(const char* path) {
+#if defined(_WIN32)
+    FILE* file = NULL;
+    return fopen_s(&file, path, "wb") == 0 ? file : NULL;
+#else
+    return fopen(path, "wb");
+#endif
+}
+
 /* The module's host as far as describing needs one: its heap (the module's malloc is the host's), its log and its
    fatal errors, to stderr. Every other service is null: the rows need no disc, no arena and no window. */
 static void host_log(void* user, const char* text) {
@@ -98,7 +108,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "luma_describe: %s did not attach (another game API version)\n", module_path);
         return 1;
     }
-    FILE* const file = fopen(out_path, "wb");
+    FILE* const file = open_out(out_path);
     if (file == NULL) {
         fprintf(stderr, "luma_describe: %s could not be opened\n", out_path);
         return 1;

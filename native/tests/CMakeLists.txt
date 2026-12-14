@@ -315,6 +315,15 @@ add_test(NAME native_self_draw_inventory_check
 add_test(NAME native_self_draw_inventory_self_test
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py" --self-test)
 
+# The game's headers build from their own folder and the SDK a package carries (native/include/luma*) builds alone, as C11
+# and C++20 with every warning an error (tools/check_sdk_headers.py), and the check's own planted faults refused.
+add_test(NAME native_sdk_headers_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_sdk_headers.py"
+            "${CMAKE_CURRENT_LIST_DIR}/../.." --cc "${CMAKE_C_COMPILER}")
+add_test(NAME native_sdk_headers_self_test
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_sdk_headers.py" --self-test
+            --cc "${CMAKE_C_COMPILER}")
+
 # Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py). Not in a sanitizer
 # build, whose modules import the sanitizer's runtime by design and never ship; the release build runs the check.
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT NEBULA_SANITIZE)

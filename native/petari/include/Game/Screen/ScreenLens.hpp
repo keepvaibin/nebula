@@ -2,7 +2,7 @@
 
 // What the screen effects ask of the enhanced and traced pictures' lens (runtime/shaders/pbr/hdr_lens.hlsli) in place of
 // the copies of the frame the original look draws them with: the effects' draw code writes this step's record, the frame
-// list carries it to the host (NebulaScreenLens, screen_lens_record.h), and the picture takes the effects from its own
+// list carries it to the host (NebulaScreenLens, nebula_screen_lens_record.h), and the picture takes the effects from its own
 // light and depth. Header only, so native/tests holds each decision and each number to what the console drew.
 //
 // The original look (NEBULA_OPTION_LOOK 0) keeps every effect exactly as the console drew it, copies and all; the others
@@ -10,7 +10,7 @@
 
 #include <nebula_types.h>
 
-#include "../../../../../runtime/include/galaxy/render/pbr/screen_lens_record.h"
+#include <nebula_screen_lens_record.h>
 
 namespace ScreenLens {
     // ---- Which effects the look draws itself. One word each, so that each effect's draw code asks its own question.
