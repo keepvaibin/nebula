@@ -124,6 +124,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/ui/hdr_calibration.cpp
     ${rt}/ui/settings_advanced_page.cpp
     ${rt}/ui/settings_display_page.cpp
+    ${rt}/ui/settings_access_page.cpp
     ${rt}/ui/settings_general_page.cpp
     ${rt}/ui/settings_graphics_page.cpp
     ${rt}/ui/settings_save_model.cpp
@@ -235,6 +236,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/atomic_file.cpp
     ${rt}/asset_store.cpp
     ${rt}/async_read.cpp
+    ${rt}/ui/text_fonts.cpp
     ${rt}/save_files.cpp
     ${rt}/save_transfer.cpp
     ${rt}/mii_import.cpp
