@@ -29,6 +29,9 @@ struct Needs {
     std::vector<const char*> generation_extensions;
     std::uint32_t generation_graphics_queues = 0u;
     std::uint32_t generation_compute_queues = 0u;
+    // Reflex alone (Frame Generation not chosen, A2.1): its device extensions joined device_extensions, and the swap chain
+    // and the presents go through Streamline's hooks (VK_NV_low_latency2's present IDs).
+    bool latency = false;
 };
 
 // Before the instance: loads and initializes it on a machine with an RTX adapter and its files. False otherwise; the
@@ -60,6 +63,9 @@ void shutdown() noexcept;
 // At the first begin_frame after a present: whether frame generation runs this frame (with DLSS, on a GPU that runs it, while chosen,
 // or AMD's), then Reflex's sleep and the first marker.
 void open_frame(bool amd_generation) noexcept;
+// The device's presents pass through Streamline's hooks (Frame Generation's device, or Reflex alone): its surface is made
+// through them too (vk_context.cpp).
+[[nodiscard]] bool presents_through_streamline() noexcept;
 void mark_submit_start() noexcept;
 void mark_submit_end() noexcept;
 void mark_present_start() noexcept;

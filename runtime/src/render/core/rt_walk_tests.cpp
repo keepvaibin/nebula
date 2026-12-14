@@ -2164,6 +2164,122 @@ bool the_particles_are_placed_under_their_own_bit() {
 // 2.4 / 11.7: a skinned draw with the cook's pose streams and its joints goes through the pose pass: posed into its slot of
 // the posed buffer and its structure built; the next frame with the same joints held (no pose pass, no refit, still
 // placed); joints that move posed into the other slot and refitted. Without streams it keeps the skin pass.
+// A1.1: the pose pass takes a skinned draw's joints at the walk's moment, as the compose pass makes its raster rows: a body
+// traced at the step while its draw is at t leaves its reflection, shadow and light a step behind the picture (three
+// pictures in four at 240 Hz).
+bool a_skinned_draws_joints_are_taken_at_the_walks_moment() {
+    bool ok = true;
+    const auto turn_y = [](float degrees, float x, float y, float z) {
+        const float r = degrees * 3.14159265f / 180.0f;
+        const float c = std::cos(r);
+        const float s = std::sin(r);
+        return Affine34{c, 0.0f, s, x, 0.0f, 1.0f, 0.0f, y, -s, 0.0f, c, z};
+    };
+    const auto near_rows = [](const float* got, const Affine34& want) {
+        for (std::size_t i = 0; i < 12u; ++i) {
+            if (!(std::fabs(got[i] - want[i]) <= 1e-4f)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const float t = 0.25f;
+    const Affine34 camera_t = turn_y(5.0f, 0.0f, -1.0f, -45.0f);  // the walk's camera at t
+    const std::vector<Affine34> cameras{camera_t};
+    // Joint 0 turns 60 degrees and moves 8 across between the steps; joint 1 holds still.
+    const Affine34 j0_a = turn_y(0.0f, 0.0f, 0.0f, 0.0f);
+    const Affine34 j0_b = turn_y(60.0f, 8.0f, 0.0f, 4.0f);
+    const Affine34 j1 = turn_y(30.0f, 1.0f, 2.0f, 3.0f);
+    float joints_a[2][3][4];
+    float joints_b[2][3][4];
+    std::memcpy(joints_a[0], j0_a.data(), sizeof(joints_a[0]));
+    std::memcpy(joints_a[1], j1.data(), sizeof(joints_a[1]));
+    std::memcpy(joints_b[0], j0_b.data(), sizeof(joints_b[0]));
+    std::memcpy(joints_b[1], j1.data(), sizeof(joints_b[1]));
+    NebulaFrameBlock block_a{};
+    NebulaFrameBlock block_b{};
+    block_a.joints = &joints_a[0][0];
+    block_b.joints = &joints_b[0][0];
+    block_a.joint_count = block_b.joint_count = 2u;
+    block_a.camera = block_b.camera = 0u;
+    NebulaFrameList list_a{};
+    NebulaFrameList list_b{};
+    list_a.blocks = &block_a;
+    list_b.blocks = &block_b;
+    list_a.block_count = list_b.block_count = 1u;
+    ListData before;
+    before.list = &list_a;
+    ListData now;
+    now.list = &list_b;
+    now.block_before = {0u};
+    now.block_camera = {NEBULA_NONE32};
+    now.camera_motion.resize(1u);
+    AffineMotion m0;
+    affine_motion(j0_a, j0_b, m0);
+    now.motions = {m0};
+    now.motion_first = {0u};
+    now.joint_motion = {0u, NEBULA_NONE32};
+    now.motion_ready = true;
+
+    // Calc mode 0: the camera at t by each joint at t, after the frame's other draws' joints.
+    std::vector<float> tables(5u, 0.0f);
+    ok &= expect(rt_pose_joints_at(block_b, 0u, now, &before, true, cameras, t, tables) && tables.size() == 5u + 24u,
+                 "a skinned block's joints follow the frame's other draws' in its tables");
+    const Affine34 j0_t = affine_motion_at(m0, t);
+    ok &= expect(j0_t[3] > 0.5f && j0_t[3] < 7.5f && j0_t[11] > 0.25f && j0_t[11] < 3.75f,
+                 "the moving joint at t lies between its steps' places");
+    ok &= expect(near_rows(tables.data() + 5u, affine_multiply(camera_t, j0_t)), "a moving joint is the camera at t by the joint at t");
+    ok &= expect(!near_rows(tables.data() + 5u, affine_multiply(camera_t, j0_b)), "a moving joint is not the step's joint");
+    ok &= expect(near_rows(tables.data() + 17u, affine_multiply(camera_t, j1)), "a joint of no motion is the step's under the camera at t");
+
+    // A block not moving (no pair yet, a placed view's) and a skeleton read as a teleport take the step's joints.
+    tables.clear();
+    ok &= expect(rt_pose_joints_at(block_b, 0u, now, &before, false, cameras, t, tables) &&
+                     near_rows(tables.data(), affine_multiply(camera_t, j0_b)),
+                 "a block not moving takes the step's joints");
+    now.motion_first = {NEBULA_NONE32};
+    tables.clear();
+    ok &= expect(rt_pose_joints_at(block_b, 0u, now, &before, true, cameras, t, tables) &&
+                     near_rows(tables.data(), affine_multiply(camera_t, j0_b)),
+                 "a teleported skeleton takes the step's joints");
+    now.motion_first = {0u};
+
+    // Calc mode 2: the camera at t by the base mixed to t (the compose pass's linear mix of the paired step's) by the joint.
+    block_a.calc_mode = block_b.calc_mode = 2u;
+    const Affine34 base_a = turn_y(0.0f, 0.0f, 0.0f, 0.0f);
+    const Affine34 base_b = turn_y(0.0f, 0.0f, 0.0f, 12.0f);
+    std::memcpy(block_a.base, base_a.data(), sizeof(block_a.base));
+    std::memcpy(block_b.base, base_b.data(), sizeof(block_b.base));
+    tables.clear();
+    ok &= expect(rt_pose_joints_at(block_b, 0u, now, &before, true, cameras, t, tables), "a calc-mode-2 block is posed");
+    const Affine34 base_t = turn_y(0.0f, 0.0f, 0.0f, 3.0f);
+    ok &= expect(near_rows(tables.data(), affine_multiply(affine_multiply(camera_t, base_t), j0_t)),
+                 "a calc-mode-2 block's base is mixed to t");
+    block_a.calc_mode = block_b.calc_mode = 0u;
+
+    // An eye-space block (calc mode 1): each joint at t as the compose pass takes it (eye_at), no camera over it.
+    block_b.calc_mode = 1u;
+    EyeMotion e0;
+    EyeMotion e1;
+    eye_motion(&j0_a, j0_b, CameraMotion{}, false, e0);
+    eye_motion(&j1, j1, CameraMotion{}, false, e1);
+    now.eye_motions = {e0, e1};
+    now.joint_motion = {0u, 1u};
+    tables.clear();
+    ok &= expect(rt_pose_joints_at(block_b, 0u, now, &before, true, cameras, t, tables) &&
+                     near_rows(tables.data(), eye_at(e0, CameraMotion{}, affine_identity(), t)) &&
+                     !near_rows(tables.data(), j0_b) && near_rows(tables.data() + 12u, j1),
+                 "an eye-space block's joints are taken at t");
+    block_b.calc_mode = 0u;
+
+    // A block whose camera the walk did not see is posed by its draw matrices: nothing appended.
+    block_b.camera = 3u;
+    tables.assign(2u, 0.0f);
+    ok &= expect(!rt_pose_joints_at(block_b, 0u, now, &before, true, cameras, t, tables) && tables.size() == 2u,
+                 "a block under a camera the walk did not see keeps its draw matrices");
+    return ok;
+}
+
 bool a_skinned_draw_is_posed_by_its_palette() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
@@ -3071,6 +3187,7 @@ int main() {
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= a_skinned_draw_is_posed_by_its_palette();
+    ok &= a_skinned_draws_joints_are_taken_at_the_walks_moment();
     ok &= the_reference_traces_every_sample();
     ok &= a_still_view_is_held_anywhere();
     ok &= the_frame_before_is_found_from_this_frames_eye();

@@ -171,6 +171,10 @@ std::atomic<std::uint32_t> g_rumble_pad{0};
 std::atomic<std::uint32_t> g_rumble_level{0};
 std::uint32_t g_rumble_sent_pad = 0;
 std::uint32_t g_rumble_sent_level = 0;
+std::atomic<std::uint32_t> g_rumble2_pad{0};  // player 2's (co-star mode)
+std::atomic<std::uint32_t> g_rumble2_level{0};
+std::uint32_t g_rumble2_sent_pad = 0;
+std::uint32_t g_rumble2_sent_level = 0;
 // A pad's haptic engine the system reset (sleep and wake, an audio route change), by slot (P-109). Its reset handler,
 // on a system queue, only marks it; the main thread starts the engine again and sends the rumble anew (run_requests).
 std::array<std::atomic<bool>, kMaxPads> g_haptics_reset{};
@@ -706,17 +710,25 @@ void run_requests() {
             pad.rumbling = false;
         }
         g_rumble_sent_level = ~0u;
+        g_rumble2_sent_level = ~0u;
     }
     const std::uint32_t pad_id = g_rumble_pad.load(std::memory_order_relaxed);
     const std::uint32_t level = g_rumble_level.load(std::memory_order_relaxed);
-    if (pad_id != g_rumble_sent_pad || level != g_rumble_sent_level) {
+    const std::uint32_t pad2_id = g_rumble2_pad.load(std::memory_order_relaxed);
+    const std::uint32_t level2 = g_rumble2_level.load(std::memory_order_relaxed);
+    // Each player's controller at its player's level (co-star mode's player 2 too); one both name at the stronger.
+    if (pad_id != g_rumble_sent_pad || level != g_rumble_sent_level || pad2_id != g_rumble2_sent_pad ||
+        level2 != g_rumble2_sent_level) {
         for (Pad& pad : g_pads) {
-            if (pad.controller != nil && (pad.number == pad_id || pad.number == g_rumble_sent_pad)) {
-                set_rumble(pad, pad.number == pad_id ? level : 0u);
+            if (pad.controller != nil && (pad.number == pad_id || pad.number == g_rumble_sent_pad ||
+                                          pad.number == pad2_id || pad.number == g_rumble2_sent_pad)) {
+                set_rumble(pad, std::max(pad.number == pad_id ? level : 0u, pad.number == pad2_id ? level2 : 0u));
             }
         }
         g_rumble_sent_pad = pad_id;
         g_rumble_sent_level = level;
+        g_rumble2_sent_pad = pad2_id;
+        g_rumble2_sent_level = level2;
     }
     // DISPLAY MODE: windowed, or the window on a space of its own (the system's full screen) for the other two.
     if (g_window != nil) {
@@ -1699,6 +1711,11 @@ void set_mouse_look(bool hold) noexcept {
 void rumble(std::uint32_t pad_id, float strength) noexcept {
     g_rumble_level.store(static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f), std::memory_order_relaxed);
     g_rumble_pad.store(pad_id, std::memory_order_relaxed);
+}
+
+void rumble_second(std::uint32_t pad_id, float strength) noexcept {
+    g_rumble2_level.store(static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f), std::memory_order_relaxed);
+    g_rumble2_pad.store(pad_id, std::memory_order_relaxed);
 }
 
 void start_thread_sampler() noexcept {}

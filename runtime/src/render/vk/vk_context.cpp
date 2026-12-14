@@ -1698,7 +1698,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (dlss_device) {
         (void)streamline_vk::attach(instance_, physical_, device_, queue_family_, 1u, generation_device, optical_flow_family);
         // The surface again, through Streamline: it finds the window from it. The window and its queue support stay the same.
-        if (generation_device && create_surface && window_surface != VK_NULL_HANDLE) {
+        if ((generation_device || streamline_vk::presents_through_streamline()) && create_surface && window_surface != VK_NULL_HANDLE) {
             streamline_vk::hook_surface_calls(instance_);
             vkDestroySurfaceKHR(instance_, window_surface, nullptr);
             window_surface = create_surface(instance_);

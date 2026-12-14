@@ -61,7 +61,8 @@ Affine34 joint_of(std::mt19937& random, bool scale_free, float turn = 3.1f, floa
     std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
     std::uniform_real_distribution<float> stretch(0.4f, 2.5f);
     float axis[3] = {unit(random), unit(random), unit(random)};
-    const float length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]) + 1e-3f;
+    // A unit axis (a scale-free joint is a rotation to float precision, as the game's are: dual quaternions take it).
+    const float length = std::max(std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]), 1e-3f);
     for (float& v : axis) v /= length;
     const float angle = unit(random) * turn;
     const float c = std::cos(angle), s = std::sin(angle), k = 1.0f - c;
@@ -123,11 +124,12 @@ void rigid_model(Model& m) {
     m.table();
 }
 
-// Weighted: 5 joints; 3 rigid draw matrices and 3 envelopes of 2, 3 and 5 joints.
+// Weighted: 5 joints; 3 rigid draw matrices and 4 envelopes of 2, 3, 5 and 2 joints (the last rigid where its worlds are).
 void weighted_model(Model& m, std::mt19937& random) {
     m.joints.assign(5u, NebulaModelJoint{});
     for (std::uint32_t j = 0; j < 5u; ++j) {
-        const Affine34 bind = joint_of(random, j % 2u == 0u, 3.1f, 40.0f);
+        // Joint 3 scale free too: the fourth envelope (joints 0 and 3) is rigid where both worlds are (A1.2).
+        const Affine34 bind = joint_of(random, j % 2u == 0u || j == 3u, 3.1f, 40.0f);
         m.inverse_binds.insert(m.inverse_binds.end(), bind.begin(), bind.end());
     }
     const std::uint32_t sizes[3] = {2u, 3u, 5u};
@@ -140,7 +142,13 @@ void weighted_model(Model& m, std::mt19937& random) {
             m.mixes.push_back({(e + i * 2u) % 5u, weight});
         }
     }
+    // A1.2: a fourth envelope, half each of two rigid joints turned up to 3.1 radians apart: it blends as dual quaternions
+    // (the linear sum would shrink it), on the device as in the CPU's reference.
+    m.envelopes.push_back({static_cast<std::uint32_t>(m.mixes.size()), 2u});
+    m.mixes.push_back({0u, 0.5f});
+    m.mixes.push_back({3u, 0.5f});
     for (std::uint32_t d = 0; d < 6u; ++d) m.draw_matrices.push_back(d % 2u == 0u ? NebulaModelDrawMatrix{0u, d % 5u} : NebulaModelDrawMatrix{1u, d / 2u});
+    m.draw_matrices.push_back(NebulaModelDrawMatrix{1u, 3u});
     m.table();
 }
 
@@ -222,7 +230,10 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
         if (block.calc_mode == 2u || kind == kSky) {
             // The base at the step and, but for every third block, a paired base of the step before.
             Affine34 base_b = joint_of(random, false, 2.0f, 30.0f);
-            Affine34 base_a = nudge(random, base_b);
+            // A calc-mode-2 base turns far between steps (up to 90 degrees), as a planet's turning model does: taken at t
+            // on a line the base would shrink half way; a sky's centre only moves.
+            Affine34 base_a = kind == kSky ? nudge(random, base_b)
+                                           : galaxy::render::affine_multiply(base_b, joint_of(random, true, 1.57f, 30.0f));
             if (kind == kSky) {
                 for (unsigned r = 0; r < 3u; ++r) {
                     for (unsigned c = 0; c < 3u; ++c) base_b[r * 4u + c] = base_a[r * 4u + c] = 0.0f;
@@ -400,10 +411,20 @@ struct Result {
     std::uint32_t shared_normals = 0u;  // blocks whose normal rows are another's
     bool ran = false;
 
+    [[nodiscard]] static bool weighted_kind(unsigned k) { return k == kWeighted || k == kEyeWeighted || k == kBaseWeighted; }
     [[nodiscard]] float worst_place(bool billboards) const {
         float out = 0.0f;
         for (unsigned k = 0; k < kKinds; ++k) {
-            if (billboards == (k == kBillboard || k == kEyeBillboard || k == kEyeSpace)) out = std::max(out, place[k]);
+            if (billboards == (k == kBillboard || k == kEyeBillboard || k == kEyeSpace) && !weighted_kind(k)) out = std::max(out, place[k]);
+        }
+        return out;
+    }
+    // A1.2: an envelope's place rows blend as dual quaternions where its joints are rigid (the device's roots and
+    // divisions: held to 1e-5 of the matrix's largest value, as the rows between steps are).
+    [[nodiscard]] float worst_weighted_place() const {
+        float out = 0.0f;
+        for (unsigned k = 0; k < kKinds; ++k) {
+            if (weighted_kind(k)) out = std::max(out, place[k]);
         }
         return out;
     }
@@ -500,11 +521,13 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
     if (plant == kPlantCamera) {
         ring_rows[cameras_at][3] += 25.0f;  // the first camera 5 % of the scene's size to the side
     } else if (plant == kPlantBase) {
-        // The first job's base with a calc-mode-2 block's, moved as far.
+        // The first job's base with a calc-mode-2 block's, moved as far: the base at the step, or for a moving base the
+        // step's end of its motion (the motion's b, three rows past its a), which is what the pass reads between steps.
         const auto* jobs = reinterpret_cast<const compose::Job*>(now.compose_inputs.data());
         for (std::uint32_t j = 0; j < now.compose_jobs; ++j) {
             if (jobs[j].base_row != compose::kNone) {
-                ring_rows[inputs_at + jobs[j].base_row][3] += 25.0f;
+                const bool motion = moving && (jobs[j].flags & compose::kJobBaseMoving) != 0u;
+                ring_rows[inputs_at + jobs[j].base_row + (motion ? 6u : 0u)][3] += 25.0f;
                 break;
             }
         }
@@ -554,9 +577,14 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         if (block.calc_mode == 2u || kind == kSky) {
             std::memcpy(base_at, block.base, sizeof(base_at));
             if (moving && now.block_before[b] != NEBULA_NONE32) {
-                const float* a = &s.blocks_before[now.block_before[b]].base[0][0];
-                const float* c = &block.base[0][0];
-                for (unsigned i = 0; i < 12u; ++i) (&base_at[0][0])[i] = a[i] + (c[i] - a[i]) * t;
+                // The base at t as compose_plan.cpp hands it on: the motion between the two bases, taken at t.
+                Affine34 a{}, c{};
+                std::memcpy(a.data(), s.blocks_before[now.block_before[b]].base, sizeof(base_at));
+                std::memcpy(c.data(), block.base, sizeof(base_at));
+                galaxy::render::AffineMotion motion;
+                galaxy::render::affine_motion(a, c, motion);
+                const Affine34 at_t = galaxy::render::affine_motion_at(motion, t);
+                std::memcpy(base_at, at_t.data(), sizeof(base_at));
             }
             if (block.calc_mode == 2u) {
                 in.base = base_at;
@@ -680,6 +708,7 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
     expect(step.ran && step.held_light == 0.0f, "a light that follows the camera, or under no camera, is left as written");
     expect(step.ran && step.worst_place(false) == 0.0f, "at a step the pass's place rows are the CPU's to the bit");
     expect(step.ran && step.worst_place(true) <= 1e-6f, "at a step a billboard's place rows are the CPU's (device roots)");
+    expect(step.ran && step.worst_weighted_place() <= 1e-5f, "at a step an envelope's place rows are the CPU's dual quaternions");
     expect(step.ran && step.worst_normal() <= 1e-6f, "at a step the pass's normal rows are the CPU's (device division)");
     expect(step.shared_normals != 0u, "blocks take another block's normal rows");
     const Result after = run(d, pass, scene, true, false, 1.0f, kPlantNone);
@@ -689,7 +718,7 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
     const Result between = run(d, pass, scene, true, true, 0.37f, kPlantNone);
     report("between", between);
     expect(between.ran && between.worst_place(false) <= 1e-5f && between.worst_place(true) <= 1e-5f &&
-               between.worst_normal() <= 1e-5f,
+               between.worst_weighted_place() <= 1e-5f && between.worst_normal() <= 1e-5f,
            "between two steps the pass's rows are the CPU's at joints_at (device sines)");
     const Result planted = run(d, pass, scene, false, false, 1.0f, kPlantCamera);
     expect(planted.ran && planted.worst_place(false) > 1e-3f, "a planted wrong camera row is caught");

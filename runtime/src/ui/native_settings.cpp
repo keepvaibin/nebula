@@ -1764,6 +1764,9 @@ SliderPlace settings_slider(unsigned tab, unsigned row, const std::vector<Settin
     switch (controls_row(row).kind) {
     case ControlsRow::PointerSpeed: along(tuning.pointer_speed, 0.2f, 0.2f, 6.0f); break;
     case ControlsRow::StickDeadzone: along(tuning.stick_deadzone, 0.0f, 0.02f, 0.5f); break;
+    case ControlsRow::StickOuter: along(tuning.stick_outer, 0.5f, 0.02f, 1.0f); break;
+    case ControlsRow::StickCurve: along(tuning.stick_curve, 1.0f, 0.1f, 3.0f); break;
+    case ControlsRow::TriggerThreshold: along(tuning.trigger_threshold, 0.05f, 0.05f, 0.95f); break;
     case ControlsRow::PointerDeadzone: along(tuning.pointer_deadzone, 0.0f, 0.02f, 0.5f); break;
     case ControlsRow::PointerHide: along(tuning.pointer_hide_seconds, 0.0f, 1.0f, 30.0f); break;
     case ControlsRow::VibrationStrength: along(static_cast<float>(tuning.rumble), 10.0f, 10.0f, 100.0f); break;
@@ -6286,6 +6289,17 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
     case ControlsRow::StickDeadzone:
         std::snprintf(text, sizeof(text), "STICK DEADZONE: %u%%",
                       static_cast<unsigned>(std::lround(tuning.stick_deadzone * 100.0f)));
+        return text;
+    case ControlsRow::StickOuter:
+        std::snprintf(text, sizeof(text), "STICK OUTER DEADZONE: %u%%",
+                      static_cast<unsigned>(std::lround(tuning.stick_outer * 100.0f)));
+        return text;
+    case ControlsRow::StickCurve:
+        std::snprintf(text, sizeof(text), "STICK RESPONSE CURVE: %.1f", static_cast<double>(tuning.stick_curve));
+        return text;
+    case ControlsRow::TriggerThreshold:
+        std::snprintf(text, sizeof(text), "TRIGGER THRESHOLD: %u%%",
+                      static_cast<unsigned>(std::lround(tuning.trigger_threshold * 100.0f)));
         return text;
     case ControlsRow::PointerDeadzone:
         std::snprintf(text, sizeof(text), "POINTER STICK DEADZONE: %u%%",

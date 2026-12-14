@@ -10,6 +10,7 @@
 #include "galaxy/input/co_star.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/live_controls_engine.h"
+#include "galaxy/input/stick_shape.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/audio_mixer.h"
 #include "galaxy/native_audio.h"
@@ -194,7 +195,9 @@ controls::LookSample look_sample(const sdl::InputState& state, std::uint64_t rea
 }
 
 std::uint32_t g_rumble_pad = 0;  // the gamepad the player used last (SDL id; 0: none)
-float g_rumble_strength = 1.0f;
+float g_rumble_strength = 1.0f;   // its vibration strength (the controls' percent as 0..1)
+std::uint32_t g_co_star_pad = 0;  // player 2's gamepad in co-star mode (SDL id; 0: none)
+float g_co_star_strength = 0.0f;
 
 // The target a finger at window pixels x, y lands on, the closest of them.
 bool touch_target_under(const sdl::InputState& state, float x, float y, TouchTarget& out) {
@@ -571,7 +574,8 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         const sdl::PadMotion& motion = state.motion[i];
         controls::LivePad& live = pads[pad_count++];
         live.sample = sample;
-        const in::StickVector left = in::apply_radial_deadzone(sample.axes[0], sample.axes[1], tuning.stick_deadzone);
+        const in::StickVector left =
+            in::shape_stick(sample.axes[0], sample.axes[1], {tuning.stick_deadzone, tuning.stick_outer, tuning.stick_curve});
         const in::StickVector right = in::apply_radial_deadzone(sample.axes[2], sample.axes[3], tuning.pointer_deadzone);
         live.sample.axes[0] = left.x;
         live.sample.axes[1] = left.y;
@@ -599,7 +603,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     }
     controls::update_co_star(std::span<controls::LivePad>(pads.data(), pad_count), newest, config);
 
-    controls::LiveControlsFrame controls_frame{config};
+    controls::LiveControlsFrame controls_frame{config, {}};
     controls_frame.pads = std::span<const controls::LivePad>(pads.data(), pad_count);
     controls_frame.keyboard_levels = state.keys;
     controls_frame.script = controls::extension_controls(frame);
@@ -637,8 +641,13 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     s_pointer_shown = snapshot.pointer_on;
     if (result.rumble.device.has_value() && result.rumble.device->slot < sdl::kMaxPads) {
         g_rumble_pad = state.pad_ids[result.rumble.device->slot];
-        g_rumble_strength = static_cast<float>(result.rumble.strength) / 255.0f;
+        // A percent (rumble.h: 10..100, 0 with vibration off), not a byte: full strength runs the motor at full.
+        g_rumble_strength = static_cast<float>(result.rumble.strength) / 100.0f;
     }
+    // Player 2 (co-star mode): its own gamepad at its own strength (co_star.h).
+    const galaxy::host::CoStarRumble co_star = galaxy::host::co_star_rumble();
+    g_co_star_pad = co_star.on && co_star.device.slot < sdl::kMaxPads ? state.pad_ids[co_star.device.slot] : 0u;
+    g_co_star_strength = static_cast<float>(co_star.strength) / 100.0f;
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
     // The finger points: it moved the pointer last, or nothing else can point (no controller, no Wii Remote, the keys
     // not pointing), so a touch-only device never shows "move the pointer" before the first finger on the picture or
@@ -659,6 +668,9 @@ void native_game_rumble(std::uint8_t strength, std::int32_t) noexcept {
     if (g_rumble_pad != 0) {
         sdl::rumble(g_rumble_pad, (static_cast<float>(strength) / 255.0f) * g_rumble_strength);
     }
+    // Player 2's at the same moment: the game's second channel (native_game_co_star_rumble), 0 with nobody playing it.
+    const std::uint8_t second = galaxy::host::co_star_rumble().level;
+    sdl::rumble_second(g_co_star_pad, (static_cast<float>(second) / 255.0f) * g_co_star_strength);
 }
 
 GamePaths locate_game(const std::filesystem::path& input) {

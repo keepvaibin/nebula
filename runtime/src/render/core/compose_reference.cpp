@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/compose_reference.h"
 
+#include "galaxy/math/continuous_motion.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -122,6 +124,9 @@ inline bool weighted_sum(const ModelTables& model, std::uint32_t envelope, const
                          float (*sum)[4]) noexcept {
     std::memset(sum, 0, 12u * sizeof(float));
     bool flag = true;
+    // A1.2: the same joints as dual quaternions, as compose_rows.hlsl blends them (continuous_motion.h DqsAccumulator):
+    // the envelope's place where they are all rigid and of one handedness, else the sum below.
+    galaxy::math::DqsAccumulator dqs;
     const NebulaModelEnvelope& e = model.envelopes[envelope];
     for (std::uint32_t i = 0; i < e.mix_count; ++i) {
         const NebulaModelMix& mix = model.mixes[e.first_mix + i];
@@ -154,7 +159,12 @@ inline bool weighted_sum(const ModelTables& model, std::uint32_t envelope, const
             }
 #endif
         }
+        dqs.add(&product[0][0], weight);
         flag = flag && (scale_flags[mix.joint >> 5u] >> (mix.joint & 31u) & 1u) != 0u;
+    }
+    float blended[12];
+    if (dqs.result(blended)) {
+        std::memcpy(sum, blended, sizeof(blended));
     }
     return flag;
 }

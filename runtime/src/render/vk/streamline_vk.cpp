@@ -8,6 +8,8 @@
 #include "galaxy/render/streamline_bridge.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
 #include "galaxy/render/vk/vk_context.h"
+#include "galaxy/input/input_sample_hook.h"
+#include "galaxy/math/latency_policy.h"
 #include "../streamline_common.h"
 #include "../streamline_frame_generation.h"
 #include "../streamline_plugins.h"
@@ -24,6 +26,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <wrl/client.h>
@@ -57,6 +60,66 @@ vk::streamline_vk::Needs g_needs;
 std::wstring g_directory;
 streamline_common::FrameGeneration g_generation;
 HMODULE g_interposer = nullptr;
+bool g_presents_hooked = false;
+
+// A2.1: Reflex on Vulkan as one vendor of the low latency pacer (galaxy/math/latency_policy.h), as on Direct3D 12
+// (streamline_bridge.cpp): the player's mode through slReflexSetOptions when it changes, the sleep and the markers
+// through the shared frame generation, PCL's controller input sample when the host reads the pads.
+struct ReflexBackend {
+    PFun_slReflexSetOptions* set_options{};
+    PFun_slPCLSetMarker* set_marker{};
+};
+ReflexBackend g_reflex;
+galaxy::math::LatencyPacer g_latency;
+std::mutex g_latency_lock;
+
+bool reflex_set_mode(void* self, galaxy::math::LatencyMode mode) {
+    sl::ReflexOptions options{};
+    options.mode = mode == galaxy::math::LatencyMode::Boost ? sl::ReflexMode::eLowLatencyWithBoost
+                   : mode == galaxy::math::LatencyMode::On  ? sl::ReflexMode::eLowLatency
+                                                            : sl::ReflexMode::eOff;
+    options.useMarkersToOptimize = true;
+    const sl::Result result = static_cast<ReflexBackend*>(self)->set_options(options);
+    if (result != sl::Result::eOk) {
+        std::cerr << "[streamline] Reflex mode: " << static_cast<int>(result) << '\n';
+        return false;
+    }
+    return true;
+}
+
+void reflex_sleep_frame(void*, std::uint64_t) { g_generation.sleep(); }
+
+void reflex_mark(void* self, std::uint64_t, galaxy::math::LatencyStage stage) {
+    if (stage != galaxy::math::LatencyStage::InputSample) {
+        g_generation.marker(static_cast<streamline::Marker>(static_cast<unsigned>(stage)));
+        return;
+    }
+    if (sl::FrameToken* const frame = g_generation.token(); frame != nullptr) {
+        (void)static_cast<ReflexBackend*>(self)->set_marker(sl::PCLMarker::eControllerInputSample, *frame);
+    }
+}
+
+void reflex_input_sampled() noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    g_latency.input_sampled();
+}
+
+galaxy::math::LatencyMode chosen_latency_mode() noexcept {
+    const ReflexMode chosen = get_render_config().chosen.reflex;
+    return chosen == ReflexMode::Boost ? galaxy::math::LatencyMode::Boost
+           : chosen == ReflexMode::On  ? galaxy::math::LatencyMode::On
+                                       : galaxy::math::LatencyMode::Off;
+}
+
+// A stage of the presented frame: through the pacer inside a frame it opened, else as before.
+void latency_stage(streamline::Marker m) noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    if (!g_latency.bound() || !g_latency.open()) {
+        g_generation.marker(m);
+        return;
+    }
+    g_latency.stage(static_cast<galaxy::math::LatencyStage>(static_cast<unsigned>(m)));
+}
 
 // Each name once, in the order they came.
 void add_names(std::vector<const char*>& names, const char* const* more, std::uint32_t count) {
@@ -125,7 +188,12 @@ bool frame_generation_dynamic() noexcept { return g_generation.dynamic(); }
 
 unsigned frame_index() noexcept { return g_generation.frame_index(); }
 
-void marker(Marker m) noexcept { g_generation.marker(m); }
+void marker(Marker m) noexcept { latency_stage(m); }
+
+bool latency_ready() noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    return g_api.initialized && g_latency.bound();
+}
 
 void reflex_sleep() noexcept { g_generation.sleep(); }
 
@@ -263,6 +331,18 @@ bool start() noexcept {
                 add_names(g_needs.generation_extensions, reflex.vkDeviceExtensions, reflex.vkNumDeviceExtensions);
                 g_needs.generation_graphics_queues = own.vkNumGraphicsQueuesRequired;
                 g_needs.generation_compute_queues = own.vkNumComputeQueuesRequired;
+            }
+        }
+        if (load.reflex && load.pcl && !g_needs.frame_generation) {
+            // Reflex alone (A2.1): its extensions join DLSS's on the device DLSS makes; 1.3 features it may not ask.
+            sl::FeatureRequirements reflex{};
+            if (api.get_feature_requirements(sl::kFeatureReflex, reflex) == sl::Result::eOk && reflex.vkNumFeatures13 == 0u &&
+                (static_cast<std::uint32_t>(reflex.flags) & static_cast<std::uint32_t>(sl::FeatureRequirementFlags::eVulkanSupported)) != 0u) {
+                g_needs.latency = true;
+                add_names(g_needs.instance_extensions, reflex.vkInstanceExtensions, reflex.vkNumInstanceExtensions);
+                add_names(g_needs.device_extensions, reflex.vkDeviceExtensions, reflex.vkNumDeviceExtensions);
+            } else {
+                std::cerr << "[streamline] Reflex: not on Vulkan here\n";
             }
         }
         if (rr) {
@@ -441,16 +521,33 @@ bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std
             std::cerr << "[streamline] DLSS Ray Reconstruction unavailable: " << static_cast<int>(result) << '\n';
         }
     }
-    if (frame_generation) {
-        // Reflex and the markers first: Frame Generation requires them (on Vulkan they load with it alone).
+    const bool latency = frame_generation || g_needs.latency;
+    if (latency) {
+        // Reflex and the markers first: Frame Generation requires them; without it they run alone (A2.1).
         g_generation.attach_latency(adapter);
+        void* set_options = nullptr;
+        void* set_marker = nullptr;
+        if (g_generation.latency() &&
+            g_api.get_feature_function(sl::kFeatureReflex, "slReflexSetOptions", set_options) == sl::Result::eOk &&
+            g_api.get_feature_function(sl::kFeaturePCL, "slPCLSetMarker", set_marker) == sl::Result::eOk && set_options != nullptr &&
+            set_marker != nullptr) {
+            g_reflex.set_options = reinterpret_cast<PFun_slReflexSetOptions*>(set_options);
+            g_reflex.set_marker = reinterpret_cast<PFun_slPCLSetMarker*>(set_marker);
+            const std::lock_guard<std::mutex> lock(g_latency_lock);
+            g_latency.bind(galaxy::math::LatencyVendor::Reflex,
+                           galaxy::math::LatencyBackend{&g_reflex, &reflex_set_mode, &reflex_sleep_frame, &reflex_mark});
+            galaxy::input::install_input_sampled(&reflex_input_sampled);
+        }
+    }
+    if (frame_generation) {
         g_generation.attach(adapter);
     }
-    // A device made for Frame Generation: every present passes through Streamline from here on (manual hooking), as its
-    // surface does (vk_context.cpp). Without it (Frame Generation not chosen at the start, streamline_plugins.h) the
-    // swap chain is the game's own: DLSS and Ray Reconstruction read only the frame's tags.
-    const auto proxy = frame_generation ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"))
-                                        : nullptr;
+    // A device made for Frame Generation or Reflex: every present passes through Streamline from here on (manual
+    // hooking), as its surface does (vk_context.cpp). Without either the swap chain is the game's own: DLSS and Ray
+    // Reconstruction read only the frame's tags.
+    const auto proxy = latency ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"))
+                               : nullptr;
+    g_presents_hooked = proxy != nullptr;
     if (proxy != nullptr) {
         const auto hook = [&](auto& function, const char* name) {
             if (const PFN_vkVoidFunction found = proxy(device, name); found != nullptr) {
@@ -494,6 +591,13 @@ void shutdown() noexcept {
     g_api.initialized = false;
     g_api.dlss = false;
     g_api.dlssd = false;
+    galaxy::input::install_input_sampled(nullptr);
+    {
+        const std::lock_guard<std::mutex> lock(g_latency_lock);
+        g_latency.unbind();
+    }
+    g_reflex = ReflexBackend{};
+    g_presents_hooked = false;
     g_generation.shutdown();
 }
 
@@ -739,22 +843,29 @@ void open_frame(bool amd_generation) noexcept {
     const RenderConfig cfg = get_render_config();
     set_frame_generation_running(amd_generation || (streamline::frame_generation_supported() && cfg.frame_generation == 1u &&
                                                     cfg.upscaler == 3u && streamline::dlss_supported()));
-    if (frame_generation_running()) {
-        g_generation.sleep();
+    // The player's Reflex mode, generating or not (A2.1): the pacer sets it, sleeps under it and marks the start.
+    {
+        const std::lock_guard<std::mutex> lock(g_latency_lock);
+        if (g_latency.bound()) {
+            g_latency.begin_frame(chosen_latency_mode(), frame_generation_running());
+            return;
+        }
     }
     g_generation.marker(streamline::Marker::kSimulationStart);
 }
 
+bool presents_through_streamline() noexcept { return g_presents_hooked; }
+
 void mark_submit_start() noexcept {
-    g_generation.marker(streamline::Marker::kSimulationEnd);
-    g_generation.marker(streamline::Marker::kRenderSubmitStart);
+    latency_stage(streamline::Marker::kSimulationEnd);
+    latency_stage(streamline::Marker::kRenderSubmitStart);
 }
 
-void mark_submit_end() noexcept { g_generation.marker(streamline::Marker::kRenderSubmitEnd); }
+void mark_submit_end() noexcept { latency_stage(streamline::Marker::kRenderSubmitEnd); }
 
-void mark_present_start() noexcept { g_generation.marker(streamline::Marker::kPresentStart); }
+void mark_present_start() noexcept { latency_stage(streamline::Marker::kPresentStart); }
 
-void mark_present_end() noexcept { g_generation.marker(streamline::Marker::kPresentEnd); }
+void mark_present_end() noexcept { latency_stage(streamline::Marker::kPresentEnd); }
 
 bool generation_vsync() noexcept { return g_generation.vsync(); }
 

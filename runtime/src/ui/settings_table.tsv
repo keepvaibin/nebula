@@ -100,6 +100,9 @@ capture_while_hidden	runtime	capture_while_hidden	bool	0|1	0	System	CaptureWhile
 controls_version	runtime	-	state	-	-	-	-	-	-	-	-	the layout of the default bindings when the file was saved	-
 tune.*.stick_deadzone	runtime	stick_deadzone	float	0..0.5/0.0199999996	scheme	Controls	StickDeadzone	now	-	y	y	a controller	Stick deadzone %
 tune.*.pointer_deadzone	runtime	pointer_deadzone	float	0..0.5/0.0199999996	scheme	Controls	PointerDeadzone	now	-	y	y	a controller	Pointer stick deadzone %
+tune.*.stick_outer	runtime	stick_outer	float	0.5..1/0.0199999996	scheme	Controls	StickOuter	now	-	y	y	a controller	Stick outer deadzone %
+tune.*.stick_curve	runtime	stick_curve	float	1..3/0.100000001	scheme	Controls	StickCurve	now	-	y	y	a controller	Stick response curve
+tune.*.trigger_threshold	runtime	trigger_threshold	float	0.0500000007..0.949999988/0.0500000007	scheme	Controls	TriggerThreshold	now	-	y	y	a controller	Trigger threshold %
 tune.*.pointer_speed	runtime	pointer_speed	float	0.200000003..6/0.200000003	scheme	Controls	PointerSpeed	now	-	y	y	-	Pointer speed
 tune.*.invert_pointer_y	runtime	invert_pointer_y	bool	0|1	scheme	Controls	InvertPointerY	now	-	y	y	-	Invert pointer Y
 tune.*.gyro_pointer	runtime	gyro_pointer	bool	0|1	scheme	Controls	Pointer	now	-	y	y	the pad has a gyroscope; one choice with touch_pointer	Gyro pointer (right stick: camera)

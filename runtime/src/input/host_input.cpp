@@ -14,6 +14,7 @@
 #include "galaxy/input/input_sample_hook.h"
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/raw_mouse_win32.h"
+#include "galaxy/input/stick_shape.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/key_positions_win32.h"
 #include "galaxy/input/keyboard_state.h"
@@ -627,10 +628,10 @@ bool route_native_settings_pad(std::uint16_t& buttons, float stick_x, float stic
 }
 
 // Every connected XInput pad: the slots the presence thread found (xinput_present_mask), so no empty slot is asked
-// here; a slot that stops answering is handed back to it. Sticks are normalised with `left_deadzone` on the left stick
-// and none on the right; the pointer applies a radial dead zone.
+// here; a slot that stops answering is handed back to it. Sticks are normalised with the left stick shaped by
+// `left_shape` (stick_shape.h: its dead zones and curve) and the right raw; the pointer applies a radial dead zone.
 std::size_t poll_native_xinput_pads(
-    std::int16_t left_deadzone,
+    galaxy::input::StickShape left_shape,
     std::array<NativeHidControllerState, XUSER_MAX_COUNT>& out) {
     const std::uint32_t present = xinput_present_mask();
     std::size_t count = 0;
@@ -650,10 +651,11 @@ std::size_t poll_native_xinput_pads(
         controller.buttons = state.Gamepad.wButtons;
         controller.left_trigger = state.Gamepad.bLeftTrigger;
         controller.right_trigger = state.Gamepad.bRightTrigger;
-        // One radial dead zone for the stick (P-073): a small push at an angle keeps its angle.
-        const galaxy::input::StickVector left = galaxy::input::apply_radial_deadzone(
+        // The stick shaped radially (P-073: a small push at an angle keeps its angle), with the player's outer dead zone
+        // and curve.
+        const galaxy::input::StickVector left = galaxy::input::shape_stick(
             galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLX, 0),
-            galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLY, 0), static_cast<float>(left_deadzone) / 32767.0f);
+            galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLY, 0), left_shape);
         controller.left_x = left.x;
         controller.left_y = left.y;
         controller.right_x = galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbRX, 0);
@@ -725,8 +727,12 @@ std::size_t collect_hid_pads(const galaxy::input::ControlsConfig& config, std::v
         LivePad& live = out[i];
         live = {};
         live.sample = galaxy::input::switch_hid::pad_sample_from(
-            pads[i].decoded, pads[i].scheme, pads[i].left, pads[i].right,
-            tuning.stick_deadzone, 0.0f);
+            pads[i].decoded, pads[i].scheme, pads[i].left, pads[i].right, 0.0f, 0.0f);
+        // The move stick shaped once (stick_shape.h): the inner and outer dead zones and the curve.
+        const galaxy::input::StickVector move = galaxy::input::shape_stick(
+            live.sample.axes[0], live.sample.axes[1], {tuning.stick_deadzone, tuning.stick_outer, tuning.stick_curve});
+        live.sample.axes[0] = move.x;
+        live.sample.axes[1] = move.y;
         const galaxy::input::StickVector right = galaxy::input::apply_radial_deadzone(
             live.sample.axes[2], live.sample.axes[3], tuning.pointer_deadzone);
         live.sample.axes[2] = right.x;
@@ -1119,7 +1125,7 @@ galaxy::input::PlayerInput build_live_input(
     // takes a radial dead zone.
     std::array<NativeHidControllerState, XUSER_MAX_COUNT> xinput_pads{};
     const std::size_t xinput_count = poll_controller
-        ? poll_native_xinput_pads(deadzone_counts(xbox_tuning.stick_deadzone), xinput_pads)
+        ? poll_native_xinput_pads({xbox_tuning.stick_deadzone, xbox_tuning.stick_outer, xbox_tuning.stick_curve}, xinput_pads)
         : 0u;
     const float xinput_pointer_deadzone_fraction =
         static_cast<float>(deadzone_counts(xbox_tuning.pointer_deadzone)) / 32767.0f;

@@ -376,11 +376,9 @@ void ComposeCS(uint3 id : SV_DispatchThreadID) {
     if (base_row != kNone) {
         Rows34 base = load34(base_row);
         if (g_moving != 0u && (flags & 8u) != 0u) {
-            const Rows34 before = load34(base_row + 3u);
-            [unroll] for (uint i = 0u; i < 3u; ++i) {
-                precise float4 mixed = before.r[i] + (base.r[i] - before.r[i]) * g_t;
-                base.r[i] = mixed;
-            }
+            // The motion from the step before's base (compose_plan.cpp), taken at t as a joint's: a turning base stays a
+            // turn between steps (A1.4), never a mix of two rotations that shrinks the model half way.
+            base = motion_at(base_row + 3u, g_t);
         }
         if ((flags & 16u) != 0u) {
             // A sky: its place about the centre the game put it on, turned by the picture's camera alone.

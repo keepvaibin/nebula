@@ -10,6 +10,7 @@
 #include "Game/Render/GameTexture.hpp"
 #include <NebulaGpuTypes.h>
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/PointerTrail.hpp"
 
 namespace {
     const f32 sBeginThick = 10.0f;
@@ -158,8 +159,10 @@ void StarPointerBlur::draw2(TypedDraw& rDraw) const {
         for (s32 point = start; point < end; point++) {
             const Vec2f& pos = mBlurPoints[point].mPos;
             const Vec2f& offset = dir * mBlurThicks[point];
-            *vtx++ = {pos.x - offset.x, pos.y - offset.y, 0.0f, 0.0f, mBlurTexCoords[point]};
-            *vtx++ = {pos.x + offset.x, pos.y + offset.y, 0.0f, 1.0f, mBlurTexCoords[point]};
+            // A2.6: the head at depth 1, the rest at 0 (PointerTrail.hpp): player 1's trail head goes with the pointer.
+            const f32 depth = NebulaPointerTrail::trailDepth(point);
+            *vtx++ = {pos.x - offset.x, pos.y - offset.y, depth, 0.0f, mBlurTexCoords[point]};
+            *vtx++ = {pos.x + offset.x, pos.y + offset.y, depth, 1.0f, mBlurTexCoords[point]};
         }
 
         start = end;
@@ -179,8 +182,9 @@ void StarPointerBlur::draw2(TypedDraw& rDraw) const {
         for (s32 point = start; point < end; point++) {
             const Vec2f& pos = mBlurPoints[point].mPos;
             const Vec2f& offset = dir * mBlurThicks[point];
-            *vtx++ = {pos.x - offset.x, pos.y - offset.y, 0.0f, 0.0f, mBlurTexCoords[point]};
-            *vtx++ = {pos.x + offset.x, pos.y + offset.y, 0.0f, 1.0f, mBlurTexCoords[point]};
+            const f32 depth = NebulaPointerTrail::trailDepth(point);
+            *vtx++ = {pos.x - offset.x, pos.y - offset.y, depth, 0.0f, mBlurTexCoords[point]};
+            *vtx++ = {pos.x + offset.x, pos.y + offset.y, depth, 1.0f, mBlurTexCoords[point]};
         }
 
         start = end;

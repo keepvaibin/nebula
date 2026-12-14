@@ -166,6 +166,9 @@ SETTING_LINE(Runtime, "controls_version", "state", "-", None, "---", "-", "the l
 // writes the lines). Every binding has its own bind.<scheme>.<input> line the same way.
 SETTING_TUNE(StickDeadzone, stick_deadzone, "stick_deadzone", Number(0.0f, 0.5f, 0.02f, 0.0f, 0.9f), Controls, StickDeadzone, Now, "-yy", "Stick deadzone %", "a controller")
 SETTING_TUNE(PointerDeadzone, pointer_deadzone, "pointer_deadzone", Number(0.0f, 0.5f, 0.02f, 0.0f, 0.9f), Controls, PointerDeadzone, Now, "-yy", "Pointer stick deadzone %", "a controller")
+SETTING_TUNE(StickOuter, stick_outer, "stick_outer", Number(0.5f, 1.0f, 0.02f), Controls, StickOuter, Now, "-yy", "Stick outer deadzone %", "a controller")
+SETTING_TUNE(StickCurve, stick_curve, "stick_curve", Number(1.0f, 3.0f, 0.1f), Controls, StickCurve, Now, "-yy", "Stick response curve", "a controller")
+SETTING_TUNE(TriggerThreshold, trigger_threshold, "trigger_threshold", Number(0.05f, 0.95f, 0.05f), Controls, TriggerThreshold, Now, "-yy", "Trigger threshold %", "a controller")
 SETTING_TUNE(PointerSpeed, pointer_speed, "pointer_speed", Number(0.2f, 6.0f, 0.2f, 0.1f, 10.0f), Controls, PointerSpeed, Now, "-yy", "Pointer speed", "")
 SETTING_TUNE(InvertPointerY, invert_pointer_y, "invert_pointer_y", Bool(), Controls, InvertPointerY, Now, "-yy", "Invert pointer Y", "")
 SETTING_TUNE(GyroPointer, gyro_pointer, "gyro_pointer", Bool(), Controls, Pointer, Now, "-yy", "Gyro pointer (right stick: camera)", "the pad has a gyroscope; one choice with touch_pointer")

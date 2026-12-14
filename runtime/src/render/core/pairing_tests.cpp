@@ -126,6 +126,57 @@ int main() {
   run_pair.pair(data[3],&data[2]);
   if (data[3].block_before[0]!=NEBULA_NONE32||data[3].block_before[1]!=NEBULA_NONE32) return 23;
  }
+ // A1.5: one verdict for a skeleton. Three world joints 300 units before a still camera; one carried 1000 units in a step
+ // (past its own reach, 0.5 x 300 + 200) is a teleport: the whole skeleton shows b, no joint torn from it. One turned 170
+ // degrees is a flip: every moving joint takes b's turn, the body never spinning one way under a limb turned the other.
+ {
+  NebulaFrameCamera still{};still.role=NEBULA_CAMERA_SCENE;
+  const float id[12]={1,0,0,0,0,1,0,0,0,0,1,0};std::memcpy(still.view,id,48);
+  auto joint=[](float yaw,float x,float z){float c=std::cos(yaw),s=std::sin(yaw);return Affine34{c,0,s,x,0,1,0,0,-s,0,c,z};};
+  auto run=[&](const Affine34 (&a)[3],const Affine34 (&b)[3],ListData& out,Pairing& p,std::uint32_t mode=0u){
+   static NebulaFrameBlock sa{},sb{};static NebulaFrameList qa{},qb{};static ListData before{};static NebulaFrameCamera ca2{},cb2{};
+   ca2=cb2=still;
+   sa=NebulaFrameBlock{};sb=NebulaFrameBlock{};
+   sa.joints=reinterpret_cast<const float(*)[4]>(a[0].data());sb.joints=reinterpret_cast<const float(*)[4]>(b[0].data());
+   sa.joint_count=sb.joint_count=3;sa.slot=sb.slot=77;sa.generation=sb.generation=1;sa.camera=sb.camera=0;sa.calc_mode=sb.calc_mode=mode;
+   qa=NebulaFrameList{};qb=NebulaFrameList{};
+   qa.cameras=&ca2;qb.cameras=&cb2;qa.camera_count=qb.camera_count=1;qa.blocks=&sa;qb.blocks=&sb;qa.block_count=qb.block_count=1;
+   before=ListData{};before.list=&qa;before.serial=1;out.list=&qb;out.serial=2;out.block_camera={0};
+   p.pair(out,&before);p.prepare_motion(out,before);
+  };
+  Affine34 a3[3]={joint(0,0,-300),joint(0,20,-300),joint(0,40,-300)};
+  Affine34 moved[3]={joint(.1f,10,-300),joint(.1f,30,-300),joint(.1f,50,-300)};
+  ListData plain{};Pairing plain_pair;run(a3,moved,plain,plain_pair);
+  if (plain.motion_first[0]==NEBULA_NONE32||plain_pair.teleports!=0u||plain_pair.flips!=0u) return 24;  // a skeleton that moves
+  Affine34 torn[3]={joint(.1f,10,-300),joint(.1f,30,-300),joint(.1f,1040,-300)};
+  ListData tele{};Pairing tele_pair;run(a3,torn,tele,tele_pair);
+  if (tele.motion_first[0]!=NEBULA_NONE32||!tele.motions.empty()) return 25;  // every joint at b: none moves on its own
+  if (tele_pair.teleports==0u) return 26;
+  Affine34 spun[3]={joint(.1f,10,-300),joint(2.967f,30,-300),joint(.1f,50,-300)};
+  ListData flip{};Pairing flip_pair;run(a3,spun,flip,flip_pair);
+  if (flip.motion_first[0]==NEBULA_NONE32) return 27;
+  for (std::uint32_t j=0;j<3u;++j) {
+   const std::uint32_t m=flip.joint_motion[flip.motion_first[0]+j];
+   if (m==NEBULA_NONE32) return 28;
+   const AffineMotion& motion=flip.motions[m];
+   for (unsigned i=0;i<4u;++i) if (motion.qa[i]!=motion.qb[i]) return 29;  // b's turn on every joint, the body's too
+   if (motion.b[3]-motion.a[3]!=10.0f) return 30;  // the translation still moves
+  }
+  if (flip_pair.flips!=3u) return 31;
+  // Eye-space joints (calc mode 1) take the same verdict: one snapped joint snaps all; one flipped flips all.
+  ListData eye_tele{};Pairing eye_tele_pair;run(a3,torn,eye_tele,eye_tele_pair,1u);
+  if (eye_tele.motion_first[0]==NEBULA_NONE32) return 32;
+  for (std::uint32_t j=0;j<3u;++j) {
+   const std::uint32_t m=eye_tele.joint_motion[eye_tele.motion_first[0]+j];
+   if (m==NEBULA_NONE32||!eye_tele.eye_motions[m].snapped) return 33;
+  }
+  ListData eye_flip{};Pairing eye_flip_pair;run(a3,spun,eye_flip,eye_flip_pair,1u);
+  for (std::uint32_t j=0;j<3u;++j) {
+   const std::uint32_t m=eye_flip.joint_motion[eye_flip.motion_first[0]+j];
+   if (m==NEBULA_NONE32||!eye_flip.eye_motions[m].flipped||eye_flip.eye_motions[m].snapped) return 34;
+  }
+ }
+ std::puts("PASS: one verdict per skeleton: a teleport of one joint shows the whole skeleton at b, a flip turns every joint to b.");
  std::puts("PASS: a run's lists pair each with the one before it, once, the slot stamp new at each pairing.");
  std::puts("PASS: other-role cameras pair by the nearest view matrix, the game camera by its role.");
  std::puts("PASS: ring items pair by part number and blend vertices only at an unchanged shape.");

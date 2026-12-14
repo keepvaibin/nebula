@@ -1128,16 +1128,22 @@ void test_rumble_encoding() {
     const auto motor2 = rb::encode_switch2_hd_rumble(rb::kSwitch2HighFrequency, 7105, rb::kSwitch2LowFrequency, 20300);
     expect(std::equal(motor2.begin(), motor2.end(), pro2.begin() + 2),
            "Pro Controller 2 amplitudes 0.70 and 0.245 of 29000 at full level");
-    // Xbox: the light motor only.
+    // Xbox (A2.2): the light motor carries the Wii Remote's buzz; the heavy one joins it by strength, half its speed at the
+    // most, none at the least strength.
     const auto x_off = rb::xinput_motor_speeds(0, 100);
     const auto x_full = rb::xinput_motor_speeds(rb::kLevelSteps, 100);
     const auto x_half = rb::xinput_motor_speeds(rb::kLevelSteps / 2u, 100);
     const auto x_min = rb::xinput_motor_speeds(rb::kLevelSteps, rb::kMinStrength);
+    const auto x_mid = rb::xinput_motor_speeds(rb::kLevelSteps, 50);
     expect(x_off.left == 0u && x_off.right == 0u, "xbox off");
-    expect(x_full.left == 0u && x_full.right == 65535u, "xbox full: light motor full, heavy motor off");
-    expect(x_half.left == 0u && x_half.right == static_cast<std::uint16_t>(std::lround(65535.0f * (127.0f / 255.0f))),
-           "xbox half level");
-    expect(x_min.right == 9830u, "xbox 10%: light motor at 15%");
+    expect(x_full.left == 32768u && x_full.right == 65535u, "xbox full: light motor full, heavy motor at half");
+    expect(x_half.left == static_cast<std::uint16_t>(std::lround(65535.0f * ((127.0f / 255.0f) * 0.5f))) &&
+               x_half.right == static_cast<std::uint16_t>(std::lround(65535.0f * (127.0f / 255.0f))),
+           "xbox half level: both motors at half their full-level speeds");
+    expect(x_min.left == 0u && x_min.right == 9830u, "xbox 10%: light motor at 15%, heavy motor off");
+    expect(x_mid.left > x_min.left && x_mid.left < x_full.left && x_mid.right > x_min.right && x_mid.right < x_full.right,
+           "xbox: the heavy motor rises with the strength as the light one does");
+    expect(rb::xinput_motor_speeds(rb::kLevelSteps, 0).left == 0u, "xbox: strength 0 is silent on both motors");
     expect(rb::snap_strength(30.0f) == 30u && rb::snap_strength(63.0f) == 60u && rb::snap_strength(65.0f) == 60u &&
                rb::snap_strength(66.0f) == 70u && rb::snap_strength(110.0f) == 100u &&
                rb::snap_strength(-5.0f) == 10u && rb::snap_strength(std::nanf("")) == rb::kDefaultStrength,

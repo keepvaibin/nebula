@@ -1,6 +1,7 @@
 #include "Game/Screen/StarPointerLayout.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/System/PointerTrail.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
@@ -577,9 +578,10 @@ void StarPointerLayout::updateBlurShown() {
 }
 
 // Player 1's pointer on the picture is drawn where the pointer is at the picture's moment (P-078): from where the step
-// drew it (the controller's place, held to the picture's edges as forceInsideScreenEdge holds it), in the layouts' units.
-// The rules keep the step's place (StarPointerController).
-static bool pointerMove(const StarPointerController* pController, NebulaFrameMove* pLayout) {
+// drew it (the controller's place, held to the picture's edges as forceInsideScreenEdge holds it), in the layouts' units
+// (`pLayout`) and, when asked, in the screen's (`pScreen`, the 2-D view of loadProjectionMtxFor2D). The rules keep the
+// step's place (StarPointerController).
+static bool pointerMove(const StarPointerController* pController, NebulaFrameMove* pLayout, NebulaFrameMove* pScreen) {
     if (pController == nullptr || !pController->mInfo.mInScreen) {
         return false;
     }
@@ -597,6 +599,15 @@ static bool pointerMove(const StarPointerController* pController, NebulaFrameMov
     move.least[1] = -1.0f;
     move.most[0] = MR::getScreenWidth() / halfWidth - 1.0f;
     move.most[1] = MR::getScreenHeight() / halfHeight - 1.0f;
+    move.weight[0] = 0.0f;
+    move.weight[1] = 0.0f;
+    move.weight[2] = 0.0f;
+    move.weight[3] = 1.0f;
+    if (pScreen != nullptr) {
+        *pScreen = move;
+        pScreen->units[0] = halfWidth;
+        pScreen->units[1] = halfHeight;
+    }
     Vec2f origin, across, down;
     MR::convertScreenPosToLayoutPos(&origin, Vec2f(halfWidth, halfHeight));
     MR::convertScreenPosToLayoutPos(&across, Vec2f(halfWidth * 2.0f, halfHeight));
@@ -613,13 +624,10 @@ void StarPointerLayout::draw() const {
     }
 
     MotionSignal::drawObject(mDrawSlot, mMotionEpoch);
-    // The trail (its points, one a step) and the line to a held object stay where the steps put them. Moved as one piece
-    // to the picture's moment, the whole ribbon slid sideways between steps and jumped back at each, which read as
-    // jitter with a mouse; only the pointer's head moves.
     drawDecoration();
     NebulaFrameMove layoutMove;
-    const bool moving =
-        mPadChannel == 0 && pointerMove(StarPointerFunction::getStarPointerDirector()->getStarPointerController(mPadChannel), &layoutMove);
+    const bool moving = mPadChannel == 0 &&
+                        pointerMove(StarPointerFunction::getStarPointerDirector()->getStarPointerController(mPadChannel), &layoutMove, nullptr);
     if (moving) {
         Frame::moveBegin(layoutMove);
     }
@@ -630,14 +638,48 @@ void StarPointerLayout::draw() const {
     }
 }
 
+// The trail (its points, one a step) and the line to a held object (A2.6, PointerTrail.hpp): player 1's heads go with the
+// pointer at the picture's moment and their tails stay where the steps drew them. Moved as one piece, the whole ribbon
+// slid sideways between steps and jumped back at each (jitter with a mouse); held at the step, the heads came off the
+// pointer between steps.
 void StarPointerLayout::drawDecoration() const {
     if (!isDecorationShown()) {
         return;
     }
 
     MR::loadProjectionMtxFor2D();
+    NebulaFrameMove layoutMove;
+    NebulaFrameMove screenMove;
+    const bool moving = mPadChannel == 0 && pointerMove(StarPointerFunction::getStarPointerDirector()->getStarPointerController(mPadChannel),
+                                                        &layoutMove, &screenMove);
+    if (moving) {
+        // Each trail vertex by its depth: StarPointerBlur draws its head at depth 1, the rest at 0.
+        screenMove.axes |= NEBULA_MOVE_WEIGHTED;
+        NebulaPointerTrail::trailWeight(screenMove.weight);
+        Frame::moveBegin(screenMove);
+    }
     mBlur->draw();
+    if (moving) {
+        Frame::moveEnd();
+    }
+    // The tether in its layout's units: 0 at the held object, 1 at the pointer.
+    bool tether = false;
+    if (moving && mCommandStream->mWorldPos != nullptr && mCommandStream->mScreenPos != nullptr) {
+        Vec2f head = *mCommandStream->mScreenPos;
+        StarPointerFunction::forceInsideScreenEdge(&head);
+        Vec2f heldAt, headAt;
+        MR::convertScreenPosToLayoutPos(&heldAt, mCommandStream->mFollowPos);
+        MR::convertScreenPosToLayoutPos(&headAt, head);
+        tether = NebulaPointerTrail::tetherWeight(heldAt.x, heldAt.y, headAt.x, headAt.y, layoutMove.weight);
+        if (tether) {
+            layoutMove.axes |= NEBULA_MOVE_WEIGHTED;
+            Frame::moveBegin(layoutMove);
+        }
+    }
     mCommandStream->draw();
+    if (tether) {
+        Frame::moveEnd();
+    }
 }
 
 void StarPointerLayout::control() {

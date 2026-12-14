@@ -5,6 +5,7 @@
 
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/host_input.h"
+#include "galaxy/input/stick_shape.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/native_input.h"
 #include "galaxy/pointer_control.h"
@@ -74,7 +75,7 @@ void update_co_star(std::span<LivePad> pads, std::size_t newest, const galaxy::i
             // the same response curve (0.3 s + 0.7 s^3) at the controller's own pointer speed, the same y inversion,
             // the same bounds.
             const in::SchemeTuning& tuning = config.tune(second.sample.scheme);
-            const float trigger_threshold = static_cast<float>(kXInputTriggerThreshold) / 255.0f;
+            const float trigger_threshold = in::usable_trigger_threshold(tuning.trigger_threshold);
             in::LogicalInput logic = in::evaluate_pad_bindings(config.table(second.sample.scheme), second.sample, trigger_threshold);
             if (tuning.invert_pointer_y) logic.pointer_y = -logic.pointer_y;
             const auto held = [&logic](GameInput target) { return logic.held(target); };

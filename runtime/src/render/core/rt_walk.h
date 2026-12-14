@@ -456,6 +456,19 @@ struct RtSkinIn {
     std::uint8_t water_body = kRtWaterBodyNone;  // as RtInstanceIn's
 };
 
+struct ListData;
+// A skinned draw's joints in the eye's space at the walk's moment `t` (A1.1), as the compose pass makes the draw's rows from
+// them (compose_plan.cpp, compose_rows.hlsl), so a traced body stands where its raster draw does in every picture, the
+// in-between ones included: calc mode 0 the camera at t by each joint at t; 2 the camera at t by the base at t (the paired
+// step's base mixed in) by each joint at t; 1, and a block of no camera, each eye-space joint at t (eye_at, under the camera
+// it holds still under at t). `cameras` are the walk's at t; `moving` is the compose pass's for the block (a pair and its
+// motions ready, not a placed view's block). A joint of no motion, a block not moving, or a skeleton read as a teleport
+// (pairing.cpp: no motion tables) takes the step's joints. Appends joint_count * 12 floats to `tables`; false (nothing
+// appended) for a block posed by its draw matrices: no joints, calc mode above 2, centred on the camera, or a camera the
+// walk did not see.
+bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index, const ListData& now, const ListData* before,
+                       bool moving, const std::vector<Affine34>& cameras, float t, std::vector<float>& tables);
+
 // The key under which a draw that shows another model's material is told (RtWalk::material_told): its pipeline and
 // its mesh, once each pair.
 [[nodiscard]] constexpr std::uint64_t rt_material_told_key(std::uint32_t pipeline, std::uint32_t mesh) noexcept {

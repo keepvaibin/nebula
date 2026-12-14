@@ -198,6 +198,11 @@ inline constexpr std::uint8_t kShakeSensitivitySteps = 5;
 struct SchemeTuning {
     float stick_deadzone = 0.0f;    // fraction of full deflection
     float pointer_deadzone = 0.0f;  // fraction of full deflection
+    // The move stick's feel (galaxy/input/stick_shape.h): the push that counts as full (an outer dead zone) and the
+    // response curve's exponent on the band between; and the travel from which a trigger presses (0..1).
+    float stick_outer = 1.0f;
+    float stick_curve = 1.0f;
+    float trigger_threshold = 96.0f / 255.0f;
     float pointer_speed = 1.6f;     // pointer units per second at full input
     bool invert_pointer_y = false;
     MotionShake motion_shake = MotionShake::Off;

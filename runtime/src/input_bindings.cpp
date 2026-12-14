@@ -4,6 +4,7 @@
 #include "galaxy/c_locale_number.h"
 
 #include "galaxy/input/key_codes.h"
+#include "galaxy/input/stick_shape.h"
 
 #include <algorithm>
 #include <atomic>
@@ -761,6 +762,12 @@ bool apply_controls_setting(ControlsConfig& config, std::string_view key_text, s
         tuning.stick_deadzone = number;
     } else if (name == "pointer_deadzone" && parse_float_c(value, number)) {
         tuning.pointer_deadzone = number;
+    } else if (name == "stick_outer" && parse_float_c(value, number)) {
+        tuning.stick_outer = number;
+    } else if (name == "stick_curve" && parse_float_c(value, number)) {
+        tuning.stick_curve = number;
+    } else if (name == "trigger_threshold" && parse_float_c(value, number)) {
+        tuning.trigger_threshold = number;
     } else if (name == "pointer_speed" && parse_float_c(value, number)) {
         tuning.pointer_speed = number;
     } else if (name == "invert_pointer_y" && parse_bool(value, flag)) {
@@ -808,6 +815,12 @@ ControlsConfig sanitize_controls_config(ControlsConfig config) noexcept {
         const SchemeTuning defaults = default_scheme_tuning(static_cast<ControlScheme>(s));
         tuning.stick_deadzone = clamp_or(tuning.stick_deadzone, 0.0f, 0.9f, defaults.stick_deadzone);
         tuning.pointer_deadzone = clamp_or(tuning.pointer_deadzone, 0.0f, 0.9f, defaults.pointer_deadzone);
+        // The stick's shape as stick_shape.h keeps it: the outer dead zone from half the travel to the edge, the curve
+        // within its steps (shape_stick keeps the live band open past the inner one as it shapes).
+        const StickShape shape = usable_stick_shape({tuning.stick_deadzone, tuning.stick_outer, tuning.stick_curve});
+        tuning.stick_outer = shape.outer;
+        tuning.stick_curve = shape.curve;
+        tuning.trigger_threshold = usable_trigger_threshold(tuning.trigger_threshold);
         tuning.pointer_speed = clamp_or(tuning.pointer_speed, 0.1f, 10.0f, defaults.pointer_speed);
         tuning.gyro_sensitivity = clamp_or(tuning.gyro_sensitivity, 0.2f, 5.0f, defaults.gyro_sensitivity);
         tuning.touch_sensitivity = clamp_or(tuning.touch_sensitivity, 0.2f, 5.0f, defaults.touch_sensitivity);
@@ -843,6 +856,9 @@ std::string format_controls_settings(const ControlsConfig& config) {
         if (scheme_is_gamepad(scheme)) {
             text += "tune." + prefix + "stick_deadzone=" + format_float_c(tuning.stick_deadzone) + "\n";
             text += "tune." + prefix + "pointer_deadzone=" + format_float_c(tuning.pointer_deadzone) + "\n";
+            text += "tune." + prefix + "stick_outer=" + format_float_c(tuning.stick_outer) + "\n";
+            text += "tune." + prefix + "stick_curve=" + format_float_c(tuning.stick_curve) + "\n";
+            text += "tune." + prefix + "trigger_threshold=" + format_float_c(tuning.trigger_threshold) + "\n";
             text += "tune." + prefix + "pointer_hide_seconds=" + format_float_c(tuning.pointer_hide_seconds) + "\n";
             text += "tune." + prefix + "pointer_hide_radius=" + format_float_c(tuning.pointer_hide_radius) + "\n";
             text += "tune." + prefix + "vibration=" + (tuning.vibration ? "1" : "0") + "\n";

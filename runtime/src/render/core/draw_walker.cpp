@@ -10,6 +10,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/loss_report.h"
+#include "galaxy/math/continuous_motion.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/render_config.h"
@@ -667,15 +668,10 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         walk_.ring_indices = indices.gpu;
     }
 
-    // Views: their projections at t (each value of the record between the two frames'), and where the projection was on
-    // the frame before.
+    // Views: their projections at t (A1.4, galaxy::math::view_lens_at: a perspective lens by its parameters, any other
+    // record each value on a line), and where the projection was on the frame before.
     walk_view_projections_.resize(list.view_count);
     walk_view_previous_.resize(list.view_count);
-    const auto lerp = [&time](float& at, float from, float to) {
-        if (std::isfinite(from) && std::isfinite(to)) {
-            at = from + (to - from) * time.t;
-        }
-    };
     // A placed view (above) moves by the newest pointer's distance from where the step saw it, in the view's own units
     // before its projection. The game's rules keep the step's place.
     bool pointer_moved = false;
@@ -690,14 +686,22 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         const std::uint32_t pair = now.view_before.empty() ? NEBULA_NONE32 : now.view_before[v];
         const NebulaFrameView* other = pair != NEBULA_NONE32 ? &before->list->views[pair] : nullptr;
         if (between && other != nullptr && other->orthographic == view.orthographic && !now.cut) {
-            for (unsigned r = 0; r < 4u; ++r) {
-                for (unsigned c = 0; c < 4u; ++c) {
-                    lerp(at.matrix[r][c], other->projection[r][c], view.projection[r][c]);
-                }
-            }
-            lerp(at.near_z, other->near_z, view.near_z);
-            lerp(at.far_z, other->far_z, view.far_z);
-            lerp(at.fov_y, other->fov_y, view.fov_y);
+            galaxy::math::ViewLens from;
+            galaxy::math::ViewLens to;
+            std::memcpy(from.matrix, other->projection, sizeof(from.matrix));
+            std::memcpy(to.matrix, view.projection, sizeof(to.matrix));
+            from.near_z = other->near_z;
+            from.far_z = other->far_z;
+            from.fov_y = other->fov_y;
+            to.near_z = view.near_z;
+            to.far_z = view.far_z;
+            to.fov_y = view.fov_y;
+            galaxy::math::ViewLens lens;
+            galaxy::math::view_lens_at(from, to, time.t, lens);
+            std::memcpy(at.matrix, lens.matrix, sizeof(at.matrix));
+            at.near_z = lens.near_z;
+            at.far_z = lens.far_z;
+            at.fov_y = lens.fov_y;
         }
         if (walk_view_placed_[v] != 0u) {
             const NebulaFrameMove& move = list.moves[view.move - 1u];
@@ -711,10 +715,11 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
                     }
                 }
                 if (std::isfinite(by[0]) && std::isfinite(by[1]) && (by[0] != 0.0f || by[1] != 0.0f)) {
-                    // The view's space moved by `by`: projection times a translation.
-                    for (unsigned r = 0; r < 4u; ++r) {
-                        at.matrix[r][3] += at.matrix[r][0] * by[0] + at.matrix[r][1] * by[1];
-                    }
+                    // The view's space moved by `by` at each vertex in the move's weight (galaxy::math::move_projection): all
+                    // of it, or with NEBULA_MOVE_WEIGHTED (A2.6) a trail's head by its depth or a tether along its line.
+                    static constexpr float kWhole[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                    galaxy::math::move_projection(at.matrix, by[0], by[1],
+                                                  (move.axes & NEBULA_MOVE_WEIGHTED) != 0u ? move.weight : kWhole);
                 }
                 pointer_moved = pointer_moved || source == 0u;
             }

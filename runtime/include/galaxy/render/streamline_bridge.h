@@ -69,9 +69,11 @@ enum class Marker : unsigned {
 };
 [[nodiscard]] unsigned frame_index() noexcept;
 void marker(Marker marker) noexcept;
-// Reflex: waits until the frame's best start, wherever Reflex loaded (on Direct3D 12 whenever installed; on Vulkan
-// with Frame Generation: streamline_plugins.h).
+// Reflex: the player's mode applied when it changed, then the wait until the frame's best start and the simulation's
+// start, wherever Reflex loaded (on either renderer whenever installed: streamline_plugins.h).
 void reflex_sleep() noexcept;
+// Reflex drives this adapter under the player's mode (Off, On, Boost; A2.1), generating or not: the Graphics page offers it.
+[[nodiscard]] bool latency_ready() noexcept;
 
 // This frame's frame generation inputs: the scene's depth and motion vectors
 // at the render size, in the states they are in on `list` (Streamline copies

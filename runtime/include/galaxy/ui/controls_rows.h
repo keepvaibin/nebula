@@ -23,6 +23,9 @@ enum class ControlsRow {
     PointerSpeed,
     InvertPointerY,
     StickDeadzone,
+    StickOuter,  // input_bindings.h SchemeTuning stick_outer, stick_curve, trigger_threshold (stick_shape.h)
+    StickCurve,
+    TriggerThreshold,
     PointerDeadzone,
     PointerHide,
     Vibration,
@@ -61,6 +64,9 @@ inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, 
     std::vector<ControlsRow> rows{ControlsRow::PointerSpeed, ControlsRow::InvertPointerY};
     if (input::scheme_is_gamepad(scheme)) {
         rows.push_back(ControlsRow::StickDeadzone);
+        rows.push_back(ControlsRow::StickOuter);
+        rows.push_back(ControlsRow::StickCurve);
+        rows.push_back(ControlsRow::TriggerThreshold);
         rows.push_back(ControlsRow::PointerDeadzone);
         rows.push_back(ControlsRow::PointerHide);
         // A generic controller has no standard motor report: no vibration.
@@ -88,14 +94,22 @@ inline bool change_tuning(ControlsRow row, input::SchemeTuning& tuning, const Co
     const auto step = [delta](unsigned value, unsigned count) {
         return static_cast<unsigned>(std::clamp(static_cast<int>(value) + delta, 0, static_cast<int>(count) - 1));
     };
+    // A value between steps (a default such as the trigger's 96 of 255, a hand-edited file) moves to the next step in
+    // the direction pressed, never past it.
     const auto step_float = [delta](float value, float increment, float lo, float hi) {
-        const float snapped = std::round(value / increment) * increment;
-        return std::clamp(snapped + static_cast<float>(delta) * increment, lo, hi);
+        const float steps = value / increment;
+        const float from = delta > 0 ? std::floor(steps + 1e-3f) : delta < 0 ? std::ceil(steps - 1e-3f) : std::round(steps);
+        return std::clamp((from + static_cast<float>(delta)) * increment, lo, hi);
     };
     switch (row) {
     case ControlsRow::PointerSpeed: tuning.pointer_speed = step_float(tuning.pointer_speed, 0.2f, 0.2f, 6.0f); return true;
     case ControlsRow::InvertPointerY: tuning.invert_pointer_y = !tuning.invert_pointer_y; return true;
     case ControlsRow::StickDeadzone: tuning.stick_deadzone = step_float(tuning.stick_deadzone, 0.02f, 0.0f, 0.5f); return true;
+    case ControlsRow::StickOuter: tuning.stick_outer = step_float(tuning.stick_outer, 0.02f, 0.5f, 1.0f); return true;
+    case ControlsRow::StickCurve: tuning.stick_curve = step_float(tuning.stick_curve, 0.1f, 1.0f, 3.0f); return true;
+    case ControlsRow::TriggerThreshold:
+        tuning.trigger_threshold = step_float(tuning.trigger_threshold, 0.05f, 0.05f, 0.95f);
+        return true;
     case ControlsRow::PointerDeadzone:
         tuning.pointer_deadzone = step_float(tuning.pointer_deadzone, 0.02f, 0.0f, 0.5f);
         return true;

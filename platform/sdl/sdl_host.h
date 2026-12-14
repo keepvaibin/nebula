@@ -199,6 +199,8 @@ void set_direct_touch(bool direct) noexcept;
 void set_mouse_look(bool hold) noexcept;
 // Rumble on the gamepad with this SDL id (0: none) at `strength` (0..1). Any thread: SDL's thread applies it.
 void rumble(std::uint32_t pad_id, float strength) noexcept;
+// Player 2's (co-star mode) the same way, on its own gamepad; a gamepad both players name runs at the stronger.
+void rumble_second(std::uint32_t pad_id, float strength) noexcept;
 
 
 }  // namespace galaxy::sdl

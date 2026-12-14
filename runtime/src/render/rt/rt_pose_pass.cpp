@@ -2,6 +2,8 @@
 // The pose pass's CPU parts (render/rt/rt_pose_pass.h).
 #include "render/rt/rt_pose_pass.h"
 
+#include "galaxy/math/continuous_motion.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -99,7 +101,12 @@ bool pose_vertex(const float position[3], const float normal[3], std::uint32_t d
     if (!finite_all(bind_from_draw.data(), 12u)) {
         return false;
     }
-    float blended[12]{};
+    // The weighted joints blended as rt_pose.hlsl blends them (A1.2): dual quaternions where they are rigid and of one
+    // handedness, else the linear blend (galaxy/math/continuous_motion.h dqs_blend, which the shader follows step for step).
+    Affine34 entries[4]{};
+    const float* joints[4]{};
+    float w[4]{};
+    unsigned used = 0u;
     for (unsigned k = 0; k < 4u; ++k) {
         if (weight[k] == 0u) {
             continue;
@@ -107,15 +114,16 @@ bool pose_vertex(const float position[3], const float normal[3], std::uint32_t d
         if (joint[k] >= joint_count) {
             return false;
         }
-        const Affine34 m = entry_of(palette, joint[k]);
-        if (!finite_all(m.data(), 12u)) {
+        entries[used] = entry_of(palette, joint[k]);
+        if (!finite_all(entries[used].data(), 12u)) {
             return false;
         }
-        const float w = static_cast<float>(weight[k]) / 65535.0f;
-        for (unsigned i = 0; i < 12u; ++i) {
-            blended[i] += w * m[i];
-        }
+        joints[used] = entries[used].data();
+        w[used] = static_cast<float>(weight[k]) / 65535.0f;
+        ++used;
     }
+    float blended[12]{};
+    (void)galaxy::math::dqs_blend(joints, w, used, blended);
     float bind[3];
     affine_transform_point(bind_from_draw, position, bind);
     Affine34 b{};

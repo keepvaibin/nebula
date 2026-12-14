@@ -669,6 +669,8 @@ target_compile_definitions(galaxy_mod_reload_tests PRIVATE TEST_MOD_LIBRARY="$<T
 add_dependencies(galaxy_mod_reload_tests galaxy_mod_reload_test_mod)
 galaxy_test(galaxy_live_controls_engine_tests SOURCES ${rt}/input/live_controls_engine_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_input_hotplug_tests SOURCES ${rt}/input/input_hotplug_tests.cpp LIBS galaxy_native_host)
+# A controller's feel settings: read, written, held to their ranges, stepped by the page, the trigger threshold its own.
+galaxy_test(galaxy_stick_feel_tests SOURCES ${rt}/input/stick_feel_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_raw_mouse_win32_tests SOURCES ${rt}/input/raw_mouse_win32_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_key_positions_win32_tests SOURCES ${rt}/input/key_positions_win32_tests.cpp
     ${rt}/input/key_positions_win32.cpp LIBS user32)

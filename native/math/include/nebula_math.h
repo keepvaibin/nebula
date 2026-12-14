@@ -569,14 +569,31 @@ static inline f32 NebulaAcos(f32 value) {
     return NebulaAtan2(__builtin_sqrtf(1.0f - value * value), value);
 }
 
-/* Along the shorter way round: q is flipped when the two lie on opposite sides. */
+/* Along the shorter way round (q is flipped when the two lie on opposite sides), at unit length (A1.3). The console's
+   lerp (C_QUATLerp) left the result short of unit (a 170-degree pair is 0.54 long half way), and the blends that feed
+   their own result back in (XanimeCore's running mean of the walk/run tracks, its frozen and last poses) weighed each
+   later rotation against a shrunken one: the blend leaned toward whichever input stayed long. A result of no length (two
+   opposite inputs half way, which the flip rules out for unit inputs) keeps p. */
 static inline void NebulaQuatLerp(const Quaternion* p, const Quaternion* q, f32 t, Quaternion* dst) {
     const f32 dot = (p->z * q->z + p->x * q->x) + (p->w * q->w + p->y * q->y);
     const f32 sign = dot < 0.0f ? -1.0f : 1.0f;
-    const f32 x = -t * (p->x - sign * q->x) + p->x;
-    const f32 y = -t * (p->y - sign * q->y) + p->y;
-    const f32 z = -t * (p->z - sign * q->z) + p->z;
-    const f32 w = -t * (p->w - sign * q->w) + p->w;
+    f32 x = -t * (p->x - sign * q->x) + p->x;
+    f32 y = -t * (p->y - sign * q->y) + p->y;
+    f32 z = -t * (p->z - sign * q->z) + p->z;
+    f32 w = -t * (p->w - sign * q->w) + p->w;
+    const f32 n2 = (x * x + z * z) + (y * y + w * w);
+    if (n2 > 1e-24f) {
+        const f32 inv = 1.0f / __builtin_sqrtf(n2);
+        x *= inv;
+        y *= inv;
+        z *= inv;
+        w *= inv;
+    } else {
+        x = p->x;
+        y = p->y;
+        z = p->z;
+        w = p->w;
+    }
     dst->x = x;
     dst->y = y;
     dst->z = z;

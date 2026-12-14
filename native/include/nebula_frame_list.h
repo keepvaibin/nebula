@@ -43,7 +43,10 @@ typedef struct NebulaFrameView {
 /* What a view's draws follow at the picture's moment, not the step's (P-078, P-163): the render thread moves them by the
    newest pointer's (or finger's) distance from `from`, on the axes `axes` names, the newest first held to `least`..`most`.
    Positions are the input sample's pointer terms, -1..1 across the picture, right and down; `units`: the view's own units
-   (before its projection) per one of them, across and down. The game's rules keep the step's position. */
+   (before its projection) per one of them, across and down. With NEBULA_MOVE_WEIGHTED each vertex moves by that distance
+   times weight . (x, y, z, 1), its place in the view's units (A2.6): (0, 0, 1, 0) moves a vertex by its depth (a trail drawn
+   with its head at depth 1 and the rest at 0), a plane 0 at one end of a line and 1 at the other stretches the line (a
+   tether held at its object); without it the whole view moves. The game's rules keep the step's position. */
 enum {
     NEBULA_MOVE_POINTER = 0, /* player 1's pointer */
     NEBULA_MOVE_FINGER = 1,  /* the finger on a touch screen, as Nebula's menus take it */
@@ -51,6 +54,7 @@ enum {
 enum {
     NEBULA_MOVE_ACROSS = 1u << 0,
     NEBULA_MOVE_DOWN = 1u << 1,
+    NEBULA_MOVE_WEIGHTED = 1u << 2, /* each vertex by `weight` (above) */
 };
 typedef struct NebulaFrameMove {
     uint32_t source; /* NEBULA_MOVE_POINTER, NEBULA_MOVE_FINGER */
@@ -59,6 +63,7 @@ typedef struct NebulaFrameMove {
     float least[2];
     float most[2];
     float units[2];
+    float weight[4]; /* NEBULA_MOVE_WEIGHTED: x, y, z and 1's terms of the share of the move a vertex takes */
 } NebulaFrameMove;
 
 /* A light of a light set, as the shaders read it (program.hlsli light_term): colour as 0-255 floats, attenuation terms,

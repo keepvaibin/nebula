@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/input/live_controls_engine.h"
+#include "galaxy/input/stick_shape.h"
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/luma_input_service.h"
 #include "galaxy/input/host_input.h"
@@ -169,7 +170,6 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     const auto current_frame = frame.game_frame;
     const auto play_context = frame.context;
     const auto tilt_section = frame.tilt_section;
-    const float trigger_threshold = static_cast<float>(kXInputTriggerThreshold) / 255.0f;
     if (s_pad_history.capacity() < live_pads.size()) s_pad_history.reserve(live_pads.size());
     for (auto& history : s_pad_history) history.seen = false;
     // Each scheme's bindings turn its physical inputs into game targets. Pad
@@ -248,7 +248,7 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
             const bool gyro_pointing = tuning.gyro_pointer && pad.imu_live && !pad.gyro_missing;
             const bool touch_pointing = tuning.touch_pointer && pad.touch_live;
             galaxy::input::LogicalInput pad_logic = galaxy::input::evaluate_pad_bindings(
-                config.table(pad.sample.scheme), pad.sample, trigger_threshold,
+                config.table(pad.sample.scheme), pad.sample, galaxy::input::usable_trigger_threshold(tuning.trigger_threshold),
                 previous->pressed, gyro_pointing || touch_pointing);
             previous->pressed = pad_logic.pressed;
             if (tuning.invert_pointer_y) pad_logic.pointer_y = -pad_logic.pointer_y;

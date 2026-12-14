@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // RtWalk (rt_walk.h): ray tracing's frame graph. Nothing here runs, allocates or calls the back end unless rt_active().
 #include "render/core/rt_walk.h"
+#include "render/core/frame_core.h"
 
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
@@ -2381,6 +2382,56 @@ RtNormalMapMaps rt_normal_map_maps(std::span<const std::uint32_t> pairs, std::ui
         }
     }
     return maps;
+}
+
+bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index, const ListData& now, const ListData* before,
+                       bool moving, const std::vector<Affine34>& cameras, float t, std::vector<float>& tables) {
+    if (block.joints == nullptr || block.joint_count == 0u || block.calc_mode > 2u || (block.flags & NEBULA_BLOCK_AT_CAMERA) != 0u) {
+        return false;
+    }
+    Affine34 eye = affine_identity();
+    if (block.calc_mode != 1u && (block.flags & NEBULA_BLOCK_EYE_SPACE) == 0u && block.camera != NEBULA_NONE32) {
+        if (block.camera >= cameras.size()) {
+            return false;
+        }
+        eye = cameras[block.camera];
+        if (block.calc_mode == 2u) {
+            Affine34 base{};
+            std::memcpy(base.data(), block.base, sizeof(block.base));
+            // The base at t as the compose pass mixes it (compose_plan.cpp base_pair): the paired step's, linearly.
+            const std::uint32_t pair = moving && before != nullptr && before->list != nullptr && block_index < now.block_before.size()
+                                           ? now.block_before[block_index]
+                                           : NEBULA_NONE32;
+            if (pair != NEBULA_NONE32 && pair < before->list->block_count) {
+                const float* from = &before->list->blocks[pair].base[0][0];
+                for (std::size_t i = 0; i < 12u; ++i) {
+                    base[i] = from[i] + (base[i] - from[i]) * t;
+                }
+            }
+            eye = affine_multiply(eye, base);
+        }
+    }
+    const std::uint32_t first = moving && block_index < now.motion_first.size() ? now.motion_first[block_index] : NEBULA_NONE32;
+    const bool eye_joints = block.camera == NEBULA_NONE32 || block.calc_mode == 1u;
+    static const CameraMotion kNoCamera{};
+    const std::uint32_t camera = block_index < now.block_camera.size() ? now.block_camera[block_index] : NEBULA_NONE32;
+    const CameraMotion& camera_motion = camera < now.camera_motion.size() ? now.camera_motion[camera] : kNoCamera;
+    const Affine34 camera_t = camera < cameras.size() ? cameras[camera] : affine_identity();
+    const std::size_t at = tables.size();
+    tables.resize(at + std::size_t{block.joint_count} * 12u);
+    for (std::uint32_t j = 0; j < block.joint_count; ++j) {
+        Affine34 joint{};
+        std::memcpy(joint.data(), block.joints[std::size_t{j} * 3u], sizeof(float) * 12u);
+        const std::uint32_t motion = first != NEBULA_NONE32 ? now.joint_motion[first + j] : NEBULA_NONE32;
+        if (motion != NEBULA_NONE32 && eye_joints) {
+            joint = eye_at(now.eye_motions[motion], camera_motion, camera_t, t);
+        } else if (motion != NEBULA_NONE32) {
+            joint = affine_motion_at(now.motions[motion], t);
+        }
+        const Affine34 placed = affine_multiply(eye, joint);
+        std::copy(placed.begin(), placed.end(), tables.begin() + static_cast<std::ptrdiff_t>(at + std::size_t{j} * 12u));
+    }
+    return true;
 }
 
 }  // namespace galaxy::render::core

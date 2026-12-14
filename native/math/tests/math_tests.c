@@ -136,6 +136,31 @@ int main(void) {
         close_to("NebulaQuatMultiply", rr[0][1], r2r[0][1], 1e-4);
     }
 
+    /* A1.3: the quaternion lerp is unit length at every t and takes the shorter arc; the slerp turns at an even rate. A
+       170-degree pair lerped half way was 0.54 long, and the blends that feed their result back in shrank with it. */
+    {
+        const f32 h = 0.5f * 170.0f * 0.017453292f;
+        const Quaternion a = {0.0f, 0.0f, 0.0f, 1.0f};
+        const Quaternion b = {0.0f, sinf(h), 0.0f, cosf(h)};
+        const Quaternion nb = {-b.x, -b.y, -b.z, -b.w};
+        for (int i = 0; i <= 8; i++) {
+            const f32 t = (f32)i / 8.0f;
+            Quaternion r, s, f;
+            NebulaQuatLerp(&a, &b, t, &r);
+            close_to("NebulaQuatLerp unit length", sqrt((double)r.x * r.x + (double)r.y * r.y + (double)r.z * r.z + (double)r.w * r.w), 1.0, 1e-5);
+            NebulaQuatLerp(&a, &nb, t, &f);
+            close_to("NebulaQuatLerp shorter arc of an antipode", fabs((double)NebulaQuatDotProduct(&r, &f)), 1.0, 1e-5);
+            NebulaQuatSlerp(&a, &b, &s, t);
+            close_to("NebulaQuatSlerp even rate", 2.0 * acos(fmin(fabs((double)s.w), 1.0)), 2.0 * h * t, 1e-3);
+        }
+        /* A chain fed back (a tenth toward b each time, as a homing blend is) stays unit. */
+        Quaternion chain = a;
+        for (int i = 0; i < 50; i++) {
+            NebulaQuatLerp(&chain, &b, 0.1f, &chain);
+        }
+        close_to("NebulaQuatLerp fed back stays unit", sqrt((double)NebulaQuatDotProduct(&chain, &chain)), 1.0, 1e-5);
+    }
+
     /* The console's special cases. */
     Mtx singular = {{1, 2, 3, 0}, {2, 4, 6, 0}, {0, 0, 1, 0}}, untouched;
     memset(untouched, 0x7F, sizeof(untouched));

@@ -25,7 +25,8 @@ inline constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kJobScaleFree = 1u;   // no scale (no joint of an envelope has): normals are the place's
 inline constexpr std::uint32_t kJobBillboard = 2u;   // the joint faces the camera (compose.cpp billboard)
 inline constexpr std::uint32_t kJobBillboardY = 4u;  // the joint turns about its Y axis to the camera (billboard_y)
-inline constexpr std::uint32_t kJobBaseMoving = 8u;  // base_row's three rows follow the base of the step before
+inline constexpr std::uint32_t kJobBaseMoving = 8u;  // base_row's three rows are followed by the motion from the step
+                                                     // before's base to them (kMotionRows, pack_motion)
 inline constexpr std::uint32_t kJobAtCamera = 16u;   // base_row's column 3 is a centre: the place less it, turned by the
                                                      // camera alone (NEBULA_BLOCK_AT_CAMERA)
 inline constexpr std::uint32_t kJobPlaceOnly = 32u;  // writes its place rows alone: another job writes its normal rows
@@ -48,8 +49,9 @@ struct Constants {
 static_assert(sizeof(Constants) == 32u, "compose_rows.hlsl's cbuffer");
 
 // A draw matrix's job: its place row in the walk's rows; its joint record's row, or with mixes its first mix's; the
-// camera's row (kNone: none); its flags; a calc-mode-2 block's base (kNone: none; with kJobBaseMoving the base of the step
-// before follows, mixed at t on a line), the camera times it before the joints as compose.cpp does; its normal scale.
+// camera's row (kNone: none); its flags; a calc-mode-2 block's base (kNone: none; with kJobBaseMoving the motion from the
+// step before's base follows, taken at t as a joint's is: turned on the sphere, stretched and moved on a line, A1.4), the
+// camera times it before the joints as compose.cpp does; its normal scale.
 struct Job {
     std::uint32_t out_row = 0u;
     std::uint32_t source_row = 0u;

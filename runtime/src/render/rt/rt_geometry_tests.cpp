@@ -647,6 +647,23 @@ bool the_pose_palette_places_vertices_as_the_joints_do() {
     ok &= expect(!pose_vertex(p, n, 2u, rigid, palette, binds, placed, normal), "a draw matrix past the table");
     const float nan[3] = {std::numeric_limits<float>::quiet_NaN(), 0, 0};
     ok &= expect(!pose_vertex(nan, n, 0u, rigid, palette, binds, placed, normal), "a position that is not a number");
+    // A1.2: two rigid joints half a turn apart about x (a forearm's twist), the vertex at (0, 1, 0) half on each. The
+    // linear blend collapses it onto the axis (the candy wrapper); the dual quaternions turn it a quarter: radius 1.
+    {
+        const float twist_palette[24] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0};
+        const float twist_binds[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        const float rim[3] = {0, 1, 0};
+        float twisted[3], twisted_normal[3];
+        ok &= expect(pose_vertex(rim, rim, 0u, half, twist_palette, twist_binds, twisted, twisted_normal), "a twisted vertex places");
+        const float radius = std::sqrt(twisted[1] * twisted[1] + twisted[2] * twisted[2]);
+        ok &= expect(std::abs(radius - 1.0f) < 1e-3f && std::abs(twisted[0]) < 1e-5f,
+                     "a half-turn twist keeps the limb's radius (dual quaternions, not the linear blend's collapse)");
+        const float nlen = std::sqrt(twisted_normal[0] * twisted_normal[0] + twisted_normal[1] * twisted_normal[1] +
+                                     twisted_normal[2] * twisted_normal[2]);
+        ok &= expect(std::abs(nlen - 1.0f) < 1e-4f && std::abs(twisted_normal[0] * 0.0f + twisted_normal[1] * twisted[1] +
+                                                                twisted_normal[2] * twisted[2] - radius) < 1e-3f,
+                     "its normal turns with it (still pointing out of the limb)");
+    }
     const NebulaModelDrawMatrix bad[1] = {{0u, 5u}};
     ok &= expect(!pose_bind_table(bad, inverse, binds) && binds.empty(), "a draw matrix naming a joint past the table is refused");
     ok &= expect(!pose_palette(std::span<const float>(joints.data(), 12u), inverse, tracer, palette), "joints and binds of other counts are refused");

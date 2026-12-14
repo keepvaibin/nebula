@@ -34,7 +34,8 @@ void frame_generation_off_loads_no_dlss_g() {
     const Load d3d12 = plugins_to_load(Api::D3D12, 0u, kAll);
     check(d3d12.reflex && d3d12.pcl, "Direct3D 12, frame generation off: Reflex low latency and PCL markers still load");
     const Load vulkan = plugins_to_load(Api::Vulkan, 0u, kAll);
-    check(!vulkan.reflex && !vulkan.pcl, "Vulkan, frame generation off: Reflex and PCL wait for Frame Generation's hooks");
+    check(vulkan.reflex && vulkan.pcl, "Vulkan, frame generation off: Reflex low latency and PCL markers still load (A2.1)");
+    check(!interposes_swap_chain(vulkan), "Vulkan, Reflex alone: no Frame Generation proxy stands in for the swap chain");
     check(!wants_dlss_g(0u) && wants_dlss_g(kFrameGenerationDlss) && !wants_dlss_g(2u), "only setting 1 is DLSS Frame Generation");
 }
 

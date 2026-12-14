@@ -2413,11 +2413,12 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             : streamline::active()        ? "NVIDIA Streamline is running"
                                           : "NVIDIA Streamline is not installed or not signed");
         caps.reflex = make_render_feature_status(
-            false,
-            false,
-            false,
-            false,
-            "Streamline Reflex integration is not built");
+            caps.streamline_bridge_built,
+            streamline::latency_ready(),
+            streamline::latency_ready(),
+            streamline::latency_ready(),
+            streamline::latency_ready() ? "NVIDIA Reflex is running (Off, On or On + Boost)"
+                                        : "NVIDIA Reflex needs Streamline's Reflex and PCL on an NVIDIA GPU");
         caps.dlss_super_resolution = make_render_feature_status(
             caps.streamline_bridge_built,
             dlss_ready,

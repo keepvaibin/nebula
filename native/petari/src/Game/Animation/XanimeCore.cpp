@@ -223,11 +223,17 @@ f32 XanimeCore::sumTrackWeight() const {
     return totalWeight;
 }
 
-// Adds each weighted track's scale and translation into the outputs and slerps the rotation by running weight.
+// Adds each weighted track's scale and translation into the outputs, and makes the rotation the tracks' weighted mean on
+// the unit sphere (A1.3): each track's quaternion on the first's hemisphere, summed by weight, normalised. The console
+// chained unnormalised lerps by running weight (each track lerped into the running result by its share of the weight so
+// far): the running result shrank with each lerp, so later tracks weighed more than their weight and the four-track
+// walk/run blend leaned toward the last tracks listed. No track with weight leaves the rotation as it was.
 void XanimeCore::blendTracks(const Skeleton::State& rS, u32 joint, f32 totalWeight, Vec3f* pScale, Vec3f* pTranslate, Quaternion* pRotation) const {
     TransformInfo transform;
-    f32 accumulatedWeight = 0.0f;
     f32 inverseWeight = 1.0f / totalWeight;
+    Quaternion first = {0.0f, 0.0f, 0.0f, 1.0f};
+    Quaternion sum = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool any = false;
 
     for (s32 i = 0; i < mTrackCount; i++) {
         const XanimeTrack* pTrack = &mTrackList[i];
@@ -242,9 +248,27 @@ void XanimeCore::blendTracks(const Skeleton::State& rS, u32 joint, f32 totalWeig
             f32 weight = inverseWeight * pTrack->mWeight;
             *pScale += reinterpret_cast< const Vec3f& >(transform.mScale) * weight;
             *pTranslate += reinterpret_cast< const Vec3f& >(transform.mTranslate) * weight;
-            accumulatedWeight += weight;
-            NebulaQuatLerp(pRotation, &trackRotation, weight / accumulatedWeight, pRotation);
+            if (!any) {
+                first = trackRotation;
+                any = true;
+            }
+            // q and -q are one rotation: a track on the other hemisphere is taken as its antipode, or the sum cancels.
+            const f32 signedWeight = NebulaQuatDotProduct(&first, &trackRotation) < 0.0f ? -weight : weight;
+            sum.x += trackRotation.x * signedWeight;
+            sum.y += trackRotation.y * signedWeight;
+            sum.z += trackRotation.z * signedWeight;
+            sum.w += trackRotation.w * signedWeight;
         }
+    }
+    const f32 length2 = NebulaQuatDotProduct(&sum, &sum);
+    if (any && length2 > 1e-24f) {
+        const f32 inverseLength = 1.0f / MR::sqrt(length2);
+        pRotation->x = sum.x * inverseLength;
+        pRotation->y = sum.y * inverseLength;
+        pRotation->z = sum.z * inverseLength;
+        pRotation->w = sum.w * inverseLength;
+    } else if (any) {
+        *pRotation = first;
     }
 }
 
@@ -255,13 +279,13 @@ void XanimeCore::blendWithFrozenAndLast(u32 joint, f32 blend, Vec3f* pScale, Vec
     if (blend < 1.0f) {
         *pScale = rJoint.mFrozen.mScale * (1.0f - blend) + *pScale * blend;
         *pTranslate = rJoint.mFrozen.mTranslate * (1.0f - blend) + *pTranslate * blend;
-        NebulaQuatLerp(&rJoint.mFrozen.mRotation, pRotation, blend, pRotation);
+        NebulaQuatSlerp(&rJoint.mFrozen.mRotation, pRotation, pRotation, blend);
     }
 
     if (mPoseBlendRatio != 1.0f) {
         *pScale = rJoint.mLast.mScale * (1.0f - mPoseBlendRatio) + *pScale * mPoseBlendRatio;
         *pTranslate = rJoint.mLast.mTranslate * (1.0f - mPoseBlendRatio) + *pTranslate * mPoseBlendRatio;
-        NebulaQuatLerp(&rJoint.mLast.mRotation, pRotation, mPoseBlendRatio, pRotation);
+        NebulaQuatSlerp(&rJoint.mLast.mRotation, pRotation, pRotation, mPoseBlendRatio);
     }
 
     rJoint.mLast.mScale = *pScale;
@@ -329,7 +353,7 @@ void XanimeCore::calcSingle(Skeleton::State& rS, Vec3f* pScale, Vec3f* pTranslat
     if (blend < 1.0f) {
         MR::vecBlend(rJoint.mFrozen.mScale, *pScale, pScale, blend);
         MR::vecBlend(rJoint.mFrozen.mTranslate, *pTranslate, pTranslate, blend);
-        NebulaQuatLerp(&rJoint.mFrozen.mRotation, &rotation, blend, &rotation);
+        NebulaQuatSlerp(&rJoint.mFrozen.mRotation, &rotation, &rotation, blend);
     }
 
     rJoint.mLast.mScale = *pScale;

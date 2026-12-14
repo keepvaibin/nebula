@@ -214,10 +214,14 @@ std::array<float, kMaxPads> g_touch_x{};
 std::array<float, kMaxPads> g_touch_y{};
 std::atomic<std::uint32_t> g_rumble_pad{0};
 std::atomic<std::uint32_t> g_rumble_level{0};
+std::atomic<std::uint32_t> g_rumble2_pad{0};  // player 2's (co-star mode)
+std::atomic<std::uint32_t> g_rumble2_level{0};
 // What SDL's thread last sent, and when (it renews a rumble that lasts).
 std::uint32_t g_rumble_sent_pad = 0;
 std::uint32_t g_rumble_sent_level = 0;
 std::uint64_t g_rumble_sent_ms = 0;
+std::uint32_t g_rumble2_sent_pad = 0;
+std::uint32_t g_rumble2_sent_level = 0;
 
 // A finger's travel on a pointer screen, in pixels, not yet turned into the wheel's steps. Guarded by g_input_mutex.
 float g_menu_swipe_px = 0.0f;
@@ -1765,21 +1769,27 @@ void run_requests() {
 #endif
     const std::uint32_t pad = g_rumble_pad.load(std::memory_order_relaxed);
     const std::uint32_t level = g_rumble_level.load(std::memory_order_relaxed);
+    const std::uint32_t pad2 = g_rumble2_pad.load(std::memory_order_relaxed);
+    const std::uint32_t level2 = g_rumble2_level.load(std::memory_order_relaxed);
     const std::uint64_t now = galaxy::steady_ms();
-    // Renewed while it lasts: 100 ms outlasts the next renewal, so it never gaps.
-    if (pad != g_rumble_sent_pad || level != g_rumble_sent_level || (level != 0u && now - g_rumble_sent_ms >= 50u)) {
+    // Renewed while it lasts: 100 ms outlasts the next renewal, so it never gaps. Each player's gamepad at its player's
+    // level (co-star mode's player 2 too); one both name at the stronger; one let go stops.
+    if (pad != g_rumble_sent_pad || level != g_rumble_sent_level || pad2 != g_rumble2_sent_pad ||
+        level2 != g_rumble2_sent_level || ((level != 0u || level2 != 0u) && now - g_rumble_sent_ms >= 50u)) {
         for (SDL_Gamepad* gamepad : g_gamepads) {
             if (gamepad == nullptr) {
                 continue;
             }
             const SDL_JoystickID id = SDL_GetGamepadID(gamepad);
-            if (id == pad || id == g_rumble_sent_pad) {
-                const auto strength = static_cast<Uint16>(id == pad ? level : 0u);
+            if (id == pad || id == g_rumble_sent_pad || id == pad2 || id == g_rumble2_sent_pad) {
+                const auto strength = static_cast<Uint16>(std::max(id == pad ? level : 0u, id == pad2 ? level2 : 0u));
                 (void)SDL_RumbleGamepad(gamepad, strength, strength, strength != 0u ? 100u : 0u);
             }
         }
         g_rumble_sent_pad = pad;
         g_rumble_sent_level = level;
+        g_rumble2_sent_pad = pad2;
+        g_rumble2_sent_level = level2;
         g_rumble_sent_ms = now;
     }
 }
@@ -2291,6 +2301,14 @@ void rumble(std::uint32_t pad_id, float strength) noexcept {
     const bool changed = g_rumble_level.exchange(level, std::memory_order_relaxed) != level;
     if (g_rumble_pad.exchange(pad_id, std::memory_order_relaxed) != pad_id || changed) {
         wake_pump();  // a new rumble is sent at once (run_requests), not at the pump's bound
+    }
+}
+
+void rumble_second(std::uint32_t pad_id, float strength) noexcept {
+    const std::uint32_t level = static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f);
+    const bool changed = g_rumble2_level.exchange(level, std::memory_order_relaxed) != level;
+    if (g_rumble2_pad.exchange(pad_id, std::memory_order_relaxed) != pad_id || changed) {
+        wake_pump();
     }
 }
 

@@ -117,6 +117,17 @@ native_test(native_gravity_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/gravit
 target_compile_definitions(native_gravity_bound_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The reference volume the rules' "seen" asks holds every offered shape's picture (G5.1, header only).
 native_test(native_reference_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/reference_volume_tests.cpp")
+# A camera's axes square, unit and roll-continuous; the twisted passage's rail coordinate; the subjective look's limits;
+# the picture's near plane inside the camera's wall ball (A1.6, Game/System/CameraFrame.hpp, header only).
+native_test(native_camera_frame_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/camera_frame_tests.cpp")
+# MR::blendMtxRotate and MR::blendMtx turn at an even rate on the sphere (A1.3, NebulaQuatSlerp).
+native_test(native_quat_blend_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/quat_blend_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
+    "${game_src}/Util/MathUtil.cpp" "${game_src}/Util/MtxUtil.cpp" "${game_src}/System/NebulaArena.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+target_compile_definitions(native_quat_blend_tests PRIVATE NEBULA_PLAIN_MODULE=1)
+# Player 1's pointer trail and tether at the picture's moment: heads with the pointer, tails held (A2.6, header only).
+native_test(native_pointer_trail_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/pointer_trail_tests.cpp")
 # The choices a step made from its one camera hold for every picture between two steps (G5.3, header only).
 native_test(native_picture_choice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/picture_choice_tests.cpp")
 # The step's small searches against the walks they replace: a pool's first dead member (P-137), a joint's subtree (P-238)

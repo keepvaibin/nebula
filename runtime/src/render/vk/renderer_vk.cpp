@@ -548,7 +548,14 @@ void RendererVk::report_adapter() {
     caps.streamline = make_render_feature_status(bridge, dlss_ready, dlss_ready, false,
                                                  dlss_ready ? "NVIDIA Streamline is running"
                                                             : "NVIDIA Streamline is not running");
-    caps.reflex = make_render_feature_status(false, false, false, false, "Streamline Reflex integration is not built");
+#if defined(_WIN32)
+    const bool reflex_ready = streamline::latency_ready();
+#else
+    const bool reflex_ready = false;
+#endif
+    caps.reflex = make_render_feature_status(bridge, reflex_ready, reflex_ready, reflex_ready,
+                                             reflex_ready ? "NVIDIA Reflex is running (Off, On or On + Boost)"
+                                                          : "NVIDIA Reflex needs Streamline's Reflex and PCL on an NVIDIA GPU");
     caps.dlss_super_resolution = make_render_feature_status(
         bridge, dlss_ready, dlss_ready, dlss_ready,
         dlss_ready ? "DLSS super resolution is available" : "DLSS needs Streamline and an NVIDIA RTX GPU");

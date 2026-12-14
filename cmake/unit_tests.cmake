@@ -118,6 +118,12 @@ galaxy_test(galaxy_key_event_tests SOURCES ${rt}/input/key_event_tests.cpp LIBS 
 galaxy_test(galaxy_raw_mouse_tests SOURCES ${rt}/input/raw_mouse_tests.cpp)
 galaxy_test(galaxy_mouse_look_hold_tests SOURCES ${rt}/input/mouse_look_hold_tests.cpp)
 galaxy_test(galaxy_rumble_route_tests SOURCES ${rt}/input/rumble_route_tests.cpp ${rt}/input/rumble_route.cpp)
+# The attached controllers read again at once when one comes or goes, else once a second (device_presence.h).
+galaxy_test(galaxy_device_presence_tests SOURCES ${rt}/input/device_presence_tests.cpp)
+# A stick's inner and outer dead zones and response curve, and the trigger threshold's range (stick_shape.h).
+galaxy_test(galaxy_stick_shape_tests SOURCES ${rt}/input/stick_shape_tests.cpp LIBS galaxy_native_input)
+# Each player's light: the player colours in co-star mode, the neutral otherwise (haptics_bus.h).
+galaxy_test(galaxy_haptics_bus_tests SOURCES ${rt}/input/haptics_bus_tests.cpp)
 galaxy_test(galaxy_wiimote_motion_tests SOURCES ${rt}/input/wiimote_motion_tests.cpp ${rt}/input/wiimote_motion.cpp)
 galaxy_test(galaxy_wiimote_motion_pointer_tests SOURCES ${rt}/input/wiimote_motion_pointer_tests.cpp
     LIBS galaxy_native_input)
