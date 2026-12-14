@@ -116,6 +116,14 @@ public:
     void rt_commands_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end() noexcept {}
+    // The visibility buffer (renderer_d3d12.h): vis_scene, this scene's motion pass draws the word (aux 5 and 6);
+    // rt_water_vis_begin and _end around the clear draws' first interface (aux 7); rt_vis_begin and _end around the
+    // tracer's reading of both (Metal tracks the textures' uses itself: nothing to change).
+    [[nodiscard]] bool vis_scene() const noexcept { return vis_scene_; }
+    [[nodiscard]] bool rt_water_vis_begin();
+    void rt_water_vis_end();
+    [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
+    void rt_vis_end() noexcept {}
     // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its mtl::Texture, drawn by
     // rt_commands_end in the scene's pass when it opens again.
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
@@ -468,6 +476,12 @@ private:
         gpu::TextureRef layer_color;  // the effects layer: what its draws added, RGBA16F
         gpu::TextureRef layer_trans;  // and the product of their destination factors
         FrameMap map{};
+        // The visibility buffer's targets (vis_scene): the opaque word, the clear layer's first interface and its depth,
+        // at the scene's size, made while the tracer runs (ensure_vis_targets).
+        gpu::TextureRef vis;
+        gpu::TextureRef water_vis;
+        gpu::TextureRef water_depth;
+        FrameMap vis_map{};
     };
     // The window's CAMetalLayer as the renderer set it.
     struct Layer {
@@ -551,7 +565,7 @@ private:
     [[nodiscard]] mtl::Object scene_pass_descriptor(unsigned aux, const SceneClearValues* clear, bool discard_color,
                                                     unsigned clears, bool store_later = false);
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
-        return aux == 4u ? 1u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
+        return aux == 4u ? 1u : aux == 6u ? 5u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
     }
     void end_scene_pass(const char* caller = __builtin_FUNCTION());
     const char* scene_pass_closed_by_ = "frame start";
@@ -707,6 +721,11 @@ private:
     void clear_textures(const mtl::Texture* const* textures, const float (*values)[4], unsigned count);
     bool layer_window_ = false;
     bool reactive_scene_ = false;
+    bool vis_scene_ = false;        // this scene's motion pass draws the visibility word (begin_motion_scene)
+    bool water_vis_drawn_ = false;  // the first interface was drawn this scene (rt_water_vis_begin)
+    [[nodiscard]] bool ensure_vis_targets();
+    void retire_vis_targets();
+    void clear_vis_word(const mtl::Texture& target);
     void prepare_temporal_upscaler();
     [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);

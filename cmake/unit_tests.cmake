@@ -289,6 +289,22 @@ target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_ro
 # galaxy/render/frame_snapshot.h).
 galaxy_test(galaxy_frame_snapshot_tests SOURCES ${render_src}/frame_snapshot_tests.cpp ${render_src}/frame_snapshot.cpp
     ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
+# F5 in the walk: the upscaler's and the tracer's histories reset once a shot, never on each 240 Hz picture of a cut's
+# step (render/core/temporal_continuity.h), and the walker resets only on that word (draw_walker.cpp, read as text).
+galaxy_test(galaxy_temporal_continuity_tests SOURCES ${render_src}/core/temporal_continuity_tests.cpp
+    ${render_src}/frame_snapshot.cpp ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
+target_include_directories(galaxy_temporal_continuity_tests PRIVATE "${galaxy_root}/runtime/src")
+target_compile_definitions(galaxy_temporal_continuity_tests PRIVATE
+    GALAXY_DRAW_WALKER_CPP="${galaxy_root}/runtime/src/render/core/draw_walker.cpp")
+# Which Streamline plugins a start loads: DLSS Frame Generation and its swap chain proxy only when it is chosen
+# (render/streamline_plugins.h).
+galaxy_test(galaxy_streamline_plugins_tests SOURCES ${render_src}/streamline_plugins_tests.cpp)
+# Direct3D 12's present choices: the swap queue follows ALLOW_TEARING (PW2) and the presents' proof keeps the game's
+# steps (PW1), as Vulkan's do (renderer_d3d12.h and .cpp, read as text).
+galaxy_test(galaxy_present_choice_tests SOURCES ${render_src}/core/present_choice_tests.cpp)
+target_compile_definitions(galaxy_present_choice_tests PRIVATE
+    GALAXY_RENDERER_D3D12_H="${galaxy_root}/runtime/include/galaxy/render/renderer_d3d12.h"
+    GALAXY_RENDERER_D3D12_CPP="${galaxy_root}/runtime/src/render/renderer_d3d12.cpp")
 # AD1/AD4/AD5/AD6/AD7: the native sound path's signal processing (galaxy/audio_dsp.h), through the output's limiter.
 galaxy_test(galaxy_audio_dsp_tests SOURCES ${rt}/audio_dsp_tests.cpp ${rt}/audio_dsp.cpp)
 # The mixer's Native profile runs the DSP (audio_dsp.cpp): its tests take the source until galaxy_audio_mixer lists it

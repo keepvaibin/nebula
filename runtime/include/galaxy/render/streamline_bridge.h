@@ -26,9 +26,10 @@ namespace streamline {
 [[nodiscard]] std::wstring default_directory();
 // Before the swap chain exists: loads and initializes Streamline from
 // `directory`. False when it is not installed, not signed or refused (OS,
-// driver); the reason is logged. With `frame_generation` it also loads DLSS
-// Frame Generation and Reflex when their plugins are installed: the swap chain
-// is then Streamline's, and frame generation switches on and off while it runs.
+// driver); the reason is logged. Reflex and PCL load when installed. With
+// `frame_generation` it also loads DLSS Frame Generation when installed: the
+// swap chain is then Streamline's, and frame generation switches on and off
+// while it runs. Without it nothing stands in for the swap chain or queue.
 bool startup(const std::wstring& directory, bool frame_generation = false) noexcept;
 [[nodiscard]] bool active() noexcept;
 // After the device exists: hands it to Streamline. True when DLSS super
@@ -68,7 +69,8 @@ enum class Marker : unsigned {
 };
 [[nodiscard]] unsigned frame_index() noexcept;
 void marker(Marker marker) noexcept;
-// Reflex: waits until the frame's best start (frame generation only).
+// Reflex: waits until the frame's best start, wherever Reflex loaded (on Direct3D 12 whenever installed; on Vulkan
+// with Frame Generation: streamline_plugins.h).
 void reflex_sleep() noexcept;
 
 // This frame's frame generation inputs: the scene's depth and motion vectors

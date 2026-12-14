@@ -1151,6 +1151,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         scene_.place_in_view(in.skins[i].id, in.skins[i].mask, name, in.skins[i].faces, in.skins[i].kind);
     }
+    // The particles' quads (pose_particles), in the tracer's world as a posed skin's vertices are: placed by the camera's
+    // view, under their own mask bit (met by no ray that does not ask for them), a card a ray can pass.
+    if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {
+        const std::uint64_t name = geometry_.name(kParticlesKey);
+        if (name != 0u) {
+            scene_.place_in_view(frame_particles_item, rt::kMaskParticles, name, rt::Faces::Both, rt::kKindCard);
+        } else {
+            ++report.waiting;  // the quads' first build still to come
+        }
+    }
     const std::span<const rt::PlacedInstance> placed = scene_.placed();
     report.instances = static_cast<std::uint32_t>(placed.size());
     const bool rows = in.mesh[rt::kPassMeshArenas].at != 0u && in.mesh[rt::kPassMeshArenas].bytes != 0u;
@@ -1246,9 +1256,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         std::memcpy(sets.cpu, in.sets.data(), in.sets.size_bytes());
     }
     // The primary visibility's table (t3 of the visibility passes, rt_primary_vis.hlsl): the items the frame's table holds,
-    // the water slots given, then each slot's item.
+    // the water slots given, then each slot's item; then the frame list's items mapped, and by list item the tracer's
+    // item from 1 (frame_vis_items, 0: none), through which a raster word's list item names the tracer's
+    // (vis_buffer.h vis_list_lookup).
     const std::span<const std::uint32_t> water = frame_water_slots.items();
-    const std::size_t vis_table_bytes = (2u + water.size()) * 4u;
+    const std::span<const std::uint32_t> list_map = rt_vis_list_map(frame_vis_items);
+    const std::size_t vis_table_bytes = rt_vis_table_bytes(water.size(), list_map.size());
     const RtUpload vis_table = in.allocate(vis_table_bytes, 256u);
     if (vis_table.cpu == nullptr) {
         tell("the frame's upload memory is full");
@@ -1256,11 +1269,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     {
-        const std::uint32_t head[2] = {static_cast<std::uint32_t>(in.items.size() / kRtItemWords), static_cast<std::uint32_t>(water.size())};
-        std::memcpy(vis_table.cpu, head, sizeof(head));
-        if (!water.empty()) {
-            std::memcpy(static_cast<std::uint8_t*>(vis_table.cpu) + sizeof(head), water.data(), water.size_bytes());
-        }
+        rt_vis_table_write(static_cast<std::uint32_t>(in.items.size() / kRtItemWords), water, list_map, vis_table.cpu);
     }
     std::uint32_t vis_table_at = 0u;
     const rt::BufferView vis_table_view = backend_.view_of(vis_table.gpu, vis_table_bytes, vis_table_at);

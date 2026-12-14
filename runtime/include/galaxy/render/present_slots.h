@@ -41,6 +41,13 @@ enum class SwapQueue : std::uint8_t {
     return queue != SwapQueue::Tearing;
 }
 
+// A DXGI flip-model swap chain's queue: VSync keeps every picture; VSync off tears only where the chain was made with
+// ALLOW_TEARING (and presents with it); without it a present of sync interval 0 replaces the picture waiting and is shown
+// whole from a refresh on, as MAILBOX is.
+[[nodiscard]] constexpr SwapQueue dxgi_swap_queue(bool vsync, bool tearing_allowed) noexcept {
+    return vsync ? SwapQueue::EveryPicture : tearing_allowed ? SwapQueue::Tearing : SwapQueue::NewestPicture;
+}
+
 // What a present is timed by, every time on CLOCK_MONOTONIC nanoseconds.
 struct PresentClock {
     bool by_moment = false;        // `moment` given: a picture timed by its moment on the vsync grid

@@ -39,10 +39,10 @@ import struct
 import subprocess
 import sys
 
-MAGIC = b"NBPROG04"
-STORED = 10        # program_table.h kProgramStored
+MAGIC = b"NBPROG05"
+STORED = 12        # program_table.h kProgramStored: six forms (base, reactive, layer, motion, sample, vis) and six bound
 ROW_BYTES = 16 + 8 * STORED
-BOUND_OFFSET = 5   # program_table.h kProgramBoundOffset: a pixel program's bound-table forms, 5 to 9
+BOUND_OFFSET = 6   # program_table.h kProgramBoundOffset: a pixel program's bound-table forms, 6 to 11
 RECORD_MAGIC = b"NBMTLFN1"
 RECORD_BYTES = 40  # the magic, library u32 (0: 2.4, 1: 3.0), attributes u32 (a vertex program's inputs, a bit each), name[24]
 BATCH = 48

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <string_view>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -40,8 +41,39 @@ const std::vector<Variant>& variants() {
         {kProgramLayer, false, false, {"NATIVE_REACTIVE", "NATIVE_LAYER"}},
         {kProgramMotion, true, false, {"NATIVE_MOTION"}},
         {kProgramSample, false, true, {"NATIVE_SAMPLE"}},
+        {kProgramVis, true, false, {"NATIVE_MOTION", "NATIVE_VIS"}},
     };
     return list;
+}
+
+// A pixel program's visibility input (build_programs.py vis_inputs): NATIVE_VIS_INPUT declared before program.hlsli and
+// VARYINGS_VIS after the VARYINGS_MOTION line of its one Varyings, line endings as the text has them. A text that has
+// it, or one it cannot be placed in, is kept as it is: its vis form then writes no item (the tracer finds those pixels
+// by nothing, as it would a draw it holds none for).
+std::string with_vis_inputs(const std::string& text) {
+    constexpr std::string_view kDefine = "#define NATIVE_VIS_INPUT 1";
+    const std::size_t npos = std::string::npos;
+    const std::size_t include = text.find("#include \"program.hlsli\"");
+    const std::size_t varyings = text.find("struct Varyings {");
+    if (text.find(kDefine) != npos || include == npos || varyings == npos || include > varyings ||
+        text.find("struct Varyings {", varyings + 1u) != npos) {
+        return text;
+    }
+    const std::size_t close = text.find("};", varyings);
+    const std::size_t motion = text.find("VARYINGS_MOTION", varyings);
+    if (close == npos || motion == npos || motion > close) {
+        return text;
+    }
+    const std::size_t line_begin = text.rfind('\n', motion) + 1u;  // npos + 1: the text's start
+    const std::size_t line_end = text.find('\n', motion);
+    if (line_end == npos || text.find_first_not_of(" \t", line_begin) != motion) {
+        return text;
+    }
+    const std::string nl = line_end > 0u && text[line_end - 1u] == '\r' ? "\r\n" : "\n";
+    std::string out = text;
+    out.insert(line_end + 1u, text.substr(line_begin, motion - line_begin) + "VARYINGS_VIS" + nl);
+    out.insert(include, std::string(kDefine) + nl);
+    return out;
 }
 
 std::string read_all(const fs::path& file) {
@@ -128,7 +160,7 @@ ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, c
         const std::uint64_t id = std::strtoull(name.substr(1, 16).c_str(), nullptr, 16);
         const bool pixel = name[0] == 'p';
         if (present.count({id, pixel}) == 0u && program_bytes(id, kProgramBase, pixel).size == 0u) {
-            jobs.push_back({id, pixel, read_all(entry.path())});
+            jobs.push_back({id, pixel, pixel ? with_vis_inputs(read_all(entry.path())) : read_all(entry.path())});
         }
     }
     if (jobs.empty()) {

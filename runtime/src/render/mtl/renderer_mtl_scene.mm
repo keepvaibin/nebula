@@ -175,8 +175,11 @@ mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::u
     key.colors[0] = target_pass_active_ ? draw_layout_.target_color : live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color;
     key.color_count = 1u;
     const unsigned aux = scene_pass_aux_;
-    if (aux == 1u) {
+    if (aux == 1u || aux_vis(aux) || aux == kAuxFirstInterface) {
         key.colors[key.color_count++] = draw_layout_.motion;
+        if (aux != 1u) {
+            key.colors[key.color_count++] = draw_layout_.vis;
+        }
     } else if (aux == 2u || aux == 3u) {
         key.colors[key.color_count++] = draw_layout_.reactive;
     }
@@ -473,12 +476,15 @@ mtl::Object RendererMtl::scene_pass_descriptor(unsigned aux, const SceneClearVal
     if (clear_all) {
         color.clearColor = MTLClearColorMake(clear->color[0], clear->color[1], clear->color[2], clear->color[3]);
     }
-    id<MTLTexture> const depth = texture_of(multisampled ? live_->ms_depth : live_->depth);
+    // The clear layer's first interface draws over its own depth (aux 7), the scene's depth and stencil not attached.
+    const bool first_interface = aux == kAuxFirstInterface;
+    id<MTLTexture> const depth = first_interface ? texture_of(motion_.water_depth)
+                                                 : texture_of(multisampled ? live_->ms_depth : live_->depth);
     descriptor.depthAttachment.texture = depth;
     descriptor.depthAttachment.loadAction = clear_all || depth_cleared ? MTLLoadActionClear : kept;
     descriptor.depthAttachment.clearDepth = clear != nullptr ? clear->reversed_depth : 0.0;  // reversed: the far plane is 0
     descriptor.depthAttachment.storeAction = stored;
-    descriptor.stencilAttachment.texture = depth;
+    descriptor.stencilAttachment.texture = first_interface ? nil : depth;
     descriptor.stencilAttachment.loadAction = clear_all || stencil_cleared ? MTLLoadActionClear : kept;
     descriptor.stencilAttachment.clearStencil = 0u;
     descriptor.stencilAttachment.storeAction = stored;
@@ -486,10 +492,17 @@ mtl::Object RendererMtl::scene_pass_descriptor(unsigned aux, const SceneClearVal
         // A temporal scene's second target clears to zero with the scene; the layer's two keep what
         // begin_layer_window cleared them to.
         MTLRenderPassColorAttachmentDescriptor* const second = descriptor.colorAttachments[1];
-        second.texture = texture_of(aux == 1u ? motion_.motion : motion_.reactive);
+        const bool vis = aux_vis(aux) || first_interface;
+        second.texture = texture_of(aux == 1u || vis ? motion_.motion : motion_.reactive);
         second.loadAction = clear_all ? MTLLoadActionClear : MTLLoadActionLoad;
         second.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         second.storeAction = MTLStoreActionStore;
+        if (vis) {
+            // The visibility word keeps what begin_motion_scene (or rt_water_vis_begin) cleared it to.
+            descriptor.colorAttachments[2].texture = texture_of(first_interface ? motion_.water_vis : motion_.vis);
+            descriptor.colorAttachments[2].loadAction = MTLLoadActionLoad;
+            descriptor.colorAttachments[2].storeAction = MTLStoreActionStore;
+        }
         if (aux == 3u) {
             descriptor.colorAttachments[2].texture = texture_of(motion_.layer_color);
             descriptor.colorAttachments[2].loadAction = MTLLoadActionLoad;
@@ -582,7 +595,10 @@ void RendererMtl::attach_scene_encoder() {
                                        aux != 0u && motion_.motion ? motion_.motion->texture : nullptr,
                                        aux != 0u && motion_.reactive ? motion_.reactive->texture : nullptr,
                                        aux == 3u && motion_.layer_color ? motion_.layer_color->texture : nullptr,
-                                       aux == 3u && motion_.layer_trans ? motion_.layer_trans->texture : nullptr};
+                                       aux == 3u && motion_.layer_trans ? motion_.layer_trans->texture : nullptr,
+                                       aux_vis(aux) && motion_.vis ? motion_.vis->texture : nullptr,
+                                       aux == kAuxFirstInterface && motion_.water_vis ? motion_.water_vis->texture : nullptr,
+                                       aux == kAuxFirstInterface && motion_.water_depth ? motion_.water_depth->texture : nullptr};
         TextureBackend& backend = mirrored_store_->backend();
         backend.use_textures(pass_, targets, std::size(targets));
         backend.set_open_pass(pass_);

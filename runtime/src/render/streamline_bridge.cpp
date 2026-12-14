@@ -26,6 +26,7 @@
 #include "locked_file.h"
 #include "streamline_common.h"
 #include "streamline_frame_generation.h"
+#include "streamline_plugins.h"
 #endif
 
 namespace galaxy::render {
@@ -67,6 +68,7 @@ struct Api {
     bool dlssd = false;         // DLSS Ray Reconstruction runs on the adapter
     bool dlssd_loaded = false;  // its plugins installed and loaded
     bool dlssg_loaded = false;      // requested at startup and its plugins installed
+    bool latency_loaded = false;    // Reflex and PCL installed: low latency and the markers, with or without generation
 };
 Api g_api;
 streamline_common::FrameGeneration g_generation;
@@ -162,29 +164,39 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
         preferences.flags = sl::PreferenceFlags::eDisableCLStateTracking |
                             sl::PreferenceFlags::eUseManualHooking |
                             sl::PreferenceFlags::eUseFrameBasedResourceTagging;
-        // Frame generation: DLSS-G needs Reflex (PCL loads with the core).
         const auto installed = [&](const wchar_t* name) {
             return GetFileAttributesW((g_directory + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES;
         };
-        // Loaded whenever it is installed, whatever the setting, so frame generation switches on and off without
-        // a restart. Loading it does not turn it on.
-        const bool dlssg = installed(L"sl.dlss_g.dll") && installed(L"nvngx_dlssg.dll") &&
-                           installed(L"sl.reflex.dll") && installed(L"sl.pcl.dll");
-        if (frame_generation && !dlssg) {
+        // The plugins this start loads (streamline_plugins.h): Frame Generation only when the game starts with it
+        // chosen (its proxy costs every frame, generating or not); Reflex and PCL (low latency and the markers) and DLSS
+        // Ray Reconstruction (the tracer's outside denoiser, 22.20) whenever installed (Ray Reconstruction runs only
+        // while the tracer does and the player has chosen DLSS).
+        streamline_plugins::Installed found;
+        found.dlss = true;
+        found.dlss_g = installed(L"sl.dlss_g.dll") && installed(L"nvngx_dlssg.dll");
+        found.reflex = installed(L"sl.reflex.dll");
+        found.pcl = installed(L"sl.pcl.dll");
+        found.dlss_rr = installed(L"sl.dlss_d.dll") && installed(L"nvngx_dlssd.dll");
+        const streamline_plugins::Load load = streamline_plugins::plugins_to_load(streamline_plugins::Api::D3D12,
+                                                                                         frame_generation ? 1u : 0u, found);
+        if (frame_generation && !load.dlss_g) {
             std::cerr << "[streamline] DLSS Frame Generation is not installed\n";
         }
-        // DLSS Ray Reconstruction (the tracer's outside denoiser, 22.20): loaded whenever it is installed; it runs
-        // only while the tracer does and the player has chosen DLSS.
-        const bool dlssd = installed(L"sl.dlss_d.dll") && installed(L"nvngx_dlssd.dll");
+        const bool dlssg = load.dlss_g;
+        const bool dlssd = load.dlss_rr;
         static sl::Feature features[5]{};
         std::uint32_t feature_count = 0u;
         features[feature_count++] = sl::kFeatureDLSS;
-        if (dlssg) {
+        if (load.dlss_g) {
             features[feature_count++] = sl::kFeatureDLSS_G;
+        }
+        if (load.reflex) {
             features[feature_count++] = sl::kFeatureReflex;
+        }
+        if (load.pcl) {
             features[feature_count++] = sl::kFeaturePCL;
         }
-        if (dlssd) {
+        if (load.dlss_rr) {
             features[feature_count++] = sl::kFeatureDLSS_RR;
         }
         preferences.featuresToLoad = features;
@@ -200,6 +212,7 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
         }
         api.initialized = true;
         api.dlssg_loaded = dlssg;
+        api.latency_loaded = load.reflex && load.pcl;
         api.dlssd_loaded = dlssd;
         g_api = api;
         g_generation.is_feature_supported = api.is_feature_supported;
@@ -259,6 +272,9 @@ bool attach_device(ID3D12Device* device, const LUID& adapter) noexcept {
         }
     }
     boot_step("streamline: dlss");
+    if (g_api.latency_loaded) {
+        g_generation.attach_latency(info);
+    }
     if (g_api.dlssg_loaded) {
         g_generation.attach(info);
         boot_step("streamline: frame generation");
@@ -354,8 +370,10 @@ void set_frame_generation(unsigned generated, bool dynamic, float target_fps) no
 
 unsigned frames_presented() noexcept { return g_generation.presented(); }
 
+// The proxies stand in for the game's queue and swap chain only where Frame Generation loaded (streamline_plugins.h
+// interposes_swap_chain): DLSS and Ray Reconstruction take the game's own.
 Microsoft::WRL::ComPtr<ID3D12Device> queue_device(ID3D12Device* device) noexcept {
-    if (!g_api.initialized || device == nullptr) {
+    if (!g_api.initialized || !g_api.dlssg_loaded || device == nullptr) {
         return device;
     }
     if (!g_device_proxy) {
@@ -378,7 +396,7 @@ ID3D12CommandQueue* native_queue(ID3D12CommandQueue* queue) noexcept {
 }
 
 Microsoft::WRL::ComPtr<IDXGIFactory4> swap_chain_factory(IDXGIFactory4* factory) noexcept {
-    if (!g_api.initialized || factory == nullptr) {
+    if (!g_api.initialized || !g_api.dlssg_loaded || factory == nullptr) {
         return factory;
     }
     if (!g_factory_proxy) {

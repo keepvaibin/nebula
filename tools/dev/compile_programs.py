@@ -43,8 +43,11 @@ VARIANTS = {
     "layer": (2, ["NATIVE_REACTIVE", "NATIVE_LAYER"]),
     "motion": (3, ["NATIVE_MOTION"]),
     "sample": (4, ["NATIVE_SAMPLE"]),
+    # The motion form with the visibility buffer's word (program.hlsli NATIVE_VIS; program_table.h kProgramVis): its
+    # vertex stage hands the pixel stage the draw's instance, so both stages are compiled (VERTEX_FORMS).
+    "vis": (5, ["NATIVE_MOTION", "NATIVE_VIS"]),
 }
-VERTEX_FORMS = ("base", "motion")
+VERTEX_FORMS = ("base", "motion", "vis")
 # Direct3D 11 (dxbc): no temporal upscaler or frame generation reads motion, the reactive mask or the layer, so only
 # these are compiled; and its pixel programs are the bound-table form only (shader model 5.0 has no
 # unbounded arrays), stored at the variant + BOUND_OFFSET with 16 maps to a table (d3d11::kBoundTableSlots).
@@ -52,8 +55,10 @@ DXBC_FORMS = ("base", "sample")
 DXBC_TABLE = ["NEBULA_BOUND_TABLES", "NEBULA_TABLE_SLOTS=16", "NEBULA_VIEW_FORMS"]
 # A Vulkan device without descriptor indexing reads each pixel program's bound-table form (program.hlsli
 # NEBULA_BOUND_TABLES): stored at the variant + BOUND_OFFSET, STORED variants to a row (core/program_table.h).
-BOUND_OFFSET = 5
-STORED = 10
+BOUND_OFFSET = 6
+STORED = 12
+# The file's magic: a row's width (16 + 8 * STORED) is the format's, so another STORED is another format.
+MAGIC = b"NBPROG05"
 READS_WORLD = 1
 LIT = 2
 
@@ -152,6 +157,34 @@ def spirv_tool_id():
     return "\0".join(sorted(parts) + [" ".join(p) for p in pins] + options)
 
 
+def check_layout():
+    """The variants and the file's layout are core/program_table.h's and .cpp's (a host reading another layout reads
+    every program at the wrong place): kProgramVis and each variant's number, kProgramVariants, kProgramBoundOffset,
+    kProgramStored, and the magic program_table.cpp checks. Every generated pixel program carries its visibility input
+    (build_programs.py vis_inputs), so its vis form reads the raster's triangle. A list of what differs."""
+    header = read(os.path.join(STORE, "render", "program_table.h"))
+    source = read(os.path.join(ROOT, "runtime", "src", "render", "core", "program_table.cpp"))
+    numbers = {name: int(value) for name, value in re.findall(r"\b(kProgram\w+)\s*=\s*(\d+)u", header)}
+    want = {"kProgramBase": VARIANTS["base"][0], "kProgramReactive": VARIANTS["reactive"][0], "kProgramLayer": VARIANTS["layer"][0],
+            "kProgramMotion": VARIANTS["motion"][0], "kProgramSample": VARIANTS["sample"][0], "kProgramVis": VARIANTS["vis"][0],
+            "kProgramVariants": len(VARIANTS), "kProgramBoundOffset": BOUND_OFFSET, "kProgramStored": STORED}
+    problems = [f"program_table.h {name} is {numbers.get(name)}, compile_programs.py's {value}" for name, value in want.items()
+                if numbers.get(name) != value]
+    if BOUND_OFFSET != len(VARIANTS) or STORED != 2 * BOUND_OFFSET:
+        problems.append(f"BOUND_OFFSET {BOUND_OFFSET} and STORED {STORED} do not hold the {len(VARIANTS)} variants twice")
+    if VARIANTS["vis"][1] != ["NATIVE_MOTION", "NATIVE_VIS"]:
+        problems.append("the vis form is the motion form with NATIVE_VIS")
+    magic = MAGIC.decode()
+    if source.count('"' + magic + '"') < 2 or re.search(r'"NBPROG(?!' + magic[6:] + r')\d\d"', source):
+        problems.append(f"program_table.cpp reads another magic than {magic}")
+    for name in sorted(n for n in os.listdir(PROGRAMS) if n.startswith("p") and n.endswith(".hlsl")):
+        text = read(os.path.join(PROGRAMS, name))
+        if "#define NATIVE_VIS_INPUT 1" not in text or not re.search(r"^\s*VARYINGS_VIS\s*$", text, re.M):
+            problems.append(f"{name} has no visibility input: run python tools/dev/build_programs.py vis-inputs")
+            break
+    return problems
+
+
 def program_set():
     """The program texts a cooked game.pak names: the importer's text hashes (table.tsv's stage and hash), as one digest."""
     names = sorted("".join(line.split("\t")[:2]) for line in read(os.path.join(PROGRAMS, "table.tsv")).splitlines() if line)
@@ -187,7 +220,12 @@ def check_store_programs(record=False):
 def main():
     if sys.argv[1:] == ["record"]:
         return 0 if check_store_programs(record=True) else 1
-    if not check_store_programs():
+    layout = check_layout()
+    for problem in layout:
+        print("compile_programs.py:", problem)
+    if sys.argv[1:] == ["check"]:
+        return 1 if layout else 0
+    if layout or not check_store_programs():
         return 1
     backend, out = sys.argv[1], sys.argv[2]
     args = sys.argv[3:]
@@ -386,7 +424,7 @@ def main():
     identity = hashlib.sha256(b"".join(packed) + b"".join(digests)).digest()[:8]
     if identity == b"\0" * 8:
         identity = b"\0" * 7 + b"\1"
-    head = b"NBPROG04" + struct.pack("<II", len(vertex), len(pixel)) + interface.encode() + identity
+    head = MAGIC + struct.pack("<II", len(vertex), len(pixel)) + interface.encode() + identity
     blob = head + b"".join(packed) + b"".join(chunks)
     temp = out + ".tmp"
     with open(temp, "wb") as f:

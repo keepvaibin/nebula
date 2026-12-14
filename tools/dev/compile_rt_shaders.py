@@ -5,8 +5,8 @@ runtime/shaders/rt/shaders.tsv lists them (name, file, entry, use). The rows who
 RtShader's order (galaxy/render/rt/rt_shaders.h): the header's kRtShaders holds exactly those, and rt_shaders.cpp refuses
 a table of another length. The rows whose use is `extra` (the denoisers' and MetalFX's guide packers, which the tier
 that runs them binds on its own) go into kRtExtraShaders, by name. The rows whose use is `raster` are pixel stages the
-renderer draws with (the visibility buffer's, vis_buffer.hlsl: shader model 6.6 pixel shaders), in kRtRasterShaders by
-name. One HLSL source serves every back end: dxc writes DXIL
+renderer draws with (shader model 6.6 pixel shaders), in kRtRasterShaders by name; none now: the visibility buffer is
+drawn by each draw's own programs in their vis form (program.hlsli NATIVE_VIS). One HLSL source serves every back end: dxc writes DXIL
 (shader model 6.6) for Direct3D 12 and SPIR-V (Vulkan 1.2) for Vulkan; Metal translates the SPIR-V
 (tools/dev/translate_rt_shaders_msl.py). Every shader compiles with warnings as errors.
 
@@ -193,9 +193,6 @@ SHARED_CONSTANTS = [
     ("height_displace.h", "kPomMaxSteps", "height_pom.hlsli", "kPomMaxSteps"),
     ("height_displace.h", "kPomMinCos", "height_pom.hlsli", "kPomMinCos"),
     ("vis_buffer.h", "kVisNoPrimitive", "vis_buffer.hlsl", "kVisNoPrimitive"),
-    ("vis_buffer.h", "kWaterSlotBits", "vis_buffer.hlsl", "kWaterSlotBits"),
-    ("vis_buffer.h", "kWaterPrimitiveBits", "vis_buffer.hlsl", "kWaterPrimitiveBits"),
-    ("vis_buffer.h", "kWaterSlotsMost", "vis_buffer.hlsl", "kWaterSlotsMost"),
 ]
 RT_INCLUDE = os.path.join(ROOT, "runtime", "include", "galaxy", "render", "rt")
 
@@ -286,7 +283,7 @@ def check_gate(dxc, spirv_val):
     rows = {r[0]: r for r in rows_of(os.path.join(SOURCES, "shaders.tsv"))}
     work = tempfile.mkdtemp(prefix="rt_gate_")
     units = []
-    for name in ("pose", "vis_opaque", "vis_water", "vis_resolve", "primary_vis", "omm"):
+    for name in ("pose", "vis_resolve", "primary_vis", "omm"):
         if name not in rows:
             failures.append("shaders.tsv has no row %s" % name)
             continue

@@ -149,6 +149,96 @@ std::FILE* present_records();  // below, with the present's records
 // The scene target pass keeps both targets in their attachment layouts; whoever samples them transitions and returns them.
 // With MSAA its targets are multisampled and a third attachment, the single-sample colour, takes their resolve. Passes of
 // one variant differ in their load and store operations only, so each is compatible with its pass_for pass.
+// The visibility buffer's passes (vk::RenderLayout aux_passes index 3 and 4), over the 8-bit and the wide scene's colour:
+// the motion pass with the visibility word beside the motion vectors (attachments 2 and 3: aux 5 and 6), and the clear
+// layer's first interface (aux 7): the scene's colour and motion attached and left alone, the word at attachment 3 over a
+// 32-bit depth of its own at attachment 1. Made where the tracer runs and the device draws them: a fragment stage reads
+// its triangle's number only with the geometry shader feature (rt_caps triangle_ids), the word's format and the depth's
+// must be attachments. Without them no scene draws the visibility buffer (vis_scene) and the tracer names no pixel.
+void RendererVk::make_vis_passes(VkDevice device) {
+    draw_layout_.vis_passes = false;
+    vk::Context& context = vk::Context::get();
+    const RtCaps& caps = context.rt_caps();
+    if (!caps.enabled || !caps.triangle_ids) {
+        return;
+    }
+    VkFormatProperties word{}, depth{};
+    vkGetPhysicalDeviceFormatProperties(context.physical_device(), vk::kVisFormatVk, &word);
+    vkGetPhysicalDeviceFormatProperties(context.physical_device(), vk::kWaterDepthFormatVk, &depth);
+    if ((word.optimalTilingFeatures & (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) !=
+            (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
+        (depth.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) == 0u ||
+        context.properties().limits.maxColorAttachments < 3u) {
+        std::cerr << "[Renderer] the visibility buffer's formats are not attachments here: the tracer names no pixel\n";
+        return;
+    }
+    for (const bool wide : {false, true})
+    for (const bool water : {false, true}) {
+        VkAttachmentDescription attachments[4]{};
+        attachments[0].format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat;
+        attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
+        attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[1] = attachments[0];
+        attachments[1].format = water ? vk::kWaterDepthFormatVk : depth_format_;
+        attachments[1].stencilLoadOp = water ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+        attachments[1].stencilStoreOp = water ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        attachments[2] = attachments[0];
+        attachments[2].format = VK_FORMAT_R16G16_SFLOAT;
+        attachments[3] = attachments[0];
+        attachments[3].format = vk::kVisFormatVk;
+        const VkAttachmentReference colors[3] = {{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+                                                 {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+                                                 {3, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
+        const VkAttachmentReference depth_ref{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = 3u;
+        subpass.pColorAttachments = colors;
+        subpass.pDepthStencilAttachment = &depth_ref;
+        // As the temporal passes: the compute passes that read these targets (the tracer) change their layouts themselves.
+        VkSubpassDependency dependencies[2]{};
+        dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependencies[0].dstSubpass = 0;
+        dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dependencies[0].dstStageMask = dependencies[0].srcStageMask;
+        dependencies[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        dependencies[1] = dependencies[0];
+        dependencies[1].srcSubpass = 0;
+        dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        info.attachmentCount = 4u;
+        info.pAttachments = attachments;
+        info.subpassCount = 1;
+        info.pSubpasses = &subpass;
+        info.dependencyCount = 2;
+        info.pDependencies = dependencies;
+        const unsigned index = vk::RenderLayout::aux_pass_index(water ? kAuxFirstInterface : 5u);
+        vk::check(vkCreateRenderPass(device, &info, nullptr, &draw_layout_.aux_passes[wide ? 1u : 0u][index]),
+                  water ? "visibility first interface render pass" : "visibility scene render pass");
+        // The clearing form (the scene's first clear in its motion pass) clears the colour, depth and motion; the word
+        // keeps what begin_motion_scene cleared it to, and the first interface is cleared on its own (rt_water_vis_begin).
+        if (!water) {
+            for (unsigned i = 0u; i < 3u; ++i) {
+                attachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            }
+            attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        }
+        vk::check(vkCreateRenderPass(device, &info, nullptr, &draw_layout_.aux_passes_clear[wide ? 1u : 0u][index]),
+                  water ? "visibility first interface clearing render pass" : "visibility scene clearing render pass");
+    }
+    draw_layout_.vis_passes = true;
+}
+
 VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     const unsigned key = variant << 8u | ops;
     if (const auto found = scene_render_passes_.find(key); found != scene_render_passes_.end()) {
@@ -835,6 +925,7 @@ bool RendererVk::create_layouts() {
         vk::check(vkCreateRenderPass(device, &info, nullptr, &draw_layout_.aux_passes_clear[wide ? 1u : 0u][aux]),
                   "temporal scene clearing render pass");
     }
+    make_vis_passes(device);
     // One target written whole (copies; RGBA8: a window-format picture): its old contents are dropped; it ends shader-readable.
     {
         VkAttachmentDescription attachment{};
@@ -1018,16 +1109,12 @@ bool RendererVk::create_swapchain() {
     const auto supported = [&](VkPresentModeKHR mode) {
         return std::find(modes.begin(), modes.end(), mode) != modes.end();
     };
-    // VSYNC on: FIFO, which a late frame may leave as FIFO_RELAXED (below). Off: mailbox (the newest frame replaces a waiting
-    // one, no tearing), else immediate (tearing, as D3D12's ALLOW_TEARING). A surface with neither presents only at its
-    // refresh: VSync is on there whatever was chosen (set before wants_vsync reads the settings).
+    // VSYNC on: FIFO, which a late frame may leave as FIFO_RELAXED (below). Off: immediate (as D3D12's ALLOW_TEARING),
+    // else mailbox (vk::choose_present_mode). A surface with neither presents only at its refresh: VSync is on there
+    // whatever was chosen (set before wants_vsync reads the settings).
     set_present_waits_for_refresh(!supported(VK_PRESENT_MODE_MAILBOX_KHR) && !supported(VK_PRESENT_MODE_IMMEDIATE_KHR));
     const bool vsync = wants_vsync();
-    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-    if (!vsync) {
-        mode = supported(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR
-            : supported(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
-    }
+    const VkPresentModeKHR mode = vk::choose_present_mode(modes, vsync);
 
     // The image count, one rule on every platform from the surface's own limits: MAILBOX and IMMEDIATE take 3 (clamped to the
     // surface's minimum and maximum); FIFO the minimum plus one, so a picture can wait behind the one showing without the
@@ -1775,8 +1862,9 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
     // The pass it is drawn in: the open temporal pass (FSR 3, DLSS, XeSS, TAA: the scene target with the motion vectors or
     // the reactive mask, aux 3 the effects layer's two targets as well), else the plain scene pass. A pipeline made for the
     // plain pass drawn in a temporal one is not compatible with it (Vulkan validation, RTQA-046's Vulkan run).
-    const unsigned aux = scene_pass_open_ ? std::min(scene_pass_aux_, 3u) : 0u;
-    VkPipeline& pipeline = scene_utility_pipelines_[static_cast<unsigned>(kind)][aux][scene_variant()];
+    const unsigned aux = scene_pass_open_ ? scene_pass_aux_ : 0u;
+    const unsigned slot = aux != 0u ? 1u + vk::RenderLayout::aux_pass_index(aux) : 0u;
+    VkPipeline& pipeline = scene_utility_pipelines_[static_cast<unsigned>(kind)][slot][scene_variant()];
     if (pipeline != VK_NULL_HANDLE) {
         return pipeline;
     }
@@ -1788,7 +1876,7 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
     if (pass == VK_NULL_HANDLE) {
         return VK_NULL_HANDLE;
     }
-    const unsigned unwritten = aux == 3u ? 3u : aux != 0u ? 1u : 0u;
+    const unsigned unwritten = aux != 0u ? aux_targets(aux) - 1u : 0u;  // the pass's targets beside the colour
     const auto samples = static_cast<VkSampleCountFlagBits>(1u << samples_log2);
     constexpr VkColorComponentFlags kRgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
         VK_COLOR_COMPONENT_B_BIT;
