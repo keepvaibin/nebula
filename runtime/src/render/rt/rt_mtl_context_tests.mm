@@ -91,6 +91,24 @@ struct Uploads {
     }
 };
 
+// A buffer of the tracer's has an address in the context's space that resolves to it (the instances pass writes the scene's
+// instances there and build_scene builds from it), given back when the buffer goes; the instances are Metal's indirect
+// descriptors, 72 bytes each.
+void a_tracer_buffer_has_an_address_the_builds_resolve(rt::Backend& backend) {
+    expect(backend.instance_form() == rt::InstanceForm::MetalIndirect && rt::instance_bytes(backend.instance_form()) == 72u,
+           "the instances are Metal's indirect descriptors, 72 bytes each");
+    const std::uint32_t buffer = backend.make_buffer(4096u, "Nebula RT test instances");
+    expect(buffer != rt::kNoBuffer, "a buffer of the tracer's for the test");
+    if (buffer == rt::kNoBuffer) {
+        return;
+    }
+    const std::uint64_t address = backend.buffer_address(buffer);
+    const mtl::Context::BufferOffset place = mtl::Context::get().resolve(address + 72u);
+    expect(address != 0u && place.buffer != nullptr && place.offset == 72u, "its address resolves to it, byte for byte");
+    backend.free_buffer(buffer);
+    expect(mtl::Context::get().resolve(address).buffer == nullptr, "and resolves to nothing once it is let go");
+}
+
 // A structure is made in a range of the core's wherever that range lies: its offset is any multiple of kRangeAlign and its
 // size what the back end reported (scene_sizes, placed()), whatever alignment the device's heap asks (1024 bytes on
 // Apple's GPUs from the M3 on, coarser than kRangeAlign).
@@ -237,6 +255,7 @@ void start_with_the_setting_on(id<MTLDevice> device) {
         expect(missing == 0u, "the device makes every pass of the table: none refused");
         a_water_program_runs_and_is_timed(backend, device);
         a_structure_is_placed_in_any_range_of_the_core(backend, device);
+        a_tracer_buffer_has_an_address_the_builds_resolve(backend);
         backend.stop();
         expect(!rt::rt_active(), "stopping closes it");
     }

@@ -208,6 +208,9 @@ public:
         return {page ? page->slots[id & (kAddressPageSize - 1u)].load(std::memory_order_acquire) : nullptr,
                 address & ((std::uint64_t{1} << kAddressShift) - 1u)};
     }
+    // An address in this space for a buffer made elsewhere (the tracer's own, rt_mtl_backend.mm make_buffer), which
+    // resolve then turns back into it; 0 when no id is left. release_address gives the id back.
+    [[nodiscard]] std::uint64_t register_address(Object buffer);
     void release_address(std::uint64_t address) noexcept;
 
 private:
@@ -217,7 +220,6 @@ private:
     struct AddressPage {
         std::array<std::atomic<Object>, kAddressPageSize> slots{};
     };
-    [[nodiscard]] std::uint64_t register_address(Object buffer);
     std::uint64_t commit_with(Object command_buffer, bool frame);
     void completed(std::uint64_t value, bool failed, std::string what);
     struct Deferred {

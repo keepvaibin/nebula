@@ -85,6 +85,9 @@ struct Structure {
 // Ranges are aligned to this in both kinds of page (Direct3D 12's structure and scratch alignment; Vulkan's structure
 // offsets are multiples of it, and every device's scratch alignment divides it: the limit's required maximum is 256).
 inline constexpr std::uint64_t kRangeAlign = 256u;
+// The forms of a scene's instances (Backend::instance_form), and the bytes of one in each.
+enum class InstanceForm : std::uint32_t { Rows = 0u, MetalIndirect = 1u };
+inline constexpr std::uint64_t instance_bytes(InstanceForm form) noexcept { return form == InstanceForm::MetalIndirect ? 72u : 64u; }
 // Compacted sizes are asked through this many slots a frame.
 inline constexpr std::uint32_t kSizeSlots = 1024u;
 // What was last named in a frame's commands may go this many frames later (begin_frame has waited for it by then).
@@ -420,9 +423,13 @@ public:
                                                   std::span<const std::uint8_t> texels, const char* name);
     void free_buffer(std::uint32_t buffer) noexcept;
     // Where a buffer of the tracer's starts on the GPU, as a build reads it (build_scene's instances a pass wrote, in
-    // build use: buffer_for(buffer, true)). 0 where there is none, or where the back end builds its scene from the CPU's
-    // copy of the instances (Metal).
+    // build use: buffer_for(buffer, true)). 0 where there is none. Metal's is an address of the back end's own, which
+    // only it reads (its builds and passes resolve it to the buffer).
     [[nodiscard]] gpu::Address buffer_address(std::uint32_t buffer) const noexcept;
+    // The form of the scene's instances this back end's build_scene reads, as the instances pass writes them
+    // (rt_instances.hlsl g_count's form): Direct3D 12's and Vulkan's 64-byte rows (rt_scene.h Instance), or Metal's
+    // 72-byte indirect descriptors (MTLIndirectAccelerationStructureInstanceDescriptor).
+    [[nodiscard]] InstanceForm instance_form() const noexcept;
     // The images and buffers of the tracer's alive, and the memory they take (a long run's report shows no
     // growth).
     struct Live {

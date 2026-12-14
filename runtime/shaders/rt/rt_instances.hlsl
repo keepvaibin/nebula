@@ -11,7 +11,8 @@
 // structure's address (two uints), where its transform is from (0 its rows, 1 the view: a skinned draw, its vertices
 // posed in the world's space by rt_skin.hlsl; 2 the view by a translation, its first word then the translation's index
 // among the float4s after the instances: the water's snapped rings, rt_scene.h kPlaceFromViewAt), and its marks
-// (kPlacedMirrorView).
+// (kPlacedMirrorView). What it writes is in the back end's form (g_form.x, rt_backend.h InstanceForm): Direct3D 12's and
+// Vulkan's 64-byte rows, or Metal's 72-byte indirect descriptor.
 ByteAddressBuffer g_placed : register(t1);
 ByteAddressBuffer g_rows : register(t29);
 RWByteAddressBuffer g_out : register(u9);
@@ -19,10 +20,14 @@ RWByteAddressBuffer g_out : register(u9);
 cbuffer InstanceConstants : register(b0) {
     uint4 g_count;    // x: instances; y: g_placed's first byte; z: g_rows' first byte in its view; w: g_out's first byte
     float4 g_view[3]; // the scene camera's eye from the world: the transform of an instance placed from the view
+    uint4 g_form;     // x: 0 the rows (rt_scene.h Instance), 1 Metal's indirect descriptor
 };
 
 // rt_scene.h's instance flags (the same bits in both APIs).
-static const uint kInstanceNoCull = 1u, kInstanceFlip = 2u;
+static const uint kInstanceNoCull = 1u, kInstanceFlip = 2u, kInstanceNotOpaque = 8u;
+// Metal's instance options for them (MTLAccelerationStructureInstanceOptions, mtl/rt_mtl_backend.mm options_of).
+static const uint kMetalDisableTriangleCulling = 1u, kMetalFrontFacingCounterClockwise = 2u, kMetalNonOpaque = 8u;
+static const uint kFormMetalIndirect = 1u;
 // rt_scene.h's placed marks (PlacedInstance::spare). kPlacedMirrorView: the draw was made for the game's own mirror
 // view, the console's reflection copy (the inverted Mario under Freezeflame's ice, drawn by the mirror camera into the
 // texture the ice once showed): the traced ice reflects the real Mario, so the copy is no part of the scene. Kept in the
@@ -78,6 +83,21 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float det = a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x);
         const uint turn = (det > 0.0f) == (head.w != 2u) ? kInstanceFlip : 0u;
         flags = head.w != 0u ? (flags & ~(kInstanceNoCull << 24u)) | turn << 24u : flags | turn << 24u;
+    }
+    if (g_form.x == kFormMetalIndirect) {
+        // MTLIndirectAccelerationStructureInstanceDescriptor: the matrix by columns (four of three floats), the options,
+        // the mask, no intersection function, the item in userID (as InstanceID), the structure by its resource id.
+        const uint f = flags >> 24u;
+        const uint options = ((f & kInstanceNoCull) != 0u ? kMetalDisableTriangleCulling : 0u) |
+                             ((f & kInstanceFlip) != 0u ? kMetalFrontFacingCounterClockwise : 0u) |
+                             ((f & kInstanceNotOpaque) != 0u ? kMetalNonOpaque : 0u);
+        const uint at = g_count.w + id.x * 72u;
+        g_out.Store4(at, uint4(r0.x, r1.x, r2.x, r0.y));
+        g_out.Store4(at + 16u, uint4(r1.y, r2.y, r0.z, r1.z));
+        g_out.Store4(at + 32u, uint4(r2.z, r0.w, r1.w, r2.w));
+        g_out.Store4(at + 48u, uint4(options, id_mask >> 24u, 0u, id_mask & 0x00FFFFFFu));
+        g_out.Store2(at + 64u, structure);
+        return;
     }
     const uint out_at = g_count.w + id.x * 64u;
     g_out.Store4(out_at, r0);

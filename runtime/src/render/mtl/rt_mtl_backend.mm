@@ -275,6 +275,9 @@ struct Backend::State {
     std::vector<id<MTLAccelerationStructure>> structures;  // Structure::handle - 1
     std::vector<std::uint64_t> free_structures;
     std::vector<id<MTLBuffer>> buffers;  // make_buffer's
+    // Each of make_buffer's address in the context's space (mtl_context.h register_address): buffer_address gives it,
+    // and every address a pass or a build is handed resolves through the context, the renderer's and these alike.
+    std::vector<std::uint64_t> buffer_addresses;
     std::vector<std::uint32_t> free_buffers;
     std::vector<std::shared_ptr<mtl::Texture>> images;  // make_image's (the renderer's own kind: image_to_copy/sample)
     // make_heap's: placement heaps, hazards tracked (Metal orders the encoders over the textures placed in them).
@@ -727,6 +730,9 @@ void Backend::stop() noexcept {
     for (id<MTLBuffer> buffer : s.buffers) {
         release_later(buffer);
     }
+    for (const std::uint64_t address : s.buffer_addresses) {
+        mtl::Context::get().release_address(address);
+    }
     for (State::ProgramImage& image : s.program_images) {
         for (auto& view : image.views) {
             release_later(view.second);
@@ -1016,48 +1022,65 @@ void Backend::build_scene(gpu::Address instances, std::uint32_t count, const Str
     State& s = *state_;
     id<MTLAccelerationStructure> structure = s.structure_of(to);
     id<MTLBuffer> memory = s.scratch_of(scratch);
-    // The renderer's instances are read here on the CPU: they lie in an upload ring (shared or managed memory, written
-    // by the CPU this frame); a ring without CPU contents gives no scene this frame.
     const mtl::Context::BufferOffset place = mtl::Context::get().resolve(instances);
     id<MTLBuffer> from = (__bridge id<MTLBuffer>)place.buffer;
-    if (structure == nil || memory == nil || from == nil || from.contents == nullptr ||
-        place.offset + std::uint64_t{count} * sizeof(Instance) > from.length) {
+    if (structure == nil || memory == nil || from == nil) {
         return;
     }
     if (@available(macOS 14.0, iOS 17.0, *)) {
-        // The renderer's instances (rt_scene.h, the layout Direct3D 12 and Vulkan take) in Metal's: the matrix by columns,
-        // the item in userID, the structure by its resource id.
         using Metal = MTLIndirectAccelerationStructureInstanceDescriptor;
-        const unsigned slot = s.frame_slot;
-        const std::uint64_t at = s.instances_at[slot], bytes = std::uint64_t{count} * sizeof(Metal);
-        if (s.instances[slot] == nil || at + bytes > s.instances[slot].length) {
-            if (s.instances[slot] != nil) {
-                s.outgrown[slot].push_back(s.instances[slot]);
-            }
-            s.instances[slot] = [s.device newBufferWithLength:std::bit_ceil(at + bytes) options:MTLResourceStorageModeShared];
-            if (s.instances[slot] == nil) {
+        static_assert(sizeof(Metal) == instance_bytes(InstanceForm::MetalIndirect));
+        const std::uint64_t bytes = std::uint64_t{count} * sizeof(Metal);
+        id<MTLBuffer> descriptors = nil;
+        std::uint64_t descriptors_at = 0u;
+        if (std::find(s.buffers.begin(), s.buffers.end(), from) != s.buffers.end()) {
+            // A buffer of the tracer's: the instances pass wrote Metal's descriptors there (instance_form), on the GPU,
+            // from the frame's rows; built from where they lie.
+            if (place.offset + bytes > from.length) {
                 return;
             }
-        }
-        const auto* in = reinterpret_cast<const Instance*>(static_cast<const std::byte*>(from.contents) + place.offset);
-        auto* out = reinterpret_cast<Metal*>(static_cast<std::byte*>(s.instances[slot].contents) + at);
-        for (std::uint32_t i = 0; i < count; ++i) {
-            float columns[4][3];
-            for (unsigned column = 0; column < 4u; ++column) {
-                for (unsigned row = 0; row < 3u; ++row) {
-                    columns[column][row] = in[i].transform[row][column];
+            descriptors = from;
+            descriptors_at = place.offset;
+        } else {
+            // The renderer's instances in an upload ring (rt_scene.h, the layout Direct3D 12 and Vulkan take), read here
+            // on the CPU into Metal's: the matrix by columns, the item in userID, the structure by its resource id. A
+            // ring without CPU contents gives no scene this frame.
+            if (from.contents == nullptr || place.offset + std::uint64_t{count} * sizeof(Instance) > from.length) {
+                return;
+            }
+            const unsigned slot = s.frame_slot;
+            const std::uint64_t at = s.instances_at[slot];
+            if (s.instances[slot] == nil || at + bytes > s.instances[slot].length) {
+                if (s.instances[slot] != nil) {
+                    s.outgrown[slot].push_back(s.instances[slot]);
+                }
+                s.instances[slot] = [s.device newBufferWithLength:std::bit_ceil(at + bytes) options:MTLResourceStorageModeShared];
+                if (s.instances[slot] == nil) {
+                    return;
                 }
             }
-            static_assert(sizeof(out[i].transformationMatrix) == sizeof(columns));
-            std::memcpy(&out[i].transformationMatrix, columns, sizeof(columns));
-            out[i].options = options_of(in[i].flags >> 24u);
-            out[i].mask = in[i].id_mask >> 24u;
-            out[i].intersectionFunctionTableOffset = 0u;  // no intersection functions: inline queries only
-            out[i].userID = in[i].id_mask & 0xFFFFFFu;  // the item and its kind (rt_scene.h kItemBits), as InstanceID
-            static_assert(sizeof(out[i].accelerationStructureID) == sizeof(in[i].structure));
-            std::memcpy(&out[i].accelerationStructureID, &in[i].structure, sizeof(in[i].structure));
+            const auto* in = reinterpret_cast<const Instance*>(static_cast<const std::byte*>(from.contents) + place.offset);
+            auto* out = reinterpret_cast<Metal*>(static_cast<std::byte*>(s.instances[slot].contents) + at);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                float columns[4][3];
+                for (unsigned column = 0; column < 4u; ++column) {
+                    for (unsigned row = 0; row < 3u; ++row) {
+                        columns[column][row] = in[i].transform[row][column];
+                    }
+                }
+                static_assert(sizeof(out[i].transformationMatrix) == sizeof(columns));
+                std::memcpy(&out[i].transformationMatrix, columns, sizeof(columns));
+                out[i].options = options_of(in[i].flags >> 24u);
+                out[i].mask = in[i].id_mask >> 24u;
+                out[i].intersectionFunctionTableOffset = 0u;  // no intersection functions: inline queries only
+                out[i].userID = in[i].id_mask & 0xFFFFFFu;  // the item and its kind (rt_scene.h kItemBits), as InstanceID
+                static_assert(sizeof(out[i].accelerationStructureID) == sizeof(in[i].structure));
+                std::memcpy(&out[i].accelerationStructureID, &in[i].structure, sizeof(in[i].structure));
+            }
+            s.instances_at[slot] = at + bytes;
+            descriptors = s.instances[slot];
+            descriptors_at = at;
         }
-        s.instances_at[slot] = at + bytes;
 
         id<MTLAccelerationStructureCommandEncoder> encoder = s.encoder();
         if (encoder == nil) {
@@ -1066,8 +1089,8 @@ void Backend::build_scene(gpu::Address instances, std::uint32_t count, const Str
         @autoreleasepool {
             MTLInstanceAccelerationStructureDescriptor* descriptor = [MTLInstanceAccelerationStructureDescriptor descriptor];
             descriptor.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeIndirect;
-            descriptor.instanceDescriptorBuffer = s.instances[slot];
-            descriptor.instanceDescriptorBufferOffset = at;
+            descriptor.instanceDescriptorBuffer = descriptors;
+            descriptor.instanceDescriptorBufferOffset = descriptors_at;
             descriptor.instanceDescriptorStride = sizeof(Metal);
             descriptor.instanceCount = count;
             // The bottom-level structures the instances name live in the structure pages' heaps.
@@ -1147,15 +1170,21 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
             buffer.label = [NSString stringWithUTF8String:name];
         }
     }
+    const std::uint64_t address = mtl::Context::get().register_address((__bridge mtl::Object)buffer);
+    if (address == 0u) {
+        return kNoBuffer;
+    }
     ++s.live_now.buffers;
     s.live_now.buffer_bytes += buffer.length;
     if (!s.free_buffers.empty()) {
         const std::uint32_t index = s.free_buffers.back();
         s.free_buffers.pop_back();
         s.buffers[index] = buffer;
+        s.buffer_addresses[index] = address;
         return index;
     }
     s.buffers.push_back(buffer);
+    s.buffer_addresses.push_back(address);
     return static_cast<std::uint32_t>(s.buffers.size() - 1u);
 }
 
@@ -1194,13 +1223,20 @@ void Backend::free_buffer(std::uint32_t buffer) noexcept {
     state_->live_now.buffer_bytes -= state_->buffers[buffer].length;
     release_later(state_->buffers[buffer]);
     state_->buffers[buffer] = nil;
+    // Nothing records with the address once the buffer is let go; the GPU never reads it (only resolve does).
+    mtl::Context::get().release_address(state_->buffer_addresses[buffer]);
+    state_->buffer_addresses[buffer] = 0u;
     state_->free_buffers.push_back(buffer);
 }
 
 // Metal orders encoders over tracked resources: a buffer a pass wrote is whole for the next build encoder.
 void Backend::buffer_for(std::uint32_t, bool) {}
-// Metal builds its scene from the CPU's copy of the instances (build_scene): none a pass writes.
-gpu::Address Backend::buffer_address(std::uint32_t) const noexcept { return 0u; }
+// Its address in the context's space (make_buffer), which this back end's builds and passes resolve.
+gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {
+    return state_ != nullptr && buffer < state_->buffers.size() && state_->buffers[buffer] != nil ? state_->buffer_addresses[buffer] : 0u;
+}
+// The instances pass writes Metal's indirect descriptors, which build_scene builds from where they lie.
+InstanceForm Backend::instance_form() const noexcept { return InstanceForm::MetalIndirect; }
 
 Backend::Live Backend::live() const noexcept { return state_ != nullptr ? state_->live_now : Live{}; }
 
@@ -1986,6 +2022,7 @@ std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t>, const c
 void Backend::free_buffer(std::uint32_t) noexcept {}
 void Backend::buffer_for(std::uint32_t, bool) {}
 gpu::Address Backend::buffer_address(std::uint32_t) const noexcept { return 0u; }
+InstanceForm Backend::instance_form() const noexcept { return InstanceForm::MetalIndirect; }
 Backend::Live Backend::live() const noexcept { return {}; }
 std::uint64_t Backend::memory_budget() const noexcept { return 0u; }
 std::uint32_t Backend::make_image(ImageFormat, std::uint32_t, std::uint32_t, const char*, std::uint32_t) { return kNoImage; }

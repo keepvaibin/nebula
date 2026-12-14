@@ -210,6 +210,7 @@ unsigned ceil_div(unsigned a, unsigned b) noexcept { return (a + b - 1u) / b; }
 struct InstanceConstants {
     std::uint32_t count[4];
     float view[3][4];  // the eye from the world: the transform of an instance placed from the view (a skinned draw)
+    std::uint32_t form[4];  // x: the back end's rt::InstanceForm (the layout and stride of what the pass writes)
 };
 
 // The skin pass's constants (rt_skin.hlsl SkinConstants).
@@ -935,7 +936,7 @@ bool RtWalk::ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_ind
         instance_capacity_ = 0u;
     }
     const std::uint32_t capacity = std::max(rt::Scene::kLeastCapacity, std::bit_ceil(count));
-    instance_buffer_ = backend_.make_buffer(std::uint64_t{capacity} * sizeof(rt::Instance), "Nebula RT Instances");
+    instance_buffer_ = backend_.make_buffer(std::uint64_t{capacity} * rt::instance_bytes(backend_.instance_form()), "Nebula RT Instances");
     if (instance_buffer_ == rt::kNoBuffer) {
         return false;
     }
@@ -1567,6 +1568,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             ic.count[2] = in.mesh_at[rt::kPassMeshArenas];
             ic.count[3] = 0u;
             std::memcpy(ic.view, in.eye_from_world, sizeof(ic.view));
+            ic.form[0] = static_cast<std::uint32_t>(backend_.instance_form());
             std::memcpy(constants.cpu, &ic, sizeof(ic));
             binds.constants = {constants.gpu, 256u};
             backend_.buffer_for(instance_buffer_, false);
