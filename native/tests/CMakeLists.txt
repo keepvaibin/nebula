@@ -82,6 +82,13 @@ native_test(native_particle_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/parti
 native_test(native_fur_map_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/fur_map_tests.cpp" "${game_src}/Util/FurMap.cpp")
 # The full-screen blur's layers (W4, Hor+): the same zoom across as a share of the width on every screen, centred.
 native_test(native_full_screen_blur_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/full_screen_blur_tests.cpp")
+# The screen effects' hand-over to the enhanced and traced pictures' lens (W4b): the original look keeps every copy, the
+# others none; each number in the lens's terms, header only.
+native_test(native_screen_lens_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen_lens_tests.cpp")
+# The mirror view's oblique near plane (W4b): the clip plane as the near plane, the w row unchanged.
+native_test(native_oblique_clip_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/oblique_clip_tests.cpp")
+# The looks' choices in place of the console's draws (W4b): the traced ice draws no screen-box reflection.
+native_test(native_look_choices_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/look_choices_tests.cpp")
 # Blue-noise ranks and the dark mask's cut-off over them (W4): even at every count, the console's share at every step.
 native_test(native_blue_noise_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/blue_noise_tests.cpp" "${game_src}/Util/BlueNoise.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).

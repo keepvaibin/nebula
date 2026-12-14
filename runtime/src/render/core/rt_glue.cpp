@@ -1517,6 +1517,29 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             rt_->water_game_frame = list.game_frame;
             w.frame = frame_index_;
             w.fence_value = frame_index_ + 1u;
+            // The game's own waves (rt_take_sea_waves): an OceanBowl's and an OceanRing's draws list their phases, which
+            // the clipmap's heights follow (still water for a body whose draw lists none).
+            w.waves = rt::RtSeaWaves{};
+            for (std::uint32_t p = 0; p < list.pass_count && list.constants != nullptr; ++p) {
+                const NebulaFramePass& draws = list.passes[p];
+                if (draws.kind != NEBULA_PASS_DRAW) {
+                    continue;
+                }
+                for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+                    const NebulaFrameItem& item = list.items[i];
+                    const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
+                    if (!rt_site_water(vertex) || item.constants >= list.constants_count) {
+                        continue;
+                    }
+                    const std::uint32_t shader = rt_site_shader(vertex);
+                    if (shader != NEBULA_SHADER_OCEAN_BOWL && shader != NEBULA_SHADER_OCEAN_RING) {
+                        continue;
+                    }
+                    const NebulaFrameConstants& constants = list.constants[item.constants];
+                    (void)rt::rt_take_sea_waves(shader == NEBULA_SHADER_OCEAN_BOWL ? water::FluidBodyKind::Bowl : water::FluidBodyKind::Ring,
+                                                constants.rows, constants.vertex_rows + constants.pixel_rows, w.waves);
+                }
+            }
         }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
         // exposure, binned to the picture's tiles and linked to the frame before's.

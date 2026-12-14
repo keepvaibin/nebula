@@ -285,7 +285,49 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     state.ripple_centre = {view.focus.x, view.focus.z};
     state.anchors = {view.focus};
     state.bodies.assign(bodies_.size(), WaterBodyState{});
+    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
+        state.bodies[i] = rt_water_body_state(bodies_[i].compute.desc.kind, view.waves);
+    }
     return pass_.record_async(device, plan_, compute_, input, geometry_, state);
+}
+
+bool rt_take_sea_waves(FluidBodyKind kind, const float (*rows)[4], std::uint32_t count, RtSeaWaves& waves) noexcept {
+    const auto finite = [](const float* r, std::uint32_t n) {
+        for (std::uint32_t k = 0; k < n; ++k) {
+            if (!std::isfinite(r[k])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (rows == nullptr) {
+        return false;
+    }
+    if (kind == FluidBodyKind::Bowl && count > kRtBowlWavesRow && finite(rows[kRtBowlWavesRow], 2u)) {
+        waves.bowl_known = true;
+        waves.bowl_phase = {rows[kRtBowlWavesRow][0], rows[kRtBowlWavesRow][1]};
+        return true;
+    }
+    if (kind == FluidBodyKind::Ring && count > kRtRingWavesRow && finite(rows[kRtRingWavesRow], 4u)) {
+        waves.ring_known = true;
+        waves.ring_wave = {rows[kRtRingWavesRow][0], rows[kRtRingWavesRow][1], rows[kRtRingWavesRow][2], rows[kRtRingWavesRow][3]};
+        return true;
+    }
+    return false;
+}
+
+WaterBodyState rt_water_body_state(FluidBodyKind kind, const RtSeaWaves& waves) noexcept {
+    WaterBodyState s;
+    if (kind == FluidBodyKind::Bowl && waves.bowl_known) {
+        s.bowl_phase_x = waves.bowl_phase[0];
+        s.bowl_phase_z = waves.bowl_phase[1];
+    } else if (kind == FluidBodyKind::Ring && waves.ring_known) {
+        s.ring_wave = waves.ring_wave;
+        // The ring's whole rate: OceanRing fades its waves in and out over its rail's first and last segments only,
+        // where its channel ends.
+        s.ring_rate = 1.0f;
+    }
+    return s;
 }
 
 const RtWaterMedium& RtWaterScene::medium() const noexcept {

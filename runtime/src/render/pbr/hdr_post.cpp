@@ -41,6 +41,43 @@ struct LensDepth {
 
 }  // namespace
 
+void post_lens_of(const NebulaScreenLens& r, float clock, PostChoices& c) {
+    const auto held = [](float v, float least, float most) { return std::isfinite(v) ? std::clamp(v, least, most) : least; };
+    PostLens& l = c.lens;
+    l = PostLens{};
+    l.clock = std::isfinite(clock) ? clock : 0.0f;
+    l.focus_most = held(r.focus_most, 0.0f, 0.05f);
+    l.focus_near = held(r.focus_near, 1e-3f, 1e9f);
+    l.focus_far = held(r.focus_far, 0.0f, 1e9f);
+    l.sweep_centre = {held(r.sweep_centre[0], -1.0f, 1.0f), held(r.sweep_centre[1], -1.0f, 1.0f)};
+    l.sweep_length = held(r.sweep_length, 0.0f, 0.9f);
+    l.sweep_keep = held(r.sweep_keep, 0.0f, 0.98f);
+    l.sweep_beyond = held(r.sweep_beyond, 0.0f, 1e9f);
+    l.haze_strength = held(r.haze_strength, 0.0f, 0.05f);
+    l.haze_near = held(r.haze_near, 0.0f, 1e9f);
+    l.frost = held(r.frost, 0.0f, 1.0f);
+    const float3 tint{held(r.grade_tint[0], 0.0f, 1e3f), held(r.grade_tint[1], 0.0f, 1e3f), held(r.grade_tint[2], 0.0f, 1e3f)};
+    const float grey = pbr_luminance(tint);
+    l.grade_tint = grey > 1e-6f ? tint / grey : float3(1.0f, 1.0f, 1.0f);
+    l.grade_share = grey > 1e-6f ? held(r.grade_share, 0.0f, 1.0f) : 0.0f;
+    const float edge = held(r.field_edge[3], 0.0f, 1.0f);
+    l.field_glow = pbr_srgb_decode({held(r.field_edge[0], 0.0f, 1.0f), held(r.field_edge[1], 0.0f, 1.0f), held(r.field_edge[2], 0.0f, 1.0f)}) * edge;
+    l.field_width = held(r.field_width, 0.0f, 0.2f);
+    l.field_inside = r.field_inside != 0 ? 1u : 0u;
+    for (uint n = 0; n < std::min<uint>(r.field_count, kLensShapes); ++n) {
+        const NebulaLensShape& from = r.field_shapes[n];
+        if (from.kind < kLensSphere || from.kind > kLensConeDown || !(from.least_scale > 0.0f)) {
+            continue;  // a volume the game's own test takes as nothing
+        }
+        LensShape& s = l.shapes[l.field_count++];
+        for (int row = 0; row < 3; ++row) {
+            s.rows[row] = {from.rows[row][0], from.rows[row][1], from.rows[row][2], from.rows[row][3]};
+        }
+        s.size = {from.radius, from.height, from.least_scale, static_cast<float>(from.kind)};
+    }
+    c.flare *= held(r.flare, 0.0f, 1.0f);
+}
+
 std::vector<const char*> lens_entries(const PostLens& l) {
     std::vector<const char*> out;
     if (l.field_count > 0) {

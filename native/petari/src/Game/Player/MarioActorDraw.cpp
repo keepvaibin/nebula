@@ -26,6 +26,7 @@
 #include "Game/System/ResourceHolder.hpp"
 #include "Game/Util/ActorShadowUtil.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/Render/LookChoices.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/FileUtil.hpp"
@@ -850,6 +851,12 @@ void MarioActor::drawReflectModel() const {
     }
 
     if (!(mShadowMode & 2)) {
+        return;
+    }
+
+    // The traced picture mirrors his traced body in the ice itself (LookChoices.hpp): no second body through the
+    // screen box's copy of the frame.
+    if (isUseScreenBox() && !LookChoices::reflectScreenBox(NebulaHost::option(NEBULA_OPTION_LOOK))) {
         return;
     }
 

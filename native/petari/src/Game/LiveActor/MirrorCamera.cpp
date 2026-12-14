@@ -6,6 +6,7 @@
 #include "Game/Render/ModelData.hpp"
 #include <nebula_geometry.hpp>
 #include "Game/System/LumaCore.hpp"
+#include "Game/Render/ObliqueClip.hpp"
 
 MirrorCamera::MirrorCamera(const char* pName) : NameObj(pName), mMirrorPos(0.0f, 0.0f, 0.0f), mMirrorNormal(0.0f, 1.0f, 0.0f), mPlaneD() {
     lumacore::setClass(this, lumacore::kClassId< MirrorCamera >);
@@ -62,6 +63,13 @@ void MirrorCamera::updateModelTexMtx() {
     mtx[3][2] = 0.0f;
     mtx[3][3] = 1.0f;
     MR::multMtx(mModelTexMtx.mMtx, mViewMtx.mMtx, mtx);
+}
+
+void MirrorCamera::calcClipPlaneEye(f32 pPlane[4]) const {
+    Pos3f eyeToWorld;
+    eyeToWorld.invert(mViewMtx);
+    const f32 world[4] = {mMirrorNormal.x, mMirrorNormal.y, mMirrorNormal.z, mPlaneD + cMirrorClipSlack};
+    ObliqueClip::planeToEye(eyeToWorld.mMtx, world, pPlane);
 }
 
 f32 MirrorCamera::getDistance(const Vec3f& rPosition) const {

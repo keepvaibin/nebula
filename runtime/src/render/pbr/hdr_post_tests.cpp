@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <iterator>
 #include <optional>
+#include <limits>
 #include <string_view>
 #include <utility>
 
@@ -748,6 +749,59 @@ void the_lens_plan() {
 
 }  // namespace
 
+// The game's record of a step's screen effects (screen_lens_record.h, Game/Screen/ScreenLens.hpp) as the frame's lens
+// (post_lens_of): every number held to what the lens takes, the comet's tint at luminance 1, the field's edge in linear
+// light, a volume of no kind or no size left out as the game's own test leaves it, the flare scaled by the game's.
+void the_lens_record() {
+    NebulaScreenLens r{};
+    r.focus_near = 900.0f;
+    r.focus_far = 4000.0f;
+    r.focus_most = 0.5f;  // past the lens's most
+    r.sweep_length = 3.0f;
+    r.sweep_keep = 1.5f;
+    r.haze_strength = std::numeric_limits<float>::quiet_NaN();
+    r.grade_tint[0] = 2.0f;
+    r.grade_tint[1] = 1.0f;
+    r.grade_tint[2] = 0.5f;
+    r.grade_share = 0.25f;
+    r.flare = 0.5f;
+    r.field_edge[0] = 0.0f;
+    r.field_edge[1] = 46.0f / 255.0f;
+    r.field_edge[2] = 200.0f / 255.0f;
+    r.field_edge[3] = 128.0f / 255.0f;
+    r.field_width = 0.015f;
+    r.field_inside = 1u;
+    r.field_count = 3u;
+    for (unsigned n = 0; n < 3u; ++n) {
+        r.field_shapes[n].rows[0][0] = r.field_shapes[n].rows[1][1] = r.field_shapes[n].rows[2][2] = 1.0f;
+        r.field_shapes[n].radius = 100.0f;
+        r.field_shapes[n].least_scale = 1.0f;
+        r.field_shapes[n].kind = NEBULA_LENS_SHAPE_SPHERE;
+    }
+    r.field_shapes[1].kind = 9u;              // no kind the game has
+    r.field_shapes[2].least_scale = 0.0f;     // a flat volume
+    PostChoices c;
+    const float flare_before = c.flare;
+    post_lens_of(r, 12.5f, c);
+    const PostLens& l = c.lens;
+    expect(l.focus_most == 0.05f && l.focus_near == 900.0f && l.focus_far == 4000.0f && l.sweep_length == 0.9f && l.sweep_keep == 0.98f &&
+               l.haze_strength == 0.0f && l.clock == 12.5f,
+           "the record's numbers held to what the lens takes (a number that is not one is none)");
+    expect(std::fabs(pbr_luminance(l.grade_tint) - 1.0f) < 1e-5f && l.grade_tint.x > l.grade_tint.y && l.grade_tint.y > l.grade_tint.z && l.grade_share == 0.25f,
+           "the comet's tint at luminance 1, its share kept");
+    const float3 edge = pbr_srgb_decode({0.0f, 46.0f / 255.0f, 200.0f / 255.0f}) * (128.0f / 255.0f);
+    expect(std::fabs(l.field_glow.z - edge.z) < 1e-6f && std::fabs(l.field_glow.y - edge.y) < 1e-6f && l.field_inside == 1u && l.field_width == 0.015f,
+           "the field's edge in linear light by its alpha");
+    expect(l.field_count == 1u && l.shapes[0].size.x == 100.0f && l.shapes[0].size.w == static_cast<float>(kLensSphere), "a volume of no kind or no size is left out");
+    expect(std::fabs(c.flare - flare_before * 0.5f) < 1e-9f, "the flare by the game's own strength");
+    NebulaScreenLens grey{};
+    PostChoices g;
+    post_lens_of(grey, 0.0f, g);
+    expect(g.lens.grade_share == 0.0f && g.lens.field_count == 0u && g.flare == 0.0f && lens_entries(g.lens).empty(), "an empty record: no lens pass, no flare");
+    printf("lens record: focus %.3f, sweep %.2f keep %.2f, tint %.3f %.3f %.3f, %u of 3 volumes\n", l.focus_most, l.sweep_length, l.sweep_keep, l.grade_tint.x,
+           l.grade_tint.y, l.grade_tint.z, l.field_count);
+}
+
 void the_last_steps() {
     the_exposure();
     the_flare();
@@ -763,6 +817,7 @@ void the_last_steps() {
     the_grade();
     the_field();
     the_lens_plan();
+    the_lens_record();
 }
 
 }  // namespace pbr_tests

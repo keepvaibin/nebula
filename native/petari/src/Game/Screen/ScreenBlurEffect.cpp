@@ -34,12 +34,15 @@ namespace {
 #include <nebula_geometry.hpp>
 #include "Game/Render/GameTexture.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/Screen/ScreenLens.hpp"
 
 namespace {
     const f32 sScale = 10000.0f;
 };  // namespace
 
-ScreenBlurEffect::ScreenBlurEffect(const char* pName) : ImageEffectBase(pName), mFullTexture(), mScale(::sScale), mSkipDraw(true), mIntensity(1.0f) {
+ScreenBlurEffect::ScreenBlurEffect(const char* pName)
+    : ImageEffectBase(pName), mFullTexture(), mScale(::sScale), mSkipDraw(true), mIntensity(1.0f), mHasCapture(true) {
     lumacore::setClass(this, lumacore::kClassId< ScreenBlurEffect >);
     MR::connectToSceneImageEffect(this);
     MR::createImageEffectSystemHolder();
@@ -58,10 +61,24 @@ void ScreenBlurEffect::notifyTurnOn() {
 }
 
 void ScreenBlurEffect::draw() const {
-    if (isSomething()) {
-        drawBlur();
-        captureBlur();
+    if (!isSomething()) {
+        return;
     }
+    // The enhanced and traced pictures trail their own far light (ScreenLens.hpp): no copy of the frame or its depth.
+    // They leave no capture, so a return to the original look draws from its next one (from the start it draws as the
+    // console did).
+    if (!ScreenLens::screenBlurCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+        if (!mSkipDraw) {
+            ScreenLens::trail(ScreenLens::record(), getFadeLevel() * (220.0f / 255.0f) * mIntensity, MR::getRenderNearZ(), MR::getFarZ());
+        }
+        mHasCapture = false;
+        return;
+    }
+    if (mHasCapture) {
+        drawBlur();
+    }
+    captureBlur();
+    mHasCapture = true;
 }
 
 void ScreenBlurEffect::drawBlur() const {
