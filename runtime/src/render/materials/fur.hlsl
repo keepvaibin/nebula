@@ -53,9 +53,78 @@ void fur_light(float3 eye, float3 nrm, float4 color0, out float3 c0, out float3 
     c1 = mat1 * saturate(AMBIENT_TERM(amb1) + lit1 / 255.0);
 }
 
+// Enhanced (view_flags bit 1): the strands lit as strands (Kajiya and Kay 1989), along the shell's direction, its
+// normal. A light's diffuse share is the sine between strand and light, the strand lit from every side its cylinder
+// faces, held by the side of the skin it is on (half wrapped, so the dark side keeps the fuzz the light passes into);
+// its highlight the cone of directions the strand mirrors the light into, cos(theta_L - theta_V) to kFurShine. The same
+// masks, sources, colours and clamps as the original channels: only the lights' shapes change.
+static const float kFurShine = 48.0;
+static const float kFurWrap = 0.5;
+
+// Light n's colour by its spot and distance attenuation (no facing) at `eye` and the direction to it, one light.
+float3 fur_one_kk(uint n, float3 eye, float3 strand, float3 view, float3 nrm, bool shine) {
+    if (n >= native_light_count()) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float3 lpos = float3(native_light_row(n, 2u).z, native_light_row(n, 2u).w, native_light_row(n, 3u).x);
+    const float3 delta = lpos - eye;
+    const float dd = dot(delta, delta);
+    const float3 ldir = dd > 0.0 ? delta * rsqrt(dd) : strand;
+    const float3 lit = channel_light(n, shine ? 1u : 2u, 0u, eye, nrm).rgb;  // its colour by its attenuation alone
+    const float tl = dot(strand, ldir);
+    const float sin_tl = sqrt(saturate(1.0 - tl * tl));
+    if (!shine) {
+        return lit * sin_tl * saturate(kFurWrap + (1.0 - kFurWrap) * dot(nrm, ldir));
+    }
+    const float tv = dot(strand, view);
+    const float sin_tv = sqrt(saturate(1.0 - tv * tv));
+    return lit * pow(saturate(tl * tv + sin_tl * sin_tv), kFurShine);
+}
+
+// Light n as light_term sums it: light 4 with the more point lights.
+float3 fur_kk(uint n, float3 eye, float3 strand, float3 view, float3 nrm, bool shine) {
+    float3 term = fur_one_kk(n, eye, strand, view, nrm, shine);
+    if (n == kPointLight) {
+        for (uint m = kMorePointLights; m < native_light_count(); ++m) {
+            term += fur_one_kk(m, eye, strand, view, nrm, shine);
+        }
+    }
+    return term;
+}
+
+void fur_light_strands(float3 eye, float3 nrm, float4 color0, out float3 c0, out float3 c1) {
+    const uint mask0 = uint(material.params.x);
+    const uint mask1 = uint(material.params.y);
+    const uint src = uint(material.params.z);
+    const float3 strand = nrm;
+    const float3 view = dot(eye, eye) > 0.0 ? normalize(-eye) : float3(0.0, 0.0, 1.0);
+    float3 lit0 = float3(0.0, 0.0, 0.0);
+    float3 lit1 = float3(0.0, 0.0, 0.0);
+    if (dot(nrm, nrm) > 0.0) {
+        for (uint n = 0u; n < min(native_light_count(), 8u); ++n) {
+            if (((mask0 >> n) & 1u) != 0u) {
+                lit0 += fur_kk(n, eye, strand, view, nrm, false);
+            }
+            if (((mask1 >> n) & 1u) != 0u) {
+                lit1 += fur_kk(n, eye, strand, view, nrm, true);
+            }
+        }
+    }
+    const float3 amb0 = (src & 1u) != 0u ? color0.rgb : material.amb0.rgb;
+    const float3 mat0 = (src & 2u) != 0u ? color0.rgb : material.mat0.rgb;
+    const float3 amb1 = (src & 4u) != 0u ? color0.rgb : material.amb1.rgb;
+    const float3 mat1 = (src & 8u) != 0u ? color0.rgb : material.mat1.rgb;
+    c0 = mat0 * saturate(AMBIENT_TERM(amb0) + lit0 / 255.0);
+    c1 = mat1 * saturate(AMBIENT_TERM(amb1) + lit1 / 255.0);
+}
+
 void material_vertex(NativeVertex v, inout NativeVaryings o) {
     float3 c0, c1;
-    fur_light(v.eye, native_lit_normal(v), v.color0, c0, c1);
+    [branch] if (enh_on()) {
+        fur_light_strands(v.eye, native_lit_normal(v), v.color0, c0, c1);
+    } else {
+        fur_light(v.eye, native_lit_normal(v), v.color0, c0, c1);
+    }
     o.color = float4(c0, material.mat0.a);
     o.color1 = float4(c1, material.mat1.a);
     o.uv[0] = float4(fur_coord(v, 0u), fur_coord(v, 1u));
