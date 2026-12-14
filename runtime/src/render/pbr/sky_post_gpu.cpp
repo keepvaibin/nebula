@@ -331,7 +331,7 @@ std::span<const GpuProgram> gpu_programs() {
         {"enhanced_shade.hlsl", "whole", "b1 t4* t6 t7* t10 t16 t17 t18* t19 t20* t30 u0 s1 s2", true},
         {"hdr_exposure.hlsl", "histogram", "b0 t0 u0*", false},
         {"hdr_exposure.hlsl", "settle", "b0 t1 u0* u1*", false},
-        {"hdr_lens.hlsl", "field", "b0 b1 t0 t1 u0 s0", false},
+        {"hdr_lens.hlsl", "field", "b0 b1 t0 t1 u0", false},
         {"hdr_lens.hlsl", "focus", "b0 b1 t0 t1 t2 u0 s0", false},
         {"hdr_lens.hlsl", "halve", "b0 t0 u0", false},
         {"hdr_lens.hlsl", "haze", "b0 b1 t0 t1 u0 s0", false},
