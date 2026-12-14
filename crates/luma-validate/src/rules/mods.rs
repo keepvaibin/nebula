@@ -1,8 +1,72 @@
 //! L800-L803, L805, L305, L404: the mod against the game's release and the other installed mods.
 
-use super::patches::SEP;
+use super::patches::{cell_parts, whole_of, EVERY, SEP};
 use super::{p, t, Ctx};
 use crate::semver::Range;
+use crate::{Arg, Touches};
+use std::collections::HashSet;
+
+/// The most L404 notes one pair of mods gives; what is past them is counted in one more.
+const MAX_CLASHES: usize = 200;
+
+/// One pair's L404 notes: the first `MAX_CLASHES`, and how many there were.
+struct Clashes<'a> {
+    other: &'a str,
+    winner: &'a str,
+    count: usize,
+    /// The first one past the notes, where the count is said.
+    past: Option<(String, String)>,
+}
+
+impl Clashes<'_> {
+    fn add(&mut self, ctx: &mut Ctx, table: &str, row: &str, what: &'static str, column: Option<&str>) {
+        self.count += 1;
+        if self.count > MAX_CLASHES {
+            if self.past.is_none() {
+                self.past = Some((table.to_string(), row.replace(SEP, ", ")));
+            }
+            return;
+        }
+        let mut args: Vec<(&'static str, Arg)> =
+            vec![("other", t(self.other)), ("target", t(table)), ("row", t(row.replace(SEP, ", "))), ("what", p(what))];
+        args.extend(column.map(|c| ("column", t(c))));
+        args.push(("winner", t(self.winner)));
+        ctx.add(404, "luma.json", None, None, args);
+    }
+    fn end(self, ctx: &mut Ctx) {
+        let Some((table, row)) = self.past else { return };
+        let more = self.count - MAX_CLASHES;
+        ctx.add(404, "luma.json", None, None, vec![
+            ("other", t(self.other)), ("target", t(table)), ("row", t(row)), ("what", p("Clash.More")), ("count", t(more.to_string())), ("winner", t(self.winner)),
+        ]);
+    }
+}
+
+/// A mod's recorded cells as another's are looked up in them: each cell; the columns it gives every row of a table
+/// (a selector checked without the game's rows); the tables it replaces whole.
+struct CellsOf<'a> {
+    cells: HashSet<&'a str>,
+    columns: HashSet<(&'a str, &'a str)>,
+    tables: HashSet<&'a str>,
+}
+
+impl<'a> CellsOf<'a> {
+    fn of(t: &'a Touches) -> CellsOf<'a> {
+        CellsOf {
+            cells: t.cells.iter().map(String::as_str).collect(),
+            columns: t.cells.iter().filter_map(|c| cell_parts(c)).filter(|(_, row, _)| *row == EVERY).map(|(table, _, column)| (table, column)).collect(),
+            tables: t.adds.iter().filter_map(|a| whole_of(a)).collect(),
+        }
+    }
+    /// Whether this mod changes the cell `(table, row, column)` too, recorded as `cell`.
+    fn changes(&self, cell: &str, (table, _, column): (&str, &str, &str)) -> bool {
+        self.cells.contains(cell) || self.columns.contains(&(table, column)) || self.tables.contains(table)
+    }
+}
+
+fn set(list: &[String]) -> HashSet<&str> {
+    list.iter().map(String::as_str).collect()
+}
 
 pub(crate) fn check(ctx: &mut Ctx) {
     let own = ctx.mod_id.clone().unwrap_or_default();
@@ -75,25 +139,44 @@ pub(crate) fn check(ctx: &mut Ctx) {
     // `position` says how many are above this one.
     let position = ctx.input.position.unwrap_or(installed.len());
     let touches = ctx.facts.touches.clone();
+    let own_cells = CellsOf::of(&touches);
     for (i, other) in installed.iter().enumerate().filter(|(_, o)| o.on && o.id != own) {
         let winner = if i < position { other.id.clone() } else { own.clone() };
-        for path in touches.replaces.iter().filter(|p| other.touches.replaces.contains(p)) {
+        let theirs = &other.touches;
+        let replaced = set(&theirs.replaces);
+        for path in touches.replaces.iter().filter(|p| replaced.contains(p.as_str())) {
             ctx.add(305, "luma.json", None, None, vec![("other", t(other.id.clone())), ("found", t(path.clone())), ("winner", t(winner.clone()))]);
         }
-        for cell in touches.cells.iter().filter(|c| other.touches.cells.contains(c)) {
-            let parts: Vec<&str> = cell.split(SEP).collect();
-            if parts.len() >= 3 {
-                let column = parts[parts.len() - 1];
-                let row = parts[1..parts.len() - 1].join(", ");
-                ctx.add(404, "luma.json", None, None, vec![
-                    ("other", t(other.id.clone())), ("target", t(parts[0])), ("row", t(row)), ("what", p("Clash.Column")), ("column", t(column)), ("winner", t(winner.clone())),
-                ]);
+        // L318: one row of a table of surfaces, lamps, water or skies given by both, the first MAX_CLASHES by name.
+        let their_rows = set(&theirs.rows);
+        for row in touches.rows.iter().filter(|r| their_rows.contains(r.as_str())).take(MAX_CLASHES) {
+            let (table, row) = row.split_once(SEP).unwrap_or((row.as_str(), ""));
+            let row = row.trim_start_matches(SEP).replace(SEP, " ");
+            ctx.add(318, "luma.json", None, None, vec![("other", t(other.id.clone())), ("target", t(table)), ("row", t(row)), ("winner", t(winner.clone()))]);
+        }
+        let mut clashes = Clashes { other: &other.id, winner: &winner, count: 0, past: None };
+        // One cell changed by both; then what only one of them names by its row, the other changing every row's column
+        // (a selector) or the whole table (`rows`).
+        let their_cells = CellsOf::of(theirs);
+        for (cell, parts) in touches.cells.iter().filter_map(|c| Some((c, cell_parts(c)?))) {
+            if their_cells.changes(cell, parts) {
+                clashes.add(ctx, parts.0, parts.1, "Clash.Column", Some(parts.2));
+            }
+        }
+        if !own_cells.columns.is_empty() || !own_cells.tables.is_empty() {
+            for (cell, parts) in theirs.cells.iter().filter_map(|c| Some((c, cell_parts(c)?))) {
+                // Already said above when this mod names the cell, or every row of its column, itself.
+                let said = own_cells.cells.contains(cell.as_str()) || (parts.1 == EVERY && own_cells.columns.contains(&(parts.0, parts.2)));
+                if !said && own_cells.changes(cell, parts) {
+                    clashes.add(ctx, parts.0, parts.1, "Clash.Column", Some(parts.2));
+                }
             }
         }
         // L805: a function this mod replaces that a mod above it in the list replaces already; the game binds from the
         // top down, holds the higher mod's replacement and refuses this one, so this mod is off.
         if i < position {
-            for f in touches.functions.iter().filter(|f| other.touches.functions.contains(f)) {
+            let bound = set(&theirs.functions);
+            for f in touches.functions.iter().filter(|f| bound.contains(f.as_str())) {
                 let (name, sig) = f.split_once(SEP).unwrap_or((f.as_str(), ""));
                 let file = ctx.input.platforms.first().and_then(|p| super::code::entry_path(p)).unwrap_or_else(|| "luma.json".to_string());
                 ctx.add(805, &file, None, None, vec![("other", t(other.id.clone())), ("found", t(name)), ("sig", t(sig))]);
@@ -101,23 +184,18 @@ pub(crate) fn check(ctx: &mut Ctx) {
         }
         // Two mods adding one key: to one table, or (table-keys.md 13) to one zone's link group in any layers. The
         // higher mod's row stays (the applier's conflict fact). Rows added by place (`+n`) are not keys.
-        let same_table = touches.adds.iter().filter(|r| other.touches.adds.contains(r)).filter(|r| {
+        let (added, removed, linked) = (set(&theirs.adds), set(&theirs.removes), set(&theirs.links));
+        let same_table = touches.adds.iter().filter(|r| added.contains(r.as_str())).filter(|r| {
             let mut parts = r.split(SEP);
             let (table, first) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
             !first.starts_with('+') && crate::link_group(table).is_none()
         });
-        for row in same_table.chain(touches.links.iter().filter(|k| other.touches.links.contains(k))) {
-            let parts: Vec<&str> = row.split(SEP).collect();
-            ctx.add(404, "luma.json", None, None, vec![
-                ("other", t(other.id.clone())), ("target", t(parts[0])), ("row", t(parts[1..].join(", "))), ("what", p("Clash.Row")), ("winner", t(winner.clone())),
-            ]);
+        let crossed = touches.adds.iter().filter(|r| removed.contains(r.as_str())).chain(touches.removes.iter().filter(|r| added.contains(r.as_str())));
+        for record in same_table.chain(touches.links.iter().filter(|k| linked.contains(k.as_str()))).chain(crossed) {
+            let (table, row) = record.split_once(SEP).unwrap_or((record.as_str(), ""));
+            clashes.add(ctx, table, row, "Clash.Row", None);
         }
-        for row in touches.adds.iter().filter(|r| other.touches.removes.contains(r)).chain(touches.removes.iter().filter(|r| other.touches.adds.contains(r))) {
-            let parts: Vec<&str> = row.split(SEP).collect();
-            ctx.add(404, "luma.json", None, None, vec![
-                ("other", t(other.id.clone())), ("target", t(parts[0])), ("row", t(parts[1..].join(", "))), ("what", p("Clash.Row")), ("winner", t(winner.clone())),
-            ]);
-        }
+        clashes.end(ctx);
     }
 }
 

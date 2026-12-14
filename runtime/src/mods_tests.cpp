@@ -9,6 +9,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/dolphin_pack.h"
 #include "galaxy/texture_categories.h"
+#include "galaxy/mod_consent.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/luma.h"
 #include "galaxy/test_temp.h"
@@ -19,6 +20,7 @@
 #include "galaxy/game_module.h"
 #include "galaxy/mod_reload_rules.h"
 #include "galaxy/mod_load_sentence.h"
+#include "galaxy/ui/settings_journal.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -60,6 +62,33 @@ void write(const fs::path& path, std::string_view text) {
     fs::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+std::string whole_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// What the Mods page starts from, as its files have it.
+galaxy::mods::ModSettings settings_now() {
+    galaxy::mods::ModSettings now;
+    now.list = galaxy::mods::scan_mods();
+    now.blocked = galaxy::mods::blocked_mods();
+    now.save_copies = galaxy::mods::save_copies_of(now.list);
+    return now;
+}
+
+// Its files written as an Apply writes them (galaxy/ui/settings_transaction.h).
+bool write_settings(const galaxy::mods::ModSettings& next) {
+    std::vector<galaxy::settings::StagedFile> files;
+    return galaxy::mods::mod_settings_files(next, settings_now(), files) &&
+           galaxy::settings::commit_files(galaxy::mods::mods_settings_file().parent_path(), files) != galaxy::settings::Committed::No;
+}
+
+// Profile `n` taken in the draft, and that applied.
+bool take_and_write(unsigned n) {
+    galaxy::mods::ModSettings next = settings_now();
+    return galaxy::mods::take_profile(next, n) && write_settings(next);
 }
 
 bool xml() {
@@ -155,6 +184,7 @@ bool importing() {
         evil = evil || name.find("evil") != std::string::npos || name.starts_with("NUL");
     }
     ok &= expect(!evil && !fs::exists(root / "evil.dll"), "drive, stream, dot and device paths are refused");
+    ok &= expect(zip.skipped == 8u && zip.skipped_names.size() == 8u && zip.skipped_names[0] == "../evil.txt", "and each is named");
     for (const char* unsafe : {"", ".", "..", "...", ".. ", "C:..", "a:b", "a/b", "a\\b", "con", "CON.txt", "Aux.arc", "nul .x",
                                "com1", "LPT9.arc", "lpt\xC2\xB9", "conin$"}) {
         ok &= expect(!galaxy::mods::safe_path_part(unsafe), unsafe);
@@ -692,6 +722,144 @@ bool luma_import() {
     now.close();
     ok &= expect(text == "1.0.0" && !fs::exists(root / "mods" / ".update-kaizo-2"), "at the next start the update takes its place");
 #endif
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+// What an import places is what was checked and what was written: a .luma is checked as the player gave it before anything of
+// it is unpacked (M-7), a package holding an entry no mod may have is refused whole, another archive's is left out and
+// named, and a file the disk took short refuses the import (M-18).
+void cut_short(const fs::path& file) {
+    if (file.filename() != "big.bin") return;
+    std::error_code error;
+    fs::resize_file(file, fs::file_size(file, error) - 1u, error);
+}
+
+bool import_is_what_was_checked() {
+    using galaxy::mods::ImportResult;
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_import_checked");
+    const fs::path mods = root / "mods";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(mods);
+    galaxy::mods::set_mods_folder(mods, root / "mods.ini", "RMGE01");
+    struct Entry {
+        std::string name;
+        std::string data;
+        bool link = false;
+    };
+    const auto make = [&](const fs::path& file, const std::vector<Entry>& entries) {
+        archive* w = archive_write_new();
+        archive_write_set_format(w, ARCHIVE_FORMAT_ZIP);
+        archive_write_open_filename(w, file.string().c_str());
+        for (const Entry& entry : entries) {
+            archive_entry* e = archive_entry_new();
+            archive_entry_set_pathname(e, entry.name.c_str());
+            archive_entry_set_filetype(e, entry.link ? AE_IFLNK : AE_IFREG);
+            if (entry.link) archive_entry_set_symlink(e, entry.data.c_str());
+            archive_entry_set_size(e, entry.link ? 0 : static_cast<la_int64_t>(entry.data.size()));
+            archive_entry_set_perm(e, 0644);
+            archive_write_header(w, e);
+            if (!entry.link) archive_write_data(w, entry.data.data(), entry.data.size());
+            archive_entry_free(e);
+        }
+        archive_write_close(w);
+        archive_write_free(w);
+    };
+    const auto left = [&] {
+        std::string names;
+        for (const auto& entry : fs::directory_iterator(mods, ec)) names += entry.path().filename().string() + " ";
+        return names;
+    };
+    const std::string manifest = R"({"format":"1.0","id":"whole","name":"Whole","version":"1.0.0","game":{"id":"RMG"},"layers":[{"name":"layer"}]})";
+    const std::vector<Entry> good = {{"luma.json", manifest}, {"layers/layer/files/big.bin", std::string(70000, 'b')}};
+
+    // The order: the file first, with nothing unpacked; then the folder that is placed.
+    make(root / "Whole.luma", good);
+    std::vector<std::string> asked;
+    bool nothing_unpacked = false;
+    bool refuse_file = true;
+    const galaxy::mods::ImportCheck check = [&](const fs::path& at, const std::string& id, ImportResult& r) {
+        const bool file = fs::is_regular_file(at, ec);
+        asked.push_back((file ? "file " : "folder ") + id);
+        if (file) nothing_unpacked = left().find(".importing-") == std::string::npos;
+        r.checked = true;
+        r.findings.push_back({file && refuse_file, file ? 108u : 317u, "Whole.luma", file ? "of the file" : "of the folder", 0u, 0u});
+        r.refused = file && refuse_file;
+        return !r.refused;
+    };
+    ImportResult r = galaxy::mods::import_mod(root / "Whole.luma", mods, {}, nullptr, check);
+    ok &= expect(!r.ok && r.refused && r.title == "Whole" && r.findings.size() == 1u && r.findings[0].text == "of the file" && left().empty(),
+                 "a .luma its check refuses is not imported");
+    ok &= expect(asked == std::vector<std::string>{"file whole"} && nothing_unpacked, "it was checked as given, before anything was unpacked");
+    refuse_file = false;
+    asked.clear();
+    r = galaxy::mods::import_mod(root / "Whole.luma", mods, {}, nullptr, check);
+    ok &= expect(r.ok && r.id == "whole" && asked == std::vector<std::string>{"file whole", "folder whole"}, "one that passes is checked again as it is placed");
+    ok &= expect(r.findings.size() == 2u && r.findings[0].text == "of the file" && r.findings[1].text == "of the folder",
+                 "the notes on the file's own form stay beside the folder's");
+    fs::rename(mods / "whole", mods / "Other Name", ec);
+    asked.clear();
+    make(root / "Whole 2.luma", {{"luma.json", manifest}, {"layers/layer/files/big.bin", "new"}});
+    r = galaxy::mods::import_mod(root / "Whole 2.luma", mods, {}, nullptr, check);
+    ok &= expect(r.ok && r.replaced && asked == std::vector<std::string>{"file Other Name", "folder Other Name"},
+                 "an update's check is given the folder it replaces");
+    ok &= expect(galaxy::mods::remove_mod(mods, "Other Name", nullptr), "the mod removed");
+
+    // Entries no mod may have.
+    const std::vector<Entry> hostile = {{"../up.txt", "x"}, {"C:/drive.txt", "x"}, {"layers/layer/files/NUL.txt", "x"}, {"layers/link", "../../..", true}};
+    for (const Entry& one : hostile) {
+        std::vector<Entry> entries = good;
+        entries.push_back(one);
+        make(root / "Bad.luma", entries);
+        r = galaxy::mods::import_mod(root / "Bad.luma", mods);
+        ok &= expect(!r.ok && r.refused && r.skipped == 1u && r.findings.size() == 1u && r.findings[0].error && left().empty(),
+                     ("a .luma holding " + one.name + " is refused whole").c_str());
+        make(root / "Bad.zip", entries);
+        r = galaxy::mods::import_mod(root / "Bad.zip", mods);
+        ok &= expect(!r.ok && r.refused && left().empty(), ("so is a package in a .zip holding " + one.name).c_str());
+    }
+    make(root / "Plain.zip", {{"riivolution/plain.xml", "<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>"}, {"a/big.bin", std::string(70000, 'b')},
+                              {"../up\x01.txt", "x"}, {"a/link", "../../..", true}, {"a/Thumbs.db", "x"}});
+    r = galaxy::mods::import_mod(root / "Plain.zip", mods);
+    ok &= expect(r.ok && r.skipped == 2u && r.skipped_names == std::vector<std::string>{"../up?.txt", "a/link"},
+                 "another archive's are left out and named; what a system leaves behind is not");
+    ok &= expect(galaxy::mods::remove_mod(mods, "Plain", nullptr) && left().empty(), "the plain mod removed");
+
+    // A disk that ran full: the last bytes are missing after the close, of an archive's file, a folder's, a pack's member's.
+    galaxy::mods::detail::g_import_file_closed = cut_short;
+    r = galaxy::mods::import_mod(root / "Plain.zip", mods);
+    ok &= expect(!r.ok && r.message == "CANNOT WRITE: big.bin. IS THE DISK FULL?" && left().empty(), "a file cut short in an archive's import refuses it");
+    write(root / "Folder" / "a" / "big.bin", std::string(70000, 'b'));
+    r = galaxy::mods::import_mod(root / "Folder", mods);
+    ok &= expect(!r.ok && r.message == "CANNOT WRITE: big.bin. IS THE DISK FULL?" && left().empty(), "and in a folder's");
+    const galaxy::mods::PackCheck passes = [](const fs::path&, galaxy::mods::PackFacts& facts, ImportResult& result) {
+        facts.id = "a-pack";
+        facts.version = "1.0.0";
+        facts.members = {{"whole", "1.0.0", "mods/whole.luma", true, true, "", ""}};
+        result.checked = true;
+        return true;
+    };
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    make(root / "Pack.lumas", {{"pack.json", "{}"}, {"mods/whole.luma", read(root / "Whole.luma")}});
+    r = galaxy::mods::import_pack(root / "Pack.lumas", mods, passes);
+    const fs::path pack = galaxy::mods::packs_folder(mods) / "a-pack";
+    ok &= expect(!r.ok && r.message == "CANNOT WRITE: big.bin. IS THE DISK FULL?" && !fs::exists(pack), "and in a pack's member");
+    galaxy::mods::detail::g_import_file_closed = nullptr;
+    r = galaxy::mods::import_pack(root / "Pack.lumas", mods, passes);
+    ok &= expect(r.ok && fs::file_size(pack / "members" / "whole" / "layers" / "layer" / "files" / "big.bin", ec) == 70000u, "whole, the pack is placed");
+    fs::remove_all(pack, ec);
+    std::vector<Entry> bad = good;
+    bad.push_back(hostile.back());
+    make(root / "Bad.luma", bad);
+    make(root / "Pack.lumas", {{"pack.json", "{}"}, {"mods/whole.luma", read(root / "Bad.luma")}});
+    r = galaxy::mods::import_pack(root / "Pack.lumas", mods, passes);
+    ok &= expect(!r.ok && r.refused && r.findings.size() == 1u && r.findings[0].file == "mods/whole.luma" && !fs::exists(pack),
+                 "a member holding an entry no mod may have refuses its pack");
     fs::remove_all(root, ec);
     return ok;
 }
@@ -1600,6 +1768,24 @@ bool hostile_archives(const fs::path& corpus) {
         ok &= expect(galaxy::mods::remove_mod(root / "mods", r.id, nullptr), "the two-case mod removed");
     }
     refused("m143-zip-cut/Cut.zip", "CANNOT READ: big.arc");
+    // The same archives named .luma are refused whole, the one that holds good files too (M-7): those that do not unpack with
+    // the same words (in the game the check names what is wrong first), the one with entries no mod may have by its findings.
+    struct Named {
+        const char* file;
+        const char* words;
+        bool by_finding;
+    };
+    for (const Named& c : {Named{"m143-zip-ratio/Ratio", "THE ARCHIVE UNPACKS TO TOO MUCH DATA", false},
+                           Named{"m143-zip-twice/Twice", "TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM", false},
+                           Named{"m143-zip-cut/Cut", "CANNOT READ: big.arc", false}, Named{"m143-zip-case/Case", "", false},
+                           Named{"m143-zip-escape/Escape", "NOT IMPORTED", true}}) {
+        const fs::path named = root / (fs::path(c.file).filename().string() + ".luma");
+        ok &= expect(fs::copy_file(corpus / (std::string(c.file) + ".zip"), named, fs::copy_options::overwrite_existing, ec), "an archive named .luma");
+        const galaxy::mods::ImportResult r = galaxy::mods::import_mod(named, root / "mods");
+        const bool said = r.message.rfind(c.words, 0) == 0 && !r.message.empty() && r.refused == c.by_finding && r.findings.empty() != c.by_finding;
+        ok &= expect(!r.ok && (said || *c.words == '\0'), (std::string(c.file) + " named .luma is refused (said \"" + r.message + "\")").c_str());
+        fs::remove(named, ec);
+    }
     std::vector<std::string> left;
     for (const auto& entry : fs::directory_iterator(root / "mods", ec)) left.push_back(entry.path().filename().string());
     ok &= expect(left.empty(), "nothing of a refused archive is left in the mods folder");
@@ -1860,11 +2046,15 @@ bool pack_import() {
     }
 
     // Reset Pack Defaults: the player's choices for the members go, the answers stay; each member follows the pack.
-    std::vector<galaxy::mods::ModInfo> answered = chosen;
-    for (galaxy::mods::ModInfo& mod : answered) {
+    galaxy::mods::ModSettings answered = settings_now();
+    answered.list = chosen;
+    for (galaxy::mods::ModInfo& mod : answered.list) {
         if (mod.id == "test-pack+pack-beta") mod.install_ask_never = true;
     }
-    ok &= expect(galaxy::mods::reset_pack_choices(answered, "test-pack"), "the pack's choices reset");
+    const std::string before_reset = whole_file(root / "mods.ini");
+    galaxy::mods::reset_pack(answered, "test-pack");
+    ok &= expect(whole_file(root / "mods.ini") == before_reset, "a reset is a change of the draft: no file is written by it");
+    ok &= expect(write_settings(answered), "the pack's choices reset");
     const std::vector<galaxy::mods::ModInfo> reset = galaxy::mods::scan_mods();
     const auto reset_member = [&reset](const char* key) {
         const auto it = std::find_if(reset.begin(), reset.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
@@ -1878,9 +2068,17 @@ bool pack_import() {
 
     // Copy Vanilla Save Here: asked once, taken once by the start that plays the pack's saves.
     ok &= expect(!galaxy::mods::main_save_copy_requested("test-pack"), "no copy asked at first");
-    ok &= expect(galaxy::mods::request_main_save_copy("test-pack") && galaxy::mods::main_save_copy_requested("test-pack"),
-                 "the copy asked");
-    ok &= expect(!galaxy::mods::request_main_save_copy("../outside"), "a pack id that is no folder name is refused");
+    galaxy::mods::ModSettings copies = settings_now();
+    copies.save_copies.insert("test-pack");
+    ok &= expect(!galaxy::mods::main_save_copy_requested("test-pack"), "asked in the draft only: the start would take none");
+    ok &= expect(write_settings(copies) && galaxy::mods::main_save_copy_requested("test-pack"), "the copy asked");
+    ok &= expect(settings_now().save_copies == copies.save_copies, "and read back");
+    copies.save_copies.clear();
+    ok &= expect(write_settings(copies) && !galaxy::mods::main_save_copy_requested("test-pack"), "the copy taken back");
+    copies.save_copies = {"test-pack"};
+    ok &= expect(write_settings(copies) && galaxy::mods::main_save_copy_requested("test-pack"), "and asked again");
+    copies.save_copies.insert("../outside");
+    ok &= expect(!write_settings(copies), "a pack id that is no folder name is refused");
     ok &= expect(galaxy::mods::take_main_save_copy(plan.save_folder), "the start takes the copy");
     ok &= expect(!galaxy::mods::take_main_save_copy(plan.save_folder) && !galaxy::mods::main_save_copy_requested("test-pack"),
                  "taken once");
@@ -1935,11 +2133,17 @@ bool mod_profiles_test() {
     const fs::path root = galaxy::test_temp_path("nebula_mods_profiles");
     std::error_code ec;
     fs::remove_all(root, ec);
-    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    // Alpha has code and asks for a permission: the player answered both.
+    write(root / "mods" / "alpha" / "luma.json",
+          R"({"format":"1.0","id":"alpha","name":"Alpha","version":"1.0.0","game":{"id":"RMG"},"layers":[{"name":"layer"}],"code":{"platforms":[")" +
+              std::string(galaxy::luma::plugin_target()) +
+              R"("]},"permissions":[{"name":"net.internet","why":"Uploads times.","hosts":["api.example.org"]}]})");
+    write(root / "mods" / "alpha" / fs::path(galaxy::luma::code_entry(galaxy::luma::plugin_target())), "code");
+    write(root / "mods" / "alpha" / "layer" / "files" / "a.txt", "a");
     write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
     write(root / "mods" / "Gamma" / "StageData" / "GammaGalaxy" / "GammaGalaxyScenario.arc", "c");
-    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\ncode_ok=token-a\n[Beta]\nenabled=1\norder=2\ntext=game\n"
-                             "[Gamma]\nenabled=0\norder=3\npermission.net.internet=yes digest\n");
+    write(root / "mods.ini", "[alpha]\nenabled=1\norder=1\n[Beta]\nenabled=1\norder=2\ntext=game\n"
+                             "[Gamma]\nenabled=0\norder=3\n");
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     const auto read_file = [](const fs::path& file) {
         std::ifstream in(file, std::ios::binary);
@@ -1953,12 +2157,25 @@ bool mod_profiles_test() {
         return ids;
     };
     std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    const auto alpha = std::find_if(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "alpha"; });
+    ok &= expect(alpha != mods.end() && !alpha->code_token.empty(), "a mod with code");
+    if (alpha == mods.end()) return false;
+    galaxy::mods::record_code_answer(*alpha, true);
+    galaxy::mods::record_answer(*alpha, "net.internet", true);
+    ok &= expect(galaxy::mods::save_mod_settings(mods), "its answers saved");
+    const std::string code_answer = "code_ok=" + alpha->code_token + "\n";
+    const std::string net_answer = "permission.net.internet=yes " + galaxy::mods::permission_digest({"net.internet", "", {"api.example.org"}}) + "\n";
+    const auto keeps_answers = [&](const std::string& ini) {
+        return ini.find(code_answer) != std::string::npos && ini.find(net_answer) != std::string::npos;
+    };
+    ok &= expect(keeps_answers(read_file(root / "mods.ini")), "both are in mods.ini");
+    mods = galaxy::mods::scan_mods();
     ok &= expect(galaxy::mods::mod_profiles().empty() && !galaxy::mods::matching_mod_profile(mods), "no profile at first");
     const unsigned first = galaxy::mods::save_mod_profile(mods);
     ok &= expect(first == 1u && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
                  "the list saved as profile 1, which it now matches");
     const std::string text = read_file(root / "mods" / ".profiles" / "1.ini");
-    ok &= expect(text.find("[Alpha]") != std::string::npos && text.find("[Beta]") != std::string::npos &&
+    ok &= expect(text.find("[alpha]") != std::string::npos && text.find("[Beta]") != std::string::npos &&
                      text.find("text=game") != std::string::npos && text.find("[Gamma]") == std::string::npos &&
                      text.find("code_ok") == std::string::npos && text.find("permission.") == std::string::npos,
                  "a profile holds the mods on and their choices, no answers");
@@ -1974,28 +2191,38 @@ bool mod_profiles_test() {
         const std::vector<galaxy::mods::ModInfo> seen = galaxy::mods::scan_mods();
         ok &= expect(ids_on(seen).find("Delta") != std::string::npos, "a .luma with no line in mods.ini is on");
     }
-    ok &= expect(galaxy::mods::keep_own_list(mods) && galaxy::mods::apply_mod_profile(galaxy::mods::kVanilla), "Vanilla applied");
+    {
+        galaxy::mods::ModSettings next = settings_now();
+        const std::string before = whole_file(root / "mods.ini");
+        ok &= expect(galaxy::mods::take_profile(next, galaxy::mods::kVanilla) &&
+                         galaxy::mods::profile_of(next) == std::optional<unsigned>(galaxy::mods::kVanilla) && !next.own_list.empty(),
+                     "Vanilla taken in the draft, the own list kept with it");
+        ok &= expect(whole_file(root / "mods.ini") == before && galaxy::mods::mod_profiles() == std::vector<unsigned>{1u},
+                     "no file is written by it");
+        ok &= expect(galaxy::mods::take_profile(next, galaxy::mods::kOwnList) &&
+                         galaxy::mods::mod_settings_text(next.list).find("[alpha]\nenabled=1") != std::string::npos,
+                     "and the own list is there to go back to before anything was applied");
+        ok &= expect(galaxy::mods::take_profile(next, galaxy::mods::kVanilla) && write_settings(next), "Vanilla applied");
+    }
     mods = galaxy::mods::scan_mods();
     const std::string vanilla_ini = read_file(root / "mods.ini");
     ok &= expect(ids_on(mods).empty() && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(galaxy::mods::kVanilla),
                  "Vanilla: every mod off");
-    ok &= expect(vanilla_ini.find("code_ok=token-a") != std::string::npos &&
-                     vanilla_ini.find("permission.net.internet=yes digest") != std::string::npos &&
-                     vanilla_ini.find("text=game") != std::string::npos,
+    ok &= expect(keeps_answers(vanilla_ini) && vanilla_ini.find("text=game") != std::string::npos,
                  "Vanilla keeps the answers and the choices");
     ok &= expect(galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u}, "the own list kept as profile 0");
     // A profile of Gamma alone, then profile 1 again: its mods on in its order, the rest off.
     for (galaxy::mods::ModInfo& mod : mods) mod.enabled = mod.id == "Gamma";
     ok &= expect(galaxy::mods::save_mod_profile(mods) == 2u, "a second profile");
-    ok &= expect(galaxy::mods::apply_mod_profile(1u), "profile 1 applied");
+    ok &= expect(take_and_write(1u), "profile 1 applied");
     mods = galaxy::mods::scan_mods();
-    ok &= expect(ids_on(mods) == "Alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+    ok &= expect(ids_on(mods) == "alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
                  "profile 1's mods on in its order");
     const std::string applied = read_file(root / "mods.ini");
-    ok &= expect(applied.find("code_ok=token-a") != std::string::npos && applied.find("permission.net.internet=yes digest") != std::string::npos,
+    ok &= expect(keeps_answers(applied),
                  "applying a profile keeps every answer");
-    ok &= expect(galaxy::mods::apply_mod_profile(2u) && ids_on(galaxy::mods::scan_mods()) == "Gamma ", "profile 2: Gamma alone");
-    ok &= expect(!galaxy::mods::apply_mod_profile(9u), "a profile that is not there changes nothing");
+    ok &= expect(take_and_write(2u) && ids_on(galaxy::mods::scan_mods()) == "Gamma ", "profile 2: Gamma alone");
+    ok &= expect(!take_and_write(9u), "a profile that is not there changes nothing");
     ok &= expect(ids_on(galaxy::mods::scan_mods()) == "Gamma ", "still Gamma alone");
     ok &= expect(galaxy::mods::delete_mod_profile(2u) && galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u},
                  "a profile deleted");
@@ -2104,7 +2331,7 @@ int main(int argc, char** argv) {
     test_texture_categories();
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
-                            luma_rules(), luma_import(), text_options(), crash_record_text(),
+                            luma_rules(), luma_import(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
                             profile_with_a_shipped_library()};

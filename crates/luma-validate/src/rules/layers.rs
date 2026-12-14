@@ -22,9 +22,6 @@ pub const WHERE: [(&str, &str); 11] = [
     (".mp4", "Where.Movie"),
 ];
 
-/// The most of a model file read to find the files it names.
-const MAX_MODEL: u64 = 1 << 30;
-
 /// The files (paths under the layer's `files/`, as spelled) that a `.gltf` or `.glb` of the layer names by a buffer's or
 /// an image's `uri`, read by `crate::uri::model_uri` as the cook (gltf.rs read_uri) reads it: a file beside the model.
 /// The cook refuses the others by name.
@@ -44,13 +41,27 @@ fn model_parts(ctx: &mut Ctx, layer: &str) -> BTreeSet<String> {
         .collect();
     let mut parts = BTreeSet::new();
     for (index, path) in models {
-        // A model that cannot be read is the container's finding (L105, L106) or the cook's (L804).
-        let Ok(bytes) = ctx.m.read(index, MAX_MODEL) else { continue };
-        let json = if path.to_ascii_lowercase().ends_with(".glb") { glb_json(&bytes) } else { Some(&bytes[..]) };
-        let Some(Ok(root)) = json.map(crate::json::parse) else { continue };
+        // Each model is read alone and dropped: its own budget.
+        let _model = crate::budget::scope(crate::budget::MOD_FILE);
+        // A model that cannot be read is the container's finding (L105, L106), this check's budget's (L808) or the
+        // cook's (L804). Of a binary one only the JSON chunk at its start is read.
+        let parsed = if path.to_ascii_lowercase().ends_with(".glb") {
+            glb_json(ctx, index).map(|json| crate::json::parse_charged(&json))
+        } else {
+            ctx.m.get(index, super::container::MAX_MODEL).ok().map(|json| crate::json::parse_charged(&json))
+        };
+        let root = match parsed {
+            Some(Ok(root)) => root,
+            Some(Err(e)) if e.what == "Json.TooMuch" => {
+                let name = format!("{prefix}{path}");
+                ctx.over(&name, Some(e.pos), None, crate::budget::Over { resource: crate::budget::Resource::Bytes, limit: crate::budget::MOD_FILE.bytes });
+                continue;
+            }
+            _ => continue,
+        };
         let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
         for list in ["buffers", "images"] {
-            for item in root.get(list).map(|l| l.items().to_vec()).unwrap_or_default() {
+            for item in root.get(list).map(|l| l.items()).unwrap_or_default() {
                 let Some(uri) = item.get("uri").and_then(|u| u.as_str()) else { continue };
                 if let crate::uri::ModelUri::File(file) = crate::uri::model_uri(uri) {
                     parts.insert(if folder.is_empty() { file } else { format!("{folder}/{file}") });
@@ -61,14 +72,39 @@ fn model_parts(ctx: &mut Ctx, layer: &str) -> BTreeSet<String> {
     parts
 }
 
-/// The JSON chunk of a binary glTF (`glTF`, version 2, then a chunk of type `JSON`).
-fn glb_json(bytes: &[u8]) -> Option<&[u8]> {
-    let word = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    if bytes.get(0..4)? != b"glTF" || word(4)? != 2 || word(16)? != 0x4E4F_534A {
+/// The JSON chunk of a binary glTF (`glTF`, version 2, then a chunk of type `JSON`), read from the file's start; its
+/// meshes and pictures are not read.
+fn glb_json(ctx: &mut Ctx, index: usize) -> Option<Vec<u8>> {
+    const HEAD: usize = 20;
+    let word = |b: &[u8], at: usize| b.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let mut head: Vec<u8> = Vec::with_capacity(HEAD);
+    ctx.m
+        .each(index, &mut |chunk| {
+            head.extend_from_slice(&chunk[..chunk.len().min(HEAD - head.len())]);
+            head.len() < HEAD
+        })
+        .ok()?;
+    if head.get(0..4)? != b"glTF" || word(&head, 4)? != 2 || word(&head, 16)? != 0x4E4F_534A {
         return None;
     }
-    let length = usize::try_from(word(12)?).ok()?;
-    bytes.get(20..20usize.checked_add(length)?)
+    let length = usize::try_from(word(&head, 12)?).ok()?;
+    // A chunk longer than its file is no chunk.
+    if (length as u64) > ctx.m.items[index].size {
+        return None;
+    }
+    ctx.m.charge(index, length as u64).ok()?;
+    let (mut skip, mut json) = (HEAD, Vec::new());
+    json.try_reserve_exact(length).ok()?;
+    ctx.m
+        .each(index, &mut |chunk| {
+            let from = skip.min(chunk.len());
+            skip -= from;
+            let rest = &chunk[from..];
+            json.extend_from_slice(&rest[..rest.len().min(length - json.len())]);
+            json.len() < length
+        })
+        .ok()?;
+    (json.len() == length).then_some(json)
 }
 
 /// Source endings a whole file may have instead of the game format's (luma.md 5).
@@ -104,18 +140,17 @@ fn replaced(path: &str) -> String {
     }
 }
 
-/// The shelved ray tracing's tables a layer's `merge/` may hold (lowercase), so that a .luma 1.0 file that carries one
-/// stays valid. The import reads none of them and writes them nowhere (nebula-import overlay.rs run_merges, the note
-/// Cook.RayData).
+/// The earlier ray tracing's tables a layer's `merge/` may hold (lowercase): a mod that carries one stays valid, its rows
+/// read and converted (tables.rs, L316).
 pub const IGNORED_TABLES: [&str; 5] =
     ["nebuladata/rtstages.tsv", "nebuladata/rteffects.tsv", "nebuladata/rtmaterials.tsv", "nebuladata/rtglow.tsv", "nebuladata/rtwater.tsv"];
 
 /// A `merge/<game path>` the import's cook reads (nebula-import overlay.rs run_merges and write_overlay, which take
 /// this as their gate): a table or a message file in its JSON form (`.json`: `<Table>.bcsv.json`, `message.bmg.json`,
-/// `MessageData/messages.json`, a particle file's `.jpc.json`), a particle file (`.jpc`), or one of IGNORED_TABLES.
+/// `MessageData/messages.json`, a particle file's `.jpc.json`), a particle file (`.jpc`), or a table of tables.rs.
 pub fn mergeable(path: &str) -> bool {
     let lower = path.trim_start_matches('/').to_ascii_lowercase();
-    lower.ends_with(".json") || lower.ends_with(".jpc") || IGNORED_TABLES.contains(&lower.as_str())
+    lower.ends_with(".json") || lower.ends_with(".jpc") || crate::tables::kind_of(&lower).is_some()
 }
 
 pub(crate) fn check(ctx: &mut Ctx) {

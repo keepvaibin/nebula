@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "19-settings-step",
-  "about": "A settings step opens the host's Settings on a page; keys move in it (the page opens on the first mod on: down past both mods to Import file, right x6 to Log; space opens it)",
+  "about": "A settings step opens the host's Settings on a page and keys reach it: Log by its button, then Escape back to the list and Escape out of the menu",
   "proves": [
     "harness.self"
   ],
@@ -14,44 +14,39 @@
       "settings": "mods"
     },
     {
-      "at": 140,
-      "key": "down"
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
-      "at": 160,
-      "key": "down"
+      "press": "S.LOG"
     },
     {
-      "at": 180,
-      "key": "right"
-    },
-    {
-      "at": 240,
-      "key": "right"
-    },
-    {
-      "at": 300,
-      "key": "right"
-    },
-    {
-      "at": 360,
-      "key": "right"
-    },
-    {
-      "at": 420,
-      "key": "right"
-    },
-    {
-      "at": 480,
-      "key": "right"
-    },
-    {
-      "at": 540,
-      "key": "space"
+      "wait": {
+        "screen": "mod_log"
+      }
     },
     {
       "at": 600,
       "picture": "log"
+    },
+    {
+      "at": 620,
+      "key": "esc"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "at": 640,
+      "key": "esc"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
     },
     {
       "at": 660,

@@ -12,6 +12,7 @@
 #include <iostream>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -29,7 +30,6 @@
 
 #if defined(__linux__)
 #include <chrono>
-#include <thread>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -564,6 +564,33 @@ int main() {
         passed &= expect(store->folder(store->context, "stagedata/heavensdoorgalaxyscenario", sink, &listed) == -1 &&
                              store->folder(store->context, "nothing", sink, &listed) == -1,
                          "a file and a missing path are no folder");
+    }
+
+    // Two checks at once on one view (M-26): the path one was given is not the other's.
+    {
+        std::vector<std::uint8_t> image = store_of({{"", "", 1, 2, 0, true}, {"First.bcsv", "First.bcsv", 0x1000, 8, 0, false},
+                                                    {"Second.bcsv", "Second.bcsv", 0x1000, 8, 0, false}});
+        image.resize(0x1000);
+        const std::uint8_t table_bytes[8] = {'N', 'T', 'B', 'L', 1, 2, 3, 4};
+        image.insert(image.end(), table_bytes, table_bytes + 8);
+        AssetStore assets;
+        passed &= expect(assets.load(image.data(), image.size()), "the store of two tables loads");
+        galaxy::LumaGameStoreView view(assets);
+        const LumaGameStore* store = view.get();
+        const std::uint8_t* its_table = nullptr;
+        std::uint64_t its_length = 0;
+        const char* first = nullptr;
+        passed &= expect(store->table(store->context, "first.bcsv", &its_table, &its_length, &first) == 1, "one check asks for a table");
+        const char* const given = first;
+        std::string second;
+        std::thread([store, &second] {
+            const std::uint8_t* its_bytes = nullptr;
+            std::uint64_t its_size = 0;
+            const char* at = nullptr;
+            if (store->table(store->context, "second.bcsv", &its_bytes, &its_size, &at) == 1 && at != nullptr) second = at;
+        }).join();
+        passed &= expect(second == "Second.bcsv" && given != nullptr && std::string(given) == "First.bcsv",
+                         "another check's question leaves the first one's answer");
     }
 
     if (!passed) {

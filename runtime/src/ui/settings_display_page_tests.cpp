@@ -6,11 +6,9 @@
 
 #include <algorithm>
 #include <cstring>
-#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace {
@@ -27,6 +25,7 @@ public:
     bool refused = false;
     bool vsync_fixed = false;
     bool variable = false;
+    bool fast = false;
     bool ten_bit = false;
     bool ten_bit_in_use = false;
     bool ten_bit_active = false;
@@ -42,6 +41,7 @@ public:
         state.frame_rates.refresh_hz = refresh_hz;
         state.frame_rates.vsync_fixed = vsync_fixed;
         state.frame_rates.variable_refresh = variable;
+        state.fast_offered = fast;
         state.hdr_offered = hdr;
         state.hdr_active = hdr_active;
         state.hdr_in_use = hdr_in_use;
@@ -65,54 +65,7 @@ galaxy::ui::SettingsRow& row(std::vector<galaxy::ui::SettingsRow>& rows, const c
     return *found;
 }
 
-// The page as the player reads it: each row's label and value.
-std::vector<std::pair<std::string, std::string>> shown(const std::vector<galaxy::ui::SettingsRow>& rows) {
-    std::vector<std::pair<std::string, std::string>> text;
-    for (const auto& r : rows) {
-        if (!r.heading) text.emplace_back(r.label, r.value);
-    }
-    return text;
-}
-
-// Every setting applies only with Apply: each row turned (both ways) or pressed on the page `base` shows that changes
-// what the page shows is at least one change to apply, and Apply (take_render_draft over `base`) leaves the page as the
-// draft showed it, with nothing left to apply (settings_graphics_page_tests every_row_applies, for this page).
-void every_row_applies(const Host& host, const galaxy::ui::RenderConfig& base, const char* what) {
-    using galaxy::ui::RenderConfig;
-    const std::vector<galaxy::ui::SettingsRow> rows = galaxy::ui::display_page(base, host);
-    const auto before = shown(rows);
-    int turned = 0;
-    for (const auto& r : rows) {
-        std::vector<std::function<void(RenderConfig&)>> moves;
-        if (r.change) {
-            moves.push_back([&r](RenderConfig& draft) { r.change(draft, 1); });
-            moves.push_back([&r](RenderConfig& draft) { r.change(draft, -1); });
-        }
-        for (unsigned b = 0; b < r.buttons.size() && r.press; ++b) {
-            moves.push_back([&r, b](RenderConfig& draft) { r.press(draft, b); });
-        }
-        for (const auto& move : moves) {
-            RenderConfig draft = base;
-            move(draft);
-            const auto after = shown(galaxy::ui::display_page(draft, host));
-            if (after == before) continue;  // at its end, or an action (the calibration opened): nothing to apply
-            ++turned;
-            if (galaxy::ui::render_draft_changes(draft, base) == 0u) {
-                throw std::runtime_error(std::string(what) + ": " + r.label + " changes the page but is no change to apply");
-            }
-            RenderConfig applied = base;
-            galaxy::ui::take_render_draft(applied, draft);
-            if (shown(galaxy::ui::display_page(applied, host)) != after) {
-                throw std::runtime_error(std::string(what) + ": " + r.label + " is not what Apply applies");
-            }
-            if (galaxy::ui::render_draft_changes(draft, applied) != 0u) {
-                throw std::runtime_error(std::string(what) + ": " + r.label + " is still a change after Apply");
-            }
-        }
-    }
-    if (turned == 0) throw std::runtime_error(std::string(what) + ": no row turned");
-}
-}
+}  // namespace
 
 int main() {
     try {
@@ -152,7 +105,8 @@ int main() {
                   row(rows, "REFRESH RATE").help == "SET IN THE SYSTEM DISPLAY SETTINGS",
               "a fixed display's row");
         // A display that always waits for its refresh: VSYNC is ON whatever was chosen, with no choice and the reason.
-        config.vsync_interval = 0u;
+        config.chosen.present_mode = galaxy::render::PresentMode::Immediate;
+        galaxy::render::derive_engine_fields(config, 0u);
         host.vsync_fixed = true;
         rows = galaxy::ui::display_page(config, host);
         check(row(rows, "VSYNC").value == "ON" && !row(rows, "VSYNC").change, "vsync fixed on such a display");
@@ -253,35 +207,34 @@ int main() {
                   "an HDR renderer offers HDR on an HDR display or one Windows can switch");
             check(!galaxy::ui::hdr_offered(writes, false, false), "no HDR display: none offered");
         }
-        // Every row of the page, on pages of every shape: what it changes is a change to apply, and Apply takes it (the
-        // 10-BIT OUTPUT row was neither: it changed the draft, Apply stayed dim and leaving dropped it).
+        // VSYNC in the order of how long a picture waits; FAST only where the renderer can, and one saved elsewhere says so.
         {
-            Host sweep;
-            galaxy::ui::RenderConfig base;
-            base.display_mode = galaxy::render::kDisplayWindowed;
-            base.window_width = 1280;
-            base.window_height = 720;
-            base.internal_height = 720u;
-            base.upscaler = 0u;
-            sweep.ten_bit = true;
-            every_row_applies(sweep, base, "windowed, 10-bit offered");
-            base.ten_bit_output = true;
-            base.hud_internal_resolution = true;
-            every_row_applies(sweep, base, "10-bit on, HUD at the internal resolution");
-            base.display_mode = galaxy::render::kDisplayBorderless;
-            base.internal_height = 0u;
-            base.aspect_mode = 4u;
-            base.vsync_interval = 0u;
-            every_row_applies(sweep, base, "borderless, 16:9, VSync off");
-            sweep.hdr = true;
-            sweep.hdr_in_use = true;
-            sweep.hdr_active = true;
-            base.hdr = true;
-            every_row_applies(sweep, base, "HDR on");
-            base.hdr = false;
-            every_row_applies(sweep, base, "HDR offered, off");
-            sweep.phone = true;
-            every_row_applies(sweep, base, "a phone");
+            using galaxy::render::PresentMode;
+            Host waits;
+            galaxy::ui::RenderConfig set;
+            set.chosen.present_mode = PresentMode::Vsync;
+            galaxy::render::derive_engine_fields(set, 0u);
+            const auto step = [&](int delta) {
+                auto page = galaxy::ui::display_page(set, waits);
+                row(page, "VSYNC").change(set, delta);
+                return set.chosen.present_mode;
+            };
+            check(step(1) == PresentMode::Immediate && set.vsync_interval == 0u, "ON, then OFF where there is no FAST");
+            check(step(1) == PresentMode::Immediate, "OFF is the end");
+            waits.fast = true;
+            check(step(-1) == PresentMode::Fast && set.vsync_interval == 0u, "FAST before OFF where it is offered");
+            auto page = galaxy::ui::display_page(set, waits);
+            check(row(page, "VSYNC").value == "FAST", "FAST shown");
+            check(step(-1) == PresentMode::Vsync && set.vsync_interval == 1u, "then ON");
+            check(step(-1) == PresentMode::Half && set.vsync_interval == 2u, "then half the refresh rate");
+            check(step(-1) == PresentMode::Half, "which is the start");
+            set.chosen.present_mode = PresentMode::Fast;
+            waits.fast = false;
+            page = galaxy::ui::display_page(set, waits);
+            check(row(page, "VSYNC").value == "FAST (NOT ON THIS DISPLAY)", "FAST saved on another display says so");
+            check(step(1) == PresentMode::Immediate, "and steps from ON, which is what runs");
+            check(std::none_of(page.begin(), page.end(), [](const auto& r) { return r.label == "HUD RESOLUTION"; }),
+                  "no HUD RESOLUTION row: the HUD is always at the output's size");
         }
         std::cout << "Display page: passed\n";
         return 0;

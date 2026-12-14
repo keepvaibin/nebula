@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_consent.h"
 
+#include "galaxy/sha256.h"
+
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -39,6 +41,14 @@ std::string lower_ascii(std::string_view text) {
     return out;
 }
 
+std::vector<std::string> sorted_hosts(const galaxy::luma::Permission& permission) {
+    std::vector<std::string> hosts;
+    hosts.reserve(permission.hosts.size());
+    for (const std::string& host : permission.hosts) hosts.push_back(lower_ascii(host));
+    std::sort(hosts.begin(), hosts.end());
+    return hosts;
+}
+
 // The stored answer for the declaration as it is now: NotAsked when none, or when it was given for another digest.
 Answer answer_of(const ModInfo& mod, const galaxy::luma::Permission& permission, bool* changed) {
     const auto found = mod.permission_answers.find(permission.name);
@@ -46,7 +56,7 @@ Answer answer_of(const ModInfo& mod, const galaxy::luma::Permission& permission,
         if (changed != nullptr) *changed = false;
         return Answer::NotAsked;
     }
-    const bool same = found->second.digest == permission_digest(permission);
+    const bool same = found->second.digest == permission_digest(permission, mod.root_hashes);
     if (changed != nullptr) *changed = !same;
     if (!same) return Answer::NotAsked;
     return found->second.granted ? Answer::Granted : Answer::Declined;
@@ -73,11 +83,25 @@ PermissionFacts facts_of(const ModInfo& mod, const galaxy::luma::Permission& per
 
 }  // namespace
 
-std::string permission_digest(const galaxy::luma::Permission& permission) {
-    std::vector<std::string> hosts;
-    hosts.reserve(permission.hosts.size());
-    for (const std::string& host : permission.hosts) hosts.push_back(lower_ascii(host));
-    std::sort(hosts.begin(), hosts.end());
+std::string permission_digest(const galaxy::luma::Permission& permission, const std::map<std::string, std::string>& roots) {
+    const std::vector<std::string> hosts = sorted_hosts(permission);
+    std::vector<std::string> files = permission.roots;
+    std::sort(files.begin(), files.end());
+    Sha256 hash;
+    hash.part(permission.name);
+    hash.number(hosts.size());
+    for (const std::string& host : hosts) hash.part(host);
+    hash.number(files.size());
+    for (const std::string& file : files) {
+        const auto content = roots.find(file);
+        hash.part(file);
+        hash.part(content != roots.end() ? std::string_view(content->second) : std::string_view());
+    }
+    return hash.hex();
+}
+
+std::string old_permission_digest(const galaxy::luma::Permission& permission) {
+    const std::vector<std::string> hosts = sorted_hosts(permission);
     std::uint64_t hash = kFnvBasis;
     fnv(hash, permission.name);
     for (const std::string& host : hosts) fnv(hash, host);
@@ -132,7 +156,7 @@ bool record_answer(ModInfo& mod, std::string_view permission, bool granted) {
     if (mod.luma != nullptr) {
         for (const galaxy::luma::Permission& declared : mod.luma->permissions) {
             if (declared.name == permission) {
-                mod.permission_answers[declared.name] = {granted, permission_digest(declared)};
+                mod.permission_answers[declared.name] = {granted, permission_digest(declared, mod.root_hashes)};
                 return true;
             }
         }

@@ -122,7 +122,9 @@ def run_harness(proofs, move=True, given=True, dirty=False):
     try:
         g = gate.Gate(args)
         g.dirty = dirty
+        gate.harness_first(g)
         gate.self_checks(g)
+        g.join_first()
     finally:
         gate.scripts = real
     rows = {r["check"]: r for r in g.results}
@@ -399,7 +401,9 @@ def asked_gate(remote, groups=("tools",), here=True, root=None, clock=None, gate
     try:
         g = gate.Gate(args)
         g.dirty = False
+        gate.harness_first(g)
         gate.self_checks(g)
+        g.join_first()
         beside.end(wait=True)
     finally:
         gate.scripts, icarus.POLL_SECONDS = real, poll

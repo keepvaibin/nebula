@@ -109,12 +109,31 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
     if (state.frame_rates.vsync_fixed) {
         rows.push_back({"VSYNC", "ON", nullptr, "THIS DISPLAY ALWAYS WAITS FOR ITS REFRESH"});
     } else {
-        rows.push_back({"VSYNC", render.vsync_interval == 0u ? "OFF" : "ON",
-                        [&host](RenderConfig& draft, int) {
-                            draft.vsync_interval = draft.vsync_interval == 0u ? 1u : 0u;
+        // In the order of how long a picture waits.
+        const auto modes = [](const DisplayPageState& now) {
+            std::vector<PresentMode> offered{PresentMode::Half, PresentMode::Vsync};
+            if (now.fast_offered) offered.push_back(PresentMode::Fast);
+            offered.push_back(PresentMode::Immediate);
+            return offered;
+        };
+        const PresentMode mode = render.chosen.present_mode;
+        const char* value = mode == PresentMode::Half        ? "HALF THE REFRESH RATE"
+                            : mode == PresentMode::Immediate ? "OFF"
+                            : mode == PresentMode::Fast      ? state.fast_offered ? "FAST" : "FAST (NOT ON THIS DISPLAY)"
+                                                             : "ON";
+        rows.push_back({"VSYNC", value,
+                        [&host, modes](RenderConfig& draft, int delta) {
+                            const std::vector<PresentMode> offered = modes(host.query(draft));
+                            const auto at = std::find(offered.begin(), offered.end(), draft.chosen.present_mode);
+                            // One this display does not offer steps from ON, which is what runs.
+                            const std::size_t index = at != offered.end() ? static_cast<std::size_t>(at - offered.begin()) : 1u;
+                            draft.chosen.present_mode =
+                                offered[settings_step(static_cast<unsigned>(index), static_cast<unsigned>(offered.size()), delta)];
+                            derive_engine_fields(draft, auto_upscaler());
                             normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
-                        "WAITS FOR THE DISPLAY: NO TEARING, A LITTLE MORE LATENCY"});
+                        mode == PresentMode::Fast ? "SHOWS THE NEWEST PICTURE AT EACH REFRESH: NO TEARING, THE GAME NEVER WAITS"
+                                                  : "WAITS FOR THE DISPLAY: NO TEARING, A LITTLE MORE LATENCY"});
     }
     // Only on a display that takes HDR: the picture is sent as HDR10, white at the paper white, highlights up to the
     // display's peak. Windows HDR off for it: the game turns it on while HDR is on, and off again (render/os_hdr.h).
@@ -157,25 +176,6 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
                         render.ten_bit_output && waits ? "WAITING: THE DISPLAY OR FRAME GENERATION KEEPS IT AT EIGHT BITS"
                                                        : "TEN BITS A CHANNEL TO THE DISPLAY: SMOOTHER SKIES AND SHADOWS"});
     }
-    rows.push_back({"INTERFACE", {}, nullptr, {}, true});
-    // A temporal upscaler always draws the HUD at the display's. With an exact internal resolution INTERNAL is
-    // hud_internal_resolution (the scene not enlarged before the HUD: one enlarge at present) and DISPLAY its default.
-    const bool fixed = state.temporal_upscaling;
-    const bool exact = render_internal_height(render) != 0u;
-    const bool display = render.hud_output_resolution || fixed || (exact && !render.hud_internal_resolution);
-    std::function<void(RenderConfig&, int)> choose;
-    if (exact) {
-        choose = [](RenderConfig& draft, int) {
-            const bool internal = !draft.hud_output_resolution && draft.hud_internal_resolution;
-            draft.hud_internal_resolution = !internal;
-            draft.hud_output_resolution = false;
-        };
-    } else if (!fixed) {
-        choose = [](RenderConfig& draft, int) { draft.hud_output_resolution = !draft.hud_output_resolution; };
-    }
-    rows.push_back({"HUD RESOLUTION", display ? "DISPLAY" : "INTERNAL", choose,
-                    exact ? "INTERNAL IS FASTER WITH SOFTER TEXT. DISPLAY DRAWS MENUS AND TEXT SHARP AT THE SCREEN RESOLUTION"
-                          : "DISPLAY DRAWS MENUS AND TEXT SHARP AT THE SCREEN RESOLUTION"});
     return rows;
 }
 

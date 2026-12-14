@@ -42,6 +42,11 @@ impl FileBytes {
         let len = file.metadata()?.len();
         Ok(Self { file, len })
     }
+
+    /// When the file was last written, in nanoseconds since 1970; None when the system does not say.
+    pub fn written(&self) -> Option<u128> {
+        self.file.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|t| t.as_nanos())
+    }
 }
 
 impl Bytes for FileBytes {
@@ -339,27 +344,63 @@ pub enum Unpacked {
     OverLimit,
     /// The data is not readable or not valid deflate.
     Broken,
+    /// This device has no room for the bytes asked to be kept.
+    NoRoom,
+    /// The one who took the bytes wanted no more of them.
+    Stopped,
+}
+
+/// The most deflate makes of one packed byte (1032, its longest match from two bits), so the most an entry can come to.
+const DEFLATE_MOST: u64 = 1032;
+
+/// How many bytes an entry can come to: what it states, held to what its packed bytes can make. A few bytes that state
+/// gigabytes are given no room.
+pub fn room_for(entry: &Entry) -> u64 {
+    entry.unpacked.min(entry.packed.saturating_mul(DEFLATE_MOST))
 }
 
 /// Unpacks an entry, streaming, keeping the bytes only when `keep` (up to `limit` bytes, never more). The size and
 /// the CRC are counted over every byte, so a stated size that lies is found without storing anything.
 pub fn unpack(bytes: &mut dyn Bytes, entry: &Entry, keep: bool, limit: u64) -> Unpacked {
+    if !keep {
+        return unpack_each(bytes, entry, limit, &mut |_| true);
+    }
+    let room = room_for(entry).min(limit);
+    let mut kept: Vec<u8> = Vec::new();
+    if usize::try_from(room).map_or(true, |room| kept.try_reserve_exact(room).is_err()) {
+        return Unpacked::NoRoom;
+    }
+    let mut full = false;
+    let result = unpack_each(bytes, entry, limit, &mut |chunk| {
+        if kept.try_reserve(chunk.len()).is_err() {
+            full = true;
+            return false;
+        }
+        kept.extend_from_slice(chunk);
+        true
+    });
+    match result {
+        Unpacked::Done { size, crc_ok, .. } => Unpacked::Done { bytes: Some(kept), size, crc_ok },
+        Unpacked::Stopped if full => Unpacked::NoRoom,
+        other => other,
+    }
+}
+
+/// Unpacks an entry, giving `each` its bytes in order as they come (at most `limit` of them), until it answers false
+/// (`Stopped`). Nothing is held but one chunk.
+pub fn unpack_each(bytes: &mut dyn Bytes, entry: &Entry, limit: u64, each: &mut dyn FnMut(&[u8]) -> bool) -> Unpacked {
     use miniz_oxide::inflate::stream::{inflate, InflateState};
     use miniz_oxide::{DataFormat, MZFlush, MZStatus};
     let (Some(data_at), Some(method)) = (entry.data_at, entry.method) else { return Unpacked::Broken };
     let mut hasher = crc32fast::Hasher::new();
-    let mut kept = Vec::new();
     let mut size = 0u64;
-    let mut emit = |chunk: &[u8], size: &mut u64| -> bool {
+    let mut emit = |chunk: &[u8], size: &mut u64| -> Option<Unpacked> {
         *size += chunk.len() as u64;
         if *size > limit {
-            return false;
+            return Some(Unpacked::OverLimit);
         }
         hasher.update(chunk);
-        if keep {
-            kept.extend_from_slice(chunk);
-        }
-        true
+        (!each(chunk)).then_some(Unpacked::Stopped)
     };
     const CHUNK: u64 = 1 << 16;
     let mut read = 0u64;
@@ -372,8 +413,8 @@ pub fn unpack(bytes: &mut dyn Bytes, entry: &Entry, keep: bool, limit: u64) -> U
                     return Unpacked::Broken;
                 }
                 read += n as u64;
-                if !emit(&input[..n], &mut size) {
-                    return Unpacked::OverLimit;
+                if let Some(end) = emit(&input[..n], &mut size) {
+                    return end;
                 }
             }
         }
@@ -397,8 +438,8 @@ pub fn unpack(bytes: &mut dyn Bytes, entry: &Entry, keep: bool, limit: u64) -> U
                 // stream's own end (StreamEnd) ends it.
                 let result = inflate(&mut state, &pending, &mut output, MZFlush::None);
                 pending.drain(..result.bytes_consumed);
-                if !emit(&output[..result.bytes_written], &mut size) {
-                    return Unpacked::OverLimit;
+                if let Some(end) = emit(&output[..result.bytes_written], &mut size) {
+                    return end;
                 }
                 let progress = result.bytes_consumed > 0 || result.bytes_written > 0;
                 starved = !progress;
@@ -412,7 +453,7 @@ pub fn unpack(bytes: &mut dyn Bytes, entry: &Entry, keep: bool, limit: u64) -> U
         }
     }
     let crc_ok = hasher.finalize() == entry.crc;
-    Unpacked::Done { bytes: keep.then_some(kept), size, crc_ok }
+    Unpacked::Done { bytes: None, size, crc_ok }
 }
 
 #[cfg(test)]

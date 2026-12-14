@@ -9,9 +9,17 @@
 #include <stdexcept>
 
 namespace {
+// A language's column, as a system in France would have it.
+std::string_view column_of(std::string_view language) {
+    for (const galaxy::TextLanguage& own : galaxy::kTextLanguages) {
+        if (language == own.name) return own.column;
+    }
+    return "EuFrench";
+}
 class Host final : public galaxy::ui::GeneralPageHost {
 public:
     bool empty_languages = false;
+    galaxy::GameLanguage saved_language;
     bool focus_offered = false;
     bool discord_offered = true;
     bool saves = false;
@@ -28,8 +36,12 @@ public:
     galaxy::ui::GeneralPageState query(const galaxy::RuntimeSettings& settings) const override {
         galaxy::ui::GeneralPageState state;
         state.auto_icons = galaxy::ButtonIcons::Keyboard;
-        state.display_language = settings.language.empty() ? galaxy::GameLanguage("English") : settings.language;
-        if (!empty_languages) state.languages = {"English", "French", "Portuguese"};
+        state.column = settings.language.empty() ? std::string_view("EuFrench") : column_of(settings.language);
+        state.saved_language = saved_language;
+        state.saved_column = saved_language.empty() ? std::string_view("EuFrench") : column_of(saved_language);
+        state.language_help = "Story and dialogue: English.";
+        state.story_auto = "Auto (English)";
+        if (!empty_languages) state.story_languages = {"English", "French", "Portuguese"};
         state.mii_count = 150;
         state.focus_loss_offered = focus_offered;
         state.discord_offered = discord_offered;
@@ -73,20 +85,67 @@ int main() {
         check(row(rows, "YOUR MIIS").value == "150", "the Mii count alone, past the Wii's 100 (P-306)");
         row(rows, "TEXT SPEED").change(render, 1);
         check(runtime.text_speed == 2, "text speed action");
-        row(rows, "LANGUAGE").change(render, 1);
-        check(runtime.language == "French", "language advances among offered languages");
-        row(rows, "LANGUAGE").change(render, 1);
-        check(runtime.language == "Portuguese", "a language content adds is offered after the game's (P-234)");
-        check(galaxy::ui::game_language_name("Portuguese") == "PORTUGUESE" && galaxy::ui::game_language_name("German") == "DEUTSCH",
-              "an added language shows its name; the game's own their own names");
-        row(rows, "LANGUAGE").change(render, -1);
-        row(rows, "LANGUAGE").change(render, -1);
-        check(runtime.language.empty(), "language restores saved auto");
-        host.empty_languages = true;
-        row(rows, "LANGUAGE").change(render, 1);
-        check(runtime.language.empty(), "empty language snapshot is ignored");
+        {
+            // All 14, each by its own name, whatever the disc has. The row stops at both ends, as every row does.
+            const auto shown_now = [&] {
+                rows = galaxy::ui::general_page(runtime, runtime, host);
+                const auto& language = row(rows, "LANGUAGE");
+                check((language.names & 6u) == 6u && language.help == "Story and dialogue: English.", "the name and the help as they are");
+                return language.value;
+            };
+            check(shown_now() == "Fran\xC3\xA7" "ais (France)", "Auto starts from the system's");
+            for (std::size_t i = 0; i < std::size(galaxy::kTextLanguages); ++i) row(rows, "LANGUAGE").change(render, -1);
+            check(shown_now() == "English (US)" && runtime.language == "EnglishUs", "the first, and no step before it");
+            std::vector<std::string> shown{shown_now()};
+            for (std::size_t i = 1; i < std::size(galaxy::kTextLanguages); ++i) {
+                row(rows, "LANGUAGE").change(render, 1);
+                shown.push_back(shown_now());
+                check(std::count(shown.begin(), shown.end(), shown.back()) == 1, "each language once");
+            }
+            check(shown.size() == 14u, "all 14");
+            check(std::find(shown.begin(), shown.end(), "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4") != shown.end(), "Korean, which no disc here has");
+            row(rows, "LANGUAGE").change(render, 1);
+            check(runtime.language == "TradChinese", "the last, and no step past it");
+            while (!runtime.language.empty() && runtime.language != "EnglishUs") row(rows, "LANGUAGE").change(render, -1);
+            check(runtime.language.empty(), "back on the one Auto plays in: Auto again");
+            row(rows, "LANGUAGE").change(render, 1);
+            check(runtime.language == "FrenchCanada", "one step: the language by its own name");
+            row(rows, "LANGUAGE").change(render, -1);
+            check(runtime.language.empty(), "and back");
+            host.saved_language = runtime.language = "French";
+            row(rows, "LANGUAGE").change(render, 1);
+            row(rows, "LANGUAGE").change(render, -1);
+            check(runtime.language == "French", "a language whose region the system picks comes back as it was saved");
+            host.saved_language.clear();
+            runtime.language.clear();
+        }
+        {
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            check(row(rows, "STORY LANGUAGE").value == "Auto (English)", "the story's language: Auto says which");
+            row(rows, "STORY LANGUAGE").change(render, 1);
+            check(runtime.story_language == "English", "then the languages the data has");
+            row(rows, "STORY LANGUAGE").change(render, 2);
+            check(runtime.story_language == "Portuguese", "a language content adds is offered after the game's (P-234)");
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            check(row(rows, "STORY LANGUAGE").value == "Portugu\xC3\xAAs", "by its own name");
+            row(rows, "STORY LANGUAGE").change(render, 1);
+            check(runtime.story_language == "Portuguese", "the last, and no step past it");
+            row(rows, "STORY LANGUAGE").change(render, -3);
+            check(runtime.story_language.empty(), "and back to Auto");
+            check(galaxy::ui::game_language_name("Portuguese") == "PORTUGUESE" && galaxy::ui::game_language_name("German") == "DEUTSCH",
+                  "an added language shows its name; the game's own their own names");
+            runtime.story_language = "Russian";
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            check(row(rows, "STORY LANGUAGE").value == "Auto (English)", "one this data lacks plays as Auto and says so");
+            host.empty_languages = true;
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            row(rows, "STORY LANGUAGE").change(render, 1);
+            check(runtime.story_language.empty(), "no language known: Auto alone");
+            host.empty_languages = false;
+        }
+        check(!runtime.discord_status && row(rows, "DISCORD STATUS").value == "OFF", "nothing is told to Discord until the player asks");
         row(rows, "DISCORD STATUS").change(render, 1);
-        check(!runtime.discord_status, "status action");
+        check(runtime.discord_status, "status action");
         host.discord_offered = false;
         rows = galaxy::ui::general_page(runtime, runtime, host);
         check(std::none_of(rows.begin(), rows.end(), [](const auto& r) { return r.label == "DISCORD STATUS"; }),

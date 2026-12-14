@@ -6,7 +6,9 @@
 #include "galaxy/luma.h"
 #include "galaxy/mod_consent.h"
 #include "galaxy/mod_import.h"
+#include "galaxy/mod_plugins.h"
 #include "galaxy/mods.h"
+#include "galaxy/sha256.h"
 #include "galaxy/test_temp.h"
 
 #include <archive.h>
@@ -20,6 +22,7 @@
 #include <TargetConditionals.h>
 #endif
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -65,13 +68,36 @@ galaxy::mods::ModInfo* find(std::vector<galaxy::mods::ModInfo>& mods) {
 
 bool digest() {
     bool ok = true;
-    // Independent: FNV-1a 64 over "net.internet\0api.example.org\0b.example.org\0" (Python, consent.md 1.2).
+    const std::map<std::string, std::string> roots = {{"certs/a.pem", "11"}, {"certs/b.pem", "22"}};
+    galaxy::Sha256 abc;
+    abc.update("a", 1u);
+    abc.update("bc", 2u);
+    ok &= expect(abc.hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 of abc (FIPS 180-4)");
+    galaxy::Sha256 million;
+    const std::string piece(977u, 'a');
+    for (std::size_t left = 1000000u; left != 0u; left -= (std::min)(left, piece.size())) million.update(piece.data(), (std::min)(left, piece.size()));
+    ok &= expect(million.hex() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "SHA-256 of a million a (FIPS 180-4)");
+    ok &= expect(galaxy::Sha256().hex() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 of nothing");
+    // Before v2: FNV-1a 64 over "net.internet\0api.example.org\0b.example.org\0" (Python, consent.md 1.2).
     const galaxy::luma::Permission net{"net.internet", "Uploads times.", {"b.example.org", "API.example.org"}};
-    ok &= expect(galaxy::mods::permission_digest(net) == "d84e3483f8dee40f", "digest: lowercased, sorted, 0 after each");
+    ok &= expect(galaxy::mods::old_permission_digest(net) == "d84e3483f8dee40f", "the old digest: lowercased, sorted, 0 after each");
     const galaxy::luma::Permission reworded{"net.internet", "Another reason.", {"api.example.org", "B.EXAMPLE.ORG"}};
-    ok &= expect(galaxy::mods::permission_digest(reworded) == "d84e3483f8dee40f", "digest: why and order and case are not in it");
+    ok &= expect(galaxy::mods::old_permission_digest(reworded) == "d84e3483f8dee40f", "the old digest: why and order and case are not in it");
     const galaxy::luma::Permission native{"native", "", {}};
-    ok &= expect(galaxy::mods::permission_digest(native) == "485e8789e042913e", "digest: a name alone");
+    ok &= expect(galaxy::mods::old_permission_digest(native) == "485e8789e042913e", "the old digest: a name alone");
+    // Independent: hashlib over the lengths (8 bytes, little-endian) and parts.
+    ok &= expect(galaxy::mods::permission_digest(net) == "ae90ae2c3dc1fb979dc30033dd38fd0f957beeaf94410370aa71d868eefae2fd" && galaxy::mods::permission_digest(reworded) == "ae90ae2c3dc1fb979dc30033dd38fd0f957beeaf94410370aa71d868eefae2fd",
+                 "digest: lowercased, sorted; why and order and case are not in it");
+    const galaxy::luma::Permission split{"net.internet", "", {"api.example.orgb.example.org"}};
+    ok &= expect(galaxy::mods::permission_digest(split) != galaxy::mods::permission_digest(net), "digest: one host is not two");
+    galaxy::luma::Permission trusting = net;
+    trusting.roots = {"certs/b.pem", "certs/a.pem"};
+    std::map<std::string, std::string> others = roots;
+    ok &= expect(galaxy::mods::permission_digest(trusting, roots) != galaxy::mods::permission_digest(net, roots), "digest: its certificates are in it");
+    others["certs/b.pem"] = "23";
+    ok &= expect(galaxy::mods::permission_digest(trusting, roots) != galaxy::mods::permission_digest(trusting, others),
+                 "digest: a certificate of the same name and other content is another declaration");
+    ok &= expect(galaxy::mods::old_permission_digest(trusting).size() == 16u, "the old digest with certificates");
     return ok;
 }
 
@@ -231,6 +257,76 @@ bool store() {
 
 }  // namespace
 
+// Answers of a Nebula before v2 (M-6): kept for the files they were given for, stored again in the new form at once, and two
+// libraries that share the old 64-bit hash are told apart.
+bool old_answers() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mod_old_answers");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    // Two contents with one FNV-1a 64 hash, found by search in seconds: what the old identity could not tell apart.
+    write(root / "one" / "a.bin", std::string_view("\xd3\xb1\x88\x1c\x6d\x5f\x3c\x8c", 8u));
+    write(root / "two" / "a.bin", std::string_view("\x54\x09\x3b\x50\x63\x7f\x66\x9c", 8u));
+    ok &= expect(galaxy::mods::old_code_hash(root / "one" / "a.bin") == galaxy::mods::old_code_hash(root / "two" / "a.bin"),
+                 "the two libraries share the old hash");
+    ok &= expect(galaxy::mods::code_hash(root / "one" / "a.bin") != galaxy::mods::code_hash(root / "two" / "a.bin") &&
+                     galaxy::mods::code_hash(root / "one" / "a.bin").size() == 64u,
+                 "two libraries that share the old 64-bit hash are told apart");
+
+    const fs::path folder = root / "mods" / "asker";
+    write(folder / "luma.json", manifest(R"([{"name":"net.internet","why":"x","hosts":["api.example.org"],"roots":["certs/a.pem"]},)"
+                                         R"({"name":"system.links","why":"y"}])"));
+    write(folder / "certs" / "a.pem", "first certificate");
+    write(entry_library(folder), "code");
+    write(folder / "layer" / "files" / "a.txt", "a");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    galaxy::mods::ModInfo* mod = find(mods);
+    if (!expect(mod != nullptr && mod->luma != nullptr && mod->luma->permissions.size() == 2u, "the mod is read")) return false;
+    // The token as it was: FNV-1a 64 over the library's old hash in hex.
+    std::uint64_t h = 14695981039346656037ull;
+    for (const char c : galaxy::mods::old_code_hash(entry_library(folder))) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    char token[17];
+    std::snprintf(token, sizeof(token), "%016llx", static_cast<unsigned long long>(h));
+    const std::string net_old = galaxy::mods::old_permission_digest(mod->luma->permissions[0]);
+    const std::string links_old = galaxy::mods::old_permission_digest(mod->luma->permissions[1]);
+    const std::string before = "; kept\n[asker]\nenabled=1\norder=1\ncode_ok=" + std::string(token) + "\npermission.net.internet=yes " + net_old +
+                               "\npermission.system.links=no " + links_old + "\n[other]\nenabled=1\norder=2\ncode_ok=" + token + "\n";
+    write(root / "mods.ini", before);
+    mods = galaxy::mods::scan_mods();
+    mod = find(mods);
+    ok &= expect(mod != nullptr && mod->code_allowed && !galaxy::mods::consent_needed(*mod) &&
+                     galaxy::mods::granted_permissions(*mod) == std::vector<std::string>{"net.internet"} &&
+                     galaxy::mods::declined_permissions(*mod) == std::vector<std::string>{"system.links"},
+                 "an old answer for the same files holds, nothing is asked");
+    std::string expected = before;
+    const auto put = [&expected](const std::string& from, const std::string& to) { expected.replace(expected.find(from), from.size(), to); };
+    if (mod != nullptr) {
+        put(token, mod->code_token);
+        put(net_old, mod->permission_answers["net.internet"].digest);
+        put(links_old, mod->permission_answers["system.links"].digest);
+    }
+    ok &= expect(read_all(root / "mods.ini") == expected, "it is stored again in the new form, the rest of the file as it was");
+    mods = galaxy::mods::scan_mods();
+    mod = find(mods);
+    ok &= expect(mod != nullptr && mod->code_allowed && !galaxy::mods::consent_needed(*mod), "and read back");
+    // The certificate's content alone changes: asked again.
+    write(folder / "certs" / "a.pem", "another certificate");
+    mods = galaxy::mods::scan_mods();
+    mod = find(mods);
+    ok &= expect(mod != nullptr && mod->code_allowed && galaxy::mods::consent_needed(*mod) && galaxy::mods::granted_permissions(*mod).empty(),
+                 "another certificate under the same name is asked about");
+    // An old answer for other files is no answer, and is left as it was.
+    write(entry_library(folder), "other code");
+    write(root / "mods.ini", before);
+    mods = galaxy::mods::scan_mods();
+    mod = find(mods);
+    ok &= expect(mod != nullptr && !mod->code_allowed && mod->code_changed && read_all(root / "mods.ini").find("code_ok=" + std::string(token)) != std::string::npos,
+                 "an old answer for other libraries is asked again");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 // The mods that come with the game: installed with their code allowed, left alone while the player has that version or
 // a later one, and brought up to date by a later one, its new code allowed too.
 bool shipped() {
@@ -304,7 +400,7 @@ bool shipped() {
 
 int main() {
     // Every test runs, whichever fail.
-    const bool results[] = {digest(), facts(), store(), shipped()};
+    const bool results[] = {digest(), facts(), store(), old_answers(), shipped()};
     bool ok = true;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mod consent tests passed" : "mod consent tests FAILED") << '\n';

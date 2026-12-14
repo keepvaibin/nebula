@@ -192,6 +192,11 @@ pub fn spent() -> Budget {
     CURRENT.with(Cell::get)
 }
 
+/// The bytes of this thread's budget spent so far.
+pub fn spent_bytes() -> u64 {
+    spent().bytes
+}
+
 /// `*` any run of bytes, `?` one byte, every other byte itself: the one match of a patch selector's `glob`, for the
 /// validator and the cook alike (M-167). It loops, never recursing, and comes back to the last `*` only, so a pattern of
 /// p bytes against a word of w takes at most p × w comparisons, each a step of this thread's budget.

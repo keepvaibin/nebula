@@ -1,0 +1,240 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Rules of the repository that need only its files: seconds, before every push (the gate's repo/code runs them too).
+
+    python -X utf8 -I tools/verify/tier0_rules.py [TREE]
+
+Each rule prints its findings as `rule: file:line: what`; exit 1 when there is one.
+
+  removed-names   A part that was taken out stays out: its names appear nowhere in runtime, native, localization and tools but in
+                  the lines of ALLOWED (what reads old files, and what checks that). OWED names places whose owner still has to
+                  take the word out; each is printed, and an entry that no longer holds the word is itself a finding.
+  notices         Every license file under third_party/ is named in THIRD-PARTY-NOTICES.md, and every one it names exists. Every
+                  source the build downloads (FetchContent_Declare, the pinned download lists) is named there by its address's
+                  project. Every font file and font pak in the tree has its own section and its license beside it.
+  validator-doc   The document of the validator's rules says each rule and reason as the validator does, and the kept report's
+                  form is the one its description names (tools/verify/validator_doc.py; with --write it mends the document).
+  text-fonts      Every character of the text table's 14 languages has a glyph in the font that draws its language
+                  (tools/nebula_text_fonts.py --check, which needs Python alone).
+"""
+import importlib.util
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+NOTICES = "THIRD-PARTY-NOTICES.md"
+
+# ---- removed-names ----
+
+# The denoiser library whose licence cannot go with Nebula's. Word and prefix forms (nrd_pack, kRtDenoiserNrd, NrdPacking).
+REMOVED = re.compile(r"(?<![A-Za-z])(?:nrd|NRD|Nrd)(?![a-z])|(?<=[a-z])Nrd(?![a-z])")
+REMOVED_PLACES = ("runtime", "native", "localization", "tools", "crates", "platform")
+TEXT = {".h", ".hpp", ".inc", ".cpp", ".c", ".mm", ".m", ".hlsl", ".hlsli", ".metal", ".tsv", ".py", ".ps1", ".sh", ".cmake", ".txt", ".json",
+        ".rs", ".kt", ".java", ".md"}
+# (file, text the line holds): the lines that may name it.
+ALLOWED = (
+    ("runtime/src/render/render_config.cpp", "Alias{\"nrd\", 0u}"),
+    ("runtime/src/render/render_config_tests.cpp", "old_choice"),
+    # The denoiser's own test, which refuses the name in its sources.
+    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "(camel case: kDenoiseNrd), and before"),
+    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "/runtime/shaders/rt/rt_nrd_pack.hlsl\").empty()"),
+    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "names_retired_tier(\""),
+    ("runtime/src/render/render_config_tests.cpp", "ray_tracing_denoiser=nrd"),
+    ("runtime/src/ui/settings_transaction_tests.cpp", "ray_tracing_denoiser=nrd"),
+)
+ALLOWED_FILES = ("tools/verify/tier0_rules.py", "tools/gate/tests/tier0_rules_test.py")
+# (file or folder/, whose it is): still to be taken out by its owner.
+OWED = (
+    ("tools/rt_verify/", "goes whole once its measures are in the gate's judges"),
+    ("native/petari/src/Game/System/NebulaTextTable.inc", "written by tools/nebula_text.py from localization/NebulaText.tsv"),
+)
+
+
+def tracked(tree, places=()):
+    """The files of the tree: git's list when it answers, else a walk (a scratch tree of the tests)."""
+    tree = pathlib.Path(tree)
+    try:
+        r = subprocess.run(["git", "-C", str(tree), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *places],
+                           capture_output=True, timeout=60)
+        if r.returncode == 0 and r.stdout:
+            names = sorted(set(r.stdout.decode("utf-8", "replace").split("\0")) - {""})
+            return [n for n in names if (tree / n).is_file()]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    out = []
+    for place in places or (".",):
+        base = tree / place
+        for folder, folders, files in os.walk(base):
+            folders[:] = [f for f in folders if f not in (".git", "node_modules", "target", "build", "__pycache__")]
+            for name in files:
+                out.append((pathlib.Path(folder) / name).relative_to(tree).as_posix())
+    return sorted(out)
+
+
+def removed_names(tree, say=print):
+    found, owed = [], {place: 0 for place, _ in OWED}
+    for name in tracked(tree, REMOVED_PLACES):
+        if pathlib.PurePosixPath(name).suffix not in TEXT or name in ALLOWED_FILES or name.startswith("third_party/"):
+            continue
+        text = (pathlib.Path(tree) / name).read_bytes()
+        if b"nrd" not in text.lower():
+            continue
+        for number, line in enumerate(text.decode("utf-8", "replace").splitlines(), 1):
+            if not REMOVED.search(line):
+                continue
+            place = next((p for p, _ in OWED if name == p or (p.endswith("/") and name.startswith(p))), None)
+            if place is not None:
+                owed[place] += 1
+            elif not any(name == f and part in line for f, part in ALLOWED):
+                found.append("removed-names: %s:%d: names the removed denoiser: %s" % (name, number, line.strip()[:80]))
+    for place, why in OWED:
+        if owed[place]:
+            say("owed: %s: %d line(s) name the removed denoiser (%s)" % (place, owed[place], why))
+        elif (pathlib.Path(tree) / NOTICES).is_file():
+            found.append("removed-names: %s: no longer names it; take its line out of OWED (tools/verify/tier0_rules.py)" % place)
+    return found
+
+
+# ---- notices ----
+
+LICENSE_NAME = re.compile(r"^(?:LICEN[CS]E|COPYING)(?:[._-].*)?$", re.I)
+# License files that are another's beside the one named: a library's own copies of its parts' terms, named through it.
+INNER = re.compile(r"^third_party/(?:boringssl|dav1d|archive)/.+/.+/")
+FONT = re.compile(r"\.(?:ttf|otf|ttc|woff2?)$", re.I)
+FETCHED = re.compile(r"(?:URL|GIT_REPOSITORY)\s+\"?(https://[^\s\")]+)")
+NAMED_LICENSE = re.compile(r"`(third_party/[^`\s]+)`")
+
+
+def project(url):
+    """What of an address names its project: github.com/<owner>/<project>, a package's name on nuget, else the host."""
+    parts = url.split("/")
+    if "github.com" in parts[2] and len(parts) > 4:
+        return parts[4].removesuffix(".git")
+    if "nuget" in parts[2]:
+        return next((p for p in parts[3:] if "." in p), parts[2])
+    return parts[2]
+
+
+# A project the notices call by another name than its address does.
+OWN_FONTS = ("tests/mods/",)  # drawn for the mod tests (GlTitle: 13 letters, no maker's name in the file)
+# A font whose owner still has to settle its licence or take it out; printed, and a finding when it is gone.
+OWED_FONTS = (("website/public/fonts/Delfino", "the website: no licence for it in the tree"),)
+CALLED = {"microsoft.direct3d.d3d12": "DirectX 12 Agility SDK", "FidelityFX-SDK": "FidelityFX SDK"}
+
+
+def notices(tree, say=print):
+    tree = pathlib.Path(tree)
+    path = tree / NOTICES
+    if not path.is_file():
+        return ["notices: %s is missing" % NOTICES]
+    text = path.read_text(encoding="utf-8")
+    plain = text.lower()
+    found = []
+    files = tracked(tree, ("third_party",))
+    for name in files:
+        if LICENSE_NAME.match(name.rsplit("/", 1)[-1]) and not INNER.match(name) and name not in text:
+            found.append("notices: %s: no section of %s names this license file" % (name, NOTICES))
+    present = set(files)
+    for name in sorted(set(NAMED_LICENSE.findall(text))):
+        if LICENSE_NAME.match(name.rsplit("/", 1)[-1]) and name not in present:
+            found.append("notices: %s names %s, which is not in the tree" % (NOTICES, name))
+    for name in ["CMakeLists.txt", *[n for n in tracked(tree, ("cmake", "native/CMakeLists.txt")) if n.endswith((".cmake", ".txt"))]]:
+        if not (tree / name).is_file():
+            continue
+        for number, line in enumerate((tree / name).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for url in FETCHED.findall(line.split("#", 1)[0]):
+                what = project(url)
+                if CALLED.get(what, what).lower() not in plain:
+                    found.append("notices: %s:%d: the build fetches %s, which %s does not name" % (name, number, what, NOTICES))
+    vendor = tree / "runtime/src/vendor_download.cpp"
+    if vendor.is_file():
+        for owner, what in re.findall(r'L"/([\w.-]+)/([\w.-]+)/releases/download/', vendor.read_text(encoding="utf-8")):
+            if ("github.com/%s/%s" % (owner, what)).lower() not in plain:
+                found.append("notices: runtime/src/vendor_download.cpp: downloads %s/%s, which %s does not name" % (owner, what, NOTICES))
+    owed = set()
+    for name in tracked(tree):
+        if not (FONT.search(name) or name.endswith("fonts.pak")) or name.startswith(OWN_FONTS):
+            continue
+        place = next((p for p, _ in OWED_FONTS if name.startswith(p)), None)
+        if place is not None:
+            owed.add(place)
+            continue
+        folder = name.rsplit("/", 1)[0] if "/" in name else ""
+        beside = [n for n in os.listdir(tree / folder) if re.match(r"^(?:OFL|LICEN[CS]E|COPYING)", n, re.I)]
+        if not beside:
+            found.append("notices: %s: a font without its license file beside it" % name)
+        if folder not in text and name not in text:
+            found.append("notices: %s: a font %s does not name" % (name, NOTICES))
+    for place, why in OWED_FONTS:
+        if place in owed:
+            say("owed: %s*: a font %s does not name (%s)" % (place, NOTICES, why))
+        elif (tree / "website").is_dir():
+            found.append("notices: %s*: no such font any more; take its line out of OWED_FONTS (tools/verify/tier0_rules.py)" % place)
+    return found
+
+
+# ---- validator-doc ----
+
+# Why the document may differ for now; empty once it has been mended.
+OWED_DOC = "the documents: run tools/verify/validator_doc.py --write"
+
+
+def validator_doc(tree, say=print):
+    tree = pathlib.Path(tree)
+    spec = importlib.util.spec_from_file_location("validator_doc", pathlib.Path(__file__).resolve().parent / "validator_doc.py")
+    doc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doc)
+    if not all((tree / name).is_file() for name in (doc.DOC, doc.TEXTS, doc.RULES, doc.SAVED)):
+        return ["validator-doc: %s: not there to check" % name for name in (doc.DOC, doc.TEXTS, doc.RULES, doc.SAVED) if not (tree / name).is_file()]
+    wrong = doc.differences(tree)
+    rows = [line for line in wrong if line[0] != doc.FORM_ROW]
+    found = ["validator-doc: %s" % what for key, what in wrong if key == doc.FORM_ROW]
+    if OWED_DOC and rows:
+        say("owed: %s: %d row(s) differ from the validator's (%s)" % (doc.DOC, len(rows), OWED_DOC))
+    elif OWED_DOC:
+        found.append("validator-doc: %s: says what the validator says; empty OWED_DOC (tools/verify/tier0_rules.py)" % doc.DOC)
+    else:
+        found += ["validator-doc: %s: %s: %s" % (doc.DOC, key, what) for key, what in rows]
+    return found
+
+
+# ---- text-fonts ----
+
+TEXT_FONTS = "assets/fonts/nebula-text"
+TEXT_FONTS_TOOL = "tools/nebula_text_fonts.py"
+
+
+def text_fonts(tree, say=print):
+    tree = pathlib.Path(tree)
+    fonts, tool = (tree / TEXT_FONTS).is_dir(), (tree / TEXT_FONTS_TOOL).is_file()
+    if not fonts and not tool:
+        say("owed: %s and %s: the fonts of the 14 languages are not in this tree yet" % (TEXT_FONTS, TEXT_FONTS_TOOL))
+        return []
+    if not (fonts and tool):
+        return ["text-fonts: %s: not there, though %s is" % ((TEXT_FONTS, TEXT_FONTS_TOOL) if tool else (TEXT_FONTS_TOOL, TEXT_FONTS))]
+    r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree / TEXT_FONTS_TOOL), "--check"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=120)
+    if r.returncode == 0:
+        return []
+    lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
+    return ["text-fonts: %s: %s" % (TEXT_FONTS, line) for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
+
+
+RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts}
+
+
+def main(argv):
+    tree = pathlib.Path(argv[1]) if len(argv) > 1 else ROOT
+    found = []
+    for rule in RULES.values():
+        found += rule(tree)
+    for line in found:
+        print(line)
+    print("tier0_rules: %s" % ("%d finding(s)" % len(found) if found else "every rule holds (%s)" % ", ".join(RULES)))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

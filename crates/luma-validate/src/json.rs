@@ -114,6 +114,17 @@ impl Value {
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Value, Error> {
+    parse_as(bytes, false)
+}
+
+/// As `parse`, with what the values take in memory charged to this thread's budget (budget.rs): a mod's own file, whose
+/// few bytes a value (`0,`) would otherwise take some thirty times their length unseen. Past it the text is
+/// `Json.TooMuch`.
+pub(crate) fn parse_charged(bytes: &[u8]) -> Result<Value, Error> {
+    parse_as(bytes, true)
+}
+
+fn parse_as(bytes: &[u8], charged: bool) -> Result<Value, Error> {
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(e) => {
@@ -124,13 +135,14 @@ pub fn parse(bytes: &[u8]) -> Result<Value, Error> {
     if text.starts_with('\u{feff}') {
         return Err(Error { pos: Pos { line: 1, column: 1 }, what: "Json.Bom", detail: String::new() });
     }
-    let mut p = Parser { chars: text.char_indices().peekable(), text, line: 1, column: 1 };
+    let mut p = Parser { chars: text.char_indices().peekable(), line: 1, column: 1, charged, taken: 0 };
     p.skip_space()?;
     let value = p.value(0)?;
     p.skip_space()?;
     if let Some(c) = p.peek() {
         return Err(p.error_here("Json.AfterEnd", c.to_string()));
     }
+    p.settle()?;
     Ok(value)
 }
 
@@ -144,11 +156,17 @@ fn position_of(bytes: &[u8], offset: usize) -> Pos {
 
 struct Parser<'a> {
     chars: std::iter::Peekable<std::str::CharIndices<'a>>,
-    #[allow(dead_code)]
-    text: &'a str,
     line: u32,
     column: u32,
+    charged: bool,
+    /// Bytes made and not yet charged: charged a block at a time.
+    taken: u64,
 }
+
+/// How many bytes of values are made between two charges.
+const CHARGE: u64 = 64 << 10;
+/// An object's keys are compared one by one up to here, then by a hash set.
+const FEW_KEYS: usize = 16;
 
 impl Parser<'_> {
     fn peek(&mut self) -> Option<char> {
@@ -193,7 +211,26 @@ impl Parser<'_> {
             None => Err(self.error_here("Json.Truncated", String::new())),
         }
     }
+    /// Counts `n` more bytes of values against the budget.
+    fn take(&mut self, n: usize) -> Result<(), Error> {
+        if !self.charged {
+            return Ok(());
+        }
+        self.taken += n as u64;
+        if self.taken >= CHARGE {
+            self.settle()?;
+        }
+        Ok(())
+    }
+    fn settle(&mut self) -> Result<(), Error> {
+        if !self.charged {
+            return Ok(());
+        }
+        let taken = std::mem::take(&mut self.taken);
+        crate::budget::bytes(taken).map_err(|_| self.error_here("Json.TooMuch", String::new()))
+    }
     fn value(&mut self, depth: usize) -> Result<Value, Error> {
+        self.take(std::mem::size_of::<Value>())?;
         if depth >= MAX_DEPTH {
             return Err(self.error_here("Json.TooDeep", MAX_DEPTH.to_string()));
         }
@@ -202,7 +239,11 @@ impl Parser<'_> {
             None => return Err(self.error_here("Json.Truncated", String::new())),
             Some('{') => self.object(depth)?,
             Some('[') => self.array(depth)?,
-            Some('"') => Kind::String(self.string()?),
+            Some('"') => {
+                let text = self.string()?;
+                self.take(text.len())?;
+                Kind::String(text)
+            }
             Some('t') => self.word("true", Kind::Bool(true))?,
             Some('f') => self.word("false", Kind::Bool(false))?,
             Some('n') => self.word("null", Kind::Null)?,
@@ -364,6 +405,7 @@ impl Parser<'_> {
         self.expect('{')?;
         self.skip_space()?;
         let mut members: Vec<Member> = Vec::new();
+        let mut keys: std::collections::HashSet<String> = std::collections::HashSet::new();
         if self.peek() == Some('}') {
             self.next();
             return Ok(Kind::Object(members));
@@ -378,9 +420,18 @@ impl Parser<'_> {
                 });
             }
             let key = self.string()?;
-            if members.iter().any(|m| m.key == key) {
+            let twice = if members.len() < FEW_KEYS {
+                members.iter().any(|m| m.key == key)
+            } else {
+                if members.len() == FEW_KEYS {
+                    keys.extend(members.iter().map(|m| m.key.clone()));
+                }
+                !keys.insert(key.clone())
+            };
+            if twice {
                 return Err(Error { pos: key_pos, what: "Json.DuplicateKey", detail: key });
             }
+            self.take(std::mem::size_of::<Member>() + key.len())?;
             self.skip_space()?;
             self.expect(':')?;
             self.skip_space()?;
@@ -435,6 +486,34 @@ mod tests {
             let e = parse(text).unwrap_err();
             assert_eq!((e.what, e.pos.line, e.pos.column), (what, line, column), "{:?}", String::from_utf8_lossy(text));
         }
+    }
+
+    #[test]
+    fn a_key_given_twice_is_found_among_few_and_among_many() {
+        for count in [2usize, FEW_KEYS - 1, FEW_KEYS, FEW_KEYS + 1, 40_000] {
+            for again in [0, count / 2, count - 1] {
+                let mut text: String = (0..count).map(|i| format!("\"k{i}\": {i}, ")).collect();
+                text = format!("{{{text}\"k{again}\": 0}}");
+                let e = parse(text.as_bytes()).unwrap_err();
+                assert_eq!((e.what, e.detail), ("Json.DuplicateKey", format!("k{again}")), "{count} keys");
+            }
+        }
+        let many: String = (0..40_000).map(|i| format!("\"k{i}\": {i}, ")).collect();
+        assert_eq!(parse(format!("{{{many}\"end\": 0}}").as_bytes()).unwrap().members().len(), 40_001);
+    }
+
+    #[test]
+    fn a_mod_s_text_is_charged_for_the_values_it_makes() {
+        use crate::budget::{scope, spent_bytes, Limits, MOD_FILE};
+        let zeros = format!("[{}0]", "0,".repeat(99_999));
+        let _scope = scope(MOD_FILE);
+        parse(zeros.as_bytes()).unwrap();
+        assert_eq!(spent_bytes(), 0);
+        parse_charged(zeros.as_bytes()).unwrap();
+        let cost = spent_bytes();
+        assert!(cost >= 100_000 * std::mem::size_of::<Value>() as u64, "{cost}");
+        let _small = scope(Limits { bytes: cost - 1, ..MOD_FILE });
+        assert_eq!(parse_charged(zeros.as_bytes()).unwrap_err().what, "Json.TooMuch");
     }
 
     #[test]

@@ -7,6 +7,8 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/c_locale_number.h"
+#include "galaxy/ui/settings_journal.h"
+#include "galaxy/ui/settings_schema.h"
 #include "galaxy/wiimote_link.h"
 
 #include <algorithm>
@@ -43,94 +45,142 @@ RuntimeSettings s_settings{};
 std::uint64_t s_input_mode_generation = 1u;
 std::shared_mutex s_settings_lock;
 
-RuntimeSettings sanitize_settings(RuntimeSettings settings) {
-    switch (settings.input_mode) {
-    case RuntimeInputMode::Auto:
-    case RuntimeInputMode::KeyboardMouse:
-    case RuntimeInputMode::Controller:
-    case RuntimeInputMode::RealWiimote:
-    case RuntimeInputMode::Phone:
-    case RuntimeInputMode::WiimoteMotion:
-        break;
-    default:
-        settings.input_mode = RuntimeInputMode::KeyboardMouse;
-        break;
-    }
-    settings.menu_text_size = settings.menu_text_size == 0u ? 0u : std::clamp(settings.menu_text_size, 70u, 200u);
-    const auto sanitize_gain = [](float gain) {
-        return std::isfinite(gain) ? std::clamp(gain, 0.0f, 4.0f) : 1.0f;
+// ---- The codecs of runtime_settings.ini's own kinds of values (settings_schema.h).
+
+using namespace galaxy::settings;
+
+constexpr const char* kSpeakerNames[] = {"auto", "mono", "stereo", "encoded", "3.1", "5.1", "7.1"};
+constexpr const char* kSoundProfileNames[] = {"authored", "native"};
+constexpr const char* kSoundSpaceNames[] = {"auto", "observatory", "underwater", "cave", "open_space"};
+constexpr const char* kButtonIconNames[] = {"auto", "game", "xbox", "nintendo", "playstation", "keyboard"};
+constexpr const char* kFocusLossNames[] = {"keep", "pause", "mute"};
+constexpr const char* kShowFpsNames[] = {"off", "fps", "fps_frame_time"};
+
+// The menu's range is 0 to 2; a file may name up to 4. A gain that is no number at all is its default again.
+constexpr NumberCodec Gain() noexcept { return Number(0.0f, 2.0f, 0.05f, 0.0f, 4.0f); }
+
+// Any of the names the input modes have had. Without a link to a Wii Remote on this platform (wiimote_link.h) its modes are
+// not offered and the text is no value (P-087).
+bool read_input_mode(std::string_view text, RuntimeInputMode& out) {
+    struct Name {
+        const char* text;
+        RuntimeInputMode mode;
     };
-    settings.audio.master = sanitize_gain(settings.audio.master);
-    settings.audio.music = sanitize_gain(settings.audio.music);
-    settings.audio.sfx = sanitize_gain(settings.audio.sfx);
-    settings.audio.voice = sanitize_gain(settings.audio.voice);
-    settings.audio.ambience = sanitize_gain(settings.audio.ambience);
-    settings.audio.cutscene = sanitize_gain(settings.audio.cutscene);
-    settings.audio.wiimote_speaker = std::isfinite(settings.audio.wiimote_speaker)
-        ? std::clamp(settings.audio.wiimote_speaker, 0.0f, 4.0f)
-        : 0.0f;
-    settings.text_speed = std::clamp(settings.text_speed, 1u, 4u);
-    // A name is letters only, as a language folder's; anything else is Auto.
-    if (std::any_of(settings.language.begin(), settings.language.end(),
-                    [](char c) { return !std::isalpha(static_cast<unsigned char>(c)); })) {
-        settings.language.clear();
+    static constexpr Name kNames[] = {
+        {"auto", RuntimeInputMode::Auto},
+        {"keyboard_mouse", RuntimeInputMode::KeyboardMouse}, {"keyboard-mouse", RuntimeInputMode::KeyboardMouse},
+        {"keyboard", RuntimeInputMode::KeyboardMouse}, {"kbm", RuntimeInputMode::KeyboardMouse},
+        {"mouse", RuntimeInputMode::KeyboardMouse},
+        {"controller", RuntimeInputMode::Controller}, {"xinput", RuntimeInputMode::Controller},
+        {"gamepad", RuntimeInputMode::Controller}, {"switch", RuntimeInputMode::Controller},
+        {"switch_pro", RuntimeInputMode::Controller},
+        {"phone", RuntimeInputMode::Phone},
+        {"real_wiimote", RuntimeInputMode::RealWiimote}, {"real-wiimote", RuntimeInputMode::RealWiimote},
+        {"wiimote", RuntimeInputMode::RealWiimote}, {"wii_remote", RuntimeInputMode::RealWiimote},
+        {"wii-remote", RuntimeInputMode::RealWiimote},
+        {"wiimote_motion", RuntimeInputMode::WiimoteMotion}, {"wiimote-motion", RuntimeInputMode::WiimoteMotion},
+    };
+    for (const Name& name : kNames) {
+        if (!settings::detail::same_text(text, name.text)) continue;
+        if (is_wii_remote_mode(name.mode) && !galaxy::host::wiimote_link::kBuilt) return false;
+        return out = name.mode, true;
     }
+    return false;
+}
+std::string write_input_mode(const RuntimeInputMode& mode) { return runtime_input_mode_name(mode); }
+void clamp_input_mode(RuntimeInputMode& mode) {
+    if (static_cast<std::uint32_t>(mode) > static_cast<std::uint32_t>(RuntimeInputMode::WiimoteMotion)) {
+        mode = RuntimeInputMode::KeyboardMouse;
+    }
+}
+constexpr auto InputModes() noexcept {
+    return Own<RuntimeInputMode>("enum", "auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion", read_input_mode,
+                                 write_input_mode, clamp_input_mode, "auto", "keyboard_mouse", "controller", "phone");
+}
+
+// "auto", or a language's name in any case, its words apart or not ("english", "simp_chinese", "SimpChinese"), kept as
+// kTextLanguages or the data's folders spell it. A name is letters only.
+bool read_language(std::string_view text, GameLanguage& out) {
+    if (settings::detail::same_text(text, "auto")) return out.clear(), true;
+    std::string name;
+    bool first = true;
+    for (const char c : text) {
+        if (c == '_' && !first) {
+            first = true;
+            continue;
+        }
+        if (std::isalpha(static_cast<unsigned char>(c)) == 0) return false;
+        name.push_back(static_cast<char>(first ? std::toupper(static_cast<unsigned char>(c))
+                                               : std::tolower(static_cast<unsigned char>(c))));
+        first = false;
+    }
+    if (first) return false;
+    for (const TextLanguage& language : kTextLanguages) {
+        if (settings::detail::same_text(name, language.name)) name = language.name;
+    }
+    return out = std::move(name), true;
+}
+std::string write_language(const GameLanguage& language) { return game_language_key(language); }
+void clamp_language(GameLanguage& language) {
+    if (std::any_of(language.begin(), language.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) == 0; })) {
+        language.clear();
+    }
+}
+constexpr auto Languages() noexcept {
+    return Own<GameLanguage>("enum",
+                             "auto|english_us|english_uk|german|french_france|french_canada|spanish_spain|spanish_latin_america|"
+                             "italian|dutch|portuguese|japanese|korean|simp_chinese|trad_chinese|english|french|spanish",
+                             read_language, write_language, clamp_language, "auto", "english", "french_canada", "japanese",
+                             "simp_chinese");
+}
+constexpr auto StoryLanguages() noexcept {
+    return Own<GameLanguage>("enum", "auto|<a language of the game's data>", read_language, write_language, clamp_language,
+                             "auto", "english", "japanese", "portuguese");
+}
+
+// ---- The settings of runtime_settings.ini, from the one list.
+
+constexpr Descriptor kRuntimeSettings[] = {
+#define SETTING_RUNTIME(id_, member_, key_, codec_, page_, row_, scope_, seen_, label_, offered_)                             \
+    Descriptor{#id_, Store::Runtime, #member_, key_, Page::page_, #row_, Scope::scope_, seen_, label_, offered_,              \
+               (codec_).kind(),                                                                                                \
+               [](void* o, std::string_view text) { return (codec_).read(text, static_cast<RuntimeSettings*>(o)->member_); },  \
+               [](const void* o) { return (codec_).write(static_cast<const RuntimeSettings*>(o)->member_); },                  \
+               [](void* o) { (codec_).clamp(static_cast<RuntimeSettings*>(o)->member_); },                                     \
+               [](const void* a, const void* b) {                                                                              \
+                   return static_cast<const RuntimeSettings*>(a)->member_ == static_cast<const RuntimeSettings*>(b)->member_;  \
+               },                                                                                                              \
+               [](void* to, const void* from) {                                                                                \
+                   static_cast<RuntimeSettings*>(to)->member_ = static_cast<const RuntimeSettings*>(from)->member_;            \
+               },                                                                                                              \
+               [] { return (codec_).values(); }, [] { return (codec_).domain(); }},
+#include "galaxy/ui/settings_keys.inc"
+};
+
+constexpr auto kDescribedMembers = std::to_array<std::string_view>({
+#define SETTING_RUNTIME(id_, member_, ...) #member_,
+#include "galaxy/ui/settings_keys.inc"
+});
+static_assert(named_members(kDescribedMembers, "") == member_count<RuntimeSettings>(),
+              "RuntimeSettings has a member with no SETTING and no SETTING_EXEMPT(reason)");
+static_assert(named_members(kDescribedMembers, "audio.") == member_count<RuntimeAudioSettings>(),
+              "RuntimeAudioSettings has a member with no SETTING and no SETTING_EXEMPT(reason)");
+
+// Every value into its range; a gain that is no number is its default.
+RuntimeSettings sanitize_settings(RuntimeSettings settings) {
+    const RuntimeAudioSettings defaults{};
+    const auto gain = [](float& value, float fallback) {
+        if (!std::isfinite(value)) value = fallback;
+    };
+    gain(settings.audio.master, defaults.master);
+    gain(settings.audio.music, defaults.music);
+    gain(settings.audio.sfx, defaults.sfx);
+    gain(settings.audio.voice, defaults.voice);
+    gain(settings.audio.ambience, defaults.ambience);
+    gain(settings.audio.cutscene, defaults.cutscene);
+    gain(settings.audio.wiimote_speaker, defaults.wiimote_speaker);
+    for (const Descriptor& setting : kRuntimeSettings) setting.clamp(&settings);
     return settings;
-}
-
-float parse_gain(const char* value, float fallback) {
-    if (galaxy::c_numeric_locale() == nullptr) {
-        throw std::runtime_error("cannot create runtime settings numeric locale");
-    }
-    char* end = nullptr;
-    errno = 0;
-    const float parsed = galaxy::strtof_c(value, &end);
-    if (end == value || errno == ERANGE || !std::isfinite(parsed)) {
-        return fallback;
-    }
-    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
-        ++end;
-    }
-    if (*end != '\0') {
-        return fallback;
-    }
-    return std::clamp(parsed, 0.0f, 4.0f);
-}
-
-RuntimeInputMode parse_input_mode(
-    const char* value,
-    RuntimeInputMode fallback) {
-    std::string text(value);
-    std::transform(
-        text.begin(),
-        text.end(),
-        text.begin(),
-        [](unsigned char ch) {
-            return static_cast<char>(std::tolower(ch));
-        });
-    if (text == "auto") {
-        return RuntimeInputMode::Auto;
-    }
-    if (text == "controller" || text == "xinput" || text == "gamepad" ||
-        text == "switch" || text == "switch_pro") {
-        return RuntimeInputMode::Controller;
-    }
-    if (text == "keyboard" || text == "keyboard_mouse" ||
-        text == "keyboard-mouse" || text == "kbm" || text == "mouse") {
-        return RuntimeInputMode::KeyboardMouse;
-    }
-    if (text == "phone") {
-        return RuntimeInputMode::Phone;
-    }
-    if (text == "wiimote" || text == "wii_remote" || text == "wii-remote" ||
-        text == "real_wiimote" || text == "real-wiimote") {
-        // Without a link to a remote on this platform (wiimote_link.h) the mode is not offered: the fallback (P-087).
-        return galaxy::host::wiimote_link::kBuilt ? RuntimeInputMode::RealWiimote : fallback;
-    }
-    if (text == "wiimote_motion" || text == "wiimote-motion") {
-        return galaxy::host::wiimote_link::kBuilt ? RuntimeInputMode::WiimoteMotion : fallback;
-    }
-    return fallback;
 }
 
 std::string_view trim(std::string_view text) {
@@ -142,91 +192,20 @@ std::string_view trim(std::string_view text) {
     return text.substr(begin, end - begin + 1u);
 }
 
-void apply_kv(RuntimeSettings& settings, const char* key, const char* value) {
-    if (std::strcmp(key, "input_mode") == 0) {
-        settings.input_mode = parse_input_mode(value, settings.input_mode);
-    } else if (std::strcmp(key, "audio_master_gain") == 0) {
-        settings.audio.master = parse_gain(value, settings.audio.master);
-    } else if (std::strcmp(key, "audio_music_gain") == 0) {
-        settings.audio.music = parse_gain(value, settings.audio.music);
-    } else if (std::strcmp(key, "audio_sfx_gain") == 0) {
-        settings.audio.sfx = parse_gain(value, settings.audio.sfx);
-    } else if (std::strcmp(key, "audio_voice_gain") == 0) {
-        settings.audio.voice = parse_gain(value, settings.audio.voice);
-    } else if (std::strcmp(key, "audio_ambience_gain") == 0) {
-        settings.audio.ambience = parse_gain(value, settings.audio.ambience);
-    } else if (std::strcmp(key, "audio_cutscene_gain") == 0) {
-        settings.audio.cutscene = parse_gain(value, settings.audio.cutscene);
-    } else if (std::strcmp(key, "co_star") == 0) {
-        settings.co_star = std::strcmp(value, "true") == 0 || std::strcmp(value, "1") == 0;
-    } else if (std::strcmp(key, "audio_wiimote_speaker_gain") == 0) {
-        settings.audio.wiimote_speaker = parse_gain(value, settings.audio.wiimote_speaker);
-    } else if (std::strcmp(key, "text_speed") == 0) {
-        if (value[0] >= '1' && value[0] <= '4' && value[1] == '\0') {
-            settings.text_speed = static_cast<unsigned>(value[0] - '0');
+void apply_setting(RuntimeSettings& settings, std::string_view key, std::string_view value) {
+    // The setting before Speakers, read and never written: mono stays Mono, surround (matrix-encoded on two channels) is
+    // Encoded stereo; stereo, every file's default, carries no choice and is Auto.
+    if (key == "audio_sound_output") {
+        if (settings::detail::same_text(value, "mono")) settings.audio.speakers = SpeakerChoice::Mono;
+        if (settings::detail::same_text(value, "surround")) settings.audio.speakers = SpeakerChoice::Encoded;
+        if (settings::detail::same_text(value, "stereo")) settings.audio.speakers = SpeakerChoice::Auto;
+        return;
+    }
+    for (const Descriptor& setting : kRuntimeSettings) {
+        if (key == setting.key) {
+            (void)setting.read(&settings, value);
+            return;
         }
-    } else if (std::strcmp(key, "discord_status") == 0) {
-        settings.discord_status = value[0] != '0';
-    } else if (std::strcmp(key, "focus_loss") == 0) {
-        for (unsigned i = 0; i <= static_cast<unsigned>(FocusLoss::Mute); ++i) {
-            if (::galaxy::text_iequal(value, focus_loss_key(static_cast<FocusLoss>(i)))) {
-                settings.focus_loss = static_cast<FocusLoss>(i);
-            }
-        }
-    } else if (std::strcmp(key, "show_fps") == 0) {
-        for (unsigned i = 0; i <= static_cast<unsigned>(ShowFps::RateAndTime); ++i) {
-            if (::galaxy::text_iequal(value, show_fps_key(static_cast<ShowFps>(i)))) {
-                settings.show_fps = static_cast<ShowFps>(i);
-            }
-        }
-    } else if (std::strcmp(key, "menu_text_size") == 0) {
-        settings.menu_text_size = static_cast<unsigned>(std::strtoul(value, nullptr, 10));
-    } else if (std::strcmp(key, "audio_speakers") == 0) {
-        for (unsigned i = 0; i <= static_cast<unsigned>(SpeakerChoice::Layout71); ++i) {
-            if (::galaxy::text_iequal(value, speaker_choice_key(static_cast<SpeakerChoice>(i)))) {
-                settings.audio.speakers = static_cast<SpeakerChoice>(i);
-            }
-        }
-    } else if (std::strcmp(key, "audio_profile") == 0) {
-        for (unsigned i = 0; i <= static_cast<unsigned>(SoundProfile::Native); ++i) {
-            if (::galaxy::text_iequal(value, sound_profile_key(static_cast<SoundProfile>(i)))) {
-                settings.audio.profile = static_cast<SoundProfile>(i);
-            }
-        }
-    } else if (std::strcmp(key, "audio_space") == 0) {
-        for (unsigned i = 0; i <= static_cast<unsigned>(SoundSpace::OpenSpace); ++i) {
-            if (::galaxy::text_iequal(value, sound_space_key(static_cast<SoundSpace>(i)))) {
-                settings.audio.space = static_cast<SoundSpace>(i);
-            }
-        }
-    } else if (std::strcmp(key, "audio_headphones") == 0) {
-        settings.audio.headphones = std::strcmp(value, "1") == 0;
-    } else if (std::strcmp(key, "audio_sound_output") == 0) {
-        // The setting before Speakers, read and never written: mono stays Mono, surround (matrix-encoded on two channels)
-        // is Encoded stereo; stereo, every file's default, carries no choice and is Auto.
-        if (::galaxy::text_iequal(value, "mono")) {
-            settings.audio.speakers = SpeakerChoice::Mono;
-        } else if (::galaxy::text_iequal(value, "surround")) {
-            settings.audio.speakers = SpeakerChoice::Encoded;
-        } else if (::galaxy::text_iequal(value, "stereo")) {
-            settings.audio.speakers = SpeakerChoice::Auto;
-        }
-    } else if (std::strcmp(key, "button_icons") == 0) {
-        for (unsigned i = 0; i <= static_cast<unsigned>(ButtonIcons::Keyboard); ++i) {
-            if (::galaxy::text_iequal(value, button_icons_key(static_cast<ButtonIcons>(i)))) {
-                settings.button_icons = static_cast<ButtonIcons>(i);
-            }
-        }
-        // Files of earlier builds name the game's own icons "wii"; the next save writes "game".
-        if (::galaxy::text_iequal(value, "wii")) settings.button_icons = ButtonIcons::Game;
-    } else if (std::strcmp(key, "language") == 0) {
-        // "auto", or a language's name in any case ("english", "Portuguese"): kept as its folders spell it.
-        std::string name(value);
-        for (std::size_t i = 0; i < name.size(); ++i) {
-            const auto c = static_cast<unsigned char>(name[i]);
-            name[i] = static_cast<char>(i == 0u ? std::toupper(c) : std::tolower(c));
-        }
-        settings.language = ::galaxy::text_iequal(value, "auto") ? GameLanguage{} : name;
     }
 }
 
@@ -324,7 +303,7 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
             controls_version = static_cast<unsigned>(std::strtoul(value_text.c_str(), nullptr, 10));
         } else if (!input::mod_actions::apply_setting(key_text, value_text) &&
                    !input::apply_controls_setting(controls, key_text, value_text)) {
-            apply_kv(settings, key_text.c_str(), value_text.c_str());
+            apply_setting(settings, key_text, value_text);
         }
     }
     if (unreadable) {
@@ -364,6 +343,7 @@ namespace {
 std::mutex s_language_lock;
 bool s_running_asked = false;
 GameLanguage s_running_language;
+std::string s_running_column;
 // The data's language folders (set_game_languages); none until set: the game's own languages then.
 std::vector<std::string> s_language_folders;
 bool s_language_folders_set = false;
@@ -375,107 +355,105 @@ bool same_name(std::string_view a, std::string_view b) noexcept {
            });
 }
 
-// The system's language as a game language (empty: none the game names).
-GameLanguage system_language() {
+// The name of the system's locale: the first of the user's display languages ("zh-Hant-TW"), or POSIX's ("fr_CA.UTF-8").
+std::string system_locale() {
 #if defined(_WIN32)
-    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
-    case LANG_JAPANESE: return "Japanese";
-    case LANG_ENGLISH: return "English";
-    case LANG_GERMAN: return "German";
-    case LANG_FRENCH: return "French";
-    case LANG_SPANISH: return "Spanish";
-    case LANG_ITALIAN: return "Italian";
-    case LANG_DUTCH: return "Dutch";
-    case LANG_PORTUGUESE: return "Portuguese";
-    case LANG_KOREAN: return "Korean";
-    case LANG_CHINESE: return "Chinese";
-    case LANG_RUSSIAN: return "Russian";
-    case LANG_POLISH: return "Polish";
-    default: return {};
-    }
-#else
-    // POSIX locales ("de_DE.UTF-8"): LC_ALL, LC_MESSAGES, then LANG.
-    const char* locale = nullptr;
-    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
-        locale = std::getenv(name);
-        if (locale != nullptr && locale[0] != '\0') break;
-    }
-    if (locale == nullptr) return {};
-    const std::string_view code(locale, std::min<std::size_t>(std::strlen(locale), 2u));
-    static constexpr std::pair<std::string_view, std::string_view> kCodes[] = {
-        {"ja", "Japanese"}, {"en", "English"},    {"de", "German"}, {"fr", "French"},  {"es", "Spanish"}, {"it", "Italian"},
-        {"nl", "Dutch"},    {"pt", "Portuguese"}, {"ko", "Korean"}, {"zh", "Chinese"}, {"ru", "Russian"}, {"pl", "Polish"}};
-    for (const auto& [prefix, language] : kCodes) {
-        if (code == prefix) return GameLanguage(language);
-    }
-    return {};
-#endif
-}
-
-// The system's region as two capitals ("CA" of fr-CA, fr_CA.UTF-8); empty when it names none.
-std::string system_region() {
-    std::string locale;
-#if defined(_WIN32)
-    // The first of the user's display languages, by name ("fr-CA").
+    const auto plain = [](const wchar_t* text) {
+        std::string out;
+        for (; *text != L'\0'; ++text) out.push_back(*text < 0x80 ? static_cast<char>(*text) : '?');
+        return out;
+    };
     ULONG count = 0;
     ULONG size = 0;
     if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &size) && size > 0) {
         std::wstring names(size, L'\0');
-        if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, names.data(), &size)) {
-            for (const wchar_t* c = names.c_str(); *c != L'\0'; ++c) locale.push_back(*c < 0x80 ? static_cast<char>(*c) : '?');
-        }
+        if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, names.data(), &size) && names[0] != L'\0') return plain(names.c_str());
     }
+    wchar_t name[LOCALE_NAME_MAX_LENGTH]{};
+    if (LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), name, LOCALE_NAME_MAX_LENGTH, 0) > 0) return plain(name);
+    return {};
 #else
     for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
         const char* value = std::getenv(name);
-        if (value != nullptr && value[0] != '\0') {
-            locale = value;
-            break;
-        }
-    }
-#endif
-    locale = locale.substr(0, locale.find_first_of(".@"));
-    // The last part of two letters: zh-Hant-TW, fr_CA.
-    std::size_t end = locale.size();
-    while (end > 0u) {
-        const std::size_t start = locale.find_last_of("-_", end - 1u);
-        const std::size_t begin = start == std::string::npos ? 0u : start + 1u;
-        if (start != std::string::npos && end - begin == 2u && std::isalpha(static_cast<unsigned char>(locale[begin])) &&
-            std::isalpha(static_cast<unsigned char>(locale[begin + 1u]))) {
-            return {static_cast<char>(std::toupper(static_cast<unsigned char>(locale[begin]))),
-                    static_cast<char>(std::toupper(static_cast<unsigned char>(locale[begin + 1u])))};
-        }
-        if (start == std::string::npos) break;
-        end = start;
+        if (value != nullptr && value[0] != '\0') return value;
     }
     return {};
+#endif
 }
 }  // namespace
 
+SystemLanguage read_locale(std::string_view locale) {
+    static constexpr std::pair<std::string_view, std::string_view> kCodes[] = {
+        {"ja", "Japanese"}, {"en", "English"},    {"de", "German"}, {"fr", "French"},  {"es", "Spanish"}, {"it", "Italian"},
+        {"nl", "Dutch"},    {"pt", "Portuguese"}, {"ko", "Korean"}, {"zh", "Chinese"}, {"yue", "Chinese"},
+        {"ru", "Russian"},  {"pl", "Polish"}};
+    locale = locale.substr(0, locale.find_first_of(".@"));
+    SystemLanguage found;
+    std::string_view script;
+    bool first = true;
+    while (!locale.empty()) {
+        const std::size_t end = std::min(locale.find_first_of("-_"), locale.size());
+        const std::string_view part = locale.substr(0, end);
+        locale.remove_prefix(std::min(end + 1u, locale.size()));
+        const auto all = [part](int (*is)(int)) {
+            return std::all_of(part.begin(), part.end(), [is](char c) { return is(static_cast<unsigned char>(c)) != 0; });
+        };
+        if (first) {
+            for (const auto& [code, language] : kCodes) {
+                if (same_name(code, part)) found.language = language;
+            }
+        } else if (script.empty() && (same_name(part, "Hant") || same_name(part, "CHT"))) {
+            script = "TradChinese";
+        } else if (script.empty() && (same_name(part, "Hans") || same_name(part, "CHS"))) {
+            script = "SimpChinese";
+        } else if (found.region.empty() && ((part.size() == 2u && all(std::isalpha)) || (part.size() == 3u && all(std::isdigit)))) {
+            for (const char c : part) found.region.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        }
+        first = false;
+    }
+    if (found.language == "Chinese") {
+        // The script says it; a name without one is written as its region writes.
+        if (script.empty()) {
+            script = found.region == "TW" || found.region == "HK" || found.region == "MO" ? "TradChinese" : "SimpChinese";
+        }
+        found.language = script;
+    }
+    return found;
+}
+
 std::string_view host_text_column(std::string_view language, std::string_view region) noexcept {
-    const auto is = [language](std::string_view name) { return same_name(language, name); };
-    if (is("English")) return "UsEnglish";
-    if (is("Japanese")) return "JpJapanese";
-    if (is("German")) return "EuGerman";
-    if (is("French")) return region == "CA" ? "UsFrench" : "EuFrench";
-    if (is("Spanish")) return region == "ES" ? "EuSpanish" : "UsSpanish";
-    if (is("Italian")) return "EuItalian";
-    if (is("Dutch")) return "EuDutch";
-    if (is("Portuguese")) return "UsPortuguese";
-    if (is("Korean")) return "KrKorean";
-    if (is("SimpChinese")) return "CnSimpChinese";
-    if (is("TradChinese")) return "TwTradChinese";
-    if (is("Chinese")) return region == "TW" || region == "HK" || region == "MO" ? "TwTradChinese" : "CnSimpChinese";
+    for (const TextLanguage& own : kTextLanguages) {
+        if (same_name(language, own.name)) return own.column;
+    }
+    const auto in = [region](std::initializer_list<std::string_view> regions) {
+        return std::find(regions.begin(), regions.end(), region) != regions.end();
+    };
+    if (same_name(language, "English")) return in({"GB", "IE", "AU", "NZ", "ZA"}) ? "EuEnglish" : "UsEnglish";
+    if (same_name(language, "French")) return in({"CA"}) ? "UsFrench" : "EuFrench";
+    if (same_name(language, "Spanish")) return in({"ES"}) ? "EuSpanish" : "UsSpanish";
+    if (same_name(language, "Chinese")) return in({"TW", "HK", "MO"}) ? "TwTradChinese" : "CnSimpChinese";
     return {};
 }
 
+std::string_view text_column(std::string_view language) {
+    const SystemLanguage system = read_locale(system_locale());
+    std::string_view column = host_text_column(language, system.region);
+    if (column.empty()) column = host_text_column(system.language, system.region);
+    return column.empty() ? std::string_view("UsEnglish") : column;
+}
+
+std::string text_column_for_boot() {
+    (void)game_language_for_boot();
+    const std::lock_guard lock(s_language_lock);
+    return s_running_column;
+}
+
 std::string host_text_language() {
-    GameLanguage language;
-    if (!running_game_language(language)) language = get_runtime_settings().language;
-    const std::string region = system_region();
-    std::string_view column = host_text_column(language, region);
-    if (column.empty()) column = host_text_column(system_language(), region);
-    return std::string(column.empty() ? std::string_view("UsEnglish") : column);
+    {
+        const std::lock_guard lock(s_language_lock);
+        if (s_running_asked) return s_running_column;
+    }
+    return std::string(text_column(get_runtime_settings().language));
 }
 
 GameLanguage folder_language(std::string_view folder) {
@@ -541,11 +519,25 @@ GameLanguage game_language_resolved(std::string_view setting) {
         }
         return GameLanguage(language);
     };
-    if (game_language_available(setting)) return spelled(setting);
-    if (const GameLanguage system = system_language(); game_language_available(system)) return spelled(system);
+    // Each as it is, then as the game names it: a pack's "Chinese" serves both scripts.
+    const auto played = [](std::string_view language) -> std::string_view {
+        if (game_language_available(language)) return language;
+        for (const TextLanguage& own : kTextLanguages) {
+            if (same_name(own.name, language) && game_language_available(own.game)) return own.game;
+        }
+        const bool chinese = same_name(language, "SimpChinese") || same_name(language, "TradChinese");
+        return chinese && game_language_available("Chinese") ? std::string_view("Chinese") : std::string_view();
+    };
+    if (const std::string_view own = played(setting); !own.empty()) return spelled(own);
+    const GameLanguage system = read_locale(system_locale()).language;
+    if (const std::string_view own = played(system); !own.empty()) return spelled(own);
     if (game_language_available("English")) return "English";
     const std::vector<GameLanguage> languages = game_languages();
     return languages.empty() ? GameLanguage("English") : languages.front();
+}
+
+GameLanguage story_language_resolved(std::string_view language, std::string_view story) {
+    return game_language_resolved(game_language_available(story) ? story : language);
 }
 
 std::string game_language_folder(std::string_view game_id, std::string_view language) {
@@ -581,10 +573,13 @@ GameLanguage game_language_for_boot() {
         const std::lock_guard lock(s_language_lock);
         if (s_running_asked) return s_running_language;
     }
-    GameLanguage chosen = game_language_resolved(get_runtime_settings().language);
+    const RuntimeSettings settings = get_runtime_settings();
+    GameLanguage chosen = story_language_resolved(settings.language, settings.story_language);
+    const std::string_view column = text_column(settings.language);
     const std::lock_guard lock(s_language_lock);
     if (!s_running_asked) {
         s_running_language = std::move(chosen);
+        s_running_column = column;
         s_running_asked = true;
     }
     return s_running_language;
@@ -597,41 +592,31 @@ bool running_game_language(GameLanguage& language) {
     return true;
 }
 
-const char* speaker_choice_key(SpeakerChoice choice) noexcept {
-    switch (choice) {
-    case SpeakerChoice::Mono: return "mono";
-    case SpeakerChoice::Stereo: return "stereo";
-    case SpeakerChoice::Encoded: return "encoded";
-    case SpeakerChoice::Layout31: return "3.1";
-    case SpeakerChoice::Layout51: return "5.1";
-    case SpeakerChoice::Layout71: return "7.1";
-    default: return "auto";
-    }
+bool language_restart_pending(const RuntimeSettings& settings) {
+    const GameLanguage story = story_language_resolved(settings.language, settings.story_language);
+    const std::string_view column = text_column(settings.language);
+    const std::lock_guard lock(s_language_lock);
+    return s_running_asked && (story != s_running_language || column != s_running_column);
 }
 
-const char* sound_profile_key(SoundProfile profile) noexcept {
-    return profile == SoundProfile::Native ? "native" : "authored";
+namespace {
+template <std::size_t N, class T>
+const char* name_at(const char* const (&names)[N], T value) noexcept {
+    return names[std::min(static_cast<std::size_t>(value), N - 1u)];
 }
+}  // namespace
 
-const char* sound_space_key(SoundSpace space) noexcept {
-    static constexpr const char* kKeys[] = {"auto", "observatory", "underwater", "cave", "open_space"};
-    return kKeys[std::min<std::size_t>(static_cast<std::size_t>(space), std::size(kKeys) - 1u)];
-}
+const char* speaker_choice_key(SpeakerChoice choice) noexcept { return name_at(kSpeakerNames, choice); }
 
-const char* button_icons_key(ButtonIcons icons) noexcept {
-    static constexpr const char* kKeys[] = {"auto", "game", "xbox", "nintendo", "playstation", "keyboard"};
-    return kKeys[std::min<std::size_t>(static_cast<std::size_t>(icons), std::size(kKeys) - 1u)];
-}
+const char* sound_profile_key(SoundProfile profile) noexcept { return name_at(kSoundProfileNames, profile); }
 
-const char* focus_loss_key(FocusLoss focus_loss) noexcept {
-    static constexpr const char* kKeys[] = {"keep", "pause", "mute"};
-    return kKeys[std::min<std::size_t>(static_cast<std::size_t>(focus_loss), std::size(kKeys) - 1u)];
-}
+const char* sound_space_key(SoundSpace space) noexcept { return name_at(kSoundSpaceNames, space); }
 
-const char* show_fps_key(ShowFps show_fps) noexcept {
-    static constexpr const char* kKeys[] = {"off", "fps", "fps_frame_time"};
-    return kKeys[std::min<std::size_t>(static_cast<std::size_t>(show_fps), std::size(kKeys) - 1u)];
-}
+const char* button_icons_key(ButtonIcons icons) noexcept { return name_at(kButtonIconNames, icons); }
+
+const char* focus_loss_key(FocusLoss focus_loss) noexcept { return name_at(kFocusLossNames, focus_loss); }
+
+const char* show_fps_key(ShowFps show_fps) noexcept { return name_at(kShowFpsNames, show_fps); }
 
 namespace {
 std::atomic<bool> s_background_muted{false};
@@ -647,8 +632,11 @@ bool background_muted() noexcept {
 
 std::string game_language_key(std::string_view language) {
     if (language.empty()) return "auto";
-    std::string key(language);
-    for (char& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::string key;
+    for (const char c : language) {
+        if (std::isupper(static_cast<unsigned char>(c)) != 0 && !key.empty()) key.push_back('_');
+        key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
     return key;
 }
 
@@ -662,7 +650,8 @@ RuntimeInputModeState get_runtime_input_mode_state() {
     return copy;
 }
 
-void set_runtime_settings(const RuntimeSettings& settings) {
+namespace {
+void publish_runtime_settings(const RuntimeSettings& settings) {
     const RuntimeSettings sanitized = sanitize_settings(settings);
     s_settings_lock.lock();
     if (s_settings.input_mode != sanitized.input_mode) {
@@ -676,6 +665,34 @@ void set_runtime_settings(const RuntimeSettings& settings) {
     }
     s_settings = sanitized;
     s_settings_lock.unlock();
+}
+}  // namespace
+
+void set_runtime_settings(const RuntimeSettings& settings, const ui::CommitToken&) { publish_runtime_settings(settings); }
+
+void set_runtime_settings(const RuntimeSettings& settings, ui::EngineCaller) { publish_runtime_settings(settings); }
+
+std::span<const settings::Descriptor> runtime_descriptors() { return kRuntimeSettings; }
+
+std::filesystem::path runtime_settings_file() noexcept {
+    try {
+        return settings_path();
+    } catch (...) {
+        return {};
+    }
+}
+
+std::string runtime_settings_text(const RuntimeSettings& settings, const input::ControlsConfig& controls,
+                                  std::string_view mod_bindings) {
+    const RuntimeSettings out = sanitize_settings(settings);
+    std::string text;
+    for (const Descriptor& setting : kRuntimeSettings) {
+        text.append(setting.key).append("=").append(setting.write(&out)).append("\n");
+    }
+    text += "controls_version=" + std::to_string(input::kControlsVersion) + '\n';
+    text += input::format_controls_settings(controls);
+    text += mod_bindings;
+    return text;
 }
 
 namespace {
@@ -697,13 +714,35 @@ void record_input_mode_sync(RuntimeInputMode file_mode, RuntimeInputMode live_mo
 }  // namespace
 
 void load_runtime_settings_from_file() {
+    const std::filesystem::path path = settings_path();
+    static_cast<void>(settings::finish_commit(path.parent_path()));
     RuntimeSettings settings{};
     input::ControlsConfig controls = input::default_controls_config();
     parse_settings_file(settings, controls);
     const RuntimeInputMode file_mode = sanitize_settings(settings).input_mode;
-    set_runtime_settings(settings);
+    set_runtime_settings(settings, ui::StartupLoader::token());
     input::set_controls_config(controls);
     record_input_mode_sync(file_mode, get_runtime_settings().input_mode);
+}
+
+namespace {
+RuntimeInputMode input_mode_to_write(RuntimeInputMode live) {
+    s_settings_lock.lock_shared();
+    const RuntimeInputMode mode = live == s_input_mode_at_sync ? s_file_input_mode : live;
+    s_settings_lock.unlock_shared();
+    return mode;
+}
+}  // namespace
+
+std::string runtime_settings_text_to_apply(const RuntimeSettings& settings, const input::ControlsConfig& controls,
+                                           std::string_view mod_bindings) {
+    RuntimeSettings out = settings;
+    out.input_mode = input_mode_to_write(settings.input_mode);
+    return runtime_settings_text(out, controls, mod_bindings);
+}
+
+void note_runtime_settings_written(const RuntimeSettings& settings) {
+    record_input_mode_sync(input_mode_to_write(settings.input_mode), settings.input_mode);
 }
 
 bool save_runtime_settings_to_file() {
@@ -713,48 +752,16 @@ bool save_runtime_settings_to_file() {
     try {
         const RuntimeSettings settings = get_runtime_settings();
         const std::filesystem::path path = settings_path();
-        if (path.empty()) {
+        if (path.empty() || !settings::finish_commit(path.parent_path())) {
             return false;
         }
-        s_settings_lock.lock_shared();
-        const RuntimeInputMode input_mode =
-            settings.input_mode == s_input_mode_at_sync ? s_file_input_mode : settings.input_mode;
-        s_settings_lock.unlock_shared();
-
-        std::ostringstream contents;
-        contents.imbue(std::locale::classic());
-        contents << "input_mode=" << runtime_input_mode_name(input_mode)
-                 << '\n'
-                 << "controls_version=" << input::kControlsVersion << '\n'
-                 << std::setprecision(std::numeric_limits<float>::max_digits10)
-                 << "audio_master_gain=" << settings.audio.master << '\n'
-                 << "audio_music_gain=" << settings.audio.music << '\n'
-                 << "audio_sfx_gain=" << settings.audio.sfx << '\n'
-                 << "audio_voice_gain=" << settings.audio.voice << '\n'
-                 << "audio_ambience_gain=" << settings.audio.ambience << '\n'
-                 << "audio_cutscene_gain=" << settings.audio.cutscene << '\n'
-                 << "audio_wiimote_speaker_gain=" << settings.audio.wiimote_speaker << '\n'
-                 << "audio_speakers=" << speaker_choice_key(settings.audio.speakers) << '\n'
-                 << "audio_profile=" << sound_profile_key(settings.audio.profile) << '\n'
-                 << "audio_space=" << sound_space_key(settings.audio.space) << '\n'
-                 << "audio_headphones=" << (settings.audio.headphones ? 1 : 0) << '\n'
-                 << "text_speed=" << settings.text_speed << '\n'
-                 << "language=" << game_language_key(settings.language) << '\n'
-                 << "discord_status=" << (settings.discord_status ? 1 : 0) << '\n'
-                 << "button_icons=" << button_icons_key(settings.button_icons) << '\n'
-                 << "menu_text_size=" << settings.menu_text_size << '\n'
-                 << "focus_loss=" << focus_loss_key(settings.focus_loss) << '\n'
-                 << "show_fps=" << show_fps_key(settings.show_fps) << '\n'
-                 << "co_star=" << (settings.co_star ? 1 : 0) << '\n'
-                 << input::format_controls_settings(input::get_controls_config())
-                 << input::mod_actions::format_settings();
-        if (!contents) {
+        const std::string text =
+            runtime_settings_text_to_apply(settings, input::get_controls_config(), input::mod_actions::format_settings());
+        const std::lock_guard<std::mutex> writing(settings::files_mutex());
+        if (!io::write_file_atomically(path, text)) {
             return false;
         }
-        if (!io::write_file_atomically(path, contents.str())) {
-            return false;
-        }
-        record_input_mode_sync(input_mode, settings.input_mode);
+        note_runtime_settings_written(settings);
         return true;
     } catch (...) {
         return false;

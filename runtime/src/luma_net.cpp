@@ -17,11 +17,13 @@
 #include "galaxy/luma_net_service.h"
 #include "galaxy/luma_mod_memory.h"
 #include "galaxy/luma_net_reach.h"
+#include "galaxy/luma_net_rules.h"
 #include "galaxy/luma_net_walk.h"
 
 #include "galaxy/luma.h"
 #include "galaxy/mods.h"
 #include "galaxy/path_text.h"
+#include "galaxy/sha256.h"
 
 #include <luma_net.h>
 
@@ -68,6 +70,7 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -600,6 +603,7 @@ struct Socket {
     std::deque<Datagram> datagrams_out;  // queued, not sent: their bytes count against the mod's queue
     std::size_t datagrams_out_bytes = 0;
     // Endpoints on this device (minor 2).
+    bool mods_endpoint = false;  // an ipc_connect to a mod's own endpoint ("nebula."): this user's listener or none
     bool ipc = false;            // made by ipc_connect or ipc_listen (or accepted by such a listener)
     std::string unix_path;       // a listener's socket file (Apple), removed when it closes
 #if defined(_WIN32)
@@ -905,6 +909,22 @@ std::int32_t connect_failure(const Socket* socket, int error) noexcept {
     return connect_status(error);
 }
 
+#if !defined(_WIN32)
+// Whether the program on the other end of a Unix socket runs as this user (the abstract names of Linux and Android have no
+// access rights of their own, M-14).
+bool same_user(Sock s) noexcept {
+#if defined(__linux__)
+    ucred peer{};
+    socklen_t length = sizeof(peer);
+    return ::getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &length) == 0 && length == sizeof(peer) && peer.uid == ::geteuid();
+#else
+    uid_t user = 0;
+    gid_t group = 0;
+    return ::getpeereid(s, &user, &group) == 0 && user == ::geteuid();
+#endif
+}
+#endif
+
 // With g_lock, I/O thread: ends the system socket (once).
 void close_locked(Socket* socket) {
     if (!socket->system_closed) {
@@ -965,11 +985,44 @@ bool start_next_locked(Socket* socket) {
 
 constexpr DWORD kPipeBuffer = 64u << 10u;
 
+// The rights of a mod's pipe: this account's alone, nothing inherited. Without a descriptor Windows lets every account on the
+// PC read it. Null when it cannot be made: then there is no pipe.
+SECURITY_ATTRIBUTES* this_account_only() noexcept {
+    struct Rights {
+        alignas(8) unsigned char user[256] = {};
+        alignas(8) unsigned char acl[256] = {};
+        SECURITY_DESCRIPTOR descriptor{};
+        SECURITY_ATTRIBUTES attributes{};
+        bool ready = false;
+        Rights() noexcept {
+            HANDLE token = nullptr;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return;
+            DWORD bytes = 0;
+            const bool read = GetTokenInformation(token, TokenUser, user, sizeof(user), &bytes) != 0;
+            CloseHandle(token);
+            auto* const list = reinterpret_cast<ACL*>(acl);
+            ready = read && InitializeAcl(list, sizeof(acl), ACL_REVISION) &&
+                    AddAccessAllowedAce(list, ACL_REVISION, GENERIC_ALL, reinterpret_cast<TOKEN_USER*>(user)->User.Sid) &&
+                    InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) &&
+                    SetSecurityDescriptorDacl(&descriptor, TRUE, list, FALSE) &&
+                    SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+            attributes = {sizeof(attributes), &descriptor, FALSE};
+        }
+    };
+    static Rights rights;
+    return rights.ready ? &rights.attributes : nullptr;
+}
+
 HANDLE pipe_instance(const std::wstring& path, bool first) noexcept {
+    SECURITY_ATTRIBUTES* const rights = this_account_only();
+    if (rights == nullptr) {
+        SetLastError(ERROR_INVALID_SECURITY_DESCR);
+        return INVALID_HANDLE_VALUE;
+    }
     return CreateNamedPipeW(path.c_str(),
                             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0u),
                             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                            PIPE_UNLIMITED_INSTANCES, kPipeBuffer, kPipeBuffer, 0, nullptr);
+                            PIPE_UNLIMITED_INSTANCES, kPipeBuffer, kPipeBuffer, 0, rights);
 }
 
 // A connect: CreateFile each turn while every instance is busy (10 s), then the pipe is open.
@@ -2280,6 +2333,10 @@ void start_redirect_locked(Socket* socket) {
             h.method = "GET";
         }
         h.body.clear();
+        h.lines = headers_after_redirect(h.lines, false, true);
+    }
+    if (target.https != h.https || target.host != h.host || target.port != h.port) {
+        h.lines = headers_after_redirect(h.lines, true, false);  // another place never sees the mod's keys (M-2)
     }
     h.https = target.https;
     h.host = std::move(target.host);
@@ -2484,6 +2541,16 @@ void turn_locked(Socket* socket, short revents) {
             }
             return;
         }
+#if !defined(_WIN32)
+        if (socket->mods_endpoint && !same_user(socket->sock)) {
+            close_locked(socket);  // another user's program took the name
+            if (!socket->closing) {
+                socket->failed = LUMA_E_DENIED;
+                post_locked(socket);
+            }
+            return;
+        }
+#endif
         socket->kind = socket->udp ? Kind::Udp : Kind::Open;  // a UDP socket's connect only sets its peer
         if (socket->closing) {
             break;  // closed by the mod while connecting: what it queued (nothing) is flushed below
@@ -2517,6 +2584,13 @@ void turn_locked(Socket* socket, short revents) {
                 refuse_peer_locked(socket);
                 continue;
             }
+#if !defined(_WIN32)
+            if (socket->ipc && !same_user(got)) {
+                close_system(got);  // another user's program: never the mod's
+                refuse_peer_locked(socket);
+                continue;
+            }
+#endif
             if (socket->closing || socket->owner->open >= LUMA_NET_SOCKETS_MOST || !make_nonblocking(got)) {
                 close_system(got);  // full: the other side sees its connection end at once
                 continue;
@@ -4487,8 +4561,8 @@ std::string short_endpoint(const std::string& name) {
 }
 
 // An endpoint's Unix socket address: Linux and Android's abstract name (no file; gone with its last socket), elsewhere
-// a socket file in the temporary folder (*path); a name too long for the address takes short_endpoint's. False: the
-// temporary folder's own path leaves no room.
+// a socket file in the user's temporary folder (*path); a name too long for the address takes short_endpoint's. False: the
+// folder's own path leaves no room, or the folder is not this user's alone.
 bool unix_address(const std::string& given, sockaddr_un* out, socklen_t* length, std::string* path) {
     std::memset(out, 0, sizeof(*out));
     out->sun_family = AF_UNIX;
@@ -4501,8 +4575,22 @@ bool unix_address(const std::string& given, sockaddr_un* out, socklen_t* length,
     std::memcpy(out->sun_path + 1, name.data(), name.size());  // sun_path[0] 0: the abstract namespace
     *length = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + 1u + name.size());
 #else
+    // This user's own temporary folder, which no other user can enter or write: never the shared /tmp (M-14).
     const char* folder = std::getenv("TMPDIR");
-    std::string file = folder != nullptr && *folder != '\0' ? folder : "/tmp";
+    std::string file = folder != nullptr ? folder : "";
+    if (file.empty()) {
+        char own[sizeof(out->sun_path)] = {};
+        const std::size_t size = ::confstr(_CS_DARWIN_USER_TEMP_DIR, own, sizeof(own));
+        if (size == 0u || size > sizeof(own)) {
+            return false;
+        }
+        file = own;
+    }
+    struct stat rights{};
+    if (::stat(file.c_str(), &rights) != 0 || !S_ISDIR(rights.st_mode) || rights.st_uid != ::geteuid() ||
+        (rights.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+        return false;
+    }
     if (file.back() != '/') {
         file += '/';
     }
@@ -4562,6 +4650,7 @@ std::int32_t net_ipc_connect(const LumaMod* mod, const char* name, LumaEventFn f
             return status;
         }
         socket->ipc = true;
+        socket->mods_endpoint = std::string_view(name).starts_with("nebula.");
         socket->kind = Kind::Connecting;
         socket->started = std::chrono::steady_clock::now();
         if (::connect(socket->sock, reinterpret_cast<const sockaddr*>(&address), length) != 0) {
@@ -4658,28 +4747,6 @@ std::int32_t net_ipc_listen(const LumaMod* mod, const char* name, LumaEventFn fn
 }
 
 // ---- net.internet (layer 2): the hosts luma.json names, public addresses only ---------------------------------------
-
-// Not this machine's, not the local network's (net.local's), not an address no host has (0/8, 100.64/10 shared,
-// 224/4 multicast, 240/4 reserved and the broadcast).
-bool public_v4(const in_addr& address) noexcept {
-    const std::uint32_t a = ntohl(address.s_addr);
-    return !local_v4(address) && (a >> 24u) != 0u && (a >> 22u) != 0x191u /* 100.64/10 */ && (a >> 28u) != 0xEu &&
-           (a >> 28u) != 0xFu;
-}
-
-bool public_v6(const in6_addr& address) noexcept {
-    const unsigned char* b = address.s6_addr;
-    static const unsigned char zero[12] = {};
-    if (std::memcmp(b, zero, 10) == 0 && b[10] == 0xFFu && b[11] == 0xFFu) {  // ::ffff:a.b.c.d, a v4 address
-        in_addr v4{};
-        std::memcpy(&v4.s_addr, b + 12, 4);
-        return public_v4(v4);
-    }
-    if (std::memcmp(b, zero, 12) == 0) {
-        return false;  // ::, ::1 and the old v4-compatible ::a.b.c.d
-    }
-    return !local_v6(address) && b[0] != 0xFFu /* ff00::/8 multicast */;
-}
 
 // `host` (lower case) as luma.json's entries name it: the same text, "*.<name>" for a name under <name>, "*" any.
 bool host_named(const std::vector<std::string>& hosts, std::string_view host) {
@@ -5215,7 +5282,12 @@ void read_manifest(ModState* state, const char* id) {
             for (const std::string& file : permission.roots) {
                 std::string text;
                 std::size_t found = 0;
-                if (read_own_file(state->package, file, &text) == LUMA_OK) {
+                // The certificates the player was asked about, not others put in their place since (M-6).
+                const auto asked = info.root_hashes.find(file);
+                galaxy::Sha256 now;
+                const bool read = read_own_file(state->package, file, &text) == LUMA_OK;
+                now.update(text.data(), text.size());
+                if (read && asked != info.root_hashes.end() && asked->second == now.hex()) {
                     bssl::UniquePtr<BIO> bio(BIO_new_mem_buf(text.data(), static_cast<ossl_ssize_t>(text.size())));
                     while (bio != nullptr) {
                         bssl::UniquePtr<X509> root(PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr));
@@ -5232,7 +5304,7 @@ void read_manifest(ModState* state, const char* id) {
                 }
                 if (found == 0u && g_log != nullptr) {
                     const std::string line = "LumaCore net: " + info.id + ": the root file " + file +
-                                             " is missing or holds no PEM certificate; its TLS does not trust it";
+                                             " is missing, was changed since it was allowed, or holds no PEM certificate; its TLS does not trust it";
                     g_log(line.c_str());
                 }
             }

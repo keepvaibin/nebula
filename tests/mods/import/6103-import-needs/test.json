@@ -18,7 +18,29 @@
   ],
   "steps": [
     {
-      "at": 300,
+      "wait": {
+        "screen": "import_result",
+        "limit_ms": 10000
+      }
+    },
+    {
+      "press": "S.DONE"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 60,
       "end": true
     }
   ],

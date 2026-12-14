@@ -12,6 +12,7 @@
 #include <TargetConditionals.h>
 #endif
 #include "galaxy/path_text.h"
+#include "galaxy/sha256.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/asset_store.h"
@@ -644,15 +645,32 @@ std::string own_saves_tag(const ModInfo& mod) {
     return mod.luma->save_tag;
 }
 
+// The length of a digest stored before v2 (64-bit FNV-1a in hex). SHA-256's is 64.
+constexpr std::size_t kOldDigest = 16u;
+
 // A mod's libraries for this device as they are, each with the files beside it (code_hash): changed files ask the
 // player again.
 std::string plugin_token(const fs::path& mod, const luma::Manifest& manifest) {
-    std::uint64_t hash = 14695981039346656037ull;
+    Sha256 hash;
     bool any = false;
     for (const luma::Plugin& plugin : manifest.plugins) {
         const auto binary = plugin.binaries.find(std::string(luma::plugin_target()));
         if (binary == plugin.binaries.end()) continue;
         const std::string code = code_hash(mod / fs::path(from_utf8(binary->second)));
+        hash.part(code.empty() ? std::string_view("unreadable") : std::string_view(code));
+        any = true;
+    }
+    return any ? hash.hex() : std::string();
+}
+
+// The token as it was stored before v2 (old_code_hash).
+std::string old_plugin_token(const fs::path& mod, const luma::Manifest& manifest) {
+    std::uint64_t hash = 14695981039346656037ull;
+    bool any = false;
+    for (const luma::Plugin& plugin : manifest.plugins) {
+        const auto binary = plugin.binaries.find(std::string(luma::plugin_target()));
+        if (binary == plugin.binaries.end()) continue;
+        const std::string code = old_code_hash(mod / fs::path(from_utf8(binary->second)));
         for (const char c : code.empty() ? std::string("unreadable") : code) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
         any = true;
     }
@@ -892,9 +910,9 @@ std::string mods_signature(std::span<const ModInfo> mods) {
     return out;
 }
 
-std::map<std::string, SavedMod> read_saved(const fs::path& file) {
+std::map<std::string, SavedMod> saved_of(const std::string& text) {
     std::map<std::string, SavedMod> saved;
-    std::istringstream in(read_text(file));
+    std::istringstream in(text);
     std::string line;
     SavedMod* current = nullptr;
     while (std::getline(in, line)) {
@@ -942,6 +960,8 @@ std::map<std::string, SavedMod> read_saved(const fs::path& file) {
     }
     return saved;
 }
+
+std::map<std::string, SavedMod> read_saved(const fs::path& file) { return saved_of(read_text(file)); }
 
 // The region a choice's name stands for ('E', 'P', 'J', 'K'), else 0: NTSC/USA, PAL/EUR, JP/NTSC-J, KOR.
 char choice_region(std::string_view name) {
@@ -1093,15 +1113,49 @@ std::string change_kinds(const ModInfo& mod) {
     return kinds;
 }
 
-std::string code_hash(const fs::path& library) {
+namespace {
+
+// The files of a library's folder, in order; empty when it cannot be read.
+std::vector<fs::path> code_files(const fs::path& library) {
     std::error_code error;
     std::vector<fs::path> files;
     for (auto it = fs::directory_iterator(library.parent_path(), error); !error && it != fs::directory_iterator(); it.increment(error)) {
         std::error_code status_error;
         if (it->is_regular_file(status_error)) files.push_back(it->path());
     }
-    if (error || files.empty()) return {};
+    if (error) return {};
     std::sort(files.begin(), files.end());
+    return files;
+}
+
+}  // namespace
+
+std::string file_hash(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    Sha256 hash;
+    char buffer[65536];
+    while (in.read(buffer, sizeof(buffer)) || in.gcount() > 0) hash.update(buffer, static_cast<std::size_t>(in.gcount()));
+    return in.bad() ? std::string() : hash.hex();
+}
+
+std::string code_hash(const fs::path& library) {
+    const std::vector<fs::path> files = code_files(library);
+    if (files.empty()) return {};
+    Sha256 hash;
+    for (const fs::path& file : files) {
+        const std::u8string name = file.filename().u8string();
+        hash.part({reinterpret_cast<const char*>(name.data()), name.size()});
+        const std::string content = file_hash(file);
+        if (content.empty()) return {};
+        hash.part(content);
+    }
+    return hash.hex();
+}
+
+std::string old_code_hash(const fs::path& library) {
+    const std::vector<fs::path> files = code_files(library);
+    if (files.empty()) return {};
     std::uint64_t hash = 14695981039346656037ull;
     const auto add = [&hash](const char* bytes, std::size_t size) {
         for (std::size_t i = 0; i < size; ++i) hash = (hash ^ static_cast<unsigned char>(bytes[i])) * 1099511628211ull;
@@ -1312,23 +1366,19 @@ bool mod_blocked(std::string_view id) {
     return s_blocked.find(std::string(id)) != s_blocked.end();
 }
 
-bool set_mod_blocked(const std::string& id, bool blocked) {
+std::set<std::string> blocked_mods() {
     const std::lock_guard<std::mutex> lock(s_blocked_mutex);
     read_blocked_locked();
-    const fs::path file = blocked_file();
-    if (file.empty() || id.empty() || id.find_first_of("\r\n") != std::string::npos) return false;
-    std::set<std::string> next = s_blocked;
-    if (blocked) {
-        next.insert(id);
-    } else {
-        next.erase(id);
-    }
-    std::string text = "; Nebula: mods the player blocked (one id a line): they never start, even when on or imported again.\n";
-    for (const std::string& entry : next) text += entry + '\n';
-    if (!io::write_file_atomically(file, text)) return false;
-    s_blocked = std::move(next);
-    return true;
+    return s_blocked;
 }
+
+namespace {
+std::string blocked_text(const std::set<std::string>& blocked) {
+    std::string text = "; Nebula: mods the player blocked (one id a line): they never start, even when on or imported again.\n";
+    for (const std::string& entry : blocked) text += entry + '\n';
+    return text;
+}
+}  // namespace
 
 std::filesystem::path mods_folder() {
     Settings& s = settings();
@@ -1394,7 +1444,66 @@ std::string stack_fingerprint(const std::vector<ModInfo>& list) {
     return text;
 }
 
-std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
+namespace {
+
+// An answer of a Nebula before v2, found to stand for what the mod still is: its digest then and now.
+struct RenewedAnswer {
+    std::string mod;
+    std::string before;
+    std::string now;
+};
+
+// Puts the new digests into mods.ini in place of the old ones, nothing else of it changed, so the old form is asked about
+// once. A file that cannot be written keeps the old form, and the next start tries again.
+void store_renewed(const fs::path& file, const std::vector<RenewedAnswer>& renewed) {
+    std::istringstream in(read_text(file));
+    std::string out;
+    std::string line;
+    std::string mod;
+    while (std::getline(in, line)) {
+        const bool returned = !line.empty() && line.back() == '\r';
+        if (returned) line.pop_back();
+        if (line.size() >= 2u && line.front() == '[' && line.back() == ']') {
+            mod = unescape_key(std::string_view(line).substr(1, line.size() - 2u));
+        } else if (line.starts_with("code_ok=") || line.starts_with("code_no=") || line.starts_with("permission.")) {
+            const std::size_t at = line.find_last_of("= ") + 1u;
+            for (const RenewedAnswer& one : renewed) {
+                if (one.mod != mod || std::string_view(line).substr(at) != one.before) continue;
+                line.replace(at, std::string::npos, one.now);
+                break;
+            }
+        }
+        out += line;
+        out += returned ? "\r\n" : "\n";
+    }
+    if (!io::write_file_atomically(file, out)) {
+        std::fprintf(stderr, "[mods] the answers could not be stored in their new form: %s\n", galaxy::path_text(file).c_str());
+    }
+}
+
+}  // namespace
+
+namespace {
+// What a scan takes in place of the files' (the Mods page's draft): mods.ini's text and the blocklist.
+struct DraftFiles {
+    std::string mods_ini;
+    const std::set<std::string>* blocked;
+};
+std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles* draft);
+}  // namespace
+
+std::vector<ModInfo> scan_mods(const std::string& requested_game_id) { return scan(requested_game_id, nullptr); }
+
+std::vector<ModInfo> scan_mods_as(std::span<const ModInfo> list, const std::set<std::string>& blocked) {
+    const DraftFiles draft{mod_settings_text(list), &blocked};
+    return scan({}, &draft);
+}
+
+namespace {
+std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles* draft) {
+    const auto mod_blocked = [draft](const std::string& id) {
+        return draft != nullptr ? draft->blocked->contains(id) : galaxy::mods::mod_blocked(id);
+    };
     // (The packs' categories wait for start_texture_sorting's index and are counted again when it is ready.)
     fs::path folder;
     fs::path file;
@@ -1409,7 +1518,8 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     std::vector<ModInfo> mods;
     std::error_code error;
     if (folder.empty() || !fs::is_directory(folder, error)) return mods;
-    const std::map<std::string, SavedMod> saved = read_saved(file);
+    const std::map<std::string, SavedMod> saved = draft != nullptr ? saved_of(draft->mods_ini) : read_saved(file);
+    std::vector<RenewedAnswer> renewed;
     std::vector<fs::path> dirs;
     bool folder_unreadable = false;
     for (const auto& entry : entries_of(folder, &folder_unreadable)) {
@@ -1616,8 +1726,27 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
                                  mod.problem.c_str());
                 }
                 mod.code_token = plugin_token(dir, *manifest);
-                mod.code_allowed = !mod.code_token.empty() && s != nullptr && s->code_ok == mod.code_token;
-                mod.code_declined = !mod.code_token.empty() && !mod.code_allowed && s != nullptr && s->code_no == mod.code_token;
+                // An answer stored before v2 stands for the same files, and is stored again for the files' SHA-256 (M-6).
+                const auto given_for_it = [&](const std::string& stored) {
+                    if (mod.code_token.empty() || stored.empty()) return false;
+                    if (stored == mod.code_token) return true;
+                    if (stored.size() != kOldDigest || stored != old_plugin_token(dir, *manifest)) return false;
+                    renewed.push_back({mod.id, stored, mod.code_token});
+                    return true;
+                };
+                mod.code_allowed = s != nullptr && given_for_it(s->code_ok);
+                mod.code_declined = !mod.code_allowed && s != nullptr && given_for_it(s->code_no);
+                for (const luma::Permission& permission : manifest->permissions) {
+                    for (const std::string& root : permission.roots) mod.root_hashes[root] = file_hash(dir / fs::path(from_utf8(root)));
+                    const auto answer = mod.permission_answers.find(permission.name);
+                    if (answer == mod.permission_answers.end() || answer->second.digest.size() != kOldDigest ||
+                        answer->second.digest != old_permission_digest(permission)) {
+                        continue;
+                    }
+                    std::string now = permission_digest(permission, mod.root_hashes);
+                    renewed.push_back({mod.id, std::move(answer->second.digest), now});
+                    answer->second.digest = std::move(now);
+                }
                 mod.code_changed = !mod.code_token.empty() && !mod.code_allowed && !mod.code_declined && s != nullptr &&
                                    (!s->code_ok.empty() || !s->code_no.empty());
                 // Every mod's code is off after a crash that named none, but a dev mod's and the harness's own.
@@ -1896,8 +2025,10 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         mod.changes = std::move(changes);
     }
     settle_mods(mods);
+    if (!renewed.empty() && draft == nullptr) store_renewed(file, renewed);
     return mods;
 }
+}  // namespace
 
 void mark_needs(std::vector<ModInfo>& mods) {
     const auto title = [](const ModInfo& other) { return other.pack_title.empty() ? other.id : other.pack_title; };
@@ -2078,7 +2209,10 @@ void set_one_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled
 
 }  // namespace
 
-void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled) {
+void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled, const std::set<std::string>* blocked) {
+    const auto mod_blocked = [blocked](const std::string& id) {
+        return blocked != nullptr ? blocked->contains(id) : galaxy::mods::mod_blocked(id);
+    };
     if (index >= mods.size() || mods[index].enabled == enabled) return;
     if (mods[index].mandatory || mods[index].shadowed) return;  // Dev Mode's: on, and off, for the session
     const std::string id = mods[index].id;
@@ -2166,8 +2300,8 @@ bool text_option_fits(std::string_view text, std::uint32_t max_length) noexcept 
 
 namespace {
 
-// The mods' settings as mods.ini holds them; the members of `reset_pack` (when not empty) keep only the answers.
-bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack);
+// mods.ini's text; the members of `reset_pack` (when not empty) keep only the answers.
+std::string settings_text(std::span<const ModInfo> mods, std::string_view reset_pack);
 // A mod's choices (text, texture categories, options) and its answers (code, permissions, install), as mods.ini lines.
 void write_choices(std::ostream& out, const ModInfo& mod);
 void write_answers(std::ostream& out, const ModInfo& mod);
@@ -2220,13 +2354,13 @@ constexpr std::string_view kMainSaveCopy = ".copy-main-save";
 
 }  // namespace
 
-bool save_mod_settings(std::span<const ModInfo> mods) {
-    return save_settings(mods, {});
-}
+std::string mod_settings_text(std::span<const ModInfo> mods) { return settings_text(mods, {}); }
 
-bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id) {
-    if (pack_id.empty()) return false;
-    return save_settings(mods, pack_id);
+bool save_mod_settings(std::span<const ModInfo> mods, ui::EngineCaller) {
+    const fs::path file = mods_settings_file();
+    if (file.empty()) return false;
+    const std::lock_guard<std::mutex> writing(settings::files_mutex());
+    return io::write_file_atomically(file, mod_settings_text(mods));
 }
 
 std::string mod_profile_text(std::span<const ModInfo> mods) {
@@ -2272,14 +2406,6 @@ unsigned save_mod_profile(std::span<const ModInfo> mods) {
     return 0u;
 }
 
-bool keep_own_list(std::span<const ModInfo> mods) {
-    std::error_code error;
-    const fs::path file = profile_file(kOwnList);
-    if (file.empty()) return false;
-    fs::create_directories(file.parent_path(), error);
-    return io::write_file_atomically(file, mod_profile_text(mods));
-}
-
 bool delete_mod_profile(unsigned n) {
     const fs::path file = n <= kMostProfiles ? profile_file(n) : fs::path();
     std::error_code error;
@@ -2322,22 +2448,25 @@ std::optional<unsigned> matching_mod_profile(std::span<const ModInfo> mods) {
     return std::nullopt;
 }
 
-bool apply_mod_profile(unsigned n) {
-    fs::path file;
-    {
-        Settings& s = settings();
-        const std::lock_guard<std::mutex> lock(s.mutex);
-        file = s.file;
-    }
-    if (file.empty()) return false;
+std::optional<unsigned> profile_of(const ModSettings& settings) {
+    const std::optional<unsigned> found = matching_mod_profile(settings.list);
+    if (found || settings.own_list.empty()) return found;
+    if (profile_compared(settings.own_list) == profile_compared(mod_profile_text(settings.list))) return kOwnList;
+    return std::nullopt;
+}
+
+bool take_profile(ModSettings& settings, unsigned n) {
     std::vector<IniSection> profile;
-    if (n != kVanilla) {
+    if (n == kOwnList && !settings.own_list.empty()) {
+        profile = ini_sections(settings.own_list);
+    } else if (n != kVanilla) {
         const fs::path source = n <= kMostProfiles ? profile_file(n) : fs::path();
         std::error_code error;
         if (source.empty() || !fs::is_regular_file(source, error)) return false;
         profile = ini_sections(read_text(source));
     }
-    const std::vector<IniSection> current = ini_sections(read_text(file));
+    if (!profile_of(settings)) settings.own_list = mod_profile_text(settings.list);
+    const std::vector<IniSection> current = ini_sections(mod_settings_text(settings.list));
     std::ostringstream out;
     out << "; Nebula mods: their place in the list (order 1 is the top and wins), on/off and choices.\n";
     unsigned order = 0;
@@ -2365,29 +2494,76 @@ bool apply_mod_profile(unsigned n) {
     }
     // And every installed mod mods.ini has no line for yet: one with none is on by default (a .luma, a pack's member on
     // by default), so it stayed on in Vanilla and in every profile without it (Dev Mode's toolkit is never written).
-    for (const ModInfo& mod : scan_mods()) {
+    for (const ModInfo& mod : settings.list) {
         if (mod.mandatory) continue;
         const std::string head = "[" + escape_key(mod.id) + "]";
         if (!written.insert(head).second) continue;
         out << head << "\nenabled=0\norder=" << ++order << '\n';
     }
-    return io::write_file_atomically(file, out.str());
+    const DraftFiles draft{out.str(), &settings.blocked};
+    settings.list = scan({}, &draft);
+    return true;
 }
 
-bool request_main_save_copy(std::string_view pack_id) {
-    if (pack_id.empty() || !safe_path_part(pack_id)) return false;
-    const fs::path folder = saves_of("packs/" + std::string(pack_id));
-    std::error_code error;
-    fs::create_directories(folder, error);
-    if (error) return false;
-    return io::write_file_atomically(folder / kMainSaveCopy, "copy the main save here at the next start\n");
+void reset_pack(ModSettings& settings, std::string_view pack_id) {
+    if (pack_id.empty()) return;
+    const DraftFiles draft{settings_text(settings.list, pack_id), &settings.blocked};
+    const std::vector<ModInfo> fresh = scan({}, &draft);
+    for (ModInfo& mod : settings.list) {
+        if (mod.pack_id != pack_id) continue;
+        const auto it = std::find_if(fresh.begin(), fresh.end(), [&](const ModInfo& m) { return m.id == mod.id; });
+        if (it == fresh.end()) continue;
+        mod.enabled = it->enabled;
+        mod.own_text = it->own_text;
+        mod.categories_off = it->categories_off;
+        mod.options = it->options;
+    }
 }
 
-bool cancel_main_save_copy(std::string_view pack_id) {
-    if (pack_id.empty() || !safe_path_part(pack_id)) return false;
-    std::error_code error;
-    fs::remove(saves_of("packs/" + std::string(pack_id)) / kMainSaveCopy, error);
-    return !error;
+std::set<std::string> save_copies_of(std::span<const ModInfo> list) {
+    std::set<std::string> asked;
+    for (const ModInfo& mod : list) {
+        if (!mod.pack_id.empty() && !asked.contains(mod.pack_id) && main_save_copy_requested(mod.pack_id)) asked.insert(mod.pack_id);
+    }
+    return asked;
+}
+
+bool mod_settings_files(const ModSettings& next, const ModSettings& now, std::vector<settings::StagedFile>& files) {
+    const fs::path file = mods_settings_file();
+    if (file.empty()) return false;
+    if (std::string text = mod_settings_text(next.list); text != mod_settings_text(now.list)) files.push_back({file, std::move(text)});
+    if (next.blocked != now.blocked) {
+        for (const std::string& id : next.blocked) {
+            if (id.empty() || id.find_first_of("\r\n") != std::string::npos) return false;
+        }
+        files.push_back({blocked_file(), blocked_text(next.blocked)});
+    }
+    if (!next.own_list.empty() && next.own_list != now.own_list) {
+        const fs::path own = profile_file(kOwnList);
+        std::error_code error;
+        fs::create_directories(own.parent_path(), error);
+        if (own.empty() || error) return false;
+        files.push_back({own, next.own_list});
+    }
+    const auto marker = [](const std::string& pack) { return saves_of("packs/" + pack) / kMainSaveCopy; };
+    for (const std::string& pack : next.save_copies) {
+        if (now.save_copies.contains(pack)) continue;
+        if (!safe_path_part(pack)) return false;
+        std::error_code error;
+        fs::create_directories(marker(pack).parent_path(), error);
+        if (error) return false;
+        files.push_back({marker(pack), "copy the main save here at the next start\n"});
+    }
+    for (const std::string& pack : now.save_copies) {
+        if (!next.save_copies.contains(pack) && safe_path_part(pack)) files.push_back({marker(pack), {}, true});
+    }
+    return true;
+}
+
+void set_mods(const ModSettings& next, const ui::CommitToken&) {
+    const std::lock_guard<std::mutex> lock(s_blocked_mutex);
+    s_blocked = next.blocked;
+    s_blocked_read = true;
 }
 
 bool main_save_copy_requested(std::string_view pack_id) {
@@ -2405,14 +2581,7 @@ bool take_main_save_copy(const fs::path& save_folder) {
 
 namespace {
 
-bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack) {
-    fs::path file;
-    {
-        Settings& s = settings();
-        const std::lock_guard<std::mutex> lock(s.mutex);
-        file = s.file;
-    }
-    if (file.empty()) return false;
+std::string settings_text(std::span<const ModInfo> mods, std::string_view reset_pack) {
     std::ostringstream out;
     out << "; Nebula mods: their place in the list (order 1 is the top and wins), on/off and choices.\n";
     for (const ModInfo& mod : mods) {
@@ -2426,7 +2595,7 @@ bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack) {
         write_answers(out, mod);
         if (!reset) write_choices(out, mod);
     }
-    return io::write_file_atomically(file, out.str());
+    return out.str();
 }
 
 void write_answers(std::ostream& out, const ModInfo& mod) {

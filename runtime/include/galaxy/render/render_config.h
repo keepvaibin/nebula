@@ -7,11 +7,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
 #include <limits>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -19,6 +23,11 @@
 #include "galaxy/step_lock.h"
 #include "galaxy/render/renderer_choice.h"
 #include "galaxy/render/variable_refresh.h"
+#include "galaxy/ui/commit_token.h"
+
+namespace galaxy::settings {
+struct Descriptor;
+}  // namespace galaxy::settings
 
 namespace galaxy::render {
 
@@ -31,9 +40,70 @@ inline constexpr float kUnlimitedFrameRate = std::numeric_limits<float>::infinit
 // The bloom settings' top (percent of the game's and the camera's own strength).
 inline constexpr unsigned kMaxBloom = 200;
 
-struct RenderConfig {
+// ---- The player's graphics choices (the GRAPHICS page's and DISPLAY's, config.ini's look, render_scale, ...). The fields
+// of RenderConfig the renderers read follow from them (derive_engine_fields).
 
-    // DXGI Present sync interval: 0 off, 1 every vblank, 2 every other vblank. 1 can back-pressure the command
+// How the picture is made: the console's own material programs; the native lighting; the native lighting traced.
+enum class Look : std::uint8_t { Original, Enhanced, RayTraced };
+inline constexpr const char* kLookNames[] = {"original", "enhanced", "ray_traced"};
+// What enlarges the scene to the output. Auto: the best one the device runs (set_auto_upscaler). Off: a plain resample.
+enum class UpscalerChoice : std::uint8_t { Auto, Off, Dlss, Fsr3, Xess, MetalFx, Sgsr2, Fsr1 };
+inline constexpr unsigned kUpscalerChoices = 8u;
+enum class RtPreset : std::uint8_t { Low, Medium, High, Ultra };
+inline constexpr const char* kRtPresetNames[] = {"low", "medium", "high", "ultra"};
+// What cleans the traced light's noise. Auto: DLSS Ray Reconstruction where it runs with DLSS, MetalFX's on Apple's
+// systems, else the tracer's own filters.
+enum class RtDenoiser : std::uint8_t { Auto, RayReconstruction, BuiltIn };
+inline constexpr const char* kRtDenoiserNames[] = {"auto", "ray_reconstruction", "built_in"};
+enum class FrameGeneration : std::uint8_t { Off, Dlss, Fsr };
+inline constexpr const char* kFrameGenerationNames[] = {"off", "dlss", "fsr"};
+enum class ReflexMode : std::uint8_t { Off, On, Boost };
+inline constexpr const char* kReflexNames[] = {"off", "on", "boost"};
+// How a picture reaches the display: at its refresh, at every second refresh, the newest at the next refresh without
+// holding the game, or at once (it may tear).
+enum class PresentMode : std::uint8_t { Vsync, Half, Fast, Immediate };
+inline constexpr const char* kPresentModeNames[] = {"vsync", "half", "fast", "immediate"};
+
+// The scene's size in percent of the output's, each way. Above 100 only without an upscaler.
+inline constexpr unsigned kRenderScaleMin = 25u;
+inline constexpr unsigned kRenderScaleMax = 200u;
+// The steps the menu offers: the upscalers' own modes (ultra performance, performance, balanced, quality, ultra quality) and
+// the output's size.
+inline constexpr std::array<unsigned, 6> kRenderScaleSteps{33u, 50u, 58u, 67u, 77u, 100u};
+
+struct GraphicsChoices {
+    Look look = Look::Original;
+    unsigned render_scale = 100u;
+    UpscalerChoice upscaler = UpscalerChoice::Off;
+    RtPreset rt_preset = RtPreset::High;
+    RtDenoiser rt_denoiser = RtDenoiser::Auto;
+    FrameGeneration frame_generation = FrameGeneration::Off;
+    ReflexMode reflex = ReflexMode::Off;
+#if defined(__APPLE__)
+    PresentMode present_mode = PresentMode::Vsync;  // see RenderConfig::vsync_interval
+#else
+    PresentMode present_mode = PresentMode::Immediate;
+#endif
+    friend bool operator==(const GraphicsChoices&, const GraphicsChoices&) = default;
+};
+
+// A render scale as the part of the output each way: the steps are the upscalers' exact ratios (67 is 1/1.5, 58 1/1.7,
+// 77 1/1.3, 33 1/3), every other value itself.
+[[nodiscard]] constexpr float render_scale_fraction(unsigned percent) noexcept {
+    switch (percent) {
+    case 33u: return 1.0f / 3.0f;
+    case 58u: return 1.0f / 1.7f;
+    case 67u: return 1.0f / 1.5f;
+    case 77u: return 1.0f / 1.3f;
+    default: return static_cast<float>(percent) / 100.0f;
+    }
+}
+
+struct RenderConfig {
+    // What the player chose. Every field below marked "derived" follows from it and is what the renderers read.
+    GraphicsChoices chosen{};
+
+    // Derived (present_mode). DXGI Present sync interval: 0 off, 1 every vblank, 2 every other vblank. 1 can back-pressure the command
     // stream through DWM and lower the frame rate on some systems.
     // On Apple's systems it is on unless turned off: a Metal layer that is not synchronised puts each picture up the
     // moment it is drawn, part way down a refresh (torn in full screen, uneven in a window), and synchronised it costs
@@ -62,11 +132,11 @@ struct RenderConfig {
     // Curved models rounded once when loaded (shapes::refine_curved, curved_surfaces.h).
     bool     curved_surfaces     = true;
 
-    // Lit color channels evaluated per pixel instead of per vertex (the light formulas on the interpolated
+    // Derived (look). Lit color channels evaluated per pixel instead of per vertex (the light formulas on the interpolated
     // eye-space position and normal), in specialized triangle pipelines.
     bool     per_pixel_lighting  = false;
 
-    // Lit and environment-mapped draws shaded per pixel in linear light, with highlights, a sky/ground ambient and
+    // Derived (look). Lit and environment-mapped draws shaded per pixel in linear light, with highlights, a sky/ground ambient and
     // Fresnel on environment maps (enhanced_lighting.h). Takes precedence over per_pixel_lighting for those draws.
     bool     enhanced_lighting   = false;
     // The enhanced lighting's scene in a wide target with its camera (scene_camera.h). No row: its look is not accepted.
@@ -75,26 +145,24 @@ struct RenderConfig {
     bool     ambient_occlusion   = false;
     // Which: SSAO instead of GTAO.
     bool     ambient_occlusion_ssao = false;
-    // Ray tracing (render/rt, core/rt_walk.h): a plain config.ini flag with no settings row, off by default. Off, or on a
+    // Derived (look). Ray tracing (render/rt, core/rt_walk.h). Off, or on a
     // device that cannot trace, nothing of the tracer is made (rt/rt_active.h).
     bool     ray_tracing_enabled = false;
-    // Its quality (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High, 3 Ultra; config.ini's
-    // ray_tracing_quality, a name or a number. High by default: a device that traces at all traces every part well.
+    // Derived (rt_preset). Its quality (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High, 3 Ultra. High by
+    // default: a device that traces at all traces every part well.
     unsigned ray_tracing_quality = 2;
-    // Each part's own level instead of the quality's (the menu's CUSTOM): the sun's shadows, the local and glowing
-    // lights, the sky and bounce light, the reflections, water and glass, the light in the air; each 0 off, 1 low,
-    // 2 medium, 3 high, 4 ultra (core/rt_walk.h rt_parts_of_levels). config.ini's ray_tracing_custom and
-    // ray_tracing_sun .. ray_tracing_volume, by name or number; a file without them keeps the quality's.
+    // Derived (rt_preset). Each part's own level: the sun's shadows, the local and glowing lights, the sky and bounce
+    // light, the reflections, water and glass, the light in the air; each 0 off, 1 low, 2 medium, 3 high, 4 ultra
+    // (core/rt_walk.h rt_parts_of_levels). The presets are the four sets there are: a file that named its own levels
+    // (ray_tracing_custom) loads as the nearest one (ray_tracing_levels_rounded).
     bool     ray_tracing_custom = false;
     unsigned ray_tracing_levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};
-    // What cleans the traced light's noise (the menu's DENOISER; rt/rt_denoiser.h select_denoiser_tier): 0 auto (DLSS
-    // Ray Reconstruction with DLSS upscaling where it is installed and supported, else NRD where this build holds it,
-    // else the tracer's own filters), 1 DLSS Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it
-    // cannot run), 2 the tracer's own filters always, 3 NRD (the tracer's own filters where this build holds none).
-    // config.ini's ray_tracing_denoiser by name (auto, dlss, built-in, nrd) or number; a file from before it keeps its
-    // ray_tracing_reconstruction (0 auto, 1 on, 2 off: the same numbers).
+    // Derived (rt_denoiser). What cleans the traced light's noise (the menu's DENOISER; rt/rt_denoiser.h select_denoiser_tier): 0 auto (DLSS
+    // Ray Reconstruction with DLSS upscaling where it is installed and supported, else the tracer's own filters), 1 DLSS
+    // Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it cannot run), 2 the tracer's own filters
+    // always.
     unsigned ray_tracing_denoiser = 0;
-    static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u, kRtDenoiserNrd = 3u;
+    static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u;
     // config.ini's ray_tracing_landing_shadow by name (off, airborne, classic) or number: the landing shadow
     // under the player (rt_apply.hlsl landing_cue). 1 airborne by default.
     unsigned ray_tracing_landing_shadow = 1;
@@ -113,55 +181,35 @@ struct RenderConfig {
             levels[p] = quality == 0u ? (p == 0u ? 2u : p == 5u ? 0u : 1u) : quality == 1u ? 2u : quality == 2u ? 3u : 4u;
         }
     }
-    // The menu's RAY TRACING PRESET: 0 off, 1 low .. 4 ultra (the quality's), 5 custom.
-    [[nodiscard]] unsigned ray_tracing_preset() const noexcept {
-        return !ray_tracing_enabled ? 0u : ray_tracing_custom ? 5u : (ray_tracing_quality > 3u ? 3u : ray_tracing_quality) + 1u;
-    }
-    // Each part's level as it runs: the custom levels, or the quality's preset.
-    void ray_tracing_running_levels(unsigned (&levels)[6]) const noexcept {
-        if (ray_tracing_custom) {
-            for (unsigned p = 0; p < 6u; ++p) levels[p] = ray_tracing_levels[p] > 4u ? 4u : ray_tracing_levels[p];
-        } else {
-            ray_tracing_preset_levels(ray_tracing_quality, levels);
-        }
-    }
     // The game's bloom (game_bloom.h) at `bloom` percent of its strength (0 off, up to kMaxBloom).
     unsigned bloom               = 100;
-
-    // The 2D layer (HUD, menus, text) renders at the window's resolution over the resampled 3D scene when the
-    // internal resolution is lower. Off by default: the scene then takes two resamples (to the integer output
-    // scale, then to the window) instead of one.
-    bool     hud_output_resolution = false;
-    // With an internal height (render_internal_height): the 2D layer drawn into the scene at the internal size, and the
-    // picture enlarged once at present, instead of the scene enlarged into a window-size target the 2D layer is drawn over
-    // (render_hud_at_output). Faster, text softer; hud_output_resolution wins. Off: as without it.
-    bool     hud_internal_resolution = false;
 
     // Presentation image quality (post_process.h), applied to the presented frame on the render thread; false
     // presents with the plain bilinear blit.
     bool     post_process        = true;
-    // 0 off, 1 SMAA, 2 auto (SMAA unless the game image already has 1.5x the window's pixels on both axes), 3 FXAA.
+    // 0 off, 1 SMAA, 2 auto (SMAA unless the game image already has 1.5x the window's pixels on both axes).
     unsigned aa_mode             = 0;
     // 0 low .. 3 ultra.
     unsigned smaa_quality        = 2;
-    // 0 bilinear; 1 FidelityFX FSR 1 when the game image is smaller than the window; 2 FidelityFX FSR 3, 3 NVIDIA
-    // DLSS (Streamline), 4 Intel XeSS and 5 Snapdragon Game Super Resolution 2, all temporal: the jittered 3D scene is
-    // upscaled before the 2D layer and renders at the window's scale divided by the temporal_quality ratio.
+    // Derived (upscaler). 0 bilinear; 1 FidelityFX FSR 1 when the game image is smaller than the window; 2 FidelityFX FSR 3, 3 NVIDIA
+    // DLSS (Streamline), 4 Intel XeSS, 5 Snapdragon Game Super Resolution 2 and 6 MetalFX, all temporal: the jittered 3D
+    // scene is upscaled before the 2D layer and renders at chosen.render_scale of the window's size.
     unsigned upscaler            = 0;
-    // 2: FSR 3 frame generation (fsr_frame_generation.h), one frame between each two, with FSR 3 or XeSS. 1: DLSS Frame Generation
+    // Derived (frame_generation). 2: FSR 3 frame generation (fsr_frame_generation.h), one frame between each two, with FSR 3 or XeSS. 1: DLSS Frame Generation
     // (GRAPHICS > INTERPOLATION): nonzero has its generated frames reach max_fps (0: the
     // display's refresh rate) instead of Nebula's interpolated ones. It runs with DLSS (upscaler 3) and the Frame
     // Generation plugins, loaded when the game starts with it on; while it runs the game presents its own 60 frames.
     // Without it the target falls back to Nebula's interpolation.
     unsigned frame_generation    = 0;
-    // 0 native AA 1.0, 1 quality 1.5, 2 balanced 1.7, 3 performance 2.0, 4 ultra performance 3.0, 5 ultra quality 1.3
+    // Derived (render_scale: the temporal upscaler's mode nearest to it). 0 native AA 1.0, 1 quality 1.5, 2 balanced 1.7, 3 performance 2.0, 4 ultra performance 3.0, 5 ultra quality 1.3
     // (not DLSS, which has no such mode: it runs 5 as quality).
     unsigned temporal_quality    = 1;
-    // FSR 1: 0 renders at the output's size; 1-5 render at the output scale divided by the temporal_quality ratios.
+    // Derived (render_scale, with FSR 1). 0 renders at the output's size; 1-5 as temporal_quality's ratios.
     unsigned spatial_quality     = 0;
-    // Upscaling off (upscaler 0): 0 follows the content area of the output; otherwise the selected vertical pixel
-    // count. Width follows the current content aspect, including a fold or window resize. Ignored with an upscaler on
-    // (render_internal_height).
+    // Upscaling off (upscaler 0): 0 the render scale's part of the output; otherwise an exact count of lines, which stands
+    // in for the scale until the player sets one. The first start's measured height and a file of 2.0.0 name one; RENDER
+    // SCALE shows it as its part of the output (render_scale_shown) and changing that row sets it to 0. Width follows the
+    // current content aspect, including a fold or window resize. Ignored with an upscaler on (render_internal_height).
     unsigned internal_height     = 0;
     // Dynamic resolution (resolution_governor.h): the 3D scene drawn in a part of its targets, from internal_height's size
     // down to half its lines, as the GPU's measured time asks. Off: every picture as without it. Taken only where the back
@@ -217,6 +265,54 @@ struct RenderConfig {
 
     friend bool operator==(const RenderConfig&, const RenderConfig&) = default;
 };
+
+// What each upscaler choice is in RenderConfig::upscaler; Auto is `auto_upscaler`.
+[[nodiscard]] constexpr unsigned engine_upscaler(UpscalerChoice choice, unsigned auto_upscaler) noexcept {
+    switch (choice) {
+    case UpscalerChoice::Auto: return auto_upscaler;
+    case UpscalerChoice::Off: return 0u;
+    case UpscalerChoice::Fsr1: return 1u;
+    case UpscalerChoice::Fsr3: return 2u;
+    case UpscalerChoice::Dlss: return 3u;
+    case UpscalerChoice::Xess: return 4u;
+    case UpscalerChoice::Sgsr2: return 5u;
+    case UpscalerChoice::MetalFx: return 6u;
+    }
+    return 0u;
+}
+[[nodiscard]] constexpr UpscalerChoice upscaler_choice(unsigned engine) noexcept {
+    constexpr UpscalerChoice kChoices[] = {UpscalerChoice::Off,  UpscalerChoice::Fsr1,  UpscalerChoice::Fsr3,
+                                           UpscalerChoice::Dlss, UpscalerChoice::Xess,  UpscalerChoice::Sgsr2,
+                                           UpscalerChoice::MetalFx};
+    return engine < 7u ? kChoices[engine] : UpscalerChoice::Off;
+}
+// The scale an upscaler runs at for one asked for: at most the output's size with an upscaler; DLSS has no mode between a
+// third and a half, so there it takes the nearer of the two.
+[[nodiscard]] constexpr unsigned render_scale_run(unsigned percent, unsigned engine) noexcept {
+    percent = std::clamp(percent, kRenderScaleMin, kRenderScaleMax);
+    if (engine == 0u) return percent;
+    if (percent > 100u) return 100u;
+    if (engine == 3u && percent < 50u) return percent < 42u ? 33u : 50u;
+    return percent;
+}
+// The fields above marked "derived", from cfg.chosen. `auto_upscaler`: what Auto is on this device (engine numbering).
+inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noexcept;
+// The other way, for the code and the files that set those fields themselves (the first start, a benchmark's run, a
+// config.ini of 2.0.0): each choice whose fields do not say what it derives is taken from them. The fields stay as they are.
+void choices_from_engine(RenderConfig& cfg, unsigned auto_upscaler) noexcept;
+// What UpscalerChoice::Auto runs, once the device and the installed upscalers are known (0 until then). The live settings
+// follow at once.
+void set_auto_upscaler(unsigned engine);
+[[nodiscard]] inline unsigned auto_upscaler() noexcept;
+// The lines of the output the scene is enlarged to, as the renderer last sized it (0 before that): what an old file's height
+// is a part of, and the menu's figures.
+void note_output_lines(unsigned lines) noexcept;
+[[nodiscard]] unsigned output_lines() noexcept;
+// The render scale the menu shows: the exact height as its part of `lines` while one stands in for it, else the scale chosen.
+[[nodiscard]] unsigned render_scale_shown(const RenderConfig& cfg, unsigned lines) noexcept;
+// The settings file read last named its own ray tracing levels and they became the nearest preset: the GRAPHICS page says
+// so until the player applies or the next start.
+[[nodiscard]] bool ray_tracing_levels_rounded() noexcept;
 
 // Whether the lit colour channels are summed at the pixel: asked for, or needed by the enhanced lighting.
 [[nodiscard]] inline bool lights_at_pixel(const RenderConfig& config) noexcept {
@@ -308,10 +404,13 @@ inline unsigned normalized_internal_height(unsigned height) {
 inline unsigned render_internal_height(const RenderConfig& cfg) {
     return cfg.upscaler == 0u ? normalized_internal_height(cfg.internal_height) : 0u;
 }
-// Whether the 2D layer is drawn at the window's resolution over the enlarged scene (begin_output_scene): asked for
-// (hud_output_resolution), or an internal height without hud_internal_resolution.
+// Whether the 2D layer is drawn at the window's resolution over the resampled scene (begin_output_scene): always, unless the
+// scene has the output's own size, where drawing it into the scene is the same picture without the copy. A temporal upscaler
+// makes its own output-size scene before the layer. FSR 1 and MetalFX's spatial scaler enlarge the finished picture as it is
+// presented: a scene enlarged before that would leave them nothing to do, so with them the layer is part of what they
+// enlarge (the menu's own text is drawn at the output's size all the same, sharp_2d).
 inline bool render_hud_at_output(const RenderConfig& cfg) {
-    return cfg.hud_output_resolution || (render_internal_height(cfg) != 0u && !cfg.hud_internal_resolution);
+    return cfg.upscaler == 0u && (render_internal_height(cfg) != 0u || cfg.chosen.render_scale != 100u);
 }
 // A common sizing rule for both encoders. Bounds preserve aspect and fit `max_dimension`, the device's largest 2D
 // texture (D3D12's required 16384, Vulkan's maxImageDimension2D).
@@ -388,6 +487,8 @@ struct RenderFeatureCaps {
     RenderFeatureStatus hdr_output;
     // The renderer can present SDR at 10 bits a channel (the DISPLAY page's 10-BIT OUTPUT).
     RenderFeatureStatus ten_bit_output;
+    // The renderer can show the newest picture at the next refresh without holding the game (PresentMode::Fast).
+    RenderFeatureStatus present_fast;
     RenderFeatureStatus taa;
     RenderFeatureStatus streamline;
     RenderFeatureStatus reflex;
@@ -452,7 +553,11 @@ void note_frame_generation_allowed(bool allowed) noexcept;
     const auto probe = static_cast<float>(probe_hz);
     return paced > 0.0f && std::isfinite(paced) ? std::min(paced, probe) : probe;
 }
-void set_render_config(const RenderConfig& cfg);
+// The settings as Apply or the start's file sets them: the derived fields from the choices. Only the settings transaction
+// and the start's loader can make the token (galaxy/ui/commit_token.h).
+void set_render_config(const RenderConfig& cfg, const ui::CommitToken&);
+// The engine's own writes (the files galaxy/ui/commit_token.h names): the fields as given, the choices from them.
+void set_render_config(const RenderConfig& cfg, ui::EngineCaller = NEBULA_ENGINE_CALLER);
 
 // Whether the renderer refines curved surfaces: the CURVED SURFACES row is offered and
 // RenderConfig::curved_surfaces takes effect.
@@ -476,12 +581,44 @@ void set_render_feature_caps(const RenderFeatureCaps& caps);
 [[nodiscard]] RenderTimingConfig resolve_frame_timing_config_from_environment();
 [[nodiscard]] const RenderTimingConfig& get_frame_timing_config();
 
-// Reads config.ini (in the settings folder: --settings, else the data folder) if present, then the GALAXY_<KEY> overrides;
-// missing keys keep their defaults. Called once by the host before initialize().
+// What the next start takes from config.ini: the graphics card and the renderer (set_next_start_choices).
+struct StartChoices {
+    std::array<char, 32> gpu{};
+    unsigned renderer = 0;
+    friend bool operator==(const StartChoices&, const StartChoices&) = default;
+};
+// config.ini as a whole. `output_lines`: the output's lines when it was written (0 not known), which the old key
+// internal_height was worked out from for a render scale.
+struct ConfigFile {
+    RenderConfig render{};
+    StartChoices start{};
+    unsigned output_lines = 0;
+    friend bool operator==(const ConfigFile&, const ConfigFile&) = default;
+};
+// Its settings, in the order the file has them (galaxy/ui/settings_keys.inc, SETTING_CONFIG), of a ConfigFile.
+[[nodiscard]] std::span<const settings::Descriptor> config_descriptors();
+// config.ini's text read over `before`: a key that is missing or no value keeps what `before` has, but for the next start's
+// choices, which are then automatic. The keys of 2.0.0 are taken in as settings_keys.inc says; `levels_rounded` (may be
+// null) is set when the file had its own ray tracing levels and they became the nearest preset.
+[[nodiscard]] ConfigFile read_config_text(std::string_view text, const ConfigFile& before, bool* levels_rounded = nullptr);
+[[nodiscard]] std::string config_text(const ConfigFile& file);
+// The height 2.0.0 reads as a render scale: the nearest it offers to that part of `lines`; 0 at 100 % or with `lines` not
+// known.
+[[nodiscard]] unsigned old_internal_height(unsigned render_scale, unsigned lines) noexcept;
+
+// Reads config.ini (in the settings folder: --settings, else the data folder) if present; missing keys keep their defaults.
+// Called once by the host before initialize().
 void load_render_config_from_file();
 
-// Writes the settings to the same config.ini.
+// Writes the settings to the same config.ini. While a change waits for the player to keep it (hold_unconfirmed_settings),
+// the file gets what ran before it.
 bool save_render_config_to_file();
+// The settings of scope Confirm (galaxy/ui/settings_keys.inc) as they were before a change the player has not kept yet;
+// none when it is kept or gone.
+void hold_unconfirmed_settings(const std::optional<RenderConfig>& before);
+[[nodiscard]] std::filesystem::path render_config_file() noexcept;
+// config.ini was written by something else since this process last read or wrote it.
+[[nodiscard]] bool render_config_changed_outside() noexcept;
 
 // load_render_config_from_file found no config.ini: this is the first start, and nothing the player chose exists yet.
 [[nodiscard]] bool render_config_first_start() noexcept;
@@ -501,7 +638,7 @@ void apply_benchmark_presenting(RenderConfig& cfg) noexcept;
 std::string gpu_identity(unsigned vendor_id, unsigned device_id, unsigned subsys_id);
 
 // The gpu config.ini names, which the next start renders on. A reload takes it here and leaves RenderConfig::gpu as
-// the session started; a save writes the one choose_next_start_gpu chose, else the value the file has at that moment
+// the session started; a save writes the one the menu chose (set_next_start_choices), else the value the file has at that moment
 // (an edit made outside the game; this one when it cannot be read), never GALAXY_GPU.
 std::string next_start_gpu();
 
@@ -514,15 +651,18 @@ struct GpuChoice {
 // out). Each backend records them as it chooses its device.
 void record_gpu_choices(std::vector<GpuChoice> choices) noexcept;
 [[nodiscard]] std::vector<GpuChoice> gpu_choices();
-// The GPU the next start renders on: one of gpu_choices()' identities, or empty for the automatic choice, and the
-// renderer it starts with (the newest that card runs, renderer_choice.h preferred_renderer; kAuto where that is not
-// known). Written to config.ini at once; this session keeps the GPU and the renderer it started with.
-bool choose_next_start_gpu(const std::string& identity, RendererKind renderer = RendererKind::kAuto);
-
+// Both of the next start's choices, as they are now and as Apply sets them (the file is written with the rest): a card of
+// gpu_choices(), empty for the automatic choice, and the renderer it starts with. This session keeps the ones it started
+// with.
+[[nodiscard]] StartChoices next_start_choices();
+void set_next_start_choices(const StartChoices& choices, const ui::CommitToken&);
+// config.ini holds what Apply wrote: not a change made outside to take back in.
+void note_render_config_written();
 // The renderer config.ini names, which the next start takes (Windows: Nebula.exe hands the start to that renderer's
 // program), as next_start_gpu keeps the gpu key; kAuto: the newest renderer the card runs.
 [[nodiscard]] RendererKind next_start_renderer();
-bool choose_next_start_renderer(RendererKind renderer);
+// The start's own: the renderer it was asked for cannot run (the menu's choice goes through set_next_start_choices).
+bool choose_next_start_renderer(RendererKind renderer, ui::EngineCaller = NEBULA_ENGINE_CALLER);
 // The renderer key as config.ini has it now, read before the rest of the settings load (a start's choice of program).
 [[nodiscard]] RendererKind renderer_in_settings_file();
 
@@ -569,5 +709,71 @@ void set_texture_pack_game_id(std::string id);
 void set_movie_mod_folders(std::vector<std::filesystem::path> folders);
 [[nodiscard]] std::vector<std::filesystem::path> movie_mod_folders();
 [[nodiscard]] std::uint64_t movie_mod_folders_generation() noexcept;
+
+namespace detail {
+
+inline std::atomic<unsigned> auto_upscaler_running{0u};
+
+// The scale each mode of 2.0.0 stood for, by its number there.
+inline constexpr unsigned kOldModeScales[6] = {100u, 67u, 58u, 50u, 33u, 77u};
+
+inline unsigned runnable_upscaler(unsigned engine) noexcept {
+#if defined(__APPLE__)
+    // 6 MetalFX. The other systems' temporal upscalers (FSR 3, DLSS, XeSS) are not on Apple devices: a configuration that
+    // names one runs the system's own.
+    return engine >= 2u && engine <= 4u ? 6u : std::min(engine, 6u);
+#else
+    return std::min(engine, 5u);  // 5 SGSR 2; MetalFX (6) is the Metal renderer's
+#endif
+}
+
+// The mode of 2.0.0 nearest to a scale (its number in kOldModeScales); DLSS has no ultra quality.
+inline unsigned nearest_mode(unsigned percent, bool dlss) noexcept {
+    unsigned best = 0u;
+    unsigned nearest = ~0u;
+    for (unsigned mode = 0; mode < std::size(kOldModeScales); ++mode) {
+        if (dlss && mode == 5u) continue;
+        const unsigned scale = kOldModeScales[mode];
+        const unsigned distance = percent > scale ? percent - scale : scale - percent;
+        if (distance < nearest) {
+            nearest = distance;
+            best = mode;
+        }
+    }
+    return best;
+}
+
+}  // namespace detail
+
+inline unsigned auto_upscaler() noexcept { return detail::auto_upscaler_running.load(std::memory_order_relaxed); }
+
+inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noexcept {
+    const GraphicsChoices& chosen = cfg.chosen;
+    // Ray traced is its own picture: the raster lighting under it is the plain one, whatever was chosen before it.
+    cfg.enhanced_lighting = chosen.look == Look::Enhanced;
+    cfg.per_pixel_lighting = false;
+    cfg.ray_tracing_enabled = chosen.look == Look::RayTraced;
+    cfg.ray_tracing_quality = static_cast<unsigned>(chosen.rt_preset);
+    cfg.ray_tracing_custom = false;
+    RenderConfig::ray_tracing_preset_levels(cfg.ray_tracing_quality, cfg.ray_tracing_levels);
+    cfg.ray_tracing_denoiser = static_cast<unsigned>(chosen.rt_denoiser);
+    switch (chosen.present_mode) {
+    case PresentMode::Vsync: cfg.vsync_interval = 1u; break;
+    case PresentMode::Half: cfg.vsync_interval = 2u; break;
+    case PresentMode::Fast:
+    case PresentMode::Immediate: cfg.vsync_interval = 0u; break;
+    }
+    cfg.frame_generation = static_cast<unsigned>(chosen.frame_generation);
+    cfg.upscaler = detail::runnable_upscaler(engine_upscaler(chosen.upscaler, auto_upscaler));
+    cfg.temporal_quality = RenderConfig{}.temporal_quality;
+    cfg.spatial_quality = RenderConfig{}.spatial_quality;
+    const unsigned scale = render_scale_run(chosen.render_scale, engine_upscaler(chosen.upscaler, auto_upscaler));
+    if (chosen.upscaler == UpscalerChoice::Fsr1) {
+        cfg.spatial_quality = detail::nearest_mode(scale, false);
+    } else if (chosen.upscaler != UpscalerChoice::Off) {
+        cfg.temporal_quality = detail::nearest_mode(scale, chosen.upscaler == UpscalerChoice::Dlss);
+    }
+    if (chosen.upscaler != UpscalerChoice::Off) cfg.internal_height = 0u;
+}
 
 } // namespace galaxy::render

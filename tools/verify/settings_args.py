@@ -5,6 +5,10 @@ always has, GALAXY_MAX_FPS=30 among run.sh's assignments (or exported); this wri
 it. What a run sets lasts for that run only, as an environment value did: the line each key had before is kept in
 .run_settings.json beside the files and put back first by the next run, so a later run in the same folder starts from
 the folder's own settings. Assignments are taken in order after the exported environment, the last one winning.
+
+A setting of 2.0.0 that is another one now (GALAXY_PER_PIXEL_LIGHTING, GALAXY_LOOK: OLD) is set by either name. The game
+takes an old key that says something else than the new one as the newer choice, so what the folder has under the other name
+goes for the run.
 """
 import json
 import os
@@ -39,14 +43,32 @@ RENDER = [
     ("GALAXY_RAY_TRACING_VOLUME", "ray_tracing_volume"), ("GALAXY_RAY_TRACING_DENOISER", "ray_tracing_denoiser"),
     ("GALAXY_RAY_TRACING_LANDING_SHADOW", "ray_tracing_landing_shadow"),
     ("GALAXY_RAY_TRACING_RECONSTRUCTION", "ray_tracing_reconstruction"),
+    ("GALAXY_LOOK", "look"), ("GALAXY_RENDER_SCALE", "render_scale"), ("GALAXY_INTERNAL_HEIGHT", "internal_height"),
+    ("GALAXY_PRESENT_MODE", "present_mode"), ("GALAXY_REFLEX", "reflex"), ("GALAXY_RT_PRESET", "rt_preset"),
+    ("GALAXY_RT_DENOISER", "rt_denoiser"), ("GALAXY_RENDERER", "renderer"), ("GALAXY_HDR_PEAK", "hdr_peak"),
+    ("GALAXY_HDR_BLACK", "hdr_black"),
 ]
+# Each key of 2.0.0 and the key that holds its setting now (runtime/include/galaxy/ui/settings_keys.inc SETTING_OLD;
+# harness_settings_test.py compares).
+OLD = {
+    "vsync_interval": "present_mode", "ray_tracing_enabled": "look", "enhanced_lighting": "look", "per_pixel_lighting": "look",
+    "temporal_quality": "render_scale", "spatial_quality": "render_scale", "ray_tracing_quality": "rt_preset",
+    "ray_tracing_custom": "rt_preset", "ray_tracing_sun": "rt_preset", "ray_tracing_lights": "rt_preset",
+    "ray_tracing_gi": "rt_preset", "ray_tracing_reflections": "rt_preset", "ray_tracing_clear": "rt_preset",
+    "ray_tracing_volume": "rt_preset", "ray_tracing_denoiser": "rt_denoiser", "ray_tracing_reconstruction": "rt_denoiser",
+    "audio_sound_output": "audio_speakers",
+}
 RUNTIME = [
     ("GALAXY_INPUT_MODE", "input_mode"), ("GALAXY_AUDIO_MASTER_GAIN", "audio_master_gain"),
     ("GALAXY_AUDIO_MUSIC_GAIN", "audio_music_gain"), ("GALAXY_AUDIO_EFFECTS_GAIN", "audio_sfx_gain"),
     ("GALAXY_AUDIO_SFX_GAIN", "audio_sfx_gain"), ("GALAXY_AUDIO_VOICE_GAIN", "audio_voice_gain"),
     ("GALAXY_AUDIO_AMBIENCE_GAIN", "audio_ambience_gain"), ("GALAXY_AUDIO_CUTSCENE_GAIN", "audio_cutscene_gain"),
     ("GALAXY_AUDIO_WIIMOTE_SPEAKER_GAIN", "audio_wiimote_speaker_gain"), ("GALAXY_TEXT_SPEED", "text_speed"),
-    ("GALAXY_LANGUAGE", "language"), ("GALAXY_SHOW_FPS", "show_fps"),
+    ("GALAXY_LANGUAGE", "language"), ("GALAXY_STORY_LANGUAGE", "story_language"),
+    ("GALAXY_SHOW_FPS", "show_fps"), ("GALAXY_CO_STAR", "co_star"),
+    ("GALAXY_AUDIO_SPEAKERS", "audio_speakers"), ("GALAXY_BUTTON_ICONS", "button_icons"),
+    ("GALAXY_MENU_TEXT_SIZE", "menu_text_size"), ("GALAXY_FOCUS_LOSS", "focus_loss"),
+    ("GALAXY_DISCORD_STATUS", "discord_status"), ("GALAXY_CAPTURE_WHILE_HIDDEN", "capture_while_hidden"),
 ]
 FILES = {"config.ini": RENDER, "runtime_settings.ini": RUNTIME}
 SIDECAR = ".run_settings.json"
@@ -68,6 +90,16 @@ def set_key(lines, key, line):
     if line is not None:
         kept.append(line)
     return kept, old
+
+
+def other_names(key, wanted):
+    """The keys that say the same setting as `key` by its other name, without those the run itself sets."""
+    others = {old for old, now in OLD.items() if now == key} | ({OLD[key]} if key in OLD else set())
+    if key == "render_scale":
+        others.add("internal_height")  # a height stands in for the scale while there is one
+    elif key == "internal_height":
+        others.add("render_scale")
+    return others - set(wanted)
 
 
 def main():
@@ -106,6 +138,10 @@ def main():
         for key, value in wanted.items():
             lines, old = set_key(lines, key, f"{key}={value}")
             originals[key] = old
+        for key in sorted({other for key in wanted for other in other_names(key, wanted)}):
+            lines, old = set_key(lines, key, None)
+            if old is not None:
+                originals[key] = old
         record[file] = originals
         if lines or path.exists():
             path.write_text("".join(l + "\n" for l in lines), encoding="utf-8")

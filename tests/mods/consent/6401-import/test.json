@@ -16,23 +16,49 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "key": "esc"
+      "wait": {
+        "screen": "import_result",
+        "limit_ms": 10000
+      }
     },
     {
-      "at": 180,
-      "key": "left"
+      "press": "S.DONE"
     },
     {
-      "at": 240,
-      "key": "left"
+      "wait": {
+        "screen": "consent",
+        "limit_ms": 10000
+      }
     },
     {
-      "at": 300,
-      "key": "space"
+      "press": "S.ALLOW"
     },
     {
-      "at": 420,
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "wait": {
+        "screen": "restart"
+      }
+    },
+    {
+      "answer": "no"
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 60,
       "end": true
     }
   ],

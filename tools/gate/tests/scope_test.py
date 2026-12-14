@@ -72,7 +72,7 @@ class Rows(unittest.TestCase):
             (("tests/replays/stage.txt",), ["repo", "build", "engine3", "tour3", "pictures", "tablet12"]),
             # The list of the unit-test programs: the unit tests and the build, no game group, not full (no Android build).
             (("cmake/unit_tests.cmake",), ["repo", "build", "unit", "github-first"]),
-            (("tests/mods/anim/test.json",), ["repo"]),
+            (("tests/mods/anim/test.json",), ["repo", "modui"]),
             (("tools/test_driver/luma_test/luma_test.c",), ["repo", "tools", "build", "unit", "start", "engine3", "tour3", "pictures", "android", "tablet12", "github"]),
             (("tools/lumacore/luma_test.py",), ["repo", "tools", "engine3", "tour3", "pictures", "tablet12"]),
             # The tablet's own runner: the Android build and the tablet's part, no PC tour and no GitHub part (it is no game code).
@@ -253,9 +253,9 @@ class Mods(unittest.TestCase):
         self.assertEqual(TABLE.mods, "full", "the tree's table says full since 12-05")
         _, planned, _ = gate.read_lists()
         carried = {"quick": {"lumalink", "mods/d3d12"},
-                   "main": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods/tablet-quick"},
+                   "main": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods/tablet-quick", "mods/pages"},
                    "long": {"mods-asan/d3d12", "mods/tablet"},
-                   "final": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods-asan/d3d12", "mods/tablet-quick"}}
+                   "final": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods-asan/d3d12", "mods/tablet-quick", "mods/pages"}}
         for level, want in carried.items():
             got = {n for n in self.needs(level) if (self.is_mod(n) or n == "two-mods") and n not in planned}
             self.assertEqual(got, want, level)
@@ -301,7 +301,7 @@ class Mods(unittest.TestCase):
         """With mods = full a landing's checks hold the mods of every renderer and LumaLink's check, not the two-mod tests,
         the sanitizer's or the tablet's; with --mods off none."""
         got = {n for n in self.needs(gate.LAND_LEVEL) if self.is_mod(n) or n == "two-mods"}
-        self.assertEqual(got, {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11"})
+        self.assertEqual(got, {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "mods/pages"})
         self.assertFalse(any(self.is_mod(n) or n == "two-mods" for n in self.needs(gate.LAND_LEVEL, "--mods", "off")))
 
 

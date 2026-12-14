@@ -24,12 +24,20 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 200,
-      "key": "space"
+      "wait": {
+        "screen": "mod_crash"
+      }
+    },
+    {
+      "press": "S.KEEP_IT_OFF"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 260,

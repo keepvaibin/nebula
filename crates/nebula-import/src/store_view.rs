@@ -13,6 +13,7 @@ use luma_validate::{ColumnType, Store, Table};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 const NODE: usize = 40;
@@ -41,8 +42,8 @@ struct Entry {
 pub struct PakStore {
     pak: PathBuf,
     game_id: String,
-    /// Lower-case store paths without a leading '/'.
-    entries: HashMap<String, Entry>,
+    /// Lower-case store paths without a leading '/', in order: a folder's are together.
+    entries: BTreeMap<String, Entry>,
 }
 
 /// Whether a disc path the game does not have may be new: a kind the game finds by name (`NEW`). Any case, with or
@@ -76,7 +77,7 @@ impl PakStore {
         file.read_exact(&mut names).context("the store's names are cut short")?;
 
         let mut full: Vec<String> = Vec::with_capacity(count);
-        let mut entries = HashMap::with_capacity(count);
+        let mut entries = BTreeMap::new();
         for i in 0..count {
             let node = &nodes[i * NODE..(i + 1) * NODE];
             let u64_at = |at: usize| u64::from_le_bytes(node[at..at + 8].try_into().unwrap());
@@ -104,7 +105,7 @@ impl PakStore {
         &self.game_id
     }
 
-    /// Every file's store path, in the game's case (in no set order).
+    /// Every file's store path, in the game's case.
     pub fn files(&self) -> impl Iterator<Item = &str> {
         self.entries.values().filter(|e| !e.folder).map(|e| e.path.as_str())
     }
@@ -255,14 +256,17 @@ impl Store for PakStore {
         }
         let (prefix, depth) = if folder.is_empty() { (String::new(), 0) } else { (format!("{folder}/"), folder.split('/').count()) };
         // Each name in the game's case (its segment of a path under it); a folder when a path goes on past it or
-        // the index marks it one.
+        // the index marks it one. The paths are in order: from each name the next is found past everything under it, so a
+        // folder costs its names, not the store's paths.
         let mut names: BTreeMap<String, (String, bool)> = BTreeMap::new();
-        for (key, entry) in &self.entries {
-            let Some(rest) = key.strip_prefix(&prefix) else { continue };
+        let mut from = Bound::Included(prefix.clone());
+        while let Some((key, entry)) = self.entries.range::<String, _>((from, Bound::Unbounded)).next() {
+            let Some(rest) = key.strip_prefix(&prefix) else { break };
             let (first, deeper) = match rest.split_once('/') {
                 Some((first, _)) => (first, true),
                 None => (rest, false),
             };
+            from = if deeper { Bound::Included(format!("{prefix}{first}0")) } else { Bound::Excluded(key.clone()) }; // '0' follows '/'
             if first.is_empty() {
                 continue;
             }
@@ -282,6 +286,10 @@ impl Store for PakStore {
         // file as one without rows).
         let ir = self.table_ir(path).ok().flatten()?;
         Some(table_view(&store_path(path.trim_start_matches('/')), &ir))
+    }
+
+    fn text(&self, path: &str) -> Option<String> {
+        String::from_utf8(crate::cook::store::read_file(&self.pak, self.entry(&path.to_ascii_lowercase())?.path.as_str()).ok()?).ok()
     }
 
     fn may_be_new(&self, path: &str) -> bool {
@@ -367,6 +375,29 @@ mod tests {
         assert!(store.may_be_new("stagedata/mygalaxy/mygalaxymap.arc"));
         assert!(!store.may_be_new("audiores/stream/new.ast"));
         assert!(!store.may_be_new("objectdata/new.bcsv"));
+    }
+
+    #[test]
+    fn a_folder_costs_its_names_and_not_the_stores_paths() {
+        let entry = |path: &str, folder: bool| (path.to_ascii_lowercase(), Entry { path: path.into(), position: 0, size: 0, folder, archive: false });
+        // Names around the '/': "A-b", "A.b" sort before "A/", "A0" after it.
+        let mut entries: BTreeMap<String, Entry> =
+            [entry("Data", true), entry("Data/A", true), entry("Data/A-b", false), entry("Data/A.b", false), entry("Data/A0", false), entry("Data/Z/only/deep", false), entry("Data2/x", false)]
+                .into();
+        for i in 0..200_000 {
+            entries.extend([entry(&format!("Data/A/{i:06}"), false)]);
+        }
+        let store = PakStore { pak: PathBuf::new(), game_id: String::new(), entries };
+        let expected: Vec<(String, bool)> =
+            [("A", true), ("A-b", false), ("A.b", false), ("A0", false), ("z", true)].map(|(n, f)| (n.to_string(), f)).to_vec();
+        let started = std::time::Instant::now();
+        for _ in 0..1000 {
+            assert_eq!(store.folder("data").unwrap().iter().map(|(n, f)| (if n == "Z" { "z".into() } else { n.clone() }, *f)).collect::<Vec<_>>(), expected);
+        }
+        // A thousand looks over two hundred thousand paths each would take minutes in this build.
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        assert_eq!(store.folder("").unwrap(), [("Data".to_string(), true), ("Data2".to_string(), true)]);
+        assert_eq!(store.folder("data/a").unwrap().len(), 200_000);
     }
 
     #[test]

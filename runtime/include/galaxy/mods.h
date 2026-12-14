@@ -18,6 +18,8 @@
 #include "galaxy/mod_plugins.h"
 #include "galaxy/luma.h"
 #include "galaxy/texture_categories.h"
+#include "galaxy/ui/commit_token.h"
+#include "galaxy/ui/settings_journal.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -150,6 +152,9 @@ struct ModInfo {
     bool install_ask_never = false;  // install.ask=no: the player's DON'T ASK AGAIN to its install requests (J-SM4)
     // The player's answers by permission name, as stored (mod_consent.h reads them against the manifest's declarations).
     std::map<std::string, PermissionAnswer> permission_answers;
+    // The certificate files its permissions name (net.roots), each with its content's SHA-256 when the list was read; empty
+    // for one that could not be read. The player's answer covers them (mod_consent.h permission_digest).
+    std::map<std::string, std::string> root_hashes;
     // The permissions whose services the mod's entry library imports without LUMA_OPTIONAL, from the validator's kept
     // report (consent 1.3 `required`); empty until a check has read them. `native` is required without being listed.
     std::vector<std::string> required_permissions;
@@ -234,8 +239,6 @@ void note_start_done(std::span<const std::string> code_mods);
 // choices, kept whether or not the mod is in the folder (it is blocked again when it comes back). A blocked mod scans
 // off with the reason, cannot be turned on, and its page offers UNBLOCK. Any thread.
 [[nodiscard]] bool mod_blocked(std::string_view id);
-// Blocks or unblocks `id`, written at once; false when the file could not be written (nothing changes then).
-bool set_mod_blocked(const std::string& id, bool blocked);
 // The game id given to set_mods_folder (empty before).
 [[nodiscard]] std::string mods_game_id();
 // The mods found, with their saved choices (Riivolution defaults when nothing is saved): enabled mods in load order
@@ -290,16 +293,37 @@ void set_mod_saves_folder(std::filesystem::path folder);
 // itself. A call it makes for one mod checks that mod's answer at the call (LumaLink's lumart_for_caller), so a mod the
 // player said no to gets nothing through it. plan_mod_changes calls it.
 void grant_libraries_for_users(std::vector<PluginFile>& plugins, const std::set<std::string>& libraries);
-// Saves order, on/off state and choices for the next start. Returns false when the file could not be written.
-bool save_mod_settings(std::span<const ModInfo> mods);
-// Reset Pack Defaults: saves `mods` with the choices of `pack_id`'s members forgotten, so the next scan gives each the
-// pack author's: on or off by enabled_by_default, its options at their defaults, its place in the pack's order. The
-// player's answers about code and permissions stay.
-bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id);
+// mods.ini for these mods: order, on/off state, choices and answers.
+[[nodiscard]] std::string mod_settings_text(std::span<const ModInfo> mods);
+// The same written at once, for the next start: an install, an update or a crash found at the start (the files
+// galaxy/ui/commit_token.h names). The Mods page's changes are ModSettings. False when the file could not be written.
+bool save_mod_settings(std::span<const ModInfo> mods, ui::EngineCaller = NEBULA_ENGINE_CALLER);
 
-// Copy Vanilla Save Here: a pack that plays from its own saves (pack_saves_own) takes the player's main save at the
-// next start, in place of its own (kept beside as "<folder>.before-copy"). take_main_save_copy is the start's: true
-// once when asked for `save_folder` (ModPlan::save_folder), the request then gone.
+// What the Mods page edits, applied with every other setting (galaxy/ui/settings_transaction.h).
+struct ModSettings {
+    std::vector<ModInfo> list;
+    std::set<std::string> blocked;      // the mods that never start (mods-blocked.txt)
+    std::set<std::string> save_copies;  // the packs that take the main save at the next start (main_save_copy_requested)
+    std::string own_list;               // a list that matched no profile, kept as profile kOwnList when one takes its place
+};
+// The blocklist and the save copies asked for of `list`'s packs, as their files have them.
+[[nodiscard]] std::set<std::string> blocked_mods();
+[[nodiscard]] std::set<std::string> save_copies_of(std::span<const ModInfo> list);
+// The files that hold `next`, where they differ from `now`'s. False: there is no mods folder, or a name cannot be kept.
+[[nodiscard]] bool mod_settings_files(const ModSettings& next, const ModSettings& now, std::vector<settings::StagedFile>& files);
+// Those files are written: `next` is what the next scan and the next start take.
+void set_mods(const ModSettings& next, const ui::CommitToken&);
+// `settings` made profile `n`'s (or kVanilla's): its mods on in its order with its options, every other mod off with its
+// options kept, every answer kept. A list that matches no profile is kept in own_list first, so no choice is lost. False:
+// there is no such profile (nothing changes then).
+[[nodiscard]] bool take_profile(ModSettings& settings, unsigned n);
+// Pack `pack_id`'s members back to the pack author's choices; the player's answers about code and permissions stay.
+void reset_pack(ModSettings& settings, std::string_view pack_id);
+// The profile `settings.list` is (matching_mod_profile), an own list not written yet among them.
+[[nodiscard]] std::optional<unsigned> profile_of(const ModSettings& settings);
+// The mods folder read as if mods.ini held `list` and the blocklist `blocked`.
+[[nodiscard]] std::vector<ModInfo> scan_mods_as(std::span<const ModInfo> list, const std::set<std::string>& blocked);
+
 // Mod Profiles: named sets of the player's choices (which mods are on, their order and their options), as mods.ini
 // keeps them, without the answers about code and permissions, which stay the player's whatever the profile. Kept in
 // <mods>/.profiles/<n>.ini; the Mods page names profile n "Profile n". Profile 0 (kOwnList) is the player's own
@@ -312,19 +336,15 @@ inline constexpr unsigned kMostProfiles = 32u;
 // `mods` (the list as saved, in its order) as a new profile: its number, 0 when none could be written (kMostProfiles
 // there already, or the folder unwritable).
 [[nodiscard]] unsigned save_mod_profile(std::span<const ModInfo> mods);
-// `mods` as profile kOwnList (replacing the one kept).
-bool keep_own_list(std::span<const ModInfo> mods);
-// mods.ini made profile `n`'s (or kVanilla's): its mods on in its order with its options, every other mod off with
-// its options kept, every answer kept. The list is then read again (scan_mods).
-bool apply_mod_profile(unsigned n);
 bool delete_mod_profile(unsigned n);
 // The profile whose choices `mods` are now: kVanilla when every mod is off, a profile's number, else none.
 [[nodiscard]] std::optional<unsigned> matching_mod_profile(std::span<const ModInfo> mods);
 // The text of a profile of `mods` (what save_mod_profile writes).
 [[nodiscard]] std::string mod_profile_text(std::span<const ModInfo> mods);
 
-bool request_main_save_copy(std::string_view pack_id);
-bool cancel_main_save_copy(std::string_view pack_id);
+// Copy Vanilla Save Here: a pack that plays from its own saves (pack_saves_own) takes the player's main save at the
+// next start, in place of its own (kept beside as "<folder>.before-copy"). take_main_save_copy is the start's: true
+// once when asked for `save_folder` (ModPlan::save_folder), the request then gone.
 [[nodiscard]] bool main_save_copy_requested(std::string_view pack_id);
 [[nodiscard]] bool take_main_save_copy(const std::filesystem::path& save_folder);
 // A text option's value as it may be kept (services-mods 8.4): UTF-8, no control character, at most `max_length` code
@@ -352,7 +372,9 @@ void mark_needs(std::vector<ModInfo>& mods);
 // renumbers the order.
 // A pack's required members follow (MODQA-039): turning a member on turns them on, and turning one of them off turns
 // every member of its pack off.
-void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled);
+// `blocked`: the blocklist that counts (the Mods page's draft), null for the file's.
+void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled,
+                     const std::set<std::string>* blocked = nullptr);
 // Pack `pack_id`'s members that are on, together in the pack's order (pack.json's, as an import places them) from the
 // place of the highest of them (MODQA-046: turned on again from one member, that member was first).
 void keep_pack_order(std::vector<ModInfo>& mods, std::string_view pack_id);

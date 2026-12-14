@@ -9,8 +9,11 @@
 // cancel_install never block; offer blocks at most its budget; finish at most the check's timeout (15 s).
 #pragma once
 
+#include "galaxy/ui/commit_token.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,7 +53,17 @@ void skip(std::string_view version);
 // Whether a start checks for updates ("update_check" in update-check.json; on unless turned off). Turning it off
 // leaves a check that runs to its end.
 [[nodiscard]] bool check_enabled();
-void set_check_enabled(bool on);
+// As Apply sets it, once its file holds it.
+void set_check_enabled(bool on, const ui::CommitToken&);
+// Set and written at once: the engine's own files and the tests (galaxy/ui/commit_token.h).
+void set_check_enabled(bool on, ui::EngineCaller = NEBULA_ENGINE_CALLER);
+// update-check.json as it would be with that answer, for Apply to write with the other settings; an empty path where there
+// is no data folder.
+struct CheckFile {
+    std::filesystem::path path;
+    std::string text;
+};
+[[nodiscard]] CheckFile check_file_with(bool on);
 
 // Checks now, whatever the last answer's age (the settings' CHECK NOW). False where this platform has no package of
 // its own (Android, iOS) or a check runs already.

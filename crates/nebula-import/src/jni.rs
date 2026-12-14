@@ -1,74 +1,101 @@
-//! Android's interface (dev.nebula.galaxy.Importer). The disc image arrives as a file descriptor from the system's
+//! Android's interface (dev.nebula.galaxy.Importer). The disc image arrives as file descriptors from the system's
 //! file picker, so the app needs no storage permission.
 
 #![allow(non_snake_case)]
 
-use crate::{identify, json_string, DiscFile, Partition};
-use jni_sys::{jboolean, jclass, jint, jlong, jobject, jstring, jvalue, JNIEnv, JNI_FALSE};
-use std::ffi::{CStr, CString};
+use crate::c_api::{guard, identity_json, path_of, STOPPED};
+use crate::{identify_disc, DiscSource, Partition};
+use anyhow::{bail, Result};
+use jni_sys::{jboolean, jclass, jint, jintArray, jlong, jobject, jobjectArray, jsize, jstring, jvalue, JNIEnv, JNI_FALSE};
+use std::fs::File;
 use std::path::PathBuf;
 
 /// The game's process on Android: a plan of mods' files into their store (cook/overlay.rs). 0 when it is made; what
 /// was left out or went wrong goes to the log.
 #[no_mangle]
 pub unsafe extern "C" fn nebula_cook_overlay(plan: *const std::ffi::c_char, output: *const std::ffi::c_char) -> i32 {
-    if plan.is_null() || output.is_null() {
-        return 1;
-    }
-    let plan = PathBuf::from(CStr::from_ptr(plan).to_string_lossy().into_owned());
-    let output = PathBuf::from(CStr::from_ptr(output).to_string_lossy().into_owned());
-    match std::panic::catch_unwind(|| crate::cook::overlay::cook_plan(&plan, &output)) {
-        Ok(Ok((_, failed))) => {
-            for (path, reason) in &failed {
-                eprintln!("mods: left out {path}: {reason}");
+    let (Some(plan), Some(output)) = (path_of(plan), path_of(output)) else { return 1 };
+    guard(
+        || 1,
+        || match crate::cook::overlay::cook_plan(&plan, &output) {
+            Ok((_, failed)) => {
+                for (path, reason) in &failed {
+                    eprintln!("mods: left out {path}: {reason}");
+                }
+                0
             }
-            0
-        }
-        Ok(Err(error)) => {
-            eprintln!("mods: {error:#}");
-            1
-        }
-        Err(_) => 1,
-    }
+            Err(error) => {
+                eprintln!("mods: {error:#}");
+                1
+            }
+        },
+    )
 }
 
-/// A duplicate of the picker's descriptor: Java closes the original.
-fn disc_from_fd(fd: jint) -> Result<DiscFile, String> {
-    #[cfg(unix)]
-    {
-        use std::fs::File;
-        use std::os::fd::BorrowedFd;
-        if fd < 0 {
-            return Err("the disc image could not be opened".into());
-        }
-        let owned = unsafe { BorrowedFd::borrow_raw(fd) }
-            .try_clone_to_owned()
-            .map_err(|error| format!("the disc image could not be opened: {error}"))?;
-        Ok(DiscFile::new(File::from(owned)))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = fd;
-        Err("file descriptors are an Android interface".into())
-    }
+/// What a picked image is called where its name was not given.
+const PICKED: &str = "the disc image";
+
+/// The image of the picker's descriptors, each with its document's name. They are duplicated: Java closes its own.
+fn disc_from_fds(picked: &[(jint, String)]) -> Result<DiscSource> {
+    let files = picked.iter().map(|(fd, name)| Ok((name.clone(), file_of(*fd, name)?))).collect::<Result<_>>()?;
+    DiscSource::of_files(files)
 }
 
+#[cfg(unix)]
+fn file_of(fd: jint, name: &str) -> Result<File> {
+    use anyhow::Context;
+    use std::os::fd::BorrowedFd;
+    if fd < 0 {
+        bail!("{name} could not be opened");
+    }
+    // SAFETY: Java keeps the descriptor open for the call this runs in.
+    let own = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned();
+    Ok(File::from(own.with_context(|| format!("{name} could not be opened"))?))
+}
+
+#[cfg(not(unix))]
+fn file_of(_: jint, name: &str) -> Result<File> {
+    bail!("{name} could not be opened: file descriptors are an Android interface")
+}
+
+/// A Java text: UTF-16 both ways, for JNI's own UTF-8 is a changed one that writes an emoji as no other program reads it.
 unsafe fn new_string(env: *mut JNIEnv, text: &str) -> jstring {
-    let text = CString::new(text.replace('\0', " ")).unwrap_or_default();
-    ((**env).v1_1.NewStringUTF)(env, text.as_ptr())
+    let units: Vec<u16> = text.encode_utf16().collect();
+    ((**env).v1_1.NewString)(env, units.as_ptr(), units.len() as jsize)
 }
 
 unsafe fn rust_string(env: *mut JNIEnv, text: jstring) -> Option<String> {
     if text.is_null() {
         return None;
     }
-    let chars = ((**env).v1_1.GetStringUTFChars)(env, text, std::ptr::null_mut());
-    if chars.is_null() {
+    let length = ((**env).v1_1.GetStringLength)(env, text);
+    let units = ((**env).v1_1.GetStringChars)(env, text, std::ptr::null_mut());
+    if units.is_null() {
         return None;
     }
-    let value = CStr::from_ptr(chars).to_string_lossy().into_owned();
-    ((**env).v1_1.ReleaseStringUTFChars)(env, text, chars);
+    let value = String::from_utf16_lossy(std::slice::from_raw_parts(units, length as usize));
+    ((**env).v1_1.ReleaseStringChars)(env, text, units);
     Some(value)
+}
+
+/// An image's picked files: `fds` and the documents' names beside them.
+unsafe fn picked(env: *mut JNIEnv, fds: jintArray, names: jobjectArray) -> Result<Vec<(jint, String)>> {
+    if fds.is_null() || names.is_null() {
+        bail!("no file was given");
+    }
+    let count = ((**env).v1_1.GetArrayLength)(env, fds);
+    if count != ((**env).v1_1.GetArrayLength)(env, names) {
+        bail!("not every file has a name");
+    }
+    let mut descriptors = vec![0 as jint; count as usize];
+    ((**env).v1_1.GetIntArrayRegion)(env, fds, 0, count, descriptors.as_mut_ptr());
+    let mut out = Vec::with_capacity(descriptors.len());
+    for (at, fd) in descriptors.into_iter().enumerate() {
+        let name = ((**env).v1_1.GetObjectArrayElement)(env, names, at as jsize);
+        out.push((fd, rust_string(env, name).unwrap_or_else(|| PICKED.to_owned())));
+        ((**env).v1_1.DeleteLocalRef)(env, name);
+    }
+    Ok(out)
 }
 
 /// The store version this importer writes and the game reads (cook/store.rs VERSION): a game.pak of another needs
@@ -78,21 +105,16 @@ pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_storeVersion(_: *m
     crate::cook::store::VERSION as jint
 }
 
-/// `{"supported":…,"gameId":…,"title":…,"format":…,"message":…}`; on a failure, supported false and the reason.
+/// What the image is, in InputIdentity::to_json's form; on a failure, supported false and the reason.
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_identify(env: *mut JNIEnv, _: jclass, fd: jint) -> jstring {
-    let json = match disc_from_fd(fd).and_then(|disc| identify(disc).map_err(|error| format!("{error:#}"))) {
-        Ok(identity) => format!(
-            "{{\"supported\":{},\"gameId\":{},\"title\":{},\"format\":{},\"message\":{}}}",
-            identity.supported,
-            json_string(&identity.game_id),
-            json_string(&identity.title),
-            json_string(&identity.format),
-            json_string(&identity.message)
-        ),
-        Err(message) => format!("{{\"supported\":false,\"message\":{}}}", json_string(&message)),
-    };
-    new_string(env, &json)
+    new_string(env, &identity_json(|| identify_disc(&disc_from_fds(&[(fd, PICKED.to_owned())])?)))
+}
+
+/// The same of an image kept in parts: each picked file's descriptor and its document's name, in any order.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_identifyParts(env: *mut JNIEnv, _: jclass, fds: jintArray, names: jobjectArray) -> jstring {
+    new_string(env, &identity_json(|| identify_disc(&disc_from_fds(&picked(env, fds, names)?)?)))
 }
 
 /// Builds game.pak at `output`; null when it succeeded, else the reason. `progress.update(done, total)` returns false
@@ -105,9 +127,27 @@ pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_build(
     output: jstring,
     progress: jobject,
 ) -> jstring {
-    let Some(output) = rust_string(env, output) else {
-        return new_string(env, "no destination was given");
-    };
+    let failed = guard(|| Some(STOPPED.to_owned()), || build(env, || Ok(vec![(fd, PICKED.to_owned())]), output, progress));
+    failed.map_or(std::ptr::null_mut(), |reason| new_string(env, &reason))
+}
+
+/// The same from an image kept in parts, as identifyParts takes them.
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_buildParts(
+    env: *mut JNIEnv,
+    _: jclass,
+    fds: jintArray,
+    names: jobjectArray,
+    output: jstring,
+    progress: jobject,
+) -> jstring {
+    let failed = guard(|| Some(STOPPED.to_owned()), || build(env, || picked(env, fds, names), output, progress));
+    failed.map_or(std::ptr::null_mut(), |reason| new_string(env, &reason))
+}
+
+/// The import itself: why it failed, or None.
+unsafe fn build(env: *mut JNIEnv, files: impl FnOnce() -> Result<Vec<(jint, String)>>, output: jstring, progress: jobject) -> Option<String> {
+    let Some(output) = rust_string(env, output) else { return Some("no destination was given".to_owned()) };
     let callback = if progress.is_null() {
         std::ptr::null_mut()
     } else {
@@ -128,13 +168,10 @@ pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_build(
         }
         keep != JNI_FALSE
     };
-    let result = disc_from_fd(fd).and_then(|disc| {
-        Partition::from_disc(disc)
-            .and_then(|mut partition| partition.write_cooked_pak(&PathBuf::from(output), &mut report))
-            .map_err(|error| format!("{error:#}"))
-    });
-    match result {
-        Ok(_) => std::ptr::null_mut(),
-        Err(message) => new_string(env, &message),
-    }
+    files()
+        .and_then(|files| disc_from_fds(&files))
+        .and_then(Partition::from_disc)
+        .and_then(|mut partition| partition.write_cooked_pak(&PathBuf::from(output), &mut report))
+        .err()
+        .map(|error| format!("{error:#}"))
 }

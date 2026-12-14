@@ -16,16 +16,19 @@ pub mod write;
 pub mod zip;
 
 mod binary;
+mod certificate;
+mod fingerprint;
 mod rules;
 mod saved;
 mod source;
 mod text;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 pub use names::Names;
 pub use rules::{cooked_source, mergeable, save_problem, IGNORED_TABLES, SOURCE_ENDINGS, WHERE};
+pub mod tables;
 pub use saved::{About, Saved, FORM as KEPT_FORM};
 
 /// The validator's version: `<format major>.<rules minor>` (validator.md section 6).
@@ -132,8 +135,9 @@ pub struct Report {
     pub format: (u32, u32),
     /// The mod's id, version and conflicts, when luma.json gives them.
     pub about: Option<About>,
-    /// The `.luma`'s fingerprint: SHA-1 over its zip directory (each entry's name, method, flags, checksum, sizes and
-    /// place), which changes with any entry's data. None for a folder.
+    /// What the kept report is compared by at a start (fingerprint.rs): the mod's files by size and time, its code by
+    /// SHA-256, a `.luma`'s every entry by SHA-256, and what it read of the other mods. None when a file could not be
+    /// read: then the mod is checked in full each time.
     pub fingerprint: Option<String>,
     /// Whether every rule ran (false: a start's check, with the whole-file rules' findings from the kept report).
     pub full: bool,
@@ -225,6 +229,11 @@ pub trait Store {
     fn read_table(&self, _path: &str, _bytes: &[u8]) -> Option<Table> {
         None
     }
+    /// A file of text Nebula's own cook put in the store (`NebulaData/Materials.tsv`, a stage's FluidBodies.tsv). None when
+    /// the store has none, or cannot give it.
+    fn text(&self, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the validator knows of the game it checks against.
@@ -259,10 +268,11 @@ pub struct Installed {
     pub touches: Touches,
 }
 
-/// A Note that only says which of this mod's change and another's is used (L305 a file, L404 a cell): nothing to say
+/// A Note that only says which of this mod's change and another's is used (L305 a file, L318 a row of a table of surfaces,
+/// lamps, water or skies, L404 a cell): nothing to say
 /// for a mod that is off until it is on.
 pub fn overlap_note(code: u16) -> bool {
-    code == 305 || code == 404
+    matches!(code, 305 | 318 | 404)
 }
 
 /// What a mod changes in the game, so overlaps between mods can be named (L305, L404) without reading both again.
@@ -311,6 +321,9 @@ pub struct Touches {
     /// U+001F. A mod that imports the function has the permission in use (L218, MODQA-049); LumaLink's check reads the
     /// same comments (S0164).
     pub export_permissions: Vec<String>,
+    /// The rows its tables of surfaces, lamps, water and skies give (tables.rs): the table and what the row is for, joined
+    /// by U+001F (L318).
+    pub rows: Vec<String>,
 }
 
 /// The layers of a zone, and the folders whose tables the game links by key across them (table-keys.md section 13).
@@ -433,13 +446,33 @@ pub fn scenario_table_galaxy(store_path: &str) -> Option<String> {
 /// galaxy's own table). None when the store cannot list its galaxies or give a scenario table's cells.
 pub fn zone_layer_sets(store: &dyn Store, zone: &str, cells: &[ScenarioCell]) -> Option<Vec<LayerSet>> {
     let bits = |mask: i64| ((mask as u32 & 0xffff) << 1) | 1;
-    let mut out = Vec::new();
-    let mut listed: Vec<String> = Vec::new();
+    let mut out: Vec<LayerSet> = Vec::new();
+    let mut listed: HashSet<String> = HashSet::new();
+    // The cells of the zone's column, by galaxy: each cell is looked at once, however many galaxies there are.
+    let mut given: BTreeMap<&str, Vec<&ScenarioCell>> = BTreeMap::new();
+    for c in cells.iter().filter(|c| same_column(zone, &c.column)) {
+        given.entry(c.galaxy.as_str()).or_default().push(c);
+    }
+    let over = |sets: &mut Vec<(String, u32)>, cells: &[&ScenarioCell]| {
+        let mut at: HashMap<String, usize> = HashMap::new();
+        for (i, (no, _)) in sets.iter().enumerate() {
+            at.entry(no.clone()).or_insert(i);
+        }
+        for c in cells {
+            match at.get(&c.scenario) {
+                Some(&i) => sets[i].1 = bits(c.value),
+                None => {
+                    at.insert(c.scenario.clone(), sets.len());
+                    sets.push((c.scenario.clone(), bits(c.value)));
+                }
+            }
+        }
+    };
     // As ScenarioDataParser: a folder whose name ends in "Scenario" (in that case) is a galaxy's.
     for (name, is_folder) in store.folder("stagedata")? {
         let Some(galaxy) = name.strip_suffix("Scenario").filter(|g| is_folder && !g.is_empty()) else { continue };
         let galaxy = galaxy.to_lowercase();
-        listed.push(galaxy.clone());
+        listed.insert(galaxy.clone());
         let Some(path) = store.path(&format!("stagedata/{}/scenariodata.bcsv", name.to_lowercase())) else { continue };
         let table = store.table(&path)?;
         let rows = table.cells.as_ref()?;
@@ -451,20 +484,14 @@ pub fn zone_layer_sets(store: &dyn Store, zone: &str, cells: &[ScenarioCell]) ->
                 sets.push((no.clone(), bits(mask.parse::<i64>().unwrap_or(0))));
             }
         }
-        for c in cells.iter().filter(|c| c.galaxy == galaxy && same_column(zone, &c.column)) {
-            match sets.iter_mut().find(|(no, _)| *no == c.scenario) {
-                Some(set) => set.1 = bits(c.value),
-                None => sets.push((c.scenario.clone(), bits(c.value))),
-            }
-        }
+        over(&mut sets, given.get(galaxy.as_str()).map_or(&[], Vec::as_slice));
         out.extend(sets.into_iter().map(|(scenario, layers)| LayerSet { galaxy: galaxy.to_string(), scenario, layers }));
     }
     // A galaxy the store does not list: a new one, whose table a mod brings.
-    for c in cells.iter().filter(|c| !listed.contains(&c.galaxy) && same_column(zone, &c.column)) {
-        match out.iter_mut().find(|s| s.galaxy == c.galaxy && s.scenario == c.scenario) {
-            Some(set) => set.layers = bits(c.value),
-            None => out.push(LayerSet { galaxy: c.galaxy.clone(), scenario: c.scenario.clone(), layers: bits(c.value) }),
-        }
+    for (galaxy, cells) in given.iter().filter(|(g, _)| !listed.contains(**g)) {
+        let mut sets: Vec<(String, u32)> = Vec::new();
+        over(&mut sets, cells);
+        out.extend(sets.into_iter().map(|(scenario, layers)| LayerSet { galaxy: galaxy.to_string(), scenario, layers }));
     }
     Some(out)
 }
@@ -709,7 +736,7 @@ fn fill_by(template: &str, look: &dyn Fn(&str) -> Option<Val>, lang: usize, dept
 /// The level of each code (validator.md section 5): the Notes, everything else an Error.
 pub fn level_of(code: u16) -> Level {
     match code {
-        108 | 208 | 218 | 219 | 221 | 305 | 310 | 404 | 407 | 507 | 510 | 809 | 908 | 911 => Level::Note,
+        108 | 208 | 218 | 219 | 221 | 305 | 310 | 316 | 317 | 318 | 404 | 407 | 507 | 510 | 809 | 908 | 911 => Level::Note,
         _ => Level::Error,
     }
 }
@@ -717,7 +744,7 @@ pub fn level_of(code: u16) -> Level {
 /// Every code this validator can report, for the suite's "one broken mod per code" check.
 pub const CODES: &[u16] = &[
     100, 101, 102, 103, 104, 105, 106, 107, 108, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213,
-    214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
+    214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
     502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 700, 701, 702, 800, 801, 802, 803, 804, 805, 806, 807, 808,
     809, 900, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912,
 ];

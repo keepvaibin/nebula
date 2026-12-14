@@ -6,7 +6,8 @@
 //   table      a file's bytes when they are a cooked table (NTBL), mapped from the store, and its store path;
 //   folder     the names directly in a folder, in the store's order (ScenarioDataParser's listing of /StageData).
 // Which files may be new is the library's own list, the one LumaLink reads, so it is not part of the view.
-// The AssetStore stays open and unchanged while the view is used; one thread at a time, as a report.
+// The AssetStore stays open and unchanged while the view is used. Any thread; the path `table` gives is valid until the same
+// thread's next call.
 #pragma once
 
 // The importer's C header, by its place in the tree (as mod_check.h takes it): every target that checks mods builds this.
@@ -39,7 +40,6 @@ private:
 
     const assets::AssetStore& assets_;
     LumaGameStore store_{};
-    std::string table_path_;  // the last table's store path: valid until the next call, as the header says
 };
 
 }  // namespace galaxy

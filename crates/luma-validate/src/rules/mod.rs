@@ -8,10 +8,13 @@ mod layers;
 pub(crate) mod manifest;
 mod mods;
 mod patches;
+pub(crate) mod tables;
 
 pub use layers::{cooked_source, mergeable, IGNORED_TABLES, SOURCE_ENDINGS, WHERE};
 pub use manifest::save_problem;
+pub(crate) use patches::{cell_parts, whole_of, EVERY};
 
+use crate::fingerprint::{around, Fingerprint};
 use crate::json::{self, Pos};
 use crate::source::{Mod, OpenError};
 use crate::saved::{kept_at_start, Saved, NOT_CHECKED_AT_START};
@@ -25,6 +28,8 @@ pub(crate) struct Ctx<'i, 'a> {
     pub m: Mod<'a>,
     pub mod_id: Option<String>,
     pub findings: Vec<Finding>,
+    /// How many findings were given, the overlap notes aside (MAX_FINDINGS).
+    pub said: usize,
     pub not_checked: BTreeMap<(u16, &'static str), u32>,
     /// `luma.json`, when it is JSON (its rules may still have found errors in it).
     pub manifest: Option<json::Value>,
@@ -34,6 +39,10 @@ pub(crate) struct Ctx<'i, 'a> {
     pub start: bool,
 }
 
+/// The most findings one check gives beside the overlap notes (L305 and L404, which have their own): a file made of
+/// faults would otherwise make a report larger than itself.
+const MAX_FINDINGS: usize = 10_000;
+
 pub(crate) fn t(text: impl Into<String>) -> Arg {
     Arg::Text(text.into())
 }
@@ -41,9 +50,29 @@ pub(crate) fn p(id: &'static str) -> Arg {
     Arg::Phrase(id)
 }
 
+fn over_args(o: crate::budget::Over) -> Vec<(&'static str, Arg)> {
+    vec![("what", p(o.resource.phrase())), ("max", t(o.limit.to_string()))]
+}
+
 impl<'i, 'a> Ctx<'i, 'a> {
     /// Adds a finding of `code` in `file`, at `at` (JSON line and column) and `pointer` when given.
     pub fn add(&mut self, code: u16, file: &str, at: Option<Pos>, pointer: Option<&str>, args: Vec<(&'static str, Arg)>) {
+        if !crate::overlap_note(code) {
+            if self.said == MAX_FINDINGS {
+                self.said += 1;
+                let most = crate::budget::Over { resource: crate::budget::Resource::Items, limit: MAX_FINDINGS as u64 };
+                let file = self.m.shown.clone();
+                self.push(808, &file, None, None, over_args(most));
+            }
+            if self.said > MAX_FINDINGS {
+                return;
+            }
+            self.said += 1;
+        }
+        self.push(code, file, at, pointer, args);
+    }
+
+    fn push(&mut self, code: u16, file: &str, at: Option<Pos>, pointer: Option<&str>, args: Vec<(&'static str, Arg)>) {
         self.findings.push(Finding {
             code,
             level: level_of(code),
@@ -54,6 +83,10 @@ impl<'i, 'a> Ctx<'i, 'a> {
             pointer: pointer.map(str::to_string),
             args,
         });
+    }
+    /// L808: what `file` asks for passes one check's budget, at a place in it when given.
+    pub fn over(&mut self, file: &str, at: Option<Pos>, pointer: Option<&str>, o: crate::budget::Over) {
+        self.add(808, file, at, pointer, over_args(o));
     }
     /// A rule not checked at one place because `because` (a phrase) is absent.
     pub fn not_checked(&mut self, code: u16, because: &'static str) {
@@ -97,7 +130,7 @@ pub(crate) fn run(input: &Input, start: Option<(&Saved, &str)>) -> Report {
 }
 
 /// Every rule on a mod already opened (a `.luma` inside a `.lumas` is opened from its stored bytes).
-pub(crate) fn run_opened<'a>(input: &Input<'a>, m: Mod<'a>, start: Option<(&Saved, &str)>) -> Report {
+pub(crate) fn run_opened<'a>(input: &Input<'a>, mut m: Mod<'a>, start: Option<(&Saved, &str)>) -> Report {
     // One budget for the whole check (budget.rs): a selector or a schema that would run for hours is L808 instead.
     let _budget = crate::budget::scope(crate::budget::MOD_FILE);
     let mut report = Report {
@@ -111,16 +144,22 @@ pub(crate) fn run_opened<'a>(input: &Input<'a>, m: Mod<'a>, start: Option<(&Save
         full: true,
         tier: crate::Tier::Assets,
     };
-    let fingerprint = m.fingerprint();
-    // A kept report is used only for the same `.luma`, checked by this validator against the same game.
-    let saved = start.and_then(|(s, game)| (s.fingerprint.is_some() && s.fingerprint == fingerprint && s.validator == crate::VERSION && s.game == game).then_some(s));
-    let mut ctx = Ctx { input, m, mod_id: None, findings: Vec::new(), not_checked: BTreeMap::new(), manifest: None, facts: Default::default(), start: saved.is_some(), pack: false };
+    // A kept report is used only for the same files, checked by this validator against the same game and the same of
+    // the other mods' scenario tables.
+    let standing = start.filter(|(s, game)| s.validator == crate::VERSION && s.game == *game).and_then(|(s, _)| {
+        let id = s.about.as_ref().map_or("", |a| a.id.as_str());
+        let kept = Fingerprint::read(s.fingerprint.as_deref()?)?;
+        Some((s, kept.stands_for(&mut m, &around(id, input.installed, input.position))?))
+    });
+    let (saved, kept_print) = standing.map_or((None, None), |(s, f)| (Some(s), Some(f)));
+    let mut ctx = Ctx { input, m, mod_id: None, findings: Vec::new(), said: 0, not_checked: BTreeMap::new(), manifest: None, facts: Default::default(), start: saved.is_some(), pack: false };
     container::check(&mut ctx);
     manifest::check(&mut ctx);
     if ctx.manifest.is_some() {
         layers::check(&mut ctx);
         if saved.is_none() {
             patches::check(&mut ctx);
+            tables::check(&mut ctx);
         }
         code::check(&mut ctx);
         kit::check(&mut ctx);
@@ -135,7 +174,12 @@ pub(crate) fn run_opened<'a>(input: &Input<'a>, m: Mod<'a>, start: Option<(&Save
             *ctx.not_checked.entry((n.code, n.because)).or_insert(0) += n.places;
         }
     }
-    report.fingerprint = fingerprint;
+    // What a read stopped at the budget for: each entry once.
+    for (name, o) in std::mem::take(&mut ctx.m.over) {
+        ctx.over(&name, None, None, o);
+    }
+    let around_it = around(ctx.mod_id.as_deref().unwrap_or(""), input.installed, input.position);
+    report.fingerprint = kept_print.or_else(|| Fingerprint::of(&mut ctx.m, around_it)).map(|f| f.text());
     report.full = saved.is_none();
     report.tier = tier(&ctx);
     report.about = about(&ctx);
@@ -225,3 +269,7 @@ fn about(ctx: &Ctx) -> Option<About> {
 pub(crate) fn seg(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
+
+#[cfg(test)]
+#[path = "limits_tests.rs"]
+mod limits_tests;

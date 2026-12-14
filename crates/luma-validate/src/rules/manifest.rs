@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 
 const FILE: &str = "luma.json";
 pub const MAX_MANIFEST: u64 = 1 << 20;
+/// The most of one picture's file: 4096 x 4096 pixels (media_problem) stored plain.
+const MAX_PICTURE_BYTES: u64 = 64 << 20;
 const TOP_KEYS: [&str; 33] = [
     "format", "id", "version", "name", "summary", "text", "authors", "license", "links", "icon", "pictures", "game",
     "library", "nebula", "needs", "conflicts", "load", "takes_over", "options", "permissions", "renderer", "layers",
@@ -389,6 +391,9 @@ pub(crate) struct Facts {
     pub scenario_cells: Vec<crate::ScenarioCell>,
     /// A zone's layer sets (lowercase zone), once read; None inside when the store could not give them.
     pub layer_sets: std::collections::BTreeMap<String, Option<Vec<crate::LayerSet>>>,
+    /// A link group table's path in the game's case and its rows' keys, once read (by the path in lowercase): a group
+    /// has 17 tables and every row added to one asks them all. None: the game has no such file.
+    pub group_rows: std::collections::HashMap<String, Option<(String, std::rc::Rc<std::collections::HashSet<String>>)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -404,24 +409,22 @@ pub(crate) fn check(ctx: &mut Ctx) {
         ctx.add(200, &shown, None, None, vec![]);
         return;
     };
-    let bytes = match ctx.m.kept.get(FILE) {
-        Some(b) if ctx.m.items[index].size <= MAX_MANIFEST => b.clone(),
-        _ => match ctx.m.keep(index, MAX_MANIFEST) {
-            Ok(b) => b.to_vec(),
-            Err(ReadError::OverLimit) => {
-                ctx.add(201, FILE, Some(json::Pos { line: 1, column: 1 }), None, vec![("found", p("Json.TooLarge"))]);
-                return;
+    let bytes = match ctx.m.get(index, MAX_MANIFEST) {
+        Ok(b) => b,
+        Err(ReadError::OverLimit) => {
+            ctx.add(201, FILE, Some(json::Pos { line: 1, column: 1 }), None, vec![("found", p("Json.TooLarge"))]);
+            return;
+        }
+        // A zip entry that cannot be unpacked is L106 already; a folder's file that cannot be read is said here.
+        Err(ReadError::Broken) => {
+            if !ctx.m.is_zip() {
+                ctx.add(201, FILE, Some(json::Pos { line: 1, column: 1 }), None, vec![("found", p("Json.Unreadable"))]);
             }
-            // A zip entry that cannot be unpacked is L106 already; a folder's file that cannot be read is said here.
-            Err(ReadError::Broken) => {
-                if !ctx.m.is_zip() {
-                    ctx.add(201, FILE, Some(json::Pos { line: 1, column: 1 }), None, vec![("found", p("Json.Unreadable"))]);
-                }
-                return;
-            }
-        },
+            return;
+        }
+        Err(ReadError::Budget) => return, // L808
     };
-    let root = match json::parse(&bytes) {
+    let root = match json::parse_charged(&bytes) {
         Ok(v) => v,
         Err(e) => {
             ctx.add(201, FILE, Some(e.pos), None, vec![("found", p(e.what)), ("detail", t(e.detail))]);
@@ -1108,12 +1111,14 @@ fn roots(m: &mut M, name: &str, r: &Value, rp: &str) {
             fail(m, x, &at, "Perm.RootSize", path);
             continue;
         }
-        let pem = match m.ctx.m.keep(index, MAX_ROOT_BYTES) {
-            Ok(data) => data.windows(27).any(|w| w == b"-----BEGIN CERTIFICATE-----"),
-            Err(_) => false,
-        };
-        if !pem {
-            fail(m, x, &at, "Perm.RootNotPem", path);
+        // Each certificate of the file read as the game's TLS reads it when the mod first connects.
+        match m.ctx.m.get(index, MAX_ROOT_BYTES) {
+            Ok(data) => {
+                if let Err(why) = crate::certificate::roots_problem(&data) {
+                    fail(m, x, &at, why, path);
+                }
+            }
+            Err(_) => fail(m, x, &at, "Perm.RootNotPem", path),
         }
     }
 }
@@ -1425,12 +1430,22 @@ pub fn media_problem(data: &[u8], what: MediaUse, minor: u32) -> Option<&'static
     }
 }
 
+/// What keeps a mod's picture from being shown, if anything: read alone, within its own budget, and dropped (a page
+/// of pictures is never held together).
+fn picture(m: &mut M, index: usize, what: MediaUse, minor: u32) -> Option<&'static str> {
+    let _picture = crate::budget::scope(crate::budget::MOD_FILE);
+    match m.ctx.m.get(index, MAX_PICTURE_BYTES) {
+        Ok(data) => media_problem(&data, what, minor),
+        Err(_) => Some("Media.Unreadable"),
+    }
+}
+
 /// A description: Nebula Rich Text inline, or the path of a `media/*.md` file. The pictures it shows are named media.
-fn description(m: &mut M, v: &Value, ptr: &str, key: &str, named: &mut Vec<String>, minor: u32) {
+fn description(m: &mut M, v: &Value, ptr: &str, key: &str, named: &mut std::collections::HashSet<String>, minor: u32) {
     let Some(s) = m.string(v, ptr, key) else { return };
     let is_file = s.starts_with("media/") && s.ends_with(".md") && !s.contains('\n');
     let (text, file) = if is_file {
-        named.push(s.to_string());
+        named.insert(s.to_string());
         let fail = |m: &mut M, why: &'static str| m.at(209, v, ptr, vec![("key", t(key)), ("entry", t(s)), ("why", p(why))]);
         if s.matches('/').count() != 1 {
             fail(m, "Media.NotInMedia");
@@ -1440,15 +1455,15 @@ fn description(m: &mut M, v: &Value, ptr: &str, key: &str, named: &mut Vec<Strin
             fail(m, "Media.Missing");
             return;
         };
-        let data = match m.ctx.m.keep(index, crate::rich::MAX_TEXT as u64) {
-            Ok(d) => d.to_vec(),
+        let data = match m.ctx.m.get(index, crate::rich::MAX_TEXT as u64) {
+            Ok(d) => d,
             Err(_) => {
                 fail(m, "Media.DescriptionTooLarge");
                 return;
             }
         };
-        match String::from_utf8(data) {
-            Ok(text) => (text, Some(s.to_string())),
+        match std::str::from_utf8(&data) {
+            Ok(text) => (text.to_string(), Some(s.to_string())),
             Err(_) => {
                 fail(m, "Media.NotUtf8");
                 return;
@@ -1473,7 +1488,7 @@ fn description(m: &mut M, v: &Value, ptr: &str, key: &str, named: &mut Vec<Strin
         if !crate::rich::picture_path_ok(path) {
             continue;
         }
-        named.push(path.to_string());
+        named.insert(path.to_string());
         let fail = |m: &mut M, why: &'static str| {
             let args = vec![("key", t(key)), ("entry", t(path)), ("why", p(why))];
             match &file {
@@ -1485,20 +1500,15 @@ fn description(m: &mut M, v: &Value, ptr: &str, key: &str, named: &mut Vec<Strin
             fail(m, "Media.Missing");
             continue;
         };
-        match m.ctx.m.keep(index, 64 << 20) {
-            Ok(d) => {
-                if let Some(why) = media_problem(d, MediaUse::Inline, minor) {
-                    fail(m, why);
-                }
-            }
-            Err(_) => fail(m, "Media.Unreadable"),
+        if let Some(why) = picture(m, index, MediaUse::Inline, minor) {
+            fail(m, why);
         }
     }
 }
 
 pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
     let minor = facts.format_minor;
-    let mut named: Vec<String> = Vec::new();
+    let mut named: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut entries: Vec<(String, &Value, String, MediaUse)> = Vec::new();
     if let Some(v) = root.get("icon") {
         if let Some(s) = m.string(v, "/icon", "icon") {
@@ -1542,7 +1552,7 @@ pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
             MediaUse::Banner => "banner",
             _ => "pictures",
         };
-        named.push(path.clone());
+        named.insert(path.clone());
         let fail = |m: &mut M, why: &'static str| m.at(209, v, &ptr, vec![("key", t(key)), ("entry", t(path.clone())), ("why", p(why))]);
         if !path.starts_with("media/") || path.matches('/').count() != 1 {
             fail(m, "Media.NotInMedia");
@@ -1552,14 +1562,7 @@ pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
             fail(m, "Media.Missing");
             continue;
         };
-        let data = match m.ctx.m.keep(index, 64 << 20) {
-            Ok(d) => d.to_vec(),
-            Err(_) => {
-                fail(m, "Media.Unreadable");
-                continue;
-            }
-        };
-        if let Some(why) = media_problem(&data, what, minor) {
+        if let Some(why) = picture(m, index, what, minor) {
             fail(m, why);
         }
     }
@@ -1739,9 +1742,9 @@ fn saves(m: &mut M, root: &Value, facts: &Facts) {
                     fail(m, "Save.Missing");
                     continue;
                 };
-                match m.ctx.m.keep(index, 4 << 20) {
+                match m.ctx.m.get(index, 4 << 20) {
                     Ok(data) => {
-                        if let Some(why) = save_problem(data) {
+                        if let Some(why) = save_problem(&data) {
                             fail(m, why);
                         }
                     }

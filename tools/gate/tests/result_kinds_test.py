@@ -158,7 +158,7 @@ def always_fails(s, check):
     check(r["kind"] == "fail" and r["counts"] and row(g)["state"] == "fail", "always fails: kind fail, it counts: %s" % r)
     check(g.verdict == "fail" and g.code == 1, "always fails: VERDICT fail, exit 1: %s %s" % (g.verdict, g.code))
     check(phase_of(s, g, "a") == "first" and phase_of(s, g, "b") == "first", "a test that stayed fail keeps its first run")
-    check((g.work / "main" / "tour-d3d12" / "runs" / "x" / "a" / RENDERER / "phase.txt").is_file(),
+    check((g.work / "main" / "tour-d3d12-a" / "runs" / "x" / "a" / RENDERER / "phase.txt").is_file(),
           "it was run on main's build, which passed it: the change's fault")
     check(not s.flake_lines(), "no flake line for a fail that stayed")
 
@@ -278,7 +278,7 @@ def main_check_skipped(s, check):
     check(a["kind"] == "fail" and "not run on main" in a["note"] and "differs" in a["note"],
           "the test's folder changed: the check against main is skipped, it stays fail: %s" % a)
     check(b["kind"] == "main", "a test whose folder is main's is checked on main: %s" % b)
-    check(not (g.work / "main" / "tour-d3d12" / "runs" / "x" / "a").exists(), "the skipped test was not run on main")
+    check(not list((g.work / "main").glob("*/runs/x/a")), "the skipped test was not run on main")
     check(g.code == 1, "so the run fails")
     # The definition check itself.
     paths = ["tests/x/b"]

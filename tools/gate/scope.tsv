@@ -72,7 +72,14 @@ cmake/unit_tests.cmake	repo,build,unit,github-first,-full
 tests/pictures/**	repo
 tests/measure/**	repo
 tests/pace/**	repo
-tests/mods/**	repo
+# The Mods pages (M-178): what draws them, what they are worked by and the tests themselves play mods/pages. tools/gate/tests/pages_test.py
+# refuses a table in which one of these files does not.
+tests/mods/**	repo,modui
+native/petari/src/Game/Screen/NebulaModPanels.cpp	modui
+native/petari/src/Game/Screen/NebulaSettingsMenu.cpp	modui
+runtime/src/ui/**	modui
+runtime/include/galaxy/ui/**	modui
+tools/lumacore/mod_tests.py	modui
 # The table of Nebula's own text in every language (mend M-038): compiled into the game, the Windows and Android apps and the
 # validator's messages (the Rust tests). `regions`: the other discs' tours in a step's landing too. It waits for GitHub.
 localization/NebulaText.tsv	repo,build,unit,start,import,pictures,regions,android,github-first

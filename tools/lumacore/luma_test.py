@@ -105,10 +105,12 @@ BUTTONS = {"A", "B", "Z", "C", "PLUS", "MINUS", "ONE", "TWO", "HOME", "UP", "DOW
 # "home": a controller's HOME button as the host's menus take it (it closes the HOME menu; {"hold": ["HOME"]} is the
 # game's Wii remote, which opens it from the game but never reaches the host's menu).
 KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace", "home"}
+# Each of Nebula's 14 languages by its own name (runtime_settings.h kTextLanguages), never one the system's region picks.
 LANGUAGES = {
-    "UsEnglish": "english", "EuEnglish": "english", "UsFrench": "french", "EuFrench": "french",
-    "UsSpanish": "spanish", "EuSpanish": "spanish", "EuGerman": "german", "EuItalian": "italian",
-    "EuDutch": "dutch", "JpJapanese": "japanese",
+    "UsEnglish": "english_us", "EuEnglish": "english_uk", "UsFrench": "french_canada", "EuFrench": "french_france",
+    "UsSpanish": "spanish_latin_america", "EuSpanish": "spanish_spain", "EuGerman": "german", "EuItalian": "italian",
+    "EuDutch": "dutch", "UsPortuguese": "portuguese", "JpJapanese": "japanese", "KrKorean": "korean",
+    "CnSimpChinese": "simp_chinese", "TwTradChinese": "trad_chinese",
 }
 FORMS = {"normal", "rainbow", "fire", "ice", "bee", "spring", "boo", "flying", "tornado"}
 # The parameter types the game half passes (tools/test_driver/luma_test/luma_test.c do_call).
@@ -146,6 +148,16 @@ def rise_of(numbers):
 # is shown in test builds and dev mode only; elsewhere the host opens "display" for it.
 SETTINGS_PAGES = {"display": 0, "graphics": 1, "controls": 2, "audio": 3, "general": 4, "mods": 5, "system": 6,
                   "advanced": 7}
+# A menu step (runtime/include/galaxy/ui/menu_steps.h) has no frame: it runs after the steps before it, as soon as the menu
+# shows what it needs, also while the menu holds the game's start. It waits this long of real time, or its limit_ms.
+MENU_LIMIT_MS = 4000
+MENU_LIMIT_MOST_MS = 10000
+# Where a menu step can wait for the menu to be (menu_steps.cpp kWindows, kScreens, kPages).
+MENU_SCREENS = {"leave", "joy_con", "arrange", "keep_display", "restart", "download", "mod_question", "benchmark", "calibration",
+                "capture", "text", "mod_offer", "mod_install", "import_result", "mod_crash", "mod_common", "consent", "mod_log",
+                "mod_page", "importing", "save_ask", "save_writing"} | set(SETTINGS_PAGES)
+# Nebula's own words (localization/NebulaText.tsv), where a test names a row or a button by its id.
+TEXT_TABLE = pathlib.Path(__file__).resolve().parents[2] / "localization" / "NebulaText.tsv"
 # Revision 6: a mod's own fact is mod.<id>.<key>; the id is luma.md's (3 to 64 of a-z 0-9 - .,
 # no "..", no trailing "."), the key [a-z0-9_]+, split at the last dot.
 MOD_ID = re.compile(r"[a-z0-9.-]{3,64}")
@@ -206,6 +218,76 @@ class EnvRefused(Exception):
 
 # Exit codes of `run`: 0 every test passed, 1 a test did not, ENV_EXIT the machine was not fit.
 ENV_EXIT = 3
+
+
+PLACES = "LUMA_TEST_PLACES"        # 127.0.0.1:<port>/<key>: where the gate gives out the places of the game copies
+USUAL_TIMES, USUAL_LEAST = 3.0, 15.0        # a test's limit under the gate: so many times its usual time, at least so many seconds
+
+
+def places_line(where):
+    """(a connection to the gate's places, the key to say on it)."""
+    address, _, key = where.partition("/")
+    host, _, port = address.rpartition(":")
+    link = socket.create_connection((host, int(port)), timeout=60)
+    link.settimeout(None)
+    return link, key
+
+
+class Place:
+    """The place of one game start among those the gate gives out (tools/gate/places.py), held from just before the start to the game's
+    end. Without a gate (no LUMA_TEST_PLACES) there is none to take and nothing to wait for. The connection is the place: a runner that
+    ends in any way gives it back."""
+
+    def __init__(self, test, renderer):
+        self.usual, self.link, self.line = None, None, None
+        where = os.environ.get(PLACES)
+        if not where:
+            return
+        folder = pathlib.Path(test["folder"])
+        try:
+            self.link, key = places_line(where)
+            self.line = self.link.makefile("rwb")
+            self.say({"key": key, "renderer": renderer, "build": os.environ.get("LUMA_TEST_BUILD", ""),
+                      "check": os.environ.get("LUMA_TEST_CHECK", ""),
+                      "test": "%s%s/%s" % (os.environ.get("LUMA_TEST_ORIGIN", ""), folder.parent.name, folder.name)})
+            answer = json.loads(self.line.readline() or b"{}")
+        except (OSError, ValueError) as error:
+            self.close()
+            raise EnvRefused("the gate's places did not answer: %s" % error) from error
+        if answer.get("go") is not True:
+            self.close()
+            raise EnvRefused("the game was not started: %s" % answer.get("why", "the gate's places are closed"))
+        self.usual = answer.get("usual")
+
+    def say(self, what):
+        self.line.write(json.dumps(what).encode("utf-8") + b"\n")
+        self.line.flush()
+
+    def started(self, pid):
+        """The game runs: the gate reads what this process holds instead of guessing it."""
+        if self.line is not None:
+            try:
+                self.say({"pid": pid})
+            except OSError:
+                pass        # the gate ended: it ends this runner too
+
+    def limit(self, most):
+        """The run's time limit: `most`, the test's own, or less where the gate knows the test's usual time."""
+        return min(most, max(USUAL_LEAST, USUAL_TIMES * self.usual)) if isinstance(self.usual, (int, float)) else most
+
+    def close(self):
+        for part in (self.line, self.link):
+            try:
+                if part is not None:
+                    part.close()
+            except OSError:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 def drive_full(error):
@@ -872,6 +954,108 @@ def span_frames(first, steps, rate, path):
     return frame_of(first + steps, rate, path) - frame_of(first, rate, path)
 
 
+def text_ids(table=None):
+    """The ids of Nebula's words; None where the runner is used without Nebula's sources (the SDK): a step that names a word
+    which is not there then fails in the run, with the rows the menu shows."""
+    table = TEXT_TABLE if table is None else pathlib.Path(table)
+    if table not in text_ids.read:
+        try:
+            with open(table, encoding="utf-8") as f:
+                text_ids.read[table] = {line.split("\t", 1)[0] for line in f if "\t" in line}
+        except FileNotFoundError:
+            text_ids.read[table] = None
+    return text_ids.read[table]
+
+
+text_ids.read = {}
+
+
+def text_id(value, path):
+    """A row's or a button's text id, as Nebula's word list has it: never a position, nor a word of one language."""
+    if not isinstance(value, str) or not re.fullmatch(r"[\x21-\x7e]{1,200}", value):
+        raise HarnessError("%s is a text id of localization/NebulaText.tsv (S.BLOCK)" % path)
+    ids = text_ids()
+    if ids is not None and value not in ids:
+        near = sorted(i for i in ids if i.lower() == value.lower() or i.lower() == "s." + value.lower().replace(" ", "_"))
+        raise HarnessError("%s: no text has the id %s in localization/NebulaText.tsv%s" % (
+            path, value, " (%s?)" % near[0] if near else ""))
+    return value
+
+
+def is_menu_step(s):
+    return isinstance(s, dict) and bool({"menu", "select", "press", "choose", "answer", "expect"} & set(s) or isinstance(s.get("wait"), dict))
+
+
+def read_menu_step(s, path):
+    """A step in the settings menu: {"menu": page}, {"select": {"mod": id} or {"row": text id}}, {"press": text id},
+    {"choose": {"row": text id, "value": text id}} (the row turned until it shows the value), {"answer": "yes", "no" or "other"}, {"wait": {"screen": name}, {"row": ...}, {"button": ...} or {"closed": true}} or
+    {"expect": {"fact": key, <check>}}. No at and no after: it comes after the steps before it. limit_ms is the longest it
+    may take, in real time, inside the wait's or the expect's braces, else beside the step."""
+    kinds = [k for k in s if k in ("menu", "select", "press", "choose", "answer", "wait", "expect")]
+    if len(kinds) != 1 or set(s) - set(kinds) - {"limit_ms"}:
+        raise HarnessError("%s: a menu step is one of menu, select, press, choose, answer, wait and expect, with limit_ms and nothing else: "
+                           "it has no frame (no at or after)" % path)
+    kind, v = kinds[0], s[kinds[0]]
+    holder, holder_path = s, path
+    if kind in ("wait", "expect"):
+        if "limit_ms" in s or not isinstance(v, dict):
+            raise HarnessError("%s.%s is an object, with limit_ms in it" % (path, kind))
+        holder, holder_path = v, path + "." + kind
+    limit = whole(holder, "limit_ms", holder_path, 1) if "limit_ms" in holder else MENU_LIMIT_MS
+    if limit > MENU_LIMIT_MOST_MS:
+        raise HarnessError("%s.limit_ms is at most %d: a menu that takes longer has stopped" % (holder_path, MENU_LIMIT_MOST_MS))
+    words, cond = None, None
+
+    def one_of(given, allowed):
+        named = [k for k in given if k != "limit_ms"]
+        if len(named) != 1 or named[0] not in allowed:
+            raise HarnessError("%s.%s names one of %s" % (path, kind, ", ".join(allowed)))
+        return named[0], given[named[0]]
+
+    if kind == "menu":
+        if not isinstance(v, str) or v not in SETTINGS_PAGES:
+            raise HarnessError("%s.menu must name a page: %s" % (path, " ".join(sorted(SETTINGS_PAGES))))
+        words = ["menu", str(SETTINGS_PAGES[v])]
+    elif kind == "press":
+        words = ["press", text_id(v, path + ".press")]
+    elif kind == "choose":
+        if not isinstance(v, dict) or set(v) != {"row", "value"}:
+            raise HarnessError("%s.choose names a row and its value" % path)
+        words = ["choose", text_id(v["row"], path + ".choose.row"), text_id(v["value"], path + ".choose.value")]
+    elif kind == "answer":
+        if v not in ("yes", "no", "other"):
+            raise HarnessError("%s.answer is yes, no or other" % path)
+        words = ["answer", v]
+    elif kind == "select":
+        if not isinstance(v, dict) or "limit_ms" in v:
+            raise HarnessError("%s.select names one of mod, row" % path)
+        what, name = one_of(v, ("mod", "row"))
+        if what == "mod" and not (isinstance(name, str) and MOD_ID.fullmatch(name)):
+            raise HarnessError("%s.select.mod is a mod's id" % path)
+        words = ["select", what, name if what == "mod" else text_id(name, path + ".select.row")]
+    elif kind == "wait":
+        what, name = one_of(v, ("screen", "row", "button", "closed"))
+        if what == "closed":
+            if name is not True:
+                raise HarnessError("%s.wait.closed takes true" % path)
+            words = ["wait", "closed"]
+        elif what == "screen":
+            if not isinstance(name, str) or name not in MENU_SCREENS:
+                raise HarnessError("%s.wait.screen must name a page, a screen or a window: %s" % (path, " ".join(sorted(MENU_SCREENS))))
+            words = ["wait", "screen", name]
+        else:
+            words = ["wait", what, text_id(name, "%s.wait.%s" % (path, what))]
+    else:
+        keys_known(v, path + ".expect", {"fact", "limit_ms", "within", "is", "is_not", "less", "at_most", "more", "at_least", "near", "exists",
+                                          "absent", "has"})
+        key = fact_key(v.get("fact"), path + ".expect.fact") if isinstance(v.get("fact"), str) else None
+        if key is None:
+            raise HarnessError("%s.expect needs a fact" % path)
+        check = {k: x for k, x in v.items() if k != "limit_ms"}
+        cond = ("fact", key) + tuple(read_check(check, path + ".expect", {"within"})) + (False,)
+    return {"action": "menu", "at": None, "after": cond, "timeout": 600, "limit_ms": limit, "menu": words, "line": "menu"}
+
+
 def read_steps(t, bare, classes, rate=None):
     steps = t["steps"]
     if not isinstance(steps, list) or not steps:
@@ -886,6 +1070,9 @@ def read_steps(t, bare, classes, rate=None):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
             raise HarnessError("%s is not an object" % path)
+        if is_menu_step(s):
+            out.append(read_menu_step(s, path))
+            continue
         keys_known(s, path, actions | {"at", "after", "timeout", "frames", "signature", "args", "fact", "of", "type", "systems"}
                    | ({"wait"} if "take_out" in s or "reload" in s else set()))
         if "systems" in s:
@@ -1714,8 +1901,10 @@ def plan_text(test, out):
     for s in test["steps"]:
         if s["at"] is not None:
             lines.append("step %d %s" % (s["at"], s["line"]))
+        elif s.get("menu"):
+            lines.append("step menu %d do %s" % (s["limit_ms"], "\t".join(s["menu"]).encode("utf-8").hex()))
         else:
-            lines.append("step after %s" % s["line"])
+            lines.append("step menu %d fact" % s["limit_ms"] if s["action"] == "menu" else "step after %s" % s["line"])
             a = s["after"]
             if a[0] == "log":
                 lines.append("cond log %s" % a[1])
@@ -1724,7 +1913,8 @@ def plan_text(test, out):
                 lines.append("cond %s %s %s %s %s" % ("next" if fresh else "fact", key, op, "-" if within is None else repr(float(within)),
                                                         json.dumps(value if op not in ("exists", "absent") else True,
                                                                    ensure_ascii=False, separators=(",", ":"))))
-            lines.append("timeout %d" % s["timeout"])
+            if s["action"] != "menu":
+                lines.append("timeout %d" % s["timeout"])
     for line in lines:
         game = line[len("setup "):] if line.startswith("setup ") else None
         if game is None and line.startswith("step ") and " game " in line:
@@ -2140,15 +2330,18 @@ def run_one(test, renderer, args, run_folder, previous):
         command += ["--hidden", "1"]
     if pause is not None and not pause.wait_free():
         raise EnvRefused("the measurement lock stayed held %g minutes: the game was not started" % (pause.limit / 60.0))
+    place = Place(test, renderer)
+    limit = place.limit(test["limit"])
     began = time.time()
     waited = 0.0 if pause is None else pause.total
-    with (run_folder / "run.log").open("wb") as log:
+    with place, (run_folder / "run.log").open("wb") as log:
         try:
             process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, **hidden)
         except OSError as error:
             if drive_full(error):
                 raise
             raise HarnessError("the game could not be started: %s" % error) from error
+        place.started(process.pid)
         with process:
             watched, watcher = None, None
             if test.get("visible") and platform.system() == "Windows":
@@ -2157,7 +2350,7 @@ def run_one(test, renderer, args, run_folder, previous):
                 watcher = threading.Thread(target=watch_window, args=(run_folder, process.pid, watched), daemon=True)
                 watcher.start()
             try:
-                code, starts, unwatched, steps = watch_run(process, run_folder, exe.name, test["limit"], pause=pause)
+                code, starts, unwatched, steps = watch_run(process, run_folder, exe.name, limit, pause=pause)
             finally:
                 if watcher is not None:
                     watched.set()
@@ -2167,7 +2360,7 @@ def run_one(test, renderer, args, run_folder, previous):
     # The time the game stood still for a speed measure is not the run's.
     still = 0.0 if pause is None else pause.total - waited
     seconds = time.time() - began - still
-    return {"code": code, "seconds": seconds, "frozen": frozen, "mods": mod_ids, "exe": exe.name, "starts": starts,
+    return {"code": code, "seconds": seconds, "frozen": frozen, "mods": mod_ids, "exe": exe.name, "starts": starts, "limit": limit,
             **({"yielded_seconds": pause.total} if pause is not None and pause.total else {}),
             "unwatched": unwatched, **steps}
 
@@ -2252,6 +2445,71 @@ class Progress:
         "renderer frames" is that)."""
         rate = self.frame / max(1.0, self.stamp - self.still) if self.frame and self.stamp else None
         return {"stepped": self.last is not None, "quiet": self.quiet(), "frame": self.frame, "rate": rate}
+
+
+# A menu holds the game's start until it is answered: the harness ends such a run itself after 10 s and says what the menu
+# shows (tools/test_driver/extension/harness.cpp watch_held_start). This is the runner's own look, a little later, for a run
+# whose harness does not: without it the run stands there to its limit (M-178: 7 tests of 180 s on each renderer).
+HELD_SECONDS = 15.0
+# The lines a game writes each second while nothing happens in it.
+HEARTBEAT = re.compile(r"^\[\s*\d+\.\d{3}\] host: (?:frame \d+,|jaudio )")
+
+
+class HeldStart:
+    """How long a run has stood before frame 0 under an open menu with nothing new: no line of its log but the heartbeat
+    and no fact. None while that is not so."""
+
+    def __init__(self, run_folder, clock=time.monotonic):
+        self.log = run_folder / "run.log"
+        self.facts = run_folder / "facts.jsonl"
+        self.clock = clock
+        self.new_process()
+        self.offset = 0
+        self.rest = b""
+        self.size = 0
+
+    def new_process(self):
+        self.open = False
+        self.begun = False
+        self.since = None
+
+    def excuse(self, seconds):
+        if self.since is not None:
+            self.since += seconds
+
+    def poll(self):
+        try:
+            with open(self.log, "rb") as f:
+                f.seek(self.offset)
+                more = f.read()
+        except OSError:
+            more = b""
+        self.offset += len(more)
+        lines = (self.rest + more).split(b"\n")
+        self.rest = lines.pop()
+        news = False
+        for raw in lines:
+            line = raw.decode("utf-8", "replace").rstrip("\r")
+            if START_LINE in line:
+                self.new_process()
+            elif "[settings] overlay open" in line:
+                self.open = True
+            elif "[settings] overlay closed" in line:
+                self.open = False
+            elif "harness: frame 0 " in line:
+                self.begun = True
+            news = news or (bool(line) and not HEARTBEAT.match(line))
+        try:
+            size = self.facts.stat().st_size
+        except OSError:
+            size = 0
+        news = news or size != self.size
+        self.size = size
+        if self.begun or not self.open:
+            self.since = None
+        elif news or self.since is None:
+            self.since = self.clock()
+        return None if self.since is None else self.clock() - self.since
 
 
 def stalls_in(log_lines, after=STALL_SECONDS, stood=()):
@@ -2471,7 +2729,8 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
 
     Returns (the last process's exit code, or None when one was ended at its limit or as hung; processes started; why one
     could not be watched, or None; {"stepped", "quiet", "frame", "rate" as Progress.snapshot gives them, "limit_hit", and
-    "hung": None, or {"seconds", "frame", "dumps"} for a process ended as hung}).
+    "hung": None, or {"seconds", "frame", "dumps"} for a process ended as hung, and "held": None, or the seconds an open menu held
+    the game's start with nothing new (HeldStart) when the process was ended for that}).
 
     `pause` (yielding.Pause, --yield-lock): while its lock is held the game's processes are suspended; the time is added to the limit
     and is no pause of the game's (Progress.excuse; "stood": what stalls_in leaves out). A lock held past the pause's limit ends the
@@ -2520,11 +2779,13 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
         return True
 
     progress = Progress(run_folder / "run.log", clock)
+    menu = HeldStart(run_folder, clock)
+    held = None
     stood = []
 
     def result(hung, limit_hit, measure_held=False):
         extra = {} if pause is None else {"stood": list(stood), "measure_held": measure_held}
-        return dict(progress.snapshot(), hung=hung, limit_hit=limit_hit, **extra)
+        return dict(progress.snapshot(), hung=hung, limit_hit=limit_hit, held=held, **extra)
 
     def ended(process):
         try:
@@ -2567,6 +2828,7 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
                         if at and at[0] is not None:
                             stood.append((at[0], seconds))
                         progress.excuse(seconds)
+                        menu.excuse(seconds)
                         deadline += seconds
                         if not free:
                             # Never beside the measure: the run ends here, and the caller says why.
@@ -2579,6 +2841,12 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
                     if quiet is not None and quiet >= hang_after:
                         # Alive, and no step for hang_after seconds: hung. The dump step first, then the end.
                         hung = {"seconds": int(quiet), "frame": progress.frame, "dumps": dump(run_folder, process)}
+                        process.kill()
+                        process.wait()
+                        break
+                    still = menu.poll()
+                    if still is not None and still >= HELD_SECONDS:
+                        held = int(still)
                         process.kill()
                         process.wait()
                         break
@@ -2937,6 +3205,7 @@ def ref_path(folder, ref, renderer, platform):
 
 def evaluate(test, renderer, run_folder, ran):
     """The verdict and every check, from the run's files."""
+    limit = ran.get("limit", test["limit"])     # less than the test's own where the gate knows its usual time (Place.limit)
     facts = read_facts(run_folder)
     log_text = (run_folder / "run.log").read_text(encoding="utf-8", errors="replace") if (run_folder / "run.log").exists() else ""
     log_lines = log_text.splitlines()
@@ -2964,7 +3233,7 @@ def evaluate(test, renderer, run_folder, ran):
     # watch_run after it, never before it.
     code = ran.get("code")
     died = (not end and not stop and isinstance(code, int) and code != 0
-            and ran.get("seconds", float(test["limit"])) < test["limit"])
+            and ran.get("seconds", float(limit)) < limit)
     # After the end step (ends "crash-at-stop"): the game gone with a code that is not 0 while it stopped.
     died_at_stop = (test["ends"] == "crash-at-stop" and bool(end) and not stop and isinstance(code, int) and code != 0)
     crashed = bool(dumps or crash_lines or died or died_at_stop)
@@ -2995,6 +3264,10 @@ def evaluate(test, renderer, run_folder, ran):
     elif stop:
         verdict = stop[-1]["value"].get("verdict", "fail")
         reason = stop[-1]["value"].get("reason", "")
+    elif ran.get("held"):
+        verdict = "fail"
+        reason = ("the settings menu held the game's start for %d s with nothing new, so the test's frame 0 never came: the test "
+                  "needs a menu step that answers it (the screen is in run.log)" % ran["held"])
     elif ran.get("hung"):
         hung = ran["hung"]
         verdict = "hung"
@@ -3008,14 +3281,14 @@ def evaluate(test, renderer, run_folder, ran):
             share = ran["rate"] / GAME_STEPS_PER_SECOND
             if share >= FULL_SPEED_SHARE:
                 verdict = "not-reached"
-                reason = "its end was not reached in %s s although the game ran at full speed" % test["limit"]
+                reason = "its end was not reached in %s s although the game ran at full speed" % limit
             else:
                 verdict = "too-slow"
                 reason = ("too slow on this machine now: still moving when its time limit of %s s passed "
-                          "(the game ran at %d%% of full speed)" % (test["limit"], round(share * 100)))
+                          "(the game ran at %d%% of full speed)" % (limit, round(share * 100)))
         else:
             verdict = "timeout"
-            reason = "the run did not reach its end step within limit_seconds (%s s)" % test["limit"]
+            reason = "the run did not reach its end step within limit_seconds (%s s)" % limit
             if ran.get("limit_hit"):
                 reason += ", and the game never took a step"
             stalled = [line for line in log_lines if "the game made no frame for" in line]
@@ -3028,6 +3301,11 @@ def evaluate(test, renderer, run_folder, ran):
         add("the game started %d time%s" % (test["starts"], "" if test["starts"] == 1 else "s"),
             ran.get("starts") == test["starts"], ran.get("starts"))
     end_step = next(s for s in test["steps"] if s["action"] == "end")
+    # A menu step takes the time it takes, and a frame written after one waits for it: the end is then not before its frame.
+    after_menu = any(s["action"] == "menu" for s in test["steps"][:test["steps"].index(end_step)])
+
+    def at_end(frame):
+        return end_step["at"] is None or frame == end_step["at"] or (after_menu and isinstance(frame, int) and frame > end_step["at"])
     if test["ends"] in ("crash", "crash-at-stop"):
         if test["ends"] == "crash":
             # The crash is the run's end: before the end step, by the host's crash reporter (its line, a dump, the
@@ -3037,7 +3315,7 @@ def evaluate(test, renderer, run_folder, ran):
         else:
             # The end step reached, then the crash while the game stopped.
             frame = end[-1]["value"].get("frame") if end else None
-            add("the run reached its end step", bool(end) and (end_step["at"] is None or frame == end_step["at"]), frame)
+            add("the run reached its end step", bool(end) and at_end(frame), frame)
             add("the game crashed while it stopped, after its end step", crashed and bool(end),
                 crash_lines[:1] or dumps or ran.get("code"))
         # By the platform the game ran on (HOST: luma_test_android.py sets a device's), not this computer's.
@@ -3055,7 +3333,7 @@ def evaluate(test, renderer, run_folder, ran):
     else:
         if end:
             frame = end[-1]["value"].get("frame")
-            add("the run ended at its end step", end_step["at"] is None or frame == end_step["at"], frame)
+            add("the run ended at its end step", at_end(frame), frame)
         add("no crash dump", not dumps, dumps)
         add("the game took a step at least every %d s" % HANG_SECONDS, not ran.get("hung") and not long_gaps,
             long_gaps or ([ran["hung"]["seconds"]] if ran.get("hung") else []))
@@ -3600,7 +3878,7 @@ def play_once(test, renderer, args, run_folder, previous):
     except SetupFailed as error:
         verdict, reason, checks, facts, pictures, ran = "setup-failed", str(error), [], [], [], {}
         again = True
-    except NotRun as error:
+    except (NotRun, EnvRefused) as error:
         verdict, reason, checks, facts, pictures, ran = "not-run", str(error), [], [], [], {}
     except DeviceLost as error:
         verdict, reason, checks, facts, pictures, ran = "device-lost", str(error), [], [], [], {}

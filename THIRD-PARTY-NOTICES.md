@@ -13,6 +13,8 @@ each project contributed to.
   movies. `src/ext/x86/x86inc.asm`, which the x86-64 assembly is written with, is the x264 project's, under the
   ISC license (below the BSD text).
 
+License: `third_party/dav1d/COPYING`.
+
 > Copyright © 2018-2019, VideoLAN and dav1d authors
 > All rights reserved.
 >
@@ -114,7 +116,9 @@ The FSR 3 upscaler and its DX12 and Vulkan backends, built from <https://github.
 `third_party/archive/` holds the libraries the mod importer reads zip, 7z and rar archives with: libarchive (BSD-2-Clause,
 `third_party/archive/libarchive/COPYING`), xz's liblzma (0BSD, `third_party/archive/xz/COPYING.0BSD`) and zlib (Zlib,
 `third_party/archive/zlib/LICENSE`). xz's shell scripts (`src/scripts`) are not included, so its `CMakeLists.txt`
-configures them only when they are built. libarchive's `contrib/` is not included either: on Android its headers
+configures them only when they are built. `third_party/archive/xz/COPYING.GPLv2`, `third_party/archive/xz/COPYING.GPLv3` and
+`third_party/archive/xz/COPYING.LGPLv2.1` are the terms of xz's scripts, build files and command line tools' `getopt`, as
+`third_party/archive/xz/COPYING` says; Nebula builds liblzma alone and none of them. libarchive's `contrib/` is not included either: on Android its headers
 include `android_lf.h`, which `cmake/android/android_lf.h` stands in for (64-bit ABIs only, where there is nothing to map).
 
 ## SMAA (MIT)
@@ -142,6 +146,13 @@ Inc. License: `third_party/snapdragon-gsr/LICENSE.txt`.
 License: `third_party/streamline/LICENSE.txt`. The Streamline and DLSS binaries are not part of
 Nebula: Setup or the settings download them from NVIDIA's release when the player asks for DLSS and
 accepts the NVIDIA RTX SDKs license.
+
+## Intel XeSS 3.0.2 headers (Intel Simplified Software License)
+
+`third_party/xess/include/` holds unmodified headers of the Intel(R) Xe Super Sampling (XeSS) SDK from
+<https://github.com/intel/xess> (tag v3.0.2). Copyright (C) 2025 Intel Corporation.
+License: `third_party/xess/LICENSE.txt`. The XeSS library (`libxess.dll`) is not part of Nebula: the settings download it
+from Intel's release when the player asks for XeSS, with Intel's license and its list of third-party programs beside it.
 
 ## stb_image and stb_image_write (MIT or public domain)
 
@@ -198,6 +209,23 @@ grant: `third_party/libwebp/PATENTS`; authors: `third_party/libwebp/AUTHORS`.
 > THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 > (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 > OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Resource Han Rounded 0.990 (SIL Open Font License 1.1)
+
+`assets/fonts/nebula-text/` and `nebula-fonts.pak` hold "Nebula Text", the fonts of Nebula's own text in its 14 languages,
+reduced and converted from the release v0.990 of <https://github.com/CyanoHao/Resource-Han-Rounded> (a round form of Source
+Han Sans). Copyright 2018-2019 Cyano Hao. Portions Copyright 2014, 2015, 2018 Adobe (<http://www.adobe.com/>), with
+Reserved Font Name 'Source'. Modifications copyright (c) 2026 keepvaibin. "Nebula Text" is licensed under the SIL Open Font
+License, Version 1.1, and not under Nebula's GPL: `assets/fonts/nebula-text/OFL.txt`. The same file is installed beside
+`nebula-fonts.pak`, and the fonts are never built into the program. `tools/nebula_text_fonts.py` makes them and names the
+archives it takes by their SHA-256.
+
+## msdfgen's method (no code of it)
+
+The importer turns those fonts' outlines into distance fields with three channels and a fourth for the true distance
+(`crates/nebula-import/src/cook/font_mtsdf.rs`). The method is Viktor Chlumsky's, published with
+<https://github.com/Chlumsky/msdfgen> (MIT) and in his thesis "Shape Decomposition for Multi-channel Distance Fields"
+(2015). The code is Nebula's own; nothing of msdfgen's is in it, so no licence of it applies, and the credit is given here.
 
 ## DirectX Shader Compiler (NCSA and MIT; dxil.dll under Microsoft's terms)
 

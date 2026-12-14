@@ -67,6 +67,13 @@ struct BenchmarkView {
     std::function<void()> run, view, recommend, send_report;
 };
 
+// CAPTURE WHILE HIDDEN: whether a mod that may capture goes on while the window is minimised. `toggle` empty: no row (a
+// build without mods).
+struct CaptureView {
+    bool while_hidden = false;
+    std::function<void()> toggle;
+};
+
 // The RENDERER row: the renderer this program runs; on Windows, the renderer the next start takes (config.ini
 // renderer) and what each renderer needs of the card the next start renders on (render::renderers_for over the
 // renderer check's cards), with what choosing one does. Without `choose` the row only names the renderer in use.
@@ -84,5 +91,6 @@ struct RendererPickerView {
 std::vector<SettingsRow> system_page(const render::RenderFeatureCaps& caps, std::string post_process,
                                      void (*record_diagnostics)(), const GpuTimingView* timing = nullptr,
                                      const GpuPickerView* gpus = nullptr, const UpdatesView* updates = nullptr,
-                                     const BenchmarkView* benchmark = nullptr, const RendererPickerView* renderers = nullptr);
+                                     const BenchmarkView* benchmark = nullptr, const RendererPickerView* renderers = nullptr,
+                                     const CaptureView* capture = nullptr);
 }  // namespace galaxy::ui

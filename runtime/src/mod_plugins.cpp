@@ -13,6 +13,7 @@
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_reload_rules.h"
+#include "galaxy/mod_worker.h"
 #include <luma_host.h>
 
 #include <algorithm>
@@ -40,7 +41,10 @@
 #include "galaxy/windows_later.h"
 #include "galaxy/windows_paths.h"
 #else
+#include <cerrno>
+#include <csignal>
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace galaxy::mods {
@@ -79,9 +83,25 @@ std::vector<PluginFile> g_plugins;
 std::vector<std::string> g_started;
 std::uint32_t g_dev_frames = 0;
 std::size_t g_copies = 0;  // running copies made for reloads: the next one's number follows the start's
+// What a code reload's check found for one mod: `hash` is the code it read, `ok` whether that code may be loaded.
+struct CheckedCode {
+    std::string id;
+    std::string hash;
+    bool ok = false;
+    std::string why;
+};
+// A code reload's check on the worker, before anything is taken out: done once `mods` is whole.
+struct CodeCheck {
+    std::atomic<bool> done{false};
+    std::vector<CheckedCode> mods;  // the mod asked for first
+};
 struct Reload {
     std::string id;
     std::string n = "null";        // the request's number, as JSON
+    std::filesystem::path mark;    // the request's .taken file, gone once it is answered
+    std::shared_ptr<CodeCheck> check;  // under way
+    std::vector<CheckedCode> checked;  // its answer
+    std::uint32_t out_at = 0;          // the frame the take-out was asked
     galaxy::dev_session::ReloadKind kind = galaxy::dev_session::ReloadKind::Code;
     std::vector<std::string> out;  // the ids taken out for it, as the game told them
     std::uint32_t frames = 0;      // frames since it was asked
@@ -101,12 +121,16 @@ struct ManifestCheck {
 // A tables, messages or shaders reload's cook (set_overlay_recook), on a thread of its own: done once `result` is set.
 struct RecookJob {
     std::atomic<bool> done{false};
+    std::atomic<bool> begun{false};
+    std::chrono::steady_clock::time_point began{};  // set before `begun`
+    reload_rules::CookTurn turn;
     OverlayRecook result;
 };
 // A content reload under way (8.3: every kind but code), one at a time, and never beside a code reload.
 struct ContentReload {
     std::string id;
     galaxy::dev_session::ReloadRequest request;
+    std::filesystem::path mark;    // the request's .taken file, gone once it is answered
     std::uint64_t ticket = 0;      // textures: the number asked of the renderer (texture_reload_asked)
     std::size_t count = 0;
     std::string why;               // said with an ok result (what is not in use until a restart)
@@ -120,8 +144,29 @@ struct ContentReload {
 std::optional<ContentReload> g_content;
 // The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
 // request; dev_frame begins the first once no reload is under way.
+struct Later {
+    std::string id;
+    galaxy::dev_session::ReloadRequest request;
+    std::filesystem::path mark;
+};
 std::mutex g_later_mutex;
-std::vector<std::pair<std::string, galaxy::dev_session::ReloadRequest>> g_later;
+std::vector<Later> g_later;  // at most reload_rules::kMostWaiting
+// How long a reload waits for a cook and for a check.
+std::chrono::milliseconds g_cook_limit{120000};
+std::chrono::milliseconds g_check_limit{60000};
+galaxy::modlog::ImportCheck (*g_check_code)(const std::filesystem::path&, const std::vector<galaxy::modlog::StartPackage>&) =
+    &galaxy::modlog::check_import;
+thread_local RecookJob* t_cook = nullptr;  // the cook this thread runs now
+
+std::string seconds_text(std::chrono::milliseconds time) {
+    return std::to_string(std::chrono::duration_cast<std::chrono::seconds>(time).count()) + " seconds";
+}
+
+// The reloads' worker. Never destroyed: the process may end while a cook runs.
+Worker& worker() {
+    static Worker& one = *new Worker;
+    return one;
+}
 // The textures reload's handoff (mod_plugins.h texture_reload_asked): the number asked, and the last the renderer served.
 std::atomic<std::uint64_t> g_textures_asked{0};
 std::atomic<std::uint64_t> g_textures_served{0};
@@ -184,38 +229,77 @@ void* open_library(const std::filesystem::path& path) {
     return library;
 }
 
-// The library a plugin runs from. On Windows, a copy of its folder's files (mods/.cooked/code/<process>-<n>): Windows
-// holds a loaded library's file, and the mod's own folder then stays free to update or remove while the game runs.
-// The copies of runs that have ended go when the first plugin starts; a copy that can't be made runs the mod's own.
-std::filesystem::path running_copy(const std::filesystem::path& library, std::size_t index) {
+std::uint64_t own_process() {
 #if defined(_WIN32)
+    return GetCurrentProcessId();
+#else
+    return static_cast<std::uint64_t>(getpid());
+#endif
+}
+
+// Whether a process of this number runs now (another game's copies and marks are its own).
+bool process_runs(std::uint64_t id) {
+#if defined(_WIN32)
+    HANDLE const process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(id));
+    if (process == nullptr) return GetLastError() == ERROR_ACCESS_DENIED;
+    const bool runs = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+    CloseHandle(process);
+    return runs;
+#else
+    return kill(static_cast<pid_t>(id), 0) == 0 || errno == EPERM;
+#endif
+}
+
+// The process number a name of this host's begins with ("1234-5"); nothing for any other name.
+std::optional<std::uint64_t> process_of(std::string_view name) {
+    const std::size_t end = name.find('-');
+    if (end == 0u || end == std::string_view::npos || end > 10u) return std::nullopt;
+    std::uint64_t id = 0;
+    for (const char c : name.substr(0, end)) {
+        if (c < '0' || c > '9') return std::nullopt;
+        id = id * 10u + static_cast<std::uint64_t>(c - '0');
+    }
+    return id;
+}
+
+std::filesystem::path copies_folder() {
+    return galaxy::mods::mods_folder() / ".cooked" / "code";
+}
+
+// The copies (running_copy) of games that have ended.
+void clear_old_copies() {
     namespace fs = std::filesystem;
     std::error_code error;
-    const fs::path root = galaxy::mods::mods_folder() / ".cooked" / "code";
-    const std::string mine = std::to_string(GetCurrentProcessId()) + "-";
-    if (index == 0u) {
-        for (auto it = fs::directory_iterator(root, error); !error && it != fs::directory_iterator(); it.increment(error)) {
-            std::error_code remove_error;
-            fs::remove_all(it->path(), remove_error);  // a running game's copies are held and stay
-        }
-        error.clear();
+    for (auto it = fs::directory_iterator(copies_folder(), error); !error && it != fs::directory_iterator(); it.increment(error)) {
+        const std::optional<std::uint64_t> owner = process_of(galaxy::path_text(it->path().filename()));
+        if (owner && *owner != own_process() && process_runs(*owner)) continue;
+        std::error_code remove_error;
+        fs::remove_all(it->path(), remove_error);
     }
-    const fs::path folder = root / (mine + std::to_string(index));
+}
+
+// The library a plugin runs from: a copy of its folder's files (mods/.cooked/code/<process>-<n>). What is hashed is then what
+// is loaded, whatever happens to the mod's folder between the two, and that folder stays free to update or remove while the
+// game runs. Empty, with why in `problem`: no copy could be made, and the mod does not start (M-20).
+std::filesystem::path running_copy(const std::filesystem::path& library, std::size_t index, std::string& problem) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const fs::path folder = copies_folder() / (std::to_string(own_process()) + "-" + std::to_string(index));
     fs::remove_all(folder, error);
+    error.clear();
     fs::create_directories(folder, error);
-    if (error) return library;
-    for (auto it = fs::directory_iterator(library.parent_path(), error); !error && it != fs::directory_iterator(); it.increment(error)) {
-        std::error_code copy_error;
-        if (it->is_regular_file(copy_error)) {
-            fs::copy_file(it->path(), folder / it->path().filename(), fs::copy_options::overwrite_existing, copy_error);
-            if (copy_error) return library;
+    if (!error) {
+        for (auto it = fs::directory_iterator(library.parent_path(), error); !error && it != fs::directory_iterator(); it.increment(error)) {
+            std::error_code kind_error;
+            if (!it->is_regular_file(kind_error)) continue;
+            fs::copy_file(it->path(), folder / it->path().filename(), fs::copy_options::overwrite_existing, error);
+            if (error) break;
         }
     }
-    if (!error && fs::is_regular_file(folder / library.filename(), error)) return folder / library.filename();
-#else
-    (void)index;
-#endif
-    return library;
+    const fs::path copy = folder / library.filename();
+    if (!error && fs::is_regular_file(copy, error)) return copy;
+    problem = error ? error.message() : galaxy::path_text(library.filename()) + " is not there";
+    return {};
 }
 
 void close_library(void* module) {
@@ -256,12 +340,11 @@ extern "C" const char* luma_validate_message(std::uint16_t code, const char* con
 #endif
 
 ValidateMessage validate_message() {
-    static ValidateMessage found = nullptr;
-    static bool looked = false;
-    if (!looked) {
-        looked = true;
+    // Once, whichever thread asks first; one that asks meanwhile waits for it (M-19).
+    static const ValidateMessage found = [] {
+        ValidateMessage message = nullptr;
 #if defined(__APPLE__)
-        found = &luma_validate_message;
+        message = &luma_validate_message;
         void* const importer = nullptr;
         const std::string why;
 #elif defined(_WIN32)
@@ -273,12 +356,13 @@ ValidateMessage validate_message() {
         const std::string why = importer == nullptr ? "libnebula_import.so did not load (" + load_error() + ")" : "";
 #endif
         if (importer != nullptr) {
-            found = reinterpret_cast<ValidateMessage>(symbol_in(importer, "luma_validate_message"));
+            message = reinterpret_cast<ValidateMessage>(symbol_in(importer, "luma_validate_message"));
         }
-        if (found == nullptr) {
+        if (message == nullptr) {
             say("refusals are given as codes: " + (why.empty() ? std::string("the importer has no luma_validate_message") : why));
         }
-    }
+        return message;
+    }();
     return found;
 }
 
@@ -336,6 +420,9 @@ void forget_not_started(const std::string& mod_id) {
     g_not_started.erase(std::remove_if(g_not_started.begin(), g_not_started.end(), [&](const NotStarted& r) { return r.mod_id == mod_id; }),
                         g_not_started.end());
 }
+
+// The reload requests an earlier game took and never answered (below, with the reloads).
+void answer_abandoned();
 
 // A mod's code did not start for a reason the host words: `logged` to the log as before, `sentence` (host capitals,
 // a row of the text table) for the Mods page.
@@ -397,6 +484,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
                           void (*log)(const char*), void (*choose)(const std::vector<ChosenLayers>& chosen)) {
     g_log = log;
     g_find_symbol = find_symbol;
+    answer_abandoned();
     // LumaCore.service: the module asks the host, which asks its extensions (the harness's own service while a test runs).
     // An extension's service (the harness's) needs no permission; the other services name theirs here
     // (compiled-form.md).
@@ -712,6 +800,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     const auto start = reinterpret_cast<LumaStartBegun>(g_find_symbol != nullptr ? g_find_symbol("luma_start_begun") : nullptr);
     const auto drop = reinterpret_cast<LumaDropBegun>(g_find_symbol != nullptr ? g_find_symbol("luma_drop_begun") : nullptr);
     std::vector<Begun> begun;
+    clear_old_copies();
     const auto has_begun = [&](const std::string& id) {
         return std::any_of(begun.begin(), begun.end(), [&](const Begun& b) { return galaxy::mods::key_names_mod(plugins[b.index].mod_id, id); });
     };
@@ -731,9 +820,13 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
                         "ITS CODE DID NOT START. IT NEEDS A MOD THAT DID NOT START: " + missing);
             continue;
         }
-        const std::filesystem::path running = running_copy(file.path, index);
-        if (file.code.empty() || code_hash(running) != file.code) {
-            if (file.code.empty()) {
+        std::string problem;
+        const std::filesystem::path running = running_copy(file.path, index, problem);
+        if (running.empty() || file.code.empty() || code_hash(running) != file.code) {
+            if (running.empty()) {
+                not_started(file, name + " not started: its code could not be copied to run from: " + problem,
+                            "ITS CODE DID NOT START. ITS CODE CAN'T BE READ");
+            } else if (file.code.empty()) {
                 not_started(file, name + " not started: its code can't be read", "ITS CODE DID NOT START. ITS CODE CAN'T BE READ");
             } else {
                 not_started(file, name + " not started: its code changed after it was allowed",
@@ -907,6 +1000,26 @@ std::string json_list(const std::vector<std::string>& texts) {
     return out + "]";
 }
 
+// A request's mark while it is worked on: <id>.<process>-<n>.taken, the request file under another name, so a game that ends
+// before it answers leaves word of it (answer_abandoned) (M-23).
+constexpr std::string_view kTaken = ".taken";
+std::uint32_t g_marks = 0;
+
+// The request file taken: renamed to its mark. Empty: it could not be (its writer has it open), and it is looked at again.
+std::filesystem::path take_request(const std::filesystem::path& request, const std::string& id) {
+    const std::filesystem::path mark =
+        reload_folder() / (id + "." + std::to_string(own_process()) + "-" + std::to_string(++g_marks) + std::string(kTaken));
+    std::error_code error;
+    std::filesystem::rename(request, mark, error);
+    return error ? std::filesystem::path() : mark;
+}
+
+// Its mark goes once the answer is written.
+void answered(const std::filesystem::path& mark) {
+    std::error_code error;
+    if (!mark.empty()) std::filesystem::remove(mark, error);
+}
+
 // A request file's text (at most 1 MiB read), as 8.3 gives it (dev_session::parse_reload_request).
 std::optional<galaxy::dev_session::ReloadRequest> read_request(const std::filesystem::path& request, std::string& why) {
     std::ifstream in(request, std::ios::binary);
@@ -970,6 +1083,39 @@ std::pair<std::string, std::string> result_json(const std::string& n, galaxy::de
     return {result, facts};
 }
 
+// The requests a game took and ended before it answered: each gets its answer now, so LumaLink does not wait for ever.
+void answer_abandoned() {
+    namespace fs = std::filesystem;
+    struct Left {
+        std::uint64_t n;
+        fs::path file;
+    };
+    std::map<std::string, std::vector<Left>> left;
+    std::error_code error;
+    for (auto it = fs::directory_iterator(reload_folder(), error); !error && it != fs::directory_iterator(); it.increment(error)) {
+        const std::string name = galaxy::path_text(it->path().filename());
+        if (!name.ends_with(kTaken)) continue;
+        const std::string_view whole(name.data(), name.size() - kTaken.size());
+        const std::size_t dot = whole.rfind('.');
+        const std::optional<std::uint64_t> owner = dot == std::string_view::npos ? std::nullopt : process_of(whole.substr(dot + 1u));
+        if (!owner || *owner == own_process() || process_runs(*owner)) continue;
+        const std::string number(whole.substr(whole.rfind('-') + 1u));
+        left[std::string(whole.substr(0, dot))].push_back({std::strtoull(number.c_str(), nullptr, 10), it->path()});
+    }
+    for (const auto& [id, marks] : left) {
+        // One result file a mod: the last request's, which LumaLink waits for.
+        const auto last = std::max_element(marks.begin(), marks.end(), [](const Left& a, const Left& b) { return a.n < b.n; });
+        std::string unread;
+        const galaxy::dev_session::ReloadRequest request =
+            read_request(last->file, unread).value_or(galaxy::dev_session::ReloadRequest{});
+        ResultFacts f;
+        f.why = "the game ended before it answered";
+        write_whole(reload_folder() / (id + ".result"), result_json(request.n, request.kind, f).first + "\n");
+        say(id + ": a reload asked of a game that ended before it answered is answered now");
+        for (const Left& one : marks) answered(one.file);
+    }
+}
+
 // A request answered at once, with no reload begun: a kind not served yet, or a request not of 8.3's form.
 void answer_now(const std::string& id, const std::string& n, galaxy::dev_session::ReloadKind kind, const std::string& why) {
     ResultFacts f;
@@ -979,6 +1125,19 @@ void answer_now(const std::string& id, const std::string& n, galaxy::dev_session
     galaxy::luma_mods::reload_ended(id, result, 0u, false);
     galaxy::modlog::fact("reload." + id, "{" + facts + "}");
     say(id + ": " + std::string(galaxy::dev_session::reload_kind_name(kind)) + " not reloaded: " + why);
+}
+
+// A reload that waits for its turn; answered at once when kMostWaiting wait already.
+void wait_for_turn(Later later) {
+    {
+        const std::lock_guard<std::mutex> lock(g_later_mutex);
+        if (g_later.size() < reload_rules::kMostWaiting) {
+            g_later.push_back(std::move(later));
+            return;
+        }
+    }
+    answer_now(later.id, later.request.n, later.request.kind, std::to_string(reload_rules::kMostWaiting) + " reloads wait already");
+    answered(later.mark);
 }
 
 // The reload's end: reload.result for LumaLink, the fact reload.<id>, one log line.
@@ -996,6 +1155,7 @@ void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, con
     f.refusal = refusal;
     const auto [result, facts] = result_json(r.n, r.kind, f);
     write_whole(reload_folder() / (r.id + ".result"), result + "\n");
+    answered(r.mark);
     galaxy::luma_mods::reload_ended(r.id, result, f.ms, ok);
     galaxy::modlog::fact("reload." + r.id, "{" + facts + "}");
     say(r.id + (ok ? " reloaded" : " not reloaded: " + why) + " (" + std::to_string(r.frames) + " frames)");
@@ -1003,8 +1163,9 @@ void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, con
 }
 
 // The reload's second half: once each mod taken out is gone, each loaded again from its installed folder, the mod
-// first, then the mods that use it in their start order. Dev mode carries the code answer over (the person who asked
-// built it); the permissions are the ones granted at the start.
+// first, then the mods that use it in their start order. Each runs the code the player allowed and no other; a Dev Mode mod may
+// bring new code (the person who asked built it), which passed its check (check_code). The permissions are the ones granted
+// at the start.
 void load_again() {
     Reload& r = *g_reload;
     const auto load = reinterpret_cast<LumaLoadMod>(g_find_symbol != nullptr ? g_find_symbol("luma_load_mod") : nullptr);
@@ -1055,13 +1216,28 @@ void load_again() {
                         "ITS CODE DID NOT START. IT NEEDS A MOD THAT DID NOT START: " + missing);
             continue;
         }
-        const std::filesystem::path running = running_copy(file.path, g_plugins.size() + ++g_copies);
-        file.code = code_hash(running);
-        if (file.code.empty()) {
-            not_started(file, name + " not started: its code can't be read", "ITS CODE DID NOT START. ITS CODE CAN'T BE READ");
-            if (first_why.empty()) first_why = name + ": its code can't be read";
+        std::string problem;
+        const std::filesystem::path running = running_copy(file.path, g_plugins.size() + ++g_copies, problem);
+        const std::string code = running.empty() ? std::string() : code_hash(running);
+        const auto checked = std::find_if(r.checked.begin(), r.checked.end(), [&](const CheckedCode& c) { return c.id == id; });
+        const bool passed = checked != r.checked.end() && checked->ok;
+        const reload_rules::Code may = reload_rules::code(file.code, code, dev_mod(id), passed ? std::string_view(checked->hash) : std::string_view());
+        if (may != reload_rules::Code::run) {
+            const bool unreadable = may == reload_rules::Code::unreadable;
+            std::string why = "its code changed while it was checked: reload it again";
+            if (unreadable) {
+                why = "its code can't be read" + (problem.empty() ? std::string() : ": " + problem);
+            } else if (may == reload_rules::Code::changed) {
+                why = "its code changed after it was allowed";
+            } else if (checked != r.checked.end() && !passed) {
+                why = checked->why;
+            }
+            not_started(file, name + " not started: " + why,
+                        unreadable ? "ITS CODE DID NOT START. ITS CODE CAN'T BE READ" : "ITS CODE DID NOT START. ITS CODE CHANGED AFTER IT WAS ALLOWED");
+            if (first_why.empty()) first_why = name + ": " + why;
             continue;
         }
+        file.code = code;
         void* const module = open_library(running);
         if (module == nullptr) {
             const std::string why = load_error();
@@ -1114,27 +1290,163 @@ void load_again() {
     end_reload(ok, first_refusal.code != 0u ? &first_refusal : nullptr, ok ? std::string() : first_why, started);
 }
 
-// A reload asked: the mod taken out when it runs (with the mods that use it), else loaded at once.
-void begin_reload(std::string id, std::string n) {
+// One mod whose code a reload may load: what its check needs, read on the game thread.
+struct ToCheck {
+    std::string id;
+    std::filesystem::path library;
+    std::string allowed;  // the hash it may run without a check
+    bool dev = false;
+    std::filesystem::path folder;
+    std::vector<galaxy::modlog::StartPackage> others;
+};
+
+// The session's package of the mod `id`, and the others a check reads beside it. False: the session has none of that name.
+bool session_package(const std::string& id, std::filesystem::path& folder, std::vector<galaxy::modlog::StartPackage>& others) {
+    bool found = false;
+    for (const galaxy::mods::ModInfo& m : galaxy::mods::session_mods().started_with) {
+        if (!m.package) continue;
+        if (m.id == id) {
+            folder = m.path;
+            found = true;
+        } else {
+            others.push_back({m.id, m.path, m.enabled});
+        }
+    }
+    return found;
+}
+
+// A finding in one line: "L502 code/windows-x64/mod.dll: ...".
+std::string finding_text(const galaxy::modlog::ImportFinding& f) {
+    return (f.code != 0u ? "L" + std::to_string(f.code) + " " : std::string()) +
+           (f.file.empty() ? std::string() : f.file + (f.line != 0u ? ":" + std::to_string(f.line) : std::string()) + ": ") + f.text;
+}
+
+// Whether the code a mod has now may be loaded (on the worker): what the player allowed may, a Dev Mode mod's new code after
+// the validator's rules on code, any other may not.
+CheckedCode check_code(const ToCheck& mod) {
+    CheckedCode out{mod.id, code_hash(mod.library), false, {}};
+    switch (reload_rules::code(mod.allowed, out.hash, mod.dev, {})) {
+        case reload_rules::Code::run:
+            out.ok = true;
+            return out;
+        case reload_rules::Code::unreadable:
+            out.why = "its code can't be read";
+            return out;
+        case reload_rules::Code::changed:
+            out.why = "its code changed after it was allowed";
+            return out;
+        case reload_rules::Code::unchecked:
+            break;
+    }
+    if (mod.folder.empty()) {
+        out.why = "it is not one of this session's .luma mods, so its new code can't be checked";
+        return out;
+    }
+    const galaxy::modlog::ImportCheck found = g_check_code(mod.folder, mod.others);
+    for (const galaxy::modlog::ImportFinding& f : found.findings) {
+        if (!f.error || (found.ran && !reload_rules::code_rule(f.code))) continue;
+        out.why = finding_text(f);
+        return out;
+    }
+    if (!found.ran) {
+        out.why = "the validator could not check it";
+    } else if (code_hash(mod.library) != out.hash) {
+        out.why = "its code changed while it was checked: reload it again";
+    } else {
+        out.ok = true;
+    }
+    return out;
+}
+
+// The reload's check done and passed: the mod taken out when it runs (with the mods that use it), else loaded at once.
+void take_out_for_reload() {
+    Reload& r = *g_reload;
+    const bool running = std::any_of(g_loaded.begin(), g_loaded.end(), [&](const std::unique_ptr<Loaded>& l) { return l->mod_id == r.id; });
+    r.asked = running && take_out(r.id);
+    r.out_at = r.frames;
+    // Running, and the game did not take the request (M-155): loading it now would run a second copy beside the first.
+    if (reload_rules::start(running, r.asked) == reload_rules::Start::refused) {
+        end_reload(false, nullptr, r.id + " was not taken out, so it was not loaded again", {});
+    }
+}
+
+// A reload asked: first the check of its code as it is now, on the worker. The mod plays on until it has passed.
+void begin_reload(std::string id, std::string n, std::filesystem::path mark) {
     if (g_reload || g_content) {
         say(id + ": a reload asked while " + (g_reload ? g_reload->id : g_content->id) + "'s runs; asked again after it");
-        galaxy::dev_session::ReloadRequest later;
-        later.n = std::move(n);
-        const std::lock_guard<std::mutex> lock(g_later_mutex);
-        g_later.emplace_back(std::move(id), std::move(later));
+        Later later;
+        later.id = std::move(id);
+        later.request.n = std::move(n);
+        later.mark = std::move(mark);
+        wait_for_turn(std::move(later));
         return;
     }
     Reload r;
     r.id = std::move(id);
     r.n = std::move(n);
-    const bool running = std::any_of(g_loaded.begin(), g_loaded.end(), [&](const std::unique_ptr<Loaded>& l) { return l->mod_id == r.id; });
+    r.mark = std::move(mark);
     g_reload = std::move(r);
     say(g_reload->id + ": reload (n " + g_reload->n + ")");
-    g_reload->asked = running && take_out(g_reload->id);
-    // Running, and the game did not take the request (M-155): loading it now would run a second copy beside the first.
-    if (reload_rules::start(running, g_reload->asked) == reload_rules::Start::refused) {
-        end_reload(false, nullptr, g_reload->id + " was not taken out, so it was not loaded again", {});
+    // The mod asked for, then each other Dev Mode mod: one that uses it is loaded again too and may have been built again.
+    std::vector<ToCheck> mods;
+    for (const PluginFile& file : g_plugins) {
+        const bool asked = file.mod_id == g_reload->id;
+        if (!asked && !dev_mod(file.mod_id)) continue;
+        ToCheck one{file.mod_id, file.path, file.code, dev_mod(file.mod_id), {}, {}};
+        if (one.dev) (void)session_package(one.id, one.folder, one.others);
+        mods.insert(asked ? mods.begin() : mods.end(), std::move(one));
     }
+    const auto check = std::make_shared<CodeCheck>();
+    g_reload->check = check;
+    const bool posted = worker().post([check, mods = std::move(mods)] {
+        for (const ToCheck& mod : mods) {
+            try {
+                check->mods.push_back(check_code(mod));
+            } catch (const std::exception& e) {
+                check->mods.push_back({mod.id, {}, false, std::string("its code could not be checked: ") + e.what()});
+            }
+        }
+        check->done.store(true, std::memory_order_release);
+    });
+    if (!posted) end_reload(false, nullptr, "its code could not be checked: the system gave no thread", {});
+}
+
+// A code reload's next step, each frame: the check's end, the take-out's end, then the load.
+void reload_step() {
+    Reload& r = *g_reload;
+    ++r.frames;
+    if (r.check) {
+        if (!r.check->done.load(std::memory_order_acquire)) {
+            if (std::chrono::steady_clock::now() - r.began > g_check_limit) {
+                end_reload(false, nullptr, "the check of its code did not finish within " + seconds_text(g_check_limit), {});
+            }
+            return;
+        }
+        r.checked = std::move(r.check->mods);
+        r.check.reset();
+        if (!r.checked.empty() && r.checked.front().id == r.id && !r.checked.front().ok) {
+            // Nothing was taken out: what ran still runs.
+            end_reload(false, nullptr, r.checked.front().why, {});
+            return;
+        }
+        take_out_for_reload();
+        return;
+    }
+    if (r.asked) {
+        // Each mod taken out must be gone (its grace over, its library closed) before any is loaded again.
+        const auto gone = reinterpret_cast<LumaModGone>(g_find_symbol != nullptr ? g_find_symbol("luma_mod_gone") : nullptr);
+        if (gone == nullptr) {
+            end_reload(false, nullptr, "the game module has no luma_mod_gone", {});
+            return;
+        }
+        const bool out = std::find(r.out.begin(), r.out.end(), r.id) != r.out.end() &&
+                         std::all_of(r.out.begin(), r.out.end(), [&](const std::string& id) { return gone(id.c_str()) != 0; });
+        if (!out) {
+            if (r.frames - r.out_at > 600u) end_reload(false, nullptr, r.id + " was not taken out within 600 frames", {});
+            return;
+        }
+    }
+    load_again();
 }
 
 // A picture a texture pack reads (texture_pack.h): .png or .dds, in any case.
@@ -1157,6 +1469,7 @@ void end_content(bool ok, const std::string& why) {
     f.restart = c.restart;
     const auto [result, facts] = result_json(c.request.n, c.request.kind, f);
     write_whole(reload_folder() / (c.id + ".result"), result + "\n");
+    answered(c.mark);
     galaxy::luma_mods::reload_ended(c.id, result, f.ms, ok);
     galaxy::modlog::fact("reload." + c.id, "{" + facts + "}");
     say(c.id + ": " + std::string(galaxy::dev_session::reload_kind_name(c.request.kind)) + " reload " + (ok ? "done" : "failed") +
@@ -1223,12 +1536,11 @@ void check_manifest(ManifestCheck& out, const std::filesystem::path& folder, con
         out.why = "luma.json does not read: it is not a JSON object, or its format or id is not of the form";
         return;
     }
-    const galaxy::modlog::ImportCheck found = galaxy::modlog::check_import(folder, others);
+    const galaxy::modlog::ImportCheck found = g_check_code(folder, others);
     if (!found.ran || found.refused) {
         for (const galaxy::modlog::ImportFinding& f : found.findings) {
             if (!f.error) continue;
-            out.why = (f.code != 0u ? "L" + std::to_string(f.code) + " " : std::string()) +
-                      (f.file.empty() ? std::string() : f.file + (f.line != 0u ? ":" + std::to_string(f.line) : std::string()) + ": ") + f.text;
+            out.why = finding_text(f);
             break;
         }
         if (out.why.empty()) out.why = found.ran ? "the validator refused it" : "the validator could not check it";
@@ -1261,26 +1573,27 @@ void check_manifest(ManifestCheck& out, const std::filesystem::path& folder, con
 // The mod's luma.json checked again; what the Mods page shows of it is read again, and a change only a start takes
 // says restart.
 void begin_manifest(ContentReload& c) {
-    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
-    const auto mod = std::find_if(session.started_with.begin(), session.started_with.end(),
-                                  [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; });
-    if (mod == session.started_with.end() || !mod->package) {
+    std::filesystem::path folder;
+    std::vector<galaxy::modlog::StartPackage> others;
+    if (!session_package(c.id, folder, others)) {
         end_content(false, c.id + " is not one of this session's .luma mods");
         return;
     }
-    std::vector<galaxy::modlog::StartPackage> others;
-    for (const galaxy::mods::ModInfo& m : session.started_with) {
-        if (m.package && m.id != c.id) others.push_back({m.id, m.path, m.enabled});
-    }
     c.check = std::make_shared<ManifestCheck>();
-    std::thread([check = c.check, folder = mod->path, others = std::move(others), before = galaxy::mods::session_manifest_text(c.id)] {
-        check_manifest(*check, folder, others, before);
+    const bool posted = worker().post([check = c.check, folder, others = std::move(others), before = galaxy::mods::session_manifest_text(c.id)] {
+        try {
+            check_manifest(*check, folder, others, before);
+        } catch (const std::exception& e) {
+            check->ok = false;
+            check->why = std::string("luma.json could not be checked: ") + e.what();
+        }
         check->done.store(true, std::memory_order_release);
-    }).detach();
+    });
+    if (!posted) end_content(false, "luma.json could not be checked: the system gave no thread");
 }
 
-// Tables and messages: the session's mods cooked again by the host (set_overlay_recook), on a thread of their own, as
-// the cooker may take seconds. Whatever the request names, every mod is cooked again: the store holds them together.
+// Tables and messages: the session's mods cooked again by the host (set_overlay_recook), on the worker, as the cooker may take
+// seconds; a cook given up (overlay_step) before it began is left out. Whatever the request names, every mod is cooked again: the store holds them together.
 void begin_overlay(ContentReload& c) {
     const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
     if (std::none_of(session.started_with.begin(), session.started_with.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; })) {
@@ -1294,10 +1607,21 @@ void begin_overlay(ContentReload& c) {
     }
     c.recook = std::make_shared<RecookJob>();
     const bool shaders = c.request.kind == galaxy::dev_session::ReloadKind::Shaders;
-    std::thread([job = c.recook, recook, shaders] {
-        job->result = recook(shaders);
+    const bool posted = worker().post([job = c.recook, recook, shaders] {
+        if (job->turn.given_up()) return;
+        job->began = std::chrono::steady_clock::now();
+        job->begun.store(true, std::memory_order_release);
+        t_cook = job.get();
+        try {
+            job->result = recook(shaders);
+        } catch (const std::exception& e) {
+            job->result = {};
+            job->result.why = std::string("the mods could not be cooked: ") + e.what();
+        }
+        t_cook = nullptr;
         job->done.store(true, std::memory_order_release);
-    }).detach();
+    });
+    if (!posted) end_content(false, "the mods could not be cooked: the system gave no thread");
 }
 
 // What a shaders reload says with its ok result: a material takes its program when its model is read, so a model in
@@ -1319,8 +1643,11 @@ std::string overlay_why(const OverlayRecook& r) {
 void overlay_step(ContentReload& c) {
     if (c.ticket == 0u) {
         if (!c.recook->done.load(std::memory_order_acquire)) {
-            if (std::chrono::steady_clock::now() - c.began > std::chrono::seconds(120)) {
-                end_content(false, "the mods' cook did not finish within 120 seconds");
+            // Its time runs from its own start. A cook whose files are going in place now is not given up (CookTurn).
+            const bool begun = c.recook->begun.load(std::memory_order_acquire);
+            if (std::chrono::steady_clock::now() - (begun ? c.recook->began : c.began) > g_cook_limit && c.recook->turn.give_up()) {
+                const std::string limit = seconds_text(g_cook_limit);
+                end_content(false, begun ? "the mods' cook did not finish within " + limit : "an earlier cook of the mods has not ended for " + limit);
             }
             return;
         }
@@ -1348,21 +1675,21 @@ void overlay_step(ContentReload& c) {
 }
 
 // A request of a served kind: code reloads as 1.0; the others as content reloads, one at a time.
-void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
+void begin_request(std::string id, galaxy::dev_session::ReloadRequest request, std::filesystem::path mark) {
     using galaxy::dev_session::ReloadKind;
     if (request.kind == ReloadKind::Code) {
-        begin_reload(std::move(id), std::move(request.n));
+        begin_reload(std::move(id), std::move(request.n), std::move(mark));
         return;
     }
     if (g_reload || g_content) {
         say(id + ": a reload asked while " + (g_reload ? g_reload->id : g_content->id) + "'s runs; asked again after it");
-        const std::lock_guard<std::mutex> lock(g_later_mutex);
-        g_later.emplace_back(std::move(id), std::move(request));
+        wait_for_turn({std::move(id), std::move(request), std::move(mark)});
         return;
     }
     ContentReload c;
     c.id = std::move(id);
     c.request = std::move(request);
+    c.mark = std::move(mark);
     say(c.id + ": " + std::string(galaxy::dev_session::reload_kind_name(c.request.kind)) + " reload (n " + c.request.n + ")");
     g_content = std::move(c);
     switch (g_content->request.kind) {
@@ -1406,8 +1733,8 @@ void content_step() {
             c.restart = check.restart;
             if (check.ok && check.live) galaxy::mods::mods_changed_on_disk();
             end_content(check.ok, check.why);
-        } else if (std::chrono::steady_clock::now() - c.began > std::chrono::seconds(60)) {
-            end_content(false, "the check of luma.json did not finish within 60 seconds");
+        } else if (std::chrono::steady_clock::now() - c.began > g_check_limit) {
+            end_content(false, "the check of luma.json did not finish within " + seconds_text(g_check_limit));
         }
     }
 }
@@ -1415,13 +1742,29 @@ void content_step() {
 }  // namespace
 
 void reload(std::string_view mod_id) {
-    begin_reload(std::string(mod_id), "null");
+    begin_reload(std::string(mod_id), "null", {});
 }
 
 void reload_later(std::string_view mod_id) {
-    const std::lock_guard<std::mutex> lock(g_later_mutex);
-    g_later.emplace_back(std::string(mod_id), galaxy::dev_session::ReloadRequest{});
+    wait_for_turn({std::string(mod_id), {}, {}});
 }
+
+bool overlay_recook_turn() noexcept {
+    return t_cook == nullptr || t_cook->turn.take();
+}
+
+namespace detail {
+
+void set_reload_check_for_tests(galaxy::modlog::ImportCheck (*check)(const std::filesystem::path&, const std::vector<galaxy::modlog::StartPackage>&),
+                                std::chrono::milliseconds cook_limit, std::chrono::milliseconds check_limit);
+void set_reload_check_for_tests(galaxy::modlog::ImportCheck (*check)(const std::filesystem::path&, const std::vector<galaxy::modlog::StartPackage>&),
+                                std::chrono::milliseconds cook_limit, std::chrono::milliseconds check_limit) {
+    g_check_code = check;
+    g_cook_limit = cook_limit;
+    g_check_limit = check_limit;
+}
+
+}  // namespace detail
 
 std::uint64_t texture_reload_asked() noexcept {
     return g_textures_asked.load(std::memory_order_acquire);
@@ -1453,7 +1796,7 @@ void dev_frame() {
         return;
     }
     if (!g_reload) {
-        std::pair<std::string, galaxy::dev_session::ReloadRequest> next;
+        Later next;
         {
             const std::lock_guard<std::mutex> lock(g_later_mutex);
             if (!g_later.empty()) {
@@ -1461,27 +1804,11 @@ void dev_frame() {
                 g_later.erase(g_later.begin());
             }
         }
-        if (!next.first.empty()) begin_request(std::move(next.first), std::move(next.second));
+        if (!next.id.empty()) begin_request(std::move(next.id), std::move(next.request), std::move(next.mark));
         if (g_content) return;
     }
     if (g_reload) {
-        Reload& r = *g_reload;
-        ++r.frames;
-        if (r.asked) {
-            // Each mod taken out must be gone (its grace over, its library closed) before any is loaded again.
-            const auto gone = reinterpret_cast<LumaModGone>(g_find_symbol != nullptr ? g_find_symbol("luma_mod_gone") : nullptr);
-            if (gone == nullptr) {
-                end_reload(false, nullptr, "the game module has no luma_mod_gone", {});
-                return;
-            }
-            const bool out = std::find(r.out.begin(), r.out.end(), r.id) != r.out.end() &&
-                             std::all_of(r.out.begin(), r.out.end(), [&](const std::string& id) { return gone(id.c_str()) != 0; });
-            if (!out) {
-                if (r.frames > 600u) end_reload(false, nullptr, r.id + " was not taken out within 600 frames", {});
-                return;
-            }
-        }
-        load_again();
+        reload_step();
         return;
     }
     if (dev_mods().empty() || ++g_dev_frames % 30u != 0u) return;
@@ -1489,18 +1816,21 @@ void dev_frame() {
         const std::filesystem::path request = reload_folder() / (id + ".request");
         std::error_code error;
         if (!std::filesystem::is_regular_file(request, error)) continue;
+        const std::filesystem::path mark = take_request(request, id);
+        if (mark.empty()) continue;
         std::string why;
-        const std::optional<galaxy::dev_session::ReloadRequest> asked = read_request(request, why);
-        std::filesystem::remove(request, error);
+        const std::optional<galaxy::dev_session::ReloadRequest> asked = read_request(mark, why);
         if (!asked) {
             answer_now(id, "null", galaxy::dev_session::ReloadKind::Code, "the request is not of its form: " + why);
+            answered(mark);
             return;
         }
         if (!galaxy::dev_session::reload_kind_served(asked->kind)) {
             answer_now(id, asked->n, asked->kind, "not served yet");
+            answered(mark);
             return;
         }
-        begin_request(id, *asked);
+        begin_request(id, *asked, mark);
         return;
     }
 }

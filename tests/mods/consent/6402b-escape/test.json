@@ -14,12 +14,24 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 180,
+      "wait": {
+        "screen": "consent"
+      }
+    },
+    {
+      "after": {
+        "fact": "consent.shown.jc-net",
+        "exists": true
+      },
       "key": "esc"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 300,

@@ -9,7 +9,7 @@
 //! known here, from the store's table as the mod's own files and patches leave it, whether or not the factory list is
 //! given.
 
-use super::patches::{MAX_PATCH, SEP};
+use super::patches::SEP;
 use super::Ctx;
 use crate::json::Value;
 use crate::same_column;
@@ -79,16 +79,7 @@ pub(crate) fn mod_planets(ctx: &mut Ctx, parsed: &[(String, String, Value)]) -> 
             continue;
         }
         let Some(store) = ctx.game().and_then(|g| g.store) else { continue };
-        let bytes = match ctx.m.kept.get(&name) {
-            Some(b) => b.clone(),
-            None => {
-                let Some(index) = ctx.m.index_of(&name) else { continue };
-                match ctx.m.keep(index, MAX_PATCH) {
-                    Ok(b) => b.to_vec(),
-                    Err(_) => continue, // L105 or L106 already
-                }
-            }
-        };
+        let Some(bytes) = super::patches::whole_table(ctx, &name) else { continue };
         if let Some(table) = store.read_table(&path, &bytes) {
             // Each layer's whole table is one the game may read: a planet any of them names is known.
             whole.get_or_insert_with(HashSet::new).extend(planet_names(&table));
@@ -101,15 +92,17 @@ pub(crate) fn mod_planets(ctx: &mut Ctx, parsed: &[(String, String, Value)]) -> 
 /// none: then no factory class is known and those placements are left to the check after start, which asks the
 /// factory) and the planets (the store's table as the mod leaves it, whenever the store is given: the check after
 /// start cannot ask for them).
-struct Known {
-    factory: Option<HashSet<String>>,
+pub(crate) struct Known<'a> {
+    factory: Option<&'a HashSet<String>>,
     planets: HashSet<String>,
 }
 
-impl Known {
-    fn of(ctx: &Ctx, mine: &ModPlanets) -> Known {
+impl<'a> Known<'a> {
+    /// Read once for a mod's whole check: the planet table is the store's to read, and every patch of a placement
+    /// table asks.
+    pub(crate) fn of(ctx: &Ctx<'_, 'a>, mine: &ModPlanets) -> Known<'a> {
         let game = ctx.game();
-        let factory = game.and_then(|g| g.names).and_then(|n| n.factory.clone());
+        let factory = game.and_then(|g| g.names).and_then(|n| n.factory.as_ref());
         let mut planets = match &mine.whole {
             Some(whole) => whole.clone(),
             None => game
@@ -124,7 +117,7 @@ impl Known {
 
     fn has(&self, class: &str) -> bool {
         let lower = class.to_lowercase();
-        self.factory.as_ref().is_some_and(|f| f.contains(&lower)) || self.planets.contains(&lower)
+        self.factory.is_some_and(|f| f.contains(&lower)) || self.planets.contains(&lower)
     }
 }
 
@@ -147,11 +140,10 @@ fn class_of(values: &Value) -> Option<(&str, Option<i64>, u32)> {
 
 /// The placements a patch of a placement table gives (`add` and `rows` rows, `set` and `select` values that write
 /// `name`), each at its `name`'s line in the patch. A patch in a form the patch rules refuse gives what it can.
-pub(crate) fn patch(ctx: &mut Ctx, planets: &ModPlanets, file: &str, target: &str, root: &Value) {
+pub(crate) fn patch(ctx: &mut Ctx, known: &Known, file: &str, target: &str, root: &Value) {
     if !is_placement_table(target) {
         return;
     }
-    let known = Known::of(ctx, planets);
     let mut found = Vec::new();
     for list in ["add", "rows"] {
         for row in root.get(list).map(|l| l.items()).unwrap_or_default() {
@@ -164,15 +156,14 @@ pub(crate) fn patch(ctx: &mut Ctx, planets: &ModPlanets, file: &str, target: &st
         }
     }
     for (class, shape, line) in found {
-        placed(ctx, &known, class, shape, file, line);
+        placed(ctx, known, class, shape, file, line);
     }
 }
 
 /// The placements of a stage's placement table a mod brings whole (`files/<path>`, the game's form or its source
 /// form `.json`), each at its row's number (from 1), as the store reads the table.
-pub(crate) fn whole_tables(ctx: &mut Ctx, planets: &ModPlanets) {
+pub(crate) fn whole_tables(ctx: &mut Ctx, known: &Known) {
     let names: Vec<String> = ctx.m.items.iter().filter(|i| i.kind == crate::zip::EntryKind::File).map(|i| i.name.clone()).collect();
-    let mut known: Option<Known> = None;
     for name in names {
         let parts: Vec<&str> = name.splitn(4, '/').collect();
         if parts.len() != 4 || parts[0] != "layers" || parts[2] != "files" {
@@ -187,23 +178,13 @@ pub(crate) fn whole_tables(ctx: &mut Ctx, planets: &ModPlanets) {
             ctx.not_checked(403, "Missing.Store");
             continue;
         };
-        let bytes = match ctx.m.kept.get(&name) {
-            Some(b) => b.clone(),
-            None => {
-                let Some(index) = ctx.m.index_of(&name) else { continue };
-                match ctx.m.keep(index, MAX_PATCH) {
-                    Ok(b) => b.to_vec(),
-                    Err(_) => continue, // L105 or L106 already
-                }
-            }
-        };
+        let Some(bytes) = super::patches::whole_table(ctx, &name) else { continue };
         let Some(table) = store.read_table(&path, &bytes) else {
             ctx.not_checked(403, "Missing.Store");
             continue;
         };
         let (Some(rows), Some(at)) = (table.cells.as_ref(), table.columns.iter().position(|(c, _)| same_column(c, "name"))) else { continue };
         let shape_at = table.columns.iter().position(|(c, _)| same_column(c, "ShapeModelNo"));
-        let known = known.get_or_insert_with(|| Known::of(ctx, planets));
         let placements: Vec<(String, Option<i64>, u32)> = rows
             .iter()
             .enumerate()

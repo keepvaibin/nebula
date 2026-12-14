@@ -19,8 +19,12 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 300,

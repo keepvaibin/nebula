@@ -26,6 +26,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import datetime
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -62,18 +63,30 @@ def main():
         def lists(known_rows, planned_rows, known_head=head_k):
             (t / "k.tsv").write_text("# c\n" + "\n".join([known_head] + known_rows) + "\n", encoding="utf-8")
             (t / "p.tsv").write_text("\n".join([head_p] + planned_rows) + "\n", encoding="utf-8")
-            return gate.read_lists(t / "k.tsv", t / "p.tsv", ledger)
+            return gate.read_lists(t / "k.tsv", t / "p.tsv", ledger, today=datetime.date(2026, 12, 13))
 
-        check(not lists(["tour/d3d12\tA\tP-1\tabc\tw"], ["coverage\tlong\tP-1\tAgent 1", "fuzz\tlong\tM6\tAgent 2"])[2],
+        days = "2026-12-01 abc\t2026-12-31\tAgent 1"       # 30 days, the most
+        good = "tour/d3d12\tA\tP-1\t%s\tw" % days
+        check(not lists([good], ["coverage\tlong\tP-1\tAgent 1", "fuzz\tlong\tM6\tAgent 2"])[2],
               "open rows and a plan step are accepted")
-        for bad, why in (((["tour/d3d12\tA\tP-2\tabc\tw"], []), "a closed row"),
-                         ((["tour/d3d12\tA\tP-9\tabc\tw"], []), "a row not in the ledger"),
-                         ((["tour/d3d12\tA\tM6\tabc\tw"], []), "a known line naming no row"),
+        check(not lists(["tour/d3d12\tA\tP-1\t2026-12-13 abc\t2026-12-13\tAgent 1\tw"], [])[2], "it counts to the end of its last day")
+        for bad, why in (((["tour/d3d12\tA\tP-2\t%s\tw" % days], []), "a closed row"),
+                         ((["tour/d3d12\tA\tP-9\t%s\tw" % days], []), "a row not in the ledger"),
+                         ((["tour/d3d12\tA\tM6\t%s\tw" % days], []), "a known line naming no row"),
                          (([], ["coverage\tsoon\tP-1\tAgent 1"]), "a level that is none of the four"),
-                         ((["tour/d3d12\tA\tP-1\tabc\tw", "tour/d3d12\tA\tP-1\tabc\tw"], []), "a test listed twice"),
-                         ((["coverage\tA\tP-1\tabc\tw"], ["coverage\tlong\tP-1\tAgent 1"]), "a check in both lists"),
-                         ((["tour/d3d12\tA\tP-1\tabc"], []), "a line with a cell missing")):
+                         (([good, good], []), "a test listed twice"),
+                         ((["coverage\tA\tP-1\t%s\tw" % days], ["coverage\tlong\tP-1\tAgent 1"]), "a check in both lists"),
+                         ((["tour/d3d12\tA\tP-1\t%s" % days], []), "a line with a cell missing")):
             check(lists(*bad)[2], "%s is refused" % why)
+        # M-178: 63 lines stood for days with no owner and no end. Each of these is the only fault of its line, and is named.
+        for cells, why, said in (("2026-12-01 abc\t2026-12-12\tAgent 1", "a line past its last day", "it ended on 2026-12-12"),
+                                 ("2026-12-01 abc\t2027-01-01\tAgent 1", "a line of 31 days", "more than 30 days"),
+                                 ("2026-12-01 abc\tsoon\tAgent 1", "a last day that is none", "is not a day"),
+                                 ("abc\t2026-12-31\tAgent 1", "no day it was first seen", "is not a day"),
+                                 ("2026-12-14 abc\t2026-12-31\tAgent 1", "first seen tomorrow", "in the future"),
+                                 ("2026-12-01 abc\t2026-12-31\t ", "no owner", "")):
+            got = lists(["tour/d3d12\tA\tP-1\t%s\tw" % cells], [])[2]
+            check(len(got) == 1 and said in got[0], "%s is refused: %s" % (why, got))
         check(lists([], [], known_head="check\ttest")[2], "a wrong header is refused")
 
         # 2. States.
@@ -296,7 +309,7 @@ def main():
                     seen.append((name, getattr(gate.LANE, "below_normal", False)))
 
             cpu_lane(CpuGate(), ("RMGE01",))()
-            check([n for n, _ in seen] == ["rust", "import/collision/RMGE01", "harness/self", "description/self"]
+            check([n for n, _ in seen] == ["rust", "import/collision/RMGE01", "description/self"]
                   and all(low for _, low in seen) and not getattr(gate.LANE, "below_normal", False),
                   "the lane's checks run in order at below-normal priority, and the lane gives the flag back (no LumaLink: mods = off)")
             if os.name == "nt":

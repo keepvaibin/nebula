@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "3127-page-keys",
-  "about": "Mods > Log reached by keys (down to the buttons, right to LOG): the page lists jl-repeat's entry with its place and count, once",
+  "about": "Mods > Log by its button: the page lists jl-repeat's entry with its place and count, once",
   "proves": [
     "modlog.page"
   ],
@@ -10,47 +10,18 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 140,
-      "key": "down"
+      "press": "S.LOG"
     },
     {
-      "at": 160,
-      "key": "down"
+      "wait": {
+        "screen": "mod_log"
+      }
     },
     {
-      "at": 180,
-      "key": "right"
-    },
-    {
-      "at": 210,
-      "key": "right"
-    },
-    {
-      "at": 240,
-      "key": "right"
-    },
-    {
-      "at": 270,
-      "key": "right"
-    },
-    {
-      "at": 300,
-      "key": "right"
-    },
-    {
-      "at": 330,
-      "key": "right"
-    },
-    {
-      "at": 380,
-      "key": "space"
-    },
-    {
-      "at": 600,
+      "at": 200,
       "end": true
     }
   ],
@@ -59,7 +30,7 @@
       "fact": "modlog.page",
       "count": 1,
       "matching": {
-        "value": "jl_repeat.lumi:12 ×1000"
+        "place": "jl_repeat.lumi:12 ×1000"
       },
       "scope": "installation"
     }

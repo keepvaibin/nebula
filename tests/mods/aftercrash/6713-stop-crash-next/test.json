@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "6713-stop-crash-next",
-  "about": "The next start: crash-stop is off for it; the Mods tab asks; Space keeps it off (saved)",
+  "about": "The next start: crash-stop is off for it; the Mods tab asks; Keep it off keeps it off (saved)",
   "proves": [
     "mods.after_crash.named",
     "mods.after_crash.question"
@@ -20,12 +20,20 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 200,
-      "key": "space"
+      "wait": {
+        "screen": "mod_crash"
+      }
+    },
+    {
+      "press": "S.KEEP_IT_OFF"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 300,

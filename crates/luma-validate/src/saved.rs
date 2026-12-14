@@ -1,21 +1,22 @@
 //! The report the game keeps beside each installed mod (docs/modding/reference/validator-rules.md): written after the
 //! full check at import, read at each start. It holds what the start's check reuses (the findings of the rules that
-//! read the whole `.luma`) and what the other mods' checks need of this one (its id, version, conflicts, needs and what
-//! it changes), with the fingerprint of the `.luma` and of the game it was checked against. A different fingerprint, a
+//! read the whole mod) and what the other mods' checks need of this one (its id, version, conflicts, needs and what
+//! it changes), with the fingerprint of the mod's files and of the game it was checked against. A different fingerprint, a
 //! different game or a report that cannot be read means a full check, never a partial one on stale data.
 //!
 //! The form is UTF-8 text, one record per line, fields separated by tabs, `%`, tab, CR and LF written as `%25`,
 //! `%09`, `%0D`, `%0A`:
 //!
 //! ```text
-//! luma-saved	5
+//! luma-saved	9
 //! validator	<major>.<minor>
-//! fingerprint	<hex>|-
+//! fingerprint	<stamp>|-.<code>.<content>|-.<around>, each a SHA-256 in hex (fingerprint.rs); - when a file could not be read
 //! game	<the game's key>
 //! about	<id>	<version>
 //! conflict	<id>
 //! need	<id>
-//! touch	replaces|cells|adds|removes|assets|functions|links|scenarios|services|after_start|kit_schemas|exports|runtime_layouts|export_permissions	<value>
+//! takes	<id>
+//! touch	replaces|cells|adds|removes|assets|functions|links|scenarios|services|after_start|kit_schemas|exports|runtime_layouts|export_permissions|rows	<value>
 //! finding	<code>	<file>	<line>|-	<column>|-	<pointer>|-	<mod id>|-	(<name>=T:<text> | <name>=P:<phrase id>)...
 //! not-checked	<code>	<phrase id>	<places>
 //! end	<SHA-1 of every byte before this line, hex>
@@ -44,7 +45,7 @@ pub struct About {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub validator: (u32, u32),
-    /// The `.luma`'s fingerprint (`Report::fingerprint`); None for a folder, which is always checked in full.
+    /// What the mod's files are compared by (`Report::fingerprint`); None: checked in full each time.
     pub fingerprint: Option<String>,
     /// What the game says identifies itself for the check (release, region, platform, its names, its store).
     pub game: String,
@@ -56,8 +57,9 @@ pub struct Saved {
 
 const MAGIC: &str = "luma-saved";
 // 2: `need` lines; 3: `touch kit_schemas`; 4: `touch exports`; 5: `touch runtime_layouts`; 6: `takes` lines; 7: `touch
-// export_permissions`. A report of an earlier form does not read, so a mod checked before is checked in full again.
-pub const FORM: u32 = 7;
+// export_permissions`; 8: the fingerprint is SHA-256 sums of the files' data, where it was a SHA-1 of the zip's CRC-32
+// values; 9: `touch rows`. A report of an earlier form does not read, so a mod checked before is checked in full again.
+pub const FORM: u32 = 9;
 const MAX_SAVED: usize = 64 << 20;
 
 fn esc(s: &str) -> String {
@@ -102,7 +104,7 @@ fn opt(v: Option<&str>) -> String {
     v.map_or_else(|| "-".to_string(), esc)
 }
 
-fn touch_lists(t: &Touches) -> [(&'static str, &Vec<String>); 14] {
+fn touch_lists(t: &Touches) -> [(&'static str, &Vec<String>); 15] {
     [
         ("replaces", &t.replaces),
         ("cells", &t.cells),
@@ -118,6 +120,7 @@ fn touch_lists(t: &Touches) -> [(&'static str, &Vec<String>); 14] {
         ("exports", &t.exports),
         ("runtime_layouts", &t.runtime_layouts),
         ("export_permissions", &t.export_permissions),
+        ("rows", &t.rows),
     ]
 }
 
@@ -236,6 +239,7 @@ impl Saved {
                         "exports" => t.exports.push(v),
                         "runtime_layouts" => t.runtime_layouts.push(v),
                         "export_permissions" => t.export_permissions.push(v),
+                        "rows" => t.rows.push(v),
                         _ => return None,
                     }
                 }
@@ -285,7 +289,7 @@ impl Saved {
 /// the patches block makes names its patch file, L4xx and L302). At a start these are taken from the kept report; every
 /// other rule runs again.
 pub(crate) fn kept_at_start(f: &Finding) -> bool {
-    f.code == 106 || (f.code != 404 && is_patch(&f.file))
+    f.code == 106 || f.code == 317 || (f.code != 404 && is_patch(&f.file)) || crate::rules::tables::is_table(&f.file)
 }
 
 fn is_patch(file: &str) -> bool {
@@ -293,5 +297,5 @@ fn is_patch(file: &str) -> bool {
     parts.next() == Some("layers") && parts.next().is_some() && parts.next() == Some("patches") && parts.next().is_some()
 }
 
-/// The rules the patches block reports as not checked (with no file to tell them by).
-pub(crate) const NOT_CHECKED_AT_START: [u16; 3] = [401, 402, 407];
+/// The rules the patches and tables blocks report as not checked (with no file to tell them by).
+pub(crate) const NOT_CHECKED_AT_START: [u16; 6] = [313, 314, 317, 401, 402, 407];

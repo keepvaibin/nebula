@@ -10,7 +10,7 @@ on small scripts written here. No game, no build.
                                    its files, and is gone after it; a script that plays alone keeps the machine's
   alone_scripts_play_by_themselves a script the check names `alone` starts after every other has ended, and no two alone ones overlap
   the_log_holds_every_output       the check's log holds each script's whole output and its exit code and seconds
-  a_run_that_judges_time_...       a landing or main run that holds a pacing or speed check plays them one at a time
+  what_judges_time_waits_...       the PC's and the tablet's checks of pacing and speed begin once the last script has ended
   the_harness_runs_this_way        harness/self asks for half the processors and every name of HARNESS_ALONE is a script of it
 Exit 0 when every case holds.
 """
@@ -118,21 +118,13 @@ class Cases(unittest.TestCase):
             self.assertIn("said by " + n, log)
             self.assertIn("(self-test %s: exit %d in " % (n, n == "b_test"), log)
 
-    def test_a_run_that_judges_time_plays_them_one_at_a_time(self):
-        half = max(1, (os.cpu_count() or 2) // 2)
-        for level, selected, want in ((gate.LAND_LEVEL, {"repo/code", "harness/self", "build/windows"}, half),
-                                      (gate.LAND_LEVEL, {"harness/self", "pace/pc"}, 1),
-                                      (gate.LAND_LEVEL, {"harness/self", "pace/tablet"}, 1),
-                                      (gate.LAND_LEVEL, {"harness/self", "measure/step/pc"}, 1),
-                                      ("main", {"harness/self", "measure/step/tablet"}, 1),
-                                      ("main", {"harness/self", "speed/anchor"}, 1),
-                                      ("main", {"harness/self", "tour/d3d12"}, half), ("main", None, 1), ("long", None, half),
-                                      ("quick", None, half)):
-            self.assertEqual(gate.self_workers(SimpleNamespace(level=level, selected=selected)), want, (level, selected))
+    def test_what_judges_time_waits_for_their_end(self):
+        for judge in (gate.measure_phase, gate.measure_tablet, gate.pace_tablet_part):
+            self.assertIn("g.join_first()", inspect.getsource(judge), judge)
 
     def test_the_harness_runs_this_way(self):
-        text = inspect.getsource(gate.self_checks)
-        self.assertIn("workers=self_workers(g), alone=HARNESS_ALONE", text)
+        text = inspect.getsource(gate.harness_first)
+        self.assertIn("workers=self_workers(), alone=HARNESS_ALONE", text)
         self.assertEqual(gate.self_workers(), max(1, (os.cpu_count() or 2) // 2))
         stems = {p.stem for p in gate.HARNESS_SELF}
         self.assertEqual(sorted(set(gate.HARNESS_ALONE) - stems), [], "a name that is no script of harness/self")

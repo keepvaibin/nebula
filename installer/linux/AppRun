@@ -79,17 +79,24 @@ choose_disc() {
 }
 
 [ -x "$program" ] || stop "This Nebula AppImage is damaged: it has no program ($program). Download it again."
-export LD_LIBRARY_PATH="$appdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The image's own libraries, for the game and its importer alone: the desktop's tools above (zenity, kdialog, ...) are the
+# system's and keep the system's libraries.
+libraries=$appdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 for argument in "$@"; do
     case $argument in
-        --pak | --pak=* | --start-check | --start-check=*) exec "$program" "$@" ;;
+        --pak | --pak=* | --start-check | --start-check=*) exec env LD_LIBRARY_PATH="$libraries" "$program" "$@" ;;
     esac
 done
 
 # The prepared game's form: bytes 8 to 11 of game.pak, a little-endian number (galaxy/asset_store.h kStoreVersion); this
 # image's importer writes the one STORE_VERSION beside it names. A game prepared by an older version (an update of the
 # AppImage, or an installed copy sharing the data folder) is one this version cannot read.
+if [ ! -f "$data/content/game.pak" ] && [ -f "$data/content.old/game.pak" ]; then
+    # A start that ended between the two moves below: the game that was there goes back.
+    rm -rf "$data/content"
+    mv "$data/content.old" "$data/content" || stop "The prepared game in $data/content.old could not be put back in $data/content."
+fi
 store_of() { od -An -tu4 -j8 -N4 "$1" 2>/dev/null | tr -d ' \n'; }
 stale=0
 if [ -f "$data/content/game.pak" ] && [ -f "$appdir/STORE_VERSION" ] &&
@@ -97,8 +104,9 @@ if [ -f "$data/content/game.pak" ] && [ -f "$appdir/STORE_VERSION" ] &&
     stale=1
 fi
 
-# The game prepared from the player's disc image into <data>/content (content.new first, then in place whole, so a
-# failed import leaves nothing half made): on the first start, and again when the prepared game is of another form, from
+# The game prepared from the player's disc image into <data>/content (content.new first, then in place whole, the game that
+# was there kept as content.old until the new one is in its place, so a failed import, or the power going between two
+# steps, loses nothing): on the first start, and again when the prepared game is of another form, from
 # the disc image it was last prepared from when that is where it was (<data>/game-source.txt: its path and size), else
 # from one the player chooses.
 if [ ! -f "$data/content/game.pak" ] || [ "$stale" = 1 ]; then
@@ -119,12 +127,19 @@ if [ ! -f "$data/content/game.pak" ] || [ "$stale" = 1 ]; then
     mkdir -p "$data" || stop "The folder $data cannot be made, so the game cannot be prepared there."
     announce "Reading the disc image and preparing the game. This takes a few minutes. Nebula starts when it is done."
     rm -rf "$data/content.new"
-    if ! "$appdir/nebula-import" import "$disc" --output "$data/content.new" > "$data/import.log" 2>&1 || [ ! -f "$data/content.new/game.pak" ]; then
+    if ! LD_LIBRARY_PATH="$libraries" "$appdir/nebula-import" import "$disc" --output "$data/content.new" > "$data/import.log" 2>&1 || [ ! -f "$data/content.new/game.pak" ]; then
         rm -rf "$data/content.new"
         stop "The disc image could not be read (is it Super Mario Galaxy?). What the import wrote is in $data/import.log."
     fi
-    rm -rf "$data/content"
-    mv "$data/content.new" "$data/content" || stop "The prepared game could not be put in $data/content."
+    rm -rf "$data/content.old"
+    if [ -e "$data/content" ]; then
+        mv "$data/content" "$data/content.old" || stop "The prepared game could not be put in $data/content."
+    fi
+    if ! mv "$data/content.new" "$data/content"; then
+        [ ! -e "$data/content.old" ] || mv "$data/content.old" "$data/content" || true
+        stop "The prepared game could not be put in $data/content."
+    fi
+    rm -rf "$data/content.old"
     rm -f "$data/import.log"  # kept only when the import fails, as nebula-launch does
     disc=$(cd "$(dirname "$disc")" && pwd)/$(basename "$disc")
     if [ -d "$disc" ]; then size=folder; else size=$(wc -c < "$disc" | tr -d ' '); fi
@@ -140,9 +155,9 @@ if [ ! -t 2 ] && mkdir -p "$data/logs" 2>/dev/null; then
 fi
 code=0
 if [ -n "$log" ]; then
-    "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@" > "$log" 2>&1 || code=$?
+    LD_LIBRARY_PATH="$libraries" "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@" > "$log" 2>&1 || code=$?
 else
-    "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@" || code=$?
+    LD_LIBRARY_PATH="$libraries" "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@" || code=$?
 fi
 # An error ends the game (a signal that asks it to end, hang up, interrupt or terminate, is the system's wish, not an error).
 if [ "$code" != 0 ] && [ "$code" != 129 ] && [ "$code" != 130 ] && [ "$code" != 143 ]; then

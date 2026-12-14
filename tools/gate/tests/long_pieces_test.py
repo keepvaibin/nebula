@@ -300,7 +300,7 @@ class Track(Fixture):
         overlap = {"tablet": False, "pc": False}
         starts = []
 
-        def start(source, work, bin_dir, names_, log, lock):
+        def start(source, work, bin_dir, names_, log, lock, confirm=False):
             names_ = names_ or source.listed
             starts.append((source.tag, len(names_), threading.current_thread().name))
             pathlib.Path(log).write_text("$ runner\n", encoding="utf-8")

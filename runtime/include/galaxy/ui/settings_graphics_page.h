@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "galaxy/ui/graphics_rules.h"
 #include "galaxy/ui/settings_model.h"
 #include <array>
+#include <utility>
 
 namespace galaxy::ui {
 
@@ -14,25 +16,21 @@ struct TexturePackSummary {
 };
 
 struct GraphicsPageState {
-    std::vector<unsigned> upscalers;
-    unsigned render_percent = 100;
+    Capabilities can;                 // what this device runs, and why not (graphics_rules.h)
+    std::vector<unsigned> upscalers;  // the ones the UPSCALING row lists, by RenderConfig::upscaler
+    std::pair<unsigned, unsigned> output_size;  // the window, or the display in full screen
+    float render_fraction = 1.0f;     // of it, as the renderer draws the draft's scene
     bool dlss_supported = false;
     bool dlss_installed = false;
     bool xess_supported = false;
     bool xess_installed = false;
     bool temporal_upscaling = false;
-    bool spatial_upscaling = false;
     bool curved_surfaces_offered = false;
     bool dynamic_resolution_offered = false;
-    bool ray_tracing_offered = false;  // the device can trace (ray_tracing_offered())
-    bool ray_reconstruction_offered = false;  // DLSS Ray Reconstruction is installed and supported
-    bool nrd_offered = false;                 // this build holds NRD (rt/rt_denoiser.h DenoiserCaps::nrd_built)
+    bool ray_tracing_rounded = false;  // the settings file's own ray tracing levels became the nearest preset
     // The most MSAA samples the renderer's scene target takes (RenderFeatureCaps::msaa_max_samples), 1 for none: the
     // MSAA row offers no more. 8 before a renderer reports one.
     unsigned msaa_max_samples = 8;
-    // Why an upscaler the list holds cannot run on this device (the UPSCALING row's "(NEEDS ...)", P-362), by
-    // RenderConfig::upscaler; null where it runs.
-    std::array<const char*, 7> upscaler_needs{};
     bool folders_open = true;  // the platform shows a folder's files (host_window::folders_open)
     double measured_fps = 0;
     // The pictures have missed their slots for a sustained time with the resolution as low as it goes (the picture

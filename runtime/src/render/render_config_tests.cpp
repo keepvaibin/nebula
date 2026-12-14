@@ -5,6 +5,7 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/display_aspect.h"
+#include "galaxy/ui/settings_schema.h"
 
 #include "galaxy/windows_api.h"
 
@@ -17,6 +18,8 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <sstream>
 #include <cmath>
 #include <process.h>
 #include <string>
@@ -44,10 +47,245 @@ private:
     std::filesystem::path old_;
 };
 
+// ---- The files of 2.0.0: each as it was written, and what its player chose as the settings are now.
+
+// config.ini as 2.0.0-beta.1 wrote it, and with the keys the builds after it added (m19), every setting off its default.
+constexpr const char* kBetaFile =
+    "vsync_interval=0\nmax_fps=144\ntexture_lod_bias=1\nanisotropic_filtering=8\ncurved_surfaces=0\nper_pixel_lighting=0\n"
+    "enhanced_lighting=0\nambient_occlusion=1\nbloom=70\nwide_scene=0\nambient_occlusion_ssao=1\naa=1\nsmaa_quality=3\n"
+    "msaa_samples=4\nupscaler=0\nframe_generation=0\ntemporal_quality=1\ninternal_height=0\ndynamic_resolution=1\n"
+    "spatial_quality=0\nsharpness=30\nhdr=1\npaper_white=240\nhdr_peak=1200\nhdr_black=2\nhud_output_resolution=1\n"
+    "hud_internal_resolution=0\ntexture_packs=0\ntexture_pack_preload=1\ntexture_dump=1\ntexture_pack_budget_mb=4096\n"
+    "window_width=1600\nwindow_height=900\ndisplay_mode=0\nmonitor=\\\\.\\DISPLAY2\ngpu=10de:2b85:89ef1043\n"
+    "renderer=vulkan\naspect=21:9\n";
+constexpr const char* kM19Keys =
+    "ray_tracing_enabled=0\nray_tracing_quality=high\nray_tracing_custom=0\nray_tracing_sun=high\nray_tracing_lights=high\n"
+    "ray_tracing_gi=high\nray_tracing_reflections=high\nray_tracing_clear=high\nray_tracing_volume=high\n"
+    "ray_tracing_denoiser=auto\nray_tracing_landing_shadow=airborne\npost_process=1\nten_bit_output=1\n";
+
+struct OldFile {
+    const char* name;
+    bool m19;             // else the beta's
+    const char* changes;  // "key=value" lines over the file above
+    const char* now;      // what differs from look=original, render_scale=100, upscaler=off, ... (kPlain)
+    bool rounded = false;
+};
+
+// The settings whose keys changed, as a plain file of 2.0.0 loads.
+constexpr const char* kPlain =
+    "look=original\nrender_scale=100\ninternal_height=0\nupscaler=off\nframe_generation=0\nrt_preset=high\n"
+    "rt_denoiser=auto\npresent_mode=immediate\nreflex=off\naa=1\ndisplay_mode=0\naspect=21:9\nmax_fps=144\nrenderer=vulkan\n"
+    "ray_tracing_landing_shadow=airborne\n";
+
+constexpr OldFile kOldFiles[] = {
+    // How the picture is made.
+    {"beta, as installed", false, "", ""},
+    {"m19, as installed", true, "", ""},
+    {"beta, enhanced lighting", false, "enhanced_lighting=1\n", "look=enhanced\n"},
+    {"beta, per-pixel lighting", false, "per_pixel_lighting=1\n", "look=enhanced\n"},
+    {"beta, both lightings", false, "enhanced_lighting=1\nper_pixel_lighting=1\n", "look=enhanced\n"},
+    {"m19, ray tracing", true, "ray_tracing_enabled=1\n", "look=ray_traced\n"},
+    {"m19, ray tracing over enhanced lighting", true, "ray_tracing_enabled=1\nenhanced_lighting=1\n", "look=ray_traced\n"},
+    // The scene's size without an upscaler.
+    {"beta, 480 lines", false, "internal_height=480\n", "internal_height=480\n"},
+    {"m19, 720 lines", true, "internal_height=720\n", "internal_height=720\n"},
+    {"m19, 2160 lines", true, "internal_height=2160\n", "internal_height=2160\n"},
+    {"m19, 1080 lines, an upscaler's mode beside it", true, "internal_height=1080\ntemporal_quality=3\nspatial_quality=4\n",
+     "internal_height=1080\n"},
+    // FSR 1 and its modes.
+    {"beta, FSR 1, manual", false, "upscaler=1\n", "upscaler=fsr\n"},
+    {"beta, FSR 1, manual at 720 lines", false, "upscaler=1\ninternal_height=720\n", "upscaler=fsr\n"},
+    {"m19, FSR 1 quality", true, "upscaler=1\nspatial_quality=1\n", "upscaler=fsr\nrender_scale=67\n"},
+    {"m19, FSR 1 balanced", true, "upscaler=1\nspatial_quality=2\n", "upscaler=fsr\nrender_scale=58\n"},
+    {"m19, FSR 1 ultra quality", true, "upscaler=1\nspatial_quality=5\n", "upscaler=fsr\nrender_scale=77\n"},
+    // The temporal upscalers and theirs.
+    {"beta, FSR 3 native", false, "upscaler=2\ntemporal_quality=0\n", "upscaler=fsr3\n"},
+    {"beta, FSR 3 quality", false, "upscaler=2\n", "upscaler=fsr3\nrender_scale=67\n"},
+    {"m19, FSR 3 performance", true, "upscaler=2\ntemporal_quality=3\n", "upscaler=fsr3\nrender_scale=50\n"},
+    {"m19, FSR 3 ultra performance", true, "upscaler=2\ntemporal_quality=4\n", "upscaler=fsr3\nrender_scale=33\n"},
+    {"beta, DLSS quality", false, "upscaler=3\n", "upscaler=dlss\nrender_scale=67\n"},
+    {"m19, DLSS balanced, an old height beside it", true, "upscaler=3\ntemporal_quality=2\ninternal_height=1440\n",
+     "upscaler=dlss\nrender_scale=58\n"},
+    {"m19, XeSS ultra quality", true, "upscaler=4\ntemporal_quality=5\n", "upscaler=xess\nrender_scale=77\n"},
+    {"m19, SGSR 2 balanced", true, "upscaler=5\ntemporal_quality=2\n", "upscaler=sgsr2\nrender_scale=58\n"},
+    {"m19, MetalFX performance", true, "upscaler=6\ntemporal_quality=3\n", "upscaler=metalfx\nrender_scale=50\n"},
+    {"m19, SGSR 2 with ray tracing, which takes another", true, "upscaler=5\nray_tracing_enabled=1\n",
+     "look=ray_traced\nupscaler=auto\nrender_scale=67\n"},
+    // Frames between.
+    {"beta, NVIDIA's frame generation", false, "upscaler=3\nframe_generation=1\n",
+     "upscaler=dlss\nrender_scale=67\nframe_generation=1\n"},
+    {"m19, AMD's frame generation", true, "upscaler=2\nframe_generation=2\n", "upscaler=fsr3\nrender_scale=67\nframe_generation=2\n"},
+    {"m19, AMD's frames with DLSS, which never ran", true, "upscaler=3\nframe_generation=2\n", "upscaler=dlss\nrender_scale=67\n"},
+    {"beta, a frame generation that ran nothing", false, "frame_generation=4\n", ""},
+    // Ray tracing's preset, its own levels and its denoiser.
+    {"m19, ray tracing low", true, "ray_tracing_enabled=1\nray_tracing_quality=low\n", "look=ray_traced\nrt_preset=low\n"},
+    {"m19, ray tracing ultra, off", true, "ray_tracing_quality=ultra\n", "rt_preset=ultra\n"},
+    {"m19, own levels near medium", true,
+     "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=medium\nray_tracing_lights=medium\nray_tracing_gi=medium\n"
+     "ray_tracing_reflections=low\nray_tracing_clear=medium\nray_tracing_volume=medium\n",
+     "look=ray_traced\nrt_preset=medium\n", true},
+    {"m19, own levels near ultra", true,
+     "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=ultra\nray_tracing_lights=ultra\nray_tracing_gi=ultra\n"
+     "ray_tracing_reflections=ultra\nray_tracing_clear=high\nray_tracing_volume=ultra\n",
+     "look=ray_traced\nrt_preset=ultra\n", true},
+    {"m19, every part off but the sun", true,
+     "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=low\nray_tracing_lights=off\nray_tracing_gi=off\n"
+     "ray_tracing_reflections=off\nray_tracing_clear=off\nray_tracing_volume=off\n",
+     "look=ray_traced\nrt_preset=low\n", true},
+    {"m19, Ray Reconstruction", true, "ray_tracing_enabled=1\nupscaler=3\nray_tracing_denoiser=dlss\n",
+     "look=ray_traced\nupscaler=dlss\nrender_scale=67\nrt_denoiser=ray_reconstruction\n"},
+    {"m19, the game's own filters", true, "ray_tracing_enabled=1\nray_tracing_denoiser=built-in\n",
+     "look=ray_traced\nrt_denoiser=built_in\n"},
+    {"m19, the denoiser there is no more", true, "ray_tracing_enabled=1\nray_tracing_denoiser=nrd\n", "look=ray_traced\n"},
+    {"before m19, Ray Reconstruction's own key", true,
+     "ray_tracing_enabled=1\nray_tracing_denoiser=\nray_tracing_reconstruction=on\n", "look=ray_traced\nrt_denoiser=ray_reconstruction\n"},
+    // Synchronisation, anti-aliasing and the window.
+    {"beta, half the refresh rate, FXAA, full screen, an aspect by its old place", false,
+     "vsync_interval=2\naa=3\ndisplay_mode=2\naspect=4\n", "present_mode=half\naa=1\ndisplay_mode=1\naspect=21:9\n"},
+};
+static_assert(std::size(kOldFiles) == 40u);
+
+using Lines = std::map<std::string, std::string>;
+Lines lines_of(std::string_view text) {
+    Lines lines;
+    std::istringstream in{std::string(text)};
+    for (std::string line; std::getline(in, line);) {
+        const std::size_t equals = line.find('=');
+        if (equals != std::string::npos) lines[line.substr(0u, equals)] = line.substr(equals + 1u);
+    }
+    return lines;
+}
+std::string text_of(const Lines& lines) {
+    std::string text;
+    for (const auto& [key, value] : lines) text += key + "=" + value + "\n";
+    return text;
+}
+void over(Lines& lines, std::string_view changes) {
+    for (const auto& [key, value] : lines_of(changes)) lines[key] = value;
+}
+// `file`'s settings by their keys, as a test compares them.
+Lines settings_of(const galaxy::render::ConfigFile& file) {
+    Lines lines;
+    for (const galaxy::settings::Descriptor& setting : galaxy::render::config_descriptors()) lines[setting.key] = setting.write(&file);
+    return lines;
+}
+
+bool old_files() {
+    using namespace galaxy::render;
+    bool passed = true;
+    for (const OldFile& old : kOldFiles) {
+        Lines was = lines_of(kBetaFile);
+        if (old.m19) over(was, kM19Keys);
+        over(was, old.changes);
+        bool rounded = false;
+        const ConfigFile file = read_config_text(text_of(was), {}, &rounded);
+        const Lines now = settings_of(file);
+        const auto fault = [&](const std::string& what) {
+            passed = false;
+            std::cerr << "FAILED: the file \"" << old.name << "\": " << what << '\n';
+        };
+        Lines expected = lines_of(kPlain);
+        over(expected, old.now);
+        for (const auto& [key, value] : expected) {
+            if (now.at(key) != value) fault(key + " is " + now.at(key) + ", not " + value);
+        }
+        if (rounded != old.rounded) fault("the page would say its levels were rounded, or not say so");
+        // Every other setting as the file has it.
+        for (const auto& [key, value] : was) {
+            if (expected.contains(key) || !now.contains(key)) continue;
+            if (now.at(key) != value) fault(key + " was " + value + " and is " + now.at(key));
+        }
+        // Written and read again the same, whatever the output's size.
+        for (const unsigned lines : {0u, 1080u, 1440u, 2160u}) {
+            ConfigFile saved = file;
+            saved.output_lines = lines;
+            const ConfigFile again = read_config_text(config_text(saved), {});
+            Lines a = settings_of(saved);
+            Lines b = settings_of(again);
+            a.erase("output_lines");
+            b.erase("output_lines");
+            if (a != b) fault("written and read again it is another at " + std::to_string(lines) + " lines");
+            ConfigFile derived = again;
+            derive_engine_fields(derived.render, 0u);
+            ConfigFile from = file;
+            derive_engine_fields(from.render, 0u);
+            if (!(derived.render == from.render)) fault("and what the renderers read is another");
+        }
+        // Going back: 2.0.0 reads the file written now as the choices its player had there.
+        const Lines back = lines_of(config_text(file));
+        const bool traced = was.contains("ray_tracing_enabled") && was["ray_tracing_enabled"] == "1";
+        const auto same = [&](const char* key) {
+            if (back.at(key) != was.at(key)) fault(std::string("2.0.0 would read ") + key + "=" + back.at(key) + ", not " + was.at(key));
+        };
+        same("vsync_interval");
+        if (back.at("ray_tracing_enabled") != (traced ? "1" : "0")) fault("2.0.0 would read ray tracing otherwise");
+        if (!traced && was["per_pixel_lighting"] == "0") same("enhanced_lighting");
+        const bool same_upscaler = !(traced && was["upscaler"] == "5");
+        static constexpr const char* kNames[] = {"off", "fsr", "fsr3", "dlss", "xess", "sgsr2", "metalfx"};
+        const unsigned upscaler = static_cast<unsigned>(std::stoul(was["upscaler"]));
+        if (same_upscaler && back.at("upscaler") != kNames[upscaler]) fault("2.0.0 would read another upscaler");
+        if (upscaler == 0u) same("internal_height");
+        if (upscaler == 1u) same("spatial_quality");
+        if (upscaler > 1u) same("temporal_quality");
+        if (old.m19 && !old.rounded) same("ray_tracing_quality");
+        if (back.contains("hud_output_resolution") || back.contains("ray_tracing_custom")) fault("a removed setting is written");
+    }
+    // A file this Nebula wrote that an older one, or the player, changed by its old keys since: the old key is the newer
+    // choice, and every other setting stays.
+    struct Since {
+        const char* chosen;
+        const char* changed;
+        const char* key;
+        const char* now;
+    };
+    static constexpr Since kSince[] = {
+        {"look=enhanced\n", "enhanced_lighting=0\n", "look", "original"},
+        {"look=original\n", "ray_tracing_enabled=1\n", "look", "ray_traced"},
+        {"look=ray_traced\nrt_preset=low\n", "ray_tracing_quality=ultra\n", "rt_preset", "ultra"},
+        {"rt_denoiser=built_in\n", "ray_tracing_denoiser=auto\n", "rt_denoiser", "auto"},
+        {"present_mode=fast\n", "vsync_interval=1\n", "present_mode", "vsync"},
+        {"upscaler=dlss\nrender_scale=50\n", "temporal_quality=1\n", "render_scale", "67"},
+        {"upscaler=off\nrender_scale=50\n", "internal_height=1440\n", "internal_height", "1440"},
+    };
+    for (const Since& since : kSince) {
+        ConfigFile chosen = read_config_text(since.chosen, {});
+        chosen.output_lines = 1080u;
+        const std::string written = config_text(chosen);
+        const Lines kept = settings_of(read_config_text(written, {}));
+        for (const auto& [key, value] : lines_of(since.chosen)) {
+            if (kept.at(key) != value) passed = expect(false, (std::string("a choice written beside its old key is read back: ") + key).c_str());
+        }
+        Lines changed = lines_of(written);
+        over(changed, since.changed);
+        Lines after = settings_of(read_config_text(text_of(changed), {}));
+        if (after.at(since.key) != since.now) {
+            passed = expect(false, (std::string(since.changed) + " changed since is the newer choice: " + since.key + " is " + after.at(since.key)).c_str());
+        }
+    }
+    // The choices 2.0.0 has no key for: kept, and read as the nearest thing there.
+    for (const char* chosen : {"present_mode=fast\n", "reflex=boost\n", "reflex=on\n", "upscaler=auto\nrender_scale=50\n", "render_scale=91\n",
+                               "render_scale=150\n", "upscaler=dlss\nrender_scale=45\n"}) {
+        ConfigFile file = read_config_text(chosen, {});
+        for (const unsigned lines : {0u, 720u, 1080u, 2160u}) {
+            file.output_lines = lines;
+            const Lines again = settings_of(read_config_text(config_text(file), {}));
+            for (const auto& [key, value] : lines_of(chosen)) {
+                if (again.at(key) != value) passed = expect(false, (std::string(chosen) + " is read back at " + std::to_string(lines) + " lines").c_str());
+            }
+            if (again.at("internal_height") != "0") passed = expect(false, (std::string(chosen) + " makes no exact height of itself").c_str());
+        }
+    }
+    // Choices that cannot stand together, from a file edited by hand.
+    const Lines apart = settings_of(read_config_text("look=ray_traced\nupscaler=sgsr2\nframe_generation=2\nrender_scale=150\n", {}));
+    passed &= expect(apart.at("upscaler") == "auto" && apart.at("render_scale") == "100" && apart.at("frame_generation") == "2",
+                     "SGSR 2 ray traced is AUTO, and no upscaler draws above the output's size");
+    return passed;
+}
+
 }  // namespace
 
 int main() {
-    bool passed = true;
+    bool passed = old_files();
 
     {
         const auto same = [](const std::vector<unsigned>& got, std::initializer_list<unsigned> want) {
@@ -320,11 +558,11 @@ int main() {
             galaxy::render::load_render_config_from_file();
             passed &= expect(!galaxy::render::reload_render_config_if_changed(), "an unchanged config.ini is not re-read");
             galaxy::render::RenderConfig live = galaxy::render::get_render_config();
-            live.per_pixel_lighting = true;
+            live.enhanced_lighting = true;
             galaxy::render::set_render_config(live);
             {
                 std::ofstream file(path, std::ios::binary | std::ios::trunc);
-                file << "aa=3\nsharpness=50\n";
+                file << "aa=2\nsharpness=50\n";
             }
             passed &= expect(stamp(133'000'000'000'000'000ull), "config fixture time kept");
             passed &= expect(!galaxy::render::reload_render_config_if_changed() &&
@@ -333,7 +571,8 @@ int main() {
             passed &= expect(stamp(133'000'000'100'000'000ull), "config fixture time advanced");
             passed &= expect(galaxy::render::reload_render_config_if_changed(), "a newer config.ini is re-read");
             const galaxy::render::RenderConfig reloaded = galaxy::render::get_render_config();
-            passed &= expect(reloaded.aa_mode == 3u && reloaded.sharpness == 50u && reloaded.per_pixel_lighting,
+            passed &= expect(reloaded.aa_mode == 2u && reloaded.sharpness == 50u && reloaded.enhanced_lighting &&
+                                 reloaded.chosen.look == galaxy::render::Look::Enhanced,
                 "the file's settings apply over the live ones, and a setting it does not name keeps its value");
             passed &= expect(galaxy::render::save_render_config_to_file() && !galaxy::render::reload_render_config_if_changed(),
                 "the game's own save is not read back");
@@ -574,10 +813,9 @@ int main() {
                              load("ray_tracing_denoiser=dlss-rr").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
                              load("ray_tracing_denoiser=built-in").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
                              load("ray_tracing_denoiser=off").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
-                             load("ray_tracing_denoiser=nrd").ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd &&
-                             load("ray_tracing_denoiser=3").ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd &&
-                             load("ray_tracing_denoiser=nrd\nray_tracing_denoiser=sharpest").ray_tracing_denoiser ==
-                                 RenderConfig::kRtDenoiserNrd,
+                             load("ray_tracing_denoiser=2").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
+                             load("ray_tracing_denoiser=dlss\nray_tracing_denoiser=sharpest").ray_tracing_denoiser ==
+                                 RenderConfig::kRtDenoiserDlss,
                          "the denoiser by name or number; anything else keeps what it was");
         passed &= expect(load("ray_tracing_reconstruction=2").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
                              load("ray_tracing_reconstruction=1").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
@@ -619,22 +857,36 @@ int main() {
                                  galaxy::render::get_render_config().ray_tracing_landing_shadow == mode,
                              "each landing shadow is written by name and read back");
         }
+        // The denoiser Nebula no longer has: its name in any case, and its number, load as auto over whatever came before,
+        // and the next save writes auto.
+        for (const char* const old_choice : {"nrd", "NRD", "3"}) {
+            const std::string line = std::string("ray_tracing_denoiser=built-in\nray_tracing_denoiser=") + old_choice + "\n";
+            const RenderConfig read = load(line.c_str());
+            galaxy::render::set_render_config(read);
+            const bool saved = galaxy::render::save_render_config_to_file();
+            std::ifstream file(root / "config.ini", std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            passed &= expect(read.ray_tracing_denoiser == RenderConfig::kRtDenoiserAuto && saved &&
+                                 text.find("ray_tracing_denoiser=auto\n") != std::string::npos &&
+                                 text.find("ray_tracing_denoiser=nrd") == std::string::npos,
+                             "a removed denoiser in an old file loads as auto and is written back as auto");
+        }
         {
-            RenderConfig nrd = galaxy::render::get_render_config();
-            nrd.ray_tracing_denoiser = RenderConfig::kRtDenoiserNrd;
-            galaxy::render::set_render_config(nrd);
+            RenderConfig named = galaxy::render::get_render_config();
+            named.ray_tracing_denoiser = RenderConfig::kRtDenoiserBuiltIn;
+            galaxy::render::set_render_config(named);
             const bool saved = galaxy::render::save_render_config_to_file();
             std::string text;
             {
                 std::ifstream file(root / "config.ini", std::ios::binary);
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
-            nrd.ray_tracing_denoiser = RenderConfig::kRtDenoiserAuto;
-            galaxy::render::set_render_config(nrd);
+            named.ray_tracing_denoiser = RenderConfig::kRtDenoiserAuto;
+            galaxy::render::set_render_config(named);
             galaxy::render::load_render_config_from_file();
-            passed &= expect(saved && text.find("ray_tracing_denoiser=nrd\n") != std::string::npos &&
+            passed &= expect(saved && text.find("ray_tracing_denoiser=built-in\n") != std::string::npos &&
                                  text.find("ray_tracing_reconstruction=") == std::string::npos &&
-                                 galaxy::render::get_render_config().ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd,
+                                 galaxy::render::get_render_config().ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn,
                              "the denoiser is written by name under its own key, and read back");
         }
 
@@ -798,7 +1050,7 @@ int main() {
         preset.bloom = 150u;
         preset.enhanced_lighting = true;
         preset.max_fps = 144.0f;
-        preset.vsync_interval = 1u;
+        preset.chosen.present_mode = galaxy::render::PresentMode::Vsync;
         preset.curved_surfaces = true;
         galaxy::render::apply_performance_preset(preset);
         passed &= expect(preset.internal_height == 480u && preset.upscaler == 0u && preset.aa_mode == 0u && preset.msaa_samples == 1u &&
@@ -808,19 +1060,20 @@ int main() {
                              preset.sharpness == 0u && preset.anisotropic_filtering == 1u,
                          "the performance preset turns every optional pass off at 480 lines, at the display's rate with "
                          "dynamic resolution");
-        passed &= expect(!preset.hud_output_resolution && preset.hud_internal_resolution && !galaxy::render::render_hud_at_output(preset),
-                         "the performance preset draws the 2D layer at 480 lines and enlarges once at present");
+        passed &= expect(galaxy::render::render_hud_at_output(preset), "the performance preset's 2D layer has the output's size");
         galaxy::render::RenderConfig exact{};
         exact.internal_height = 720u;
-        const bool before = galaxy::render::render_hud_at_output(exact);
-        exact.hud_internal_resolution = true;
-        const bool internal = galaxy::render::render_hud_at_output(exact);
-        exact.hud_output_resolution = true;
-        const bool asked = galaxy::render::render_hud_at_output(exact);
+        const bool lower = galaxy::render::render_hud_at_output(exact);
         exact = {};
-        exact.hud_internal_resolution = true;
-        passed &= expect(before && !internal && asked && !galaxy::render::render_hud_at_output(exact),
-                         "an internal height takes the window-size 2D layer unless HUD at internal; DISPLAY wins");
+        const bool whole = galaxy::render::render_hud_at_output(exact);
+        exact.chosen.render_scale = 150u;
+        const bool above = galaxy::render::render_hud_at_output(exact);
+        exact.chosen.render_scale = 100u;
+        exact.chosen.upscaler = galaxy::render::UpscalerChoice::Fsr1;
+        galaxy::render::derive_engine_fields(exact, 0u);
+        passed &= expect(lower && above && !whole && !galaxy::render::render_hud_at_output(exact),
+                         "a scene of another size than the output's has the 2D layer drawn over it at the output's, but with a "
+                         "scaler that enlarges the finished picture");
         passed &= expect(preset.vsync_interval == 1u && preset.curved_surfaces && preset.post_process,
                          "the performance preset keeps the present path and choices that are no pass");
     }
@@ -974,28 +1227,13 @@ int main() {
                    c.aspect_mode < galaxy::render::kAspectModeCount && terminated(c.monitor) && terminated(c.gpu) &&
                    c.msaa_samples >= 1u && c.msaa_samples <= 8u && (c.msaa_samples & (c.msaa_samples - 1u)) == 0u;
         };
-        const auto same = [](const RenderConfig& a, const RenderConfig& b) {
-            return a.vsync_interval == b.vsync_interval && a.msaa_samples == b.msaa_samples &&
-                   (a.max_fps == b.max_fps) && a.texture_lod_bias == b.texture_lod_bias &&
-                   a.anisotropic_filtering == b.anisotropic_filtering && a.per_pixel_lighting == b.per_pixel_lighting &&
-                   a.curved_surfaces == b.curved_surfaces && a.enhanced_lighting == b.enhanced_lighting &&
-                   a.ambient_occlusion == b.ambient_occlusion && a.ambient_occlusion_ssao == b.ambient_occlusion_ssao &&
-                   a.wide_scene == b.wide_scene && a.bloom == b.bloom && a.post_process == b.post_process &&
-                   a.internal_height == b.internal_height && a.dynamic_resolution == b.dynamic_resolution &&
-                   a.hdr == b.hdr && a.paper_white == b.paper_white && a.hdr_peak == b.hdr_peak &&
-                   a.hdr_black == b.hdr_black && a.ten_bit_output == b.ten_bit_output && a.aa_mode == b.aa_mode &&
-                   a.smaa_quality == b.smaa_quality && a.upscaler == b.upscaler &&
-                   a.frame_generation == b.frame_generation && a.temporal_quality == b.temporal_quality &&
-                   a.spatial_quality == b.spatial_quality && a.sharpness == b.sharpness &&
-                   a.texture_pack_budget_mb == b.texture_pack_budget_mb && a.window_width == b.window_width &&
-                   a.window_height == b.window_height && a.display_mode == b.display_mode &&
-                   a.aspect_mode == b.aspect_mode && a.monitor == b.monitor && a.gpu == b.gpu && a.renderer == b.renderer;
-        };
         const char* const keys[] = {
             "vsync_interval", "msaa_samples", "max_fps", "texture_lod_bias", "anisotropic_filtering",
             "per_pixel_lighting", "curved_surfaces", "enhanced_lighting", "ambient_occlusion", "ambient_occlusion_ssao",
-            "wide_scene", "bloom", "post_process", "internal_height", "dynamic_resolution", "hud_output_resolution",
-            "hud_internal_resolution", "hdr", "paper_white", "hdr_peak", "hdr_black", "ten_bit_output", "aa",
+            "wide_scene", "bloom", "post_process", "internal_height", "dynamic_resolution", 
+            "look", "render_scale", "rt_preset", "rt_denoiser", "reflex", "present_mode", "output_lines",
+            "ray_tracing_enabled", "ray_tracing_quality", "ray_tracing_custom", "ray_tracing_sun", "ray_tracing_denoiser",
+            "ray_tracing_reconstruction", "ray_tracing_landing_shadow", "hud_output_resolution", "hdr", "paper_white", "hdr_peak", "hdr_black", "ten_bit_output", "aa",
             "smaa_quality", "upscaler", "frame_generation", "temporal_quality", "spatial_quality", "sharpness",
             "texture_packs", "texture_pack_preload", "texture_dump", "texture_pack_budget_mb", "window_width",
             "window_height", "display_mode", "monitor", "gpu", "renderer", "aspect"};
@@ -1017,7 +1255,7 @@ int main() {
             ok = ok && galaxy::render::save_render_config_to_file();
             galaxy::render::set_render_config(RenderConfig{});
             galaxy::render::load_render_config_from_file();
-            ok = ok && same(galaxy::render::get_render_config(), loaded);
+            ok = ok && galaxy::render::get_render_config() == loaded;
             if (!ok) {
                 std::cerr << "FAILED: config.ini fuzz (" << what << "): " << text.substr(0u, 120u) << '\n';
             }

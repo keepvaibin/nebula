@@ -199,30 +199,43 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                         },
                         "HOW LARGE THE MENUS ARE DRAWN. AUTO: FOR THIS SCREEN'S SIZE"});
     }
-    rows.push_back({"LANGUAGE", game_language_name(state.display_language),
-                    [&draft_runtime, &host](RenderConfig&, int delta) {
-                        // Saved when applied; the game switches at the next start (game_language_for_boot).
-                        // The languages the game's data holds (galaxy::set_game_languages); Auto shows the one
-                        // it plays in, and a step chooses from there.
-                        if (delta == 0) return;
-                        RuntimeSettings& settings = draft_runtime;
-                        const GeneralPageState live = host.query(settings);
-                        const auto& offered = live.languages;
-                        if (offered.empty()) return;
-                        const GameLanguage current = live.display_language;
-                        std::size_t index = 0u;
-                        for (std::size_t i = 0; i < offered.size(); ++i) {
-                            if (offered[i] == current) index = i;
-                        }
-                        const GameLanguage chosen = offered[settings_step(static_cast<unsigned>(index),
-                                                                         static_cast<unsigned>(offered.size()), delta)];
-                        // Back on the language Auto plays in: Auto again, so nothing is left to apply.
-                        const GameLanguage saved = live.saved_language;
-                        settings.language =
-                            saved.empty() && chosen == live.resolved_saved_language ? saved
-                                                                                                         : chosen;
-                    },
-                    "THE GAME'S TEXT AND MENUS"});
+    {
+        // Nebula's own language, any of the table's with any disc. Both rows apply at the next start
+        // (game_language_for_boot); every language is named in itself, shown as it is.
+        constexpr unsigned kCount = static_cast<unsigned>(std::size(kTextLanguages));
+        const auto place = [](std::string_view column) {
+            unsigned at = 0u;
+            for (unsigned i = 0u; i < kCount; ++i) {
+                if (kTextLanguages[i].column == column) at = i;
+            }
+            return at;
+        };
+        SettingsRow language{"LANGUAGE", std::string(kTextLanguages[place(state.column)].shown),
+                             [&draft_runtime, &host, place](RenderConfig&, int delta) {
+                                 if (delta == 0) return;
+                                 const GeneralPageState live = host.query(draft_runtime);
+                                 const TextLanguage& chosen = kTextLanguages[settings_step(place(live.column), kCount, delta)];
+                                 // Back on the one that runs: as it was saved (Auto, or French where the region picks which), so
+                                 // nothing is left to apply.
+                                 draft_runtime.language = chosen.column == live.saved_column ? live.saved_language : GameLanguage(chosen.name);
+                             },
+                             state.language_help};
+        language.names = 2u | 4u;
+        rows.push_back(std::move(language));
+        const auto& stories = state.story_languages;
+        const bool held = std::find(stories.begin(), stories.end(), runtime.story_language) != stories.end();
+        SettingsRow story{"STORY LANGUAGE", held ? std::string(language_shown(runtime.story_language)) : state.story_auto,
+                          [&draft_runtime, stories](RenderConfig&, int delta) {
+                              // Auto, then the data's languages.
+                              const auto at = std::find(stories.begin(), stories.end(), draft_runtime.story_language);
+                              const unsigned now = at == stories.end() ? 0u : static_cast<unsigned>(at - stories.begin()) + 1u;
+                              const unsigned next = settings_step(now, static_cast<unsigned>(stories.size()) + 1u, delta);
+                              draft_runtime.story_language = next == 0u ? GameLanguage() : stories[next - 1u];
+                          },
+                          "THE STORY AND DIALOGUE, IN A LANGUAGE ON YOUR DISC. AUTO: THE ONE THAT FITS NEBULA'S"};
+        story.names = 2u;
+        rows.push_back(std::move(story));
+    }
     if (state.focus_loss_offered) {
         static constexpr const char* kFocus[] = {"KEEP RUNNING", "PAUSE", "MUTE"};
         rows.push_back({"ON LOSING FOCUS", kFocus[std::min<std::size_t>(static_cast<std::size_t>(runtime.focus_loss), 2u)],

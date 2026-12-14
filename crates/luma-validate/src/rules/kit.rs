@@ -145,7 +145,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
             .collect();
         for (index, name) in files {
             let one = Pos { line: 1, column: 1 };
-            let bytes = match ctx.m.read(index, MAX_DATA) {
+            let bytes = match ctx.m.get(index, MAX_DATA) {
                 Ok(b) => b,
                 Err(crate::source::ReadError::OverLimit) => {
                     let size = ctx.m.items[index].size;
@@ -153,9 +153,9 @@ pub(crate) fn check(ctx: &mut Ctx) {
                     ctx.add(701, &name, Some(one), None, args);
                     continue;
                 }
-                Err(_) => continue, // L106 already
+                Err(_) => continue, // L105, L106 or L808
             };
-            let value = match crate::json::parse(&bytes) {
+            let value = match crate::json::parse_charged(&bytes) {
                 Ok(v) => v,
                 Err(e) => {
                     ctx.add(701, &name, Some(e.pos), None, vec![("module", t(key.clone())), ("text", p("Kit.NotJson")), ("found", p(e.what)), ("detail", t(e.detail))]);
@@ -188,10 +188,11 @@ const MAX_INTERFACE: u64 = 4 << 20;
 fn interface_permissions(ctx: &mut Ctx, id: &str) {
     let name = format!("code/{id}.lumi");
     let Some(index) = ctx.m.items.iter().position(|i| i.kind == EntryKind::File && i.name == name) else { return };
-    let Ok(bytes) = ctx.m.read(index, MAX_INTERFACE) else { return };
+    let Ok(bytes) = ctx.m.get(index, MAX_INTERFACE) else { return };
+    let mut seen: std::collections::HashSet<String> = ctx.facts.touches.export_permissions.iter().cloned().collect();
     for (export, permission) in crate::names::interface_permissions(&String::from_utf8_lossy(&bytes)) {
         let row = format!("{export}{SEP}{permission}");
-        if !ctx.facts.touches.export_permissions.contains(&row) {
+        if seen.insert(row.clone()) {
             ctx.facts.touches.export_permissions.push(row);
         }
     }
@@ -209,15 +210,15 @@ fn given_schemas(ctx: &mut Ctx, id: &str) {
             ctx.add(700, &name, None, None, vec![("why", p("Kit.SchemaPlace")), ("entry", t(name.clone()))]);
             continue;
         };
-        let bytes = match ctx.m.read(index, MAX_SCHEMA) {
+        let bytes = match ctx.m.get(index, MAX_SCHEMA) {
             Ok(b) => b,
             Err(crate::source::ReadError::OverLimit) => {
                 ctx.add(700, &name, None, None, vec![("why", p("Kit.SchemaUnread")), ("entry", t(name.clone())), ("found", p("Json.TooLarge")), ("detail", t(""))]);
                 continue;
             }
-            Err(_) => continue, // L106 already
+            Err(_) => continue, // L105, L106 or L808
         };
-        let value = match crate::json::parse(&bytes) {
+        let value = match crate::json::parse_charged(&bytes) {
             Ok(v) => v,
             Err(e) => {
                 ctx.add(700, &name, Some(e.pos), None, vec![("why", p("Kit.SchemaUnread")), ("entry", t(name.clone())), ("found", p(e.what)), ("detail", t(e.detail))]);

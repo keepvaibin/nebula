@@ -9,6 +9,7 @@
 #include "galaxy/mods.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,9 +38,12 @@ struct ModConsent {
     std::vector<PermissionFacts> permissions;  // in the manifest's order, `native` first when declared
 };
 
-// 16 lowercase hex digits: FNV-1a 64 over the name, a 0 byte, then each host lowercased (A-Z), sorted in byte order,
-// each followed by a 0 byte (consent 1.2). `why` is not in it.
-[[nodiscard]] std::string permission_digest(const galaxy::luma::Permission& permission);
+// What an answer was given for: 64 lowercase hex digits, the SHA-256 over the name, each host lowercased (A-Z) and sorted in
+// byte order, and each certificate file by its name and its content's hash (`roots`: ModInfo::root_hashes). `why` is not in it.
+[[nodiscard]] std::string permission_digest(const galaxy::luma::Permission& permission, const std::map<std::string, std::string>& roots = {});
+// The digest as Nebula stored it before v2 (16 digits, FNV-1a 64, without the certificates' contents): only to find that a
+// stored answer stands for the same declaration; it is then stored again as permission_digest.
+[[nodiscard]] std::string old_permission_digest(const galaxy::luma::Permission& permission);
 
 // The mod's code and declared permissions with their answers.
 [[nodiscard]] ModConsent consent_facts(const ModInfo& mod);

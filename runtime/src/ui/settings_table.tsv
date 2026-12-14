@@ -1,105 +1,119 @@
-# Every setting Nebula reads, and where it is offered. tools/settings_table.py --check compares this table with the
-# engine's readers (render_config.cpp, runtime_settings.cpp, input_bindings.cpp), the Android app (platform/android/app)
-# and the game's own menu (runtime/src/ui), the settings app on every platform, and exits 1 on any difference.
+# Every setting of Nebula, made from runtime/include/galaxy/ui/settings_keys.inc by
+#     galaxy_settings_transaction_tests --table runtime/src/ui/settings_table.tsv
+# Do not edit it by hand: the test refuses a table that is not its own, and so does tools/settings_table.py --check.
 #
 # key       the key in its file; tune.*.<name> is one per control scheme, bind.*.* every binding
-# file      config (config.ini), runtime (runtime_settings.ini), android (the Android app's "controls" preferences)
-# field     the C++ member that holds it (RenderConfig, RuntimeSettings, RuntimeAudioSettings, SchemeTuning); - none
-# type      bool, int, float, enum, set, text, state (written by the game for itself, never offered)
-# values    bool 0|1; enum the file's names, the n-th name stored as n; set the allowed numbers; int and float lo..hi/step
-# default   the engine's default when the key is absent (apple= on Apple's systems; scheme: per control scheme)
-# page      the page it is shown on: Display, Graphics, Audio, Controls, General, Performance, System; - not offered
-# android game macos
-#           y offered; n missing (an open defect); s shown as a status only; - not on that platform or not a setting
-# capability when an app offers it (an app hides it, never shows a choice the device cannot run)
-# label     the English name (the game's menu shows it in capitals)
-key	file	field	type	values	default	page	android	game	macos	capability	label
-display_mode	config	display_mode	enum	windowed|borderless|fullscreen	1	Display	-	y	y	desktop; fullscreen (2) is read but opens borderless	Display mode
-monitor	config	monitor	text	-	-	Display	-	y	y	desktop, more than one display	Monitor
-window_width	config	window_width	int	1..2147483647	854	Display	-	y	y	desktop, windowed	Resolution
-window_height	config	window_height	int	1..2147483647	480	Display	-	y	y	desktop, windowed	Resolution
-aspect	config	aspect_mode	enum	auto|4:3|3:2|16:10|16:9|21:9|32:9|48:9	0	Display	-	y	y	-	Aspect ratio
-vsync_interval	config	vsync_interval	int	0..2	0;apple=1	Display	-	y	y	apps offer 0 and 1	Vertical sync
-hdr	config	hdr	bool	0|1	0	Display	-	y	y	the display reports HDR	HDR
-paper_white	config	paper_white	int	80..500/10	200	Display	-	y	y	HDR on	Paper white
-hdr_peak	config	hdr_peak	int	0..10000	0	Display	-	y	-	HDR on (HDR calibration); 0 the display's report	Peak brightness
-hdr_black	config	hdr_black	int	0..127	0	Display	-	y	-	HDR on (HDR calibration)	Black level
-ten_bit_output	config	ten_bit_output	bool	0|1	0	Display	-	y	-	Direct3D 12 and Vulkan; an SDR picture (Metal's is 10 bits always)	10-bit output
-hud_output_resolution	config	hud_output_resolution	bool	0|1	0	Display	-	y	y	-	HUD at display resolution
-hud_internal_resolution	config	hud_internal_resolution	bool	0|1	0	Display	-	y	-	-	HUD at internal resolution
-gpu	config	gpu	text	-	-	System	-	y	-	more than one GPU; applies at the next start	Graphics card
-renderer	config	renderer	enum	auto|d3d12|d3d11|vulkan	0	System	-	y	-	Windows and Linux: the renderers the GPU runs; applies at the next start	Renderer
-upscaler	config	upscaler	enum	bilinear|fsr|fsr3|dlss|xess|sgsr2|metalfx	0	Graphics	-	y	y	D3D12 0-4 (DLSS on NVIDIA RTX), Vulkan 0-5, Metal 0,1,5,6	Upscaling
-internal_height	config	internal_height	set	0|144|240|360|480|720|1080|1440|2160	0	Graphics	-	y	y	upscaling off	Internal resolution
-dynamic_resolution	config	dynamic_resolution	bool	0|1	0	Graphics	-	y	-	the renderer offers it (dynamic_resolution_offered), upscaling off	Dynamic resolution
-temporal_quality	config	temporal_quality	enum	native|quality|balanced|performance|ultra_performance|ultra_quality	1	Graphics	-	y	y	a temporal upscaler; DLSS has no ultra_quality	Upscaler quality
-spatial_quality	config	spatial_quality	enum	manual|quality|balanced|performance|ultra_performance|ultra_quality	0	Graphics	-	y	y	FSR 1	Upscaler quality
-sharpness	config	sharpness	int	0..100/10	0	Graphics	-	y	y	-	Sharpening (0-100)
-aa	config	aa_mode	enum	off|smaa|auto|fxaa	0	Graphics	-	y	y	no temporal upscaler	Anti-aliasing
-smaa_quality	config	smaa_quality	enum	low|medium|high|ultra	2	Graphics	-	y	y	aa smaa or auto	Anti-aliasing quality
-msaa_samples	config	msaa_samples	set	1|2|4|8	1	Graphics	-	y	y	no temporal upscaler	MSAA
-frame_generation	config	frame_generation	int	0..5	0	Graphics	-	y	y	1 DLSS on NVIDIA RTX, 2 FSR on a display of 119 Hz or more	Interpolation
-max_fps	config	max_fps	float	0;1..;unlimited	60	Graphics	-	y	y	0 the display's rate, unlimited no cap (VSync off); without interpolation 30 or 60	Frame rate limit
-anisotropic_filtering	config	anisotropic_filtering	set	1|2|4|8|16	1	Graphics	-	y	y	-	Texture filtering
-curved_surfaces	config	curved_surfaces	bool	0|1	1	Graphics	-	y	y	the renderer offers it (curved_surfaces_offered)	Curved surfaces
-per_pixel_lighting	config	per_pixel_lighting	bool	0|1	0	Graphics	-	y	y	one Lighting choice with enhanced_lighting	Lighting
-enhanced_lighting	config	enhanced_lighting	bool	0|1	0	Graphics	-	y	y	one Lighting choice with per_pixel_lighting	Lighting
-ambient_occlusion	config	ambient_occlusion	bool	0|1	0	Graphics	-	y	y	one choice with ambient_occlusion_ssao	Ambient occlusion
-ambient_occlusion_ssao	config	ambient_occlusion_ssao	bool	0|1	0	Graphics	-	y	y	one choice with ambient_occlusion	Ambient occlusion
-ray_tracing_enabled	config	ray_tracing_enabled	bool	0|1	0	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan; Off of the preset	Ray tracing preset
-ray_tracing_quality	config	ray_tracing_quality	enum	low|medium|high|ultra	2	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan; Low to Ultra of the preset (rt_walk.h rt_parts_of_quality): a name or a number	Ray tracing preset
-ray_tracing_custom	config	ray_tracing_custom	bool	0|1	0	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan; Custom of the preset, set by a part row: the six levels below run (rt_walk.h rt_parts_of_levels)	Ray tracing preset
-ray_tracing_sun	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Sun shadows
-ray_tracing_lights	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Local lights
-ray_tracing_gi	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Global illumination
-ray_tracing_reflections	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Reflections
-ray_tracing_clear	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Water, glass and crystals
-ray_tracing_volume	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Fog and light beams
-ray_tracing_denoiser	config	ray_tracing_denoiser	enum	auto|dlss|built-in|nrd	0	Graphics	-	y	-	ray tracing on (Direct3D 12 and Vulkan); DLSS offered where DLSS Ray Reconstruction is installed and supported (streamline::dlss_rr_supported), NRD where the build holds it; a name or a number	Denoiser
-ray_tracing_landing_shadow	config	ray_tracing_landing_shadow	enum	off|airborne|classic	1	Graphics	-	y	-	ray tracing on (Direct3D 12 and Vulkan); the tracer's mark under the player (core/rt_glue.cpp): off, only in the air, or always; a name or a number	Landing shadow
-ray_tracing_reconstruction	config	ray_tracing_denoiser	enum	auto|on|off	0	-	-	-	-	read from a config.ini written before ray_tracing_denoiser: 0 auto, 1 DLSS Ray Reconstruction, 2 the built-in filters	-
-bloom	config	bloom	int	0..200/10	100	Graphics	-	y	y	-	Bloom
-texture_packs	config	texture_packs	bool	0|1	1	Graphics	-	y	y	one choice with texture_pack_preload	Texture packs
-texture_pack_preload	config	texture_pack_preload	bool	0|1	0	Graphics	-	y	y	one choice with texture_packs	Texture packs
-texture_dump	config	texture_dump	bool	0|1	0	Graphics	-	y	y	-	Dump textures
-texture_pack_budget_mb	config	texture_pack_budget_mb	int	64..65536	2048	-	-	-	-	-	-
-texture_lod_bias	config	texture_lod_bias	int	0..8	0	-	-	-	-	read by every renderer (Metal before macOS 26 and iOS 26: by the programs, the settings part only)	-
-wide_scene	config	wide_scene	bool	0|1	1	-	-	-	-	-	-
-post_process	config	post_process	bool	0|1	1	-	-	s	-	-	-
-input_mode	runtime	input_mode	enum	auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion	auto	Controls	-	y	y	real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android	Input
-co_star	runtime	co_star	bool	0|1	0	Controls	-	y	-	Windows' host (the others run no second player yet)	Co-Star
-audio_master_gain	runtime	master	float	0..2/0.05	1	Audio	-	y	y	the engine accepts up to 4 in a file	Master
-audio_music_gain	runtime	music	float	0..2/0.05	1	Audio	-	y	y	-	Music
-audio_sfx_gain	runtime	sfx	float	0..2/0.05	1	Audio	-	y	y	-	Sound effects
-audio_voice_gain	runtime	voice	float	0..2/0.05	1	Audio	-	y	y	-	Voices
-audio_ambience_gain	runtime	ambience	float	0..2/0.05	1	Audio	-	y	y	-	Ambience
-audio_cutscene_gain	runtime	cutscene	float	0..2/0.05	1	Audio	-	y	y	-	Cutscenes
-audio_wiimote_speaker_gain	runtime	wiimote_speaker	float	0..2/0.05	0	Audio	-	y	y	-	Wiimote sounds
-audio_speakers	runtime	speakers	enum	auto|mono|stereo|encoded|3.1|5.1|7.1	auto	Audio	-	y	y	the layouts the device has speakers for	Speakers
-audio_sound_output	runtime	-	enum	mono|stereo|surround	-	-	-	-	-	read into audio_speakers (mono, encoded, auto), never written	-
-text_speed	runtime	text_speed	int	1..4	1	General	-	y	y	-	Text speed
-language	runtime	language	enum	auto|english|german|french|spanish|italian|dutch|japanese	auto	General	-	y	y	languages the game's data holds	Language
-button_icons	runtime	button_icons	enum	auto|game|xbox|nintendo|playstation|keyboard	auto	General	-	y	y	-	Button icons
-menu_text_size	runtime	menu_text_size	int	0..200	0	General	-	y	y	0 automatic, else 70..200	Menu text size
-focus_loss	runtime	focus_loss	enum	keep|pause|mute	keep	General	-	y	y	desktop	On losing focus
-show_fps	runtime	show_fps	enum	off|fps|fps_frame_time	off	General	-	y	y	-	Show FPS
-discord_status	runtime	discord_status	bool	0|1	1	General	-	y	y	desktop	Discord status
-controls_version	runtime	-	state	-	-	-	-	-	-	-	-
-tune.*.stick_deadzone	runtime	stick_deadzone	float	0..0.9	scheme	Controls	-	y	y	-	Stick deadzone %
-tune.*.pointer_deadzone	runtime	pointer_deadzone	float	0..0.9	scheme	Controls	-	y	y	-	Pointer stick deadzone %
-tune.*.pointer_speed	runtime	pointer_speed	float	0.1..10	scheme	Controls	-	y	y	-	Pointer speed
-tune.*.invert_pointer_y	runtime	invert_pointer_y	bool	0|1	scheme	Controls	-	y	y	-	Invert pointer Y
-tune.*.gyro_pointer	runtime	gyro_pointer	bool	0|1	scheme	Controls	-	y	y	the pad has a gyroscope	Gyro pointer (right stick: camera)
-tune.*.gyro_sensitivity	runtime	gyro_sensitivity	float	0.2..5	scheme	Controls	-	y	y	the pad has a gyroscope	Gyro sensitivity
-tune.*.touch_pointer	runtime	touch_pointer	bool	0|1	scheme	Controls	-	y	y	the pad has a touchpad	Touchpad pointer
-tune.*.touch_sensitivity	runtime	touch_sensitivity	float	0.2..5	scheme	Controls	-	y	y	the pad has a touchpad	Touchpad sensitivity
-tune.*.pointer_hide_seconds	runtime	pointer_hide_seconds	float	0..60	scheme	Controls	-	y	y	-	Hide idle pointer (s)
-tune.*.pointer_hide_radius	runtime	pointer_hide_radius	float	0..0.5	scheme	-	-	-	-	-	-
-tune.*.shake_sensitivity	runtime	shake_sensitivity	int	1..5	scheme	Controls	-	y	y	-	Shake sensitivity
-tune.*.motion	runtime	motion_shake	enum	off|remote|nunchuk	scheme	Controls	-	y	y	the pad has motion sensors	Motion
-tune.*.vibration	runtime	vibration	bool	0|1	scheme	Controls	-	y	y	the pad vibrates	Vibration
-tune.*.rumble	runtime	rumble	int	0..100	scheme	Controls	-	y	y	the pad vibrates	Vibration strength
-bind.*.*	runtime	-	text	-	scheme	Controls	-	y	y	-	Bound to
-opacity	android	-	float	0.2..1	0.6	Controls	-	y	-	Android	On-screen controls opacity
-haptics	android	-	bool	0|1	1	Controls	-	y	-	Android	On-screen controls vibration
-
+# file      config (config.ini), runtime (runtime_settings.ini), touch (the phone's on-screen controls), update (the
+#           update check's file)
+# field     the member that holds it; for an old key, the key it is read into now
+# type      bool, int, float, enum, set, text, state (written by the game for itself), old (a key of 2.0.0)
+# values    what the menu offers: names, the allowed numbers, or lo..hi/step (0; first: 0 is automatic)
+# default   the value without a line in the file; scheme: each control scheme has its own
+# page row  where it is changed; the settings of one row are one change
+# scope     when a change takes effect: now; confirm, kept when the player says so; rebuild, the device is made again;
+#           next start; restart, offered by the menu
+# android game macos    y offered, n missing, s shown only, - not there
+# capability            when it is offered, or what an old key loads as
+key	file	field	type	values	default	page	row	scope	android	game	macos	capability	label
+display_mode	config	render.display_mode	enum	windowed|borderless	1	Display	DisplayMode	confirm	-	y	y	desktop; fullscreen (2) is read and opens borderless	Display mode
+monitor	config	render.monitor	text	-	-	Display	Monitor	confirm	-	y	y	desktop, more than one display	Monitor
+window_width	config	render.window_width	int	1..2147483647	854	Display	Resolution	confirm	-	y	y	desktop, windowed	Resolution
+window_height	config	render.window_height	int	1..2147483647	480	Display	Resolution	confirm	-	y	y	desktop, windowed	Resolution
+aspect	config	render.aspect_mode	enum	auto|4:3|3:2|16:10|16:9|21:9|32:9|48:9	auto	Display	Aspect	now	-	y	y	-	Aspect ratio
+present_mode	config	render.chosen.present_mode	enum	vsync|half|fast|immediate	immediate	Display	PresentMode	now	-	y	y	vsync on Apple's systems by default; immediate where the display's surface can show a picture before its refresh, fast where the renderer says so	Vertical sync
+hdr	config	render.hdr	bool	0|1	0	Display	Hdr	now	-	y	y	the display reports HDR	HDR
+paper_white	config	render.paper_white	int	80..500/10	200	Display	PaperWhite	now	-	y	y	HDR on	Paper white
+hdr_peak	config	render.hdr_peak	int	0;100..10000	0	Display	HdrPeak	now	-	y	-	HDR on (HDR calibration); 0 the display's report	Peak brightness
+hdr_black	config	render.hdr_black	int	0..127	0	Display	HdrBlack	now	-	y	-	HDR on (HDR calibration)	Black level
+ten_bit_output	config	render.ten_bit_output	bool	0|1	0	Display	TenBitOutput	now	-	y	-	Direct3D 12 and Vulkan; an SDR picture (Metal's is 10 bits always)	10-bit output
+look	config	render.chosen.look	enum	original|enhanced|ray_traced	original	Graphics	Look	now	-	y	y	enhanced with Direct3D 12, Vulkan and Metal; ray_traced where the device can trace (Direct3D 12 and Vulkan)	Look
+render_scale	config	render.chosen.render_scale	int	25..200	100	Graphics	RenderScale	now	-	y	y	above 100 without an upscaler only	Render scale
+internal_height	config	render.internal_height	set	0|144|240|360|480|720|1080|1440|2160	0	Graphics	RenderScale	now	-	y	y	upscaling off: an exact height the first start measured or 2.0.0 saved, until the row is changed; else what 2.0.0 reads as this scale	Render scale
+upscaler	config	render.chosen.upscaler	enum	auto|off|dlss|fsr3|xess|metalfx|sgsr2|fsr	off	Graphics	Upscaler	now	-	y	y	what the renderer and the device run; DLSS on NVIDIA RTX, MetalFX on Apple's systems, SGSR 2 with Vulkan and Metal and never ray traced	Upscaling
+sharpness	config	render.sharpness	int	0..100/10	0	Graphics	Sharpness	now	-	y	y	-	Sharpening (0-100)
+dynamic_resolution	config	render.dynamic_resolution	bool	0|1	0	Graphics	DynamicResolution	now	-	y	-	the renderer offers it (dynamic_resolution_offered), upscaling off; the render scale is its upper limit	Dynamic resolution
+frame_generation	config	render.chosen.frame_generation	enum	off|dlss|fsr	0	Graphics	Interpolation	rebuild	-	y	y	dlss on NVIDIA RTX with DLSS, fsr with FSR 3 or XeSS on a display of 119 Hz or more	Interpolation
+max_fps	config	render.max_fps	float	0;1..;unlimited	60	Graphics	FrameRate	now	-	y	y	0 the display's rate, unlimited no cap (VSync off); without interpolation 30 or 60	Frame rate limit
+reflex	config	render.chosen.reflex	enum	off|on|boost	off	Graphics	Reflex	rebuild	-	y	-	NVIDIA, where the renderer offers it; on while DLSS frame generation runs	Reflex
+aa	config	render.aa_mode	enum	off|smaa|auto	0	Graphics	AntiAliasing	now	-	y	y	no temporal upscaler	Anti-aliasing
+smaa_quality	config	render.smaa_quality	enum	low|medium|high|ultra	2	Graphics	SmaaQuality	now	-	y	y	aa smaa or auto	Anti-aliasing quality
+msaa_samples	config	render.msaa_samples	set	1|2|4|8	1	Graphics	Msaa	now	-	y	y	the original look, no temporal upscaler	MSAA
+anisotropic_filtering	config	render.anisotropic_filtering	set	1|2|4|8|16	1	Graphics	Anisotropy	now	-	y	y	-	Texture filtering
+curved_surfaces	config	render.curved_surfaces	bool	0|1	1	Graphics	CurvedSurfaces	now	-	y	y	the renderer offers it (curved_surfaces_offered)	Curved surfaces
+ambient_occlusion	config	render.ambient_occlusion	bool	0|1	0	Graphics	AmbientOcclusion	now	-	y	y	not ray traced; one choice with ambient_occlusion_ssao	Ambient occlusion
+ambient_occlusion_ssao	config	render.ambient_occlusion_ssao	bool	0|1	0	Graphics	AmbientOcclusion	now	-	y	y	not ray traced; one choice with ambient_occlusion	Ambient occlusion
+rt_preset	config	render.chosen.rt_preset	enum	low|medium|high|ultra	high	Graphics	RtPreset	now	-	y	n	look ray_traced	Ray tracing preset
+rt_denoiser	config	render.chosen.rt_denoiser	enum	auto|ray_reconstruction|built_in	auto	Graphics	RtDenoiser	rebuild	-	y	-	look ray_traced; ray_reconstruction with DLSS on NVIDIA RTX where its files are installed	Denoiser
+ray_tracing_landing_shadow	config	render.ray_tracing_landing_shadow	enum	off|airborne|classic	airborne	Graphics	RtLandingShadow	now	-	y	-	look ray_traced; the tracer's mark under the player: off, only in the air, or always	Landing shadow
+bloom	config	render.bloom	int	0..200/10	100	Graphics	Bloom	now	-	y	y	-	Bloom
+texture_packs	config	render.texture_packs	bool	0|1	1	Graphics	TexturePacks	now	-	y	y	one choice with texture_pack_preload	Texture packs
+texture_pack_preload	config	render.texture_pack_preload	bool	0|1	0	Graphics	TexturePacks	now	-	y	y	one choice with texture_packs	Texture packs
+texture_dump	config	render.texture_dump	bool	0|1	0	Graphics	TextureDump	now	-	y	y	-	Dump textures
+texture_pack_budget_mb	config	render.texture_pack_budget_mb	int	64..65536/64	2048	-	-	now	-	-	-	-	-
+texture_lod_bias	config	render.texture_lod_bias	int	0..8	0	-	-	now	-	-	-	read by every renderer (Metal before macOS 26 and iOS 26: by the programs, the settings part only)	-
+wide_scene	config	render.wide_scene	bool	0|1	1	-	-	now	-	-	-	-	-
+post_process	config	render.post_process	bool	0|1	1	-	-	now	-	s	-	-	-
+output_lines	config	output_lines	int	0..65535	0	-	-	now	-	-	-	written by the game: the output's lines when it saved, which internal_height above is worked out from	-
+gpu	config	start.gpu	text	-	-	System	Gpu	next start	-	y	-	more than one GPU; applies at the next start	Graphics card
+renderer	config	start.renderer	enum	auto|d3d12|d3d11|vulkan	auto	System	Renderer	next start	-	y	-	Windows and Linux: the renderers the GPU runs; applies at the next start	Renderer
+vsync_interval	config	present_mode	old	0|1|2	-	-	-	-	-	-	-	present_mode immediate, vsync, half	-
+ray_tracing_enabled	config	look	old	0|1	-	-	-	-	-	-	-	look ray_traced	-
+enhanced_lighting	config	look	old	0|1	-	-	-	-	-	-	-	look enhanced	-
+per_pixel_lighting	config	look	old	0|1	-	-	-	-	-	-	-	look enhanced	-
+temporal_quality	config	render_scale	old	native|quality|balanced|performance|ultra_performance|ultra_quality	-	-	-	-	-	-	-	render_scale 100, 67, 58, 50, 33, 77 with a temporal upscaler	-
+spatial_quality	config	render_scale	old	manual|quality|balanced|performance|ultra_performance|ultra_quality	-	-	-	-	-	-	-	render_scale 100, 67, 58, 50, 33, 77 with FSR 1	-
+ray_tracing_quality	config	rt_preset	old	low|medium|high|ultra	-	-	-	-	-	-	-	rt_preset	-
+ray_tracing_custom	config	rt_preset	old	0|1	-	-	-	-	-	-	-	the rt_preset nearest to the six levels below	-
+ray_tracing_sun	config	rt_preset	old	off|low|medium|high|ultra	-	-	-	-	-	-	-	with ray_tracing_custom	-
+ray_tracing_lights	config	rt_preset	old	off|low|medium|high|ultra	-	-	-	-	-	-	-	with ray_tracing_custom	-
+ray_tracing_gi	config	rt_preset	old	off|low|medium|high|ultra	-	-	-	-	-	-	-	with ray_tracing_custom	-
+ray_tracing_reflections	config	rt_preset	old	off|low|medium|high|ultra	-	-	-	-	-	-	-	with ray_tracing_custom	-
+ray_tracing_clear	config	rt_preset	old	off|low|medium|high|ultra	-	-	-	-	-	-	-	with ray_tracing_custom	-
+ray_tracing_volume	config	rt_preset	old	off|low|medium|high|ultra	-	-	-	-	-	-	-	with ray_tracing_custom	-
+ray_tracing_denoiser	config	rt_denoiser	old	auto|dlss|built-in	-	-	-	-	-	-	-	rt_denoiser auto, ray_reconstruction, built_in; the removed fourth one loads as auto	-
+ray_tracing_reconstruction	config	rt_denoiser	old	auto|on|off	-	-	-	-	-	-	-	rt_denoiser, from before ray_tracing_denoiser	-
+hud_output_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always drawn at the output's size	-
+hud_internal_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always drawn at the output's size	-
+input_mode	runtime	input_mode	enum	auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion	auto	Controls	InputMode	now	-	y	y	real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android	Input
+co_star	runtime	co_star	bool	0|1	0	Controls	CoStar	now	-	y	-	Windows' host (the others run no second player yet)	Co-Star
+audio_master_gain	runtime	audio.master	float	0..2/0.0500000007	1	Audio	AudioMaster	now	-	y	y	the engine accepts up to 4 in a file	Master
+audio_music_gain	runtime	audio.music	float	0..2/0.0500000007	1	Audio	AudioMusic	now	-	y	y	-	Music
+audio_sfx_gain	runtime	audio.sfx	float	0..2/0.0500000007	1	Audio	AudioSfx	now	-	y	y	-	Sound effects
+audio_voice_gain	runtime	audio.voice	float	0..2/0.0500000007	1	Audio	AudioVoice	now	-	y	y	-	Voices
+audio_ambience_gain	runtime	audio.ambience	float	0..2/0.0500000007	1	Audio	AudioAmbience	now	-	y	y	-	Ambience
+audio_cutscene_gain	runtime	audio.cutscene	float	0..2/0.0500000007	1	Audio	AudioCutscene	now	-	y	y	-	Cutscenes
+audio_wiimote_speaker_gain	runtime	audio.wiimote_speaker	float	0..2/0.0500000007	0	Audio	AudioWiimoteSpeaker	now	-	y	y	-	Wiimote sounds
+audio_speakers	runtime	audio.speakers	enum	auto|mono|stereo|encoded|3.1|5.1|7.1	auto	Audio	AudioSpeakers	now	-	y	y	the layouts the device has speakers for	Speakers
+audio_profile	runtime	audio.profile	enum	authored|native	authored	Audio	AudioProfile	now	-	y	y	-	Sound
+audio_space	runtime	audio.space	enum	auto|observatory|underwater|cave|open_space	auto	Audio	AudioSpace	now	-	y	y	with audio_profile native	Reverb
+audio_headphones	runtime	audio.headphones	bool	0|1	0	Audio	AudioHeadphones	now	-	y	y	with audio_profile native, on two channels	Headphones
+audio_sound_output	runtime	audio_speakers	old	mono|stereo|surround	-	-	-	-	-	-	-	audio_speakers mono, auto, encoded; from before audio_speakers, never written	-
+text_speed	runtime	text_speed	int	1..4	1	General	TextSpeed	now	-	y	y	-	Text speed
+language	runtime	language	enum	auto|english_us|english_uk|german|french_france|french_canada|spanish_spain|spanish_latin_america|italian|dutch|portuguese|japanese|korean|simp_chinese|trad_chinese|english|french|spanish	auto	General	Language	restart	-	y	y	Nebula's 14 languages with any disc; english, french and spanish alone are the system region's	Language
+story_language	runtime	story_language	enum	auto|<a language of the game's data>	auto	General	StoryLanguage	restart	-	y	n	the languages the game's data holds; auto the one that fits language	Story language
+button_icons	runtime	button_icons	enum	auto|game|xbox|nintendo|playstation|keyboard	auto	General	ButtonIcons	now	-	y	y	-	Button icons
+menu_text_size	runtime	menu_text_size	int	0;70..200/10	0	General	MenuTextSize	now	-	y	y	0 automatic, else 70..200	Menu text size
+focus_loss	runtime	focus_loss	enum	keep|pause|mute	keep	General	FocusLoss	now	-	y	y	desktop	On losing focus
+show_fps	runtime	show_fps	enum	off|fps|fps_frame_time	off	General	ShowFps	now	-	y	y	-	Show FPS
+discord_status	runtime	discord_status	bool	0|1	0	General	DiscordStatus	now	-	y	y	desktop	Discord status
+capture_while_hidden	runtime	capture_while_hidden	bool	0|1	0	System	CaptureWhileHidden	now	-	y	-	a mod may read the picture or the microphone while the window is minimised	Capture while hidden
+controls_version	runtime	-	state	-	-	-	-	-	-	-	-	the layout of the default bindings when the file was saved	-
+tune.*.stick_deadzone	runtime	stick_deadzone	float	0..0.5/0.0199999996	scheme	Controls	StickDeadzone	now	-	y	y	a controller	Stick deadzone %
+tune.*.pointer_deadzone	runtime	pointer_deadzone	float	0..0.5/0.0199999996	scheme	Controls	PointerDeadzone	now	-	y	y	a controller	Pointer stick deadzone %
+tune.*.pointer_speed	runtime	pointer_speed	float	0.200000003..6/0.200000003	scheme	Controls	PointerSpeed	now	-	y	y	-	Pointer speed
+tune.*.invert_pointer_y	runtime	invert_pointer_y	bool	0|1	scheme	Controls	InvertPointerY	now	-	y	y	-	Invert pointer Y
+tune.*.gyro_pointer	runtime	gyro_pointer	bool	0|1	scheme	Controls	Pointer	now	-	y	y	the pad has a gyroscope; one choice with touch_pointer	Gyro pointer (right stick: camera)
+tune.*.gyro_sensitivity	runtime	gyro_sensitivity	float	0.200000003..5/0.100000001	scheme	Controls	GyroSensitivity	now	-	y	y	the pad has a gyroscope	Gyro sensitivity
+tune.*.touch_pointer	runtime	touch_pointer	bool	0|1	scheme	Controls	Pointer	now	-	y	y	the pad has a touchpad; one choice with gyro_pointer	Touchpad pointer
+tune.*.touch_sensitivity	runtime	touch_sensitivity	float	0.200000003..5/0.100000001	scheme	Controls	TouchSensitivity	now	-	y	y	the pad has a touchpad	Touchpad sensitivity
+tune.*.pointer_hide_seconds	runtime	pointer_hide_seconds	float	0..30/1	scheme	Controls	PointerHide	now	-	y	y	a controller	Hide idle pointer (s)
+tune.*.pointer_hide_radius	runtime	pointer_hide_radius	float	0..0.5/0.00999999978	scheme	-	-	now	-	-	-	a controller	-
+tune.*.motion	runtime	motion_shake	enum	off|remote|nunchuk	scheme	Controls	MotionShake	now	-	y	y	the pad has motion sensors	Motion
+tune.*.shake_sensitivity	runtime	shake_sensitivity	int	1..5	scheme	Controls	ShakeSensitivity	now	-	y	y	the pad has motion sensors	Shake sensitivity
+tune.*.vibration	runtime	vibration	bool	0|1	scheme	Controls	Vibration	now	-	y	y	the pad vibrates	Vibration
+tune.*.rumble	runtime	rumble	int	10..100/10	scheme	Controls	VibrationStrength	now	-	y	y	the pad vibrates	Vibration strength
+bind.*.*	runtime	-	text	-	-	Controls	-	-	-	y	y	one line for each input of each scheme, and for each mod action the player changed	Bound to
+size	touch	size	int	0;40..200/10	0	Controls	TouchSize	now	-	y	-	Android; 0 automatic	On-screen controls size
+opacity	touch	opacity	int	20..100/10	60	Controls	TouchOpacity	now	-	y	-	Android	On-screen controls opacity
+haptics	touch	vibration	bool	0|1	1	Controls	TouchVibration	now	-	y	-	Android	On-screen controls vibration
+enabled	update	check_at_start	bool	0|1	1	System	CheckAtStart	now	-	y	-	a release build	Check at start

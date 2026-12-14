@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "6402-not-now",
-  "about": "The same, NOT NOW (the focus as it opens): code no, the permission not asked, the mod off; the page does not ask again in this run",
+  "about": "The same, NOT NOW: code no, the permission not asked, the mod off; the page does not ask again in this run",
   "proves": [
     "consent.notnow"
   ],
@@ -14,12 +14,20 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 180,
-      "key": "space"
+      "wait": {
+        "screen": "consent"
+      }
+    },
+    {
+      "press": "S.NOT_NOW"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 360,
