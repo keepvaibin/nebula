@@ -6,6 +6,7 @@
 #include "galaxy/render_api.h"
 #include "sdl_host.h"
 #include "co_star_mouse_sdl.h"
+#include "rumble_level_sdl.h"
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/input/co_star.h"
@@ -196,9 +197,9 @@ controls::LookSample look_sample(const sdl::InputState& state, std::uint64_t rea
 }
 
 std::uint32_t g_rumble_pad = 0;  // the gamepad the player used last (SDL id; 0: none)
-float g_rumble_strength = 1.0f;   // its vibration strength (the controls' percent as 0..1)
+std::uint8_t g_rumble_percent = 100;  // its vibration strength, a percent (rumble.h; rumble_level_sdl.h)
 std::uint32_t g_co_star_pad = 0;  // player 2's gamepad in co-star mode (SDL id; 0: none)
-float g_co_star_strength = 0.0f;
+std::uint8_t g_co_star_percent = 0;
 
 // The target a finger at window pixels x, y lands on, the closest of them.
 bool touch_target_under(const sdl::InputState& state, float x, float y, TouchTarget& out) {
@@ -651,12 +652,12 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     if (result.rumble.device.has_value() && result.rumble.device->slot < sdl::kMaxPads) {
         g_rumble_pad = state.pad_ids[result.rumble.device->slot];
         // A percent (rumble.h: 10..100, 0 with vibration off), not a byte: full strength runs the motor at full.
-        g_rumble_strength = static_cast<float>(result.rumble.strength) / 100.0f;
+        g_rumble_percent = result.rumble.strength;
     }
     // Player 2 (co-star mode): its own gamepad at its own strength (co_star.h).
     const galaxy::host::CoStarRumble co_star = galaxy::host::co_star_rumble();
     g_co_star_pad = co_star.on && co_star.device.slot < sdl::kMaxPads ? state.pad_ids[co_star.device.slot] : 0u;
-    g_co_star_strength = static_cast<float>(co_star.strength) / 100.0f;
+    g_co_star_percent = co_star.strength;
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
     // The finger points: it moved the pointer last, or nothing else can point (no controller, no Wii Remote, the keys
     // not pointing), so a touch-only device never shows "move the pointer" before the first finger on the picture or
@@ -675,11 +676,11 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
 
 void native_game_rumble(std::uint8_t strength, std::int32_t) noexcept {
     if (g_rumble_pad != 0) {
-        sdl::rumble(g_rumble_pad, (static_cast<float>(strength) / 255.0f) * g_rumble_strength);
+        sdl::rumble(g_rumble_pad, sdl::motor_level(strength, g_rumble_percent));
     }
     // Player 2's at the same moment: the game's second channel (native_game_co_star_rumble), 0 with nobody playing it.
     const std::uint8_t second = galaxy::host::co_star_rumble().level;
-    sdl::rumble_second(g_co_star_pad, (static_cast<float>(second) / 255.0f) * g_co_star_strength);
+    sdl::rumble_second(g_co_star_pad, sdl::motor_level(second, g_co_star_percent));
 }
 
 GamePaths locate_game(const std::filesystem::path& input) {

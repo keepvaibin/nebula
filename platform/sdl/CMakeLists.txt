@@ -383,7 +383,11 @@ if(COMMAND galaxy_test)
     galaxy_test(galaxy_crash_log_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/crash_log_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/crash_log.cpp")
     # 1P gamepad + 2P mouse (co_star_mouse_sdl.h): a mouse's pointer and buttons are player 2's, a finger stays player 1's.
     galaxy_test(galaxy_co_star_mouse_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/co_star_mouse_sdl_tests.cpp")
-    target_compile_options(galaxy_co_star_mouse_sdl_tests PRIVATE -Wall -Wextra -Werror)
+    # The motor value: a percent of strength, so full strength runs the motors at full (rumble_level_sdl.h).
+    galaxy_test(galaxy_rumble_level_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rumble_level_sdl_tests.cpp")
+    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests)
+        target_compile_options(${test} PRIVATE -Wall -Wextra -Werror)
+    endforeach()
 endif()
 if(GALAXY_PBR_SHADER_DIR_SPIRV AND NOT EXISTS "${GALAXY_PBR_SHADER_DIR_SPIRV}/pbr_shaders_spirv.h")
     message(FATAL_ERROR "GALAXY_PBR_SHADER_DIR_SPIRV (${GALAXY_PBR_SHADER_DIR_SPIRV}) holds no pbr_shaders_spirv.h")
