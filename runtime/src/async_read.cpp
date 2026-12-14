@@ -1,4 +1,5 @@
 #include "galaxy/async_read.h"
+#include "galaxy/windows_power.h"
 
 #include <nebula_game_api.h>
 
@@ -80,6 +81,9 @@ std::int32_t AsyncReader::submit(std::int32_t file, std::uint64_t offset, std::u
 }
 
 void AsyncReader::run() {
+#if defined(_WIN32)
+    (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
+#endif
     for (;;) {
         const std::uint32_t seen = signal_.load(std::memory_order_acquire);
         Request request{};

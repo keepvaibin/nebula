@@ -4,6 +4,7 @@
 // the format (through a D3D11 device), else in software; its planes are JPEG's YCbCr of that picture.
 
 #include "galaxy/render/movie_playback.h"
+#include "galaxy/windows_power.h"
 #include "galaxy/cpu_count.h"
 #include "galaxy/movie_video.h"
 #include "galaxy/path_text.h"
@@ -471,6 +472,9 @@ private:
 
 #if defined(_WIN32)
     void run() {
+#if defined(_WIN32)
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
+#endif
         using Microsoft::WRL::ComPtr;
         // A crash while this movie plays names it (NEB-V01).
         const galaxy::crash::ScopedActivity activity(galaxy::crash::Activity::Movie, file_);
@@ -1007,6 +1011,9 @@ private:
     }
 
     void run() {
+#if defined(_WIN32)
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
+#endif
         // A crash while a replacement decodes names it; the disc's own movie is the game's (ST10).
         std::optional<galaxy::crash::ScopedActivity> activity;
         if (replacement_) activity.emplace(galaxy::crash::Activity::Movie, std::filesystem::path(name_));
@@ -1208,6 +1215,9 @@ public:
 
 private:
     void run() {
+#if defined(_WIN32)
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
+#endif
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
             wake_.wait(lock, [&] { return stop_ || !jobs_.empty(); });

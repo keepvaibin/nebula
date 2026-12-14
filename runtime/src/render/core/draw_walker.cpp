@@ -1056,11 +1056,7 @@ void RenderCore::walk_material_settle(std::uint32_t index) {
             }
             const float* ma = &other->rows[row][0];
             const float* mb = &constants.rows[row][0];
-            bool spatial = false;
-            for (unsigned component = 0; component < 12u; ++component) {
-                spatial = spatial || ((component & 3u) != 3u && ma[component] != mb[component]);
-            }
-            tex_matrix_at(ma, mb, spatial, t, out + row * 4u);
+            tex_matrix_at(ma, mb, tex_matrix_spatial(ma, mb), t, out + row * 4u);
         }
         at = static_cast<std::uint32_t>(first);
     }

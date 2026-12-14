@@ -527,6 +527,7 @@ private:
     // AU1: an open that has taken kOpenWaitMs: the clock pulls the sound at the last rate until it ends (or the device
     // stops). Each pull under clock_render_, after checking the open has not ended.
     void clock_main() {
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
         ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Host Audio Clock");
         const HANDLE began[2] = {open_began_, stop_};
         const HANDLE ended[2] = {out_of_open_, stop_};
@@ -698,6 +699,7 @@ void set_audio_open_delay_for_tests(std::uint32_t milliseconds, std::uint32_t op
 }  // namespace detail
 
 void set_audio_thread_name() {
+    (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
     ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Host Audio");
 }
 

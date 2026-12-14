@@ -145,3 +145,39 @@ private:
     u32 mLate;
     u32 mFailed;
 };
+
+// The headers of streams being prepared (ST8): the game thread asks the host's reader (asset_read_async) for a stream's
+// header and goes on, and a later step finds it read; no drive is waited for on the game thread. The header lands in a
+// slot of this table, never in the stream that asked: a stream that goes while its read is in flight
+// (StreamSound::tryDie_) leaves its slot to the reader, and the slot is free again once that read is done. Game thread
+// only; the reader stores each status with release ordering and poll loads it with acquire.
+class StreamHeaderReads {
+public:
+    static const u32 cSlots = 16;
+    static const s32 cNone = -1;
+    enum Step { Waiting, Ready, Failed };
+
+    // Starts the read of the header of `file` (`length` bytes long) into a free slot when *pSlot is cNone, then follows
+    // it. Ready: *pHeader holds the file's first sizeof(StreamFile) bytes (all zero when the file is shorter: nothing is
+    // read, and the stream check refuses it) and *pSlot is cNone. Failed: the reader could not read it (the drive); *pSlot
+    // is cNone. Waiting: the read is queued or being read, or the reader or every slot was busy (asked again at the next
+    // call).
+    Step poll(StreamRing::Read read, void* pUser, s32 file, u32 length, s32* pSlot, StreamFile* pHeader);
+    // The stream goes: a read it left in flight keeps its slot until the read is done. *pSlot is cNone.
+    void abandon(s32* pSlot);
+    // Slots a stream holds or a read left in flight holds.
+    u32 held() const;
+
+private:
+    enum : u8 { cFree = 0, cHeld = 1, cAbandoned = 2 };
+    struct Slot {
+        StreamFile mHeader;
+        s32 mStatus;
+        u8 mState;
+    };
+    // An abandoned slot whose read is done is free again.
+    void reclaim();
+
+    // Zero (every slot free) as a namespace-scope object, or value-initialised (StreamHeaderReads reads{}).
+    Slot mSlots[cSlots];
+};

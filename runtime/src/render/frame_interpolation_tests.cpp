@@ -168,6 +168,24 @@ void test_tex_matrices() {
     tex_matrix_at(ca, cb, false, 0.5f, out);
     check(near(out[2], 0.0f, 1e-4f) || near(out[2], 1.0f, 1e-4f), "T1: a column 2 scroll wraps forward, never back through the repeat");
     check(near(out[6], 0.11f, 1e-4f), "T1: the other row's column 2 scroll still lerps");
+    // T3: the callers' reading of that pair. A column 2 scroll is no spatial change, so it reaches the unwrap above; the
+    // callers once counted any change outside column 3 as spatial and lerped the new form's scroll back through the repeat.
+    check(!tex_matrix_spatial(ca, cb), "T3: a column 2 scroll is not spatial (the new form's translation)");
+    check(!tex_matrix_spatial(sa, sb), "T3: a column 3 scroll is not spatial (the old form's translation)");
+    check(tex_matrix_spatial(pa, pb), "T3: a turned or scaled matrix is spatial");
+    {
+        float qa2[12], qb2[12];
+        for (unsigned i = 0; i < 12u; ++i) qa2[i] = qb2[i] = ca[i];
+        qb2[10] = 0.5f;
+        qb2[11] = 0.5f;
+        check(tex_matrix_spatial(qa2, qb2), "T3: a changed q row is spatial");
+    }
+    {
+        // Through the material blocks' mix (core/material_block.h mix_block's rule): the column 2 scroll wraps forward.
+        float mixed[12];
+        tex_matrix_at(ca, cb, tex_matrix_spatial(ca, cb), 0.5f, mixed);
+        check(near(mixed[2], 0.0f, 1e-4f) || near(mixed[2], 1.0f, 1e-4f), "T3: the callers' rule lets a column 2 scroll wrap forward");
+    }
     // A two-row matrix (q row all zero): q is 1, its column 3 scroll unwraps.
     const float ta[12]{1.0f, 0.0f, 0.0f, 0.9f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     const float tb[12]{1.0f, 0.0f, 0.0f, 0.1f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};

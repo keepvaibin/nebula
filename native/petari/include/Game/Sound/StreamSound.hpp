@@ -72,6 +72,8 @@ private:
     u32 mPosted;
     // The stream is prepared: its header read and checked, its ring sent (its samples are read ahead on the audio side).
     bool mLoaded;
+    // The slot of StreamHeaderReads its header is being read into (StreamHeaderReads::cNone: none).
+    s32 mHeaderSlot;
     // The checked header of the stream prepared (rate, loop, end), and the ring its samples are read into (the last one sent).
     StreamFile mHeader;
     StreamRing* mRing;

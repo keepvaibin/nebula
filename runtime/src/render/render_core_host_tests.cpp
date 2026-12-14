@@ -4,6 +4,8 @@
 #include "render/core/compose_reference.h"
 #include "render/core/frame_core.h"
 
+#include "galaxy/render/render_core.h"
+
 #include <nebula_frame_list.h>
 #include <nebula_model.h>
 
@@ -437,6 +439,149 @@ void test_eye_space_world_rows() {
     }
 }
 
+// F3 and F5 on the lists themselves: one scene camera and its perspective view, named by a pass as the scene's.
+struct SceneList {
+    NebulaFrameCamera camera{};
+    NebulaFrameView view{};
+    NebulaFramePass pass{};
+    NebulaFrameList list{};
+    // `yaw` and `roll` in degrees, the eye at `x` along the world's x.
+    SceneList(float yaw, float roll, float x, std::uint32_t frame, std::uint32_t epoch, bool scene = true) {
+        const float y = yaw * 3.14159265f / 180.0f, r = roll * 3.14159265f / 180.0f;
+        const float cy = std::cos(y), sy = std::sin(y), cr = std::cos(r), sr = std::sin(r);
+        // world -> eye: the roll about the eye's z after the yaw about the world's y, then the eye moved to x.
+        const float yaw_rows[3][3] = {{cy, 0.0f, sy}, {0.0f, 1.0f, 0.0f}, {-sy, 0.0f, cy}};
+        const float roll_rows[3][3] = {{cr, -sr, 0.0f}, {sr, cr, 0.0f}, {0.0f, 0.0f, 1.0f}};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                float sum = 0.0f;
+                for (int k = 0; k < 3; ++k) sum += roll_rows[i][k] * yaw_rows[k][j];
+                camera.view[i][j] = sum;
+            }
+            camera.view[i][3] = -camera.view[i][0] * x;
+        }
+        camera.role = NEBULA_CAMERA_SCENE;
+        view.fov_y = 1.0f;
+        view.near_z = 10.0f;
+        view.far_z = 100000.0f;
+        view.orthographic = scene ? 0u : 1u;
+        pass.kind = NEBULA_PASS_DRAW;
+        pass.scene_camera = 0u;
+        pass.scene_view = 0u;
+        list.cameras = &camera;
+        list.camera_count = 1u;
+        list.views = &view;
+        list.view_count = 1u;
+        list.passes = &pass;
+        list.pass_count = 1u;
+        list.game_frame = frame;
+        list.camera_epoch = epoch;
+    }
+    SceneList(const SceneList&) = delete;
+};
+
+// F3 in the pairing: the scene camera's cut is classify_camera_step's, a turn past 30 degrees or a roll past 45 in one
+// step, and a smaller turn is one step of motion.
+void test_pairing_reads_camera_turns() {
+    struct Case {
+        float yaw, roll;
+        bool cut;
+        const char* what;
+    };
+    const Case cases[] = {
+        {20.0f, 0.0f, false, "a 20 degree turn in one step is motion, not a cut"},
+        {40.0f, 0.0f, true, "F3: a 40 degree turn in one step is a cut (classify_camera_step)"},
+        {0.0f, 50.0f, true, "F3: a 50 degree roll in one step is a cut"},
+        {0.0f, 30.0f, false, "a 30 degree roll in one step is motion"},
+    };
+    for (const Case& c : cases) {
+        SceneList a(0.0f, 0.0f, 0.0f, 1u, 0u), b(c.yaw, c.roll, 0.0f, 2u, 0u);
+        ListData da{}, db{};
+        da.list = &a.list;
+        db.list = &b.list;
+        da.serial = 1u;
+        db.serial = 2u;
+        Pairing pairing;
+        pairing.pair(da, nullptr);
+        pairing.pair(db, &da);
+        pairing.prepare_motion(db, da);
+        check(db.camera_motion.size() == 1u && db.camera_motion[0].known, "the scene camera pairs");
+        check(db.camera_motion[0].cut == c.cut && pairing.camera_cuts == (c.cut ? 1u : 0u) && pairing.game_cuts == 0u, c.what);
+    }
+}
+
+// F5 and F3 in the render core's continuity (render_core.h PictureContinuity): a snapshot per list with a 3D scene, a
+// shot per cut (the game's, a turn it did not call one, a resume), and one history reset per shot however many pictures
+// its step shows.
+void test_picture_continuity_resets_once_per_shot() {
+    PictureContinuity continuity;
+    unsigned resets = 0u;
+    const auto pictures = [&](const WorldSnapshot* step, unsigned count) {
+        unsigned here = 0u;
+        for (unsigned p = 1u; p <= count; ++p) {
+            const ShotTransition shot = continuity.picture(step, static_cast<float>(p) / static_cast<float>(count));
+            here += shot.reset ? 1u : 0u;
+        }
+        resets += here;
+        return here;
+    };
+    SceneList first(0.0f, 0.0f, 0.0f, 1u, 0u);
+    const auto s1 = continuity.arrive(first.list);
+    check(s1 != nullptr && s1->shot_id() == 1u && s1->cut_reason() == CutReason::FirstStep, "the first list's step begins shot 1");
+    check(pictures(s1.get(), 1u) == 1u, "the first picture resets the history");
+    check(continuity.last().step_index == 1u && continuity.last().shot_id == 1u && continuity.last().t == 1.0f,
+          "the picture request names its step, t and shot");
+
+    SceneList second(10.0f, 0.0f, 0.0f, 2u, 0u);
+    const auto s2 = continuity.arrive(second.list);
+    check(s2 != nullptr && s2->shot_id() == 1u && s2->cut_reason() == CutReason::None, "a small turn continues the shot");
+    check(pictures(s2.get(), 4u) == 0u, "the four pictures of a step in the same shot reset nothing");
+    check(!PictureContinuity::shots_differ(s1.get(), s2.get()), "two steps of one shot do not part their pair");
+
+    SceneList game_cut(10.0f, 0.0f, 0.0f, 3u, 1u);
+    const auto s3 = continuity.arrive(game_cut.list);
+    check(s3 != nullptr && s3->shot_id() == 2u && s3->cut_reason() == CutReason::GameCut, "the game's cut begins shot 2");
+    check(pictures(s3.get(), 4u) == 1u, "F5: a cut's step at 240 Hz (four pictures) resets the history once");
+    check(continuity.last().t == 1.0f && continuity.last().shot_id == 2u && continuity.last().cut_reason == CutReason::GameCut,
+          "the last picture of the step is its t = 1, of shot 2");
+
+    SceneList turned(100.0f, 0.0f, 0.0f, 4u, 1u);
+    const auto s4 = continuity.arrive(turned.list);
+    check(s4 != nullptr && s4->shot_id() == 3u && s4->cut_reason() == CutReason::CameraRotation,
+          "F3: a 90 degree turn the game did not call a cut begins shot 3");
+    check(PictureContinuity::shots_differ(s3.get(), s4.get()), "the turn parts the pair of lists");
+    check(pictures(s4.get(), 4u) == 1u, "F5: the turn's four pictures reset the history once");
+
+    SceneList flat(0.0f, 0.0f, 0.0f, 5u, 1u, false);
+    check(continuity.arrive(flat.list) == nullptr, "a list with no 3D scene makes no snapshot");
+    check(pictures(nullptr, 4u) == 0u, "its pictures reset nothing");
+
+    SceneList back(100.0f, 0.0f, 0.0f, 6u, 1u);
+    const auto s6 = continuity.arrive(back.list);
+    check(s6 != nullptr && s6->cut_reason() == CutReason::Resume && s6->shot_id() == 4u,
+          "the next 3D step after one with no scene is a resume, shot 4");
+    check(pictures(s6.get(), 2u) == 1u, "the resume resets once");
+
+    SceneList again(100.0f, 0.0f, 0.0f, 6u, 1u);
+    check(continuity.arrive(again.list) == nullptr, "a step not past the last snapshot's makes none");
+
+    SceneList jumped(100.0f, 0.0f, 50000.0f, 7u, 1u);
+    const auto s7 = continuity.arrive(jumped.list);
+    check(s7 != nullptr && s7->cut_reason() == CutReason::CameraMove, "a jump of the eye the game did not call a cut is one");
+    check(pictures(s7.get(), 4u) == 1u, "the jump resets once");
+
+    continuity.forget();
+    SceneList after(100.0f, 0.0f, 50000.0f, 8u, 1u);
+    const auto s8 = continuity.arrive(after.list);
+    check(s8 != nullptr && s8->cut_reason() == CutReason::FirstStep, "after the history is forgotten the next step begins a shot");
+    check(pictures(s8.get(), 4u) == 1u, "and its first picture resets");
+    check(resets == 6u && continuity.resets() == 6u, "six shots, six resets: never one per picture");
+
+    CameraPose pose;
+    check(!list_scene_pose(flat.list, pose) && list_scene_pose(jumped.list, pose) && std::fabs(pose.eye[0] - 50000.0) < 1.0,
+          "the scene pose is the scene camera's, its eye where the view puts it");
+}
+
 }  // namespace
 
 int main() {
@@ -469,6 +614,8 @@ int main() {
     test_wide_identity_parts_do_not_alias_generations();
     test_joints_between_frames();
     test_teleport_shows_this_frame();
+    test_pairing_reads_camera_turns();
+    test_picture_continuity_resets_once_per_shot();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

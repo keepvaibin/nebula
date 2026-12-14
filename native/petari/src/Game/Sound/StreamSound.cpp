@@ -6,11 +6,18 @@
 #include "Game/Sound/StreamManager.hpp"
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include <nebula_module.h>
 #include <cstring>
 #include <new>
 
+namespace {
+    // The headers being read for every stream (ST8): zero, every slot free, before anything runs.
+    StreamHeaderReads sHeaderReads;
+}  // namespace
+
 StreamSound::StreamSound(StreamManager* streamMgr_) {
     mPrepareState = 0;
+    mHeaderSlot = StreamHeaderReads::cNone;
     streamMgr = streamMgr_;
     mIsPaused = false;
     for (int i = 0; i < NUM_CHILDREN; i++) {
@@ -29,6 +36,7 @@ StreamSound::StreamSound(StreamManager* streamMgr_) {
 }
 
 StreamSound::~StreamSound() {
+    sHeaderReads.abandon(&mHeaderSlot);
     next(SOUND_STREAM_RELEASE);
     send();
     if (mRoom != nullptr) {
@@ -92,6 +100,7 @@ void StreamSound::sendChannel(u32 channel, const SoundParams& rValues, f32 pitch
 }
 
 void StreamSound::initStream() {
+    sHeaderReads.abandon(&mHeaderSlot);
     next(SOUND_STREAM_INIT);
     mInitSerial = send();
     mLoaded = false;
@@ -101,16 +110,27 @@ void StreamSound::initStream() {
     }
 }
 
-// The header is read and checked here; the samples are read ahead on the audio side into a ring of the stream's own
-// (StreamRing), never mapped. The ring of the stream before goes back once the audio thread has let it go.
+// The header is read by the host's reader (asset_read_async, StreamHeaderReads: the game thread never waits for the
+// drive) and checked here once read; the samples are read ahead on the audio side into a ring of the stream's own
+// (StreamRing), never mapped. The ring of the stream before goes back once the audio thread has let it go. False while
+// the header is read: asked again at the next step.
 bool StreamSound::prepareStream() {
     GameAssets::File file;
     if (!GameAssets::open(mStreamFileEntry, &file)) {
         return false;
     }
     StreamFile header = {};
-    if (file.mLength >= sizeof(header)) {
-        GameAssets::read(&file, &header, static_cast< s32 >(sizeof(header)), 0);
+    const NebulaHostServices* const host = nebula_host();
+    switch (sHeaderReads.poll(host->asset_read_async, host->user, file.mEntry, file.mLength, &mHeaderSlot, &header)) {
+    case StreamHeaderReads::Waiting:
+        return false;
+    case StreamHeaderReads::Failed:
+        // The drive could not give it (the host has logged the read and tried it again): the stream does not play
+        // (finished: managerCalc_ stops it), never a crash for game content that could not be read (ST8).
+        mCanceled = true;
+        return false;
+    case StreamHeaderReads::Ready:
+        break;
     }
     if (const char* pWhy = SoundDataCheck::stream(&header, file.mLength)) {
         NEBULA_PANIC("%s (%u bytes)", pWhy, file.mLength);
@@ -270,6 +290,7 @@ void StreamSound::managerMixOut_(const SoundParams& inParams, SoundActivity acti
 }
 
 void StreamSound::dieStream_() {
+    sHeaderReads.abandon(&mHeaderSlot);
     dieSound_();
 
     for (int i = 0; i < NUM_CHILDREN; i++) {

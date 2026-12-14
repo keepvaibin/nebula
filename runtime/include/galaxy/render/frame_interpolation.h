@@ -91,6 +91,12 @@ inline constexpr float kTexStepLimit = 0.25f;
 // the q row is (0, 0, c2, c3) with c2 + c3 = 1, or all zero (a two-row matrix), the same in both: q is then 1, so a whole
 // repeat of s or t shows the same texels. A projective q (any other row 2) unwraps nothing: n / q is no whole repeat.
 void tex_matrix_at(const float* a, const float* b, bool spatial, float t, float* out) noexcept;
+// T3: whether a coordinate matrix's step moved more than its translation (tex_matrix_at's `spatial`): its linear part
+// (columns 0 and 1 of the s and t rows) or its q row changed. Columns 2 and 3 of the s and t rows are the translations
+// tex_matrix_at unwraps where q is 1 (the new form's in column 2, the old form's in column 3): a scroll in either is
+// never spatial, so it wraps forward instead of sweeping back through the repeat. One rule for every caller (the
+// material blocks' mix and the listed rows' walk), so the two never disagree.
+[[nodiscard]] bool tex_matrix_spatial(const float* a, const float* b) noexcept;
 
 // T1-T5: how one animated value moves between two steps, by what it is. A row says its kind; no rule guesses it from the
 // values (a selector's 0 and 1 and a colour's 0 and 1 look the same).

@@ -301,6 +301,14 @@ Affine34 eye_at(const EyeMotion& m, const CameraMotion& camera, const Affine34& 
     return affine_multiply(camera_t, world);
 }
 
+bool tex_matrix_spatial(const float* a, const float* b) noexcept {
+    for (unsigned i = 0; i < 12u; ++i) {
+        const bool translation = i < 8u && (i & 3u) >= 2u;  // the s and t rows' columns 2 and 3
+        if (!translation && a[i] != b[i]) return true;
+    }
+    return false;
+}
+
 void tex_matrix_at(const float* a, const float* b, bool spatial, float t, float* out) noexcept {
     bool finite = true;
     for (unsigned i = 0; i < 12u; ++i) finite = finite && std::isfinite(a[i]) && std::isfinite(b[i]);

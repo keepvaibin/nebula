@@ -428,6 +428,96 @@ namespace {
         expect(memory.mRing->failedBlocks() == 1 && memory.mRing->lateBlocks() == 0, "one block failed");
         expect(mix.mSilent == StreamRing::cBlock && mix.mWrong == 0 && mix.mEnded, "it played as silence and the stream went on");
     }
+
+    // ST8: a stream's header read by the reader thread into a slot of StreamHeaderReads, never on the game thread; a
+    // refused read asked again; a failed one said; a stream gone while its read is in flight leaves the slot to the reader
+    // until the read is done.
+    void headers() {
+        std::vector< u8 > file(4096);
+        const StreamFile written = {StreamFile::cTag, 2, 32000, 1000, 1, 10, 900, 127};
+        std::memcpy(file.data(), &written, sizeof(written));
+        const u32 length = static_cast< u32 >(file.size());
+        StreamHeaderReads reads{};
+        StreamFile got = {};
+        s32 slot = StreamHeaderReads::cNone;
+        const auto readUntil = [&](Reader& rReader, StreamHeaderReads::Step want) {
+            for (int i = 0; i < 20000; i++) {
+                const StreamHeaderReads::Step step = reads.poll(&Reader::submit, &rReader, cFile, length, &slot, &got);
+                if (step != StreamHeaderReads::Waiting) {
+                    return step == want;
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            return false;
+        };
+        {
+            Reader reader(file, 200);
+            reader.hold(true);
+            expect(reads.poll(&Reader::submit, &reader, cFile, length, &slot, &got) == StreamHeaderReads::Waiting &&
+                       slot != StreamHeaderReads::cNone && reads.held() == 1,
+                   "a header is asked of the reader and the game goes on");
+            expect(reads.poll(&Reader::submit, &reader, cFile, length, &slot, &got) == StreamHeaderReads::Waiting,
+                   "a header still read is waited for, not read on the game thread");
+            reader.hold(false);
+            expect(readUntil(reader, StreamHeaderReads::Ready) && std::memcmp(&got, &written, sizeof(got)) == 0 &&
+                       slot == StreamHeaderReads::cNone && reads.held() == 0 && reader.reads() == 1,
+                   "the header read is the file's, read once, and its slot is free again");
+        }
+        {
+            Reader reader(file, 50);
+            reader.refuse(2);
+            got = {};
+            expect(readUntil(reader, StreamHeaderReads::Ready) && reader.refused() == 2 && got.rate == 32000,
+                   "a read the reader refused (its queue full) is asked again");
+        }
+        {
+            Reader reader(file, 50);
+            reader.failAt(0);
+            expect(readUntil(reader, StreamHeaderReads::Failed) && slot == StreamHeaderReads::cNone && reads.held() == 0,
+                   "a header the drive could not give is said, and its slot is free again");
+        }
+        {
+            Reader reader(file, 50);
+            reader.hold(true);
+            expect(reads.poll(&Reader::submit, &reader, cFile, length, &slot, &got) == StreamHeaderReads::Waiting,
+                   "a read in flight");
+            reads.abandon(&slot);
+            expect(slot == StreamHeaderReads::cNone && reads.held() == 1,
+                   "a stream that goes leaves its slot to the read in flight (the reader still writes into it)");
+            s32 others[StreamHeaderReads::cSlots];
+            u32 asked = 0;
+            for (s32& rOther : others) {
+                rOther = StreamHeaderReads::cNone;
+                asked += reads.poll(&Reader::submit, &reader, cFile, length, &rOther, &got) == StreamHeaderReads::Waiting &&
+                                 rOther != StreamHeaderReads::cNone
+                             ? 1u
+                             : 0u;
+            }
+            expect(asked == StreamHeaderReads::cSlots - 1 && others[StreamHeaderReads::cSlots - 1] == StreamHeaderReads::cNone,
+                   "the abandoned slot is not given out while its read is in flight; the last stream waits for a slot");
+            reader.hold(false);
+            u32 done = 0;
+            for (int i = 0; i < 20000 && done < StreamHeaderReads::cSlots - 1; i++) {
+                done = 0;
+                for (u32 o = 0; o + 1 < StreamHeaderReads::cSlots; o++) {
+                    if (others[o] == StreamHeaderReads::cNone ||
+                        reads.poll(&Reader::submit, &reader, cFile, length, &others[o], &got) == StreamHeaderReads::Ready) {
+                        done++;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            expect(done == StreamHeaderReads::cSlots - 1, "the other streams' headers are read");
+            expect(readUntil(reader, StreamHeaderReads::Ready) && reads.held() == 0,
+                   "once the abandoned read is done its slot is free again, and the waiting stream gets one");
+        }
+        {
+            got.rate = 1;
+            expect(reads.poll(nullptr, nullptr, cFile, 16, &slot, &got) == StreamHeaderReads::Ready && got.tag == 0 &&
+                       got.rate == 0 && slot == StreamHeaderReads::cNone,
+                   "a file shorter than a header is not read: a zero header, which the stream check refuses");
+        }
+    }
 }  // namespace
 
 int main() {
@@ -438,6 +528,7 @@ int main() {
     late();
     refused();
     failed();
+    headers();
     if (sFailures != 0) {
         printf("%d failed\n", sFailures);
         return 1;

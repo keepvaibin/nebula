@@ -22,6 +22,7 @@
 
 namespace galaxy::render {
 void tex_matrix_at(const float* a, const float* b, bool spatial, float t, float* out) noexcept;
+[[nodiscard]] bool tex_matrix_spatial(const float* a, const float* b) noexcept;
 }
 
 namespace galaxy::render::core {
@@ -196,11 +197,7 @@ inline void mix_block(const float (*before)[4], const float (*now)[4], std::uint
         }
         const float* ma = before[row];
         const float* mb = now[row];
-        bool spatial = false;
-        for (unsigned component = 0; component < 12u; ++component) {
-            spatial = spatial || ((component & 3u) != 3u && ma[component] != mb[component]);
-        }
-        tex_matrix_at(ma, mb, spatial, t, out[row]);
+        tex_matrix_at(ma, mb, tex_matrix_spatial(ma, mb), t, out[row]);
     }
 }
 

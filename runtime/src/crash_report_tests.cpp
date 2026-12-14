@@ -162,6 +162,28 @@ void stall_and_start_codes() {
     data.game_data_unreadable = true;
     data.mods_change_game = true;
     expect(code_of(data) == "NEB-S08", "an in-page error in the game content is NEB-S08, before the game's own codes");
+
+    // Their words in every language the crash dialog reads (C. rows of NebulaText.tsv), and the stall dialog's
+    // (host_main.cpp hang_offer: its question and its caption).
+    window.text = "the renderer did not start: the window did not open in 10000 ms: the system's window creation did not return";
+    const Report reports[] = {report, classify(window), classify(data)};
+    const std::string_view dialog[] = {
+        "NEB-N05: The game has shown no new picture for 10 seconds.\n\nStart it again? Your progress up to the last save is kept. "
+        "The report is in the crash folder.",
+        "Nebula stopped responding"};
+    for (const char* language : {"UsFrench", "EuFrench", "UsSpanish", "EuSpanish", "EuGerman", "EuItalian", "EuDutch",
+                                 "UsPortuguese", "JpJapanese", "KrKorean", "CnSimpChinese", "TwTradChinese"}) {
+        for (const Report& r : reports) {
+            expect(galaxy::crash::translated(r.title, language) != r.title &&
+                       galaxy::crash::translated(r.advice, language) != r.advice,
+                   "NEB-N05, NEB-S07 and NEB-S08: the title and advice are translated");
+        }
+        expect(galaxy::crash::translated(reports[2].detail, language) != reports[2].detail,
+               "NEB-S08: the detail is translated");
+        for (const std::string_view text : dialog) {
+            expect(galaxy::crash::translated(text, language) != text, "the stall dialog's words are translated");
+        }
+    }
 }
 
 int main() {

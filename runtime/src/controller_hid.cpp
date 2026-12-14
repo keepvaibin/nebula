@@ -1,4 +1,5 @@
 #include "galaxy/controller_hid.h"
+#include "galaxy/windows_power.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/input/rumble_route.h"
@@ -1460,6 +1461,7 @@ public:
     void run(HANDLE stop, HANDLE rescan, HANDLE port) {
         port_ = port;
         setup_ = std::thread([this, stop, rescan] {
+            (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
             ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-setup");
             setup_main(stop, rescan);
         });
@@ -2681,6 +2683,7 @@ void ensure_controller_hid_started() noexcept {
         HANDLE rescan = h.rescan_event.get();
         HANDLE port = h.port.get();
         h.worker = std::thread([stop, rescan, port] {
+            (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
             ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-hid");
             Worker worker;
             worker.rescan_handle_ = rescan;
@@ -2873,6 +2876,7 @@ void ensure_presence_started() noexcept {
                 p.notification = nullptr;
             }
             std::thread([&p] {
+                (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
                 ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-presence");
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                 for (;;) {

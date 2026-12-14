@@ -306,9 +306,12 @@ public:
     [[nodiscard]] void* pipeline_backend() noexcept { return this; }
     [[nodiscard]] double display_refresh_hz() const noexcept { return display_refresh_hz_; }
     [[nodiscard]] bool vblank_grid(std::int64_t& vblank, std::int64_t& period) const noexcept;
-    // What the swap chain keeps of the pictures presented (present_slots.h): every one with VSync; VSync off tears here.
+    // What the swap chain keeps of the pictures presented (present_slots.h): every one with VSync. VSync off tears only
+    // where the system allows tearing (tearing_: ALLOW_TEARING is then set on the present); elsewhere a flip chain's
+    // interval-0 present replaces the picture waiting, the newest shown whole from a refresh on (PW2).
     [[nodiscard]] SwapQueue swap_queue() const noexcept {
-        return get_render_config().vsync_interval != 0u ? SwapQueue::EveryPicture : SwapQueue::Tearing;
+        if (get_render_config().vsync_interval != 0u) return SwapQueue::EveryPicture;
+        return tearing_ ? SwapQueue::Tearing : SwapQueue::NewestPicture;
     }
     // The refresh the next present is drawn for (RenderCore's interpolation slot); 0 when it has none. This API asks no
     // time: the display model (display_time) tells when a present shows, and the frame latency object holds a present

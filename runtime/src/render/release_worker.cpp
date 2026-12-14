@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/render/release_worker.h"
+#include "galaxy/windows_power.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -45,6 +46,9 @@ public:
 
 private:
     void run() {
+#if defined(_WIN32)
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
+#endif
         thread_id_.store(std::this_thread::get_id(), std::memory_order_release);
         std::unique_lock lock(lock_);
         for (;;) {

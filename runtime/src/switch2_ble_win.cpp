@@ -1,5 +1,6 @@
 // The Bluetooth LE side of switch2_ble.h, through Windows' GATT API.
 #include "galaxy/switch2_ble.h"
+#include "galaxy/windows_power.h"
 #include "galaxy/windows_later.h"
 
 #include "galaxy/windows_api.h"
@@ -360,6 +361,7 @@ void start(void* changed) {
     s.stopping = false;
     gStopping.store(false, std::memory_order_release);
     s.thread = std::thread([] {
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
         ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-ble");
         run();
     });

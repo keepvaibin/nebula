@@ -1,6 +1,7 @@
 // Textures by id: levels staged on the calling thread, created and uploaded on the render thread.
 
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_power.h"
 
 #include "galaxy/render/texture_store.h"
 #include "galaxy/benchmark.h"
@@ -62,6 +63,9 @@ public:
 
 private:
     void run() {
+#if defined(_WIN32)
+        (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
+#endif
         for (;;) {
             std::function<void()> work;
             {

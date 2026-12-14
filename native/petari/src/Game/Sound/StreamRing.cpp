@@ -18,6 +18,76 @@ namespace {
     }
 }  // namespace
 
+StreamHeaderReads::Step StreamHeaderReads::poll(StreamRing::Read read, void* pUser, s32 file, u32 length, s32* pSlot,
+                                                StreamFile* pHeader) {
+    if (length < sizeof(StreamFile)) {
+        abandon(pSlot);
+        std::memset(pHeader, 0, sizeof(*pHeader));
+        return Ready;
+    }
+    reclaim();
+    if (*pSlot == cNone) {
+        for (u32 i = 0; i < cSlots; i++) {
+            if (mSlots[i].mState == cFree) {
+                mSlots[i].mState = cHeld;
+                __atomic_store_n(&mSlots[i].mStatus, static_cast< s32 >(NEBULA_READ_BUSY), __ATOMIC_RELAXED);
+                *pSlot = static_cast< s32 >(i);
+                break;
+            }
+        }
+        if (*pSlot == cNone) {
+            return Waiting;
+        }
+    }
+    Slot& rSlot = mSlots[*pSlot];
+    s32 status = statusOf(rSlot.mStatus);
+    if (status == NEBULA_READ_BUSY) {
+        // Not asked yet, or refused (the reader's queue was full): asked now. Pending before the reader can see it; a
+        // refusal leaves it the game's again.
+        __atomic_store_n(&rSlot.mStatus, static_cast< s32 >(NEBULA_READ_PENDING), __ATOMIC_RELAXED);
+        if (read(pUser, file, 0, static_cast< u32 >(sizeof(StreamFile)), &rSlot.mHeader, &rSlot.mStatus) == NEBULA_READ_BUSY) {
+            __atomic_store_n(&rSlot.mStatus, static_cast< s32 >(NEBULA_READ_BUSY), __ATOMIC_RELAXED);
+            return Waiting;
+        }
+        status = statusOf(rSlot.mStatus);
+    }
+    if (waiting(status)) {
+        return Waiting;
+    }
+    rSlot.mState = cFree;
+    *pSlot = cNone;
+    if (status != static_cast< s32 >(sizeof(StreamFile))) {
+        return Failed;
+    }
+    *pHeader = rSlot.mHeader;
+    return Ready;
+}
+
+void StreamHeaderReads::abandon(s32* pSlot) {
+    if (*pSlot == cNone) {
+        return;
+    }
+    Slot& rSlot = mSlots[*pSlot];
+    rSlot.mState = waiting(statusOf(rSlot.mStatus)) ? cAbandoned : cFree;
+    *pSlot = cNone;
+}
+
+void StreamHeaderReads::reclaim() {
+    for (u32 i = 0; i < cSlots; i++) {
+        if (mSlots[i].mState == cAbandoned && !waiting(statusOf(mSlots[i].mStatus))) {
+            mSlots[i].mState = cFree;
+        }
+    }
+}
+
+u32 StreamHeaderReads::held() const {
+    u32 count = 0;
+    for (u32 i = 0; i < cSlots; i++) {
+        count += mSlots[i].mState != cFree ? 1u : 0u;
+    }
+    return count;
+}
+
 u32 StreamRing::blocksFor(u32 rate) {
     const u32 blocks = (rate + cBlock - 1) / cBlock + 1;
     return blocks < cMinBlocks ? cMinBlocks : blocks > cMaxBlocks ? cMaxBlocks : blocks;
