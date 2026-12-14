@@ -1244,7 +1244,7 @@ void RenderCore::report_interp_stats() {
             << " lists-skipped=" << interp_lists_skipped_
             << " presents-during-sequence=" << interp_present_skipped_
             << " failed=" << interp_failed_
-            << " history-resets=" << counts.history_resets
+            << " history-resets=" << counts.history_resets << " shot-resets=" << continuity_.resets()
             << " history-carried=" << counts.history_carried
             << " clock-steps=" << counts.clock_steps
             << " real-only=" << real_only
@@ -1320,14 +1320,20 @@ bool RenderCore::render_generated_frame(float t) {
 }
 
 core::WalkTime RenderCore::interp_walk_time(const ListEntry& entry, float t, bool count) {
-    // The game's cuts between the pair's lists (G2.7: a cut in a list never shown parts it too).
-    const bool cut = entry.before != nullptr && entry.before->data.list->camera_epoch != entry.data.list->camera_epoch;
+    // A cut parts the pair's lists: their steps are of different shots (the game's cut, a turn or a jump of the camera it
+    // did not call one, a resume), or, where either has no snapshot, the game's own cuts differ (G2.7: a cut in a list
+    // never shown parts it too).
+    const bool cut = entry.before != nullptr &&
+                     (PictureContinuity::shots_differ(entry.snapshot.get(), entry.before->snapshot.get()) ||
+                      entry.before->data.list->camera_epoch != entry.data.list->camera_epoch);
     const ScheduleWalk walk = schedule_.walk_time(&entry, entry.before, cut, t, count);
+    // F5: the history starts over at the first picture of a newer shot only, however many pictures its step has.
+    const ShotTransition shot = continuity_.picture(entry.snapshot.get(), walk.t);
     core::WalkTime time;
     time.t = walk.t;
     time.t_prev = walk.t_prev;
     time.generated = t < 1.0f;
-    time.reset = walk.reset;
+    time.reset = walk.reset || shot.reset;
     return time;
 }
 
@@ -1529,6 +1535,7 @@ void RenderCore::drop_device_state() {
     retired_tables_.clear();
 
     schedule_.forget();
+    continuity_.forget();
     interp_entry_ = nullptr;
     interp_next_entry_ = nullptr;
     interp_list_shown_ = false;
@@ -2057,6 +2064,7 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         lists_.pop_back();
     }
     entry->before = lists_.empty() ? nullptr : lists_.back().get();
+    entry->snapshot = continuity_.arrive(*chunk.list);  // F3: its step's snapshot, the shot read on its scene camera
     entry->pointer_response = chunk.pointer_response;
     entry->prerecorded_movie = chunk.prerecorded_movie;
     entry->movie_frame = chunk.movie_frame;
@@ -2674,7 +2682,10 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     if (!entry.undrawn) {
         galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, 0u);
         galaxy::pacing::walk_began();
-        walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, core::WalkTime{});
+        // Its one picture, at its own step: the history starts over where it begins a newer shot (F5).
+        core::WalkTime time;
+        time.reset = continuity_.picture(entry.snapshot.get(), 1.0f).reset;
+        walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, time);
         galaxy::pacing::walk_ended();
         galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
     } else if (++undrawn_lists_ % 1800u == 1u) {

@@ -325,3 +325,12 @@ cmake_language(DEFER CALL galaxy_movie_upscale_spirv_test)
 galaxy_test(galaxy_rt_emitters_tests SOURCES ${render_src}/core/rt_emitters_tests.cpp ${render_src}/core/rt_emitters.cpp)
 target_include_directories(galaxy_rt_emitters_tests PRIVATE "${galaxy_root}/runtime/src")
 set_tests_properties(galaxy_rt_emitters_tests PROPERTIES RUN_SERIAL TRUE)
+
+# pairing.cpp reads the scene camera's cut with classify_camera_step (F3, galaxy/render/frame_snapshot.h): the pairing
+# test, defined in CMakeLists.txt after this file is read, links the snapshot's code too.
+function(galaxy_core_pairing_snapshot)
+    if(TARGET galaxy_core_pairing_tests)
+        target_sources(galaxy_core_pairing_tests PRIVATE ${render_src}/frame_snapshot.cpp)
+    endif()
+endfunction()
+cmake_language(DEFER CALL galaxy_core_pairing_snapshot)
