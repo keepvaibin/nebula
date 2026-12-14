@@ -2,11 +2,18 @@
 // The GPU's list walked on Direct3D 12 with the game's own programs, on Windows' software device (no graphics card, no
 // window): the picture of a small scene against what looks from the same pixels say of it (gpu_scene.h), with the API's
 // own checks on where this Windows has them. A build has this test where its shader step ran (pbr_sources.cmake).
+// GALAXY_PBR_SEAT: the same, with the views, the uploads and the releases through the renderer's own rings
+// (sky_post_seat_d3d12.h), as the game has them.
 #include "gpu_scene.h"
 #include "pbr_tests.h"
 
 #include "galaxy/render/pbr/pbr_shaders.h"
 #include "galaxy/render/pbr/sky_post_d3d12.h"
+#if defined(GALAXY_PBR_SEAT)
+#include "galaxy/render/gpu_upload_ring.h"
+#include "galaxy/render/pbr/sky_post_seat_d3d12.h"
+#include "galaxy/render/renderer_d3d12.h"
+#endif
 
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
@@ -30,6 +37,67 @@ void must(HRESULT r, const char* what) {
         std::exit(1);
     }
 }
+
+#if defined(GALAXY_PBR_SEAT)
+class Walker {
+public:
+    bool start(ID3D12Device* device, const ShaderBytes& shaders, std::string& why) {
+        device_ = device;
+        // Small on purpose: a frame's views fill the ring's first segment, and it grows in the middle of a list.
+        views_.initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 64, kFrames, 16, 16);
+        views_.on_frames_grown([](void* me) { ++static_cast<Walker*>(me)->grown_, static_cast<Walker*>(me)->texture(); }, this);
+        uploads_.initialize(device, "sky and post test", std::size_t{64} << 10, kFrames, 0, true);
+        seat_.emplace(SkyPostSeatD3D12::Renderer{device, &views_, &uploads_, [this](ComPtr<ID3D12Resource> r) { host_->release(std::move(r)); }});
+        return seat_->start(shaders, why);
+    }
+    bool begin(const GpuPlan& plan, D3D12Host& host, std::string& why) {
+        host_ = &host;
+        views_.begin_frame(++frame_ % kFrames), uploads_.begin_frame(frame_ % kFrames);
+        texture();
+        const D3D12Host::Scene from = host.scene();
+        scene_ = {};
+        scene_.tables.constants.at = from.frame;
+        scene_.tables.buffers[0].at = from.items;
+        for (std::size_t n = 0; n < from.meshes.size(); ++n) {
+            scene_.tables.mesh[n].at = from.meshes[n];
+        }
+        scene_.casters = host.casters();
+        for (const GpuImage i : {GpuImage::Depth, GpuImage::Visibility, GpuImage::Motion, GpuImage::Interface, GpuImage::Upscaled, GpuImage::Output}) {
+            const D3D12Image theirs = host.image(i);
+            scene_.image(i) = {theirs.resource, static_cast<std::uint32_t>(theirs.format)};
+        }
+        return seat_->begin(plan, scene_, why);
+    }
+    bool next(ID3D12GraphicsCommandList* list, D3D12Host&, const GpuPass*& step, std::string& why) {
+        views_.forget_bound();   // a step of the test's had its own heap bound
+        const bool whole = seat_->next(list, step, why);
+        if (step == nullptr) {
+            views_.flush();
+            for (auto& old : views_.take_replaced()) {
+                host_->release(std::move(old));
+            }
+        }
+        return whole;
+    }
+    ID3D12Resource* image(GpuImage image) const { return seat_->made(image); }
+    void forget(D3D12Host& host) { host_ = &host, seat_->forget(); }
+    int grown() const { return grown_; }
+
+private:
+    static constexpr unsigned kFrames = 2;
+    void texture() { device_->CreateShaderResourceView(host_->image(GpuImage::None).resource, nullptr, views_.texture_cpu(0)); }
+    ID3D12Device* device_ = nullptr;
+    D3D12Host* host_ = nullptr;
+    unsigned frame_ = 0;
+    int grown_ = 0;
+    galaxy::render::DescriptorRing views_;
+    galaxy::render::UploadRing uploads_;
+    std::optional<SkyPostSeatD3D12> seat_;
+    SkyPostScene scene_;
+};
+#else
+using Walker = SkyPostD3D12;
+#endif
 
 class TestHost final : public D3D12Host {
 public:
@@ -183,6 +251,8 @@ public:
             case RendererStep::Trace: {
                 about_back = read_back(walker.image(GpuImage::SkyPicture), kRead);
                 // The tracer's stand-in: one light over the whole picture.
+                ID3D12DescriptorHeap* heaps[] = {heap.Get()};
+                list->SetDescriptorHeaps(1, heaps);
                 const Views seen = views(1);
                 const D3D12_UNORDERED_ACCESS_VIEW_DESC d{DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_UAV_DIMENSION_TEXTURE2D, {}};
                 ID3D12Resource* lit = walker.image(GpuImage::Lit);
@@ -210,6 +280,7 @@ public:
     std::span<const GpuCaster> casters() override { return casters_; }
 
     bool checks() const { return said != nullptr; }
+    Walker walker;
 
 private:
     static constexpr UINT kViews = 8192;
@@ -338,7 +409,6 @@ private:
     UINT next = 1, step_ = 0;
     std::map<GpuImage, ComPtr<ID3D12Resource>> images;
     std::vector<ComPtr<IUnknown>> kept;
-    SkyPostD3D12 walker;
 
     const GpuPlan* plan = nullptr;
     const GpuScene* scene_ = nullptr;
@@ -364,5 +434,8 @@ int main(int argc, char** argv) {
     const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };
     the_picture("d3d12", walk, [&] { host.forget(); }, argc > 2 ? argv[2] : "");
     the_planted_list("d3d12", walk, [&] { host.forget(); }, host.checks());
+#if defined(GALAXY_PBR_SEAT)
+    expect(host.walker.grown() > 0, "the descriptor ring grew in the middle of a list: " + std::to_string(host.walker.grown()));
+#endif
     return result();
 }

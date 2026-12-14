@@ -33,13 +33,17 @@ foreach(form DXIL SPIRV)
 endforeach()
 
 if(WIN32)
-    # The list's back end for Direct3D 12.
+    # The list's back end for Direct3D 12, and its place in the renderer.
     target_sources(galaxy_pbr PRIVATE "${galaxy_pbr_dir}/sky_post_d3d12.cpp")
+    if(TARGET galaxy_render)
+        target_sources(galaxy_render PRIVATE "${galaxy_pbr_dir}/sky_post_seat_d3d12.cpp")
+        target_link_libraries(galaxy_render PRIVATE galaxy_pbr)
+    endif()
 endif()
 
 if(TARGET galaxy_render_vk)
-    # The list's back end for Vulkan: in the renderer's library, for its volk and its headers.
-    target_sources(galaxy_render_vk PRIVATE "${galaxy_pbr_dir}/sky_post_vk.cpp")
+    # The list's back end for Vulkan and its place in the renderer: in the renderer's library, for its volk and its headers.
+    target_sources(galaxy_render_vk PRIVATE "${galaxy_pbr_dir}/sky_post_vk.cpp" "${galaxy_pbr_dir}/sky_post_seat_vk.cpp")
 endif()
 
 if(COMMAND galaxy_test)
@@ -60,9 +64,19 @@ if(COMMAND galaxy_test)
     if(WIN32 AND GALAXY_PBR_SHADER_DIR_DXIL)
         galaxy_test(galaxy_sky_post_d3d12_tests SOURCES "${galaxy_pbr_dir}/sky_post_d3d12_tests.cpp" "${galaxy_pbr_dir}/gpu_scene.cpp"
             "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr d3d12 dxgi dxguid ARGS "${galaxy_pbr_dir}")
+        if(TARGET galaxy_render)
+            galaxy_test(galaxy_sky_post_seat_d3d12_tests SOURCES "${galaxy_pbr_dir}/sky_post_d3d12_tests.cpp" "${galaxy_pbr_dir}/gpu_scene.cpp"
+                "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_render galaxy_pbr d3d12 dxgi dxguid ARGS "${galaxy_pbr_dir}")
+            target_compile_definitions(galaxy_sky_post_seat_d3d12_tests PRIVATE GALAXY_PBR_SEAT=1)
+        endif()
     endif()
     if(TARGET nebula_vulkan_deps AND GALAXY_PBR_SHADER_DIR_SPIRV AND NOT ANDROID)
         galaxy_test(galaxy_sky_post_vk_tests SOURCES "${galaxy_pbr_dir}/sky_post_vk_tests.cpp" "${galaxy_pbr_dir}/sky_post_vk.cpp"
             "${galaxy_pbr_dir}/gpu_scene.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr nebula_vulkan_deps ${CMAKE_DL_LIBS} ARGS "${galaxy_pbr_dir}")
+        if(TARGET galaxy_render_vk)
+            galaxy_test(galaxy_sky_post_seat_vk_tests SOURCES "${galaxy_pbr_dir}/sky_post_vk_tests.cpp" "${galaxy_pbr_dir}/gpu_scene.cpp"
+                "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_render_vk galaxy_pbr ARGS "${galaxy_pbr_dir}")
+            target_compile_definitions(galaxy_sky_post_seat_vk_tests PRIVATE GALAXY_PBR_SEAT=1)
+        endif()
     endif()
 endif()
