@@ -3,6 +3,9 @@
 #include "galaxy/windows_later.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/input/rumble_route.h"
+#include "galaxy/input/co_star.h"
+#include "galaxy/input/device_presence.h"
+#include "galaxy/input/haptics_bus.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/generic_hid.h"
 #include "galaxy/playstation_controller.h"
@@ -225,6 +228,7 @@ struct Device {
     // Steady-clock microsecond of the light bar write (0: none pending).
     std::uint64_t ps_led_due_us = 0;
     bool ps_led_released = false;
+    std::array<std::uint8_t, 3> ps_led_shown = input::haptics::kNeutralLight;  // the light bar's colour as last sent
     // Bluetooth: the short report is still arriving; the calibration feature
     // report that switches it to full reports is asked for again, a few times.
     unsigned ps_mode_attempts = 0;
@@ -331,6 +335,8 @@ struct Hub {
     SRWLOCK rumble_lock = SRWLOCK_INIT;
     RumbleRequest rumble_request{};
     std::uint64_t rumble_published_us = 0;
+    RumbleRequest co_star_rumble_request{};  // player 2 (co-star), the same way
+    std::uint64_t co_star_rumble_published_us = 0;
     // The worker's completion port: created once and never replaced. publish_rumble_request posts a change to it from
     // the game thread, once until the worker has taken it (rumble_posted).
     UniqueHandle port;
@@ -362,6 +368,13 @@ Hub& hub() {
 // A Bluetooth LE controller's report or loss (ble::Link's wake): its read completes at the worker's port.
 void wake_ble_device(void* device) noexcept {
     PostQueuedCompletionStatus(hub().port.get(), 0, kKeyIo, &static_cast<Device*>(device)->read_ov);
+}
+
+// Every controller attached or let go (galaxy/input/device_presence.h): the presence thread's lists and the worker's
+// pads, counted once their change is readable.
+std::atomic<std::uint32_t> g_controllers_generation{0u};
+void controllers_changed() noexcept {
+    g_controllers_generation.fetch_add(1u, std::memory_order_release);
 }
 
 DWORD CALLBACK on_device_change(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION action,
@@ -1200,8 +1213,13 @@ PlayStationMotors playstation_motors(std::uint8_t level, std::uint8_t strength) 
     return {static_cast<std::uint8_t>(speeds.left >> 8), static_cast<std::uint8_t>(speeds.right >> 8)};
 }
 
-// A neutral light bar colour, set once.
-constexpr std::array<std::uint8_t, 3> kLightBarColor{0x20, 0x20, 0x20};
+// The light bar's colour for this controller (haptics_bus.h): its player's light; in co-star mode the player colours.
+std::array<std::uint8_t, 3> wanted_light(const Device& device) noexcept {
+    const CoStarRumble co_star = co_star_rumble();
+    const bool second = co_star.on && co_star.device == input::DeviceKey{device.scheme, static_cast<std::uint32_t>(device.slot)};
+    const std::uint32_t player = second ? 1u : 0u;
+    return input::haptics::light_of(player, input::haptics::bus().read(player), co_star.on);
+}
 // A DualSense ignores its light bar until the pairing animation is over.
 constexpr std::uint64_t kDualSenseBluetoothLightDelayUs = 4'000'000;
 
@@ -1416,10 +1434,22 @@ void send_light_bar(Device& device) {
         (void)send_playstation_effects(device, effects);
         effects = {};
     }
-    effects.led = kLightBarColor;
+    effects.led = wanted_light(device);
     effects.apply_led = true;
     effects.full_range_rumble = device.ps_full_range_rumble;
-    (void)send_playstation_effects(device, effects);
+    if (send_playstation_effects(device, effects)) device.ps_led_shown = effects.led;
+}
+
+// A light bar already set that should show another colour now (co-star began or ended, a light set on the bus).
+void refresh_light_bar(Device& device) {
+    if (!device.ps_led_released || !device.ps_caps.lightbar || rumble_output_disabled()) return;
+    const std::array<std::uint8_t, 3> want = wanted_light(device);
+    if (want == device.ps_led_shown) return;
+    ps::Effects effects;
+    effects.led = want;
+    effects.apply_led = true;
+    effects.full_range_rumble = device.ps_full_range_rumble;
+    if (send_playstation_effects(device, effects)) device.ps_led_shown = want;
 }
 
 // The settings a Steam controller needs from the host: its keyboard and mouse off, its sensors on. The 2026 one and
@@ -1827,6 +1857,7 @@ private:
             published.info.icons = icon_model(device.scheme, device.simple, device.gamecube, device.ps_model);
             ReleaseSRWLockExclusive(&hub().lock);
         }
+        controllers_changed();
         if (device.scheme == ControlScheme::Steam && device.simple == simple::Layout::None) {
             device.steam_settings_due_us = now;
             device.steam_configured = false;
@@ -1899,6 +1930,7 @@ private:
         AcquireSRWLockExclusive(&hub().lock);
         hub().pads[device.slot] = {};
         ReleaseSRWLockExclusive(&hub().lock);
+        controllers_changed();
         std::cerr << "[controller] disconnected " << input::control_scheme_id(device.scheme) << ' '
                   << device.model_name << '\n';
     }
@@ -1929,6 +1961,7 @@ private:
             AcquireSRWLockExclusive(&hub().lock);
             hub().pads[device.slot] = {};
             ReleaseSRWLockExclusive(&hub().lock);
+            controllers_changed();
         }
         if (device.published) {
             std::cerr << "[controller] disconnected " << input::control_scheme_id(device.scheme) << ' '
@@ -2294,38 +2327,37 @@ private:
     void service_rumble() {
         Hub& h = hub();
         AcquireSRWLockShared(&h.rumble_lock);
-        const RumbleRequest request = h.rumble_request;
-        const std::uint64_t published = h.rumble_published_us;
+        const RumbleRequest requests[2] = {h.rumble_request, h.co_star_rumble_request};
+        const std::uint64_t published[2] = {h.rumble_published_us, h.co_star_rumble_published_us};
         ReleaseSRWLockShared(&h.rumble_lock);
         const std::uint64_t now = steady_us();
-        input::rumble::GateInputs gate{};
-        gate.game_motor_on = request.level != 0u;
-        gate.now_us = now;
-        gate.published_us = published;
-        gate.focused = request.focused;
-        gate.paused = request.paused;
-        gate.strength = request.strength;
-        const bool run = !rumble_output_disabled() && !h.rumble_shutdown.load(std::memory_order_acquire) &&
-                         input::rumble::motor_should_run(gate);
-        const std::uint8_t level = run ? request.level : 0u;
+        const bool output = !rumble_output_disabled() && !h.rumble_shutdown.load(std::memory_order_acquire);
+        // Each player's motor through the gate (a stale, unfocused or paused one stops), then each controller at its
+        // own player's level: player 1's controller, and in co-star mode player 2's (rumble_route.h).
+        PlayerMotor players[2];
+        for (std::size_t p = 0; p < 2u; ++p) {
+            input::rumble::GateInputs gate{};
+            gate.game_motor_on = requests[p].level != 0u;
+            gate.now_us = now;
+            gate.published_us = published[p];
+            gate.focused = requests[p].focused;
+            gate.paused = requests[p].paused;
+            gate.strength = requests[p].strength;
+            const bool run = output && published[p] != 0u && input::rumble::motor_should_run(gate);
+            players[p] = {requests[p].target, run ? requests[p].level : std::uint8_t{0}, requests[p].strength};
+        }
         // XInput motors hold their speed: one call per change. A call that
         // fails (no controller in that slot) is not repeated until the
         // wanted state changes, since XInput calls on empty slots are slow.
-        const bool xinput = level != 0u && request.target.kind == RumbleTarget::Kind::XInput &&
-                            request.target.slot < XUSER_MAX_COUNT;
-        const std::uint8_t want_mask = xinput ? static_cast<std::uint8_t>(1u << request.target.slot) : 0u;
-        const std::uint8_t want_level = xinput ? level : 0u;
-        const std::uint8_t want_strength = xinput ? request.strength : 0u;
-        if (want_mask != xinput_want_mask_ || want_level != xinput_want_level_ ||
-            want_strength != xinput_want_strength_) {
-            xinput_want_mask_ = want_mask;
-            xinput_want_level_ = want_level;
-            xinput_want_strength_ = want_strength;
+        std::array<MotorRun, XUSER_MAX_COUNT> want{};
+        for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) want[slot] = xinput_slot_run(players, slot);
+        if (want != xinput_want_) {
+            xinput_want_ = want;
             for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
                 const std::uint8_t bit = static_cast<std::uint8_t>(1u << slot);
-                if ((want_mask & bit) != 0u) {
+                if (want[slot].level != 0u) {
                     const input::rumble::XInputMotors speeds =
-                        input::rumble::xinput_motor_speeds(want_level, want_strength);
+                        input::rumble::xinput_motor_speeds(want[slot].level, want[slot].strength);
                     XINPUT_VIBRATION vibration{};
                     vibration.wLeftMotorSpeed = speeds.left;
                     vibration.wRightMotorSpeed = speeds.right;
@@ -2350,8 +2382,8 @@ private:
             const std::size_t slot = device->joycon == sw::JoyConSide::Left && device->partner != nullptr
                                          ? device->partner->slot
                                          : device->slot;
-            const bool target = rumble_targets_hid_device(request.target,{device->scheme,static_cast<std::uint32_t>(slot)});
-            if (service_hid_rumble(*device, target ? level : std::uint8_t{0}, request.strength, now)) {
+            const MotorRun run = hid_device_run(players, {device->scheme, static_cast<std::uint32_t>(slot)});
+            if (service_hid_rumble(*device, run.level, run.level != 0u ? run.strength : requests[0].strength, now)) {
                 // CT5: a change waiting for its gap is looked at again in 5 ms, not at the next 25 ms refresh.
                 const DWORD period = device->rumble_waiting                            ? 5u
                                      : device->scheme == ControlScheme::SwitchPro2 ? 10u
@@ -2499,7 +2531,7 @@ private:
         effects.apply_rumble = true;
         // A licensed pad takes both or neither.
         if (!device.ps_caps.official && device.ps_caps.lightbar) {
-            effects.led = kLightBarColor;
+            effects.led = device.ps_led_shown;
             effects.apply_led = true;
         }
         effects.full_range_rumble = device.ps_full_range_rumble;
@@ -2579,6 +2611,8 @@ private:
             if (device->ps_led_due_us != 0u) {
                 if (now >= device->ps_led_due_us) send_light_bar(*device);
                 else consider(device->ps_led_due_us);
+            } else if (device->scheme == ControlScheme::PlayStation) {
+                refresh_light_bar(*device);
             }
             if (device->scheme == ControlScheme::Steam && device->published && device->steam_settings_due_us != 0u) {
                 if (now >= device->steam_settings_due_us) send_steam_settings(*device, now);
@@ -2611,9 +2645,7 @@ private:
             hub().xinput_rumbling.fetch_and(static_cast<std::uint8_t>(~bit), std::memory_order_acq_rel);
         }
         xinput_on_ = 0u;
-        xinput_want_mask_ = 0u;
-        xinput_want_level_ = 0u;
-        xinput_want_strength_ = 0u;
+        xinput_want_ = {};
     }
 
 public:
@@ -2659,9 +2691,7 @@ private:
     std::uint32_t joycon_paired_ = 0;
     std::uint64_t timer_due_us_ = 0;
     std::uint8_t xinput_on_ = 0;        // XInput motors this worker turned on
-    std::uint8_t xinput_want_mask_ = 0;
-    std::uint8_t xinput_want_level_ = 0;
-    std::uint8_t xinput_want_strength_ = 0;
+    std::array<MotorRun, XUSER_MAX_COUNT> xinput_want_{};  // each slot's motors as last set
 };
 
 }  // namespace
@@ -2760,14 +2790,14 @@ std::vector<std::wstring> hid_interface_paths(std::uint16_t vendor, std::span<co
     return found;
 }
 
-void publish_rumble_request(const RumbleRequest& published) noexcept {
-    RumbleRequest request = published;
+namespace {
+void publish_player_rumble(const RumbleRequest& request, RumbleRequest Hub::* slot, std::uint64_t Hub::* stamp) noexcept {
     Hub& h = hub();
     const std::uint64_t now = steady_us();
     AcquireSRWLockExclusive(&h.rumble_lock);
-    const RumbleRequest previous = h.rumble_request;
-    h.rumble_request = request;
-    h.rumble_published_us = now;
+    const RumbleRequest previous = h.*slot;
+    h.*slot = request;
+    h.*stamp = now;
     ReleaseSRWLockExclusive(&h.rumble_lock);
     const bool changed = previous.level != request.level || previous.strength != request.strength ||
                          !(previous.target == request.target) || previous.focused != request.focused ||
@@ -2777,6 +2807,15 @@ void publish_rumble_request(const RumbleRequest& published) noexcept {
         !PostQueuedCompletionStatus(h.port.get(), 0, kKeyRumble, nullptr)) {
         h.rumble_posted.store(false, std::memory_order_release);
     }
+}
+}  // namespace
+
+void publish_rumble_request(const RumbleRequest& request) noexcept {
+    publish_player_rumble(request, &Hub::rumble_request, &Hub::rumble_published_us);
+}
+
+void publish_co_star_rumble_request(const RumbleRequest& request) noexcept {
+    publish_player_rumble(request, &Hub::co_star_rumble_request, &Hub::co_star_rumble_published_us);
 }
 
 void stop_all_rumble() noexcept {
@@ -2842,15 +2881,17 @@ Presence& presence() {
 }
 
 void probe_xinput(Presence& p) noexcept {
+    bool changed = false;
     for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
         XINPUT_STATE state{};
         const std::uint32_t bit = 1u << slot;
-        if (XInputGetState(slot, &state) == ERROR_SUCCESS) {
-            p.xinput.fetch_or(bit, std::memory_order_acq_rel);
-        } else {
-            p.xinput.fetch_and(~bit, std::memory_order_acq_rel);
-        }
+        const std::uint32_t was = XInputGetState(slot, &state) == ERROR_SUCCESS
+                                      ? p.xinput.fetch_or(bit, std::memory_order_acq_rel)
+                                      : ~p.xinput.fetch_and(~bit, std::memory_order_acq_rel);
+        // `was` holds the slot's old bit, inverted for a slot asked to go: a change when it was not as it is now.
+        changed = changed || (was & bit) == 0u;
     }
+    if (changed) controllers_changed();
 }
 
 void list_hid(Presence& p) {
@@ -2895,6 +2936,7 @@ void ensure_presence_started() noexcept {
                             list_hid(p);
                         } catch (...) {
                         }
+                        controllers_changed();
                     } else if (woke != WAIT_OBJECT_0 && woke != WAIT_TIMEOUT) {
                         return;  // WAIT_FAILED: leave rather than spin
                     }
@@ -2954,3 +2996,7 @@ void set_joycon_pairing(bool on) noexcept {
 }
 
 }  // namespace galaxy::host
+
+std::uint32_t galaxy::input::controllers_generation() noexcept {
+    return galaxy::host::g_controllers_generation.load(std::memory_order_acquire);
+}

@@ -104,6 +104,60 @@ int main() {
     const float other = pointer_after(after, 1u, config);
     expect(std::fabs(other - middle.pointer_x) < 1e-3f, "IN2: the next player 2 begins at the middle", other);
 
+    // Player 2's vibration: the game's second channel goes to player 2's own controller at that controller's strength,
+    // and to nobody while nobody plays player 2.
+    in::ControlsConfig quiet = config;
+    quiet.tune(in::ControlScheme::PlayStation).rumble = 40u;
+    galaxy::host::native_game_co_star_rumble(200u);
+    (void)pointer_after(after, 1u, quiet);
+    const galaxy::host::CoStarRumble rumble = galaxy::host::co_star_rumble();
+    expect(rumble.on && rumble.device == in::DeviceKey{in::ControlScheme::PlayStation, 7u},
+           "player 2's vibration goes to player 2's controller");
+    expect(rumble.level == 200u, "player 2's vibration is the game's second channel", rumble.level);
+    expect(rumble.strength == 40u, "player 2's vibration at player 2's controller's strength", rumble.strength);
+    quiet.tune(in::ControlScheme::PlayStation).vibration = false;
+    (void)pointer_after(after, 1u, quiet);
+    expect(galaxy::host::co_star_rumble().strength == 0u, "player 2's controller with vibration off: strength 0");
+    settings.co_star = false;
+    galaxy::set_runtime_settings(settings);
+    (void)pointer_after(after, 1u, quiet);
+    const galaxy::host::CoStarRumble nobody = galaxy::host::co_star_rumble();
+    expect(!nobody.on && nobody.level == 0u, "no player 2: no second vibration", nobody.level);
+
+    // IN3: one controller and a mouse: the mouse is player 2 (its pointer where the cursor is, left button A, right B),
+    // never with the setting off, two controllers, no mouse or a host menu open.
+    settings.co_star = true;
+    galaxy::set_runtime_settings(settings);
+    const std::vector<LivePad> one = {pad(scheme, 0u, 0.0f)};
+    expect(galaxy::host::controls::co_star_takes_mouse(one, true, false), "IN3: one controller and a mouse: the mouse is player 2");
+    expect(!galaxy::host::controls::co_star_takes_mouse(one, false, false), "IN3: no mouse: no player 2");
+    expect(!galaxy::host::controls::co_star_takes_mouse(one, true, true), "IN3: a host menu open: the mouse is the menu's");
+    expect(!galaxy::host::controls::co_star_takes_mouse(after, true, false), "IN3: two controllers: player 2 is the second controller");
+    galaxy::host::controls::PointerSample mouse;
+    mouse.polled = true;
+    mouse.window_focused = true;
+    mouse.left_button = true;
+    mouse.projected = {0.25f, -0.5f, true};
+    galaxy::host::controls::update_co_star(std::span<LivePad>(), 0u, config);
+    galaxy::host::controls::update_co_star_mouse(mouse);
+    in::PlayerInput by_mouse;
+    in::PlayerInput expected;
+    in::set_pointer(expected, 0.25f, -0.5f, true);
+    expect(galaxy::host::native_game_co_star(&by_mouse) && by_mouse.pointer_on, "IN3: the mouse's player 2 points");
+    expect(std::fabs(by_mouse.pointer_x - expected.pointer_x) < 1e-6f && std::fabs(by_mouse.pointer_y - expected.pointer_y) < 1e-6f,
+           "IN3: player 2's pointer is where the cursor is", by_mouse.pointer_x);
+    expect(by_mouse.buttons.a && !by_mouse.buttons.b, "IN3: the left button is A");
+    expect(!galaxy::host::co_star_rumble().on, "IN3: a mouse has no vibration");
+    mouse.projected.visible = false;
+    mouse.left_button = false;
+    mouse.right_button = true;
+    galaxy::host::controls::update_co_star_mouse(mouse);
+    expect(galaxy::host::native_game_co_star(&by_mouse) && !by_mouse.pointer_on && by_mouse.buttons.b,
+           "IN3: off the picture no pointer; the right button is B");
+    mouse.window_focused = false;
+    galaxy::host::controls::update_co_star_mouse(mouse);
+    expect(galaxy::host::native_game_co_star(&by_mouse) && !by_mouse.buttons.b, "IN3: a window not in front hears no button");
+
     if (g_failures != 0) {
         std::fprintf(stderr, "co-star: %d failed\n", g_failures);
         return 1;
