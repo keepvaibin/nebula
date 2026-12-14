@@ -221,8 +221,9 @@ bool flush_path(const fs::path& path, bool folder) {
 }
 
 bool on_the_disk(const fs::path& root) {
-#if defined(__linux__)
-    // The file system as a whole, once: a texture pack may hold a hundred thousand files.
+#if defined(__linux__) && (!defined(__ANDROID__) || __ANDROID_API__ >= 28)
+    // The file system as a whole, once: a texture pack may hold a hundred thousand files. (Android has syncfs from
+    // API 28; a build for an older one flushes each file, below.)
     const int folder = ::open(root.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
     if (folder < 0) return false;
     const bool done = ::syncfs(folder) == 0;

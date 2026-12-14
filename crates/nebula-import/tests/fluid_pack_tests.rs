@@ -390,7 +390,8 @@ fn embedded_golden() -> Vec<Embedded> {
 /// path in `dir`.
 fn store_with(dir: &std::path::Path, paks: Vec<Embedded>, alter: impl FnOnce(&mut Vec<store::Placed>)) -> anyhow::Result<std::path::PathBuf> {
     let path = dir.join("game.pak");
-    let mut pak = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path)?;
+    // Made as the cook makes the store (cook::write_cooked_pak), so the read back below is the cook's.
+    let mut pak = store::create(&path)?;
     let mut at = store::HEADER;
     let mut stats = Stats::default();
     let mut placed = fluid_embed::place_packs(&mut pak, &mut at, paks, &mut stats)?;

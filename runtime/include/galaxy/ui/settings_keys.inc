@@ -137,7 +137,7 @@ SETTING_OLD(Config, "hud_internal_resolution", "-", "0|1", "nothing: the HUD is 
 
 // ---- runtime_settings.ini
 SETTING_RUNTIME(InputMode, input_mode, "input_mode", InputModes(), Controls, InputMode, Now, "-yy", "Input", "real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android")
-SETTING_RUNTIME(CoStar, co_star, "co_star", Bool(), Controls, CoStar, Now, "-y-", "Co-Star", "Windows' host (the others run no second player yet)")
+SETTING_RUNTIME(CoStar, co_star, "co_star", Bool(), Controls, CoStar, Now, "-y-", "Co-Star", "Windows' host and the SDL host (Linux, Android); macOS runs no second player yet")
 SETTING_RUNTIME(AudioMaster, audio.master, "audio_master_gain", Gain(), Audio, AudioMaster, Now, "-yy", "Master", "the engine accepts up to 4 in a file")
 SETTING_RUNTIME(AudioMusic, audio.music, "audio_music_gain", Gain(), Audio, AudioMusic, Now, "-yy", "Music", "")
 SETTING_RUNTIME(AudioSfx, audio.sfx, "audio_sfx_gain", Gain(), Audio, AudioSfx, Now, "-yy", "Sound effects", "")

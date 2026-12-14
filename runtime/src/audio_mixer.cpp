@@ -1107,7 +1107,9 @@ void AudioMixer::effects_begin() {
     // The sends, after every line's feedback is in place (a line may send into another's input). A rear echo line
     // returns its line's left and right to the rear left and right, nothing else.
     const auto rear_return = [](std::uint32_t target) -> std::uint32_t {
-        return target == kLeft ? kSurroundLeft : (target == kRight ? kSurroundRight : NEBULA_AUDIO_BUS_NONE);
+        return target == kLeft ? static_cast<std::uint32_t>(kSurroundLeft)
+                               : (target == kRight ? static_cast<std::uint32_t>(kSurroundRight)
+                                                   : static_cast<std::uint32_t>(NEBULA_AUDIO_BUS_NONE));
     };
     for (std::size_t line = 0; line < lines && effects_ != nullptr; ++line) {
         const NebulaEffectLine& config = effects_[line < 4u ? line : line - 2u];

@@ -76,7 +76,7 @@ ray_tracing_reconstruction	config	rt_denoiser	old	auto|on|off	-	-	-	-	-	-	-	rt_d
 hud_output_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always drawn at the output's size	-
 hud_internal_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always drawn at the output's size	-
 input_mode	runtime	input_mode	enum	auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion	auto	Controls	InputMode	now	-	y	y	real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android	Input
-co_star	runtime	co_star	bool	0|1	0	Controls	CoStar	now	-	y	-	Windows' host (the others run no second player yet)	Co-Star
+co_star	runtime	co_star	bool	0|1	0	Controls	CoStar	now	-	y	-	Windows' host and the SDL host (Linux, Android); macOS runs no second player yet	Co-Star
 audio_master_gain	runtime	audio.master	float	0..2/0.0500000007	1	Audio	AudioMaster	now	-	y	y	the engine accepts up to 4 in a file	Master
 audio_music_gain	runtime	audio.music	float	0..2/0.0500000007	1	Audio	AudioMusic	now	-	y	y	-	Music
 audio_sfx_gain	runtime	audio.sfx	float	0..2/0.0500000007	1	Audio	AudioSfx	now	-	y	y	-	Sound effects

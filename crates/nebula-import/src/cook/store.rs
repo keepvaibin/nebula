@@ -26,6 +26,13 @@ pub const MINOR: u32 = include!("../../../../runtime/include/galaxy/store_minor.
 /// The files start past this.
 pub const HEADER: u64 = 64;
 
+/// A new store at `path`, emptied if one was there: open to read as well as to write, for the cook reads what it placed
+/// back from the same file before the index is written (fluid_embed::read_back verifies each fluid pack). A file made
+/// to write alone gives that read EBADF on Linux and Android and ERROR_ACCESS_DENIED on Windows.
+pub fn create(path: &std::path::Path) -> std::io::Result<File> {
+    std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)
+}
+
 /// A store's header as every read of a store takes it: the magic, then this version. A store of another version holds
 /// its files in another form (or lacks some): the game refuses it (runtime/src/asset_store.cpp), and so does every read
 /// here, by name, rather than failing later on a file the old form does not have.

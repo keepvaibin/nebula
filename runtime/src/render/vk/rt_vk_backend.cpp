@@ -264,6 +264,10 @@ struct Backend::State {
                    ? buffers[input.micromap_buffer].address + input.micromap_indices
                    : 0u;
     }
+    // The device's address of the input's indices (0: none): in a buffer of the tracer's (a water ring's, named by
+    // buffer_address) the address is the device's already, as the walk's instances are (build_scene); else it is the
+    // renderer's own, resolved to the device's.
+    [[nodiscard]] std::uint64_t index_address(const TriangleInput& input) const;
 };
 
 namespace {
@@ -507,8 +511,8 @@ std::uint64_t device_address(VkDevice device, gpu::Address address) {
 // `own`: the address of the tracer's buffer the input names, or 0. With a micromap, `omm` and `usage` (the caller's,
 // alive while the geometry is) carry it, its indices at `omm_indices`.
 VkAccelerationStructureGeometryKHR geometry_of(VkDevice device, const TriangleInput& input, std::uint64_t own,
-                                               VkAccelerationStructureTrianglesOpacityMicromapEXT& omm, VkMicromapUsageEXT& usage,
-                                               std::uint64_t omm_indices) {
+                                               std::uint64_t indices, VkAccelerationStructureTrianglesOpacityMicromapEXT& omm,
+                                               VkMicromapUsageEXT& usage, std::uint64_t omm_indices) {
     VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
     // Opaque here; an instance whose material tests alpha says so itself.
@@ -520,7 +524,7 @@ VkAccelerationStructureGeometryKHR geometry_of(VkDevice device, const TriangleIn
     g.geometry.triangles.maxVertex = input.vertex_count != 0u ? input.vertex_count - 1u : 0u;
     g.geometry.triangles.indexType = input.indices == 0u ? VK_INDEX_TYPE_NONE_KHR : input.index_bytes == 2u ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
     if (input.indices != 0u) {
-        g.geometry.triangles.indexData.deviceAddress = device_address(device, input.indices);
+        g.geometry.triangles.indexData.deviceAddress = indices;
     }
     if (input.micromap != 0u && omm_indices != 0u) {
         // Its micromap decides where a triangle is opaque, transparent or asks (the geometry's opaque flag stands where an
@@ -557,6 +561,18 @@ VkBuildAccelerationStructureFlagsKHR flags_of(BuildKind kind) {
 }
 
 }  // namespace
+
+std::uint64_t Backend::State::index_address(const TriangleInput& input) const {
+    if (input.indices == 0u) {
+        return 0u;
+    }
+    for (const OwnBuffer& own : buffers) {
+        if (own.buffer != VK_NULL_HANDLE && input.indices >= own.address && input.indices < own.address + own.bytes) {
+            return input.indices;
+        }
+    }
+    return device_address(device, input.indices);
+}
 
 Backend::Backend() = default;
 
@@ -908,8 +924,8 @@ void Backend::stop() noexcept {
 BuildSizes Backend::sizes(const TriangleInput& input, BuildKind kind) const {
     VkAccelerationStructureTrianglesOpacityMicromapEXT omm{};
     VkMicromapUsageEXT usage{};
-    const VkAccelerationStructureGeometryKHR geometry =
-        geometry_of(state_->device, input, state_->own_address(input), omm, usage, state_->micromap_indices(input));
+    const VkAccelerationStructureGeometryKHR geometry = geometry_of(state_->device, input, state_->own_address(input),
+                                                                    state_->index_address(input), omm, usage, state_->micromap_indices(input));
     VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
     info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     info.flags = flags_of(kind) |
@@ -1067,8 +1083,8 @@ void Backend::end() noexcept {}  // (Vulkan's commands are the renderer's own: n
 void Backend::build(const TriangleInput& input, BuildKind kind, const Structure& to, const Range& scratch, bool refit) {
     VkAccelerationStructureTrianglesOpacityMicromapEXT omm{};
     VkMicromapUsageEXT usage{};
-    const VkAccelerationStructureGeometryKHR geometry =
-        geometry_of(state_->device, input, state_->own_address(input), omm, usage, state_->micromap_indices(input));
+    const VkAccelerationStructureGeometryKHR geometry = geometry_of(state_->device, input, state_->own_address(input),
+                                                                    state_->index_address(input), omm, usage, state_->micromap_indices(input));
     VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
     info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     info.flags = flags_of(kind) |

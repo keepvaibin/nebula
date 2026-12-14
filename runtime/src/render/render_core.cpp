@@ -1341,6 +1341,16 @@ void RenderCore::note_interp_walked(const ListEntry& entry, float t) noexcept {
     schedule_.walked(&entry, t);
 }
 
+namespace {
+
+// A game step's time in the QPC's ticks.
+std::int64_t game_step_ticks() noexcept {
+    static const std::int64_t ticks = std::llround(static_cast<double>(galaxy::qpc_frequency()) / kGameStepRate);
+    return ticks;
+}
+
+}  // namespace
+
 bool RenderCore::skip_for_present_rate() {
     const RenderConfig cfg = get_render_config();
     const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, renderer_.display_refresh_hz());
@@ -1388,6 +1398,8 @@ bool RenderCore::newer_present_queued(const FrameChunk& chunk) {
             return QueuedPresent{present, queued.black, queued.list != nullptr && queued.device_epoch != epoch};
         });
     }
+    // Only after a present that held the render thread, within its allowance (render_queue.h NewestPictureHold).
+    newer = newer && newest_hold_.may_leave(galaxy::qpc_now(), game_step_ticks());
     if (newer && ++presents_left_for_newer_ % 600u == 1u) {
         std::cerr << "[present] pictures left unpresented for a newer one queued behind them: "
                   << presents_left_for_newer_ << '\n';
@@ -2744,6 +2756,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         }
         handed_qpc = galaxy::qpc_now();
         renderer_.present(selected_display, !snapshot_path.empty());
+        newest_hold_.presented(handed_qpc, galaxy::qpc_now(), game_step_ticks());
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths({});
         }

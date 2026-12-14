@@ -87,4 +87,37 @@ template <typename Range, typename Read>
     return false;
 }
 
+// The newest picture's rule holds a picture back only after a present that held the render thread (the case above: each
+// present waited 33 ms, two steps). A present that held it k steps' time (rounded) lets the rule leave at most k - 1
+// pictures (three at most) before the next present, each within two steps of that present's return; one that held it
+// under a step and a half lets none. So a render thread slower than the steps (a traced frame of 60 ms, a slow card)
+// presents every picture it makes: with no such bound a newer present was queued behind each picture whenever the walk
+// took longer than a step, and none was presented again (the window kept its first picture on an Arc laptop's Mesa
+// while tracing, and the load's black from the first stage on with an RTX 4070 laptop's). Ticks of any one clock.
+class NewestPictureHold {
+public:
+    // A present handed over at `handed` returned at `returned`; `step`: a game step's time.
+    constexpr void presented(std::int64_t handed, std::int64_t returned, std::int64_t step) noexcept {
+        returned_ = returned;
+        const std::int64_t held = returned - handed;
+        const std::int64_t steps = step > 0 && held > 0 ? (held + step / 2) / step : 0;
+        leaves_ = steps > 1 ? static_cast<std::uint32_t>(steps - 1 < kMostLeft ? steps - 1 : kMostLeft) : 0u;
+    }
+    // Whether a picture with a newer present queued behind it (present_left_for_newer) is left at `now`: each picture
+    // left takes one from the last present's allowance.
+    [[nodiscard]] constexpr bool may_leave(std::int64_t now, std::int64_t step) noexcept {
+        if (leaves_ == 0u || step <= 0 || now - returned_ >= 2 * step) {
+            return false;
+        }
+        --leaves_;
+        return true;
+    }
+    [[nodiscard]] constexpr std::uint32_t allowance() const noexcept { return leaves_; }
+
+private:
+    static constexpr std::int64_t kMostLeft = 3;
+    std::int64_t returned_ = 0;
+    std::uint32_t leaves_ = 0u;
+};
+
 }  // namespace galaxy::render

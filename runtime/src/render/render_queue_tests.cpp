@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <initializer_list>
 
+using galaxy::render::NewestPictureHold;
 using galaxy::render::present_left_for_newer;
 using galaxy::render::queue_place;
 using galaxy::render::QueuedPresent;
@@ -19,6 +20,34 @@ void check(bool condition, const char* what) {
         std::printf("FAIL: %s\n", what);
         ++failures;
     }
+}
+
+// The newest picture's rule over `frames` pictures, a newer present always queued behind each (a render thread behind
+// the steps): each walk takes `walk` microseconds, each present holds the thread `held`. The pictures presented, and the
+// most left in a row.
+struct Shown {
+    int presented = 0;
+    int most_in_a_row = 0;
+};
+Shown shown_of(std::int64_t walk, std::int64_t held, int frames) {
+    constexpr std::int64_t kStep = 16'667;
+    NewestPictureHold hold;
+    Shown out;
+    std::int64_t now = 1'000'000;
+    int in_a_row = 0;
+    for (int i = 0; i < frames; ++i) {
+        now += walk;
+        if (hold.may_leave(now, kStep)) {
+            out.most_in_a_row = ++in_a_row > out.most_in_a_row ? in_a_row : out.most_in_a_row;
+            continue;
+        }
+        in_a_row = 0;
+        const std::int64_t handed = now;
+        now += held;
+        hold.presented(handed, now, kStep);
+        ++out.presented;
+    }
+    return out;
 }
 
 constexpr std::size_t kDepth = 2;
@@ -96,6 +125,26 @@ int main() {
           "with in-between pictures (or frame generation) every present is the sequence's: presented");
     check(!present_left_for_newer(true, true, false, newer, same), "a black present is never left");
     check(!present_left_for_newer(false, false, false, newer, same), "a chunk that presents nothing: nothing left");
+    // Its bound: a render thread slower than the steps, whose presents hold it no time, presents every picture (with
+    // none, a newer present queued behind each left them all: the window kept one picture).
+    check(shown_of(66'000, 200, 120).presented == 120, "a traced walk of 66 ms: every picture presented");
+    check(shown_of(20'000, 1'000, 120).presented == 120, "a walk of 20 ms: every picture presented");
+    check(shown_of(5'000, 11'000, 120).presented == 120, "presents held under a step and a half (vsync): none left");
+    check(shown_of(5'000, 24'000, 120).presented == 120, "presents held just under a step and a half: none left");
+    check(shown_of(66'000, 66'000, 120).presented == 120,
+          "a 66 ms walk whose present waits four refreshes: the next comes past two steps, presented");
+    const Shown thirty = shown_of(3'000, 33'333, 120);
+    check(thirty.presented == 60 && thirty.most_in_a_row == 1,
+          "presents held two steps (a compositor showing 30 a second): every other picture left, never two in a row");
+    const Shown twenty = shown_of(3'000, 50'000, 120);
+    check(twenty.presented == 40 && twenty.most_in_a_row == 2, "presents held three steps: two left after each");
+    check(shown_of(3'000, 1'000'000, 120).most_in_a_row == 3, "a present held a second: three left at most");
+    NewestPictureHold fresh;
+    check(!fresh.may_leave(1'000'000, 16'667), "no present yet: nothing left");
+    NewestPictureHold late;
+    late.presented(0, 33'333, 16'667);
+    check(late.allowance() == 1u && !late.may_leave(33'333 + 2 * 16'667, 16'667) && late.allowance() == 1u,
+          "two steps past the present's return: presented, the allowance kept");
 #if defined(__linux__) && !defined(__ANDROID__)
     check(galaxy::render::kPresentNewestOnly, "desktop Linux follows the newest picture's rule");
 #else

@@ -530,8 +530,18 @@ private:
         VkMemoryRequirements need;
         must(vkCreateBuffer(device_, &info, nullptr, &out.buffer), "a buffer");
         vkGetBufferMemoryRequirements(device_, out.buffer, &need);
+        // Seen by the CPU without a flush: coherent. A read back is faster cached, where a coherent type is also cached;
+        // some devices have none (Intel's Meteor Lake on Mesa: its cached type is not coherent), as the renderer's own
+        // read backs allow (vk_context.cpp, BufferPlace::HostRead: cached preferred, not required).
         const VkMemoryPropertyFlags seen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        out.memory = room_of(need, seen | (read ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_HOST_CACHED_BIT} : 0u));
+        out.memory = read ? room_of(need, seen | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) : VK_NULL_HANDLE;
+        if (out.memory == VK_NULL_HANDLE) {
+            out.memory = room_of(need, seen);
+        }
+        if (out.memory == VK_NULL_HANDLE) {
+            std::printf("FAILED: no memory the CPU sees for a %llu byte buffer\n", static_cast<unsigned long long>(need.size));
+            std::exit(1);
+        }
         must(vkBindBufferMemory(device_, out.buffer, out.memory, 0), "a buffer's memory");
         must(vkMapMemory(device_, out.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&out.at)), "a buffer's memory");
         kept_.push_back({{}, {}, VK_NULL_HANDLE, out.buffer, reinterpret_cast<void*>(out.memory)});

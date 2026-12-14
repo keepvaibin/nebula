@@ -1276,7 +1276,8 @@ void deliver(LumaEventNode* node) {
             } else if (item->ended != LUMA_OK) {
                 ended = item->ended;
                 item->closed = true;  // its last event
-                event.kind = item->camera ? LUMA_CAPTURE_CAMERA_EVENT_ENDED : LUMA_AUDIO_MICROPHONE_EVENT_ENDED;
+                event.kind = item->camera ? static_cast<std::uint32_t>(LUMA_CAPTURE_CAMERA_EVENT_ENDED)
+                                          : static_cast<std::uint32_t>(LUMA_AUDIO_MICROPHONE_EVENT_ENDED);
                 event.status = ended;
             } else {
                 break;

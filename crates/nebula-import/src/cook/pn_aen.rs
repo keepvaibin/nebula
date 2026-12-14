@@ -1618,13 +1618,15 @@ fn place_vertex(
             e
         }
     };
-    // Every joint an envelope names needs its inverse bind (compose.h: three rows a joint).
+    // A model with envelopes has an inverse bind for every joint (compose.h: three rows a joint; nebula_model.h refuses a
+    // model with envelopes and fewer inverse binds than joints). A model the disc had rigid alone has none until its
+    // first blended vertex here: every joint's from the bind walk then, not only those up to the highest one named.
+    while out.inverse_binds.len() < binds.inverse.len() {
+        let at = out.inverse_binds.len();
+        out.inverse_binds.push(to_rows(&binds.inverse[at]));
+    }
     for &(j, _) in &envelope {
         let j = j as usize;
-        while out.inverse_binds.len() <= j {
-            let at = out.inverse_binds.len();
-            out.inverse_binds.push(to_rows(binds.inverse.get(at).unwrap_or(&IDENTITY)));
-        }
         if out.inverse_binds[j].iter().all(|&v| v == 0.0) {
             out.inverse_binds[j] = to_rows(&binds.inverse[j]);
         }

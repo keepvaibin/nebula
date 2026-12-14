@@ -625,7 +625,7 @@ pub fn write_cooked_pak(
     // The skies take about a third of the time.
     let of_files: u64 = files.iter().map(|f| f.length).sum();
     let total = of_files + of_files / 2;
-    let mut pak = File::create(output).with_context(|| format!("{} cannot be created", output.display()))?;
+    let mut pak = store::create(output).with_context(|| format!("{} cannot be created", output.display()))?;
     pak.write_all(&[0u8; store::HEADER as usize])?;
     let mut at = store::HEADER.div_ceil(ALIGN) * ALIGN;
     let mut placed = Vec::with_capacity(files.len());

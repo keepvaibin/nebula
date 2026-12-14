@@ -20,6 +20,7 @@
 #else
 #include "galaxy/render/renderer_d3d12.h"
 #endif
+#include "galaxy/render/render_queue.h"
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/texture_store.h"
@@ -1064,6 +1065,7 @@ private:
     // counted.
     [[nodiscard]] bool newer_present_queued(const FrameChunk& chunk);
     std::uint64_t presents_left_for_newer_ = 0u;  // since the start
+    NewestPictureHold newest_hold_{};  // the rule's allowance from the last present (render_queue.h)
     std::int64_t next_rate_present_qpc_ = 0;
     // 2D: skip_for_present_rate's answer for a present an eighth of its period after now, without moving the cadence: the
     // walk asks it before the present does.

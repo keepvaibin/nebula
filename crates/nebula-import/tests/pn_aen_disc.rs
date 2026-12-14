@@ -51,6 +51,10 @@ fn every_disc_model_cooks_watertight_within_each_galaxys_limits() {
             }
         };
         let violations = pn_aen::watertight_violations(&ir, &r);
+        // The game reads a model with envelopes only with an inverse bind for every joint (nebula_model.h).
+        if !r.envelopes.is_empty() && r.inverse_binds.len() < ir.joints.len() {
+            failures.push(format!("{} ({}): {} envelopes, {} inverse binds for {} joints", m.stem, m.arc, r.envelopes.len(), r.inverse_binds.len(), ir.joints.len()));
+        }
         let s = &r.stats;
         if s.cs01 != 0 || s.cs05 != 0 || s.cs08 != 0 || violations != (0, 0) {
             failures.push(format!("{} ({}): CS-01 {} CS-05 {} CS-08 {} unexplained open segments {} missing chains {}", m.stem, m.arc, s.cs01, s.cs05, s.cs08, violations.0, violations.1));
