@@ -130,6 +130,7 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/texture_store.h"
 #if defined(NEBULA_HOST_RENDERER)
+#include "galaxy/render/rt/rt_active.h"
 #include "render/core/frame_core.h"
 #include "galaxy/ui/launcher.h"
 #include "galaxy/ui/launcher_model.h"
@@ -4435,6 +4436,15 @@ uint32_t svc_option(void*, uint32_t what) {
         return dev_preset_saves() ? 1u : 0u;
     case NEBULA_OPTION_DEV_TEXT_RELOAD:
         return static_cast<uint32_t>(galaxy::mods::text_reload_asked());
+    case NEBULA_OPTION_LOOK:
+#if defined(NEBULA_HOST_RENDERER)
+    {
+        const galaxy::render::RenderConfig render = galaxy::render::get_render_config();
+        return render.ray_tracing_enabled && galaxy::render::rt::rt_active() ? 2u : render.enhanced_lighting || render.ray_tracing_enabled ? 1u : 0u;
+    }
+#else
+        return 0;
+#endif
     default:
         return 0;
     }

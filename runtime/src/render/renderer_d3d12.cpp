@@ -6310,6 +6310,58 @@ void RendererD3D12::rt_reactive_end() {
     uses.issue();
 }
 
+void* RendererD3D12::rt_commands_submit() {
+    // A pipeline statistics query begins and ends on one list (parallel_record_begin keeps such frames on one too).
+    if (device_gone_ || stats_query_heap_) {
+        return nullptr;
+    }
+    const HRESULT close_hr = command_list_->Close();
+    if (FAILED(close_hr)) {
+        dump_device_removal(device_.Get());
+        d3d_check(close_hr, "CommandList Close (sent before the async wait)");
+    }
+    // The frame's tables go into the heap before the GPU reads them, as at the frame's end (DescriptorRing::flush): the
+    // end copies them again with what follows.
+    srv_ring_.flush();
+    submit_lists_.clear();
+    if (mirrored_store_ != nullptr) {
+        if (ID3D12CommandList* const acquire = mirrored_store_->backend().submit_uploads(queue_.Get())) {
+            submit_lists_.push_back(acquire);
+        }
+    }
+    submit_lists_.insert(submit_lists_.end(), frame_lists_.begin(), frame_lists_.end());
+    submit_lists_.push_back(command_list_.Get());
+    {
+        const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
+        queue_->ExecuteCommandLists(static_cast<UINT>(submit_lists_.size()), submit_lists_.data());
+    }
+    frame_lists_.clear();
+    submit_lists_.clear();
+    // The frame goes on in another list on its allocator, as after a recorded pass (parallel_record_end).
+    if (segment_lists_.size() <= segments_used_) {
+        Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> made;
+        d3d_check(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators_[frame_slot_].Get(), nullptr,
+                                             IID_PPV_ARGS(&made)),
+                  "CreateCommandList (frame continues after the async wait)");
+        d3d_check(made->Close(), "CommandList Close (frame continues after the async wait)");
+        segment_lists_.push_back(std::move(made));
+    }
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>& next = segment_lists_[segments_used_++];
+    d3d_check(next->Reset(allocators_[frame_slot_].Get(), nullptr), "CommandList Reset (frame continues after the async wait)");
+    std::swap(command_list_, next);  // `next` keeps the sent list alive until the frame's fence passes
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
+    const unsigned aux = bound_rt_aux_ == 0xFFu ? 0u : bound_rt_aux_;
+    set_render_targets(command_list_.Get(), aux);
+    bound_rt_aux_ = static_cast<std::uint8_t>(aux);
+    srv_ring_.bind(command_list_.Get());
+    invalidate_draw_bindings();
+    encoder_.attach(command_list_.Get());
+    if (mirrored_store_ != nullptr) {
+        mirrored_store_->backend().set_upload_list(command_list_.Get());
+    }
+    return command_list_.Get();
+}
+
 void RendererD3D12::rt_commands_end() {
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();

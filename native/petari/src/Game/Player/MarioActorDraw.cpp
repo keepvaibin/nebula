@@ -10,6 +10,7 @@
 #include "Game/Player/PlayerModel.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
+#include "Game/Player/DarkMask.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Util/SceneUtil.hpp"
@@ -128,6 +129,10 @@ void MarioActor::initDrawAndModel() {
         }
         mWallShadeTexture = new GameTexture(8, 8, NEBULA_TEXTURE_LINEAR_LA8);
         mWallShadeTexture->setSampling(1, 1, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+        // The dark mask's tile, point-sampled and repeated over the mask's box.
+        mDarkMaskTexture = new GameTexture(DarkMask::cSize, DarkMask::cSize, NEBULA_TEXTURE_LINEAR_LA8);
+        mDarkMaskTexture->setSampling(1, 1, NEBULA_FILTER_NEAREST, NEBULA_FILTER_NEAREST);
+        makeDarkMaskTexture();
 
         mMaskIndex = 0;
         updateRandomTexture(1000.0f);
@@ -745,7 +750,9 @@ void MarioActor::draw() const {
     }
 
     if (!isHidden() && !mPreWipeOn && !mDarkMaskOn) {
-        if (mWallShadeOn) {
+        // The wall shade stands in for the light a wall loses beside him: the enhanced look's ambient occlusion and the
+        // traced light darken the wall themselves, so only the original look draws it (NEBULA_OPTION_LOOK).
+        if (mWallShadeOn && NebulaHost::option(NEBULA_OPTION_LOOK) == 0u) {
             drawWallShade(mWallShadePos, mWallShadeNormal, mWallShadeDist);
         }
 

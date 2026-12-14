@@ -45,10 +45,9 @@ ALLOWED = (
     ("runtime/src/ui/settings_transaction_tests.cpp", "ray_tracing_denoiser=nrd"),
 )
 ALLOWED_FILES = ("tools/verify/tier0_rules.py", "tools/gate/tests/tier0_rules_test.py")
-# (file or folder/, whose it is): still to be taken out by its owner.
-OWED = (
-    ("tools/rt_verify/", "goes whole once its measures are in the gate's judges"),
-)
+# (file or folder/, whose it is): still to be taken out by its owner. None now: tools/rt_verify/ names the built-in
+# denoiser in its place (W4).
+OWED = ()
 
 
 def tracked(tree, places=()):

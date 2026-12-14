@@ -477,6 +477,10 @@ enum {
     NEBULA_OPTION_DEV_TEXT_RELOAD,
     /* NEBULA_OPTION_SAFE_TOP_RIGHT's for the top left corner: the left inset in the high 16 bits. */
     NEBULA_OPTION_SAFE_TOP_LEFT,
+    /* The look the frame is drawn in: 0 Original, 1 Enhanced, 2 ray traced (the setting on and the tracer drawing; a
+       tracer that could not start draws the enhanced look, 1). Draw code that only stands in for what the enhanced or
+       traced picture does itself (the player's wall shade) reads it; game steps never do. */
+    NEBULA_OPTION_LOOK,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

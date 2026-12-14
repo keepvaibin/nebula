@@ -1,6 +1,7 @@
 #include "Game/Util/FurDrawer.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/LiveActor/MaterialCtrl.hpp"
+#include "Game/Util/FurMap.hpp"
 #include "Game/Util/FurParam.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Render/TypedDraw.hpp"
@@ -106,10 +107,11 @@ const SiteMaterial& FurDrawer::material() const {
 }
 
 void FurDrawer::createFurMap(const FurParam& rParam) {
-    const u32 width = 32;
-    const u32 height = 32;
+    // The strand field (Game/Util/FurMap.hpp): 256 x 256 with every level, the console's strands round and smooth.
+    const u32 width = FurMap::cSize;
+    const u32 height = FurMap::cSize;
     if (mFurTexture == nullptr) {
-        u32 size = RenderTexture::linearSize(NEBULA_TEXTURE_LINEAR_LA8, width, height, 1);
+        u32 size = RenderTexture::linearSize(NEBULA_TEXTURE_LINEAR_LA8, width, height, FurMap::cLevels);
         ResTIMG* pImage = reinterpret_cast< ResTIMG* >(new u8[size + sizeof(ResTIMG)]);
         pImage->mFormat = NEBULA_TEXTURE_LINEAR_LA8;
         pImage->mWidth = width;
@@ -117,51 +119,19 @@ void FurDrawer::createFurMap(const FurParam& rParam) {
         pImage->mWrapS = NEBULA_WRAP_REPEAT;
         pImage->mWrapT = NEBULA_WRAP_REPEAT;
         pImage->mImage = nullptr;
-        pImage->mMipmap = false;
+        pImage->mMipmap = true;
         pImage->mMaxAnisotropy = 0;
-        pImage->mMinType = NEBULA_FILTER_LINEAR;
+        pImage->mMinType = NEBULA_FILTER_LINEAR_BETWEEN_LEVELS;
         pImage->mMagType = NEBULA_FILTER_LINEAR;
         pImage->mMinLod = 0;
-        pImage->mMaxLod = 0;
-        pImage->mImageNum = 1;
+        pImage->mMaxLod = static_cast< f32 >(FurMap::cLevels - 1);
+        pImage->mImageNum = FurMap::cLevels;
         pImage->mLodBias = 0;
         pImage->mImageDataOffset = sizeof(ResTIMG);
         mFurTexture = new GameTexture(pImage);
     }
 
-    // LA8 texels in rows (NEBULA_TEXTURE_LINEAR_LA8): intensity, then alpha. Each strand is written at its place in the rows.
     u8* pTexels = mFurTexture->image();
-    const u32 count = height * width;
-
-    for (u32 i = 0; i < count; i++) {
-        pTexels[2 * i] = 255;
-        pTexels[2 * i + 1] = 0;
-    }
-
-    // Its own sequence: the same parameters give the same strands, and making fur (at scene start, for every power-up
-    // form) takes nothing from the game's random numbers.
-    FastRandom random(cFurMapSeed);
-    for (u32 type = 0; type < 4; type++) {
-        for (u32 i = 0; i < f32(height) * f32(width) * rParam.mDensity[type]; i++) {
-            f32 randY = random.getRandF();
-            f32 randX = random.getRandF();
-            s32 y = f32(height) * randY;
-            s32 x = f32(width) * randX;
-
-            if (y == s32(height)) {
-                y = s32(height) - 1;
-            }
-
-            if (x == s32(width)) {
-                x = s32(width) - 1;
-            }
-
-            // The strand at its own texel, (x, y) of the rows.
-            u8* pTexel = pTexels + 2 * (x + width * y);
-            pTexel[0] = static_cast< u8 >(255 - rParam.mLengthMap[type]);
-            pTexel[1] = static_cast< u8 >(static_cast< s32 >(255.0f * rParam.mThickness[type]));
-        }
-    }
-
-    RenderTexture::linear(pTexels, NEBULA_TEXTURE_LINEAR_LA8, width, height, 1);
+    FurMap::make(rParam, cFurMapSeed, pTexels);
+    RenderTexture::linear(pTexels, NEBULA_TEXTURE_LINEAR_LA8, width, height, FurMap::cLevels);
 }

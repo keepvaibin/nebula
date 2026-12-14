@@ -1,7 +1,6 @@
 #include "Game/Screen/FullScreenBlur.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
-#include "Game/Render/FrameList.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/Color.hpp"
 #include "Game/Util/DirectDraw.hpp"
@@ -22,18 +21,21 @@ namespace MR {
         const GameTexture& texture = MR::getScreenTexture();
 
         // The two layers (runtime/src/render/materials/tex_const_alpha.hlsl): the screen and last frame's blur, each at
-        // its constant alpha, blended by it over the 2D view (TDDraw's draw mode 1, blend 1, view 2).
+        // its constant alpha, blended by it over the 2D view (TDDraw's draw mode 1, blend 1, view 2), each grown by its
+        // amount on every screen alike (fullScreenBlurLayer).
         SiteMaterial layer;
         TDDraw::setupNative(&layer, 1, 1, 2);
         layer.setShader(NEBULA_SHADER_TEX_CONST_ALPHA);
         layer.setColor(0, 0, 0, 0, param3);
         layer.setTexture(0, &texture);
         TypedDraw site = TDDraw::site(layer, 2);
-        TDDraw::drawTexture(site, Vec2f(-param1, -param1), &texture, Vec2f(screenWidth + param1 * 2.0f, NebulaFrameClock::cScreenHeight + param1 * 2.0f));
+        const FullScreenBlurLayer screen = fullScreenBlurLayer(param1, screenWidth);
+        TDDraw::drawTexture(site, Vec2f(screen.mX, screen.mY), &texture, Vec2f(screen.mWidth, screen.mHeight));
 
         layer.setColor(0, 0, 0, 0, param4);
         layer.setTexture(0, MR::getFullScreenBlurTexture());
-        TDDraw::drawTexture(site, Vec2f(-param2, -param2), MR::getFullScreenBlurTexture(), Vec2f(screenWidth + param2 * 2.0f, NebulaFrameClock::cScreenHeight + param2 * 2.0f));
+        const FullScreenBlurLayer blur = fullScreenBlurLayer(param2, screenWidth);
+        TDDraw::drawTexture(site, Vec2f(blur.mX, blur.mY), MR::getFullScreenBlurTexture(), Vec2f(blur.mWidth, blur.mHeight));
 
         // The next frame's blur: the screen shrunk into the blur texture, a pass into its own target.
         GameTexture* pBlur = MR::getFullScreenBlurTexture();

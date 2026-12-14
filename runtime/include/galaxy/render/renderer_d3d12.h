@@ -427,6 +427,12 @@ public:
     };
     [[nodiscard]] RtCommands rt_commands_begin();
     void rt_commands_end();
+    // The frame's commands so far sent to the queue now (the textures the copy queue wrote acquired first, as at the
+    // frame's end), and the frame going on in a new list on the frame's allocator with the state the closed one had:
+    // the tracer's water calls it at the graphics queue's wait for its async work, so what came before runs beside
+    // that work. The new list (ID3D12GraphicsCommandList*), null when the frame cannot be cut here (a pipeline
+    // statistics query is open across the frame, or the device is gone): the frame is then sent whole at its end.
+    [[nodiscard]] void* rt_commands_submit();
     // The reactive mask as the tracer writes it, at the scene's end (RenderCore::rt_reactive): false without one this
     // scene (no temporal upscaler) or where it was made without unordered access. Until rt_reactive_end.
     [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);

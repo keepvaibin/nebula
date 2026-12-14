@@ -471,6 +471,18 @@ bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return started(); }  // (its start makes every pass at once)
 bool Backend::clear_ready() noexcept { return started(); }  // (the clear layer's passes with the rest)
 void Backend::wait() noexcept {}
+// Its start makes every pass at once and refuses to start without all of them: none is missing once started; without
+// a start every pass of the table is (the probe is shaders_load's; Metal builds no opacity micromaps).
+std::uint32_t Backend::make_every_pass() {
+    std::uint32_t missing = 0u;
+    for (unsigned index = 0; index < kShaderCount; ++index) {
+        if (index == static_cast<unsigned>(RtShader::Probe) || index == static_cast<unsigned>(RtShader::Omm)) {
+            continue;
+        }
+        missing += state_ == nullptr || state_->pipelines[index].state == nil ? 1u : 0u;
+    }
+    return missing;
+}
 
 BuildSizes Backend::sizes(const TriangleInput& input, BuildKind kind) const {
     if (state_ == nullptr) {
@@ -1104,6 +1116,11 @@ void Backend::read_occluders(unsigned frame_slot, std::uint32_t out[2u * kOcclud
 void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
 double Backend::ms_per_tick() const noexcept { return 0.0; }
+// Metal times no stretch and runs no async queue (begin_async): no queues' spans.
+bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {
+    out = {};
+    return false;
+}
 void Backend::prepare(const PassBinds*, std::size_t) {}
 
 // Placed images: a placement heap (macOS 10.15, iOS 13), its textures at the frame graph's offsets. Metal tracks the
@@ -1390,6 +1407,10 @@ bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return false; }
 bool Backend::clear_ready() noexcept { return false; }
 void Backend::wait() noexcept {}
+// Not started: every pass of the table is missing (the probe is shaders_load's; no opacity micromaps here).
+std::uint32_t Backend::make_every_pass() {
+    return static_cast<std::uint32_t>(RtShader::Count) - 2u;
+}
 BuildSizes Backend::sizes(const TriangleInput&, BuildKind) const { return {}; }
 std::uint32_t Backend::make_page(std::uint64_t, bool) { return ~0u; }
 void Backend::free_page(std::uint32_t) noexcept {}
@@ -1438,6 +1459,11 @@ void Backend::read_occluders(unsigned, std::uint32_t out[2u * kOccluderBins]) co
 void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
 double Backend::ms_per_tick() const noexcept { return 0.0; }
+// Metal times no stretch and runs no async queue (begin_async): no queues' spans.
+bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {
+    out = {};
+    return false;
+}
 void Backend::prepare(const PassBinds*, std::size_t) {}
 
 ImageFootprint Backend::image_footprint(ImageFormat, std::uint32_t, std::uint32_t, std::uint32_t) const { return {}; }
