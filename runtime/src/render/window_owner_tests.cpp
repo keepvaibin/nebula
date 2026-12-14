@@ -197,10 +197,14 @@ int main() {
             // The owner is let go with the creation still held: its destructor does not wait for the thread.
         }
         SetEvent(slow_release);
-        okay &= expect(galaxy::test_wait([] { return slow_destroyed.load() != nullptr; }),
+        // WM_DESTROY comes while the window still exists (IsWindow stays true until DestroyWindow returns): waited for
+        // until it is gone, not only told it is going.
+        okay &= expect(galaxy::test_wait([] {
+                           const HWND destroyed = slow_destroyed.load();
+                           return destroyed != nullptr && !IsWindow(destroyed);
+                       }),
                        "the late window is destroyed by its thread once it comes");
-        okay &= expect(slow_destroyed_on.load() == slow_created_on.load() && !IsWindow(slow_destroyed.load()),
-                       "on the thread that made it");
+        okay &= expect(slow_destroyed_on.load() == slow_created_on.load(), "on the thread that made it");
         // The same owner class opens a window in time after one that did not.
         ResetEvent(slow_entered);
         galaxy::render::WindowOwner again;
