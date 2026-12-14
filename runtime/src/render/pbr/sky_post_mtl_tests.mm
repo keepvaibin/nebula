@@ -73,8 +73,9 @@ public:
         own(GpuImage::None, MTLPixelFormatRGBA8Unorm);  // the scene's texture
         new_.clear();
         // The scene's table of texture handles: every place names the one texture (Vulkan's set binds its first alone).
-        table_ = [device_ newBufferWithLength:kTablePlaces * sizeof(MTLResourceID) options:MTLResourceStorageModeShared];
+        table_ = [device_ newBufferWithLength:kTablePlaces * sizeof(std::uint64_t) options:MTLResourceStorageModeShared];
         if (@available(macOS 13.0, iOS 16.0, *)) {
+            static_assert(sizeof(MTLResourceID) == sizeof(std::uint64_t), "a handle in the table is 64 bits");
             auto* places = static_cast<MTLResourceID*>(table_.contents);
             for (std::size_t n = 0; n < kTablePlaces; ++n) {
                 places[n] = images_[GpuImage::None].gpuResourceID;

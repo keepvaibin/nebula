@@ -289,7 +289,7 @@ void SkyPostMtl::stop(MtlHost& host) {
     }
     clears_[0] = clears_[1] = nil;
     nearer_ = always_ = nil;
-    for (id<MTLSamplerState>& s : samplers_) {
+    for (__strong id<MTLSamplerState>& s : samplers_) {
         s = nil;
     }
     cast_bindings_.clear();
@@ -344,7 +344,7 @@ bool SkyPostMtl::make(const GpuTarget& t, MtlHost& host, Made& out) {
 id<MTLTexture> SkyPostMtl::view_of(Made& made, std::uint32_t level, std::uint32_t levels, bool write) {
     const GpuTarget& t = made.target;
     const std::uint32_t many = write ? 1 : levels == 0 ? t.levels - level : levels;
-    id<MTLTexture>& view = made.views[{level, many | (write ? kWritten : 0u)}];
+    __strong id<MTLTexture>& view = made.views[{level, many | (write ? kWritten : 0u)}];
     if (view == nil) {
         MTLTextureType type = MTLTextureType2D;
         if (t.shape == GpuShape::Array || (write && t.shape == GpuShape::Cube)) {
