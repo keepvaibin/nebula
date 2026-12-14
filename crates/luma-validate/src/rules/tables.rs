@@ -7,7 +7,6 @@ use crate::zip::EntryKind;
 use crate::{Arg, Store};
 use std::collections::{BTreeMap, BTreeSet};
 
-const SEP: char = '\u{1f}';
 /// The most bytes of one table: the game's own largest is a third of a megabyte.
 const MAX_TABLE: u64 = 8 << 20;
 
@@ -42,7 +41,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
             ctx.add(316, name, Some(Pos { line: *line, column: 1 }), None, args);
         }
         for row in &read.rows {
-            rows.insert(format!("{}{SEP}{}", tables::becomes_kind(kind).path(), tables::key(kind, row)));
+            rows.insert(tables::row_key(kind, row));
             let only = if kind == Kind::OldMaterials { row.text("model") } else { row.text("only") };
             if matches!(kind, Kind::Materials | Kind::OldMaterials) {
                 surfaces.insert(only.split('/').next().unwrap_or("").trim_end_matches('*').to_lowercase());

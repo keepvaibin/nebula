@@ -318,6 +318,8 @@ impl Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Read {
     pub kind: Kind,
+    /// The columns it gives, in their order.
+    pub columns: Vec<&'static str>,
     pub rows: Vec<Row>,
     /// What L316 says: the header's line, each old column and what it has become (None: no longer used).
     pub old: Vec<(u32, &'static str, Option<&'static str>)>,
@@ -458,7 +460,7 @@ pub fn read(kind: Kind, text: &str) -> Result<Read, Vec<Fault>> {
             Now::Gone => Some((line, c.name, None)),
         })
         .collect();
-    Ok(Read { kind, rows, old })
+    Ok(Read { kind, columns: names.iter().map(|c| c.name).collect(), rows, old })
 }
 
 /// A table from its file's bytes: text that is not UTF-8 is a fault at the line it stops at.
@@ -722,6 +724,18 @@ pub fn key(kind: Kind, row: &Row) -> String {
     }
 }
 
+/// What a row of `kind` sets, among every table's rows: the table it ends in and its `key`.
+pub fn row_key(kind: Kind, row: &Row) -> String {
+    format!("{}\u{1f}{}", becomes_kind(kind).path(), key(kind, row))
+}
+
+/// What the table at a `merge/` path sets, each row once, in order: what two mods both set is where they meet (L318).
+/// None: no table of these, or one with a fault.
+pub fn row_keys(path: &str, bytes: &[u8]) -> Option<BTreeSet<String>> {
+    let kind = kind_of(path)?;
+    Some(read_bytes(kind, bytes).ok()?.rows.iter().map(|row| row_key(kind, row)).collect())
+}
+
 /// The table the rows of `kind` end in.
 pub fn becomes_kind(kind: Kind) -> Kind {
     match kind {
@@ -771,6 +785,21 @@ pub fn converted(kind: Kind, row: &Row) -> Option<Vec<(&'static str, String)>> {
             Some(["only", "colour", "candela", "spot"].iter().map(|c| (*c, row.text(if *c == "only" { "model" } else { c }).to_string())).collect())
         }
         _ => None,
+    }
+}
+
+impl Read {
+    /// The table as it was read, each row on its own line: for a reader of the kind's columns that takes its cells from this
+    /// one's rather than from the file.
+    pub fn plain(&self) -> String {
+        // The earlier glow table has no header: its columns are by place.
+        let mut lines = if self.kind == Kind::OldGlow { Vec::new() } else { vec![self.columns.join("\t")] };
+        for row in &self.rows {
+            lines.resize(lines.len().max(row.line as usize - 1), String::new());
+            let cells: Vec<&str> = self.columns.iter().map(|n| row.text(n)).collect();
+            lines.push(cells.join("\t").trim_end_matches('\t').to_string());
+        }
+        lines.join("\n") + "\n"
     }
 }
 

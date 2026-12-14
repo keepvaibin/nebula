@@ -1123,7 +1123,8 @@ fn roots(m: &mut M, name: &str, r: &Value, rp: &str) {
     }
 }
 
-/// `renderer` (luma.md revision 4): `{"features": [...]}`, the renderer features the mod cannot do without, 1 to 64
+/// `renderer` (luma.md revision 4): `trace`, whether the mod's draw.native shapes may be given to the tracer (true or
+/// false), and `{"features": [...]}`, the renderer features the mod cannot do without, 1 to 64
 /// names, each once. With the game's list (the self-description's `renderer.features`) a name not on it is L204; with
 /// it and this device's features (start-check.md 3), a feature the device lacks is L806 and the mod is off. Without the
 /// list L806 is not checked; without the device's features (LumaLink) it is not checked either: the game checks it
@@ -1131,8 +1132,14 @@ fn roots(m: &mut M, name: &str, r: &Value, rp: &str) {
 fn renderer(m: &mut M, root: &Value) {
     let Some(v) = root.get("renderer") else { return };
     let Some(obj) = m.object(v, "/renderer", "renderer") else { return };
-    m.keys(obj, "/renderer", &["features"]);
-    m.required(obj, "/renderer", &["features"]);
+    m.keys(obj, "/renderer", &["features", "trace"]);
+    if let Some(trace) = obj.get("trace") {
+        if trace.as_bool().is_none() {
+            m.wrong(trace, "/renderer/trace", "renderer/trace", "Expect.Bool");
+        }
+    } else {
+        m.required(obj, "/renderer", &["features"]); // one of the two, or the key says nothing
+    }
     let Some(list) = obj.get("features") else { return };
     let Some(items) = m.array(list, "/renderer/features", "renderer/features", 1, crate::names::MAX_FEATURES) else { return };
     let known = m.ctx.game().and_then(|g| g.names).and_then(|n| n.renderer_features.clone());

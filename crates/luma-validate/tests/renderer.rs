@@ -197,3 +197,21 @@ fn a_start_s_check_reads_the_device_again() {
     let r = recheck(&input(&bytes, &at_import), Some(&Saved::parse(&Saved::from_report(&r, "key").to_bytes()).unwrap()), "key");
     assert!(r.findings.is_empty(), "{:?}", r.findings);
 }
+
+/// `trace`, true or false, stands by itself or beside `features`; anything else is said at its place, and a `renderer`
+/// with neither still lacks `features`.
+#[test]
+fn trace_is_true_or_false() {
+    let at = |renderer: &str| {
+        let report = check(&luma(&[("renderer", renderer)], &[]), Some(LIST), Some(&["ray_tracing"]));
+        report.findings.iter().map(|f| (f.code, f.pointer.clone().unwrap_or_default())).collect::<Vec<_>>()
+    };
+    for good in [r#"{"trace": true}"#, r#"{"trace": false}"#, r#"{"trace": true, "features": ["ray_tracing"]}"#] {
+        assert_eq!(at(good), vec![], "{good}");
+    }
+    for bad in ["1", "\"yes\"", "null", "[true]"] {
+        assert_eq!(at(&format!(r#"{{"trace": {bad}}}"#)), vec![(204, "/renderer/trace".to_string())], "{bad}");
+    }
+    assert_eq!(at("{}"), vec![(203, "/renderer".to_string())]);
+    assert_eq!(at(r#"{"traced": true}"#).first().map(|f| f.0), Some(202));
+}
