@@ -32,17 +32,23 @@ float rt_map_bias(uint at_item) {
 }
 
 // The game's fog over what a draw shows, in the display's values (item word 26: its block's byte in this buffer, 0 none;
-// rt_glue.cpp rt_fog): its colour by its amount at the eye's depth along the view (the raster's w), as the draw's program
-// lays it (program.hlsli fog_amount, its curves, program_fog_curve). An orthographic type (10-15) reads the depth
-// between its near and far, which for the camera's own planes is that depth again.
-// rt_fog_of: the fog's colour (rgb) and amount (a, 0 none); rt_fogged lays it.
-float4 rt_fog_of(uint at_item, float depth) {
+// rt_glue.cpp rt_fog): its colour by its amount at the point's distance from the eye, as the draw's program lays it
+// (programs.rs fog_lines; program.hlsli fog_amount, its curves, program_fog_curve). A perspective type (2-7) measures the
+// eye-space position's length (radial: the same distance at the screen's sides as at its middle, so an ultrawide
+// picture's edges fog as its centre does and turning the camera moves no fog); an orthographic type (10-15) reads the
+// depth between its near and far, which for the camera's own planes is the depth along the view.
+// rt_fog_of: the fog's colour (rgb) and amount (a, 0 none) at `eye`, the point in eye space; rt_fogged lays it.
+float rt_fog_distance(uint type, float3 eye) {
+    return (type & 8u) != 0u ? -eye.z : length(eye);
+}
+float4 rt_fog_of(uint at_item, float3 eye) {
     const uint block = g_items.Load(at_item + 104u);
     if (block == 0u) {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     const float4 range = asfloat(g_items.Load4(block));
     const uint tint = g_items.Load(block + 16u);
+    const float depth = rt_fog_distance(tint >> 24u, eye);
     float f = saturate((depth - range.x) / max(range.y - range.x, 1.0e-6f));
     switch ((tint >> 24u) & 7u) {
     case 4u: f = 1.0f - exp2(-8.0f * f); break;
@@ -53,8 +59,8 @@ float4 rt_fog_of(uint at_item, float depth) {
     }
     return float4(float(tint & 255u), float(tint >> 8u & 255u), float(tint >> 16u & 255u), 255.0f * f) / 255.0f;
 }
-float3 rt_fogged(uint at_item, float3 shown, float depth) {
-    const float4 fog = rt_fog_of(at_item, depth);
+float3 rt_fogged(uint at_item, float3 shown, float3 eye) {
+    const float4 fog = rt_fog_of(at_item, eye);
     return lerp(shown, fog.rgb, fog.a);
 }
 // The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus

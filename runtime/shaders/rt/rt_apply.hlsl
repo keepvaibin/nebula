@@ -312,7 +312,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
             float4 fog = float4(0.0f, 0.0f, 0.0f, 0.0f);
             if (hot_item != 0u) {
-                fog = rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, -glow_at.z);
+                fog = rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at);
             }
             const float3 factor = hot * through / max(1.0f - fog.a, 0.05f);
             apply_put(id.xy, float4(factor, 1.0f), float4(medium - fog.rgb * fog.a * factor, 0.0f));
@@ -444,7 +444,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // surface twice into a flat murk.
     float3 shown = rt_tone(shaded);
     if (own_item != 0u && !rt_eye_under()) {
-        shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, -place_at(pixel.xy).z);
+        shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy));
     }
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
     rt_count_sum(52u, rt_is_finite(light) && rt_is_finite(shown) ? 0u : 1u);

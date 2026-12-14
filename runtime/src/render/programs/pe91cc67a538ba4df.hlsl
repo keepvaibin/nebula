@@ -1,0 +1,30 @@
+#define NATIVE_VIS_INPUT 1
+#include "program.hlsli"
+cbuffer MaterialPixel : register(b2) {
+    float4 m[3];
+};
+#define NEBULA_MOTION_CURRENT_INDEX 1
+#define NEBULA_MOTION_PREVIOUS_INDEX 2
+struct Varyings {
+    PER_SAMPLE float3 fog_eye : TEXCOORD0;
+    float4 pos : SV_Position;
+    PER_SAMPLE float4 color : COLOR0;
+    VARYINGS_MOTION
+    VARYINGS_VIS
+};
+NativeOut program_ps(Varyings i) {
+    float4 prev = float4(1.0, 1.0, 1.0, 1.0);
+    float4 r0 = m[0];
+    {
+        const float4 ras = i.color.rgba;
+        const float ka = 1.0;
+        const float3 rc = saturate((ras.rgb));
+        const float ra = saturate((ras.a - lerp(ka, 0.0, r0.a)));
+        prev.rgb = rc;
+        prev.a = ra;
+        NATIVE_STAGE(0, float4(rc, ra))
+    }
+    prev = float4(prev.rgb, prev.a);
+    prev.rgb = program_fog_curve(prev.rgb, m[2].rgb, fog_amount(length(i.fog_eye), m[1].x, m[1].y));
+    PROGRAM_RETURN(saturate(prev));
+}

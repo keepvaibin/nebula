@@ -728,13 +728,35 @@ fn constant_range(sel: u8) -> Range {
     }
 }
 
-fn fog_lines(fog_type: u8, rows: &mut Rows) -> Vec<String> {
+/// The varying a perspective fog reads its distance from: the lit forms' eye-space position, else the fog's own
+/// (`fog_eye`, written by the vertex stage when `fog_reads_eye`).
+fn fog_eye(form: Form) -> &'static str {
+    if form.lit {
+        "i.lit_eye"
+    } else {
+        "i.fog_eye"
+    }
+}
+
+/// Whether a fog type measures its distance from the eye (a perspective type, 2-7): the vertex stage hands the pixel
+/// its eye-space position.
+fn fog_reads_eye(fog_type: u8) -> bool {
+    fog_type != 0 && fog_type & 8 == 0
+}
+
+/// The fog over the stages' colour. A perspective type's distance is the eye-space position's length (radial), not its
+/// depth along the view: the same distance at every place on the screen, so a wide or ultrawide picture's sides fog as
+/// its middle does and turning the camera never moves the fog across the scenery. The fog's start and end are the
+/// game's (along the view at the middle, where both measures agree). An orthographic type (10-15) reads the depth
+/// between its near and far as the console's depth runs, near 0 to far 1: the host's depth is reversed (1 at the near
+/// plane, frame_pass.h viewport_pixels), so the console's is 1 - z.
+fn fog_lines(fog_type: u8, rows: &mut Rows, eye: &str) -> Vec<String> {
     if fog_type == 0 {
         return Vec::new();
     }
     let fog = rows.at(ROW_FOG);
     let color = rows.at(ROW_FOG_COLOR);
-    let ze = if fog_type & 8 != 0 { format!("lerp({fog}.z, {fog}.w, i.pos.z)") } else { "i.pos.w".to_string() };
+    let ze = if fog_type & 8 != 0 { format!("lerp({fog}.z, {fog}.w, 1.0 - i.pos.z)") } else { format!("length({eye})") };
     let amount = format!("fog_amount({ze}, {fog}.x, {fog}.y)");
     let curved = match fog_type & 7 {
         4 => format!("fog_exp({amount})"),
@@ -810,7 +832,7 @@ fn replace_lines(p: &mut Pixel, fog_type: u8) -> Result<()> {
     p.lines.push(format!("    if (round({tested} * 255.0) <= {ovr}.w) {{"));
     p.lines.push("        discard;".into());
     p.lines.push("    }".into());
-    let fog = fog_lines(fog_type, &mut p.rows);
+    let fog = fog_lines(fog_type, &mut p.rows, fog_eye(p.form));
     p.lines.extend(fog);
     Ok(())
 }
@@ -1213,7 +1235,7 @@ fn surface_tail_lines(p: &mut Pixel, fog_type: u8) -> bool {
     p.lines.push("    }".into());
     p.lines.push("    prev.rgb += max(s.emission, 0.0);".into());
     let tested = alpha_test_lines(p, false);
-    let fog = fog_lines(fog_type, &mut p.rows);
+    let fog = fog_lines(fog_type, &mut p.rows, fog_eye(p.form));
     p.lines.extend(fog);
     tested
 }
@@ -1602,7 +1624,7 @@ pub fn generate(source: &MaterialIr, form: Form, skinned: bool, registers: &Regi
                 "    if (enh_on()) prev.rgb = enh_finish_bare(prev.rgb);".into()
             });
         }
-        let fog = fog_lines(fog_type, &mut p.rows);
+        let fog = fog_lines(fog_type, &mut p.rows, fog_eye(p.form));
         p.lines.extend(fog);
     }
     // glTF 2.0 normalTexture: normalize((texel x 2 - 1) x (scale, scale, 1)) in the surface's tangent space (tangent,
@@ -1799,6 +1821,11 @@ pub fn generate(source: &MaterialIr, form: Form, skinned: bool, registers: &Regi
             body.push("    o.surf_world = world_position(p, v.pos);".into());
             surface_vary.push(("float3", "surf_world".into()));
         }
+    }
+    // A perspective fog's distance (fog_lines): the eye-space position, the lit forms' own varying or the fog's.
+    if fog_reads_eye(fog_type) && !form.lit {
+        body.push("    o.fog_eye = p.eye;".into());
+        surface_vary.push(("float3", "fog_eye".into()));
     }
     let read_normal = body.iter().any(|l| l.contains("v.nrm"));
     let vary = varyings(&uv_kinds, color_written, form.lit, normal_map.is_some(), &surface_vary);
@@ -2368,6 +2395,43 @@ mod tests {
         let m = with_pass(&MaterialIr::default(), PASS_PLAYER_OPACITY);
         assert_eq!((m.pixel_stage_count, m.stages.len()), (1, 1));
         assert_eq!((m.stages[0].map, m.stages[0].color_in), (0, [8, 15, 15, 15]));
+    }
+
+    /// A material of one textured stage under `fog_kind` (model_ir FogIr: 2-7 perspective, 10-15 orthographic).
+    fn fogged(fog_kind: u8) -> MaterialIr {
+        let mut m = with_pass(&MaterialIr::default(), PASS_PLAYER_OPACITY);
+        m.coords.push(Default::default());
+        m.fog.kind = fog_kind;
+        m
+    }
+
+    /// Perspective fog is radial: the pixel's distance is the length of its eye-space position, which the vertex stage
+    /// hands on (the lit forms' lit_eye, else the fog's own fog_eye), never the depth along the view (SV_Position's w),
+    /// which thins the fog at a wide picture's sides. Orthographic fog reads the console's depth, 1 - the host's
+    /// reversed z. A material without fog carries no fog varying.
+    #[test]
+    fn fog_is_radial_and_orthographic_fog_reads_the_consoles_depth() {
+        let registers = layout_registers();
+        for kind in [2u8, 4, 5, 6, 7] {
+            let t = generate(&fogged(kind), Form::default(), false, &registers).unwrap();
+            assert!(t.pixel.contains("fog_amount(length(i.fog_eye), "), "type {kind}: {}", t.pixel);
+            assert!(!t.pixel.contains("i.pos.w"), "type {kind}: no depth along the view");
+            assert!(t.vertex.contains("o.fog_eye = p.eye;"), "type {kind}: {}", t.vertex);
+            assert!(t.pixel.contains("float3 fog_eye : TEXCOORD") && t.vertex.contains("float3 fog_eye : TEXCOORD"));
+            let lit = generate(&fogged(kind), Form { lit: true, ..Form::default() }, false, &registers).unwrap();
+            assert!(lit.pixel.contains("fog_amount(length(i.lit_eye), "), "lit type {kind}: {}", lit.pixel);
+            assert!(!lit.pixel.contains("fog_eye") && !lit.vertex.contains("fog_eye"), "a lit form has its eye already");
+        }
+        for kind in [10u8, 12, 15] {
+            let t = generate(&fogged(kind), Form::default(), false, &registers).unwrap();
+            assert!(t.pixel.contains(", 1.0 - i.pos.z), "), "type {kind}: {}", t.pixel);
+            assert!(!t.pixel.contains("fog_eye") && !t.vertex.contains("fog_eye"), "type {kind}: no eye varying");
+        }
+        let plain = generate(&fogged(0), Form::default(), false, &registers).unwrap();
+        assert!(!plain.pixel.contains("fog") && !plain.vertex.contains("fog_eye"), "{}", plain.pixel);
+        // The player's light list's linear fog over a material cooked without any is radial too.
+        let linear = generate(&fogged(0), Form { fog_linear: true, ..Form::default() }, false, &registers).unwrap();
+        assert!(linear.pixel.contains("fog_amount(length(i.fog_eye), "), "{}", linear.pixel);
     }
 
     fn tested(alpha_comp0: u8, alpha_op: u8, alpha_comp1: u8, alpha_ref0: u8, alpha_ref1: u8) -> MaterialIr {

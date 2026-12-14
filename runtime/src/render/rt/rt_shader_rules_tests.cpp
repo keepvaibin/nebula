@@ -10,7 +10,8 @@
 //     its albedo guides are half floats (rt_rr_guides.hlsl);
 //   the facing a surface keeps to be the pixel's own (rt_same_surface.hlsli kRtSameFacing) is the host's
 //     (rt_denoiser.h);
-//   the console's mirror copy is no part of the traced scene (rt_instances.hlsl kPlacedMirrorView).
+//   the console's mirror copy is no part of the traced scene (rt_instances.hlsl kPlacedMirrorView);
+//   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance).
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
@@ -195,6 +196,43 @@ bool the_mirror_copy_is_not_traced() {
     return ok;
 }
 
+// The game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance): a perspective type's distance is the
+// eye-space point's length, the same at a 32:9 picture's corner as at its middle; an orthographic type's the depth along
+// the view. Every caller hands the point itself, never its depth.
+bool the_fog_is_radial() {
+    const std::string common = shader("rt_common.hlsli");
+    bool ok = expect(!common.empty(), "rt_common.hlsli is read");
+    ok &= expect(holds(common, "return (type & 8u) != 0u ? -eye.z : length(eye);"), "perspective fog measures the point's length");
+    ok &= expect(holds(body(common, "float4 rt_fog_of(uint at_item, float3 eye)"), "rt_fog_distance(tint >> 24u, eye)"),
+                 "rt_fog_of measures by rt_fog_distance");
+    const std::string apply = shader("rt_apply.hlsl");
+    const std::string clear = shader("rt_clear.hlsl");
+    ok &= expect(holds(apply, "rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at)") &&
+                     holds(apply, "rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy))") &&
+                     holds(clear, "rt_fogged(at, toned, s.at)"),
+                 "every fog call hands the eye-space point");
+    for (const std::string* text : {&apply, &clear}) {
+        for (const char* call : {"rt_fog_of(", "rt_fogged("}) {
+            for (std::size_t at = text->find(call); at != std::string::npos; at = text->find(call, at + 1)) {
+                const std::string line = text->substr(at, text->find('\n', at) - at);
+                ok &= expect(line.find(".z)") == std::string::npos, "no fog call hands a depth along the view");
+            }
+        }
+    }
+    // A twin of rt_fog_distance: a point 4000 units off at a 32:9 picture's corner (90 degrees across, 34 high) and one
+    // 4000 ahead fog alike; the depth along the view would put the corner's at 2600, a third less.
+    const auto distance = [](std::uint32_t type, double x, double y, double z) {
+        return (type & 8u) != 0u ? -z : std::sqrt(x * x + y * y + z * z);
+    };
+    const double half_w = std::tan(45.0 * 3.14159265358979 / 180.0), half_h = std::tan(17.0 * 3.14159265358979 / 180.0);
+    const double corner = 4000.0 / std::sqrt(1.0 + half_w * half_w + half_h * half_h);
+    ok &= expect(std::abs(distance(2u, corner * half_w, corner * half_h, -corner) - 4000.0) < 1.0e-6 &&
+                     std::abs(distance(2u, 0.0, 0.0, -4000.0) - 4000.0) < 1.0e-6,
+                 "the corner's fog is the middle's");
+    ok &= expect(distance(10u, corner * half_w, corner * half_h, -corner) == corner, "orthographic fog reads the depth");
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -206,6 +244,7 @@ int main(int argc, char** argv) {
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();
+    ok &= the_fog_is_radial();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

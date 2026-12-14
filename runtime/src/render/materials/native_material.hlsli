@@ -90,14 +90,16 @@ float4 channel_light(uint n, uint atten, uint diffuse, float3 pos, float3 nrm) {
     return light_term(g_light_base, n, atten, diffuse, pos, nrm);
 }
 
-// fog over the colour, from its values (fog: start, end, near, far; fog_color: rgb, w the fog type): its type (fog_color.w: perspective 2-7 by the eye depth, orthographic 10-15
-// by the depth between near and far), the range start-end, its curve.
-float3 native_fog(float3 c, float4 pos, float4 fog, float4 fog_color) {
+// fog over the colour, from its values (fog: start, end, near, far; fog_color: rgb, w the fog type): its type (fog_color.w:
+// perspective 2-7 by the distance from the eye, the eye-space position's length (radial: the same at the screen's sides
+// as at its middle, as programs.rs fog_lines lays it); orthographic 10-15 by the depth between near and far as the
+// console's depth runs, near 0 to far 1, which the host's reversed depth gives as 1 - z), the range start-end, its curve.
+float3 native_fog(float3 c, float4 pos, float3 eye, float4 fog, float4 fog_color) {
     const uint type = uint(fog_color.w);
     if (type == 0u) {
         return c;
     }
-    const float ze = (type & 8u) != 0u ? lerp(fog.z, fog.w, pos.z) : pos.w;
+    const float ze = (type & 8u) != 0u ? lerp(fog.z, fog.w, 1.0 - pos.z) : length(eye);
     float f = saturate((ze - fog.x) / max(fog.y - fog.x, 1.0e-6));
     switch (type & 7u) {
     case 4u: f = 1.0 - exp2(-8.0 * f); break;
@@ -111,9 +113,12 @@ float3 native_fog(float3 c, float4 pos, float4 fog, float4 fog_color) {
 
 #define NATIVE_LIT_MEMBERS
 
+// fog_eye: the eye-space position, which a fogged material's distance is the length of (native_fog). Its coordinate is
+// the last Vulkan guarantees (TEXCOORD13, location 15: vk/shader_compile_vk.cpp semantic_location), past every written
+// material's own (6 at most), the motion's two and the visibility instance, so no material's numbering meets it.
 #define NATIVE_VARYING_MEMBERS \
     float4 pos : SV_Position; PER_SAMPLE float4 color : COLOR0; PER_SAMPLE float4 color1 : COLOR1; PER_SAMPLE float4 uv[NATIVE_COORDS] : NATIVE_UV_SEMANTIC; \
-    VARYINGS_MOTION NATIVE_LIT_MEMBERS
+    PER_SAMPLE float3 fog_eye : TEXCOORD13; VARYINGS_MOTION NATIVE_LIT_MEMBERS
 
 // What the vertex stage writes and the pixel stage reads.
 struct NativeVaryings {
@@ -286,6 +291,7 @@ NativeVaryings native_vs(NativeVertexIn input) {
     }
     NativeVaryings o = (NativeVaryings)0;
     PLACE_OUT(o, place);
+    o.fog_eye = place.eye;
     material_vertex(v, o);
 #if NATIVE_WIDE
     // A corner of a widened point or line: moved out by the draw's size in pixels. A line widens across its major axis

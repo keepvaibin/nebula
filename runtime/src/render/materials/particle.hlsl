@@ -133,7 +133,7 @@ float4 material_color(NativeVaryings i) {
             c = saturate(c);
         }
     }
-    c = native_fog(c, i.pos, material.fog, material.fog_color);
+    c = native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color);
     const uint soft = uint(material.ambient.w);
     if ((view_flags & 8u) != 0u && soft != 0u) {
         const float shown = particle_soft(i.pos, i.uv[2].w);

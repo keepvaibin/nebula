@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // WaterPlant (Game/Map/WaterPlant.cpp): the plant texture (0), drawn where its alpha is above 50 (of 255), fogged
-// linearly toward the water's blue by eye depth between the fog's start and end.
+// linearly toward the water's blue by the distance from the eye (radial, native_fog) between the fog's start and end.
 struct MaterialConstants {
-    float4 fog;        // x: start, y: end (eye depth)
+    float4 fog;        // x: start, y: end (distance from the eye)
     float4 fog_color;  // rgb
 };
 
@@ -20,6 +20,6 @@ float4 material_color(NativeVaryings i) {
         discard;
     }
     // The fog amount is 0 before the start and 1 past the end.
-    const float f = saturate((i.pos.w - material.fog.x) / max(material.fog.y - material.fog.x, 1.0e-6));
+    const float f = saturate((length(i.fog_eye) - material.fog.x) / max(material.fog.y - material.fog.x, 1.0e-6));
     return float4(program_fog(t.rgb, material.fog_color.rgb, f), t.a);
 }

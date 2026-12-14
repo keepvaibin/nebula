@@ -145,5 +145,5 @@ float4 material_color(NativeVaryings i) {
     if (a <= material.shell.y / 255.0) {
         discard;
     }
-    return float4(native_fog(c, i.pos, material.fog, material.fog_color), a);
+    return float4(native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color), a);
 }
