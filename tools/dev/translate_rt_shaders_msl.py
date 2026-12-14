@@ -568,7 +568,7 @@ def selftest():
         listed = rows_of_manifest(os.path.join(work, "bound.tsv"))
         check(len([e for e in listed if e[1] == "table"]) == 1 and
               {e[0] for e in listed if e[1] == "water"} == set(WATER_PROGRAMS), "bound.tsv lists the list's table shader and every water program")
-        whole, _ = run(tsv)
+        _, whole = run(tsv)
         crossed = os.path.join(tmp, "crossed.h")
 
         def run_cross(env=None, work_dir=work, metal_cmd=None):
@@ -585,9 +585,9 @@ def selftest():
 
         code, header = run_cross(metal_cmd=[wrap[2]])
         check(code == 0 and header == whole, "cross over bound's work writes the header build writes, byte for byte")
-        code, header = run_cross(env={"FAKE_METAL_WARN": "apply"}, metal_cmd=[wrap[2]])
+        code, header = run_cross(env={"FAKE_METAL_WARN": "water_caustics_clear"}, metal_cmd=[wrap[2]])
         check(code == 0 and header == whole, "a warning of Apple's compiler is counted, not refused")
-        code, header = run_cross(env={"FAKE_METAL_ERROR": "apply"}, metal_cmd=[wrap[2]])
+        code, header = run_cross(env={"FAKE_METAL_ERROR": "water_caustics_clear"}, metal_cmd=[wrap[2]])
         check(code == 1 and not header, "planted: an error of Apple's compiler is refused, no header written")
         manifest_path = os.path.join(work, "bound.tsv")
         with open(manifest_path, encoding="utf-8") as f:

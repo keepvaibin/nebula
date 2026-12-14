@@ -408,13 +408,16 @@ struct Backend::State {
             close_passes();
             @autoreleasepool {
                 NSUInteger start = 0u, end = 0u;
-                if (next_samples(start, end)) {
-                    MTLAccelerationStructurePassDescriptor* pass = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
-                    pass.sampleBufferAttachments[0].sampleBuffer = samples;
-                    pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = start;
-                    pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = end;
-                    builds = [commands accelerationStructureCommandEncoderWithDescriptor:pass];
-                } else {
+                if (@available(macOS 13.0, iOS 16.0, *)) {
+                    if (next_samples(start, end)) {
+                        MTLAccelerationStructurePassDescriptor* pass = [MTLAccelerationStructurePassDescriptor accelerationStructurePassDescriptor];
+                        pass.sampleBufferAttachments[0].sampleBuffer = samples;
+                        pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = start;
+                        pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = end;
+                        builds = [commands accelerationStructureCommandEncoderWithDescriptor:pass];
+                    }
+                }
+                if (builds == nil) {
                     builds = [commands accelerationStructureCommandEncoder];
                 }
             }
