@@ -18,6 +18,7 @@
 #include "Game/Screen/NebulaModsPage.hpp"
 #include "Game/Screen/NebulaRowButtons.hpp"
 #include "Game/Screen/NebulaRunGraph.hpp"
+#include "Game/Screen/NebulaRunPanel.hpp"
 #include "Game/Screen/NebulaRunParts.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
@@ -6560,24 +6561,18 @@ namespace NebulaSettingsMenu {
 // controller's B, Android's back); the panel says which.
 
 namespace {
-    const f32 cRunWidth = 344.0f;
-    const f32 cRunPad = 16.0f;
-    const f32 cRunTitleSize = 17.0f;
-    const f32 cRunLineSize = 13.0f;
-    const f32 cRunRowGap = 10.0f;
+    // Its measures and where its pieces go: NebulaRunPanel.hpp.
+    using NebulaRunPanel::cRunKeyGap;
+    using NebulaRunPanel::cRunPad;
+    using NebulaRunPanel::cRunSmallSize;
+    const f32 cRunTitleSize = NebulaRunPanel::cTitleSize;
+    const f32 cRunLineSize = NebulaRunPanel::cLineSize;
+    const f32 cRunBarHeight = NebulaRunPanel::cProgressHeight;
     const f32 cRunSideGap = 12.0f;  // a line's left text to its right one
-    const f32 cRunBarHeight = 6.0f;
-    const f32 cRunKeyGap = 6.0f;    // the key to its word
     const s32 cRunAppearFrames = 12;
     const f32 cRunFollow = 0.2f;    // the bar moves this share of the way to the run's progress each frame
     const u32 cRunTrack = NEBULA_RGBA(0xCB, 0xD6, 0xEB, 0xFF);
     const u32 cRunFill = 0x6FA6EAFF;
-    const f32 cRunSmallSize = 10.5f;  // the graph's words
-    const f32 cRunPlotHeight = 34.0f;
-    const f32 cRunGraphGap = 5.0f;    // the graph's words to what they name
-    const f32 cRunPartHeight = 17.0f;  // a part's word and its bar under it
-    const f32 cRunPartBar = 3.5f;
-    const f32 cRunListGap = 16.0f;    // the processor's list to the graphics card's
     const s32 cRunTimesEvery = 15;    // the times' words a quarter of a second apart, so that they can be read
 
     // The panel's line and bars (NebulaRunGraph.hpp), drawn in its place among the panel's panes.
@@ -6601,9 +6596,10 @@ namespace {
             }
             const NebulaRunGraph::Corner* const pFrom = mQuads.corners();
             for (u32 i = 0; i < count; i++) {
-                const u32 color = pFrom[i].color;
-                pTo[i].x = pFrom[i].x;
-                pTo[i].y = pFrom[i].y;
+                const NebulaRunGraph::Corner corner = NebulaRunGraph::toPane(pFrom[i]);
+                const u32 color = corner.color;
+                pTo[i].x = corner.x;
+                pTo[i].y = corner.y;
                 pTo[i].z = 0.0f;
                 pTo[i].color = Rgba8(static_cast< u8 >(color >> 24), static_cast< u8 >(color >> 16), static_cast< u8 >(color >> 8),
                                      static_cast< u8 >((color & 0xFF) * mGlbAlpha / 255));
@@ -6619,15 +6615,14 @@ public:
     NebulaBenchmarkScreen()
         : LayoutActor("NebulaBenchmark", true), mBuilt(false), mRoot(nullptr), mWindow(nullptr), mShadow(nullptr),
           mPanel(nullptr), mName(nullptr), mRate(nullptr), mStep(nullptr), mPart(nullptr), mTrack(nullptr), mFill(nullptr),
-          mStop(nullptr), mWidth(0.0f), mHeight(0.0f), mBarY(0.0f), mBarWidth(0.0f), mShown(0.0f), mFrame(0),
+          mStop(nullptr), mShown(0.0f), mFrame(0),
           mScreenWidth(0.0f), mScreenHeight(0.0f), mStopRow(0.0f), mHave(false), mGraph(nullptr), mTimeName(nullptr),
           mTimeValue(nullptr), mBudgetName(nullptr), mTimesAge(0) {
         memset(mListNames, 0, sizeof(mListNames));
         memset(mPartNames, 0, sizeof(mPartNames));
         memset(mPartValues, 0, sizeof(mPartValues));
         memset(mBars, 0, sizeof(mBars));
-        memset(&mPlot, 0, sizeof(mPlot));
-        memset(mPartBars, 0, sizeof(mPartBars));
+        memset(&mPlaces, 0, sizeof(mPlaces));
         mKits.mText = &mTextKit;
         mKits.mWindow = &mWindowKit;
         mKits.mButton = nullptr;
@@ -6697,9 +6692,10 @@ public:
             mShown += (target - mShown) * cRunFollow;
             mShown = target - mShown < 0.001f ? target : mShown;
         }
-        const f32 fill = mBarWidth * mShown;
+        const NebulaRunGraph::Box& rBar = mPlaces.mProgress;
+        const f32 fill = rBar.mWidth * mShown;
         const f32 drawn = fill > cRunBarHeight ? fill : cRunBarHeight;
-        shape(mFill, -mBarWidth * 0.5f + drawn * 0.5f, mBarY, drawn, cRunBarHeight, cRunBarHeight * 0.5f);
+        shape(mFill, rBar.mLeft + drawn * 0.5f, rBar.mTop - rBar.mHeight * 0.5f, drawn, rBar.mHeight, rBar.mHeight * 0.5f);
         mFill->SetVisible(fill > 0.5f);
         mRoot->SetAlpha(clamp(static_cast< f32 >(mFrame) / cRunAppearFrames, 0.0f, 1.0f));
         calcAnim();
@@ -6801,10 +6797,10 @@ private:
         const NebulaBenchmarkState& rState = mLast;
         MR::Text16 text;
         f32 height = 0.0f;
-        mWidth = cRunWidth < mScreenWidth - cMargin * 2.0f ? cRunWidth : mScreenWidth - cMargin * 2.0f;
-        const f32 inner = mWidth - cRunPad * 2.0f;
-        const f32 left = -mWidth * 0.5f + cRunPad;
-        const f32 right = mWidth * 0.5f - cRunPad;
+        const f32 wide = NebulaRunPanel::widthOn(mScreenWidth);
+        const f32 inner = wide - cRunPad * 2.0f;
+        const f32 left = -wide * 0.5f + cRunPad;
+        const f32 right = wide * 0.5f - cRunPad;
 
         // The frame rate once the stage shows, else Loading; nothing once stopped.
         f32 rateWidth = 0.0f;
@@ -6851,10 +6847,8 @@ private:
         const f32 stopWidth = cutLine(mStop, text.c_str(), stopRoom);
         mStop->mScale = uniform(scaleOf(stopWidth, stopRoom));
 
-        // Top to bottom by what is drawn: the stage's capitals, the step's, the bar, the stop's row (as tall as its
-        // controller badge, its keyboard key, or its capitals when it is words alone). Stopping keeps the row's height,
-        // so the window does not move when the key leaves it.
-        const f32 titleCaps = cRunTitleSize * cCapHeight;
+        // The stop's row is as tall as its controller badge, its keyboard key, or its capitals when it is words alone.
+        // Stopping keeps the row's height, so the window does not move when the key leaves it.
         const f32 lineCaps = cRunLineSize * cCapHeight;
         if (key) {
             mStopRow = mKey.mBadgeCount > 0 ? cRunLineSize * cBadgeScale
@@ -6863,87 +6857,63 @@ private:
         } else if (touch || mStopRow <= 0.0f) {
             mStopRow = lineCaps;
         }
-        const f32 keyRow = mStopRow;
-        const f32 smallCaps = cRunSmallSize * cCapHeight;
-        const f32 graphHigh = smallCaps + cRunGraphGap + cRunPlotHeight + cRunRowGap + smallCaps + cRunGraphGap +
-                              cRunPartHeight * static_cast< f32 >(NebulaRunGraph::cRows);
-        mHeight = cRunPad + titleCaps + cRunRowGap + lineCaps + cRunRowGap + cRunBarHeight + cRunRowGap + graphHigh + cRunRowGap + keyRow +
-                  cRunPad;
-        mShadow->mSize = Ui::Size(mWidth, mHeight);
-        mPanel->mSize = Ui::Size(mWidth, mHeight);
+        fillGraphWords(wide);
+        const NebulaRunPanel::Layout& rAt = mPlaces;
+        mShadow->mSize = Ui::Size(rAt.mCard.mWidth, rAt.mCard.mHeight);
+        mPanel->mSize = Ui::Size(rAt.mCard.mWidth, rAt.mCard.mHeight);
         mShadow->mTranslate = Vec3f(4.0f, -4.0f, 0.0f);
-        f32 y = mHeight * 0.5f - cRunPad - titleCaps * 0.5f;
-        mName->mTranslate = Vec3f(left, textCentre(y, cRunTitleSize), 0.0f);
-        mRate->mTranslate = Vec3f(right, textCentre(y, cRunTitleSize), 0.0f);
-        y -= titleCaps * 0.5f + cRunRowGap + lineCaps * 0.5f;
-        mStep->mTranslate = Vec3f(left, textCentre(y, cRunLineSize), 0.0f);
-        mPart->mTranslate = Vec3f(right, textCentre(y, cRunLineSize), 0.0f);
-        y -= lineCaps * 0.5f + cRunRowGap + cRunBarHeight * 0.5f;
-        mBarY = y;
-        mBarWidth = inner;
-        shape(mTrack, 0.0f, mBarY, mBarWidth, cRunBarHeight, cRunBarHeight * 0.5f);
-        y -= cRunBarHeight * 0.5f + cRunRowGap;
-        placeTimes(left, right, y);
-        y -= graphHigh + cRunRowGap + keyRow * 0.5f;
+        mName->mTranslate = Vec3f(left, textCentre(rAt.mTitle.mMiddle, cRunTitleSize), 0.0f);
+        mRate->mTranslate = Vec3f(right, textCentre(rAt.mTitle.mMiddle, cRunTitleSize), 0.0f);
+        mStep->mTranslate = Vec3f(left, textCentre(rAt.mStep.mMiddle, cRunLineSize), 0.0f);
+        mPart->mTranslate = Vec3f(right, textCentre(rAt.mStep.mMiddle, cRunLineSize), 0.0f);
+        const NebulaRunGraph::Box& rBar = rAt.mProgress;
+        shape(mTrack, 0.0f, rBar.mTop - rBar.mHeight * 0.5f, rBar.mWidth, rBar.mHeight, rBar.mHeight * 0.5f);
+        const f32 stopY = rAt.mStop.mTop - rAt.mStop.mHeight * 0.5f;
         if (key) {
-            placeKeyCap(mKey, left, y);
+            placeKeyCap(mKey, left, stopY);
         }
-        mStop->mTranslate = Vec3f(left + (key ? mKey.mWidth + cRunKeyGap : 0.0f), textCentre(y, cRunLineSize), 0.0f);
+        mStop->mTranslate = Vec3f(left + (key ? mKey.mWidth + cRunKeyGap : 0.0f), textCentre(stopY, cRunLineSize), 0.0f);
         // The window's top left at the screen's margins.
-        mWindow->mTranslate = Vec3f(-mScreenWidth * 0.5f + cMargin + mWidth * 0.5f, mScreenHeight * 0.5f - cMargin - mHeight * 0.5f, 0.0f);
+        mWindow->mTranslate = Vec3f(-mScreenWidth * 0.5f + cMargin + rAt.mCard.mWidth * 0.5f,
+                                    mScreenHeight * 0.5f - cMargin - rAt.mCard.mHeight * 0.5f, 0.0f);
     }
 
-    // The line and the two lists of parts, from `top` down: their words that stay, and where everything goes.
-    void placeTimes(f32 left, f32 right, f32 top) {
-        MR::Text16 text;
-        f32 width = 0.0f;
-        f32 height = 0.0f;
-        const f32 smallCaps = cRunSmallSize * cCapHeight;
-        f32 y = top - smallCaps * 0.5f;
-        translateLine(text, "FRAME TIME", false);
-        setText(mTimeName, text.c_str());
-        mTimeName->mTranslate = Vec3f(left, textCentre(y, cRunSmallSize), 0.0f);
-        mTimeValue->mTranslate = Vec3f(right, textCentre(y, cRunSmallSize), 0.0f);
-        y -= smallCaps * 0.5f + cRunGraphGap;
-        // The 60 FPS line's name right of the plot, level with the line (drawTimes).
-        translateLine(text, "60 FPS", false);
-        setText(mBudgetName, text.c_str());
-        measure(mBudgetName, 4000.0f, &width, &height);
-        mPlot.mLeft = left;
-        mPlot.mTop = y;
-        mPlot.mWidth = right - left - width - cRunKeyGap;
-        mPlot.mHeight = cRunPlotHeight;
-        y -= cRunPlotHeight + cRunRowGap + smallCaps * 0.5f;
-
+    // The line's and the two lists' words that stay, and the panel's places, which follow how wide they are.
+    void fillGraphWords(f32 wide) {
         static const char* const cLists[2] = {"PROCESSOR", "GRAPHICS CARD"};
         static const char* const cParts[NEBULA_BENCHMARK_BUCKETS] = {"GAME THREAD", "RENDER THREAD", "AUDIO", "SCENE",
                                                                      "RAY TRACING", "PICTURE EFFECTS", "SCREEN OUTPUT"};
-        const f32 list = (right - left - cRunListGap) * 0.5f;
-        for (u32 i = 0; i < 2; i++) {
-            translateLine(text, cLists[i], false);
-            const f32 wide = cutLine(mListNames[i], text.c_str(), list);
-            mListNames[i]->mScale = uniform(scaleOf(wide, list));
-            mListNames[i]->mTranslate = Vec3f(left + (list + cRunListGap) * static_cast< f32 >(i), textCentre(y, cRunSmallSize), 0.0f);
-        }
-        y -= smallCaps * 0.5f + cRunGraphGap;
-        // A time's widest words, so that a part's name never moves with its time.
-        translateLine(text, "88.8 MS", false);
+        MR::Text16 text;
+        f32 height = 0.0f;
+        NebulaRunPanel::Words words = {cCapHeight, mStopRow, 0.0f, 0.0f};
+        translateLine(text, "60 FPS", false);
+        setText(mBudgetName, text.c_str());
+        measure(mBudgetName, 4000.0f, &words.mBudget, &height);
+        // A time's widest words, so that a part's name never moves with its time; fillTimes writes the time over them.
+        translateLine(text, "888.8 MS", false);
         setText(mPartValues[0], text.c_str());
-        measure(mPartValues[0], 4000.0f, &width, &height);
-        const f32 nameRoom = list - width - cRunKeyGap;
+        measure(mPartValues[0], 4000.0f, &words.mTime, &height);
+        NebulaRunPanel::place(mPlaces, wide, words);
+
+        translateLine(text, "FRAME TIME", false);
+        setText(mTimeName, text.c_str());
+        const NebulaRunGraph::Box& rTime = mPlaces.mTime.mInk;
+        mTimeName->mTranslate = Vec3f(rTime.mLeft, textCentre(mPlaces.mTime.mMiddle, cRunSmallSize), 0.0f);
+        mTimeValue->mTranslate = Vec3f(rTime.right(), textCentre(mPlaces.mTime.mMiddle, cRunSmallSize), 0.0f);
+        for (u32 i = 0; i < 2; i++) {
+            const NebulaRunPanel::Line& rList = mPlaces.mLists[i];
+            translateLine(text, cLists[i], false);
+            const f32 width = cutLine(mListNames[i], text.c_str(), rList.mInk.mWidth);
+            mListNames[i]->mScale = uniform(scaleOf(width, rList.mInk.mWidth));
+            mListNames[i]->mTranslate = Vec3f(rList.mInk.mLeft, textCentre(rList.mMiddle, cRunSmallSize), 0.0f);
+        }
         for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
-            const f32 x = NebulaRunGraph::isCpu(i) ? left : left + list + cRunListGap;
-            const f32 rowTop = y - cRunPartHeight * static_cast< f32 >(NebulaRunGraph::rowOf(i));
-            const f32 middle = rowTop - smallCaps * 0.5f;
+            const NebulaRunPanel::Line& rPart = mPlaces.mParts[i];
             translateLine(text, cParts[i], false);
-            const f32 wide = cutLine(mPartNames[i], text.c_str(), nameRoom);
-            mPartNames[i]->mScale = uniform(scaleOf(wide, nameRoom));
-            mPartNames[i]->mTranslate = Vec3f(x, textCentre(middle, cRunSmallSize), 0.0f);
-            mPartValues[i]->mTranslate = Vec3f(x + list, textCentre(middle, cRunSmallSize), 0.0f);
-            mPartBars[i].mLeft = x;
-            mPartBars[i].mTop = rowTop - smallCaps - 2.0f;
-            mPartBars[i].mWidth = list;
-            mPartBars[i].mHeight = cRunPartBar;
+            const f32 width = cutLine(mPartNames[i], text.c_str(), mPlaces.mPartRoom);
+            mPartNames[i]->mScale = uniform(scaleOf(width, mPlaces.mPartRoom));
+            mPartNames[i]->mTranslate = Vec3f(rPart.mInk.mLeft, textCentre(rPart.mMiddle, cRunSmallSize), 0.0f);
+            mPartValues[i]->mTranslate = Vec3f(rPart.mInk.right(), textCentre(rPart.mMiddle, cRunSmallSize), 0.0f);
         }
     }
 
@@ -6977,13 +6947,15 @@ private:
             mBars[i] += (to - mBars[i]) * cRunFollow;
         }
         mGraph->mQuads = NebulaRunGraph::Quads();
-        NebulaRunGraph::line(mGraph->mQuads, mPlot, rState.frame_ms, NEBULA_BENCHMARK_COLUMNS);
+        NebulaRunGraph::line(mGraph->mQuads, mPlaces.mPlot, rState.frame_ms, NEBULA_BENCHMARK_COLUMNS);
         const f32 most = NebulaRunGraph::barsMs(mBars);
         for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
-            NebulaRunGraph::bar(mGraph->mQuads, mPartBars[i], mBars[i], most, NebulaRunGraph::isCpu(i));
+            NebulaRunGraph::bar(mGraph->mQuads, mPlaces.mBars[i], mBars[i], most, NebulaRunGraph::isCpu(i));
         }
-        const f32 budget = NebulaRunGraph::lineY(mPlot, NebulaRunGraph::cBudgetMs, NebulaRunGraph::plotMs(rState.frame_ms, NEBULA_BENCHMARK_COLUMNS));
-        mBudgetName->mTranslate = Vec3f(mPartBars[NEBULA_BENCHMARK_BUCKETS - 1].right(), textCentre(budget, cRunSmallSize), 0.0f);
+        const f32 budget = NebulaRunGraph::lineY(mPlaces.mPlot, NebulaRunGraph::cBudgetMs,
+                                                 NebulaRunGraph::plotMs(rState.frame_ms, NEBULA_BENCHMARK_COLUMNS));
+        mBudgetName->mTranslate =
+            Vec3f(mPlaces.mBudget.right(), textCentre(NebulaRunPanel::budgetMiddle(mPlaces, budget, cCapHeight), cRunSmallSize), 0.0f);
     }
 
     bool mBuilt;
@@ -7003,10 +6975,6 @@ private:
     Window* mFill;
     TextBox* mStop;
     KeyCap mKey;
-    f32 mWidth;
-    f32 mHeight;
-    f32 mBarY;
-    f32 mBarWidth;
     f32 mShown;  // the progress the bar shows, 0 to 1, never going back
     s32 mFrame;  // frames since it appeared (0: not shown)
     f32 mScreenWidth;  // the screen it was laid out for
@@ -7021,8 +6989,7 @@ private:
     TextBox* mPartNames[NEBULA_BENCHMARK_BUCKETS];
     TextBox* mPartValues[NEBULA_BENCHMARK_BUCKETS];
     f32 mBars[NEBULA_BENCHMARK_BUCKETS];  // the times the bars show
-    NebulaRunGraph::Box mPlot;
-    NebulaRunGraph::Box mPartBars[NEBULA_BENCHMARK_BUCKETS];
+    NebulaRunPanel::Layout mPlaces;
     s32 mTimesAge;  // steps until the times' words are written again
     NebulaBenchmarkState mLast;
 };

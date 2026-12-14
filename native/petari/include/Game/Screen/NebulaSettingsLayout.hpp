@@ -18,6 +18,12 @@ namespace NebulaSettingsLayout {
     const f32 cRowTouchDp = 44.0f;    // a row under a finger, in density-independent units
     const f32 cRowsLeast = 3.0f;      // rows that stay whatever the text's size
     const f32 cRowGap = 3.0f;         // between two rows' frames
+    // The benchmark's run panel (NebulaRunPanel.hpp), those of its measures tools/settings_fit.py reads.
+    const f32 cRunWidth = 344.0f;
+    const f32 cRunPad = 16.0f;
+    const f32 cRunSmallSize = 10.5f;  // the graph's words
+    const f32 cRunListGap = 16.0f;    // the processor's list to the graphics card's
+    const f32 cRunKeyGap = 6.0f;      // the key to its word, a part's name to its time, the plot to its line's name
 
     // Everything of the window that is no row, and the list's room in a screen `height` high.
     inline f32 around() {
