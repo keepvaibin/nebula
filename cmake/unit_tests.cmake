@@ -266,6 +266,17 @@ galaxy_test(galaxy_touch_overlay_tests SOURCES ${render_src}/touch_overlay_tests
 # When each picture between two game frames is shown, on simulated displays (I-016).
 galaxy_test(galaxy_frame_schedule_tests SOURCES ${render_src}/frame_schedule_tests.cpp ${render_src}/frame_schedule.cpp
             ${render_src}/present_slots.cpp ${rt}/frame_phase.cpp)
+# The fade's blue-noise tile in its shader is the header's (materials/fade_pattern.hlsl, read as text).
+target_compile_definitions(galaxy_frame_schedule_tests PRIVATE
+    GALAXY_FADE_PATTERN_HLSL="${galaxy_root}/runtime/src/render/materials/fade_pattern.hlsl")
+# HDR10 with frame generation on the three renderers (W4), read from their sources.
+galaxy_test(galaxy_hdr_frame_generation_tests SOURCES ${render_src}/hdr_frame_generation_tests.cpp)
+target_compile_definitions(galaxy_hdr_frame_generation_tests PRIVATE
+    GALAXY_RENDERER_D3D12_CPP="${galaxy_root}/runtime/src/render/renderer_d3d12.cpp"
+    GALAXY_RENDERER_VK_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk.cpp"
+    GALAXY_RENDERER_VK_FRAME_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk_frame.cpp"
+    GALAXY_RENDERER_MTL_MM="${galaxy_root}/runtime/src/render/mtl/renderer_mtl.mm"
+    GALAXY_FSR_GENERATION_CORE_INL="${galaxy_root}/runtime/src/render/fsr_frame_generation_core.inl")
 # The GPU's time by pass, one copy for the four renderers (P-022).
 galaxy_test(galaxy_gpu_pass_times_tests SOURCES ${render_src}/gpu_pass_times_tests.cpp ${render_src}/gpu_pass_times.cpp)
 # The temporal upscaler's hold on generated frames ends (header-only).
@@ -295,6 +306,9 @@ target_include_directories(galaxy_retire_ring_tests PRIVATE "${galaxy_root}/runt
 galaxy_test(galaxy_material_block_tests SOURCES ${render_src}/core/material_block_tests.cpp ${render_src}/frame_interpolation.cpp
     ${render_src}/affine.cpp)
 target_include_directories(galaxy_material_block_tests PRIVATE "${galaxy_root}/runtime/src" "${galaxy_root}/native/include")
+# The walker builds every sampler through keeps_first_level and keys its caches by the look (draw_walker.cpp, read as text).
+target_compile_definitions(galaxy_material_block_tests PRIVATE
+    GALAXY_DRAW_WALKER_CPP="${galaxy_root}/runtime/src/render/core/draw_walker.cpp")
 galaxy_test(galaxy_model_sections_tests SOURCES ${render_src}/core/model_sections_tests.cpp)
 target_include_directories(galaxy_model_sections_tests PRIVATE "${galaxy_root}/native/include")
 # A frame list let go of with release and taken back with acquire (nebula_frame_list.h, P-005): two threads, here so
@@ -340,7 +354,7 @@ galaxy_test(galaxy_audio_dsp_tests SOURCES ${rt}/audio_dsp_tests.cpp ${rt}/audio
 # (cmake/runtime_libs.cmake, the integration patch W2-AD-build-lists); a library member already defined is never pulled.
 target_sources(galaxy_audio_mixer_tests PRIVATE ${rt}/audio_dsp.cpp)
 target_sources(galaxy_speaker_law_tests PRIVATE ${rt}/audio_dsp.cpp)
-# MV1-MV5: the movie pass's colour, upscale and dither (its reference beside runtime/shaders/movie/movie_upscale.hlsl)
+# MV1-MV5: the movie pass's colour, upscale and blue-noise quantization (its reference beside runtime/shaders/movie/movie_upscale.hlsl)
 # and the frame each picture shows against the sound (galaxy/render/movie_upscale.h).
 galaxy_test(galaxy_movie_upscale_tests SOURCES ${render_src}/movie_upscale_tests.cpp ${render_src}/movie_upscale.cpp)
 target_compile_definitions(galaxy_movie_upscale_tests PRIVATE

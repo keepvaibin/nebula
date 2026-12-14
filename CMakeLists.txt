@@ -801,6 +801,8 @@ endforeach()
 # The CPU compose the walk made until R5.8: the reference the compose pass is held to (render/core/compose_reference.h).
 target_sources(galaxy_render_core_host_tests PRIVATE ${render_src}/core/compose_reference.cpp)
 target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_reference.cpp)
+# The HDR10 last write's true black is the CPU's (post_process.hlsl HdrRolloff, read as text).
+target_compile_definitions(galaxy_post_process_tests PRIVATE GALAXY_POST_PROCESS_HLSL="${galaxy_post_hlsl}")
 # The pictures the mod check reads with the same answers (crates/nebula-import cook/pack_texture.rs).
 target_compile_definitions(galaxy_texture_pack_tests PRIVATE
     NEBULA_PACK_PICTURES="${CMAKE_CURRENT_SOURCE_DIR}/crates/nebula-import/data/pack-pictures")

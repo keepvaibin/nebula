@@ -65,6 +65,10 @@ native_test(native_render_path_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_p
 native_test(native_index_pattern_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/index_pattern_tests.cpp")
 # The shadow volume's one draw (R4.3, P-143): the wrapping depth-fail count against the two saturating passes.
 native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stencil_volume_tests.cpp")
+# What the game draws on a computer (W4, nebula_view_policy.h) and the game's code that follows it, read as text: the draw
+# volume's near plane, distance models, mirror culling, the Hor+ margin and the depth-fail volumes.
+native_test(native_view_policy_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/view_policy_tests.cpp")
+target_compile_definitions(native_view_policy_tests PRIVATE NATIVE_GAME_SRC="${game_src}")
 # The shape program's widened line (R4.5) against TypedDraw::widen's corners as the widened program moved them.
 native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
 # The corner displays' edges, the layouts' fit rules, the ring wipe's shape and the player's choices as the host packs them;
