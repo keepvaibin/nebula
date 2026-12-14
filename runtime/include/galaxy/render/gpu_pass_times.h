@@ -8,7 +8,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace galaxy::render {
 
@@ -35,6 +38,86 @@ using GpuPassMs = std::array<double, kGpuPassCount>;
 // the outer pass's). `ticks` holds interval_count + 1 timestamps; an interval that goes backwards is skipped, and a
 // mark of Count bills nothing.
 GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick) noexcept;
+
+// The frame's twelve buckets (audit 05 section 13.10): what the raster's passes above, the tracer's passes
+// (core/rt_walk.h kRtNodes) and the frame graph's (rt/rt_frame_graph.h) are added up into, so that one table covers the
+// whole frame whichever of them drew it. In the frame's order.
+enum class FrameBucket : std::uint8_t {
+    AsyncSimulation,  // poses, water (spectrum, ripples, displacement), caustics, structure refits
+    Visibility,       // the scene's raster: the visibility buffer, motion, the first water surface, the shadow maps
+    TopLevel,         // the top-level structure
+    Surface,          // the surfaces of what is visible, from baked materials
+    WorldCache,       // the world radiance cache's update and resolve
+    DirectLight,      // the sun and the emitters (ReSTIR)
+    Paths,            // the path ray: sky, bounce light and reflections
+    Water,            // the water and glass walk
+    Volume,           // the light volume
+    Finish,           // the traced light composed
+    Denoise,          // Ray Reconstruction, or the built-in filters, and the upscaler
+    Post,             // exposure, bloom, tone map, sharpen, the HUD, the present's copy
+    Count
+};
+inline constexpr std::size_t kFrameBucketCount = static_cast<std::size_t>(FrameBucket::Count);
+
+// The buckets' keys in a result file ("async_simulation") and their names in a summary ("Async simulation").
+extern const char* const kFrameBucketKeys[kFrameBucketCount];
+extern const char* const kFrameBucketNames[kFrameBucketCount];
+
+// The bucket of a pass by its name: the page's and the logs' names of GpuPass, the tracer's and the frame graph's. A
+// name no table lists is Count: the caller reports it, never adds it to a bucket it might not belong to.
+[[nodiscard]] FrameBucket frame_bucket(std::string_view pass) noexcept;
+
+// One pass's milliseconds a frame.
+struct PassMs {
+    std::string_view name;
+    double ms = 0.0;
+};
+
+// A frame's time by bucket. The tracer records inside one of the raster's passes, whose time therefore holds the
+// tracer's: `walk_ms` is taken out of that pass (`holder`) before the tracer's own passes are added, so that nothing is
+// counted twice and nothing is lost.
+struct FrameTable {
+    std::array<double, kFrameBucketCount> ms{};
+    std::array<bool, kFrameBucketCount> ran{};  // a pass of the bucket was timed
+    double frame_ms = 0.0;                      // the graphics queue's frame: the raster's passes as they were given
+    double async_ms = 0.0;                      // passes given as the compute queue's, in no frame_ms
+    double untimed_ms = 0.0;                    // the tracer's walk less its passes: work between them (barriers, builds)
+    bool traced = false;
+    std::vector<std::string> unnamed;           // passes no bucket takes (frame_bucket), with no time added
+};
+[[nodiscard]] FrameTable frame_table(std::span<const PassMs> raster, std::span<const PassMs> tracer, double walk_ms,
+                                     std::string_view holder, std::span<const PassMs> compute = {});
+
+// Why a table is refused; empty: it is whole.
+//   a pass no bucket takes;
+//   a bucket `needed` names that no timed pass reached (a pass that lost its timer reads as free);
+//   the buckets and untimed_ms not adding up to frame_ms and async_ms within kFrameTableSlackMs or 1%;
+//   the tracer's passes taking longer than the walk that held them, or the walk longer than its holder.
+inline constexpr double kFrameTableSlackMs = 0.02;
+using FrameBucketSet = std::uint32_t;  // a bit a bucket
+[[nodiscard]] constexpr FrameBucketSet bucket_bit(FrameBucket bucket) noexcept {
+    return FrameBucketSet{1u} << static_cast<unsigned>(bucket);
+}
+// What a frame must have timed: a traced one the whole chain (water only where `water`), a raster one its scene and post.
+[[nodiscard]] FrameBucketSet needed_buckets(bool traced, bool water) noexcept;
+[[nodiscard]] std::vector<std::string> check_frame_table(const FrameTable& table, FrameBucketSet needed);
+
+// Work on a GPU queue, in milliseconds on one clock both queues share.
+struct GpuSpan {
+    double begin_ms = 0.0, end_ms = 0.0;
+    bool compute = false;  // the async compute queue's
+};
+// What the compute queue hid: `hidden_ms` of its work ran while the graphics queue worked, `exposed_ms` while that was
+// idle (it made the frame longer). efficiency = hidden / async, 0 to 1; 0 with no async work. It says how much ran side
+// by side, not what that cost the graphics queue: compute beside rays overlaps wholly and still makes the frame longer
+// (audit 05 section 13.10), which only the same frame timed without the queue shows.
+struct AsyncOverlap {
+    double graphics_ms = 0.0, async_ms = 0.0, hidden_ms = 0.0, exposed_ms = 0.0;
+    double frame_ms = 0.0;  // the two together: the time either worked
+    double efficiency = 0.0;
+};
+// Spans in any order; one that ends before it begins, or that is not finite, is left out.
+[[nodiscard]] AsyncOverlap async_overlap(std::span<const GpuSpan> spans);
 
 class GpuPassTimes {
 public:
