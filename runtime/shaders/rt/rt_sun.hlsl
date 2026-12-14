@@ -95,7 +95,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint met;
         // A billboard's own sun card is no shadow on it; a card's or a crown's own clump none either.
         // The nearest caster, not the first the walk meets: the blur's width is 2 tan x its distance, and a first hit
-        // is any layer of a crown, often the farthest (NRD's SIGMA inputs: no ACCEPT_FIRST_HIT for the distance; B3).
+        // is any layer of a crown, often the farthest (no ACCEPT_FIRST_HIT for the distance: the nearest caster sets the penumbra; B3).
         const bool clump = through > 0.0f || clear > 0.0f;
         // A character's ray passes over its own body at its start (rt_common.hlsli g_ray_own_slot).
         const uint own_at = g_at.x + (own_item - 1u) * kItemBytes;

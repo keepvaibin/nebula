@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -30,7 +31,7 @@ enum class RtShader : unsigned {
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -41,7 +42,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
     "near_time",
     "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
-    "clear_time", "pose"};
+    "clear_time", "pose", "lights_variance"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -185,5 +186,8 @@ struct RtShaderBytes {
 // Empty when this build holds no shaders for its back end.
 [[nodiscard]] RtShaderBytes rt_shader(RtShader shader) noexcept;
 [[nodiscard]] bool rt_shaders_present() noexcept;
+// A shader of shaders.tsv's `extra` rows (a program of its own layout: rt_backend.h make_program) by its row's name;
+// empty when this build holds no such shader.
+[[nodiscard]] RtShaderBytes rt_extra_shader(std::string_view name) noexcept;
 
 }  // namespace galaxy::render
