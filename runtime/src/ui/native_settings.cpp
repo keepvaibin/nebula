@@ -2236,7 +2236,7 @@ void start_mii_import_dialog() {
         if (!picked.files.empty() || !problem.empty()) {
             std::string message;
             if (!picked.files.empty()) (void)galaxy::host::import_mii_files(picked.files, &message);
-            if (!problem.empty()) message = message.empty() ? problem : message + "; " + problem;
+            if (!problem.empty()) message = message.empty() ? problem : message + ". " + problem;
             std::cerr << "[settings] mii import: " << message << '\n';
             {
                 const std::lock_guard<std::mutex> lock(s_mii_mutex);
@@ -3668,7 +3668,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
                       << " files, " << (result.bytes >> 20u) << " MB)\n";
             (result.ok ? imported : failed) += 1u;
             added += result.ok && !result.already ? 1u : 0u;
-            message = message.empty() ? result.message : message + "; " + result.message;
+            message = message.empty() ? result.message : message + ". " + result.message;
             ImportOutcome one;
             one.source = galaxy::path_text(sources[i].filename());
             one.outcome = import_outcome_word(result);
@@ -3705,7 +3705,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         finish_install_ask(outcomes);
         {
             const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
-            if (!problem.empty()) message += "; " + problem;
+            if (!problem.empty()) message += ". " + problem;
             s_mod_import_value = failed == 0u && problem.empty() ? "DONE" : imported == 0u ? "FAILED" : "SOME FAILED";
             // The restart note only when a mod was added or updated: one already there changes nothing.
             s_mod_import_message = added != 0u ? message + ". MODS APPLY WHEN NEBULA RESTARTS" : message;

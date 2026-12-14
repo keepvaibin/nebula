@@ -15,6 +15,8 @@ Each rule prints its findings as `rule: file:line: what`; exit 1 when there is o
                   form is the one its description names (tools/verify/validator_doc.py; with --write it mends the document).
   text-fonts      Every character of the text table's 14 languages has a glyph in the font that draws its language
                   (tools/nebula_text_fonts.py --check, which needs Python alone).
+  text-fit        Every text of the settings menu fits the place it is drawn in, in all 14 languages, at the usual window and at
+                  its narrowest (tools/settings_fit.py).
 """
 import importlib.util
 import os
@@ -220,7 +222,30 @@ def text_fonts(tree, say=print):
     return ["text-fonts: %s: %s" % (TEXT_FONTS, line) for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
 
 
-RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts}
+# ---- text-fit ----
+
+TEXT_TABLE = "localization/NebulaText.tsv"
+TEXT_FIT_TOOL = "tools/settings_fit.py"
+
+
+def text_fit(tree, say=print):
+    tree = pathlib.Path(tree)
+    table, tool = (tree / TEXT_TABLE).is_file(), (tree / TEXT_FIT_TOOL).is_file()
+    if not table and not tool:
+        say("owed: %s and %s: the menu's texts are not in this tree yet" % (TEXT_TABLE, TEXT_FIT_TOOL))
+        return []
+    if not (table and tool):
+        return ["text-fit: %s: not there, though %s is" % ((TEXT_TABLE, TEXT_FIT_TOOL) if tool else (TEXT_FIT_TOOL, TEXT_TABLE))]
+    r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree / TEXT_FIT_TOOL)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=120)
+    if r.returncode == 0:
+        return []
+    lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
+    return ["text-fit: %s" % line for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
+
+
+RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts,
+         "text-fit": text_fit}
 
 
 def main(argv):

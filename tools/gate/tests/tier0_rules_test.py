@@ -49,6 +49,7 @@ GOOD = {
     "assets/fonts/face/OFL.txt": "OFL",
     "docs/modding/reference/validator-rules.md": "# Rules\n\n| Code | Level | Words |\n|---|---|---|\n| L100 | Error | {mod}: {why}. |\n| L101 | Note | {mod}. |\n\n"
                                                  "### Other reasons\n\n| Key | Words |\n|---|---|\n| `A.One` | one |\n",
+    "tools/settings_fit.py": "",
     "localization/NebulaText.tsv": "id\tUsEnglish\nValidator.L100\t{mod}: {why}.\nValidator.L101\t{mod}.\nValidator.A.One\tone\n",
     "crates/luma-validate/src/lib.rs": "pub const CODES: &[u16] = &[100, 101];\npub fn level_of(code: u16) -> Level {\n    match code {\n        101 => Level::Note,\n    }\n}\n",
     "crates/luma-validate/src/saved.rs": "//! luma-saved\t3\npub const FORM: u32 = 3;\n",
@@ -124,6 +125,20 @@ with tempfile.TemporaryDirectory() as tmp:
     check(not rules.text_fonts(tree, quiet), "fonts that hold every character pass: %s" % rules.text_fonts(tree, quiet))
     (tree / rules.TEXT_FONTS_TOOL).unlink()
     check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "fonts without their check are refused")
+
+# The menu's texts in their places: the same.
+with tempfile.TemporaryDirectory() as tmp:
+    tree = pathlib.Path(tmp)
+    said = []
+    check(not rules.text_fit(tree, said.append) and any("owed" in line for line in said), "a tree without the texts says they are owed: %s" % said)
+    write(tree, rules.TEXT_FIT_TOOL, "import sys\nprint('S.OPEN (EuGerman): too wide')\nsys.exit(1)\n")
+    check(any("not there" in line for line in rules.text_fit(tree, quiet)), "a fit check without the texts is refused")
+    write(tree, rules.TEXT_TABLE, "id\n")
+    check(any("S.OPEN (EuGerman)" in line for line in rules.text_fit(tree, quiet)), "a text that does not fit is refused, and named")
+    write(tree, rules.TEXT_FIT_TOOL, "")
+    check(not rules.text_fit(tree, quiet), "texts that fit pass")
+    (tree / rules.TEXT_FIT_TOOL).unlink()
+    check(any("not there" in line for line in rules.text_fit(tree, quiet)), "texts without their fit check are refused")
 
 real = found(TREE)
 check(not real, "this tree holds every rule: %s" % real[:5])

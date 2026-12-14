@@ -33,7 +33,12 @@ HOST_TEXT = ['runtime/src/ui/settings_*_page.cpp', 'runtime/src/ui/settings_mode
              'runtime/src/ui/native_settings.cpp', 'runtime/src/mod_import.cpp', 'runtime/src/mods.cpp', 'runtime/src/luma.cpp',
              'runtime/src/mod_plugins.cpp', 'runtime/include/galaxy/mod_load_sentence.h', 'runtime/include/galaxy/picked_files.h', 'runtime/src/mii_formats.cpp',
              'runtime/src/mii_import.cpp', 'runtime/src/ui/benchmark_menu.cpp', 'platform/sdl/host_window_sdl.cpp',
-             'platform/apple/host_window_apple.mm', 'runtime/src/mod_check.cpp']
+             'platform/apple/host_window_apple.mm', 'runtime/src/mod_check.cpp', 'runtime/include/galaxy/ui/*.h',
+             'runtime/include/galaxy/ui/*.inc', 'runtime/src/render/post_process_settings.cpp']
+# Why anti-aliasing does not run, handed to the GRAPHICS and the SYSTEM page as a word: set_reason and fail in each renderer's post-process.
+REASON_TEXT = ['runtime/src/render/post_process*.cpp', 'runtime/src/render/*/post_process*', 'runtime/src/render/renderer_d3d12.cpp',
+               'runtime/src/render/*/renderer_*']
+REASON = re.compile(r'(?:\bset_reason\s*\(\s*status_\.\w+\s*,|\bfail(?:_self_test)?\s*\((?:[^";{}]*,)?|\bskip_reason\.size\(\)\s*,)([^;{}]*)\)\s*;')
 INSTALLER_TEXT = 'installer/native/*.cpp'
 # Capitals the menu does not show as text: pad names, a disc id, the home overlay and the DLSS footer the game replaces.
 HOST_NOT_SHOWN = {'SSAO', 'GTAO', 'SB4', 'SB5', '(BLUETOOTH)', '(BT)', '-OPTIONS', 'AIS', 'OL', 'LB/RB', 'RMGE01', 'S ARE', 'SHARE+OPTIONS',
@@ -44,6 +49,8 @@ HOST_NOT_SHOWN = {'SSAO', 'GTAO', 'SB4', 'SB5', '(BLUETOOTH)', '(BT)', '-OPTIONS
                   '-APPLY',
                   # pieces joined at run time whose whole texts have rows: "INPUT: AUTO (<device>)", "THE GAME RUNS AT 60. INTERPOLATION ..."
                   'INPUT: AUTO (', '. INTERPOLATION ADDS FRAMES BETWEEN',
+                  # heads of joined texts and their words: "NOT RUNNING (INIT FAILED)", "OFF (...)", "SMAA PASS"
+                  'NOT RUNNING (', 'OFF (', 'POST-PROCESS: OFF (', 'PASS', 'FAIL',
                   # the mods: unavailable buttons, hex digits, the game's id, the head of "ON (1 OF 2)"
                   '-ABOUT', '-DETAILS', '-PICK', '-REMOVE', '-BLOCK', '0123456789ABCDEF', 'RMG', 'ON (',
                   # HDR CALIBRATION's button while the picture is not HDR (the CALIBRATE row is its text)
@@ -230,6 +237,69 @@ def host_literals(root=ROOT, patterns=None):
                 yield re.sub('%%', '%', re.sub('%[.0-9]*[a-z]+', '0', text))
 
 
+# Pieces joined at run time that are no text of the menu: a fallback for a mod's words the table has (Mods.*), the
+# log's copy of the Controls rows (native_settings_row_text), what the host asks before the game's own question does.
+JOINED_NOT_SHOWN = {'SAME AS ', 'NOT USED: ', ' IS USED', '  ACTIVE', 'RESET ', ' TO DEFAULTS', 'DOWNLOAD ', 'DOWNLOADING ', ' LICENSE',
+                    ' WAS NOT INSTALLED', ' MB)? ENTER/Y YES  ESC/B NO', ' READY. RESTART NOW? ENTER/Y YES  ESC/B LATER',
+                    # whole texts with rows of their own: "SMAA LOW", "FXAA PASS", "12 TEXTURES, WITH 4 MIP LEVELS", "THE GAME RUNS AT 60. INTER..."
+                    'SMAA ', 'POST-PROCESS: SMAA ', ', FXAA ', ', WITH ', ' MIP LEVELS', 'THE GAME RUNS AT ', 'FXAA (SMAA: ',
+                    " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?-_'"}
+
+
+def joined_pieces(root=ROOT, patterns=None):
+    """The capitals the host joins with a number or a name at run time ("ADDED " + count, count + " NOT VALID", "IN USE: " + name), each
+    as the menu looks it up: a number in place of what is joined to it, the separators at its ends taken off."""
+    for pattern in HOST_TEXT if patterns is None else patterns:
+        for path in glob.glob(os.path.join(root, pattern)):
+            if path.endswith('_tests.cpp'):
+                continue
+            with open(path, encoding='utf-8') as f:
+                source = re.sub(r'//.*', '', f.read())
+            source = re.sub(r'"\s*\n\s*"', '', source)
+            source = COMPARED.sub(r'\1', LOG_LINE.sub('', ENVIRONMENT_CALL.sub(r'\1', source)))
+            for match in re.finditer(r'"((?:[^"\\\n]|\\.)*)"', source):
+                text = match.group(1)
+                if text == text.strip() or text in JOINED_NOT_SHOWN or '%s' in text or (text.startswith(' (') and text.endswith(')')):
+                    continue
+                if not re.search('[A-Z]{2}', text) or re.search('[a-z\\\\]', re.sub('%[a-z.0-9]+', '', text)):
+                    continue
+                text = re.sub(r'^(?:, |\. |: |\? | \(|  )', '', text)
+                if re.search(r'(?:: |\. |, | \()$', text):
+                    text = re.sub(r'(?:: |\. |, | \()$', '', text)
+                elif text.endswith(' '):
+                    text += '0'
+                if text.startswith(' '):
+                    text = '0' + text
+                if text.count('(') > text.count(')'):
+                    text += ')'
+                yield re.sub('%%', '%', re.sub('%[.0-9]*[a-z]+', '0', text))
+
+
+def unsplit_joins(root=ROOT, patterns=('runtime/src/ui/native_settings.cpp', 'runtime/src/ui/settings_*_page.cpp', 'runtime/src/mii_import.cpp',
+                                       'runtime/src/mod_import.cpp', 'runtime/include/galaxy/picked_files.h')):
+    """The lines that join two texts with "; ": the menu splits at ". ", ": ", ", " and " (", so both halves stayed English."""
+    for pattern in patterns:
+        for path in sorted(glob.glob(os.path.join(root, pattern))):
+            with open(path, encoding='utf-8') as f:
+                for number, line in enumerate(f, 1):
+                    if '"; "' in re.sub(r'//.*', '', line):
+                        yield '%s:%d' % (os.path.relpath(path, root).replace(os.sep, '/'), number)
+
+
+def reasons(root=ROOT, patterns=None):
+    """The words a renderer gives for anti-aliasing that does not run."""
+    for pattern in REASON_TEXT if patterns is None else patterns:
+        for path in glob.glob(os.path.join(root, pattern)):
+            if path.endswith('_tests.cpp'):
+                continue
+            with open(path, encoding='utf-8') as f:
+                source = re.sub(r'//.*', '', f.read())
+            for match in REASON.finditer(source):
+                for text in re.findall(r'"([^"\\\n]*)"', match.group(1)):
+                    if re.search('[A-Z]{2}', text):
+                        yield text
+
+
 # Rows the game's own table leaves out: the launcher's and Setup's, the crash dialog's, the mod validator's.
 NOT_THE_GAMES = ('L.', 'C.', 'Validator.')
 
@@ -242,6 +312,11 @@ def coverage():
     missing = set()
     for text in host_literals():
         missing.update('host: ' + piece for piece in host_missing(text, ids))
+    for text in joined_pieces():
+        missing.update('host, joined at run time: ' + piece for piece in host_missing(text, ids))
+    for text in reasons():
+        missing.update('host, why anti-aliasing does not run: ' + piece for piece in host_missing(text, ids))
+    missing.update('host, joined with "; ", where the menu does not split: ' + place for place in unsplit_joins())
     for path in glob.glob(os.path.join(ROOT, INSTALLER_TEXT), recursive=True):
         with open(path, encoding='utf-8-sig') as f:
             for match in re.finditer(r'\bOf\(L"((?:[^"\\]|\\.)*)"', f.read()):

@@ -48,6 +48,31 @@ class NebulaTextTest(unittest.TestCase):
         self.assertEqual(nebula_text.host_missing("A TEXT NO ROW HAS", ids), ["A TEXT NO ROW HAS"])
         self.assertEqual(nebula_text.host_missing("AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS", ids), [])
 
+    def scanned(self, scan, source):
+        root = pathlib.Path(tempfile.mkdtemp(prefix="nebula-text-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "host.cpp").write_text(source, encoding="utf-8")
+        return list(scan(str(root), ["host.cpp"]))
+
+    def test_a_piece_joined_with_a_number_is_found(self):
+        source = ('text = "ADDED " + std::to_string(n);\n'
+                  'text += ", " + std::to_string(m) + " NOT VALID";\n'
+                  'return "NOTHING JOINED";\n')
+        self.assertEqual(self.scanned(nebula_text.joined_pieces, source), ["ADDED 0", "0 NOT VALID"])
+        ids = {cells[0] for cells in nebula_text.table_rows()}
+        self.assertEqual(nebula_text.host_missing("ADDED 2, UPDATED 3, 4 ALREADY HERE, 5 FILE(S) NOT MII DATA", ids), [])
+        self.assertEqual(nebula_text.host_missing("MISLAID 2", ids), ["MISLAID 2"])
+
+    def test_why_anti_aliasing_does_not_run_is_found(self):
+        source = ('set_reason(status_.skip_reason, lost ? "DEVICE LOST" : "NO MEMORY");\n'
+                  'fail(AaRun::kNone, "SELF-TEST");\n'
+                  'other("NOT A REASON");\n')
+        self.assertEqual(self.scanned(nebula_text.reasons, source), ["DEVICE LOST", "NO MEMORY", "SELF-TEST"])
+
+    def test_texts_joined_where_the_menu_does_not_split_are_found(self):
+        source = 'message = message + ". " + problem;\nmessage += "; " + problem;\n// a "; " in a comment\n'
+        self.assertEqual(self.scanned(nebula_text.unsplit_joins, source), ["host.cpp:2"])
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])     # the gate gives every self-test --work

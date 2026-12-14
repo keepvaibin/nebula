@@ -169,21 +169,23 @@ def make(folder):
             print("%s: %d bytes" % (font_of(region).name, font_of(region).stat().st_size))
 
 
-def codes_of(path):
-    """The characters a TrueType font has a glyph for (its 'cmap' tables of format 4 and 12): needs no fontTools."""
+def glyphs_of(path):
+    """The characters a TrueType font has a glyph for, each with the glyph's number (its 'cmap' tables of format 4 and 12), and
+    the function that gives a glyph's advance in ems ('hmtx', 'head'): needs no fontTools."""
     data = path.read_bytes()
 
     def be(at, size=2):
         return int.from_bytes(data[at:at + size], "big")
     tables = {data[12 + 16 * i:16 + 16 * i]: be(20 + 16 * i, 4) for i in range(be(4))}
     cmap = tables[b"cmap"]
-    codes = set()
+    em, wide, advances = be(tables[b"head"] + 18), be(tables[b"hhea"] + 34), tables[b"hmtx"]
+    codes = {}
     for i in range(be(cmap + 2)):
         at = cmap + be(cmap + 8 + 8 * i, 4)
         if be(at) == 12:
             for k in range(be(at + 12, 4)):
-                first, last = be(at + 16 + 12 * k, 4), be(at + 20 + 12 * k, 4)
-                codes.update(range(first, last + 1))
+                first, last, glyph = (be(at + 16 + 12 * k + 4 * part, 4) for part in range(3))
+                codes.update((code, glyph + code - first) for code in range(first, last + 1))
         elif be(at) == 4:
             count = be(at + 6) // 2
             for k in range(count):
@@ -193,8 +195,12 @@ def codes_of(path):
                     glyph = code + delta if be(offset_at) == 0 else \
                         be(offset_at + be(offset_at) + 2 * (code - first)) and be(offset_at + be(offset_at) + 2 * (code - first)) + delta
                     if glyph & 0xFFFF and code != 0xFFFF:
-                        codes.add(code)
-    return codes
+                        codes.setdefault(code, glyph & 0xFFFF)
+    return codes, lambda glyph: be(advances + 4 * min(glyph, wide - 1)) / em
+
+
+def codes_of(path):
+    return set(glyphs_of(path)[0])
 
 
 def missing():
