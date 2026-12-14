@@ -19,7 +19,8 @@
   "steps": [
     {
       "wait": {
-        "screen": "import_result"
+        "screen": "import_result",
+        "limit_ms": 10000
       }
     },
     {

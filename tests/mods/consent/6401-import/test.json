@@ -17,7 +17,8 @@
   "steps": [
     {
       "wait": {
-        "screen": "import_result"
+        "screen": "import_result",
+        "limit_ms": 10000
       }
     },
     {
@@ -25,7 +26,8 @@
     },
     {
       "wait": {
-        "screen": "consent"
+        "screen": "consent",
+        "limit_ms": 10000
       }
     },
     {
