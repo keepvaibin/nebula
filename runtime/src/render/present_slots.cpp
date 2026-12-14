@@ -50,7 +50,10 @@ std::int64_t PresentSlots::place(const PresentClock& clock) noexcept {
     if (clock.images > 1u) {
         most = std::min(most, static_cast<std::int64_t>(clock.images - 1u) * std::max<std::int64_t>(clock.step, unit));
     }
-    const std::int64_t depth = depth_.depth(2 * period, kLeastDepthNs, most, unit);
+    // A2.1: play starts one period deep (at least kLeastDepthNs: the GPU's work and the compositor's latch), the least
+    // input-to-photon delay; a present found late raises it (observe), up to `most`. Two periods to start held every
+    // picture a whole frame longer than it needed until the windows of play brought it down.
+    const std::int64_t depth = depth_.depth(period, kLeastDepthNs, most, unit);
     std::int64_t slot = 0;
     skip_ = false;
     if (clock.by_moment) {
@@ -100,9 +103,14 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
     if (actual > requested + half_vsync && earliest > requested + half_vsync) {
         const std::int64_t missed = earliest - requested;
         late_max_ = std::max(late_max_, missed);
+        // A2.1: a miss the depth could cover counts towards a spell (one step up at a time, up to the most); one past even
+        // the most is a stall, which no depth answers. From play's depth of one period a picture that needs three
+        // refreshes at 60 Hz misses by two, 2 ns over two game steps: a fixed cut at two steps never counted it, and the
+        // depth stayed at one refresh with every picture late.
+        const std::int64_t coverable = std::max<std::int64_t>(most_, 2 * kGameStepNs) - std::min(depth_ns_, most_) + half_vsync;
         if (quiet) {
             ++quiet_late_;
-        } else if (missed <= 2 * kGameStepNs) {
+        } else if (missed <= coverable) {
             ++window_late_;
             ++late_;
         }

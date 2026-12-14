@@ -3,6 +3,9 @@
 #include "galaxy/render/streamline_bridge.h"
 
 #include "galaxy/render/temporal_upscaler.h"
+#include "galaxy/render/render_config.h"
+#include "galaxy/input/input_sample_hook.h"
+#include "galaxy/math/latency_policy.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
 #include "galaxy/render_api.h"
 #include "galaxy/platform_paths.h"
@@ -14,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <mutex>
 
 #if defined(GALAXY_WITH_STREAMLINE)
 #include <sl.h>
@@ -77,6 +81,79 @@ std::wstring g_directory;
 // clears Streamline's device, and its command queue proxy points at it.
 Microsoft::WRL::ComPtr<ID3D12Device> g_device_proxy;
 Microsoft::WRL::ComPtr<IDXGIFactory4> g_factory_proxy;
+
+// A2.1: Reflex as one vendor of the low latency pacer (galaxy/math/latency_policy.h): the player's mode (Off, On, Boost;
+// frame generation raises Off to On) set through slReflexSetOptions whenever it changes, the sleep and the stage markers
+// through the shared frame generation (its frame token), and the controller input sample (PCL's marker that took the
+// place of the deprecated eInputSample) when the host reads the pads. The pacer runs on the renderer's thread and the
+// input read on the game's: one lock keeps the frame token they share whole.
+struct ReflexBackend {
+    PFun_slReflexSetOptions* set_options{};
+    PFun_slPCLSetMarker* set_marker{};
+};
+ReflexBackend g_reflex;
+galaxy::math::LatencyPacer g_latency;
+std::mutex g_latency_lock;
+
+[[nodiscard]] sl::ReflexMode reflex_mode_of(galaxy::math::LatencyMode mode) noexcept {
+    switch (mode) {
+    case galaxy::math::LatencyMode::On: return sl::ReflexMode::eLowLatency;
+    case galaxy::math::LatencyMode::Boost: return sl::ReflexMode::eLowLatencyWithBoost;
+    case galaxy::math::LatencyMode::Off: break;
+    }
+    return sl::ReflexMode::eOff;
+}
+
+bool reflex_set_mode(void* self, galaxy::math::LatencyMode mode) {
+    auto* backend = static_cast<ReflexBackend*>(self);
+    sl::ReflexOptions options{};
+    options.mode = reflex_mode_of(mode);
+    // Boost keeps the GPU's clocks up when the CPU bounds the frame; the markers let Reflex time the sleep from them.
+    options.useMarkersToOptimize = true;
+    const sl::Result result = backend->set_options(options);
+    if (result != sl::Result::eOk) {
+        std::cerr << "[streamline] Reflex mode: " << streamline_common::result_name(result) << '\n';
+        return false;
+    }
+    std::cerr << "[streamline] Reflex " << (mode == galaxy::math::LatencyMode::Off ? "off" : mode == galaxy::math::LatencyMode::On ? "on" : "on + boost")
+              << '\n';
+    return true;
+}
+
+void reflex_sleep_frame(void*, std::uint64_t) { g_generation.sleep(); }
+
+void reflex_mark(void* self, std::uint64_t, galaxy::math::LatencyStage stage) {
+    using galaxy::math::LatencyStage;
+    switch (stage) {
+    case LatencyStage::SimulationStart: g_generation.marker(streamline::Marker::kSimulationStart); return;
+    case LatencyStage::SimulationEnd: g_generation.marker(streamline::Marker::kSimulationEnd); return;
+    case LatencyStage::RenderSubmitStart: g_generation.marker(streamline::Marker::kRenderSubmitStart); return;
+    case LatencyStage::RenderSubmitEnd: g_generation.marker(streamline::Marker::kRenderSubmitEnd); return;
+    case LatencyStage::PresentStart: g_generation.marker(streamline::Marker::kPresentStart); return;
+    case LatencyStage::PresentEnd: g_generation.marker(streamline::Marker::kPresentEnd); return;
+    case LatencyStage::InputSample: break;
+    }
+    auto* backend = static_cast<ReflexBackend*>(self);
+    if (sl::FrameToken* const frame = g_generation.token(); frame != nullptr) {
+        (void)backend->set_marker(sl::PCLMarker::eControllerInputSample, *frame);
+    }
+}
+
+void reflex_input_sampled() noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    g_latency.input_sampled();
+}
+
+// The low latency mode a frame runs: the player's choice (the Graphics page's Reflex row), with frame generation's
+// need on top (latency_mode).
+[[nodiscard]] galaxy::math::LatencyMode chosen_latency_mode() noexcept {
+    switch (get_render_config().chosen.reflex) {
+    case ReflexMode::On: return galaxy::math::LatencyMode::On;
+    case ReflexMode::Boost: return galaxy::math::LatencyMode::Boost;
+    case ReflexMode::Off: break;
+    }
+    return galaxy::math::LatencyMode::Off;
+}
 
 template <typename Function>
 bool resolve(HMODULE module, const char* name, Function*& out) {
@@ -274,6 +351,19 @@ bool attach_device(ID3D12Device* device, const LUID& adapter) noexcept {
     boot_step("streamline: dlss");
     if (g_api.latency_loaded) {
         g_generation.attach_latency(info);
+        void* set_options = nullptr;
+        void* set_marker = nullptr;
+        if (g_generation.latency() &&
+            g_api.get_feature_function(sl::kFeatureReflex, "slReflexSetOptions", set_options) == sl::Result::eOk &&
+            g_api.get_feature_function(sl::kFeaturePCL, "slPCLSetMarker", set_marker) == sl::Result::eOk && set_options != nullptr &&
+            set_marker != nullptr) {
+            g_reflex.set_options = reinterpret_cast<PFun_slReflexSetOptions*>(set_options);
+            g_reflex.set_marker = reinterpret_cast<PFun_slPCLSetMarker*>(set_marker);
+            const std::lock_guard<std::mutex> lock(g_latency_lock);
+            g_latency.bind(galaxy::math::latency_vendor(galaxy::math::kPciNvidia, true, false, false),
+                           galaxy::math::LatencyBackend{&g_reflex, &reflex_set_mode, &reflex_sleep_frame, &reflex_mark});
+            galaxy::input::install_input_sampled(&reflex_input_sampled);
+        }
     }
     if (g_api.dlssg_loaded) {
         g_generation.attach(info);
@@ -294,9 +384,36 @@ bool frame_generation_dynamic() noexcept { return g_generation.dynamic(); }
 
 unsigned frame_index() noexcept { return g_generation.frame_index(); }
 
-void marker(Marker m) noexcept { g_generation.marker(m); }
+void marker(Marker m) noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    if (!g_latency.bound() || !g_latency.open()) {
+        g_generation.marker(m);  // no pacer, or a frame it did not open: as before (the frame index moves on at the end)
+        return;
+    }
+    if (m == Marker::kSimulationStart) {
+        return;  // the pacer marks it right after its sleep (reflex_sleep)
+    }
+    using galaxy::math::LatencyStage;
+    constexpr LatencyStage kStages[] = {LatencyStage::SimulationStart, LatencyStage::SimulationEnd, LatencyStage::RenderSubmitStart,
+                                        LatencyStage::RenderSubmitEnd, LatencyStage::PresentStart, LatencyStage::PresentEnd};
+    g_latency.stage(kStages[static_cast<unsigned>(m)]);
+}
 
-void reflex_sleep() noexcept { g_generation.sleep(); }
+// Reflex drives this adapter (its plugins loaded and its functions found): the Graphics page offers its modes.
+bool latency_ready() noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    return g_api.initialized && g_latency.bound();
+}
+
+// The frame's start: the player's mode applied when it changed, the sleep under it, the simulation's start.
+void reflex_sleep() noexcept {
+    const std::lock_guard<std::mutex> lock(g_latency_lock);
+    if (!g_latency.bound()) {
+        g_generation.sleep();
+        return;
+    }
+    g_latency.begin_frame(chosen_latency_mode(), frame_generation_running());
+}
 
 bool tag_frame_generation(const FrameGenerationInputs& in) noexcept {
     if (!frame_generation_supported() || in.list == nullptr || in.depth == nullptr || in.motion == nullptr) {
@@ -423,6 +540,12 @@ void shutdown() noexcept {
     g_api.initialized = false;
     g_api.dlss = false;
     g_api.dlssd = false;
+    galaxy::input::install_input_sampled(nullptr);
+    {
+        const std::lock_guard<std::mutex> lock(g_latency_lock);
+        g_latency.unbind();
+    }
+    g_reflex = ReflexBackend{};
     g_generation.shutdown();
 }
 
@@ -703,6 +826,7 @@ unsigned frame_generation_max() noexcept { return 0u; }
 unsigned frame_index() noexcept { return 0u; }
 void marker(Marker) noexcept {}
 void reflex_sleep() noexcept {}
+bool latency_ready() noexcept { return false; }
 #endif
 bool tag_frame_generation(const FrameGenerationInputs&) noexcept { return false; }
 void tag_hudless(ID3D12GraphicsCommandList*, ID3D12Resource*, unsigned, unsigned) noexcept {}
