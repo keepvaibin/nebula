@@ -217,6 +217,12 @@ fn the_shaders_compile_both_ways_and_the_main_pass_is_small() {
         (&pbr, "enhanced_shade.hlsl", "surface"),
         (&pbr, "enhanced_shade.hlsl", "main"),
         (&pbr, "enhanced_shade.hlsl", "whole"),
+        (&pbr, "hdr_lens.hlsl", "field"),
+        (&pbr, "hdr_lens.hlsl", "haze"),
+        (&pbr, "hdr_lens.hlsl", "halve"),
+        (&pbr, "hdr_lens.hlsl", "focus"),
+        (&pbr, "hdr_lens.hlsl", "sweep"),
+        (&pbr, "surface_decals.hlsl", "main"),
     ];
     // Every entry the folder's files declare is in the list above.
     for (file, text) in texts().iter().filter(|(f, _)| f.starts_with("pbr/") && f.ends_with(".hlsl")) {
