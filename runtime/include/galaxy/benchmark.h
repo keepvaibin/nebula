@@ -288,6 +288,8 @@ struct MemoryPeaks {
     std::uint64_t dedicated = 0u;
     std::uint64_t transient_heap = 0u;
     std::uint64_t transient_unaliased = 0u;
+    // False: nobody told a heap (note_transient_heap); its three figures are then null, not 0.
+    [[nodiscard]] bool heap_told() const noexcept { return (transient_heap | transient_unaliased) != 0u; }
     [[nodiscard]] std::uint64_t saved() const noexcept {
         return transient_unaliased > transient_heap ? transient_unaliased - transient_heap : 0u;
     }
@@ -556,10 +558,11 @@ inline std::string scene_measures_json(const SceneMeasures& m) {
         json_field(out, "async_overlap", "null");
     }
     std::string memory = "{";
-    json_field(memory, "dedicated_peak_mb", json_number(detail::mb(m.memory.dedicated)));
-    json_field(memory, "transient_heap_mb", json_number(detail::mb(m.memory.transient_heap)));
-    json_field(memory, "transient_unaliased_mb", json_number(detail::mb(m.memory.transient_unaliased)));
-    json_field(memory, "transient_saved_mb", json_number(detail::mb(m.memory.saved())));
+    const auto megabytes = [](bool told, std::uint64_t bytes) { return told ? json_number(detail::mb(bytes)) : std::string("null"); };
+    json_field(memory, "dedicated_peak_mb", megabytes(m.memory.dedicated != 0u, m.memory.dedicated));
+    json_field(memory, "transient_heap_mb", megabytes(m.memory.heap_told(), m.memory.transient_heap));
+    json_field(memory, "transient_unaliased_mb", megabytes(m.memory.heap_told(), m.memory.transient_unaliased));
+    json_field(memory, "transient_saved_mb", megabytes(m.memory.heap_told(), m.memory.saved()));
     json_field(out, "memory", memory + '}');
     json_field(out, "whole", m.faults.empty() ? "true" : "false");
     json_field(out, "faults", detail::json_texts(m.faults, 16u));
@@ -605,9 +608,12 @@ inline std::string scene_measures_text(std::string_view stage, const SceneMeasur
                                   b.frame_ms, b.cpu_submit_ms, b.gpu_wait_ms, b.present_wait_ms, b.swapchain_acquire_ms,
                                   b.pacing_sleep_ms, b.game_wait_ms, b.other_calls_ms, b.render_work_ms, b.unexplained_ms,
                                   b.explained ? "" : " (NOT EXPLAINED)");
-    out += head + line("missed 60 Hz slots: %llu pictures, %llu steps; memory peak %.0f MB, transient heap %.1f MB (saves %.1f MB)\n",
-                       static_cast<unsigned long long>(m.missed_pictures), static_cast<unsigned long long>(m.missed_steps),
-                       detail::mb(m.memory.dedicated), detail::mb(m.memory.transient_heap), detail::mb(m.memory.saved()));
+    out += head + line("missed 60 Hz slots: %llu pictures, %llu steps; memory peak ",
+                       static_cast<unsigned long long>(m.missed_pictures), static_cast<unsigned long long>(m.missed_steps));
+    out += m.memory.dedicated != 0u ? line("%.0f MB", detail::mb(m.memory.dedicated)) : std::string("not measured");
+    out += m.memory.heap_told()
+               ? line(", transient heap %.1f MB (saves %.1f MB)\n", detail::mb(m.memory.transient_heap), detail::mb(m.memory.saved()))
+               : std::string(", transient heap not measured\n");
     if (m.table != nullptr) {
         out += head + line("GPU %.3f ms", m.table->frame_ms);
         for (std::size_t i = 0; i < render::kFrameBucketCount; ++i) {

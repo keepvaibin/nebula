@@ -365,6 +365,16 @@ void written_tests() {
     check(near(number_at(*value.find("frame_breakdown"), "present_wait_ms"), 0.3), "present written");
     check(near(number_at(*value.find("async_overlap"), "efficiency"), 1.0), "overlap written");
     check(near(number_at(*value.find("memory"), "transient_saved_mb"), 120.0), "memory written");
+    bench::SceneMeasures untold = m;  // what nobody measured is null and said so, never a 0 that reads as a measurement
+    untold.memory = {};
+    const std::string unmeasured = bench::scene_measures_json(untold);
+    check(says(unmeasured, "\"dedicated_peak_mb\":null") && says(unmeasured, "\"transient_heap_mb\":null") &&
+              says(unmeasured, "\"transient_unaliased_mb\":null") && says(unmeasured, "\"transient_saved_mb\":null"),
+          "memory nobody told is null");
+    check(says(bench::scene_measures_text("HeavenlyBeachGalaxy", untold), "memory peak not measured, transient heap not measured"),
+          "memory nobody told is said");
+    check(says(bench::scene_measures_text("HeavenlyBeachGalaxy", m), "memory peak 5000 MB, transient heap 88.0 MB (saves 120.0 MB)"),
+          "memory told is said");
     check(says(bench::scene_measures_json(m), "\"whole\":true"), "no fault: whole");
     m.faults.push_back("a \"fault\"\n\\");
     const std::string faulted = bench::scene_measures_json(m);
