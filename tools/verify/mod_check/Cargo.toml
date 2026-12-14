@@ -1,0 +1,16 @@
+# The mods checked against an imported game, without the game: this tree's validator (crates/luma-validate) with the store
+# and the names this build's game has. A program of its own, outside the workspace: no package holds it.
+[package]
+name = "mod-check"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+luma-validate = { path = "../../../crates/luma-validate" }
+nebula-import = { path = "../../../crates/nebula-import" }
+anyhow = "1.0"
+serde_json = "1"
+
+[workspace]
