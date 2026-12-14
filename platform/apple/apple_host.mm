@@ -155,7 +155,7 @@ void redirect_output(const fs::path& data) {
     }
 }
 
-// The system's first language as LANG ("fr_CA.UTF-8"), which the game's language follows (runtime_settings.cpp): an app
+// The system's first language as LANG ("fr_CA.UTF-8", "zh_Hant_HK.UTF-8"), which the game's language follows (runtime_settings.cpp): an app
 // has no locale variables of its own.
 void name_language() {
     if (std::getenv("LC_ALL") != nullptr || std::getenv("LANG") != nullptr) {
@@ -171,8 +171,11 @@ void name_language() {
         return;
     }
     NSString* const region = locale.countryCode ?: NSLocale.currentLocale.countryCode;
-    NSString* const lang = region != nil ? [NSString stringWithFormat:@"%@_%@.UTF-8", code, region]
-                                         : [NSString stringWithFormat:@"%@.UTF-8", code];
+    // The script too where the language names one: "zh-Hant" on a device set to the United States is Traditional Chinese.
+    NSString* const script = locale.scriptCode;
+    NSString* const written = script != nil ? [NSString stringWithFormat:@"%@_%@", code, script] : code;
+    NSString* const lang = region != nil ? [NSString stringWithFormat:@"%@_%@.UTF-8", written, region]
+                                         : [NSString stringWithFormat:@"%@.UTF-8", written];
     setenv("LANG", lang.UTF8String, 0);
 }
 

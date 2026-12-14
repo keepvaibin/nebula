@@ -304,14 +304,14 @@ void test_dither() {
             ++codes[q];
         }
     }
-    check(close_to(sum / 4096.0, 300.3, 0.01), "the dithered tile averages the level between the codes");
-    check(codes.size() == 2u && codes.count(300u) == 1u && codes.count(301u) == 1u, "dither uses only the two codes around it");
-    check(quantize(level, 10u, 0.0f) == 300u, "undithered: one code for every texel");
+    check(close_to(sum / 4096.0, 300.3, 0.01), "the blue-noise tile averages the level between the codes");
+    check(codes.size() == 2u && codes.count(300u) == 1u && codes.count(301u) == 1u, "the noise uses only the two codes around it");
+    check(quantize(level, 10u, 0.0f) == 300u, "without noise: one code for every texel");
     // In time at one texel, the golden-ratio step averages the level as well.
     double over_time = 0.0;
     for (std::uint32_t f = 0; f < 1000u; ++f) over_time += quantize(level, 10u, blue_noise_offset(ranks, 9u, 9u, f));
     check(close_to(over_time / 1000.0, 300.3, 0.02), "one texel's codes over frames average the level");
-    check(quantize(1.0f, 8u, 0.49f) == 255u && quantize(0.0f, 8u, -0.49f) == 0u, "dither never wraps past the codes");
+    check(quantize(1.0f, 8u, 0.49f) == 255u && quantize(0.0f, 8u, -0.49f) == 0u, "the noise never wraps past the codes");
     check(quantize(std::nanf(""), 10u, 0.0f) == 0u, "not a number is black");
 }
 

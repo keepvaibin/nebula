@@ -182,8 +182,8 @@ bool vsync_off_presents_at_once() {
                      vk::choose_present_mode(mailbox_first, false) == VK_PRESENT_MODE_IMMEDIATE_KHR,
                  "VSync off presents at once (IMMEDIATE) wherever the surface offers it, before MAILBOX, in any order listed");
     ok &= expect(vk::choose_present_mode(no_immediate, false) == VK_PRESENT_MODE_MAILBOX_KHR, "MAILBOX where there is no IMMEDIATE");
-    ok &= expect(vk::choose_present_mode(fifo_only, false) == VK_PRESENT_MODE_FIFO_KHR, "FIFO where the surface has neither");
-    ok &= expect(vk::choose_present_mode(all, true) == VK_PRESENT_MODE_FIFO_KHR, "VSync on: FIFO");
+    ok &= expect(vk::choose_present_mode(fifo_only, false) == VK_PRESENT_MODE_FIFO_KHR, "waits for the display where the surface has neither");
+    ok &= expect(vk::choose_present_mode(all, true) == VK_PRESENT_MODE_FIFO_KHR, "VSync on: waits for the display");
     return ok;
 }
 

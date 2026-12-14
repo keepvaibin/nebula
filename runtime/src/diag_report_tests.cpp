@@ -265,7 +265,7 @@ void schema() {
           "a tab in a text");
     check(!diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"caf\xc3\xa9\"")).empty(),
           "raw UTF-8 in a text");
-    check(diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"device lost ~ 0x887A0005\"")).empty(),
+    check(diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"device lost ~ (DXGI_ERROR_DEVICE_REMOVED)\"")).empty(),
           "printable ASCII passes");
     check(!diag::schema_error(replaced(kBenchmark, "\"mods_loaded\":false", "\"mods_loaded\":false,\"mods_loaded\":true")).empty(),
           "a duplicate key");

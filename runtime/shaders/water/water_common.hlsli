@@ -171,11 +171,11 @@ float4 ripple_shade_at(Texture2DArray<float4> shade, RippleView view, float2 wor
     const int2 a0 = (i0 + view.origin) & int(kRippleSize - 1u);
     const int2 a1 = (i0 + int2(1, 1) + view.origin) & int(kRippleSize - 1u);
     const int z = int(view.slice);
-    const float4 s00 = shade.Load(int4(a0.x, a0.y, z, 0));
-    const float4 s10 = shade.Load(int4(a1.x, a0.y, z, 0));
-    const float4 s01 = shade.Load(int4(a0.x, a1.y, z, 0));
-    const float4 s11 = shade.Load(int4(a1.x, a1.y, z, 0));
-    return lerp(lerp(s00, s10, t.x), lerp(s01, s11, t.x), t.y);
+    const float4 near_left = shade.Load(int4(a0.x, a0.y, z, 0));
+    const float4 near_right = shade.Load(int4(a1.x, a0.y, z, 0));
+    const float4 far_left = shade.Load(int4(a0.x, a1.y, z, 0));
+    const float4 far_right = shade.Load(int4(a1.x, a1.y, z, 0));
+    return lerp(lerp(near_left, near_right, t.x), lerp(far_left, far_right, t.x), t.y);
 }
 
 // A splash into the ripple grids this step (water_ripple_fused.hlsl reads them; waterfall_ribbon.hlsl ribbon_plunge

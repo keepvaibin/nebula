@@ -371,14 +371,14 @@ std::string system_locale() {
         for (; *text != L'\0'; ++text) out.push_back(*text < 0x80 ? static_cast<char>(*text) : '?');
         return out;
     };
-    ULONG count = 0;
-    ULONG size = 0;
-    if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &size) && size > 0) {
+    // The user's languages, or else the system's: both by name, the first the most wanted.
+    for (const auto languages : {&GetUserPreferredUILanguages, &GetSystemPreferredUILanguages}) {
+        ULONG count = 0;
+        ULONG size = 0;
+        if (!languages(MUI_LANGUAGE_NAME, &count, nullptr, &size) || size == 0) continue;
         std::wstring names(size, L'\0');
-        if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, names.data(), &size) && names[0] != L'\0') return plain(names.c_str());
+        if (languages(MUI_LANGUAGE_NAME, &count, names.data(), &size) && names[0] != L'\0') return plain(names.c_str());
     }
-    wchar_t name[LOCALE_NAME_MAX_LENGTH]{};
-    if (LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), name, LOCALE_NAME_MAX_LENGTH, 0) > 0) return plain(name);
     return {};
 #else
     for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
