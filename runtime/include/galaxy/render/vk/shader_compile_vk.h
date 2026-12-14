@@ -68,12 +68,14 @@ struct CompileOptions {
 
 // Changes with anything that changes compile_hlsl's output for the same source: the shaders this device built for
 // mods are built again when it does (mod_shader_compiler_revision, the mods' cook signature).
-inline constexpr std::uint32_t kCompilerRevision = 11;
+inline constexpr std::uint32_t kCompilerRevision = 12;  // 12: a pixel stage keeps every varying it declares
 
 // SPIR-V for `entry` of `hlsl`; empty with `error` set when it does not compile. `defines` are NAME=VALUE. Stage
 // inputs and outputs sit at their semantics' locations, so stages and the vertex layout match as D3D12's do by name:
 // vertex attributes POSITION 0, NORMAL 1, TANGENT 2, BINORMAL 3, COLOR0-1 4-5, BLENDINDICES0 6, POSITION1 and BEND 7,
 // BLENDINDICES1 8, then TEXCOORDn 9+n; between stages COLOR0-1 0-1 and TEXCOORDn 2+n; pixel outputs SV_TARGETn n.
+// A pixel stage keeps every varying its HLSL declares (TEXCOORDn, COLORn), read or not, as DXIL's signature does: the
+// vertex stage it is paired with writes them all, so the two agree as their HLSL does.
 [[nodiscard]] std::vector<std::uint32_t> compile_hlsl(std::string_view hlsl, ShaderStage stage, const char* entry,
                                                       std::initializer_list<const char*> defines, std::string& error,
                                                       CompileOptions options = {});

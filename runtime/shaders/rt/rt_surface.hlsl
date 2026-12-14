@@ -124,6 +124,27 @@ SurfacePixel surface_none() {
 // light; any dimmer glow is added over its lit face.
 static const float kShowsItself = 1.0f;
 
+// Whether a surface shows itself (rt_apply.hlsl keeps the game's picture of it and adds no light): an emissive class, an
+// emission past kShowsItself, a painted material whose light is painted into its art and never de-baked (item word 15,
+// kLookShowsItself: rt_record.h, set where the record has no HIT2_PAINTED_LIT), or a draw of the sky's dome (item flag
+// kItemSky: the game's Sky, Air and astro dome draws, rt_glue.cpp), which the eye sees as the game draws it and rays see
+// through the sky's own mask. The dome's draws are in the visibility buffer as any draw is; the title screen's sky
+// (FileSelectSky, CometNearOrbitSky) holds a far Earth (EarthFar_v) whose vertex colours are de-baked, so as ground it was
+// lit by the traced sun and read from its first map alone, where the game sums a land map, a dark blue to cyan sea by a
+// second map and clouds by a third: a grey to black faceted shell under the logo on every GPU.
+bool rt_shows_itself(uint class_, float shines, uint look_index, uint item_flags) {
+    return shines >= kShowsItself || class_ == kClassEmissive || (look_index & kLookShowsItself) != 0u || (item_flags & kItemSky) != 0u;
+}
+// The class a pixel is shaded as: one that shows itself is emissive, but for a painted one under a clear coat (its
+// optics' shine, item word 23 bits 16-23: rt_materials.tsv), a gloss pixel that shows itself with the coat's mirror laid
+// over it (rt_apply.hlsl); any other painted or emissive one is a de-baked surface, lit as gloss.
+uint rt_surface_class(uint class_, bool shows_itself, uint shine) {
+    if (shows_itself) {
+        return class_ == kClassPainted && shine != 0u ? kClassGloss : kClassEmissive;
+    }
+    return class_ == kClassPainted || class_ == kClassEmissive ? kClassGloss : class_;
+}
+
 SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, bool second) {
     SurfacePixel p = surface_none();
     const float2 centre = float2(pixel) + 0.5f;
@@ -221,8 +242,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         // Every class but a light's takes light and mirrors at its own roughness; a surface the game drew with its light in
         // its art is a plain one, its art de-lit by the cook.
         const float shines = max(paint.emission.r, max(paint.emission.g, paint.emission.b));
-        const bool shows_itself = shines >= kShowsItself || class_ == kClassEmissive;
-        class_ = shows_itself ? kClassEmissive : class_ == kClassPainted || class_ == kClassEmissive ? kClassGloss : class_;
+        const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
+        const bool shows_itself = rt_shows_itself(class_, shines, w3.w, w0.y);
+        const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;  // the dome takes no coat
+        class_ = rt_surface_class(class_, shows_itself, shine);
         const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (shows_itself ? kSurfaceEmissive : 0u) |
                            (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);
         // a: the share of the sun its own relief keeps from it (a height map's horizon: 0 for a surface with none).
@@ -231,7 +254,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         // share of it that is white water (rt_clear.hlsl rt_fall_cover).
         const float sheet = falls ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha) : kRtLayerOwn;
         const float own_colour = second ? sheet : 1.0f;
-        p.base = float4(rt_enc(shows_itself ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
+        p.base = float4(rt_enc(glows ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
         rt_count_sum(51u, second ? 1u : 0u);
     }
     return p;

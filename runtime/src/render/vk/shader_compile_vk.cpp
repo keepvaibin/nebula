@@ -9,6 +9,7 @@
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/SPIRV/GlslangToSpv.h>
 #include <spirv-tools/libspirv.h>
+#include <spirv-tools/optimizer.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -46,16 +47,17 @@ void initialize_glslang() {
     std::call_once(once, [] { glslang::InitializeProcess(); });
 }
 
-// SPIR-V's words for the location rewrites.
+// SPIR-V's words for the rewrites below (make_bindless_arrays_runtime's own beside it).
 constexpr std::uint32_t kOpName = 5;
 constexpr std::uint32_t kOpExtension = 10;
+constexpr std::uint32_t kOpEntryPoint = 15;
+constexpr std::uint32_t kOpTypePointer = 32;
 constexpr std::uint32_t kOpVariable = 59;
 constexpr std::uint32_t kOpDecorate = 71;
 constexpr std::uint32_t kOpDecorateId = 332;
 constexpr std::uint32_t kOpDecorateString = 5632;
 constexpr std::uint32_t kOpMemberDecorateString = 5633;
 constexpr std::uint32_t kDecorationLocation = 30;
-constexpr std::uint32_t kDecorationIndex = 32;
 constexpr std::uint32_t kDecorationHlslCounterBuffer = 5634;
 constexpr std::uint32_t kDecorationUserSemantic = 5635;
 constexpr std::uint32_t kDecorationUserType = 5636;
@@ -189,6 +191,142 @@ bool assign_semantic_locations(std::vector<std::uint32_t>& spirv, ShaderStage st
     return true;
 }
 
+// After legalize_hlsl kept a pixel stage's every input variable: puts each varying (an input with a location) on the
+// entry point's interface, which the legalization's last pass (RemoveUnusedInterfaceVariables) took the unread ones
+// off, and removes the built-in inputs that pass took off, as the plain legalization does. A built-in is no varying of
+// the vertex stage's, and one on the interface can change how the stage runs: SampleId or SamplePosition there turns
+// on sample shading (Vulkan's Sample Shading), read or not.
+bool keep_declared_varyings(std::vector<std::uint32_t>& spirv, std::string& error) {
+    std::vector<std::uint32_t> inputs;
+    std::set<std::uint32_t> located;
+    std::size_t entry = 0u;
+    for (std::size_t at = 5; at < spirv.size();) {
+        const std::uint32_t count = spirv[at] >> 16u;
+        const std::uint32_t op = spirv[at] & 0xffffu;
+        if (count == 0u || at + count > spirv.size()) {
+            error = "malformed SPIR-V";
+            return false;
+        }
+        if (op == kOpEntryPoint) {
+            if (entry != 0u) {
+                error = "more than one entry point";
+                return false;
+            }
+            entry = at;
+        } else if (op == kOpVariable && count >= 4u && spirv[at + 3] == kStorageInput) {
+            inputs.push_back(spirv[at + 2]);
+        } else if (op == kOpDecorate && count >= 4u && spirv[at + 2] == kDecorationLocation) {
+            located.insert(spirv[at + 1]);
+        }
+        at += count;
+    }
+    if (entry == 0u) {
+        error = "no entry point";
+        return false;
+    }
+    // OpEntryPoint: execution model, function, name (a string padded to whole words), then the interface's variables.
+    const std::uint32_t entry_count = spirv[entry] >> 16u;
+    std::size_t listed_from = entry + 3u;
+    while (listed_from < entry + entry_count && (spirv[listed_from] >> 24u) != 0u) {
+        ++listed_from;
+    }
+    ++listed_from;
+    const std::set<std::uint32_t> listed(spirv.begin() + static_cast<std::ptrdiff_t>(listed_from),
+                                         spirv.begin() + static_cast<std::ptrdiff_t>(entry + entry_count));
+    std::vector<std::uint32_t> missing;
+    std::set<std::uint32_t> dropped;
+    for (const std::uint32_t input : inputs) {
+        if (listed.contains(input)) {
+            continue;
+        }
+        if (located.contains(input)) {
+            missing.push_back(input);
+        } else {
+            dropped.insert(input);
+        }
+    }
+    std::vector<std::uint32_t> out(spirv.begin(), spirv.begin() + 5);
+    out.reserve(spirv.size() + missing.size());
+    std::set<std::uint32_t> dropped_types;  // the removed built-ins' pointer types
+    for (std::size_t at = 5; at < spirv.size();) {
+        const std::uint32_t count = spirv[at] >> 16u;
+        const std::uint32_t op = spirv[at] & 0xffffu;
+        const auto first = spirv.begin() + static_cast<std::ptrdiff_t>(at);
+        if (op == kOpVariable && count >= 4u && dropped.contains(spirv[at + 2])) {
+            dropped_types.insert(spirv[at + 1]);
+        }
+        if (at == entry) {
+            out.push_back((count + static_cast<std::uint32_t>(missing.size())) << 16u | kOpEntryPoint);
+            out.insert(out.end(), first + 1, first + count);
+            out.insert(out.end(), missing.begin(), missing.end());
+        } else {
+            const bool about = op == kOpName || op == kOpDecorate || op == kOpDecorateId || op == kOpDecorateString;
+            const bool names_dropped = about && count >= 2u && dropped.contains(spirv[at + 1]);
+            const bool dropped_variable = op == kOpVariable && count >= 4u && dropped.contains(spirv[at + 2]);
+            if (!names_dropped && !dropped_variable) {
+                out.insert(out.end(), first, first + count);
+            }
+        }
+        at += count;
+    }
+    // A pointer type only a removed built-in had goes with it (a word of any other instruction that equals its id keeps
+    // it: a literal can only keep a type, never take one that is used).
+    std::set<std::uint32_t> used;
+    for (std::size_t at = 5; at < out.size();) {
+        const std::uint32_t count = out[at] >> 16u;
+        const bool defines_dropped = (out[at] & 0xffffu) == kOpTypePointer && dropped_types.contains(out[at + 1]);
+        if (!defines_dropped) {
+            used.insert(out.begin() + static_cast<std::ptrdiff_t>(at + 1),
+                        out.begin() + static_cast<std::ptrdiff_t>(at + count));
+        }
+        at += count;
+    }
+    spirv.assign(out.begin(), out.begin() + 5);
+    for (std::size_t at = 5; at < out.size();) {
+        const std::uint32_t count = out[at] >> 16u;
+        const bool orphan = (out[at] & 0xffffu) == kOpTypePointer && dropped_types.contains(out[at + 1]) &&
+                            !used.contains(out[at + 1]);
+        if (!orphan) {
+            spirv.insert(spirv.end(), out.begin() + static_cast<std::ptrdiff_t>(at),
+                         out.begin() + static_cast<std::ptrdiff_t>(at + count));
+        }
+        at += count;
+    }
+    return true;
+}
+
+// Legalizes glslang's module of HLSL as glslang itself does (SPIRV/SpvTools.cpp SpirvToolsTransform: the legalization
+// passes for SPIR-V 1.0 on Vulkan 1.0, validated afterwards rather than inside), but a pixel stage keeps every varying
+// its HLSL declares (keep_declared_varyings). spirv-tools' dead-code pass removes an input the optimised code does not
+// read, and never an output: the vertex stage of the pair still writes what the pixel stage no longer declares, and
+// the two disagree (WARNING-Shader-OutputNotConsumed) where their HLSL agrees and DXIL, whose signatures keep every
+// declared element, agrees too. The program set shares one vertex program among pixel programs that read different
+// parts of its output (tools/dev/build_programs.py), so the pixel stage is where they meet. Vertex and compute stages
+// are legalized as before: a vertex stage's unread input still goes, as the vertex layout fetches all it declares
+// (tools/dev/compile_programs.py vertex_unused_inputs).
+bool legalize_hlsl(std::vector<std::uint32_t>& spirv, ShaderStage stage, std::string& error) {
+    const bool keep_inputs = stage == ShaderStage::Fragment;
+    spvtools::Optimizer optimizer(SPV_ENV_VULKAN_1_0);
+    std::string messages;
+    optimizer.SetMessageConsumer([&messages](spv_message_level_t level, const char*, const spv_position_t&,
+                                             const char* text) {
+        if (level <= SPV_MSG_ERROR) {
+            messages += text;
+            messages += '\n';
+        }
+    });
+    optimizer.RegisterLegalizationPasses(keep_inputs);
+    spvtools::OptimizerOptions options;
+    options.set_run_validator(false);
+    std::vector<std::uint32_t> out;
+    if (!optimizer.Run(spirv.data(), spirv.size(), &out, options)) {
+        error = messages.empty() ? std::string("the SPIR-V legalization failed") : messages;
+        return false;
+    }
+    spirv = std::move(out);
+    return !keep_inputs || keep_declared_varyings(spirv, error);
+}
+
 // Drops debug names and source text (they mean nothing to a driver, SPIR-V 2.13). Adreno's driver matches stage
 // variables by name, so a vertex input named like one of the outputs fails its compile (naga issue 1331): glslang names
 // a split HLSL array input "v.uv[0]" and the output "@entryPointOutput.uv[0]", and Qualcomm 512.842 refuses every
@@ -228,17 +366,13 @@ void strip_debug_names(std::vector<std::uint32_t>& spirv) {
 // modules with no such array are left as they are. The index stays dynamically uniform (one draw_tables entry per draw),
 // so no NonUniform decoration is needed.
 void make_bindless_arrays_runtime(std::vector<std::uint32_t>& spirv) {
-    constexpr std::uint32_t kOpExtension = 10;
     constexpr std::uint32_t kOpCapability = 17;
     constexpr std::uint32_t kOpTypeImage = 25;
     constexpr std::uint32_t kOpTypeSampler = 26;
     constexpr std::uint32_t kOpTypeSampledImage = 27;
     constexpr std::uint32_t kOpTypeArray = 28;
     constexpr std::uint32_t kOpTypeRuntimeArray = 29;
-    constexpr std::uint32_t kOpTypePointer = 32;
     constexpr std::uint32_t kOpConstant = 43;
-    constexpr std::uint32_t kOpVariable = 59;
-    constexpr std::uint32_t kOpDecorate = 71;
     constexpr std::uint32_t kDecorationDescriptorSet = 34;
     constexpr std::uint32_t kStorageUniformConstant = 0;
     constexpr std::uint32_t kCapabilityRuntimeDescriptorArray = 5302;
@@ -497,15 +631,19 @@ std::vector<std::uint32_t> compile_hlsl(std::string_view hlsl, ShaderStage stage
         error = program.getInfoLog();
         return {};
     }
-    // The optimizer pass list legalizes HLSL's SPIR-V for Vulkan (it is required, not only a speed-up).
+    // HLSL's SPIR-V needs the optimizer's legalization for Vulkan (it is required, not only a speed-up): run here
+    // (legalize_hlsl) rather than inside glslang, for the pixel stage's inputs.
     std::vector<std::uint32_t> spirv;
     glslang::SpvOptions options;
-    options.disableOptimizer = false;
+    options.disableOptimizer = true;
     spv::SpvBuildLogger logger;
     const glslang::TIntermediate& intermediate = *program.getIntermediate(lang);
     glslang::GlslangToSpv(intermediate, spirv, &logger, &options);
     if (spirv.empty()) {
         error = "glslang produced no SPIR-V";
+        return {};
+    }
+    if (!legalize_hlsl(spirv, stage, error)) {
         return {};
     }
     // A compute shader has no stage inputs or outputs but built-ins.

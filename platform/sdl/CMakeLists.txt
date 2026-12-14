@@ -394,7 +394,12 @@ if(COMMAND galaxy_test)
     # The render queue's place for the game and desktop Linux's newest picture's rule (render_queue.h), which this host
     # follows: a render thread slower than the steps presents every picture.
     galaxy_test(galaxy_render_queue_tests SOURCES "${rt}/render/render_queue_tests.cpp")
-    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests galaxy_present_grid_sdl_tests)
+    # The stage interface of the HLSL front end's modules (shader_compile_vk.h): a pixel stage keeps every varying it
+    # declares, so a pair that shares one Varyings has no output the pixel stage does not take (OutputNotConsumed).
+    galaxy_test(galaxy_vk_stage_interface_tests SOURCES "${rt}/render/vk/stage_interface_tests.cpp"
+        "${rt}/render/vk/shader_compile_vk.cpp" LIBS nebula_shader_compiler)
+    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests galaxy_present_grid_sdl_tests
+            galaxy_vk_stage_interface_tests)
         target_compile_options(${test} PRIVATE -Wall -Wextra -Werror)
     endforeach()
 endif()

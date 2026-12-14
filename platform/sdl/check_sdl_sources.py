@@ -6,7 +6,9 @@ Every SDL system (Linux, Android) needs the shared shading and the water engine 
 the renderer at start and per stage (native/host/host_main.cpp: set_rt_surfaces in render/core/rt_records.cpp,
 set_rt_pak_reader and note_rt_fluid_stage in render/rt/rt_fluid_stage.cpp): runtime/src/render/pbr/pbr_sources.cmake
 included, galaxy_water made from runtime/src/render/water/water_sources.cmake, both linked into galaxy_render_vk, and
-those two sources outside any one system's block. Linux also builds the tracer as the Windows Vulkan renderer does:
+those two sources outside any one system's block. Every SDL system builds the Nebula menus' sources of the Windows
+renderer (CMakeLists.txt galaxy_render, runtime/src/ui, not Windows' own) and the store's reads (cmake/runtime_libs.cmake
+galaxy_asset_store). Linux also builds the tracer as the Windows Vulkan renderer does:
 every source of runtime/src/render/rt/rt_sources.cmake's galaxy_rt_common and galaxy_rt_walk and the Vulkan back end,
 inside a block for Linux alone (Android has no tracer, Apple's is platform/apple/metal.cmake). A list that gains a
 source there and not here linked the host with missing symbols (W4B: the Linux host did not link). Exit 1 with each
@@ -19,6 +21,8 @@ import sys
 SDL = os.path.join("platform", "sdl", "CMakeLists.txt")
 RT = os.path.join("runtime", "src", "render", "rt", "rt_sources.cmake")
 VK_BACKEND = "rt_vk_backend.cpp"
+ROOT_CMAKE = "CMakeLists.txt"
+LIBS = os.path.join("cmake", "runtime_libs.cmake")
 
 
 def block(text, name):
@@ -121,7 +125,37 @@ def check(root):
             problems.append(SDL + ": the tracer's " + name + " is in a block that is not Linux's")
     if not re.search(r"target_compile_definitions\(\s*galaxy_render_vk\s+PRIVATE\s+NEBULA_RT_HOST=1\s*\)", flat):
         problems.append(SDL + ": galaxy_render_vk is not built with NEBULA_RT_HOST=1 on Linux (the render core would not call the tracer)")
+    # The Nebula menus every renderer draws: each runtime/src/ui source of the Windows renderer (galaxy_render) that is
+    # not Windows' own, in every SDL system's build. And the store's reads (cmake/runtime_libs.cmake galaxy_asset_store:
+    # the store, its reads that do not wait, the text fonts), which the host serves the game from. W4E: the access page
+    # and the text fonts joined those lists and not this one, and the Linux host did not link.
+    with open(os.path.join(root, ROOT_CMAKE), encoding="utf-8") as f:
+        menus = [os.path.basename(p) for p in library_sources(f.read(), "galaxy_render", r"runtime/src/")
+                 if p.startswith("ui/") and not p.endswith("_win32.cpp")]
+    with open(os.path.join(root, LIBS), encoding="utf-8") as f:
+        store = [os.path.basename(p) for p in library_sources(f.read(), "galaxy_asset_store", r"\$\{galaxy_rt\}/")]
+    if len(menus) < 5:
+        problems.append(ROOT_CMAKE + ": galaxy_render's runtime/src/ui sources not found (this check reads them)")
+    if len(store) < 2:
+        problems.append(LIBS + ": galaxy_asset_store's sources not found (this check reads them)")
+    for name, what in [(n, "the Nebula menus' " + n + " (galaxy_render)") for n in menus] + \
+                      [(n, "the store's " + n + " (galaxy_asset_store)") for n in store]:
+        if not any(not system_limited(c) for c in seen_any.get(name, [])):
+            problems.append(SDL + ": " + what + " is not built for every SDL system")
     return problems
+
+
+def library_sources(text, name, prefix):
+    """The sources after `prefix` of `add_library(<name> STATIC ...)` in a CMake file, up to its closing parenthesis."""
+    match = re.search(r"add_library\(\s*" + re.escape(name) + r"\s+STATIC\b", text)
+    if not match:
+        return []
+    depth, end = 1, match.end()
+    while end < len(text) and depth:
+        depth += {"(": 1, ")": -1}.get(text[end], 0)
+        end += 1
+    body = "\n".join(strip_comment(line) for line in text[match.end():end].splitlines())
+    return re.findall(prefix + r"([\w/]+\.cpp)", body)
 
 
 def main():
@@ -134,7 +168,7 @@ def main():
     if problems:
         print("check_sdl_sources: %d missing" % len(problems))
         return 1
-    print("check_sdl_sources: the SDL builds hold the shared shading, the water and the tracer's sources")
+    print("check_sdl_sources: the SDL builds hold the shared shading, the water, the tracer, the menus and the store's reads")
     return 0
 
 
