@@ -385,7 +385,12 @@ if(COMMAND galaxy_test)
     galaxy_test(galaxy_co_star_mouse_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/co_star_mouse_sdl_tests.cpp")
     # The motor value: a percent of strength, so full strength runs the motors at full (rumble_level_sdl.h).
     galaxy_test(galaxy_rumble_level_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rumble_level_sdl_tests.cpp")
-    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests)
+    # The Linux display clock's refresh grid from the presents, which the frame phase's step slots come from.
+    galaxy_test(galaxy_present_grid_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/present_grid_sdl_tests.cpp")
+    # The render queue's place for the game and desktop Linux's newest picture's rule (render_queue.h), which this host
+    # follows: a render thread slower than the steps presents every picture.
+    galaxy_test(galaxy_render_queue_tests SOURCES "${rt}/render/render_queue_tests.cpp")
+    foreach(test galaxy_co_star_mouse_sdl_tests galaxy_rumble_level_sdl_tests galaxy_present_grid_sdl_tests)
         target_compile_options(${test} PRIVATE -Wall -Wextra -Werror)
     endforeach()
 endif()
