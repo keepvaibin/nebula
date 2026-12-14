@@ -284,6 +284,29 @@ uint arena_word(uint arena, uint at) {
     }
 }
 
+// The three words (arena_word3) or three triples of words (arena_words3) at `at`'s three bytes of an arena, read in one
+// loop: the arena's nine-way choice is made once a triangle and not at every corner. Each read was its own switch in
+// every pass that inlined it (rt_indirect 134 OpSwitch, rt_apply 80, rt_reflect 68, rt_near 46, the cache's update 74):
+// shader bytes, compile time and instruction cache that every ray paid for. A loop the compiler keeps ([loop]) holds one
+// switch; the results go out through selects, never a dynamically indexed array (which would spill to scratch).
+uint3 arena_word3(uint arena, uint3 at) {
+    uint3 out_ = uint3(0u, 0u, 0u);
+    [loop] for (uint c = 0u; c < 3u; ++c) {
+        const uint word = arena_word(arena, c == 0u ? at.x : (c == 1u ? at.y : at.z));
+        out_ = c == 0u ? uint3(word, out_.y, out_.z) : (c == 1u ? uint3(out_.x, word, out_.z) : uint3(out_.x, out_.y, word));
+    }
+    return out_;
+}
+void arena_words3(uint arena, uint3 at, out uint3 w0, out uint3 w1, out uint3 w2) {
+    w0 = w1 = w2 = uint3(0u, 0u, 0u);
+    [loop] for (uint c = 0u; c < 3u; ++c) {
+        const uint3 words = arena_words(arena, c == 0u ? at.x : (c == 1u ? at.y : at.z));
+        w0 = c == 0u ? words : w0;
+        w1 = c == 1u ? words : w1;
+        w2 = c == 2u ? words : w2;
+    }
+}
+
 uint mesh_at(uint n) {
     return n < 4u ? g_mesh_at[0][n] : n < 8u ? g_mesh_at[1][n - 4u] : g_mesh_at[2][n - 8u];
 }
@@ -297,28 +320,38 @@ uint mesh_at(uint n) {
 // map's coordinate, Honeyhive's and Reverse's falls showed their streaks at the wrong scale, a speckle of white.
 static const uint kRtMapIndex = (1u << 20u) - 1u;
 
-// The first byte of the six rows that place vertex `vertex` of a mesh: the item's row, or the matrix the vertex names
-// in the mesh's matrix stream (`stream`: its first byte from 1, 0 when one row places the mesh).
-uint vertex_rows(uint arena, uint base, uint first_row, uint stream, uint vertex) {
+// The first byte of the six rows that place each of a triangle's vertices `corner`: the item's row, or the matrix each
+// vertex names in the mesh's matrix stream (`stream`: its first byte from 1, 0 when one row places the mesh).
+uint3 vertex_rows3(uint arena, uint base, uint first_row, uint stream, uint3 corner) {
     const uint row = mesh_at(8u) + first_row * 16u;
-    return stream == 0u ? row : row + arena_word(arena, base + (stream - 1u) + vertex * 4u) * 96u;
+    if (stream == 0u) {
+        return uint3(row, row, row);
+    }
+    return row + arena_word3(arena, base + (stream - 1u) + corner * 4u) * 96u;
 }
 
-// Corner `n`'s vertex of a triangle list with 16-bit indices starting at byte `at` (a load starts on a 4-byte word).
-uint index16(uint arena, uint at, uint n) {
-    const uint byte_ = at + n * 2u;
-    const uint word = arena_words(arena, byte_ & ~3u).x;
-    return (byte_ & 2u) != 0u ? word >> 16u : word & 0xFFFFu;
-}
-
-// The three vertices of triangle `triangle_` of the item whose words `first`, `second` are.
+// The three vertices of triangle `triangle_` of the item whose words `first`, `second` are: three 16-bit indices (each
+// read from the 4-byte word it lies in) or three 32-bit ones, one arena read a corner in one loop.
 uint3 triangle_corners(uint4 first, uint4 second, uint triangle_) {
     const uint arena = first.z;
     const uint indices = mesh_at(arena) + second.x;
+    const uint3 n = triangle_ * 3u + uint3(0u, 1u, 2u);
     if (second.y == 2u) {
-        return uint3(index16(arena, indices, triangle_ * 3u), index16(arena, indices, triangle_ * 3u + 1u), index16(arena, indices, triangle_ * 3u + 2u));
+        const uint3 byte_ = indices + n * 2u;
+        const uint3 word = arena_word3(arena, byte_ & ~3u);
+        return select((byte_ & 2u) != 0u, word >> 16u, word & 0xFFFFu);
     }
-    return arena_words(arena, indices + triangle_ * 12u);
+    return arena_word3(arena, indices + n * 4u);
+}
+
+// A triangle's three corners' first texture coordinates (the 8 bytes from each vertex's 16th: its colour word, then the
+// coordinate, from byte `stream_at` of the vertex stream, 24 bytes a vertex).
+void triangle_coordinates(uint arena, uint stream_at, uint3 corner, out float2 c0, out float2 c1, out float2 c2) {
+    uint3 w0, w1, w2;
+    arena_words3(arena, stream_at + corner * 24u + 12u, w0, w1, w2);
+    c0 = asfloat(w0.yz);
+    c1 = asfloat(w1.yz);
+    c2 = asfloat(w2.yz);
 }
 
 // A triangle's corners in the eye's space: `first`, `second` the item's words 0-3 and 4-7, `stream` its word 10 (the
@@ -331,10 +364,13 @@ bool triangle_corners_eye(uint4 first, uint4 second, uint stream, uint triangle_
     }
     const uint base = mesh_at(arena);
     const uint3 corner = triangle_corners(first, second, triangle_);
-    for (uint c = 0u; c < 3u; ++c) {
-        const uint row = vertex_rows(arena, base, second.w, stream, corner[c]);
+    const uint3 rows = vertex_rows3(arena, base, second.w, stream, corner);
+    uint3 w[3];
+    arena_words3(arena, base + second.z + corner * 12u, w[0], w[1], w[2]);
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        const uint row = rows[c];
         const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
-        const float4 p = float4(asfloat(arena_words(arena, base + second.z + corner[c] * 12u)), 1.0f);
+        const float4 p = float4(asfloat(w[c]), 1.0f);
         place[c] = float3(dot(r0, p), dot(r1, p), dot(r2, p));
     }
     return true;
@@ -419,9 +455,8 @@ float alpha_there(uint item, uint triangle_, float2 where_) {
     }
     const uint base = mesh_at(first.z);
     const uint3 corner = triangle_corners(first, second, triangle_);
-    const float2 c0 = asfloat(arena_words(first.z, base + first.w + corner.x * 24u + 12u).yz);
-    const float2 c1 = asfloat(arena_words(first.z, base + first.w + corner.y * 24u + 12u).yz);
-    const float2 c2 = asfloat(arena_words(first.z, base + first.w + corner.z * 24u + 12u).yz);
+    float2 c0, c1, c2;
+    triangle_coordinates(first.z, base + first.w, corner, c0, c1, c2);
     float stretch;
     const float2 coordinate = rt_base_coordinate(at, c0 * (1.0f - where_.x - where_.y) + c1 * where_.x + c2 * where_.y, stretch);
     return g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, coordinate, 0.0f).a;
@@ -480,9 +515,8 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
     const uint base = mesh_at(arena);
     const uint3 corner = triangle_corners(first, second, triangle_);
     // A vertex's colour word and first coordinate: the 12 bytes from its 12th.
-    const float2 c0 = asfloat(arena_words(arena, base + first.w + corner.x * 24u + 12u).yz);
-    const float2 c1 = asfloat(arena_words(arena, base + first.w + corner.y * 24u + 12u).yz);
-    const float2 c2 = asfloat(arena_words(arena, base + first.w + corner.z * 24u + 12u).yz);
+    float2 c0, c1, c2;
+    triangle_coordinates(arena, base + first.w, corner, c0, c1, c2);
     float stretch;
     const float2 coordinate = rt_base_coordinate(at, c0 * (1.0f - where_.x - where_.y) + c1 * where_.x + c2 * where_.y, stretch);
     rt_count(21u);
@@ -791,14 +825,14 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
     const uint base = mesh_at(arena);
     const uint3 corner = triangle_corners(first, second, triangle_);
     float3 q[3];
-    float4 r0 = float4(0.0f, 0.0f, 0.0f, 0.0f), r1 = r0, r2 = r0;
-    for (uint c = 0u; c < 3u; ++c) {
-        const uint row = vertex_rows(arena, base, second.w, stream, corner[c]);
-        r0 = asfloat(g_rows.Load4(row));
-        r1 = asfloat(g_rows.Load4(row + 16u));
-        r2 = asfloat(g_rows.Load4(row + 32u));
-        q[c] = asfloat(arena_words(arena, base + second.z + corner[c] * 12u));
-    }
+    // The last corner's rows place the surface (as the loop over the corners kept them before).
+    const uint row = vertex_rows3(arena, base, second.w, stream, corner).z;
+    const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+    uint3 w0, w1, w2;
+    arena_words3(arena, base + second.z + corner * 12u, w0, w1, w2);
+    q[0] = asfloat(w0);
+    q[1] = asfloat(w1);
+    q[2] = asfloat(w2);
     const float3 at_mesh = q[0] * (1.0f - where_.x - where_.y) + q[1] * where_.x + q[2] * where_.y;
     const float3 n_mesh = cross(q[1] - q[0], q[2] - q[0]);
     if (!(dot(n_mesh, n_mesh) > 1e-18f)) {

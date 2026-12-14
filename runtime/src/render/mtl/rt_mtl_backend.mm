@@ -174,6 +174,8 @@ MTLPixelFormat format_of(ImageFormat format) {
     case ImageFormat::Rgba32ui: return MTLPixelFormatRGBA32Uint;
     case ImageFormat::Rg32ui: return MTLPixelFormatRG32Uint;
     case ImageFormat::R32ui: return MTLPixelFormatR32Uint;
+    case ImageFormat::Rg32f: return MTLPixelFormatRG32Float;
+    case ImageFormat::R16ui: return MTLPixelFormatR16Uint;
     }
     return MTLPixelFormatInvalid;
 }
@@ -197,6 +199,16 @@ struct Backend::State {
     std::vector<id<MTLBuffer>> buffers;  // make_buffer's
     std::vector<std::uint32_t> free_buffers;
     std::vector<std::shared_ptr<mtl::Texture>> images;  // make_image's (the renderer's own kind: image_to_copy/sample)
+    // make_heap's: placement heaps, hazards tracked (Metal orders the encoders over the textures placed in them).
+    std::vector<id<MTLHeap>> heaps;
+    // make_program_image's: their textures and descriptions (no program runs here: make_program refuses).
+    struct ProgramImage {
+        id<MTLTexture> texture = nil;
+        ProgramImageDesc desc{};
+        std::uint64_t bytes = 0u;
+    };
+    std::vector<ProgramImage> program_images;
+    bool programs_told = false;
     Live live_now{};
     Pipeline pipelines[kShaderCount];
     id<MTLCommandBuffer> commands = nil;
@@ -426,6 +438,12 @@ void Backend::stop() noexcept {
     }
     for (id<MTLBuffer> buffer : s.buffers) {
         release_later(buffer);
+    }
+    for (State::ProgramImage& image : s.program_images) {
+        release_later(image.texture);
+    }
+    for (id<MTLHeap> heap : s.heaps) {
+        release_later(heap);
     }
     for (unsigned slot = 0; slot < kFramesInFlight; ++slot) {
         release_later(s.instances[slot]);
@@ -1088,6 +1106,275 @@ std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
 double Backend::ms_per_tick() const noexcept { return 0.0; }
 void Backend::prepare(const PassBinds*, std::size_t) {}
 
+// Placed images: a placement heap (macOS 10.15, iOS 13), its textures at the frame graph's offsets. Metal tracks the
+// hazards of a tracked heap's textures across encoders, so an alias needs only the encoder boundary.
+namespace {
+MTLTextureDescriptor* image_descriptor(MTLPixelFormat pixels, std::uint32_t width, std::uint32_t height, std::uint32_t depth) {
+    MTLTextureDescriptor* descriptor = [MTLTextureDescriptor new];
+    descriptor.textureType = depth > 1u ? MTLTextureType3D : MTLTextureType2D;
+    descriptor.pixelFormat = pixels;
+    descriptor.width = width;
+    descriptor.height = height;
+    descriptor.depth = depth;
+    descriptor.mipmapLevelCount = 1u;
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    descriptor.storageMode = MTLStorageModePrivate;
+    descriptor.hazardTrackingMode = MTLHazardTrackingModeTracked;
+    return descriptor;
+}
+}  // namespace
+
+ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) const {
+    const MTLPixelFormat pixels = format_of(format);
+    if (state_ == nullptr || pixels == MTLPixelFormatInvalid || width == 0u || height == 0u || depth == 0u) {
+        return {};
+    }
+    const MTLSizeAndAlign size = [state_->device heapTextureSizeAndAlignWithDescriptor:image_descriptor(pixels, width, height, depth)];
+    return {size.size, size.align};
+}
+
+std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
+    if (state_ == nullptr || bytes == 0u) {
+        return kNoHeap;
+    }
+    MTLHeapDescriptor* descriptor = [MTLHeapDescriptor new];
+    descriptor.type = MTLHeapTypePlacement;
+    descriptor.size = bytes;
+    descriptor.storageMode = MTLStorageModePrivate;
+    descriptor.hazardTrackingMode = MTLHazardTrackingModeTracked;
+    id<MTLHeap> heap = [state_->device newHeapWithDescriptor:descriptor];
+    if (heap == nil) {
+        return kNoHeap;
+    }
+    if (name != nullptr) {
+        @autoreleasepool {
+            heap.label = [NSString stringWithUTF8String:name];
+        }
+    }
+    for (std::uint32_t i = 0; i < state_->heaps.size(); ++i) {
+        if (state_->heaps[i] == nil) {
+            state_->heaps[i] = heap;
+            return i;
+        }
+    }
+    state_->heaps.push_back(heap);
+    return static_cast<std::uint32_t>(state_->heaps.size() - 1u);
+}
+
+void Backend::free_heap(std::uint32_t heap) noexcept {
+    if (state_ == nullptr || heap >= state_->heaps.size() || state_->heaps[heap] == nil) {
+        return;
+    }
+    release_later(state_->heaps[heap]);
+    state_->heaps[heap] = nil;
+}
+
+std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
+                                         std::uint32_t height, const char* name, std::uint32_t depth) {
+    const MTLPixelFormat pixels = format_of(format);
+    if (state_ == nullptr || heap >= state_->heaps.size() || state_->heaps[heap] == nil || pixels == MTLPixelFormatInvalid ||
+        width == 0u || height == 0u || depth == 0u) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    MTLTextureDescriptor* descriptor = image_descriptor(pixels, width, height, depth);
+    const MTLSizeAndAlign size = [s.device heapTextureSizeAndAlignWithDescriptor:descriptor];
+    if (size.align == 0u || offset % size.align != 0u || offset + size.size > s.heaps[heap].size) {
+        return kNoImage;
+    }
+    id<MTLTexture> made = [s.heaps[heap] newTextureWithDescriptor:descriptor offset:offset];
+    if (made == nil) {
+        return kNoImage;
+    }
+    if (name != nullptr) {
+        @autoreleasepool {
+            made.label = [NSString stringWithUTF8String:name];
+        }
+    }
+    auto image = std::make_shared<mtl::Texture>();
+    image->format = static_cast<mtl::Format>(pixels);
+    image->use = mtl::kUseSample | mtl::kUseWrite;
+    image->width = width;
+    image->height = height;
+    image->storage = mtl::Storage::Private;
+    image->allocation_bytes = 0u;  // the heap's memory, counted once (Live counts the heap's images, not their bytes)
+    image->texture = (__bridge_retained void*)made;
+    ++s.live_now.images;
+    for (std::uint32_t i = 0; i < s.images.size(); ++i) {
+        if (s.images[i] == nullptr) {
+            s.images[i] = std::move(image);
+            return i;
+        }
+    }
+    s.images.push_back(std::move(image));
+    return static_cast<std::uint32_t>(s.images.size() - 1u);
+}
+
+// The encoder boundary orders `before`'s last writes ahead of `after`'s first (tracked heap); `after`'s contents begin
+// undefined, as every alias's.
+void Backend::alias(std::uint32_t, std::uint32_t) {
+    if (state_ != nullptr) {
+        state_->close();
+    }
+}
+
+// The async compute queue: none here (one command buffer a frame; the frame graph's async steps run serial on it).
+bool Backend::async_compute() const noexcept { return false; }
+void* Backend::begin_async(unsigned) { return nullptr; }
+std::uint64_t Backend::end_async() { return 0u; }
+void Backend::wait_async(void*, std::uint64_t) {}
+void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
+void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
+    value = 0u;
+    return nullptr;
+}
+
+// An image filled from the CPU: made as make_image makes one, filled by a blit from a shared copy (one encoder at a
+// time: the open one closed first), the copy let go once the GPU has passed this frame.
+std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width, std::uint32_t height,
+                                         std::span<const std::uint8_t> texels, const char* name) {
+    const std::uint32_t texel = image_texel_bytes(format);
+    if (state_ == nullptr || state_->commands == nil || texel == 0u ||
+        texels.size() != std::size_t{width} * height * texel) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    id<MTLBuffer> upload = [s.device newBufferWithBytes:texels.data() length:texels.size() options:MTLResourceStorageModeShared];
+    if (upload == nil) {
+        return kNoImage;
+    }
+    const std::uint32_t image = make_image(format, width, height, name, 1u);
+    if (image == kNoImage) {
+        release_later(upload);
+        return kNoImage;
+    }
+    s.close();
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> blit = [s.commands blitCommandEncoder];
+        [blit copyFromBuffer:upload sourceOffset:0 sourceBytesPerRow:std::size_t{width} * texel sourceBytesPerImage:texels.size()
+                  sourceSize:MTLSizeMake(width, height, 1) toTexture:(__bridge id<MTLTexture>)s.images[image]->texture
+            destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+    }
+    release_later(upload);
+    return image;
+}
+
+// Programs of their own layout: the water's programs have no Metal form in this build (its shader table is the tracer's
+// MSL, rt_shaders_mtl, with no `extra` rows), so none is made: the water's GPU pass is refused on Metal (told once) and
+// the clear layer traces the calibrated water. Their images are made, so a stage's falls table still reaches t8.
+std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
+    if (state_ != nullptr && !state_->programs_told) {
+        state_->programs_told = true;
+        std::fprintf(stderr, "[rt] metal: no program of its own layout in this build (%.*s, %zu bindings): the water's compute is off\n",
+                     static_cast<int>(name.size()), name.data(), layout.size());
+    }
+    return kNoProgram;
+}
+
+std::uint32_t Backend::make_program_image(const ProgramImageDesc& desc, const char* name) {
+    const MTLPixelFormat pixels = format_of(desc.format);
+    if (state_ == nullptr || pixels == MTLPixelFormatInvalid || !program_image_fault(desc).empty()) {
+        return kNoImage;
+    }
+    MTLTextureDescriptor* d = [MTLTextureDescriptor new];
+    d.textureType = desc.dim == ProgramDim::Tex3D        ? MTLTextureType3D
+                    : desc.dim == ProgramDim::Tex2DArray ? MTLTextureType2DArray
+                    : desc.dim == ProgramDim::Cube       ? MTLTextureTypeCube
+                                                         : MTLTextureType2D;
+    d.pixelFormat = pixels;
+    d.width = desc.width;
+    d.height = desc.height;
+    d.depth = desc.dim == ProgramDim::Tex3D ? desc.depth : 1u;
+    d.arrayLength = desc.dim == ProgramDim::Tex2DArray ? desc.layers : 1u;
+    d.mipmapLevelCount = desc.mips;
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> made = [state_->device newTextureWithDescriptor:d];
+    if (made == nil) {
+        return kNoImage;
+    }
+    if (name != nullptr) {
+        @autoreleasepool {
+            made.label = [NSString stringWithUTF8String:name];
+        }
+    }
+    State::ProgramImage image{made, desc, made.allocatedSize};
+    for (std::uint32_t i = 0; i < state_->program_images.size(); ++i) {
+        if (state_->program_images[i].texture == nil) {
+            state_->program_images[i] = image;
+            return i;
+        }
+    }
+    state_->program_images.push_back(image);
+    return static_cast<std::uint32_t>(state_->program_images.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc& desc, std::span<const std::uint8_t> texels, const char* name) {
+    if (state_ == nullptr || state_->commands == nil || texels.size() != program_image_bytes(desc)) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    id<MTLBuffer> upload = [s.device newBufferWithBytes:texels.data() length:texels.size() options:MTLResourceStorageModeShared];
+    if (upload == nil) {
+        return kNoImage;
+    }
+    const std::uint32_t image = make_program_image(desc, name);
+    if (image == kNoImage) {
+        release_later(upload);
+        return kNoImage;
+    }
+    const std::size_t row = std::size_t{desc.width} * image_texel_bytes(desc.format);
+    const std::size_t slice = row * desc.height;
+    const std::uint32_t layers = desc.dim == ProgramDim::Tex3D ? 1u : desc.layers;
+    s.close();
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> blit = [s.commands blitCommandEncoder];
+        for (std::uint32_t layer = 0; layer < layers; ++layer) {
+            const std::uint32_t depth = desc.dim == ProgramDim::Tex3D ? desc.depth : 1u;
+            [blit copyFromBuffer:upload sourceOffset:slice * layer sourceBytesPerRow:row sourceBytesPerImage:slice
+                      sourceSize:MTLSizeMake(desc.width, desc.height, depth) toTexture:s.program_images[image].texture
+                destinationSlice:layer destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        }
+        [blit endEncoding];
+    }
+    release_later(upload);
+    return image;
+}
+
+void Backend::free_program_image(std::uint32_t image) noexcept {
+    if (state_ == nullptr || image >= state_->program_images.size() || state_->program_images[image].texture == nil) {
+        return;
+    }
+    release_later(state_->program_images[image].texture);
+    state_->program_images[image] = State::ProgramImage{};
+}
+
+bool Backend::dispatch_program(std::uint32_t, const ProgramBinds&, std::uint32_t, std::uint32_t, std::uint32_t) { return false; }
+void Backend::program_reads(std::span<const std::uint32_t>, std::span<const std::uint32_t>) {}  // tracked: encoders order it
+
+TextureView Backend::program_image_to_read(std::uint32_t image) {
+    if (state_ == nullptr || image >= state_->program_images.size() || state_->program_images[image].texture == nil) {
+        return {};
+    }
+    state_->close();
+    return {(__bridge void*)state_->program_images[image].texture, 0u};
+}
+
+std::uint32_t Backend::program_images_live(std::uint64_t& bytes) const noexcept {
+    bytes = 0u;
+    std::uint32_t count = 0u;
+    if (state_ != nullptr) {
+        for (const State::ProgramImage& image : state_->program_images) {
+            if (image.texture != nil) {
+                ++count;
+                bytes += image.bytes;
+            }
+        }
+    }
+    return count;
+}
+
 #else  // without NEBULA_METAL_RAY_TRACING, or as C++: nothing starts
 
 Backend::Backend() = default;
@@ -1152,6 +1439,35 @@ void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
 double Backend::ms_per_tick() const noexcept { return 0.0; }
 void Backend::prepare(const PassBinds*, std::size_t) {}
+
+ImageFootprint Backend::image_footprint(ImageFormat, std::uint32_t, std::uint32_t, std::uint32_t) const { return {}; }
+std::uint32_t Backend::make_heap(std::uint64_t, const char*) { return kNoHeap; }
+void Backend::free_heap(std::uint32_t) noexcept {}
+std::uint32_t Backend::make_placed_image(std::uint32_t, std::uint64_t, ImageFormat, std::uint32_t, std::uint32_t, const char*, std::uint32_t) {
+    return kNoImage;
+}
+void Backend::alias(std::uint32_t, std::uint32_t) {}
+bool Backend::async_compute() const noexcept { return false; }
+void* Backend::begin_async(unsigned) { return nullptr; }
+std::uint64_t Backend::end_async() { return 0u; }
+void Backend::wait_async(void*, std::uint64_t) {}
+void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
+void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
+    value = 0u;
+    return nullptr;
+}
+std::uint32_t Backend::make_filled_image(ImageFormat, std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const char*) { return kNoImage; }
+std::uint32_t Backend::make_program(std::string_view, std::span<const ProgramBinding>) { return kNoProgram; }
+std::uint32_t Backend::make_program_image(const ProgramImageDesc&, const char*) { return kNoImage; }
+std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc&, std::span<const std::uint8_t>, const char*) { return kNoImage; }
+void Backend::free_program_image(std::uint32_t) noexcept {}
+bool Backend::dispatch_program(std::uint32_t, const ProgramBinds&, std::uint32_t, std::uint32_t, std::uint32_t) { return false; }
+void Backend::program_reads(std::span<const std::uint32_t>, std::span<const std::uint32_t>) {}
+TextureView Backend::program_image_to_read(std::uint32_t) { return {}; }
+std::uint32_t Backend::program_images_live(std::uint64_t& bytes) const noexcept {
+    bytes = 0u;
+    return 0u;
+}
 
 #endif
 

@@ -37,14 +37,16 @@ TEXT = {".h", ".hpp", ".inc", ".cpp", ".c", ".mm", ".m", ".hlsl", ".hlsli", ".me
 ALLOWED = (
     ("runtime/src/render/render_config.cpp", "Alias{\"nrd\", 0u}"),
     ("runtime/src/render/render_config_tests.cpp", "old_choice"),
+    # The denoiser's own test, which refuses the name in its sources.
+    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "(camel case: kDenoiseNrd), and before"),
+    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "/runtime/shaders/rt/rt_nrd_pack.hlsl\").empty()"),
+    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "names_retired_tier(\""),
     ("runtime/src/render/render_config_tests.cpp", "ray_tracing_denoiser=nrd"),
     ("runtime/src/ui/settings_transaction_tests.cpp", "ray_tracing_denoiser=nrd"),
 )
 ALLOWED_FILES = ("tools/verify/tier0_rules.py", "tools/gate/tests/tier0_rules_test.py")
 # (file or folder/, whose it is): still to be taken out by its owner.
 OWED = (
-    ("runtime/shaders/rt/rt_reflect.hlsl", "the tracer's shaders: a word of a comment"),
-    ("runtime/shaders/rt/rt_sun.hlsl", "the tracer's shaders: a word of a comment"),
     ("tools/rt_verify/", "goes whole once its measures are in the gate's judges"),
     ("native/petari/src/Game/System/NebulaTextTable.inc", "written by tools/nebula_text.py from localization/NebulaText.tsv"),
 )

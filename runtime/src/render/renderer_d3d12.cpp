@@ -6277,7 +6277,7 @@ void RendererD3D12::end_layer_2d() {
 // scene target's own colour target, every sample of a multisampled one.
 // Ray tracing's hooks (core/rt_walk.h): the frame's commands and descriptors for the tracer's passes, and the scene's depth as
 // a pass reads it. The tracer's passes leave their own pipeline bound: the next draw binds the scene's again.
-RendererD3D12::RtCommands RendererD3D12::rt_commands_begin() { return {command_list_.Get(), &srv_ring_}; }
+RendererD3D12::RtCommands RendererD3D12::rt_commands_begin() { return {command_list_.Get(), &srv_ring_, queue_.Get()}; }
 
 bool RendererD3D12::rt_reactive_begin(rt::TextureView& reactive) {
     if (!reactive_scene_ || !reactive_target_ ||

@@ -9,7 +9,7 @@
 // 32 bytes an instance (rt_scene.h PlacedInstance): its rows' first byte in g_rows, its id and mask word, its flags
 // word (high 8 bits, without the turn of a one-sided draw), which faces its draw shows (0 both, 1 front, 2 back), its
 // structure's address (two uints), where its transform is from (0 its rows, 1 the view: a skinned draw, its vertices
-// posed in the world's space by rt_skin.hlsl), one free.
+// posed in the world's space by rt_skin.hlsl), and its marks (kPlacedMirrorView).
 ByteAddressBuffer g_placed : register(t1);
 ByteAddressBuffer g_rows : register(t29);
 RWByteAddressBuffer g_out : register(u9);
@@ -21,6 +21,11 @@ cbuffer InstanceConstants : register(b0) {
 
 // rt_scene.h's instance flags (the same bits in both APIs).
 static const uint kInstanceNoCull = 1u, kInstanceFlip = 2u;
+// rt_scene.h's placed marks (PlacedInstance::spare). kPlacedMirrorView: the draw was made for the game's own mirror
+// view, the console's reflection copy (the inverted Mario under Freezeflame's ice, drawn by the mirror camera into the
+// texture the ice once showed): the traced ice reflects the real Mario, so the copy is no part of the scene. Kept in the
+// list (every index stays) under mask 0, which no ray takes.
+static const uint kPlacedMirrorView = 1u;
 
 // Whether each of four floats, by its bits, is a number (rt_skin.hlsl numbers: a float test may be folded to true).
 bool4 numbers(uint4 bits) { return (bits & 0x7F800000u) != 0x7F800000u; }
@@ -32,7 +37,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const uint at = g_count.y + id.x * 32u;
     const uint4 head = g_placed.Load4(at);        // rows' byte, id and mask, flags, faces
-    const uint4 tail = g_placed.Load4(at + 16u);  // structure (two uints), from, free
+    const uint4 tail = g_placed.Load4(at + 16u);  // structure (two uints), from, marks
     const uint2 structure = tail.xy;
     const uint row = g_count.z + head.x;
     uint4 r0, r1, r2;
@@ -47,6 +52,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     uint id_mask = head.y;
     uint flags = head.z;
+    if ((tail.w & kPlacedMirrorView) != 0u) {
+        id_mask &= 0x00FFFFFFu;  // the console's mirror copy: no ray meets it
+    }
     // A transform that is not finite means nothing to the build and spoils its bounds (rt_scene.cpp Scene::add): the
     // instance keeps its place at the identity under mask 0, which no ray takes.
     if (!all(numbers(r0)) || !all(numbers(r1)) || !all(numbers(r2))) {

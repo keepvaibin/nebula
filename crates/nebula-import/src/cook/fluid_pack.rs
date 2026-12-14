@@ -28,6 +28,10 @@
 use super::fluid_bodies::{per_unit, BodyKind, DepthField, FluidClass, StageFluids, COARSE_FACTOR, DESKTOP_DEPTH_BYTES, MOBILE_DEPTH_BYTES};
 use std::fmt;
 
+// The packs of every stage in the game's store, with their SHA-256 manifest (fluid_embed.rs).
+#[path = "fluid_embed.rs"]
+pub mod embed;
+
 pub const MAGIC: [u8; 4] = *b"NFLD";
 pub const VERSION: u32 = 1;
 pub const ALIGN: usize = 16;

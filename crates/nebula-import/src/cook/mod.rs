@@ -743,6 +743,7 @@ pub fn write_cooked_pak(
     let item = StoreItem { path: String::new(), order: 0, bytes: Some(texture::names_table(&mut rows)) };
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
+    placed.extend(fluid_pack::embed::place_fluid_paks(&mut pak, &mut at, &files, read, stats)?);
     let mut tell = |share: f64| progress(of_files + (share.clamp(0.0, 1.0) * (total - of_files) as f64) as u64, total);
     placed.extend(place_surfaces(&mut pak, &mut at, &mut tell, stats)?);
     if !progress(total, total) {

@@ -57,6 +57,34 @@ struct Backend::State {
     bool recording = false;      // between a begin and its end
     std::vector<bool> read_use;  // a tracer buffer's use: read (buffer_for(true)) or written (the start)
     std::vector<bool> alive_buffers;
+    // Placed images: each one's heap and byte range, and whether its memory is its own now (made over memory no other
+    // image of the heap shares, or begun by alias since the last image over its bytes was).
+    struct Placed {
+        std::uint32_t heap = kNoHeap;
+        std::uint64_t offset = 0u, bytes = 0u;
+        bool valid = false;
+    };
+    std::vector<std::uint64_t> heaps;  // bytes, 0: freed
+    std::unordered_map<std::uint32_t, Placed> placed;  // by image
+    std::uint64_t async_value = 0u;
+    bool async_open = false;
+    bool async_recording = false;  // the commands begun last are the async queue's
+    // Programs (make_program): each one's name and layout; program images: each one's description, alive or not.
+    std::vector<std::string> program_names;
+    std::vector<std::vector<ProgramBinding>> program_layouts;
+    std::vector<ProgramImageDesc> program_images;
+    std::vector<bool> program_image_alive;
+    [[nodiscard]] bool overlap(const Placed& a, const Placed& b) const noexcept {
+        return a.heap == b.heap && a.offset < b.offset + b.bytes && b.offset < a.offset + a.bytes;
+    }
+    // A pass touches `image`: a placed image whose memory another image took since it was begun is a fault.
+    void touch(std::uint32_t image) const noexcept {
+        const auto at = placed.find(image);
+        if (at != placed.end() && !at->second.valid) {
+            ++g_log.faults;
+            ++g_log.alias_faults;
+        }
+    }
 };
 
 Backend::Backend() = default;
@@ -132,8 +160,9 @@ void Backend::free_structure(Structure& structure) noexcept {
 
 void Backend::frame(unsigned) noexcept {}
 
-void Backend::begin(void*, unsigned frame_slot, void* descriptors) noexcept {
+void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {
     state_->recording = true;
+    state_->async_recording = state_->async_open && commands == reinterpret_cast<void*>(std::uintptr_t{0xA5C0u});
     state_->frame_slot = frame_slot % kFramesInFlight;
     state_->descriptors = descriptors != nullptr;
     // A frame's commands follow the frame before's: what that built is whole.
@@ -222,8 +251,128 @@ std::uint32_t Backend::make_image(ImageFormat, std::uint32_t width, std::uint32_
     return width != 0u && height != 0u ? g_log.images++ : kNoImage;
 }
 
-void Backend::free_image(std::uint32_t) noexcept {}
-Backend::Live Backend::live() const noexcept { return {}; }
+void Backend::free_image(std::uint32_t image) noexcept {
+    if (state_ != nullptr) {
+        state_->placed.erase(image);
+    }
+}
+
+Backend::Live Backend::live() const noexcept {
+    Live live;
+    if (state_ != nullptr) {
+        for (const std::uint64_t bytes : state_->heaps) {
+            live.heaps += bytes != 0u ? 1u : 0u;
+            live.heap_bytes += bytes;
+        }
+    }
+    return live;
+}
+
+ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) const {
+    std::uint64_t texel = 4u;
+    switch (format) {
+    case ImageFormat::R8: texel = 1u; break;
+    case ImageFormat::R16f: case ImageFormat::R16ui: texel = 2u; break;
+    case ImageFormat::Rgba8: case ImageFormat::Rg16f: case ImageFormat::Rgb10a2: case ImageFormat::R32ui: texel = 4u; break;
+    case ImageFormat::Rgba16f: case ImageFormat::Rg32ui: case ImageFormat::Rg32f: texel = 8u; break;
+    case ImageFormat::Rgba32f: case ImageFormat::Rgba32ui: texel = 16u; break;
+    }
+    const std::uint64_t bytes = texel * width * height * (depth > 1u ? depth : 1u);
+    return width == 0u || height == 0u ? ImageFootprint{} : ImageFootprint{(bytes + 65535u) & ~std::uint64_t{65535u}, 65536u};
+}
+
+std::uint32_t Backend::make_heap(std::uint64_t bytes, const char*) {
+    if (state_ == nullptr || bytes == 0u || g_log.refuse_heap) {
+        return kNoHeap;
+    }
+    ++g_log.heaps;
+    state_->heaps.push_back(bytes);
+    return static_cast<std::uint32_t>(state_->heaps.size() - 1u);
+}
+
+void Backend::free_heap(std::uint32_t heap) noexcept {
+    if (state_ == nullptr || heap >= state_->heaps.size()) {
+        return;
+    }
+    for (const auto& [image, placed] : state_->placed) {
+        g_log.faults += placed.heap == heap ? 1u : 0u;  // a heap freed under a placed image still alive
+    }
+    state_->heaps[heap] = 0u;
+}
+
+std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
+                                         std::uint32_t height, const char*, std::uint32_t depth) {
+    if (state_ == nullptr || heap >= state_->heaps.size() || state_->heaps[heap] == 0u) {
+        return kNoImage;
+    }
+    const ImageFootprint footprint = image_footprint(format, width, height, depth);
+    if (footprint.bytes == 0u || offset % footprint.alignment != 0u || offset + footprint.bytes > state_->heaps[heap]) {
+        ++g_log.faults;  // misaligned or past the heap's end: a real device refuses it
+        return kNoImage;
+    }
+    State::Placed placed{heap, offset, footprint.bytes, true};
+    for (const auto& [other, its] : state_->placed) {
+        placed.valid = placed.valid && !state_->overlap(placed, its);
+    }
+    const std::uint32_t image = g_log.images++;
+    ++g_log.placed_images;
+    state_->placed[image] = placed;
+    return image;
+}
+
+void Backend::alias(std::uint32_t before, std::uint32_t after) {
+    if (state_ == nullptr || !state_->recording) {
+        ++g_log.faults;  // outside a begin: nothing to record it into
+        return;
+    }
+    const auto next = state_->placed.find(after);
+    const auto last = state_->placed.find(before);
+    if (next == state_->placed.end() || last == state_->placed.end() || !state_->overlap(next->second, last->second)) {
+        ++g_log.faults;  // an aliasing barrier between images that share no memory
+        return;
+    }
+    ++g_log.aliases;
+    for (auto& [image, placed] : state_->placed) {
+        if (image != after && state_->overlap(placed, next->second)) {
+            placed.valid = false;
+        }
+    }
+    next->second.valid = true;
+}
+
+bool Backend::async_compute() const noexcept { return state_ != nullptr && g_log.async_queue; }
+
+void* Backend::begin_async(unsigned) {
+    if (!async_compute()) {
+        return nullptr;
+    }
+    state_->async_open = true;
+    return reinterpret_cast<void*>(std::uintptr_t{0xA5C0u});
+}
+
+std::uint64_t Backend::end_async() {
+    if (state_ == nullptr || !state_->async_open) {
+        return 0u;
+    }
+    state_->async_open = false;
+    ++g_log.async_submits;
+    return ++state_->async_value;
+}
+
+void Backend::wait_async(void*, std::uint64_t value) {
+    if (state_ == nullptr) {
+        return;
+    }
+    g_log.async_wait = value;
+    g_log.faults += value == 0u || value > state_->async_value ? 1u : 0u;  // a wait for nothing submitted
+}
+
+void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
+
+void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
+    value = 0u;
+    return nullptr;
+}
 std::uint64_t Backend::memory_budget() const noexcept { return state_ != nullptr ? g_log.memory_budget : 0u; }
 
 void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
@@ -242,6 +391,12 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, s
     }
     ++g_log.passes;
     g_log.last_shader = static_cast<unsigned>(shader);
+    for (const std::uint32_t image : binds.reads) {
+        state_->touch(image);
+    }
+    for (const std::uint32_t image : binds.writes) {
+        state_->touch(image);
+    }
     if (static_cast<unsigned>(shader) < static_cast<unsigned>(RtShader::Count)) {
         ++g_log.shader_passes[static_cast<unsigned>(shader)];
     }
@@ -314,9 +469,29 @@ std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, c
     }
     const std::uint32_t buffer = make_buffer(bytes.size(), name);
     ++g_log.filled_buffers;
+    g_log.async_fills += state_->async_recording ? 1u : 0u;
     g_log.filled_bytes += bytes.size();
     g_log.last_filled.assign(bytes.begin(), bytes.end());
     return buffer;
+}
+
+std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width, std::uint32_t height,
+                                         std::span<const std::uint8_t> texels, const char* name) {
+    if (state_ == nullptr || width == 0u || height == 0u || texels.size() != std::uint64_t{width} * height * image_texel_bytes(format)) {
+        return kNoImage;
+    }
+    if (!state_->recording) {
+        ++g_log.faults;  // a copy needs the frame's commands
+        return kNoImage;
+    }
+    const std::uint32_t image = make_image(format, width, height, name, 1u);
+    ++g_log.filled_images;
+    g_log.async_fills += state_->async_recording ? 1u : 0u;
+    g_log.last_image_format = format;
+    g_log.last_image_width = width;
+    g_log.last_image_height = height;
+    g_log.last_image_texels.assign(texels.begin(), texels.end());
+    return image;
 }
 
 bool Backend::micromaps() const noexcept { return state_ != nullptr; }
@@ -375,6 +550,117 @@ void Backend::buffer_for(std::uint32_t buffer, bool builds) {
 BufferView Backend::view_of(gpu::Address at, std::uint64_t bytes, std::uint32_t& offset) const {
     offset = 0u;
     return {at, bytes};
+}
+
+// ---- Programs of their own layout: checked as the real back ends check them (rt_program.cpp), recorded in order.
+
+std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
+    if (state_ == nullptr || g_log.refuse_programs || name.empty() || !program_layout_fault(layout).empty()) {
+        ++g_log.program_refusals;
+        return kNoProgram;
+    }
+    state_->program_names.emplace_back(name);
+    state_->program_layouts.emplace_back(layout.begin(), layout.end());
+    ++g_log.programs;
+    return static_cast<std::uint32_t>(state_->program_names.size() - 1u);
+}
+
+std::uint32_t Backend::make_program_image(const ProgramImageDesc& desc, const char*) {
+    if (state_ == nullptr || !program_image_fault(desc).empty()) {
+        return kNoImage;
+    }
+    state_->program_images.push_back(desc);
+    state_->program_image_alive.push_back(true);
+    ++g_log.program_images;
+    return static_cast<std::uint32_t>(state_->program_images.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc& desc, std::span<const std::uint8_t> texels, const char* name) {
+    if (state_ == nullptr || !program_image_fault(desc).empty() || texels.size() != program_image_bytes(desc)) {
+        return kNoImage;
+    }
+    if (!state_->recording) {
+        ++g_log.faults;  // a copy needs the frame's commands
+        return kNoImage;
+    }
+    const std::uint32_t image = make_program_image(desc, name);
+    ++g_log.filled_program_images;
+    g_log.async_fills += state_->async_recording ? 1u : 0u;
+    g_log.last_program_texels.assign(texels.begin(), texels.end());
+    return image;
+}
+
+void Backend::free_program_image(std::uint32_t image) noexcept {
+    if (state_ != nullptr && image < state_->program_image_alive.size() && state_->program_image_alive[image]) {
+        state_->program_image_alive[image] = false;
+        --g_log.program_images;
+    }
+}
+
+bool Backend::dispatch_program(std::uint32_t program, const ProgramBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y,
+                               std::uint32_t groups_z) {
+    if (state_ == nullptr || program >= state_->program_names.size() || groups_x == 0u || groups_y == 0u || groups_z == 0u) {
+        ++g_log.dispatch_refusals;
+        return false;
+    }
+    if (!state_->recording) {
+        ++g_log.faults;  // a dispatch needs commands
+        return false;
+    }
+    if (!state_->descriptors) {
+        return false;  // as Direct3D 12: no descriptors, no dispatch
+    }
+    const ProgramCheck check = program_check(
+        state_->program_layouts[program], binds, state_,
+        [](const void* context, std::uint32_t handle) -> const ProgramImageDesc* {
+            const State& s = *static_cast<const State*>(context);
+            return handle < s.program_images.size() && s.program_image_alive[handle] ? &s.program_images[handle] : nullptr;
+        },
+        [](const void* context, std::uint32_t handle) {
+            const State& s = *static_cast<const State*>(context);
+            return handle < s.alive_buffers.size() && s.alive_buffers[handle];
+        });
+    if (!check.ok) {
+        ++g_log.dispatch_refusals;
+        g_log.last_dispatch_refusal = state_->program_names[program] + " binding " + std::to_string(check.binding) + ": " +
+                                      (check.why != nullptr ? check.why : "?");
+        return false;
+    }
+    g_log.program_dispatches.push_back(fake::ProgramDispatch{state_->program_names[program], {groups_x, groups_y, groups_z}, state_->async_recording, binds});
+    return true;
+}
+
+void Backend::program_reads(std::span<const std::uint32_t>, std::span<const std::uint32_t> buffers) {
+    if (state_ == nullptr) {
+        return;
+    }
+    if (!state_->recording) {
+        ++g_log.faults;  // the barriers need commands
+        return;
+    }
+    ++g_log.program_reads;
+    for (const std::uint32_t buffer : buffers) {
+        buffer_for(buffer, true);
+    }
+}
+
+TextureView Backend::program_image_to_read(std::uint32_t image) {
+    if (state_ == nullptr || image >= state_->program_image_alive.size() || !state_->program_image_alive[image]) {
+        return {};
+    }
+    return TextureView{reinterpret_cast<void*>(std::uintptr_t{0x100000u} + image), static_cast<std::uint32_t>(state_->program_images[image].format)};
+}
+
+std::uint32_t Backend::program_images_live(std::uint64_t& bytes) const noexcept {
+    bytes = 0u;
+    std::uint32_t count = 0u;
+    for (std::size_t i = 0; state_ != nullptr && i < state_->program_images.size(); ++i) {
+        if (state_->program_image_alive[i]) {
+            ++count;
+            bytes += program_image_bytes(state_->program_images[i]);
+        }
+    }
+    return count;
 }
 
 }  // namespace galaxy::render::rt

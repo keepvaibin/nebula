@@ -111,6 +111,7 @@ public:
     struct RtCommands {
         void* commands = nullptr;
         void* descriptors = nullptr;
+        void* queue = nullptr;  // unused: the tracer runs no async queue on Metal
     };
     [[nodiscard]] RtCommands rt_commands_begin();
     void rt_commands_end();
@@ -140,6 +141,14 @@ public:
     void rt_wait_idle() { wait_for_gpu_idle(); }
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return nullptr; }  // the built-in filters alone
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's alone
+    // The tracer's async compute queue (rt_backend.h use_async_queue) and its family, null where the back end makes its
+    // own (Direct3D 12) or the device has none; the next frame submission's wait for the async queue's timeline
+    // (Backend::async_semaphore at its value: Vulkan alone orders a wait only inside the submission that names it).
+    [[nodiscard]] void* rt_async_queue(std::uint32_t& family) const noexcept {
+        family = 0u;
+        return nullptr;
+    }
+    void rt_wait_async(void*, std::uint64_t) noexcept {}
     // The game's bloom (mtl::GameBloom): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);

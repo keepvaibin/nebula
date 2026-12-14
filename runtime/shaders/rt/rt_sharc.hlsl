@@ -127,7 +127,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
         surfaces = k + 1u;
         if (k + 1u == kSharcBounces) {
             float3 cached;
-            last = rt_sharc_find(h.at, h.ns, cached) ? cached : rt_sky_about(h.ns);
+            last = rt_sharc_find(h.at, h.ns, seed, cached) ? cached : rt_sky_about(h.ns);
             break;
         }
         from = rt_off(h.at, h.ng);
@@ -138,7 +138,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     float3 coming = last;
     [loop] for (int j = int(surfaces) - 1; j >= 0; --j) {
         if (keeps[j]) {
-            rt_sharc_add(at[j], normal[j], coming);
+            rt_sharc_add(at[j], normal[j], coming, seed);
         }
         coming = own[j] + albedo[j] * coming;
     }

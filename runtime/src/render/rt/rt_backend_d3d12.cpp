@@ -13,6 +13,8 @@
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -87,6 +89,23 @@ struct Backend::State {
         bool prepared = false;     // put in its pass's use by prepare for this level: the dispatch changes nothing
     };
     std::vector<Image> images;
+    // Heaps placed images share (make_heap), and the heap each placed image lies in (kNoHeap: committed on its own).
+    struct Heap {
+        ComPtr<ID3D12Heap> heap;
+        std::uint64_t bytes = 0u;
+    };
+    std::vector<Heap> heaps;
+    std::vector<std::uint32_t> image_heap;  // by image
+    // The async compute queue (begin_async): its commands a frame slot, one list, its timeline fence and the value each
+    // slot last signalled (the slot's allocator is reset only once the queue has passed it).
+    ComPtr<ID3D12CommandQueue> compute_queue;
+    ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight];
+    ComPtr<ID3D12GraphicsCommandList4> compute_list;
+    ComPtr<ID3D12Fence> compute_fence;
+    std::uint64_t compute_value = 0u;
+    std::uint64_t compute_slot_value[kFramesInFlight]{};
+    unsigned compute_slot = 0u;
+    bool compute_open = false;
     DescriptorRing* descriptors = nullptr;
     ComPtr<ID3D12RootSignature> pass_root;
     ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
@@ -125,6 +144,42 @@ struct Backend::State {
         bool written = false;  // a pass wrote it as u10 or u11 since its last change of use
     };
     std::vector<OwnBuffer> buffers;
+    // Programs of their own layout (make_program): a root signature and pipeline each, and where each binding goes: a
+    // root parameter (constants, buffers) or a slot of the one texture table.
+    struct Program {
+        ComPtr<ID3D12RootSignature> root;
+        ComPtr<ID3D12PipelineState> pipeline;
+        std::vector<ProgramBinding> layout;
+        std::array<std::uint32_t, kProgramBindingsMost> place{};  // root parameter, or first slot in the table
+        std::uint32_t table = ~0u;                                // the table's root parameter (~0u: none)
+        std::uint32_t table_slots = 0u;
+    };
+    std::vector<Program> programs;
+    // Their images: every mip's state (all its layers in one), whether a program wrote a mip since its last barrier.
+    struct ProgramImage {
+        ComPtr<ID3D12Resource> texture;
+        ProgramImageDesc desc;
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        std::array<D3D12_RESOURCE_STATES, kProgramMipsMost> states{};
+        std::array<bool, kProgramMipsMost> written{};
+        std::uint64_t bytes = 0u;
+    };
+    std::vector<ProgramImage> program_images;
+    // 2D images a layer of an array is written through (ProgramRef::layer), one a format and size, kept.
+    struct LayerScratch {
+        ComPtr<ID3D12Resource> texture;
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        std::uint32_t width = 0u, height = 0u;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    };
+    std::vector<LayerScratch> layer_scratch;
+    // What a root descriptor a dispatch does not give points at (a binding its entry point never reads): one buffer only
+    // read (constants, buffers) and one only written, each 64 KiB.
+    ComPtr<ID3D12Resource> program_empty_read, program_empty_write;
+    std::vector<std::string> program_refused;              // names refused, told once each
+    const char* program_check_told = nullptr;  // the last refused dispatch's reason told (once until another)
+    std::vector<D3D12_RESOURCE_BARRIER> program_barriers;  // a dispatch's, kept so a frame allocates nothing new
+    void program_mip_to(std::uint32_t handle, std::uint32_t mip, D3D12_RESOURCE_STATES after, std::vector<D3D12_RESOURCE_BARRIER>& out);
     // The upload copies of make_filled_buffer, each held until the frame that recorded its copy has finished (the frames
     // counted by Backend::frame).
     std::vector<std::pair<std::uint64_t, ComPtr<ID3D12Resource>>> uploads;
@@ -427,6 +482,33 @@ bool Backend::start(gpu::Device* device, void*) {
             state->times_mapped = static_cast<const std::uint64_t*>(mapped);
         }
     }
+    // The async compute queue: a compute queue of the device's own, an allocator a frame slot, one list (closed until
+    // begin_async) and the timeline fence the graphics queue waits on (wait_async). Without any of them: no async queue,
+    // and the frame graph runs its async steps on the graphics queue.
+    {
+        D3D12_COMMAND_QUEUE_DESC compute_desc{};
+        compute_desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+        bool made = SUCCEEDED(state->device->CreateCommandQueue(&compute_desc, IID_PPV_ARGS(&state->compute_queue))) &&
+                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence)));
+        for (unsigned slot = 0; made && slot < kFramesInFlight; ++slot) {
+            made = SUCCEEDED(state->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE,
+                                                                   IID_PPV_ARGS(&state->compute_allocators[slot])));
+        }
+        made = made && SUCCEEDED(state->device->CreateCommandList1(0u, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_FLAG_NONE,
+                                                                   IID_PPV_ARGS(&state->compute_list)));
+        if (made) {
+            state->compute_queue->SetName(L"Nebula RT Async Compute");
+            state->compute_fence->SetName(L"Nebula RT Async Fence");
+        } else {
+            state->compute_queue.Reset();
+            state->compute_fence.Reset();
+            state->compute_list.Reset();
+            for (ComPtr<ID3D12CommandAllocator>& allocator : state->compute_allocators) {
+                allocator.Reset();
+            }
+        }
+        std::fprintf(stderr, "[rt] d3d12: async compute queue %s\n", made ? "on" : "off (the graphics queue runs the async steps)");
+    }
     ComPtr<IDXGIFactory4> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
         FAILED(factory->EnumAdapterByLuid(state->device->GetAdapterLuid(), IID_PPV_ARGS(&state->adapter)))) {
@@ -527,6 +609,15 @@ bool Backend::State::make_passes() {
 void Backend::stop() noexcept {
     if (state_ != nullptr) {
         state_->maker.wait();  // nothing it writes goes before it is done
+        // The async queue's last submissions finish before its objects go.
+        if (state_->compute_fence != nullptr && state_->compute_fence->GetCompletedValue() < state_->compute_value) {
+            if (const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+                if (SUCCEEDED(state_->compute_fence->SetEventOnCompletion(state_->compute_value, done))) {
+                    WaitForSingleObject(done, INFINITE);
+                }
+                CloseHandle(done);
+            }
+        }
         if (state_->running) {
             note_backend_stopped();
         }
@@ -599,6 +690,10 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
     state_->asked = false;
     state_->descriptors = static_cast<DescriptorRing*>(descriptors);
     state_->forget_prepared();
+    // The async queue's list has no heaps of the renderer's bound: the frame's descriptor heaps go on it here.
+    if (state_->descriptors != nullptr && state_->compute_list != nullptr && state_->commands.Get() == state_->compute_list.Get()) {
+        state_->descriptors->bind(state_->compute_list.Get());
+    }
 }
 
 void Backend::end() noexcept {}
@@ -702,6 +797,8 @@ constexpr DXGI_FORMAT format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgba32f: return DXGI_FORMAT_R32G32B32A32_FLOAT;
     case ImageFormat::Rg32ui: return DXGI_FORMAT_R32G32_UINT;
     case ImageFormat::R32ui: return DXGI_FORMAT_R32_UINT;
+    case ImageFormat::Rg32f: return DXGI_FORMAT_R32G32_FLOAT;
+    case ImageFormat::R16ui: return DXGI_FORMAT_R16_UINT;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
@@ -744,7 +841,223 @@ std::uint32_t Backend::make_image(ImageFormat format, std::uint32_t width, std::
 void Backend::free_image(std::uint32_t image) noexcept {
     if (state_ != nullptr && image < state_->images.size()) {
         state_->images[image] = State::Image{};
+        if (image < state_->image_heap.size()) {
+            state_->image_heap[image] = kNoHeap;
+        }
     }
+}
+
+namespace {
+
+D3D12_RESOURCE_DESC image_desc(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) {
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = depth > 1u ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = width;
+    rd.Height = height;
+    rd.DepthOrArraySize = static_cast<UINT16>(depth > 1u ? depth : 1u);
+    rd.MipLevels = 1;
+    rd.Format = format_of(format);
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    return rd;
+}
+
+}  // namespace
+
+ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) const {
+    if (state_ == nullptr || width == 0u || height == 0u) {
+        return {};
+    }
+    const D3D12_RESOURCE_DESC rd = image_desc(format, width, height, depth);
+    const D3D12_RESOURCE_ALLOCATION_INFO info = state_->device->GetResourceAllocationInfo(0u, 1u, &rd);
+    return info.SizeInBytes == ~0ull ? ImageFootprint{} : ImageFootprint{info.SizeInBytes, info.Alignment};
+}
+
+std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
+    if (state_ == nullptr || bytes == 0u) {
+        return kNoHeap;
+    }
+    D3D12_HEAP_DESC desc{};
+    desc.SizeInBytes = (bytes + D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1u) & ~std::uint64_t{D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1u};
+    desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    // Textures that are neither render targets nor depth (resource heap tier 1 needs the kind named).
+    desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+    State::Heap heap;
+    if (FAILED(state_->device->CreateHeap(&desc, IID_PPV_ARGS(&heap.heap)))) {
+        return kNoHeap;
+    }
+    if (name != nullptr) {
+        heap.heap->SetName(std::wstring(name, name + std::strlen(name)).c_str());
+    }
+    heap.bytes = desc.SizeInBytes;
+    for (std::uint32_t i = 0; i < state_->heaps.size(); ++i) {
+        if (state_->heaps[i].heap == nullptr) {
+            state_->heaps[i] = std::move(heap);
+            return i;
+        }
+    }
+    state_->heaps.push_back(std::move(heap));
+    return static_cast<std::uint32_t>(state_->heaps.size() - 1u);
+}
+
+void Backend::free_heap(std::uint32_t heap) noexcept {
+    if (state_ != nullptr && heap < state_->heaps.size()) {
+        state_->heaps[heap] = State::Heap{};
+    }
+}
+
+std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
+                                         std::uint32_t height, const char* name, std::uint32_t depth) {
+    if (state_ == nullptr || heap >= state_->heaps.size() || state_->heaps[heap].heap == nullptr || width == 0u || height == 0u ||
+        depth > 2048u) {
+        return kNoImage;
+    }
+    const ImageFootprint footprint = image_footprint(format, width, height, depth);
+    if (footprint.bytes == 0u || offset % footprint.alignment != 0u || offset + footprint.bytes > state_->heaps[heap].bytes) {
+        return kNoImage;  // misaligned or past the heap's end
+    }
+    const D3D12_RESOURCE_DESC rd = image_desc(format, width, height, depth);
+    State::Image image;
+    image.format = rd.Format;
+    image.depth = depth > 1u ? depth : 1u;
+    image.use = gpu::Use::ComputeWrite;  // alias() begins it in write use
+    if (FAILED(place_texture(state_->device.Get(), state_->heaps[heap].heap.Get(), offset, &rd, image.use, nullptr,
+                             IID_PPV_ARGS(&image.texture)))) {
+        return kNoImage;
+    }
+    if (name != nullptr) {
+        image.texture->SetName(std::wstring(name, name + std::strlen(name)).c_str());
+    }
+    std::uint32_t index = static_cast<std::uint32_t>(state_->images.size());
+    for (std::uint32_t i = 0; i < state_->images.size(); ++i) {
+        if (state_->images[i].texture == nullptr) {
+            index = i;
+            break;
+        }
+    }
+    if (index == state_->images.size()) {
+        state_->images.push_back(std::move(image));
+    } else {
+        state_->images[index] = std::move(image);
+    }
+    if (state_->image_heap.size() < state_->images.size()) {
+        state_->image_heap.resize(state_->images.size(), kNoHeap);
+    }
+    state_->image_heap[index] = heap;
+    return index;
+}
+
+void Backend::alias(std::uint32_t before, std::uint32_t after) {
+    State& s = *state_;
+    if (s.commands == nullptr || after >= s.images.size() || s.images[after].texture == nullptr) {
+        return;
+    }
+    ID3D12Resource* const before_texture =
+        before < s.images.size() && s.images[before].texture != nullptr ? s.images[before].texture.Get() : nullptr;
+    State::Image& next = s.images[after];
+    ComPtr<ID3D12GraphicsCommandList7> enhanced;
+    if (BarrierPath::enhanced() && SUCCEEDED(s.commands.As(&enhanced))) {
+        // Every earlier access to the memory finished; the new image's contents discarded, begun in write use.
+        D3D12_TEXTURE_BARRIER barrier{};
+        barrier.SyncBefore = D3D12_BARRIER_SYNC_ALL;
+        barrier.SyncAfter = D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+        barrier.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+        barrier.AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+        barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
+        barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS;
+        barrier.pResource = next.texture.Get();
+        barrier.Subresources.IndexOrFirstMipLevel = 0xFFFFFFFFu;  // every subresource
+        barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+        D3D12_BARRIER_GROUP group{};
+        group.Type = D3D12_BARRIER_TYPE_TEXTURE;
+        group.NumBarriers = 1u;
+        group.pTextureBarriers = &barrier;
+        enhanced->Barrier(1u, &group);
+    } else {
+        D3D12_RESOURCE_BARRIER barriers[2]{};
+        barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+        barriers[0].Aliasing.pResourceBefore = before_texture;
+        barriers[0].Aliasing.pResourceAfter = next.texture.Get();
+        UINT count = 1u;
+        if (next.use != gpu::Use::ComputeWrite) {
+            barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barriers[1].Transition.pResource = next.texture.Get();
+            barriers[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            barriers[1].Transition.StateBefore = legacy_state(next.use);
+            barriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            count = 2u;
+        }
+        s.commands->ResourceBarrier(count, barriers);
+    }
+    next.use = gpu::Use::ComputeWrite;
+    next.prepared = false;
+}
+
+bool Backend::async_compute() const noexcept { return state_ != nullptr && state_->compute_queue != nullptr; }
+
+void* Backend::begin_async(unsigned frame_slot) {
+    State& s = *state_;
+    if (s.compute_queue == nullptr) {
+        return nullptr;
+    }
+    if (s.compute_open) {
+        return s.compute_list.Get();
+    }
+    const unsigned slot = frame_slot % kFramesInFlight;
+    // The slot's allocator is reset only once the queue has passed what it last recorded there.
+    if (s.compute_fence->GetCompletedValue() < s.compute_slot_value[slot]) {
+        if (const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+            if (SUCCEEDED(s.compute_fence->SetEventOnCompletion(s.compute_slot_value[slot], done))) {
+                WaitForSingleObject(done, INFINITE);
+            }
+            CloseHandle(done);
+        }
+    }
+    if (FAILED(s.compute_allocators[slot]->Reset()) || FAILED(s.compute_list->Reset(s.compute_allocators[slot].Get(), nullptr))) {
+        return nullptr;
+    }
+    s.compute_slot = slot;
+    s.compute_open = true;
+    return s.compute_list.Get();
+}
+
+std::uint64_t Backend::end_async() {
+    State& s = *state_;
+    if (!s.compute_open) {
+        return 0u;
+    }
+    s.compute_open = false;
+    if (FAILED(s.compute_list->Close())) {
+        return 0u;
+    }
+    // The frame's tables are written into the descriptor ring's shadow and copied into the heap the GPU reads only at
+    // the frame's end (DescriptorRing::flush): these commands run before then, so the tables they name go in now. The
+    // frame's own flush copies them again, unchanged.
+    if (s.descriptors != nullptr) {
+        s.descriptors->flush();
+    }
+    ID3D12CommandList* const lists[] = {s.compute_list.Get()};
+    s.compute_queue->ExecuteCommandLists(1u, lists);
+    if (FAILED(s.compute_queue->Signal(s.compute_fence.Get(), s.compute_value + 1u))) {
+        return 0u;
+    }
+    ++s.compute_value;
+    s.compute_slot_value[s.compute_slot] = s.compute_value;
+    return s.compute_value;
+}
+
+void Backend::wait_async(void* graphics_queue, std::uint64_t value) {
+    if (state_ != nullptr && graphics_queue != nullptr && state_->compute_fence != nullptr && value != 0u) {
+        static_cast<ID3D12CommandQueue*>(graphics_queue)->Wait(state_->compute_fence.Get(), value);
+    }
+}
+
+void Backend::use_async_queue(void*, std::uint32_t) noexcept {}  // Direct3D 12 makes its own (start)
+
+void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
+    value = 0u;  // the wait is recorded on the graphics queue itself (wait_async)
+    return nullptr;
 }
 
 Backend::Live Backend::live() const noexcept {
@@ -752,11 +1065,21 @@ Backend::Live Backend::live() const noexcept {
     if (state_ == nullptr) {
         return live;
     }
-    for (const State::Image& image : state_->images) {
+    for (std::uint32_t i = 0; i < state_->images.size(); ++i) {
+        const State::Image& image = state_->images[i];
         if (image.texture != nullptr) {
-            const D3D12_RESOURCE_DESC desc = image.texture->GetDesc();
             ++live.images;
+            if (i < state_->image_heap.size() && state_->image_heap[i] != kNoHeap) {
+                continue;  // its memory is its heap's
+            }
+            const D3D12_RESOURCE_DESC desc = image.texture->GetDesc();
             live.image_bytes += state_->device->GetResourceAllocationInfo(0u, 1u, &desc).SizeInBytes;
+        }
+    }
+    for (const State::Heap& heap : state_->heaps) {
+        if (heap.heap != nullptr) {
+            ++live.heaps;
+            live.heap_bytes += heap.bytes;
         }
     }
     for (const State::OwnBuffer& buffer : state_->buffers) {
@@ -1150,6 +1473,58 @@ std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, c
     return buffer;
 }
 
+std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width, std::uint32_t height,
+                                         std::span<const std::uint8_t> texels, const char* name) {
+    State& s = *state_;
+    const std::uint64_t row = std::uint64_t{width} * image_texel_bytes(format);
+    if (width == 0u || height == 0u || texels.size() != row * height || s.commands == nullptr) {
+        return kNoImage;
+    }
+    const std::uint32_t image = make_image(format, width, height, name, 1u);
+    if (image == kNoImage) {
+        return kNoImage;
+    }
+    State::Image& target = s.images[image];
+    const D3D12_RESOURCE_DESC desc = target.texture->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    UINT rows = 0u;
+    UINT64 row_bytes = 0u, total = 0u;
+    s.device->GetCopyableFootprints(&desc, 0u, 1u, 0u, &footprint, &rows, &row_bytes, &total);
+    ComPtr<ID3D12Resource> upload = s.buffer(total, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE,
+                                             L"Nebula RT Upload");
+    void* mapped = nullptr;
+    const D3D12_RANGE none{0u, 0u};
+    if (upload == nullptr || rows != height || row_bytes != row || FAILED(upload->Map(0u, &none, &mapped)) || mapped == nullptr) {
+        free_image(image);
+        return kNoImage;
+    }
+    // Each row at the footprint's pitch (a multiple of 256 bytes).
+    for (std::uint32_t y = 0; y < height; ++y) {
+        std::memcpy(static_cast<std::uint8_t*>(mapped) + footprint.Offset + std::uint64_t{y} * footprint.Footprint.RowPitch,
+                    texels.data() + std::uint64_t{y} * row, row);
+    }
+    upload->Unmap(0u, nullptr);
+    BarriersD3D12 to_copy{s.commands.Get()};
+    to_copy.texture(target.texture.Get(), target.use, gpu::Use::CopyDest);
+    to_copy.issue();
+    D3D12_TEXTURE_COPY_LOCATION destination{};
+    destination.pResource = target.texture.Get();
+    destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    destination.SubresourceIndex = 0u;
+    D3D12_TEXTURE_COPY_LOCATION source{};
+    source.pResource = upload.Get();
+    source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    source.PlacedFootprint = footprint;
+    s.commands->CopyTextureRegion(&destination, 0u, 0u, 0u, &source, nullptr);
+    BarriersD3D12 to_read{s.commands.Get()};
+    to_read.texture(target.texture.Get(), gpu::Use::CopyDest, gpu::Use::ComputeRead);
+    to_read.issue();
+    target.use = gpu::Use::ComputeRead;
+    target.prepared = false;
+    s.uploads.emplace_back(s.frames, std::move(upload));
+    return image;
+}
+
 void Backend::free_buffer(std::uint32_t buffer) noexcept {
     if (state_ != nullptr && buffer < state_->buffers.size()) {
         state_->buffers[buffer] = State::OwnBuffer{};
@@ -1232,6 +1607,637 @@ void Backend::build_micromap(const MicromapInput& input, const Structure& to, co
     desc.ScratchAccelerationStructureData = s.pages[scratch.page].address + scratch.offset;
     s.commands->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
     barrier();  // whole for the structure built over it next
+}
+
+// ---- Programs of their own layout (rt_backend.h). Their images are made with a legacy state and changed by legacy
+// transitions of each mip (all its layers), which the enhanced path's whole-texture barriers cannot name; nothing else
+// changes them, so the two never meet on one resource.
+
+namespace {
+
+constexpr D3D12_RESOURCE_STATES kProgramRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+constexpr D3D12_RESOURCE_STATES kProgramWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+[[nodiscard]] UINT program_layers(const ProgramImageDesc& desc) noexcept {
+    return desc.dim == ProgramDim::Tex3D ? 1u : desc.dim == ProgramDim::Cube ? 6u : desc.layers;
+}
+
+[[nodiscard]] D3D12_RESOURCE_DESC program_resource(const ProgramImageDesc& desc, DXGI_FORMAT format) noexcept {
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = desc.dim == ProgramDim::Tex3D ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = desc.width;
+    rd.Height = desc.height;
+    rd.DepthOrArraySize = static_cast<UINT16>(desc.dim == ProgramDim::Tex3D ? desc.depth : program_layers(desc));
+    rd.MipLevels = static_cast<UINT16>(desc.mips);
+    rd.Format = format;
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    return rd;
+}
+
+// A read view of `dim` over mips [first, first + count) (an image of the renderer's: count ~0u, every mip).
+[[nodiscard]] D3D12_SHADER_RESOURCE_VIEW_DESC program_srv(ProgramDim dim, DXGI_FORMAT format, UINT first, UINT count, UINT layers) noexcept {
+    D3D12_SHADER_RESOURCE_VIEW_DESC d{};
+    d.Format = format;
+    d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    switch (dim) {
+    case ProgramDim::Tex2DArray:
+        d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        d.Texture2DArray.MostDetailedMip = first;
+        d.Texture2DArray.MipLevels = count;
+        d.Texture2DArray.ArraySize = layers;
+        break;
+    case ProgramDim::Tex3D:
+        d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+        d.Texture3D.MostDetailedMip = first;
+        d.Texture3D.MipLevels = count;
+        break;
+    case ProgramDim::Cube:
+        d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        d.TextureCube.MostDetailedMip = first;
+        d.TextureCube.MipLevels = count;
+        break;
+    case ProgramDim::Tex2D:
+    case ProgramDim::None:
+        d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        d.Texture2D.MostDetailedMip = first;
+        d.Texture2D.MipLevels = count;
+        break;
+    }
+    return d;
+}
+
+// A write view of `dim` of mip `mip` (a volume's slices at that mip).
+[[nodiscard]] D3D12_UNORDERED_ACCESS_VIEW_DESC program_uav(ProgramDim dim, DXGI_FORMAT format, UINT mip, UINT layers, UINT depth) noexcept {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC d{};
+    d.Format = format;
+    switch (dim) {
+    case ProgramDim::Tex2DArray:
+        d.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        d.Texture2DArray.MipSlice = mip;
+        d.Texture2DArray.ArraySize = layers;
+        break;
+    case ProgramDim::Tex3D:
+        d.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+        d.Texture3D.MipSlice = mip;
+        d.Texture3D.WSize = depth;
+        break;
+    case ProgramDim::Tex2D:
+    case ProgramDim::Cube:
+    case ProgramDim::None:
+        d.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        d.Texture2D.MipSlice = mip;
+        break;
+    }
+    return d;
+}
+
+[[nodiscard]] D3D12_RESOURCE_BARRIER transition_of(ID3D12Resource* resource, UINT subresource, D3D12_RESOURCE_STATES before,
+                                                   D3D12_RESOURCE_STATES after) noexcept {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource;
+    barrier.Transition.Subresource = subresource;
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = after;
+    return barrier;
+}
+
+[[nodiscard]] D3D12_RESOURCE_BARRIER uav_barrier(ID3D12Resource* resource) noexcept {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    barrier.UAV.pResource = resource;
+    return barrier;
+}
+
+}  // namespace
+
+// Mip `mip` of a program image (every layer) into `after`, the barriers appended to `out`; what programs wrote there
+// is ordered by the change. Nothing when it is in that state already.
+void Backend::State::program_mip_to(std::uint32_t handle, std::uint32_t mip, D3D12_RESOURCE_STATES after,
+                                    std::vector<D3D12_RESOURCE_BARRIER>& out) {
+    ProgramImage& image = program_images[handle];
+    image.written[mip] = false;
+    if (image.states[mip] == after) {
+        return;
+    }
+    const UINT layers = program_layers(image.desc);
+    for (UINT layer = 0; layer < layers; ++layer) {
+        out.push_back(transition_of(image.texture.Get(), mip + layer * image.desc.mips, image.states[mip], after));
+    }
+    image.states[mip] = after;
+}
+
+std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
+    if (state_ == nullptr) {
+        return kNoProgram;
+    }
+    State& s = *state_;
+    const std::string named(name);
+    if (std::find(s.program_refused.begin(), s.program_refused.end(), named) != s.program_refused.end()) {
+        return kNoProgram;
+    }
+    const auto refuse = [&](std::string_view why) {
+        std::fprintf(stderr, "[rt] program %s: %.*s\n", named.c_str(), static_cast<int>(why.size()), why.data());
+        s.program_refused.push_back(named);
+        return kNoProgram;
+    };
+    const RtShaderBytes bytes = rt_extra_shader(name);
+    if (bytes.size == 0u) {
+        return refuse("not in this build");
+    }
+    if (const std::string_view fault = program_layout_fault(layout); !fault.empty()) {
+        return refuse(fault);
+    }
+    State::Program program;
+    program.layout.assign(layout.begin(), layout.end());
+    std::vector<D3D12_ROOT_PARAMETER> params;
+    std::vector<D3D12_DESCRIPTOR_RANGE> ranges;
+    std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
+    params.reserve(layout.size() + 1u);
+    ranges.reserve(layout.size());
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramBinding& b = layout[i];
+        switch (b.kind) {
+        case ProgramBind::Constants:
+        case ProgramBind::Buffer:
+        case ProgramBind::RwBuffer: {
+            D3D12_ROOT_PARAMETER p{};
+            p.ParameterType = b.kind == ProgramBind::Constants ? D3D12_ROOT_PARAMETER_TYPE_CBV
+                              : b.kind == ProgramBind::Buffer  ? D3D12_ROOT_PARAMETER_TYPE_SRV
+                                                               : D3D12_ROOT_PARAMETER_TYPE_UAV;
+            p.Descriptor.ShaderRegister = b.reg;
+            p.Descriptor.RegisterSpace = b.space;
+            p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            program.place[i] = static_cast<std::uint32_t>(params.size());
+            params.push_back(p);
+            break;
+        }
+        case ProgramBind::Texture:
+        case ProgramBind::RwTexture: {
+            D3D12_DESCRIPTOR_RANGE r{};
+            r.RangeType = b.kind == ProgramBind::Texture ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+            r.NumDescriptors = b.count;
+            r.BaseShaderRegister = b.reg;
+            r.RegisterSpace = b.space;
+            r.OffsetInDescriptorsFromTableStart = program.table_slots;
+            program.place[i] = program.table_slots;
+            program.table_slots += b.count;
+            ranges.push_back(r);
+            break;
+        }
+        case ProgramBind::Sampler: {
+            D3D12_STATIC_SAMPLER_DESC d{};
+            d.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+            const D3D12_TEXTURE_ADDRESS_MODE mode =
+                b.sampler == ProgramSampler::Wrap ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            d.AddressU = d.AddressV = d.AddressW = mode;
+            d.MaxAnisotropy = 1u;
+            d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+            d.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
+            d.MaxLOD = D3D12_FLOAT32_MAX;
+            d.ShaderRegister = b.reg;
+            d.RegisterSpace = b.space;
+            d.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            program.place[i] = static_cast<std::uint32_t>(samplers.size());
+            samplers.push_back(d);
+            break;
+        }
+        }
+    }
+    if (!ranges.empty()) {
+        D3D12_ROOT_PARAMETER p{};
+        p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        p.DescriptorTable.NumDescriptorRanges = static_cast<UINT>(ranges.size());
+        p.DescriptorTable.pDescriptorRanges = ranges.data();
+        p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        program.table = static_cast<std::uint32_t>(params.size());
+        params.push_back(p);
+    }
+    D3D12_ROOT_SIGNATURE_DESC desc{};
+    desc.NumParameters = static_cast<UINT>(params.size());
+    desc.pParameters = params.data();
+    desc.NumStaticSamplers = static_cast<UINT>(samplers.size());
+    desc.pStaticSamplers = samplers.empty() ? nullptr : samplers.data();
+    ComPtr<ID3DBlob> blob, errors;
+    if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) ||
+        FAILED(s.device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&program.root)))) {
+        return refuse("the root signature was refused");
+    }
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc{};
+    pipeline_desc.pRootSignature = program.root.Get();
+    pipeline_desc.CS = {bytes.data, bytes.size};
+    if (FAILED(s.device->CreateComputePipelineState(&pipeline_desc, IID_PPV_ARGS(&program.pipeline)))) {
+        return refuse("the driver refused its pipeline");
+    }
+    const std::wstring wide(named.begin(), named.end());
+    program.pipeline->SetName(wide.c_str());
+    // The empty views' buffers, made with the first program.
+    if (s.program_empty_read == nullptr) {
+        s.program_empty_read = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_NONE,
+                                        L"Nebula RT Program Empty Read");
+        s.program_empty_write = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
+                                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Nebula RT Program Empty Write");
+        if (s.program_empty_read == nullptr || s.program_empty_write == nullptr) {
+            s.program_empty_read.Reset();
+            s.program_empty_write.Reset();
+            return refuse("no memory for its empty views");
+        }
+    }
+    s.programs.push_back(std::move(program));
+    return static_cast<std::uint32_t>(s.programs.size() - 1u);
+}
+
+std::uint32_t Backend::make_program_image(const ProgramImageDesc& desc, const char* name) {
+    if (state_ == nullptr || !program_image_fault(desc).empty()) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    const D3D12_RESOURCE_DESC rd = program_resource(desc, format_of(desc.format));
+    State::ProgramImage image;
+    if (FAILED(s.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, kProgramWrite, nullptr, IID_PPV_ARGS(&image.texture)))) {
+        return kNoImage;
+    }
+    if (name != nullptr) {
+        image.texture->SetName(std::wstring(name, name + std::strlen(name)).c_str());
+    }
+    image.desc = desc;
+    image.format = rd.Format;
+    image.states.fill(kProgramWrite);
+    image.bytes = s.device->GetResourceAllocationInfo(0u, 1u, &rd).SizeInBytes;
+    for (std::uint32_t i = 0; i < s.program_images.size(); ++i) {
+        if (s.program_images[i].texture == nullptr) {
+            s.program_images[i] = std::move(image);
+            return i;
+        }
+    }
+    s.program_images.push_back(std::move(image));
+    return static_cast<std::uint32_t>(s.program_images.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc& desc, std::span<const std::uint8_t> texels, const char* name) {
+    if (state_ == nullptr || state_->commands == nullptr || !program_image_fault(desc).empty() || texels.size() != program_image_bytes(desc)) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    const std::uint32_t handle = make_program_image(desc, name);
+    if (handle == kNoImage) {
+        return kNoImage;
+    }
+    State::ProgramImage& image = s.program_images[handle];
+    const D3D12_RESOURCE_DESC rd = image.texture->GetDesc();
+    const UINT layers = program_layers(desc);
+    const std::uint64_t row = std::uint64_t{desc.width} * image_texel_bytes(desc.format);
+    const UINT slices = desc.dim == ProgramDim::Tex3D ? desc.depth : 1u;
+    // Each layer's mip 0 at its own footprint (512-byte placement), one upload buffer for all.
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(layers);
+    std::uint64_t total = 0u;
+    for (UINT layer = 0; layer < layers; ++layer) {
+        UINT rows = 0u;
+        UINT64 row_bytes = 0u, bytes = 0u;
+        total = (total + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u) & ~std::uint64_t{D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u};
+        s.device->GetCopyableFootprints(&rd, layer * desc.mips, 1u, total, &footprints[layer], &rows, &row_bytes, &bytes);
+        if (rows != desc.height || row_bytes != row) {
+            free_program_image(handle);
+            return kNoImage;
+        }
+        total = footprints[layer].Offset + bytes;
+    }
+    ComPtr<ID3D12Resource> upload = s.buffer(total, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE,
+                                             L"Nebula RT Upload");
+    void* mapped = nullptr;
+    const D3D12_RANGE none{0u, 0u};
+    if (upload == nullptr || FAILED(upload->Map(0u, &none, &mapped)) || mapped == nullptr) {
+        free_program_image(handle);
+        return kNoImage;
+    }
+    const std::uint8_t* from = texels.data();
+    for (UINT layer = 0; layer < layers; ++layer) {
+        const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& f = footprints[layer];
+        for (UINT slice = 0; slice < slices; ++slice) {
+            for (std::uint32_t y = 0; y < desc.height; ++y, from += row) {
+                std::memcpy(static_cast<std::uint8_t*>(mapped) + f.Offset + (std::uint64_t{slice} * desc.height + y) * f.Footprint.RowPitch,
+                            from, row);
+            }
+        }
+    }
+    upload->Unmap(0u, nullptr);
+    std::vector<D3D12_RESOURCE_BARRIER>& barriers = s.program_barriers;
+    barriers.clear();
+    s.program_mip_to(handle, 0u, D3D12_RESOURCE_STATE_COPY_DEST, barriers);
+    s.commands->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    for (UINT layer = 0; layer < layers; ++layer) {
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = image.texture.Get();
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        destination.SubresourceIndex = layer * desc.mips;
+        D3D12_TEXTURE_COPY_LOCATION source{};
+        source.pResource = upload.Get();
+        source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        source.PlacedFootprint = footprints[layer];
+        s.commands->CopyTextureRegion(&destination, 0u, 0u, 0u, &source, nullptr);
+    }
+    barriers.clear();
+    s.program_mip_to(handle, 0u, kProgramRead, barriers);
+    s.commands->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    s.uploads.emplace_back(s.frames, std::move(upload));
+    return handle;
+}
+
+void Backend::free_program_image(std::uint32_t image) noexcept {
+    if (state_ != nullptr && image < state_->program_images.size()) {
+        state_->program_images[image] = State::ProgramImage{};
+    }
+}
+
+bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y,
+                               std::uint32_t groups_z) {
+    if (state_ == nullptr) {
+        return false;
+    }
+    State& s = *state_;
+    if (index >= s.programs.size() || groups_x == 0u || groups_y == 0u || groups_z == 0u || s.commands == nullptr || s.descriptors == nullptr) {
+        return false;
+    }
+    const State::Program& program = s.programs[index];
+    const std::vector<ProgramBinding>& layout = program.layout;
+    // Every reference checked and the mips written found first: nothing is recorded for a dispatch that is refused.
+    const ProgramCheck check = program_check(
+        layout, binds, &s,
+        [](const void* context, std::uint32_t handle) -> const ProgramImageDesc* {
+            const State& st = *static_cast<const State*>(context);
+            return handle < st.program_images.size() && st.program_images[handle].texture != nullptr ? &st.program_images[handle].desc : nullptr;
+        },
+        [](const void* context, std::uint32_t handle) {
+            const State& st = *static_cast<const State*>(context);
+            return handle < st.buffers.size() && st.buffers[handle].buffer != nullptr;
+        });
+    if (!check.ok) {
+        if (check.why != s.program_check_told) {
+            s.program_check_told = check.why;
+            std::fprintf(stderr, "[rt] a program's dispatch was refused at binding %u: %s\n", check.binding, check.why != nullptr ? check.why : "?");
+        }
+        return false;
+    }
+    // The uses: images' mips read or written, buffers read or written, a layer's write through a 2D image.
+    std::vector<D3D12_RESOURCE_BARRIER>& barriers = s.program_barriers;
+    barriers.clear();
+    std::array<std::uint32_t, kProgramBindingsMost> scratch_of{};
+    scratch_of.fill(~0u);
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramRef& r = binds.refs[i];
+        if (layout[i].kind != ProgramBind::RwTexture || r.kind != ProgramRef::Kind::Image || r.layer == ProgramRef::kAllLayers) {
+            continue;
+        }
+        // The 2D image this layer is written through: one of this format and size, kept.
+        const State::ProgramImage& image = s.program_images[r.handle];
+        const std::uint32_t w = std::max(image.desc.width >> r.mip, 1u), h = std::max(image.desc.height >> r.mip, 1u);
+        std::uint32_t at = 0u;
+        while (at < s.layer_scratch.size() &&
+               (s.layer_scratch[at].format != image.format || s.layer_scratch[at].width != w || s.layer_scratch[at].height != h)) {
+            ++at;
+        }
+        if (at == s.layer_scratch.size()) {
+            const ProgramImageDesc d{image.desc.format, ProgramDim::Tex2D, w, h, 1u, 1u, 1u};
+            State::LayerScratch made;
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            const D3D12_RESOURCE_DESC rd = program_resource(d, image.format);
+            if (FAILED(s.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, kProgramWrite, nullptr, IID_PPV_ARGS(&made.texture)))) {
+                return false;  // nothing recorded or changed yet
+            }
+            made.texture->SetName(L"Nebula RT Program Layer");
+            made.format = image.format;
+            made.width = w;
+            made.height = h;
+            s.layer_scratch.push_back(std::move(made));
+        }
+        scratch_of[i] = at;
+    }
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramBinding& b = layout[i];
+        const ProgramRef& r = binds.refs[i];
+        if (r.kind == ProgramRef::Kind::None || r.kind == ProgramRef::Kind::View) {
+            continue;
+        }
+        if (b.kind == ProgramBind::Texture) {
+            for (std::uint32_t mip = r.mip; mip < check.read_end[i]; ++mip) {
+                s.program_mip_to(r.handle, mip, kProgramRead, barriers);
+            }
+        } else if (b.kind == ProgramBind::RwTexture && scratch_of[i] != ~0u) {
+            State::LayerScratch& scratch = s.layer_scratch[scratch_of[i]];
+            if (scratch.state != kProgramWrite) {
+                barriers.push_back(transition_of(scratch.texture.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, scratch.state, kProgramWrite));
+                scratch.state = kProgramWrite;
+            }
+        } else if (b.kind == ProgramBind::RwTexture) {
+            State::ProgramImage& image = s.program_images[r.handle];
+            bool ordered = false;
+            for (std::uint32_t mip = 0; mip < image.desc.mips; ++mip) {
+                if ((check.written[i] & (1u << mip)) == 0u) {
+                    continue;
+                }
+                if (image.states[mip] != kProgramWrite) {
+                    s.program_mip_to(r.handle, mip, kProgramWrite, barriers);
+                } else if (image.written[mip] && !ordered) {
+                    barriers.push_back(uav_barrier(image.texture.Get()));  // written again: the last write first
+                    ordered = true;
+                }
+            }
+        } else if (b.kind == ProgramBind::Buffer) {
+            State::OwnBuffer& own = s.buffers[r.handle];
+            if (!own.for_builds) {
+                barriers.push_back(transition_of(own.buffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, kProgramWrite, kProgramRead));
+                own.for_builds = true;
+                own.written = false;
+            }
+        } else if (b.kind == ProgramBind::RwBuffer) {
+            State::OwnBuffer& own = s.buffers[r.handle];
+            if (own.for_builds) {
+                barriers.push_back(transition_of(own.buffer.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, kProgramRead, kProgramWrite));
+                own.for_builds = false;
+            } else if (own.written) {
+                barriers.push_back(uav_barrier(own.buffer.Get()));
+            }
+            own.written = false;
+        }
+    }
+    ID3D12GraphicsCommandList4* const list = s.commands.Get();
+    if (!barriers.empty()) {
+        list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    }
+    // The table: every texture binding's views (an empty view where none is given).
+    const UINT step = s.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const DescriptorRing::Table table = program.table_slots != 0u ? s.descriptors->allocate(program.table_slots) : DescriptorRing::Table{};
+    const auto cpu = [&](std::uint32_t slot) {
+        D3D12_CPU_DESCRIPTOR_HANDLE handle = table.cpu;
+        handle.ptr += static_cast<SIZE_T>(slot) * step;
+        return handle;
+    };
+    for (std::size_t i = 0; i < layout.size() && program.table_slots != 0u; ++i) {
+        const ProgramBinding& b = layout[i];
+        const ProgramRef& r = binds.refs[i];
+        if (b.kind == ProgramBind::Texture) {
+            if (r.kind == ProgramRef::Kind::Image) {
+                const State::ProgramImage& image = s.program_images[r.handle];
+                const D3D12_SHADER_RESOURCE_VIEW_DESC view =
+                    program_srv(b.dim, image.format, r.mip, check.read_end[i] - r.mip, program_layers(image.desc));
+                s.device->CreateShaderResourceView(image.texture.Get(), &view, cpu(program.place[i]));
+            } else if (r.kind == ProgramRef::Kind::View) {
+                auto* const texture = static_cast<ID3D12Resource*>(r.view.texture);
+                const D3D12_SHADER_RESOURCE_VIEW_DESC view =
+                    program_srv(b.dim, static_cast<DXGI_FORMAT>(r.view.format), 0u, ~0u, texture->GetDesc().DepthOrArraySize);
+                s.device->CreateShaderResourceView(texture, &view, cpu(program.place[i]));
+            } else {
+                const D3D12_SHADER_RESOURCE_VIEW_DESC view = program_srv(b.dim, DXGI_FORMAT_R8G8B8A8_UNORM, 0u, 1u, 1u);
+                s.device->CreateShaderResourceView(nullptr, &view, cpu(program.place[i]));
+            }
+        } else if (b.kind == ProgramBind::RwTexture) {
+            for (std::uint32_t k = 0; k < b.count; ++k) {
+                const D3D12_CPU_DESCRIPTOR_HANDLE at = cpu(program.place[i] + k);
+                const std::uint32_t mip = r.mip + k;
+                if (r.kind == ProgramRef::Kind::Image && scratch_of[i] != ~0u) {
+                    const State::LayerScratch& scratch = s.layer_scratch[scratch_of[i]];
+                    const D3D12_UNORDERED_ACCESS_VIEW_DESC view = program_uav(ProgramDim::Tex2D, scratch.format, 0u, 1u, 1u);
+                    s.device->CreateUnorderedAccessView(scratch.texture.Get(), nullptr, &view, at);
+                } else if (r.kind == ProgramRef::Kind::View) {
+                    auto* const texture = static_cast<ID3D12Resource*>(r.view.texture);
+                    const D3D12_UNORDERED_ACCESS_VIEW_DESC view = program_uav(b.dim, static_cast<DXGI_FORMAT>(r.view.format), 0u,
+                                                                              texture->GetDesc().DepthOrArraySize, texture->GetDesc().DepthOrArraySize);
+                    s.device->CreateUnorderedAccessView(texture, nullptr, &view, at);
+                } else if (r.kind == ProgramRef::Kind::Image && mip < 32u && (check.written[i] & (1u << mip)) != 0u) {
+                    const State::ProgramImage& image = s.program_images[r.handle];
+                    const D3D12_UNORDERED_ACCESS_VIEW_DESC view =
+                        program_uav(b.dim, image.format, mip, program_layers(image.desc), std::max(image.desc.depth >> mip, 1u));
+                    s.device->CreateUnorderedAccessView(image.texture.Get(), nullptr, &view, at);
+                } else {
+                    const D3D12_UNORDERED_ACCESS_VIEW_DESC view = program_uav(b.dim, DXGI_FORMAT_R32_UINT, 0u, 1u, 1u);
+                    s.device->CreateUnorderedAccessView(nullptr, nullptr, &view, at);
+                }
+            }
+        }
+    }
+    list->SetComputeRootSignature(program.root.Get());
+    list->SetPipelineState(program.pipeline.Get());
+    s.descriptors->bind(list);
+    std::uint32_t constants = 0u;
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramBinding& b = layout[i];
+        const ProgramRef& r = binds.refs[i];
+        switch (b.kind) {
+        case ProgramBind::Constants: {
+            const gpu::Address at = constants < binds.constants.size() ? binds.constants[constants].at : 0u;
+            ++constants;
+            list->SetComputeRootConstantBufferView(program.place[i], at != 0u ? at : s.program_empty_read->GetGPUVirtualAddress());
+            break;
+        }
+        case ProgramBind::Buffer:
+            list->SetComputeRootShaderResourceView(program.place[i], r.kind == ProgramRef::Kind::Buffer
+                                                                         ? s.buffers[r.handle].buffer->GetGPUVirtualAddress()
+                                                                         : s.program_empty_read->GetGPUVirtualAddress());
+            break;
+        case ProgramBind::RwBuffer:
+            list->SetComputeRootUnorderedAccessView(program.place[i], r.kind == ProgramRef::Kind::Buffer
+                                                                          ? s.buffers[r.handle].buffer->GetGPUVirtualAddress()
+                                                                          : s.program_empty_write->GetGPUVirtualAddress());
+            break;
+        case ProgramBind::Texture:
+        case ProgramBind::RwTexture:
+        case ProgramBind::Sampler: break;
+        }
+    }
+    if (program.table != ~0u) {
+        list->SetComputeRootDescriptorTable(program.table, table.gpu);
+    }
+    list->Dispatch(groups_x, groups_y, groups_z);
+    // What it wrote: the next program that writes or reads it waits (a UAV barrier, or the change of use); a layer
+    // written through a 2D image is copied into its place now, ordered by the copy's own changes.
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramRef& r = binds.refs[i];
+        if (r.kind == ProgramRef::Kind::Buffer && layout[i].kind == ProgramBind::RwBuffer) {
+            s.buffers[r.handle].written = true;
+        }
+        if (layout[i].kind != ProgramBind::RwTexture || r.kind != ProgramRef::Kind::Image) {
+            continue;
+        }
+        State::ProgramImage& image = s.program_images[r.handle];
+        if (scratch_of[i] == ~0u) {
+            for (std::uint32_t mip = 0; mip < image.desc.mips; ++mip) {
+                image.written[mip] = image.written[mip] || (check.written[i] & (1u << mip)) != 0u;
+            }
+            continue;
+        }
+        State::LayerScratch& scratch = s.layer_scratch[scratch_of[i]];
+        const UINT subresource = r.mip + r.layer * image.desc.mips;
+        const D3D12_RESOURCE_STATES kept = image.states[r.mip];
+        const D3D12_RESOURCE_BARRIER to_copy[2] = {
+            transition_of(scratch.texture.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, kProgramWrite, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            transition_of(image.texture.Get(), subresource, kept, D3D12_RESOURCE_STATE_COPY_DEST)};
+        scratch.state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(kept == D3D12_RESOURCE_STATE_COPY_DEST ? 1u : 2u, to_copy);
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = image.texture.Get();
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        destination.SubresourceIndex = subresource;
+        D3D12_TEXTURE_COPY_LOCATION source{};
+        source.pResource = scratch.texture.Get();
+        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        source.SubresourceIndex = 0u;
+        list->CopyTextureRegion(&destination, 0u, 0u, 0u, &source, nullptr);
+        if (kept != D3D12_RESOURCE_STATE_COPY_DEST) {
+            const D3D12_RESOURCE_BARRIER back = transition_of(image.texture.Get(), subresource, D3D12_RESOURCE_STATE_COPY_DEST, kept);
+            list->ResourceBarrier(1u, &back);
+        }
+    }
+    return true;
+}
+
+void Backend::program_reads(std::span<const std::uint32_t> images, std::span<const std::uint32_t> buffers) {
+    if (state_ == nullptr || state_->commands == nullptr) {
+        return;
+    }
+    State& s = *state_;
+    std::vector<D3D12_RESOURCE_BARRIER>& barriers = s.program_barriers;
+    barriers.clear();
+    for (const std::uint32_t handle : images) {
+        if (handle < s.program_images.size() && s.program_images[handle].texture != nullptr) {
+            for (std::uint32_t mip = 0; mip < s.program_images[handle].desc.mips; ++mip) {
+                s.program_mip_to(handle, mip, kProgramRead, barriers);
+            }
+        }
+    }
+    if (!barriers.empty()) {
+        s.commands->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    }
+    for (const std::uint32_t buffer : buffers) {
+        buffer_for(buffer, true);
+    }
+}
+
+TextureView Backend::program_image_to_read(std::uint32_t image) {
+    if (state_ == nullptr || image >= state_->program_images.size() || state_->program_images[image].texture == nullptr) {
+        return {};
+    }
+    const std::uint32_t one[] = {image};
+    program_reads(one, {});
+    const State::ProgramImage& made = state_->program_images[image];
+    return TextureView{made.texture.Get(), static_cast<std::uint32_t>(made.format)};
+}
+
+std::uint32_t Backend::program_images_live(std::uint64_t& bytes) const noexcept {
+    bytes = 0u;
+    std::uint32_t count = 0u;
+    if (state_ != nullptr) {
+        for (const State::ProgramImage& image : state_->program_images) {
+            if (image.texture != nullptr) {
+                ++count;
+                bytes += image.bytes;
+            }
+        }
+    }
+    return count;
 }
 
 }  // namespace galaxy::render::rt

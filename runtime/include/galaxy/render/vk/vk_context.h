@@ -148,6 +148,12 @@ public:
     [[nodiscard]] VkQueue generation_present_queue() const noexcept { return generation_present_queue_; }
     [[nodiscard]] VkQueue generation_acquire_queue() const noexcept { return generation_acquire_queue_; }
     [[nodiscard]] std::uint32_t queue_family() const noexcept { return queue_family_; }
+    // The tracer's async compute queue (rt_backend.h use_async_queue): a second queue of the graphics family where it has
+    // one to spare (null otherwise: the tracer's async steps run on the graphics queue). The next graphics submission
+    // waits for `timeline` to reach `value` (before the compute and ray tracing stages that read the async work) when
+    // wait_next_submit names one.
+    [[nodiscard]] VkQueue async_queue() const noexcept { return async_queue_; }
+    void wait_next_submit(VkSemaphore timeline, std::uint64_t value) noexcept;
     // Frame sync on one timeline semaphore (completed_value reads it, wait waits on it) rather than a fence per submission.
     [[nodiscard]] bool timeline_semaphores() const noexcept { return timeline_ != VK_NULL_HANDLE; }
     // A queue of a family that only transfers (no graphics or compute), when the device has one and timeline semaphores:
@@ -372,6 +378,9 @@ private:
     VkQueue generation_present_queue_ = VK_NULL_HANDLE;
     VkQueue generation_acquire_queue_ = VK_NULL_HANDLE;
     VkQueue transfer_queue_ = VK_NULL_HANDLE;
+    VkQueue async_queue_ = VK_NULL_HANDLE;
+    VkSemaphore async_wait_ = VK_NULL_HANDLE;  // wait_next_submit's, taken by the next submit (under submit_mutex_)
+    std::uint64_t async_wait_value_ = 0u;
     std::uint32_t transfer_family_ = 0;
     VkSemaphore timeline_ = VK_NULL_HANDLE;           // the graphics queue's submissions, in turn
     VkSemaphore transfer_timeline_ = VK_NULL_HANDLE;  // the transfer queue's

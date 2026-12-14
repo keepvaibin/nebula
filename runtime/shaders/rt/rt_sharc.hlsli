@@ -6,8 +6,17 @@
 //
 // The key: the point in the world (the eye's space taken through g_world_from_eye, from the anchor near the camera),
 // in cells of s = kSharcNearCell x 2^level units, level = floor(log2(max(distance to the camera / 800, 1))), with the
-// surface's normal as one of six directions and the level: two 32-bit hashes (a uint2), so every API's 32-bit atomics
-// suffice. A slot is found by up to kSharcProbes steps from the first hash; the second tells two keys of one slot apart.
+// surface's normal as one of kSharcNormalBins octahedral bins and the level: two 32-bit hashes (a uint2), so every API's
+// 32-bit atomics suffice. A slot is found by up to kSharcProbes steps from the first hash; the second tells two keys of
+// one slot apart.
+//
+// Jittered (audit 05 S1c): every write and every lookup moves its point up to kSharcJitter of a cell along the surface
+// (in the plane its normal faces), by a random of the ray's own, before the cell is taken. A cell's edge then lands at a
+// different place on each sample, so over the frames a surface reads a blend of the cells about each point and never a
+// cell's flat block. Normal-aware: sixteen octahedral bins of the world normal (not six faces of a cube), so a slope and
+// the floor beside it, or the two sides of a thin wall, never share a cell's light. A lookup that finds no cell on its
+// level takes the next coarser level's, then the one above (kSharcFallbackLevels), never the sky's mean: a sparse place
+// reads a blurred neighbour, not a block of sky.
 //
 // A cell (uint4): x y z the summed light (fixed point, kSharcScale a unit), w bits 0-15 its samples, 16-31 the frames
 // since a sample last came (rt_sharc.hlsl resolve). The mean a cell gives is its sums over its samples; resolve holds
@@ -36,6 +45,9 @@ static const float kSharcLevelReach = 800.0f; // units: the near cells' reach fr
 static const uint kSharcLevels = 15u;
 static const uint kSharcSampleBits = 0xFFFFu;
 static const uint kSharcSamplesMost = 16384u;  // a cell's samples a frame (rt_sharc_add)
+static const float kSharcJitter = 0.5f;        // of a cell: the most a point moves along its surface before its key
+static const uint kSharcNormalBins = 16u;      // octahedral bins of the world normal, 4 x 4
+static const uint kSharcFallbackLevels = 2u;   // coarser levels a lookup tries after its own
 
 // Item word 1 bit 26: a dynamic item, which reads the cache and never writes it (the host sets it for skinned models,
 // actors and every map part whose matrix changed since the stage began; the light set's number keeps bits 8-25, bit 27
@@ -55,11 +67,30 @@ float3 rt_sharc_world_dir(float3 n) {
     return float3(dot(g_world_from_eye[0].xyz, n), dot(g_world_from_eye[1].xyz, n), dot(g_world_from_eye[2].xyz, n));
 }
 
-// One of six directions: the normal's largest axis and its sign.
+// The world normal's bin: its octahedral map (the unit square, folded below the equator) in 4 x 4 cells.
 uint rt_sharc_side(float3 n) {
-    const float3 a = abs(n);
-    const uint axis = a.x >= a.y && a.x >= a.z ? 0u : (a.y >= a.z ? 1u : 2u);
-    return axis * 2u + (n[axis] < 0.0f ? 1u : 0u);
+    const float3 a = n / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-20f);
+    float2 o = a.z >= 0.0f ? a.xy : (1.0f - abs(a.yx)) * select(a.xy >= 0.0f, float2(1.0f, 1.0f), float2(-1.0f, -1.0f));
+    o = saturate(o * 0.5f + 0.5f);
+    const uint2 bin = min(uint2(o * 4.0f), uint2(3u, 3u));
+    return bin.y * 4u + bin.x;
+}
+
+// Two directions along the surface whose world normal is `n` (Duff et al., a branchless orthonormal basis).
+void rt_sharc_tangents(float3 n, out float3 t, out float3 b) {
+    const float s = n.z >= 0.0f ? 1.0f : -1.0f;
+    const float a = -1.0f / (s + n.z);
+    const float c = n.x * n.y * a;
+    t = float3(1.0f + s * n.x * n.x * a, s * c, -s * n.x);
+    b = float3(c, s + n.y * n.y * a, -n.y);
+}
+
+// A world point moved along its surface by up to kSharcJitter of a cell of `size` (u: two randoms in [0, 1)).
+float3 rt_sharc_jittered(float3 w, float3 wn, float size, float2 u) {
+    float3 t, b;
+    rt_sharc_tangents(wn, t, b);
+    const float2 j = (u * 2.0f - 1.0f) * (kSharcJitter * size);
+    return w + t * j.x + b * j.y;
 }
 
 // Two independent 32-bit mixes (PCG's output step and a Murmur3 finaliser).
@@ -97,11 +128,14 @@ uint2 rt_sharc_key_cell(int3 cell, uint tail) {
     return uint2(max(a, 1u), max(b, 1u));
 }
 
-// The key of a point of the eye's space with its normal (facing the ray).
-uint2 rt_sharc_key(float3 eye_at, float3 eye_n) {
+// The key of a point of the eye's space with its normal (facing the ray) on its own level plus `coarser`, the point
+// jittered along its surface by `u` (two randoms in [0, 1)).
+uint2 rt_sharc_key(float3 eye_at, float3 eye_n, float2 u, uint coarser) {
     const float3 w = rt_sharc_world(eye_at);
-    const uint level = rt_sharc_level(w);
-    return rt_sharc_key_cell(int3(floor(w / rt_sharc_size(level))), rt_sharc_side(rt_sharc_world_dir(eye_n)) | (level << 3u));
+    const float3 wn = normalize(rt_sharc_world_dir(eye_n));
+    const uint level = min(rt_sharc_level(w) + coarser, kSharcLevels);
+    const float size = rt_sharc_size(level);
+    return rt_sharc_key_cell(int3(floor(rt_sharc_jittered(w, wn, size, u) / size)), rt_sharc_side(wn) | (level << 4u));
 }
 
 uint rt_sharc_slot(uint2 key, uint probe) {
@@ -147,10 +181,10 @@ bool rt_sharc_take(uint2 key, out uint slot) {
     return false;
 }
 
-// A sample of the indirect light at a static surface.
-void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light) {
+// A sample of the indirect light at a static surface, into the cell its jittered point falls in.
+void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, inout uint seed) {
     uint slot;
-    if (!rt_sharc_take(rt_sharc_key(eye_at, eye_n), slot)) {
+    if (!rt_sharc_take(rt_sharc_key(eye_at, eye_n, rt_random2(seed), 0u), slot)) {
         return;
     }
     const uint3 fixed_ = uint3(rt_radiance(light, kSharcLightMost) * kSharcScale + 0.5f);  // a NaN's uint is any value
@@ -172,9 +206,9 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light) {
     }
 }
 
-bool rt_sharc_find(float3 eye_at, float3 eye_n, out float3 light) {
+// A cell's mean light by its key, where the cache holds it with a sample.
+bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
-    const uint2 key = rt_sharc_key(eye_at, eye_n);
     for (uint p = 0u; p < kSharcProbes; ++p) {
         const uint at = rt_sharc_slot(key, p);
         const uint2 held = g_sharc_hash_rw.Load2(at * 8u);
@@ -187,26 +221,7 @@ bool rt_sharc_find(float3 eye_at, float3 eye_n, out float3 light) {
     return false;
 }
 #else
-// The cell's mean light at a point, where the cache holds one (read only).
-bool rt_sharc_find(float3 eye_at, float3 eye_n, out float3 light) {
-    light = float3(0.0f, 0.0f, 0.0f);
-    if (!rt_sharc_on()) {
-        return false;
-    }
-    const uint2 key = rt_sharc_key(eye_at, eye_n);
-    for (uint p = 0u; p < kSharcProbes; ++p) {
-        const uint at = rt_sharc_slot(key, p);
-        const uint2 held = g_sharc_hash_read.Load2(at * 8u);
-        if (held.x == key.x && held.y == key.y) {
-            const uint4 cell = g_sharc_data_read.Load4(at * 16u);
-            light = rt_sharc_mean(cell);
-            return (cell.w & kSharcSampleBits) != 0u;
-        }
-    }
-    return false;
-}
-
-// A cell's mean light by its key, where the cache holds it (read only).
+// A cell's mean light by its key, where the cache holds it with a sample (read only).
 bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
     for (uint p = 0u; p < kSharcProbes; ++p) {
@@ -220,13 +235,36 @@ bool rt_sharc_find_key(uint2 key, out float3 light) {
     }
     return false;
 }
+#endif
+
+// The cache's light at a point: the cell its jittered point falls in on its own level, else the next coarser level's,
+// then the one above (kSharcFallbackLevels); false only when none holds a sample (the caller's own light then, never a
+// block of the sky's mean where one cell is missing). One jitter for every level: the coarser cell is the one about the
+// same moved point.
+bool rt_sharc_find(float3 eye_at, float3 eye_n, inout uint seed, out float3 light) {
+    light = float3(0.0f, 0.0f, 0.0f);
+#if !defined(NEBULA_RT_SHARC_WRITE)
+    if (!rt_sharc_on()) {
+        return false;
+    }
+#endif
+    const float2 u = rt_random2(seed);
+    [loop] for (uint coarser = 0u; coarser <= kSharcFallbackLevels; ++coarser) {
+        if (rt_sharc_find_key(rt_sharc_key(eye_at, eye_n, u, coarser), light)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#if !defined(NEBULA_RT_SHARC_WRITE)
 
 // The cache's light about a point on one level: the eight cells about it, each by its trilinear weight (the point's
 // place between their middles), those it holds alone; `weight` the share they hold (0..1), the rest left to the caller.
 float3 rt_sharc_smooth_level(float3 w, uint level, uint side, out float weight) {
     float3 light = float3(0.0f, 0.0f, 0.0f);
     weight = 0.0f;
-    const uint tail = side | (level << 3u);
+    const uint tail = side | (level << 4u);
     const float3 g = w / rt_sharc_size(level);
     const float3 low = floor(g - 0.5f);
     const float3 f = g - 0.5f - low;
@@ -259,10 +297,17 @@ float3 rt_sharc_find_smooth(float3 eye_at, float3 eye_n, float3 fallback) {
     const uint side = rt_sharc_side(rt_sharc_world_dir(eye_n));
     float fine_weight;
     const float3 fine = rt_sharc_smooth_level(w, level, side, fine_weight);
+    // What the fine level does not hold the next coarser level's, what that does not hold the level above's
+    // (kSharcFallbackLevels), and only what none holds `fallback`.
     float3 coarse = fallback;
     if (fine_weight < 0.9999f && level < kSharcLevels) {
-        float coarse_weight;
-        coarse = rt_sharc_smooth_level(w, level + 1u, side, coarse_weight) + fallback * saturate(1.0f - coarse_weight);
+        float coarse_weight, coarsest_weight = 0.0f;
+        float3 coarsest = fallback;
+        const float3 c1 = rt_sharc_smooth_level(w, level + 1u, side, coarse_weight);
+        if (coarse_weight < 0.9999f && level + 1u < kSharcLevels) {
+            coarsest = rt_sharc_smooth_level(w, level + 2u, side, coarsest_weight) + fallback * saturate(1.0f - coarsest_weight);
+        }
+        coarse = c1 + coarsest * saturate(1.0f - coarse_weight);
     }
     return fine + coarse * saturate(1.0f - fine_weight);
 }

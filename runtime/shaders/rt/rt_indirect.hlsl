@@ -275,7 +275,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 float3 seen;
                 if (mode == kModeHigh && (g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_out_before, h, seen)) {
                     o = seen;
-                } else if (rt_sharc_find(h.at, h.ns, seen)) {
+                } else if (rt_sharc_find(h.at, h.ns, seed, seen)) {
                     o = seen;
                 }
                 // The lamps on a hit the screen shows, as the screen has them, else the grid's.

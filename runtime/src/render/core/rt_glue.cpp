@@ -1165,6 +1165,11 @@ void RenderCore::rt_start() {
         std::fprintf(stderr, "[rt] the device did not start the tracer: ray tracing is off\n");
         return;
     }
+    // The renderer's async compute queue where the back end takes one (Vulkan: a second queue of the graphics family).
+    std::uint32_t async_family = 0u;
+    if (void* const async_queue = renderer_.rt_async_queue(async_family); async_queue != nullptr) {
+        rt_->backend().use_async_queue(async_queue, async_family);
+    }
     // Meshes placed before it started want their structures too, in the form the config draws: the first frame starts the
     // tracer (rt_follow_setting) before it reads the setting into curved_refine_ (begin_walk_frame), so by the member every
     // mesh placed at boot was wanted plain and wanted again curved a frame later (RTAAA-044; rt_geometry.cpp keeps the last).
@@ -1451,6 +1456,37 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 in.landing_cue = cue_mode != RenderConfig::kRtLandingShadowOff &&
                                  !(cue_mode == RenderConfig::kRtLandingShadowAirborne && rt_->frame_on_ground);
             }
+        }
+        // The stage's water (rt_walk.h RtFrameInput::water, rt_water_scene.h): the world's view, Mario's feet (the ripple
+        // grids' centre, the caustics' focus), the traced sun turned into the world, the display's clock, the game's step.
+        // Not in the references: their many samples of one frame would step the simulation each time.
+        in.water = !in.reference && !in.paths;
+        in.graphics_queue = commands.queue;
+        if (in.water) {
+            rt::RtWaterView& w = in.water_view;
+            const core::ViewProjection& projection = walk_view_projections_[pass.scene_view];
+            w.world_to_clip = rt::rt_water_clip(projection.matrix, std::span<const float, 12>(view_now));
+            w.eye = {world_from_eye[3], world_from_eye[7], world_from_eye[11]};
+            w.viewport_height = static_cast<float>(height);
+            w.fov_y = projection.fov_y > 0.0f ? projection.fov_y : 1.0f;
+            w.near_plane = projection.near_z > 0.0f ? projection.near_z : 10.0f;
+            w.focus = rt_->frame_cue_on ? water::Vec3{rt_->frame_cue[0][0], rt_->frame_cue[0][1], rt_->frame_cue[0][2]} : w.eye;
+            if (rt_->sun_traced) {
+                const water::Vec3 toward{
+                    world_from_eye[0] * in.sun[0] + world_from_eye[1] * in.sun[1] + world_from_eye[2] * in.sun[2],
+                    world_from_eye[4] * in.sun[0] + world_from_eye[5] * in.sun[1] + world_from_eye[6] * in.sun[2],
+                    world_from_eye[8] * in.sun[0] + world_from_eye[9] * in.sun[1] + world_from_eye[10] * in.sun[2]};
+                if (water::length(toward) > 1e-6f) {
+                    w.sun = water::normalize(toward);
+                }
+            }
+            w.time = std::chrono::duration<double>(clock_now.time_since_epoch()).count();
+            w.frame_dt = rt_->frame_interval > 0.0f ? rt_->frame_interval : 1.0 / 60.0;
+            w.game_step = list.game_frame != rt_->water_game_frame;
+            w.game_step_index = list.game_frame;
+            rt_->water_game_frame = list.game_frame;
+            w.frame = frame_index_;
+            w.fence_value = frame_index_ + 1u;
         }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
         // exposure, binned to the picture's tiles and linked to the frame before's.
@@ -1843,6 +1879,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         report = rt_->frame(in);
         if (vis_read) {
             renderer_.rt_vis_end();
+        }
+        // The async queue's work this frame waited for by the frame's submission (Vulkan; Direct3D 12 waited on the queue).
+        std::uint64_t async_value = 0u;
+        if (void* const async = rt_->backend().async_semaphore(async_value); async != nullptr && async_value != 0u) {
+            renderer_.rt_wait_async(async, async_value);
         }
         // The clear layer's draws the raster leaves out from here, those whose colour the tracer gave, where the renderer
         // can draw that colour over the scene (not into a multisampled target).
@@ -5031,6 +5072,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
             rt_->frame_player_placed += player(item) ? 1u : 0u;
             rt_->frame_looks += look.known ? 1u : 0u;
+            // The game's own mirror view: a draw under the mirror camera's matrices (the inverted Mario the console laid
+            // under Freezeflame's ice) or of its mirror objects. The traced ice reflects the real model; the copy is placed
+            // (every index kept) and met by no ray (rt::kPlacedMirrorView).
+            const std::uint32_t item_camera = item.block < walk_.now->block_camera.size() ? walk_.now->block_camera[item.block] : NEBULA_NONE32;
+            const bool mirror_view =
+                (item_camera < list.camera_count && list.cameras[item_camera].role == NEBULA_CAMERA_MIRROR) ||
+                (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT == NEBULA_CATEGORY_MIRROR_MAP_OBJ;
             if (skinned) {
                 core::RtSkinIn skin;
                 const std::uint32_t draw = rt_->frame_skin_draws[item.mesh]++;
@@ -5054,11 +5102,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
+                skin.mirror_view = mirror_view;
                 rt_->frame_skins.push_back(skin);
                 count_set(i, item, material.look);
                 continue;
             }
             core::RtInstanceIn instance;
+            instance.mirror_view = mirror_view;
             instance.rows_at = row * 16u;
             if (plain_beside) {
                 rt_->want(mesh_key, form);  // built once, the first frame an item asks it
