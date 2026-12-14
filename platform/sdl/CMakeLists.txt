@@ -337,7 +337,8 @@ target_compile_features(galaxy_water PUBLIC cxx_std_20)
 target_link_libraries(galaxy_render_vk PRIVATE galaxy_pbr galaxy_water)
 # What the host hands the renderer on every SDL system (host_main.cpp): the pak's surfaces and suns at start
 # (set_rt_surfaces, core/rt_records.cpp) and each stage's water pak as the game names the stage (set_rt_pak_reader and
-# note_rt_fluid_stage, rt/rt_fluid_stage.cpp, which reads FluidMobile.nfld on the mobile tier).
+# note_rt_fluid_stage, rt/rt_fluid_stage.cpp: the desktop tier's Fluid.nfld, for the tracer). On Android both are no-ops
+# (rt/rt_fluid_stage.h: no tracer there), so nothing reads a stage's FluidMobile.nfld yet.
 target_sources(galaxy_render_vk PRIVATE ${rt}/render/core/rt_records.cpp ${rt}/render/rt/rt_fluid_stage.cpp)
 # Linux: the tracer, as the Windows Vulkan renderer has it (runtime/src/render/rt/rt_sources.cmake's galaxy_rt_common, the
 # Vulkan back end and galaxy_rt_walk; platform/linux/check_sdl_sources.py holds this list to that one). NEBULA_RT_HOST makes
