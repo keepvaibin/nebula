@@ -21,6 +21,8 @@
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/TriggerChecker.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/Screen/ScreenLens.hpp"
 
 namespace {
     NEW_NERVE(LensFlareModelNrvKill, LensFlareModel, Kill);
@@ -147,6 +149,18 @@ void LensFlareModel::calcAndSetBaseMtx() {
     MR::makeMtxTR(mtx, 0.5f * MR::getScreenWidth() + scale * mPosition.x, -0.5f * lines + scale * mPosition.y, mPosition.z, mRotation.x,
                   mRotation.y, mRotation.z);
     MR::setBaseTRMtx(this, mtx);
+}
+
+// The enhanced and traced pictures flare from the sun by the depth (hdr_core.hlsli): the models are not entered into the
+// list, and their strength as shown is the flare's share.
+void LensFlareModel::calcViewAndEntry() {
+    if (!ScreenLens::lensFlareCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+        if (!MR::isDead(this) && !MR::isHiddenModel(this)) {
+            ScreenLens::flare(ScreenLens::record(), mFlareStrength * mFadeLevel);
+        }
+        return;
+    }
+    LiveActor::calcViewAndEntry();
 }
 
 void LensFlareModel::notifyInArea() {
@@ -342,7 +356,7 @@ bool LensFlareDirector::isFlareShown() const {
 // The share of the object's samples nothing drawn stands in front of, read from the scene's depth into the sight target
 // of this frame and eased from the other's (flare_sight.hlsl).
 void LensFlareDirector::drawSight() const {
-    if (mSightObj < 0 || !isFlareShown()) {
+    if (mSightObj < 0 || !isFlareShown() || !ScreenLens::lensFlareCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
         return;
     }
 
@@ -390,7 +404,7 @@ void LensFlareDirector::drawSight() const {
 
 // The frame before the flare's models are drawn.
 bool LensFlareDirector::beginFlareDraw() const {
-    if (!isFlareShown()) {
+    if (!isFlareShown() || !ScreenLens::lensFlareCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
         return false;
     }
 

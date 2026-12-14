@@ -28,6 +28,14 @@
 #include "galaxy/render/pbr/display_transform.h"
 #include "galaxy/render/pbr/surface_closure.h"
 #include "galaxy/render/pbr/surface_record.h"
+#include "galaxy/render/pbr/shader_words.h"
+
+namespace galaxy::pbr::bubble {
+#include "../../../shaders/pbr/bubble_film.hlsli"
+}  // namespace galaxy::pbr::bubble
+namespace galaxy::pbr::fur {
+#include "../../../shaders/rt/rt_fur.hlsli"
+}  // namespace galaxy::pbr::fur
 
 using namespace galaxy::pbr;
 using namespace pbr_tests;
@@ -443,6 +451,152 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
            "a strand's light is Kajiya-Kay's: the sine to the light, the highlight's cone");
 }
 
+// The traced picture's fur (shaders/rt/rt_fur.hlsli, W4b): the strands' cover of the eye's view by Beer and Lambert, from
+// their tips' share straight above to whole at the silhouette; the sun's share as strands and skin take it, never past
+// one, the skin's own n.l where the eye sees skin, the fuzz at a grazing view lit past what the skin alone takes, and the
+// dark side keeping a little; the highlight's lobe normalised over every direction, at its peak where the half vector
+// is square to the strands (a backlit rim) and none along them. And rt_apply.hlsl lights a furred skin through it.
+void the_fur(const std::string& folder) {
+    namespace u = galaxy::pbr::fur;
+    using galaxy::pbr::float3;
+    const float straight = u::rt_fur_cover(1.0f), edge = u::rt_fur_cover(0.02f);
+    bool rises = true;
+    float last = straight;
+    for (int n = 1; n <= 1000; ++n) {
+        const float c = u::rt_fur_cover(1.0f - 0.98f * static_cast<float>(n) / 1000.0f);
+        rises = rises && c >= last - 1e-7f;
+        last = c;
+    }
+    expect(std::fabs(straight - u::kFurTips) < 1e-6f && edge > 0.99f && rises, "fur: the strands' cover, their tips' share straight above to whole at the edge");
+    float most = 0.0f;
+    for (int a = 0; a <= 200; ++a) {
+        for (int b = 1; b <= 100; ++b) {
+            most = std::max(most, u::rt_fur_facing(-1.0f + 2.0f * static_cast<float>(a) / 200.0f, static_cast<float>(b) / 100.0f));
+        }
+    }
+    expect(most <= 1.0f, "fur: the sun's share never past one: " + std::to_string(most));
+    const float head_on = u::rt_fur_facing(1.0f, 1.0f), grazing = u::rt_fur_facing(0.1f, 0.05f), dark = u::rt_fur_facing(-0.5f, 1.0f);
+    expect(std::fabs(head_on - (1.0f - u::kFurTips)) < 1e-5f, "fur: straight above, the skin between the tips takes the sun by its n.l: " + std::to_string(head_on));
+    expect(grazing > 4.0f * 0.1f, "fur: at a grazing view the strands take a grazing sun past the skin: " + std::to_string(grazing));
+    expect(dark > 0.0f && dark < 0.1f, "fur: the strands on the dark side keep a little: " + std::to_string(dark));
+    // The lobe over every direction of H: sin(T, H)^48 integrated over the sphere.
+    double area = 0.0;
+    const int rings = 20000;
+    for (int k = 0; k < rings; ++k) {
+        const double theta = (static_cast<double>(k) + 0.5) * 3.14159265358979 / rings;
+        area += std::pow(std::sin(theta), static_cast<double>(u::kFurShine)) * std::sin(theta) * (3.14159265358979 / rings) * 2.0 * 3.14159265358979;
+    }
+    expect(std::fabs(area - u::kFurLobeArea) < 1e-3, "fur: the highlight's lobe normalised over every direction: " + std::to_string(area));
+    const float3 n{0.0f, 0.0f, 1.0f};
+    const float rim = u::rt_fur_shine(n, float3(0.995f, 0.0f, -0.0999f), float3(0.995f, 0.0f, 0.0999f));  // H square to the strands
+    const float along = u::rt_fur_shine(n, n, n);
+    expect(rim > 0.005f && along == 0.0f, "fur: the highlight where the half vector is square to the strands, none along them: " + std::to_string(rim) + ", " + std::to_string(along));
+    std::ifstream in(folder + "/../../../shaders/rt/rt_apply.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    expect(text.find("#include \"rt_fur.hlsli\"") != std::string::npos && text.find("& kLookFur) != 0u") != std::string::npos &&
+              text.find("furred ? rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, g_sun.xyz, eye_way)") != std::string::npos,
+          "fur: rt_apply.hlsl lights a furred skin as strands");
+    std::printf("fur: cover %.3f straight above, %.4f at the edge; the sun's share %.3f head on, %.3f grazing, %.3f on the dark side; the lobe %.5f of %.4f; a backlit rim's highlight %.4f\n",
+                straight, edge, head_on, grazing, dark, area, u::kFurLobeArea, rim);
+}
+
+// The drawn bubble's film in the enhanced look (materials/big_bubble.hlsl through shaders/pbr/bubble_film.hlsli, W4b):
+// Airy's sum is the sum of every reflection between the film's two faces; a face is Fresnel's; the film's mean is the
+// slab's 2R / (1 + R); its colours swing through the bands with its thickness, thinner over the top; the blend never
+// lets through more of a colour than the film does. The original look's colour is the code it shipped with.
+void the_bubble_film(const std::string& folder) {
+    namespace b = galaxy::pbr::bubble;
+    // Every reflection between the faces, summed as waves: r into the film, then each way out through the near face
+    // after 1, 2, 3... crossings (t t' = 1 - R, r' = -r), each a phase delta behind the one before.
+    double worst_series = 0.0;
+    for (const double face : {0.02, 0.2, 0.6}) {
+        for (int k = 0; k < 64; ++k) {
+            const double delta = 2.0 * 3.141592653589793 * k / 64.0;
+            const double r = -std::sqrt(face);
+            double re = r, im = 0.0;
+            double wre = (1.0 - face) * -r, wim = 0.0;  // t t' r' e^{i delta}, then times (r'^2 e^{i delta}) each bounce
+            for (int n = 0; n < 400; ++n) {
+                const double c = std::cos(delta), s = std::sin(delta);
+                const double nre = wre * c - wim * s, nim = wre * s + wim * c;
+                re += nre;
+                im += nim;
+                wre = nre * face;
+                wim = nim * face;
+            }
+            const double sum = re * re + im * im;
+            const float swing = static_cast<float>(4.0 * std::sin(0.5 * delta) * std::sin(0.5 * delta));
+            const float airy = b::bubble_airy(static_cast<float>(face), galaxy::pbr::float3(swing, swing, swing)).x;
+            worst_series = std::max(worst_series, std::fabs(sum - airy));
+        }
+    }
+    expect(worst_series < 2e-4, "the film's reflectance is the sum of every reflection between its faces");
+    // Its mean over a whole swing is the slab's (no film absorbs).
+    double worst_mean = 0.0;
+    for (const float face : {0.02f, 0.1f, 0.5f}) {
+        double mean = 0.0;
+        for (int k = 0; k < 4096; ++k) {
+            const double delta = 2.0 * 3.141592653589793 * (k + 0.5) / 4096.0;
+            const float swing = static_cast<float>(4.0 * std::sin(0.5 * delta) * std::sin(0.5 * delta));
+            mean += b::bubble_airy(face, galaxy::pbr::float3(swing, swing, swing)).y / 4096.0;
+        }
+        worst_mean = std::max(worst_mean, std::fabs(mean - 2.0 * face / (1.0 + face)));
+    }
+    expect(worst_mean < 1e-4, "the film's mean reflectance is the slab's, 2R / (1 + R)");
+    // A face is Fresnel's: water's at the normal, all of it at grazing, rising toward the rim.
+    const float n = b::kBubbleIor;
+    bool rising = true;
+    float before = b::bubble_face(1.0f);
+    for (int k = 99; k >= 0; --k) {
+        const float now = b::bubble_face(static_cast<float>(k) / 100.0f);
+        rising = rising && now >= before - 1e-6f;
+        before = now;
+    }
+    expect(std::fabs(b::bubble_face(1.0f) - (n - 1.0f) * (n - 1.0f) / ((n + 1.0f) * (n + 1.0f))) < 1e-6f && std::fabs(b::bubble_face(0.0f) - 1.0f) < 1e-6f && rising,
+           "a face reflects by Fresnel's equations: 2% face-on, rising to all of it at the rim");
+    // The bands: face-on, through the film's thicknesses, each colour's turn to lead, and strongly coloured.
+    int leads = 0, lead_before = -1;
+    float most_chroma = 0.0f;
+    for (float d = b::kBubbleLeastNm; d <= b::kBubbleMostNm; d += 2.0f) {
+        const galaxy::pbr::float3 f = b::bubble_airy(b::bubble_face(1.0f), b::bubble_swing(1.0f, d));
+        const float top = std::max(f.x, std::max(f.y, f.z)), low = std::min(f.x, std::min(f.y, f.z));
+        const int lead = f.x == top ? 0 : f.y == top ? 1 : 2;
+        leads += lead != lead_before ? 1 : 0;
+        lead_before = lead;
+        most_chroma = std::max(most_chroma, top > 0.0f ? (top - low) / top : 0.0f);
+    }
+    // The same through the film as the bubble wears it (bubble_film: the swirl and the drain).
+    float film_chroma = 0.0f;
+    for (int k = 0; k < 400; ++k) {
+        const galaxy::pbr::float3 p(static_cast<float>(k % 20) * 37.0f, static_cast<float>(k / 20) * 41.0f, 13.0f);
+        const galaxy::pbr::float3 f = b::bubble_film(p, 0.9f, 0.0f, 0.0f);
+        const float top = std::max(f.x, std::max(f.y, f.z)), low = std::min(f.x, std::min(f.y, f.z));
+        film_chroma = std::max(film_chroma, top > 0.0f ? (top - low) / top : 0.0f);
+    }
+    expect(leads >= 4 && most_chroma > 0.8f && film_chroma > 0.8f, "the film's colours swing through its bands with its thickness");
+    expect(b::bubble_thickness(0.0f, 1.0f) == b::kBubbleFilmNm - b::kBubbleDrainNm && b::bubble_thickness(0.0f, -1.0f) == b::kBubbleFilmNm + b::kBubbleDrainNm &&
+               b::bubble_thickness(9.0f, 0.0f) == b::kBubbleMostNm && b::bubble_thickness(-9.0f, 0.0f) == b::kBubbleLeastNm,
+           "the film thinner over the top, held to its thicknesses");
+    // The blend: one share for every colour, the largest the film sends back; what it lays over is the film's light.
+    const galaxy::pbr::float3 film(0.05f, 0.11f, 0.02f), light(0.7f, 1.4f, 3.0f);
+    const galaxy::pbr::float4 over = b::bubble_over(film, light);
+    expect(std::fabs(over.w - 0.11f) < 1e-6f && std::fabs(over.x * over.w - 0.035f) < 1e-6f && std::fabs(over.y * over.w - 0.154f) < 1e-6f &&
+               std::fabs(over.z * over.w - 0.06f) < 1e-6f && b::bubble_over(galaxy::pbr::float3(0.0f, 0.0f, 0.0f), light).w == 0.0f,
+           "the bubble's blend: the film's light over the scene, no colour let through past the film's share");
+    // The material: the enhanced look's film behind the view's flag, the original look's colour as it shipped.
+    std::ifstream in(folder + "/../materials/big_bubble.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
+    const std::string enhanced = code_of(text, "float4 bubble_enhanced(NativeVaryings i, float env) {");
+    const std::string original = code_of(text, "    float3 c = saturate(rainbow.rgb");
+    expect(pixel.find("[branch]if((view_flags&2u)!=0u){returnbubble_enhanced(i,env);}float3c=saturate(rainbow.rgb") != std::string::npos,
+           "the enhanced look draws the bubble's film, the original its painted rainbow");
+    expect(enhanced.find("constfloat3film=bubble_film(place,c,dot(n,up_eye),0.0);") != std::string::npos && enhanced.find("bubble_over(film,light)") != std::string::npos,
+           "the enhanced bubble is the film's light over the scene");
+    expect(fnv1a(original) == 0x2a8066b46c0616a0ull, "the original look's bubble colour is the code it shipped with");
+    printf("bubble: Airy's sum against every reflection %.2e off; the mean against the slab's %.2e; %d leads across the bands, chroma %.2f (worn %.2f)\n",
+           worst_series, worst_mean, leads, most_chroma, film_chroma);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -461,5 +615,7 @@ int main(int argc, char** argv) {
     the_last_steps();
     the_sites_reach_hdr(folder);
     the_fur_is_lit_as_strands(folder);
+    the_bubble_film(folder);
+    the_fur(folder);
     return result();
 }

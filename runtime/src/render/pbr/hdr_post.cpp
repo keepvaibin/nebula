@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
 #include <utility>
 
 namespace galaxy::pbr {
@@ -11,7 +12,182 @@ namespace {
 
 std::uint32_t over(std::uint32_t pixels, std::uint32_t group) { return (pixels + group - 1) / group; }
 
+// As a linear, clamped sampler reads a picture at `uv`.
+float3 sample(const BloomPicture& p, float u, float v) {
+    const float x = u * static_cast<float>(p.width) - 0.5f, y = v * static_cast<float>(p.height) - 0.5f;
+    const float fx = std::floor(x), fy = std::floor(y);
+    const float ax = x - fx, ay = y - fy;
+    const auto at = [&](float px, float py) {
+        const int ix = std::clamp(static_cast<int>(px), 0, p.width - 1), iy = std::clamp(static_cast<int>(py), 0, p.height - 1);
+        const float3 c = p.at(ix, iy);
+        const bool whole = std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z);
+        return whole ? max(c, float3()) : float3();
+    };
+    return lerp(lerp(at(fx, fy), at(fx + 1.0f, fy), ax), lerp(at(fx, fy + 1.0f), at(fx + 1.0f, fy + 1.0f), ax), ay);
+}
+
+// The lens's reads of the scene's depth, as hdr_lens.hlsl away_at.
+struct LensDepth {
+    std::span<const float> depth;
+    const PostFrame& f;
+    const PostLens& l;
+    float away(float u, float v) const {
+        const float hu = saturate(u), hv = saturate(v);
+        const uint x = std::min(static_cast<uint>(hu * static_cast<float>(f.scene_size.x)), f.scene_size.x - 1);
+        const uint y = std::min(static_cast<uint>(hv * static_cast<float>(f.scene_size.y)), f.scene_size.y - 1);
+        return lens_away(l, depth[std::size_t{y} * f.scene_size.x + x]);
+    }
+};
+
 }  // namespace
+
+void post_lens_of(const NebulaScreenLens& r, float clock, PostChoices& c) {
+    const auto held = [](float v, float least, float most) { return std::isfinite(v) ? std::clamp(v, least, most) : least; };
+    PostLens& l = c.lens;
+    l = PostLens{};
+    l.clock = std::isfinite(clock) ? clock : 0.0f;
+    l.focus_most = held(r.focus_most, 0.0f, 0.05f);
+    l.focus_near = held(r.focus_near, 1e-3f, 1e9f);
+    l.focus_far = held(r.focus_far, 0.0f, 1e9f);
+    l.sweep_centre = {held(r.sweep_centre[0], -1.0f, 1.0f), held(r.sweep_centre[1], -1.0f, 1.0f)};
+    l.sweep_length = held(r.sweep_length, 0.0f, 0.9f);
+    l.sweep_keep = held(r.sweep_keep, 0.0f, 0.98f);
+    l.sweep_beyond = held(r.sweep_beyond, 0.0f, 1e9f);
+    l.haze_strength = held(r.haze_strength, 0.0f, 0.05f);
+    l.haze_near = held(r.haze_near, 0.0f, 1e9f);
+    l.frost = held(r.frost, 0.0f, 1.0f);
+    const float3 tint{held(r.grade_tint[0], 0.0f, 1e3f), held(r.grade_tint[1], 0.0f, 1e3f), held(r.grade_tint[2], 0.0f, 1e3f)};
+    const float grey = pbr_luminance(tint);
+    l.grade_tint = grey > 1e-6f ? tint / grey : float3(1.0f, 1.0f, 1.0f);
+    l.grade_share = grey > 1e-6f ? held(r.grade_share, 0.0f, 1.0f) : 0.0f;
+    const float edge = held(r.field_edge[3], 0.0f, 1.0f);
+    l.field_glow = pbr_srgb_decode({held(r.field_edge[0], 0.0f, 1.0f), held(r.field_edge[1], 0.0f, 1.0f), held(r.field_edge[2], 0.0f, 1.0f)}) * edge;
+    l.field_width = held(r.field_width, 0.0f, 0.2f);
+    l.field_inside = r.field_inside != 0 ? 1u : 0u;
+    for (uint n = 0; n < std::min<uint>(r.field_count, kLensShapes); ++n) {
+        const NebulaLensShape& from = r.field_shapes[n];
+        if (from.kind < kLensSphere || from.kind > kLensConeDown || !(from.least_scale > 0.0f)) {
+            continue;  // a volume the game's own test takes as nothing
+        }
+        LensShape& s = l.shapes[l.field_count++];
+        for (int row = 0; row < 3; ++row) {
+            s.rows[row] = {from.rows[row][0], from.rows[row][1], from.rows[row][2], from.rows[row][3]};
+        }
+        s.size = {from.radius, from.height, from.least_scale, static_cast<float>(from.kind)};
+    }
+    // The beams: each face standing in one takes the game's colour (decoded) by its alpha; its air across its mean width
+    // sends kLensBeamAir of that.
+    for (uint n = 0; n < std::min<uint>(r.beam_count, kLensBeams); ++n) {
+        const NebulaLensBeam& from = r.beams[n];
+        const float sides = from.radius_from + from.radius_to;
+        if (!(from.height > 0.0f) || !(from.least_scale > 0.0f) || !(sides > 0.0f) || !(from.radius_from >= 0.0f) || !(from.radius_to >= 0.0f) ||
+            !std::isfinite(sides + from.height + from.least_scale)) {
+            continue;
+        }
+        LensBeam& b = l.beams[l.beam_count++];
+        for (int row = 0; row < 3; ++row) {
+            b.rows[row] = {from.rows[row][0], from.rows[row][1], from.rows[row][2], from.rows[row][3]};
+        }
+        b.size = {from.radius_from, from.radius_to, from.height, from.least_scale};
+        const float3 colour = pbr_srgb_decode({held(from.colour[0], 0.0f, 1.0f), held(from.colour[1], 0.0f, 1.0f), held(from.colour[2], 0.0f, 1.0f)}) *
+                              held(from.colour[3], 0.0f, 1.0f);
+        b.light = {colour.x, colour.y, colour.z, kLensBeamAir};
+    }
+    c.flare *= held(r.flare, 0.0f, 1.0f);
+}
+
+std::vector<const char*> lens_entries(const PostLens& l) {
+    std::vector<const char*> out;
+    if (l.field_count > 0 || l.beam_count > 0) {
+        out.push_back("field");
+    }
+    if (l.haze_strength > 0.0f || l.frost > 0.0f) {
+        out.push_back("haze");
+    }
+    if (l.focus_most > 0.0f) {
+        out.push_back("focus");
+    }
+    if (l.sweep_length > 0.0f || l.grade_share > 0.0f) {
+        out.push_back("sweep");
+    }
+    return out;
+}
+
+BloomPicture post_lens(const BloomPicture& light, std::span<const float> depth, const PostFrame& f, const PostLens& l) {
+    BloomPicture from = light;
+    const LensDepth d{depth, f, l};
+    const float w = static_cast<float>(light.width), h = static_cast<float>(light.height);
+    for (const char* entry : lens_entries(l)) {
+        const std::string_view e = entry;
+        BloomPicture to(light.width, light.height);
+        // As hdr_lens.hlsl halve.
+        BloomPicture half;
+        if (e == "focus") {
+            half = BloomPicture(std::max(light.width / 2, 1), std::max(light.height / 2, 1));
+            for (int y = 0; y < half.height; ++y) {
+                for (int x = 0; x < half.width; ++x) {
+                    float3 sum;
+                    for (int n = 0; n < 4; ++n) {
+                        const float3 c = from.at(std::min(x * 2 + (n & 1), light.width - 1), std::min(y * 2 + (n >> 1), light.height - 1));
+                        sum = sum + ((std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z)) ? max(c, float3()) : float3());
+                    }
+                    half.at(x, y) = sum * 0.25f;
+                }
+            }
+        }
+        for (int y = 0; y < light.height; ++y) {
+            for (int x = 0; x < light.width; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / w, v = (static_cast<float>(y) + 0.5f) / h;
+                const float3 own = sample(from, u, v);
+                float3& out = to.at(x, y);
+                if (e == "field") {
+                    const float z = d.away(u, v);
+                    out = lens_lit(f, l, max(from.at(x, y), float3()), lens_place(f, float2(u, v), z), z);
+                } else if (e == "haze") {
+                    const float2 off = lens_haze_offset(f, l, float2(u, v), d.away(u, v));
+                    const float mu = u + off.x, mv = v + off.y;
+                    const bool behind = lens_haze_depth(l, d.away(mu, mv)) > 0.0f || lens_frost_edge(f, l, float2(u, v)) > 0.0f;
+                    out = lens_frost(f, l, behind ? sample(from, mu, mv) : own, float2(u, v));
+                } else if (e == "focus") {
+                    const float z = d.away(u, v);
+                    const float mine = lens_circle(l, z) * h, most = l.focus_most * h;
+                    const float3 kept = max(from.at(x, y), float3());
+                    if (lens_focus_mix(mine) <= 0.0f) {
+                        out = kept;
+                        continue;
+                    }
+                    float weight = lens_own_weight(mine);
+                    float3 sum = sample(half, u, v) * weight;
+                    for (uint n = 0; n < kLensDisc; ++n) {
+                        const float2 at = lens_disc(n) * most;
+                        const float su = u + at.x / w, sv = v + at.y / h;
+                        const float zs = d.away(su, sv);
+                        const float sw = lens_disc_weight(std::sqrt(at.x * at.x + at.y * at.y), lens_circle(l, zs) * h, mine, zs > z);
+                        sum = sum + sample(half, su, sv) * sw;
+                        weight += sw;
+                    }
+                    out = lerp(kept, sum / std::max(weight, 1e-6f), lens_focus_mix(mine));
+                } else {
+                    float3 c = own;
+                    if (l.sweep_length > 0.0f) {
+                        float3 sum;
+                        float weight = 0.0f;
+                        for (uint n = 0; n < kLensSweep; ++n) {
+                            const float sw = lens_sweep_weight(l, n);
+                            const float2 at = lens_sweep_place(l, float2(u, v), n);
+                            sum = sum + sample(from, at.x, at.y) * sw;
+                            weight += sw;
+                        }
+                        c = lerp(own, sum / std::max(weight, 1e-6f), lens_sweep_depth(l, d.away(u, v)));
+                    }
+                    out = lens_grade(l, c);
+                }
+            }
+        }
+        from = std::move(to);
+    }
+    return from;
+}
 
 PostFrame post_frame(const PostView& v, const StageLight& light, float exposure_low, float exposure_high, const Display& display, const PostChoices& c) {
     const StageLight::Sun& sun = light.sun();
@@ -42,11 +218,26 @@ PostFrame post_frame(const PostView& v, const StageLight& light, float exposure_
     return f;
 }
 
-std::vector<PostPass> post_plan(const PostFrame& f, const BloomSettings& bloom) {
+std::vector<PostPass> post_plan(const PostFrame& f, const BloomSettings& bloom, const PostLens& lens) {
     using I = PostImage;
     std::vector<PostPass> out;
     out.push_back({"hdr_exposure.hlsl", "histogram", {{I::Light}}, {{I::Bins}}, over(f.scene_size.x, 16), over(f.scene_size.y, 16), false, {}});
     out.push_back({"hdr_exposure.hlsl", "settle", {{I::None}, {I::Depth}}, {{I::Bins}, {I::Eye}}, 1, 1, false, {}});
+
+    // The lens: each pass reads the one before, the last writes Lensed, so two images take every turn.
+    const std::vector<const char*> entries = lens_entries(lens);
+    I picture = I::Upscaled;
+    for (std::size_t n = 0; n < entries.size(); ++n) {
+        const I to = (entries.size() - n) % 2 == 1 ? I::Lensed : I::Lens;
+        const bool focus = std::string_view(entries[n]) == "focus";
+        if (focus) {
+            out.push_back({"hdr_lens.hlsl", "halve", {{picture}}, {{I::LensHalf}}, over(std::max(f.size.x / 2, 1u), 8), over(std::max(f.size.y / 2, 1u), 8), false, {}});
+        }
+        PostPass p{"hdr_lens.hlsl", entries[n], {{picture}, {I::Depth}, {focus ? I::LensHalf : I::None}}, {{to}}, over(f.size.x, 8), over(f.size.y, 8), false, {}};
+        p.lens = true;
+        out.push_back(p);
+        picture = to;
+    }
 
     std::array<uint2, kBloomLevels> size;
     uint2 from = f.size;
@@ -59,12 +250,12 @@ std::vector<PostPass> post_plan(const PostFrame& f, const BloomSettings& bloom) 
         out.push_back({"karis_bloom.hlsl", entry, {read, same}, {write}, over(to.x, 8), over(to.y, 8), true, s});
     };
     for (uint n = 0; n < kBloomLevels; ++n) {
-        step("down", n == 0 ? PostUse{I::Upscaled} : PostUse{I::Bloom, n - 1}, {}, {I::Bloom, n}, n == 0 ? f.size : size[n - 1], size[n], n == 0, 0.0f);
+        step("down", n == 0 ? PostUse{picture} : PostUse{I::Bloom, n - 1}, {}, {I::Bloom, n}, n == 0 ? f.size : size[n - 1], size[n], n == 0, 0.0f);
     }
     for (uint n = kBloomLevels - 1; n > 0; --n) {
         step("up", {n == kBloomLevels - 1 ? I::Bloom : I::BloomWide, n}, {I::Bloom, n - 1}, {I::BloomWide, n - 1}, size[n], size[n - 1], false, bloom.spread);
     }
-    step("mix", {I::BloomWide, 0}, {I::Upscaled}, {I::Bloomed}, size[0], f.size, false, bloom.share);
+    step("mix", {I::BloomWide, 0}, {picture}, {I::Bloomed}, size[0], f.size, false, bloom.share);
 
     const std::uint32_t across = over(f.size.x, 8), down = over(f.size.y, 8);
     out.push_back({"hdr_post_composite.hlsl", "tone", {{I::Bloomed}, {I::Eye}}, {{I::Signal}}, across, down, false, {}});
@@ -161,8 +352,13 @@ float post_meter(std::span<const float3> light, const PostFrame& f) {
 
 std::vector<float3> post_picture(const BloomPicture& light, const PostFrame& f, const BloomSettings& settings, PostEye& eye, float sun_seen, const PostInterface& over_,
                                  std::span<const float> noise) {
+    return post_picture(light, {}, f, settings, PostLens{}, eye, sun_seen, over_, noise);
+}
+
+std::vector<float3> post_picture(const BloomPicture& light, std::span<const float> depth, const PostFrame& f, const BloomSettings& settings, const PostLens& lens,
+                                 PostEye& eye, float sun_seen, const PostInterface& over_, std::span<const float> noise) {
     eye = eye_settle(eye, f, post_meter(light.light, f), sun_seen * flare_edge(f));
-    const BloomPicture bloomed = bloom(light, settings);
+    const BloomPicture bloomed = bloom(lens_entries(lens).empty() ? light : post_lens(light, depth, f, lens), settings);
     BloomPicture signal(light.width, light.height);
     for (int y = 0; y < light.height; ++y) {
         for (int x = 0; x < light.width; ++x) {

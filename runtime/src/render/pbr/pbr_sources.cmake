@@ -23,9 +23,10 @@ if(MSVC)
 endif()
 
 # The programs of the GPU's list: a build that has them (runtime/shaders/pbr/compile_pbr_shaders.py) sets
-# GALAXY_PBR_SHADER_DIR_DXIL and/or GALAXY_PBR_SHADER_DIR_SPIRV to the folder of pbr_shaders_dxil.h or
-# pbr_shaders_spirv.h; without them pbr_shaders.cpp holds no bytes and a back end says so when it starts.
-foreach(form DXIL SPIRV)
+# GALAXY_PBR_SHADER_DIR_DXIL, GALAXY_PBR_SHADER_DIR_SPIRV and/or GALAXY_PBR_SHADER_DIR_MSL to the folder of
+# pbr_shaders_dxil.h, pbr_shaders_spirv.h or pbr_shaders_msl.h (platform/apple/metal.cmake makes the last); without them
+# pbr_shaders.cpp holds no programs and a back end says so when it starts.
+foreach(form DXIL SPIRV MSL)
     if(GALAXY_PBR_SHADER_DIR_${form})
         target_include_directories(galaxy_pbr PRIVATE "${GALAXY_PBR_SHADER_DIR_${form}}")
         target_compile_definitions(galaxy_pbr PRIVATE GALAXY_PBR_${form}=1)

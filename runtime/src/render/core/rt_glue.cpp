@@ -1504,6 +1504,29 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             rt_->water_game_frame = list.game_frame;
             w.frame = frame_index_;
             w.fence_value = frame_index_ + 1u;
+            // The game's own waves (rt_take_sea_waves): an OceanBowl's and an OceanRing's draws list their phases, which
+            // the clipmap's heights follow (still water for a body whose draw lists none).
+            w.waves = rt::RtSeaWaves{};
+            for (std::uint32_t p = 0; p < list.pass_count && list.constants != nullptr; ++p) {
+                const NebulaFramePass& draws = list.passes[p];
+                if (draws.kind != NEBULA_PASS_DRAW) {
+                    continue;
+                }
+                for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+                    const NebulaFrameItem& item = list.items[i];
+                    const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
+                    if (!rt_site_water(vertex) || item.constants >= list.constants_count) {
+                        continue;
+                    }
+                    const std::uint32_t shader = rt_site_shader(vertex);
+                    if (shader != NEBULA_SHADER_OCEAN_BOWL && shader != NEBULA_SHADER_OCEAN_RING) {
+                        continue;
+                    }
+                    const NebulaFrameConstants& constants = list.constants[item.constants];
+                    (void)rt::rt_take_sea_waves(shader == NEBULA_SHADER_OCEAN_BOWL ? water::FluidBodyKind::Bowl : water::FluidBodyKind::Ring,
+                                                constants.rows, constants.vertex_rows + constants.pixel_rows, w.waves);
+                }
+            }
         }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
         // exposure, binned to the picture's tiles and linked to the frame before's.
@@ -2002,9 +2025,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             std::fprintf(stderr, "[rt] frame %llu: %u draws' meshes in arenas past the %u the passes bind (their surfaces the depth's facets)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_arena_full, rt::kPassMeshArenas);
             std::fprintf(stderr,
-                         "[rt] frame %llu: %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
+                         "[rt] frame %llu: %zu shapes drawn with fur, %u items lit as strands; %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
                          "%.0f in the eye's space, radius %.1f; %u pixels it bends or swallows)\n",
-                         static_cast<unsigned long long>(frame_index_), rt_->frame_hidden_traced.size(), rt_->frame_lenses.size(), rt_->frame_lens_draws, rt_->frame_lens_why,
+                         static_cast<unsigned long long>(frame_index_), rt_->frame_fur_shapes.size(), rt_->frame_furred, rt_->frame_hidden_traced.size(), rt_->frame_lenses.size(), rt_->frame_lens_draws, rt_->frame_lens_why,
                          static_cast<double>(rt_->frame_lens_told[0]), static_cast<double>(rt_->frame_lens_told[1]),
                          static_cast<double>(rt_->frame_lens_told[2]), static_cast<double>(rt_->frame_lens_told[3]), counts ? counted[39] : 0u);
             std::fprintf(stderr,
@@ -3474,6 +3497,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
     rt_->frame_hidden_traced.clear();
+    rt_->frame_fur_shapes.clear();
+    rt_->frame_furred = 0u;
     rt_->frame_lenses.clear();
     rt_->frame_lens_draws = 0u;
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
@@ -3750,6 +3775,25 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             ++left_told;
         }
     };
+    // The shapes the game draws fur over (FurCtrl::drawFur's shells: NEBULA_SHADER_FUR, the shape in their part): the
+    // shells stay the raster's, drawn over the traced picture; the skin under them is lit as strands (rt_fur.hlsli).
+    for (std::uint32_t p = begin; p < list.pass_count; ++p) {
+        const NebulaFramePass& draws = list.passes[p];
+        if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE) {
+            continue;
+        }
+        for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+            const NebulaFrameItem& item = list.items[i];
+            const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
+            std::uint32_t shape = 0u;
+            if (item.slot != 0u && (vertex & NEBULA_PROGRAM_SITE) != 0u && rt_site_shader(vertex) == NEBULA_SHADER_FUR &&
+                core::rt_fur_shape(item.part, shape)) {
+                rt_->frame_fur_shapes.push_back(core::rt_fur_key(item.slot, shape));
+            }
+        }
+    }
+    std::sort(rt_->frame_fur_shapes.begin(), rt_->frame_fur_shapes.end());
+    rt_->frame_fur_shapes.erase(std::unique(rt_->frame_fur_shapes.begin(), rt_->frame_fur_shapes.end()), rt_->frame_fur_shapes.end());
     for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         const bool later = p > tracer_at;
@@ -4623,6 +4667,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[13] = walk_previous_[item.block] + add;
             words[14] = look.through;
             words[15] = look.index;
+            // The skin of a shape the game draws fur over (the frame's fur draws: its slot and the shape its part names).
+            if (!second && item.slot != 0u && !rt_->frame_fur_shapes.empty() &&
+                std::binary_search(rt_->frame_fur_shapes.begin(), rt_->frame_fur_shapes.end(), core::rt_fur_key(item.slot, item.part))) {
+                words[15] |= core::kRtLookFur;
+                ++rt_->frame_furred;
+            }
             std::memcpy(&words[17], &look.thickness, sizeof(float));
             // Its colour map again (word 20): a clear-layer draw over the frame's copy or a mirror's view carries no
             // marker; the clear layer traces what lies behind it and never mixes the game's copy in.

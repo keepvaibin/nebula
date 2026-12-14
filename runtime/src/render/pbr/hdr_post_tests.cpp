@@ -8,6 +8,12 @@
 //   interface   its white is paper white on every display
 //   steps       a slow ramp has no bands
 //   plan        the passes, their sizes and their order; nothing in it says which renderer made the light
+//   lens        the game's screen effects from the light and the depth, no copy of the frame (hdr_lens.hlsli):
+//               focus   sharp before the focus, the far light spread and kept, the circle smooth in the depth (no 8-bit Z)
+//               sweep   along the way to the centre, an even picture even, nothing nearer than its depth swept
+//               haze    nothing before the board moves, the flow has no source, frost at the edges alone
+//               grade   the comet's light at each pixel's own luminance, a highlight kept (no SDR overlay)
+//               field   the game's volumes to the pixel (no half-size mask), the glow by the distance to the edge
 #include "pbr_tests.h"
 
 #include <algorithm>
@@ -15,6 +21,9 @@
 #include <cstdio>
 #include <iterator>
 #include <optional>
+#include <limits>
+#include <string_view>
+#include <utility>
 
 #include "galaxy/render/pbr/hdr_post.h"
 
@@ -438,7 +447,468 @@ void the_plan() {
     expect(near(grey.x, grey.y, 1e-6f) && near(post_grade(small, {0.2f, 0.4f, 0.1f}), {0.2f, 0.4f, 0.1f}, 1e-6f), "a grade, and none");
 }
 
+// ---- The lens. A picture of 96 x 64 with the depth target's value 1 / z (PostLens::away 0, 1, 0, 1).
+constexpr int kLensW = 96, kLensH = 64;
+PostLens lens_base() {
+    PostLens l{};
+    l.away = {0.0f, 1.0f, 0.0f, 1.0f};
+    return l;
+}
+PostFrame lens_frame() {
+    return post_frame(view_of(kLensW, kLensH, 0.0f), stage_light({0.0f, 0.6f, 0.8f}), 60.0f, 400.0f, kStandard, {});
+}
+// A checkerboard of 1 and 0.2 by pixel, and its depth: `near_z` left of `split`, `far_z` from it on.
+BloomPicture checkers() {
+    BloomPicture p(kLensW, kLensH);
+    for (int y = 0; y < kLensH; ++y) {
+        for (int x = 0; x < kLensW; ++x) {
+            const float v = ((x + y) & 1) != 0 ? 1.0f : 0.2f;
+            p.at(x, y) = {v, v, v};
+        }
+    }
+    return p;
+}
+std::vector<float> depth_split(int split, float near_z, float far_z) {
+    std::vector<float> d(std::size_t{kLensW} * kLensH);
+    for (int y = 0; y < kLensH; ++y) {
+        for (int x = 0; x < kLensW; ++x) {
+            d[std::size_t(y) * kLensW + x] = 1.0f / (x < split ? near_z : far_z);
+        }
+    }
+    return d;
+}
+// The spread of a region's light about its mean, and its mean.
+std::pair<float, float> spread_of(const BloomPicture& p, int x0, int x1, int y0, int y1) {
+    double sum = 0.0, sum2 = 0.0;
+    int n = 0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            sum += p.at(x, y).y, sum2 += double(p.at(x, y).y) * p.at(x, y).y, ++n;
+        }
+    }
+    const double mean = sum / n;
+    return {static_cast<float>(std::sqrt(std::max(sum2 / n - mean * mean, 0.0))), static_cast<float>(mean)};
+}
+
+void the_focus() {
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.focus_near = 50.0f, l.focus_far = 200.0f, l.focus_most = 0.06f;  // 3.84 pixels
+    const BloomPicture in = checkers();
+    const BloomPicture out = post_lens(in, depth_split(48, 10.0f, 1000.0f), f, l);
+    const auto [sharp_spread, sharp_mean] = spread_of(out, 0, 42, 6, 58);
+    const auto [was_spread, was_mean] = spread_of(in, 0, 42, 6, 58);
+    const auto [far_spread, far_mean] = spread_of(out, 54, 96, 6, 58);
+    expect(near(sharp_spread, was_spread, 1e-4f) && near(sharp_mean, was_mean, 1e-4f), "focus: what stands before the focus stays sharp");
+    // The near pixels beside the far ones: nothing behind them spreads over them.
+    float edge = 0.0f;
+    for (int y = 6; y < 58; ++y) {
+        edge = max(edge, std::fabs(out.at(47, y).y - in.at(47, y).y));
+    }
+    expect(edge < 1e-4f, "focus: the far light does not spread over a near edge: " + std::to_string(edge));
+    expect(far_spread < 0.3f * was_spread && near(far_mean, was_mean, 0.02f * was_mean),
+           "focus: the far light is spread and kept: " + std::to_string(far_spread) + " of " + std::to_string(was_spread) + ", mean " + std::to_string(far_mean));
+    // A far sample spreads over a nearer pixel no farther than that pixel's own circle: within it by one over that circle's
+    // area, past it not at all; a nearer sample (not behind) by its own circle.
+    const float spill_past = lens_disc_weight(3.0f, 3.84f, 1.7f, true), spill_within = lens_disc_weight(1.0f, 3.84f, 1.7f, true);
+    const float own_reach = lens_disc_weight(3.0f, 3.84f, 1.7f, false);
+    expect(spill_past == 0.0f && near(spill_within, 1.0f / (1.7f * 1.7f), 1e-6f) && near(own_reach, 1.0f / (3.84f * 3.84f), 1e-6f),
+           "focus: a far sample reaches a nearer pixel within its own circle alone: " + std::to_string(spill_past) + ", " +
+               std::to_string(spill_within) + ", " + std::to_string(own_reach));
+    // The circle by the depth target's own value: small steps of it make small steps of the circle (an 8-bit depth makes
+    // whole jumps), and it grows with the distance.
+    float jump = 0.0f, last = lens_circle(l, lens_away(l, 1.0f / 40.0f));
+    bool grows = true;
+    for (int n = 1; n <= 4096; ++n) {
+        const float depth = 1.0f / 40.0f - (1.0f / 40.0f - 1.0f / 400.0f) * static_cast<float>(n) / 4096.0f;
+        const float c = lens_circle(l, lens_away(l, depth));
+        jump = max(jump, c - last);
+        grows = grows && c >= last - 1e-7f;
+        last = c;
+    }
+    expect(grows && jump < 0.01f * l.focus_most && near(last, l.focus_most, 1e-6f),
+           "focus: the circle follows the depth smoothly to the whole one: a step of " + std::to_string(jump / l.focus_most) + " of it");
+    std::printf("focus: sharp before the focus (%.6f off at its edge); the far checkers' spread %.3f of %.3f, mean %.4f of %.4f; the circle's largest step %.5f of the whole\n", edge,
+                far_spread, was_spread, far_mean, was_mean, jump / l.focus_most);
+}
+
+void the_sweep() {
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.sweep_length = 0.4f, l.sweep_keep = 0.8f;
+    // One bright pixel up and to the right of the middle: its light lies along its way to the middle.
+    BloomPicture dot(kLensW, kLensH);
+    for (float3& c : dot.light) {
+        c = {0.1f, 0.1f, 0.1f};
+    }
+    dot.at(72, 16) = {50.0f, 50.0f, 50.0f};
+    const std::vector<float> far_ = depth_split(0, 10.0f, 1000.0f);
+    const BloomPicture out = post_lens(dot, far_, f, l);
+    // A pixel farther out on the line from the middle through the dot gathers it; one across the line does not.
+    const float on_line = out.at(78, 12).y, across = out.at(72, 30).y;
+    expect(on_line > 0.3f && near(across, 0.1f, 1e-4f), "sweep: along the way to the middle alone: " + std::to_string(on_line) + ", " + std::to_string(across));
+    // An even picture stays as it is.
+    BloomPicture even(kLensW, kLensH);
+    for (float3& c : even.light) {
+        c = {0.7f, 0.5f, 0.3f};
+    }
+    float off = 0.0f;
+    for (const float3& c : post_lens(even, far_, f, l).light) {
+        off = max(off, std::fabs(c.x - 0.7f) + std::fabs(c.z - 0.3f));
+    }
+    expect(off < 1e-5f, "sweep: an even picture is even");
+    // What stands nearer than its depth is not swept.
+    l.sweep_beyond = 500.0f;
+    const BloomPicture gated = post_lens(dot, depth_split(kLensW, 10.0f, 1000.0f), f, l);
+    expect(near(gated.at(78, 12).y, 0.1f, 1e-4f), "sweep: nothing nearer than its depth is swept");
+    std::printf("sweep: %.3f on the dot's way to the middle, %.5f across it; an even picture %.7f off; gated by depth %.5f\n", on_line, across, off, gated.at(78, 12).y);
+}
+
+void the_haze() {
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.haze_strength = 0.02f, l.haze_near = 100.0f, l.clock = 3.0f;
+    const BloomPicture in = checkers();
+    const BloomPicture out = post_lens(in, depth_split(48, 10.0f, 1000.0f), f, l);
+    float near_off = 0.0f, far_off = 0.0f;
+    for (int y = 0; y < kLensH; ++y) {
+        for (int x = 0; x < kLensW; ++x) {
+            const float o = std::fabs(out.at(x, y).y - in.at(x, y).y);
+            float& kept = x < 40 ? near_off : far_off;
+            kept = max(kept, o);
+        }
+    }
+    expect(near_off < 1e-5f && far_off > 0.2f, "haze: what stands before the board stays, what lies behind it shimmers: " + std::to_string(near_off) + ", " + std::to_string(far_off));
+    // The flow has no source: its divergence is nothing beside its size.
+    float most_div = 0.0f, most_flow = 0.0f;
+    for (int n = 0; n < 200; ++n) {
+        const float2 q{static_cast<float>(n % 20) * 0.071f, static_cast<float>(n / 20) * 0.093f};
+        const float e = 1e-3f;
+        const float2 a = lens_curl(float2(q.x + e, q.y), 1.0f), b = lens_curl(float2(q.x - e, q.y), 1.0f);
+        const float2 c = lens_curl(float2(q.x, q.y + e), 1.0f), d = lens_curl(float2(q.x, q.y - e), 1.0f);
+        most_div = max(most_div, std::fabs((a.x - b.x) + (c.y - d.y)) / (2.0f * e));
+        const float2 v = lens_curl(q, 1.0f);
+        most_flow = max(most_flow, std::sqrt(v.x * v.x + v.y * v.y));
+    }
+    expect(most_div < 0.05f && most_flow > 0.5f, "haze: a flow with no source: divergence " + std::to_string(most_div) + " at a flow of " + std::to_string(most_flow));
+    // Frost at the edges alone, whiter.
+    PostLens frost = lens_base();
+    frost.frost = 1.0f;
+    BloomPicture warm(kLensW, kLensH);
+    for (float3& c : warm.light) {
+        c = {0.6f, 0.3f, 0.1f};
+    }
+    const BloomPicture rimed = post_lens(warm, depth_split(0, 10.0f, 1000.0f), f, frost);
+    const float3 edge = rimed.at(0, 32), middle = rimed.at(48, 32);
+    expect(near(middle, {0.6f, 0.3f, 0.1f}, 1e-5f) && edge.z > 0.25f && edge.x < 0.6f, "haze: frost at the edges alone");
+    std::printf("haze: %.6f moved before the board, %.3f behind it; the flow's divergence %.4f at a flow of %.3f; frost at the edge %.3f %.3f %.3f\n", near_off, far_off, most_div,
+                most_flow, edge.x, edge.y, edge.z);
+}
+
+void the_grade() {
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.grade_tint = float3(1.0f, 0.4f, 0.4f) / pbr_luminance({1.0f, 0.4f, 0.4f});
+    l.grade_share = 0.6f;
+    BloomPicture in(kLensW, kLensH);
+    for (int n = 0; n < kLensW * kLensH; ++n) {
+        const float v = static_cast<float>(n % 97) / 10.0f;  // 0 to 9.6: highlights well past 1
+        in.light[std::size_t(n)] = {0.2f * v, 0.8f * v, 0.5f * v};
+    }
+    const BloomPicture out = post_lens(in, depth_split(0, 10.0f, 1000.0f), f, l);
+    bool kept = true, redder = true;
+    float most = 0.0f;
+    for (std::size_t n = 0; n < in.light.size(); ++n) {
+        const float was = pbr_luminance(in.light[n]), now = pbr_luminance(out.light[n]);
+        kept = kept && near(now, was, 1e-4f * max(was, 1.0f));
+        redder = redder && (was <= 0.0f || out.light[n].x / now > in.light[n].x / was);
+        most = max(most, out.light[n].y);
+    }
+    expect(kept && redder, "grade: toward the comet's light at each pixel's own luminance");
+    expect(most > 2.0f, "grade: a highlight stays one, nothing held to 1 as an overlay is: " + std::to_string(most));
+    std::printf("grade: every pixel's luminance kept, each redder; the brightest %.3f\n", most);
+}
+
+// The game's tests of its volumes (ClipAreaShape.cpp isInArea) in the shape's own units.
+bool game_inside(uint kind, float r, float h, float3 q) {
+    if (kind == kLensSphere) {
+        return dot(q, q) < r * r;
+    }
+    if (kind == kLensBox || kind == kLensBoxBase) {
+        const bool ys = kind == kLensBox ? (q.y >= -r && q.y <= r) : (q.y >= 0.0f && q.y <= 2.0f * r);
+        return q.x >= -r && q.x <= r && ys && q.z >= -r && q.z <= r;
+    }
+    float rate = q.y / h;
+    if (rate < 0.0f || rate > 1.0f) {
+        return false;
+    }
+    rate = kind == kLensConeDown ? 1.0f - rate : rate;
+    return q.x * q.x + q.z * q.z < (rate * r) * (rate * r);
+}
+
+void the_field() {
+    // The game's own test at every place, for every kind, scaled and turned.
+    Random random{7u};
+    int wrong = 0;
+    for (uint kind = kLensSphere; kind <= kLensConeDown; ++kind) {
+        LensShape s{};
+        const float sx = 2.0f, sy = 0.5f, sz = 1.25f;  // the scale
+        s.rows[0] = {0.0f, 0.0f, 1.0f / sx, 0.3f};     // the eye's z to the shape's x
+        s.rows[1] = {0.0f, 1.0f / sy, 0.0f, -0.2f};
+        s.rows[2] = {-1.0f / sz, 0.0f, 0.0f, 0.1f};
+        s.size = {3.0f, 4.0f, 0.5f, static_cast<float>(kind)};
+        for (int n = 0; n < 20000; ++n) {
+            const float3 p{(random.next() - 0.5f) * 16.0f, (random.next() - 0.5f) * 6.0f, (random.next() - 0.5f) * 16.0f};
+            const float3 q{s.rows[0].z * p.z + s.rows[0].w, s.rows[1].y * p.y + s.rows[1].w, s.rows[2].x * p.x + s.rows[2].w};
+            const float d = lens_shape_distance(s, p);
+            if (std::fabs(d) > 1e-3f && (d < 0.0f) != game_inside(kind, 3.0f, 4.0f, q)) {
+                ++wrong;
+            }
+        }
+    }
+    expect(wrong == 0, "field: every kind of volume, scaled and turned, is inside where the game's test says: " + std::to_string(wrong) + " wrong");
+
+    // A wall 10 away, a ball of radius 2 before it filled: to the pixel, at the picture's whole size.
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.field_count = 1, l.field_inside = 1;
+    l.shapes[0].rows[0] = {1.0f, 0.0f, 0.0f, 0.0f};
+    l.shapes[0].rows[1] = {0.0f, 1.0f, 0.0f, 0.0f};
+    l.shapes[0].rows[2] = {0.0f, 0.0f, 1.0f, 10.0f};
+    l.shapes[0].size = {2.0f, 0.0f, 1.0f, static_cast<float>(kLensSphere)};
+    l.field_glow = {0.0f, 0.03f, 0.58f};
+    l.field_width = 0.03f;
+    BloomPicture wall(kLensW, kLensH);
+    for (float3& c : wall.light) {
+        c = {0.3f, 0.3f, 0.3f};
+    }
+    const BloomPicture out = post_lens(wall, depth_split(0, 10.0f, 10.0f), f, l);
+    int off = 0;
+    float glow_near = 0.0f, glow_far = 0.0f;
+    for (int y = 0; y < kLensH; ++y) {
+        for (int x = 0; x < kLensW; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / kLensW, v = (static_cast<float>(y) + 0.5f) / kLensH;
+            const float3 p = lens_place(f, float2(u, v), 10.0f);
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            const bool filled = r < 2.0f;
+            const float3 c = out.at(x, y);
+            off += filled != (c.x == 0.0f && c.y == 0.0f && c.z == 0.0f) ? 1 : 0;
+            if (!filled && r < 2.1f) {
+                glow_near = max(glow_near, c.z - 0.3f);
+            }
+            if (r > 4.0f) {
+                glow_far = max(glow_far, c.z - 0.3f);
+            }
+        }
+    }
+    expect(off == 0, "field: filled to the pixel where the ball holds the wall: " + std::to_string(off) + " pixels off");
+    expect(glow_near > 0.05f && glow_far < 1e-3f * glow_near, "field: a glow at the edge that falls off: " + std::to_string(glow_near) + ", " + std::to_string(glow_far));
+    std::printf("field: 100000 places of five kinds, %d against the game's test; the ball filled with %d pixels off; glow %.4f at the edge, %.7f two radii out\n", wrong, off, glow_near,
+                glow_far);
+}
+
+// The beams (VolumeModelDrawer through ScreenLens.hpp): the chord of a ray through a cut cone in closed form against a fine
+// march of the cone's own distance, at random rays and shapes, turned and scaled; a face in a beam takes its light whole
+// and one a pixel out of it none; the air across it glows by its chord.
+void the_beams() {
+    Random random{11u};
+    float worst = 0.0f;
+    int crossed = 0;
+    for (int n = 0; n < 400; ++n) {
+        LensBeam b{};
+        const float turn = random.next() * 6.2831853f, c = std::cos(turn), s = std::sin(turn);
+        const float scale = 0.5f + random.next() * 2.0f;  // the eye's units to the beam's
+        const float3 at{(random.next() - 0.5f) * 200.0f, (random.next() - 0.5f) * 100.0f, -150.0f - random.next() * 300.0f};
+        // own = scale x R (eye - at): its y along the eye's (c, s, 0), x across it, z the eye's z.
+        b.rows[0] = {-s * scale, c * scale, 0.0f, -scale * (-s * at.x + c * at.y)};
+        b.rows[1] = {c * scale, s * scale, 0.0f, -scale * (c * at.x + s * at.y)};
+        b.rows[2] = {0.0f, 0.0f, scale, -scale * at.z};
+        b.size = {random.next() * 40.0f, random.next() * 40.0f + 1.0f, 50.0f + random.next() * 150.0f, scale};
+        // Toward a place on the beam's axis, short of it or past it, and up to a radius and a half off it: most rays cross it, some miss.
+        const float along = random.next() * b.size.z, reach = 0.6f + random.next() * 1.2f, off = 1.5f * max(b.size.x, b.size.y);
+        const float3 p{(at.x + c * along) * reach + (random.next() - 0.5f) * 2.0f * off, (at.y + s * along) * reach + (random.next() - 0.5f) * 2.0f * off, at.z * reach};
+        const float exact = lens_beam_share(b, p);
+        const int steps = 200000;
+        int inside = 0;
+        for (int k = 0; k < steps; ++k) {
+            const float t = (static_cast<float>(k) + 0.5f) / static_cast<float>(steps);
+            inside += lens_beam_distance(b, float3(p.x * t, p.y * t, p.z * t)) < 0.0f ? 1 : 0;
+        }
+        const float marched = static_cast<float>(inside) / static_cast<float>(steps);
+        worst = max(worst, std::fabs(exact - marched));
+        crossed += exact > 0.0f ? 1 : 0;
+    }
+    expect(worst < 2e-4f && crossed > 100 && crossed < 400, "beams: the chord in closed form is the marched one: " + std::to_string(worst) + " off at worst, " + std::to_string(crossed) + " of 400 rays crossing");
+
+    // A beam across the view 200 away, 20 wide, from x -50 to 50: a ray square to it through its axis crosses its width.
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.beam_count = 1;
+    LensBeam& b = l.beams[0];
+    b.rows[0] = {0.0f, 1.0f, 0.0f, 0.0f};
+    b.rows[1] = {1.0f, 0.0f, 0.0f, 50.0f};
+    b.rows[2] = {0.0f, 0.0f, 1.0f, 200.0f};
+    b.size = {10.0f, 10.0f, 100.0f, 1.0f};
+    b.light = {0.8f, 0.6f, 0.2f, kLensBeamAir};
+    const float across = lens_beam_share(b, float3(0.0f, 0.0f, -1000.0f)) * 1000.0f;
+    expect(std::fabs(across - 20.0f) < 1e-3f, "beams: a ray through the axis crosses its whole width: " + std::to_string(across));
+    // A face on its axis takes its light whole and half the air before it; one well outside none of either.
+    const float3 dark{0.0f, 0.0f, 0.0f};
+    const float unit = f.white_low / kPbrReferenceNits;
+    const float3 in_it = lens_beams(f, l, dark, float3(0.0f, 0.0f, -200.0f), 200.0f);
+    const float3 out_of_it = lens_beams(f, l, dark, float3(0.0f, 40.0f, -200.0f), 200.0f);
+    const float3 behind = lens_beams(f, l, dark, float3(0.0f, 0.0f, -400.0f), 400.0f);
+    expect(near(in_it.x, 0.8f * (1.0f + kLensBeamAir * 0.5f) * unit, 1e-4f * unit) && out_of_it.x == 0.0f && near(behind.x, 0.8f * kLensBeamAir * unit, 1e-4f * unit),
+           "beams: a face in it takes its light and the air before it; one out of it nothing; the air across it its share: " + std::to_string(in_it.x / unit) + ", " +
+               std::to_string(out_of_it.x / unit) + ", " + std::to_string(behind.x / unit));
+    // Its edge on a face within a pixel: a wall 200 away, the beam's rim crossing it.
+    BloomPicture wall(kLensW, kLensH);
+    const BloomPicture lit = post_lens(wall, depth_split(0, 200.0f, 200.0f), f, l);
+    int soft = 0, wrong = 0;
+    for (int y = 0; y < kLensH; ++y) {
+        for (int x = 0; x < kLensW; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / kLensW, v = (static_cast<float>(y) + 0.5f) / kLensH;
+            const float3 p = lens_place(f, float2(u, v), 200.0f);
+            const float edge = std::fabs(p.y) - 10.0f;
+            const float units = lens_pixel_units(f, 200.0f);
+            const float face = (lit.at(x, y).x / unit) / 0.8f;
+            if (std::fabs(p.x) < 45.0f) {
+                soft += face > 0.02f && face < 0.98f ? 1 : 0;
+                wrong += (edge < -units && face < 1.0f) || (edge > units && face > 1e-4f) ? 1 : 0;
+            }
+        }
+    }
+    expect(wrong == 0 && soft > 0, "beams: whole inside, nothing a pixel out, its rim within a pixel: " + std::to_string(wrong) + " wrong, " + std::to_string(soft) + " on the rim");
+    expect(lens_entries(l).size() == 1u && std::string(lens_entries(l)[0]) == "field", "beams: drawn in the field's pass");
+    std::printf("beams: the chord %.6f off the marched at worst (%d of 400 rays crossing); across its axis %.4f of 20; a face in it %.3f, out of it %.3f, the air across %.3f; %d pixels on its rim\n",
+                worst, crossed, across, in_it.x / unit, out_of_it.x / unit, behind.x / unit, soft);
+}
+
+void the_lens_plan() {
+    const PostFrame f = lens_frame();
+    const std::vector<PostPass> plain = post_plan(f, {});
+    PostLens all = lens_base();
+    all.field_count = 1, all.haze_strength = 0.01f, all.focus_most = 0.02f, all.grade_share = 0.5f;
+    const std::vector<PostPass> lensed = post_plan(f, {}, all);
+    expect(lensed.size() == plain.size() + 5, "lens plan: five passes more");
+    const char* order[] = {"field", "haze", "halve", "focus", "sweep"};
+    PostImage before = PostImage::Upscaled;
+    bool right = true;
+    for (int n = 0; n < 5; ++n) {
+        const PostPass& p = lensed[std::size_t(2 + n)];
+        right = right && std::string_view(p.file) == "hdr_lens.hlsl" && std::string_view(p.entry) == order[n] && p.read[0].image == before;
+        if (n == 2) {
+            right = right && !p.lens && p.write[0].image == PostImage::LensHalf;  // the halving keeps the picture it read
+        } else {
+            right = right && p.lens && p.read[1].image == PostImage::Depth && p.write[0].image != before &&
+                    p.read[2].image == (n == 3 ? PostImage::LensHalf : PostImage::None);
+            before = p.write[0].image;
+        }
+    }
+    expect(right && before == PostImage::Lensed, "lens plan: field, haze, the halving, focus, sweep, each from the one before, the last into Lensed");
+    bool bloom_reads = false;
+    for (const PostPass& p : lensed) {
+        bloom_reads = bloom_reads || (p.bloom && p.read[0].image == PostImage::Lensed && std::string_view(p.entry) == "down") ||
+                      (p.bloom && std::string_view(p.entry) == "mix" && p.read[1].image == PostImage::Lensed);
+    }
+    expect(bloom_reads, "lens plan: the bloom takes the lens's light");
+    PostLens one = lens_base();
+    one.grade_share = 0.5f;
+    const std::vector<PostPass> single = post_plan(f, {}, one);
+    expect(single.size() == plain.size() + 1 && single[2].write[0].image == PostImage::Lensed, "lens plan: one pass writes Lensed itself");
+    // The chain with the lens: the grade reaches the display.
+    PostEye eye, eye2;
+    BloomPicture grey(kLensW, kLensH);
+    for (float3& c : grey.light) {
+        c = {0.5f, 0.5f, 0.5f};
+    }
+    one.grade_tint = float3(1.0f, 0.4f, 0.4f) / pbr_luminance({1.0f, 0.4f, 0.4f});
+    const std::vector<float> depth = depth_split(0, 10.0f, 1000.0f);
+    const std::vector<float3> with = post_picture(grey, depth, f, {}, one, eye, 0.0f, {}, {});
+    const std::vector<float3> without = post_picture(grey, f, {}, eye2, 0.0f, {}, {});
+    expect(with[100].x > without[100].x + 0.02f && with[100].y < without[100].y - 0.02f, "lens plan: the whole chain shows the grade");
+    std::printf("lens plan: %zu passes with all four, %zu without; the graded grey through the chain %.3f %.3f (plain %.3f %.3f)\n", lensed.size(), plain.size(), with[100].x,
+                with[100].y, without[100].x, without[100].y);
+}
+
 }  // namespace
+
+// The game's record of a step's screen effects (screen_lens_record.h, Game/Screen/ScreenLens.hpp) as the frame's lens
+// (post_lens_of): every number held to what the lens takes, the comet's tint at luminance 1, the field's edge in linear
+// light, a volume of no kind or no size left out as the game's own test leaves it, the flare scaled by the game's.
+void the_lens_record() {
+    NebulaScreenLens r{};
+    r.focus_near = 900.0f;
+    r.focus_far = 4000.0f;
+    r.focus_most = 0.5f;  // past the lens's most
+    r.sweep_length = 3.0f;
+    r.sweep_keep = 1.5f;
+    r.haze_strength = std::numeric_limits<float>::quiet_NaN();
+    r.grade_tint[0] = 2.0f;
+    r.grade_tint[1] = 1.0f;
+    r.grade_tint[2] = 0.5f;
+    r.grade_share = 0.25f;
+    r.flare = 0.5f;
+    r.field_edge[0] = 0.0f;
+    r.field_edge[1] = 46.0f / 255.0f;
+    r.field_edge[2] = 200.0f / 255.0f;
+    r.field_edge[3] = 128.0f / 255.0f;
+    r.field_width = 0.015f;
+    r.field_inside = 1u;
+    r.field_count = 3u;
+    for (unsigned n = 0; n < 3u; ++n) {
+        r.field_shapes[n].rows[0][0] = r.field_shapes[n].rows[1][1] = r.field_shapes[n].rows[2][2] = 1.0f;
+        r.field_shapes[n].radius = 100.0f;
+        r.field_shapes[n].least_scale = 1.0f;
+        r.field_shapes[n].kind = NEBULA_LENS_SHAPE_SPHERE;
+    }
+    r.field_shapes[1].kind = 9u;              // no kind the game has
+    r.field_shapes[2].least_scale = 0.0f;     // a flat volume
+    PostChoices c;
+    const float flare_before = c.flare;
+    post_lens_of(r, 12.5f, c);
+    const PostLens& l = c.lens;
+    expect(l.focus_most == 0.05f && l.focus_near == 900.0f && l.focus_far == 4000.0f && l.sweep_length == 0.9f && l.sweep_keep == 0.98f &&
+               l.haze_strength == 0.0f && l.clock == 12.5f,
+           "the record's numbers held to what the lens takes (a number that is not one is none)");
+    expect(std::fabs(pbr_luminance(l.grade_tint) - 1.0f) < 1e-5f && l.grade_tint.x > l.grade_tint.y && l.grade_tint.y > l.grade_tint.z && l.grade_share == 0.25f,
+           "the comet's tint at luminance 1, its share kept");
+    const float3 edge = pbr_srgb_decode({0.0f, 46.0f / 255.0f, 200.0f / 255.0f}) * (128.0f / 255.0f);
+    expect(std::fabs(l.field_glow.z - edge.z) < 1e-6f && std::fabs(l.field_glow.y - edge.y) < 1e-6f && l.field_inside == 1u && l.field_width == 0.015f,
+           "the field's edge in linear light by its alpha");
+    expect(l.field_count == 1u && l.shapes[0].size.x == 100.0f && l.shapes[0].size.w == static_cast<float>(kLensSphere), "a volume of no kind or no size is left out");
+    expect(std::fabs(c.flare - flare_before * 0.5f) < 1e-9f, "the flare by the game's own strength");
+    // The beams: the game's colour decoded by its alpha, the air's share the lens's; one of no height, no scale or no width left out.
+    NebulaScreenLens beams{};
+    beams.beam_count = 4u;
+    for (unsigned n = 0; n < 4u; ++n) {
+        NebulaLensBeam& from = beams.beams[n];
+        from.rows[0][0] = from.rows[1][1] = from.rows[2][2] = 1.0f;
+        from.radius_from = 10.0f;
+        from.radius_to = 30.0f;
+        from.height = 200.0f;
+        from.least_scale = 1.0f;
+        from.colour[0] = 1.0f;
+        from.colour[1] = 169.0f / 255.0f;
+        from.colour[2] = 0.0f;
+        from.colour[3] = 0.25f;
+    }
+    beams.beams[1].height = 0.0f;
+    beams.beams[2].least_scale = 0.0f;
+    beams.beams[3].radius_from = beams.beams[3].radius_to = 0.0f;
+    PostChoices bc;
+    post_lens_of(beams, 0.0f, bc);
+    const float3 hue = pbr_srgb_decode({1.0f, 169.0f / 255.0f, 0.0f}) * 0.25f;
+    expect(bc.lens.beam_count == 1u && std::fabs(bc.lens.beams[0].light.y - hue.y) < 1e-6f && bc.lens.beams[0].light.w == kLensBeamAir &&
+               bc.lens.beams[0].size.x == 10.0f && bc.lens.beams[0].size.y == 30.0f && bc.lens.beams[0].size.z == 200.0f && lens_entries(bc.lens).size() == 1u,
+           "the beams: the colour in linear light by its alpha; a beam of nothing left out"); 
+    NebulaScreenLens grey{};
+    PostChoices g;
+    post_lens_of(grey, 0.0f, g);
+    expect(g.lens.grade_share == 0.0f && g.lens.field_count == 0u && g.flare == 0.0f && lens_entries(g.lens).empty(), "an empty record: no lens pass, no flare");
+    printf("lens record: focus %.3f, sweep %.2f keep %.2f, tint %.3f %.3f %.3f, %u of 3 volumes\n", l.focus_most, l.sweep_length, l.sweep_keep, l.grade_tint.x,
+           l.grade_tint.y, l.grade_tint.z, l.field_count);
+}
 
 void the_last_steps() {
     the_exposure();
@@ -449,6 +919,14 @@ void the_last_steps() {
     the_interface();
     the_steps();
     the_plan();
+    the_focus();
+    the_sweep();
+    the_haze();
+    the_grade();
+    the_field();
+    the_beams();
+    the_lens_plan();
+    the_lens_record();
 }
 
 }  // namespace pbr_tests

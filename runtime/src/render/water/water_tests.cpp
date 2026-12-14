@@ -3149,6 +3149,104 @@ void test_rt_scene() {
         rt::rt_fluid_preload_settle();
     }
 }
+
+// The game's own waves for the bodies it moves itself (rt_water_scene.h rt_take_sea_waves, rt_water_body_state; W4b):
+// OceanBowl's phases and OceanRing's phases and heights from their draws' `waves` rows reach the body's state, unwrapped,
+// a ring at its whole rate; a draw without the row, another kind or a row that is not finite leave the still state.
+void test_sea_waves() {
+    namespace rt = galaxy::render::rt;
+    float bowl_rows[9][4]{};
+    bowl_rows[rt::kRtBowlWavesRow][0] = 1234.5f;  // past 2 pi many times: the game's running phase
+    bowl_rows[rt::kRtBowlWavesRow][1] = -77.25f;
+    float ring_rows[16][4]{};
+    ring_rows[rt::kRtRingWavesRow][0] = 31.0f;
+    ring_rows[rt::kRtRingWavesRow][1] = 47.5f;
+    ring_rows[rt::kRtRingWavesRow][2] = 80.0f;
+    ring_rows[rt::kRtRingWavesRow][3] = 100.0f;
+    rt::RtSeaWaves w;
+    check(rt::rt_take_sea_waves(FluidBodyKind::Bowl, bowl_rows, 9u, w) && w.bowl_known && w.bowl_phase[0] == 1234.5f && w.bowl_phase[1] == -77.25f,
+          "sea waves: the bowl's phases from its draw, unwrapped");
+    check(rt::rt_take_sea_waves(FluidBodyKind::Ring, ring_rows, 16u, w) && w.ring_known && w.ring_wave[0] == 31.0f && w.ring_wave[3] == 100.0f,
+          "sea waves: the ring's phases and heights from its draw");
+    const WaterBodyState bowl = rt::rt_water_body_state(FluidBodyKind::Bowl, w);
+    const WaterBodyState ring = rt::rt_water_body_state(FluidBodyKind::Ring, w);
+    const WaterBodyState sphere = rt::rt_water_body_state(FluidBodyKind::Sphere, w);
+    check(bowl.bowl_phase_x == 1234.5f && bowl.bowl_phase_z == -77.25f && bowl.ring_rate == 0.0f, "sea waves: a bowl's state holds its phases");
+    check(ring.ring_wave[1] == 47.5f && ring.ring_wave[2] == 80.0f && ring.ring_rate == 1.0f && ring.bowl_phase_x == 0.0f,
+          "sea waves: a ring's state holds its wave at its whole rate");
+    check(sphere.bowl_phase_x == 0.0f && sphere.ring_rate == 0.0f, "sea waves: another kind keeps the still state");
+    rt::RtSeaWaves none;
+    float short_rows[8][4]{};
+    float bad_rows[9][4]{};
+    bad_rows[rt::kRtBowlWavesRow][0] = std::numeric_limits<float>::quiet_NaN();
+    check(!rt::rt_take_sea_waves(FluidBodyKind::Bowl, short_rows, 8u, none) && !rt::rt_take_sea_waves(FluidBodyKind::Bowl, bad_rows, 9u, none) &&
+              !rt::rt_take_sea_waves(FluidBodyKind::Road, bowl_rows, 9u, none) && !none.bowl_known &&
+              rt::rt_water_body_state(FluidBodyKind::Bowl, none).bowl_phase_x == 0.0f,
+          "sea waves: no row, a row that is not finite or another kind: the still state");
+    // The scene hands them to the pass: the bowl's displacement constants carry the phases it was given.
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    rt::fake::log().async_queue = true;
+    rt::Backend backend;
+    check(backend.start(nullptr, nullptr), "sea waves: the stand-in back end starts");
+    rt::RtWaterDevice dev(backend);
+    check(dev.make_programs(), "sea waves: the programs are made");
+    std::vector<std::uint8_t> arena(1u << 22);
+    std::size_t used = 0;
+    const auto allocate = [&](std::size_t bytes, std::size_t alignment) {
+        used = (used + alignment - 1u) / alignment * alignment;
+        if (used + bytes > arena.size()) {
+            return rt::RtWaterUpload{};
+        }
+        const rt::RtWaterUpload at{arena.data() + used, 0x20000000u + used};
+        used += bytes;
+        return at;
+    };
+    const std::span<const std::byte> golden(reinterpret_cast<const std::byte*>(kGolden), sizeof kGolden);
+    rt::RtWaterScene scene;
+    check(scene.load(dev, golden) == PakError::None, "sea waves: the golden pak loads");
+    const auto found = [&](float a, float b) {
+        for (std::size_t at = 0; at + 8u <= used; at += 4u) {
+            float x = 0.0f, y = 0.0f;
+            std::memcpy(&x, arena.data() + at, 4u);
+            std::memcpy(&y, arena.data() + at + 4u, 4u);
+            if (x == a && y == b) {
+                return true;
+            }
+        }
+        return false;
+    };
+    rt::RtWaterView view;
+    const float f = 1.0f / std::tan(0.5f), a = 16.0f / 9.0f, z_near = 10.0f, z_far = 60000.0f;
+    const Vec3 eye{100.0f, 400.0f, 1500.0f};
+    const std::array<float, 16> p{f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, z_far / (z_near - z_far), z_near * z_far / (z_near - z_far), 0, 0, -1, 0};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            view.world_to_clip[r * 4 + c] = p[r * 4 + c];
+        }
+        view.world_to_clip[r * 4 + 3] = p[r * 4 + 3] - p[r * 4 + 0] * eye.x - p[r * 4 + 1] * eye.y - p[r * 4 + 2] * eye.z;
+    }
+    view.eye = eye;
+    view.focus = {eye.x, 0.0f, eye.z - 300.0f};
+    view.time = 2.0;
+    view.game_step = true;
+    view.game_step_index = 1u;
+    view.frame = 1u;
+    view.fence_value = 901u;
+    view.waves = w;
+    static int commands, descriptors, graphics_queue;
+    used = 0;
+    backend.frame(1u);
+    backend.begin(&commands, 1u, &descriptors);
+    dev.begin_frame(rt::RtWaterFrame{&commands, 1u, &descriptors, &graphics_queue, 1u, allocate});
+    (void)scene.record(dev, view);
+    dev.end_frame();
+    backend.end();
+    const bool carried = found(1234.5f, -77.25f);
+    check(carried, "sea waves: the bowl's displacement constants carry the game's phases");
+    std::printf("sea waves: the bowl's phases %s the pass's constants (%zu bytes uploaded)\n", carried ? "reach" : "do not reach", used);
+    scene.clear(dev);
+}
 #endif
 }  // namespace
 
@@ -3283,6 +3381,7 @@ int main() {
 #if defined(GALAXY_WATER_RT_DEVICE_TESTS)
     test_rt_device();
     test_rt_scene();
+    test_sea_waves();
 #endif
     if (failures != 0) {
         std::printf("%d failed\n", failures);

@@ -128,14 +128,182 @@ target_sources(galaxy_render_mtl PRIVATE
     "${nebula_root}/runtime/src/rt_game_bridge.cpp")
 target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_RT_HOST=1)
 target_link_libraries(galaxy_render_mtl PRIVATE galaxy_pbr galaxy_water ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
+# What the tracer's MSL and the enhanced picture's are made with (both below): a dxc with SPIR-V code generation or SPIR-V
+# bound where there is one, SPIRV-Cross as a host tool, and Apple's compiler where the build machine has it.
+set(GALAXY_RT_SPIRV_FOR_METAL "" CACHE PATH
+    "The tracer's SPIR-V at its Metal places: the WORK folder of translate_rt_shaders_msl.py bound (with bound.tsv)")
+set(GALAXY_DXC_SPIRV "" CACHE FILEPATH "A dxc with SPIR-V code generation, for the tracer's shaders")
+set(GALAXY_PBR_SPIRV_FOR_METAL "" CACHE PATH
+    "The enhanced picture's SPIR-V at its Metal places: the WORK folder of compile_pbr_shaders.py bound (with pbr_bound.tsv)")
+if(NOT GALAXY_PBR_SHADER_DIR_MSL OR (NEBULA_METAL_RAY_TRACING AND NOT GALAXY_RT_SHADER_DIR_MSL))
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(nebula_apple_builds_tools)
+        # SPIRV-Cross's command line (its main.cpp and what that names beside the MSL compiler) as a host tool.
+        add_executable(nebula_apple_spirv_cross "${NEBULA_SPIRV_CROSS_DIR}/main.cpp" "${NEBULA_SPIRV_CROSS_DIR}/spirv_cpp.cpp"
+            "${NEBULA_SPIRV_CROSS_DIR}/spirv_hlsl.cpp" "${NEBULA_SPIRV_CROSS_DIR}/spirv_reflect.cpp"
+            "${NEBULA_SPIRV_CROSS_DIR}/spirv_cross_util.cpp")
+        target_include_directories(nebula_apple_spirv_cross SYSTEM PRIVATE "${NEBULA_SPIRV_CROSS_DIR}")
+        target_link_libraries(nebula_apple_spirv_cross PRIVATE spirv-cross-msl)
+        set_target_properties(nebula_apple_spirv_cross PROPERTIES
+            OUTPUT_NAME spirv_cross RUNTIME_OUTPUT_DIRECTORY "${NEBULA_HOST_TOOLS}")
+        set(nebula_apple_rt_cross "$<TARGET_FILE:nebula_apple_spirv_cross>")
+        set(nebula_apple_rt_cross_dependency nebula_apple_spirv_cross)
+    else()
+        set(nebula_apple_rt_cross "${NEBULA_HOST_TOOLS}/spirv_cross")
+        set(nebula_apple_rt_cross_dependency "${NEBULA_HOST_TOOLS}/spirv_cross")
+    endif()
+    set(nebula_apple_rt_dxc "${GALAXY_DXC_SPIRV}")
+    if(NOT nebula_apple_rt_dxc)
+        find_program(nebula_apple_path_dxc NAMES dxc dxc-3 HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/macOS/bin")
+        if(nebula_apple_path_dxc)
+            set(nebula_apple_rt_dxc "${nebula_apple_path_dxc}")
+        endif()
+    endif()
+    # Apple's compiler takes every shader before the header is written, where the build machine has it.
+    set(nebula_apple_rt_metal_check)
+    if(NOT nebula_apple_no_metal_compiler)
+        set(nebula_apple_rt_metal_check --metal ${nebula_apple_metal_sdk})
+    endif()
+endif()
 if(NEBULA_METAL_RAY_TRACING)
     target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_METAL_RAY_TRACING=1)
-    # The tracer's MSL (the shader lane's rule makes rt_shaders_msl.h: kRtShaders, each shader's text and threadgroup size,
-    # in RtShader's order). A build without it holds none: the back end logs that and does not start.
+    # The tracer's MSL, made at build (tools/dev/translate_rt_shaders_msl.py): rt_shaders_msl.h, kRtShaders (each table
+    # shader's text and threadgroup, in RtShader's order) and kRtWaterPrograms (the water's programs and where each of
+    # their registers sits in Metal's tables). dxc writes each shader's SPIR-V with every register at its Metal index,
+    # SPIRV-Cross (built here from NEBULA_SPIRV_CROSS_DIR, the source the programs' MSL is made with) writes the MSL, and
+    # with Apple's compiler on the build machine every shader is compiled once before the header is written (an error
+    # refuses it). A Mac has no dxc of its own: the SPIR-V then comes from a `bound` run where there is one
+    # (GALAXY_RT_SPIRV_FOR_METAL, its WORK folder with bound.tsv; build_macos.sh -R), or from a dxc with SPIR-V code
+    # generation named or on the PATH (the Vulkan SDK's). A build with neither holds no tracer shaders: it warns here, the
+    # back end refuses to start and galaxy_rt_mtl_context_tests fails on a device that traces. A folder named
+    # GALAXY_RT_SHADER_DIR_MSL (holding rt_shaders_msl.h) is used as it is.
+    if(NOT GALAXY_RT_SHADER_DIR_MSL)
+        set(nebula_apple_rt_generated "${CMAKE_BINARY_DIR}/generated/rt_shaders")
+        file(MAKE_DIRECTORY "${nebula_apple_rt_generated}")
+        set(nebula_apple_rt_translate "${nebula_root}/tools/dev/translate_rt_shaders_msl.py")
+        file(GLOB nebula_apple_rt_sources CONFIGURE_DEPENDS "${nebula_root}/runtime/shaders/rt/*.hlsl"
+            "${nebula_root}/runtime/shaders/rt/*.hlsli" "${nebula_root}/runtime/shaders/rt/shaders.tsv"
+            "${nebula_root}/runtime/shaders/water/*.hlsl" "${nebula_root}/runtime/shaders/water/*.hlsli"
+            "${nebula_root}/runtime/shaders/pbr/*.hlsli")
+        list(APPEND nebula_apple_rt_sources "${nebula_root}/runtime/src/render/rt/rt_bindings.hlsli"
+            "${nebula_root}/runtime/src/render/mtl/rt_mtl_indices.h" "${nebula_apple_rt_translate}")
+        set(nebula_apple_rt_command)
+        if(nebula_apple_rt_dxc)
+            set(nebula_apple_rt_command "${Python3_EXECUTABLE}" -X utf8 -I "${nebula_apple_rt_translate}" "${nebula_apple_rt_dxc}"
+                "${nebula_apple_rt_cross}" "${nebula_apple_rt_generated}/rt_shaders_msl.h" ${nebula_apple_rt_metal_check})
+            message(STATUS "Nebula: the tracer's MSL from ${nebula_apple_rt_dxc} and SPIRV-Cross")
+        elseif(GALAXY_RT_SPIRV_FOR_METAL)
+            if(NOT EXISTS "${GALAXY_RT_SPIRV_FOR_METAL}/bound.tsv")
+                message(FATAL_ERROR "GALAXY_RT_SPIRV_FOR_METAL (${GALAXY_RT_SPIRV_FOR_METAL}) has no bound.tsv: give the WORK folder of "
+                                    "a whole `translate_rt_shaders_msl.py bound DXC WORK` run of this tree")
+            endif()
+            file(GLOB nebula_apple_rt_spirv CONFIGURE_DEPENDS "${GALAXY_RT_SPIRV_FOR_METAL}/*.spv")
+            list(APPEND nebula_apple_rt_sources "${GALAXY_RT_SPIRV_FOR_METAL}/bound.tsv" ${nebula_apple_rt_spirv})
+            set(nebula_apple_rt_command "${Python3_EXECUTABLE}" -X utf8 -I "${nebula_apple_rt_translate}" cross "${nebula_apple_rt_cross}"
+                "${GALAXY_RT_SPIRV_FOR_METAL}" "${nebula_apple_rt_generated}/rt_shaders_msl.h" ${nebula_apple_rt_metal_check})
+            message(STATUS "Nebula: the tracer's MSL from the SPIR-V in ${GALAXY_RT_SPIRV_FOR_METAL} and SPIRV-Cross")
+        else()
+            message(WARNING "No dxc with SPIR-V code generation (GALAXY_DXC_SPIRV) and no bound SPIR-V (GALAXY_RT_SPIRV_FOR_METAL, "
+                            "build_macos.sh -R): the Metal renderer holds no tracer shaders, ray tracing will not start on Metal "
+                            "and galaxy_rt_mtl_context_tests fails on a device that traces")
+        endif()
+        if(nebula_apple_rt_command)
+            add_custom_command(OUTPUT "${nebula_apple_rt_generated}/rt_shaders_msl.h"
+                COMMAND ${nebula_apple_metal_environment} ${nebula_apple_rt_command}
+                DEPENDS ${nebula_apple_rt_sources} ${nebula_apple_rt_cross_dependency}
+                COMMENT "The tracer's MSL (translate_rt_shaders_msl.py)"
+                USES_TERMINAL VERBATIM)
+            add_custom_target(galaxy_rt_shaders_msl DEPENDS "${nebula_apple_rt_generated}/rt_shaders_msl.h")
+            add_dependencies(galaxy_render_mtl galaxy_rt_shaders_msl)
+            set(GALAXY_RT_SHADER_DIR_MSL "${nebula_apple_rt_generated}")
+        endif()
+    endif()
     if(GALAXY_RT_SHADER_DIR_MSL)
         target_include_directories(galaxy_render_mtl PRIVATE "${GALAXY_RT_SHADER_DIR_MSL}")
         target_compile_definitions(galaxy_render_mtl PRIVATE GALAXY_RT_MSL=1)
     endif()
+    # The tracer on this Mac's own GPU (runtime/src/render/rt/rt_mtl_context_tests.mm): every pass and water program made,
+    # none refused, a water program run on the GPU and timed. A Mac without a device that traces prints SKIPPED.
+    if(nebula_apple_builds_tools AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        add_executable(galaxy_rt_mtl_context_tests "${nebula_root}/runtime/src/render/rt/rt_mtl_context_tests.mm")
+        set_source_files_properties("${nebula_root}/runtime/src/render/rt/rt_mtl_context_tests.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_compile_features(galaxy_rt_mtl_context_tests PRIVATE cxx_std_20)
+        target_include_directories(galaxy_rt_mtl_context_tests PRIVATE "${nebula_root}/runtime/include" "${nebula_root}/runtime/src"
+            "${nebula_root}/native/include")
+        target_link_libraries(galaxy_rt_mtl_context_tests PRIVATE galaxy_render_mtl galaxy_water "-framework Metal" "-framework Foundation")
+    endif()
+endif()
+# The enhanced picture's MSL (runtime/shaders/pbr/compile_pbr_shaders.py msl or cross): pbr_shaders_msl.h, each program
+# of the GPU's list with where its registers sit in Metal's tables, which SkyPostMtl (runtime/src/render/pbr/
+# sky_post_mtl.mm) binds by. Made as the tracer's is: from a dxc with SPIR-V code generation, or from the SPIR-V of a
+# `bound` run where there is one (GALAXY_PBR_SPIRV_FOR_METAL, its WORK folder with pbr_bound.tsv; build_macos.sh -R
+# passes its pbr folder), with Apple's compiler taking every program where the build machine has it. Without either the
+# walker refuses to start and the enhanced picture is not drawn on Metal. A folder named GALAXY_PBR_SHADER_DIR_MSL (holding
+# pbr_shaders_msl.h) is used as it is.
+if(NOT GALAXY_PBR_SHADER_DIR_MSL)
+    set(nebula_apple_pbr_generated "${CMAKE_BINARY_DIR}/generated/pbr_shaders")
+    file(MAKE_DIRECTORY "${nebula_apple_pbr_generated}")
+    set(nebula_apple_pbr_compile "${nebula_root}/runtime/shaders/pbr/compile_pbr_shaders.py")
+    file(GLOB nebula_apple_pbr_sources CONFIGURE_DEPENDS "${nebula_root}/runtime/shaders/pbr/*.hlsl" "${nebula_root}/runtime/shaders/pbr/*.hlsli"
+        "${nebula_root}/runtime/shaders/rt/*.hlsli")
+    list(APPEND nebula_apple_pbr_sources "${nebula_root}/runtime/src/render/rt/rt_bindings.hlsli" "${nebula_root}/runtime/src/render/pbr/gpu_binds_golden.txt"
+        "${nebula_apple_pbr_compile}" "${nebula_root}/tools/dev/translate_rt_shaders_msl.py")
+    set(nebula_apple_pbr_command)
+    if(nebula_apple_rt_dxc)
+        set(nebula_apple_pbr_command "${Python3_EXECUTABLE}" -X utf8 -I "${nebula_apple_pbr_compile}" msl "${nebula_apple_rt_dxc}" "${nebula_apple_rt_cross}"
+            "${nebula_apple_pbr_generated}/pbr_shaders_msl.h" ${nebula_apple_rt_metal_check})
+        message(STATUS "Nebula: the enhanced picture's MSL from ${nebula_apple_rt_dxc} and SPIRV-Cross")
+    elseif(GALAXY_PBR_SPIRV_FOR_METAL)
+        if(NOT EXISTS "${GALAXY_PBR_SPIRV_FOR_METAL}/pbr_bound.tsv")
+            message(FATAL_ERROR "GALAXY_PBR_SPIRV_FOR_METAL (${GALAXY_PBR_SPIRV_FOR_METAL}) has no pbr_bound.tsv: give the WORK folder of "
+                                "a whole `compile_pbr_shaders.py bound DXC WORK` run of this tree")
+        endif()
+        file(GLOB nebula_apple_pbr_spirv CONFIGURE_DEPENDS "${GALAXY_PBR_SPIRV_FOR_METAL}/*.spv")
+        list(APPEND nebula_apple_pbr_sources "${GALAXY_PBR_SPIRV_FOR_METAL}/pbr_bound.tsv" ${nebula_apple_pbr_spirv})
+        set(nebula_apple_pbr_command "${Python3_EXECUTABLE}" -X utf8 -I "${nebula_apple_pbr_compile}" cross "${nebula_apple_rt_cross}"
+            "${GALAXY_PBR_SPIRV_FOR_METAL}" "${nebula_apple_pbr_generated}/pbr_shaders_msl.h" ${nebula_apple_rt_metal_check})
+        message(STATUS "Nebula: the enhanced picture's MSL from the SPIR-V in ${GALAXY_PBR_SPIRV_FOR_METAL} and SPIRV-Cross")
+    else()
+        message(WARNING "No dxc with SPIR-V code generation (GALAXY_DXC_SPIRV) and no bound SPIR-V (GALAXY_PBR_SPIRV_FOR_METAL, "
+                        "build_macos.sh -R with a pbr folder): the Metal renderer holds no programs of the enhanced picture's list")
+    endif()
+    if(nebula_apple_pbr_command)
+        add_custom_command(OUTPUT "${nebula_apple_pbr_generated}/pbr_shaders_msl.h"
+            COMMAND ${nebula_apple_metal_environment} ${nebula_apple_pbr_command}
+            DEPENDS ${nebula_apple_pbr_sources} ${nebula_apple_rt_cross_dependency}
+            COMMENT "The enhanced picture's MSL (compile_pbr_shaders.py)"
+            USES_TERMINAL VERBATIM)
+        add_custom_target(galaxy_pbr_shaders_msl DEPENDS "${nebula_apple_pbr_generated}/pbr_shaders_msl.h")
+        add_dependencies(galaxy_pbr galaxy_pbr_shaders_msl)
+        set(GALAXY_PBR_SHADER_DIR_MSL "${nebula_apple_pbr_generated}")
+    endif()
+endif()
+if(GALAXY_PBR_SHADER_DIR_MSL)
+    target_include_directories(galaxy_pbr PRIVATE "${GALAXY_PBR_SHADER_DIR_MSL}")
+    target_compile_definitions(galaxy_pbr PRIVATE GALAXY_PBR_MSL=1)
+endif()
+# The list's walker for Metal, in the renderer's library; and the list walked on this Mac's own GPU with the game's own
+# programs (runtime/src/render/pbr/sky_post_mtl_tests.mm): the picture of a small scene against looks from its pixels.
+set(nebula_apple_sky_post "${nebula_root}/runtime/src/render/pbr/sky_post_mtl.mm")
+set(nebula_apple_sky_post_seat "${nebula_root}/runtime/src/render/pbr/sky_post_seat_mtl.mm")
+target_sources(galaxy_render_mtl PRIVATE "${nebula_apple_sky_post}" "${nebula_apple_sky_post_seat}")
+set_source_files_properties("${nebula_apple_sky_post}" "${nebula_apple_sky_post_seat}" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+if(nebula_apple_builds_tools AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(nebula_apple_pbr_dir "${nebula_root}/runtime/src/render/pbr")
+    add_executable(galaxy_sky_post_mtl_tests "${nebula_apple_pbr_dir}/sky_post_mtl_tests.mm" "${nebula_apple_sky_post}"
+        "${nebula_apple_pbr_dir}/gpu_scene.cpp" "${nebula_apple_pbr_dir}/pbr_test_tools.cpp")
+    set_source_files_properties("${nebula_apple_pbr_dir}/sky_post_mtl_tests.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_compile_features(galaxy_sky_post_mtl_tests PRIVATE cxx_std_20)
+    target_include_directories(galaxy_sky_post_mtl_tests PRIVATE "${nebula_root}/runtime/include" "${nebula_apple_pbr_dir}")
+    target_link_libraries(galaxy_sky_post_mtl_tests PRIVATE galaxy_pbr "-framework Metal" "-framework Foundation")
+    # And through the renderer's seat (sky_post_seat_mtl.mm): its context's device, ring and deferred releases.
+    add_executable(galaxy_sky_post_seat_mtl_tests "${nebula_apple_pbr_dir}/sky_post_mtl_tests.mm" "${nebula_apple_pbr_dir}/gpu_scene.cpp"
+        "${nebula_apple_pbr_dir}/pbr_test_tools.cpp")
+    target_compile_definitions(galaxy_sky_post_seat_mtl_tests PRIVATE GALAXY_PBR_SEAT=1)
+    target_compile_features(galaxy_sky_post_seat_mtl_tests PRIVATE cxx_std_20)
+    target_include_directories(galaxy_sky_post_seat_mtl_tests PRIVATE "${nebula_root}/runtime/include" "${nebula_root}/runtime/src" "${nebula_apple_pbr_dir}"
+        "${nebula_root}/native/include")
+    target_link_libraries(galaxy_sky_post_seat_mtl_tests PRIVATE galaxy_render_mtl galaxy_pbr galaxy_water "-framework Metal" "-framework Foundation")
 endif()
 # The game's version, from the main project's file (as platform/sdl reads it for its own targets).
 file(STRINGS "${nebula_root}/CMakeLists.txt" nebula_apple_project_line REGEX "^project\\(Nebula VERSION ")
@@ -272,6 +440,14 @@ add_custom_target(nebula_apple_importer_file DEPENDS "${nebula_apple_importer}")
 foreach(program IN ITEMS main nebula_metal nebula_native)
     add_dependencies(${program} nebula_apple_importer_file)
     target_link_libraries(${program} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security")
+endforeach()
+foreach(nebula_apple_renderer_test galaxy_rt_mtl_context_tests galaxy_sky_post_seat_mtl_tests)
+    if(TARGET ${nebula_apple_renderer_test})
+        # A test that links the renderer's library whole, as the programs do: the importer it calls, Apple's frameworks.
+        add_dependencies(${nebula_apple_renderer_test} nebula_apple_importer_file)
+        target_link_libraries(${nebula_apple_renderer_test} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security"
+            "-framework AppKit" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")
+    endif()
 endforeach()
 target_link_libraries(nebula_native PRIVATE galaxy_render_mtl
     "-framework AppKit" "-framework GameController" "-framework CoreHaptics" "-framework AudioToolbox"

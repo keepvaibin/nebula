@@ -3153,6 +3153,21 @@ bool the_code_drawn_props_are_lit_and_traced() {
 
 // A normal-mapped object's maps (rt_normal_map_maps): its colour map (texture 2, through coordinate matrix 2) and its
 // object-space relief (texture 0, the mesh's own coordinate) both reach the tracer.
+// Fur (FurCtrl::drawFur): the shells' parts name their shape past the model's own meshes' numbers; the skin's own draw
+// is the part numbered by the shape, so it alone of the model's draws is marked (kRtLookFur, a bit no record sets).
+bool the_fur_shells_name_their_skin() {
+    bool ok = true;
+    std::uint32_t shape = 99u;
+    ok &= expect(!rt_fur_shape(0u, shape) && !rt_fur_shape(kRtFurPartFirst - 1u, shape) && shape == 99u, "fur: a model's own part names no fur");
+    ok &= expect(rt_fur_shape(kRtFurPartFirst, shape) && shape == 0u, "fur: the first shape's first layer");
+    ok &= expect(rt_fur_shape(kRtFurPartFirst + 3u * kRtFurPartStep + 5u, shape) && shape == 3u, "fur: a later layer names its shape");
+    ok &= expect(rt_fur_shape(kRtFurPartFirst + 4u * kRtFurPartStep - 1u, shape) && shape == 3u, "fur: the shape's last layer");
+    ok &= expect(rt_fur_key(7u, 3u) != rt_fur_key(3u, 7u) && rt_fur_key(7u, 3u) == (std::uint64_t{7u} << 32u | 3u), "fur: a key per object and shape");
+    ok &= expect((kRtLookFur & (kRtLookShowsItself | kRtLookHotHue | kRtLookEnvAdded | (255u << 12u) | (255u << 20u) | 255u)) == 0u,
+                 "fur: its bit is none of word 15's others");
+    return ok;
+}
+
 bool a_normal_mapped_object_keeps_its_colour_and_relief() {
     bool ok = true;
     constexpr std::uint32_t kTarget = 0x80000000u;
@@ -3235,6 +3250,7 @@ int main() {
     ok &= the_game_passes_the_trace_stands_for_are_left_out();
     ok &= the_code_drawn_props_are_lit_and_traced();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
+    ok &= the_fur_shells_name_their_skin();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

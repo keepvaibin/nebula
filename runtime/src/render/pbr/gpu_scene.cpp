@@ -305,6 +305,7 @@ struct Run {
     int cut = -1;                    // the frame of a cut
     std::uint32_t first = 0;         // its first frame's number
     int frames = 5;
+    PostChoices post;                // the lens's effects among them
 };
 struct Ran {
     Shown shown;
@@ -332,7 +333,7 @@ Ran run(const Run& r, const WalkGpu& walk, const std::function<void()>& forget, 
         const bool cut_away = k < r.cut;
         const float along = cut_away ? 700.0f : 6.0f * static_cast<float>(std::min(std::max(k - std::max(r.cut, 0), 0), 3));
         const GpuView v = scene.view(along, r.first + static_cast<std::uint32_t>(k), cut_away ? 1 : 2);
-        out.plan = gpu.plan(r.mode, v, scene.stage(r.baked, !r.baked), lamps, {}, {});
+        out.plan = gpu.plan(r.mode, v, scene.stage(r.baked, !r.baked), lamps, {}, r.post);
         const std::string why = gpu_plan_fault(out.plan);
         expect(why.empty(), "the small scene's list: " + why);
         if (spoil) {
@@ -651,6 +652,55 @@ void the_picture(const std::string& api, const WalkGpu& walk, const std::functio
     expect(about != t.plan.targets.end() && t.shown.about.size() == std::size_t{about->width} * about->height * 4 && off * 500 < t.shown.about.size() / 4,
            api + ": the sky about the eye is the cube's on its six faces: " + std::to_string(off) + " texels off");
     std::printf("%s: a cut's first picture is %.5f from a fresh start's; planted, the frame before kept: %.3f\n", api.c_str(), apart, kept);
+
+    // The lens on the device, each pass against the same frame without it (hdr_post_tests.cpp holds their arithmetic).
+    const auto channels = [](const Ran& r) {
+        double red = 0.0, green = 0.0, edges = 0.0, all = 0.0;
+        for (std::uint32_t y = 16; y < GpuScene::height; ++y) {  // below the interface's square
+            for (std::uint32_t x = 0; x < GpuScene::width; ++x) {
+                const std::uint32_t t = r.shown.output[std::size_t{y} * GpuScene::width + x];
+                red += t & 255, green += t >> 8 & 255, all += (t & 255) + (t >> 8 & 255) + (t >> 16 & 255);
+                if (x + 1 < GpuScene::width) {
+                    const std::uint32_t u = r.shown.output[std::size_t{y} * GpuScene::width + x + 1];
+                    // Past the two codes the display's blue noise moves a pixel by.
+                    edges += std::fmax(std::fabs(static_cast<double>(t >> 8 & 255) - static_cast<double>(u >> 8 & 255)) - 2.0, 0.0);
+                }
+            }
+        }
+        return std::array<double, 4>{red, green, edges, all / (3.0 * GpuScene::width * (GpuScene::height - 16))};
+    };
+    Run plain;
+    plain.frames = 2;
+    const Ran p0 = run(plain, walk, forget);
+    Run graded = plain, focused = plain, filled = plain;
+    graded.post.lens.grade_tint = float3(1.0f, 0.4f, 0.4f) / pbr_luminance({1.0f, 0.4f, 0.4f});
+    graded.post.lens.grade_share = 1.0f;
+    focused.post.lens.focus_near = 1.0f, focused.post.lens.focus_far = 2.0f, focused.post.lens.focus_most = 0.06f;
+    filled.post.lens.field_count = 1, filled.post.lens.field_inside = 1;
+    filled.post.lens.shapes[0].rows[0] = {1.0f, 0.0f, 0.0f, 0.0f};
+    filled.post.lens.shapes[0].rows[1] = {0.0f, 1.0f, 0.0f, 0.0f};
+    filled.post.lens.shapes[0].rows[2] = {0.0f, 0.0f, 1.0f, 0.0f};
+    filled.post.lens.shapes[0].size = {1e9f, 0.0f, 1.0f, static_cast<float>(kLensSphere)};  // the sky's far place too
+    // A beam whose cylinder holds the eye and all it sees (its axis through the eye along x): every face in it takes its red.
+    Run beamed = plain;
+    beamed.post.lens.beam_count = 1;
+    beamed.post.lens.beams[0].rows[0] = {0.0f, 1.0f, 0.0f, 0.0f};
+    beamed.post.lens.beams[0].rows[1] = {1.0f, 0.0f, 0.0f, 1e6f};
+    beamed.post.lens.beams[0].rows[2] = {0.0f, 0.0f, 1.0f, 0.0f};
+    beamed.post.lens.beams[0].size = {1e6f, 1e6f, 2e6f, 1.0f};
+    // Its light is given at the stage's low white (as the field's glow): the day stage's eye takes a white far above it.
+    beamed.post.lens.beams[0].light = {200.0f, 0.0f, 0.0f, kLensBeamAir};
+    const Ran g = run(graded, walk, forget), f = run(focused, walk, forget), l = run(filled, walk, forget), bm = run(beamed, walk, forget);
+    sound("lens graded", g), sound("lens focused", f), sound("lens beamed", bm);
+    expect(l.faults == 0, api + ", lens filled: the API has nothing to say: " + std::to_string(l.faults) + ", first: " + l.fault);
+    const auto c0 = channels(p0), cg = channels(g), cf = channels(f), cl = channels(l), cb = channels(bm);
+    expect(cb[0] / cb[1] > 1.3 * (c0[0] / c0[1]), api + ": the lens's beam lights what stands in it: red over green " + std::to_string(cb[0] / cb[1]) + " of " +
+                                                       std::to_string(c0[0] / c0[1]));
+    expect(cg[0] / cg[1] > 1.3 * (c0[0] / c0[1]), api + ": the lens's grade reddens the picture: " + std::to_string(cg[0] / cg[1]) + " of " + std::to_string(c0[0] / c0[1]));
+    expect(cf[2] < 0.75 * c0[2], api + ": the lens's focus softens the picture's edges: " + std::to_string(cf[2]) + " of " + std::to_string(c0[2]));
+    expect(cl[3] < 1.0, api + ": the lens's field fills what its volume holds: a mean of " + std::to_string(cl[3]));
+    std::printf("%s: the lens: red over green %.3f (plain %.3f); edges %.0f (plain %.0f); filled, a mean code of %.3f; in a beam red over green %.3f\n", api.c_str(), cg[0] / cg[1],
+                c0[0] / c0[1], cf[2], c0[2], cl[3], cb[0] / cb[1]);
 }
 
 void the_planted_list(const std::string& api, const WalkGpu& walk, const std::function<void()>& forget, bool checks) {

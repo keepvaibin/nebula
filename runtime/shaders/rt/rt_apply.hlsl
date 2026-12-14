@@ -34,6 +34,7 @@
 #include "rt_shade.hlsli"
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
+#include "rt_fur.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -337,7 +338,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint own_item = g_item_map.Load(pixel).x;
     const float crown = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;
     const float back_share = crown > 0.0f ? crown * kCrownBack : ((flags & kSurfaceTwoSided) != 0u ? kLeafBack : 0.0f);
-    const float facing = turned >= 0.0f ? saturate(turned) : saturate(-turned) * back_share;
+    // A furred skin (item word 15 bit 31, kLookFur: FurCtrl's shapes, rt_glue.cpp): the sun as its strands and the skin
+    // between them take it, by the strands' cover of the eye's view (rt_fur.hlsli), and the strands' highlight below.
+    const bool furred = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 60u) & kLookFur) != 0u;
+    const float3 eye_place = place_at(pixel.xy);
+    const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
+    const float facing = furred ? rt_fur_facing(turned, dot(smooth_, eye_way))
+                                : turned >= 0.0f ? saturate(turned) : saturate(-turned) * back_share;
     const bool sun_traced = (g_more.z & 1u) != 0u;
     // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
     const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
@@ -408,6 +415,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
     const float3 lit = colour * (light * cue + lamps);
     float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
+    if (furred && sun_traced) {
+        shaded += rt_own_sun(own, rt_sun_facing(1.0f) * own.sun) * v * (rt_fur_shine(smooth_, g_sun.xyz, eye_way) * cue);
+    }
     // A glowing body's own light (item word 14: bits 0-23 the cooked emission, bit 25 a glowing body; word 1 bit 5 an
     // area glow), decoded as a ray's hit decodes it (rt_shade.hlsli rt_hit_material): the cooked colour by the art's map
     // and vertex (the pixel's base over the record's colour, word 12), its strength over 1 multiplying the decoded light,

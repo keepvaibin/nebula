@@ -75,6 +75,9 @@ enum class GpuImage : std::uint8_t {
     Bloomed,        // and the sharpened picture after it: nothing reads the bloom by then
     Signal,
     Noise,
+    Lens,           // the lens's light between two of its passes (hdr_lens.hlsl), made when the frame's PostLens asks
+    Lensed,         // and what the last of them wrote
+    LensHalf,       // the focus's light at half the size
     Count
 };
 const char* gpu_image_name(GpuImage image);
@@ -203,6 +206,7 @@ struct GpuPlan {
     std::vector<std::byte> frame_bytes;
     PostFrame post{};
     BloomSettings bloom;
+    PostLens lens{};                 // the lens's passes' b1
     GpuImage light = GpuImage::Lit;  // the scene's light before the air
     bool sky_due = false;            // Traced: the sky about the eye had changed
     std::vector<GpuImage> fresh;     // made since the last frame: they hold nothing yet

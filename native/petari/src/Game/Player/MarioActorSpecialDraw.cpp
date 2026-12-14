@@ -17,6 +17,8 @@
 #include "Game/Util.hpp"
 #include "Game/Util/DirectDraw.hpp"
 #include "Game/Util/FurMulti.hpp"
+#include "Game/Render/LookChoices.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include <nebula_geometry.hpp>
 #include "Game/Render/GameTexture.hpp"
 #include <new>
@@ -100,7 +102,8 @@ void MarioActor::calcScreenBoxRange() {
 }
 
 void MarioActor::captureScreenBox() const {
-    if (!isUseScreenBox()) {
+    // The traced picture reads no copy of the frame for the ice's reflection (LookChoices.hpp).
+    if (!isUseScreenBox() || !LookChoices::reflectScreenBox(NebulaHost::option(NEBULA_OPTION_LOOK))) {
         return;
     }
 
@@ -114,7 +117,7 @@ void MarioActor::captureScreenBox() const {
 }
 
 void MarioActor::writeBackScreenBox() const {
-    if (!isUseScreenBox()) {
+    if (!isUseScreenBox() || !LookChoices::reflectScreenBox(NebulaHost::option(NEBULA_OPTION_LOOK))) {
         return;
     }
 

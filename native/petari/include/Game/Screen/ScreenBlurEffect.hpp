@@ -24,4 +24,5 @@ public:
     f32 mScale;
     bool mSkipDraw;  // off until the first animation update
     f32 mIntensity;
+    mutable bool mHasCapture;  // the frame was captured last draw (the enhanced and traced pictures capture nothing)
 };

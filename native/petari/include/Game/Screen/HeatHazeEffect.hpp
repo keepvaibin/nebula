@@ -14,6 +14,7 @@ public:
     virtual void appear() override;
     virtual void control() override;
     virtual void calcAndSetBaseMtx() override;
+    virtual void calcViewAndEntry() override;
 
 private:
     f32 mHazeDistance;  // distance in front of the camera

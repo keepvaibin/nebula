@@ -32,6 +32,19 @@ inline constexpr float kRtFallTexelUnits = 8.0f;
 inline constexpr std::uint32_t kRtFallAtlasLeast = 8u;
 inline constexpr std::uint32_t kRtFallAtlasMost = 1024u;
 
+// The game's own waves of the bodies it moves itself (W4b): OceanBowl's two phases and OceanRing's two phases and
+// heights, as its draws list them (their shaders' `waves` rows: row kRtBowlWavesRow of ocean_bowl.hlsl's constants,
+// kRtRingWavesRow of ocean_ring.hlsl's; outbox patch w4b-water-phases.patch). The phases run on unwrapped, as the game
+// keeps them: the clipmap's heights are the game's own (water_common.hlsli bowl_height, ring_height).
+inline constexpr std::uint32_t kRtBowlWavesRow = 8u;
+inline constexpr std::uint32_t kRtRingWavesRow = 15u;
+struct RtSeaWaves {
+    bool bowl_known = false;
+    std::array<float, 2> bowl_phase{};  // OceanBowl mWaveX, mWaveZ
+    bool ring_known = false;
+    std::array<float, 4> ring_wave{};   // OceanRing mWaveTheta0, mWaveTheta1, mWaveHeight1, mWaveHeight2
+};
+
 // What a frame of the game gives the water (world space, the stage's units).
 struct RtWaterView {
     std::array<float, 16> world_to_clip{};  // row-major, D3D's 0..1 depth (the frustum's)
@@ -47,7 +60,16 @@ struct RtWaterView {
     std::uint64_t game_step_index = 0u;
     std::uint64_t frame = 0u;               // the frame's number (its parity picks the double buffer)
     std::uint64_t fence_value = 0u;         // the value the async queue signals this frame (counting up)
+    RtSeaWaves waves;                       // the game's own waves this step (none known: still water)
 };
+
+// A sea draw's `waves` row into `waves`: the bowl's from an OceanBowl draw of more than kRtBowlWavesRow rows, the ring's
+// from an OceanRing draw of more than kRtRingWavesRow; false for any other kind or too few rows (a draw without the row:
+// the waves stay unknown). Rows that are not finite are refused.
+bool rt_take_sea_waves(water::FluidBodyKind kind, const float (*rows)[4], std::uint32_t count, RtSeaWaves& waves) noexcept;
+// A body's state for the pass (water_gpu_pass.h WaterBodyState): a bowl's phases, a ring's phases and heights at its whole
+// rate where they are known; for every other kind, and for waves not known, the still state.
+[[nodiscard]] water::WaterBodyState rt_water_body_state(water::FluidBodyKind kind, const RtSeaWaves& waves) noexcept;
 
 // A fall's atlas and plunge sampling from its ribbon (kRtFallTexelUnits).
 struct RtFallAtlas {

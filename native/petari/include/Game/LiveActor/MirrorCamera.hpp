@@ -17,6 +17,11 @@ public:
     void updateViewMtx();
     void updateModelTexMtx();
     f32 getDistance(const Vec3f&) const;
+    // The mirror's plane in its view's eye space, its kept side the real camera's (a x + b y + c z + d >= 0), moved
+    // cMirrorClipSlack units behind the glass so what rests on it keeps its touching edge: the mirror view's near plane
+    // (ObliqueClip.hpp), so nothing behind the mirror shows in it.
+    void calcClipPlaneEye(f32 pPlane[4]) const;
+    static constexpr f32 cMirrorClipSlack = 1.0f;
 
     // The mirror plane: mMirrorNormal . p + mPlaneD = 0.
     Vec3f mMirrorPos;

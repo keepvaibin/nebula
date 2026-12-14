@@ -18,7 +18,17 @@ on one place, a source with no [numthreads] for its entry, a missing water row, 
 refused: no header is written.
 
 translate_rt_shaders_msl.py bound DXC WORK [SPIRV_VAL]: the dxc half alone (each shader's SPIR-V at its Metal places,
-validated), for a machine with no SPIRV-Cross.
+validated), for a machine with no SPIRV-Cross. WORK then holds each shader's .spv and bound.tsv, the list of them with
+their use, threadgroup and places.
+
+translate_rt_shaders_msl.py cross SPIRV_CROSS WORK OUT.h [--metal SDK]: the other half, on a machine with no dxc (an Apple
+build): SPIRV-Cross over the SPIR-V a `bound` run left in WORK, and the same header. With --metal, Apple's compiler
+(xcrun -sdk SDK metal, MSL 3.1) takes every shader before the header is written; an error is refused. `build` takes
+--metal too.
+
+The texture table (t0 in space1, an array without a length) is a pointer to the renderer's texture handles, eight bytes
+each, at kBufferTextureArray: SPIRV-Cross writes that form of an unsized array with argument buffers of tier 2
+(--msl-argument-buffer-tier 1), which the back end's start asks of the device.
 
 translate_rt_shaders_msl.py selftest: the rules above against stand-in tools (no SPIRV-Cross needed), each with its
 planted fault, and the header's form.
@@ -202,13 +212,21 @@ def compile_bound(dxc, work, name, path, entry, placed, spirv_val=None):
     return spv
 
 
+# SPIRV-Cross's options for every shader: MSL 3.1, each register at the number dxc gave it, the unsized texture table as
+# a pointer to texture handles (tier 2), and the wave operations over the SIMD-group on iOS as on macOS.
+CROSS_OPTIONS = ["--msl", "--msl-version", MSL_VERSION, "--msl-decoration-binding", "--msl-argument-buffer-tier", "1",
+                 "--msl-ios-use-simdgroup-functions", "--stage", "comp", "--entry", "main"]
+
+
 def translate(dxc, spirv_cross, work, name, path, entry, placed):
-    spv = compile_bound(dxc, work, name, path, entry, placed)
+    return cross_one(spirv_cross, compile_bound(dxc, work, name, path, entry, placed), work, name)
+
+
+def cross_one(spirv_cross, spv, work, name):
     msl = os.path.join(work, name + ".metal")
     if os.path.exists(msl):
         os.remove(msl)
-    command = [spirv_cross, spv, "--msl", "--msl-version", MSL_VERSION, "--msl-decoration-binding", "--stage", "comp",
-               "--entry", "main", "--output", msl]
+    command = [spirv_cross, spv] + CROSS_OPTIONS + ["--output", msl]
     done = subprocess.run(command, capture_output=True, text=True)
     said = (done.stdout + done.stderr).strip()
     if done.returncode != 0 or said or not os.path.exists(msl):
@@ -220,6 +238,23 @@ def translate(dxc, spirv_cross, work, name, path, entry, placed):
     return text
 
 
+def metal_check(metal, work, name):
+    """Apple's compiler over one shader's MSL (metal: the command, e.g. xcrun -sdk macosx metal). The number of its
+    warnings (SPIRV-Cross's unused temporaries); an error is refused."""
+    msl = os.path.join(work, name + ".metal")
+    air = os.path.join(work, name + ".air")
+    done = subprocess.run(list(metal) + ["-std=metal3.1", "-c", msl, "-o", air], capture_output=True, text=True)
+    said = done.stdout + done.stderr
+    if done.returncode != 0 or not os.path.exists(air):
+        errors = [l for l in said.splitlines() if "error:" in l]
+        raise ValueError("metal: %s" % ("; ".join(errors[:3]) if errors else (said.strip() or "refused")))
+    return len(re.findall(r"warning:", said))
+
+
+def metal_command(sdk):
+    return ["xcrun", "-sdk", sdk, "metal"]
+
+
 def c_bytes(label, data):
     lines = ["alignas(4) static const char %s[] = {" % label]
     for at in range(0, len(data), 24):
@@ -228,13 +263,28 @@ def c_bytes(label, data):
     return lines
 
 
-def bound(dxc, work, spirv_val=None):
+def placed_text(placed):
+    return ";".join("%s:%d:%d:%d:%s:%d" % p for p in placed)
+
+
+def placed_of(text):
+    out = []
+    for item in text.split(";") if text else []:
+        cls, reg, space, count, kind, index = item.split(":")
+        out.append((cls, int(reg), int(space), int(count), kind, int(index)))
+    return out
+
+
+def bound(dxc, work, spirv_val=None, tsv=None):
     """translate_rt_shaders_msl.py bound DXC WORK [SPIRV_VAL]: the first half alone, where no SPIRV-Cross is at hand: every
     table shader and water program compiled by the real dxc with each register at its Metal index, validated."""
-    rows = rows_of(os.path.join(SOURCES, "shaders.tsv"))
+    rows = rows_of(tsv or os.path.join(SOURCES, "shaders.tsv"))
     places, probe_out = table_places()
     os.makedirs(work, exist_ok=True)
-    problems, done = [], 0
+    problems, done, manifest = [], 0, ["name\tuse\tthreads\tplaces"]
+    manifest_path = os.path.join(work, "bound.tsv")
+    if os.path.exists(manifest_path):
+        os.remove(manifest_path)
     for name, file, entry, use in rows:
         if use != "table" and not name.startswith(WATER_PREFIX):
             continue
@@ -244,19 +294,24 @@ def bound(dxc, work, spirv_val=None):
             registers = registers_of(text)
             placed = place_table(registers, places, probe_out) if use == "table" else place_water(registers)
             check_unique(placed, name)
-            threads_of(text, entry)
+            threads = threads_of(text, entry)
             compile_bound(dxc, work, name, path, entry, placed, spirv_val)
+            manifest.append("%s\t%s\t%d,%d,%d\t%s" % (name, "table" if use == "table" else "water", *threads, placed_text(placed)))
             done += 1
         except (OSError, ValueError) as error:
             problems.append("%s (%s %s): %s" % (name, file, entry, error))
     for p in problems:
         sys.stderr.write(p + "\n")
+    if not problems:
+        # Only a whole run leaves the list a `cross` run reads.
+        with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(manifest) + "\n")
     print("bound: %d of %d shaders compiled at their Metal places%s, %d problem(s)" % (done, done + len(problems),
                                                                                     " and validated" if spirv_val else "", len(problems)))
     return 1 if problems else 0
 
 
-def build(dxc, spirv_cross, out, tsv=None, places_path=INDICES):
+def build(dxc, spirv_cross, out, tsv=None, places_path=INDICES, metal=None):
     rows = rows_of(tsv or os.path.join(SOURCES, "shaders.tsv"))
     places, probe_out = table_places(places_path)
     work = os.path.splitext(out)[0] + "_objects"
@@ -277,26 +332,78 @@ def build(dxc, spirv_cross, out, tsv=None, places_path=INDICES):
             check_unique(placed, name)
             threads = threads_of(text, entry)
             msl = translate(dxc, spirv_cross, work, name, path, entry, placed)
+            warned = metal_check(metal, work, name) if metal else 0
         except (OSError, ValueError) as error:
             problems.append("%s (%s %s): %s" % (name, file, entry, error))
             continue
-        (table if use == "table" else water).append((name, threads, msl, placed))
+        (table if use == "table" else water).append((name, threads, msl, placed, warned))
+    return write_header(out, table, water, problems, metal)
+
+
+def cross(spirv_cross, work, out, metal=None, tsv=None):
+    """The SPIRV-Cross half over a `bound` run's WORK: every table row and water program of shaders.tsv must be there."""
+    rows = rows_of(tsv or os.path.join(SOURCES, "shaders.tsv"))
+    manifest_path = os.path.join(work, "bound.tsv")
+    problems, table, water = [], [], []
+    try:
+        listed = rows_of_manifest(manifest_path)
+    except (OSError, ValueError) as error:
+        sys.stderr.write("%s: %s\n1 problem(s): no header written\n" % (manifest_path, error))
+        return 1
+    by_name = {entry[0]: entry for entry in listed}
+    wanted = [r for r in rows if r[3] == "table" or r[0].startswith(WATER_PREFIX)]
+    for missing in WATER_PROGRAMS:
+        if missing not in {r[0] for r in rows}:
+            problems.append("%s: no row in shaders.tsv (every water program needs its MSL)" % missing)
+    for name, file, entry, use in wanted:
+        kind = "table" if use == "table" else "water"
+        got = by_name.get(name)
+        if got is None or got[1] != kind:
+            problems.append("%s: not in %s as a %s shader (a `bound` run of this tree makes it)" % (name, manifest_path, kind))
+            continue
+        _, _, threads, placed = got
+        try:
+            msl = cross_one(spirv_cross, os.path.join(work, name + ".spv"), work, name)
+            warned = metal_check(metal, work, name) if metal else 0
+        except (OSError, ValueError) as error:
+            problems.append("%s (%s %s): %s" % (name, file, entry, error))
+            continue
+        (table if kind == "table" else water).append((name, threads, msl, placed, warned))
+    extra = sorted(set(by_name) - {r[0] for r in wanted})
+    for name in extra:
+        problems.append("%s: in %s but not a table or water row of shaders.tsv (a `bound` run of another tree)" % (name, manifest_path))
+    return write_header(out, table, water, problems, metal)
+
+
+def rows_of_manifest(path):
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    if not lines or lines[0].split("\t") != ["name", "use", "threads", "places"]:
+        raise ValueError("the header is name, use, threads, places")
+    out = []
+    for line in lines[1:]:
+        name, use, threads, places = (line.split("\t") + [""])[:4]
+        out.append((name, use, tuple(int(t) for t in threads.split(",")), placed_of(places)))
+    return out
+
+
+def write_header(out, table, water, problems, metal):
     if problems:
         for p in problems:
             sys.stderr.write(p + "\n")
         sys.stderr.write("%d problem(s): no header written\n" % len(problems))
         return 1
     lines = ["// Generated by tools/dev/translate_rt_shaders_msl.py (MSL %s); do not edit." % MSL_VERSION, "#include <cstddef>", ""]
-    for name, _, msl, _ in table + water:
+    for name, _, msl, _, _ in table + water:
         lines += c_bytes("g_rt_msl_%s" % name, msl)
     lines += ["", "// The shader table, in RtShader's order: MSL text (entry main0), its size, its threadgroup.",
               "static const struct { const char* data; std::size_t size; unsigned threads[3]; } kRtShaders[] = {"]
-    for name, threads, msl, _ in table:
+    for name, threads, msl, _, _ in table:
         lines.append("    {g_rt_msl_%s, %d, {%d, %d, %d}}," % (name, len(msl), *threads))
     lines += ["};", "",
               "// Where a water program's register sits in Metal's tables: kind 'b' buffer, 't' texture, 's' sampler.",
               "struct RtMslBinding { char reg_class; unsigned reg, space, count; char metal_kind; unsigned index; };"]
-    for name, _, _, placed in water:
+    for name, _, _, placed, _ in water:
         lines.append("static const RtMslBinding g_rt_msl_%s_bindings[] = {" % name)
         for cls, reg, space, count, kind, index in placed:
             lines.append("    {'%s', %d, %d, %d, '%s', %d}," % (cls, reg, space, count, kind, index))
@@ -304,7 +411,7 @@ def build(dxc, spirv_cross, out, tsv=None, places_path=INDICES):
     lines += ["", "// The water's programs, by their table names (water_gpu_pass.h).",
               "static const struct { const char* name; const char* data; std::size_t size; unsigned threads[3]; "
               "const RtMslBinding* bindings; std::size_t binding_count; } kRtWaterPrograms[] = {"]
-    for name, threads, msl, placed in water:
+    for name, threads, msl, placed, _ in water:
         lines.append("    {\"%s\", g_rt_msl_%s, %d, {%d, %d, %d}, g_rt_msl_%s_bindings, %d}," % (name, name, len(msl), *threads, name, len(placed)))
     lines.append("};")
     text = "\n".join(lines) + "\n"
@@ -315,7 +422,9 @@ def build(dxc, spirv_cross, out, tsv=None, places_path=INDICES):
     if old != text:
         with open(out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-    print("msl: %d table shaders, %d water programs, 0 messages" % (len(table), len(water)))
+    warned = sum(w for _, _, _, _, w in table + water)
+    checked = ", every one taken by Apple's metal (%d warning(s), 0 errors)" % warned if metal else ""
+    print("msl: %d table shaders, %d water programs, 0 messages%s" % (len(table), len(water), checked))
     return 0
 
 
@@ -336,12 +445,25 @@ import sys, os
 args = sys.argv[1:]
 spv, out = args[0], args[args.index("--output") + 1]
 assert "--msl-decoration-binding" in args and args[args.index("--msl-version") + 1] == "30100"
+assert args[args.index("--msl-argument-buffer-tier") + 1] == "1" and "--msl-ios-use-simdgroup-functions" in args
 with open(spv) as f:
     body = f.read()
 with open(out, "w") as f:
     f.write("#include <metal_stdlib>\n// %s" % body)
     if not os.environ.get("FAKE_CROSS_NO_KERNEL"):
         f.write("kernel void main0(uint3 id [[thread_position_in_grid]]) {}\n")
+'''
+FAKE_METAL = r'''
+import sys, os
+args = sys.argv[1:]
+src, out = args[args.index("-c") + 1], args[args.index("-o") + 1]
+assert "-std=metal3.1" in args
+if os.environ.get("FAKE_METAL_ERROR") and src.endswith(os.environ["FAKE_METAL_ERROR"] + ".metal"):
+    sys.stderr.write(src + ":1:1: error: cannot reserve 'buffer' resource location at index 1\n")
+    sys.exit(1)
+if os.environ.get("FAKE_METAL_WARN") and src.endswith(os.environ["FAKE_METAL_WARN"] + ".metal"):
+    sys.stderr.write(src + ":1:1: warning: unused variable '_1' [-Wunused-variable]\n")
+open(out, "w").write("air")
 '''
 
 
@@ -355,13 +477,16 @@ def selftest():
 
     with tempfile.TemporaryDirectory() as tmp:
         dxc = os.path.join(tmp, "dxc.py")
-        cross = os.path.join(tmp, "cross.py")
+        cross_tool = os.path.join(tmp, "cross.py")
         with open(dxc, "w") as f:
             f.write(FAKE_DXC)
-        with open(cross, "w") as f:
+        with open(cross_tool, "w") as f:
             f.write(FAKE_CROSS)
         wrap = []
-        for tool in (dxc, cross):
+        metal = os.path.join(tmp, "metal.py")
+        with open(metal, "w") as f:
+            f.write(FAKE_METAL)
+        for tool in (dxc, cross_tool, metal):
             launcher = tool + (".cmd" if os.name == "nt" else ".sh")
             with open(launcher, "w") as f:
                 f.write(('@"%s" -I "%s" %%*\n' if os.name == "nt" else '#!/bin/sh\nexec "%s" -I "%s" "$@"\n') % (sys.executable, tool))
@@ -435,6 +560,56 @@ def selftest():
             check(False, "planted: an entry with no [numthreads] is refused")
         except ValueError:
             check(True, "planted: an entry with no [numthreads] is refused")
+        # The two halves on two machines: `bound` (dxc) leaves the SPIR-V and its list, `cross` (SPIRV-Cross, Apple's
+        # metal) writes the header `build` writes in one go.
+        # (on the short list, as the plants above)
+        work = os.path.join(tmp, "bound")
+        check(bound(wrap[0], work, tsv=tsv) == 0 and os.path.exists(os.path.join(work, "bound.tsv")), "bound leaves each shader's SPIR-V and bound.tsv")
+        listed = rows_of_manifest(os.path.join(work, "bound.tsv"))
+        check(len([e for e in listed if e[1] == "table"]) == 1 and
+              {e[0] for e in listed if e[1] == "water"} == set(WATER_PROGRAMS), "bound.tsv lists the list's table shader and every water program")
+        _, whole = run(tsv)
+        crossed = os.path.join(tmp, "crossed.h")
+
+        def run_cross(env=None, work_dir=work, metal_cmd=None):
+            saved = dict(os.environ)
+            os.environ.update(env or {})
+            try:
+                if os.path.exists(crossed):
+                    os.remove(crossed)
+                code = cross(wrap[1], work_dir, crossed, metal_cmd, tsv)
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            return code, (open(crossed, encoding="utf-8").read() if os.path.exists(crossed) else "")
+
+        code, header = run_cross(metal_cmd=[wrap[2]])
+        check(code == 0 and header == whole, "cross over bound's work writes the header build writes, byte for byte")
+        code, header = run_cross(env={"FAKE_METAL_WARN": "water_caustics_clear"}, metal_cmd=[wrap[2]])
+        check(code == 0 and header == whole, "a warning of Apple's compiler is counted, not refused")
+        code, header = run_cross(env={"FAKE_METAL_ERROR": "water_caustics_clear"}, metal_cmd=[wrap[2]])
+        check(code == 1 and not header, "planted: an error of Apple's compiler is refused, no header written")
+        manifest_path = os.path.join(work, "bound.tsv")
+        with open(manifest_path, encoding="utf-8") as f:
+            manifest = f.read()
+        try:
+            with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(l for l in manifest.splitlines() if not l.startswith("water_caustics_splat\t")) + "\n")
+            code, header = run_cross()
+            check(code == 1 and not header, "planted: a bound.tsv without a water program is refused")
+            with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(manifest + "water_nowhere\twater\t8,8,1\t\n")
+            code, header = run_cross()
+            check(code == 1 and not header, "planted: a bound.tsv shader shaders.tsv does not list is refused")
+            with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(manifest.replace("\ttable\t", "\twater\t", 1))
+            code, header = run_cross()
+            check(code == 1 and not header, "planted: a table shader listed as a water program is refused")
+        finally:
+            with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(manifest)
+        code, header = run_cross()
+        check(code == 0 and header == whole, "restored: cross writes the header again")
         check(registers_of("Texture2D<float4> g_a[4] : register(t2, space1);\nRWByteAddressBuffer g_b : register(u3);\n") ==
               [("u", 3, 0, 1, "b", "g_b"), ("t", 2, 1, 4, "t", "g_a")], "registers: arrays, spaces and kinds read from declarations")
     print("translate_rt_shaders_msl selftest: %s" % ("all pass" if not failures else "%d failed" % len(failures)))
@@ -446,10 +621,21 @@ def main(argv):
         return selftest()
     if len(argv) in (4, 5) and argv[1] == "bound":
         return bound(argv[2], argv[3], argv[4] if len(argv) == 5 else None)
-    if len(argv) != 4:
+    args = list(argv[1:])
+    metal = None
+    if "--metal" in args:
+        at = args.index("--metal")
+        if at + 1 >= len(args):
+            sys.stderr.write("--metal needs an SDK (macosx, iphoneos)\n")
+            return 2
+        metal = metal_command(args[at + 1])
+        del args[at:at + 2]
+    if len(args) == 4 and args[0] == "cross":
+        return cross(args[1], args[2], args[3], metal)
+    if len(args) != 3:
         sys.stderr.write(__doc__.splitlines()[0] + "\n")
         return 2
-    return build(argv[1], argv[2], argv[3])
+    return build(args[0], args[1], args[2], metal=metal)
 
 
 if __name__ == "__main__":

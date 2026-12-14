@@ -5,6 +5,9 @@
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/Render/LookChoices.hpp"
+#include "Game/Render/ModelData.hpp"
+#include "Game/System/NebulaHost.hpp"
 
 namespace NrvBlackHole {
     NEW_NERVE(BlackHoleNrvWait, BlackHole, Wait);
@@ -73,6 +76,35 @@ void BlackHole::makeActorAppeared() {
 void BlackHole::kill() {
     LiveActor::kill();
     mBlackHoleModel->kill();
+}
+
+namespace {
+    // The model's indirect textures (the ones MaterialUpdater gave the frame's copy) read the copy or the file's own image.
+    void chooseScreenRead(ModelData* pData, bool readsFrame) {
+        if (pData == nullptr) {
+            return;
+        }
+        const GameTexture& rScreen = MR::getScreenTexture();
+        for (u32 i = 0; i < pData->getTextureCount(); i++) {
+            if (!MR::isEqualString(pData->getTextureName(i), "IndDummy")) {
+                continue;
+            }
+            const bool reads = pData->getTexture(i)->mImage == rScreen.image();
+            if (reads && !readsFrame) {
+                pData->restoreTexture(i);
+            } else if (!reads && readsFrame) {
+                pData->setTexture(i, rScreen);
+            }
+        }
+    }
+}  // namespace
+
+// View code: the look decides whether the core and its range warp a copy of the frame (LookChoices::blackHoleReadsFrame).
+void BlackHole::calcViewAndEntry() {
+    const bool readsFrame = LookChoices::blackHoleReadsFrame(NebulaHost::option(NEBULA_OPTION_LOOK));
+    chooseScreenRead(MR::getModelData(this), readsFrame);
+    chooseScreenRead(MR::getModelData(mBlackHoleModel), readsFrame);
+    LiveActor::calcViewAndEntry();
 }
 
 bool BlackHole::tryStartDemoCamera() {
