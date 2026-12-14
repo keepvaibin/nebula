@@ -607,7 +607,7 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
                 binds.push_back(b.write(n, image, p.write[n].level));
             }
         }
-        if (p.bloom || p.lens) {
+        if (p.bloom || p.samples) {
             binds.push_back(smooth);
         }
         const bool eye = std::string_view(p.file) == "hdr_exposure.hlsl";

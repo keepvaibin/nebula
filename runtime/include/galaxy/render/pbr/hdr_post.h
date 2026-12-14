@@ -70,6 +70,7 @@ struct PostPass {
     bool bloom;          // `step` is its constants; else the PostFrame is
     BloomStep step;
     bool lens = false;   // the PostLens is its b1 as well
+    bool samples = false;  // a lens pass that reads through the linear, clamped sampler (s0); a bloom step always does
 };
 
 // A stage's and a player's choices; the defaults leave the light as it is.

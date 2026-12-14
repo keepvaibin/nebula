@@ -235,6 +235,8 @@ std::vector<PostPass> post_plan(const PostFrame& f, const BloomSettings& bloom, 
         }
         PostPass p{"hdr_lens.hlsl", entries[n], {{picture}, {I::Depth}, {focus ? I::LensHalf : I::None}}, {{to}}, over(f.size.x, 8), over(f.size.y, 8), false, {}};
         p.lens = true;
+        // The field reads the picture by Load alone (hdr_lens.hlsl light_at is the others'): it is given no sampler.
+        p.samples = std::string_view(entries[n]) != "field";
         out.push_back(p);
         picture = to;
     }
