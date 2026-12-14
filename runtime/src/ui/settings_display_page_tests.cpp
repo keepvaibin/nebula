@@ -21,7 +21,6 @@ public:
     bool hdr_active = false;
     bool hdr_in_use = false;
     bool display_on = true;  // the display in HDR mode (false: Windows HDR off, turned on by the game)
-    bool held = false;
     bool refused = false;
     bool vsync_fixed = false;
     bool variable = false;
@@ -46,7 +45,6 @@ public:
         state.hdr_active = hdr_active;
         state.hdr_in_use = hdr_in_use;
         state.hdr_display_on = hdr && display_on;
-        state.hdr_held_sdr = held;
         state.hdr_refused = refused;
         state.ten_bit_offered = ten_bit;
         state.ten_bit_in_use = ten_bit_in_use;
@@ -141,12 +139,6 @@ int main() {
         check(!row(rows, "HDR CALIBRATION").press && row(rows, "HDR CALIBRATION").help.find("WAITING") != std::string::npos,
               "calibration waits while the chain is not HDR");
         check(row(rows, "HDR").help == "WAITING FOR THE DISPLAY TO SWITCH TO HDR", "the display's switch waited for");
-        host.held = true;
-        rows = galaxy::ui::display_page(config, host);
-        check(row(rows, "HDR").help == "WAITING: FRAME GENERATION KEEPS THE PICTURE SDR" &&
-                  row(rows, "HDR CALIBRATION").help == "WAITING: FRAME GENERATION KEEPS THE PICTURE SDR",
-              "frame generation named");
-        host.held = false;
         host.refused = true;
         rows = galaxy::ui::display_page(config, host);
         check(row(rows, "HDR").help == "WINDOWS HDR IS OFF FOR THIS DISPLAY" && !row(rows, "HDR CALIBRATION").press,
@@ -177,7 +169,7 @@ int main() {
             ten.ten_bit_in_use = true;
             ten_rows = galaxy::ui::display_page(plain, ten);
             check(row(ten_rows, "10-BIT OUTPUT").value == "ON" &&
-                      row(ten_rows, "10-BIT OUTPUT").help == "WAITING: THE DISPLAY OR FRAME GENERATION KEEPS IT AT EIGHT BITS",
+                      row(ten_rows, "10-BIT OUTPUT").help == "WAITING: THE DISPLAY KEEPS IT AT EIGHT BITS",
                   "8 bits kept: named");
             ten.ten_bit_active = true;
             ten_rows = galaxy::ui::display_page(plain, ten);

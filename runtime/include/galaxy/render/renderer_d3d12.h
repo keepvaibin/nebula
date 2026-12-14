@@ -887,6 +887,8 @@ private:
     // The sizes (render, display) a context was last refused for: not tried again until they change or the swap chain is
     // made again.
     unsigned fsr_generation_refused_[4]{};
+    DXGI_FORMAT fsr_generation_refused_format_ = DXGI_FORMAT_UNKNOWN;  // with the sizes: the swap chain's format and encoding refused
+    bool fsr_generation_refused_hdr_ = false;
     bool create_swap_chain(bool fsr);
     void recreate_swap_chain(bool fsr);
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list_;
@@ -1377,7 +1379,6 @@ private:
     bool os_hdr_asked_ = false;
     bool os_hdr_wanted_ = false;
     HMONITOR os_hdr_monitor_ = nullptr;
-    bool held_sdr_ = false;
     void read_display_output();
     // HDR10 output: the swap chain is R10G10B10A2 in the ST 2084 colour space while hdr_active_, and the post chain's last
     // write encodes for it with hdr_output_'s levels. reconcile_hdr_output follows the setting, the display and frame
@@ -1396,6 +1397,11 @@ private:
     bool set_swap_chain_ten_bit(bool ten_bit);
     // The swap chain's buffers in `format` at their size, the render target views made again (the GPU waited for first).
     bool resize_swap_chain_format(DXGI_FORMAT format, const DXGI_SWAP_CHAIN_DESC1& current, const char* what);
+    // The swap chain's format as it is: R10G10B10A2 for HDR10 and 10-bit SDR, else the 8-bit one. Frame generation's
+    // context and HUD-less picture follow it.
+    [[nodiscard]] DXGI_FORMAT swap_chain_format() const noexcept {
+        return hdr_active_ || ten_bit_active_ ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat;
+    }
     void apply_hdr_metadata(const PostOutput& levels);
     // The SDR picture of the frame for a capture while the swap chain is HDR: the post chain's last write again, into an
     // R8G8B8A8 target of the swap chain's size (kept). Null when the target cannot be made.

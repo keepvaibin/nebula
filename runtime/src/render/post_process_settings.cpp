@@ -260,13 +260,14 @@ void hdr10_encode(const float picture[3], unsigned paper_white_nits, unsigned pe
                      (0.069097f * r + 0.919540f * g + 0.011362f * b) * paper,
                      (0.016391f * r + 0.088013f * g + 0.895595f * b) * paper};
     // BT.2390 on the brightest channel, the other two scaled with it (the hue stays): the roll-off to the display's peak,
-    // then the black level lift to its darkest visible level (true black goes there too, grey).
+    // then the black level lift to its darkest visible level for what is lit; true black (letterbox and pillar bars, a
+    // fade's end) stays at code 0, as the bars outside the picture are.
     const float display_peak = static_cast<float>(peak_nits);
     const float source_peak = std::min(paper * kHdrHeadroom, 10000.0f);
     const float brightest = std::max(nits[0], std::max(nits[1], nits[2]));
     if (brightest <= 0.0f) {
         for (float& value : nits) {
-            value = black_nits;
+            value = 0.0f;
         }
     } else {
         float shown = brightest;

@@ -151,13 +151,7 @@ int main() {
         display.active = true;
         galaxy::render::set_display_hdr(display);
         check(cal::fill(view) && place_of(view) == held_place, "and it goes on where it was");
-        // Frame generation holding the picture SDR, or the display leaving HDR: cancelled.
-        display.active = false;
-        display.held_sdr = true;
-        galaxy::render::set_display_hdr(display);
-        check(!cal::fill(view) && !cal::up() && !saved && !galaxy::render::hdr_calibration().active,
-              "frame generation holding the picture SDR cancels");
-        display.held_sdr = false;
+        // The display leaving HDR: cancelled (frame generation keeps HDR10 on, W4).
         display.active = true;
         galaxy::render::set_display_hdr(display);
         cal::open(settings, display, [&saved](const cal::Levels& levels) { saved = levels; });

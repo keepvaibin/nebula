@@ -139,9 +139,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
     // display's peak. Windows HDR off for it: the game turns it on while HDR is on, and off again (render/os_hdr.h).
     if (state.hdr_offered) {
         // HDR applied and the picture not HDR yet: why.
-        const char* waiting = state.hdr_held_sdr  ? "WAITING: FRAME GENERATION KEEPS THE PICTURE SDR"
-                              : state.hdr_refused ? "WINDOWS HDR IS OFF FOR THIS DISPLAY"
-                                                  : "WAITING FOR THE DISPLAY TO SWITCH TO HDR";
+        const char* waiting = state.hdr_refused ? "WINDOWS HDR IS OFF FOR THIS DISPLAY" : "WAITING FOR THE DISPLAY TO SWITCH TO HDR";
         const bool waits = state.hdr_in_use && !state.hdr_active;
         rows.push_back({"HDR", render.hdr ? "ON" : "OFF",
                         [](RenderConfig& draft, int) { draft.hdr = !draft.hdr; },
@@ -156,7 +154,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
                             },
                             "BRIGHTNESS OF THE PICTURE'S WHITE. RAISE IT IN A BRIGHT ROOM"});
             // The display's own peak and black found on test patterns, and the paper white over the game: only on an
-            // HDR picture (HDR applied, and not held SDR by frame generation).
+            // HDR picture (HDR applied and the swap chain HDR10, frame generation or not).
             const bool ready = state.hdr_in_use && state.hdr_active;
             std::function<void(RenderConfig&, unsigned)> calibrate;
             if (ready) {
@@ -173,7 +171,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
         const bool waits = state.ten_bit_in_use && !state.ten_bit_active;
         rows.push_back({"10-BIT OUTPUT", render.ten_bit_output ? "ON" : "OFF",
                         [](RenderConfig& draft, int) { draft.ten_bit_output = !draft.ten_bit_output; },
-                        render.ten_bit_output && waits ? "WAITING: THE DISPLAY OR FRAME GENERATION KEEPS IT AT EIGHT BITS"
+                        render.ten_bit_output && waits ? "WAITING: THE DISPLAY KEEPS IT AT EIGHT BITS"
                                                        : "TEN BITS A CHANNEL TO THE DISPLAY: SMOOTHER SKIES AND SHADOWS"});
     }
     return rows;

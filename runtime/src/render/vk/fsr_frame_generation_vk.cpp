@@ -108,12 +108,13 @@ bool FsrFrameGenerationVk::create_swap_chain(const VkSwapchainCreateInfoKHR& inf
     return true;
 }
 
-bool FsrFrameGenerationVk::matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height) const noexcept {
-    return impl_->core.matches(render_width, render_height, display_width, display_height);
+bool FsrFrameGenerationVk::matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
+                                   VkFormat backbuffer_format, bool hdr) const noexcept {
+    return impl_->core.matches(render_width, render_height, display_width, display_height, ffxGetSurfaceFormatVK(backbuffer_format), hdr);
 }
 
 bool FsrFrameGenerationVk::create(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
-                                  VkFormat backbuffer_format) noexcept {
+                                  VkFormat backbuffer_format, bool hdr) noexcept {
     Impl& s = *impl_;
     if (s.unavailable) {
         return false;
@@ -131,7 +132,7 @@ bool FsrFrameGenerationVk::create(unsigned render_width, unsigned render_height,
     s.unavailable = ffxGetInterfaceVK(&core.shared, device, core.shared_scratch.data(), core.shared_scratch.size(), FFX_FSR3_CONTEXT_COUNT) != FFX_OK ||
                     ffxGetInterfaceVK(&core.generation, device, core.generation_scratch.data(), core.generation_scratch.size(), FFX_FSR3_CONTEXT_COUNT) != FFX_OK ||
                     !core.create(render_width, render_height, display_width, display_height, ffxGetSurfaceFormatVK(backbuffer_format),
-                                 ffxGetSurfaceFormatVK(VK_FORMAT_R8G8B8A8_UNORM));
+                                 ffxGetSurfaceFormatVK(backbuffer_format), hdr);
     return !s.unavailable;
 }
 
@@ -181,8 +182,8 @@ struct FsrFrameGenerationVk::Impl {};
 FsrFrameGenerationVk::FsrFrameGenerationVk() = default;
 FsrFrameGenerationVk::~FsrFrameGenerationVk() = default;
 bool FsrFrameGenerationVk::create_swap_chain(const VkSwapchainCreateInfoKHR&, VkSwapchainKHR&, SwapchainCalls&) noexcept { return false; }
-bool FsrFrameGenerationVk::matches(unsigned, unsigned, unsigned, unsigned) const noexcept { return false; }
-bool FsrFrameGenerationVk::create(unsigned, unsigned, unsigned, unsigned, VkFormat) noexcept { return false; }
+bool FsrFrameGenerationVk::matches(unsigned, unsigned, unsigned, unsigned, VkFormat, bool) const noexcept { return false; }
+bool FsrFrameGenerationVk::create(unsigned, unsigned, unsigned, unsigned, VkFormat, bool) noexcept { return false; }
 void FsrFrameGenerationVk::destroy(VkSwapchainKHR) noexcept {}
 bool FsrFrameGenerationVk::prepare(VkCommandBuffer, const TemporalUpscaleInputs&) noexcept { return false; }
 void FsrFrameGenerationVk::configure(VkSwapchainKHR, bool, const TemporalImage*, unsigned, unsigned, unsigned, unsigned) noexcept {}

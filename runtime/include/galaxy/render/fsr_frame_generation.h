@@ -24,9 +24,11 @@ public:
     [[nodiscard]] static bool replace_swap_chain(ID3D12CommandQueue* queue, Microsoft::WRL::ComPtr<IDXGISwapChain4>& swap_chain) noexcept;
 
     // Its context for these sizes (made at the first frame; the GPU must be idle when they change, and at destroy).
-    [[nodiscard]] bool matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height) const noexcept;
+    // For the swap chain's format and encoding too (`hdr`: HDR10): a change of either makes the context again.
+    [[nodiscard]] bool matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
+                               DXGI_FORMAT backbuffer_format, bool hdr) const noexcept;
     bool create(ID3D12Device* device, unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
-                DXGI_FORMAT backbuffer_format) noexcept;
+                DXGI_FORMAT backbuffer_format, bool hdr) noexcept;
     void destroy(IDXGISwapChain4* swap_chain) noexcept;
 
     struct Prepare {

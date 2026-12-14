@@ -16,7 +16,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -190,12 +192,29 @@ void hdr_output() {
     PostOutput no_box = levels;
     no_box.pattern = HdrPattern::None;
     expect(capture_output(no_box) == kept && capture_output(PostOutput{}) == kept, "other captures: plain SDR");
-    // The black level lift: true black to the display's black, the black's rise smooth, white kept.
+    // The black level lift: what is lit rises to the display's black and above, smoothly, white kept; true black (letterbox
+    // and pillar bars, a fade's end) stays at code 0 like the bars outside the picture, on the GPU too (post_process.hlsl).
     const float zero[3] = {0.0f, 0.0f, 0.0f};
     const float near_black[3] = {0.01f, 0.01f, 0.01f};
+    const float faint[3] = {1e-4f, 0.0f, 0.0f};
     float lifted[3]{};
     hdr10_encode(zero, 200u, 1000u, lifted, 0.05f);
-    expect(close_to(pq_decode(lifted[0]), 0.05f, 2e-3f), "true black lifts to the display's black");
+    // PQ's own zero (ST 2084 at 0 nits) is 7e-7: the 10-bit code is 0, as the bars outside the picture.
+    expect(std::lround(lifted[0] * 1023.0f) == 0 && std::lround(lifted[1] * 1023.0f) == 0 &&
+               std::lround(lifted[2] * 1023.0f) == 0 && pq_decode(lifted[0]) < 1e-6f,
+           "true black (a bar) is not lifted");
+    hdr10_encode(faint, 200u, 1000u, lifted, 0.05f);
+    expect(pq_decode(lifted[0]) >= 0.05f * 0.99f, "the faintest light lifts to the display's black");
+    {
+        std::ifstream file(GALAXY_POST_PROCESS_HLSL, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        const std::size_t at = text.find("float3 HdrRolloff(");
+        const std::size_t end = at == std::string::npos ? std::string::npos : text.find("float shown", at);
+        const std::string head = end == std::string::npos ? std::string() : text.substr(at, end - at);
+        expect(head.find("if (brightest <= 0.0) {\n        return float3(0.0, 0.0, 0.0);") != std::string::npos &&
+                   head.find("display_black, display_black") == std::string::npos,
+               "the shader keeps true black at code 0 as the CPU does");
+    }
     float plain[3]{};
     hdr10_encode(near_black, 200u, 1000u, plain);
     hdr10_encode(near_black, 200u, 1000u, lifted, 0.05f);

@@ -86,7 +86,7 @@ void set_fsr_rcas_constants(PostConstants& constants, unsigned sharpness_percent
 // HDR10 output. The last write of the chain encodes the display-referred picture either for an 8-bit window (the SDR path,
 // untouched by HDR) or, with HDR on and a display in HDR mode, as HDR10: the picture's gamma 2.2 decoded, BT.709 to
 // BT.2020, scaled so that 1.0 is the paper white, highlights above it rolled off to the display's peak by the BT.2390 curve,
-// PQ encoded and dithered to 10 bits. post_process.hlsl's FinalWriteHdr does that per pixel; hdr10_encode is the same on
+// PQ encoded and blue-noise quantized to 10 bits. post_process.hlsl's FinalWriteHdr does that per pixel; hdr10_encode is the same on
 // the CPU (tests, and the proof of what the shader computes).
 inline constexpr unsigned kPaperWhiteMin = 80u;
 inline constexpr unsigned kPaperWhiteMax = 500u;
@@ -231,7 +231,6 @@ struct DisplayHdr {
     bool available = false;        // the display is in HDR mode and this renderer can write HDR10 to it
     bool switchable = false;       // the display takes HDR but Windows has it off: the game turns it on (os_hdr.h)
     bool active = false;           // the swap chain is HDR10 now
-    bool held_sdr = false;         // HDR is on in the settings but frame generation keeps the picture SDR
     bool ten_bit = false;          // the SDR swap chain is 10 bits a channel now (RenderConfig::ten_bit_output)
     unsigned peak_nits = 0;        // the output's MaxLuminance (0: not reported)
     unsigned full_frame_nits = 0;  // MaxFullFrameLuminance

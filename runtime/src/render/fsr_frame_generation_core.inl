@@ -19,15 +19,20 @@ public:
     std::vector<unsigned char> generation_scratch;
 
     [[nodiscard]] bool created() const noexcept { return created_; }
-    [[nodiscard]] bool matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height) const noexcept {
+    // Made for these sizes and for the swap chain's format and encoding as they are: HDR10 (PQ) or SDR, 10 or 8 bits. Frame
+    // generation runs with HDR10 (the swap chain's colour space tells AMD's chain the transfer function); a change of format
+    // makes the context again, since its copy of the last picture is in the swap chain's format.
+    [[nodiscard]] bool matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
+                               FfxSurfaceFormat format, bool hdr) const noexcept {
         return created_ && render_width_ == render_width && render_height_ == render_height && display_width_ == display_width &&
-               display_height_ == display_height;
+               display_height_ == display_height && format_ == format && hdr_ == hdr;
     }
 
     // `shared` and `generation` are set. `format` is the swap chain's; `source_format` the HUD-less picture's, which
     // the context copies byte for byte between frames.
+    // `hdr`: the swap chain is HDR10, its values above SDR white (the context's HDR colour input).
     bool create(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height, FfxSurfaceFormat format,
-                FfxSurfaceFormat source_format) noexcept {
+                FfxSurfaceFormat source_format, bool hdr) noexcept {
         FfxErrorCode result = shared.fpCreateBackendContext(&shared, FFX_EFFECT_SHAREDRESOURCES, nullptr, &shared_context_);
         if (result != FFX_OK) {
             return failed("shared resources", result);
@@ -43,8 +48,8 @@ public:
         has_optical_flow_ = true;
         FfxFrameInterpolationContextDescription description{};
         description.backendInterface = generation;
-        // Reversed depth.
-        description.flags = FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED;
+        // Reversed depth; an HDR10 picture's values above SDR white.
+        description.flags = FFX_FRAMEINTERPOLATION_ENABLE_DEPTH_INVERTED | (hdr ? FFX_FRAMEINTERPOLATION_ENABLE_HDR_COLOR_INPUT : 0u);
         description.maxRenderSize = {render_width, render_height};
         description.displaySize = {display_width, display_height};
         description.backBufferFormat = format;
@@ -75,7 +80,10 @@ public:
         render_height_ = render_height;
         display_width_ = display_width;
         display_height_ = display_height;
-        std::cerr << "[fsr3-fg] " << render_width << 'x' << render_height << " -> " << display_width << 'x' << display_height << '\n';
+        format_ = format;
+        hdr_ = hdr;
+        std::cerr << "[fsr3-fg] " << render_width << 'x' << render_height << " -> " << display_width << 'x' << display_height
+                  << (hdr ? " HDR10\n" : " SDR\n");
         return true;
     }
 
@@ -250,6 +258,8 @@ private:
     unsigned render_height_ = 0u;
     unsigned display_width_ = 0u;
     unsigned display_height_ = 0u;
+    FfxSurfaceFormat format_ = FFX_SURFACE_FORMAT_UNKNOWN;
+    bool hdr_ = false;
 };
 
 }  // namespace galaxy::render

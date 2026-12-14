@@ -2132,7 +2132,6 @@ public:
             state.hdr_display_on = hdr.available;
             state.hdr_active = hdr.active;
             state.hdr_in_use = get_render_config_chosen().hdr;
-            state.hdr_held_sdr = hdr.held_sdr;
 #if defined(_WIN32)
             state.hdr_refused = render::os_hdr::refused();
 #endif

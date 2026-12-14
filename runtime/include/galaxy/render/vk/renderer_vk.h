@@ -832,6 +832,8 @@ private:
     // The sizes (render, display) a context was last refused for: not tried again until they change or the swap chain is
     // made again.
     unsigned fsr_generation_refused_[4]{};
+    VkFormat fsr_generation_refused_format_ = VK_FORMAT_UNDEFINED;  // with the sizes: the swap chain's format and encoding refused
+    bool fsr_generation_refused_hdr_ = false;
     void take_fg_hudless_scene();
     void present_fg_hudless(const DisplayTexture& source, const galaxy::ContentViewport& content);
     [[nodiscard]] bool wants_vsync() const;
@@ -949,6 +951,7 @@ private:
     VkRenderPass rgba8_pass_ = VK_NULL_HANDLE;    // the same at RGBA8: a window-format picture
     VkRenderPass color_pass_wide_ = VK_NULL_HANDLE;  // the same at RGBA16F: the frame shown with float_scene_
     VkRenderPass present_pass_ = VK_NULL_HANDLE;  // the swapchain image, cleared, ends presentable
+    VkRenderPass hudless_pass_ = VK_NULL_HANDLE;  // present_pass_'s format, ends shader-readable (frame generation's HUD-less)
     VkSampler linear_clamp_ = VK_NULL_HANDLE;
     VkDescriptorPool persistent_pool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> persistent_overflow_;

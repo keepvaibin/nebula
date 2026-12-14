@@ -1751,7 +1751,7 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
         const unsigned width = swapchain_.image.width;
         const unsigned height = swapchain_.image.height;
         // Its context was matched at the frame's start (prepare_frame_generation); one refused draws no generated frame.
-        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, width, height)) {
+        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, width, height, swapchain_.format, swapchain_.hdr)) {
             (void)fsr_generation_.prepare(commands_, in);
         }
     } else if (recorded && frame_generation_running()) {
@@ -1851,7 +1851,9 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
 }
 
 // The HUD-less display picture of the presented copy, drawn as the frame is into a swap-chain-sized target that frame
-// generation reads at the present; without one this frame, no HUD-less tag.
+// generation reads at the present; without one this frame, no HUD-less tag. The target is in the swap chain's format and
+// written by the chain's present pipelines with the swap chain's levels (HDR10's encoding, 10-bit SDR's), so the picture
+// frame generation compares with the presented one differs from it only by the HUD.
 void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::ContentViewport& content) {
     vk::Context& context = vk::Context::get();
     const VkCommandBuffer commands = commands_;
@@ -1866,9 +1868,14 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
     const std::uint32_t height = swapchain_.image.height;
     constexpr VkImageUsageFlags kUsage =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    if (!fg_hudless_target_ || fg_hudless_target_->width != width || fg_hudless_target_->height != height) {
+    if (hudless_pass_ == VK_NULL_HANDLE) {
+        vk::streamline_vk::tag_hudless(commands, nullptr);
+        return;
+    }
+    if (!fg_hudless_target_ || fg_hudless_target_->width != width || fg_hudless_target_->height != height ||
+        fg_hudless_target_->format != swapchain_.format) {
         retire(std::move(fg_hudless_target_));  // frames in flight may still read it
-        fg_hudless_target_ = context.create_texture(width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM, kUsage, true, "frame generation HUD-less");
+        fg_hudless_target_ = context.create_texture(width, height, 1u, swapchain_.format, kUsage, true, "frame generation HUD-less");
         if (!fg_hudless_target_) {
             vk::streamline_vk::tag_hudless(commands, nullptr);
             return;
@@ -1877,13 +1884,13 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
     const auto allocate = [this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); };
     const vk::PostProcessorVk::PresentStep step =
         post_.prepare_present(commands, *fg_hudless_display_, fg_hudless_display_->width, fg_hudless_display_->height,
-                              static_cast<std::uint32_t>(content.width), static_cast<std::uint32_t>(content.height), false, allocate);
+                              static_cast<std::uint32_t>(content.width), static_cast<std::uint32_t>(content.height), true, allocate);
     if (step.pipeline == VK_NULL_HANDLE) {
         vk::streamline_vk::tag_hudless(commands, nullptr);
         return;
     }
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = rgba8_pass_;
+    begin.renderPass = hudless_pass_;
     begin.framebuffer = framebuffer_for(*fg_hudless_target_);
     begin.renderArea = {{0, 0}, {width, height}};
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -1897,11 +1904,13 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
                               static_cast<float>(area.extent.width), -static_cast<float>(area.extent.height), 0.0f, 1.0f};
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &area);
-    post_.finish_present(commands, step, area, allocate);
+    PostOutput shown = swapchain_.hdr ? hdr_output_ : PostOutput{};
+    shown.ten_bit = swapchain_.ten_bit;
+    post_.finish_present(commands, step, area, allocate, shown);
     vkCmdEndRenderPass(commands);
     fg_hudless_target_->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     reset_draw_bindings();
-    vk::TemporalImage picture{fg_hudless_target_->image, fg_hudless_target_->view, VK_IMAGE_ASPECT_COLOR_BIT, VK_FORMAT_R8G8B8A8_UNORM, width, height, kUsage};
+    vk::TemporalImage picture{fg_hudless_target_->image, fg_hudless_target_->view, VK_IMAGE_ASPECT_COLOR_BIT, swapchain_.format, width, height, kUsage};
     vk::streamline_vk::tag_hudless(commands, &picture);
     fg_hudless_ready_ = true;
 }
@@ -3327,10 +3336,14 @@ VkDescriptorSet RendererVk::constants_set(const VkBuffer* buffers, gpu::Address 
 VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture) {
     if (texture.framebuffer == VK_NULL_HANDLE) {
         VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        // A target in the swap chain's format other than RGBA8 (frame generation's HUD-less) takes the HUD-less pass.
         info.renderPass = texture.format == vk::kSceneColorFormat         ? color_pass_
                           : texture.format == VK_FORMAT_R16G16B16A16_SFLOAT ? color_pass_wide_
                           : texture.format == depth_copy_format_           ? depth_copy_pass_
-                                                                           : rgba8_pass_;
+                          : texture.format != VK_FORMAT_R8G8B8A8_UNORM && texture.format == present_pass_format_ &&
+                                    hudless_pass_ != VK_NULL_HANDLE
+                              ? hudless_pass_
+                              : rgba8_pass_;
         info.attachmentCount = 1;
         info.pAttachments = &texture.target_view;
         info.width = texture.width;
@@ -3479,6 +3492,7 @@ void RendererVk::begin_scene_rectangle() {
         const RenderConfig cfg = get_render_config();
         const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_);
         const unsigned before = dynamic_resolution_.sixteenths();
+        dynamic_resolution_.set_detail_auto(cfg.far_scenery_governor);
         dynamic_resolution_.set_detail_walk(::galaxy::diagnosing(::galaxy::kDiagnoseDetailSteps),
                                             (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
         dynamic_resolution_.set_walk(dynamic_resolution_offered() &&

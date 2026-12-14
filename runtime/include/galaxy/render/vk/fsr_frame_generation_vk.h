@@ -29,8 +29,11 @@ public:
     // A pacing swap chain for `info`, taking the place of `swap_chain` (destroyed; may be null); `calls` then drive it.
     [[nodiscard]] static bool create_swap_chain(const VkSwapchainCreateInfoKHR& info, VkSwapchainKHR& swap_chain, SwapchainCalls& calls) noexcept;
 
-    [[nodiscard]] bool matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height) const noexcept;
-    bool create(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height, VkFormat backbuffer_format) noexcept;
+    // For the swap chain's format and encoding too (`hdr`: HDR10): a change of either makes the context again.
+    [[nodiscard]] bool matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
+                               VkFormat backbuffer_format, bool hdr) const noexcept;
+    bool create(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height, VkFormat backbuffer_format,
+                bool hdr) noexcept;
     void destroy(VkSwapchainKHR swap_chain) noexcept;
 
     // This frame's scene, after its upscale: depth and motion in their attachment layouts.

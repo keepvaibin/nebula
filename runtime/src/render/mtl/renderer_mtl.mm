@@ -298,7 +298,8 @@ bool RendererMtl::wants_vsync() const {
 }
 
 bool RendererMtl::wants_hdr() const {
-    return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready() && !frame_generation_running();
+    // Frame generation takes the picture as the layer has it: HDR10 stays on with it (W4).
+    return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready();
 }
 
 // What the display offers, read at the first frame, when the window's display or its range changes and when the post
@@ -313,7 +314,6 @@ void RendererMtl::read_display_hdr() {
     hdr.available = hdr_headroom_ > 1.0f && post_.ready();
     hdr.active = layer_.hdr;
     hdr.ten_bit = !layer_.hdr && layer_.format == mtl::Format::Bgr10a2;
-    hdr.held_sdr = get_display_hdr().held_sdr;
     set_display_hdr(hdr);
 }
 

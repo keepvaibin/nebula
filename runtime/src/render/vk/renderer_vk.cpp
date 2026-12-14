@@ -1444,6 +1444,31 @@ bool RendererVk::create_swapchain() {
         pass_info.dependencyCount = 1;
         pass_info.pDependencies = &dependency;
         vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &present_pass_), "present render pass");
+        // Frame generation's HUD-less picture (present_fg_hudless): the swap chain's format, so the chain's present
+        // pipelines write it as they write the swap chain image (HDR10's encoding too), ending shader-readable for the
+        // generator. Cleared by command; its writes reach the generator's reads.
+        if (hudless_pass_ != VK_NULL_HANDLE) {
+            vkDestroyRenderPass(device, hudless_pass_, nullptr);
+        }
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkSubpassDependency hudless_dependencies[2]{};
+        hudless_dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        hudless_dependencies[0].dstSubpass = 0;
+        hudless_dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                               VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        hudless_dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        hudless_dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        hudless_dependencies[1].srcSubpass = 0;
+        hudless_dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        hudless_dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        hudless_dependencies[1].dstStageMask =
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        hudless_dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        hudless_dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        pass_info.dependencyCount = 2;
+        pass_info.pDependencies = hudless_dependencies;
+        vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &hudless_pass_), "HUD-less render pass");
         present_pass_format_ = format.format;
         if (present_pass_replaced) {
             // The format changed (HDR10 on or off; the device is idle): the chain's last passes and the plain blit are made again
@@ -1521,15 +1546,15 @@ bool RendererVk::create_swapchain() {
 }
 
 // HDR10 asked for and possible now. The post chain writes the encoding in its last pass, so it must be ready with its
-// present-pass pipelines; AMD's frame generation swap chain and DLSS frame generation take the picture as SDR.
+// present-pass pipelines. Frame generation takes the picture as the swap chain has it: AMD's chain reads the transfer
+// function from the colour space (ST 2084 for HDR10) and DLSS's from the swap chain, and the HUD-less picture is written
+// by the same pipelines in the same format (present_fg_hudless), so neither holds the output to 8-bit SDR.
 bool RendererVk::wants_hdr() const {
-    return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready() && post_.present_ready() &&
-           !fsr_generation_wanted() && !frame_generation_running();
+    return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready() && post_.present_ready();
 }
 
 bool RendererVk::wants_ten_bit() const {
-    return get_render_config().ten_bit_output && !wants_hdr() && post_.ready() && post_.present_ready() &&
-           !fsr_generation_wanted() && !frame_generation_running();
+    return get_render_config().ten_bit_output && !wants_hdr() && post_.ready() && post_.present_ready();
 }
 
 // What the display offers, read at the first frame, after a move to another monitor and when the post chain becomes ready:
@@ -1576,7 +1601,6 @@ void RendererVk::read_display_hdr() {
     hdr.available = offered && display_is_hdr && post_.ready() && post_.present_ready();
     hdr.active = swapchain_.hdr;
     hdr.ten_bit = swapchain_.ten_bit;
-    hdr.held_sdr = get_display_hdr().held_sdr;
     set_display_hdr(hdr);
 }
 
@@ -2066,7 +2090,7 @@ void RendererVk::shutdown() {
         stats_sum_.fill(0.0);
         profile_frame_ = pass_recording_ = false;
         destroy_swapchain();
-        for (VkRenderPass pass : {present_pass_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_}) {
+        for (VkRenderPass pass : {present_pass_, hudless_pass_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_}) {
             if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
         }
         // The scene passes (draw_layout_'s among them).
@@ -2089,7 +2113,7 @@ void RendererVk::shutdown() {
         for (auto* passes : {&draw_layout_.ms_passes, &draw_layout_.ms_passes_clear, &draw_layout_.wide_passes, &draw_layout_.wide_passes_clear}) {
             passes->fill(VK_NULL_HANDLE);
         }
-        present_pass_ = color_pass_ = color_pass_wide_ = rgba8_pass_ = depth_copy_pass_ = depth_alone_pass_ = draw_layout_.target_pass =
+        present_pass_ = hudless_pass_ = color_pass_ = color_pass_wide_ = rgba8_pass_ = depth_copy_pass_ = depth_alone_pass_ = draw_layout_.target_pass =
             draw_layout_.target_pass_clear =
             draw_layout_.scene_pass = draw_layout_.scene_pass_clear = VK_NULL_HANDLE;
         for (VkPipelineLayout layout : {draw_layout_.layout, utility_layout_, layer2d_layout_}) {
@@ -2863,12 +2887,12 @@ void RendererVk::present_swapchain_image() {
     if (swapchain_fsr_) {
         vk::TemporalImage hudless{};
         if (fg_hudless_ready_) {
-            hudless = {fg_hudless_target_->image, fg_hudless_target_->view, VK_IMAGE_ASPECT_COLOR_BIT, VK_FORMAT_R8G8B8A8_UNORM, fg_hudless_target_->width,
+            hudless = {fg_hudless_target_->image, fg_hudless_target_->view, VK_IMAGE_ASPECT_COLOR_BIT, fg_hudless_target_->format, fg_hudless_target_->width,
                        fg_hudless_target_->height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
         }
         // Without a HUD-less picture the swap chain's is the source: on a BGRA8 surface that frame generates nothing.
         fsr_generation_.configure(swapchain_.handle,
-                                  frame_generation_running() && frame_generation_allowed() && (fg_hudless_ready_ || swapchain_.format == VK_FORMAT_R8G8B8A8_UNORM),
+                                  frame_generation_running() && frame_generation_allowed(),
                                   fg_hudless_ready_ ? &hudless : nullptr,
                                   static_cast<unsigned>(fsr_rect_.left), static_cast<unsigned>(fsr_rect_.top), static_cast<unsigned>(fsr_rect_.width),
                                   static_cast<unsigned>(fsr_rect_.height));
@@ -3657,13 +3681,16 @@ void RendererVk::prepare_frame_generation() {
         return;
     }
     const unsigned sizes[4]{temporal_render_w_, temporal_render_h_, swapchain_.image.width, swapchain_.image.height};
-    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3]) ||
-        std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_))) {
+    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format, swapchain_.hdr) ||
+        (std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_)) &&
+         fsr_generation_refused_format_ == swapchain_.format && fsr_generation_refused_hdr_ == swapchain_.hdr)) {
         return;
     }
     vkDeviceWaitIdle(vk::Context::get().device());
     fsr_generation_.destroy(swapchain_.handle);
-    const bool made = fsr_generation_.create(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format);
+    const bool made = fsr_generation_.create(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format, swapchain_.hdr);
+    fsr_generation_refused_format_ = made ? VK_FORMAT_UNDEFINED : swapchain_.format;
+    fsr_generation_refused_hdr_ = !made && swapchain_.hdr;
     if (made) {
         std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     } else {
@@ -3742,16 +3769,11 @@ void RendererVk::follow_window_and_resize() {
     }
     {
         const RenderConfig cfg = get_render_config();
-        DisplayHdr display = get_display_hdr();
-        const bool held = cfg.hdr && (fsr_generation_wanted() || frame_generation_running());
-        if (held != display.held_sdr) {
-            display.held_sdr = held;
-            set_display_hdr(display);
-        }
 #if defined(_WIN32)
+        const DisplayHdr display = get_display_hdr();
         // Windows HDR follows the game's wish for the window's display: on while the picture can be HDR (os_hdr.h). A
         // hidden start (a test's) never switches the display.
-        const bool wanted = cfg.hdr && !held && post_.ready() && post_.present_ready() && (display.available || display.switchable) &&
+        const bool wanted = cfg.hdr && post_.ready() && post_.present_ready() && (display.available || display.switchable) &&
                             !host_window::hidden_window_mode_enabled();
         if (!os_hdr_asked_ || wanted != os_hdr_wanted_ || hdr_reading_.monitor != os_hdr_monitor_) {
             os_hdr_asked_ = true;
@@ -3802,7 +3824,7 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
     const std::uint32_t height = swapchain_.image.height;
     vk::PostProcessorVk::PresentStep step{};
     if (!present_black_) {
-        // The window-pass pipelines (8 bits, dithered): the picture as an SDR window shows it.
+        // The window-pass pipelines (8 bits, blue-noise quantized): the picture as an SDR window shows it.
         step = post_.prepare_present(commands, picture, picture.width, picture.height, static_cast<unsigned>(content.width),
                                      static_cast<unsigned>(content.height), false, allocate);
         if (step.pipeline == VK_NULL_HANDLE) {

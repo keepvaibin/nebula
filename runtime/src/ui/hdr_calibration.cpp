@@ -225,11 +225,10 @@ bool fill(render::NativeSettingsView& view) {
     if (!s_state.up) {
         return false;
     }
-    // The display no longer takes HDR (Windows' HDR turned off, another display, frame generation holding the picture
-    // SDR): nothing to calibrate. Without the HDR swap chain for a moment while the display still takes it (a resize,
+    // The display no longer takes HDR (Windows' HDR turned off, another display): nothing to calibrate. Without the HDR swap chain for a moment while the display still takes it (a resize,
     // Alt+Tab, the swap chain made again), the calibration waits where it is and the levels show again with it.
     const render::DisplayHdr display = render::get_display_hdr();
-    if (!display.active && (!display.available || display.held_sdr)) {
+    if (!display.active && !display.available) {
         end(false);
         return false;
     }

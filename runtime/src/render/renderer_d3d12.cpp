@@ -1531,6 +1531,7 @@ void RendererD3D12::begin_scene_rectangle() {
         const RenderConfig cfg = get_render_config();
         const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_);
         const unsigned before = dynamic_resolution_.sixteenths();
+        dynamic_resolution_.set_detail_auto(cfg.far_scenery_governor);
         dynamic_resolution_.set_detail_walk(::galaxy::diagnosing(::galaxy::kDiagnoseDetailSteps),
                                             (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
         dynamic_resolution_.set_walk(dynamic_resolution_offered() &&
@@ -3152,13 +3153,17 @@ void RendererD3D12::prepare_frame_generation() {
         return;
     }
     const unsigned sizes[4]{temporal_render_w_, temporal_render_h_, host_window::backbuffer_width, host_window::backbuffer_height};
-    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3]) ||
-        std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_))) {
+    const DXGI_FORMAT format = swap_chain_format();
+    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3], format, hdr_active_) ||
+        (std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_)) &&
+         fsr_generation_refused_format_ == format && fsr_generation_refused_hdr_ == hdr_active_)) {
         return;
     }
     wait_for_gpu();
     fsr_generation_.destroy(swap_chain_.Get());
-    const bool made = fsr_generation_.create(device_.Get(), sizes[0], sizes[1], sizes[2], sizes[3], kBackbufferFormat);
+    const bool made = fsr_generation_.create(device_.Get(), sizes[0], sizes[1], sizes[2], sizes[3], format, hdr_active_);
+    fsr_generation_refused_format_ = made ? DXGI_FORMAT_UNKNOWN : format;
+    fsr_generation_refused_hdr_ = !made && hdr_active_;
     if (made) {
         std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     } else {
@@ -3932,16 +3937,17 @@ void RendererD3D12::publish_display_hdr() {
     hdr.switchable = !display_reading_.hdr && os_display_.supported && !os_display_.blocked && swap_chain_ != nullptr && post_process_.ready();
     hdr.active = hdr_active_;
     hdr.ten_bit = ten_bit_active_;
-    hdr.held_sdr = held_sdr_;
     hdr.peak_nits = display_reading_.known && display_reading_.hdr ? display_reading_.peak_nits : 0u;
     hdr.full_frame_nits = display_reading_.known && display_reading_.hdr ? display_reading_.full_frame_nits : 0u;
     hdr.min_nits_10000 = display_reading_.known && display_reading_.hdr ? display_reading_.min_nits_10000 : 0u;
     set_display_hdr(hdr);
 }
 
-// Frame boundary: the swap chain is HDR10 while HDR is on in the settings, the display is in HDR mode and nothing needs the
-// 8-bit chain (AMD's frame generation chain and DLSS frame generation take the picture as SDR). The paper white and the
-// display's peak only change the last write's constants (and the metadata), not the chain.
+// Frame boundary: the swap chain is HDR10 while HDR is on in the settings and the display is in HDR mode. Frame generation
+// takes the picture as the swap chain has it: AMD's chain reads the transfer function from the colour space (ST 2084) and the
+// luminance from the metadata, DLSS's from the swap chain, and the HUD-less picture is written by the same pass into the
+// swap chain's format (present_fg_hudless); the context is made again for a new format (prepare_frame_generation). The
+// paper white and the display's peak only change the last write's constants (and the metadata), not the chain.
 void RendererD3D12::reconcile_hdr_output() {
     if (swap_chain_ == nullptr || rtv_heap_ == nullptr) {
         return;
@@ -3951,10 +3957,9 @@ void RendererD3D12::reconcile_hdr_output() {
     }
     const RenderConfig cfg = get_render_config();
     const DisplayHdr display = get_display_hdr();
-    const bool held = cfg.hdr && (fsr_swap_chain_ || frame_generation_running());
     // Windows HDR follows the game's wish for the window's display: on while the picture can be HDR (os_hdr.h). A hidden
     // start (a test's) never switches the display.
-    const bool os_wanted = cfg.hdr && !held && post_process_.ready() && (display.available || display.switchable) &&
+    const bool os_wanted = cfg.hdr && post_process_.ready() && (display.available || display.switchable) &&
                            !host_window::hidden_window_mode_enabled();
     if (!os_hdr_asked_ || os_wanted != os_hdr_wanted_ || display_reading_.monitor != os_hdr_monitor_) {
         os_hdr_asked_ = true;
@@ -3962,11 +3967,7 @@ void RendererD3D12::reconcile_hdr_output() {
         os_hdr_monitor_ = display_reading_.monitor;
         os_hdr::want(os_hdr_monitor_, os_wanted);
     }
-    if (held != held_sdr_) {
-        held_sdr_ = held;
-        publish_display_hdr();
-    }
-    const bool wanted = hdr_output_wanted(cfg, display) && !held && post_process_.ready();
+    const bool wanted = hdr_output_wanted(cfg, display) && post_process_.ready();
     const PostOutput levels = post_output_for(cfg, display);
     if (!wanted) {
         hdr_failed_ = false;
@@ -3984,10 +3985,8 @@ void RendererD3D12::reconcile_hdr_output() {
         }
         hdr_output_ = levels;
     }
-    // 10-bit SDR where it is asked for: not with HDR10 (10 bits already), nor where frame generation takes the 8-bit chain;
-    // the post chain's R10G10B10A2 pipelines first.
-    const bool ten_wanted = !hdr_active_ && cfg.ten_bit_output && !fsr_swap_chain_ && !frame_generation_running() &&
-                            post_process_.ready();
+    // 10-bit SDR where it is asked for: not with HDR10 (10 bits already); the post chain's R10G10B10A2 pipelines first.
+    const bool ten_wanted = !hdr_active_ && cfg.ten_bit_output && post_process_.ready();
     if (!ten_wanted) {
         ten_bit_failed_ = false;
     }
@@ -5305,7 +5304,7 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
         const unsigned display_width = host_window::backbuffer_width;
         const unsigned display_height = host_window::backbuffer_height;
         // Its context was matched at the frame's start (prepare_frame_generation); one refused draws no generated frame.
-        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, display_width, display_height)) {
+        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, display_width, display_height, swap_chain_format(), hdr_active_)) {
             FsrFrameGeneration::Prepare prepare{};
             prepare.list = command_list_.Get();
             prepare.depth = in.depth;
@@ -5772,7 +5771,9 @@ void RendererD3D12::copy_fg_hudless_display(const DisplayTexture& dest) {
 }
 
 // The HUD-less display picture of the presented copy, presented as the frame is into a backbuffer-sized
-// target that frame generation reads at the present; without one this frame, no HUD-less tag.
+// target that frame generation reads at the present; without one this frame, no HUD-less tag. The target is in the swap
+// chain's format and written with its levels (HDR10's encoding, 10-bit SDR's), so it differs from the presented picture only
+// by the HUD.
 void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12_VIEWPORT& viewport,
                                        const D3D12_RECT& scissor) {
     if (!frame_generation_running()) {
@@ -5786,8 +5787,9 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
         streamline::tag_hudless(command_list_.Get(), nullptr, 0u, 0u);
         return;
     }
+    const DXGI_FORMAT format = swap_chain_format();
     if (!fg_hudless_target_ || fg_hudless_target_->GetDesc().Width != host_window::backbuffer_width ||
-        fg_hudless_target_->GetDesc().Height != host_window::backbuffer_height) {
+        fg_hudless_target_->GetDesc().Height != host_window::backbuffer_height || fg_hudless_target_->GetDesc().Format != format) {
         if (fg_hudless_target_) {
             retire_resource(std::move(fg_hudless_target_));  // P-028: no GPU drain
         }
@@ -5807,11 +5809,11 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
         rd.Height = host_window::backbuffer_height;
         rd.DepthOrArraySize = 1;
         rd.MipLevels = 1;
-        rd.Format = kBackbufferFormat;
+        rd.Format = format;
         rd.SampleDesc.Count = 1;
         rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         D3D12_CLEAR_VALUE cv{};
-        cv.Format = kBackbufferFormat;
+        cv.Format = format;
         cv.Color[3] = 1.0f;
         if (FAILED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd,
                                                     gpu::Use::ColorWrite, &cv,
@@ -5830,9 +5832,11 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
     srv_ring_.bind(command_list_.Get());
     if (post_process_.ready()) {
         const D3D12_RESOURCE_DESC desc = fg_hudless_display_.texture->GetDesc();
+        PostOutput shown = hdr_active_ ? hdr_output_ : PostOutput{};
+        shown.ten_bit = ten_bit_active_;
         post_process_.record(command_list_.Get(), srv_ring_, fg_hudless_display_.texture.Get(),
                              static_cast<unsigned>(desc.Width), desc.Height, rtv, viewport, frame_index_,
-                             kFramesInFlight);
+                             kFramesInFlight, shown);
     } else {
         const DescriptorRing::Table tbl = srv_ring_.allocate(1);
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};

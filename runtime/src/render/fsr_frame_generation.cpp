@@ -53,12 +53,13 @@ bool FsrFrameGeneration::replace_swap_chain(ID3D12CommandQueue* queue, Microsoft
     return true;
 }
 
-bool FsrFrameGeneration::matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height) const noexcept {
-    return impl_->core.matches(render_width, render_height, display_width, display_height);
+bool FsrFrameGeneration::matches(unsigned render_width, unsigned render_height, unsigned display_width, unsigned display_height,
+                                 DXGI_FORMAT backbuffer_format, bool hdr) const noexcept {
+    return impl_->core.matches(render_width, render_height, display_width, display_height, ffxGetSurfaceFormatDX12(backbuffer_format), hdr);
 }
 
 bool FsrFrameGeneration::create(ID3D12Device* device, unsigned render_width, unsigned render_height, unsigned display_width,
-                                unsigned display_height, DXGI_FORMAT backbuffer_format) noexcept {
+                                unsigned display_height, DXGI_FORMAT backbuffer_format, bool hdr) noexcept {
     Impl& s = *impl_;
     if (s.unavailable) {
         return false;
@@ -75,7 +76,7 @@ bool FsrFrameGeneration::create(ID3D12Device* device, unsigned render_width, uns
     s.unavailable = ffxGetInterfaceDX12(&core.shared, ffx_device, core.shared_scratch.data(), core.shared_scratch.size(), FFX_FSR3_CONTEXT_COUNT) != FFX_OK ||
                     ffxGetInterfaceDX12(&core.generation, ffx_device, core.generation_scratch.data(), core.generation_scratch.size(), FFX_FSR3_CONTEXT_COUNT) != FFX_OK ||
                     !core.create(render_width, render_height, display_width, display_height, ffxGetSurfaceFormatDX12(backbuffer_format),
-                                 ffxGetSurfaceFormatDX12(backbuffer_format));
+                                 ffxGetSurfaceFormatDX12(backbuffer_format), hdr);
     return !s.unavailable;
 }
 
@@ -124,8 +125,8 @@ struct FsrFrameGeneration::Impl {};
 FsrFrameGeneration::FsrFrameGeneration() = default;
 FsrFrameGeneration::~FsrFrameGeneration() = default;
 bool FsrFrameGeneration::replace_swap_chain(ID3D12CommandQueue*, Microsoft::WRL::ComPtr<IDXGISwapChain4>&) noexcept { return false; }
-bool FsrFrameGeneration::matches(unsigned, unsigned, unsigned, unsigned) const noexcept { return false; }
-bool FsrFrameGeneration::create(ID3D12Device*, unsigned, unsigned, unsigned, unsigned, DXGI_FORMAT) noexcept { return false; }
+bool FsrFrameGeneration::matches(unsigned, unsigned, unsigned, unsigned, DXGI_FORMAT, bool) const noexcept { return false; }
+bool FsrFrameGeneration::create(ID3D12Device*, unsigned, unsigned, unsigned, unsigned, DXGI_FORMAT, bool) noexcept { return false; }
 void FsrFrameGeneration::destroy(IDXGISwapChain4*) noexcept {}
 bool FsrFrameGeneration::prepare(const Prepare&) noexcept { return false; }
 void FsrFrameGeneration::configure(IDXGISwapChain4*, bool, ID3D12Resource*, unsigned, unsigned, unsigned, unsigned) noexcept {}
