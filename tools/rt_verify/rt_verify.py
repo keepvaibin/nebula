@@ -1,6 +1,6 @@
 """rt_verify.py: the ray-traced pictures of the 16 stops against their 1024-sample references (RT-ZERO-CIRCLE-SPEC 5).
 
-    python -X utf8 -I tools/rt_verify/rt_verify.py --rt-dir DIR --ref-dir DIR [--denoiser rr|nrd]
+    python -X utf8 -I tools/rt_verify/rt_verify.py --rt-dir DIR --ref-dir DIR [--denoiser rr|builtin]
                                                    [--report OUT.json] [--only STOP[,STOP]]
 
 Each stop of stops.tsv needs <stop>.pfm, .png or .ppm in both folders (the same frame, the same size). A stop passes when
@@ -15,7 +15,7 @@ the frames sit under --rt-dir next to the stop's picture:
     <rt-dir>/<stop>/still/   `flicker`: at least 8 consecutive frames (pfm, png or ppm, in numeric order of their names)
                              from a still camera. Mean temporal flicker, measured as tools/rt-eval/flickppm.py does,
                              in 8-bit luminance levels, must be under 0.35 with --denoiser rr (DLSS Ray Reconstruction,
-                             the transformer model) and under 0.65 with --denoiser nrd (the default, the weaker one).
+                             the transformer model) and under 0.65 with --denoiser builtin (the default, the weaker one).
     <rt-dir>/<stop>/cut/     `cut`: frames spanning one camera cut, and cut.txt beside them: one whole number, the index
                              (from 0) of the first frame of the new shot (lines starting with # are notes). At least 16
                              frames from the cut on. Frames from the cut on whose mean luminance is over 1 % or whose
@@ -246,7 +246,7 @@ def judge_fresh(folder, first, shape, out):
                           "(%g allowed): history kept across the cut" % (ppm, metrics.FRESH_LEVELS, metrics.FRESH_PPM))
 
 
-def judge_stability(row, rt_dir, denoiser="nrd"):
+def judge_stability(row, rt_dir, denoiser="builtin"):
     """The stability gates of a stop: {"bad_input": [...], "why": [...], "figures": {...}}. bad_input: the frames a gate
     needs are not there or cannot be read (exit 2); why: the gate's figures are over their limits (exit 1)."""
     out = {"bad_input": [], "why": [], "figures": {}}
@@ -261,7 +261,7 @@ def judge_stability(row, rt_dir, denoiser="nrd"):
     return out
 
 
-def judge_stop(row, rt_dir, ref_dir, denoiser="nrd"):
+def judge_stop(row, rt_dir, ref_dir, denoiser="builtin"):
     """judge() and judge_stability() in one result. "bad_input" lists what the stop's gates could not judge."""
     out = judge(row, rt_dir, ref_dir)
     st = judge_stability(row, rt_dir, denoiser)
@@ -277,10 +277,10 @@ def main(argv=None):
     p.add_argument("--rt-dir", required=True,
                    help="the ray-traced pictures <stop>.pfm|png|ppm, and the stability frames <stop>/still/ and <stop>/cut/")
     p.add_argument("--ref-dir", required=True)
-    p.add_argument("--denoiser", choices=sorted(metrics.FLICKER_LIMITS), default="nrd",
+    p.add_argument("--denoiser", choices=sorted(metrics.FLICKER_LIMITS), default="builtin",
                    help="sets the still-camera flicker limit: rr = DLSS Ray Reconstruction transformer, under %.2f levels; "
-                        "nrd = NVIDIA Real-Time Denoisers, under %.2f levels (default, the weaker denoiser)" % (
-                            metrics.FLICKER_LIMITS["rr"], metrics.FLICKER_LIMITS["nrd"]))
+                        "builtin = the built-in denoiser, under %.2f levels (default, the weaker denoiser)" % (
+                            metrics.FLICKER_LIMITS["rr"], metrics.FLICKER_LIMITS["builtin"]))
     p.add_argument("--stops", default=str(STOPS))
     p.add_argument("--only", default="")
     p.add_argument("--report", default="")

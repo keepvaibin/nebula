@@ -4,7 +4,7 @@
 # Limits (rt_verify.py LIMITS): mean luminance 5 %, chroma 4 %, SSIM 0.85, PSNR 28 dB, fireflies 20 per million, a tile's
 # luminance 15 %, energy 0.95 to 1.05, Snell's window within 1.5 degrees of 48.6 at a field of view of 120 degrees.
 # gates: the stability frames the stop needs under --rt-dir (RT-ZERO-CIRCLE-SPEC 5.2 item 2). flicker: <stop>/still/, a still
-# camera, mean flicker under 0.35 levels (--denoiser rr) or 0.65 (nrd). cut: <stop>/cut/ with cut.txt (the index of the first
+# camera, mean flicker under 0.35 levels (--denoiser rr) or 0.65 (builtin). cut: <stop>/cut/ with cut.txt (the index of the first
 # frame of the new shot), no frame swinging in exposure or colour after the cut. Every stop has flicker; the cut stops are 04
 # (it lists a cut) and 07 (the camera-cut stop).
 stop	title	tests	replay	check	gates
