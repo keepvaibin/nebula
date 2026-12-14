@@ -16,7 +16,9 @@ add_library(galaxy_pbr STATIC
     "${galaxy_pbr_dir}/sky_cube.cpp"
     "${galaxy_pbr_dir}/sky_post_gpu.cpp"
     "${galaxy_pbr_dir}/surface_closure.cpp")
-target_include_directories(galaxy_pbr PUBLIC "${galaxy_pbr_dir}/../../../include")
+# native/include: the game's frame list (nebula_frame_list.h), whose surface decals galaxy/render/pbr/surface_decal.h reads
+# as the programs do. The root project puts it on every target's path; the Apple builds include this file alone.
+target_include_directories(galaxy_pbr PUBLIC "${galaxy_pbr_dir}/../../../include" "${galaxy_pbr_dir}/../../../../native/include")
 target_compile_features(galaxy_pbr PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(galaxy_pbr PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
