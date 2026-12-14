@@ -10,9 +10,11 @@
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/rt/rt_shaders.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace galaxy::render::rt {
@@ -94,8 +96,28 @@ inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kT
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
 // R32ui: one uint a pixel, the first water or glass surface's visibility (vis_buffer.h kWaterVisFormat).
-enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui, R32ui };
+// Rg32f, R16ui: the water's ripple state and depth fields (programs of their own layout, below).
+enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui, R32ui, Rg32f, R16ui };
+// The bytes of one texel of a format.
+[[nodiscard]] constexpr std::uint32_t image_texel_bytes(ImageFormat format) noexcept {
+    switch (format) {
+    case ImageFormat::R8: return 1u;
+    case ImageFormat::R16f: case ImageFormat::R16ui: return 2u;
+    case ImageFormat::Rgba8: case ImageFormat::Rg16f: case ImageFormat::Rgb10a2: case ImageFormat::R32ui: return 4u;
+    case ImageFormat::Rgba16f: case ImageFormat::Rg32ui: case ImageFormat::Rg32f: return 8u;
+    case ImageFormat::Rgba32f: case ImageFormat::Rgba32ui: return 16u;
+    }
+    return 4u;
+}
 inline constexpr std::uint32_t kNoImage = ~0u;
+// A heap of device memory that placed images share (Backend::make_heap; rt_frame_graph.h's transient heap).
+inline constexpr std::uint32_t kNoHeap = ~0u;
+// What an image of the tracer's takes in a heap: its bytes and the alignment its offset needs (Direct3D 12:
+// GetResourceAllocationInfo; Vulkan: the image's memory requirements).
+struct ImageFootprint {
+    std::uint64_t bytes = 0u;
+    std::uint64_t alignment = 0u;
+};
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
 // Mesh memory a pass reads to know a surface where a ray or a pixel meets it (t21 up): the arenas the scene's meshes
 // lie in, then the frame's rows (their matrices).
@@ -151,6 +173,92 @@ struct PassBinds {
                                                // in the use the renderer gave it (Direct3D 12: its format; Vulkan: a
                                                // storage view, general layout)
 };
+
+// ---- Programs of their own layout: shaders.tsv's `extra` rows (rt_shaders.h rt_extra_shader), each binding what its
+// HLSL declares rather than rt_bindings.hlsli's registers: the water's simulation, its caustics and the raster path's
+// shafts and composite (render/water/water_gpu_pass.h, through rt/rt_water_device.h).
+//
+// A layout is its bindings in order: constants (b, a root CBV / uniform buffer), textures (t, read), buffers (t,
+// structured with `stride` bytes an element, raw with 0), read-write textures (u), read-write buffers (u), samplers (s,
+// linear, made with the layout). `count` above 1 is an array of views of consecutive mips (a mip chain written at once).
+// Direct3D 12: one root signature a layout: constants and buffers root descriptors, the textures one descriptor table,
+// the samplers static. Vulkan: one descriptor set a register space, binding reg + the shift its class has
+// (compile_rt_shaders.py: t +0, s +100, u +200, b +300); the samplers immutable.
+enum class ProgramBind : std::uint8_t { Constants, Texture, Buffer, RwTexture, RwBuffer, Sampler };
+enum class ProgramDim : std::uint8_t { None, Tex2D, Tex2DArray, Tex3D, Cube };
+enum class ProgramSampler : std::uint8_t { None, Clamp, Wrap };
+struct ProgramBinding {
+    ProgramBind kind = ProgramBind::Texture;
+    std::uint32_t reg = 0u, space = 0u, count = 1u;
+    ProgramDim dim = ProgramDim::None;
+    ProgramSampler sampler = ProgramSampler::None;
+    std::uint32_t stride = 0u;
+};
+inline constexpr std::uint32_t kNoProgram = ~0u;
+inline constexpr std::uint32_t kProgramBindingsMost = 24u;
+inline constexpr std::uint32_t kProgramMipsMost = 16u;
+inline constexpr std::uint32_t kProgramSpaces = 2u;   // register spaces a layout may use (0 and 1)
+// Whether a layout can be made: each binding of a known kind, a texture's dimension given, no register taken twice in
+// its class and space, spaces below kProgramSpaces, counts from 1 (above 1 only for read-write textures, at most
+// kProgramMipsMost), a sampler's filter named, and at most kProgramBindingsMost bindings. Empty when it can, else why not.
+[[nodiscard]] std::string_view program_layout_fault(std::span<const ProgramBinding> layout) noexcept;
+// An image of a program's: a 2D image (`layers` above 1: an array; Cube: six layers), or a volume of `depth` slices,
+// with `mips` levels (each half the last, at least 1 texel).
+struct ProgramImageDesc {
+    ImageFormat format = ImageFormat::Rgba16f;
+    ProgramDim dim = ProgramDim::Tex2D;
+    std::uint32_t width = 0u, height = 0u;
+    std::uint32_t layers = 1u, depth = 1u, mips = 1u;
+};
+// Whether a description can be made: a size, a dimension of an image (2D, array, volume, cube of six square layers),
+// layers only on arrays and cubes, depth only on volumes, mips from 1 to kProgramMipsMost and no more than the size
+// halves to 1. Empty when it can, else why not.
+[[nodiscard]] std::string_view program_image_fault(const ProgramImageDesc& desc) noexcept;
+// The bytes of mip 0 of every layer (slice) of an image, tightly packed (make_filled_program_image's texels).
+[[nodiscard]] constexpr std::uint64_t program_image_bytes(const ProgramImageDesc& desc) noexcept {
+    return std::uint64_t{desc.width} * desc.height * image_texel_bytes(desc.format) *
+           (desc.dim == ProgramDim::Tex3D ? desc.depth : desc.dim == ProgramDim::Cube ? 6u : desc.layers);
+}
+// What a binding is given: an image of a program's from mip `mip` (a texture reads from it to the image's last mip
+// that this dispatch does not write; a read-write texture writes mip `mip`, an array of them mips `mip` up), a buffer of
+// the tracer's (make_buffer, whole), or a texture of the renderer's (a texture binding: in a use compute reads; a
+// read-write one, whole at mip 0: in compute write use, as PassBinds::write_texture's: Direct3D 12 its resource and
+// format, Vulkan a storage view in the general layout). `layer`: a 2D
+// read-write binding given one layer of an array image (kAllLayers: the image as its binding's dimension sees it whole);
+// Direct3D 12 has no 2D view of an array's layer, so the program writes a 2D image of the back end's and a copy puts it in
+// the layer, ordered as the write was.
+struct ProgramRef {
+    enum class Kind : std::uint8_t { None, Image, Buffer, View } kind = Kind::None;
+    std::uint32_t handle = kNoImage;
+    std::uint32_t mip = 0u;
+    std::uint32_t layer = kAllLayers;
+    TextureView view{};
+    static constexpr std::uint32_t kAllLayers = ~0u;
+};
+struct ProgramBinds {
+    std::array<ProgramRef, kProgramBindingsMost> refs{};   // by binding index in the program's layout
+    std::array<BufferView, 2> constants{};                 // the layout's first and second constant blocks: 256-byte
+                                                           // aligned, in an upload ring
+};
+
+// A dispatch's references checked against its program's layout, every back end's first step (rt_program.cpp): `ok`
+// when each reference is of its binding's kind and names an image (its dimension the binding's; a layer only of an
+// array, by a 2D read-write binding of one view) or buffer that is there, its mip inside the image, no mip written by two
+// bindings and none both read and written; `written`, by binding, the mips a read-write texture binding writes (a mask);
+// `read_end`, by binding, where a texture binding's read of a program image stops: its mip up to the first mip written
+// here, or the image's last. `image_of` gives an image's description (null: no such image), `buffer_is` whether a
+// buffer of the tracer's is there.
+struct ProgramCheck {
+    bool ok = false;
+    const char* why = nullptr;   // not ok: what was refused
+    std::uint32_t binding = 0u;  // and at which binding
+    std::array<std::uint32_t, kProgramBindingsMost> written{};
+    std::array<std::uint32_t, kProgramBindingsMost> read_end{};
+};
+using ProgramImageOf = const ProgramImageDesc* (*)(const void* context, std::uint32_t handle);
+using ProgramBufferIs = bool (*)(const void* context, std::uint32_t handle);
+[[nodiscard]] ProgramCheck program_check(std::span<const ProgramBinding> layout, const ProgramBinds& binds, const void* context,
+                                         ProgramImageOf image_of, ProgramBufferIs buffer_is) noexcept;
 
 class Backend {
 public:
@@ -242,6 +350,36 @@ public:
     [[nodiscard]] std::uint32_t make_image(ImageFormat format, std::uint32_t width, std::uint32_t height, const char* name,
                                            std::uint32_t depth = 1u);
     void free_image(std::uint32_t image) noexcept;
+    // Placed images (rt_frame_graph.h FgTransientHeap): an image's footprint in a heap; a heap of `bytes` of device
+    // memory for UAV textures (kNoHeap when the device has none left); an image as make_image makes one, but placed at
+    // `offset` in `heap` (aligned to its footprint's alignment, inside the heap; kNoImage otherwise), so images whose lives
+    // never meet share memory. A heap is freed after its images, once nothing recorded can still read it.
+    [[nodiscard]] ImageFootprint image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height,
+                                                 std::uint32_t depth = 1u) const;
+    [[nodiscard]] std::uint32_t make_heap(std::uint64_t bytes, const char* name);
+    void free_heap(std::uint32_t heap) noexcept;
+    [[nodiscard]] std::uint32_t make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
+                                                  std::uint32_t height, const char* name, std::uint32_t depth = 1u);
+    // `after` takes the memory `before` held (both placed in one heap): `before`'s work is finished and its contents end;
+    // `after` begins with undefined contents, in write use (Direct3D 12: an aliasing barrier; Vulkan: a memory dependency
+    // and a layout change from undefined). Recorded into the frame's commands; nothing outside a begin.
+    void alias(std::uint32_t before, std::uint32_t after);
+    // The async compute queue (rt_frame_graph.h): whether this device runs one beside the graphics queue; the commands
+    // of this frame's async steps (begun on first call in a frame, in frame slot `frame_slot`; null without the queue);
+    // their submission, which signals the queue's timeline fence and returns the value; and the graphics queue's wait
+    // for that value before the submission that holds the top-level build. Direct3D 12 records it on `graphics_queue`
+    // (ID3D12CommandQueue*: its own compute queue made at the start). Vulkan orders a wait only inside the submission
+    // that names it: wait_async keeps the value and the renderer adds async_semaphore() at that value to its next graphics
+    // submission; the queue is the renderer's (use_async_queue), a second queue of the graphics family (nothing the tracer
+    // owns changes family), refused otherwise. Begin the async commands as the frame's are (begin), then end, then begin
+    // the frame's again.
+    [[nodiscard]] bool async_compute() const noexcept;
+    [[nodiscard]] void* begin_async(unsigned frame_slot);
+    [[nodiscard]] std::uint64_t end_async();
+    void wait_async(void* graphics_queue, std::uint64_t value);
+    void use_async_queue(void* queue, std::uint32_t family) noexcept;
+    // Vulkan: the async queue's timeline semaphore (VkSemaphore) and the value wait_async last asked for (null elsewhere).
+    [[nodiscard]] void* async_semaphore(std::uint64_t& value) const noexcept;
     // The pass, `groups_x` by `groups_y` groups; true when it was recorded. Nothing, and false, when the shader is not in
     // this build or the driver refused it (told once), no descriptors are given, or no group: what it would write stays
     // unwritten, so a caller that hands its output on (a micromap's input, an image copied out) checks.
@@ -256,6 +394,13 @@ public:
     // bytes is held by the back end until no frame in flight can read it. kNoBuffer with no bytes, outside a begin, or when
     // the device has no memory.
     [[nodiscard]] std::uint32_t make_filled_buffer(std::span<const std::uint8_t> bytes, const char* name);
+    // An image of the tracer's (make_image's kind: passes read it at a t slot, image_to_read hands it to the renderer)
+    // holding `texels` from the CPU, rows of `width` texels top to bottom, tightly packed (width x height x
+    // image_texel_bytes(format) bytes in all): a stage's fall table (water_gpu_pass.h, 3 x N RGBA32F). Filled by a copy
+    // recorded into the frame's commands now, ordered before every pass recorded after it; the CPU's copy held until no
+    // frame in flight can read it. kNoImage with a size that is not the image's, outside a begin, or with no memory.
+    [[nodiscard]] std::uint32_t make_filled_image(ImageFormat format, std::uint32_t width, std::uint32_t height,
+                                                  std::span<const std::uint8_t> texels, const char* name);
     void free_buffer(std::uint32_t buffer) noexcept;
     // Where a buffer of the tracer's starts on the GPU, as a build reads it (build_scene's instances a pass wrote, in
     // build use: buffer_for(buffer, true)). 0 where there is none, or where the back end builds its scene from the CPU's
@@ -266,6 +411,8 @@ public:
     struct Live {
         std::uint32_t images = 0u, buffers = 0u;
         std::uint64_t image_bytes = 0u, buffer_bytes = 0u;
+        std::uint32_t heaps = 0u;       // placed heaps alive, and their memory (a placed image counts none of its own)
+        std::uint64_t heap_bytes = 0u;
     };
     [[nodiscard]] Live live() const noexcept;
     // The device memory the OS or driver lets this process use, in bytes (Direct3D 12: the local segment's budget;
@@ -284,6 +431,32 @@ public:
     // The image as a later pass reads it in a renderer's texture slot (PassBinds::textures: the visibility buffer a pass
     // made, at t6), put in that use. A null texture when there is no such image.
     [[nodiscard]] TextureView image_to_read(std::uint32_t image);
+    // Programs of their own layout (above). make_program: the pipeline of shaders.tsv's `extra` row `name` over `layout`
+    // (program_layout_fault empty), made now; kNoProgram when this build has no such shader, the layout is refused, or
+    // the driver refuses either (told once a name). Programs live until stop.
+    [[nodiscard]] std::uint32_t make_program(std::string_view name, std::span<const ProgramBinding> layout);
+    // An image of a program's (program_image_fault empty), its every mip in write use; kNoImage otherwise or with no
+    // memory. The filled kind takes mip 0 of each layer from `texels` (program_image_bytes of them), copied by commands
+    // recorded now (between begin and end) before every program recorded after them; kNoImage outside a begin. Freed as
+    // make_image's are: once nothing recorded can still read it.
+    [[nodiscard]] std::uint32_t make_program_image(const ProgramImageDesc& desc, const char* name);
+    [[nodiscard]] std::uint32_t make_filled_program_image(const ProgramImageDesc& desc, std::span<const std::uint8_t> texels, const char* name);
+    void free_program_image(std::uint32_t image) noexcept;
+    // A program's dispatch, groups_x x groups_y x groups_z groups, into the commands begun last (the frame's, or the async
+    // queue's): every image and buffer put in the use its binding has (a texture's mips read, a read-write texture's mip
+    // written, a buffer read or written), ordered after every program recorded before that wrote it. A binding given
+    // nothing is bound to an empty view (a binding the entry point never reads). False, and nothing recorded, with no
+    // such program, no group, an image or buffer that is not there, a reference of the wrong kind or dimension for its
+    // binding, a layer of an image that is no array, or a mip both read and written.
+    bool dispatch_program(std::uint32_t program, const ProgramBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y,
+                          std::uint32_t groups_z);
+    // What programs wrote to these images and buffers, ordered before what reads them next outside the programs (the
+    // tracer's passes, its builds, the renderer): images put in compute read use, buffers in read use.
+    void program_reads(std::span<const std::uint32_t> images, std::span<const std::uint32_t> buffers);
+    // An image of a program's as a pass reads it in a renderer's texture slot (PassBinds::textures), in compute read use.
+    [[nodiscard]] TextureView program_image_to_read(std::uint32_t image);
+    // Program images alive and their memory (as live()).
+    [[nodiscard]] std::uint32_t program_images_live(std::uint64_t& bytes) const noexcept;
     // The counters: zeroed before the frame's first pass that binds them; `end_counters` makes what was added so far
     // readable (after each pass that counts: the frame's last call holds them all). `read_counters`: the values of
     // the frame slot's last finished frame (zero before one).

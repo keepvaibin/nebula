@@ -4,13 +4,25 @@
 // A stand-in for the tracer's back end (rt_backend.h), for tests of what drives it: no GPU. It keeps what was recorded
 // and counts what a real back end would not forgive.
 
+#include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/rt/rt_shaders.h"
 
+#include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace galaxy::render::rt::fake {
+
+// A program's dispatch as the stand-in recorded it (Backend::dispatch_program): its row's name, its groups, whether
+// it went into the async queue's commands (begun on begin_async's), and what it bound.
+struct ProgramDispatch {
+    std::string name;
+    std::array<std::uint32_t, 3> groups{};
+    bool async = false;
+    ProgramBinds binds{};
+};
 
 struct Log {
     std::uint32_t builds = 0u, refits = 0u, barriers = 0u, compactions = 0u, asks = 0u;
@@ -23,6 +35,11 @@ struct Log {
     std::uint32_t filled_buffers = 0u, freed_buffers = 0u;
     std::uint64_t filled_bytes = 0u;
     std::vector<std::uint8_t> last_filled;
+    // Images filled from the CPU (Backend::make_filled_image): how many, the last one's format, size and texels.
+    std::uint32_t filled_images = 0u;
+    ImageFormat last_image_format = ImageFormat::Rgba8;
+    std::uint32_t last_image_width = 0u, last_image_height = 0u;
+    std::vector<std::uint8_t> last_image_texels;
     std::uint32_t pages = 0u;       // alive now
     // The SHaRC cache's binds (PassBinds t30, t31, u10, u11) over all passes, and the shader of the last pass.
     std::uint32_t sharc_reads = 0u, sharc_writes = 0u;
@@ -38,6 +55,24 @@ struct Log {
     // (Backend::memory_budget; 0: not known).
     bool refuse_scratch = false;
     std::uint64_t memory_budget = 0u;
+    // Placed heaps and images (Backend::make_heap, make_placed_image), the aliasing barriers recorded, and the passes
+    // that touched a placed image whose memory another image had taken since it was begun (each also a fault).
+    std::uint32_t heaps = 0u, placed_images = 0u, aliases = 0u, alias_faults = 0u;
+    bool refuse_heap = false;  // a test's: the device has no memory for a heap
+    // The async compute queue: whether the device has one (a test's setting), its submissions, the last value waited for.
+    bool async_queue = false;
+    std::uint32_t async_submits = 0u;
+    std::uint64_t async_wait = 0u;
+    // Programs of their own layout: made, and refused (a layout program_layout_fault refuses, or every one while
+    // `refuse_programs`: a build without their shaders); their dispatches in order, and those refused (program_check);
+    // their images alive and those filled (the last one's texels); program_reads calls.
+    bool refuse_programs = false;
+    std::uint32_t programs = 0u, program_refusals = 0u, dispatch_refusals = 0u;
+    std::vector<ProgramDispatch> program_dispatches;
+    std::uint32_t program_images = 0u, filled_program_images = 0u, program_reads = 0u;
+    std::uint32_t async_fills = 0u;  // buffers and images filled into the async queue's commands (of all filled)
+    std::string last_dispatch_refusal;  // the last refused program dispatch: its row, binding and why
+    std::vector<std::uint8_t> last_program_texels;
 };
 
 // The record and the setting a started back end needs (rt_active.h), for a scope: the device reports everything the tracer
