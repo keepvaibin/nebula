@@ -68,8 +68,8 @@ inline constexpr double kDetailFadeMs = 200.0;
     const float from = detail_share(thresholds, measure, low);
     return part > 0.0f ? from + (detail_share(thresholds, measure, low + 1u) - from) * part : from;
 }
-// The fade is a dither the stencil holds (core/fade_stencil.h): kFadeSteps steps, a pixel of step p drawn where the draw's
-// fade is above p. A share as the draw's fade: kFadeSteps whole, 0 none; between, the nearest step but never all or none
+// The fade is a blue-noise stipple the stencil holds (core/fade_stencil.h): kFadeSteps steps, a pixel of step p drawn where
+// the draw's fade is above p. A share as the draw's fade: kFadeSteps whole, 0 none; between, the nearest step but never all or none
 // (a fading draw keeps some pixels until its share is 0 and leaves some out until it is 1).
 inline constexpr unsigned kFadeSteps = 16u;
 [[nodiscard]] inline unsigned detail_fade(float share) noexcept {
@@ -90,6 +90,13 @@ inline constexpr unsigned kDetailDeepestTraced = 4u;
 static_assert(kDetailDeepestTraced < kDetailLevelCount - 1u, "the traced limit keeps the far scenery the structures hold in view");
 [[nodiscard]] constexpr unsigned detail_deepest_level(bool traced) noexcept {
     return traced ? kDetailDeepestTraced : kDetailLevelCount - 1u;
+}
+
+// The far scenery governor's two settings (RenderConfig::far_scenery_governor): Off holds level 0 (every far object drawn,
+// whatever the GPU's time); Auto follows the budget. An actor shows its distance model ("<name>Low", NEBULA_OPTION_DISTANCE_MODELS)
+// only on Auto at the last level, the console's picture: on a computer with room every actor keeps its full model.
+[[nodiscard]] constexpr bool detail_allows_distance_models(bool governor_auto, float eased) noexcept {
+    return governor_auto && eased >= static_cast<float>(kDetailLevelCount - 1u);
 }
 
 // The eased level after `ms` towards `level`, at one level each kDetailFadeMs.

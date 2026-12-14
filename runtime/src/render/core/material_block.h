@@ -317,4 +317,16 @@ private:
     std::uint32_t sweep_at_ = 0u;
 };
 
+// Whether a draw samples a texture's first level only. Most of the game's textures have one level, and the cook makes the
+// rest (texture_store.h's generated_mips). Original keeps to the first level, as the console's draws did. Enhanced and Ray
+// Traced sample the whole chain, trilinear and anisotropic as the sampler asks, so far ground and walls do not shimmer.
+// Levels the game authored are sampled in every look.
+[[nodiscard]] constexpr bool keeps_first_level(bool generated_mips, bool native_look) noexcept {
+    return generated_mips && !native_look;
+}
+// A renderer's sampler generation with the look in its lowest bit: samplers made for one look are stale in the other.
+[[nodiscard]] constexpr std::uint32_t sampler_generation_in(std::uint32_t generation, bool native_look) noexcept {
+    return generation << 1u | (native_look ? 1u : 0u);
+}
+
 }  // namespace galaxy::render::core

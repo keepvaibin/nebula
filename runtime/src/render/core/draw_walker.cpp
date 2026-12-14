@@ -21,6 +21,7 @@
 #include "render/core/walk_plan.h"
 #include "render/core/frame_plan.h"
 #include "render/core/traced_shapes.h"
+#include "render/core/material_block.h"
 #include "render/core/walk_plan_shape.h"
 
 #include <algorithm>
@@ -56,8 +57,10 @@ void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel) {
 
 namespace galaxy::render {
 
+using core::keeps_first_level;
 using core::kRowsPerLight;
 using core::kRowsPerMatrix;
+using core::sampler_generation_in;
 using core::ListData;
 using core::WalkTime;
 
@@ -1136,7 +1139,8 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
     core::TextureTable& table = registries_.table(id);
     table.last_frame = walk_.now->serial;
     table.retired = false;
-    const auto generation = renderer_.sampler_generation();
+    const bool native_look = enhanced_lighting_ || rt::rt_wanted();
+    const std::uint32_t generation = sampler_generation_in(renderer_.sampler_generation(), native_look);
     // The targets' pictures stand until the next walk, a picture's view changed (a copy, a take, a target pass or the
     // scene published it in another image), a generated frame's copy was written or the generation moved (the null
     // slot): then the target slots are written again (core::TargetSlots).
@@ -1151,7 +1155,10 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
         RenderCore& core;
         [[nodiscard]] std::uint64_t walk() const noexcept { return core.walk_.serial; }
         [[nodiscard]] std::uint64_t state() const noexcept { return core.target_state_; }
-        [[nodiscard]] auto generation() const noexcept { return core.renderer_.sampler_generation(); }
+        bool native_look;
+        [[nodiscard]] std::uint32_t generation() const noexcept {
+            return sampler_generation_in(core.renderer_.sampler_generation(), native_look);
+        }
         [[nodiscard]] std::uint64_t revision() const noexcept { return core.texture_store_.revision(); }
         [[nodiscard]] static bool is_target(std::uint32_t texture) noexcept { return TextureStore::is_target(texture); }
         [[nodiscard]] TextureHandle handle(std::uint32_t texture) { return core.texture_store_.handle(texture); }
@@ -1178,8 +1185,8 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             mode.lod_bias = t.lod_bias;
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
-            // A draw keeps to the game's first level: the cook's generated levels are not the game's.
-            if (handle.generated_mips) {
+            // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
+            if (keeps_first_level(handle.generated_mips, native_look)) {
                 mode.min_lod = 0.0f;
                 mode.max_lod = 0.0f;
             }
@@ -1199,7 +1206,7 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             return chunk;
         }
     };
-    Host host{*this};
+    Host host{*this, native_look};
     // The list lives as long as the table (core::TextureLists), written again only when a pair changed; a target is read
     // through the target slots of this state (FRAME-MODEL 2.10).
     if (!core::walk_list(table, host, texture_lists_, target_slots_, walk_handles_, walk_pairs_, targets)) {
@@ -1230,7 +1237,8 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
     };
     const bool stale = table.textures.ptr == 0u || table.textures_revision != texture_store_.revision();
     const bool per_walk = table.has_target && (table.walk_stamp != walk_.serial || table.pictures_moved != pictures_moved_);
-    const auto generation = renderer_.sampler_generation();
+    const bool native_look = enhanced_lighting_ || rt::rt_wanted();
+    const std::uint32_t generation = sampler_generation_in(renderer_.sampler_generation(), native_look);
     const bool samplers_stale = table.samplers.ptr == 0u || table.samplers_generation != generation;
     if (stale || per_walk || samplers_stale) {
         walk_handles_.assign(count, TextureHandle{});
@@ -1280,8 +1288,8 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 mode.min_lod = t.min_lod;
                 mode.max_lod = t.max_lod;
                 const TextureHandle& handle = handles[i];
-                // A draw keeps to the game's first level: the cook's generated levels are not the game's.
-                if (handle.generated_mips) {
+                // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
+                if (keeps_first_level(handle.generated_mips, native_look)) {
                     mode.min_lod = 0.0f;
                     mode.max_lod = 0.0f;
                 }
@@ -1424,7 +1432,7 @@ unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass
     return fade(2.0f * radius * view.pixel_scale / nearest);
 }
 
-// The pipeline a fading draw takes: the game's with its stencil a test of the dither's steps (core::stencil_state). It is
+// The pipeline a fading draw takes: the game's with its stencil a test of the stipple's steps (core::stencil_state). It is
 // registered once and made as any pipeline is (Pipelines::get: null until made).
 gpu::Pipeline* RenderCore::fade_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux,
                                          bool above) {
@@ -2003,7 +2011,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     const bool layer_window = renderer_.layer_window();
     const bool one_pass = renderer_.motion_pass_only();
     const bool collect_ao = collect_ao_objects_ && scene_layer;
-    bool pattern_live = false;    // G10.15: the dither's steps stand in the stencil (fade_pattern)
+    bool pattern_live = false;    // G10.15: the stipple's steps stand in the stencil (fade_pattern)
     std::uint8_t pattern_aux = 0u;  // the pass form they were written in, the erase's at the walk's end
     // The planner's order of the pass's items (frame_plan.h): the list's, or a sort run's at this picture's camera. The sky
     // picture draws a copy of a scene pass in the target layer (rt_sky_capture): the list's pass is the one it names.
@@ -2164,7 +2172,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 continue;
             }
             // G10.15: far scenery at its share of the eased detail level (far_fade): whole, through its pipeline's fading
-            // form on the dither's steps, or left out. A fading form not made yet: drawn whole from half its share, else
+            // form on the stipple's steps, or left out. A fading form not made yet: drawn whole from half its share, else
             // left out (a recorded pass is not held then: a later picture walks it).
             const bool far_item = (item.flags & NEBULA_ITEM_FAR) != 0u;
             unsigned fade = kFadeSteps;
@@ -2175,7 +2183,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 }
                 fade = far_fade(item, pass, state, mesh, view);
                 if (rt_water_vis_walk_ && fade != 0u) {
-                    fade = kFadeSteps;  // the first interface's depth has no stencil for the dither: whole where seen
+                    fade = kFadeSteps;  // the first interface's depth has no stencil for the stipple: whole where seen
                 }
                 if (fade != 0u && fade != kFadeSteps) {
                     // A draw of the game's stencil has no fading form (its stencil is its own): whole or left out.
