@@ -1189,10 +1189,15 @@ OffKind off_kind_of(const Device& device) noexcept {
     }
 }
 
-// The 0..255 speed of the light motor that PlayStation controllers are driven
-// with, as the Xbox light motor is.
-std::uint8_t playstation_motor(std::uint8_t level, std::uint8_t strength) noexcept {
-    return static_cast<std::uint8_t>(input::rumble::xinput_motor_speeds(level, strength).right >> 8);
+// The 0..255 speeds of a PlayStation controller's two motors, as the Xbox motors are driven: the light (right) motor
+// carries the Wii Remote's buzz, the heavy (left) one joins it by strength (rumble.cpp, A2.2).
+struct PlayStationMotors {
+    std::uint8_t left = 0;
+    std::uint8_t right = 0;
+};
+PlayStationMotors playstation_motors(std::uint8_t level, std::uint8_t strength) noexcept {
+    const input::rumble::XInputMotors speeds = input::rumble::xinput_motor_speeds(level, strength);
+    return {static_cast<std::uint8_t>(speeds.left >> 8), static_cast<std::uint8_t>(speeds.right >> 8)};
 }
 
 // A neutral light bar colour, set once.
@@ -2478,15 +2483,18 @@ private:
     // rumble is repeated now and then, and changes are spaced for Bluetooth.
     bool service_playstation_rumble(Device& device, std::uint8_t level, std::uint8_t strength, std::uint64_t now) {
         if (device.failed) level = 0u;
-        const std::uint8_t motor = playstation_motor(level, strength);
+        const PlayStationMotors motors = playstation_motors(level, strength);
+        const std::uint8_t motor = motors.right;
         const bool want = motor != 0u;
         if (!want && !device.rumble_on) return false;
+        // The light motor's speed stands for both: the heavy one follows from the same level and strength.
         const bool changed = want != device.rumble_on || (want && motor != device.rumble_value);
         const std::uint64_t since = now - device.rumble_sent_us;
         if (!changed && since < kPlayStationRumbleRefreshUs) return true;
         if (device.rumble_sent_us != 0u && since < kPlayStationRumbleGapUs) return true;
         if (!device.ps_caps.effects || !device.ps_caps.vibration) return false;
         ps::Effects effects;
+        effects.rumble_left = motors.left;
         effects.rumble_right = motor;
         effects.apply_rumble = true;
         // A licensed pad takes both or neither.

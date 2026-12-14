@@ -10,6 +10,7 @@
 #include "galaxy/native_input.h"
 #include "galaxy/input/co_star.h"
 #include "galaxy/input/controls_engine.h"
+#include "galaxy/input/input_sample_hook.h"
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/raw_mouse_win32.h"
 #include "galaxy/input/key_positions.h"
@@ -1143,11 +1144,20 @@ galaxy::input::PlayerInput build_live_input(
         if (live_pads[i].sample.connected) newest = i;
     }
     update_co_star(live_pads, newest, controls.config);
-    // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page.
+    // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page. A gyro counts at a
+    // hand's turn (gyro_takes_icons: 1 rad/s), not a resting pad's drift; its motion is summed since the last read.
+    static std::uint64_t last_icon_read_us = 0u;
+    const std::uint64_t icon_read_us = controller_hid_now_us();
+    const float icon_seconds = last_icon_read_us != 0u && icon_read_us > last_icon_read_us
+                                   ? std::clamp(static_cast<float>(icon_read_us - last_icon_read_us) * 1e-6f, 0.001f, 0.1f)
+                                   : 1.0f / 60.0f;
+    last_icon_read_us = icon_read_us;
+    const auto content_aspect = static_cast<float>(galaxy::latched_content_aspect());
     for (const LivePad& pad : live_pads) {
         if (!pad.sample.connected) continue;
         if (pad_has_input(pad.sample) || pad.shake_remote || pad.shake_nunchuk ||
-            std::fabs(pad.gyro_x) + std::fabs(pad.gyro_y) > 0.003f ||
+            gyro_takes_icons(pad.gyro_x, pad.gyro_y, controls.config.tune(pad.sample.scheme).gyro_sensitivity, content_aspect,
+                             icon_seconds) ||
             std::fabs(pad.touch_dx) + std::fabs(pad.touch_dy) > 0.0005f) {
             g_last_input.store((static_cast<std::uint64_t>(pad.sample.scheme) << 32u) | pad.device_slot,
                                std::memory_order_relaxed);
@@ -1196,6 +1206,7 @@ galaxy::input::PlayerInput build_live_input(
     static LiveControlsEngine engine;
     WindowLiveControlsHost host(focused_window, window_focused);
     auto result = engine.sample(frame, host);
+    g_gestures_by_motion.store(result.gestures_by_motion, std::memory_order_relaxed);
     hold_mouse_for_look(focused_window, result.mouse_look && window_focused);
     g_rumble_host = {};
     g_rumble_host.focused = result.rumble.focused;
@@ -1221,8 +1232,11 @@ galaxy::input::PlayerInput native_game_input(
         star_pointer_mode >= 0 && static_cast<std::uint32_t>(star_pointer_mode) < galaxy::input::kStarPointerModeCount
         ? galaxy::input::play_context_from_star_pointer_mode(static_cast<std::uint32_t>(star_pointer_mode))
         : galaxy::input::PlayContext::Play;
-    return build_live_input(current_frame, galaxy::get_runtime_input_mode_state(), context,
-                            galaxy::input::tilt::section_of(tilt_section));
+    galaxy::input::PlayerInput input = build_live_input(current_frame, galaxy::get_runtime_input_mode_state(), context,
+                                                        galaxy::input::tilt::section_of(tilt_section));
+    // The pads, the mouse and the motion sensors are read: the low latency vendor's input sample (A2.1).
+    galaxy::input::note_input_sampled();
+    return input;
 }
 
 void native_game_rumble(std::uint8_t strength, std::int32_t star_pointer_mode) noexcept {

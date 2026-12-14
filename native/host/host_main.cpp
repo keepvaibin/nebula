@@ -18,6 +18,8 @@
 #include <dwmapi.h>
 #endif
 #include "galaxy/frame_phase.h"
+#include "galaxy/math/slot_phase.h"
+#include "galaxy/render/present_slots.h"
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
@@ -1501,10 +1503,32 @@ void svc_frame_wait(void*) {
 #if defined(NEBULA_HOST_RENDERER)
         galaxy::timeline::record(galaxy::timeline::Event::StepWaitBegin, static_cast<std::uint64_t>(galaxy::qpc_from_ns(kept.ns)), 0u);
 #endif
-        const bool vsync = galaxy::sdl::wait_display_frame(period.count(), vsync_ns,
-                                                           galaxy::render::g_in_between_on.load(std::memory_order_relaxed));
+        const bool in_between_now = galaxy::render::g_in_between_on.load(std::memory_order_relaxed);
+        const bool vsync = galaxy::sdl::wait_display_frame(period.count(), vsync_ns, in_between_now);
         if (vsync) {
             due_qpc = vsync_ns;
+            // A2.4: the step starts as late in its slot as its work and the compositor's latch allow (SlotPhase), as
+            // Windows' FramePhase starts it: the input it reads is that much fresher, its picture shown at the same
+            // refresh. The step's moment stays the slot. The last step's work runs from its slot to its list done less
+            // the hold it was given.
+            static galaxy::math::SlotPhase slot_phase;
+            static std::int64_t held_slot_ns = 0;
+            static std::int64_t held_ns = 0;
+            std::int64_t refresh_ns = 0;
+            std::int64_t latest_vsync_ns = 0;
+            const bool refresh_known = galaxy::sdl::vsync_grid(latest_vsync_ns, refresh_ns);
+#if defined(NEBULA_HOST_RENDERER)
+            const std::int64_t since_slot = held_slot_ns != 0 ? galaxy::render::g_step_work.work(held_slot_ns) : 0;
+#else
+            const std::int64_t since_slot = 0;
+#endif
+            const std::int64_t last_work = since_slot > held_ns ? since_slot - held_ns : 0;
+            const std::int64_t lead = refresh_known ? galaxy::math::SlotPhase::least_lead(
+                                                          period.count(), galaxy::render::PresentSlots::kLeastDepthNs, refresh_ns)
+                                                    : 0;
+            held_ns = slot_phase.hold(last_work, lead, period.count(), in_between_now);
+            held_slot_ns = vsync_ns;
+            if (held_ns > 0) galaxy::PreciseWait::for_this_thread().until(vsync_ns + held_ns);
         } else {
             due_qpc = galaxy::qpc_from_ns(kept.ns);
             galaxy::PreciseWait::for_this_thread().until(due_qpc);
@@ -3365,9 +3389,17 @@ void svc_button_icons(void*, NebulaButtonIcons* icons) {
         icons->other[i][NEBULA_KEY_NAME_CHARS - 1] = '\0';
     }
 #endif
-#if defined(NEBULA_REAL_WIIMOTE)
-    icons->wii_remote = galaxy::host::real_wiimote_in_use() ? 1u : 0u;
+    // The game's pictures of the Wii Remote's gestures (how to shake it to spin, tilt it to steer) show where they teach
+    // what the player does (A3.4): a real remote in hand, or a controller (or a phone) that makes the gesture by its own
+    // motion. A controller that spins by a button and steers by its stick is shown none.
+    bool gesture_pictures = false;
+#if defined(NEBULA_HOST_RENDERER)
+    gesture_pictures = galaxy::host::g_gestures_by_motion.load(std::memory_order_relaxed);
 #endif
+#if defined(NEBULA_REAL_WIIMOTE)
+    gesture_pictures = gesture_pictures || galaxy::host::real_wiimote_in_use();
+#endif
+    icons->wii_remote = gesture_pictures ? 1u : 0u;
 }
 
 // The scale the renderer last drew the 2D layer at (render_core: the scene target in use when the scene ends).
