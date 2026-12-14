@@ -256,9 +256,55 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             if (mode != lastGameMode) {
                 reportPlatformOffers();
             }
+            reportGameState(true);
             gameModeHandler.postDelayed(this, 1000);
         }
     };
+
+    // What the game is doing, told to the system when it changes (GameStates; GameManager.setGameState, API 33): its
+    // menus and title screen, its play, nothing while out of sight. Read with the game mode, once a second in sight.
+    private int lastGameState = -1;
+
+    private void reportGameState(boolean inSight) {
+        if (!GameStates.offered(android.os.Build.VERSION.SDK_INT)) {
+            return;
+        }
+        final int state = GameStates.mode(inSight, inSight && nativeTitleScreen(), inSight && nativeMenuContext());
+        if (state == lastGameState) {
+            return;
+        }
+        final android.app.GameManager games = getSystemService(android.app.GameManager.class);
+        if (games != null) {
+            games.setGameState(new android.app.GameState(false, state));
+            lastGameState = state;
+        }
+    }
+
+    // Predictive back (BackGesture, Android 13+): the system sends no back key once the app says it takes back
+    // (android:enableOnBackInvokedCallback), so this callback hands the game the key itself, or cancels arranging.
+    private void takeBack() {
+        if (!BackGesture.predictive(android.os.Build.VERSION.SDK_INT)) {
+            return;
+        }
+        final android.window.OnBackInvokedCallback callback = () -> BackGesture.deliver(
+            controls != null && controls.isArranging(), new BackGesture.Sink() {
+                @Override
+                public void finishArranging() {
+                    controls.finishArranging(false);
+                }
+
+                @Override
+                public void key(int keyCode, boolean down) {
+                    if (down) {
+                        SDLActivity.onNativeKeyDown(keyCode);
+                    } else {
+                        SDLActivity.onNativeKeyUp(keyCode);
+                    }
+                }
+            });
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            callback);
+    }
 
     // The game mode the player or the system set (GameManager, API 31); -1 below Android 12 or without a GameManager.
     private int gameMode() {
@@ -322,6 +368,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        takeBack();
         // A test run's named window (Harness.window): the game draws into its SurfaceView at that size, the screen
         // showing it stretched, as the window of the PC's run; the touch controls stay a view above it.
         final int[] fixed = Harness.window(this);
@@ -519,6 +566,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             listenToPhoneMotion(false);
             padSensors.stop();
             nativeSetVisible(false);
+            reportGameState(false);
         }
         super.onStop();
     }
