@@ -6266,10 +6266,10 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         case RuntimeInputMode::KeyboardMouse: return "INPUT: KEYBOARD+MOUSE ONLY";
         case RuntimeInputMode::Phone: return "INPUT: PHONE";
         default: {
-            // Auto names what it is using now.
+            // Auto names what it is using now, by the name the device has (the menu shows a name as it is given).
             for (std::size_t i = 0; i < s_controls_devices.count; ++i) {
                 if (s_controls_devices.entries[i].active) {
-                    return "INPUT: AUTO (" + upper_ascii(s_controls_devices.entries[i].label.data()) + ")";
+                    return "INPUT: AUTO (" + std::string(s_controls_devices.entries[i].label.data()) + ")";
                 }
             }
             return "INPUT: AUTO";
