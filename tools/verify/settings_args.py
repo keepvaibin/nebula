@@ -69,6 +69,15 @@ RUNTIME = [
     ("GALAXY_AUDIO_SPEAKERS", "audio_speakers"), ("GALAXY_BUTTON_ICONS", "button_icons"),
     ("GALAXY_MENU_TEXT_SIZE", "menu_text_size"), ("GALAXY_FOCUS_LOSS", "focus_loss"),
     ("GALAXY_DISCORD_STATUS", "discord_status"), ("GALAXY_CAPTURE_WHILE_HIDDEN", "capture_while_hidden"),
+    ("GALAXY_AUDIO_HEADPHONES", "audio_headphones"), ("GALAXY_AUDIO_PROFILE", "audio_profile"),
+    ("GALAXY_AUDIO_SPACE", "audio_space"), ("GALAXY_BATTERY_SIGN", "battery_sign"),
+    ("GALAXY_CLEAR_POINTER", "clear_pointer"), ("GALAXY_COLOUR_FILTER", "colour_filter"),
+    ("GALAXY_COLOUR_STRENGTH", "colour_strength"), ("GALAXY_COMET_BADGES", "comet_badges"),
+    ("GALAXY_EARLY_SPIN", "early_spin"), ("GALAXY_HOLD_TO_SPIN", "hold_to_spin"), ("GALAXY_HUD_MARGIN", "hud_margin"),
+    ("GALAXY_HUD_SCALE", "hud_scale"), ("GALAXY_HUD_SHAPE", "hud_shape"), ("GALAXY_MONO_AUDIO", "mono_audio"),
+    ("GALAXY_SCREEN_SHAKE", "screen_shake"), ("GALAXY_SPEAKER_NAMES", "speaker_names"),
+    ("GALAXY_SUBTITLE_BACKING", "subtitle_backing"), ("GALAXY_SUBTITLE_SCALE", "subtitle_scale"),
+    ("GALAXY_TOGGLE_CROUCH", "toggle_crouch"),
 ]
 FILES = {"config.ini": RENDER, "runtime_settings.ini": RUNTIME}
 SIDECAR = ".run_settings.json"
