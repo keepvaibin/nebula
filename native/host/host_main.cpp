@@ -76,6 +76,7 @@
 #include "galaxy/pointer_control.h"
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
+#include "galaxy/render/rt/rt_fluid_stage.h"
 #include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
@@ -2554,6 +2555,7 @@ void svc_game_stage(void*, const char* name) {
         gSceneStage = name;
 #if defined(NEBULA_HOST_RENDERER)
         galaxy::render::rt::note_rt_stage(name);  // the tracer's row for the stage (render/core/rt_stages.h)
+        galaxy::render::rt::note_rt_fluid_stage(name);  // and its water's pak (render/rt/rt_fluid_stage.h)
 #endif
         // Another stage is loaded (the name comes with each 3D scene, so only a change is one): its first cycles are not
         // the hint session's measure of the work (Android, API 36).
@@ -3526,6 +3528,15 @@ void load_rt_stage_table() {
     galaxy::render::rt::set_rt_stage_table(read(galaxy::render::rt::kRtStagesPath));
     galaxy::render::rt::set_rt_effect_table(read(galaxy::render::rt::kRtEffectsPath));
     galaxy::render::rt::set_rt_surfaces(read(galaxy::render::rt::kRtSurfacesPath));
+    // The stages' water paks (cook/fluid_embed.rs), read when the game names a stage (render/rt/rt_fluid_stage.h).
+    galaxy::render::rt::set_rt_pak_reader([](std::string_view path, std::vector<std::byte>& out) {
+        const std::optional<galaxy::assets::Entry> entry = asset_table().find(path);
+        if (!entry || entry->folder) {
+            return false;
+        }
+        out.resize(static_cast<std::size_t>(entry->length));
+        return gPak.store.read(entry->position, out.size(), out.data());
+    });
 }
 #endif
 

@@ -43,8 +43,11 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_fluid_stage.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
+#include "galaxy/render/rt/rt_water_device.h"
+#include "galaxy/render/rt/rt_water_scene.h"
 #include "galaxy/render/rt/vis_buffer.h"
 #include "render/core/rt_records.h"
 #include "render/core/rt_emitters.h"
@@ -79,14 +82,15 @@ enum class RtRes : std::uint8_t {
     // The near field: raw (rgb the light its blocked rays met, a V_near), V_near over time (rg16f), that light over time.
     NearRaw, NearAverage, NearAverageBefore, NearLight, NearLightBefore,
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight; over time with the noise's
-    // moments; over space by turns; D, the light they add as a share of the surface's colour (rgb).
+    // moments; the noise's deviation smoothed once (rt_lights_variance.hlsl); over space by turns; D, the light they add
+    // as a share of the surface's colour (rgb).
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec, LightsAverage, LightsAverageBefore, Moments, MomentsBefore,
-    LightsBlurA, LightsBlurB, LightsOut,
+    LightsDeviation, LightsBlurA, LightsBlurB, LightsOut,
     // The sky and bounce light (rt_indirect.hlsl) at half size: its reservoirs (the sample's place, normal and M; its
     // light and W), the receivers' guide and motion, I raw; over time and space by the lamps' filters at half size; I
     // at full size (rt_indirect_up.hlsl), in light units.
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectGuide, IndirectGuideBefore, IndirectMotion,
-    IndirectRaw, IndirectAverage, IndirectAverageBefore, IndirectMoments, IndirectMomentsBefore, IndirectBlurA,
+    IndirectRaw, IndirectAverage, IndirectAverageBefore, IndirectMoments, IndirectMomentsBefore, IndirectDeviation, IndirectBlurA,
     IndirectBlurB, IndirectHalf, Indirect, IndirectBefore,
     // The reflections (rt_reflect*.hlsl): R raw (rgb the radiance seen, a the ray's length); over time, with where it
     // moved and the frames its average holds (n); over space by two steps; the opaque layer's specular picture (rgb)
@@ -191,11 +195,14 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::LightsTime, "lights-time",
      {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::Reservoirs},
      {RtRes::LightsAverage, RtRes::Moments}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::LightsSpace, "lights-space-1", {RtRes::LightsAverage, RtRes::Moments, RtRes::Guide}, {RtRes::LightsBlurA}, RtCache::None,
+    // The built-in denoiser's variance pass (rt::BuiltInDenoiser): the noise's deviation, once for the three steps.
+    {RtShader::LightsVariance, "lights-variance", {RtRes::None, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u},
+    {RtShader::LightsSpace, "lights-space-1", {RtRes::LightsAverage, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsBlurA}, RtCache::None,
      RtGrid::Pixels, 1u, 0u},
-    {RtShader::LightsSpace, "lights-space-2", {RtRes::LightsBlurA, RtRes::Moments, RtRes::Guide}, {RtRes::LightsBlurB}, RtCache::None,
+    {RtShader::LightsSpace, "lights-space-2", {RtRes::LightsBlurA, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsBlurB}, RtCache::None,
      RtGrid::Pixels, 2u, 0u},
-    {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::Moments, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
+    {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
      RtGrid::Pixels, 4u, 1u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather at half size reads it.
@@ -211,11 +218,13 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::IndirectRaw, RtRes::IndirectAverageBefore, RtRes::IndirectGuide, RtRes::IndirectGuideBefore, RtRes::IndirectMotion,
       RtRes::IndirectMomentsBefore},
      {RtRes::IndirectAverage, RtRes::IndirectMoments}, RtCache::None, RtGrid::Half, 0u, 0u, false, true},
-    {RtShader::LightsSpace, "indirect-space-1", {RtRes::IndirectAverage, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectBlurA},
+    {RtShader::LightsVariance, "indirect-variance", {RtRes::None, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectDeviation},
+     RtCache::None, RtGrid::Half, 0u, 0u, false, true},
+    {RtShader::LightsSpace, "indirect-space-1", {RtRes::IndirectAverage, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectBlurA},
      RtCache::None, RtGrid::Half, 1u, 0u, false, true},
-    {RtShader::LightsSpace, "indirect-space-2", {RtRes::IndirectBlurA, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectBlurB},
+    {RtShader::LightsSpace, "indirect-space-2", {RtRes::IndirectBlurA, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectBlurB},
      RtCache::None, RtGrid::Half, 2u, 0u, false, true},
-    {RtShader::LightsSpace, "indirect-space-4", {RtRes::IndirectBlurB, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectHalf},
+    {RtShader::LightsSpace, "indirect-space-4", {RtRes::IndirectBlurB, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectHalf},
      RtCache::None, RtGrid::Half, 4u, 1u, false, true},
     {RtShader::IndirectUp, "indirect-up", {RtRes::IndirectHalf, RtRes::IndirectGuide, RtRes::Guide, RtRes::NearAverage, RtRes::NearLight},
      {RtRes::Indirect},
@@ -296,7 +305,7 @@ inline constexpr RtNode kRtNodes[] = {
     // this frame (rt_optional_read): rt_rr_guides.hlsl.
     {RtShader::RrGuides, "rr-guides",
      {RtRes::Material, RtRes::Base, RtRes::Guide, RtRes::ReflectRaw, RtRes::Normals, RtRes::IndirectRaw, RtRes::Guide2, RtRes::Normals2,
-      RtRes::Material2, RtRes::LayerItem},
+      RtRes::Material2, RtRes::LayerItem, RtRes::Motion},
      {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
@@ -400,6 +409,7 @@ struct RtInstanceIn {
     std::uint32_t mask = 0u;  // rt::kMask*
     std::uint32_t kind = 0u;  // rt::kKind*
     rt::Faces faces = rt::Faces::Both;
+    bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
 };
 
 // A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
@@ -426,6 +436,7 @@ struct RtSkinIn {
     std::uint32_t mesh = ~0u;
     gpu::Address attributes = 0u;
     std::uint32_t joints_at = 0u, joint_count = 0u;
+    bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
 };
 
 // The key under which a draw that shows another model's material is told (RtWalk::material_told): its pipeline and
@@ -722,6 +733,14 @@ struct RtFrameInput {
     // the mirror sprites' block (rt_reflect.hlsl mirror_sprites): its first byte in the item table, 0 none.
     std::uint32_t clip[4]{};
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
+    // The stage's water (rt_water_scene.h; its pak read when the host names another stage, rt_fluid_stage.h): recorded
+    // by the walk after the structures' builds, its async work beside the visibility, the graphics queue's wait
+    // (Direct3D 12: `graphics_queue`, its ID3D12CommandQueue*; Vulkan: the renderer's next submission waits on
+    // Backend::async_semaphore) before the top-level build; its falls and medium in place of `falls` and
+    // `water_medium`. False: no water this frame.
+    bool water = false;
+    rt::RtWaterView water_view{};
+    void* graphics_queue = nullptr;
 };
 
 // The eye stands where it stood the frame before (eye_from_before the identity: its turn to 1e-4, its move to 1e-4 and a
@@ -869,6 +888,7 @@ public:
     bool reactive(const RtReactiveInput& in);
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
+    [[nodiscard]] const rt::RtWaterScene& water() const noexcept { return water_scene_; }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] std::uint32_t skin_buffer() const noexcept { return skin_buffer_; }
@@ -999,6 +1019,7 @@ public:
     std::vector<std::uint32_t> frame_drawn_slots, frame_player_slots;  // the scene's opaque draws' slots, the player's
     float frame_cue[2][4]{};
     bool frame_cue_on = false;
+    std::uint32_t water_game_frame = 0xFFFFFFFFu;  // the game frame the water last stepped at (RtWaterView::game_step)
     bool frame_on_ground = false;  // the player stands on ground (NEBULA_RT_LANDING_ON_GROUND, rt_glue.cpp rt_drops)
     bool sun_traced = false;                       // the last frame traced a sun (the drops it shadows itself)
     float sun_traced_world[3]{};                   // the last frame's traced sun, toward it in the stage's world
@@ -1169,6 +1190,13 @@ private:
     rt::Geometry geometry_{backend_};
     rt::Scene scene_{backend_};
     rt::MicromapUploads micromaps_{backend_, geometry_};
+    rt::RtWaterDevice water_device_{backend_};  // the stage's water on this back end (RtFrameInput::water)
+    rt::RtWaterScene water_scene_;
+    std::uint64_t water_changes_ = 0u;          // rt_fluid_stage's count the scene was loaded at
+    bool water_programs_ = false;
+    std::string water_told_;                  // the last refusal of the water's told (once until it changes)
+    rt::TextureView falls_now_{};             // this frame's t8 of the clear layer: the water's falls, else in.falls
+    float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;

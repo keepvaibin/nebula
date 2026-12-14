@@ -1004,6 +1004,20 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
             queue_info.pQueuePriorities = queue_priorities.data();
         }
     }
+    // The tracer's async compute queue: one more of the graphics family, last, where the family has one to spare.
+    std::uint32_t async_queue_at = 0u;
+    {
+        std::uint32_t families = 0u;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &families, nullptr);
+        std::vector<VkQueueFamilyProperties> props(families);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &families, props.data());
+        if (queue_info.queueCount + 1u <= props[queue_family_].queueCount) {
+            async_queue_at = queue_info.queueCount;
+            queue_priorities.assign(queue_info.queueCount + 1u, priority);
+            queue_info.queueCount += 1u;
+            queue_info.pQueuePriorities = queue_priorities.data();
+        }
+    }
     queue_infos[0] = queue_info;
     if (optical_flow_family != UINT32_MAX) {
         queue_infos[1].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -1663,6 +1677,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         vkGetDeviceQueue(device_, queue_family_, generation_queues_at, &generation_present_queue_);
         vkGetDeviceQueue(device_, queue_family_, generation_queues_at + 1u, &generation_acquire_queue_);
     }
+    if (async_queue_at != 0u) {
+        vkGetDeviceQueue(device_, queue_family_, async_queue_at, &async_queue_);
+    }
 #if defined(_WIN32)
     if (dlss_device) {
         (void)streamline_vk::attach(instance_, physical_, device_, queue_family_, 1u, generation_device, optical_flow_family);
@@ -1849,6 +1866,15 @@ void Context::shutdown() noexcept {
     }
     physical_ = VK_NULL_HANDLE;
     queue_ = VK_NULL_HANDLE;
+    async_queue_ = VK_NULL_HANDLE;
+    async_wait_ = VK_NULL_HANDLE;
+    async_wait_value_ = 0u;
+}
+
+void Context::wait_next_submit(VkSemaphore timeline, std::uint64_t value) noexcept {
+    std::lock_guard<std::mutex> lock(submit_mutex_);
+    async_wait_ = timeline;
+    async_wait_value_ = value;
 }
 
 std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemaphore wait_semaphore,
@@ -1870,9 +1896,9 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
     const std::uint64_t value = submitted_.load(std::memory_order_relaxed) + 1u;
     // The waits (the swap chain image's, then the transfer queue's) and the signals (this submission's value on the timeline
     // semaphore, then the present semaphore); a binary semaphore's value is ignored.
-    std::array<VkSemaphore, 2> waits{};
-    std::array<VkPipelineStageFlags, 2> wait_stages{};
-    std::array<std::uint64_t, 2> wait_values{};
+    std::array<VkSemaphore, 3> waits{};
+    std::array<VkPipelineStageFlags, 3> wait_stages{};
+    std::array<std::uint64_t, 3> wait_values{};
     std::uint32_t wait_count = 0u;
     if (wait_semaphore != VK_NULL_HANDLE) {
         waits[wait_count] = wait_semaphore;
@@ -1885,6 +1911,18 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
         wait_stages[wait_count] = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
         wait_values[wait_count] = transfer_wait;
         ++wait_count;
+    }
+    // The tracer's async compute (wait_next_submit), before the stages that read what it wrote.
+    const bool async_wait = async_wait_ != VK_NULL_HANDLE && async_wait_value_ != 0u;
+    if (async_wait) {
+        waits[wait_count] = async_wait_;
+        wait_stages[wait_count] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                                  VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        wait_values[wait_count] = async_wait_value_;
+        ++wait_count;
+        async_wait_ = VK_NULL_HANDLE;
+        async_wait_value_ = 0u;
     }
     std::array<VkSemaphore, 2> signals{};
     std::array<std::uint64_t, 2> signal_values{};
@@ -1903,7 +1941,7 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
     timeline_info.signalSemaphoreValueCount = signal_count;
     timeline_info.pSignalSemaphoreValues = signal_values.data();
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.pNext = timeline || transfer_wait != 0u ? &timeline_info : nullptr;
+    submit.pNext = timeline || transfer_wait != 0u || async_wait ? &timeline_info : nullptr;
     submit.commandBufferCount = static_cast<std::uint32_t>(commands.size());
     submit.pCommandBuffers = commands.data();
     submit.waitSemaphoreCount = wait_count;

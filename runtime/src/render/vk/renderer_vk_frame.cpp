@@ -2249,6 +2249,15 @@ void RendererVk::rt_add(void* added, unsigned width, unsigned height) noexcept {
     rt_added_ = rt_factor_ != nullptr && width == rt_factor_width_ && height == rt_factor_height_ ? static_cast<vk::Texture*>(added) : nullptr;
 }
 
+void* RendererVk::rt_async_queue(std::uint32_t& family) const noexcept {
+    family = vk::Context::get().queue_family();
+    return vk::Context::get().async_queue();
+}
+
+void RendererVk::rt_wait_async(void* semaphore, std::uint64_t value) noexcept {
+    vk::Context::get().wait_next_submit(static_cast<VkSemaphore>(semaphore), value);
+}
+
 void* RendererVk::rt_texture_layout() const noexcept {
     // The layout exists from the start with descriptor indexing; the set it names is made at the first texture.
     return bindless_ ? static_cast<void*>(draw_layout_.sets[1]) : nullptr;

@@ -193,7 +193,7 @@ std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
         const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                                              node.shader == RtShader::LightsSpace ||
+                                              node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace ||
                                               (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
         count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides ? 0u : 1u;
     }
@@ -215,7 +215,7 @@ bool the_lamps_plan_their_passes() {
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             lights += !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                                         node.shader == RtShader::LightsSpace)
+                                         node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace)
                           ? 1u
                           : 0u;
             if (node.shader == RtShader::Apply) {
@@ -225,7 +225,7 @@ bool the_lamps_plan_their_passes() {
             at_near = node.shader == RtShader::NearTime ? n : at_near;
         }
         ok &= expect(plan.lamps == lamps, "the plan says whether the lamps are traced");
-        ok &= expect(lamps ? lights == 5u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
+        ok &= expect(lamps ? lights == 6u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
                            : lights == 0u && lit == 0u && plain == 1u,
                      lamps ? "with lamps: the lights pass, its time filter, three steps over space, the apply that adds them"
                            : "without lamps: the plain apply alone");
@@ -264,8 +264,9 @@ bool the_indirect_light_plans_its_passes() {
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
             at_up = node.shader == RtShader::IndirectUp ? n : at_up;
         }
-        const std::vector<std::string_view> expected{"sharc-clear",      "sharc-update",     "sharc-resolve",    "indirect",   "indirect-time",
-                                                     "indirect-space-1", "indirect-space-2", "indirect-space-4", "indirect-up"};
+        const std::vector<std::string_view> expected{"sharc-clear",      "sharc-update",     "sharc-resolve",    "indirect",
+                                                     "indirect-time",    "indirect-variance", "indirect-space-1", "indirect-space-2",
+                                                     "indirect-space-4", "indirect-up"};
         ok &= expect(plan.indirect == indirect, "the plan says whether the sky and bounce light is traced");
         ok &= expect(indirect ? names == expected && at_up < at_apply : names.empty(),
                      indirect ? "with the part on: the cache, the gather, its filters, I at full size, then the apply"

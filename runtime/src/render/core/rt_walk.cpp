@@ -51,6 +51,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"lights-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Moments", ImageFormat::Rgba16f, RtSize::Full, true},
     {"moments-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lights Deviation", ImageFormat::R16f, RtSize::Full, false},
     {"Nebula RT Lights Blur A", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Blur B", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -66,6 +67,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"indirect-average-before", ImageFormat::Rgba16f, RtSize::Half, false},
     {"Nebula RT Indirect Moments", ImageFormat::Rgba16f, RtSize::Half, true},
     {"indirect-moments-before", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Deviation", ImageFormat::R16f, RtSize::Half, false},
     {"Nebula RT Indirect Blur A", ImageFormat::Rgba16f, RtSize::Half, false},
     {"Nebula RT Indirect Blur B", ImageFormat::Rgba16f, RtSize::Half, false},
     {"Nebula RT Indirect Half", ImageFormat::Rgba16f, RtSize::Half, false},
@@ -97,8 +99,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"paths-r-before", ImageFormat::Rgba32f, RtSize::Reference, false},
     {"Nebula RT Paths T", ImageFormat::Rgba32f, RtSize::Reference, true},
     {"paths-t-before", ImageFormat::Rgba32f, RtSize::Reference, false},
-    {"Nebula RT Guide Diffuse", ImageFormat::Rgba8, RtSize::Guides, false},
-    {"Nebula RT Guide Specular", ImageFormat::Rgba8, RtSize::Guides, false},
+    {"Nebula RT Guide Diffuse", ImageFormat::Rgba16f, RtSize::Guides, false},  // linear half floats (audit 05 R6)
+    {"Nebula RT Guide Specular", ImageFormat::Rgba16f, RtSize::Guides, false},
     {"Nebula RT Guide Normal Roughness", ImageFormat::Rgba16f, RtSize::Guides, false},
     {"Nebula RT Guide Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Diffuse Hit", ImageFormat::R16f, RtSize::Guides, false},
@@ -186,8 +188,8 @@ constexpr bool in_paths(const RtNode& node) noexcept {
 // A node the game's lamps need (rt_lights.hlsl, its filters, the apply that adds their light): planned on a frame with
 // emitters alone; the plain apply on a frame without.
 constexpr bool for_lamps(const RtNode& node) noexcept {
-    return !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsSpace ||
-                              (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
+    return !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsVariance ||
+                              node.shader == RtShader::LightsSpace || (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
 }
 // The sun's rays and filter over the opaque layer (the real-time graph's; the clear layer's sun pass stays, its shader
 // writing an unshadowed V with the part off).
@@ -537,6 +539,10 @@ void RtWalk::stop() noexcept {
     }
     scene_.clear();
     micromaps_.clear();
+    water_scene_.clear(water_device_);
+    water_device_.release_all();
+    water_programs_ = false;
+    water_changes_ = 0u;
     pose_schedule_.reset(0u);
     posed_buffer_ = rt::kNoBuffer;
     pose_streams_.clear();
@@ -1130,6 +1136,48 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
     pose_skins(in, report);
+    // The stage's water (rt_water_scene.h): its compute in the async queue's commands beside the visibility (serial in
+    // these on a device without the queue, or a frame that filled the stage's resources into them), its falls and
+    // medium for the clear layer below.
+    falls_now_ = in.falls;
+    std::memcpy(water_medium_now_, in.water_medium, sizeof(water_medium_now_));
+    if (std::string stage; in.water && rt::rt_fluid_stage(stage) != water_changes_) {
+        // Another stage: its pak (read through the host's reader: a stage change's load), the stage before's resources
+        // freed once no frame in flight reads them.
+        water_changes_ = rt::rt_fluid_stage(stage);
+        const std::vector<std::byte> pak = rt::rt_fluid_pak(stage);
+        if (pak.empty()) {
+            water_scene_.clear(water_device_);
+        } else if (const water::PakError e = water_scene_.load(water_device_, pak); e != water::PakError::None) {
+            std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
+                         water::pak_error_name(e));
+        }
+    }
+    if (in.water && water_scene_.loaded()) {
+        if (!water_programs_) {
+            water_programs_ = true;
+            if (!water_device_.make_programs()) {
+                std::fprintf(stderr, "[rt] water: a program of the water's was refused (this build holds no water shaders, or the driver)\n");
+            }
+        }
+        water_device_.begin_frame(rt::RtWaterFrame{in.commands, slot, in.descriptors, in.graphics_queue, in.frame_index,
+                                                   [&in](std::size_t bytes, std::size_t alignment) {
+                                                       const RtUpload at = in.allocate(bytes, alignment);
+                                                       return rt::RtWaterUpload{at.cpu, at.gpu};
+                                                   }});
+        const std::vector<std::string> water_why = water_scene_.record(water_device_, in.water_view);
+        if (!water_why.empty() && water_why.front() != water_told_) {
+            water_told_ = water_why.front();
+            std::fprintf(stderr, "[rt] frame %llu: the water's work was refused: %s\n", static_cast<unsigned long long>(in.frame_index),
+                         water_told_.c_str());
+        }
+        std::uint32_t falls_format = 0u;
+        if (const void* falls = water_scene_.falls_view(water_device_, falls_format); falls != nullptr) {
+            falls_now_ = rt::TextureView{const_cast<void*>(falls), falls_format};
+        }
+        std::memcpy(water_medium_now_, water_scene_.medium().values, sizeof(water_medium_now_));
+        water_device_.end_frame();
+    }
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
@@ -1142,6 +1190,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             continue;
         }
         scene_.place(instance.rows_at, instance.id, instance.mask, name, instance.faces, instance.kind);
+        if (instance.mirror_view) {
+            scene_.mark_mirror_view();
+        }
     }
     for (std::size_t i = 0; i < in.skins.size() && i < posed_.size(); ++i) {
         const std::uint64_t name = posed_[i] != 0u ? geometry_.name(in.skins[i].key) : 0u;
@@ -1150,6 +1201,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             continue;
         }
         scene_.place_in_view(in.skins[i].id, in.skins[i].mask, name, in.skins[i].faces, in.skins[i].kind);
+        if (in.skins[i].mirror_view) {
+            scene_.mark_mirror_view();
+        }
     }
     // The particles' quads (pose_particles), in the tracer's world as a posed skin's vertices are: placed by the camera's
     // view, under their own mask bit (met by no ray that does not ask for them), a card a ray can pass.
@@ -1519,7 +1573,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             binds.buffers[2] = vis_table_view;
         } else if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
                    node.shader == RtShader::TransmitReference) {
-            binds.textures[3] = in.falls;  // t8: the stage's falls (rt_waves.hlsli g_falls); none: a null view, its height 0
+            binds.textures[3] = falls_now_;  // t8: the stage's falls (rt_waves.hlsli g_falls); none: a null view, its height 0
         }
         ready = ready && bind_node(node, binds);
         if (ready && node.cache != RtCache::None) {
@@ -1636,7 +1690,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
                 // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).
-                std::memcpy(pc.value[1], in.water_medium, sizeof(in.water_medium));
+                std::memcpy(pc.value[1], water_medium_now_, sizeof(water_medium_now_));
             }
             if (node.shader == RtShader::Transmit) {
                 pc.pass[1] = checker;  // g_pass.y: the checkerboard's phase (rt_checker.hlsli)
