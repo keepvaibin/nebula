@@ -112,12 +112,10 @@ void Encoder::bind_tables(std::uint64_t textures, std::uint64_t samplers) noexce
         const auto* const table = reinterpret_cast<const mtl::BoundSamplers*>(static_cast<std::uintptr_t>(samplers));
         [encoder setFragmentSamplerStates:(__unsafe_unretained id<MTLSamplerState> const*)(void*)table->samplers.data()
                                 withRange:NSMakeRange(0, mtl::kBoundTableSlots)];
-        // The maps' own biases at t18 (program.hlsli TABLE_BIAS): the bound-table form reads no texture lists there.
-        if (table->biased) {
-            [encoder setFragmentBytes:table->lod_bias.data()
-                               length:sizeof(table->lod_bias)
-                              atIndex:mtl::kBufferTextureLists];
-        }
+        // The maps' own biases at t18 (program.hlsli TABLE_BIAS): the bound-table form reads no texture lists there. Bound
+        // with every table, zeros where no map has a bias: a program declares t18 whether or not the root's
+        // kDrawTableBias lets it read it, and Metal's validation holds a declared buffer left unbound as an error.
+        [encoder setFragmentBytes:table->lod_bias.data() length:sizeof(table->lod_bias) atIndex:mtl::kBufferTextureLists];
     }
 }
 
