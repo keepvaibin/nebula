@@ -251,8 +251,13 @@ if ($rowsModule) {
 # table of texts, with their own license beside the others below.
 $assetFonts = Join-Path $Work "assets/fonts"
 New-Item -ItemType Directory -Force $assetFonts | Out-Null
-& cargo run --release --locked --manifest-path "$root/Cargo.toml" -p nebula-import --bin nebula-import -- text-fonts "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" --output "$assetFonts/nebula-fonts.pak"
-if ($LASTEXITCODE) { throw "The fonts of the game's text could not be made" }
+# Through Invoke-Logged as every cargo step: cargo writes its progress to stderr, which under "Stop" ends the build at
+# its first "Compiling" line whenever a crate is built again.
+Invoke-Logged (Join-Path $Work "text-fonts.log") {
+    cargo run --release --locked --manifest-path "$root/Cargo.toml" -p nebula-import --bin nebula-import -- text-fonts `
+        "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" --output "$assetFonts/nebula-fonts.pak"
+}
+if (-not (Test-Path -LiteralPath "$assetFonts/nebula-fonts.pak")) { throw "The fonts of the game's text could not be made" }
 
 # The mods that come with the game (GameFiles.shippedMods unpacks them, the game installs them).
 $assetMods = Join-Path $Work "assets/mods"
