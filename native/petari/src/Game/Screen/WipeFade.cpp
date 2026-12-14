@@ -3,6 +3,7 @@
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace {
@@ -43,6 +44,10 @@ void WipeFade::draw() const {
     fillColor.g = mFillColor.g;
     fillColor.b = mFillColor.b;
     fillColor.a = (s32)(255.0f * alpha);
+    // The fill as this wipe's own draw (its slot and life, as LayoutActor::draw names a layout's): its colour pairs with
+    // the step before's, so the render thread mixes the fade's alpha at each picture's moment between steps (A1.7) as it
+    // does a layout pane's. Unnamed, it took whatever object drew last and stepped at 60 Hz.
+    MotionSignal::drawObject(mDrawSlot, mMotionEpoch);
     MR::fillScreen(fillColor);
 }
 

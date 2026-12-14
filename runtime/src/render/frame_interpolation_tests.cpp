@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 using namespace galaxy::render;
@@ -468,6 +469,94 @@ void test_projection_parameters() {
     // An orthographic projection is no perspective.
     const float ortho[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 2}, {0, 0, 0, 1}};
     check(!perspective_from_matrix(ortho, pa), "an orthographic projection is not taken for a perspective");
+
+    // The render core's record between steps (view_lens_at): the matrix a lens at every t, its near plane, far plane and
+    // field of view the lens's, never sixteen numbers on lines (half way, the raw mix's near plane is 18.2, not the
+    // lens's 31.6, and its depth 1 lies off the record's near plane).
+    ViewLens la;
+    ViewLens lb;
+    std::memcpy(la.matrix, a, sizeof(a));
+    std::memcpy(lb.matrix, b, sizeof(b));
+    la.near_z = 100.0f;
+    lb.near_z = 10.0f;
+    la.far_z = lb.far_z = 100000.0f;
+    la.fov_y = 0.7853982f;
+    lb.fov_y = 1.0471976f;
+    for (const float t : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        ViewLens at;
+        view_lens_at(la, lb, t, at);
+        Perspective p;
+        const bool lens = perspective_from_matrix(at.matrix, p);
+        check(lens && near(p.near_z, at.near_z, 1e-3f) && near(p.near_z, 100.0f * std::pow(0.1f, t), 1e-2f),
+              "a view's projection between steps is a lens whose near plane is the record's, moving geometrically");
+        check(near(at.fov_y, 0.7853982f + (1.0471976f - 0.7853982f) * t, 1e-4f) && near(at.fov_y, perspective_fov_y(p), 1e-5f),
+              "a view's field of view between steps is the lens's, on a line");
+        check(near(at.far_z, 100000.0f, 1.0f), "a view's far plane between steps holds");
+        const float near_plane = -at.near_z;
+        check(near((at.matrix[2][2] * near_plane + at.matrix[2][3]) / -near_plane, 1.0f, 1e-4f),
+              "the record's near plane is depth 1 in the matrix at t");
+    }
+    // An orthographic view mixes each value on a line.
+    ViewLens oa;
+    ViewLens ob;
+    const float ortho_b[4][4] = {{2, 0, 0, 0}, {0, 2, 0, 0}, {0, 0, 1, 4}, {0, 0, 0, 1}};
+    std::memcpy(oa.matrix, ortho, sizeof(ortho));
+    std::memcpy(ob.matrix, ortho_b, sizeof(ortho_b));
+    ViewLens ot;
+    view_lens_at(oa, ob, 0.5f, ot);
+    check(near(ot.matrix[0][0], 1.5f, 1e-6f) && near(ot.matrix[2][3], 3.0f, 1e-6f) && ot.matrix[3][3] == 1.0f,
+          "an orthographic view between steps mixes each value on a line");
+}
+
+// A2.6: the pointer's move at the picture's moment, weighted at each vertex: the plain move carries the whole view, the
+// depth weight carries a trail's head alone, a plane weight stretches a tether from its held end.
+void test_weighted_pointer_move() {
+    using namespace galaxy::math;
+    const auto place = [](const float (&p)[4][4], float x, float y, float z, float (&out)[2]) {
+        float clip[4];
+        for (unsigned r = 0; r < 4u; ++r) clip[r] = p[r][0] * x + p[r][1] * y + p[r][2] * z + p[r][3];
+        out[0] = clip[0] / clip[3];
+        out[1] = clip[1] / clip[3];
+    };
+    // A 2-D picture: x across 0..640, y down 0..480, z kept (the game's orthographic 2-D view).
+    const float base[4][4] = {{2.0f / 640.0f, 0, 0, -1}, {0, -2.0f / 480.0f, 0, 1}, {0, 0, 1.0f / 30000.0f, 0.5f}, {0, 0, 0, 1}};
+    const float by_x = 12.0f, by_y = -5.0f;  // the pointer moved 12 across and 5 up since the step
+    const auto moved_by = [&](const float (&weight)[4], float x, float y, float z, float (&delta)[2]) {
+        float p[4][4];
+        std::memcpy(p, base, sizeof(p));
+        move_projection(p, by_x, by_y, weight);
+        float before[2], after[2];
+        place(base, x, y, z, before);
+        place(p, x, y, z, after);
+        // Back into the view's units.
+        delta[0] = (after[0] - before[0]) * 320.0f;
+        delta[1] = -(after[1] - before[1]) * 240.0f;
+    };
+    float d[2];
+    const float plain[4] = {0, 0, 0, 1};
+    moved_by(plain, 100, 200, 0, d);
+    check(near(d[0], 12.0f, 1e-3f) && near(d[1], -5.0f, 1e-3f), "the plain move carries a vertex by the pointer's distance");
+    moved_by(plain, 500, 20, 1, d);
+    check(near(d[0], 12.0f, 1e-3f) && near(d[1], -5.0f, 1e-3f), "the plain move carries every vertex alike");
+    const float depth[4] = {0, 0, 1, 0};
+    moved_by(depth, 300, 100, 0, d);
+    check(near(d[0], 0.0f, 1e-4f) && near(d[1], 0.0f, 1e-4f), "a trail's vertex at depth 0 stays where the step drew it");
+    moved_by(depth, 300, 100, 1, d);
+    check(near(d[0], 12.0f, 1e-3f) && near(d[1], -5.0f, 1e-3f), "a trail's head at depth 1 follows the pointer");
+    // A tether from its object at (100, 100) to the pointer at (400, 500): the plane 0 at the object, 1 at the pointer.
+    const float dx = 300.0f, dy = 400.0f, length2 = dx * dx + dy * dy;
+    const float tether[4] = {dx / length2, dy / length2, 0.0f, -(100.0f * dx + 100.0f * dy) / length2};
+    moved_by(tether, 100, 100, 0, d);
+    check(near(d[0], 0.0f, 1e-3f) && near(d[1], 0.0f, 1e-3f), "a tether's held end stays");
+    moved_by(tether, 400, 500, 0, d);
+    check(near(d[0], 12.0f, 1e-2f) && near(d[1], -5.0f, 1e-2f), "a tether's head follows the pointer");
+    moved_by(tether, 250, 300, 0, d);
+    check(near(d[0], 6.0f, 1e-2f) && near(d[1], -2.5f, 1e-2f), "a tether stretches between its ends");
+    float p[4][4];
+    std::memcpy(p, base, sizeof(p));
+    const float bad[4] = {0, 0, std::numeric_limits<float>::quiet_NaN(), 0};
+    move_projection(p, by_x, by_y, bad);
+    check(std::memcmp(p, base, sizeof(p)) == 0, "a weight not finite leaves the view as the step drew it");
 }
 
 // A1.4: the path through the steps has no corner at a step (C1), and a broken velocity is a straight line.
@@ -513,6 +602,7 @@ int main() {
     test_dual_quaternion_skinning();
     test_orthonormal_tangent();
     test_projection_parameters();
+    test_weighted_pointer_move();
     test_hermite_path();
     test_row_kinds();
     check(galaxy::presentation_grid_at(100, 114, 8) == 98, "presentation phase differs from app start phase");

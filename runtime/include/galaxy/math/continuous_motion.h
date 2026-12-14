@@ -399,6 +399,69 @@ inline void perspective_matrix(const Perspective& v, float (&p)[4][4]) noexcept 
 // The vertical field of view (radians) of a lens: 2 atan(1 / |sy|).
 [[nodiscard]] inline float perspective_fov_y(const Perspective& v) noexcept { return 2.0f * std::atan(1.0f / std::fabs(v.sy)); }
 
+// A view's projection moved by the pointer at the picture's moment (nebula_frame_list.h NebulaFrameMove): the view's space
+// moved by `by` (its own units, across and down) at each vertex in the measure `weight` (x, y, z, 1) gives it, so
+// P' = P (I + b w^T) with b = (by_x, by_y, 0, 0). A weight of (0, 0, 0, 1) moves the whole view (the plain move); (0, 0, 1, 0)
+// moves each vertex by its depth (a trail whose head is drawn at depth 1 and the rest at 0 keeps its tail where the step
+// drew it and its head on the pointer); a plane through one end of a line and 1 at the other stretches the line (a tether
+// held at its object). Matrices whose terms are not finite are left as they are.
+inline void move_projection(float (&p)[4][4], float by_x, float by_y, const float (&weight)[4]) noexcept {
+    if (!std::isfinite(by_x) || !std::isfinite(by_y)) {
+        return;
+    }
+    for (const float w : weight) {
+        if (!std::isfinite(w)) {
+            return;
+        }
+    }
+    for (unsigned r = 0; r < 4u; ++r) {
+        const float moved = p[r][0] * by_x + p[r][1] * by_y;
+        for (unsigned c = 0; c < 4u; ++c) {
+            p[r][c] += moved * weight[c];
+        }
+    }
+}
+
+// A view's projection record (nebula_frame_list.h NebulaFrameView: the matrix, near and far planes, vertical field of view
+// in radians) at t between two steps' (the render core's views between pictures): a perspective lens by its parameters
+// (perspective_at), the near plane, the far plane and the field of view read from the lens it makes, so the record and
+// the matrix never disagree; any other pair (an orthographic view, an oblique near plane, a lens not finite) each value on
+// a line. A value not finite on either side keeps b's.
+struct ViewLens {
+    float matrix[4][4]{};
+    float near_z = 0.0f;
+    float far_z = 0.0f;
+    float fov_y = 0.0f;
+};
+
+inline void view_lens_at(const ViewLens& a, const ViewLens& b, float t, ViewLens& out) noexcept {
+    const auto lerp = [t](float& at, float from, float to) {
+        at = std::isfinite(from) && std::isfinite(to) ? from + (to - from) * t : to;
+    };
+    Perspective pa;
+    Perspective pb;
+    Perspective lens;
+    if (perspective_from_matrix(a.matrix, pa) && perspective_from_matrix(b.matrix, pb) && perspective_at(pa, pb, t, lens)) {
+        perspective_matrix(lens, out.matrix);
+        out.near_z = lens.near_z;
+        if (lens.inverse_far > 0.0f) {
+            out.far_z = 1.0f / lens.inverse_far;
+        } else {
+            lerp(out.far_z, a.far_z, b.far_z);
+        }
+        out.fov_y = perspective_fov_y(lens);
+        return;
+    }
+    for (unsigned r = 0; r < 4u; ++r) {
+        for (unsigned c = 0; c < 4u; ++c) {
+            lerp(out.matrix[r][c], a.matrix[r][c], b.matrix[r][c]);
+        }
+    }
+    lerp(out.near_z, a.near_z, b.near_z);
+    lerp(out.far_z, a.far_z, b.far_z);
+    lerp(out.fov_y, a.fov_y, b.fov_y);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // A path through the steps with no corner at each step (C1): a cubic Hermite segment from a to b whose velocity at each
 // end is the step's own movement into it, a - before at a and b - a at b. The next segment starts at b with b - a, the
