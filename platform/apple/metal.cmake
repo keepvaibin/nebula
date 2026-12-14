@@ -363,6 +363,12 @@ foreach(program IN ITEMS main nebula_metal nebula_native)
     add_dependencies(${program} nebula_apple_importer_file)
     target_link_libraries(${program} PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security")
 endforeach()
+if(TARGET galaxy_rt_mtl_context_tests)
+    # The tracer's test links the renderer's library whole, as the programs do: the importer it calls, Apple's frameworks.
+    add_dependencies(galaxy_rt_mtl_context_tests nebula_apple_importer_file)
+    target_link_libraries(galaxy_rt_mtl_context_tests PRIVATE "${nebula_apple_importer}" "-liconv" "-lresolv" "-framework Security"
+        "-framework AppKit" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")
+endif()
 target_link_libraries(nebula_native PRIVATE galaxy_render_mtl
     "-framework AppKit" "-framework GameController" "-framework CoreHaptics" "-framework AudioToolbox"
     "-framework CoreAudio" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")
