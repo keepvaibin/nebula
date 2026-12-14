@@ -2,10 +2,12 @@
 // no_focus (--no-focus 1, a test's visible run) is shown without being activated.
 #include "galaxy/render/window_owner.h"
 #include "galaxy/test_wait.h"
+#include "galaxy/windows_power.h"
 #include <atomic>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 namespace {
 // The owner thread's events are waited for themselves; the deadline only reports that one never came (N-1073).
@@ -18,9 +20,33 @@ std::atomic<DWORD> created_on{};
 std::atomic<DWORD> destroyed_on{};
 std::atomic<unsigned> destroyed_count{};
 std::atomic<unsigned> activations{};  // WM_ACTIVATE to active, WM_ACTIVATEAPP to active, WM_SETFOCUS: any of them is a window that asked for the focus
+std::atomic<ULONG> guarantee_on_owner{};  // the window thread's stack guarantee, read in its WM_CREATE
+// ST2: a creation that holds the window thread (an overlay's hook) until released.
+HANDLE slow_entered{};
+HANDLE slow_release{};
+std::atomic<HWND> slow_destroyed{};
+std::atomic<DWORD> slow_destroyed_on{};
+std::atomic<DWORD> slow_created_on{};
+
+LRESULT CALLBACK slow_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    if (message == WM_NCCREATE) {
+        slow_created_on.store(GetCurrentThreadId());
+        SetEvent(slow_entered);
+        (void)WaitForSingleObject(slow_release, kEventWaitMs);
+    }
+    if (message == WM_DESTROY) {
+        slow_destroyed_on.store(GetCurrentThreadId());
+        slow_destroyed.store(window);
+    }
+    return DefWindowProcW(window, message, wp, lp);
+}
 
 LRESULT CALLBACK test_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
-    if (message == WM_CREATE) created_on.store(GetCurrentThreadId());
+    if (message == WM_CREATE) {
+        created_on.store(GetCurrentThreadId());
+        ULONG current = 0;
+        guarantee_on_owner.store(SetThreadStackGuarantee(&current) != FALSE ? current : 0u);
+    }
     if (message == kBlock) {
         SetEvent(entered);
         (void)WaitForSingleObject(release_owner, kEventWaitMs);
@@ -76,6 +102,9 @@ int main() {
         okay &= expect(window != nullptr, "hidden window created");
         okay &= expect(created_on.load() != consumer_thread,
                        "HWND belongs to an independent thread");
+        // ST4: the window's thread keeps its stack guarantee back for its own stack overflow's report.
+        okay &= expect(guarantee_on_owner.load() >= galaxy::host::kThreadStackGuarantee,
+                       "the window thread keeps 64 KiB of its stack back");
         bool duplicate_rejected = false;
         try { (void)owner.start(config); }
         catch (const std::logic_error&) { duplicate_rejected = true; }
@@ -136,6 +165,56 @@ int main() {
             okay &= expect(activations.load() == 0, "it received no activation and no focus message");
         }
         owner.stop();
+    }
+    // ST2: a creation that does not return within the limit is no window: start throws WindowNotOpened (its text read
+    // as NEB-S07) instead of waiting for ever; the thread, left to itself, destroys the late window on its own thread.
+    {
+        slow_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        slow_release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        WNDCLASSW slow_class{};
+        slow_class.lpfnWndProc = slow_proc;
+        slow_class.hInstance = GetModuleHandleW(nullptr);
+        slow_class.lpszClassName = L"GalaxyWindowOwnerSlowCreate";
+        okay &= expect(slow_entered != nullptr && slow_release != nullptr && RegisterClassW(&slow_class) != 0,
+                       "the slow window's class");
+        galaxy::render::WindowOwnerConfig slow{
+            slow_class.lpszClassName, L"Slow window test", WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, 0, 0, 160, 120,
+            false};
+        slow.open_limit = std::chrono::milliseconds(200);
+        bool refused = false;
+        std::string why;
+        {
+            galaxy::render::WindowOwner owner;
+            try {
+                (void)owner.start(slow);
+            } catch (const galaxy::render::WindowNotOpened& error) {
+                refused = true;
+                why = error.what();
+            }
+            okay &= expect(refused && why.starts_with("the window did not open in 200 ms"),
+                           "a creation held past the limit is WindowNotOpened, named");
+            okay &= expect(WaitForSingleObject(slow_entered, 0) == WAIT_OBJECT_0, "the creation was under way when start gave up");
+            // The owner is let go with the creation still held: its destructor does not wait for the thread.
+        }
+        SetEvent(slow_release);
+        // WM_DESTROY comes while the window still exists (IsWindow stays true until DestroyWindow returns): waited for
+        // until it is gone, not only told it is going.
+        okay &= expect(galaxy::test_wait([] {
+                           const HWND destroyed = slow_destroyed.load();
+                           return destroyed != nullptr && !IsWindow(destroyed);
+                       }),
+                       "the late window is destroyed by its thread once it comes");
+        okay &= expect(slow_destroyed_on.load() == slow_created_on.load(), "on the thread that made it");
+        // The same owner class opens a window in time after one that did not.
+        ResetEvent(slow_entered);
+        galaxy::render::WindowOwner again;
+        slow.open_limit = std::chrono::milliseconds(10000);
+        const HWND window = again.start(slow);
+        okay &= expect(window != nullptr, "a creation that returns in time is a window");
+        again.stop();
+        UnregisterClassW(slow_class.lpszClassName, slow_class.hInstance);
+        CloseHandle(slow_entered);
+        CloseHandle(slow_release);
     }
     UnregisterClassW(window_class.lpszClassName, window_class.hInstance);
     CloseHandle(entered);

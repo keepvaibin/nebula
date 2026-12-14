@@ -24,6 +24,7 @@
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/frame_interpolation.h"
+#include "galaxy/render/frame_snapshot.h"
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render_api.h"
 #include "galaxy/frame_telemetry.h"
@@ -42,6 +43,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <memory>
@@ -80,12 +82,91 @@ enum class SamplerFrameBias : std::uint32_t { none = 0u, scene = 1u, lines = 2u 
 void note_layer_2d_lines(unsigned lines) noexcept;
 
 
+// ST1: the longest the producer waits for queue space at once (queue_wait_ns): it then looks again, so a stop or the
+// render thread's failure is seen even when nothing woke it.
+inline constexpr std::uint64_t kQueueWaitSliceNs = 250'000'000u;
+// How long the producer waits for queue space before it looks again: until `until_ns` (render_queue.h queue_place;
+// 0: until woken), never longer than `slice_ns`, and not at all once that moment has passed.
+[[nodiscard]] constexpr std::uint64_t queue_wait_ns(std::uint64_t until_ns, std::uint64_t now_ns, std::uint64_t slice_ns) noexcept {
+    if (until_ns == 0u) return slice_ns;
+    if (until_ns <= now_ns) return 0u;
+    return until_ns - now_ns < slice_ns ? until_ns - now_ns : slice_ns;
+}
+
+// The scene camera's pose of a list (F3): the camera and view of its first pass naming a scene camera with a perspective
+// view whose matrix is a rigid pose (frame_snapshot.h camera_pose_from_view). False for a list with no 3D scene.
+[[nodiscard]] inline bool list_scene_pose(const NebulaFrameList& list, CameraPose& pose) noexcept {
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        if (pass.scene_camera >= list.camera_count || pass.scene_view >= list.view_count) continue;
+        const NebulaFrameView& view = list.views[pass.scene_view];
+        if (view.orthographic != 0u) continue;
+        Affine34 rows{};
+        std::memcpy(rows.data(), list.cameras[pass.scene_camera].view, sizeof(float) * 12u);
+        if (camera_pose_from_view(rows, view.fov_y, view.near_z, view.far_z, pose)) return true;
+    }
+    return false;
+}
+
+// F3 and F5 (frame_snapshot.h) on the render thread. Each list that arrives makes its step's snapshot: the step is the
+// game frame the host stamps on the list, the game's cuts its camera epoch, the camera its scene camera's pose
+// (list_scene_pose), paused a list that holds the picture shown. A list with no 3D scene makes none and continues no
+// shot; the next one that has a scene is then a resume (its step is not the one after the last snapshot's). Each walk is
+// one picture (PictureRequest: its list's step, its t, its shot), and the temporal history starts over on the first
+// picture of a newer shot only (ShotContinuityTracker): a cut's step shows four pictures at 240 Hz and resets once, and
+// a turn or a jump of the camera the game did not call a cut (classify_camera_step) resets too.
+class PictureContinuity {
+public:
+    // A list arrived: its step's snapshot; null for a list with no 3D scene or a step not past the last snapshot's.
+    std::shared_ptr<const WorldSnapshot> arrive(const NebulaFrameList& list) {
+        CameraPose pose;
+        if (!list_scene_pose(list, pose)) return nullptr;
+        // The list carries no scene number: a scene's change reaches the snapshot as the game's cut (its camera epoch).
+        const bool paused = (list.flags & NEBULA_FRAME_HOLD) != 0u;
+        if (builder_.begin(list.game_frame, list.camera_epoch, pose, 0u, paused) != SnapshotBuilder::Begin::Started) {
+            return nullptr;
+        }
+        return builder_.publish();
+    }
+    // One walk of the list whose snapshot is `step`, at `t` (shown or not: a superseded sequence's last walk is unseen,
+    // but the history goes on through it). What it means to the temporal history; nothing for a list with no snapshot.
+    ShotTransition picture(const WorldSnapshot* step, float t) noexcept {
+        if (step == nullptr) return {};
+        last_ = make_picture(*step, t, pictures_++);
+        return history_.observe(last_);
+    }
+    // Whether two lists' steps are of different shots: false where either has no snapshot.
+    [[nodiscard]] static bool shots_differ(const WorldSnapshot* a, const WorldSnapshot* b) noexcept {
+        return a != nullptr && b != nullptr && a->shot_id() != b->shot_id();
+    }
+    // The history is gone (a lost device, the lists dropped): the next snapshot begins a shot and its picture resets.
+    void forget() noexcept {
+        builder_.forget();
+        history_.forget();
+    }
+    // The last picture walked (step 0 before the first).
+    [[nodiscard]] const PictureRequest& last() const noexcept { return last_; }
+    [[nodiscard]] std::uint64_t resets() const noexcept { return history_.resets(); }
+
+private:
+    SnapshotBuilder builder_;
+    ShotContinuityTracker history_{TemporalConsumer::Upscaler};
+    PictureRequest last_{0u, 1.0f, 0u, CutReason::None, 0u};
+    std::uint32_t pictures_ = 0u;
+};
+
 class RenderCore final {
 public:
     RenderCore() = default;
 
     bool initialize(int width, int height);
-    [[nodiscard]] std::string startup_failure() const { return renderer_.startup_failure(); }
+    // Why initialize failed: the window's failure (ST2: it did not open in time), else the renderer's own.
+    [[nodiscard]] std::string startup_failure() const {
+        return window_failure_.empty() ? renderer_.startup_failure() : window_failure_;
+    }
+    // The picture the render thread walks now, or walked last (F5): its step, t, shot and the reason the shot began.
+    // Render thread only, like the walk.
+    [[nodiscard]] const PictureRequest& picture_request() const noexcept { return continuity_.last(); }
     void render_frame(bool present_swap_chain = true, bool black = false, bool list_shows = false);
     void present_cached_display(
         bool black,
@@ -415,6 +496,8 @@ private:
         // 2D: not drawn, its picture one the present rate leaves unshown (list_may_go_undrawn); the next list goes back
         // to the game with it and pairs with the list before it.
         bool undrawn = false;
+        // Its step's snapshot (PictureContinuity::arrive); null for a list with no 3D scene.
+        std::shared_ptr<const WorldSnapshot> snapshot;
     };
     struct WalkState {
         core::ListData* now = nullptr;
@@ -613,6 +696,7 @@ private:
 
     core::Registries registries_;
     core::Pairing pairing_;
+    PictureContinuity continuity_;
     // --diagnostics present-stats ([interp-coverage]): each list drawn between steps (not a cut), its items by category
     // (NEBULA_ITEM_CATEGORY_*): those shown at the newest step only, because no item or block of the list before is
     // theirs (new; missed: the list before held an item of the same slot, so it was there but did not pair), because
@@ -932,6 +1016,7 @@ private:
     TextureStore texture_store_;
     DisplayPictures display_pictures_;
     WindowOwner window_owner_;
+    std::string window_failure_;  // initialize: the window did not open (WindowNotOpened's text); empty otherwise
     Renderer renderer_;
 
     // Frame queue: the simulation thread is the producer, the render thread the consumer. The producer may

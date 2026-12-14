@@ -194,6 +194,16 @@ void envelope() {
 
 void schema() {
     check(diag::schema_error(kBenchmark).empty(), "the benchmark's own result passes");
+    // ST13: a text field's rule on its decoded bytes: printable ASCII only, quotes only in log lines, its size.
+    check(diag::text_error("CosmosGardenGalaxy 1.5 ms", 48, false).empty(), "printable ASCII passes");
+    check(!diag::text_error(std::string_view("a\x07" "b", 3), 48, false).empty(), "a control byte in a text is refused");
+    check(!diag::text_error(std::string_view("a\0b", 3), 48, true).empty(), "a NUL in a text is refused");
+    check(!diag::text_error("caf\xC3\xA9", 48, true).empty(), "UTF-8 outside ASCII in a text is refused");
+    check(!diag::text_error("\x7F", 48, true).empty(), "DEL in a text is refused");
+    check(!diag::text_error("say \"x\"", 48, false).empty() && diag::text_error("say \"x\"", 48, true).empty(),
+          "a quote only in a log line");
+    check(!diag::text_error(std::string(49, 'a'), 48, false).empty() && diag::text_error(std::string(48, 'a'), 48, false).empty(),
+          "a text past its size is refused");
     check(!diag::schema_error(replaced(kBenchmark, "\"mods_loaded\":false", "\"mods_loaded\":false,\"user\":\"x\"")).empty(),
           "an unknown field is refused");
     check(!diag::schema_error(replaced(kBenchmark, "\"stage\":\"CosmosGardenGalaxy\"", "\"stage\":\"CosmosGardenGalaxy\",\"path\":\"C:/x\"")).empty(),
@@ -247,6 +257,16 @@ void schema() {
           "a text over its size");
     check(!diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"\\u00e9\"")).empty(),
           "a character outside printable ASCII");
+    // A text holds printable ASCII only, whatever the JSON allows: a control character (escaped) or raw UTF-8.
+    check(!diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"a\\u0007b\"")).empty(),
+          "an escaped control character in a text");
+    check(!diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"a\tb\"")).empty() &&
+              !diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"a\\tb\"")).empty(),
+          "a tab in a text");
+    check(!diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"caf\xc3\xa9\"")).empty(),
+          "raw UTF-8 in a text");
+    check(diag::schema_error(replaced(kBenchmark, "\"failure\":\"\"", "\"failure\":\"device lost ~ 0x887A0005\"")).empty(),
+          "printable ASCII passes");
     check(!diag::schema_error(replaced(kBenchmark, "\"mods_loaded\":false", "\"mods_loaded\":false,\"mods_loaded\":true")).empty(),
           "a duplicate key");
     check(!diag::schema_error(std::string(kBenchmark) + "x").empty(), "trailing bytes");
@@ -257,6 +277,16 @@ void schema() {
     check(diag::report_error(diag::make_report(kBenchmark, {}, false)).find("log") == std::string::npos &&
               diag::report_error(diag::make_report(kBenchmark, {}, false)).empty(),
           "a report without a log");
+}
+
+// What an answer means: only the server's own (204, or 200 with no body) is a sent report.
+void answers() {
+    check(diag::answered(204, 10u, 0).exit == diag::kOk && diag::answered(204, 10u, -1).exit == diag::kOk, "a 204 is sent");
+    check(diag::answered(200, 10u, 0).exit == diag::kOk, "a 200 with no body is sent");
+    check(diag::answered(200, 10u, 1834).exit == diag::kNetwork, "a 200 with a page is not sent (a captive portal)");
+    check(diag::answered(200, 10u, -1).exit == diag::kNetwork, "a 200 whose body is not known is not sent");
+    check(diag::answered(201, 10u, 0).exit == diag::kNetwork, "another 2xx is not sent");
+    check(diag::answered(429, 10u, 0).exit == diag::kRefused, "a refusal");
 }
 
 void stripping() {
@@ -276,6 +306,21 @@ void stripping() {
           "e-mail and IPv4 addresses");
     check(diag::strip_log_line("[benchmark] 3/13 BattleShipGalaxy probe", {}) == "[benchmark] 3/13 BattleShipGalaxy probe",
           "progress counts stay");
+    // IPv6: with "::", all eight groups, a dotted tail, a zone, in brackets with a port; hardware (MAC) addresses.
+    check(diag::strip_log_line("peer 2001:db8::8a2e:370:7334 up", {}) == "peer <address> up", "an IPv6 address with ::");
+    check(diag::strip_log_line("peer 2001:0db8:85a3:0000:0000:8a2e:0370:7334", {}) == "peer <address>",
+          "an IPv6 address in full");
+    check(diag::strip_log_line("from ::ffff:192.0.2.128 and fe80::1%eth0 and ::1", {}) ==
+              "from <address> and <address> and <address>",
+          "an IPv4-mapped IPv6 address, a zone and loopback");
+    check(diag::strip_log_line("url [2001:db8::1]:8443", {}) == "url [<address>]:8443", "an IPv6 address in brackets");
+    check(diag::strip_log_line("nic 3C:52:82:4A:1B:EF and a4-5e-60-e1-2b-3c", {}) == "nic <address> and <address>",
+          "MAC addresses with colons and with hyphens");
+    check(diag::strip_log_line("at 21:17:03 step 12:34:56.789 ns galaxy::render a::b::c 1:2:3:4:5:6:7", {}) ==
+              "at 21:17:03 step 12:34:56.789 ns galaxy::render a::b::c 1:2:3:4:5:6:7",
+          "times, C++ names and short colon runs stay");
+    check(diag::strip_log_line("id 3C:52:82:4A:1B and 3C:52-82:4A:1B:EF", {}) == "id 3C:52:82:4A:1B and 3C:52-82:4A:1B:EF",
+          "five pairs, or mixed separators, are no MAC address");
     check(diag::strip_log_line("~/x and \\\\server\\share and file:///c", {}) == "<path> and <path> and <path>",
           "home, UNC and file URLs");
     check(diag::strip_log_line(std::string("a\x01\xc3\xa9z"), {}) == "a???z", "non-printable bytes");
@@ -288,14 +333,14 @@ void stripping() {
 }
 
 #if defined(_WIN32)
-// One loopback HTTP exchange: the request is captured, the answer is `status`.
+// One loopback HTTP exchange: the request is captured, the answer is `status` with `answer_body`.
 struct LoopbackServer {
     SOCKET listener = INVALID_SOCKET;
     unsigned short port = 0;
     std::string request;
     std::thread thread;
 
-    explicit LoopbackServer(int status) {
+    explicit LoopbackServer(int status, std::string answer_body = {}) {
         WSADATA data{};
         check(WSAStartup(MAKEWORD(2, 2), &data) == 0, "winsock");
         listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -307,7 +352,7 @@ struct LoopbackServer {
         int size = sizeof(address);
         getsockname(listener, reinterpret_cast<sockaddr*>(&address), &size);
         port = ntohs(address.sin_port);
-        thread = std::thread([this, status] {
+        thread = std::thread([this, status, answer_body] {
             const SOCKET client = accept(listener, nullptr, nullptr);
             if (client == INVALID_SOCKET) return;
             char buffer[4096];
@@ -323,7 +368,8 @@ struct LoopbackServer {
                 }
                 if (want != std::string::npos && request.size() >= want) break;
             }
-            const std::string answer = "HTTP/1.1 " + std::to_string(status) + " X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            const std::string answer = "HTTP/1.1 " + std::to_string(status) + " X\r\nContent-Length: " +
+                                       std::to_string(answer_body.size()) + "\r\nConnection: close\r\n\r\n" + answer_body;
             send(client, answer.data(), static_cast<int>(answer.size()), 0);
             closesocket(client);
         });
@@ -364,6 +410,30 @@ void posting() {
             diag::post_envelope("http://127.0.0.1:" + std::to_string(server.port) + "/v1/report", body, false);
         check(result.exit == diag::kUsage, "plain http is refused outside the tests");
     }
+    {
+        // A captive portal: every request answered 200 with its own sign-in page. Not sent.
+        LoopbackServer server(200, "<html><head><title>Sign in to Hotel Wi-Fi</title></head><body>...</body></html>");
+        const diag::SendResult result =
+            diag::post_envelope("http://127.0.0.1:" + std::to_string(server.port) + "/v1/report", body, true);
+        server.thread.join();
+        check(result.exit == diag::kNetwork && result.status == 200 && result.line.find("sign-in page") != std::string::npos,
+              "a 200 with a page (a captive portal) is not a sent report");
+    }
+    {
+        // A proxy that made the server's 204 a 200 with no body: sent.
+        LoopbackServer server(200);
+        const diag::SendResult result =
+            diag::post_envelope("http://127.0.0.1:" + std::to_string(server.port) + "/v1/report", body, true);
+        server.thread.join();
+        check(result.exit == diag::kOk, "a 200 with no body is a sent report");
+    }
+    {
+        LoopbackServer server(202, "queued");
+        const diag::SendResult result =
+            diag::post_envelope("http://127.0.0.1:" + std::to_string(server.port) + "/v1/report", body, true);
+        server.thread.join();
+        check(result.exit == diag::kNetwork, "another 2xx is not the server's answer");
+    }
     check(diag::post_envelope("http://example.invalid/v1/report", body, true).exit == diag::kUsage,
           "plain http to anything but loopback is refused");
     check(diag::post_envelope("https://127.0.0.1:1/v1/report", {}, true).exit == diag::kInvalid, "an empty body");
@@ -379,6 +449,7 @@ int main() {
         envelope_format();
         envelope();
         schema();
+        answers();
         stripping();
 #if defined(_WIN32)
         posting();

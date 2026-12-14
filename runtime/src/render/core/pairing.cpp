@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/frame_core.h"
 
+#include "galaxy/render/frame_snapshot.h"
+
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,18 @@ Affine34 affine_of(const float (*rows)[4]) noexcept {
     Affine34 out;
     std::memcpy(out.data(), rows, 12u * sizeof(float));
     return out;
+}
+
+// The pose of camera `camera` of `list` as its scene's (F3): its view matrix with the lens of a perspective view a pass
+// names it the scene camera with. False where no pass does, or the matrix is no rigid pose.
+bool scene_camera_pose(const NebulaFrameList& list, std::uint32_t camera, const Affine34& view, CameraPose& pose) noexcept {
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        if (pass.scene_camera != camera || pass.scene_view >= list.view_count) continue;
+        const NebulaFrameView& lens = list.views[pass.scene_view];
+        if (lens.orthographic == 0u && camera_pose_from_view(view, lens.fov_y, lens.near_z, lens.far_z, pose)) return true;
+    }
+    return false;
 }
 
 // Whether the lights two sets share (the first of each, as many as the smaller set holds) follow the camera alike.
@@ -289,6 +303,16 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
         const Affine34 a = affine_of(last.cameras[now.camera_before[c]].view);
         const bool scene = list.cameras[c].role == NEBULA_CAMERA_SCENE;
         camera_motion(&a, &b, scene ? camera_move_ : 0.0f, limits, now.camera_motion[c]);
+        if (scene && now.camera_motion[c].known) {
+            // F3: the scene camera's cut is the snapshot's reading of its step (classify_camera_step: a turn past 30
+            // degrees, a roll past 45 or across a pole, or a jump), one definition for the snapshot's shot and the motion.
+            // A view that is no rigid pose, or one no pass gives a lens, keeps the motion's own reading of the matrices.
+            CameraPose pose_a, pose_b;
+            if (scene_camera_pose(last, now.camera_before[c], a, pose_a) && scene_camera_pose(list, c, b, pose_b)) {
+                now.camera_motion[c].cut =
+                    classify_camera_step(pose_a, pose_b, camera_move_, limits).reason != CutReason::None;
+            }
+        }
         if (now.cut && now.camera_motion[c].known) {
             now.camera_motion[c].cut = true;
         }

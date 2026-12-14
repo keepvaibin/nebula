@@ -2,6 +2,7 @@
 // up as the game wants it and hands its reports to the host's input thread.
 #include "galaxy/wiimote_hid.h"
 #include "galaxy/windows_later.h"
+#include "galaxy/windows_power.h"
 #include "galaxy/launch_args.h"
 
 #include "galaxy/input/host_input.h"
@@ -41,6 +42,9 @@ struct Shared {
     std::atomic<bool> paused{false};
     std::atomic<bool> stopping{false};  // exit or crash: the motor never runs again
     std::atomic<bool> motor_on{false};  // worker to host: the remote was last told its motor runs
+    // RC12: the game's speaker sound on its way to the worker, and whether the remote's speaker took its setup.
+    wm::SpeakerSamples speaker_samples;
+    std::atomic<bool> speaker_ready{false};
     // For the settings (wii_remote_state): 1 connected, 2 Nunchuk, 4 has a MotionPlus, 8 MotionPlus on.
     std::atomic<std::uint8_t> status{0};
     std::once_flag started;
@@ -384,8 +388,48 @@ private:
         publish_connected();
         apply_report();
         apply_ir();
+        setup_speaker();
         status_asked_ms_ = steady_ms();
         return !gone_;
+    }
+
+    // RC12: the speaker on and configured (muted until sound plays). A remote that refuses it leaves the game's speaker
+    // sound on the computer's output.
+    void setup_speaker() {
+        speaker_.reset();
+        shared().speaker_samples.drop();
+        Bus bus(*this);
+        speaker_set_ = !gone_ && wm::setup_speaker(bus, motor_.on(), link_sender());
+        shared().speaker_ready.store(speaker_set_, std::memory_order_release);
+        if (!speaker_set_ && !gone_) std::cerr << "[wiimote] the speaker refused its setup: its sound plays from the computer\n";
+    }
+
+    // RC12: the speaker's sound at its pace. The game's samples are taken from the host's queue, and what is due goes
+    // out; the speaker is silent while the remote is not in use, the window is away, a menu is open or Nebula stops.
+    void serve_speaker(const Shared& s) {
+        if (!speaker_set_) return;
+        std::array<std::int16_t, 512> samples{};
+        for (std::size_t taken; (taken = shared().speaker_samples.pop(samples)) != 0u;) {
+            speaker_.push(std::span<const std::int16_t>(samples.data(), taken));
+        }
+        wm::SpeakerGate gate;
+        gate.active = s.handoff.in_use();
+        gate.focused = s.focused.load(std::memory_order_acquire);
+        gate.paused = s.paused.load(std::memory_order_acquire);
+        gate.stopping = s.stopping.load(std::memory_order_acquire);
+        // Every report carries the motor bit: the motor's own, so the speaker never stops a rumble.
+        (void)speaker_.tick(steady_us(), gate, motor_.on(), link_sender());
+    }
+
+    // How long the worker may wait for the remote before the speaker needs it: its next report's moment, or a short
+    // wait while the game's sound gathers toward its start.
+    std::uint32_t speaker_wait_ms(std::uint32_t wait_ms) const {
+        if (!speaker_set_) return wait_ms;
+        if (const std::uint64_t due = speaker_.next_due_us(); due != 0u) {
+            const std::uint64_t now = steady_us();
+            return std::min<std::uint32_t>(wait_ms, due > now ? static_cast<std::uint32_t>((due - now + 999u) / 1000u) : 0u);
+        }
+        return speaker_.waiting() != 0u || !shared().speaker_samples.empty() ? std::min<std::uint32_t>(wait_ms, 5u) : wait_ms;
     }
 
     // The link as a sender of one output report (wm::RemoteMotor).
@@ -400,6 +444,16 @@ private:
         (void)motor_.release(link_sender());
         motor_.reset();
         shared().motor_on.store(false, std::memory_order_release);
+        // RC12: the speaker muted and off where the remote is still there (switched away), and nothing kept to play.
+        if (speaker_set_ && !gone_) {
+            Bytes out{};
+            (void)send(wm::build_speaker_mute(true, false, out), out);
+            (void)send(wm::build_speaker_enable(false, false, out), out);
+        }
+        speaker_set_ = false;
+        speaker_.reset();
+        shared().speaker_ready.store(false, std::memory_order_release);
+        shared().speaker_samples.drop();
     }
 
     void serve_reports() {
@@ -407,8 +461,9 @@ private:
         while (!gone_ && remote_wanted()) {
             // The motion pointer mode turned on or off: the remote is set up again (the run loop opens it again).
             if (connection_.has_motion_plus && motion_plus_wanted() != motion_wanted_) return;
-            // While the motor runs, a wake at least every 20 ms: its stall and focus gates close within that.
-            const int size = link_->receive(motor_.on() ? 20 : 1000, true);
+            // While the motor runs, a wake at least every 20 ms: its stall and focus gates close within that. While the
+            // speaker plays, by its next report.
+            const int size = link_->receive(speaker_wait_ms(motor_.on() ? 20u : 1000u), true);
             if (size < 0) return;
             if (size > 0) take(link_->data(size));
             // The battery once a minute (the game warns when it runs low).
@@ -445,6 +500,7 @@ private:
             if (motor_.apply(wm::motor_wanted(gate), link_sender())) {
                 s.motor_on.store(motor_.on(), std::memory_order_release);
             }
+            serve_speaker(s);
             if (passthrough_changed_) passthrough_changed();
             if (wanted_report() != report_) {
                 apply_report();
@@ -473,11 +529,13 @@ private:
     std::uint8_t motion_plus_mode_ = 0;
     bool passthrough_port_ = false;
     bool passthrough_changed_ = false;
+    wm::SpeakerStream speaker_;
+    bool speaker_set_ = false;
 };
 
 void name_this_thread() {
 #if defined(_WIN32)
-    ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Wii Remote");
+    ::galaxy::host::name_current_thread(L"Nebula Wii Remote");  // its name and its stack guarantee (ST4)
 #elif defined(__APPLE__)
     pthread_setname_np("Nebula Wii Remote");
 #elif defined(__linux__) || defined(__ANDROID__)
@@ -563,6 +621,19 @@ RealWiimoteEvent real_wiimote_wait(std::uint32_t timeout_ms, std::span<std::uint
 
 bool real_wiimote_in_use() noexcept {
     return shared().handoff.in_use();
+}
+
+void real_wiimote_speaker_push(std::span<const std::int16_t> samples) noexcept {
+    Shared& s = shared();
+    if (!s.speaker_ready.load(std::memory_order_acquire)) return;
+    bool was_empty = false;
+    (void)s.speaker_samples.push(samples, &was_empty);
+    // The worker may be asleep on the remote for up to a second: the first sound after a silence wakes it.
+    if (was_empty) wl::wake();
+}
+
+bool real_wiimote_speaker_ready() noexcept {
+    return shared().speaker_ready.load(std::memory_order_acquire);
 }
 
 }  // namespace galaxy::host

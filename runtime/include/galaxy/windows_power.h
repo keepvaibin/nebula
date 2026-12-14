@@ -19,9 +19,29 @@
 
 namespace galaxy::host {
 
+// The stack kept back on each of Nebula's threads for its own stack overflow (ST4): the crash handler, the report's
+// facts and the hand-over to the crash writer run on what is left of the overflowing thread's stack, and Windows
+// leaves a thread a page or two of it unless the thread asked for more.
+inline constexpr ULONG kThreadStackGuarantee = 64u * 1024u;
+
+// The calling thread keeps `bytes` of its stack back for its stack overflow's handlers. Each thread asks for itself,
+// first thing (name_current_thread does). False when the system refused (the thread's stack is too small for it).
+inline bool set_thread_stack_guarantee(ULONG bytes = kThreadStackGuarantee) noexcept {
+    ULONG asked = bytes;
+    return SetThreadStackGuarantee(&asked) != FALSE;
+}
+
+// What the calling thread keeps back now (0: the system's default).
+[[nodiscard]] inline ULONG thread_stack_guarantee() noexcept {
+    ULONG current = 0;
+    return SetThreadStackGuarantee(&current) != FALSE ? current : 0u;
+}
+
 // Names the calling thread for debuggers, profilers and minidumps, and logs the
-// mapping once so a crash line's thread id identifies the thread's role.
+// mapping once so a crash line's thread id identifies the thread's role. Every Nebula thread names itself first
+// thing, so this also keeps its stack guarantee back (set_thread_stack_guarantee).
 inline void name_current_thread(const wchar_t* name) noexcept {
+    (void)set_thread_stack_guarantee();
     (void)::galaxy::win::set_thread_description(GetCurrentThread(), name);
     char narrow[96]{};
     for (std::size_t i = 0; name[i] != L'\0' && i + 1u < sizeof(narrow); ++i) {

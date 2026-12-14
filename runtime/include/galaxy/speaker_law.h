@@ -16,6 +16,14 @@
 
 namespace galaxy::audio {
 
+// RC12: where the game's Wii Remote speaker sound plays. Player 1's goes to the real remote's own speaker while that
+// remote is in use and its speaker took its setup; otherwise (a pad, the keyboard, a remote without its speaker, any
+// other player) the computer's output mixes it at the speaker volume.
+enum class RemoteSpeakerSink : std::uint8_t { Output, Remote };
+[[nodiscard]] constexpr RemoteSpeakerSink remote_speaker_sink(std::uint32_t player, bool remote_in_use, bool speaker_ready) noexcept {
+    return player == 0u && remote_in_use && speaker_ready ? RemoteSpeakerSink::Remote : RemoteSpeakerSink::Output;
+}
+
 // The two-channel matrix (15-bit fractions as made): a surround bus reaches left and right through kFold (kUnit, kMatrix),
 // the centre at kCenterGain.
 constexpr float kUnit = 32767.0f / 32768.0f;

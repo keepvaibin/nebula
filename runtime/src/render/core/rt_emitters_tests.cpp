@@ -1,0 +1,648 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RtEmitterList::bin, the emitters' screen tiles (rt_emitters.h): the same tiles and lists as the sort it replaced, on
+// scenes drawn at random and on the edges, no allocation once warm, and the Observatory's load under 0.3 ms.
+
+#include "render/core/rt_emitters.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+// Every allocation the test process makes, counted (the bin must make none once its scratch is warm).
+std::atomic<std::uint64_t> g_allocations{0};
+
+}  // namespace
+
+void* operator new(std::size_t size) {
+    g_allocations.fetch_add(1u, std::memory_order_relaxed);
+    if (void* p = std::malloc(size != 0u ? size : 1u)) {
+        return p;
+    }
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) {
+    return ::operator new(size);
+}
+void operator delete(void* p) noexcept {
+    std::free(p);
+}
+void operator delete[](void* p) noexcept {
+    std::free(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    std::free(p);
+}
+void operator delete[](void* p, std::size_t) noexcept {
+    std::free(p);
+}
+
+namespace {
+
+using galaxy::render::core::kRtEmitterTile;
+using galaxy::render::core::RtEmitter;
+using galaxy::render::core::RtEmitterList;
+using galaxy::render::core::RtLamp;
+
+int g_failures = 0;
+
+bool expect(bool condition, const char* what) {
+    if (!condition) {
+        std::printf("FAIL: %s\n", what);
+        ++g_failures;
+    }
+    return condition;
+}
+
+// The tiles as the list built them before this rewrite (rt_emitters.cpp at 202250060c), kept here as the reference:
+// each emitter's box, the counts, the lists in the list's order, and past eight a partial sort by strength with both
+// strengths worked out at every comparison. The rewrite's own changes: an emitter that gives no light, or with a value
+// that is not a number, enters no tile (before, a black lamp was listed and tried, adding nothing, and a lamp about the
+// eye whose place was not a number was listed in every tile and sorted by strengths that were not numbers); a ray that
+// is not a number, or flat, lists nothing.
+struct Reference {
+    std::uint32_t across = 0u, down = 0u;
+    std::vector<std::uint32_t> tiles, entries;
+};
+
+float reference_strength(const RtEmitter& e, float slope_x, float slope_y) {
+    const float depth = std::max(-e.centre[2], 1.0f);
+    const float dx = e.centre[0] - slope_x * depth, dy = e.centre[1] - slope_y * depth;
+    const float far2 = dx * dx + dy * dy, r2 = e.radius * e.radius;
+    const float luminance = 0.2126f * e.colour[0] + 0.7152f * e.colour[1] + 0.0722f * e.colour[2];
+    return far2 > e.reach * e.reach ? 0.0f : luminance * r2 / (far2 + r2);
+}
+
+float tile_slope_x(std::uint32_t x, const float ray[4]) {
+    return (static_cast<float>(x) * kRtEmitterTile + 0.5f * kRtEmitterTile) * ray[0] + ray[1];
+}
+float tile_slope_y(std::uint32_t y, const float ray[4]) {
+    return (static_cast<float>(y) * kRtEmitterTile + 0.5f * kRtEmitterTile) * ray[2] + ray[3];
+}
+
+void reference_bin(std::span<const RtEmitter> emitters, unsigned width, unsigned height, const float ray[4], Reference& out) {
+    out.across = (width + kRtEmitterTile - 1u) / kRtEmitterTile;
+    out.down = (height + kRtEmitterTile - 1u) / kRtEmitterTile;
+    const std::uint32_t across = out.across, down = out.down;
+    const std::size_t tile_count = std::size_t{across} * down;
+    out.tiles.assign(std::max<std::size_t>(tile_count * 2u, 2u), 0u);
+    out.entries.clear();
+    if (tile_count == 0u || emitters.empty() || !std::isfinite(ray[0] + ray[1] + ray[2] + ray[3]) || ray[0] == 0.0f ||
+        ray[2] == 0.0f) {
+        out.entries.assign(1u, 0u);
+        return;
+    }
+    struct Reach {
+        std::uint32_t x0, y0, x1, y1;
+    };
+    std::vector<Reach> reaches(emitters.size());
+    for (std::size_t n = 0; n < emitters.size(); ++n) {
+        const RtEmitter& e = emitters[n];
+        Reach& reach = reaches[n];
+        reach = {1u, 1u, 0u, 0u};
+        if (!std::isfinite(e.centre[0] + e.centre[1] + e.centre[2] + e.radius + e.reach + e.colour[0] + e.colour[1] + e.colour[2]) ||
+            !(std::max({e.colour[0], e.colour[1], e.colour[2]}) > 0.0f)) {
+            continue;
+        }
+        const float nearest = -e.centre[2] - e.reach, farthest = -e.centre[2] + e.reach;
+        if (!(farthest > 1.0f)) {
+            continue;
+        }
+        if (!(nearest > 1.0f)) {
+            reach = {0u, 0u, across - 1u, down - 1u};
+        } else {
+            float low_x = 1e30f, low_y = 1e30f, high_x = -1e30f, high_y = -1e30f;
+            for (unsigned corner = 0; corner < 8u; ++corner) {
+                const float x = e.centre[0] + ((corner & 1u) != 0u ? e.reach : -e.reach);
+                const float y = e.centre[1] + ((corner & 2u) != 0u ? e.reach : -e.reach);
+                const float w = (corner & 4u) != 0u ? nearest : farthest;
+                const float px = (x / w - ray[1]) / ray[0];
+                const float py = (y / w - ray[3]) / ray[2];
+                low_x = std::min(low_x, px);
+                high_x = std::max(high_x, px);
+                low_y = std::min(low_y, py);
+                high_y = std::max(high_y, py);
+            }
+            if (!std::isfinite(low_x + low_y + high_x + high_y) || high_x < 0.0f || high_y < 0.0f ||
+                low_x >= static_cast<float>(width) || low_y >= static_cast<float>(height)) {
+                continue;
+            }
+            reach.x0 = static_cast<std::uint32_t>(std::max(low_x, 0.0f)) / kRtEmitterTile;
+            reach.y0 = static_cast<std::uint32_t>(std::max(low_y, 0.0f)) / kRtEmitterTile;
+            reach.x1 = std::min(static_cast<std::uint32_t>(std::min(high_x, static_cast<float>(width - 1u))) / kRtEmitterTile, across - 1u);
+            reach.y1 = std::min(static_cast<std::uint32_t>(std::min(high_y, static_cast<float>(height - 1u))) / kRtEmitterTile, down - 1u);
+        }
+        for (std::uint32_t y = reach.y0; y <= reach.y1 && reach.x0 <= reach.x1; ++y) {
+            for (std::uint32_t x = reach.x0; x <= reach.x1; ++x) {
+                ++out.tiles[(std::size_t{y} * across + x) * 2u + 1u];
+            }
+        }
+    }
+    std::uint32_t total = 0u;
+    for (std::size_t t = 0; t < tile_count; ++t) {
+        out.tiles[t * 2u] = total;
+        total += out.tiles[t * 2u + 1u];
+        out.tiles[t * 2u + 1u] = 0u;
+    }
+    out.entries.assign(std::max<std::uint32_t>(total, 1u), 0u);
+    for (std::size_t n = 0; n < emitters.size(); ++n) {
+        const Reach& reach = reaches[n];
+        for (std::uint32_t y = reach.y0; y <= reach.y1 && reach.x0 <= reach.x1; ++y) {
+            for (std::uint32_t x = reach.x0; x <= reach.x1; ++x) {
+                const std::size_t t = std::size_t{y} * across + x;
+                out.entries[out.tiles[t * 2u] + out.tiles[t * 2u + 1u]++] = static_cast<std::uint32_t>(n);
+            }
+        }
+    }
+    for (std::size_t t = 0; t < tile_count; ++t) {
+        const std::uint32_t first = out.tiles[t * 2u], count = out.tiles[t * 2u + 1u];
+        if (count <= 8u) {
+            continue;
+        }
+        const float slope_x = tile_slope_x(static_cast<std::uint32_t>(t % across), ray);
+        const float slope_y = tile_slope_y(static_cast<std::uint32_t>(t / across), ray);
+        const auto strength = [&](std::uint32_t entry) { return reference_strength(emitters[entry], slope_x, slope_y); };
+        std::partial_sort(out.entries.begin() + first, out.entries.begin() + first + 4u, out.entries.begin() + first + count,
+                          [&](std::uint32_t a, std::uint32_t b) { return strength(a) > strength(b); });
+    }
+}
+
+// The list's tiles against the reference's: the same tiles, each with the same emitters; up to eight in the list's
+// order, as the reference lists them, packed one after another as the reference packs them; past eight the same four
+// strengths first (the reference's partial sort leaves equals in no order), strongest first and equals by the list's
+// order, then the rest in the list's order, read where its first entry says (it may be the tile before's list, or the
+// tile above's).
+// Every run inside the entries. Returns the tiles that differ (0: the same).
+std::size_t differing_tiles(const RtEmitterList& list, const Reference& ref, const float ray[4], const char** why) {
+    *why = "";
+    if (list.across() != ref.across || list.down() != ref.down || list.tiles().size() != ref.tiles.size() ||
+        list.entries().size() > ref.entries.size()) {
+        *why = "the tile grid differs, or more entries than the sort's";
+        return 1u;
+    }
+    const auto emitters = list.emitters();
+    std::size_t differ = 0u;
+    std::uint32_t next_new = 0u;
+    std::vector<std::uint32_t> mine, theirs;
+    for (std::size_t t = 0; t < std::size_t{ref.across} * ref.down; ++t) {
+        const std::uint32_t first = list.tiles()[t * 2u], count = list.tiles()[t * 2u + 1u];
+        if (count != ref.tiles[t * 2u + 1u] || std::size_t{first} + count > list.entries().size()) {
+            *why = "a tile's count differs, or its run is past the entries";
+            ++differ;
+            continue;
+        }
+        // Its run is new, where the last new one ended, or (past eight only) the tile before's in its row or the tile
+        // above's, whole.
+        const bool shares_before = t % ref.across != 0u && first == list.tiles()[(t - 1u) * 2u] &&
+                                   count == list.tiles()[(t - 1u) * 2u + 1u];
+        const bool shares_above = t >= ref.across && first == list.tiles()[(t - ref.across) * 2u] &&
+                                  count == list.tiles()[(t - ref.across) * 2u + 1u];
+        const bool shares = count > 8u && (shares_before || shares_above);
+        if (first == next_new) {
+            next_new += count;
+        } else if (!shares) {
+            *why = "a tile's run is neither new nor the tile before's";
+            ++differ;
+            continue;
+        }
+        mine.assign(list.entries().begin() + first, list.entries().begin() + first + count);
+        theirs.assign(ref.entries.begin() + ref.tiles[t * 2u], ref.entries.begin() + ref.tiles[t * 2u] + count);
+        bool same = true;
+        for (const std::uint32_t n : mine) {
+            same = same && n < emitters.size();
+        }
+        if (!same) {
+            *why = "an entry past the emitters";
+            ++differ;
+            continue;
+        }
+        if (count <= 8u) {
+            if (mine != theirs) {
+                *why = "a tile of eight or fewer is not in the list's order";
+                ++differ;
+            }
+            continue;
+        }
+        const float slope_x = tile_slope_x(static_cast<std::uint32_t>(t % ref.across), ray);
+        const float slope_y = tile_slope_y(static_cast<std::uint32_t>(t / ref.across), ray);
+        for (unsigned k = 0; k < 4u; ++k) {
+            const float a = reference_strength(emitters[mine[k]], slope_x, slope_y);
+            const float b = reference_strength(emitters[theirs[k]], slope_x, slope_y);
+            same = same && a == b;
+            if (k != 0u) {
+                const float before = reference_strength(emitters[mine[k - 1u]], slope_x, slope_y);
+                same = same && (before > a || (before == a && mine[k - 1u] < mine[k]));
+            }
+        }
+        if (!same) {
+            *why = "a busy tile's four strongest differ";
+            ++differ;
+            continue;
+        }
+        std::vector<std::uint32_t> sorted_mine = mine, sorted_theirs = theirs;
+        std::sort(sorted_mine.begin(), sorted_mine.end());
+        std::sort(sorted_theirs.begin(), sorted_theirs.end());
+        if (sorted_mine != sorted_theirs || std::adjacent_find(sorted_mine.begin(), sorted_mine.end()) != sorted_mine.end()) {
+            *why = "a busy tile's emitters differ";
+            ++differ;
+            continue;
+        }
+        if (!std::is_sorted(mine.begin() + 4, mine.end())) {
+            *why = "a busy tile's rest is not in the list's order";
+            ++differ;
+        }
+    }
+    if (differ == 0u && list.entries().size() != std::max<std::size_t>(next_new, 1u)) {
+        *why = "entries past the tiles' runs";
+        ++differ;
+    }
+    return differ;
+}
+
+// A small random number source, the same on every machine.
+struct Random {
+    std::uint64_t state;
+    std::uint32_t next() {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<std::uint32_t>(state >> 33u);
+    }
+    float unit() { return static_cast<float>(next() & 0xFFFFFFu) / 16777216.0f; }
+    float between(float low, float high) { return low + (high - low) * unit(); }
+};
+
+// rt_eye_ray's terms for a picture `width` x `height` with a vertical field of view of `degrees`.
+void eye_ray(unsigned width, unsigned height, float degrees, float ray[4]) {
+    const float up = std::tan(degrees * 0.5f * 3.14159265f / 180.0f);
+    const float aspect = static_cast<float>(width) / static_cast<float>(std::max(height, 1u));
+    ray[0] = 2.0f * up * aspect / static_cast<float>(std::max(width, 1u));
+    ray[1] = -up * aspect;
+    ray[2] = -2.0f * up / static_cast<float>(std::max(height, 1u));
+    ray[3] = up;
+}
+
+constexpr float kIdentityEye[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+
+RtLamp lamp_at(std::uint64_t id, float x, float y, float z, float candela, float radius, std::uint32_t kind) {
+    RtLamp lamp;
+    lamp.id = id;
+    lamp.position[0] = x;
+    lamp.position[1] = y;
+    lamp.position[2] = z;
+    lamp.candela = candela;
+    lamp.radius = radius;
+    lamp.colour[0] = 1.0f;
+    lamp.colour[1] = 0.8f;
+    lamp.colour[2] = 0.6f;
+    lamp.kind = kind;
+    return lamp;
+}
+
+// A random scene: lamps in front, behind, about the eye and past the screen's edges, some bright enough to reach a
+// whole screen, some black.
+void random_scene(Random& random, RtEmitterList& list, std::size_t lamps) {
+    list.begin();
+    for (std::size_t n = 0; n < lamps; ++n) {
+        const float z = random.between(-6000.0f, 1500.0f);
+        const float spread = std::max(std::fabs(z), 200.0f) * random.between(0.2f, 1.6f);
+        RtLamp lamp = lamp_at(n + 1u, random.between(-spread, spread), random.between(-spread, spread), z,
+                              std::exp(random.between(0.0f, 9.0f)), random.between(2.0f, 300.0f), random.next() % 3u);
+        if (random.next() % 23u == 0u) {
+            lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 0.0f;  // black: lights nothing
+        } else {
+            lamp.colour[0] = random.unit();
+            lamp.colour[1] = random.unit();
+            lamp.colour[2] = random.unit();
+        }
+        lamp.macro = random.next() % 31u == 0u;
+        list.add_lamp(lamp, kIdentityEye);
+    }
+    list.finish(random.between(40.0f, 150.0f));
+}
+
+bool test_same_as_the_sort() {
+    bool ok = true;
+    Random random{0x5eed1234u};
+    RtEmitterList list;
+    Reference ref;
+    std::size_t scenes = 0u, busy_tiles = 0u, about_eye = 0u, entries = 0u;
+    const unsigned sizes[][2] = {{1u, 1u}, {15u, 17u}, {16u, 16u}, {64u, 64u}, {333u, 101u}, {1280u, 720u}, {1919u, 1081u}, {2560u, 1440u}};
+    for (const auto& size : sizes) {
+        for (unsigned round = 0; round < 12u; ++round) {
+            float ray[4];
+            eye_ray(size[0], size[1], random.between(30.0f, 100.0f), ray);
+            random_scene(random, list, 1u + random.next() % 300u);
+            list.bin(size[0], size[1], ray);
+            reference_bin(list.emitters(), size[0], size[1], ray, ref);
+            const char* why = "";
+            const std::size_t differ = differing_tiles(list, ref, ray, &why);
+            if (differ != 0u) {
+                std::printf("  %ux%u round %u: %zu tiles differ (%s)\n", size[0], size[1], round, differ, why);
+            }
+            ok &= expect(differ == 0u, "every tile lists the emitters the sort listed, the four strongest first past eight");
+            ++scenes;
+            entries += list.entries().size();
+            for (std::size_t t = 0; t < std::size_t{list.across()} * list.down(); ++t) {
+                busy_tiles += list.tiles()[t * 2u + 1u] > 8u ? 1u : 0u;
+            }
+            for (const RtEmitter& e : list.emitters()) {
+                about_eye += -e.centre[2] - e.reach <= 1.0f && -e.centre[2] + e.reach > 1.0f ? 1u : 0u;
+            }
+        }
+    }
+    std::printf("same as the sort: %zu scenes, %zu entries, %zu tiles past eight, %zu emitters about the eye\n", scenes, entries,
+                busy_tiles, about_eye);
+    ok &= expect(busy_tiles > 1000u && about_eye > 50u, "the scenes reach the busy tiles and the lamps about the eye");
+    return ok;
+}
+
+bool test_edges() {
+    bool ok = true;
+    RtEmitterList list;
+    Reference ref;
+    float ray[4];
+    eye_ray(100u, 50u, 60.0f, ray);  // 7 x 4 tiles, the last column 4 pixels wide and the last row 2
+    // A lamp whose box ends on the last pixel column and row, one past the screen on each side, and one just inside the
+    // first tile: each tile edge.
+    list.begin();
+    const float z = -1000.0f;
+    const float right = (99.5f * ray[0] + ray[1]) * 1000.0f, bottom = (49.5f * ray[2] + ray[3]) * 1000.0f;
+    const float left = (0.5f * ray[0] + ray[1]) * 1000.0f, top = (0.5f * ray[2] + ray[3]) * 1000.0f;
+    ok &= expect(list.add_lamp(lamp_at(1u, right, bottom, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp at the last pixel");
+    ok &= expect(list.add_lamp(lamp_at(2u, left, top, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp at the first pixel");
+    ok &= expect(list.add_lamp(lamp_at(3u, right * 1.6f, 0.0f, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp past the right edge");
+    ok &= expect(list.add_lamp(lamp_at(4u, 0.0f, bottom * 1.8f, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp past the bottom edge");
+    list.finish(150.0f);
+    list.bin(100u, 50u, ray);
+    reference_bin(list.emitters(), 100u, 50u, ray, ref);
+    const char* why = "";
+    ok &= expect(differing_tiles(list, ref, ray, &why) == 0u, "the edge lamps are listed as the sort listed them");
+    const auto listed_in = [&](std::uint32_t n, std::uint32_t tx, std::uint32_t ty) {
+        const std::size_t t = std::size_t{ty} * list.across() + tx;
+        const std::uint32_t first = list.tiles()[t * 2u], count = list.tiles()[t * 2u + 1u];
+        return std::find(list.entries().begin() + first, list.entries().begin() + first + count, n) != list.entries().begin() + first + count;
+    };
+    ok &= expect(list.across() == 7u && list.down() == 4u, "a partial last column and row are tiles");
+    ok &= expect(listed_in(0u, 6u, 3u), "the lamp at the last pixel is in the last tile");
+    ok &= expect(listed_in(1u, 0u, 0u), "the lamp at the first pixel is in the first tile");
+    std::size_t past = 0u;
+    for (const std::uint32_t n : list.entries()) {
+        past += n == 2u || n == 3u ? 1u : 0u;
+    }
+    ok &= expect(past == 0u, "a lamp past the screen's edge, its reach short of it, enters no tile");
+    return ok;
+}
+
+bool test_not_a_number_and_black() {
+    bool ok = true;
+    RtEmitterList list;
+    float ray[4];
+    eye_ray(64u, 64u, 90.0f, ray);
+    list.begin();
+    ok &= expect(list.add_lamp(lamp_at(1u, 0.0f, 0.0f, -500.0f, 300.0f, 20.0f, 0u), kIdentityEye), "a lamp in front");
+    RtLamp black = lamp_at(2u, 0.0f, 0.0f, -500.0f, 300.0f, 20.0f, 0u);
+    black.colour[0] = black.colour[1] = black.colour[2] = 0.0f;
+    ok &= expect(list.add_lamp(black, kIdentityEye), "a black lamp is still a lamp the list keeps");
+    const float nan_eye[12] = {std::nanf(""), 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    list.add_lamp(lamp_at(3u, 10.0f, 0.0f, -500.0f, 300.0f, 20.0f, 0u), nan_eye);  // its centre not a number
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    bool black_listed = false, nan_listed = false;
+    for (const std::uint32_t n : list.entries()) {
+        black_listed = black_listed || n == 1u;
+        nan_listed = nan_listed || (n == 2u && list.emitters().size() > 2u);
+    }
+    std::uint32_t sum = 0u;
+    for (std::size_t t = 0; t < std::size_t{list.across()} * list.down(); ++t) {
+        ok &= expect(list.tiles()[t * 2u] == sum, "each tile's list starts where the one before ends");
+        sum += list.tiles()[t * 2u + 1u];
+    }
+    ok &= expect(sum == list.entries().size() && sum >= 1u, "the entries are the tiles' lists, the lamp in front among them");
+    ok &= expect(!black_listed, "a black lamp enters no tile");
+    ok &= expect(!nan_listed, "a lamp whose place is not a number enters no tile");
+    // A ray that is not a number: every tile empty, nothing written past the list.
+    const float bad_ray[4] = {std::nanf(""), 0.0f, ray[2], ray[3]};
+    list.bin(64u, 64u, bad_ray);
+    std::uint32_t listed = 0u;
+    for (std::size_t t = 0; t < std::size_t{list.across()} * list.down(); ++t) {
+        listed += list.tiles()[t * 2u + 1u];
+    }
+    ok &= expect(listed == 0u && list.entries().size() == 1u, "a ray that is not a number lists nothing");
+    // No tiles at all, and no emitters.
+    list.bin(0u, 0u, ray);
+    ok &= expect(list.tiles().size() == 2u && list.entries().size() == 1u, "a picture of no pixels has no tiles");
+    list.begin();
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    ok &= expect(list.entries().size() == 1u && list.tiles()[1] == 0u, "no emitters: every tile empty");
+    return ok;
+}
+
+// A busy tile whose four strongest give it nothing: ten like lamps reach its run (their box, the corners of their
+// reach) and none of them its middle ray, so its four are a tie at 0, kept by number. Lamp 1, the first in the list,
+// ends a tile before it, in the same eight tiles the bin takes at once: it reaches into no tile past its box, and
+// equals are in the list's order (the lowest numbers of the ten), as the sort's ties are.
+bool test_ties_at_nothing() {
+    bool ok = true;
+    constexpr unsigned kWidth = 256u, kHeight = 64u;
+    float ray[4];
+    eye_ray(kWidth, kHeight, 60.0f, ray);
+    RtEmitterList list;
+    list.begin();
+    list.add_lamp(lamp_at(1u, -756.0f, 0.0f, -900.0f, 40.0f, 20.0f, 0u), kIdentityEye);
+    for (unsigned n = 0; n < 10u; ++n) {
+        list.add_lamp(lamp_at(2u + n, -720.0f, 0.0f, -900.0f, 40.0f, 20.0f, 0u), kIdentityEye);
+    }
+    list.finish(40.0f);
+    list.bin(kWidth, kHeight, ray);
+    const auto emitters = list.emitters();
+    ok &= expect(emitters.size() == 11u && emitters[0].id == 1u, "eleven lamps, lamp 1 the first");
+    // The tile: (9, 0), past eight, every strength 0; lamp 1 in the tile before (its run from tile 0) and not in it.
+    const auto has = [&](std::uint32_t tile, std::uint32_t emitter) {
+        const std::uint32_t first = list.tiles()[tile * 2u], count = list.tiles()[tile * 2u + 1u];
+        return std::find(list.entries().begin() + first, list.entries().begin() + first + count, emitter) !=
+               list.entries().begin() + first + count;
+    };
+    const std::uint32_t tile = 9u, count = list.tiles()[tile * 2u + 1u];
+    bool nothing = count > 8u;
+    for (std::uint32_t i = 0; i < count && nothing; ++i) {
+        nothing = reference_strength(emitters[list.entries()[list.tiles()[tile * 2u] + i]], tile_slope_x(tile, ray),
+                                     tile_slope_y(0u, ray)) == 0.0f;
+    }
+    ok &= expect(nothing, "the tile is past eight and every lamp in it gives its middle ray nothing");
+    ok &= expect(has(0u, 0u) && has(tile - 1u, 0u) && !has(tile, 0u), "lamp 1 runs from the first tile to the one before it");
+    Reference ref;
+    reference_bin(emitters, kWidth, kHeight, ray, ref);
+    const char* why = "";
+    ok &= expect(differing_tiles(list, ref, ray, &why) == 0u, "ties at nothing: the tiles are the sort's");
+    if (std::string_view(why).size() != 0u) {
+        std::printf("ties at nothing: %s\n", why);
+    }
+    const std::uint32_t first = list.tiles()[tile * 2u];
+    ok &= expect(list.entries()[first] < list.entries()[first + 1u] && list.entries()[first + 1u] < list.entries()[first + 2u] &&
+                     list.entries()[first + 2u] < list.entries()[first + 3u] && list.entries()[first] == 1u,
+                 "the tied four are the ten's first four by number");
+    return ok;
+}
+
+// The Observatory at 2560 x 1440 (audit 05 section 4.3): 92 lamps in view, 9 of the game's (the star core a landmark's,
+// its reach over the whole plaza), 39 glowing parts and 44 effects, the eye in the reach of the core and of the game's
+// near lamps: those span every tile, so every tile is past eight and sorts. Dark space's exposure (40 lux). The
+// glowing parts up to `glow_most` cd and the effects up to `effect_most`: brighter ones reach further, past more tiles.
+void observatory(RtEmitterList& list, float glow_most, float effect_most) {
+    Random random{0x0b5e7a70u};
+    list.begin();
+    RtLamp core = lamp_at(1u, 0.0f, 600.0f, -3200.0f, 150000.0f, 900.0f, 0u);
+    core.macro = true;
+    list.add_lamp(core, kIdentityEye);
+    for (std::uint64_t n = 0; n < 8u; ++n) {  // the game's: half near enough to reach the eye
+        const float z = n < 4u ? random.between(-3500.0f, -800.0f) : random.between(-9000.0f, -5000.0f);
+        RtLamp lamp = lamp_at(10u + n, random.between(-2500.0f, 2500.0f), random.between(-600.0f, 1200.0f), z, 0.0f,
+                              random.between(20.0f, 120.0f), 0u);
+        lamp.reach = random.between(1800.0f, 4000.0f);
+        list.add_lamp(lamp, kIdentityEye);
+    }
+    for (std::uint64_t n = 0; n < 39u; ++n) {  // glowing parts: windows, lanterns, the dome's lights
+        const float z = random.between(-7000.0f, -400.0f);
+        RtLamp lamp = lamp_at(100u + n, random.between(-0.9f, 0.9f) * -z, random.between(-0.5f, 0.6f) * -z, z,
+                              random.between(40.0f, glow_most), random.between(10.0f, 150.0f), 1u);
+        lamp.colour[0] = random.between(0.6f, 1.0f);
+        lamp.colour[1] = random.between(0.5f, 1.0f);
+        lamp.colour[2] = random.between(0.3f, 1.0f);
+        list.add_lamp(lamp, kIdentityEye);
+    }
+    for (std::uint64_t n = 0; n < 44u; ++n) {  // effects: sparkles, star bits, the core's flares
+        const float z = random.between(-4500.0f, -250.0f);
+        RtLamp lamp = lamp_at(1000u + n, random.between(-0.8f, 0.8f) * -z, random.between(-0.45f, 0.5f) * -z, z,
+                              random.between(15.0f, effect_most), random.between(4.0f, 60.0f), 2u);
+        list.add_lamp(lamp, kIdentityEye);
+    }
+    list.finish(40.0f);
+}
+
+double median_microseconds(std::vector<double> samples) {
+    std::sort(samples.begin(), samples.end());
+    return samples[samples.size() / 2u];
+}
+
+// The audited cost: the sort took 3.7 ms of the render thread at the Observatory, and the bin is to take under 0.3 ms,
+// over 12.3 times less (audit 05 section 4.3).
+constexpr double kAuditedSortUs = 3700.0, kBinBudgetUs = 300.0;
+
+// One Observatory load at 2560 x 1440: the same tiles as the sort's, every tile past eight, no allocation once warm, and
+// both timed. Warm: three rounds of 15 frames of each back to back (each round after a frame to warm), so a busy spell
+// of the machine slows both; the fastest frame of each (the one least disturbed by the rest of the machine), the median
+// printed with it. Cold, printed only: each frame straight after a frame of the other, whose 4 MB of lists push the
+// other's out of the caches, as the rest of a frame does in the game. `held_to_budget`: the fastest warm frame under
+// 0.3 ms too, where the sort costs what the audit measured.
+bool observatory_load(const char* name, float glow_most, float effect_most, bool held_to_budget) {
+    bool ok = true;
+    RtEmitterList list;
+    observatory(list, glow_most, effect_most);
+    constexpr unsigned kWidth = 2560u, kHeight = 1440u;
+    float ray[4];
+    eye_ray(kWidth, kHeight, 55.0f, ray);
+    list.bin(kWidth, kHeight, ray);
+    Reference ref;
+    reference_bin(list.emitters(), kWidth, kHeight, ray, ref);
+    const char* why = "";
+    ok &= expect(differing_tiles(list, ref, ray, &why) == 0u, "the Observatory's tiles are the sort's");
+    std::size_t spanning = 0u, busy = 0u;
+    const std::size_t tiles = std::size_t{list.across()} * list.down();
+    for (const RtEmitter& e : list.emitters()) {
+        spanning += -e.centre[2] - e.reach <= 1.0f && -e.centre[2] + e.reach > 1.0f ? 1u : 0u;
+    }
+    for (std::size_t t = 0; t < tiles; ++t) {
+        busy += list.tiles()[t * 2u + 1u] > 8u ? 1u : 0u;
+    }
+    std::printf("%s: %zu emitters, %zu about the eye, %zu tiles, %zu past eight, %zu entries (the sort's %zu)\n", name,
+                list.emitters().size(), spanning, tiles, busy, list.entries().size(), ref.entries.size());
+    ok &= expect(list.emitters().size() == 92u, "92 lamps in view");
+    ok &= expect(busy == tiles, "every tile is past eight (the eye in the reach of more than eight)");
+
+    // No allocation once warm: the same load again allocates nothing, the list's own scratch kept.
+    const std::uint64_t before = g_allocations.load();
+    list.bin(kWidth, kHeight, ray);
+    const std::uint64_t allocated = g_allocations.load() - before;
+    std::printf("%s: %llu allocations in a warm bin\n", name, static_cast<unsigned long long>(allocated));
+    ok &= expect(allocated == 0u, "a warm bin allocates nothing");
+
+    using clock = std::chrono::steady_clock;
+    const auto time_us = [](auto&& run) {
+        const auto start = clock::now();
+        run();
+        return std::chrono::duration<double, std::micro>(clock::now() - start).count();
+    };
+    const auto bin_mine = [&] { list.bin(kWidth, kHeight, ray); };
+    const auto bin_theirs = [&] { reference_bin(list.emitters(), kWidth, kHeight, ray, ref); };
+    constexpr unsigned kRounds = 3u, kFrames = 15u, kCold = 15u;
+    std::vector<double> mine, theirs, mine_cold, theirs_cold;
+    for (unsigned round = 0; round < kRounds; ++round) {
+        bin_mine();
+        for (unsigned frame = 0; frame < kFrames; ++frame) {
+            mine.push_back(time_us(bin_mine));
+        }
+        bin_theirs();
+        for (unsigned frame = 0; frame < kFrames; ++frame) {
+            theirs.push_back(time_us(bin_theirs));
+        }
+    }
+    for (unsigned frame = 0; frame < kCold; ++frame) {
+        mine_cold.push_back(time_us(bin_mine));
+        theirs_cold.push_back(time_us(bin_theirs));
+    }
+    const auto fastest = [](const std::vector<double>& samples) { return *std::min_element(samples.begin(), samples.end()); };
+    const double now_us = fastest(mine), was_us = fastest(theirs);
+    std::printf("%s: warm: the sort it replaced %.1f us (median %.1f), the row sweep %.1f us (median %.1f): %.1fx\n", name,
+                was_us, median_microseconds(theirs), now_us, median_microseconds(mine), was_us / std::max(now_us, 0.001));
+    std::printf("%s: cold: the sort it replaced %.1f us (median %.1f), the row sweep %.1f us (median %.1f): %.1fx\n", name,
+                fastest(theirs_cold), median_microseconds(theirs_cold), fastest(mine_cold), median_microseconds(mine_cold),
+                fastest(theirs_cold) / std::max(fastest(mine_cold), 0.001));
+    std::printf("%s: the audit's sort %.0f us, the budget %.0f us\n", name, kAuditedSortUs, kBinBudgetUs);
+#if defined(NDEBUG) && defined(__AVX2__)
+    // The x86 build players run (AVX2): eight tiles at once, the lists eight numbers a store.
+    ok &= expect(now_us * (kAuditedSortUs / kBinBudgetUs) < was_us, "the row sweep is over 12.3 times faster than the sort");
+    if (held_to_budget) {
+        ok &= expect(now_us < kBinBudgetUs, "the Observatory's tiles take under 0.3 ms a frame");
+    }
+#elif defined(NDEBUG)
+    // Four tiles at once (SSE2, NEON) and the lists a number at a time: held to over four times faster than the sort.
+    (void)held_to_budget;
+    ok &= expect(now_us * 4.0 < was_us, "the row sweep is over four times faster than the sort");
+#else
+    (void)held_to_budget;
+    std::printf("%s: a build with asserts: the times are reported, not held to 0.3 ms\n", name);
+#endif
+    return ok;
+}
+
+// The Observatory as audited: glowing parts to 120 cd and effects to 35, where the sort here costs what the audit
+// measured (3.7 ms a frame); then brighter, to 900 and 260 cd (the sort near twice as long), held to the same ratio.
+bool test_observatory_load() {
+    bool ok = observatory_load("observatory", 120.0f, 35.0f, true);
+    ok &= observatory_load("observatory, brighter", 900.0f, 260.0f, false);
+    return ok;
+}
+
+}  // namespace
+
+int main() {
+    test_same_as_the_sort();
+    test_edges();
+    test_not_a_number_and_black();
+    test_ties_at_nothing();
+    test_observatory_load();
+    if (g_failures != 0) {
+        std::printf("rt emitters: %d failed\n", g_failures);
+        return 1;
+    }
+    std::printf("rt emitters: all passed\n");
+    return 0;
+}

@@ -59,6 +59,10 @@ OpenResult open_report(const std::uint8_t* envelope, std::size_t size, const Key
 // ---- the report (diag_report.cpp) ----
 // Empty when the document holds a field, type or size the benchmark's schema 1 does not have; else the reason.
 std::string schema_error(std::string_view benchmark_json);
+// The schema's rule for a text field (ST13), on its decoded bytes: empty when it is at most `max` bytes of printable ASCII
+// (0x20 to 0x7E) with no quote or backslash unless `quotes` (log lines); else the reason. The JSON reader refuses control
+// characters and escapes outside ASCII already; this holds whatever bytes reach a field, however they were decoded.
+std::string text_error(std::string_view text, std::size_t max, bool quotes);
 // The plaintext a report seals: {"report":1,"benchmark":...,"log":[...]}; schema_error applies to the whole.
 std::string report_error(std::string_view report_json);
 std::string make_report(std::string_view benchmark_json, const std::vector<std::string>& log_lines, bool with_log);
@@ -66,7 +70,8 @@ std::string make_report(std::string_view benchmark_json, const std::vector<std::
 // become '?'; the user, home folder and computer names, in any case, become <user>; a token (a run between spaces,
 // quotes, brackets, commas, semicolons, '=' and '|') becomes <path> when it holds a backslash, a slash and a letter,
 // or starts with '~' or a drive letter, <email> when it holds '@' with a dot after it, <address> when it is four
-// dot-separated numbers; the line is cut at 200 bytes.
+// dot-separated numbers, an IPv6 address (with "::" or all eight groups, a dotted tail or a zone) or a hardware (MAC)
+// address (six hex pairs split by ':' or '-'); the line is cut at 200 bytes.
 std::string strip_log_line(std::string_view line, const std::vector<std::string>& names);
 // The last lines of a log, stripped: at most 200 lines and 32 KiB.
 std::vector<std::string> log_tail(const std::string& text, const std::vector<std::string>& names);
@@ -91,8 +96,11 @@ SendResult report_preview(const std::filesystem::path& file, bool with_log, std:
 // Once per result: a sent report leaves <file>.sent beside it, and a second send answers kAlreadySent.
 SendResult send_report_file(const std::filesystem::path& file, bool with_log);
 // One HTTPS POST of an envelope (10 s, no redirects, no retry). allow_loopback_http is for the unit tests only:
-// http://127.0.0.1 is then accepted.
+// http://127.0.0.1 is then accepted. Sent (kOk) only on the server's own answer, 204 with no body, or a 200 with no
+// body; any other 2xx (a captive portal's sign-in page) is kNetwork and leaves no .sent marker.
 SendResult post_envelope(std::string_view url, const Bytes& body, bool allow_loopback_http = false);
+// The answer's meaning: `status`, the bytes sent and the answer's body length (-1: not known).
+SendResult answered(long status, std::size_t bytes, long long answer_bytes);
 
 // The host modes; -1 when argv[1] names none of them.
 int run_command_line(int argc, char** argv);

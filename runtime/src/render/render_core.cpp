@@ -211,6 +211,13 @@ void RenderCore::reset_session_state() {
     last_presented_slot_.store(0u, std::memory_order_relaxed);
 }
 
+// queue_wait_ns: a wait until woken is one slice; a moment ahead is waited for, at most a slice; one past is none.
+static_assert(queue_wait_ns(0u, 1'000u, kQueueWaitSliceNs) == kQueueWaitSliceNs);
+static_assert(queue_wait_ns(1'000u + 20'000'000u, 1'000u, kQueueWaitSliceNs) == 20'000'000u);
+static_assert(queue_wait_ns(1'000u + 900'000'000u, 1'000u, kQueueWaitSliceNs) == kQueueWaitSliceNs);
+static_assert(queue_wait_ns(500u, 1'000u, kQueueWaitSliceNs) == 0u);
+static_assert(kQueueWaitSliceNs == 250'000'000u);
+
 bool RenderCore::initialize(int w, int h) {
     if (initialized_) {
         return true;
@@ -227,7 +234,19 @@ bool RenderCore::initialize(int w, int h) {
                                      ? FrameMap(static_cast<unsigned>(start_content.width), static_cast<unsigned>(start_content.height))
                                      : FrameMap{};
     renderer_.set_window_owner(window_owner_);
-    if (!renderer_.initialize(w, h, start_frame)) {
+    bool started = false;
+#if defined(_WIN32)
+    try {
+        started = renderer_.initialize(w, h, start_frame);
+    } catch (const WindowNotOpened& error) {
+        // ST2: the window's thread did not hand back a window in time. The start fails with its text (NEB-S07).
+        window_failure_ = error.what();
+        std::cerr << "[RenderCore] " << window_failure_ << '\n';
+    }
+#else
+    started = renderer_.initialize(w, h, start_frame);
+#endif
+    if (!started) {
 #if defined(NEBULA_GPU_VULKAN)
         std::cerr << "[RenderCore] the Vulkan renderer did not start\n";
 #elif defined(NEBULA_GPU_METAL)
@@ -695,11 +714,9 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
             if (place.take) {
                 break;
             }
-            if (place.until_ns == 0u) {
-                queue_space_cv_.wait(lock);
-            } else {
-                queue_space_cv_.wait_for(lock, std::chrono::nanoseconds(place.until_ns - now));
-            }
+            // ST1: never an unbounded wait: a render thread that stopped without a word is seen at the next slice
+            // (the loop's first check), and a moment already past (a slow wake) is no huge unsigned wait.
+            queue_space_cv_.wait_for(lock, std::chrono::nanoseconds(queue_wait_ns(place.until_ns, now, kQueueWaitSliceNs)));
         }
         if (render_thread_error_ != nullptr) {
             // Rethrow the render thread's failure here rather than leave a frozen display.
@@ -1227,7 +1244,7 @@ void RenderCore::report_interp_stats() {
             << " lists-skipped=" << interp_lists_skipped_
             << " presents-during-sequence=" << interp_present_skipped_
             << " failed=" << interp_failed_
-            << " history-resets=" << counts.history_resets
+            << " history-resets=" << counts.history_resets << " shot-resets=" << continuity_.resets()
             << " history-carried=" << counts.history_carried
             << " clock-steps=" << counts.clock_steps
             << " real-only=" << real_only
@@ -1303,14 +1320,20 @@ bool RenderCore::render_generated_frame(float t) {
 }
 
 core::WalkTime RenderCore::interp_walk_time(const ListEntry& entry, float t, bool count) {
-    // The game's cuts between the pair's lists (G2.7: a cut in a list never shown parts it too).
-    const bool cut = entry.before != nullptr && entry.before->data.list->camera_epoch != entry.data.list->camera_epoch;
+    // A cut parts the pair's lists: their steps are of different shots (the game's cut, a turn or a jump of the camera it
+    // did not call one, a resume), or, where either has no snapshot, the game's own cuts differ (G2.7: a cut in a list
+    // never shown parts it too).
+    const bool cut = entry.before != nullptr &&
+                     (PictureContinuity::shots_differ(entry.snapshot.get(), entry.before->snapshot.get()) ||
+                      entry.before->data.list->camera_epoch != entry.data.list->camera_epoch);
     const ScheduleWalk walk = schedule_.walk_time(&entry, entry.before, cut, t, count);
+    // F5: the history starts over at the first picture of a newer shot only, however many pictures its step has.
+    const ShotTransition shot = continuity_.picture(entry.snapshot.get(), walk.t);
     core::WalkTime time;
     time.t = walk.t;
     time.t_prev = walk.t_prev;
     time.generated = t < 1.0f;
-    time.reset = walk.reset;
+    time.reset = walk.reset || shot.reset;
     return time;
 }
 
@@ -1512,6 +1535,7 @@ void RenderCore::drop_device_state() {
     retired_tables_.clear();
 
     schedule_.forget();
+    continuity_.forget();
     interp_entry_ = nullptr;
     interp_next_entry_ = nullptr;
     interp_list_shown_ = false;
@@ -2043,6 +2067,7 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         lists_.pop_back();
     }
     entry->before = lists_.empty() ? nullptr : lists_.back().get();
+    entry->snapshot = continuity_.arrive(*chunk.list);  // F3: its step's snapshot, the shot read on its scene camera
     entry->pointer_response = chunk.pointer_response;
     entry->prerecorded_movie = chunk.prerecorded_movie;
     entry->movie_frame = chunk.movie_frame;
@@ -2660,7 +2685,10 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     if (!entry.undrawn) {
         galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, 0u);
         galaxy::pacing::walk_began();
-        walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, core::WalkTime{});
+        // Its one picture, at its own step: the history starts over where it begins a newer shot (F5).
+        core::WalkTime time;
+        time.reset = continuity_.picture(entry.snapshot.get(), 1.0f).reset;
+        walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, time);
         galaxy::pacing::walk_ended();
         galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
     } else if (++undrawn_lists_ % 1800u == 1u) {

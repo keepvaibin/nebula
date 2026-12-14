@@ -2,8 +2,15 @@
 #include "render/core/rt_emitters.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
+
+#if defined(__AVX2__) || defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+#include <immintrin.h>
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace galaxy::render::core {
 
@@ -329,30 +336,361 @@ void RtEmitterList::finish(float exposure_lux) noexcept {
     }
 }
 
+namespace {
+
+#if defined(_MSC_VER)
+#define RT_RESTRICT __restrict
+#else
+#define RT_RESTRICT __restrict__
+#endif
+
+// One row of tiles' four strongest emitters so far, each tile's strongest first (rt_lights.hlsl tries a tile's four
+// strongest for certain): four strengths and four emitter numbers a tile, as rows of across_ each.
+struct RowBest {
+    float* RT_RESTRICT s0;
+    float* RT_RESTRICT s1;
+    float* RT_RESTRICT s2;
+    float* RT_RESTRICT s3;
+    std::uint32_t* RT_RESTRICT n0;
+    std::uint32_t* RT_RESTRICT n1;
+    std::uint32_t* RT_RESTRICT n2;
+    std::uint32_t* RT_RESTRICT n3;
+};
+
+// An emitter's strength at a tile's middle ray (RtStrengthTerms), its terms worked out once a frame.
+RtStrengthTerms strength_terms(const RtEmitter& e) noexcept {
+    RtStrengthTerms t{};
+    t.cx = e.centre[0];
+    t.cy = e.centre[1];
+    t.depth = std::max(-e.centre[2], 1.0f);
+    t.r2 = e.radius * e.radius;
+    t.reach2 = e.reach * e.reach;
+    const float luminance = 0.2126f * e.colour[0] + 0.7152f * e.colour[1] + 0.0722f * e.colour[2];
+    t.luminance_r2 = luminance * t.r2;
+    return t;
+}
+
+// Whether strength c of emitter k goes above b of emitter m: stronger, or as strong and earlier in the list (the order
+// the tiles' four keep, whatever order the emitters are entered in).
+inline bool goes_above(float c, std::uint32_t k, float b, std::uint32_t m) noexcept {
+    return c > b || (c == b && k < m);
+}
+
+// Emitter `n`'s strength at the middle ray of each tile x0..x1 of a row, entered among the row's four strongest. No
+// branch on the data: a tile's four are a sorting network's four levels, eight tiles at once with AVX2, four with SSE2
+// or NEON, the last few one at a time. Every lane takes the same IEEE operations in the same order as one tile alone
+// (the build fuses no multiply and add), so the strengths are the same bits on every CPU, and the same as the sort's.
+// A run of tiles where it cannot go above the fourth is passed over without its division: its strength there,
+// luminance r^2 / (d^2 + r^2), is over the fourth b only where luminance r^2 is over b (d^2 + r^2), and that product is
+// held a ten-thousandth low (kRankMargin), far past its rounding, so no tile it would enter is passed over. Returns the
+// least fourth strongest over x0..x1 after it.
+constexpr float kRankMargin = 0.9999f;
+// The lanes past a row's last tile its arrays keep spare (slope_x_ and the four strongest): a run of tiles ending
+// inside a vector's width is taken as a whole vector, its lanes past the end never above anything.
+constexpr std::uint32_t kRowPad = 8u;
+float enter_row(const float* RT_RESTRICT slope_x, std::uint32_t x0, std::uint32_t x1, const RtStrengthTerms& t, float dyy,
+                std::uint32_t n, const RowBest& best) noexcept {
+    float least = 3.4e38f;
+    std::uint32_t x = x0;
+    const std::uint32_t end = x1 + 1u;
+    float* const strengths[4] = {best.s0, best.s1, best.s2, best.s3};
+    std::uint32_t* const emitters[4] = {best.n0, best.n1, best.n2, best.n3};
+    // In two passes over each 64 runs of tiles: which runs it may go above a fourth in (a bit each, no branch), then
+    // those runs only, by their bits. The least fourth is taken before it enters: it can only rise, so that stays under
+    // the row's.
+#if defined(__AVX2__)
+    {
+        constexpr std::uint32_t kWide = 8u;
+        const __m256 cx = _mm256_set1_ps(t.cx), depth = _mm256_set1_ps(t.depth), row = _mm256_set1_ps(dyy);
+        const __m256 r2 = _mm256_set1_ps(t.r2), reach2 = _mm256_set1_ps(t.reach2), lr2 = _mm256_set1_ps(t.luminance_r2);
+        const __m256i mine = _mm256_set1_epi32(static_cast<int>(n));
+        const __m256 margin = _mm256_set1_ps(kRankMargin);
+        __m256 low = _mm256_set1_ps(3.4e38f);
+        const std::uint32_t runs = (end - x0 + kWide - 1u) / kWide, last = runs - 1u;
+        // The last run's lanes past x1 (the row's arrays have kRowPad lanes spare): never above anything, no fourth.
+        const __m256i lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+        const __m256 last_valid = _mm256_castsi256_ps(_mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(end - (x0 + last * kWide))), lane));
+        const __m256 none = _mm256_set1_ps(-2.0f), most = _mm256_set1_ps(3.4e38f);
+        for (std::uint32_t block = 0; block < runs; block += 64u) {
+            const std::uint32_t in_block = std::min(runs - block, 64u);
+            std::uint64_t may = 0u;
+            for (std::uint32_t r = 0; r < in_block; ++r) {
+                const std::uint32_t at = x0 + (block + r) * kWide;
+                const __m256 valid = block + r == last ? last_valid : _mm256_castsi256_ps(_mm256_set1_epi32(-1));
+                const __m256 dx = _mm256_sub_ps(cx, _mm256_mul_ps(_mm256_loadu_ps(slope_x + at), depth));
+                const __m256 denominator = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(dx, dx), row), r2);
+                const __m256 fourth = _mm256_loadu_ps(strengths[3] + at);
+                low = _mm256_min_ps(low, _mm256_blendv_ps(most, fourth, valid));
+                const __m256 may_above = _mm256_cmp_ps(lr2, _mm256_mul_ps(_mm256_mul_ps(fourth, denominator), margin), _CMP_GE_OQ);
+                const int above = _mm256_movemask_ps(_mm256_and_ps(may_above, valid));
+                may |= static_cast<std::uint64_t>(above != 0) << r;
+            }
+            while (may != 0u) {
+                const std::uint32_t r = static_cast<std::uint32_t>(std::countr_zero(may));
+                const std::uint32_t at = x0 + (block + r) * kWide;
+                may &= may - 1u;
+                const __m256 dx = _mm256_sub_ps(cx, _mm256_mul_ps(_mm256_loadu_ps(slope_x + at), depth));
+                const __m256 far2 = _mm256_add_ps(_mm256_mul_ps(dx, dx), row);
+                const __m256 past = _mm256_cmp_ps(far2, reach2, _CMP_GT_OQ);
+                __m256 c = _mm256_andnot_ps(past, _mm256_div_ps(lr2, _mm256_add_ps(far2, r2)));
+                if (block + r == last) {
+                    c = _mm256_blendv_ps(none, c, last_valid);
+                }
+                __m256i k = mine;
+                for (unsigned level = 0; level < 4u; ++level) {
+                    float* const sp = strengths[level] + at;
+                    __m256i* const np = reinterpret_cast<__m256i*>(emitters[level] + at);
+                    const __m256 b = _mm256_loadu_ps(sp);
+                    const __m256i m = _mm256_loadu_si256(np);
+                    const __m256i over_i = _mm256_or_si256(
+                        _mm256_castps_si256(_mm256_cmp_ps(c, b, _CMP_GT_OQ)),
+                        _mm256_and_si256(_mm256_castps_si256(_mm256_cmp_ps(c, b, _CMP_EQ_OQ)), _mm256_cmpgt_epi32(m, k)));
+                    const __m256 over = _mm256_castsi256_ps(over_i);
+                    _mm256_storeu_ps(sp, _mm256_blendv_ps(b, c, over));
+                    _mm256_storeu_si256(np, _mm256_blendv_epi8(m, k, over_i));
+                    c = _mm256_blendv_ps(c, b, over);
+                    k = _mm256_blendv_epi8(k, m, over_i);
+                }
+            }
+        }
+        x = end;
+        alignas(32) float lanes[8];
+        _mm256_store_ps(lanes, low);
+        for (const float v : lanes) {
+            least = std::min(least, v);
+        }
+    }
+#elif defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+    {
+        constexpr std::uint32_t kWide = 4u;
+        const __m128 cx = _mm_set1_ps(t.cx), depth = _mm_set1_ps(t.depth), row = _mm_set1_ps(dyy);
+        const __m128 r2 = _mm_set1_ps(t.r2), reach2 = _mm_set1_ps(t.reach2), lr2 = _mm_set1_ps(t.luminance_r2);
+        const __m128i mine = _mm_set1_epi32(static_cast<int>(n));
+        const __m128 margin = _mm_set1_ps(kRankMargin);
+        const auto pick = [](__m128 when, __m128 yes, __m128 no) { return _mm_or_ps(_mm_and_ps(when, yes), _mm_andnot_ps(when, no)); };
+        const auto pick_i = [](__m128i when, __m128i yes, __m128i no) {
+            return _mm_or_si128(_mm_and_si128(when, yes), _mm_andnot_si128(when, no));
+        };
+        __m128 low = _mm_set1_ps(3.4e38f);
+        const std::uint32_t runs = (end - x0 + kWide - 1u) / kWide, last = runs - 1u;
+        const __m128i lane = _mm_setr_epi32(0, 1, 2, 3);
+        const __m128 last_valid = _mm_castsi128_ps(_mm_cmpgt_epi32(_mm_set1_epi32(static_cast<int>(end - (x0 + last * kWide))), lane));
+        const __m128 none = _mm_set1_ps(-2.0f), most = _mm_set1_ps(3.4e38f);
+        for (std::uint32_t block = 0; block < runs; block += 64u) {
+            const std::uint32_t in_block = std::min(runs - block, 64u);
+            std::uint64_t may = 0u;
+            for (std::uint32_t r = 0; r < in_block; ++r) {
+                const std::uint32_t at = x0 + (block + r) * kWide;
+                const __m128 valid = block + r == last ? last_valid : _mm_castsi128_ps(_mm_set1_epi32(-1));
+                const __m128 dx = _mm_sub_ps(cx, _mm_mul_ps(_mm_loadu_ps(slope_x + at), depth));
+                const __m128 denominator = _mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, dx), row), r2);
+                const __m128 fourth = _mm_loadu_ps(strengths[3] + at);
+                low = _mm_min_ps(low, pick(valid, fourth, most));
+                const int above = _mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(lr2, _mm_mul_ps(_mm_mul_ps(fourth, denominator), margin)), valid));
+                may |= static_cast<std::uint64_t>(above != 0) << r;
+            }
+            while (may != 0u) {
+                const std::uint32_t r = static_cast<std::uint32_t>(std::countr_zero(may));
+                const std::uint32_t at = x0 + (block + r) * kWide;
+                may &= may - 1u;
+                const __m128 dx = _mm_sub_ps(cx, _mm_mul_ps(_mm_loadu_ps(slope_x + at), depth));
+                const __m128 far2 = _mm_add_ps(_mm_mul_ps(dx, dx), row);
+                const __m128 past = _mm_cmpgt_ps(far2, reach2);
+                __m128 c = _mm_andnot_ps(past, _mm_div_ps(lr2, _mm_add_ps(far2, r2)));
+                if (block + r == last) {
+                    c = pick(last_valid, c, none);
+                }
+                __m128i k = mine;
+                for (unsigned level = 0; level < 4u; ++level) {
+                    float* const sp = strengths[level] + at;
+                    __m128i* const np = reinterpret_cast<__m128i*>(emitters[level] + at);
+                    const __m128 b = _mm_loadu_ps(sp);
+                    const __m128i m = _mm_loadu_si128(np);
+                    const __m128i over_i = _mm_or_si128(_mm_castps_si128(_mm_cmpgt_ps(c, b)),
+                                                        _mm_and_si128(_mm_castps_si128(_mm_cmpeq_ps(c, b)), _mm_cmpgt_epi32(m, k)));
+                    const __m128 over = _mm_castsi128_ps(over_i);
+                    _mm_storeu_ps(sp, pick(over, c, b));
+                    _mm_storeu_si128(np, pick_i(over_i, k, m));
+                    c = pick(over, b, c);
+                    k = pick_i(over_i, m, k);
+                }
+            }
+        }
+        x = end;
+        alignas(16) float lanes[4];
+        _mm_store_ps(lanes, low);
+        for (const float v : lanes) {
+            least = std::min(least, v);
+        }
+    }
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+    {
+        constexpr std::uint32_t kWide = 4u;
+        const float32x4_t cx = vdupq_n_f32(t.cx), depth = vdupq_n_f32(t.depth), row = vdupq_n_f32(dyy);
+        const float32x4_t r2 = vdupq_n_f32(t.r2), reach2 = vdupq_n_f32(t.reach2), lr2 = vdupq_n_f32(t.luminance_r2);
+        const uint32x4_t mine = vdupq_n_u32(n);
+        const float32x4_t margin = vdupq_n_f32(kRankMargin);
+        float32x4_t low = vdupq_n_f32(3.4e38f);
+        const std::uint32_t runs = (end - x0 + kWide - 1u) / kWide, last = runs - 1u;
+        const std::uint32_t lane_numbers[4] = {0u, 1u, 2u, 3u};
+        const uint32x4_t last_valid = vcltq_u32(vld1q_u32(lane_numbers), vdupq_n_u32(end - (x0 + last * kWide)));
+        const float32x4_t none = vdupq_n_f32(-2.0f), most = vdupq_n_f32(3.4e38f);
+        for (std::uint32_t block = 0; block < runs; block += 64u) {
+            const std::uint32_t in_block = std::min(runs - block, 64u);
+            std::uint64_t may = 0u;
+            for (std::uint32_t r = 0; r < in_block; ++r) {
+                const std::uint32_t at = x0 + (block + r) * kWide;
+                const uint32x4_t valid = block + r == last ? last_valid : vdupq_n_u32(0xFFFFFFFFu);
+                const float32x4_t dx = vsubq_f32(cx, vmulq_f32(vld1q_f32(slope_x + at), depth));
+                const float32x4_t denominator = vaddq_f32(vaddq_f32(vmulq_f32(dx, dx), row), r2);
+                const float32x4_t fourth = vld1q_f32(strengths[3] + at);
+                low = vminq_f32(low, vbslq_f32(valid, fourth, most));
+                const std::uint32_t above = vmaxvq_u32(vandq_u32(vcgeq_f32(lr2, vmulq_f32(vmulq_f32(fourth, denominator), margin)), valid));
+                may |= static_cast<std::uint64_t>(above != 0u) << r;
+            }
+            while (may != 0u) {
+                const std::uint32_t r = static_cast<std::uint32_t>(std::countr_zero(may));
+                const std::uint32_t at = x0 + (block + r) * kWide;
+                may &= may - 1u;
+                const float32x4_t dx = vsubq_f32(cx, vmulq_f32(vld1q_f32(slope_x + at), depth));
+                const float32x4_t far2 = vaddq_f32(vmulq_f32(dx, dx), row);
+                const uint32x4_t past = vcgtq_f32(far2, reach2);
+                float32x4_t c = vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(vdivq_f32(lr2, vaddq_f32(far2, r2))), past));
+                if (block + r == last) {
+                    c = vbslq_f32(last_valid, c, none);
+                }
+                uint32x4_t k = mine;
+                for (unsigned level = 0; level < 4u; ++level) {
+                    float* const sp = strengths[level] + at;
+                    std::uint32_t* const np = emitters[level] + at;
+                    const float32x4_t b = vld1q_f32(sp);
+                    const uint32x4_t m = vld1q_u32(np);
+                    const uint32x4_t over = vorrq_u32(vcgtq_f32(c, b), vandq_u32(vceqq_f32(c, b), vcltq_u32(k, m)));
+                    vst1q_f32(sp, vbslq_f32(over, c, b));
+                    vst1q_u32(np, vbslq_u32(over, k, m));
+                    c = vbslq_f32(over, b, c);
+                    k = vbslq_u32(over, m, k);
+                }
+            }
+        }
+        x = end;
+        least = std::min(least, vminvq_f32(low));
+    }
+#endif
+    for (; x < end; ++x) {
+        const float dx = t.cx - slope_x[x] * t.depth;
+        const float far2 = dx * dx + dyy;
+        float c = far2 > t.reach2 ? 0.0f : t.luminance_r2 / (far2 + t.r2);
+        std::uint32_t k = n;
+        for (unsigned level = 0; level < 4u; ++level) {
+            const float b = strengths[level][x];
+            const std::uint32_t m = emitters[level][x];
+            if (goes_above(c, k, b, m)) {
+                strengths[level][x] = c;
+                emitters[level][x] = k;
+                c = b;
+                k = m;
+            }
+        }
+        least = std::min(least, strengths[3][x]);
+    }
+    return least;
+}
+
+#if defined(__AVX2__)
+// Each byte's set bits as numbers 0-7 in order, and how many: a run's bits become its emitters' numbers eight at a time.
+struct ByteLists {
+    std::uint8_t index[256][8];
+    std::uint8_t count[256];
+};
+constexpr ByteLists make_byte_lists() {
+    ByteLists lists{};
+    for (unsigned b = 0; b < 256u; ++b) {
+        std::uint8_t k = 0u;
+        for (unsigned bit = 0; bit < 8u; ++bit) {
+            if ((b >> bit & 1u) != 0u) {
+                lists.index[b][k++] = static_cast<std::uint8_t>(bit);
+            }
+        }
+        lists.count[b] = k;
+    }
+    return lists;
+}
+constexpr ByteLists kByteLists = make_byte_lists();
+#endif
+// The words a list may write past its end (a byte's eight at once), kept spare at the entries' end.
+constexpr std::size_t kListSpare = 8u;
+
+// A run's emitters (`words` 64-bit words of bits, an emitter each by its number) into `to`, in the list's order;
+// returns where the list ends. It may write up to kListSpare words past that.
+std::uint32_t* list_from_bits(const std::uint64_t* bits, std::size_t words, std::uint32_t* to) noexcept {
+#if defined(__AVX2__)
+    // Each byte's eight written where the bits under it end (a count of them, so no byte waits for the one before);
+    // a byte with none is written over by the next.
+    for (std::size_t w = 0; w < words; ++w) {
+        const std::uint64_t b = bits[w];
+        if (b == 0u) {
+            continue;
+        }
+        for (unsigned byte = 0; byte < 8u; ++byte) {
+            const unsigned v = static_cast<unsigned>(b >> (byte * 8u)) & 0xFFu;
+            const std::uint64_t under = byte != 0u ? b & ((std::uint64_t{1} << (byte * 8u)) - 1u) : 0u;
+            const __m128i small = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(kByteLists.index[v]));
+            const __m256i numbers = _mm256_add_epi32(_mm256_cvtepu8_epi32(small), _mm256_set1_epi32(static_cast<int>(w * 64u + byte * 8u)));
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(to + std::popcount(under)), numbers);
+        }
+        to += std::popcount(b);
+    }
+#else
+    for (std::size_t w = 0; w < words; ++w) {
+        std::uint64_t b = bits[w];
+        const std::uint32_t base = static_cast<std::uint32_t>(w * 64u);
+        while (b != 0u) {
+            *to++ = base + static_cast<std::uint32_t>(std::countr_zero(b));
+            b &= b - 1u;
+        }
+    }
+#endif
+    return to;
+}
+
+}  // namespace
+
 void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
     across_ = (width + kRtEmitterTile - 1u) / kRtEmitterTile;
     down_ = (height + kRtEmitterTile - 1u) / kRtEmitterTile;
     const std::size_t tile_count = std::size_t{across_} * down_;
     tiles_.assign(std::max<std::size_t>(tile_count * 2u, 2u), 0u);
-    entries_.clear();
-    if (tile_count == 0u || emitters_.empty()) {
-        entries_.assign(1u, 0u);
+    // The entries keep their size from frame to frame (growing only), the list's own count apart: no fill each frame.
+    const auto no_entries = [&] {
+        entries_.resize(std::max<std::size_t>(entries_.size(), 1u));
+        entries_[0] = 0u;
+        entry_count_ = 1u;
+    };
+    // A ray that is not a number, or flat, places nothing on the screen: no tile lists anything.
+    if (tile_count == 0u || emitters_.empty() || !std::isfinite(ray[0] + ray[1] + ray[2] + ray[3]) || ray[0] == 0.0f ||
+        ray[2] == 0.0f) {
+        no_entries();
         return;
     }
-    struct Reach {
-        std::uint32_t x0, y0, x1, y1;
-    };
-    std::vector<Reach> reaches(emitters_.size());
-    for (std::size_t n = 0; n < emitters_.size(); ++n) {
+    const std::size_t count = emitters_.size();
+    // Each emitter's box of tiles: the corners of the cube its reach spans, nearest and farthest, on the screen.
+    boxes_.resize(count);
+    std::size_t total = 0u;
+    for (std::size_t n = 0; n < count; ++n) {
         const RtEmitter& e = emitters_[n];
-        Reach& reach = reaches[n];
-        reach = {1u, 1u, 0u, 0u};  // no tile
+        TileBox& box = boxes_[n];
+        box = {1u, 1u, 0u, 0u};  // no tile
+        if (!std::isfinite(e.centre[0] + e.centre[1] + e.centre[2] + e.radius + e.reach + e.colour[0] + e.colour[1] + e.colour[2]) ||
+            !(std::max({e.colour[0], e.colour[1], e.colour[2]}) > 0.0f)) {
+            continue;  // not a number anywhere (its strength would be none), or it gives no light: a try adds nothing
+        }
         const float nearest = -e.centre[2] - e.reach, farthest = -e.centre[2] + e.reach;
         if (!(farthest > 1.0f)) {
             continue;  // behind the eye
         }
         if (!(nearest > 1.0f)) {
-            reach = {0u, 0u, across_ - 1u, down_ - 1u};  // about the eye: every tile
+            box = {0u, 0u, across_ - 1u, down_ - 1u};  // about the eye: every tile
         } else {
             float low_x = 1e30f, low_y = 1e30f, high_x = -1e30f, high_y = -1e30f;
             for (unsigned corner = 0; corner < 8u; ++corner) {
@@ -370,53 +708,283 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
                 low_x >= static_cast<float>(width) || low_y >= static_cast<float>(height)) {
                 continue;
             }
-            reach.x0 = static_cast<std::uint32_t>(std::max(low_x, 0.0f)) / kRtEmitterTile;
-            reach.y0 = static_cast<std::uint32_t>(std::max(low_y, 0.0f)) / kRtEmitterTile;
-            reach.x1 = std::min(static_cast<std::uint32_t>(std::min(high_x, static_cast<float>(width - 1u))) / kRtEmitterTile, across_ - 1u);
-            reach.y1 = std::min(static_cast<std::uint32_t>(std::min(high_y, static_cast<float>(height - 1u))) / kRtEmitterTile, down_ - 1u);
+            box.x0 = static_cast<std::uint32_t>(std::max(low_x, 0.0f)) / kRtEmitterTile;
+            box.y0 = static_cast<std::uint32_t>(std::max(low_y, 0.0f)) / kRtEmitterTile;
+            box.x1 = std::min(static_cast<std::uint32_t>(std::min(high_x, static_cast<float>(width - 1u))) / kRtEmitterTile, across_ - 1u);
+            box.y1 = std::min(static_cast<std::uint32_t>(std::min(high_y, static_cast<float>(height - 1u))) / kRtEmitterTile, down_ - 1u);
         }
-        for (std::uint32_t y = reach.y0; y <= reach.y1 && reach.x0 <= reach.x1; ++y) {
-            for (std::uint32_t x = reach.x0; x <= reach.x1; ++x) {
-                ++tiles_[(std::size_t{y} * across_ + x) * 2u + 1u];
-            }
+        if (box.x0 <= box.x1 && box.y0 <= box.y1) {
+            total += std::size_t{box.x1 - box.x0 + 1u} * (box.y1 - box.y0 + 1u);
         }
     }
-    std::uint32_t total = 0u;
-    for (std::size_t t = 0; t < tile_count; ++t) {
-        tiles_[t * 2u] = total;
-        total += tiles_[t * 2u + 1u];
-        tiles_[t * 2u + 1u] = 0u;
+    if (total == 0u) {
+        no_entries();
+        return;
     }
-    entries_.assign(std::max<std::uint32_t>(total, 1u), 0u);
-    for (std::size_t n = 0; n < emitters_.size(); ++n) {
-        const Reach& reach = reaches[n];
-        for (std::uint32_t y = reach.y0; y <= reach.y1 && reach.x0 <= reach.x1; ++y) {
-            for (std::uint32_t x = reach.x0; x <= reach.x1; ++x) {
-                const std::size_t t = std::size_t{y} * across_ + x;
-                entries_[tiles_[t * 2u] + tiles_[t * 2u + 1u]++] = static_cast<std::uint32_t>(n);
-            }
-        }
+    if (entries_.size() < total + kListSpare) {
+        entries_.resize(total + kListSpare);  // the lists, and room for list_from_bits' last eight
     }
-    // Past eight lights a tile's list starts with its four strongest (rt_lights.hlsl tries them for certain): each
-    // light's luminance by its falloff at the tile's middle ray, as far from the eye as the light is.
-    for (std::size_t t = 0; t < tile_count; ++t) {
-        const std::uint32_t first = tiles_[t * 2u], count = tiles_[t * 2u + 1u];
-        if (count <= 8u) {
+    // Each tile column's middle ray across.
+    slope_x_.resize(std::size_t{across_} + kRowPad);
+    for (std::uint32_t x = 0; x < across_ + kRowPad; ++x) {
+        slope_x_[x] = (static_cast<float>(x) * kRtEmitterTile + 0.5f * kRtEmitterTile) * ray[0] + ray[1];
+    }
+    // Each listed emitter's terms and the most it can be in any tile of its box: its strength with d^2 no less than the
+    // least dx^2 over its columns (dx is monotone along a row, rounded too, so the least is at an end or 0 where it
+    // changes sign) and dy^2 0. Rounding is monotone, so no tile's strength is over it. The emitters are entered by their
+    // light far off, luminance r^2, most first: the lamps that light most of the screen raise every tile's fourth
+    // soonest, and the runs of tiles a small one cannot reach above it are then passed over.
+    terms_.resize(count);
+    peak_.resize(count);
+    least_dx2_.resize(count);
+    order_.clear();
+    for (std::size_t n = 0; n < count; ++n) {
+        const TileBox& box = boxes_[n];
+        if (box.x0 > box.x1) {
             continue;
         }
-        const float slope_x = (static_cast<float>(t % across_) * kRtEmitterTile + 0.5f * kRtEmitterTile) * ray[0] + ray[1];
-        const float slope_y = (static_cast<float>(t / across_) * kRtEmitterTile + 0.5f * kRtEmitterTile) * ray[2] + ray[3];
-        const auto strength = [&](std::uint32_t entry) {
-            const RtEmitter& e = emitters_[entry];
-            const float depth = std::max(-e.centre[2], 1.0f);
-            const float dx = e.centre[0] - slope_x * depth, dy = e.centre[1] - slope_y * depth;
-            const float far2 = dx * dx + dy * dy, r2 = e.radius * e.radius;
-            const float luminance = 0.2126f * e.colour[0] + 0.7152f * e.colour[1] + 0.0722f * e.colour[2];
-            return far2 > e.reach * e.reach ? 0.0f : luminance * r2 / (far2 + r2);
-        };
-        std::partial_sort(entries_.begin() + first, entries_.begin() + first + 4u, entries_.begin() + first + count,
-                          [&](std::uint32_t a, std::uint32_t b) { return strength(a) > strength(b); });
+        const RtStrengthTerms t = strength_terms(emitters_[n]);
+        terms_[n] = t;
+        const float dx0 = t.cx - slope_x_[box.x0] * t.depth, dx1 = t.cx - slope_x_[box.x1] * t.depth;
+        const float least_dx = (dx0 <= 0.0f) != (dx1 <= 0.0f) || dx0 == 0.0f || dx1 == 0.0f ? 0.0f : std::min(std::fabs(dx0), std::fabs(dx1));
+        const float least_dx2 = least_dx * least_dx;
+        least_dx2_[n] = least_dx2;
+        peak_[n] = t.luminance_r2 / (least_dx2 + t.r2);
+        order_.push_back(static_cast<std::uint32_t>(n));
     }
+    std::sort(order_.begin(), order_.end(), [&](std::uint32_t a, std::uint32_t b) {
+        return terms_[a].luminance_r2 > terms_[b].luminance_r2 || (terms_[a].luminance_r2 == terms_[b].luminance_r2 && a < b);
+    });
+    const std::size_t stride = std::size_t{across_} + kRowPad;
+    best_strength_.resize(stride * 4u);
+    best_emitter_.resize(stride * 4u);
+    const RowBest best{best_strength_.data(), best_strength_.data() + stride, best_strength_.data() + 2u * stride,
+                       best_strength_.data() + 3u * stride, best_emitter_.data(), best_emitter_.data() + stride,
+                       best_emitter_.data() + 2u * stride, best_emitter_.data() + 3u * stride};
+    const std::size_t words = (count + 63u) / 64u;  // the run's bits: kRtMostEmitters emitters at most
+    // The rows where an emitter's box starts or ends: between them a row's emitters are the row before's, and so is its
+    // setup below.
+    row_changes_.assign(std::size_t{down_} + 1u, 0u);
+    for (std::size_t n = 0; n < count; ++n) {
+        const TileBox& box = boxes_[n];
+        if (box.x0 <= box.x1) {
+            ++row_changes_[box.y0];
+            ++row_changes_[box.y1 + 1u];
+        }
+    }
+    // A row's emitters not spanning it (partial_), by first and by last tile: partial_open_[x] and partial_close_[x]
+    // end tile x's runs in partial_start_ and partial_end_ (each starts at x - 1's end). Returns the most any tile of
+    // the row lists, with `spanning` more in every tile.
+    const auto row_setup = [&](std::uint32_t spanning_count) {
+        std::size_t row_most = spanning_count;
+        if (partial_.empty()) {
+            return row_most;
+        }
+        partial_open_.assign(std::size_t{across_} + 1u, 0u);
+        partial_close_.assign(std::size_t{across_} + 1u, 0u);
+        for (const std::uint32_t n : partial_) {
+            ++partial_open_[boxes_[n].x0 + 1u];
+            ++partial_close_[boxes_[n].x1 + 1u];
+        }
+        std::size_t open = 0u;
+        for (std::uint32_t x = 0; x < across_; ++x) {
+            open += partial_open_[x + 1u];
+            row_most = std::max(row_most, spanning_count + open);
+            open -= partial_close_[x + 1u];
+        }
+        for (std::uint32_t x = 0; x < across_; ++x) {
+            partial_open_[x + 1u] += partial_open_[x];
+            partial_close_[x + 1u] += partial_close_[x];
+        }
+        partial_start_.resize(partial_.size());
+        partial_end_.resize(partial_.size());
+        for (const std::uint32_t n : partial_) {
+            partial_start_[partial_open_[boxes_[n].x0]++] = n;
+            partial_end_[partial_close_[boxes_[n].x1]++] = n;
+        }
+        return row_most;
+    };
+    std::uint32_t* const out = entries_.data();
+    std::uint32_t written = 0u;
+    std::uint64_t row_spanning[kRtMostEmitters / 64u] = {};
+    std::uint32_t spanning = 0u;
+    std::size_t most = 0u;
+    bool above_ranked = false;  // the row before ranked its tiles past eight
+    std::fill(std::begin(seed_), std::end(seed_), std::uint64_t{0});
+    for (std::uint32_t y = 0; y < down_; ++y) {
+        // The run: the row's emitters reaching a tile, a bit each by its number, so a tile's list comes out in the list's
+        // order. The spanning ones always; the others set at their first tile and cleared past their last (each list by
+        // that tile, a counting sort). Set up again only where the row's emitters changed.
+        std::uint32_t* const row_tiles = tiles_.data() + std::size_t{y} * across_ * 2u;
+        // The same emitters as the row before, by the same tiles: each tile's run is the tile above's.
+        const bool same_as_above = y != 0u && row_changes_[y] == 0u;
+        const std::uint32_t* const above_tiles = same_as_above ? row_tiles - std::size_t{across_} * 2u : nullptr;
+        if (!same_as_above) {
+            std::fill(std::begin(row_spanning), std::end(row_spanning), std::uint64_t{0});
+            spanning = 0u;
+            partial_.clear();
+            for (std::size_t n = 0; n < count; ++n) {
+                const TileBox& box = boxes_[n];
+                if (box.x0 > box.x1 || y < box.y0 || y > box.y1) {
+                    continue;
+                }
+                if (box.x0 == 0u && box.x1 == across_ - 1u) {
+                    row_spanning[n / 64u] |= std::uint64_t{1} << (n % 64u);
+                    ++spanning;
+                } else {
+                    partial_.push_back(static_cast<std::uint32_t>(n));
+                }
+            }
+            most = row_setup(spanning);
+        }
+        std::uint64_t run[kRtMostEmitters / 64u];
+        std::copy(std::begin(row_spanning), std::end(row_spanning), run);
+        std::uint32_t run_size = spanning;
+        if (run_size == 0u && partial_.empty()) {
+            for (std::uint32_t x = 0; x < across_; ++x) {
+                row_tiles[x * 2u] = written;
+            }
+            above_ranked = false;
+            continue;
+        }
+        // Past eight in any tile: each tile's four strongest. An emitter whose most, or whose most in this row (dy^2 its
+        // row's), is under the least fourth strongest of the row (it can rise only) goes into no tile's four: passed over.
+        // The row before's four (some of its tiles') are entered first: most are this row's four too, so the fourths
+        // rise at once and the rest are mostly passed over. The order changes no tile's four (equals go by number).
+        const bool ranked = most > 8u;
+        if (ranked) {
+            std::fill(best_strength_.begin(), best_strength_.end(), -1.0f);
+            std::fill(best_emitter_.begin(), best_emitter_.end(), 0xFFFFFFFFu);
+            const float slope_y = (static_cast<float>(y) * kRtEmitterTile + 0.5f * kRtEmitterTile) * ray[2] + ray[3];
+            float row_least = -1.0f;  // the least fourth strongest of the row, or under it
+            for (unsigned pass = 0; pass < 2u; ++pass) {
+                if (pass == 1u) {
+                    // The row's least fourth now: past it nothing enters.
+                    float least = 3.4e38f;
+                    for (std::uint32_t x = 0; x < across_; ++x) {
+                        least = std::min(least, best.s3[x]);
+                    }
+                    row_least = std::max(row_least, least);
+                }
+                for (const std::uint32_t n : order_) {
+                    if (((seed_[n / 64u] >> (n % 64u)) & 1u) != (pass == 0u ? 1u : 0u)) {
+                        continue;  // the row before's four in the first pass, the others in the second
+                    }
+                    if (peak_[n] < row_least) {
+                        continue;
+                    }
+                    const TileBox& box = boxes_[n];
+                    if (y < box.y0 || y > box.y1) {
+                        continue;
+                    }
+                    const RtStrengthTerms& t = terms_[n];
+                    const float dy = t.cy - slope_y * t.depth;
+                    const float dyy = dy * dy;
+                    if (t.luminance_r2 < ((least_dx2_[n] + dyy) + t.r2) * row_least * kRankMargin) {
+                        continue;  // its most here is under row_least, past rounding (kRankMargin), with no division
+                    }
+                    const float least = enter_row(slope_x_.data(), box.x0, box.x1, t, dyy, n, best);
+                    if (box.x0 == 0u && box.x1 == across_ - 1u) {
+                        row_least = std::max(row_least, least);
+                    }
+                }
+            }
+        }
+        // This row's four, every fourth tile's, for the next row to enter first.
+        std::fill(std::begin(seed_), std::end(seed_), std::uint64_t{0});
+        if (ranked) {
+            for (std::uint32_t x = 0; x < across_; x += 4u) {
+                for (const std::uint32_t e : {best.n0[x], best.n1[x], best.n2[x], best.n3[x]}) {
+                    if (e < count) {
+                        seed_[e / 64u] |= std::uint64_t{1} << (e % 64u);
+                    }
+                }
+            }
+        }
+        std::uint32_t opened = 0u, closed = 0u;
+        bool run_changed = true;
+        std::uint32_t last_chosen[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+        const std::uint32_t* last_list = nullptr;
+        for (std::uint32_t x = 0; x < across_; ++x) {
+            if (!partial_.empty()) {
+                // Out: those whose last tile was the one before. In: those whose first tile is this one.
+                for (const std::uint32_t end = x != 0u ? partial_close_[x - 1u] : 0u; closed < end; ++closed) {
+                    const std::uint32_t n = partial_end_[closed];
+                    run[n / 64u] &= ~(std::uint64_t{1} << (n % 64u));
+                    --run_size;
+                    run_changed = true;
+                }
+                for (const std::uint32_t end = partial_open_[x]; opened < end; ++opened) {
+                    const std::uint32_t n = partial_start_[opened];
+                    run[n / 64u] |= std::uint64_t{1} << (n % 64u);
+                    ++run_size;
+                    run_changed = true;
+                }
+            }
+            row_tiles[x * 2u + 1u] = run_size;
+            if (!ranked || run_size <= 8u) {
+                row_tiles[x * 2u] = written;
+                written = static_cast<std::uint32_t>(list_from_bits(run, words, out + written) - out);
+                last_list = nullptr;
+                continue;
+            }
+            // Past eight: the four strongest first, then the run without them, in its order. The same run and the same
+            // four in the same order as the tile before: its list, read where it is (the lights pass only reads a
+            // tile's first and count).
+            std::uint32_t chosen[4] = {best.n0[x], best.n1[x], best.n2[x], best.n3[x]};
+            if (!run_changed && last_list != nullptr && last_list[0] == chosen[0] && last_list[1] == chosen[1] &&
+                last_list[2] == chosen[2] && last_list[3] == chosen[3]) {
+                row_tiles[x * 2u] = static_cast<std::uint32_t>(last_list - out);
+                continue;
+            }
+            // Else the tile above's: the same run (the same emitters by the same tiles), and the same four.
+            if (same_as_above && above_ranked) {
+                const std::uint32_t* const above = out + above_tiles[x * 2u];
+                if (above[0] == chosen[0] && above[1] == chosen[1] && above[2] == chosen[2] && above[3] == chosen[3]) {
+                    row_tiles[x * 2u] = above_tiles[x * 2u];
+                    last_list = above;
+                    std::sort(chosen, chosen + 4);
+                    std::copy(chosen, chosen + 4, last_chosen);
+                    run_changed = false;
+                    continue;
+                }
+            }
+            row_tiles[x * 2u] = written;
+            std::uint32_t* const list = out + written;
+            written += run_size;
+            list[0] = chosen[0];
+            list[1] = chosen[1];
+            list[2] = chosen[2];
+            list[3] = chosen[3];
+            // The four by number (a sorting network), to compare with the tile before's.
+            const auto order = [&](unsigned a, unsigned b) {
+                const std::uint32_t low = std::min(chosen[a], chosen[b]), high = std::max(chosen[a], chosen[b]);
+                chosen[a] = low;
+                chosen[b] = high;
+            };
+            order(0u, 1u);
+            order(2u, 3u);
+            order(0u, 2u);
+            order(1u, 3u);
+            order(1u, 2u);
+            if (!run_changed && last_list != nullptr && std::equal(chosen, chosen + 4, last_chosen)) {
+                // The same run and the same four as the tile before, in another order: the same rest.
+                std::copy(last_list + 4, last_list + run_size, list + 4);
+            } else {
+                std::uint64_t rest[kRtMostEmitters / 64u];
+                std::copy(run, run + words, rest);
+                for (const std::uint32_t n : chosen) {
+                    rest[n / 64u] &= ~(std::uint64_t{1} << (n % 64u));
+                }
+                list_from_bits(rest, words, list + 4);
+            }
+            std::copy(chosen, chosen + 4, last_chosen);
+            last_list = list;
+            run_changed = false;
+        }
+        above_ranked = ranked;
+    }
+    entry_count_ = written;  // less than the counts summed where tiles share a list
 }
 
 void RtEmitterList::link(bool history) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The crash watcher (crash_watch.h).
 #include "crash_watch.h"
+#include "galaxy/crash_report.h"
 #include "galaxy/windows_later.h"
 
 #if defined(_WIN32)
@@ -31,9 +32,9 @@ struct Block {
     LONG64 log_zero;   // the game's log clock's zero, steady_clock nanoseconds (one clock for every process)
     LONG request;      // the request's number (1, 2, ...), set by the game before it asks
     LONG answered;     // the number of the request the watcher answered last, set after its answer
-    wchar_t path[1024];
+    wchar_t path[galaxy::crash::kCrashPathChars];
 };
-constexpr DWORD kVersion = 4u;
+constexpr DWORD kVersion = 5u;
 
 // The game's side.
 HANDLE g_process = nullptr;  // the watcher
@@ -41,22 +42,18 @@ HANDLE g_ask = nullptr;
 HANDLE g_done = nullptr;
 HANDLE g_ready = nullptr;  // set once the watcher has the game's process open
 Block* g_block = nullptr;
-wchar_t g_folder[1024];  // where dumps go, kept from the start (no heap at the crash)
+wchar_t g_folder[galaxy::crash::kCrashPathChars];  // where dumps go, kept from the start (no heap at the crash)
 // One request at a time: the block and the two events are one request's. A crash while the stall's dump is written
 // (or the reverse) waits for it, within its own wait.
 volatile LONG g_asking = 0;
 // The requests made (the last one's number). A request that gave up waiting is still the watcher's until it answers:
 // the next one waits for that answer before it writes the block, and takes as its own only an answer with its number.
 LONG g_requests = 0;
+// The dumps this process asked for: each file's name carries its count, so two in one millisecond are two files.
+LONG g_files = 0;
 
 void name_of(wchar_t* out, std::size_t size, const wchar_t* base, const wchar_t* what) {
     std::swprintf(out, size, L"%ls-%ls", base, what);
-}
-
-// Appends `text` at *at in out (size characters), always ending it.
-void append(wchar_t* out, std::size_t size, std::size_t* at, const wchar_t* text) noexcept {
-    for (; *text != 0 && *at + 1 < size; ++text) out[(*at)++] = *text;
-    out[*at] = 0;
 }
 
 // MiniDumpWriteDump given a process snapshot: it reads the snapshot (S_FALSE to IsProcessSnapshotCallback).
@@ -224,7 +221,13 @@ int run(int argc, char** argv) {
 void start(const std::filesystem::path& folder, std::chrono::steady_clock::time_point log_zero, const std::filesystem::path& hdr_list) {
     std::size_t at = 0;
     g_folder[0] = 0;
-    append(g_folder, sizeof(g_folder) / sizeof(g_folder[0]), &at, std::filesystem::absolute(folder).wstring().c_str());
+    // A folder too long for the request's path would name another file once cut: no watcher, and the game's own
+    // writer (which takes a path of any length) writes the dump.
+    if (!galaxy::crash::append_whole(g_folder, sizeof(g_folder) / sizeof(g_folder[0]), &at,
+                                     std::filesystem::absolute(folder).wstring().c_str())) {
+        g_folder[0] = 0;
+        return;
+    }
     // Objects named for this process and start (a restarted game is a new process, a new name).
     const DWORD pid = GetCurrentProcessId();
     char base_narrow[96];
@@ -316,29 +319,35 @@ static Result ask(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, wch
             return Result::kFailed;
         }
     }
-    // The file name is fixed width (the kind, a date, a time and a process id); the folder is any length.
+    // The kind, the date and time to the millisecond, the process and its count of dumps: two dumps of one second, or
+    // of one millisecond, are two files. The folder is any length up to the path's room; a path that would be cut is
+    // no dump (it would name another file).
     SYSTEMTIME now;
     GetLocalTime(&now);
-    wchar_t file[64];
-    std::swprintf(file, sizeof(file) / sizeof(file[0]), L"%.16ls-%04u%02u%02u-%02u%02u%02u-%lu.dmp", kind, now.wYear, now.wMonth,
-                  now.wDay, now.wHour, now.wMinute, now.wSecond, GetCurrentProcessId());
+    const galaxy::crash::DumpStamp stamp{now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds};
+    wchar_t file[96];
+    const unsigned count = static_cast<unsigned>(InterlockedIncrement(&g_files));
     const std::size_t room = sizeof(g_block->path) / sizeof(g_block->path[0]);
     std::size_t at = 0;
-    g_block->path[0] = 0;
-    append(g_block->path, room, &at, g_folder);
-    append(g_block->path, room, &at, L"\\");
-    append(g_block->path, room, &at, file);
+    wchar_t whole[galaxy::crash::kCrashPathChars];
+    if (!galaxy::crash::dump_file_name(file, sizeof(file) / sizeof(file[0]), kind, stamp, GetCurrentProcessId(), count, L".dmp") ||
+        !galaxy::crash::append_whole(whole, room, &at, g_folder) || !galaxy::crash::append_whole(whole, room, &at, L"\\") ||
+        !galaxy::crash::append_whole(whole, room, &at, file)) {
+        *error = ERROR_FILENAME_EXCED_RANGE;
+        return Result::kFailed;
+    }
+    std::size_t copied = 0;
+    if (size == 0 || !galaxy::crash::append_whole(path, size, &copied, whole)) {
+        *error = ERROR_INSUFFICIENT_BUFFER;  // the caller could not name the dump: none is written
+        return Result::kFailed;
+    }
+    std::memcpy(g_block->path, whole, (at + 1) * sizeof(wchar_t));
     g_block->thread = thread;
     g_block->pointers = reinterpret_cast<std::uintptr_t>(pointers);
     g_block->type = type;
     g_block->written = 0;
     g_block->error = 0;
     g_block->snapshot = ERROR_NOT_READY;
-    std::size_t copied = 0;
-    if (size != 0) {
-        path[0] = 0;
-        append(path, size, &copied, g_block->path);
-    }
     const LONG number = ++g_requests;
     InterlockedExchange(&g_block->request, number);
     SetEvent(g_ask);

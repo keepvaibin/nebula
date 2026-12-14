@@ -223,9 +223,34 @@ int main() {
                              std::memcmp(own, bytes.data(), bytes.size()) == 0 && from_file.read(0, 4, head) &&
                              std::memcmp(head, bytes.data(), 4) == 0,
                          "read ahead: every view and read gives the file's bytes");
+        // ST8: an address in a view of the store's file is known as one (an in-page error there is the drive's, not the
+        // game's); a copy of the bytes, the stack and the heap are not.
+        const std::vector<std::uint8_t> copied(bytes.begin(), bytes.end());
+#if defined(_WIN32)
+        passed &= expect(galaxy::assets::in_store_view(reinterpret_cast<std::uintptr_t>(again) + 7u) &&
+                             own != nullptr && galaxy::assets::in_store_view(reinterpret_cast<std::uintptr_t>(own)),
+                         "the read-only view and a private view are the store's");
+#else
+        passed &= expect(!galaxy::assets::in_store_view(reinterpret_cast<std::uintptr_t>(again)), "no views are known off Windows");
+#endif
+        passed &= expect(!galaxy::assets::in_store_view(reinterpret_cast<std::uintptr_t>(copied.data())) &&
+                             !galaxy::assets::in_store_view(reinterpret_cast<std::uintptr_t>(head)) &&
+                             !galaxy::assets::in_store_view(0u),
+                         "a copy, the stack and no address are not the store's");
         if (own != nullptr) {
             from_file.unmap_private(own, bytes.size());
         }
+        // ST7: a read the drive refuses once is tried again and gives the bytes; refused twice, it fails.
+        std::uint8_t tail[8] = {};
+        AssetStore::fail_next_reads(1u);
+        passed &= expect(from_file.read(bytes.size() - 8u, 8u, tail) && std::memcmp(tail, bytes.data() + bytes.size() - 8u, 8u) == 0,
+                         "a read refused once is tried again");
+        AssetStore::fail_next_reads(2u);
+        passed &= expect(!from_file.read(0, 4u, tail), "a read refused twice fails");
+        AssetStore::fail_next_reads(3u);
+        passed &= expect(!from_file.read(0, 4u, tail) && from_file.read(0, 4u, tail) && std::memcmp(tail, "NBST", 4) == 0,
+                         "two tries a read: a third refusal is the next read's first");
+        AssetStore::fail_next_reads(0u);
         // Residency (--diagnostics file-reads, N-1083): bytes just read are in memory, so none of their pages is cold;
         // a range outside the store, or no bytes, is 0 of 0; so is every range off Linux and Android.
         const AssetStore::Residency whole = from_file.residency(0, bytes.size());

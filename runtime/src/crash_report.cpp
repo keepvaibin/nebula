@@ -7,6 +7,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <iterator>
 
 namespace galaxy::crash {
@@ -158,6 +159,21 @@ Report classify(const Facts& facts) noexcept {
     const int text_len = static_cast<int>(std::min<std::size_t>(text.size(), 400u));
     const bool running = facts.kind != Facts::Kind::Startup || text.starts_with("renderer:");
 
+    // The game content's drive could not be read (an in-page error in its mapped view): not a fault of the game's.
+    if (facts.kind == Facts::Kind::Fault && facts.game_data_unreadable) {
+        set(r, "NEB-S08", "The game content could not be read",
+            "Check the drive the game content is on: it may have been disconnected, gone to sleep or be failing. Then start "
+            "Nebula again. If it happens again, open Nebula Setup and choose Repair.");
+        put(r.detail, sizeof(r.detail), "Windows could not read game.pak from its drive while the game was running.");
+        return r;
+    }
+    // The game made no picture for the stall watch's time: the dump holds every thread's stack.
+    if (facts.kind == Facts::Kind::Hang) {
+        set(r, "NEB-N05", "Nebula stopped responding",
+            "Start Nebula again. If it happens again at the same place, report it with the report files.");
+        put(r.detail, sizeof(r.detail), "%.*s", text_len, text.data());
+        return r;
+    }
     // A thread loading a texture pack image or decoding an HD movie: that file.
     if (running && facts.activity == Activity::TexturePack) {
         set(r, "NEB-T01", "A texture pack image stopped Nebula",
@@ -274,6 +290,11 @@ Report classify(const Facts& facts) noexcept {
         } else if (has(text, "too short for a game partition") || has(text, "points past the partition") ||
                    has(text, "runs past the partition")) {
             set(r, "NEB-S02", "The game content is damaged", "Run Nebula Setup again to rebuild it from your disc image.");
+        } else if (has(text, "the window did not open")) {
+            // The renderer's start names it (window_owner.h WindowNotOpened): before NEB-S04, which its line also begins.
+            set(r, "NEB-S07", "The game window did not open",
+                "Update the graphics driver, close programs that draw over games (overlays, screen recorders), then start "
+                "Nebula again.");
         } else if (text.starts_with("the renderer did not start")) {
             set(r, "NEB-S04", "The graphics card could not start the game",
                 "Update the graphics driver. On a computer with two graphics cards, choose the other one in "
@@ -288,6 +309,7 @@ Report classify(const Facts& facts) noexcept {
         }
         break;
     case Facts::Kind::GameFatal:
+    case Facts::Kind::Hang:
         break;
     }
     put(r.detail, sizeof(r.detail), "%.*s", text_len, text.data());
@@ -325,6 +347,45 @@ std::string translated_report(std::string_view report, std::string_view language
         if (end < std::string_view::npos && !report.empty()) out += '\n';
     }
     return out;
+}
+
+bool utf8_of_wide(const wchar_t* text, char* out, std::size_t size) noexcept {
+    if (size == 0u) return false;
+    std::size_t at = 0u;
+    while (*text != L'\0') {
+        std::uint32_t code = static_cast<std::uint32_t>(*text++);
+        if constexpr (sizeof(wchar_t) == 2u) {
+            if (code >= 0xD800u && code < 0xDC00u && static_cast<std::uint32_t>(*text) >= 0xDC00u &&
+                static_cast<std::uint32_t>(*text) < 0xE000u) {
+                code = 0x10000u + ((code - 0xD800u) << 10u) + (static_cast<std::uint32_t>(*text++) - 0xDC00u);
+            }
+        }
+        if ((code >= 0xD800u && code < 0xE000u) || code > 0x10FFFFu) code = 0xFFFDu;
+        char bytes[4];
+        std::size_t count = 0u;
+        if (code < 0x80u) {
+            bytes[count++] = static_cast<char>(code);
+        } else if (code < 0x800u) {
+            bytes[count++] = static_cast<char>(0xC0u | (code >> 6u));
+            bytes[count++] = static_cast<char>(0x80u | (code & 0x3Fu));
+        } else if (code < 0x10000u) {
+            bytes[count++] = static_cast<char>(0xE0u | (code >> 12u));
+            bytes[count++] = static_cast<char>(0x80u | ((code >> 6u) & 0x3Fu));
+            bytes[count++] = static_cast<char>(0x80u | (code & 0x3Fu));
+        } else {
+            bytes[count++] = static_cast<char>(0xF0u | (code >> 18u));
+            bytes[count++] = static_cast<char>(0x80u | ((code >> 12u) & 0x3Fu));
+            bytes[count++] = static_cast<char>(0x80u | ((code >> 6u) & 0x3Fu));
+            bytes[count++] = static_cast<char>(0x80u | (code & 0x3Fu));
+        }
+        if (at + count >= size) {
+            out[at] = '\0';
+            return false;
+        }
+        for (std::size_t i = 0; i < count; ++i) out[at++] = bytes[i];
+    }
+    out[at] = '\0';
+    return true;
 }
 
 std::size_t format_report(const Report& report, std::string_view technical, char* out, std::size_t size) noexcept {

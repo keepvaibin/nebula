@@ -14,6 +14,14 @@ When Nebula stops, it shows an error code and saves a report in `%LOCALAPPDATA%\
 
 When you report a problem, attach both files.
 
+Each file's name has the date and time to the millisecond, the process number and a count, so two reports never replace each other.
+
+### What a dump holds
+
+A `.dmp` file holds what the developers need to see where Nebula stopped: every thread's stack, the memory those stacks point at, and the list of loaded program files. It does not hold the folders those program files are in, because those folders can contain your Windows user name.
+
+When the crash happened in a graphics driver or another program's code, not in Nebula's, the cause is often in that program's own memory. Nebula leaves that memory out of the dump unless you ask for it, because it can hold anything the session held. To ask for it, create an empty file named `full-dumps.txt` in the crash folder. Dumps are then larger, and can hold personal data from that session. Delete the file to go back to the smaller dumps.
+
 ## Game errors
 
 | Code | Meaning | What to do |
@@ -50,6 +58,7 @@ Texture packs and movies change no game code. A crash in the game with only thes
 | NEB-N02 | Nebula stopped on an unexpected error. The report quotes it. | Start again. If it happens again, report it. |
 | NEB-N03 | Nebula stopped itself (abort). | Start again. If it happens again, report it. |
 | NEB-N04 | Nebula stopped on an internal error while starting. | Start again. If it happens again, report it. |
+| NEB-N05 | Nebula stopped responding: the game showed no new picture for 10 seconds while its window was in sight. Nebula saves a `nebula-hang` dump and a report, and asks whether to start again. A minimised window, a computer that was asleep and a debugger do not count. | Choose **Yes** to start again; your progress up to the last save is kept. If it happens again at the same place, report it with the report files. |
 
 ## Start-up errors
 
@@ -61,6 +70,8 @@ Texture packs and movies change no game code. A crash in the game with only thes
 | NEB-S04 | The graphics card could not start the game. | Update the graphics driver. If your computer has two graphics cards, choose the other one in **Settings** > **SYSTEM** > **GRAPHICS CARD**. |
 | NEB-S05 | Nebula could not read its settings file. | Rename `config.ini` in Nebula's settings folder, then start Nebula to use the default settings. |
 | NEB-S06 | Nebula was started with arguments it does not know. | Start Nebula from its shortcut or app menu entry. |
+| NEB-S07 | The game window did not open within 10 seconds. Something held Windows' window creation, often an overlay, a screen recorder or a graphics driver. | Update the graphics driver, close overlays and screen recorders, then start Nebula again. |
+| NEB-S08 | Windows could not read the game content, `game.pak`, from its drive while the game was running. The drive may have been disconnected, gone to sleep or be failing. Before this error, Nebula tries each failed read a second time. | Check the drive that holds the game content, then start Nebula again. If it happens again, open Nebula Setup and choose **Repair**, or move the game content to another drive. |
 
 ## Further reading
 
