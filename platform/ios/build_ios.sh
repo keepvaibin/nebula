@@ -25,7 +25,8 @@
 #            only the plain game module, no .luma type or nebula: link in the Info.plist and no usage text.
 #   -R       the tracer's SPIR-V at its Metal places (build_macos.sh -R's folder): the app's tracer MSL, made with the Mac
 #            build's SPIRV-Cross (spirv_cross in the host tools) and checked by Apple's compiler for this platform. The
-#            tracer starts on an iPhone or iPad that can trace (iOS 17, an Apple GPU with ray tracing).
+#            tracer starts on an iPhone or iPad that can trace (iOS 17, an Apple GPU with ray tracing). Its pbr folder,
+#            where there is one, gives the enhanced picture's programs the same way.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -68,6 +69,9 @@ if [ -n "$rt_spirv" ]; then
     [ -f "$rt_spirv/bound.tsv" ] || { echo "build_ios.sh: -R $rt_spirv has no bound.tsv (a whole translate_rt_shaders_msl.py bound run makes it)" >&2; exit 2; }
     [ -x "$host_tools/spirv_cross" ] || { echo "build_ios.sh: $host_tools has no spirv_cross: a build_macos.sh build makes it" >&2; exit 2; }
     rt_option="-DGALAXY_RT_SPIRV_FOR_METAL=$(cd "$rt_spirv" && pwd)"
+    if [ -f "$rt_spirv/pbr/pbr_bound.tsv" ]; then
+        rt_option="$rt_option -DGALAXY_PBR_SPIRV_FOR_METAL=$(cd "$rt_spirv/pbr" && pwd)"
+    fi
 fi
 case "$sdk_name" in
 iphoneos) platform=ios; plist_platform=iPhoneOS ;;
