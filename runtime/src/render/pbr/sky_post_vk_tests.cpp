@@ -3,7 +3,9 @@
 // looks from the same pixels say of it (gpu_scene.h). On a device in software where there is one, else on the integrated
 // graphics, else on the graphics card; a computer with none of them runs nothing. The validation layer is on where the
 // loader finds it (VK_ADD_LAYER_PATH).
+#if !defined(GALAXY_PBR_SEAT)  // the renderer's library holds it
 #define VOLK_IMPLEMENTATION
+#endif
 #include <volk.h>
 
 #include "gpu_scene.h"
@@ -11,6 +13,11 @@
 
 #include "galaxy/render/pbr/pbr_shaders.h"
 #include "galaxy/render/pbr/sky_post_vk.h"
+#if defined(GALAXY_PBR_SEAT)
+#include "galaxy/render/gpu_upload_ring.h"
+#include "galaxy/render/pbr/sky_post_seat_vk.h"
+#include "galaxy/render/vk/vk_context.h"
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -30,10 +37,74 @@ void must(VkResult r, const char* what) {
     }
 }
 
+#if defined(GALAXY_PBR_SEAT)
+using galaxy::render::vk::Context;
+
+// The walker through the renderer's own ring, allocator and deferred releases (sky_post_seat_vk.h), as the game has it. The
+// device is the one the renderer's context makes.
+class Walker {
+public:
+    bool start(VkDevice, const ShaderWords& shaders, VkDescriptorSetLayout textures, VkPipelineCache cache, std::string& why) {
+        uploads_.initialize(Context::get().device(), "sky and post test", std::size_t{64} << 10, kFrames, 0, true);
+        seat_.emplace(SkyPostSeatVk::Renderer{[this](VkDescriptorSetLayout layout) { return host_->set(layout); }, &uploads_});
+        return seat_->start(shaders, textures, cache, why);
+    }
+    // `room`: the buffer the scene's tables lie in, by its address.
+    void tables(VkBuffer room, std::uint64_t address) { room_ = room, address_ = address; }
+    bool begin(const GpuPlan& plan, VkHost& host, std::string& why) {
+        host_ = &host;
+        uploads_.begin_frame(++frame_ % kFrames);
+        const VkHost::Scene from = host.scene();
+        const auto at = [&](const VkDescriptorBufferInfo& b) { return b.buffer == room_ ? galaxy::render::rt::BufferView{address_ + b.offset, b.range} : galaxy::render::rt::BufferView{}; };
+        scene_ = {};
+        scene_.tables.constants = at(from.frame);
+        scene_.tables.buffers[0] = at(from.items);
+        for (std::size_t n = 0; n < from.meshes.size(); ++n) {
+            scene_.tables.mesh[n] = at(from.meshes[n]);
+        }
+        scene_.casters = host.casters();
+        for (const GpuImage i : {GpuImage::Depth, GpuImage::Visibility, GpuImage::Motion, GpuImage::Interface, GpuImage::Upscaled, GpuImage::Output}) {
+            const VkHost::Image theirs = host.image(i);
+            scene_.image(i) = {theirs.view, static_cast<std::uint32_t>(theirs.layout)};
+        }
+        return seat_->begin(plan, scene_, from.textures, why);
+    }
+    bool next(VkCommandBuffer commands, VkHost&, const GpuPass*& step, std::string& why) { return seat_->next(commands, step, why); }
+    VkImage image(GpuImage image) const { return seat_->made(image); }
+    void forget(VkHost& host) { host_ = &host, seat_->forget(); }
+    void stop(VkHost&) { seat_->stop(), uploads_.reset(); }
+
+private:
+    static constexpr unsigned kFrames = 2;
+    VkHost* host_ = nullptr;
+    unsigned frame_ = 0;
+    VkBuffer room_ = VK_NULL_HANDLE;
+    std::uint64_t address_ = 0;
+    galaxy::render::UploadRing uploads_;
+    std::optional<SkyPostSeatVk> seat_;
+    SkyPostScene scene_;
+};
+#else
+using Walker = SkyPostVk;
+#endif
+
 class TestHost final : public VkHost {
 public:
     // False: there is no Vulkan device that has what the passes need.
-    bool start(std::string_view wanted) {
+    bool start([[maybe_unused]] std::string_view wanted) {
+#if defined(GALAXY_PBR_SEAT)
+        Context& context = Context::get();
+        if (!context.initialize("", true, {})) {
+            return false;
+        }
+        instance_ = context.instance(), device_ = context.device(), queue_ = context.queue(), family_ = context.queue_family();
+        checks_ = vkCreateDebugUtilsMessengerEXT != nullptr;
+        listen();
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(context.physical_device(), &p);
+        vkGetPhysicalDeviceMemoryProperties(context.physical_device(), &memory_);
+        name_ = p.deviceName;
+#else
         if (volkInitialize() != VK_SUCCESS) {
             return false;
         }
@@ -55,6 +126,15 @@ public:
             return false;
         }
         volkLoadInstance(instance_);
+        listen();
+        if (!choose(wanted)) {
+            return false;
+        }
+        vkGetDeviceQueue(device_, family_, 0, &queue_);
+#endif
+        return made();
+    }
+    void listen() {
         if (checks_) {
             VkDebugUtilsMessengerCreateInfoEXT m{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
             m.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
@@ -66,10 +146,8 @@ public:
             m.pUserData = this;
             must(vkCreateDebugUtilsMessengerEXT(instance_, &m, nullptr, &messenger_), "the checks' messages");
         }
-        if (!choose(wanted)) {
-            return false;
-        }
-        vkGetDeviceQueue(device_, family_, 0, &queue_);
+    }
+    bool made() {
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = family_;
         must(vkCreateCommandPool(device_, &pi, nullptr, &pool_), "a command pool");
@@ -105,7 +183,13 @@ public:
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = kRoom;
         bi.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+#if defined(GALAXY_PBR_SEAT)
+        tables_memory_ = Context::get().create_buffer(bi.size, bi.usage, "scene tables");
+        room_.buffer = tables_memory_->buffer, room_.at = tables_memory_->mapped;
+        walker_.tables(tables_memory_->buffer, tables_memory_->address);
+#else
         room_ = mapped(bi, false);
+#endif
 
         own(GpuImage::Depth, VK_FORMAT_R32_SFLOAT);
         own(GpuImage::Visibility, VK_FORMAT_R32G32_UINT);
@@ -114,6 +198,7 @@ public:
         own(GpuImage::Upscaled, VK_FORMAT_R16G16B16A16_SFLOAT);
         own(GpuImage::Output, VK_FORMAT_R8G8B8A8_UNORM);
         own(GpuImage::None, VK_FORMAT_R8G8B8A8_UNORM);   // the scene's texture
+        new_.clear();
 
         std::string why;
         if (!walker_.start(device_, pbr_shader_spirv, textures_, VK_NULL_HANDLE, why)) {
@@ -163,6 +248,7 @@ public:
 
         std::string why;
         bool walked = walker_.begin(p, *this, why);
+        stain();
         const GpuPass* now = nullptr;
         while (walked && (walked = walker_.next(commands_, *this, now, why)) && now != nullptr) {
             step(*now);
@@ -172,12 +258,18 @@ public:
         const VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
         vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0, nullptr);
         must(vkEndCommandBuffer(commands_), "the list is sound");
+#if defined(GALAXY_PBR_SEAT)
+        Context& context = Context::get();
+        must(context.wait(context.submit_frame({&commands_, 1})) ? VK_SUCCESS : VK_TIMEOUT, "the list is done");
+        context.collect();
+#else
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &commands_;
         must(vkQueueSubmit(queue_, 1, &si, fence_), "the list is taken");
         must(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "the list is done");
         must(vkResetFences(device_, 1, &fence_), "a fence");
+#endif
         times();
         if (light_.bytes != nullptr) {
             out.light.width = GpuScene::width, out.light.height = GpuScene::height;
@@ -210,7 +302,28 @@ public:
     void stop() {
         walker_.stop(*this);
         forget();
-        expect(said_.empty(), "the passes stop with nothing said: " + (said_.empty() ? std::string() : said_.front()));
+        for (const Gone& g : kept_) {
+            destroy(g);
+        }
+        vkDestroyCommandPool(device_, pool_, nullptr);
+        vkDestroyFence(device_, fence_, nullptr);
+        vkDestroyQueryPool(device_, queries_, nullptr);
+        vkDestroyDescriptorPool(device_, sets_, nullptr);
+        vkDestroyDescriptorSetLayout(device_, textures_, nullptr);
+#if !defined(GALAXY_PBR_SEAT)
+        // The layer names what the passes left behind.
+        vkDestroyDevice(device_, nullptr);
+#endif
+        expect(said_.empty(), "the passes stop with nothing said and nothing left: " + (said_.empty() ? std::string() : said_.front()));
+        if (messenger_ != VK_NULL_HANDLE) {
+            vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
+        }
+#if defined(GALAXY_PBR_SEAT)
+        tables_memory_.reset();
+        Context::get().shutdown();
+#else
+        vkDestroyInstance(instance_, nullptr);
+#endif
     }
 
     // ---- What the walker asks for.
@@ -240,6 +353,7 @@ public:
         vkGetImageMemoryRequirements(device_, image, &need);
         const VkDeviceMemory m = room_of(need, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         memory = reinterpret_cast<void*>(m);
+        new_.push_back({m, need.size, image, info});
         return m != VK_NULL_HANDLE && vkBindImageMemory(device_, image, m, 0) == VK_SUCCESS;
     }
     bool make(const VkBufferCreateInfo& info, const char*, VkBuffer& buffer, void*& memory) override {
@@ -250,6 +364,7 @@ public:
         vkGetBufferMemoryRequirements(device_, buffer, &need);
         const VkDeviceMemory m = room_of(need, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         memory = reinterpret_cast<void*>(m);
+        new_.push_back({m, need.size, {}, {}});
         return m != VK_NULL_HANDLE && vkBindBufferMemory(device_, buffer, m, 0) == VK_SUCCESS;
     }
     void release(Gone gone) override { gone_.push_back(std::move(gone)); }
@@ -314,6 +429,7 @@ public:
 private:
     static constexpr std::size_t kRoom = std::size_t{512} << 20;
     static constexpr std::uint32_t kMarks = 1024;
+    static constexpr std::uint32_t kNoNumber = 0x7FC07FC0;  // as one number of 32 bits and as two of 16
     struct Mapped {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -322,6 +438,12 @@ private:
     struct Back {
         const std::byte* bytes = nullptr;
         std::size_t count = 0;
+    };
+    struct New {
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        VkImage image = VK_NULL_HANDLE;  // none: a buffer
+        VkImageCreateInfo info{};
     };
     struct Mine {
         VkImage image = VK_NULL_HANDLE;
@@ -412,6 +534,7 @@ private:
         out.memory = room_of(need, seen | (read ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_HOST_CACHED_BIT} : 0u));
         must(vkBindBufferMemory(device_, out.buffer, out.memory, 0), "a buffer's memory");
         must(vkMapMemory(device_, out.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&out.at)), "a buffer's memory");
+        kept_.push_back({{}, {}, VK_NULL_HANDLE, out.buffer, reinterpret_cast<void*>(out.memory)});
         return out;
     }
     void own(GpuImage image, VkFormat format) {
@@ -431,6 +554,7 @@ private:
         v.format = format;
         v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         must(vkCreateImageView(device_, &v, nullptr, &m.view), "a view");
+        kept_.push_back({{}, {m.view}, m.image, VK_NULL_HANDLE, memory});
     }
     void destroy(const Gone& g) {
         for (const VkFramebuffer f : g.framebuffers) {
@@ -442,6 +566,59 @@ private:
         vkDestroyImage(device_, g.image, nullptr);
         vkDestroyBuffer(device_, g.buffer, nullptr);
         vkFreeMemory(device_, reinterpret_cast<VkDeviceMemory>(g.memory), nullptr);
+    }
+    // What was just made holds what was there before, as a renderer's memory does (a driver gives a program zeros the first
+    // time): here what is no number, which no share of nought takes out again, so that a place read before it is written
+    // shows in the picture.
+    void stain() {
+        for (const New& n : new_) {
+            if (n.image != VK_NULL_HANDLE) {
+                // A map has no such use of its own: another image over the same memory has.
+                VkImage over = n.image;
+                const bool map = (n.info.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+                if (map) {
+                    VkImageCreateInfo i = n.info;
+                    i.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                    Gone g;
+                    must(vkCreateImage(device_, &i, nullptr, &g.image), "an image over new memory");
+                    VkMemoryRequirements need;
+                    vkGetImageMemoryRequirements(device_, g.image, &need);
+                    gone_.push_back(g);
+                    if (need.size > n.bytes) {
+                        continue;
+                    }
+                    must(vkBindImageMemory(device_, g.image, n.memory, 0), "an image over new memory");
+                    over = g.image;
+                }
+                const VkImageSubresourceRange all{static_cast<VkImageAspectFlags>(map ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, n.info.mipLevels, 0, n.info.arrayLayers};
+                const VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                                             VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, over, all};
+                vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+                if (map) {
+                    const VkClearDepthStencilValue near_{0.1f, 0};
+                    vkCmdClearDepthStencilImage(commands_, over, VK_IMAGE_LAYOUT_GENERAL, &near_, 1, &all);
+                } else {
+                    VkClearColorValue none;
+                    std::fill(std::begin(none.uint32), std::end(none.uint32), kNoNumber);
+                    vkCmdClearColorImage(commands_, over, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &all);
+                }
+                continue;
+            }
+            VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            b.size = n.bytes;
+            b.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            Gone over;
+            must(vkCreateBuffer(device_, &b, nullptr, &over.buffer), "a buffer over new memory");
+            VkMemoryRequirements need;
+            vkGetBufferMemoryRequirements(device_, over.buffer, &need);
+            must(vkBindBufferMemory(device_, over.buffer, n.memory, 0), "a buffer over new memory");
+            vkCmdFillBuffer(commands_, over.buffer, 0, VK_WHOLE_SIZE, kNoNumber);
+            gone_.push_back(over);
+        }
+        if (!new_.empty()) {
+            all_before();
+        }
+        new_.clear();
     }
     VkDescriptorBufferInfo put(const void* from, std::size_t bytes) {
         const Room r = upload(bytes, 256);
@@ -456,6 +633,7 @@ private:
             b.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             void* memory = nullptr;
             expect(make(b, "", load_, memory), "room for the load");
+            kept_.push_back({{}, {}, VK_NULL_HANDLE, load_, memory});
         }
         for (std::uint32_t n = 0; n < 40; ++n) {
             vkCmdFillBuffer(commands_, load_, 0, VK_WHOLE_SIZE, n);
@@ -539,7 +717,12 @@ private:
     std::map<GpuImage, Mine> images_;
     bool fresh_ = true, filled_ = false;
     std::vector<Gone> gone_;
-    SkyPostVk walker_;
+    std::vector<New> new_;   // since the last list
+    std::vector<Gone> kept_;  // to the end
+#if defined(GALAXY_PBR_SEAT)
+    std::shared_ptr<galaxy::render::vk::Buffer> tables_memory_;
+#endif
+    Walker walker_;
 
     const GpuPlan* plan_ = nullptr;
     const GpuScene::Picture* picture_ = nullptr;
@@ -603,14 +786,14 @@ int the_times(int argc, char** argv) {
 
 }  // namespace
 
-// The folder of the importer's golden files, and another for the pictures.
+// The folder of the importer's golden files, another for the pictures (or ""), and a part of the device's name.
 int main(int argc, char** argv) {
     if (argc >= 7 && std::string_view(argv[1]) == "times") {
         return the_times(argc, argv);
     }
     GpuScene::folder = argc > 1 ? argv[1] : ".";
     TestHost host;
-    if (!host.start("")) {
+    if (!host.start(argc > 3 ? argv[3] : "")) {
         std::printf("NOT RUN: no Vulkan 1.2 device here has what the passes need\n");
         return 0;
     }

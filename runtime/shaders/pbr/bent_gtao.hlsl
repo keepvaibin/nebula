@@ -68,8 +68,9 @@ void settle(uint3 id : SV_DispatchThreadID) {
             const float2 was = (float2(id.xy) + 0.5f) - motion_.Load(int3(full, 0)) * 0.5f;
             const int2 was_at = int2(floor(was));
             const bool there = all(was_at >= int2(0, 0)) && all(was_at <= last) && (frame_.flags & kPbrHistory) != 0u;
-            const float4 b = before_.Load(int3(clamp(was_at, int2(0, 0), last), 0));
-            const float held = there && b.w > 0.0f ? saturate(1.0f - abs(b.w / away - 1.0f) * 20.0f) : 0.0f;
+            // Where there is none it is not looked at: what was just made may hold no number, and no share of that is nought.
+            const float4 b = there ? before_.Load(int3(was_at, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+            const float held = b.w > 0.0f ? saturate(1.0f - abs(b.w / away - 1.0f) * 20.0f) : 0.0f;
             seen = pbr_occlusion_kept(seen, least, most, b.z, held);
             bent = normalize(lerp(bent, pbr_unocta(b.xy), kPbrAoHeld * held) + n * 1e-3f);
             o = float4(pbr_octa(bent), seen, min(away, 65000.0f));
