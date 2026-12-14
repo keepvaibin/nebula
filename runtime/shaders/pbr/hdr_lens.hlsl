@@ -38,7 +38,7 @@ void field(uint3 id : SV_DispatchThreadID) {
         const float2 uv = uv_of(id.xy);
         const float z = away_at(uv);
         const float4 c = picture_.Load(int3(id.xy, 0));
-        out_[id.xy] = float4(lens_field(frame_, lens_, max(c.rgb, float3(0.0f, 0.0f, 0.0f)), lens_place(frame_, uv, z), z), c.a);
+        out_[id.xy] = float4(lens_lit(frame_, lens_, max(c.rgb, float3(0.0f, 0.0f, 0.0f)), lens_place(frame_, uv, z), z), c.a);
     }
 }
 

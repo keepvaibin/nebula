@@ -34,6 +34,19 @@ static const uint kLensBoxBase = 3u;    // origin 1: 0 < y < 2r
 static const uint kLensCone = 4u;       // ClipAreaShapeCone, origin 0: 0 < y < h, the radius r y / h
 static const uint kLensConeDown = 5u;   // origin 1: the radius r (1 - y / h)
 
+// A beam of light (VolumeModelDrawer): a cone cut square at both ends along its own y. `rows` take the eye's space to its
+// own units; `size` x its radius at y 0, y at y = size.z, z its height, w the least of its model's scales; `light` rgb
+// what a face standing in it takes (linear, over white), w what the air across its mean width sends of it.
+static const uint kLensBeams = 4u;
+// The air across a beam's mean width sends the eye this share of the light a face in it takes: a beam seen across glows
+// as a lit haze, thinner than what it lights (VolumeModelDrawer's draws lit no air).
+static const float kLensBeamAir = 0.35f;
+struct LensBeam {
+    float4 rows[3];
+    float4 size;
+    float4 light;
+};
+
 // What a frame's lens is asked for. Every effect is off at zero.
 struct PostLens {
     float4 away;           // the depth target's value to the eye's distance: EnhancedView::depth (pbr_away's terms), set by SkyPostGpu
@@ -54,8 +67,10 @@ struct PostLens {
     float field_width;     // the glow's reach, in picture heights
     uint field_inside;     // 1: the shapes' insides are filled; 0: their outsides
     uint field_count;      // shapes; 0: no field
-    uint free0, free1;
+    uint beam_count;       // beams; 0: none
+    uint free1;
     LensShape shapes[kLensShapes];
+    LensBeam beams[kLensBeams];
 };
 
 // ---- Places.
@@ -164,6 +179,91 @@ inline float3 lens_frost(PostFrame f, PostLens l, float3 light, float2 uv) {
     const float grey = pbr_luminance(light);
     const float3 rime = float3(0.86f, 0.94f, 1.0f) * (grey * 1.15f + 0.04f * f.white_low / kPbrReferenceNits);
     return lerp(light, rime, share);
+}
+
+// ---- The beams: each one's air sends the eye its light along the chord of the pixel's ray through it, and a face standing
+// in it takes its light (the game's own glow on what its volume holds, now in linear light). The chord is exact: the ray
+// met with the cone's quadric and its two end planes in closed form. The cut cone is convex, so the ray is in it along
+// one piece at most.
+inline float3 lens_beam_own(LensBeam b, float3 p) {
+    const float4 q = float4(p.x, p.y, p.z, 1.0f);
+    return float3(dot(b.rows[0], q), dot(b.rows[1], q), dot(b.rows[2], q));
+}
+// The share of the eye's ray to `p` (0 the eye, 1 the place) inside the beam.
+inline float lens_beam_share(LensBeam b, float3 p) {
+    const float3 o = lens_beam_own(b, float3(0.0f, 0.0f, 0.0f));
+    const float3 d = lens_beam_own(b, p) - o;
+    const float h = max(b.size.z, 1e-6f);
+    float lo = 0.0f, hi = 1.0f;
+    if (abs(d.y) > 1e-12f) {
+        const float a0 = -o.y / d.y, a1 = (h - o.y) / d.y;
+        lo = max(lo, min(a0, a1));
+        hi = min(hi, max(a0, a1));
+    } else if (o.y < 0.0f || o.y > h) {
+        return 0.0f;
+    }
+    if (hi <= lo) {
+        return 0.0f;
+    }
+    // Inside where x^2 + z^2 <= (r0 + k y)^2 along the ray: qa t^2 + qb t + qc <= 0.
+    const float k = (b.size.y - b.size.x) / h;
+    const float r = b.size.x + k * o.y, dr = k * d.y;
+    const float qa = d.x * d.x + d.z * d.z - dr * dr;
+    const float qb = 2.0f * (o.x * d.x + o.z * d.z - r * dr);
+    const float qc = o.x * o.x + o.z * o.z - r * r;
+    const float scale = max(max(abs(qa), abs(qb)), abs(qc));
+    if (scale <= 0.0f) {
+        return hi - lo;
+    }
+    if (abs(qa) <= 1e-7f * scale) {
+        if (abs(qb) <= 1e-7f * scale) {
+            return qc <= 0.0f ? hi - lo : 0.0f;
+        }
+        const float t = -qc / qb;
+        return qb > 0.0f ? max(min(hi, t) - lo, 0.0f) : max(hi - max(lo, t), 0.0f);
+    }
+    const float disc = qb * qb - 4.0f * qa * qc;
+    if (disc < 0.0f) {
+        return qa > 0.0f ? 0.0f : hi - lo;
+    }
+    const float root = sqrt(disc);
+    const float q = -0.5f * (qb + (qb >= 0.0f ? root : -root));
+    const float t0 = abs(q) > 0.0f ? qc / q : 0.0f;
+    const float t1 = q / qa;
+    const float near_ = min(t0, t1), far_ = max(t0, t1);
+    if (qa > 0.0f) {
+        return max(min(hi, far_) - max(lo, near_), 0.0f);
+    }
+    return max(min(hi, near_) - lo, 0.0f) + max(hi - max(lo, far_), 0.0f);
+}
+// How far `p` stands outside the beam, in its own units (below 0 inside): the side's distance along the normal to it,
+// or the nearer end plane's beyond.
+inline float lens_beam_distance(LensBeam b, float3 p) {
+    const float3 s = lens_beam_own(b, p);
+    const float h = max(b.size.z, 1e-6f);
+    const float k = (b.size.y - b.size.x) / h;
+    const float side = (sqrt(s.x * s.x + s.z * s.z) - (b.size.x + k * s.y)) / sqrt(1.0f + k * k);
+    return max(side, max(-s.y, s.y - h));
+}
+// The beams' light over `light` at the place `p` (the eye's distance `z`), in the picture's units.
+inline float3 lens_beams(PostFrame f, PostLens l, float3 light, float3 p, float z) {
+    float3 added = float3(0.0f, 0.0f, 0.0f);
+    const float pixel = lens_pixel_units(f, z);
+    const float way = sqrt(dot(p, p));
+    for (uint n = 0u; n < l.beam_count && n < kLensBeams; ++n) {
+        const LensBeam b = l.beams[n];
+        const float least = max(b.size.w, 1e-6f);
+        const float face = saturate(0.5f - lens_beam_distance(b, p) * least / max(pixel, 1e-6f));
+        const float width = max((b.size.x + b.size.y) * least, 1e-3f);
+        const float air = lens_beam_share(b, p) * way / width;
+        added = added + float3(b.light.x, b.light.y, b.light.z) * (face + b.light.w * air);
+    }
+    return light + added * (f.white_low / kPbrReferenceNits);
+}
+// The field's glow and the beams' light at a place.
+inline float3 lens_lit(PostFrame f, PostLens l, float3 light, float3 p, float z) {
+    const float3 fielded = l.field_count > 0u ? lens_field(f, l, light, p, z) : light;
+    return l.beam_count > 0u ? lens_beams(f, l, fielded, p, z) : fielded;
 }
 
 // ---- The focus: the thin lens focused at focus_near takes a place at the eye's distance z to a circle of a radius in

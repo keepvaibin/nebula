@@ -182,4 +182,145 @@ namespace ScreenLens {
         rRecord.field_count++;
         return true;
     }
+
+    // ---- VolumeModelDrawer's beams.
+    // Its stencil volumes: the original look's always; the traced look's for a lamp's beam that shines down (the tracer
+    // traces it, its draws giving way: rt_glue.cpp rt_light_volumes), never for one that runs across.
+    inline bool beamStencil(u32 look, bool across) {
+        return look == 0u || (look == 2u && !across);
+    }
+
+    // A beam's shape in its model's units: from `origin` along the model's axis `axis` (0 x, 1 y, 2 z) by `sign`, `length`
+    // long; its radius `radiusFrom` at the origin's end and `radiusTo` at the far one.
+    struct BeamShape {
+        f32 origin[3];
+        u32 axis;
+        f32 sign;
+        f32 length;
+        f32 radiusFrom;
+        f32 radiusTo;
+    };
+    // Its axis the longest side of its model's bounds; its lamp's end the one nearer the model's origin (as
+    // rt_light_volumes takes it), at the middle of the other two sides. Radii none yet (beamRadii). False: bounds of nothing.
+    inline bool beamFrame(const f32* least, const f32* most, BeamShape& rOut) {
+        u32 axis = 0;
+        for (u32 c = 1; c < 3u; c++) {
+            axis = most[c] - least[c] > most[axis] - least[axis] ? c : axis;
+        }
+        const f32 length = most[axis] - least[axis];
+        if (!(length > 0.0f)) {
+            return false;
+        }
+        const f32 toMost = most[axis] < 0.0f ? -most[axis] : most[axis];
+        const f32 toLeast = least[axis] < 0.0f ? -least[axis] : least[axis];
+        const bool fromMost = toMost < toLeast;
+        for (u32 c = 0; c < 3u; c++) {
+            rOut.origin[c] = 0.5f * (least[c] + most[c]);
+        }
+        rOut.origin[axis] = fromMost ? most[axis] : least[axis];
+        rOut.axis = axis;
+        rOut.sign = fromMost ? -1.0f : 1.0f;
+        rOut.length = length;
+        rOut.radiusFrom = 0.0f;
+        rOut.radiusTo = 0.0f;
+        return true;
+    }
+    // Its radii from its vertices (`count` places, three floats each): the farthest from the axis of those at either end
+    // (within a hundredth of its length): a cut cone's or a cylinder's rims, a cone's apex none.
+    inline void beamRadii(const f32* pPositions, u32 count, BeamShape& rShape) {
+        const u32 a1 = (rShape.axis + 1u) % 3u, a2 = (rShape.axis + 2u) % 3u;
+        const f32 band = 0.01f * rShape.length;
+        for (u32 i = 0; i < count; i++) {
+            const f32* v = pPositions + 3u * i;
+            const f32 along = (v[rShape.axis] - rShape.origin[rShape.axis]) * rShape.sign;
+            const f32 x = v[a1] - rShape.origin[a1], z = v[a2] - rShape.origin[a2];
+            const f32 radial = __builtin_sqrtf(x * x + z * z);
+            if (along <= band) {
+                rShape.radiusFrom = radial > rShape.radiusFrom ? radial : rShape.radiusFrom;
+            }
+            if (along >= rShape.length - band) {
+                rShape.radiusTo = radial > rShape.radiusTo ? radial : rShape.radiusTo;
+            }
+        }
+    }
+    // A beam runs across where its way (the model's axis through its matrix `mtx`, model to world rows) falls less than
+    // 30 degrees under level by `up` (the player's up), as rt_light_volumes sorts them; with no up, it shines down.
+    inline bool beamAcross(const BeamShape& rShape, const f32 (*mtx)[4], const f32* up) {
+        f32 way[3];
+        f32 wayLength = 0.0f, upLength = 0.0f, rise = 0.0f;
+        for (u32 r = 0; r < 3u; r++) {
+            way[r] = mtx[r][rShape.axis] * rShape.sign;
+            wayLength += way[r] * way[r];
+            upLength += up[r] * up[r];
+            rise += way[r] * up[r];
+        }
+        if (!(wayLength > 0.0f) || !(upLength > 0.0f)) {
+            return false;
+        }
+        return -rise / __builtin_sqrtf(wayLength * upLength) < 0.5f;
+    }
+    // A beam into the record: `eyeToWorld` the camera's inverse view (rows, 3 x 4), `mtx` its model's matrix (rows, model to
+    // world), its colour (the game's bytes, the alpha as its glow takes it). The rows the record keeps take the eye's
+    // space to the beam's own units: the model's, turned so its y runs along the beam from the lamp's end. False: no
+    // room, or a matrix of no volume.
+    inline bool addBeam(NebulaScreenLens& rRecord, const f32 (*eyeToWorld)[4], const f32 (*mtx)[4], const BeamShape& rShape, u8 r, u8 g, u8 b, u8 a) {
+        if (rRecord.beam_count >= NEBULA_SCREEN_LENS_BEAMS) {
+            return false;
+        }
+        // The model's matrix inverted: the adjugate of its 3 x 3 over its determinant, the place taken back.
+        const f32 (*m)[4] = mtx;
+        const f32 det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                        m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if (!(det > 1e-12f || det < -1e-12f)) {
+            return false;
+        }
+        const f32 over = 1.0f / det;
+        f32 inv[3][4];
+        inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * over;
+        inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * over;
+        inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * over;
+        inv[1][0] = (m[1][2] * m[2][0] - m[1][0] * m[2][2]) * over;
+        inv[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * over;
+        inv[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * over;
+        inv[2][0] = (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * over;
+        inv[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * over;
+        inv[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * over;
+        for (u32 i = 0; i < 3u; i++) {
+            inv[i][3] = -(inv[i][0] * m[0][3] + inv[i][1] * m[1][3] + inv[i][2] * m[2][3]);
+        }
+        // The eye's space to the model's.
+        f32 toModel[3][4];
+        for (u32 i = 0; i < 3u; i++) {
+            for (u32 j = 0; j < 4u; j++) {
+                f32 v = 0.0f;
+                for (u32 k = 0; k < 3u; k++) {
+                    v += inv[i][k] * eyeToWorld[k][j];
+                }
+                toModel[i][j] = v + (j == 3u ? inv[i][3] : 0.0f);
+            }
+        }
+        // The model's to the beam's: x and z the other two axes from its origin, y along it.
+        const u32 a1 = (rShape.axis + 1u) % 3u, a2 = (rShape.axis + 2u) % 3u;
+        NebulaLensBeam& rBeam = rRecord.beams[rRecord.beam_count];
+        for (u32 j = 0; j < 4u; j++) {
+            rBeam.rows[0][j] = toModel[a1][j] - (j == 3u ? rShape.origin[a1] : 0.0f);
+            rBeam.rows[1][j] = (toModel[rShape.axis][j] - (j == 3u ? rShape.origin[rShape.axis] : 0.0f)) * rShape.sign;
+            rBeam.rows[2][j] = toModel[a2][j] - (j == 3u ? rShape.origin[a2] : 0.0f);
+        }
+        f32 least = 1e30f;
+        for (u32 c = 0; c < 3u; c++) {
+            const f32 s = __builtin_sqrtf(m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]);
+            least = s < least ? s : least;
+        }
+        rBeam.radius_from = rShape.radiusFrom;
+        rBeam.radius_to = rShape.radiusTo;
+        rBeam.height = rShape.length;
+        rBeam.least_scale = least;
+        rBeam.colour[0] = r / 255.0f;
+        rBeam.colour[1] = g / 255.0f;
+        rBeam.colour[2] = b / 255.0f;
+        rBeam.colour[3] = a / 255.0f;
+        rRecord.beam_count++;
+        return true;
+    }
 }  // namespace ScreenLens

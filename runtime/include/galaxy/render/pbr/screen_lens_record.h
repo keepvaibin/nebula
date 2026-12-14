@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #define NEBULA_SCREEN_LENS_SHAPES 8u
+#define NEBULA_SCREEN_LENS_BEAMS 4u
 
 enum {
     NEBULA_LENS_SHAPE_SPHERE = 1,    /* ClipAreaShapeSphere: |p| < radius */
@@ -27,6 +28,16 @@ typedef struct NebulaLensShape {
     float radius, height, least_scale;
     uint32_t kind; /* NEBULA_LENS_SHAPE_* */
 } NebulaLensShape;
+
+/* A beam of light (VolumeModelDrawer: a lamp's cone, an eye beamer's sweep): a cone cut square at both ends along its
+   own y, from radius `radius_from` at y 0 (the lamp's end) to `radius_to` at y `height`. `rows` take the eye's space to
+   the beam's own units (its model's, the scale kept: the chord along the eye's ray is measured in the eye's space);
+   `least_scale` the least of the model's three scales. `colour` the game's (sRGB 0 to 1) and its alpha, 0 to 1. */
+typedef struct NebulaLensBeam {
+    float rows[3][4];
+    float radius_from, radius_to, height, least_scale;
+    float colour[4];
+} NebulaLensBeam;
 
 typedef struct NebulaScreenLens {
     /* DepthOfFieldBlur: the eye's distances where the blur starts and where it is whole, its whole radius in picture
@@ -53,6 +64,10 @@ typedef struct NebulaScreenLens {
     uint32_t field_inside;
     uint32_t field_count;
     NebulaLensShape field_shapes[NEBULA_SCREEN_LENS_SHAPES];
+    /* VolumeModelDrawer: the beams the enhanced and traced pictures light in the air and on what stands in them, in
+       place of its stencil volumes. */
+    uint32_t beam_count;
+    NebulaLensBeam beams[NEBULA_SCREEN_LENS_BEAMS];
 } NebulaScreenLens;
 
 #endif

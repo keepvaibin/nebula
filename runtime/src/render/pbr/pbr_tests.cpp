@@ -33,6 +33,9 @@
 namespace galaxy::pbr::bubble {
 #include "../../../shaders/pbr/bubble_film.hlsli"
 }  // namespace galaxy::pbr::bubble
+namespace galaxy::pbr::fur {
+#include "../../../shaders/rt/rt_fur.hlsli"
+}  // namespace galaxy::pbr::fur
 
 using namespace galaxy::pbr;
 using namespace pbr_tests;
@@ -448,6 +451,55 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
            "a strand's light is Kajiya-Kay's: the sine to the light, the highlight's cone");
 }
 
+// The traced picture's fur (shaders/rt/rt_fur.hlsli, W4b): the strands' cover of the eye's view by Beer and Lambert, from
+// their tips' share straight above to whole at the silhouette; the sun's share as strands and skin take it, never past
+// one, the skin's own n.l where the eye sees skin, the fuzz at a grazing view lit past what the skin alone takes, and the
+// dark side keeping a little; the highlight's lobe normalised over every direction, at its peak where the half vector
+// is square to the strands (a backlit rim) and none along them. And rt_apply.hlsl lights a furred skin through it.
+void the_fur(const std::string& folder) {
+    namespace u = galaxy::pbr::fur;
+    using galaxy::pbr::float3;
+    const float straight = u::rt_fur_cover(1.0f), edge = u::rt_fur_cover(0.02f);
+    bool rises = true;
+    float last = straight;
+    for (int n = 1; n <= 1000; ++n) {
+        const float c = u::rt_fur_cover(1.0f - 0.98f * static_cast<float>(n) / 1000.0f);
+        rises = rises && c >= last - 1e-7f;
+        last = c;
+    }
+    expect(std::fabs(straight - u::kFurTips) < 1e-6f && edge > 0.99f && rises, "fur: the strands' cover, their tips' share straight above to whole at the edge");
+    float most = 0.0f;
+    for (int a = 0; a <= 200; ++a) {
+        for (int b = 1; b <= 100; ++b) {
+            most = std::max(most, u::rt_fur_facing(-1.0f + 2.0f * static_cast<float>(a) / 200.0f, static_cast<float>(b) / 100.0f));
+        }
+    }
+    expect(most <= 1.0f, "fur: the sun's share never past one: " + std::to_string(most));
+    const float head_on = u::rt_fur_facing(1.0f, 1.0f), grazing = u::rt_fur_facing(0.1f, 0.05f), dark = u::rt_fur_facing(-0.5f, 1.0f);
+    expect(std::fabs(head_on - (1.0f - u::kFurTips)) < 1e-5f, "fur: straight above, the skin between the tips takes the sun by its n.l: " + std::to_string(head_on));
+    expect(grazing > 4.0f * 0.1f, "fur: at a grazing view the strands take a grazing sun past the skin: " + std::to_string(grazing));
+    expect(dark > 0.0f && dark < 0.1f, "fur: the strands on the dark side keep a little: " + std::to_string(dark));
+    // The lobe over every direction of H: sin(T, H)^48 integrated over the sphere.
+    double area = 0.0;
+    const int rings = 20000;
+    for (int k = 0; k < rings; ++k) {
+        const double theta = (static_cast<double>(k) + 0.5) * 3.14159265358979 / rings;
+        area += std::pow(std::sin(theta), static_cast<double>(u::kFurShine)) * std::sin(theta) * (3.14159265358979 / rings) * 2.0 * 3.14159265358979;
+    }
+    expect(std::fabs(area - u::kFurLobeArea) < 1e-3, "fur: the highlight's lobe normalised over every direction: " + std::to_string(area));
+    const float3 n{0.0f, 0.0f, 1.0f};
+    const float rim = u::rt_fur_shine(n, float3(0.995f, 0.0f, -0.0999f), float3(0.995f, 0.0f, 0.0999f));  // H square to the strands
+    const float along = u::rt_fur_shine(n, n, n);
+    expect(rim > 0.005f && along == 0.0f, "fur: the highlight where the half vector is square to the strands, none along them: " + std::to_string(rim) + ", " + std::to_string(along));
+    std::ifstream in(folder + "/../../../shaders/rt/rt_apply.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    expect(text.find("#include \"rt_fur.hlsli\"") != std::string::npos && text.find("& kLookFur) != 0u") != std::string::npos &&
+              text.find("furred ? rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, g_sun.xyz, eye_way)") != std::string::npos,
+          "fur: rt_apply.hlsl lights a furred skin as strands");
+    std::printf("fur: cover %.3f straight above, %.4f at the edge; the sun's share %.3f head on, %.3f grazing, %.3f on the dark side; the lobe %.5f of %.4f; a backlit rim's highlight %.4f\n",
+                straight, edge, head_on, grazing, dark, area, u::kFurLobeArea, rim);
+}
+
 // The drawn bubble's film in the enhanced look (materials/big_bubble.hlsl through shaders/pbr/bubble_film.hlsli, W4b):
 // Airy's sum is the sum of every reflection between the film's two faces; a face is Fresnel's; the film's mean is the
 // slab's 2R / (1 + R); its colours swing through the bands with its thickness, thinner over the top; the blend never
@@ -564,5 +616,6 @@ int main(int argc, char** argv) {
     the_sites_reach_hdr(folder);
     the_fur_is_lit_as_strands(folder);
     the_bubble_film(folder);
+    the_fur(folder);
     return result();
 }

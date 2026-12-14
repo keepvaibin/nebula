@@ -465,6 +465,26 @@ struct RtSkinIn {
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
 inline constexpr std::size_t kRtItemWords = 28u;
 
+// Fur (FurCtrl::drawFur): a fur's shells are drawn as its model's object (the item's slot), each layer a part past the
+// model's own meshes' numbers, kRtFurPartFirst + shape x kRtFurPartStep + layer; the model's own draw of that shape is
+// the part numbered by the shape (its mesh's index). The shape a fur draw's part names; false for a part no fur names.
+inline constexpr std::uint32_t kRtFurPartFirst = 0x1000u, kRtFurPartStep = 64u;
+// Item word 15 bit 31 (rt_frame.hlsli kLookFur): the skin of a shape the game draws fur over, lit by the sun as strands and
+// the skin between them (rt_fur.hlsli). Set by rt_glue.cpp from the frame's fur draws, never by a material record (none of
+// word 15's other bits: rt_record.h's looks, a clear thing's index and tint keep, a water's wave scale).
+inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
+inline bool rt_fur_shape(std::uint32_t part, std::uint32_t& shape) noexcept {
+    if (part < kRtFurPartFirst) {
+        return false;
+    }
+    shape = (part - kRtFurPartFirst) / kRtFurPartStep;
+    return true;
+}
+// A furred shape's key: its object's slot and its shape.
+inline std::uint64_t rt_fur_key(std::uint32_t slot, std::uint32_t shape) noexcept {
+    return std::uint64_t{slot} << 32u | shape;
+}
+
 // Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU.
 struct RtUpload {
     void* cpu = nullptr;
@@ -1104,6 +1124,10 @@ public:
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
+    // The shapes the game draws fur over this walk (rt_fur_key, sorted): their skins are lit as strands (kRtLookFur), and
+    // how many items were.
+    std::vector<std::uint64_t> frame_fur_shapes;
+    std::uint32_t frame_furred = 0u;
     std::vector<std::array<float, 4>> frame_lenses;
     std::uint32_t frame_lens_draws = 0u;
     std::uint32_t frame_lens_why = 0u;  // the last core's: bit 0 the walk bounded it, bits 1-2 its calc mode, bit 3 joints given  // black holes' cores drawn (RtLook::lens), a lens or not

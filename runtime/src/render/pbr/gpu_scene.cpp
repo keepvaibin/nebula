@@ -681,15 +681,26 @@ void the_picture(const std::string& api, const WalkGpu& walk, const std::functio
     filled.post.lens.shapes[0].rows[1] = {0.0f, 1.0f, 0.0f, 0.0f};
     filled.post.lens.shapes[0].rows[2] = {0.0f, 0.0f, 1.0f, 0.0f};
     filled.post.lens.shapes[0].size = {1e9f, 0.0f, 1.0f, static_cast<float>(kLensSphere)};  // the sky's far place too
-    const Ran g = run(graded, walk, forget), f = run(focused, walk, forget), l = run(filled, walk, forget);
-    sound("lens graded", g), sound("lens focused", f);
+    // A beam whose cylinder holds the eye and all it sees (its axis through the eye along x): every face in it takes its red.
+    Run beamed = plain;
+    beamed.post.lens.beam_count = 1;
+    beamed.post.lens.beams[0].rows[0] = {0.0f, 1.0f, 0.0f, 0.0f};
+    beamed.post.lens.beams[0].rows[1] = {1.0f, 0.0f, 0.0f, 1e6f};
+    beamed.post.lens.beams[0].rows[2] = {0.0f, 0.0f, 1.0f, 0.0f};
+    beamed.post.lens.beams[0].size = {1e6f, 1e6f, 2e6f, 1.0f};
+    // Its light is given at the stage's low white (as the field's glow): the day stage's eye takes a white far above it.
+    beamed.post.lens.beams[0].light = {200.0f, 0.0f, 0.0f, kLensBeamAir};
+    const Ran g = run(graded, walk, forget), f = run(focused, walk, forget), l = run(filled, walk, forget), bm = run(beamed, walk, forget);
+    sound("lens graded", g), sound("lens focused", f), sound("lens beamed", bm);
     expect(l.faults == 0, api + ", lens filled: the API has nothing to say: " + std::to_string(l.faults) + ", first: " + l.fault);
-    const auto c0 = channels(p0), cg = channels(g), cf = channels(f), cl = channels(l);
+    const auto c0 = channels(p0), cg = channels(g), cf = channels(f), cl = channels(l), cb = channels(bm);
+    expect(cb[0] / cb[1] > 1.3 * (c0[0] / c0[1]), api + ": the lens's beam lights what stands in it: red over green " + std::to_string(cb[0] / cb[1]) + " of " +
+                                                       std::to_string(c0[0] / c0[1]));
     expect(cg[0] / cg[1] > 1.3 * (c0[0] / c0[1]), api + ": the lens's grade reddens the picture: " + std::to_string(cg[0] / cg[1]) + " of " + std::to_string(c0[0] / c0[1]));
     expect(cf[2] < 0.75 * c0[2], api + ": the lens's focus softens the picture's edges: " + std::to_string(cf[2]) + " of " + std::to_string(c0[2]));
     expect(cl[3] < 1.0, api + ": the lens's field fills what its volume holds: a mean of " + std::to_string(cl[3]));
-    std::printf("%s: the lens: red over green %.3f (plain %.3f); edges %.0f (plain %.0f); filled, a mean code of %.3f\n", api.c_str(), cg[0] / cg[1], c0[0] / c0[1], cf[2], c0[2],
-                cl[3]);
+    std::printf("%s: the lens: red over green %.3f (plain %.3f); edges %.0f (plain %.0f); filled, a mean code of %.3f; in a beam red over green %.3f\n", api.c_str(), cg[0] / cg[1],
+                c0[0] / c0[1], cf[2], c0[2], cl[3], cb[0] / cb[1]);
 }
 
 void the_planted_list(const std::string& api, const WalkGpu& walk, const std::function<void()>& forget, bool checks) {

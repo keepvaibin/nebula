@@ -32,7 +32,7 @@ namespace galaxy::pbr {
 static_assert(sizeof(PostFrame) == 144 && offsetof(PostFrame, sun_toward) == 32 && offsetof(PostFrame, half_view) == 64 && offsetof(PostFrame, grade_slope) == 96,
               "a constant buffer's rows of sixteen bytes");
 static_assert(sizeof(PostEye) == 16 && sizeof(BloomStep) == 32);
-static_assert(sizeof(LensShape) == 64 && sizeof(PostLens) == 624 && offsetof(PostLens, sweep_centre) == 32 && offsetof(PostLens, grade_tint) == 64 &&
+static_assert(sizeof(LensShape) == 64 && sizeof(LensBeam) == 80 && sizeof(PostLens) == 944 && offsetof(PostLens, sweep_centre) == 32 && offsetof(PostLens, grade_tint) == 64 &&
                   offsetof(PostLens, field_inside) == 96 && offsetof(PostLens, shapes) == 112,
               "a constant buffer's rows of sixteen bytes");
 

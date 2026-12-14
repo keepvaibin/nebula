@@ -508,6 +508,13 @@ void the_focus() {
     expect(edge < 1e-4f, "focus: the far light does not spread over a near edge: " + std::to_string(edge));
     expect(far_spread < 0.3f * was_spread && near(far_mean, was_mean, 0.02f * was_mean),
            "focus: the far light is spread and kept: " + std::to_string(far_spread) + " of " + std::to_string(was_spread) + ", mean " + std::to_string(far_mean));
+    // A far sample spreads over a nearer pixel no farther than that pixel's own circle: within it by one over that circle's
+    // area, past it not at all; a nearer sample (not behind) by its own circle.
+    const float spill_past = lens_disc_weight(3.0f, 3.84f, 1.7f, true), spill_within = lens_disc_weight(1.0f, 3.84f, 1.7f, true);
+    const float own_reach = lens_disc_weight(3.0f, 3.84f, 1.7f, false);
+    expect(spill_past == 0.0f && near(spill_within, 1.0f / (1.7f * 1.7f), 1e-6f) && near(own_reach, 1.0f / (3.84f * 3.84f), 1e-6f),
+           "focus: a far sample reaches a nearer pixel within its own circle alone: " + std::to_string(spill_past) + ", " +
+               std::to_string(spill_within) + ", " + std::to_string(own_reach));
     // The circle by the depth target's own value: small steps of it make small steps of the circle (an 8-bit depth makes
     // whole jumps), and it grows with the distance.
     float jump = 0.0f, last = lens_circle(l, lens_away(l, 1.0f / 40.0f));
@@ -700,6 +707,83 @@ void the_field() {
                 glow_far);
 }
 
+// The beams (VolumeModelDrawer through ScreenLens.hpp): the chord of a ray through a cut cone in closed form against a fine
+// march of the cone's own distance, at random rays and shapes, turned and scaled; a face in a beam takes its light whole
+// and one a pixel out of it none; the air across it glows by its chord.
+void the_beams() {
+    Random random{11u};
+    float worst = 0.0f;
+    int crossed = 0;
+    for (int n = 0; n < 400; ++n) {
+        LensBeam b{};
+        const float turn = random.next() * 6.2831853f, c = std::cos(turn), s = std::sin(turn);
+        const float scale = 0.5f + random.next() * 2.0f;  // the eye's units to the beam's
+        const float3 at{(random.next() - 0.5f) * 200.0f, (random.next() - 0.5f) * 100.0f, -150.0f - random.next() * 300.0f};
+        // own = scale x R (eye - at): its y along the eye's (c, s, 0), x across it, z the eye's z.
+        b.rows[0] = {-s * scale, c * scale, 0.0f, -scale * (-s * at.x + c * at.y)};
+        b.rows[1] = {c * scale, s * scale, 0.0f, -scale * (c * at.x + s * at.y)};
+        b.rows[2] = {0.0f, 0.0f, scale, -scale * at.z};
+        b.size = {random.next() * 40.0f, random.next() * 40.0f + 1.0f, 50.0f + random.next() * 150.0f, scale};
+        // Toward a place on the beam's axis, short of it or past it, and up to a radius and a half off it: most rays cross it, some miss.
+        const float along = random.next() * b.size.z, reach = 0.6f + random.next() * 1.2f, off = 1.5f * max(b.size.x, b.size.y);
+        const float3 p{(at.x + c * along) * reach + (random.next() - 0.5f) * 2.0f * off, (at.y + s * along) * reach + (random.next() - 0.5f) * 2.0f * off, at.z * reach};
+        const float exact = lens_beam_share(b, p);
+        const int steps = 200000;
+        int inside = 0;
+        for (int k = 0; k < steps; ++k) {
+            const float t = (static_cast<float>(k) + 0.5f) / static_cast<float>(steps);
+            inside += lens_beam_distance(b, float3(p.x * t, p.y * t, p.z * t)) < 0.0f ? 1 : 0;
+        }
+        const float marched = static_cast<float>(inside) / static_cast<float>(steps);
+        worst = max(worst, std::fabs(exact - marched));
+        crossed += exact > 0.0f ? 1 : 0;
+    }
+    expect(worst < 2e-4f && crossed > 100 && crossed < 400, "beams: the chord in closed form is the marched one: " + std::to_string(worst) + " off at worst, " + std::to_string(crossed) + " of 400 rays crossing");
+
+    // A beam across the view 200 away, 20 wide, from x -50 to 50: a ray square to it through its axis crosses its width.
+    const PostFrame f = lens_frame();
+    PostLens l = lens_base();
+    l.beam_count = 1;
+    LensBeam& b = l.beams[0];
+    b.rows[0] = {0.0f, 1.0f, 0.0f, 0.0f};
+    b.rows[1] = {1.0f, 0.0f, 0.0f, 50.0f};
+    b.rows[2] = {0.0f, 0.0f, 1.0f, 200.0f};
+    b.size = {10.0f, 10.0f, 100.0f, 1.0f};
+    b.light = {0.8f, 0.6f, 0.2f, kLensBeamAir};
+    const float across = lens_beam_share(b, float3(0.0f, 0.0f, -1000.0f)) * 1000.0f;
+    expect(std::fabs(across - 20.0f) < 1e-3f, "beams: a ray through the axis crosses its whole width: " + std::to_string(across));
+    // A face on its axis takes its light whole and half the air before it; one well outside none of either.
+    const float3 dark{0.0f, 0.0f, 0.0f};
+    const float unit = f.white_low / kPbrReferenceNits;
+    const float3 in_it = lens_beams(f, l, dark, float3(0.0f, 0.0f, -200.0f), 200.0f);
+    const float3 out_of_it = lens_beams(f, l, dark, float3(0.0f, 40.0f, -200.0f), 200.0f);
+    const float3 behind = lens_beams(f, l, dark, float3(0.0f, 0.0f, -400.0f), 400.0f);
+    expect(near(in_it.x, 0.8f * (1.0f + kLensBeamAir * 0.5f) * unit, 1e-4f * unit) && out_of_it.x == 0.0f && near(behind.x, 0.8f * kLensBeamAir * unit, 1e-4f * unit),
+           "beams: a face in it takes its light and the air before it; one out of it nothing; the air across it its share: " + std::to_string(in_it.x / unit) + ", " +
+               std::to_string(out_of_it.x / unit) + ", " + std::to_string(behind.x / unit));
+    // Its edge on a face within a pixel: a wall 200 away, the beam's rim crossing it.
+    BloomPicture wall(kLensW, kLensH);
+    const BloomPicture lit = post_lens(wall, depth_split(0, 200.0f, 200.0f), f, l);
+    int soft = 0, wrong = 0;
+    for (int y = 0; y < kLensH; ++y) {
+        for (int x = 0; x < kLensW; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / kLensW, v = (static_cast<float>(y) + 0.5f) / kLensH;
+            const float3 p = lens_place(f, float2(u, v), 200.0f);
+            const float edge = std::fabs(p.y) - 10.0f;
+            const float units = lens_pixel_units(f, 200.0f);
+            const float face = (lit.at(x, y).x / unit) / 0.8f;
+            if (std::fabs(p.x) < 45.0f) {
+                soft += face > 0.02f && face < 0.98f ? 1 : 0;
+                wrong += (edge < -units && face < 1.0f) || (edge > units && face > 1e-4f) ? 1 : 0;
+            }
+        }
+    }
+    expect(wrong == 0 && soft > 0, "beams: whole inside, nothing a pixel out, its rim within a pixel: " + std::to_string(wrong) + " wrong, " + std::to_string(soft) + " on the rim");
+    expect(lens_entries(l).size() == 1u && std::string(lens_entries(l)[0]) == "field", "beams: drawn in the field's pass");
+    std::printf("beams: the chord %.6f off the marched at worst (%d of 400 rays crossing); across its axis %.4f of 20; a face in it %.3f, out of it %.3f, the air across %.3f; %d pixels on its rim\n",
+                worst, crossed, across, in_it.x / unit, out_of_it.x / unit, behind.x / unit, soft);
+}
+
 void the_lens_plan() {
     const PostFrame f = lens_frame();
     const std::vector<PostPass> plain = post_plan(f, {});
@@ -794,6 +878,30 @@ void the_lens_record() {
            "the field's edge in linear light by its alpha");
     expect(l.field_count == 1u && l.shapes[0].size.x == 100.0f && l.shapes[0].size.w == static_cast<float>(kLensSphere), "a volume of no kind or no size is left out");
     expect(std::fabs(c.flare - flare_before * 0.5f) < 1e-9f, "the flare by the game's own strength");
+    // The beams: the game's colour decoded by its alpha, the air's share the lens's; one of no height, no scale or no width left out.
+    NebulaScreenLens beams{};
+    beams.beam_count = 4u;
+    for (unsigned n = 0; n < 4u; ++n) {
+        NebulaLensBeam& from = beams.beams[n];
+        from.rows[0][0] = from.rows[1][1] = from.rows[2][2] = 1.0f;
+        from.radius_from = 10.0f;
+        from.radius_to = 30.0f;
+        from.height = 200.0f;
+        from.least_scale = 1.0f;
+        from.colour[0] = 1.0f;
+        from.colour[1] = 169.0f / 255.0f;
+        from.colour[2] = 0.0f;
+        from.colour[3] = 0.25f;
+    }
+    beams.beams[1].height = 0.0f;
+    beams.beams[2].least_scale = 0.0f;
+    beams.beams[3].radius_from = beams.beams[3].radius_to = 0.0f;
+    PostChoices bc;
+    post_lens_of(beams, 0.0f, bc);
+    const float3 hue = pbr_srgb_decode({1.0f, 169.0f / 255.0f, 0.0f}) * 0.25f;
+    expect(bc.lens.beam_count == 1u && std::fabs(bc.lens.beams[0].light.y - hue.y) < 1e-6f && bc.lens.beams[0].light.w == kLensBeamAir &&
+               bc.lens.beams[0].size.x == 10.0f && bc.lens.beams[0].size.y == 30.0f && bc.lens.beams[0].size.z == 200.0f && lens_entries(bc.lens).size() == 1u,
+           "the beams: the colour in linear light by its alpha; a beam of nothing left out"); 
     NebulaScreenLens grey{};
     PostChoices g;
     post_lens_of(grey, 0.0f, g);
@@ -816,6 +924,7 @@ void the_last_steps() {
     the_haze();
     the_grade();
     the_field();
+    the_beams();
     the_lens_plan();
     the_lens_record();
 }

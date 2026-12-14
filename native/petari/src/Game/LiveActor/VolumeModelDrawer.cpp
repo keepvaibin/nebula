@@ -10,6 +10,8 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/Util/PlayerUtil.hpp"
 
 VolumeModelDrawInit::VolumeModelDrawInit() : NameObj("ボリュームモデル描画初期化") {
     lumacore::setClass(this, lumacore::kClassId< VolumeModelDrawInit >);
@@ -21,12 +23,45 @@ VolumeModelDrawer::VolumeModelDrawer(const char* pName, const char* pFileName, M
     MR::createSceneObj(SceneObj_VolumeModelDrawInit);
     mMtx = mtx;
     mModelData = (ModelData*)MR::createAndAddResourceHolder(pFileName)->mModelResTable->getRes(pFileName);
+    mBeamKnown = false;
+    f32 least[3] = {1e30f, 1e30f, 1e30f}, most[3] = {-1e30f, -1e30f, -1e30f};
+    for (u32 i = 0; i < mModelData->getMeshCount(); i++) {
+        const NebulaModelMesh* pMesh = mModelData->getMeshAt(i)->mFile;
+        for (u32 c = 0; c < 3u; c++) {
+            least[c] = pMesh->min[c] < least[c] ? pMesh->min[c] : least[c];
+            most[c] = pMesh->max[c] > most[c] ? pMesh->max[c] : most[c];
+        }
+    }
+    if (mModelData->getMeshCount() != 0 && ScreenLens::beamFrame(least, most, mBeam)) {
+        for (u32 i = 0; i < mModelData->getMeshCount(); i++) {
+            const NebulaModelMesh* pMesh = mModelData->getMeshAt(i)->mFile;
+            ScreenLens::beamRadii(reinterpret_cast< const f32* >(mModelData->at(pMesh->positions_at)), pMesh->vertex_count, mBeam);
+        }
+        mBeamKnown = mBeam.radiusFrom > 0.0f || mBeam.radiusTo > 0.0f;
+    }
 }
 
 // A glow on whatever stands inside the model's shape: its back faces behind a surface mark the pixel, its front faces
 // behind one unmark it, so what stays marked has the surface between them. The colour goes on at its alpha squared, each
 // pixel once.
 void VolumeModelDrawer::draw() const {
+    // The enhanced picture lights the beam in the air and on what stands in it (ScreenLens.hpp, hdr_lens.hlsli), with no
+    // stencil volume. The traced picture traces a lamp's beam that shines down itself, its draws giving way to it
+    // (rt_glue.cpp rt_light_volumes): those it draws as the console did, for the tracer to find; one that runs across
+    // the ground it lights as the enhanced picture does.
+    const u32 look = NebulaHost::option(NEBULA_OPTION_LOOK);
+    if (look != 0u && mBeamKnown) {
+        const Vec3f* pGravity = MR::getPlayerGravity();
+        const f32 up[3] = {pGravity != nullptr ? -pGravity->x : 0.0f, pGravity != nullptr ? -pGravity->y : 0.0f, pGravity != nullptr ? -pGravity->z : 0.0f};
+        const bool across = ScreenLens::beamAcross(mBeam, mMtx, up);
+        if (!ScreenLens::beamStencil(look, across)) {
+            const u32 strength = mColor.a;
+            ScreenLens::addBeam(ScreenLens::record(), MR::getCameraInvViewMtx().mMtx, mMtx, mBeam, mColor.r, mColor.g, mColor.b,
+                                static_cast< u8 >(strength * strength / 255));
+            return;
+        }
+    }
+
     MR::loadProjectionMtx();
 
     const u32 strength = mColor.a;

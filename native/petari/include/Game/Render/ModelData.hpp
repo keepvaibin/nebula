@@ -203,6 +203,19 @@ public:
     }
     // A game picture in its place (a frame copy, Mario's shadow): its image, size and the sampler it decided (P-155).
     void setTexture(u32 index, const GameTexture& rTexture);
+    // The file's own image back in a texture's place after setTexture put a game picture there (a black hole's core in the
+    // traced look reads no frame copy: BlackHole::calcViewAndEntry). Its id is looked up at use, as a swapped picture's.
+    void restoreTexture(u32 index) {
+        ModelData* const pOwner = mTextureOwner;
+        const NebulaModelTexture& rFile = pOwner->entry< NebulaModelTexture >(pOwner->mView.textures_at, pOwner->mView.texture_stride, index);
+        ModelTexture& rOwn = pOwner->mTextures[index];
+        rOwn.mImage = pOwner->at(rFile.record_at);
+        rOwn.mId = 0;
+        rOwn.mWidth = rFile.width;
+        rOwn.mHeight = rFile.height;
+        rOwn.mSampler = pOwner->entry< NebulaModelSampler >(pOwner->mView.samplers_at, pOwner->mView.sampler_stride, rFile.sampler);
+        pOwner->mTextureStamp++;
+    }
     // The host id of a texture: kept from load, or looked up for a picture swapped in.
     u32 getTextureId(u32 index) const;
     u32 getTextureStamp() const {

@@ -75,12 +75,30 @@ void post_lens_of(const NebulaScreenLens& r, float clock, PostChoices& c) {
         }
         s.size = {from.radius, from.height, from.least_scale, static_cast<float>(from.kind)};
     }
+    // The beams: each face standing in one takes the game's colour (decoded) by its alpha; its air across its mean width
+    // sends kLensBeamAir of that.
+    for (uint n = 0; n < std::min<uint>(r.beam_count, kLensBeams); ++n) {
+        const NebulaLensBeam& from = r.beams[n];
+        const float sides = from.radius_from + from.radius_to;
+        if (!(from.height > 0.0f) || !(from.least_scale > 0.0f) || !(sides > 0.0f) || !(from.radius_from >= 0.0f) || !(from.radius_to >= 0.0f) ||
+            !std::isfinite(sides + from.height + from.least_scale)) {
+            continue;
+        }
+        LensBeam& b = l.beams[l.beam_count++];
+        for (int row = 0; row < 3; ++row) {
+            b.rows[row] = {from.rows[row][0], from.rows[row][1], from.rows[row][2], from.rows[row][3]};
+        }
+        b.size = {from.radius_from, from.radius_to, from.height, from.least_scale};
+        const float3 colour = pbr_srgb_decode({held(from.colour[0], 0.0f, 1.0f), held(from.colour[1], 0.0f, 1.0f), held(from.colour[2], 0.0f, 1.0f)}) *
+                              held(from.colour[3], 0.0f, 1.0f);
+        b.light = {colour.x, colour.y, colour.z, kLensBeamAir};
+    }
     c.flare *= held(r.flare, 0.0f, 1.0f);
 }
 
 std::vector<const char*> lens_entries(const PostLens& l) {
     std::vector<const char*> out;
-    if (l.field_count > 0) {
+    if (l.field_count > 0 || l.beam_count > 0) {
         out.push_back("field");
     }
     if (l.haze_strength > 0.0f || l.frost > 0.0f) {
@@ -124,7 +142,7 @@ BloomPicture post_lens(const BloomPicture& light, std::span<const float> depth, 
                 float3& out = to.at(x, y);
                 if (e == "field") {
                     const float z = d.away(u, v);
-                    out = lens_field(f, l, max(from.at(x, y), float3()), lens_place(f, float2(u, v), z), z);
+                    out = lens_lit(f, l, max(from.at(x, y), float3()), lens_place(f, float2(u, v), z), z);
                 } else if (e == "haze") {
                     const float2 off = lens_haze_offset(f, l, float2(u, v), d.away(u, v));
                     const float mu = u + off.x, mv = v + off.y;

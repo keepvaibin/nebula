@@ -16,4 +16,11 @@ namespace LookChoices {
     inline bool reflectScreenBox(u32 look) {
         return look != cTraced;
     }
+
+    // A black hole's core and range (BlackHole): their indirect textures read the "Indirect" copy of the frame, which the
+    // raster warps about the hole. The traced picture bends the rays about the core itself (rt_apply.hlsl rt_lens) and
+    // leaves the core out of the raster, so in the traced look they read the file's own images and ask for no copy.
+    inline bool blackHoleReadsFrame(u32 look) {
+        return look < cTraced;
+    }
 }  // namespace LookChoices

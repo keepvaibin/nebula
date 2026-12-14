@@ -19,7 +19,84 @@ bool near(f32 a, f32 b, f32 off) {
 }
 }  // namespace
 
+// VolumeModelDrawer's beams (ScreenLens.hpp): the stencil by the look, the beam's frame and radii from its model, which
+// way it runs, and the record's rows taking the eye's space to the beam's own units.
+void beams() {
+    expect(ScreenLens::beamStencil(0u, false) && ScreenLens::beamStencil(0u, true), "beams: the original look draws its stencil volumes");
+    expect(!ScreenLens::beamStencil(1u, false) && !ScreenLens::beamStencil(1u, true), "beams: the enhanced look lights them in the lens");
+    expect(ScreenLens::beamStencil(2u, false) && !ScreenLens::beamStencil(2u, true), "beams: the traced look traces one that shines down, lights one across in the lens");
+    // A cut cone along y from 0 (radius 10) to 100 (radius 30), with a ring at its middle.
+    float positions[3 * 24];
+    for (int i = 0; i < 24; i++) {
+        const int ring = i / 8;
+        const float a = 6.2831853f * static_cast<float>(i % 8) / 8.0f;
+        const float y = 50.0f * static_cast<float>(ring), r = 10.0f + 10.0f * static_cast<float>(ring);
+        positions[3 * i] = 5.0f + r * std::cos(a);
+        positions[3 * i + 1] = y;
+        positions[3 * i + 2] = -2.0f + r * std::sin(a);
+    }
+    const float least[3] = {-25.0f, 0.0f, -32.0f}, most[3] = {35.0f, 100.0f, 28.0f};
+    ScreenLens::BeamShape shape;
+    expect(ScreenLens::beamFrame(least, most, shape) && shape.axis == 1u && shape.sign == 1.0f && shape.length == 100.0f && shape.origin[1] == 0.0f &&
+               shape.origin[0] == 5.0f && shape.origin[2] == -2.0f,
+           "beams: its axis the longest side, from the end nearer the model's origin");
+    ScreenLens::beamRadii(positions, 24u, shape);
+    expect(std::fabs(shape.radiusFrom - 10.0f) < 1e-4f && std::fabs(shape.radiusTo - 30.0f) < 1e-4f, "beams: its radii at its two rims");
+    const float flipped_least[3] = {-25.0f, -100.0f, -32.0f}, flipped_most[3] = {35.0f, 0.0f, 28.0f};
+    ScreenLens::BeamShape flipped;
+    expect(ScreenLens::beamFrame(flipped_least, flipped_most, flipped) && flipped.sign == -1.0f && flipped.origin[1] == 0.0f, "beams: a beam that runs down its axis");
+    const float none[3] = {1.0f, 1.0f, 1.0f};
+    expect(!ScreenLens::beamFrame(none, none, flipped), "beams: bounds of nothing are no beam");
+    // Its way: down by the player's up shines down; level runs across; with no up it shines down.
+    const float upright[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    const float level[3][4] = {{0.0f, 1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    const float up[3] = {0.0f, 1.0f, 0.0f}, no_up[3] = {0.0f, 0.0f, 0.0f};
+    expect(!ScreenLens::beamAcross(shape, upright, up) && ScreenLens::beamAcross(shape, level, up) && !ScreenLens::beamAcross(shape, level, no_up),
+           "beams: down shines down, level runs across, no up shines down");
+    // The record's rows: a place of the model, through its matrix (scale 2, 3, 4, turned, moved) and the camera, comes back
+    // to the beam's own units.
+    const float c = std::cos(0.5f), s = std::sin(0.5f);
+    const float mtx[3][4] = {{2.0f * c, 0.0f, 4.0f * s, 100.0f}, {0.0f, 3.0f, 0.0f, -40.0f}, {-2.0f * s, 0.0f, 4.0f * c, 7.0f}};
+    const float cc = std::cos(0.3f), cs = std::sin(0.3f);
+    const float eye_to_world[3][4] = {{cc, -cs, 0.0f, 10.0f}, {cs, cc, 0.0f, 20.0f}, {0.0f, 0.0f, 1.0f, 300.0f}};
+    NebulaScreenLens& r = ScreenLens::record();
+    ScreenLens::clear(r);
+    expect(ScreenLens::addBeam(r, eye_to_world, mtx, shape, 255, 169, 0, 100) && r.beam_count == 1u, "beams: into the record");
+    float worst = 0.0f;
+    for (int i = 0; i < 24; i++) {
+        const float* m = positions + 3 * i;
+        float world[3], eye[3];
+        for (int k = 0; k < 3; k++) {
+            world[k] = mtx[k][0] * m[0] + mtx[k][1] * m[1] + mtx[k][2] * m[2] + mtx[k][3];
+        }
+        for (int k = 0; k < 3; k++) {  // the camera's view: the inverse of a turn and a move
+            eye[k] = eye_to_world[0][k] * (world[0] - eye_to_world[0][3]) + eye_to_world[1][k] * (world[1] - eye_to_world[1][3]) +
+                     eye_to_world[2][k] * (world[2] - eye_to_world[2][3]);
+        }
+        const float own[3] = {m[2] - (-2.0f), m[1] - 0.0f, m[0] - 5.0f};
+        const NebulaLensBeam& b = r.beams[0];
+        for (int k = 0; k < 3; k++) {
+            const float got = b.rows[k][0] * eye[0] + b.rows[k][1] * eye[1] + b.rows[k][2] * eye[2] + b.rows[k][3];
+            worst = std::fabs(got - own[k]) > worst ? std::fabs(got - own[k]) : worst;
+        }
+    }
+    const NebulaLensBeam& b = r.beams[0];
+    expect(worst < 1e-3f, "beams: the rows take the eye's space to the beam's own units");
+    expect(near(b.least_scale, 2.0f, 1e-5f) && b.radius_from == shape.radiusFrom && b.radius_to == shape.radiusTo && b.height == 100.0f && b.colour[1] == 169.0f / 255.0f &&
+               b.colour[3] == 100.0f / 255.0f,
+           "beams: its size, least scale and colour");
+    for (int n = 1; n < 4; n++) {
+        ScreenLens::addBeam(r, eye_to_world, mtx, shape, 1, 2, 3, 4);
+    }
+    expect(r.beam_count == 4u && !ScreenLens::addBeam(r, eye_to_world, mtx, shape, 1, 2, 3, 4), "beams: no room past four");
+    const float flat[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    ScreenLens::clear(r);
+    expect(!ScreenLens::addBeam(r, eye_to_world, flat, shape, 1, 2, 3, 4) && r.beam_count == 0u, "beams: a matrix of no volume is no beam");
+    printf("beams: radii %.3f and %.3f, the rows %.6f off\n", static_cast<double>(shape.radiusFrom), static_cast<double>(shape.radiusTo), static_cast<double>(worst));
+}
+
 int main() {
+    beams();
     // Which look draws which effect itself.
     for (u32 look = 0; look < 3; look++) {
         const bool original = look == 0;

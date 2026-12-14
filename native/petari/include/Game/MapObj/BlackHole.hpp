@@ -15,6 +15,7 @@ public:
     virtual void makeActorAppeared() override;
     virtual void kill() override;
     virtual void calcAndSetBaseMtx() override;
+    virtual void calcViewAndEntry() override;
     virtual void attackSensor(HitSensor*, HitSensor*) override;
 
     bool tryStartDemoCamera();
