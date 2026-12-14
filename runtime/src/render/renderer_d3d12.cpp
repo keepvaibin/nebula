@@ -22,6 +22,7 @@
 #include "galaxy/render_api.h"
 #include "galaxy/render/galaxy_select.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/pbr/pbr_shaders.h"
 #include "barriers_d3d12.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_choice.h"
@@ -3029,6 +3030,10 @@ void RendererD3D12::shutdown() {
     camera_pass_.shutdown();
     compose_.shutdown();
     game_bloom_.shutdown();
+    if (sky_post_) {
+        sky_post_->stop();  // the GPU is drained above
+        sky_post_.reset();
+    }
     {
         const PlacedTextureAllocator::Stats heap = frame_pass_heap_.stats();
         std::cerr << "[frame-read-heap] heaps=" << heap.heaps << " heap-bytes=" << heap.heap_bytes
@@ -6278,6 +6283,14 @@ void RendererD3D12::end_layer_2d() {
 // Ray tracing's hooks (core/rt_walk.h): the frame's commands and descriptors for the tracer's passes, and the scene's depth as
 // a pass reads it. The tracer's passes leave their own pipeline bound: the next draw binds the scene's again.
 RendererD3D12::RtCommands RendererD3D12::rt_commands_begin() { return {command_list_.Get(), &srv_ring_, queue_.Get()}; }
+
+pbr::SkyPostSeatD3D12* RendererD3D12::sky_post(std::string& why) {
+    if (!sky_post_) {
+        sky_post_ = std::make_unique<pbr::SkyPostSeatD3D12>(pbr::SkyPostSeatD3D12::Renderer{
+            device_.Get(), &srv_ring_, &constant_ring_, [this](ComPtr<ID3D12Resource> gone) { retire_resource(std::move(gone)); }});
+    }
+    return sky_post_->started() || sky_post_->start(pbr::pbr_shader_dxil, why) ? sky_post_.get() : nullptr;
+}
 
 bool RendererD3D12::rt_reactive_begin(rt::TextureView& reactive) {
     if (!reactive_scene_ || !reactive_target_ ||

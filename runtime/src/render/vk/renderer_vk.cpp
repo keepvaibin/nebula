@@ -663,9 +663,10 @@ bool RendererVk::create_layouts() {
             const VkDescriptorSetLayoutBinding binding{
                 0, images ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER,
                 bindless_ ? (images ? texture_array_limit_ : vk::kBindlessSamplerSlots) : vk::kBoundTableSlots,
-                // The tracer's passes read the image array as their set 1 (rt_vk_backend.cpp) where the device traces.
-                images && bindless_ && vk::Context::get().rt_caps().enabled ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT}
-                                                                         : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
+                // The tracer's passes read the image array as their set 1 (rt_vk_backend.cpp), and so does the enhanced
+                // picture on a device that does not trace (pbr/sky_post_vk.h).
+                images && bindless_ ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT}
+                                    : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
                 nullptr};
             VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
             info.bindingCount = 1;
@@ -1946,6 +1947,10 @@ void RendererVk::shutdown() {
         ao_.shutdown();
         scene_camera_.shutdown();
         compose_.shutdown();
+        if (sky_post_) {
+            sky_post_->stop();
+            sky_post_.reset();
+        }
         for (SceneSet* set : {&scene_set_, &wide_scene_, &alt_scene_, &layer2d_set_}) destroy_scene_set(*set);
         retire(std::move(layer2d_base_));
         for (VkPipeline& pipeline : layer2d_merge_pipelines_) {

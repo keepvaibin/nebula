@@ -10,6 +10,7 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
+#include "rt_offset.hlsli"
 #include "rt_sky.hlsli"
 #include "shade_core.hlsli"
 
@@ -1107,7 +1108,7 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
 // S.motion  xy the point's move in pixels to where it was, z its eye distance there (0: unknown), w the lift: how far
 //           along the geometric normal the smooth surface's point lies (a ray leaves from at + n * (skin + lift))
 // S.material r roughness, g metal, b class (low 4 bits) and flags (high 4: 16 lit, 32 emissive, 64 a painted
-//           reflection, 128 drawn from both sides), a the share of its look a painted reflection carries
+//           reflection, 128 drawn from both sides), a how far its own relief (a height map) shades it from the sun
 // S.base    rgb the surface's colour under full light (the record's colour by its first map), a its alpha
 
 static const uint kSurfaceLit = 16u, kSurfaceEmissive = 32u, kSurfaceEnvironment = 64u, kSurfaceTwoSided = 128u;
@@ -1136,7 +1137,10 @@ RtSurface rt_surface(int2 pixel, float4 guide, float4 normals, float lift) {
     s.lift = lift;
     s.slot = uint(guide.g) + uint(guide.b) * 1024u;
     s.skin = max(0.003f * s.away, 0.5f);
-    s.origin = s.at + s.normal * (s.lift + s.skin);
+    // As rt_start (rt_shade.hlsli): by what the place is not known to, then by the floats' own steps. The skin was 0.3 % of
+    // the distance: 30 units at 100 m, past any sheet, step or toe thinner than that.
+    const float3 smooth_at = s.at + s.normal * s.lift;
+    s.origin = offset_ray(smooth_at + s.normal * (length(smooth_at) / 131072.0f + 1.0f / 128.0f), s.normal);
     return s;
 }
 

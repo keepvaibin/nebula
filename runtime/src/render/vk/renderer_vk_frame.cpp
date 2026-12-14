@@ -3,6 +3,7 @@
 
 #include "galaxy/host_extension.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/pbr/pbr_shaders.h"
 #include "galaxy/render/program_table.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/vk/renderer_vk.h"
@@ -2170,6 +2171,23 @@ RendererVk::RtCommands RendererVk::rt_commands_begin() {
     rt_textures_.set = bindless_images_;
     rt_textures_.layout = bindless_images_ != VK_NULL_HANDLE ? draw_layout_.sets[1] : VK_NULL_HANDLE;
     return {commands_, &rt_textures_};
+}
+
+pbr::SkyPostSeatVk* RendererVk::sky_post(std::string& why) {
+    if (!sky_post_) {
+        sky_post_ = std::make_unique<pbr::SkyPostSeatVk>(
+            pbr::SkyPostSeatVk::Renderer{[this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); }, &constant_ring_});
+    }
+    if (!bindless_) {
+        why = "this device's textures are not one array";
+        return nullptr;
+    }
+    if (const vk::Context& context = vk::Context::get(); !context.depth_clamp() || !context.storage_any_format() || !context.storage_extended_formats()) {
+        why = "this device cannot write or clamp as the passes do";
+        return nullptr;
+    }
+    return sky_post_->started() || sky_post_->start(pbr::pbr_shader_spirv, draw_layout_.sets[1], vk::shared_pipeline_cache(), why) ? sky_post_.get()
+                                                                                                                                  : nullptr;
 }
 
 bool RendererVk::rt_reactive_begin(rt::TextureView& reactive) {

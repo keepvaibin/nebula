@@ -867,6 +867,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     enabled.pipelineStatisticsQuery = available.pipelineStatisticsQuery;
     enabled.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;
     storage_extended_formats_ = available.shaderStorageImageExtendedFormats == VK_TRUE;
+    // The enhanced picture's passes write images whose format is the image's alone (pbr/sky_post_vk.h).
+    enabled.shaderStorageImageWriteWithoutFormat = available.shaderStorageImageWriteWithoutFormat;
+    storage_any_format_ = available.shaderStorageImageWriteWithoutFormat == VK_TRUE;
     sampler_anisotropy_ = available.samplerAnisotropy == VK_TRUE;
     bc_textures_ = available.textureCompressionBC == VK_TRUE;
     astc_textures_ = available.textureCompressionASTC_LDR == VK_TRUE;

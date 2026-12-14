@@ -522,6 +522,12 @@ fn place_rt_tables(pak: &mut File, at: &mut u64, stats: &mut Stats) -> Result<Ve
     Ok(placed)
 }
 
+/// The most a stage's baked light takes in the store (probe_bake.rs).
+const PROBE_BYTES: usize =
+    if cfg!(any(target_os = "android", target_os = "ios")) { pbr_pack::probe_bake::MOBILE } else { pbr_pack::probe_bake::DESKTOP };
+/// The skies' part of the time the section takes; the stages' light is the rest.
+const SKIES_SHARE: f64 = 0.5;
+
 /// The largest side of a sky's face in the store, 34 MB a sky with its levels, and a quarter of that on a phone or a
 /// tablet. The art asks for up to four times it (sky_hdr.rs SIDE_MOST, 537 MB a sky): the number goes up with the pass
 /// that draws the cubes, which nothing reads until then but the fill and the stars of their section.
@@ -531,12 +537,13 @@ const SKY_SIDE: usize = if cfg!(target_os = "android") { sky_hdr::SIDE_MOST / 8 
 /// skies of the same texels are one place with two names. A disc whose surfaces the tables do not all name (another
 /// region's) has none, and why is told: the renderer then goes by each draw's own words.
 ///
-/// `tell` takes the share of the skies done by now, and says whether the player lets it go on.
+/// `tell` takes the share of the skies and the stages' light done by now, and says whether the player lets it go on.
 fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> bool, stats: &mut Stats) -> Result<Vec<store::Placed>> {
     let tables = census_invariants::shipped()?;
     let gathered = std::mem::take(&mut stats.gathered);
     let skies = pbr_pack::sky_count(&tables);
-    let mut told = |share: f64| if tell(share) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) };
+    let tell = std::cell::RefCell::new(tell);
+    let told = |share: f64| if (*tell.borrow_mut())(share.min(1.0)) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) };
     let item = |bytes: Vec<u8>| vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }];
     let start = *at;
     let mut placed: Vec<store::Placed> = Vec::new();
@@ -550,10 +557,20 @@ fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> boo
             }
             None => placed.extend(place(pak, at, &path, item(sky.bytes), stats)?),
         }
-        told(placed.len() as f64 / skies.max(1) as f64)
+        told(SKIES_SHARE * placed.len() as f64 / skies.max(1) as f64)
     };
-    match gathered.cook(&tables, SKY_SIDE, &mut take) {
+    // The stages' baked light goes after the skies, whose places `take` writes down.
+    let mut probes: Vec<pbr_pack::probe_bake::Probes> = Vec::new();
+    let mut keep = |baked: pbr_pack::probe_bake::Probes| {
+        probes.push(baked);
+        told(SKIES_SHARE + (1.0 - SKIES_SHARE) * probes.len() as f64 / tables.celestial.len().max(1) as f64)
+    };
+    match gathered.cook_lit(&tables, SKY_SIDE, &mut take, Some((PROBE_BYTES, &mut keep))) {
         Ok((pack, _)) => {
+            for baked in probes {
+                let path = format!("{}/{}", pbr_pack::probe_bake::PROBES, baked.stage);
+                placed.extend(place(pak, at, &path, item(baked.to_bytes()), stats)?);
+            }
             placed.extend(place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats)?);
             Ok(placed)
         }

@@ -342,7 +342,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
     const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
     // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed but for the near field's contact shade.
-    const float3 v = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : open_.xxx;
+    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : open_.xxx;
+    // Its relief's own shadow (rt_surface.hlsl): a height map is in no ray's way.
+    const float3 v = reached * (1.0f - g_material.Load(pixel).a);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
     // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.
