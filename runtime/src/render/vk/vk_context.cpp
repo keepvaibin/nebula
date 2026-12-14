@@ -40,6 +40,7 @@
 #include <utility>
 #include <vector>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <mutex>
@@ -400,6 +401,16 @@ bool s_imported_driver = false;
 // system's, said in the log; its "starting" file stays (RendererVk removes it only at a frame the imported driver
 // showed), so the launcher tells the player and selects the system driver again.
 VkResult load_vulkan() {
+    if (galaxy::rt_diagnosing(galaxy::kRtDiagnoseColdPipelines)) {
+        // The driver reads these as it loads, for this process alone: its disk cache is neither read nor written.
+#if defined(_WIN32)
+        SetEnvironmentVariableW(L"__GL_SHADER_DISK_CACHE", L"0");
+        _putenv_s("__GL_SHADER_DISK_CACHE", "0");
+#else
+        setenv("__GL_SHADER_DISK_CACHE", "0", 1);
+        setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
+#endif
+    }
 #if defined(NEBULA_ADRENOTOOLS)
     const LaunchArgs& args = launch_args();
     if (!args.gpu_driver.empty() && !args.gpu_driver_library.empty() && !args.gpu_driver_hooks.empty()) {

@@ -2,6 +2,8 @@
 // The tracer on Vulkan (rt_backend.h): VK_KHR_acceleration_structure in pages, VK_KHR_ray_query in compute shaders.
 #include "galaxy/render/rt/rt_backend.h"
 
+#include "galaxy/benchmark.h"
+#include "galaxy/launch_args.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/vk/vk_context.h"
@@ -625,11 +627,13 @@ bool Backend::State::make_pipeline(unsigned index) {
         // With the renderer's pipeline cache (written to its file): a later start, or ray tracing turned on again, loads
         // the pass from it instead of compiling it, whatever the driver's own disk cache holds.
         const auto began = std::chrono::steady_clock::now();
-        made = vkCreateComputePipelines(device, vk::shared_pipeline_cache(), 1u, &info, nullptr, &pipelines[index]) ==
-               VK_SUCCESS;
+        const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);  // and the driver's: vk_context.cpp
+        const VkPipelineCache cache = cold ? VK_NULL_HANDLE : vk::shared_pipeline_cache();
+        made = vkCreateComputePipelines(device, cache, 1u, &info, nullptr, &pipelines[index]) == VK_SUCCESS;
         vkDestroyShaderModule(device, module, nullptr);
         if (made) {
             rt_note_slow_pass(index, began);
+            ::galaxy::bench::note_pipeline(kRtShaderNames[index], ::galaxy::bench::PipelineSet::Tracer, began, !cold);
         }
     }
     if (!made) {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "galaxy/benchmark.h"
 #include "galaxy/diag_report.h"
 #include "galaxy/diag_endpoint.h"
 
@@ -206,6 +207,31 @@ void schema() {
           "a render part that is not one is refused");
     check(!diag::schema_error(replaced(kBenchmark, slow_part, slow_part + "\"texture create\":\"x\",")).empty(),
           "a render part's time that is no number is refused");
+    // What the benchmark writes beside its frame statistics (benchmark.h scene_measures_json, cold_compile_json), as it
+    // writes it: the schema takes every field of it, and no field it does not know.
+    const std::string measures = [] {
+        namespace bench = galaxy::bench;
+        double parts[bench::kRenderParts] = {0.1, 0.1, 0.1, 0.1};
+        galaxy::render::FrameTable table;
+        table.ran.fill(true);
+        galaxy::render::AsyncOverlap overlap;
+        bench::SceneMeasures m;
+        m.breakdown = bench::frame_breakdown(5.0, parts, 4.6, 4.0);
+        m.table = &table;
+        m.overlap = &overlap;
+        m.faults.push_back("no bucket takes the pass \"mystery\"");
+        return "\"tracer_passes\":{\"surface\":{\"average\":0.2,\"worst\":0.3}},\"measures\":" + bench::scene_measures_json(m) + ",";
+    }();
+    const std::string compiled = "\"cold_compile\":" +
+                                 galaxy::bench::cold_compile_json(galaxy::bench::cold_compile(
+                                     {{"transmit", galaxy::bench::PipelineSet::Tracer, 0, 3'000'000'000, false}})) + ",";
+    const std::string peak = "\"gpu_memory_peak_mb\":", limits = "\"limits\":[";
+    const std::string measured = diag::schema_error(replaced(kBenchmark, peak, measures + peak));
+    check(measured.empty(), ("the scene's measures are in the schema: " + measured).c_str());
+    const std::string cold = diag::schema_error(replaced(kBenchmark, limits, compiled + limits));
+    check(cold.empty(), ("the cold compile is in the schema: " + cold).c_str());
+    check(!diag::schema_error(replaced(kBenchmark, peak, replaced(measures, "\"whole\":", "\"path\":\"C:/x\",\"whole\":") + peak)).empty(),
+          "a field beside the measures is refused");
     const std::string stage_part = "\"render_parts\":{\"frame wait\":{";
     check(!diag::schema_error(replaced(kBenchmark, stage_part, stage_part + "\"name\":\"x\",")).empty(),
           "an unknown field in a stage's render part is refused");

@@ -4,6 +4,7 @@
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/benchmark.h"
 #include "galaxy/precise_wait.h"
 #include "galaxy/render/present_clock.h"
 
@@ -417,6 +418,7 @@ double PresentPacer::pace(unsigned vsync_interval, float max_fps, bool hold) {
         now + static_cast<std::int64_t>(
                   (static_cast<double>(frequency_) * kSmoothPresentMaxWaitUs) /
                   1'000'000.0);
+    const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::PacingSleep);
     if (hold && now < target) {
         galaxy::PreciseWait::for_this_thread().until(target);
         now = galaxy::qpc_now();

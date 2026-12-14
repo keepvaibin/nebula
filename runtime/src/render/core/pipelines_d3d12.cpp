@@ -5,10 +5,12 @@
 #include "render/core/pipeline_cache_file.h"
 #include "render/core/present_gate.h"
 #include "render/core/utility_pipeline_d3d12.h"
+#include "galaxy/benchmark.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_d3d12.h"
 
+#include <chrono>
 #include <nebula_model.h>
 
 #include <array>
@@ -510,6 +512,7 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
     pd.SampleDesc.Count = 1u << samples_log2;
 
     gpu::PipelineRef pipeline;
+    const auto began = std::chrono::steady_clock::now();
     ID3D12PipelineLibrary* cache = driver_cache(device_);
     HRESULT hr = E_FAIL;
     if (cache != nullptr) {
@@ -548,6 +551,10 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
                      static_cast<unsigned long long>(desc.vertex), static_cast<unsigned long long>(desc.pixel), state, variant, aux);
         return nullptr;
     }
+    char name[64];
+    std::snprintf(name, sizeof(name), "draw %llx %llx %08x", static_cast<unsigned long long>(desc.vertex),
+                  static_cast<unsigned long long>(desc.pixel), state);
+    galaxy::bench::note_pipeline(name, galaxy::bench::PipelineSet::Raster, began, true);
     gpu::Pipeline* raw = pipeline.Get();
     std::lock_guard guard(lock_);
     owned_.push_back(std::move(pipeline));

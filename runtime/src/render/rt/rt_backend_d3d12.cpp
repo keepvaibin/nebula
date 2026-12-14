@@ -3,10 +3,13 @@
 // shaders; DXR 1.2's opacity micromaps where the device has them (the Agility SDK's runtime, cmake/agility_sdk.cmake).
 #include "galaxy/render/rt/rt_backend.h"
 
+#include "galaxy/benchmark.h"
+#include "galaxy/launch_args.h"
 #include "galaxy/render/renderer_d3d12.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "render/barriers_d3d12.h"
+#include "render/core/present_gate.h"
 #include "render/core/utility_pipeline_d3d12.h"
 
 #include <d3d12.h>
@@ -372,13 +375,19 @@ bool Backend::State::make_pipeline(unsigned index) {
     // Through the driver cache the renderer's pipelines use: a later start, or ray tracing turned on again, loads the pass
     // instead of compiling it.
     const auto began = std::chrono::steady_clock::now();
-    const HRESULT made = code.size != 0u ? core::utility_pipeline(device.Get(), desc, &pipelines[index]) : E_FAIL;
+    const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);
+    const auto compile = [&] {  // past the pipeline library, whose key does not hold the root signature
+        const core::CreationScope gate;
+        return device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipelines[index]));
+    };
+    const HRESULT made = code.size == 0u ? E_FAIL : cold ? compile() : core::utility_pipeline(device.Get(), desc, &pipelines[index]);
     if (FAILED(made)) {
         refused[index] = true;
         std::fprintf(stderr, "[rt] pass %u: the driver refused its pipeline (%08lx)\n", index, static_cast<unsigned long>(made));
         return false;
     }
     rt_note_slow_pass(index, began);
+    ::galaxy::bench::note_pipeline(kRtShaderNames[index], ::galaxy::bench::PipelineSet::Tracer, began, !cold);
     return true;
 }
 
@@ -575,8 +584,13 @@ bool Backend::State::make_passes() {
     params[kSharcParam + 3u].Descriptor.ShaderRegister = kSharcDataWriteRegister;
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = kRootParams;
-    desc.NumStaticSamplers = 1;
-    desc.pStaticSamplers = &sampler;
+    // rt-cold-pipelines: one more sampler no shader reads, in a register space of this run's own. The driver's cache holds a
+    // pipeline by its root signature too, so every pass compiles, and the player's cached pipelines stay where they are.
+    D3D12_STATIC_SAMPLER_DESC samplers[2] = {sampler, sampler};
+    samplers[1].RegisterSpace =
+        2u + static_cast<UINT>(std::chrono::system_clock::now().time_since_epoch().count() / 10'000) % 0x7FFFFFFFu;
+    desc.NumStaticSamplers = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines) ? 2u : 1u;
+    desc.pStaticSamplers = samplers;
     desc.pParameters = params;
     ComPtr<ID3DBlob> blob, errors;
     if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) ||

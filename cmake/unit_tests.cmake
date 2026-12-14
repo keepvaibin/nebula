@@ -200,8 +200,11 @@ galaxy_test(galaxy_resolution_fit_tests SOURCES ${render_src}/resolution_fit_tes
 galaxy_test(galaxy_benchmark_recommend_tests SOURCES ${rt}/benchmark_recommend_tests.cpp ${rt}/benchmark_recommend.cpp
     ${rt}/strict_json.cpp)
 galaxy_test(galaxy_benchmark_stats_tests SOURCES ${rt}/benchmark_stats_tests.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp)
+# The benchmark's measures (benchmark.h, render/gpu_pass_times.h) and the faults planted for each of their checks.
+galaxy_test(galaxy_benchmark_tests SOURCES ${rt}/benchmark_tests.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp
+    ${render_src}/gpu_pass_times.cpp)
 galaxy_test(galaxy_diag_report_tests SOURCES ${rt}/diag_report_tests.cpp ${rt}/diag_report.cpp ${rt}/diag_seal.cpp ${rt}/strict_json.cpp
-    LIBS nebula_archive nebula_bssl_crypto)
+    ${render_src}/gpu_pass_times.cpp LIBS nebula_archive nebula_bssl_crypto)
 target_compile_definitions(galaxy_diag_report_tests PRIVATE
     NEBULA_BENCHMARK_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark.json")
 galaxy_test(galaxy_settings_model_tests SOURCES ${rt}/ui/settings_model_tests.cpp ${rt}/ui/settings_model.cpp)

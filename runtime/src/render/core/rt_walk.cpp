@@ -2,6 +2,7 @@
 // RtWalk (rt_walk.h): ray tracing's frame graph. Nothing here runs, allocates or calls the back end unless rt_active().
 #include "render/core/rt_walk.h"
 
+#include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "render/rt/rt_blue_noise.inc"
 
@@ -477,9 +478,29 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     if (ms_per_tick <= 0.0) {
         return;
     }
-    if (const std::uint64_t walk = backend_.timed_ticks(rt::kTimedWalk, frame_slot); walk != 0u) {
+    const std::uint64_t walk = backend_.timed_ticks(rt::kTimedWalk, frame_slot);
+    if (walk != 0u) {
         pass_times_.walk_ms += static_cast<double>(walk) * ms_per_tick;
         ++pass_times_.walk_frames;
+    }
+    if (walk != 0u && ::galaxy::bench::tracer_timed()) {
+        // The benchmark's table (benchmark.h): the frame's own passes, and the structures' builds before them as one more.
+        std::array<const char*, kRtNodeCount + 1u> names{};
+        std::array<double, kRtNodeCount + 1u> ms{};
+        std::size_t count = 0u;
+        double whole = static_cast<double>(walk) * ms_per_tick;
+        for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+            if (const std::uint64_t ticks = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot); ticks != 0u) {
+                names[count] = kRtNodes[n].name;
+                ms[count++] = static_cast<double>(ticks) * ms_per_tick;
+            }
+        }
+        if (const std::uint64_t builds = backend_.timed_ticks(rt::kTimedBuilds, frame_slot); builds != 0u) {
+            names[count] = "builds";
+            ms[count++] = static_cast<double>(builds) * ms_per_tick;
+            whole += static_cast<double>(builds) * ms_per_tick;
+        }
+        ::galaxy::bench::note_tracer_frame(names.data(), ms.data(), count, whole);
     }
     for (std::size_t n = 0; n < kRtNodeCount; ++n) {
         if (const std::uint64_t ticks = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot); ticks != 0u) {
@@ -1121,9 +1142,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     const unsigned slot = in.frame_slot;
     backend_.frame(slot);
-    // The pass times (rt-pass-times): the real-time graph's alone (the references run a pass many times a frame); the
-    // slot's last finished frame's times into the window first.
-    timing_ = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) && !in.reference && !in.paths;
+    // The pass times (rt-pass-times, and a benchmark's windows): the real-time graph's alone (the references run a pass
+    // many times a frame); the slot's last finished frame's times into the window first.
+    timing_ = (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) || ::galaxy::bench::tracer_timed()) && !in.reference && !in.paths;
     if (timing_) {
         read_pass_times(slot, in.width, in.height, in.parts);
     }

@@ -155,7 +155,8 @@ const Rule& benchmark_schema() {
         };
         // benchmark.h RenderPart: the render thread's time by part.
         const Rule part_name = one_of({"frame wait", "acquire", "submit", "present", "resource free", "texture create",
-                                       "texture upload", "texture free", "upload wait", "ring resize"});
+                                       "texture upload", "texture free", "upload wait", "ring resize", "pacing sleep",
+                                       "game wait"});
         const auto parts_to = [part_name](Rule item) {
             return [part_name, item](const Value& v) {
                 if (v.type != Value::Object) return std::string("not an object");
@@ -173,6 +174,33 @@ const Rule& benchmark_schema() {
                                         {"cause", one_of({"pipeline built", "disc read", "texture made", "gpu",
                                                           "render thread", "game thread", "waiting"})},
                                         {"render_parts", parts_to(number())}});
+        // benchmark.h scene_measures_json and cold_compile_json: where the frame went, the twelve buckets
+        // (render/gpu_pass_times.h FrameBucket), the compute queue, the memory, and the start's pipelines.
+        const Rule measures = object({
+            {"missed_pictures", integer()},
+            {"missed_steps", integer()},
+            {"frame_breakdown", object({{"frame_ms", n}, {"cpu_submit_ms", n}, {"gpu_active_ms", n}, {"gpu_wait_ms", n},
+                                        {"present_wait_ms", n}, {"swapchain_acquire_ms", n}, {"pacing_sleep_ms", n},
+                                        {"game_wait_ms", n}, {"other_calls_ms", n}, {"render_work_ms", n},
+                                        {"unexplained_ms", n}, {"explained", boolean()}})},
+            {"gpu_buckets_ms", nullable(object({{"async_simulation", n}, {"visibility", n}, {"top_level", n}, {"surface", n},
+                                                {"world_cache", n}, {"direct_light", n}, {"paths", n}, {"water", n},
+                                                {"volume", n}, {"finish", n}, {"denoise", n}, {"post", n}, {"untimed", n},
+                                                {"frame", n}, {"async", n}}))},
+            {"async_overlap", nullable(object({{"graphics_ms", n}, {"async_ms", n}, {"hidden_ms", n}, {"exposed_ms", n},
+                                               {"frame_ms", n}, {"efficiency", n}}))},
+            {"memory", object({{"dedicated_peak_mb", n}, {"transient_heap_mb", n}, {"transient_unaliased_mb", n},
+                               {"transient_saved_mb", n}})},
+            {"whole", boolean()},
+            {"faults", list(text(160, true), 16)},
+        });
+        const Rule cold_compile = object({
+            {"measured", boolean()}, {"pipelines", integer()}, {"cached", integer()}, {"left_out", integer()},
+            {"tracer_pipelines", integer()}, {"max_pipeline_ms", n}, {"max_pipeline", text(160)},
+            {"total_cold_compile_ms", n}, {"threads_ms", n}, {"most_pipeline_ms", n}, {"most_total_ms", n},
+            {"pipeline_ok", boolean()}, {"total_ok", boolean()}, {"pass", boolean()},
+            {"over", list(object({{"name", text(160)}, {"ms", n}}), 32)},
+        });
         const Rule scene = object(with(
             {{"stage", text(64)},
              {"scenario", integer()},
@@ -189,6 +217,8 @@ const Rule& benchmark_schema() {
              {"work", object({{"draw_items", n}, {"texture_uploads", integer()}, {"texture_mb", n},
                               {"pipelines_built", integer()}, {"read_mb", n}})},
              {"render_parts", parts_to(object({{"average", n}, {"p99", n}, {"worst", n}}))},
+             {"tracer_passes", names_to(object({{"average", n}, {"worst", n}}), 72)},
+             {"measures", measures},
              {"gpu_memory_peak_mb", integer()},
              {"process_peak_mb", integer()},
              {"process_mb", integer()},
@@ -220,6 +250,7 @@ const Rule& benchmark_schema() {
                                {"refresh_hz", n}})},
             {"mods_loaded", boolean()},
             {"settings", settings},
+            {"cold_compile", cold_compile},
             {"limits", list(text(256), 8)},
             {"runs", list(run, 2)},
             {"probe", object({{"stage", text(64)},

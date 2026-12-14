@@ -4,6 +4,7 @@
 #include "render/core/fade_stencil.h"
 #include "render/core/pipeline_part_state.h"
 #include "render/core/pipeline_cache_file.h"
+#include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -734,6 +736,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         }
     }
     VkPipeline pipeline = VK_NULL_HANDLE;
+    const auto began = std::chrono::steady_clock::now();
     VkResult result = vkCreateGraphicsPipelines(device, cache, 1u, &info, nullptr, &pipeline);
     if (result != VK_SUCCESS && raster.depthClampEnable == VK_TRUE) {
         // A driver that refuses the depth-clip control still draws, unclamped.
@@ -752,6 +755,10 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         return nullptr;
     }
     g_pipelines_made.fetch_add(1u, std::memory_order_relaxed);
+    char name[64];
+    std::snprintf(name, sizeof(name), "draw %llx %llx %08x", static_cast<unsigned long long>(desc.vertex),
+                  static_cast<unsigned long long>(desc.pixel), state);
+    galaxy::bench::note_pipeline(name, galaxy::bench::PipelineSet::Raster, began, true);
     std::lock_guard guard(lock_);
     owned_.push_back(pipeline);
     return pipeline;

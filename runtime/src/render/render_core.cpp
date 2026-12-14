@@ -1715,6 +1715,7 @@ void RenderCore::render_loop() {
                 // Coarse and interruptible to about 1.5 ms before the slot
                 // (the condition variable wakes on the 1 ms scheduler tick),
                 // then a high-resolution timer for the rest.
+                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::PacingSleep);
                 const std::int64_t remaining_us = schedule_.remaining_us(galaxy::qpc_now());
                 if (remaining_us > 2000) {
                     queue_cv_.wait_for(lock, std::chrono::microseconds(remaining_us - 1500), [this] {
@@ -1727,6 +1728,7 @@ void RenderCore::render_loop() {
                     lock.lock();
                 }
             } else if (overlay_idle && frame_queue_.empty()) {
+                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::PacingSleep);
                 static const std::int64_t frequency = galaxy::qpc_frequency();
                 const std::int64_t remaining_us = (overlay_idle_due_qpc_ - galaxy::qpc_now()) * 1'000'000 / frequency;
                 if (remaining_us > 2000) {
@@ -1741,6 +1743,7 @@ void RenderCore::render_loop() {
                     lock.lock();
                 }
             } else {
+                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::GameWait);
                 // A service waiting for a new card can't reach this thread any other way (DeviceGate).
                 queue_cv_.wait_for(lock, std::chrono::milliseconds(hidden ? 100 : 250), [this] {
                     return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);

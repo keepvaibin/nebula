@@ -182,6 +182,12 @@ enum RtDiagnostic : std::uint32_t {
     // walk's whole stretch timed on the GPU, their means logged every core::kRtPassTimesFrames frames ("[rt] pass times",
     // tools/rt_pass_times.py makes the table)
     kRtDiagnosePassTimes = 1u << 8u,
+    // rt-cold-pipelines (the cold start's measure; not a setting): the tracer's pipelines are compiled as on a machine that
+    // never ran them, with no cache of the driver's emptied or written over: Direct3D 12 compiles against a root signature
+    // no run had before (an unused static sampler in a space of the run's own), Vulkan without the renderer's pipeline
+    // cache and, on NVIDIA and Mesa, with the driver's disk cache off for this process. The benchmark's result holds the
+    // times (benchmark.h cold_compile)
+    kRtDiagnoseColdPipelines = 1u << 9u,
 };
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
@@ -197,6 +203,7 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-toggle", kRtDiagnoseToggle},
     {"rt-items", kRtDiagnoseItems},
     {"rt-pass-times", kRtDiagnosePassTimes},
+    {"rt-cold-pipelines", kRtDiagnoseColdPipelines},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},
