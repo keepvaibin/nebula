@@ -128,16 +128,20 @@ public:
     // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its mtl::Texture, drawn by
     // rt_commands_end in the scene's pass when it opens again.
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
-    // The lamps' light (renderer_d3d12.h rt_add): Metal's back end refuses to start (rt_backend_mtl), so no frame has it.
-    void rt_add(void*, unsigned, unsigned) noexcept {}
+    // What the tracer adds over the factor's product (renderer_d3d12.h rt_add): every traced surface's colour where
+    // the factor is 0, the lamps' and the glows' light: `added` its mtl::Texture, drawn after the factor.
+    void rt_add(void* added, unsigned width, unsigned height) noexcept;
     [[nodiscard]] bool rt_reactive_begin(rt::TextureView&) noexcept { return false; }  // the mask is the raster's alone
     void rt_reactive_end() noexcept {}
-    // A target the tracer drew as a pass reads it (renderer_d3d12.h rt_target_read_begin): none, as rt_add.
-    [[nodiscard]] bool rt_target_read_begin(std::uint64_t, rt::TextureView&) noexcept { return false; }
+    // A target the walk drew as a pass, read by the tracer's passes (renderer_d3d12.h rt_target_read_begin: the sky
+    // picture, kRtSkyPicture): its colour's MTLTexture, the scene pass ended; Metal orders the reads after its writes.
+    // False with no such target, or while its own pass is open.
+    [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
     void rt_target_read_end(std::uint64_t) noexcept {}
-    // The clear layer (renderer_d3d12.h rt_over): none, as rt_add.
-    void rt_over(void*, unsigned, unsigned) noexcept {}
-    [[nodiscard]] bool rt_over_ready() const noexcept { return false; }
+    // The clear layer's traced colour over the scene by its alpha (renderer_d3d12.h rt_over), in the open scene pass;
+    // ready with a single-sampled scene.
+    void rt_over(void* picture, unsigned width, unsigned height);
+    [[nodiscard]] bool rt_over_ready() const noexcept;
     void rt_wait_idle() { wait_for_gpu_idle(); }
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return nullptr; }  // the built-in filters alone
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's alone
@@ -501,6 +505,9 @@ private:
         bool hdr_asked = false;
         bool hdr = false;  // HDR10: BGR10A2 drawables of PQ values (ITU-R BT.2100 PQ), extended range on
     };
+    // How one of the renderer's own draws meets the first colour (RGB; the target's alpha kept but with None):
+    // Multiply the colour times the output, Add the output added, Over the output over it by its alpha.
+    enum class UtilityBlend : std::uint8_t { None, Multiply, Add, Over };
     // A pipeline of the renderer's own passes: a full-screen triangle (no vertex input) into `colors` (and depth).
     struct UtilityKey {
         mtl::UtilityShader vertex = mtl::UtilityShader::BlitVs;
@@ -510,7 +517,7 @@ private:
         std::uint8_t write_mask = 0;  // of the first colour (MTLColorWriteMask); the others are never written
         std::uint8_t samples = 1;
         bool depth = false;           // a depth and stencil target is attached
-        bool multiply = false;        // the first colour times the shader's output (RGB; alpha kept)
+        UtilityBlend blend = UtilityBlend::None;  // how the shader's output meets the first colour
         friend bool operator==(const UtilityKey&, const UtilityKey&) = default;
     };
     struct UtilityKeyHasher {
@@ -539,7 +546,11 @@ private:
     [[nodiscard]] mtl::Object utility_pipeline(const UtilityKey& key);          // id<MTLRenderPipelineState>
     [[nodiscard]] mtl::Object utility_function(mtl::UtilityShader shader);     // id<MTLFunction>
     // The pipeline of one of the renderer's own draws in the open scene pass (its targets and samples).
-    [[nodiscard]] mtl::Object scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask, bool multiply = false);
+    [[nodiscard]] mtl::Object scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask,
+                                                  UtilityBlend blend = UtilityBlend::None);
+    // One of the tracer's pictures over the open scene pass, one pixel to one from the scene's corner (rt_commands_end,
+    // rt_over), its RGB by `blend`.
+    void rt_draw_over(const mtl::Texture& picture, UtilityBlend blend, unsigned width, unsigned height);
     // A draw of three vertices with `pipeline` in `encoder` (an id<MTLRenderCommandEncoder>): the depth use, the
     // viewport over `width` x `height`, `scissor`, `constants` pushed to both functions, and `texture` at index 0 with
     // the linear clamp sampler. `viewport`: the viewport when it is not the whole target.
@@ -617,11 +628,13 @@ private:
     Frame* frame_ = &frames_[0];
     mtl::Object commands_ = nullptr;  // id<MTLCommandBuffer> where work records (frame_->lists.back())
     // Ray tracing (rt_commands_begin): the table handed to the tracer and what makes its textures resident; rt_apply's
-    // factor until rt_commands_end draws it. The device's record (rt_caps.h) is written once the device exists.
+    // factor and rt_add's picture until rt_commands_end draws them. The device's record (rt_caps.h) is written once the
+    // device exists.
     void rt_record_caps();
     rt::Backend::TextureTable rt_textures_{};
     std::function<void(void*)> rt_resident_;
     const mtl::Texture* rt_factor_ = nullptr;
+    const mtl::Texture* rt_added_ = nullptr;
     unsigned rt_factor_width_ = 0u, rt_factor_height_ = 0u;
     mtl::Object pass_ = nullptr;      // id<MTLRenderCommandEncoder>: the open scene pass
     // id<MTLParallelRenderCommandEncoder>: the open scene pass when it is a parallel one (pass_ is then one of its

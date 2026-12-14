@@ -41,7 +41,7 @@ std::size_t RendererMtl::UtilityKeyHasher::operator()(const UtilityKey& key) con
     mix(key.write_mask);
     mix(key.samples);
     mix(key.depth ? 1u : 0u);
-    mix(key.multiply ? 1u : 0u);
+    mix(static_cast<std::uint64_t>(key.blend));
     return static_cast<std::size_t>(hash);
 }
 
@@ -73,11 +73,17 @@ mtl::Object RendererMtl::utility_pipeline(const UtilityKey& key) {
             descriptor.colorAttachments[i].pixelFormat = static_cast<MTLPixelFormat>(key.colors[i]);
             descriptor.colorAttachments[i].writeMask = i == 0u ? key.write_mask : MTLColorWriteMaskNone;
         }
-        if (key.multiply) {
+        if (key.blend != UtilityBlend::None) {
+            // As Vulkan's (renderer_vk.cpp create_utility_pipeline): the colour times the output, plus it, or the output
+            // over it by its alpha; the target's alpha kept in each.
             MTLRenderPipelineColorAttachmentDescriptor* const target = descriptor.colorAttachments[0];
             target.blendingEnabled = YES;
-            target.sourceRGBBlendFactor = MTLBlendFactorZero;
-            target.destinationRGBBlendFactor = MTLBlendFactorSourceColor;
+            target.sourceRGBBlendFactor = key.blend == UtilityBlend::Multiply ? MTLBlendFactorZero
+                                        : key.blend == UtilityBlend::Add      ? MTLBlendFactorOne
+                                                                              : MTLBlendFactorSourceAlpha;
+            target.destinationRGBBlendFactor = key.blend == UtilityBlend::Multiply ? MTLBlendFactorSourceColor
+                                             : key.blend == UtilityBlend::Add      ? MTLBlendFactorOne
+                                                                                   : MTLBlendFactorOneMinusSourceAlpha;
             target.rgbBlendOperation = MTLBlendOperationAdd;
             target.sourceAlphaBlendFactor = MTLBlendFactorZero;
             target.destinationAlphaBlendFactor = MTLBlendFactorOne;
@@ -168,7 +174,7 @@ void RendererMtl::prepare_utility_pipelines() {
     }
 }
 
-mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask, bool multiply) {
+mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask, UtilityBlend blend) {
     UtilityKey key;
     key.vertex = mtl::UtilityShader::BlitVs;
     key.fragment = fragment;
@@ -190,7 +196,7 @@ mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::u
     key.write_mask = write_mask;
     key.samples = static_cast<std::uint8_t>(aux != 0u ? 1u : live_->samples);
     key.depth = true;
-    key.multiply = multiply;
+    key.blend = blend;
     return utility_pipeline(key);
 }
 
