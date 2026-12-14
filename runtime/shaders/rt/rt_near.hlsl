@@ -72,7 +72,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         rt_hit_read(item, triangle_, where_, t, origin, dir, 0.05f, h);
         float3 o = rt_sky_about(h.ns);
         float3 seen;
-        if (rt_sharc_find(h.at, h.ns, seen)) {
+        if (rt_sharc_find(h.at, h.ns, seed, seen)) {
             o = seen;
         }
         float3 sent = max(rt_hit_radiance(h, kRtShadeSunRay | kRtShadeLighting, o, seed), 0.0f);

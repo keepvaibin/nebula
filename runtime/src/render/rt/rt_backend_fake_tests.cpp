@@ -7,7 +7,9 @@
 #include "galaxy/render/rt/rt_shaders.h"
 #include "render/rt/rt_backend_fake.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <iostream>
 #include <vector>
 
@@ -153,6 +155,118 @@ bool a_filled_buffer_holds_its_bytes() {
     return ok;
 }
 
+// Programs of their own layout: the layout and image checks every back end makes before asking its API (each planted
+// fault refused), and a dispatch's references checked against its layout (rt_program.cpp program_check).
+bool program_layouts_and_images_are_checked() {
+    using B = ProgramBinding;
+    const B good[] = {
+        {ProgramBind::Constants, 0u, 0u, 1u},
+        {ProgramBind::Texture, 0u, 0u, 1u, ProgramDim::Tex2DArray},
+        {ProgramBind::Buffer, 1u, 0u, 1u, ProgramDim::None, ProgramSampler::None, 32u},
+        {ProgramBind::Buffer, 0u, 1u, 1u, ProgramDim::None, ProgramSampler::None, 16u},  // t0 again, in space 1
+        {ProgramBind::RwTexture, 0u, 0u, 8u, ProgramDim::Tex2DArray},
+        {ProgramBind::RwBuffer, 19u, 0u, 1u},
+        {ProgramBind::Sampler, 0u, 0u, 1u, ProgramDim::None, ProgramSampler::Wrap},
+    };
+    bool ok = expect(program_layout_fault(good).empty(), "a sound layout is taken");
+    const auto refused = [&](std::size_t at, B bad, const char* what) {
+        B layout[std::size(good)];
+        std::copy(std::begin(good), std::end(good), layout);
+        layout[at] = bad;
+        return expect(!program_layout_fault(layout).empty(), what);
+    };
+    ok &= refused(3, {ProgramBind::Buffer, 1u, 0u, 1u, ProgramDim::None, ProgramSampler::None, 16u}, "planted: a register taken twice is refused");
+    ok &= refused(4, {ProgramBind::RwTexture, 0u, 0u, 8u, ProgramDim::None}, "planted: a texture without its dimension is refused");
+    ok &= refused(2, {ProgramBind::Buffer, 1u, 0u, 2u, ProgramDim::None, ProgramSampler::None, 32u}, "planted: an array of buffers is refused");
+    ok &= refused(6, {ProgramBind::Sampler, 0u, 0u, 1u}, "planted: a sampler without its filter is refused");
+    ok &= refused(3, {ProgramBind::Buffer, 0u, 2u, 1u}, "planted: a space past the programs' is refused");
+    ok &= refused(2, {ProgramBind::Buffer, 1u, 0u, 1u, ProgramDim::None, ProgramSampler::None, 6u}, "planted: an element of part words is refused");
+    ok &= refused(4, {ProgramBind::RwTexture, 0u, 0u, 1u, ProgramDim::Cube}, "planted: a cube written is refused");
+    {
+        B layout[std::size(good)];
+        std::copy(std::begin(good), std::end(good), layout);
+        layout[5] = {ProgramBind::RwBuffer, 99u, 0u, 1u};
+        ok &= expect(program_layout_fault(layout).empty(), "a register of 99 is taken");
+    }
+    ok &= refused(5, {ProgramBind::RwBuffer, 100u, 0u, 1u}, "planted: a register past 99 (the next class's Vulkan shift) is refused");
+
+    ok &= expect(program_image_fault({ImageFormat::Rgba16f, ProgramDim::Tex2DArray, 256u, 256u, 3u, 1u, 9u}).empty(),
+                 "an array of 3 with its 9 mips is taken");
+    ok &= expect(!program_image_fault({ImageFormat::Rgba16f, ProgramDim::Tex2DArray, 256u, 256u, 3u, 1u, 10u}).empty(),
+                 "planted: a mip past the size's chain is refused");
+    ok &= expect(!program_image_fault({ImageFormat::Rgba16f, ProgramDim::Cube, 64u, 32u, 6u, 1u, 1u}).empty(),
+                 "planted: a cube of layers that are not square is refused");
+    ok &= expect(!program_image_fault({ImageFormat::Rgba16f, ProgramDim::Tex2D, 64u, 64u, 2u, 1u, 1u}).empty(),
+                 "planted: a 2D image with layers is refused");
+    ok &= expect(!program_image_fault({ImageFormat::Rgba16f, ProgramDim::Tex3D, 64u, 64u, 1u, 0u, 1u}).empty(),
+                 "planted: a volume without slices is refused");
+    ok &= expect(program_image_bytes({ImageFormat::R16ui, ProgramDim::Tex2DArray, 4u, 2u, 3u, 1u, 1u}) == 4u * 2u * 2u * 3u &&
+                     program_image_bytes({ImageFormat::Rg32f, ProgramDim::Tex3D, 4u, 2u, 1u, 5u, 1u}) == 4u * 2u * 8u * 5u,
+                 "an image's filled bytes count every layer (slice) of mip 0");
+
+    // The dispatch check over images and buffers a test names.
+    struct World {
+        std::vector<ProgramImageDesc> images;
+        std::uint32_t buffers = 0u;
+    } world;
+    world.images.push_back({ImageFormat::Rgba16f, ProgramDim::Tex2DArray, 256u, 256u, 3u, 1u, 9u});  // 0: a cascade chain
+    world.images.push_back({ImageFormat::Rgba16f, ProgramDim::Tex2D, 64u, 64u, 1u, 1u, 1u});         // 1: a plain 2D
+    world.buffers = 2u;
+    const ProgramImageOf image_of = [](const void* c, std::uint32_t h) -> const ProgramImageDesc* {
+        const World& w = *static_cast<const World*>(c);
+        return h < w.images.size() ? &w.images[h] : nullptr;
+    };
+    const ProgramBufferIs buffer_is = [](const void* c, std::uint32_t h) { return h < static_cast<const World*>(c)->buffers; };
+    ProgramBinds mips;
+    mips.refs[1] = {ProgramRef::Kind::Image, 0u, 0u};  // read mip 0
+    mips.refs[4] = {ProgramRef::Kind::Image, 0u, 1u};  // write mips 1-8
+    mips.refs[5] = {ProgramRef::Kind::Buffer, 1u};
+    const ProgramCheck c = program_check(good, mips, &world, image_of, buffer_is);
+    ok &= expect(c.ok && c.written[4] == 0x1FEu && c.read_end[1] == 1u, "the mip chain: mip 0 read alone, mips 1-8 written");
+    const auto refuses = [&](ProgramBinds binds, const char* what) {
+        return expect(!program_check(good, binds, &world, image_of, buffer_is).ok, what);
+    };
+    ProgramBinds b = mips;
+    b.refs[4].mip = 0u;
+    ok &= refuses(b, "planted: a mip both read and written is refused");
+    b = mips;
+    b.refs[1].handle = 1u;
+    ok &= refuses(b, "planted: an image of another dimension than its binding's is refused");
+    b = mips;
+    b.refs[5] = {ProgramRef::Kind::Image, 0u};
+    ok &= refuses(b, "planted: an image where the binding takes a buffer is refused");
+    b = mips;
+    b.refs[5].handle = 7u;
+    ok &= refuses(b, "planted: a buffer that is not there is refused");
+    b = mips;
+    b.refs[0] = {ProgramRef::Kind::Buffer, 0u};
+    ok &= refuses(b, "planted: a reference on the constants' binding is refused (they come in binds.constants)");
+    b = mips;
+    b.refs[1].layer = 1u;
+    ok &= refuses(b, "planted: a layer named on a read binding is refused");
+    b = mips;
+    b.refs[1].mip = 9u;
+    ok &= refuses(b, "planted: a mip past the image's is refused");
+    {
+        // A read-write binding given a view of the renderer's (its target): whole, mip 0, a binding of one.
+        const B screen[] = {{ProgramBind::RwTexture, 0u, 0u, 1u, ProgramDim::Tex2D}};
+        int target = 0;
+        ProgramBinds v;
+        v.refs[0].kind = ProgramRef::Kind::View;
+        v.refs[0].view.texture = &target;
+        const ProgramCheck vc = program_check(screen, v, &world, image_of, buffer_is);
+        ok &= expect(vc.ok && vc.written[0] == 0u, "a renderer's view written whole is taken, no mip of the back end's tracked");
+        ProgramBinds bad = v;
+        bad.refs[0].mip = 1u;
+        ok &= expect(!program_check(screen, bad, &world, image_of, buffer_is).ok, "planted: a mip of a renderer's written view is refused");
+        bad = v;
+        bad.refs[0].view.texture = nullptr;
+        const ProgramCheck empty = program_check(screen, bad, &world, image_of, buffer_is);
+        ok &= expect(!empty.ok && empty.why != nullptr && empty.binding == 0u, "planted: an empty written view is refused, and says why and where");
+    }
+    return ok;
+}
+
 int main() {
     bool ok = a_pass_binds_no_cache_by_default();
     ok &= a_filled_buffer_holds_its_bytes();
@@ -160,6 +274,7 @@ int main() {
     ok &= wrong_uses_are_faults();
     ok &= no_shaders_no_crash();
     ok &= the_cache_has_the_specs_size();
+    ok &= program_layouts_and_images_are_checked();
     if (ok) {
         std::cout << "rt backend fake tests passed\n";
     }

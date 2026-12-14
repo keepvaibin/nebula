@@ -11,12 +11,14 @@
 #include <vk_mem_alloc.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <string>
 
 namespace galaxy::render::rt {
 
@@ -104,6 +106,50 @@ struct Backend::State {
     std::size_t pool_at[kFramesInFlight]{};  // each slot's first pool that may still have room
     [[nodiscard]] VkDescriptorSet allocate_set();
     std::vector<std::shared_ptr<vk::Texture>> images;
+    // Heaps placed images share (make_heap): VMA memory of a type every storage image of the tracer's may use.
+    struct Heap {
+        VmaAllocation allocation = nullptr;
+        std::uint64_t bytes = 0u;
+        std::uint32_t memory_type = 0u;
+    };
+    std::vector<Heap> heaps;
+    std::vector<std::uint32_t> image_heap;  // by image: its heap (kNoHeap: memory of its own)
+    // The async compute queue (use_async_queue): a second queue of the graphics family, so nothing the tracer owns
+    // changes family; a command pool and buffer a frame slot, and a timeline semaphore its submissions signal.
+    VkQueue async_queue = VK_NULL_HANDLE;
+    VkCommandPool async_pools[kFramesInFlight]{};
+    VkCommandBuffer async_commands[kFramesInFlight]{};
+    VkSemaphore async_timeline = VK_NULL_HANDLE;
+    std::uint64_t async_value = 0u;
+    std::uint64_t async_slot_value[kFramesInFlight]{};
+    std::uint64_t async_wait_value = 0u;  // wait_async's: the renderer's next graphics submission waits for it
+    unsigned async_slot = 0u;
+    bool async_open = false;
+    void drop_async() noexcept {
+        if (async_timeline != VK_NULL_HANDLE && async_value != 0u) {
+            VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+            wait.semaphoreCount = 1u;
+            wait.pSemaphores = &async_timeline;
+            wait.pValues = &async_value;
+            vkWaitSemaphores(device, &wait, UINT64_MAX);
+        }
+        for (VkCommandPool& pool : async_pools) {
+            if (pool != VK_NULL_HANDLE) {
+                vkDestroyCommandPool(device, pool, nullptr);
+                pool = VK_NULL_HANDLE;
+            }
+        }
+        for (VkCommandBuffer& commands_of_slot : async_commands) {
+            commands_of_slot = VK_NULL_HANDLE;
+        }
+        if (async_timeline != VK_NULL_HANDLE) {
+            vkDestroySemaphore(device, async_timeline, nullptr);
+            async_timeline = VK_NULL_HANDLE;
+        }
+        async_queue = VK_NULL_HANDLE;
+        async_value = async_wait_value = 0u;
+        async_open = false;
+    }
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
     std::vector<VkDescriptorSetLayoutBinding> slots;  // the set's bindings a pass writes (every one but the fixed sampler)
     VkPipelineLayout layout = VK_NULL_HANDLE;  // over the passes' set and the renderer's image set (use_images_layout)
@@ -146,6 +192,46 @@ struct Backend::State {
         bool for_builds = false;
     };
     std::vector<OwnBuffer> buffers;
+    // Programs of their own layout (make_program): a descriptor set layout a register space, a pipeline layout and
+    // pipeline each; the immutable samplers (linear: clamped, wrapped); the names refused, told once each.
+    struct Program {
+        std::array<VkDescriptorSetLayout, kProgramSpaces> sets{};
+        std::uint32_t set_count = 0u;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        std::vector<ProgramBinding> bindings;
+    };
+    std::vector<Program> programs;
+    std::vector<std::string> program_refused;
+    const char* program_check_told = nullptr;  // the last refused dispatch's reason told (once until another)
+    VkSampler program_samplers[2]{};
+    // Their images: the image, its views made so far (kept with it), whether it is in the general layout yet, and
+    // whether its format lets programs write it.
+    struct ProgramImage {
+        struct View {
+            VkImageViewType type = VK_IMAGE_VIEW_TYPE_2D;
+            std::uint32_t first = 0u, count = 0u, layer = 0u, layers = 0u;
+            VkImageView view = VK_NULL_HANDLE;
+        };
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation allocation = nullptr;
+        ProgramImageDesc desc;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        std::uint64_t bytes = 0u;
+        bool general = false;
+        bool storage = false;
+        std::vector<View> views;
+    };
+    std::vector<ProgramImage> program_images;
+    std::vector<VkDescriptorPool> program_pools[kFramesInFlight];
+    std::size_t program_pool_at[kFramesInFlight]{};
+    bool program_written = false;  // a program wrote since the last memory dependency after programs
+    [[nodiscard]] VkImageView program_view(ProgramImage& image, VkImageViewType type, std::uint32_t first, std::uint32_t count,
+                                           std::uint32_t layer, std::uint32_t layers);
+    void program_general(ProgramImage& image);
+    void destroy_program_image(ProgramImage& image) noexcept;
+    void destroy_program(Program& program) noexcept;
+    [[nodiscard]] VkDescriptorSet allocate_program_set(VkDescriptorSetLayout set_layout_of);
     // The upload copies of make_filled_buffer, each held until the frame that recorded its copy has finished (the frames
     // counted by Backend::frame).
     std::vector<std::pair<std::uint64_t, std::shared_ptr<vk::Buffer>>> uploads;
@@ -198,6 +284,8 @@ constexpr VkFormat format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgba32f: return VK_FORMAT_R32G32B32A32_SFLOAT;
     case ImageFormat::Rg32ui: return VK_FORMAT_R32G32_UINT;
     case ImageFormat::R32ui: return VK_FORMAT_R32_UINT;
+    case ImageFormat::Rg32f: return VK_FORMAT_R32G32_SFLOAT;
+    case ImageFormat::R16ui: return VK_FORMAT_R16_UINT;
     }
     return VK_FORMAT_UNDEFINED;
 }
@@ -205,7 +293,9 @@ constexpr VkFormat format_of(ImageFormat format) noexcept {
 constexpr ImageFormat kImageFormats[] = {ImageFormat::Rgba8, ImageFormat::Rgba16f, ImageFormat::Rg16f,   ImageFormat::R16f,
                                          ImageFormat::R8,    ImageFormat::Rgb10a2, ImageFormat::Rgba32f, ImageFormat::Rgba32ui,
                                          ImageFormat::Rg32ui, ImageFormat::R32ui};
-static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::R32ui) + 1u, "every ImageFormat once");
+// The tracer's own formats (every one written and sampled by its passes, asked at the start); Rg32f and R16ui are the
+// programs' (make_program_image asks for what each image needs as it is made).
+static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::R32ui) + 1u, "every tracer ImageFormat once");
 
 constexpr std::uint8_t kWritten = 1u, kRead = 2u, kCopied = 4u;
 
@@ -726,6 +816,10 @@ void Backend::stop() noexcept {
         return;
     }
     state_->maker.wait();  // nothing it writes goes before it is done
+    state_->drop_async();
+    for (std::uint32_t heap = 0; heap < state_->heaps.size(); ++heap) {
+        free_heap(heap);
+    }
     if (state_->times != VK_NULL_HANDLE) {
         vkDestroyQueryPool(state_->device, state_->times, nullptr);
     }
@@ -761,6 +855,22 @@ void Backend::stop() noexcept {
     }
     for (std::uint32_t buffer = 0; buffer < state_->buffers.size(); ++buffer) {
         free_buffer(buffer);
+    }
+    for (State::ProgramImage& image : state_->program_images) {
+        state_->destroy_program_image(image);
+    }
+    for (State::Program& program : state_->programs) {
+        state_->destroy_program(program);
+    }
+    for (const VkSampler sampler : state_->program_samplers) {
+        if (sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(state_->device, sampler, nullptr);
+        }
+    }
+    for (const std::vector<VkDescriptorPool>& slot_pools : state_->program_pools) {
+        for (const VkDescriptorPool pool : slot_pools) {
+            vkDestroyDescriptorPool(state_->device, pool, nullptr);
+        }
     }
     if (state_->running) {
         note_backend_stopped();
@@ -864,6 +974,10 @@ void Backend::frame(unsigned frame_slot) noexcept {
         vkResetDescriptorPool(state_->device, pool, 0u);
     }
     state_->pool_at[state_->frame_slot] = 0u;
+    for (const VkDescriptorPool pool : state_->program_pools[state_->frame_slot]) {
+        vkResetDescriptorPool(state_->device, pool, 0u);
+    }
+    state_->program_pool_at[state_->frame_slot] = 0u;
     state_->counters_bound = false;  // the frame's first pass that counts zeroes them
     state_->joined = false;          // the frame's first begin waits for the last frame's tracer work
     ++state_->frames;
@@ -1111,6 +1225,9 @@ std::uint32_t Backend::make_image(ImageFormat format, std::uint32_t width, std::
 void Backend::free_image(std::uint32_t image) noexcept {
     if (state_ != nullptr && image < state_->images.size()) {
         state_->images[image].reset();
+        if (image < state_->image_heap.size()) {
+            state_->image_heap[image] = kNoHeap;
+        }
     }
 }
 
@@ -1122,7 +1239,13 @@ Backend::Live Backend::live() const noexcept {
     for (const std::shared_ptr<vk::Texture>& image : state_->images) {
         if (image != nullptr) {
             ++live.images;
-            live.image_bytes += image->allocation_bytes;
+            live.image_bytes += image->allocation_bytes;  // 0 for a placed image: its memory is its heap's
+        }
+    }
+    for (const State::Heap& heap : state_->heaps) {
+        if (heap.allocation != nullptr) {
+            ++live.heaps;
+            live.heap_bytes += heap.bytes;
         }
     }
     for (const State::OwnBuffer& buffer : state_->buffers) {
@@ -1562,6 +1685,49 @@ std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, c
     return buffer;
 }
 
+std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width, std::uint32_t height,
+                                         std::span<const std::uint8_t> texels, const char* name) {
+    State& s = *state_;
+    const std::uint64_t row = std::uint64_t{width} * image_texel_bytes(format);
+    if (width == 0u || height == 0u || texels.size() != row * height || s.commands == VK_NULL_HANDLE) {
+        return kNoImage;
+    }
+    std::shared_ptr<vk::Buffer> upload =
+        vk::Context::get().create_buffer(texels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "Nebula RT Upload", vk::BufferPlace::Host);
+    if (upload == nullptr || upload->mapped == nullptr) {
+        return kNoImage;
+    }
+    std::memcpy(upload->mapped, texels.data(), texels.size());
+    // make_image's usage and a copy's destination.
+    std::shared_ptr<vk::Texture> image = vk::Context::get().create_texture(
+        width, height, 1u, format_of(format),
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false, name);
+    if (image == nullptr) {
+        return kNoImage;
+    }
+    image_to(s.commands, *image, VK_IMAGE_LAYOUT_GENERAL);  // a copy's destination in the general layout, as passes take it
+    VkBufferImageCopy region{};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1u;
+    region.imageExtent = {width, height, 1u};
+    vkCmdCopyBufferToImage(s.commands, upload->buffer, image->image, VK_IMAGE_LAYOUT_GENERAL, 1u, &region);
+    // The copy before any pass that reads the image after it.
+    VkMemoryBarrier copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    copied.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &copied, 0u, nullptr,
+                         0u, nullptr);
+    s.uploads.emplace_back(s.frames, std::move(upload));
+    for (std::uint32_t i = 0; i < s.images.size(); ++i) {
+        if (s.images[i] == nullptr) {
+            s.images[i] = std::move(image);
+            return i;
+        }
+    }
+    s.images.push_back(std::move(image));
+    return static_cast<std::uint32_t>(s.images.size() - 1u);
+}
+
 void Backend::free_buffer(std::uint32_t buffer) noexcept {
     if (state_ == nullptr || buffer >= state_->buffers.size() || state_->buffers[buffer].buffer == VK_NULL_HANDLE) {
         return;
@@ -1678,6 +1844,854 @@ BufferView Backend::view_of(gpu::Address at, std::uint64_t bytes, std::uint32_t&
     const vk::Context::BufferOffset place = vk::Context::get().resolve(at);
     offset = static_cast<std::uint32_t>(place.offset % kRangeAlign);
     return {at - offset, bytes + offset};
+}
+
+namespace {
+
+// The image make_image would make (2D: storage, sampled, copied from; 3D: storage, sampled), not yet bound to memory.
+VkImageCreateInfo placed_image_info(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) {
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = depth > 1u ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    info.format = format_of(format);
+    info.extent = {width, height, depth > 1u ? depth : 1u};
+    info.mipLevels = 1u;
+    info.arrayLayers = 1u;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = depth > 1u ? VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                            : VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return info;
+}
+
+// What such an image asks of memory: made, asked and let go.
+bool image_requirements(VkDevice device, const VkImageCreateInfo& info, VkMemoryRequirements& out) {
+    VkImage image = VK_NULL_HANDLE;
+    if (vkCreateImage(device, &info, nullptr, &image) != VK_SUCCESS) {
+        return false;
+    }
+    vkGetImageMemoryRequirements(device, image, &out);
+    vkDestroyImage(device, image, nullptr);
+    return true;
+}
+
+}  // namespace
+
+ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) const {
+    VkMemoryRequirements needs{};
+    if (state_ == nullptr || width == 0u || height == 0u ||
+        !image_requirements(state_->device, placed_image_info(format, width, height, depth), needs)) {
+        return {};
+    }
+    return {needs.size, needs.alignment};
+}
+
+std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
+    if (state_ == nullptr || bytes == 0u) {
+        return kNoHeap;
+    }
+    // A memory type every placed image may take: the types a 2D and a 3D storage image of the tracer's both allow
+    // (formats of one usage share their types on every driver the tracer starts on; make_placed_image checks).
+    VkMemoryRequirements flat{}, volume{};
+    if (!image_requirements(state_->device, placed_image_info(ImageFormat::Rgba16f, 64u, 64u, 1u), flat) ||
+        !image_requirements(state_->device, placed_image_info(ImageFormat::Rgba16f, 64u, 64u, 4u), volume)) {
+        return kNoHeap;
+    }
+    VkMemoryRequirements needs{};
+    needs.size = bytes;
+    needs.alignment = std::max<VkDeviceSize>({flat.alignment, volume.alignment, 65536u});
+    needs.memoryTypeBits = flat.memoryTypeBits & volume.memoryTypeBits;
+    if (needs.memoryTypeBits == 0u) {
+        return kNoHeap;
+    }
+    VmaAllocationCreateInfo create{};
+    create.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    create.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    create.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    State::Heap heap;
+    VmaAllocationInfo allocated{};
+    if (vmaAllocateMemory(vk::Context::get().allocator(), &needs, &create, &heap.allocation, &allocated) != VK_SUCCESS) {
+        return kNoHeap;
+    }
+    if (name != nullptr) {
+        vmaSetAllocationName(vk::Context::get().allocator(), heap.allocation, name);
+    }
+    heap.bytes = allocated.size;
+    heap.memory_type = allocated.memoryType;
+    for (std::uint32_t i = 0; i < state_->heaps.size(); ++i) {
+        if (state_->heaps[i].allocation == nullptr) {
+            state_->heaps[i] = heap;
+            return i;
+        }
+    }
+    state_->heaps.push_back(heap);
+    return static_cast<std::uint32_t>(state_->heaps.size() - 1u);
+}
+
+void Backend::free_heap(std::uint32_t heap) noexcept {
+    if (state_ == nullptr || heap >= state_->heaps.size() || state_->heaps[heap].allocation == nullptr) {
+        return;
+    }
+    // Its images' ends are deferred until the frames that used them finish; so is the memory's.
+    VmaAllocator_T* const allocator = vk::Context::get().allocator();
+    VmaAllocation const allocation = state_->heaps[heap].allocation;
+    vk::Context::get().defer([=] { vmaFreeMemory(allocator, allocation); }, true);
+    state_->heaps[heap] = State::Heap{};
+}
+
+std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
+                                         std::uint32_t height, const char* name, std::uint32_t depth) {
+    if (state_ == nullptr || heap >= state_->heaps.size() || state_->heaps[heap].allocation == nullptr || width == 0u || height == 0u) {
+        return kNoImage;
+    }
+    const State::Heap& memory = state_->heaps[heap];
+    const VkImageCreateInfo info = placed_image_info(format, width, height, depth);
+    auto texture = std::make_shared<vk::Texture>();
+    if (vkCreateImage(state_->device, &info, nullptr, &texture->image) != VK_SUCCESS) {
+        texture->image = VK_NULL_HANDLE;
+        return kNoImage;
+    }
+    // From here the texture's end lets the image go (vmaDestroyImage with no allocation of its own: vkDestroyImage).
+    VkMemoryRequirements needs{};
+    vkGetImageMemoryRequirements(state_->device, texture->image, &needs);
+    if ((needs.memoryTypeBits & (1u << memory.memory_type)) == 0u || offset % needs.alignment != 0u || offset + needs.size > memory.bytes ||
+        vmaBindImageMemory2(vk::Context::get().allocator(), memory.allocation, offset, texture->image, nullptr) != VK_SUCCESS) {
+        return kNoImage;
+    }
+    texture->format = info.format;
+    texture->usage = info.usage;
+    texture->width = width;
+    texture->height = height;
+    texture->levels = 1u;
+    texture->allocation_bytes = 0u;
+    texture->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view_info.image = texture->image;
+    view_info.viewType = depth > 1u ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = info.format;
+    view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    if (vkCreateImageView(state_->device, &view_info, nullptr, &texture->view) != VK_SUCCESS) {
+        texture->view = VK_NULL_HANDLE;
+        return kNoImage;
+    }
+    if (name != nullptr) {
+        vk::Context::get().set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(texture->image), name);
+    }
+    std::uint32_t index = static_cast<std::uint32_t>(state_->images.size());
+    for (std::uint32_t i = 0; i < state_->images.size(); ++i) {
+        if (state_->images[i] == nullptr) {
+            index = i;
+            break;
+        }
+    }
+    if (index == state_->images.size()) {
+        state_->images.push_back(std::move(texture));
+    } else {
+        state_->images[index] = std::move(texture);
+    }
+    if (state_->image_heap.size() < state_->images.size()) {
+        state_->image_heap.resize(state_->images.size(), kNoHeap);
+    }
+    state_->image_heap[index] = heap;
+    return index;
+}
+
+void Backend::alias(std::uint32_t, std::uint32_t after) {
+    State& s = *state_;
+    if (s.commands == VK_NULL_HANDLE || after >= s.images.size() || s.images[after] == nullptr) {
+        return;
+    }
+    // Every earlier access to the memory (the image that held it, whatever it was) before the new image's first write;
+    // the new image from no layout, its contents undefined.
+    vk::Texture& next = *s.images[after];
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = next.image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 0u, nullptr, 0u, nullptr,
+                         1u, &barrier);
+    next.layout = VK_IMAGE_LAYOUT_GENERAL;
+}
+
+bool Backend::async_compute() const noexcept { return state_ != nullptr && state_->async_queue != VK_NULL_HANDLE; }
+
+void Backend::use_async_queue(void* queue, std::uint32_t family) noexcept {
+    if (state_ == nullptr) {
+        return;
+    }
+    state_->drop_async();
+    vk::Context& context = vk::Context::get();
+    // Only a second queue of the graphics family (no ownership transfers for what the tracer owns), with timeline
+    // semaphores to wait on.
+    if (queue == nullptr || family != context.queue_family() || !context.timeline_semaphores()) {
+        return;
+    }
+    VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    type.initialValue = 0u;
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    semaphore.pNext = &type;
+    bool made = vkCreateSemaphore(state_->device, &semaphore, nullptr, &state_->async_timeline) == VK_SUCCESS;
+    for (unsigned slot = 0; made && slot < kFramesInFlight; ++slot) {
+        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        pool.queueFamilyIndex = family;
+        made = vkCreateCommandPool(state_->device, &pool, nullptr, &state_->async_pools[slot]) == VK_SUCCESS;
+        VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocate.commandPool = state_->async_pools[slot];
+        allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate.commandBufferCount = 1u;
+        made = made && vkAllocateCommandBuffers(state_->device, &allocate, &state_->async_commands[slot]) == VK_SUCCESS;
+    }
+    if (!made) {
+        state_->drop_async();
+        return;
+    }
+    state_->async_queue = static_cast<VkQueue>(queue);
+}
+
+void* Backend::begin_async(unsigned frame_slot) {
+    State& s = *state_;
+    if (s.async_queue == VK_NULL_HANDLE) {
+        return nullptr;
+    }
+    if (s.async_open) {
+        return s.async_commands[s.async_slot];
+    }
+    const unsigned slot = frame_slot % kFramesInFlight;
+    if (s.async_slot_value[slot] != 0u) {
+        VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wait.semaphoreCount = 1u;
+        wait.pSemaphores = &s.async_timeline;
+        wait.pValues = &s.async_slot_value[slot];
+        if (vkWaitSemaphores(s.device, &wait, UINT64_MAX) != VK_SUCCESS) {
+            return nullptr;
+        }
+    }
+    VkCommandBufferBeginInfo begin_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vkResetCommandPool(s.device, s.async_pools[slot], 0u) != VK_SUCCESS ||
+        vkBeginCommandBuffer(s.async_commands[slot], &begin_info) != VK_SUCCESS) {
+        return nullptr;
+    }
+    s.async_slot = slot;
+    s.async_open = true;
+    return s.async_commands[slot];
+}
+
+std::uint64_t Backend::end_async() {
+    State& s = *state_;
+    if (!s.async_open) {
+        return 0u;
+    }
+    s.async_open = false;
+    VkCommandBuffer commands = s.async_commands[s.async_slot];
+    if (vkEndCommandBuffer(commands) != VK_SUCCESS) {
+        return 0u;
+    }
+    const std::uint64_t value = s.async_value + 1u;
+    VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    timeline.signalSemaphoreValueCount = 1u;
+    timeline.pSignalSemaphoreValues = &value;
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.pNext = &timeline;
+    submit.commandBufferCount = 1u;
+    submit.pCommandBuffers = &commands;
+    submit.signalSemaphoreCount = 1u;
+    submit.pSignalSemaphores = &s.async_timeline;
+    if (vkQueueSubmit(s.async_queue, 1u, &submit, VK_NULL_HANDLE) != VK_SUCCESS) {
+        return 0u;
+    }
+    s.async_value = value;
+    s.async_slot_value[s.async_slot] = value;
+    return value;
+}
+
+// Vulkan orders a wait only inside the submission that names it: the renderer adds async_semaphore() at this value to
+// the wait list of its next graphics submission (the one that holds the top-level build).
+void Backend::wait_async(void*, std::uint64_t value) {
+    if (state_ != nullptr && state_->async_timeline != VK_NULL_HANDLE) {
+        state_->async_wait_value = std::max(state_->async_wait_value, value);
+    }
+}
+
+void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
+    value = state_ != nullptr ? state_->async_wait_value : 0u;
+    return state_ != nullptr && state_->async_timeline != VK_NULL_HANDLE ? reinterpret_cast<void*>(state_->async_timeline) : nullptr;
+}
+
+// ---- Programs of their own layout (rt_backend.h). Their images stay in the general layout from their first use (a
+// program reads and writes them, a copy fills them): what orders one program after another is a memory dependency on
+// the compute stage, recorded before a dispatch whenever a program wrote since the last one.
+
+namespace {
+
+// compile_rt_shaders.py's shifts: t +0, s +100, u +200, b +300 in each space.
+[[nodiscard]] std::uint32_t program_binding_number(const ProgramBinding& b) noexcept {
+    switch (b.kind) {
+    case ProgramBind::Texture:
+    case ProgramBind::Buffer: return b.reg;
+    case ProgramBind::Sampler: return 100u + b.reg;
+    case ProgramBind::RwTexture:
+    case ProgramBind::RwBuffer: return 200u + b.reg;
+    case ProgramBind::Constants: return 300u + b.reg;
+    }
+    return b.reg;
+}
+
+[[nodiscard]] VkDescriptorType program_descriptor(ProgramBind kind) noexcept {
+    switch (kind) {
+    case ProgramBind::Constants: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    case ProgramBind::Texture: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    case ProgramBind::Buffer:
+    case ProgramBind::RwBuffer: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    case ProgramBind::RwTexture: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    case ProgramBind::Sampler: return VK_DESCRIPTOR_TYPE_SAMPLER;
+    }
+    return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+}
+
+[[nodiscard]] VkImageViewType program_view_type(ProgramDim dim) noexcept {
+    switch (dim) {
+    case ProgramDim::Tex2DArray: return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    case ProgramDim::Tex3D: return VK_IMAGE_VIEW_TYPE_3D;
+    case ProgramDim::Cube: return VK_IMAGE_VIEW_TYPE_CUBE;
+    case ProgramDim::Tex2D:
+    case ProgramDim::None: break;
+    }
+    return VK_IMAGE_VIEW_TYPE_2D;
+}
+
+[[nodiscard]] std::uint32_t program_layers_vk(const ProgramImageDesc& desc) noexcept {
+    return desc.dim == ProgramDim::Tex3D ? 1u : desc.dim == ProgramDim::Cube ? 6u : desc.layers;
+}
+
+}  // namespace
+
+// A view of `image`: `type`, mips [first, first + count), layers [layer, layer + layers); made once, kept with the image.
+VkImageView Backend::State::program_view(ProgramImage& image, VkImageViewType type, std::uint32_t first, std::uint32_t count,
+                                         std::uint32_t layer, std::uint32_t layers) {
+    for (const ProgramImage::View& view : image.views) {
+        if (view.type == type && view.first == first && view.count == count && view.layer == layer && view.layers == layers) {
+            return view.view;
+        }
+    }
+    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    info.image = image.image;
+    info.viewType = type;
+    info.format = image.format;
+    info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, layer, layers};
+    VkImageView made = VK_NULL_HANDLE;
+    if (vkCreateImageView(device, &info, nullptr, &made) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
+    }
+    image.views.push_back({type, first, count, layer, layers, made});
+    return made;
+}
+
+void Backend::State::destroy_program_image(ProgramImage& image) noexcept {
+    for (const ProgramImage::View& view : image.views) {
+        vkDestroyImageView(device, view.view, nullptr);
+    }
+    if (image.image != VK_NULL_HANDLE) {
+        vmaDestroyImage(vk::Context::get().allocator(), image.image, image.allocation);
+    }
+    image = ProgramImage{};
+}
+
+// The image's first use: from undefined into the general layout, before anything else touches it.
+void Backend::State::program_general(ProgramImage& image) {
+    if (image.general || commands == VK_NULL_HANDLE) {
+        return;
+    }
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask = 0u;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image.image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, VK_REMAINING_MIP_LEVELS, 0u, VK_REMAINING_ARRAY_LAYERS};
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0u, 0u, nullptr, 0u, nullptr, 1u, &barrier);
+    image.general = true;
+}
+
+VkDescriptorSet Backend::State::allocate_program_set(VkDescriptorSetLayout set_layout_of) {
+    constexpr std::uint32_t kSets = 256u;
+    std::vector<VkDescriptorPool>& slot_pools = program_pools[frame_slot];
+    std::size_t& at = program_pool_at[frame_slot];
+    for (unsigned tries = 0; tries < 64u; ++tries, ++at) {
+        if (at == slot_pools.size()) {
+            const VkDescriptorPoolSize sizes[] = {
+                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSets * 2u},
+                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSets * 16u},
+                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSets * 4u},
+                {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSets * 2u * kProgramMipsMost},
+                {VK_DESCRIPTOR_TYPE_SAMPLER, kSets * 2u},
+            };
+            VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            info.maxSets = kSets;
+            info.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
+            info.pPoolSizes = sizes;
+            VkDescriptorPool pool = VK_NULL_HANDLE;
+            if (vkCreateDescriptorPool(device, &info, nullptr, &pool) != VK_SUCCESS) {
+                return VK_NULL_HANDLE;
+            }
+            slot_pools.push_back(pool);
+        }
+        VkDescriptorSetAllocateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        info.descriptorPool = slot_pools[at];
+        info.descriptorSetCount = 1u;
+        info.pSetLayouts = &set_layout_of;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        if (vkAllocateDescriptorSets(device, &info, &set) == VK_SUCCESS) {
+            return set;
+        }
+    }
+    return VK_NULL_HANDLE;
+}
+
+std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
+    if (state_ == nullptr) {
+        return kNoProgram;
+    }
+    State& s = *state_;
+    const std::string named(name);
+    if (std::find(s.program_refused.begin(), s.program_refused.end(), named) != s.program_refused.end()) {
+        return kNoProgram;
+    }
+    State::Program program;
+    const auto refuse = [&](std::string_view why) {
+        std::fprintf(stderr, "[rt] program %s: %.*s\n", named.c_str(), static_cast<int>(why.size()), why.data());
+        s.program_refused.push_back(named);
+        s.destroy_program(program);
+        return kNoProgram;
+    };
+    const RtShaderBytes code = rt_extra_shader(name);
+    if (code.size == 0u) {
+        return refuse("not in this build");
+    }
+    if (const std::string_view fault = program_layout_fault(layout); !fault.empty()) {
+        return refuse(fault);
+    }
+    // The immutable samplers, made with the first program: linear, clamped and wrapped.
+    for (unsigned i = 0; i < 2u; ++i) {
+        if (s.program_samplers[i] != VK_NULL_HANDLE) {
+            continue;
+        }
+        VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        info.magFilter = info.minFilter = VK_FILTER_LINEAR;
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        info.addressModeU = info.addressModeV = info.addressModeW =
+            i == 0u ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        info.maxLod = VK_LOD_CLAMP_NONE;
+        if (vkCreateSampler(s.device, &info, nullptr, &s.program_samplers[i]) != VK_SUCCESS) {
+            s.program_samplers[i] = VK_NULL_HANDLE;
+            return refuse("no sampler");
+        }
+    }
+    program.bindings.assign(layout.begin(), layout.end());
+    std::uint32_t spaces = 1u;
+    for (const ProgramBinding& b : layout) {
+        spaces = std::max(spaces, b.space + 1u);
+    }
+    for (std::uint32_t space = 0; space < spaces; ++space) {
+        std::vector<VkDescriptorSetLayoutBinding> slots;
+        for (const ProgramBinding& b : layout) {
+            if (b.space != space) {
+                continue;
+            }
+            VkDescriptorSetLayoutBinding slot{};
+            slot.binding = program_binding_number(b);
+            slot.descriptorType = program_descriptor(b.kind);
+            slot.descriptorCount = b.count;
+            slot.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            slot.pImmutableSamplers = b.kind == ProgramBind::Sampler ? &s.program_samplers[b.sampler == ProgramSampler::Wrap ? 1u : 0u] : nullptr;
+            slots.push_back(slot);
+        }
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount = static_cast<std::uint32_t>(slots.size());
+        info.pBindings = slots.empty() ? nullptr : slots.data();
+        // As the passes' set: a binding the dispatch leaves empty holds a null descriptor, every binding partially bound.
+        std::vector<VkDescriptorBindingFlags> flags(slots.size(), VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT);
+        VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+        if (vk::Context::get().bindless() && !slots.empty()) {
+            binding_flags.bindingCount = static_cast<std::uint32_t>(flags.size());
+            binding_flags.pBindingFlags = flags.data();
+            info.pNext = &binding_flags;
+        }
+        if (vkCreateDescriptorSetLayout(s.device, &info, nullptr, &program.sets[space]) != VK_SUCCESS) {
+            program.sets[space] = VK_NULL_HANDLE;
+            return refuse("its descriptor set layout was refused");
+        }
+        program.set_count = space + 1u;
+    }
+    VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout_info.setLayoutCount = program.set_count;
+    layout_info.pSetLayouts = program.sets.data();
+    if (vkCreatePipelineLayout(s.device, &layout_info, nullptr, &program.layout) != VK_SUCCESS) {
+        program.layout = VK_NULL_HANDLE;
+        return refuse("its pipeline layout was refused");
+    }
+    VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    module_info.codeSize = code.size;
+    module_info.pCode = static_cast<const std::uint32_t*>(code.data);
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(s.device, &module_info, nullptr, &module) != VK_SUCCESS) {
+        return refuse("its shader module was refused");
+    }
+    VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = module;
+    info.stage.pName = "main";
+    info.layout = program.layout;
+    const bool made = vkCreateComputePipelines(s.device, vk::shared_pipeline_cache(), 1u, &info, nullptr, &program.pipeline) == VK_SUCCESS;
+    vkDestroyShaderModule(s.device, module, nullptr);
+    if (!made) {
+        program.pipeline = VK_NULL_HANDLE;
+        return refuse("the driver refused its pipeline");
+    }
+    vk::Context::get().set_name(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(program.pipeline), named.c_str());
+    s.programs.push_back(std::move(program));
+    return static_cast<std::uint32_t>(s.programs.size() - 1u);
+}
+
+void Backend::State::destroy_program(Program& program) noexcept {
+    if (program.pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(device, program.pipeline, nullptr);
+    }
+    if (program.layout != VK_NULL_HANDLE) {
+        vkDestroyPipelineLayout(device, program.layout, nullptr);
+    }
+    for (const VkDescriptorSetLayout set : program.sets) {
+        if (set != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(device, set, nullptr);
+        }
+    }
+    program = Program{};
+}
+
+std::uint32_t Backend::make_program_image(const ProgramImageDesc& desc, const char* name) {
+    if (state_ == nullptr || !program_image_fault(desc).empty()) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    vk::Context& context = vk::Context::get();
+    State::ProgramImage image;
+    image.desc = desc;
+    image.format = format_of(desc.format);
+    VkFormatProperties formats{};
+    vkGetPhysicalDeviceFormatProperties(context.physical_device(), image.format, &formats);
+    if ((formats.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0u) {
+        return kNoImage;  // every program image is read by some program
+    }
+    image.storage = (formats.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0u && desc.dim != ProgramDim::Cube;
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.flags = desc.dim == ProgramDim::Cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0u;
+    info.imageType = desc.dim == ProgramDim::Tex3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    info.format = image.format;
+    info.extent = {desc.width, desc.height, desc.dim == ProgramDim::Tex3D ? desc.depth : 1u};
+    info.mipLevels = desc.mips;
+    info.arrayLayers = program_layers_vk(desc);
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                 (image.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u);
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo alloc_info{};
+    alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VmaAllocationInfo allocated{};
+    if (vmaCreateImage(context.allocator(), &info, &alloc_info, &image.image, &image.allocation, &allocated) != VK_SUCCESS) {
+        return kNoImage;
+    }
+    image.bytes = allocated.size;
+    if (name != nullptr) {
+        context.set_name(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(image.image), name);
+    }
+    for (std::uint32_t i = 0; i < s.program_images.size(); ++i) {
+        if (s.program_images[i].image == VK_NULL_HANDLE) {
+            s.program_images[i] = std::move(image);
+            return i;
+        }
+    }
+    s.program_images.push_back(std::move(image));
+    return static_cast<std::uint32_t>(s.program_images.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc& desc, std::span<const std::uint8_t> texels, const char* name) {
+    if (state_ == nullptr || state_->commands == VK_NULL_HANDLE || !program_image_fault(desc).empty() ||
+        texels.size() != program_image_bytes(desc)) {
+        return kNoImage;
+    }
+    State& s = *state_;
+    std::shared_ptr<vk::Buffer> upload =
+        vk::Context::get().create_buffer(texels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "Nebula RT Upload", vk::BufferPlace::Host);
+    if (upload == nullptr || upload->mapped == nullptr) {
+        return kNoImage;
+    }
+    std::memcpy(upload->mapped, texels.data(), texels.size());
+    const std::uint32_t handle = make_program_image(desc, name);
+    if (handle == kNoImage) {
+        return kNoImage;
+    }
+    State::ProgramImage& image = s.program_images[handle];
+    s.program_general(image);
+    const std::uint32_t layers = program_layers_vk(desc);
+    const std::uint64_t layer_bytes = program_image_bytes(desc) / layers;
+    std::vector<VkBufferImageCopy> regions(layers);
+    for (std::uint32_t layer = 0; layer < layers; ++layer) {
+        VkBufferImageCopy& region = regions[layer];
+        region.bufferOffset = layer_bytes * layer;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, layer, 1u};
+        region.imageExtent = {desc.width, desc.height, desc.dim == ProgramDim::Tex3D ? desc.depth : 1u};
+    }
+    vkCmdCopyBufferToImage(s.commands, upload->buffer, image.image, VK_IMAGE_LAYOUT_GENERAL, layers, regions.data());
+    // The copy before any program that reads the image after it.
+    VkMemoryBarrier copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    copied.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &copied, 0u, nullptr, 0u,
+                         nullptr);
+    s.uploads.emplace_back(s.frames, std::move(upload));
+    return handle;
+}
+
+void Backend::free_program_image(std::uint32_t image) noexcept {
+    if (state_ != nullptr && image < state_->program_images.size()) {
+        state_->destroy_program_image(state_->program_images[image]);
+    }
+}
+
+bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y,
+                               std::uint32_t groups_z) {
+    if (state_ == nullptr) {
+        return false;
+    }
+    State& s = *state_;
+    if (index >= s.programs.size() || groups_x == 0u || groups_y == 0u || groups_z == 0u || s.commands == VK_NULL_HANDLE) {
+        return false;
+    }
+    const State::Program& program = s.programs[index];
+    const std::vector<ProgramBinding>& layout = program.bindings;
+    const ProgramCheck check = program_check(
+        layout, binds, &s,
+        [](const void* context, std::uint32_t handle) -> const ProgramImageDesc* {
+            const State& st = *static_cast<const State*>(context);
+            return handle < st.program_images.size() && st.program_images[handle].image != VK_NULL_HANDLE ? &st.program_images[handle].desc : nullptr;
+        },
+        [](const void* context, std::uint32_t handle) {
+            const State& st = *static_cast<const State*>(context);
+            return handle < st.buffers.size() && st.buffers[handle].buffer != VK_NULL_HANDLE;
+        });
+    if (!check.ok) {
+        if (check.why != s.program_check_told) {
+            s.program_check_told = check.why;
+            std::fprintf(stderr, "[rt] a program's dispatch was refused at binding %u: %s\n", check.binding, check.why != nullptr ? check.why : "?");
+        }
+        return false;
+    }
+    // The views first (an image a format leaves without storage is refused here, before anything is recorded).
+    std::array<VkDescriptorImageInfo, kProgramBindingsMost * kProgramMipsMost> images{};
+    std::array<VkDescriptorBufferInfo, kProgramBindingsMost> buffers{};
+    std::array<VkWriteDescriptorSet, kProgramBindingsMost> writes{};
+    std::array<std::uint32_t, kProgramBindingsMost> write_space{};  // each write's register space: its set, once allocated
+    std::array<VkDescriptorSet, kProgramSpaces> sets{};
+    std::uint32_t write_count = 0u, image_count = 0u, buffer_count = 0u, constants = 0u;
+    bool writes_any = false;
+    // A binding given nothing holds a null descriptor (the device has them: rt_caps.h empty_slots), as Direct3D 12's
+    // null views: it reads zero, never what an earlier set from the reset pool left there.
+    static constexpr VkDescriptorBufferInfo kNoBufferInfo{VK_NULL_HANDLE, 0u, VK_WHOLE_SIZE};
+    static constexpr VkDescriptorImageInfo kNoImageInfo{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const ProgramBinding& b = layout[i];
+        const ProgramRef& r = binds.refs[i];
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstBinding = program_binding_number(b);
+        write.descriptorType = program_descriptor(b.kind);
+        write.descriptorCount = 1u;
+        const auto empty = [&]() {
+            if (b.kind == ProgramBind::Texture || b.kind == ProgramBind::RwTexture) {
+                write.descriptorCount = b.count;
+                write.pImageInfo = &images[image_count];
+                for (std::uint32_t k = 0; k < b.count; ++k) {
+                    images[image_count++] = kNoImageInfo;
+                }
+            } else {
+                write.pBufferInfo = &kNoBufferInfo;
+            }
+        };
+        switch (b.kind) {
+        case ProgramBind::Sampler: continue;  // immutable
+        case ProgramBind::Constants: {
+            const BufferView view = constants < binds.constants.size() ? binds.constants[constants] : BufferView{};
+            ++constants;
+            if (view.at == 0u) {
+                empty();
+                break;
+            }
+            const vk::Context::BufferOffset at = vk::Context::get().resolve(view.at);
+            buffers[buffer_count] = {at.buffer, at.offset, view.bytes};
+            write.pBufferInfo = &buffers[buffer_count++];
+            break;
+        }
+        case ProgramBind::Buffer:
+        case ProgramBind::RwBuffer: {
+            if (r.kind != ProgramRef::Kind::Buffer) {
+                empty();
+                break;
+            }
+            const State::OwnBuffer& own = s.buffers[r.handle];
+            buffers[buffer_count] = {own.buffer, own.offset, own.bytes};
+            write.pBufferInfo = &buffers[buffer_count++];
+            writes_any = writes_any || b.kind == ProgramBind::RwBuffer;
+            break;
+        }
+        case ProgramBind::Texture: {
+            if (r.kind == ProgramRef::Kind::View) {
+                images[image_count] = {VK_NULL_HANDLE, static_cast<VkImageView>(r.view.texture), static_cast<VkImageLayout>(r.view.format)};
+            } else if (r.kind == ProgramRef::Kind::Image) {
+                State::ProgramImage& image = s.program_images[r.handle];
+                const VkImageView view = s.program_view(image, program_view_type(b.dim), r.mip, check.read_end[i] - r.mip, 0u,
+                                                        program_layers_vk(image.desc));
+                if (view == VK_NULL_HANDLE) {
+                    return false;
+                }
+                images[image_count] = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+            } else {
+                empty();
+                break;
+            }
+            write.pImageInfo = &images[image_count++];
+            break;
+        }
+        case ProgramBind::RwTexture: {
+            if (r.kind == ProgramRef::Kind::View) {
+                // The renderer's storage view, in the general layout (as PassBinds::write_texture's).
+                images[image_count] = {VK_NULL_HANDLE, static_cast<VkImageView>(r.view.texture), VK_IMAGE_LAYOUT_GENERAL};
+                write.pImageInfo = &images[image_count++];
+                writes_any = true;
+                break;
+            }
+            if (r.kind != ProgramRef::Kind::Image) {
+                empty();
+                break;
+            }
+            State::ProgramImage& image = s.program_images[r.handle];
+            if (!image.storage) {
+                return false;
+            }
+            write.pImageInfo = &images[image_count];
+            write.descriptorCount = b.count;
+            VkImageView last = VK_NULL_HANDLE;
+            for (std::uint32_t k = 0; k < b.count; ++k) {
+                const std::uint32_t mip = r.mip + k;
+                VkImageView view = last;  // an array element past the image's mips repeats its last (never written)
+                if (mip < image.desc.mips) {
+                    view = r.layer != ProgramRef::kAllLayers
+                               ? s.program_view(image, VK_IMAGE_VIEW_TYPE_2D, mip, 1u, r.layer, 1u)
+                               : s.program_view(image, program_view_type(b.dim), mip, 1u, 0u, program_layers_vk(image.desc));
+                }
+                if (view == VK_NULL_HANDLE) {
+                    return false;
+                }
+                images[image_count++] = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+                last = view;
+            }
+            writes_any = true;
+            break;
+        }
+        }
+        write_space[write_count] = b.space;
+        writes[write_count++] = write;
+    }
+    for (std::uint32_t space = 0; space < program.set_count; ++space) {
+        sets[space] = s.allocate_program_set(program.sets[space]);
+        if (sets[space] == VK_NULL_HANDLE) {
+            return false;
+        }
+    }
+    for (std::uint32_t w = 0; w < write_count; ++w) {
+        writes[w].dstSet = sets[write_space[w]];
+    }
+    vkUpdateDescriptorSets(s.device, write_count, writes.data(), 0u, nullptr);
+    // Each program image's first use, then what programs wrote before this one.
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        if (binds.refs[i].kind == ProgramRef::Kind::Image) {
+            s.program_general(s.program_images[binds.refs[i].handle]);
+        }
+    }
+    if (s.program_written) {
+        VkMemoryBarrier written{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &written, 0u,
+                             nullptr, 0u, nullptr);
+        s.program_written = false;
+    }
+    vkCmdBindPipeline(s.commands, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipeline);
+    vkCmdBindDescriptorSets(s.commands, VK_PIPELINE_BIND_POINT_COMPUTE, program.layout, 0u, program.set_count, sets.data(), 0u, nullptr);
+    vkCmdDispatch(s.commands, groups_x, groups_y, groups_z);
+    s.program_written = s.program_written || writes_any;
+    return true;
+}
+
+void Backend::program_reads(std::span<const std::uint32_t> images, std::span<const std::uint32_t> buffers) {
+    if (state_ == nullptr || state_->commands == VK_NULL_HANDLE) {
+        return;
+    }
+    State& s = *state_;
+    for (const std::uint32_t handle : images) {
+        if (handle < s.program_images.size() && s.program_images[handle].image != VK_NULL_HANDLE) {
+            s.program_general(s.program_images[handle]);
+        }
+    }
+    // What programs wrote, before the tracer's passes, its builds and the renderer's draws read it.
+    VkMemoryBarrier written{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         0u, 1u, &written, 0u, nullptr, 0u, nullptr);
+    s.program_written = false;
+    for (const std::uint32_t buffer : buffers) {
+        buffer_for(buffer, true);
+    }
+}
+
+TextureView Backend::program_image_to_read(std::uint32_t image) {
+    if (state_ == nullptr || image >= state_->program_images.size() || state_->program_images[image].image == VK_NULL_HANDLE) {
+        return {};
+    }
+    const std::uint32_t one[] = {image};
+    program_reads(one, {});
+    State::ProgramImage& made = state_->program_images[image];
+    const VkImageView view =
+        state_->program_view(made, program_view_type(made.desc.dim), 0u, made.desc.mips, 0u, program_layers_vk(made.desc));
+    return view != VK_NULL_HANDLE ? TextureView{view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_GENERAL)} : TextureView{};
+}
+
+std::uint32_t Backend::program_images_live(std::uint64_t& bytes) const noexcept {
+    bytes = 0u;
+    std::uint32_t count = 0u;
+    if (state_ != nullptr) {
+        for (const State::ProgramImage& image : state_->program_images) {
+            if (image.image != VK_NULL_HANDLE) {
+                ++count;
+                bytes += image.bytes;
+            }
+        }
+    }
+    return count;
 }
 
 }  // namespace galaxy::render::rt

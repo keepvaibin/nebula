@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// A stage's water, frame by frame, for the tracer: its fluid pak (cook/fluid_embed.rs, NebulaData/Fluid/<stage>/Fluid.nfld)
+// loaded once, the pass's resources begun on the device, and each frame the planner's choices (water_plan.h
+// WaterPlanner: which cascades, the ripple step, the caustics, the bodies seen), the bodies' meshes about the eye (the
+// clipmap's rings, a sphere's cube-sphere, a channel's sweep; each rebuilt only when what it depends on moved),
+// plan_water_compute's dispatches and their recording (water_gpu_pass.h record_async). What the tracer's walk takes
+// from it: the stage's medium (RtFrameInput::water_medium), the falls' table (RtFrameInput::falls at t8) and the ring
+// BLAS refits. The render core owns one; its glue calls load on a stage change and record once a frame.
+
+#include "galaxy/render/water/water_compute.h"
+#include "galaxy/render/water/water_geometry.h"
+#include "galaxy/render/water/water_gpu_pass.h"
+#include "galaxy/render/water/water_plan.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace galaxy::render::rt {
+
+// A fall's ribbon atlas: a texel every kRtFallTexelUnits along the lip and down the sheet (the detail map's repeat is
+// water_gpu_pass.h kRibbonDetailTile, 200 units: 25 texels a repeat), within kRtFallAtlasMost each way; its plunge
+// line sampled once a texel across.
+inline constexpr float kRtFallTexelUnits = 8.0f;
+inline constexpr std::uint32_t kRtFallAtlasLeast = 8u;
+inline constexpr std::uint32_t kRtFallAtlasMost = 1024u;
+
+// What a frame of the game gives the water (world space, the stage's units).
+struct RtWaterView {
+    std::array<float, 16> world_to_clip{};  // row-major, D3D's 0..1 depth (the frustum's)
+    water::Vec3 eye{};
+    float viewport_height = 1080.0f;        // pixels
+    float fov_y = 1.0f;                     // radians
+    float near_plane = 10.0f;
+    water::Vec3 focus{};                    // Mario: the ripple grids' centre and the caustics' focus
+    std::optional<water::Vec3> sun;         // toward the stage's sun (none: no caustics)
+    double time = 0.0;                      // seconds of display time
+    double frame_dt = 1.0 / 60.0;
+    bool game_step = false;                 // a game step reached the render thread since the last frame
+    std::uint64_t game_step_index = 0u;
+    std::uint64_t frame = 0u;               // the frame's number (its parity picks the double buffer)
+    std::uint64_t fence_value = 0u;         // the value the async queue signals this frame (counting up)
+};
+
+// A fall's atlas and plunge sampling from its ribbon (kRtFallTexelUnits).
+struct RtFallAtlas {
+    std::uint32_t across = 0u, along = 0u, plunge = 0u;
+};
+[[nodiscard]] RtFallAtlas rt_fall_atlas(const water::WaterfallRibbonDesc& fall) noexcept;
+// A body's rail as the channel builder's (water_geometry.h ChannelDesc): each point's width its first argument where the
+// placement gave one (the game's OceanRing point width), else the body's default width (size.x), else 1200.
+[[nodiscard]] water::ChannelDesc rt_channel_of(const water::WaterStageData& stage, std::uint32_t body);
+// The eye in a body's frame plane: (side, front) from its origin.
+[[nodiscard]] water::Vec2 rt_body_plane(const water::FluidBodyDesc& body, water::Vec3 world) noexcept;
+// The world's clip matrix from the renderer's projection (row-major, clip = P [eye, 1]) and the camera's view (3 x 4
+// row-major, twelve floats: eye = V [world, 1]): RtWaterView::world_to_clip. The host's reversed depth (1 at the near plane) only swaps which of
+// the frustum's two depth planes is near: the bodies' culling is the same.
+[[nodiscard]] std::array<float, 16> rt_water_clip(const float (&projection)[4][4], std::span<const float, 12> view) noexcept;
+
+class RtWaterScene {
+public:
+    RtWaterScene() = default;
+    RtWaterScene(const RtWaterScene&) = delete;
+    RtWaterScene& operator=(const RtWaterScene&) = delete;
+
+    // A stage's pak (none: a stage without water). The resources of the stage before are freed on `device`.
+    [[nodiscard]] water::PakError load(water::WaterGpuDevice& device, std::span<const std::byte> nfld);
+    void clear(water::WaterGpuDevice& device) noexcept;
+    [[nodiscard]] bool loaded() const noexcept { return stage_.loaded(); }
+    [[nodiscard]] bool begun() const noexcept { return begun_; }
+
+    // A frame's water recorded on `device` (which must be recording: its pass's resources are begun the first frame,
+    // filled into its commands). Empty when sound (or no stage); else why the frame's water was refused (nothing of it
+    // recorded: the walk then traces last frame's water).
+    [[nodiscard]] std::vector<std::string> record(water::WaterGpuDevice& device, const RtWaterView& view);
+
+    // The walk's inputs: the medium (zero without a stage: the calibrated water), the falls' view (null without falls),
+    // the refits the last record asked for.
+    [[nodiscard]] const water::RtWaterMedium& medium() const noexcept;
+    [[nodiscard]] const void* falls_view(water::WaterGpuDevice& device, std::uint32_t& format) const;
+    [[nodiscard]] const std::vector<water::BlasUpdate>& refits() const noexcept { return pass_.refits(); }
+    [[nodiscard]] const water::WaterGpuPass& pass() const noexcept { return pass_; }
+    [[nodiscard]] const water::WaterComputePlan& last_plan() const noexcept { return plan_; }
+
+    // How many meshes the last record rebuilt (rings, spheres, channels): unchanged ones are kept.
+    [[nodiscard]] std::uint32_t rebuilt() const noexcept { return rebuilt_; }
+
+private:
+    struct Body {
+        water::WaterComputeBody compute;
+        water::Boundary boundary{};
+        bool clipmap = false;
+        std::array<water::ClipmapRing, water::kClipmapRings> rings{};
+        std::array<water::RingBlasSlots, water::kClipmapRings> slots{};
+        std::array<water::Vec2, water::kClipmapRings> centres{};
+        bool rings_built = false;
+        water::SurfaceMesh surface;
+        std::uint32_t sphere_n = 0u;
+        water::ChannelDesc channel;
+        water::Vec3 channel_eye{};
+        bool channel_built = false;
+    };
+    void prepare_bodies();
+    void update_geometry(Body& body, const RtWaterView& view, float pixels_per_radian, water::Vec2& plane_eye);
+
+    water::WaterGpuStage stage_;
+    water::WaterGpuPass pass_;
+    std::unique_ptr<water::WaterPlanner> planner_;
+    std::vector<Body> bodies_;
+    std::vector<water::FluidBodyDesc> descs_;
+    std::vector<water::WaterComputeBody> compute_;
+    std::vector<water::WaterBodyGeometry> geometry_;
+    std::vector<bool> occluded_;
+    water::WaterComputePlan plan_{};
+    bool begun_ = false;
+    std::uint32_t rebuilt_ = 0u;
+};
+
+}  // namespace galaxy::render::rt

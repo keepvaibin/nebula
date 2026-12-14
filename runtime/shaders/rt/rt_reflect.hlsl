@@ -10,7 +10,7 @@
 // as the eye sees it (the miss rule). The sun's mirror image is its highlight (rt_reflect_out.hlsl), never a ray's.
 // Writes R raw: rgb the radiance seen, demodulated (the specular albedo lobes.mirror is the composite's,
 // rt_reflect_out.hlsl), a the ray's length (0: the pixel does not reflect), which the filter over time reprojects the
-// mirror image by (NRD's in-lobe hit distance). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
+// mirror image by (the in-lobe hit distance a reflection denoiser reprojects by). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
 // over the specular albedo, so the filter takes their noise out with the rest.
 // Pass constants: g_pass.y 3 Ultra (High, two rays a pixel), 2 High (every reflecting class, the lights shadowed at
 // hits), 1 Medium; g_pass.z bit 0 the
@@ -57,6 +57,47 @@ bool reflects(uint bits, float roughness, bool high) {
 
 // How far over the face a mirror ray turned under it is laid (rt_reflect main): along the face, just off it.
 static const float kReflectLift = 0.02f;
+
+#include "rt_offset.hlsli"  // offset_ray_toward: the metal bounce's start, off its face on the side it leaves
+
+// Metal in metal (audit 05 S1b): a mirror ray that meets a smooth metal (a saucer, a coin, a polished rim) traces one
+// more mirror ray from it, and the metal shows what that ray meets, not the sky or the cache's flat light: a chrome
+// sphere in a chrome floor reflects the world twice, as it does to the eye. Up to the roughness the reflections
+// themselves trace a lobe at for metal (the saucer's 0.3); past it the metal's lobe is wide enough for the cache.
+static const float kMetalInMetalRough = 0.3f;
+static const float kMetalInMetalMetal = 0.5f;  // a hit this metallic or more
+
+bool rt_metal_in_metal(ShadeMaterial hm) {
+    return hm.metal >= kMetalInMetalMetal && hm.rough < kMetalInMetalRough;
+}
+
+// The surface a smooth metal hit `h` reflects along its own mirror direction: true with that surface (`next`) and its
+// indirect light (`o`: the cache's, else the sky's about it) for the caller to shade; false with `sky` the light of a
+// miss (the dome along the ray, as the eye sees it) or of the sky's own mesh.
+bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out float3 sky) {
+    const float3 dir = reflect(-h.view, h.ns);
+    const float3 from = offset_ray_toward(h.at, h.ng, dir);
+    uint item, triangle_;
+    float2 where_;
+    float far_;
+    next = h;
+    o = sky = float3(0.0f, 0.0f, 0.0f);
+    if (!rt_closest(from, dir, kReflectReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
+        sky = rt_sky_picture(dir);  // the miss rule
+        return false;
+    }
+    rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, next);
+    if ((next.item_flags & kItemSky) != 0u) {
+        sky = rt_sky_lighting(rt_dome_light(next));
+        return false;
+    }
+    o = rt_sky_about(next.ns);
+    float3 known;
+    if (rt_sharc_find(next.at, next.ns, seed, known)) {
+        o = known;
+    }
+    return true;
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -147,13 +188,39 @@ void main(uint3 id : SV_DispatchThreadID) {
                 float3 known;
                 if ((g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_indirect, look_.h, known)) {
                     o = known;
-                } else if (rt_sharc_find(look_.h.at, look_.h.ns, known)) {
+                } else if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                     o = known;
                 }
                 d_known = (g_pass.z & 2u) != 0u &&
                           rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
             }
-            end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
+            // A smooth metal met: what it reflects is one more mirror ray's light (metal in metal). The surface that ray
+            // meets is shaded first, by the same call as the metal after it (one shading in the shader, not two): its
+            // light is the metal's `o`.
+            RtHit bounce = look_.h;
+            float3 bounce_o = o;
+            uint first = 1u;
+            if (look_.faces == 0u && rt_metal_in_metal(rt_hit_material(look_.h, false))) {
+                float3 sky;
+                if (rt_metal_next(look_.h, seed, bounce, bounce_o, sky)) {
+                    first = 0u;
+                } else {
+                    o = sky;
+                }
+            }
+            [loop] for (uint shade = first; shade < 2u; ++shade) {
+                const bool metal_hit = shade == 1u;
+                if (metal_hit) {
+                    bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
+                }
+                const float3 sent = rt_hit_radiance_with(bounce, metal_hit ? kRtShadeSunRay | kRtShadeLightRay : kRtShadeSunRay | kRtShadeLighting,
+                                                         metal_hit ? o : bounce_o, metal_hit && d_known, d_seen, seed);
+                if (metal_hit) {
+                    end = sent;
+                } else {
+                    o = max(sent, 0.0f);
+                }
+            }
         }
         // The sprites before the first thing the ray met (look_.far_, from `from`): they lie over all of it, untinted.
         // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.

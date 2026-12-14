@@ -160,7 +160,7 @@ void Scene::place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, s
     placed.faces = faces == Faces::Both ? 0u : faces == Faces::Front ? 1u : 2u;
     placed.structure = structure;
     placed.from = kPlaceFromRows;
-    placed.spare = 0u;
+    placed.marks = 0u;
 }
 
 // A skinned draw: its vertices posed in the world's space, its faces its material's as a placed draw's (faces_of_cull).

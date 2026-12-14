@@ -79,8 +79,19 @@ RtShaderBytes rt_shader(RtShader shader) noexcept {
 }
 
 bool rt_shaders_present() noexcept { return true; }
+
+RtShaderBytes rt_extra_shader(std::string_view name) noexcept {
+    for (const auto& extra : kRtExtraShaders) {
+        if (extra.name != nullptr && name == extra.name) {
+            return RtShaderBytes{extra.data, extra.size};
+        }
+    }
+    return {};
+}
 #else
 RtShaderBytes rt_shader(RtShader) noexcept { return {}; }
+
+RtShaderBytes rt_extra_shader(std::string_view) noexcept { return {}; }
 
 bool rt_shaders_present() noexcept { return false; }
 #endif

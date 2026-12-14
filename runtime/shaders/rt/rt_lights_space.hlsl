@@ -3,9 +3,11 @@
 // (rt_lights_time.hlsl): an a-trous step, 5 by 5 taps `step` pixels apart, run with steps 1, 2 and 4. A neighbour counts
 // by how surely it is the same surface and the same light: the same object; in the pixel's own plane (its place against
 // the pixel's normal); facing the same way; and a luminance no farther from the pixel's than the noise the pixel is
-// known to have (the variance rt_lights_time.hlsl keeps, smoothed over three by three pixels, halved in reach by each
-// step as the noise itself is: the weight of Schied et al. 2017). The last step writes red, green, blue as the programs
-// read them. Run for the lamps' light and for the sky and bounce light (rt_walk.h kRtNodes).
+// known to have (the deviation the variance pass made of rt_lights_time.hlsl's variance, smoothed once over three by
+// three pixels: rt_lights_variance.hlsl; halved in reach by each step as the noise itself is: the weight of Schied et
+// al. 2017). The last step writes red, green, blue as the programs read them. Steps three to five of the built-in
+// denoiser (rt_denoiser.h BuiltInDenoiser), run for the lamps' light and for the sky and bounce light (rt_walk.h
+// kRtNodes).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
@@ -13,7 +15,7 @@
 Texture2D<float4> g_guide : register(t11);  // eye distance, the object's slot in two parts, the normal packed (0: no surface)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 Texture2D<float4> g_in : register(t9);
-Texture2D<float4> g_moments : register(t10);  // b: the variance of the average's luminance
+Texture2D<float> g_deviation : register(t10);  // the luminance's deviation, smoothed (rt_lights_variance.hlsl)
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 
 // The step (b1, rt_frame.hlsli): g_pass.y pixels between taps; g_pass.z 1 the last step.
@@ -42,21 +44,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 place = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
     // How far a neighbour may stand off the pixel's plane: a pixel's width there, and the depth's own steps.
     const float off_plane = 1.5f * abs(g_ray.x) * guide.r + 0.002f * guide.r + 0.25f;
-    // The pixel's noise: its variance and its neighbours' of the same object, three by three.
-    static const float kNear[2] = {0.5f, 0.25f};
-    float variance = 0.0f, counted = 0.0f;
-    for (int vy = -1; vy <= 1; ++vy) {
-        for (int vx = -1; vx <= 1; ++vx) {
-            const int2 at = clamp(pixel + int2(vx, vy), int2(0, 0), int2(width, height) - 1);
-            const float4 near = g_guide.Load(int3(at, 0));
-            if (rt_same_surface_now(guide, near)) {
-                const float w = kNear[abs(vx)] * kNear[abs(vy)];
-                variance += g_moments.Load(int3(at, 0)).b * w;
-                counted += w;
-            }
-        }
-    }
-    const float unsure = sqrt(max(variance / max(counted, 1e-4f), 0.0f)) / float(g_pass.y);
+    // The pixel's noise: the variance pass's deviation (its own and its neighbours' of the same surface, three by three).
+    const float unsure = max(g_deviation.Load(int3(pixel, 0)), 0.0f) / float(g_pass.y);
     const float like = 1.0f / (4.0f * unsure + 0.004f);
     const float bright = dot(centre.rba, kLuminance);
     if (bright <= 0.0f && unsure <= 0.0f) {

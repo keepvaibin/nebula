@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "galaxy/render/rt/rt_water_scene.h"
+
+#include "galaxy/render/water/water_waves.h"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <limits>
+
+namespace galaxy::render::rt {
+
+using namespace water;
+
+namespace {
+
+[[nodiscard]] std::uint32_t texels_over(float units) noexcept {
+    const float t = std::ceil(std::max(units, 0.0f) / kRtFallTexelUnits);
+    if (!std::isfinite(t)) {
+        return kRtFallAtlasMost;
+    }
+    return std::clamp(static_cast<std::uint32_t>(std::min(t, static_cast<float>(kRtFallAtlasMost))), kRtFallAtlasLeast, kRtFallAtlasMost);
+}
+
+// The planner's cascades: the stage's first body with waves, as the pass's own begin_stage takes them (seed 1).
+[[nodiscard]] std::array<CascadeConstants, 3> stage_cascades(const WaterStageData& data) {
+    std::uint32_t spectral = 0u;
+    for (std::uint32_t i = 0; i < data.bodies().size(); ++i) {
+        if (data.body_desc(i).waves > 0.0f) {
+            spectral = i;
+            break;
+        }
+    }
+    const WaveSpectrum spectrum = data.bodies().empty() ? WaveSpectrum{} : data.spectrum(spectral);
+    std::array<CascadeConstants, 3> out{};
+    for (std::uint32_t c = 0; c < out.size(); ++c) {
+        out[c] = cascade_constants(initial_spectrum(spectrum, c, 1u), c);
+    }
+    return out;
+}
+
+[[nodiscard]] bool sphere_kind(FluidBodyKind k) noexcept {
+    return k == FluidBodyKind::Sphere || k == FluidBodyKind::Globe || k == FluidBodyKind::AreaSphere;
+}
+[[nodiscard]] bool channel_kind(FluidBodyKind k) noexcept {
+    return k == FluidBodyKind::Ring || k == FluidBodyKind::Road || k == FluidBodyKind::River || k == FluidBodyKind::Tunnel;
+}
+// plan_water_compute's clipmap bodies (water_compute.cpp uses_clipmap).
+[[nodiscard]] bool clipmap_kind(FluidBodyKind k) noexcept {
+    return k == FluidBodyKind::Bowl || k == FluidBodyKind::AreaBox || k == FluidBodyKind::AreaCylinder || k == FluidBodyKind::Pool;
+}
+
+}  // namespace
+
+RtFallAtlas rt_fall_atlas(const WaterfallRibbonDesc& fall) noexcept {
+    float width = 0.0f;
+    for (std::size_t i = 1; i < fall.lip.size(); ++i) {
+        width += length(fall.lip[i] - fall.lip[i - 1u]);
+    }
+    RtFallAtlas a;
+    a.across = texels_over(width);
+    a.along = texels_over(fall.drop);
+    a.plunge = a.across;
+    return a;
+}
+
+ChannelDesc rt_channel_of(const WaterStageData& stage, std::uint32_t body) {
+    ChannelDesc out;
+    if (body >= stage.bodies().size()) {
+        return out;
+    }
+    const NfldBody& b = stage.bodies()[body];
+    const FluidBodyDesc desc = stage.body_desc(body);
+    const float fallback = desc.size.x > 0.0f ? desc.size.x : 1200.0f;
+    for (const NfldRailPoint& p : stage.rail_of(b)) {
+        ChannelPoint c;
+        c.point = {p.point[0], p.point[1], p.point[2]};
+        c.control_in = {p.control_in[0], p.control_in[1], p.control_in[2]};
+        c.control_out = {p.control_out[0], p.control_out[1], p.control_out[2]};
+        c.width = p.args[0] > 0 ? static_cast<float>(p.args[0]) : fallback;
+        c.up = desc.up;
+        out.points.push_back(c);
+    }
+    out.closed = desc.kind == FluidBodyKind::Ring;
+    return out;
+}
+
+Vec2 rt_body_plane(const FluidBodyDesc& body, Vec3 world) noexcept {
+    const Vec3 d = world - body.origin;
+    return {dot(d, body.side), dot(d, body.front)};
+}
+
+std::array<float, 16> rt_water_clip(const float (&projection)[4][4], std::span<const float, 12> view) noexcept {
+    std::array<float, 16> out{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            float sum = c == 3 ? projection[r][3] : 0.0f;  // the view's fourth row is (0, 0, 0, 1)
+            for (int k = 0; k < 3; ++k) {
+                sum += projection[r][k] * view[static_cast<std::size_t>(k * 4 + c)];
+            }
+            out[static_cast<std::size_t>(r * 4 + c)] = sum;
+        }
+    }
+    return out;
+}
+
+PakError RtWaterScene::load(WaterGpuDevice& device, std::span<const std::byte> nfld) {
+    clear(device);
+    const PakError e = stage_.load(nfld);
+    if (e != PakError::None) {
+        return e;
+    }
+    planner_ = std::make_unique<WaterPlanner>(stage_cascades(stage_.data()));
+    prepare_bodies();
+    return e;
+}
+
+void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
+    if (begun_) {
+        pass_.end_stage(device);
+    }
+    begun_ = false;
+    stage_.clear();
+    planner_.reset();
+    bodies_.clear();
+    descs_.clear();
+    compute_.clear();
+    geometry_.clear();
+    occluded_.clear();
+    plan_ = WaterComputePlan{};
+    rebuilt_ = 0u;
+}
+
+void RtWaterScene::prepare_bodies() {
+    const WaterStageData& d = stage_.data();
+    bodies_.assign(d.bodies().size(), Body{});
+    descs_.clear();
+    for (std::uint32_t i = 0; i < d.bodies().size(); ++i) {
+        Body& b = bodies_[i];
+        b.compute.index = i;
+        b.compute.desc = d.body_desc(i);
+        descs_.push_back(b.compute.desc);
+        if ((d.bodies()[i].flags & kNfldBodyFall) != 0u) {
+            b.compute.fall = true;
+            const RtFallAtlas a = rt_fall_atlas(d.fall_desc(i));
+            b.compute.fall_atlas_across = a.across;
+            b.compute.fall_atlas_along = a.along;
+            b.compute.fall_plunge_samples = a.plunge;
+        } else if (clipmap_kind(b.compute.desc.kind)) {
+            b.clipmap = true;
+            b.boundary = Boundary::of_body(b.compute.desc);
+            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+                b.compute.ring_blas_triangles[r] = ring_blas_layout(b.boundary, r).triangles();
+            }
+        } else if (channel_kind(b.compute.desc.kind)) {
+            b.channel = rt_channel_of(d, i);
+        }
+    }
+    occluded_.assign(bodies_.size(), false);
+}
+
+void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixels_per_radian, Vec2& plane_eye) {
+    const FluidBodyDesc& desc = b.compute.desc;
+    if (b.clipmap) {
+        plane_eye = clipmap_eye(b.boundary, rt_body_plane(desc, view.eye));
+        bool moved = !b.rings_built;
+        for (std::uint32_t r = 0; r < kClipmapRings && !moved; ++r) {
+            const Vec2 c = ring_centre(r, plane_eye);
+            moved = c.x != b.centres[r].x || c.y != b.centres[r].y;
+        }
+        if (moved) {
+            b.rings = build_clipmap(b.boundary, plane_eye);
+            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+                b.centres[r] = ring_centre(r, plane_eye);
+                b.slots[r] = ring_blas_slots(b.rings[r], ring_blas_layout(b.boundary, r));
+                b.compute.ring_vertices[r] = static_cast<std::uint32_t>(b.rings[r].vertices.size());
+            }
+            b.rings_built = true;
+            ++rebuilt_;
+        }
+    } else if (sphere_kind(desc.kind) && desc.size.x > 0.0f) {
+        const float distance = std::max(length(view.eye - desc.origin), desc.size.x);
+        const std::uint32_t n = cube_sphere_subdivisions(desc.size.x, distance, pixels_per_radian);
+        if (n != b.sphere_n) {
+            b.surface = build_cube_sphere(desc.origin, desc.size.x, n);
+            b.sphere_n = n;
+            ++rebuilt_;
+        }
+    } else if (channel_kind(desc.kind) && b.channel.points.size() >= 2u) {
+        // The sweep's spacing follows the eye's distance: rebuilt once the eye has moved by its least step.
+        if (!b.channel_built || length(view.eye - b.channel_eye) > kChannelStepMin) {
+            b.surface = build_channel(b.channel, view.eye, pixels_per_radian);
+            b.channel_eye = view.eye;
+            b.channel_built = true;
+            ++rebuilt_;
+        }
+    }
+    if (!b.clipmap && !b.compute.fall) {
+        b.compute.surface_vertices = static_cast<std::uint32_t>(b.surface.positions.size());
+        b.compute.surface_triangles = static_cast<std::uint32_t>(b.surface.indices.size() / 3u);
+    }
+}
+
+std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWaterView& view) {
+    rebuilt_ = 0u;
+    if (!stage_.loaded() || bodies_.empty()) {
+        plan_ = WaterComputePlan{};
+        return {};
+    }
+    if (!begun_) {
+        if (!pass_.begin_stage(device, stage_)) {
+            pass_.end_stage(device);
+            return {"the stage's water resources were refused"};
+        }
+        begun_ = true;
+    }
+    WaterView wv;
+    wv.eye = view.eye;
+    wv.frustum = Frustum::from_view_projection(view.world_to_clip);
+    wv.viewport_height = view.viewport_height;
+    wv.fov_y = view.fov_y;
+    wv.near_plane = view.near_plane;
+    const float ppr = wv.pixels_per_radian();
+
+    WaterComputeInput input;
+    input.frame = view.frame;
+    input.fence_value = view.fence_value;
+    input.async_compute = device.async_compute();
+    input.separate_families = device.separate_families();
+    input.body_eyes.assign(bodies_.size(), Vec2{});
+    input.focus = view.focus;
+    input.sun = view.sun;
+
+    WaterFrameInput fi;
+    fi.time = view.time;
+    fi.frame_dt = view.frame_dt;
+    fi.game_step = view.game_step;
+    fi.game_step_index = view.game_step_index;
+    fi.bed_seen_last_frame = true;
+    fi.sun_lit = view.sun.has_value();
+    fi.player_distance_to_water = std::numeric_limits<float>::max();
+
+    compute_.clear();
+    geometry_.assign(bodies_.size(), WaterBodyGeometry{});
+    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
+        Body& b = bodies_[i];
+        update_geometry(b, view, ppr, input.body_eyes[i]);
+        const BodyBounds bounds = body_bounds(b.compute.desc);
+        fi.player_distance_to_water = std::min(fi.player_distance_to_water, std::max(length(view.focus - bounds.centre) - bounds.radius, 0.0f));
+        if (b.clipmap) {
+            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+                geometry_[i].rings[r] = &b.rings[r];
+                geometry_[i].slots[r] = &b.slots[r];
+            }
+        } else if (!b.surface.positions.empty()) {
+            geometry_[i].surface = &b.surface;
+        }
+        compute_.push_back(b.compute);
+    }
+    const WaterFramePlan frame = planner_->plan(fi, descs_, wv, occluded_);
+    plan_ = plan_water_compute(frame, compute_, input);
+
+    WaterFrameState state;
+    state.time = static_cast<float>(std::fmod(view.time, 3600.0));
+    state.eye = view.eye;
+    state.ripple_centre = {view.focus.x, view.focus.z};
+    state.anchors = {view.focus};
+    state.bodies.assign(bodies_.size(), WaterBodyState{});
+    return pass_.record_async(device, plan_, compute_, input, geometry_, state);
+}
+
+const RtWaterMedium& RtWaterScene::medium() const noexcept {
+    return stage_.medium();
+}
+
+const void* RtWaterScene::falls_view(WaterGpuDevice& device, std::uint32_t& format) const {
+    format = 0u;
+    return begun_ && stage_.falls() != 0u ? pass_.falls_view(device, format) : nullptr;
+}
+
+}  // namespace galaxy::render::rt
