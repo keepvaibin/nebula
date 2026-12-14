@@ -2,6 +2,7 @@
 // everything as the console did; each choice the others make is checked here.
 #include "Game/Render/LookChoices.hpp"
 #include "Game/Render/SilhouetteRim.hpp"
+#include "Game/Render/SnowField.hpp"
 #include "Game/Render/SurfaceDecal.hpp"
 
 #include <cstdio>
@@ -84,6 +85,68 @@ int main() {
         expect(!SurfaceDecals::footprint(&none, view, centre, normal, normal, 20.0f, 25.0f, false, 1.0f) &&
                    !SurfaceDecals::footprint(&none, view, centre, normal, toe, 0.0f, 25.0f, false, 1.0f),
                "a toe along the normal or a print of no size makes no decal");
+    }
+
+    // Snow floors (Game/Render/SnowField.hpp, W4d): the original look draws the floor's own field as the console did; the
+    // others press its digs and walks into the GPU's field and light it as snow.
+    expect(!SnowFields::drawsField(LookChoices::cOriginal) && SnowFields::drawsField(LookChoices::cEnhanced) &&
+               SnowFields::drawsField(LookChoices::cTraced),
+           "the original look draws the snow floors from their own field; the enhanced and traced looks from the GPU's");
+    {
+        // A step is a capsule from where the foot was; a jump into the field (more than four radii) a disc where it lands.
+        const SnowFields::Stamp step = SnowFields::walk(0.40f, 0.5f, 0.42f, 0.5f, 0.02f, 600.0f);
+        const SnowFields::Stamp jump = SnowFields::walk(0.0f, 0.0f, 0.42f, 0.5f, 0.02f, 600.0f);
+        const SnowFields::Stamp pointer = SnowFields::walk(0.5f, 0.5f, 0.5f, 0.51f, 0.05f, 30.0f);
+        const SnowFields::Stamp dig = SnowFields::dig(0.3f, 0.6f, 0.04f, 1000.0f);
+        expect(step.ends[0] == 0.40f && step.ends[2] == 0.42f && step.shape[0] == 0.02f && step.shape[1] == 600.0f && step.shape[2] == SnowFields::cRim &&
+                   step.shape[3] == static_cast< f32 >(SnowFields::cWalk),
+               "a step presses a capsule from the last place, all its snow, a rim aside");
+        expect(jump.ends[0] == 0.42f && jump.ends[1] == 0.5f && jump.ends[2] == 0.42f, "a jump into the field presses a disc where it lands");
+        expect(pointer.shape[2] == 16.0f && SnowFields::walk(0.5f, 0.5f, 0.5f, 0.5f, 0.05f, 10.0f).shape[2] == 10.0f,
+               "a shallow walk's rim is no higher than what it takes");
+        expect(dig.ends[0] == dig.ends[2] && dig.ends[1] == dig.ends[3] && dig.shape[2] == 0.0f && dig.shape[3] == static_cast< f32 >(SnowFields::cDig),
+               "a dig is a disc with no rim");
+
+        // The waiting stamps: one pass at least (it settles the field), one more for each sixteen; the first starts a field
+        // that holds no pass and rises; the next only press.
+        SnowFields::Waiting waiting;
+        expect(waiting.passes() == 1, "a draw with no stamps still settles the field");
+        for (u32 i = 0; i < 20; i++) {
+            waiting.add(SnowFields::walk(0.1f + 0.01f * i, 0.5f, 0.11f + 0.01f * i, 0.5f, 0.02f, 600.0f));
+        }
+        f32 first[4 + 8 * SnowFields::cStampsAPass] = {};
+        f32 second[4 + 8 * SnowFields::cStampsAPass] = {};
+        const u32 inFirst = SnowFields::passConstants(first, waiting, 0);
+        const u32 inSecond = SnowFields::passConstants(second, waiting, 1);
+        expect(waiting.passes() == 2 && inFirst == 16 && inSecond == 4 && first[0] == 1.0f && first[1] == SnowFields::cRise && first[2] == 16.0f &&
+                   first[3] == SnowFields::cRim && second[0] == 0.0f && second[1] == 0.0f && second[2] == 4.0f,
+               "twenty stamps take two passes: the first starts the field and rises, the second presses the last four");
+        expect(first[4] == 0.1f && first[8] == 0.02f && first[11] == 0.0f && second[4] == waiting.mStamps[16].ends[0] && second[9] == 600.0f,
+               "a pass's stamps are its rows in order, two rows each");
+        waiting.mStarted = true;
+        f32 again[4 + 8 * SnowFields::cStampsAPass] = {};
+        SnowFields::passConstants(again, waiting, 0);
+        expect(again[0] == 0.0f, "a field that holds a pass reads it");
+        // Past the stamps a floor keeps (a look that draws no field never presses them), the field starts again from the
+        // floor's own, which holds every dig.
+        for (u32 i = waiting.mCount; i < SnowFields::cStampsKept; i++) {
+            waiting.add(SnowFields::dig(0.5f, 0.5f, 0.01f, 1.0f));
+        }
+        expect(waiting.mCount == SnowFields::cStampsKept && waiting.mStarted, "a floor keeps its stamps up to its room");
+        waiting.add(SnowFields::dig(0.5f, 0.5f, 0.01f, 1.0f));
+        expect(waiting.mCount == 0 && !waiting.mStarted && waiting.passes() == 1, "past its room the field starts again from the floor's own");
+
+        // A layer's constants as snow_surface.hlsl reads them.
+        SnowFields::Layer layer = {{0.86f, 0.86f, 0.98f, 0.9f}, 21.0f, 0.3f, {256.0f, 512.0f}, false, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
+        f32 rows[32];
+        SnowFields::layerConstants(rows, layer);
+        expect(rows[0] == 0.86f && rows[3] == 0.9f && rows[4] == 21.0f && rows[5] == 0.3f && rows[6] == 0.5f && rows[7] == 1.0f && rows[11] == SnowFields::cFill &&
+                   rows[12] == SnowFields::cThrough && rows[13] == SnowFields::cGlint && rows[14] == 0.0f && rows[15] == 256.0f && rows[16] == 1.0f &&
+                   rows[19] == 512.0f && rows[22] == 1.0f && rows[25] == 1.0f && rows[31] == SnowFields::cSun[3],
+               "a layer's rows: colour, threshold, units, texel sizes, the light's shares, the frame and the floor's own light");
+        layer.drum = true;
+        SnowFields::layerConstants(rows, layer);
+        expect(rows[14] == 1.0f, "a drum's layer says so");
     }
 
     if (failures != 0) {

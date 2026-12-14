@@ -264,6 +264,10 @@ typedef enum NebulaShaderId {
                                         high bits (G10.15, runtime/src/render/core/fade_stencil.h) */
     NEBULA_SHADER_SILHOUETTE_RIM = 52, /* PlayerModel's body behind a surface in the enhanced and traced looks: a Fresnel rim
                                           of its eye-space normals, strictly behind the frame's depth (W4d) */
+    NEBULA_SHADER_SNOW_FIELD = 53,     /* a snow floor's height field pressed by its stamps, into one of its two field
+                                          targets, in the enhanced and traced looks (W4d) */
+    NEBULA_SHADER_SNOW_SURFACE = 54,   /* a snow floor's layer lit as snow from its height field in the enhanced and traced
+                                          looks (W4d) */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

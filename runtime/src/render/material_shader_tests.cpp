@@ -3,6 +3,12 @@
 #include "material_shader_harness.h"
 
 #include "galaxy/render/movie_upscale.h"
+#include "galaxy/render/pbr/shader_words.h"
+
+// The snow's own text for the CPU's side of its tests (the GPU's runs it from the materials folder).
+namespace galaxy::pbr {
+#include "materials/snow_core.hlsli"
+}  // namespace galaxy::pbr
 
 #include <algorithm>
 #include <cmath>
@@ -1033,9 +1039,322 @@ float4 probe(NativeVaryings i) {
 }
 
 
+// ---- snow_field.hlsl and snow_surface.hlsl: a snow floor's GPU height field in the enhanced and traced looks (W4d).
+namespace snow = galaxy::pbr;
+
+// A height as the field's 8-bit target keeps it (snow_pack's channels rounded to 255ths), and back.
+Texel snow_texel(float h) {
+    const snow::float2 packed = snow::snow_pack(h);
+    return {std::round(packed.x * 255.0f) / 255.0f, std::round(packed.y * 255.0f) / 255.0f, 0.0f, 1.0f};
+}
+float snow_height_of(const Texel& t) { return snow::snow_unpack(std::round(t[0] * 255.0f) / 255.0f, std::round(t[1] * 255.0f) / 255.0f); }
+
+// One pass of snow_field.hlsl over the whole field: the last field (or none), the game's coarse field (flat at `coarse`
+// unless `coarse_sheet` names one), the stamps.
+std::vector<float> snow_pass(MaterialShader& shader, const std::vector<Texel>* last, float coarse, float rise, const std::vector<snow::SnowStamp>& stamps,
+                             const Sheet* coarse_sheet = nullptr) {
+    const std::uint32_t side = snow::kSnowFieldSide;
+    Sheet field{side, side, last != nullptr ? *last : std::vector<Texel>(std::size_t{side} * side, Texel{0, 0, 0, 1})};
+    field.linear = false;
+    shader.texture(0, field);
+    Sheet flat{4, 4, std::vector<Texel>(16, Texel{1, 1, 1, coarse / 255.0f})};
+    shader.texture(1, coarse_sheet != nullptr ? *coarse_sheet : flat);
+    std::vector<float> constants(4 + 32 * 4, 0.0f);
+    constants[0] = last == nullptr ? 1.0f : 0.0f;
+    constants[1] = rise;
+    constants[2] = static_cast<float>(stamps.size());
+    constants[3] = 16.0f;
+    for (std::size_t k = 0; k < stamps.size(); ++k) {
+        const float row[8] = {stamps[k].ends.x, stamps[k].ends.y, stamps[k].ends.z, stamps[k].ends.w,
+                              stamps[k].shape.x, stamps[k].shape.y, stamps[k].shape.z, stamps[k].shape.w};
+        std::copy(row, row + 8, constants.begin() + 4 + static_cast<std::ptrdiff_t>(k) * 8);
+    }
+    Pixels p;
+    p.width = p.height = side;
+    p.step_x[0] = {1.0f / side, 0.0f};
+    p.step_y[0] = {0.0f, 1.0f / side};
+    const std::vector<Texel> out = shader.draw(p, constants);
+    std::vector<float> heights(out.size());
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        heights[i] = snow_height_of(out[i]);
+    }
+    return heights;
+}
+
+std::vector<Texel> snow_texels(const std::vector<float>& heights) {
+    std::vector<Texel> out(heights.size());
+    for (std::size_t i = 0; i < heights.size(); ++i) out[i] = snow_texel(heights[i]);
+    return out;
+}
+
+void test_snow_field() {
+    MaterialShader shader;
+    if (!open(shader, "snow_field.hlsl")) return;
+    constexpr std::uint32_t side = snow::kSnowFieldSide;
+    const auto at = [&](const std::vector<float>& f, float u, float v) {
+        const std::uint32_t x = std::min(side - 1u, static_cast<std::uint32_t>(u * side)), y = std::min(side - 1u, static_cast<std::uint32_t>(v * side));
+        return f[std::size_t{y} * side + x];
+    };
+    // Every height round trips through the target's two 8-bit channels to a 255th of a unit.
+    float worst = 0.0f;
+    for (float h = 0.0f; h <= 255.0f; h += 0.0371f) worst = std::max(worst, std::fabs(snow_height_of(snow_texel(h)) - h));
+    expect(worst <= 0.5f / 255.0f + 1e-5f, "snow: a height round trips through its two channels to half a 255th: " + std::to_string(worst));
+
+    // A field that starts is the game's.
+    const std::vector<float> fresh = snow_pass(shader, nullptr, 150.0f, 1.0f, {});
+    expect(std::all_of(fresh.begin(), fresh.end(), [](float h) { return std::fabs(h - 150.0f) < 1e-3f; }), "snow: a field starts as the game's");
+
+    // A walk across the middle (the player's: all the snow under the feet, a rim of 16 aside).
+    snow::SnowStamp walk;
+    walk.ends = {0.44f, 0.5f, 0.56f, 0.5f};
+    walk.shape = {0.04f, 600.0f, 16.0f, static_cast<float>(snow::kSnowStampWalk)};
+    const std::vector<float> walked = snow_pass(shader, nullptr, 150.0f, 1.0f, {walk});
+    // The same text on the CPU at every texel.
+    float apart = 0.0f;
+    for (std::uint32_t y = 0; y < side; ++y) {
+        for (std::uint32_t x = 0; x < side; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / side, v = (static_cast<float>(y) + 0.5f) / side;
+            const float want = snow::snow_stamped(150.0f, u, v, walk, 150.0f);
+            apart = std::max(apart, std::fabs(walked[std::size_t{y} * side + x] - std::round(want * 255.0f) / 255.0f));
+        }
+    }
+    expect(apart < 1.01f / 255.0f, "snow: the GPU's walk is the shared text's at every texel: " + std::to_string(apart));
+    // Its section across the walk: the floor, the wall, the rim's crest a quarter radius past the edge, the fresh snow.
+    const float floor_ = at(walked, 0.5f, 0.5f), wall = at(walked, 0.5f, 0.5f + 0.04f * 0.9f), edge = at(walked, 0.5f, 0.5f + 0.04f * 1.02f);
+    const float crest = at(walked, 0.5f, 0.5f + 0.04f * 1.25f), past = at(walked, 0.5f, 0.5f + 0.04f * 2.2f);
+    std::cout << "snow: a walk's section " << floor_ << " at its middle, " << wall << " up its wall, " << edge << " at its edge, " << crest << " at the rim's crest, "
+              << past << " past it\n";
+    expect(floor_ == 0.0f && wall > floor_ && wall < 150.0f && crest > 160.0f && crest <= 166.0f + 1e-3f && std::fabs(past - 150.0f) < 0.5f,
+           "snow: a stamp deepens the field to its floor, a wall rises to a rim above the fresh snow, then the fresh snow");
+    // The rim's gradient: up from the edge to the crest, down past it.
+    bool rising = true, falling = true;
+    for (float d = 1.02f; d < 1.24f; d += 0.02f) rising = rising && at(walked, 0.5f, 0.5f + 0.04f * (d + 0.02f)) >= at(walked, 0.5f, 0.5f + 0.04f * d) - 1e-3f;
+    for (float d = 1.3f; d < 2.0f; d += 0.05f) falling = falling && at(walked, 0.5f, 0.5f + 0.04f * (d + 0.05f)) <= at(walked, 0.5f, 0.5f + 0.04f * d) + 1e-3f;
+    expect(rising && falling, "snow: the rim rises to its crest and falls past it");
+
+    // A dig (the game's doErase): (1 - d^2)^2 of its amount, no rim.
+    snow::SnowStamp dig;
+    dig.ends = {0.25f, 0.25f, 0.25f, 0.25f};
+    dig.shape = {0.05f, 100.0f, 0.0f, static_cast<float>(snow::kSnowStampDig)};
+    const std::vector<float> dug = snow_pass(shader, nullptr, 150.0f, 1.0f, {dig});
+    const float dig_half = at(dug, 0.25f + 0.025f, 0.25f), dig_want = 150.0f - 100.0f * (1.0f - 0.25f) * (1.0f - 0.25f);
+    expect(std::fabs(at(dug, 0.25f, 0.25f) - 50.0f) < 0.6f && std::fabs(dig_half - dig_want) < 2.0f && std::fabs(at(dug, 0.25f + 0.06f, 0.25f) - 150.0f) < 1e-3f,
+           "snow: a dig takes the game's falloff: " + std::to_string(dig_half) + " of " + std::to_string(dig_want));
+
+    // Kept from pass to pass: the walked field read again, nothing to press and nothing to rise, is the same texel for texel.
+    const std::vector<Texel> kept_in = snow_texels(walked);
+    const std::vector<float> kept = snow_pass(shader, &kept_in, 150.0f, 0.0f, {});
+    expect(std::equal(kept.begin(), kept.end(), walked.begin(), [](float a, float c) { return std::fabs(a - c) < 1e-4f; }), "snow: the field is kept from pass to pass");
+    // Settling toward the game's: a print rises by `rise` a pass, never past the game's; a rim stays within 16 of it.
+    const std::vector<float> risen = snow_pass(shader, &kept_in, 150.0f, 1.0f, {});
+    expect(std::fabs(at(risen, 0.5f, 0.5f) - 1.0f) < 1e-3f && std::fabs(at(risen, 0.9f, 0.9f) - 150.0f) < 1e-3f &&
+               std::fabs(at(risen, 0.5f, 0.5f + 0.04f * 1.25f) - crest) < 1e-3f,
+           "snow: the field rises toward the game's by its rise a pass, the rim kept");
+    const std::vector<float> sunk = snow_pass(shader, &kept_in, 140.0f, 1.0f, {});
+    expect(std::fabs(at(sunk, 0.5f, 0.5f + 0.04f * 1.25f) - 156.0f) < 1e-3f && std::fabs(at(sunk, 0.9f, 0.9f) - 150.0f) < 1e-3f,
+           "snow: the field never stands more than its rim above the game's");
+
+    // Sixteen stamps in a pass are the CPU's sixteen in order (a walk over its own trench, digs over walks).
+    std::vector<snow::SnowStamp> many;
+    for (std::uint32_t k = 0; k < snow::kSnowStampsMost; ++k) {
+        snow::SnowStamp s;
+        const float t = static_cast<float>(k) / 16.0f;
+        s.ends = {0.2f + 0.6f * t, 0.3f + 0.1f * t, 0.24f + 0.6f * t, 0.32f + 0.1f * t};
+        s.shape = {0.02f + 0.01f * (k % 3), 30.0f + 40.0f * (k % 4), (k % 2) * 12.0f, static_cast<float>(k % 5 == 4 ? snow::kSnowStampDig : snow::kSnowStampWalk)};
+        many.push_back(s);
+    }
+    const std::vector<float> pressed = snow_pass(shader, &kept_in, 150.0f, 1.0f, many);
+    float many_apart = 0.0f;
+    for (std::uint32_t y = 0; y < side; y += 3) {
+        for (std::uint32_t x = 0; x < side; x += 3) {
+            const float u = (static_cast<float>(x) + 0.5f) / side, v = (static_cast<float>(y) + 0.5f) / side;
+            float h = snow::snow_settled(walked[std::size_t{y} * side + x], 150.0f, 1.0f, 16.0f);
+            for (const snow::SnowStamp& s : many) h = snow::snow_stamped(h, u, v, s, 150.0f);
+            many_apart = std::max(many_apart, std::fabs(pressed[std::size_t{y} * side + x] - std::round(h * 255.0f) / 255.0f));
+        }
+    }
+    expect(many_apart < 1.01f / 255.0f, "snow: sixteen stamps in a pass are pressed in order: " + std::to_string(many_apart));
+}
+
+// The snow's light: a floor seen from above and ahead, its field flat or carved, one light.
+struct SnowScene {
+    float light[3] = {0.0f, 1.0f, 0.0f};  // toward the light (eye space)
+    float height = 150.0f;
+    float fill = 0.6f, through = 0.5f, glint = 0.6f;
+    float pixel = 1.0f / 512.0f;          // the field's coordinate a pixel
+    float extent = 256.0f;                // world units across the field
+};
+
+constexpr const char* kSnowProbe = R"(
+float4 probe(NativeVaryings i) {
+    // The floor below the eye, across +x, along -z, up +y; a pixel's place from its field coordinate.
+    const float2 p = i.uv[0].xy;
+    const float extent = i.color.x, below = i.color.y, ahead = i.color.z;
+    const float3 eye = float3((p.x - 0.5) * extent, -below, -ahead - (p.y - 0.5) * extent);
+    i.uv[1] = float4(1.0, 0.0, 0.0, eye.x);
+    i.uv[2] = float4(0.0, 0.0, -1.0, eye.y);
+    i.uv[3] = float4(0.0, 1.0, 0.0, eye.z);
+    i.uv[4] = float4(0.0, 0.0, 0.0, 0.0);
+    return material_color(i);
+}
+)";
+
+std::vector<Texel> snow_shade(MaterialShader& shader, const SnowScene& s, const std::vector<float>* heights = nullptr, std::uint32_t pixels = 64,
+                              float start_u = 0.25f, float start_v = 0.25f) {
+    const std::uint32_t side = snow::kSnowFieldSide;
+    Sheet field{side, side, heights != nullptr ? snow_texels(*heights) : std::vector<Texel>(std::size_t{side} * side, snow_texel(s.height))};
+    shader.texture(0, field);
+    // Light 0: white (255), no falloff, far along `light`.
+    std::vector<Texel> rows(1 + 4, Texel{0, 0, 0, 0});
+    rows[0][0] = 1;
+    rows[1] = {255.0f, 255.0f, 255.0f, 255.0f};
+    rows[2] = {1.0f, 0.0f, 0.0f, 1.0f};
+    rows[3] = {0.0f, 0.0f, s.light[0] * 1e6f, s.light[1] * 1e6f};
+    rows[4] = {s.light[2] * 1e6f, 1.0f, 0.0f, 0.0f};
+    shader.rows(rows);
+    std::vector<float> c(32, 0.0f);
+    const float layer[32] = {0.86f, 0.86f, 0.98f, 1.0f, 141.0f, 0.3f, s.extent / side, s.extent / side, 0.42f, 0.46f, 0.55f, s.fill, s.through, s.glint, 0.0f, s.extent,
+                             1.0f, 0.0f, 0.0f, s.extent, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    std::copy(layer, layer + 32, c.begin());
+    Pixels p;
+    p.width = p.height = pixels;
+    p.at[0] = {start_u, start_v};
+    p.step_x[0] = {s.pixel, 0.0f};
+    p.step_y[0] = {0.0f, s.pixel};
+    p.color = {s.extent, 300.0f, 400.0f, 0.0f};
+    return shader.draw(p, c);
+}
+
+void test_snow_surface() {
+    MaterialShader shader;
+    if (!shader.open(kMaterials + "/snow_surface.hlsl", "", "probe(i)", kSnowProbe)) {
+        expect(false, "snow_surface.hlsl compiles: " + shader.error());
+        return;
+    }
+    const auto unit = [](float x, float y, float z) {
+        const float l = std::sqrt(x * x + y * y + z * z);
+        return std::array<float, 3>{x / l, y / l, z / l};
+    };
+    const auto set_light = [](SnowScene& s, std::array<float, 3> l) { s.light[0] = l[0], s.light[1] = l[1], s.light[2] = l[2]; };
+    const auto average = [](const std::vector<Texel>& t, std::size_t c) {
+        double sum = 0.0;
+        for (const Texel& x : t) sum += x[c];
+        return static_cast<float>(sum / static_cast<double>(t.size()));
+    };
+    // Drawn where the field stands above the layer's threshold (141), nothing where it does not.
+    SnowScene above, below;
+    below.height = 120.0f;
+    expect(snow_shade(shader, above, nullptr, 4).front()[3] == 1.0f && snow_shade(shader, below, nullptr, 4).front()[0] == MaterialShader::kNothing,
+           "snow: a layer is drawn where the field stands above its threshold and nowhere else");
+
+    // The cool fill: a floor the light does not reach (it is under the horizon) gains the sky scattered blue; in full light none.
+    SnowScene dark;
+    set_light(dark, unit(0.3f, -0.4f, 0.2f));
+    dark.through = 0.0f, dark.glint = 0.0f;
+    SnowScene dark_plain = dark;
+    dark_plain.fill = 0.0f;
+    const Texel lifted = snow_shade(shader, dark, nullptr, 4).front(), plain = snow_shade(shader, dark_plain, nullptr, 4).front();
+    SnowScene day = dark;
+    set_light(day, unit(0.0f, 1.0f, 0.0f));
+    SnowScene day_plain = day;
+    day_plain.fill = 0.0f;
+    const Texel day_lit = snow_shade(shader, day, nullptr, 4).front(), day_bare = snow_shade(shader, day_plain, nullptr, 4).front();
+    std::cout << "snow: in shadow " << plain[0] << ' ' << plain[1] << ' ' << plain[2] << ", with its fill " << lifted[0] << ' ' << lifted[1] << ' ' << lifted[2]
+              << "; in the light " << day_bare[0] << ' ' << day_lit[0] << '\n';
+    expect(lifted[2] - plain[2] > 0.15f && lifted[2] - plain[2] > 1.5f * (lifted[0] - plain[0]) && std::fabs(lifted[2] - plain[2] - 0.6f * 0.55f) < 2e-3f,
+           "snow: subsurface fill lifts the shadow, cool");
+    expect(std::fabs(day_lit[2] - day_bare[2]) < 1e-4f, "snow: no fill where the light falls");
+    // The light through a thin edge: looking toward a light just under the horizon beyond the floor, warm.
+    SnowScene back = dark;
+    set_light(back, unit(0.0f, -0.08f, -1.0f));
+    back.fill = 0.0f;
+    SnowScene back_plain = back;
+    back.through = 0.5f;
+    const Texel glow = snow_shade(shader, back, nullptr, 4).front(), unglowed = snow_shade(shader, back_plain, nullptr, 4).front();
+    std::cout << "snow: against the light " << unglowed[0] << ' ' << unglowed[1] << ' ' << unglowed[2] << ", with the light through it " << glow[0] << ' ' << glow[1] << ' '
+              << glow[2] << '\n';
+    expect(glow[0] - unglowed[0] > 0.05f && glow[0] - unglowed[0] > glow[2] - unglowed[2] + 0.02f, "snow: backlit snow lets warm light through");
+
+    // The field's own normal: a carved print lights its walls by their facing (the sun from +x: the wall facing it is
+    // lighter than the one turned away).
+    std::vector<float> carved(std::size_t{snow::kSnowFieldSide} * snow::kSnowFieldSide, 150.0f);
+    snow::SnowStamp print;
+    print.ends = {0.5f, 0.5f, 0.5f, 0.5f};
+    print.shape = {0.06f, 600.0f, 16.0f, static_cast<float>(snow::kSnowStampWalk)};
+    for (std::uint32_t y = 0; y < snow::kSnowFieldSide; ++y) {
+        for (std::uint32_t x = 0; x < snow::kSnowFieldSide; ++x) {
+            carved[std::size_t{y} * snow::kSnowFieldSide + x] =
+                snow::snow_stamped(150.0f, (x + 0.5f) / snow::kSnowFieldSide, (y + 0.5f) / snow::kSnowFieldSide, print, 150.0f);
+        }
+    }
+    SnowScene side_lit = day;
+    set_light(side_lit, unit(1.0f, 0.6f, 0.0f));
+    side_lit.fill = 0.0f;
+    // The rim past its crest (1.4 radii) slopes down outward: on the print's +x side it faces the light, on its -x side it
+    // is turned from it. (The print's floor and walls stand under the threshold: this layer draws none of them.)
+    const float rim_facing = snow_shade(shader, side_lit, &carved, 1, 0.5f + 0.06f * 1.4f, 0.5f).front()[0];
+    const float rim_turned = snow_shade(shader, side_lit, &carved, 1, 0.5f - 0.06f * 1.4f, 0.5f).front()[0];
+    const float flat_lit = snow_shade(shader, side_lit, &carved, 1, 0.9f, 0.5f).front()[0];
+    std::cout << "snow: a print's rim " << rim_facing << " facing the light, " << rim_turned << " turned from it, the flat snow " << flat_lit << '\n';
+    expect(rim_facing > flat_lit + 0.1f && flat_lit > rim_turned + 0.1f, "snow: the field's own normals light the rim by its facing");
+
+    // Glints. Fine pixels (a fifth of a cell) show single facets that move with the view; coarse ones (three cells) show their
+    // mean, the same at every pixel, so nothing flickers. The GPU's are the shared text's.
+    SnowScene sparkle = day;
+    set_light(sparkle, unit(0.2f, 0.9f, -0.3f));
+    sparkle.fill = 0.0f, sparkle.through = 0.0f, sparkle.glint = 1.0f;
+    SnowScene matte = sparkle;
+    matte.glint = 0.0f;
+    // 0.3 units a pixel (a fifth of a cell), 512 pixels: 153.6 units a side.
+    sparkle.pixel = matte.pixel = 0.3f / sparkle.extent;
+    const std::vector<Texel> fine = snow_shade(shader, sparkle, nullptr, 512), fine_matte = snow_shade(shader, matte, nullptr, 512);
+    SnowScene moved = sparkle;
+    set_light(moved, unit(0.32f, 0.9f, -0.36f));
+    SnowScene moved_matte = moved;
+    moved_matte.glint = 0.0f;
+    const std::vector<Texel> fine_moved = snow_shade(shader, moved, nullptr, 512), fine_moved_matte = snow_shade(shader, moved_matte, nullptr, 512);
+    // A pixel glints where its light is a quarter of the brightest facet's or more.
+    float strongest = 0.0f;
+    for (std::size_t i = 0; i < fine.size(); ++i) strongest = std::max(strongest, fine[i][1] - fine_matte[i][1]);
+    const float bright = 0.25f * strongest;
+    std::size_t lit_a = 0, lit_b = 0, both = 0;
+    for (std::size_t i = 0; i < fine.size(); ++i) {
+        const float a = fine[i][1] - fine_matte[i][1], c = fine_moved[i][1] - fine_moved_matte[i][1];
+        lit_a += a > bright, lit_b += c > bright, both += a > bright && c > bright;
+    }
+    std::cout << "snow: glints at a fifth of a cell a pixel: " << lit_a << " pixels lit (brightest " << strongest << "), " << lit_b << " with the light moved, " << both
+              << " in both\n";
+    expect(lit_a > 20 && lit_b > 20 && both * 2 < std::min(lit_a, lit_b), "snow: glints are single facets that move with the view");
+    // The same ground at 4.5 units a pixel (three cells): 34 pixels, 153 units.
+    SnowScene far_ = sparkle, far_matte = matte;
+    far_.pixel = far_matte.pixel = 4.5f / far_.extent;
+    constexpr std::uint32_t kFar = 34;
+    const std::vector<Texel> coarse = snow_shade(shader, far_, nullptr, kFar), coarse_matte = snow_shade(shader, far_matte, nullptr, kFar);
+    // Neighbour to neighbour: far glints change as smoothly as the view does; near ones jump facet to facet.
+    const auto jumps = [](const std::vector<Texel>& g, const std::vector<Texel>& m, std::uint32_t w) {
+        float most = 0.0f, top = 0.0f;
+        for (std::uint32_t y = 0; y < w; ++y) {
+            for (std::uint32_t x = 0; x + 1 < w; ++x) {
+                const std::size_t i = std::size_t{y} * w + x;
+                most = std::max(most, std::fabs((g[i + 1][1] - m[i + 1][1]) - (g[i][1] - m[i][1])));
+                top = std::max(top, g[i][1] - m[i][1]);
+            }
+        }
+        return most / std::max(top, 1e-6f);
+    };
+    const float far_jump = jumps(coarse, coarse_matte, kFar), near_jump = jumps(fine, fine_matte, 512);
+    std::cout << "snow: the largest step between neighbours, a share of the brightest: " << near_jump << " near, " << far_jump << " far\n";
+    expect(far_jump < 0.05f && near_jump > 8.0f * far_jump, "snow: far glints settle into their mean, smooth from pixel to pixel (no aliasing)");
+    // The mean is what the facets come to: over the same ground the near glints sum to the far ones within a factor of two.
+    const float fine_mean = average(fine, 1) - average(fine_matte, 1), coarse_mean = average(coarse, 1) - average(coarse_matte, 1);
+    std::cout << "snow: the glints' light over the same ground " << fine_mean << " near, " << coarse_mean << " far\n";
+    expect(coarse_mean > 0.01f && fine_mean > 0.5f * coarse_mean && fine_mean < 2.0f * coarse_mean, "snow: near and far glints come to the same light");
+}
 }  // namespace
 
 int main() {
+    test_snow_field();
+    test_snow_surface();
     test_silhouette_rim();
     test_fur_highlight();
     test_mii_levels();
