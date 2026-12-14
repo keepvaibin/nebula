@@ -699,12 +699,20 @@ void the_gpus_list(const std::string& folder) {
         expect(why.empty(), what + ": " + why);
     };
 
-    // Every choice and both pictures, over frames that cut, change size, stage and mode.
+    // Every choice and both pictures, over frames that cut, change size, stage and mode; from the traced run on with every
+    // pass of the lens, the last run with the grade alone.
+    PostChoices lensed;
+    lensed.lens.field_count = 1, lensed.lens.haze_strength = 0.01f, lensed.lens.focus_most = 0.02f, lensed.lens.sweep_length = 0.2f;
+    PostChoices graded;
+    graded.lens.grade_share = 0.5f;
     std::vector<GpuPlan> all;
     for (const EnhancedChoices& choices : {EnhancedChoices::desktop(), EnhancedChoices::handheld(), EnhancedChoices::phone()}) {
         SkyPostGpu gpu(choices);
         std::uint32_t number = 0;
+        int run = 0;
         for (const PictureMode mode : {PictureMode::Enhanced, PictureMode::Traced, PictureMode::Enhanced}) {
+            const PostChoices& post = run == 0 ? PostChoices{} : run == 1 ? lensed : graded;
+            ++run;
             for (int k = 0; k < 6; ++k, ++number) {
                 GpuView v = gpu_view(eye, 0.1f * static_cast<float>(k), number, 1 + (k >= 3 ? 1 : 0));
                 at.id = k == 5 ? 2 : 1;
@@ -712,7 +720,7 @@ void the_gpus_list(const std::string& folder) {
                     v.eye.width = 1280, v.eye.height = 719;
                     v.eye.ray = eye_ray(v.eye.width, v.eye.height, 0.8f, 0.45f);
                 }
-                const GpuPlan p = gpu.plan(mode, v, at, lamps, display, {});
+                const GpuPlan p = gpu.plan(mode, v, at, lamps, display, post);
                 sound(p, "a frame's list");
                 const bool history = mode == PictureMode::Enhanced && (k == 1 || k == 2);
                 expect(p.enhanced.history == history && ((p.enhanced.frame.flags & kPbrHistory) != 0) == history, "the frame before is kept within a shot and a size, and dropped at a cut");

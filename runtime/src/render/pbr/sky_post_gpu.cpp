@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <set>
 
 namespace galaxy::pbr {
@@ -54,13 +55,16 @@ I image_of(PostImage image, I light) {
         case PostImage::Interface: return I::Interface;
         case PostImage::Noise: return I::Noise;
         case PostImage::Output: return I::Output;
+        case PostImage::Lens: return I::Lens;
+        case PostImage::Lensed: return I::Lensed;
+        case PostImage::LensHalf: return I::LensHalf;
         case PostImage::None: break;
     }
     return I::None;
 }
 
 // The images a frame works on, the same for as long as the sizes, the stage and the choices are.
-std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuStage& stage, const EnhancedChoices& c) {
+std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuStage& stage, const EnhancedChoices& c, const PostLens& lens) {
     std::vector<GpuTarget> out;
     const auto plane = [&out](I image, GpuFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t levels = 1, bool kept = false) {
         out.push_back({image, format, GpuShape::Plane, width, height, 1, levels, 0, kept});
@@ -122,6 +126,17 @@ std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuS
     plane(I::Bloomed, GpuFormat::Rgba16f, pw, ph);
     plane(I::Signal, GpuFormat::Rgba16f, pw, ph);
     plane(I::Noise, GpuFormat::R32f, kNoiseSide, kNoiseSide, 1, true);
+    // As post_plan's lens: the last pass writes Lensed, the one before it Lens.
+    const std::size_t lens_passes = lens_entries(lens).size();
+    if (lens_passes > 0) {
+        plane(I::Lensed, GpuFormat::Rgba16f, pw, ph);
+    }
+    if (lens_passes > 1) {
+        plane(I::Lens, GpuFormat::Rgba16f, pw, ph);
+    }
+    if (lens.focus_most > 0.0f) {
+        plane(I::LensHalf, GpuFormat::Rgba16f, std::max(pw / 2, 1u), std::max(ph / 2, 1u));
+    }
     return out;
 }
 
@@ -277,7 +292,7 @@ const char* gpu_image_name(GpuImage image) {
         "none",       "depth",      "visibility",    "motion",      "interface",   "upscaled", "output",  "sky cube",   "star cells", "stars",
         "probes",     "frame data", "sun maps",      "lamp atlas",  "depths",      "sun raw",  "sun seen", "occlusion raw", "occlusion a", "occlusion b",
         "colour",     "face",       "numbers",       "own light",   "mirrors",     "gathered",    "lit",      "light",   "light before", "sky base",  "sky picture",
-        "bins",       "eye",        "bloom",         "bloom wide",  "bloomed",     "signal",   "noise"};
+        "bins",       "eye",        "bloom",         "bloom wide",  "bloomed",     "signal",   "noise",   "lens",     "lensed",  "lens half"};
     return image < I::Count ? kNames[static_cast<std::size_t>(image)] : "?";
 }
 
@@ -315,6 +330,11 @@ std::span<const GpuProgram> gpu_programs() {
         {"enhanced_shade.hlsl", "whole", "t4* t6 t7* t10 t16 t17 t18* t19 t30 u0 s1 s2", true},
         {"hdr_exposure.hlsl", "histogram", "b0 t0 u0*", false},
         {"hdr_exposure.hlsl", "settle", "b0 t1 u0* u1*", false},
+        {"hdr_lens.hlsl", "field", "b0 b1 t0 t1 u0 s0", false},
+        {"hdr_lens.hlsl", "focus", "b0 b1 t0 t1 t2 u0 s0", false},
+        {"hdr_lens.hlsl", "halve", "b0 t0 u0", false},
+        {"hdr_lens.hlsl", "haze", "b0 b1 t0 t1 u0 s0", false},
+        {"hdr_lens.hlsl", "sweep", "b0 b1 t0 t1 u0 s0", false},
         {"hdr_post_composite.hlsl", "finish", "b0 t0 t2 t3 u1", false},
         {"hdr_post_composite.hlsl", "tone", "b0 t0 t1* u0", false},
         {"karis_bloom.hlsl", "down", "b0 t0 u0 s0", false},
@@ -376,7 +396,7 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
     GpuPlan out;
     out.mode = mode;
     out.shot = v.eye.shot;
-    out.targets = targets_of(mode, v, stage, c);
+    out.targets = targets_of(mode, v, stage, c, post.lens);
     const bool new_stage = !staged_ || stage.id != stage_;
     for (const GpuTarget& t : out.targets) {
         const GpuTarget* was = find(made_, t.image);
@@ -539,10 +559,13 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
     const CelestialState& now = *stage.light.now;
     out.post = post_frame(last, *stage.light.light, now.exposure_low(), now.exposure_high(), display, post);
     out.bloom = post.bloom;
+    out.lens = post.lens;
+    out.lens.away = v.eye.depth;  // the depth target's terms are the renderer's
     const GpuBind post_words = b.constants(0, out.post);
+    std::optional<GpuBind> lens_words;
     bool upscaled = false;
-    for (const PostPass& p : post_plan(out.post, post.bloom)) {
-        if (p.bloom && !upscaled) {
+    for (const PostPass& p : post_plan(out.post, post.bloom, post.lens)) {
+        if ((p.bloom || std::string_view(p.file) == "hdr_lens.hlsl") && !upscaled) {
             b.renderer(RendererStep::Upscale, out.light, GpuState::Read);
             upscaled = true;
         }
@@ -551,6 +574,12 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
             b.renderer(RendererStep::Mods, I::Signal);
         }
         std::vector<GpuBind> binds{p.bloom ? b.constants(0, p.step) : post_words};
+        if (p.lens) {
+            if (!lens_words) {
+                lens_words = b.constants(1, out.lens);
+            }
+            binds.push_back(*lens_words);
+        }
         for (std::uint32_t n = 0; n < std::size(p.read); ++n) {
             if (const I image = image_of(p.read[n].image, out.light); image != I::None) {
                 binds.push_back(b.read(n, image, p.read[n].level, 1));
@@ -561,7 +590,7 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
                 binds.push_back(b.write(n, image, p.write[n].level));
             }
         }
-        if (p.bloom) {
+        if (p.bloom || p.lens) {
             binds.push_back(smooth);
         }
         const bool eye = std::string_view(p.file) == "hdr_exposure.hlsl";
@@ -597,7 +626,7 @@ std::string rules_fault(const GpuPlan& plan) {
             last.push_back(&p);
         }
     }
-    const std::vector<PostPass> want = post_plan(plan.post, plan.bloom);
+    const std::vector<PostPass> want = post_plan(plan.post, plan.bloom, plan.lens);
     if (last.size() != want.size()) {
         return "the picture's last steps are " + std::to_string(last.size()) + " and not the " + std::to_string(want.size()) + " of post_plan";
     }
@@ -607,11 +636,13 @@ std::string rules_fault(const GpuPlan& plan) {
         bool same = std::string_view(p.file) == q.file && std::string_view(p.entry) == q.entry && p.groups[0] == q.groups_x && p.groups[1] == q.groups_y;
         for (const GpuBind& b : p.binds) {
             if (b.use == GpuUse::Constants) {
-                const std::size_t size = q.bloom ? sizeof q.step : sizeof plan.post;
+                const bool lens = q.lens && b.number == 1;
+                const std::size_t size = q.bloom ? sizeof q.step : lens ? sizeof plan.lens : sizeof plan.post;
                 if (b.at + size > plan.constants.size()) {
                     return called(p) + " has constants past their end";
                 }
-                same = same && std::memcmp(plan.constants.data() + b.at, q.bloom ? static_cast<const void*>(&q.step) : &plan.post, size) == 0;
+                const void* want_words = q.bloom ? static_cast<const void*>(&q.step) : lens ? static_cast<const void*>(&plan.lens) : &plan.post;
+                same = same && std::memcmp(plan.constants.data() + b.at, want_words, size) == 0;
             } else if (b.use == GpuUse::Read) {
                 same = same && b.number < std::size(q.read) && image_of(q.read[b.number].image, plan.light) == b.image && q.read[b.number].level == b.level;
             } else if (b.use == GpuUse::Write) {
