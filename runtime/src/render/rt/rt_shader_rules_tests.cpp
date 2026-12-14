@@ -11,7 +11,10 @@
 //   the facing a surface keeps to be the pixel's own (rt_same_surface.hlsli kRtSameFacing) is the host's
 //     (rt_denoiser.h);
 //   the console's mirror copy is no part of the traced scene (rt_instances.hlsl kPlacedMirrorView);
-//   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance).
+//   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance);
+//   a painted material whose light is painted into its art, and every draw of the sky's dome, shows itself in the
+//   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
+//   title screen's far Earth.
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
@@ -233,6 +236,62 @@ bool the_fog_is_radial() {
     return ok;
 }
 
+// A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
+// HIT2_PAINTED_LIT) shows itself in the real-time surface pass (rt_surface.hlsl rt_shows_itself), as the reference's
+// (rt_reference.hlsl) does, and so does every draw of the sky's dome (item flag kItemSky, rt_glue.cpp's dome: the
+// game's Sky, Air and astro dome draws): rt_apply.hlsl keeps the game's picture of it. The title screen's far Earth
+// (EarthFar_v in FileSelectSky's CometNearOrbitSky) is a dome draw whose vertex colours the cook de-bakes; shaded as
+// ground it was lit by the traced sun from its first map alone, where the game sums three maps by no light of the
+// scene: a grey to black faceted shell under the logo on every GPU (W4E). The rewrite that read the cooked record had
+// also dropped the painted bit.
+bool a_painted_light_shows_itself() {
+    const std::string surface = shader("rt_surface.hlsl");
+    const std::string frame = shader("rt_frame.hlsli");
+    const std::string reference = shader("rt_reference.hlsl");
+    std::ifstream record_in(g_root + "/runtime/src/render/core/rt_record.h", std::ios::binary);
+    std::ostringstream record_text;
+    record_text << record_in.rdbuf();
+    const std::string record = record_text.str();
+    bool ok = expect(!surface.empty() && !frame.empty() && !reference.empty() && !record.empty(), "the shaders and rt_record.h are read");
+    ok &= expect(constant(frame, "kLookShowsItself") == std::pow(2.0, 28.0) && holds(record, "kRtLookShowsItself = 1u << 28u;"),
+                 "the bit is word 15's bit 28 on both sides");
+    ok &= expect(constant(frame, "kItemSky") == 16.0 && holds(shader("rt_reflect.hlsl"), "(next.item_flags & kItemSky) != 0u"),
+                 "kItemSky is item flag 16, the one the rays read for the dome");
+    const std::string shows = body(surface, "bool rt_shows_itself(uint class_, float shines, uint look_index, uint item_flags)");
+    ok &= expect(holds(shows, "return shines >= kShowsItself || class_ == kClassEmissive || (look_index & kLookShowsItself) != 0u || "
+                              "(item_flags & kItemSky) != 0u;"),
+                 "a painted light, the dome, an emissive class or a bright emission shows itself");
+    const std::string klass = body(surface, "uint rt_surface_class(uint class_, bool shows_itself, uint shine)");
+    ok &= expect(holds(klass, "return class_ == kClassPainted && shine != 0u ? kClassGloss : kClassEmissive;") &&
+                     holds(klass, "return class_ == kClassPainted || class_ == kClassEmissive ? kClassGloss : class_;"),
+                 "one that shows itself is emissive (a coated painted one gloss under its coat); a de-baked one is lit");
+    const std::string pixel = body(surface, "SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, bool second)");
+    ok &= expect(holds(pixel, "w3 = g_items.Load4(at + 48u)"), "w3 is item words 12 to 15");
+    ok &= expect(holds(pixel, "const bool shows_itself = rt_shows_itself(class_, shines, w3.w, w0.y);"),
+                 "the surface pass asks it of item word 15 and the item's flags (word 1)");
+    ok &= expect(holds(pixel, "const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;") &&
+                     holds(pixel, "class_ = rt_surface_class(class_, shows_itself, shine);") &&
+                     holds(pixel, "(shows_itself ? kSurfaceEmissive : 0u)"),
+                 "its class and its emissive flag follow it; the dome takes no coat");
+    ok &= expect(holds(reference, "const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;"),
+                 "the reference reads the same word");
+    // A twin of the two functions over the cases the title, a de-baked wall, a lamp and a coated toy give.
+    constexpr std::uint32_t kGloss = 1u, kEmissive = 6u, kPainted = 7u, kBit = 1u << 28u;
+    constexpr std::uint32_t kSky = 16u;
+    const auto shows_twin = [&](std::uint32_t c, float shines, std::uint32_t index, std::uint32_t flags = 4u) {
+        return shines >= 1.0f || c == kEmissive || (index & kBit) != 0u || (flags & kSky) != 0u;
+    };
+    const auto class_twin = [&](std::uint32_t c, bool showing, std::uint32_t shine) {
+        return showing ? (c == kPainted && shine != 0u ? kGloss : kEmissive) : c == kPainted || c == kEmissive ? kGloss : c;
+    };
+    ok &= expect(shows_twin(kPainted, 0.0f, kBit) && class_twin(kPainted, true, 0u) == kEmissive, "painted sky art shows itself");
+    ok &= expect(shows_twin(kPainted, 0.0f, 0u, 4u | kSky) && class_twin(kPainted, true, 0u) == kEmissive,
+                 "the far Earth, de-baked but a dome draw, shows itself");
+    ok &= expect(!shows_twin(kPainted, 0.0f, 0u) && class_twin(kPainted, false, 0u) == kGloss, "a de-baked painted wall is lit");
+    ok &= expect(class_twin(kPainted, true, 40u) == kGloss, "a coated painted toy is gloss under its coat, showing itself");
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -245,6 +304,7 @@ int main(int argc, char** argv) {
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
+    ok &= a_painted_light_shows_itself();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
