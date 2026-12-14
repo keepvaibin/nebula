@@ -43,7 +43,9 @@ bool expect(bool condition, const char* message) {
     return condition;
 }
 
-// The record the Metal renderer stores (renderer_mtl_rt.mm rt_record_caps), from the same device.
+// The record the Metal renderer stores (renderer_mtl_rt.mm rt_record_caps, as patches/w4b-metal-rt-texture-table.patch
+// makes it: the texture array is the tracer's wherever the GPU has argument buffers of tier 2, whatever the draws bind),
+// from the same device.
 RtCaps record_of(id<MTLDevice> device) {
     RtCaps caps{};
     bool traces = false;
@@ -52,7 +54,7 @@ RtCaps record_of(id<MTLDevice> device) {
     }
     caps.ray_queries = traces;
     caps.acceleration_structures = traces;
-    caps.bindless = mtl::Context::get().caps().texture_arrays;
+    caps.bindless = mtl::Context::get().caps().texture_arrays || (device != nil && device.argumentBuffersSupport == MTLArgumentBuffersTier2);
     caps.shaders = galaxy::render::rt_shaders_present();
     caps.unified_memory = device != nil && device.hasUnifiedMemory;
     caps.enabled = true;
