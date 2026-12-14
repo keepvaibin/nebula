@@ -516,6 +516,7 @@ namespace {
         Grown< NebulaCall > mNativeCalls;
         Grown< NebulaFrameMove > mMoves;
         Grown< u32 > mPassKeys;  // every pass's keys (passKeys)
+        Grown< NebulaSurfaceDecal > mSurfaceDecals;  // the step's prints on the surfaces (addSurfaceDecal)
         Grown< NebulaFrameSortEntry > mSortEntries;
         Grown< NebulaFrameSortRun > mSortRuns;
         // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
@@ -796,6 +797,7 @@ namespace {
         pStore->mNativeCalls.clear();
         pStore->mMoves.clear();
         pStore->mPassKeys.clear();
+        pStore->mSurfaceDecals.clear();
         pStore->mSortEntries.clear();
         pStore->mSortRuns.clear();
         pStore->mSources.clear();
@@ -837,6 +839,7 @@ namespace {
             pStore->mNativeCalls.trim();
             pStore->mMoves.trim();
             pStore->mPassKeys.trim();
+            pStore->mSurfaceDecals.trim();
             pStore->mSortEntries.trim();
             pStore->mSortRuns.trim();
             pStore->mSources.trim();
@@ -914,6 +917,7 @@ namespace {
         pStore->mNativeCalls.release();
         pStore->mMoves.release();
         pStore->mPassKeys.release();
+        pStore->mSurfaceDecals.release();
         pStore->mSortEntries.release();
         pStore->mSortRuns.release();
         pStore->mSources.release();
@@ -984,6 +988,7 @@ namespace {
         "mJoinCategories",
         "mJoinCameras",
         "mJoinRuns",
+        "mSurfaceDecals",
     };
     const u32 cStoreListCount = sizeof(cStoreLists) / sizeof(cStoreLists[0]);
 
@@ -1045,6 +1050,7 @@ namespace {
                 sum[27] += roomBytes(p->mJoinCategories);
                 sum[28] += roomBytes(p->mJoinCameras);
                 sum[29] += roomBytes(p->mJoinRuns);
+                sum[30] += roomBytes(p->mSurfaceDecals);
         }
         u64 freeBytes = 0;
         u32 freeCount = 0;
@@ -1478,6 +1484,10 @@ namespace Frame {
                 pMain->mViewRecords.add() = pChunk->mViewRecords.mData[i];
             }
             copyAppend(pMain->mMoves, pChunk->mMoves);
+            // A chunk's prints after the main writer's, as many as the list holds.
+            for (u32 i = 0; i < pChunk->mSurfaceDecals.mCount && pMain->mSurfaceDecals.mCount < NEBULA_SURFACE_DECALS_MOST; i++) {
+                pMain->mSurfaceDecals.add() = pChunk->mSurfaceDecals.mData[i];
+            }
             for (u32 i = 0; i < pChunk->mBlocks.mCount; i++) {
                 NebulaFrameBlock& rBlock = pMain->mBlocks.add();
                 rBlock = pChunk->mBlocks.mData[i];
@@ -1797,6 +1807,8 @@ namespace Frame {
         // The step's screen effects go with its list; the next step's draw code writes its own.
         rList.screen_lens = ScreenLens::record();
         ScreenLens::clear(ScreenLens::record());
+        rList.surface_decals = pStore->mSurfaceDecals.mData;
+        rList.surface_decal_count = pStore->mSurfaceDecals.mCount;
         rList.released = 0;
         host()->submit_frame(host()->user, &rList);
         R.mCurrent = nullptr;
@@ -2072,6 +2084,17 @@ namespace Frame {
         pStore->mMoves.add() = rMove;
         R.mMove = pStore->mMoves.mCount;
         R.mViewListed = false;
+    }
+
+    void addSurfaceDecal(const NebulaSurfaceDecal& rDecal) {
+        Store* pStore = store();
+        if (pStore->mSurfaceDecals.mCount < NEBULA_SURFACE_DECALS_MOST) {
+            pStore->mSurfaceDecals.add() = rDecal;
+        }
+    }
+
+    u32 surfaceDecalCount() {
+        return store()->mSurfaceDecals.mCount;
     }
 
     void moveEnd() {

@@ -306,6 +306,8 @@ struct Run {
     std::uint32_t first = 0;         // its first frame's number
     int frames = 5;
     PostChoices post;                // the lens's effects among them
+    // The frame's decals in its eye space (W4d), from its view; none where empty.
+    std::function<std::vector<PbrDecal>(const EnhancedView&)> decals;
 };
 struct Ran {
     Shown shown;
@@ -333,7 +335,8 @@ Ran run(const Run& r, const WalkGpu& walk, const std::function<void()>& forget, 
         const bool cut_away = k < r.cut;
         const float along = cut_away ? 700.0f : 6.0f * static_cast<float>(std::min(std::max(k - std::max(r.cut, 0), 0), 3));
         const GpuView v = scene.view(along, r.first + static_cast<std::uint32_t>(k), cut_away ? 1 : 2);
-        out.plan = gpu.plan(r.mode, v, scene.stage(r.baked, !r.baked), lamps, {}, r.post);
+        const std::vector<PbrDecal> decals = r.decals ? r.decals(v.eye) : std::vector<PbrDecal>{};
+        out.plan = gpu.plan(r.mode, v, scene.stage(r.baked, !r.baked), lamps, {}, r.post, decals);
         const std::string why = gpu_plan_fault(out.plan);
         expect(why.empty(), "the small scene's list: " + why);
         if (spoil) {
@@ -483,6 +486,40 @@ bool mirrored_floor(const GpuScene& scene, const Ran& r, float x, float y, float
     return true;
 }
 
+// ---- A print pressed into the floor (W4d, surface_decal_core.hlsli): its box in the stage, about `centre` on the floor,
+// across the stage's x and along its -z, as the eye's space of a view gives it to the programs.
+constexpr float kPrintAcross = 70.0f, kPrintAlong = 90.0f, kPrintReach = 12.0f;
+PbrDecal floor_print(const EnhancedView& v, float3 centre, float4 look) {
+    const auto eye_way = [&v](float3 a) { return float3(dot(v.view[0], a), dot(v.view[1], a), dot(v.view[2], a)); };
+    const float3 c = eye_way(float3(centre.x - static_cast<float>(v.eye[0]), centre.y - static_cast<float>(v.eye[1]), centre.z - static_cast<float>(v.eye[2])));
+    const auto row = [&](float3 axis, float half) {
+        const float3 a = eye_way(axis);
+        return float4(a.x / half, a.y / half, a.z / half, -dot(a, c) / half);
+    };
+    PbrDecal d;
+    d.to_box[0] = row({1.0f, 0.0f, 0.0f}, kPrintAcross);
+    d.to_box[1] = row({0.0f, 0.0f, -1.0f}, kPrintAlong);
+    d.to_box[2] = row({0.0f, 1.0f, 0.0f}, kPrintReach);
+    d.look = look;
+    return d;
+}
+// Where a floor place lies in the print: its floor (deep and level), its walls, or well outside its box.
+enum class InPrint { None, Floor, Wall, Outside };
+InPrint in_print(const GpuScene::Met& met, float3 centre) {
+    if (met.triangle == nullptr || met.triangle->item != GpuScene::kFloor) {
+        return InPrint::None;
+    }
+    const float2 q{static_cast<float>(met.at[0] - centre.x) / kPrintAcross, -static_cast<float>(met.at[2] - centre.z) / kPrintAlong};
+    if (std::fabs(q.x) > 1.8f || std::fabs(q.y) > 1.8f) {
+        return InPrint::Outside;
+    }
+    const float depth = pbr_decal_print(q), step = 0.02f;
+    const float slope = std::fabs(pbr_decal_print(float2(q.x + step, q.y)) - pbr_decal_print(float2(q.x - step, q.y))) +
+                        std::fabs(pbr_decal_print(float2(q.x, q.y + step)) - pbr_decal_print(float2(q.x, q.y - step)));
+    return depth > 0.999f && slope < 1e-4f ? InPrint::Floor : depth > 0.15f && depth < 0.85f ? InPrint::Wall : InPrint::None;
+}
+float lit_apart(float3 a, float3 b) { return std::fabs(lum(a) - lum(b)) / std::max(lum(b), 1e-3f); }
+
 float most_apart(const Light& a, const Light& b) {
     float most = 0.0f;
     for (std::size_t n = 0; n < a.texels.size() && n < b.texels.size(); ++n) {
@@ -558,6 +595,70 @@ void the_picture(const std::string& api, const WalkGpu& walk, const std::functio
                         planted.wrong_shut, planted.shut);
         }
         r.cut_out = r.sun = false;
+
+        // A print pressed into the floor, put on before any light (W4d): its colour, roughness and normal change the
+        // floor's light inside it and nowhere well outside it, each by its own part of the look; a print of no strength
+        // changes nothing.
+        {
+            Run p;
+            p.choices = r.choices;
+            p.torch = false;
+            const GpuScene::Met at = scene.pixel(scene.view(18.0f, 3, 2).eye, 200.5f, 150.5f);
+            expect(at.triangle != nullptr && at.triangle->item == GpuScene::kFloor, api + ", " + name + ": the print lies on the floor");
+            const float3 centre{static_cast<float>(at.at[0]), 0.0f, static_cast<float>(at.at[2])};
+            const auto with = [&](float4 look) {
+                p.decals = [centre, look](const EnhancedView& v) { return std::vector<PbrDecal>{floor_print(v, centre, look)}; };
+                return run(p, walk, forget);
+            };
+            p.decals = {};
+            const Ran bare = run(p, walk, forget);
+            // The look the game gives a footprint (Game/Render/SurfaceDecal.hpp), one with its normal alone, one with its
+            // roughness alone.
+            const Ran full = with({0.3f, -0.35f, 3.0f, 1.0f});
+            const Ran leaning = with({0.0f, 0.0f, 6.0f, 1.0f});
+            const Ran smoother = with({0.0f, -0.6f, 0.0f, 1.0f});
+            const Ran none = with({0.3f, -0.35f, 3.0f, 0.0f});
+            sound(name + "-print", full);
+            struct Mean {
+                double sum = 0.0;
+                int n = 0;
+                float most = 0.0f;
+                void add(float v) { sum += v, ++n, most = std::fmax(most, v); }
+                float mean() const { return n > 0 ? static_cast<float>(sum / n) : 0.0f; }
+            };
+            Mean full_in, full_out, lean_wall, lean_floor, smooth_floor;
+            for (std::uint32_t y = 0; y < GpuScene::height; ++y) {
+                for (std::uint32_t x = 0; x < GpuScene::width; ++x) {
+                    const InPrint where = in_print(scene.pixel(full.view, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f), centre);
+                    const float3 was = bare.shown.light.at(x, y);
+                    if (where == InPrint::Floor || where == InPrint::Wall) {
+                        full_in.add(lit_apart(full.shown.light.at(x, y), was));
+                    }
+                    if (where == InPrint::Outside) {
+                        full_out.add(lit_apart(full.shown.light.at(x, y), was));
+                    }
+                    if (where == InPrint::Wall) {
+                        lean_wall.add(lit_apart(leaning.shown.light.at(x, y), was));
+                    }
+                    if (where == InPrint::Floor) {
+                        lean_floor.add(lit_apart(leaning.shown.light.at(x, y), was));
+                        smooth_floor.add(lit_apart(smoother.shown.light.at(x, y), was));
+                    }
+                }
+            }
+            const float none_apart = most_apart(none.shown.light, bare.shown.light);
+            const std::string by = api + ", " + name + ", a print: ";
+            expect(full.faults == 0 && leaning.faults == 0 && smoother.faults == 0, by + "the API has nothing to say: " + full.fault + leaning.fault + smoother.fault);
+            expect(full_in.n > 200 && full_in.mean() > 0.1f, by + "the print changes the floor's light inside it: " + std::to_string(full_in.mean()) + " over " + std::to_string(full_in.n));
+            expect(full_out.n > 2000 && full_out.most < 0.01f, by + "and not well outside it: " + std::to_string(full_out.most) + " over " + std::to_string(full_out.n));
+            expect(lean_wall.n > 50 && lean_wall.mean() > 0.03f && lean_wall.mean() > 4.0f * lean_floor.mean(),
+                   by + "its normal tilts the light on its walls, not on its level floor: " + std::to_string(lean_wall.mean()) + " against " + std::to_string(lean_floor.mean()));
+            expect(smooth_floor.n > 100 && smooth_floor.mean() > 0.004f, by + "its roughness changes the floor's mirror of the sun and the sky: " + std::to_string(smooth_floor.mean()));
+            expect(none_apart == 0.0f, by + "a print of no strength changes nothing: " + std::to_string(none_apart));
+            std::printf("%s, %s, a print: %.4f inside (%d), %.5f at most outside (%d); its normal: %.4f on the walls (%d), %.5f on the floor (%d); its roughness: %.4f (%d)\n",
+                        api.c_str(), name.c_str(), full_in.mean(), full_in.n, full_out.most, full_out.n, lean_wall.mean(), lean_wall.n, lean_floor.mean(), lean_floor.n,
+                        smooth_floor.mean(), smooth_floor.n);
+        }
 
         // The baked light is the file's.
         r.baked = true;

@@ -1790,6 +1790,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.clip[2] = in.clip[2];
     fc.clip[3] = in.clip[3];
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
+    std::memcpy(&fc.stage[0], &in.decals[0], sizeof(float));  // g_stage.xy: the decals' first byte and count, as bits
+    std::memcpy(&fc.stage[1], &in.decals[1], sizeof(float));
     fc.stage[2] = in.stage_seconds;
     fc.stage[3] = 0.035f;  // the landing cue's edge (rt_frame.hlsli g_stage.w: kDropTan)
     fc.look[3] = in.water_clear;  // the water's clear (the stage's row, rt_stages.tsv)

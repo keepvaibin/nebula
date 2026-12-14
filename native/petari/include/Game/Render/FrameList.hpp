@@ -176,6 +176,10 @@ namespace Frame {
     // their views are listed with the move. The game's rules keep the step's place.
     void moveBegin(const NebulaFrameMove& rMove);
     void moveEnd();
+    // A print pressed into the scene's surfaces (NebulaSurfaceDecal, W4d), in the scene camera's eye space: the enhanced
+    // and traced looks put it on before any light. Past NEBULA_SURFACE_DECALS_MOST in a list the rest are dropped.
+    void addSurfaceDecal(const NebulaSurfaceDecal& rDecal);
+    u32 surfaceDecalCount();
 
     // A light as a record (FRAME-MODEL 2.14): its values in the world, or in the eye for one that follows the camera, and
     // a stamp that moves only when they do (no two contents share a stamp). Its owner keeps it, with the source it is made

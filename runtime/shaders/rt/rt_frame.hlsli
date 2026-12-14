@@ -22,7 +22,8 @@ cbuffer FrameConstants : register(b0) {
                         // player set them (rt_part), bit 12 the reference preset.
     uint4 g_grid;       // tiles across, tiles down, pixels a tile
     float4 g_sun;       // xyz: the direction to the shadow sun; w: the tangent of its half angle
-    float4 g_stage;     // x y free; z: the game's time at the frame in seconds, wrapped at an hour (the caustics'
+    float4 g_stage;     // x y: the surfaces' decals (a uint's bits each: their first byte in the items' buffer, sixteen
+                        // words each, and how many; rt_surface.hlsl, pbr/surface_decal_core.hlsli); z: the game's time at the frame in seconds, wrapped at an hour (the caustics'
                         // drift); w: the drop light's tangent (kDropTan 0.035, 2 degrees): the landing cue's edge
     float4 g_look;      // x y z: the waves' world origin (the anchor g_world_from_eye is taken from: rt_common.hlsli
                         // rt_wave_world); w: the stage's water clear (green's 1/e way under water, units; rt_stages.tsv,

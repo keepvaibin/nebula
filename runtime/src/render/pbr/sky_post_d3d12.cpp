@@ -10,8 +10,8 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-// The tables' slots, by register. A program of the scene has t4 to t19 and t30, the others t0 to t5.
-constexpr std::uint32_t kPlainReads = 6, kPlainWrites = 2, kSceneFirst = 4, kSceneReads = 16, kSceneWrites = 5;
+// The tables' slots, by register. A program of the scene has t4 to t20 (t20 the decals) and t30, the others t0 to t5.
+constexpr std::uint32_t kPlainReads = 6, kPlainWrites = 2, kSceneFirst = 4, kSceneReads = 17, kSceneWrites = 5;
 constexpr std::uint32_t kPlainViews = kPlainReads + kPlainWrites, kSceneViews = kSceneReads + 1 + kSceneWrites;
 enum PlainParameter : UINT { kFrameWords, kPassWords, kPlainTable, kPlainParameters };
 enum SceneParameter : UINT { kSceneFrame, kScenePass, kSceneItems, kSceneMeshes, kSceneTable = kSceneMeshes + 9, kSceneTextures, kSceneParameters };

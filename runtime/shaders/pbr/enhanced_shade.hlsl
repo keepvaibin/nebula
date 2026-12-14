@@ -14,9 +14,10 @@
 //
 // Beside enhanced_surface.hlsli's: t7 the baked light about every other pixel
 // (probe_gather.hlsl), t9 the sun's shadow, t10 the occlusion, t11 the mirrors, t12-t15 the surface's images,
-// t16 the depths' levels, t17 the sky's cube, t18 the baked light, t19 the sun's maps, t30 the lamps' atlas, u0 the light,
-// u1-u4 the surface's images.
+// t16 the depths' levels, t17 the sky's cube, t18 the baked light, t19 the sun's maps, t20 the decals (`whole`: g_pass.x of
+// them, surface_decal_core.hlsli), t30 the lamps' atlas, u0 the light, u1-u4 the surface's images.
 #include "enhanced_surface.hlsli"
+#include "surface_decal_core.hlsli"
 
 StructuredBuffer<uint4> kept_ : register(t7);
 Texture2D<float> sun_seen_ : register(t9);
@@ -30,6 +31,7 @@ Texture2D<float2> near_mean_ : register(t16);
 TextureCube<float4> sky_ : register(t17);
 ByteAddressBuffer probes_ : register(t18);
 Texture2DArray<float> sun_maps_ : register(t19);
+StructuredBuffer<PbrDecal> decals_ : register(t20);
 Texture2D<float> atlas_ : register(t30);
 SamplerState near_ : register(s1);
 SamplerComparisonState no_nearer_ : register(s2);
@@ -210,9 +212,22 @@ void main(uint3 id : SV_DispatchThreadID) {
 void whole(uint3 id : SV_DispatchThreadID) {
     const PbrFrame f = pbr_frame();
     if (all(id.xy < f.size.xy)) {
-        const PbrPixel p = pbr_pixel_read(f, int2(id.xy));
+        PbrPixel p = pbr_pixel_read(f, int2(id.xy));
         float3 sum = float3(0.0f, 0.0f, 0.0f);
         [branch] if (p.there) {
+            // The decals before any light, as surface_decals.hlsl puts them on the images.
+            PbrDecalSurface s;
+            s.albedo = p.s.albedo;
+            s.roughness = p.s.roughness;
+            s.n = p.n;
+            const uint count = min(g_pass.x, kPbrDecalsMost);
+            [loop] for (uint k = 0u; k < count; ++k) {
+                s = pbr_decal_apply(decals_[k], p.at, s);
+            }
+            p.s.albedo = s.albedo;
+            p.s.f0 = s.albedo;
+            p.s.roughness = s.roughness;
+            p.n = s.n;
             const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, 1.0e6f);
             const PbrAxes a = pbr_axes(p);
             float seen = 1.0f;

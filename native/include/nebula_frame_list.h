@@ -530,6 +530,17 @@ typedef struct NebulaFrameSortRun {
     uint32_t first_entry, entry_count;
 } NebulaFrameSortRun;
 
+/* A print pressed into a surface in the enhanced and traced looks (W4d: FootPrint), put on the surface before any light
+   reaches it (runtime/shaders/pbr/surface_decal_core.hlsli): `to_box`, rows of a 3x4 matrix taking a point of the scene
+   camera's eye space to the unit box (x across the print, y heel to toe, z out of the surface; inside where each is
+   within 1); `look`: x the share of the colour taken at the print's floor, y the roughness added there (negative:
+   smoother), z the dent's depth in units, w its strength (0 to 1). The original look records none. */
+#define NEBULA_SURFACE_DECALS_MOST 256u
+typedef struct NebulaSurfaceDecal {
+    float to_box[3][4];
+    float look[4];
+} NebulaSurfaceDecal;
+
 /* The list. */
 typedef struct NebulaFrameList {
     const NebulaFramePass* passes;
@@ -582,6 +593,10 @@ typedef struct NebulaFrameList {
        copies of the frame, which those pictures take from their own light and depth (galaxy/render/pbr/hdr_post.h
        post_lens_of). All zero in the original look. */
     NebulaScreenLens screen_lens;
+    /* The step's decals on the scene's surfaces (W4d), in the scene camera's eye space; none in the original look. */
+    const NebulaSurfaceDecal* surface_decals;
+    uint32_t surface_decal_count;
+    uint32_t reserved_decals;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

@@ -11,10 +11,12 @@
 // A material is its cooked 64-byte record (rt_shade.hlsli rt_material, four loads) and its maps at the pixel
 // (rt_paint_at, over the pixel's own ellipse on the map), the same reader a ray's hit goes through, at the place its
 // height map puts the look where it has one (pbr/surface_height.hlsli). Nothing here runs a program of the game's, and
-// nothing branches on which material it is.
+// nothing branches on which material it is. The opaque layer's surfaces take the frame's decals (the game's footprints:
+// pbr/surface_decal_core.hlsli, g_stage.xy) here, before any pass lights them.
 #include "rt_shade.hlsli"
 #include "../pbr/exact_hit.hlsli"
 #include "../pbr/surface_height.hlsli"
+#include "../pbr/surface_decal_core.hlsli"
 
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_guide : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_normals : register(u1);
@@ -192,6 +194,28 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             const float own = falls ? lerp(kFallGloss, kFoamRough, rt_fall_white(rt_enc(paint.colour))) : 0.0f;
             rough = sqrt(sqrt(saturate(own * own * own * own + variance)));
         }
+        // The decals pressed into the opaque ground: its colour, its roughness and its normal, before any light.
+        float3 colour = paint.colour;
+        const uint decals = min(asuint(g_stage.y), kPbrDecalsMost);
+        [branch] if (!second && decals != 0u && class_ != kClassWater) {
+            PbrDecalSurface s;
+            s.albedo = colour;
+            s.roughness = rough;
+            s.n = shading;
+            const float3 hit_at = ray * hit.t;
+            [loop] for (uint k = 0u; k < decals; ++k) {
+                const uint d_at = asuint(g_stage.x) + k * kPbrDecalBytes;
+                PbrDecal d;
+                d.to_box[0] = asfloat(g_items.Load4(d_at));
+                d.to_box[1] = asfloat(g_items.Load4(d_at + 16u));
+                d.to_box[2] = asfloat(g_items.Load4(d_at + 32u));
+                d.look = asfloat(g_items.Load4(d_at + 48u));
+                s = pbr_decal_apply(d, hit_at, s);
+            }
+            colour = s.albedo;
+            rough = s.roughness;
+            shading = s.n;
+        }
         p.normals = float4(rt_oct(shading), rt_oct(facet));
 
         // Every class but a light's takes light and mirrors at its own roughness; a surface the game drew with its light in
@@ -207,7 +231,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         // share of it that is white water (rt_clear.hlsl rt_fall_cover).
         const float sheet = falls ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha) : kRtLayerOwn;
         const float own_colour = second ? sheet : 1.0f;
-        p.base = float4(rt_enc(shows_itself ? saturate(paint.emission / max(shines, 1.0f)) : paint.colour), own_colour);
+        p.base = float4(rt_enc(shows_itself ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
         rt_count_sum(51u, second ? 1u : 0u);
     }
     return p;
