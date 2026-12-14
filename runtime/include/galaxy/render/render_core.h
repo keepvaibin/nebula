@@ -166,7 +166,7 @@ public:
     }
     // The picture the render thread walks now, or walked last (F5): its step, t, shot and the reason the shot began.
     // Render thread only, like the walk.
-    [[nodiscard]] const PictureRequest& picture_request() const noexcept { return continuity_.last(); }
+    [[nodiscard]] const PictureRequest& picture_request() const noexcept { return picture_continuity_.last(); }
     void render_frame(bool present_swap_chain = true, bool black = false, bool list_shows = false);
     void present_cached_display(
         bool black,
