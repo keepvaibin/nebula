@@ -95,21 +95,39 @@ target_compile_features(galaxy_render_mtl PUBLIC cxx_std_20)
 # not built from this file.
 option(NEBULA_METAL_RAY_TRACING "Build the ray tracer's Metal back end (it starts only on a device that can trace)" ON)
 set(nebula_apple_rt_dir "${nebula_root}/runtime/src/render/rt")
+if(NOT TARGET galaxy_pbr)
+    include("${nebula_root}/runtime/src/render/pbr/pbr_sources.cmake")
+endif()
+if(NOT TARGET galaxy_water)
+    include("${nebula_root}/runtime/src/render/water/water_sources.cmake")
+    add_library(galaxy_water STATIC ${GALAXY_WATER_SOURCES})
+    target_include_directories(galaxy_water PUBLIC "${nebula_root}/runtime/include")
+    target_compile_features(galaxy_water PUBLIC cxx_std_20)
+endif()
 target_sources(galaxy_render_mtl PRIVATE
     "${nebula_apple_rt_dir}/rt_caps.cpp"
     "${nebula_apple_rt_dir}/rt_active.cpp"
     "${nebula_root}/runtime/src/render/core/rt_stages.cpp"
     "${nebula_apple_rt_dir}/rt_denoiser.cpp"
     "${nebula_apple_rt_dir}/rt_geometry.cpp"
+    "${nebula_apple_rt_dir}/rt_omm_upload.cpp"
+    "${nebula_apple_rt_dir}/rt_pose_pass.cpp"
+    "${nebula_apple_rt_dir}/vis_buffer.cpp"
     "${nebula_apple_rt_dir}/rt_scene.cpp"
+    "${nebula_apple_rt_dir}/rt_frame_graph.cpp"
+    "${nebula_apple_rt_dir}/rt_program.cpp"
+    "${nebula_apple_rt_dir}/rt_water_device.cpp"
+    "${nebula_apple_rt_dir}/rt_water_scene.cpp"
+    "${nebula_apple_rt_dir}/rt_fluid_stage.cpp"
     # The frame graph and its glue (rt_sources.cmake's galaxy_rt_walk): the render core calls them (NEBULA_RT_HOST) through
     # the renderer's hooks (mtl/renderer_mtl_rt.mm); with the back end a refusal, nothing starts.
     "${nebula_root}/runtime/src/render/core/rt_walk.cpp"
     "${nebula_root}/runtime/src/render/core/rt_glue.cpp"
     "${nebula_root}/runtime/src/render/core/rt_emitters.cpp"
+    "${nebula_root}/runtime/src/render/core/rt_records.cpp"
     "${nebula_root}/runtime/src/rt_game_bridge.cpp")
 target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_RT_HOST=1)
-target_link_libraries(galaxy_render_mtl PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
+target_link_libraries(galaxy_render_mtl PRIVATE galaxy_pbr galaxy_water ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
 if(NEBULA_METAL_RAY_TRACING)
     target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_METAL_RAY_TRACING=1)
     # The tracer's MSL (the shader lane's rule makes rt_shaders_msl.h: kRtShaders, each shader's text and threadgroup size,
