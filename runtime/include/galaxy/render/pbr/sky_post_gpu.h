@@ -4,7 +4,7 @@
 // register with which constants, and which image changes its use before it. A back end walks the list and decides nothing.
 //
 //   enhanced   the renderer's visibility buffer; the sun's and the lamps' maps that changed; the depths' levels; the sun's
-//              shadow; the occlusion; the surfaces; the mirrors; their light and the lamps'; the sky and its stars; what
+//              shadow; the occlusion; the surfaces; their decals (W4d: the game's footprints, before any light); the mirrors; their light and the lamps'; the sky and its stars; what
 //              the next frame's mirrors see
 //   traced     the renderer's visibility buffer; the sky about the eye, when it changed; the tracer; the sky and its stars
 //   both       the renderer's air, water and particles; then post_plan(), the one list of the picture's last steps
@@ -25,6 +25,7 @@
 #include "galaxy/render/pbr/enhanced_pbr.h"
 #include "galaxy/render/pbr/hdr_post.h"
 #include "galaxy/render/pbr/sky_cube.h"
+#include "galaxy/render/pbr/surface_decal.h"
 
 namespace galaxy::pbr {
 #include "../../../../shaders/pbr/sky_words.hlsli"
@@ -78,6 +79,7 @@ enum class GpuImage : std::uint8_t {
     Lens,           // the lens's light between two of its passes (hdr_lens.hlsl), made when the frame's PostLens asks
     Lensed,         // and what the last of them wrote
     LensHalf,       // the focus's light at half the size
+    Decals,         // the frame's decals (surface_decal_core.hlsli PbrDecal), at least one; Enhanced alone
     Count
 };
 const char* gpu_image_name(GpuImage image);
@@ -209,6 +211,8 @@ struct GpuPlan {
     PostLens lens{};                 // the lens's passes' b1
     GpuImage light = GpuImage::Lit;  // the scene's light before the air
     bool sky_due = false;            // Traced: the sky about the eye had changed
+    std::vector<std::byte> decal_bytes;  // Enhanced: the decals Decals holds (a zero one where there are none)
+    std::uint32_t decals = 0;            // how many of them are the frame's
     std::vector<GpuImage> fresh;     // made since the last frame: they hold nothing yet
 };
 // What is wrong with a list: a rule of this file's head broken, an image read that nothing wrote, read and written by one
@@ -239,7 +243,10 @@ public:
     void forget();
 
     // The frame's list. The spans in it live as long as the stage does, and the rest for as long as the plan.
-    GpuPlan plan(PictureMode mode, const GpuView& view, const GpuStage& stage, std::span<const Lamp> lamps, const Display& display, const PostChoices& post);
+    // `decals`: the surfaces' (the game's NebulaFrameList.surface_decals), put on before any light in the enhanced picture
+    // (the traced one puts them on in its own surface pass); past kPbrDecalsMost the nearest are kept, in the list's order.
+    GpuPlan plan(PictureMode mode, const GpuView& view, const GpuStage& stage, std::span<const Lamp> lamps, const Display& display, const PostChoices& post,
+                 std::span<const PbrDecal> decals = {});
 
 private:
     EnhancedPbr enhanced_;

@@ -3,6 +3,7 @@
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Render/SnowField.hpp"
 class GameTexture;
 class SnowFloor : public LiveActor {
 public:
@@ -52,4 +53,5 @@ public:
     u8 mTextureIndex;
     // Every layer's quads, handed to the renderer when they change (R4.1: kind 3).
     mutable SiteStateMesh< VertexPT > mLayerMesh;
+    SnowFields::Field mField;  // the GPU's field, the enhanced and traced looks' (Game/Render/SnowField.hpp)
 };

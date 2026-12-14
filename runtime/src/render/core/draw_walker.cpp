@@ -1240,6 +1240,38 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
     const bool native_look = enhanced_lighting_ || rt::rt_wanted();
     const std::uint32_t generation = sampler_generation_in(renderer_.sampler_generation(), native_look);
     const bool samplers_stale = table.samplers.ptr == 0u || table.samplers_generation != generation;
+    // The tracer reads each map of the list by its slot in the array of every texture and its sampler's frame bias
+    // (rt_glue.cpp: table.list_pairs, as walk_list writes them where the draws read that array). Here the draws bind
+    // tables of their own, so the pairs are written for the tracer: the whole list, not the bound table's first maps,
+    // a target marked kTargetMap as walk_list marks it (the tracer takes no target as a map).
+    if (rt::rt_wanted() && (stale || per_walk || samplers_stale || table.list_pairs.size() != std::size_t{listed} * 2u)) {
+        table.list_pairs.assign(std::size_t{listed} * 2u, 0u);
+        for (std::uint32_t i = 0; i < listed; ++i) {
+            const NebulaFrameTexture& t = entry_of(i);
+            if (t.texture != 0u && TextureStore::is_target(t.texture)) {
+                table.list_pairs[2u * i] = core::kTargetMap;
+                continue;
+            }
+            const TextureHandle handle = t.texture != 0u ? texture_store_.handle(t.texture) : TextureHandle{};
+            table.list_pairs[2u * i] = renderer_.texture_slot(handle);
+            TextureSampler mode;
+            mode.wrap_s = static_cast<TexWrap>(t.wrap_s);
+            mode.wrap_t = static_cast<TexWrap>(t.wrap_t);
+            mode.min_linear = t.min_linear != 0u;
+            mode.mag_linear = t.mag_linear != 0u;
+            mode.mip = t.mip_filter;
+            mode.anisotropy = t.anisotropy;
+            mode.lod_bias = t.lod_bias;
+            mode.min_lod = t.min_lod;
+            mode.max_lod = t.max_lod;
+            if (keeps_first_level(handle.generated_mips, native_look)) {
+                mode.min_lod = 0.0f;
+                mode.max_lod = 0.0f;
+            }
+            table.list_pairs[2u * i + 1u] = static_cast<std::uint32_t>(sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels))
+                                            << gpu::kTableBiasShift;
+        }
+    }
     if (stale || per_walk || samplers_stale) {
         walk_handles_.assign(count, TextureHandle{});
         std::vector<TextureHandle>& handles = walk_handles_;

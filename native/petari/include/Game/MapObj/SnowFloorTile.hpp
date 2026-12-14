@@ -3,6 +3,7 @@
 class TypedDraw;
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Render/SnowField.hpp"
 
 class GameTexture;
 
@@ -25,6 +26,7 @@ public:
     void doErase(Vec2f, f32, f32);
     void createTexture();
     void drawLayer(TypedDraw&, s32, u32) const;
+    void drawField() const;
 
     Vec3f mRight;
     Vec3f mUp;
@@ -42,4 +44,5 @@ public:
     Vec2f mLastPointerPoint;
     GameTexture* mTextures[2];
     u8 mTextureIndex;
+    SnowFields::Field mField;  // the GPU's field, the enhanced and traced looks' (Game/Render/SnowField.hpp)
 };

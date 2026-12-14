@@ -875,6 +875,9 @@ struct RtFrameInput {
     // how many, and what shows of a clipped map part: 1 inside some volume, 2 outside every one (0: no clipping); then
     // the mirror sprites' block (rt_reflect.hlsl mirror_sprites): its first byte in the item table, 0 none.
     std::uint32_t clip[4]{};
+    // The surfaces' decals (W4d: NebulaFrameList.surface_decals, sixteen words each in the item table; rt_surface.hlsl
+    // puts them on before any light): their first byte there and how many (rt_frame.hlsli g_stage.xy).
+    std::uint32_t decals[2]{};
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
     // The stage's water (rt_water_scene.h; its pak read when the host names another stage, rt_fluid_stage.h): recorded
     // by the walk after the structures' builds, its async work beside the visibility, the graphics queue's wait

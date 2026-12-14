@@ -430,25 +430,30 @@ std::uint64_t fnv1a(const std::string& text) {
     return h;
 }
 
-// Fur (materials/fur.hlsl, W4): the enhanced look lights the strands as strands (Kajiya and Kay: the sine between strand
-// and light, the highlight's cone cos(theta_L - theta_V)), behind enh_on(); the original look's channels and pixel stage
-// are byte for byte the code it shipped with (their code's FNV-1a), so its pixels are unchanged.
+// Fur (materials/fur.hlsl, W4, its highlight W4d): the enhanced look lights the strands as strands (Kajiya and Kay: the
+// sine between strand and light; the highlight the traced fur's lobe, rt_fur.hlsli rt_fur_lobe, at its peak where the half
+// vector is square to the strand), behind enh_on(); the original look's channels are byte for byte the code it shipped
+// with (their code's FNV-1a), so its pixels are unchanged. The pixel stage is the code it shipped with but for the eye's
+// place handed to the fog (the radial fog, store version 64: `native_fog(c, i.pos, i.fog_eye, ...)`). The highlight's
+// place and size are measured on the software device (material_shader_tests.cpp test_fur_highlight).
 void the_fur_is_lit_as_strands(const std::string& folder) {
     std::ifstream in(folder + "/../materials/fur.hlsl", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string original = code_of(text, "void fur_light(float3 eye");
     const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
     expect(original.size() == 759u && fnv1a(original) == 0xd2de0fa01d7510a2ull, "the original look's fur channels are the code it shipped with");
-    expect(pixel.size() == 496u && fnv1a(pixel) == 0x624dfc18e125d602ull, "the fur's pixel stage is the code it shipped with");
+    expect(pixel.size() == 506u && fnv1a(pixel) == 0x17effc87b3ad065full && pixel.find("native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color)") != std::string::npos,
+           "the fur's pixel stage is the code it shipped with, the radial fog's eye handed in");
     const std::string vertex = code_of(text, "void material_vertex(NativeVertex v, inout NativeVaryings o) {");
     expect(vertex.find("[branch]if(enh_on()){fur_light_strands(v.eye,native_lit_normal(v),v.color0,c0,c1);}else{fur_light(v.eye,native_lit_normal(v),v.color0,c0,c1);}") !=
                std::string::npos,
            "the enhanced look lights the fur as strands, the original as it was");
     const std::string strands = code_of(text, "float3 fur_one_kk(");
-    expect(strands.find("constfloatsin_tl=sqrt(saturate(1.0-tl*tl));") != std::string::npos &&
-               strands.find("pow(saturate(tl*tv+sin_tl*sin_tv),kFurShine)") != std::string::npos &&
-               strands.find("lit*sin_tl*saturate(kFurWrap+(1.0-kFurWrap)*dot(nrm,ldir))") != std::string::npos,
-           "a strand's light is Kajiya-Kay's: the sine to the light, the highlight's cone");
+    expect(strands.find("constfloatside=saturate(kFurWrap+(1.0-kFurWrap)*dot(nrm,ldir));") != std::string::npos &&
+               strands.find("returnlit*sqrt(saturate(1.0-tl*tl))*side;") != std::string::npos &&
+               strands.find("returnlit*(rt_fur_lobe(strand,ldir,view)*side);") != std::string::npos && strands.find("tl*tv") == std::string::npos &&
+               text.find("#include \"../../../shaders/rt/rt_fur.hlsli\"") != std::string::npos,
+           "a strand's light is Kajiya-Kay's: the sine to the light, the highlight the traced fur's half-vector lobe");
 }
 
 // The traced picture's fur (shaders/rt/rt_fur.hlsli, W4b): the strands' cover of the eye's view by Beer and Lambert, from

@@ -591,6 +591,9 @@ void Backend::free_buffer(std::uint32_t buffer) noexcept {
     ++g_log.freed_buffers;
 }
 
+// The instances pass writes the rows Direct3D 12 and Vulkan build from (rt_scene.h Instance).
+InstanceForm Backend::instance_form() const noexcept { return InstanceForm::Rows; }
+
 // A made-up address, distinct a buffer and never 0.
 gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {
     return state_ != nullptr && buffer < state_->read_use.size() ? (gpu::Address{buffer} + 1u) << 32u : 0u;

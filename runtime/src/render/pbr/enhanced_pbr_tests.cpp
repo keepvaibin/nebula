@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <random>
@@ -679,6 +680,52 @@ int passes_of(const GpuPlan& p, std::string_view file, std::string_view entry = 
     return static_cast<int>(std::count_if(p.passes.begin(), p.passes.end(), [&](const GpuPass& n) { return n.work == GpuWork::Compute && file == n.file && (entry.empty() || entry == n.entry); }));
 }
 
+// ---- A print pressed into the ground (W4d, surface_decal_core.hlsli): a box in the eye's space about a place of a level
+// floor 50 under the eye, 200 before it, across the eye's x and along its -z, out of the floor along y.
+void the_decals() {
+    PbrDecal d{};
+    d.to_box[0] = {1.0f / 20.0f, 0.0f, 0.0f, 0.0f};
+    d.to_box[1] = {0.0f, 0.0f, -1.0f / 25.0f, -200.0f / 25.0f};
+    d.to_box[2] = {0.0f, 1.0f / 12.0f, 0.0f, 50.0f / 12.0f};
+    d.look = {0.3f, -0.35f, 3.0f, 1.0f};
+    PbrDecalSurface s;
+    s.albedo = {0.5f, 0.4f, 0.3f};
+    s.roughness = 0.8f;
+    s.n = {0.0f, 1.0f, 0.0f};
+    const auto at = [](float qx, float qy) { return float3(qx * 20.0f, -50.0f, -200.0f - qy * 25.0f); };
+    const auto same = [](const PbrDecalSurface& a, const PbrDecalSurface& b) {
+        return a.albedo.x == b.albedo.x && a.albedo.y == b.albedo.y && a.albedo.z == b.albedo.z && a.roughness == b.roughness && a.n.x == b.n.x && a.n.y == b.n.y && a.n.z == b.n.z;
+    };
+    // The toe's middle: the print's floor, level: darker by its share, smoother by its step, its normal the ground's.
+    const PbrDecalSurface floor = pbr_decal_apply(d, at(0.0f, 0.34f), s);
+    expect(std::fabs(floor.albedo.x - 0.35f) < 1e-5f && std::fabs(floor.albedo.z - 0.21f) < 1e-5f && std::fabs(floor.roughness - 0.45f) < 1e-5f &&
+               floor.n.y > 0.9999f,
+           "a print's floor is darker and smoother, and level: " + std::to_string(floor.albedo.x) + " " + std::to_string(floor.roughness) + " " + std::to_string(floor.n.y));
+    // Its walls lean toward its middle: the toe's right wall to the left, its far wall (the toe's tip) back toward the heel.
+    const PbrDecalSurface right = pbr_decal_apply(d, at(0.56f, 0.34f), s), tip = pbr_decal_apply(d, at(0.0f, 0.88f), s);
+    const PbrDecalSurface left = pbr_decal_apply(d, at(-0.56f, 0.34f), s);
+    expect(right.n.x < -0.2f && left.n.x > 0.2f && std::fabs(right.n.x + left.n.x) < 1e-5f && tip.n.z > 0.2f && std::fabs(length2(right.n) - 1.0f) < 1e-5f,
+           "a print's walls lean toward its middle: " + std::to_string(right.n.x) + " " + std::to_string(left.n.x) + " " + std::to_string(tip.n.z));
+    // The heel and the toe are one print; the arch between them is shallower than either.
+    const float heel = pbr_decal_print(float2(0.0f, -0.56f)), arch = pbr_decal_print(float2(0.0f, -0.12f)), beside = pbr_decal_print(float2(0.9f, -0.75f));
+    expect(heel > 0.999f && arch > 0.0f && beside == 0.0f, "a sole's heel and toe, joined: " + std::to_string(heel) + " " + std::to_string(arch) + " " + std::to_string(beside));
+    // What it leaves alone: outside its box, a wall the box reaches over, a print of no strength, one of no look.
+    PbrDecalSurface wall = s;
+    wall.n = {1.0f, 0.0f, 0.0f};
+    PbrDecal faded = d, nothing = d;
+    faded.look.w = 0.0f;
+    nothing.look = {0.0f, 0.0f, 0.0f, 1.0f};
+    expect(same(pbr_decal_apply(d, at(1.2f, 0.34f), s), s) && same(pbr_decal_apply(d, float3(0.0f, -50.0f + 13.0f, -208.5f), s), s) &&
+               same(pbr_decal_apply(d, at(0.0f, 0.34f), wall), wall) && same(pbr_decal_apply(faded, at(0.0f, 0.34f), s), s) && same(pbr_decal_apply(nothing, at(0.0f, 0.34f), s), s),
+           "a print leaves alone what lies outside its box, a wall it reaches over, and itself when faded or of no look");
+    // Half its strength, half its change; and a melting print fades toward the ground's own.
+    PbrDecal half = d;
+    half.look.w = 0.5f;
+    const PbrDecalSurface halved = pbr_decal_apply(half, at(0.0f, 0.34f), s);
+    expect(std::fabs(halved.albedo.x - 0.425f) < 1e-5f && std::fabs(halved.roughness - 0.625f) < 1e-5f, "half a print's strength makes half its change");
+    std::printf("the decals: the floor %.3f %.3f, the walls lean %.3f %.3f, the tip %.3f, the arch %.3f\n", floor.albedo.x, floor.roughness, right.n.x, left.n.x, tip.n.z, arch);
+}
+
 void the_gpus_list(const std::string& folder) {
     Stage stage;
     const SmallSky sky;
@@ -706,6 +753,13 @@ void the_gpus_list(const std::string& folder) {
     PostChoices graded;
     graded.lens.grade_share = 0.5f;
     std::vector<GpuPlan> all;
+    // A print pressed into the ground before the eye, for every other frame (W4d).
+    PbrDecal print{};
+    print.to_box[0] = {0.05f, 0.0f, 0.0f, 0.0f};
+    print.to_box[1] = {0.0f, 0.0f, -0.05f, -20.0f};
+    print.to_box[2] = {0.0f, 0.2f, 0.0f, 20.0f};
+    print.look = {0.3f, -0.4f, 3.0f, 1.0f};
+    const std::vector<PbrDecal> prints{print};
     for (const EnhancedChoices& choices : {EnhancedChoices::desktop(), EnhancedChoices::handheld(), EnhancedChoices::phone()}) {
         SkyPostGpu gpu(choices);
         std::uint32_t number = 0;
@@ -720,8 +774,32 @@ void the_gpus_list(const std::string& folder) {
                     v.eye.width = 1280, v.eye.height = 719;
                     v.eye.ray = eye_ray(v.eye.width, v.eye.height, 0.8f, 0.45f);
                 }
-                const GpuPlan p = gpu.plan(mode, v, at, lamps, display, post);
+                const GpuPlan p = gpu.plan(mode, v, at, lamps, display, post, k % 2 == 1 ? std::span<const PbrDecal>(prints) : std::span<const PbrDecal>());
                 sound(p, "a frame's list");
+                // The decals: put on between the surfaces and what reads them, only in a frame that has some; `whole` puts
+                // them on itself and is told how many; the traced picture's surface pass puts them on there.
+                const auto at_pass = [&p](std::string_view file, std::string_view entry) {
+                    return std::find_if(p.passes.begin(), p.passes.end(), [&](const GpuPass& n) { return file == n.file && entry == n.entry; }) - p.passes.begin();
+                };
+                const std::ptrdiff_t decal_pass = at_pass("surface_decals.hlsl", "main"), none = static_cast<std::ptrdiff_t>(p.passes.size());
+                if (mode == PictureMode::Enhanced && !choices.whole && k % 2 == 1) {
+                    expect(decal_pass != none && at_pass("enhanced_shade.hlsl", "surface") < decal_pass && decal_pass < at_pass("ssr_trace.hlsl", "main") &&
+                               decal_pass < at_pass("enhanced_shade.hlsl", "main") && p.decals == 1 && p.decal_bytes.size() == sizeof(PbrDecal) &&
+                               std::memcmp(p.decal_bytes.data(), &print, sizeof print) == 0,
+                           "the decals go on the surfaces' images after they are written and before the mirrors and the light read them");
+                } else {
+                    expect(decal_pass == none, "a frame with no decals, the whole pass and the traced picture run no decal pass");
+                }
+                if (mode == PictureMode::Enhanced && choices.whole) {
+                    const GpuPass& whole = p.passes[static_cast<std::size_t>(at_pass("enhanced_shade.hlsl", "whole"))];
+                    std::uint32_t told = 0xFFFFFFFFu;
+                    for (const GpuBind& bind : whole.binds) {
+                        if (bind.use == GpuUse::Constants && bind.number == 1) {
+                            std::memcpy(&told, p.constants.data() + bind.at, sizeof told);
+                        }
+                    }
+                    expect(told == (k % 2 == 1 ? 1u : 0u) && p.decal_bytes.size() == sizeof(PbrDecal), "the whole pass is told how many decals it puts on: " + std::to_string(told));
+                }
                 const bool history = mode == PictureMode::Enhanced && (k == 1 || k == 2);
                 expect(p.enhanced.history == history && ((p.enhanced.frame.flags & kPbrHistory) != 0) == history, "the frame before is kept within a shot and a size, and dropped at a cut");
                 all.push_back(p);
@@ -947,6 +1025,7 @@ int main(int argc, char** argv) {
     the_mirrors();
     the_white_room();
     the_surface_images();
+    the_decals();
     the_gpus_list(folder);
     return result();
 }

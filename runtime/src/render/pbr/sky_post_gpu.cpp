@@ -92,6 +92,7 @@ std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuS
         plane(I::SkyPicture, GpuFormat::Rgba16f, kPictureSide * 3, kPictureSide * 2, 1, true);
     } else {
         buffer(I::Probes, stage.light.probes != nullptr ? stage.light.probes->bytes().size() : sizeof kNoBytes, 0, true);
+        buffer(I::Decals, std::size_t{kPbrDecalsMost} * sizeof(PbrDecal), sizeof(PbrDecal), false);
         buffer(I::FrameData, sizeof(PbrFrame) + kPbrLampsMost * sizeof(PbrLamp) + std::size_t{over(w, kPbrLampTile)} * over(h, kPbrLampTile) * sizeof(uint4), 0, false);
         out.push_back({I::SunMaps, c.sun_bits == 16 ? GpuFormat::D16 : GpuFormat::D32, GpuShape::Array, c.sun_side, c.sun_side, kPbrSunMaps, 1, 0, true});
         const AtlasSize atlas = lamp_atlas_size(c.lamp_side);
@@ -292,7 +293,7 @@ const char* gpu_image_name(GpuImage image) {
         "none",       "depth",      "visibility",    "motion",      "interface",   "upscaled", "output",  "sky cube",   "star cells", "stars",
         "probes",     "frame data", "sun maps",      "lamp atlas",  "depths",      "sun raw",  "sun seen", "occlusion raw", "occlusion a", "occlusion b",
         "colour",     "face",       "numbers",       "own light",   "mirrors",     "gathered",    "lit",      "light",   "light before", "sky base",  "sky picture",
-        "bins",       "eye",        "bloom",         "bloom wide",  "bloomed",     "signal",   "noise",   "lens",     "lensed",  "lens half"};
+        "bins",       "eye",        "bloom",         "bloom wide",  "bloomed",     "signal",   "noise",   "lens",     "lensed",  "lens half", "decals"};
     return image < I::Count ? kNames[static_cast<std::size_t>(image)] : "?";
 }
 
@@ -327,10 +328,10 @@ std::span<const GpuProgram> gpu_programs() {
         {"csm_shadows.hlsl", "main", "b0 t0 t1 u0 s0 s1", false},
         {"enhanced_shade.hlsl", "main", "t4* t5 t6 t7* t9 t10 t11 t12 t13 t14 t15 t16 t17 t18* u0 s1", true},
         {"enhanced_shade.hlsl", "surface", "t4* t6 u1 u2 u3 u4", true},
-        {"enhanced_shade.hlsl", "whole", "t4* t6 t7* t10 t16 t17 t18* t19 t30 u0 s1 s2", true},
+        {"enhanced_shade.hlsl", "whole", "b1 t4* t6 t7* t10 t16 t17 t18* t19 t20* t30 u0 s1 s2", true},
         {"hdr_exposure.hlsl", "histogram", "b0 t0 u0*", false},
         {"hdr_exposure.hlsl", "settle", "b0 t1 u0* u1*", false},
-        {"hdr_lens.hlsl", "field", "b0 b1 t0 t1 u0 s0", false},
+        {"hdr_lens.hlsl", "field", "b0 b1 t0 t1 u0", false},
         {"hdr_lens.hlsl", "focus", "b0 b1 t0 t1 t2 u0 s0", false},
         {"hdr_lens.hlsl", "halve", "b0 t0 u0", false},
         {"hdr_lens.hlsl", "haze", "b0 b1 t0 t1 u0 s0", false},
@@ -349,6 +350,7 @@ std::span<const GpuProgram> gpu_programs() {
         {"ssr_trace.hlsl", "main", "b0 t1 t2 t3 t4 t5 u1 s0", false},
         {"ssr_trace.hlsl", "pyramid", "b1 t1 u0", false},
         {"ssr_trace.hlsl", "pyramid_first", "b0 b1 t0 u0", false},
+        {"surface_decals.hlsl", "main", "b1 t4* t5 t6 t20* u1 u2 u3", true},
     };
     return kPrograms;
 }
@@ -391,7 +393,8 @@ void SkyPostGpu::forget() {
     staged_ = false;
 }
 
-GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& stage, std::span<const Lamp> lamps, const Display& display, const PostChoices& post) {
+GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& stage, std::span<const Lamp> lamps, const Display& display, const PostChoices& post,
+                         std::span<const PbrDecal> decals) {
     const EnhancedChoices& c = enhanced_.choices();
     GpuPlan out;
     out.mode = mode;
@@ -430,6 +433,12 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
         out.enhanced = enhanced_.plan(v.eye, with, lamps);
         out.frame_bytes = out.enhanced.bytes();
         out.fills.push_back({I::FrameData, 0, 0, 0, out.frame_bytes});
+        // The decals: as many as the buffer holds, and a zero one for a frame with none (what `whole` binds is written).
+        out.decals = static_cast<std::uint32_t>(std::min<std::size_t>(decals.size(), kPbrDecalsMost));
+        const auto kept = std::as_bytes(decals.first(out.decals));
+        out.decal_bytes.assign(kept.begin(), kept.end());
+        out.decal_bytes.resize(std::max<std::size_t>(out.decal_bytes.size(), sizeof(PbrDecal)));
+        out.fills.push_back({I::Decals, 0, 0, 0, out.decal_bytes});
     }
     for (std::uint32_t n = 0; n < out.fills.size(); ++n) {
         b.work(GpuWork::Fill, GpuPart::Renderer, out.fills[n].image, GpuState::Copy, n);
@@ -501,14 +510,22 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
         }
         const GpuBind gathered = b.read(7, I::Gathered);
         const GpuBind linear = Builder::sampler(1, GpuSampler::LinearClamp), data = b.read(4, I::FrameData), ids = b.read(6, I::Visibility);
+        const uint4 decal_count{out.decals, 0, 0, 0};
         if (c.whole) {
             b.compute(GpuPart::Light, "enhanced_shade.hlsl", "whole",
-                      {data, ids, gathered, b.read(10, kept), b.read(16, I::Depths), b.read(17, I::SkyCube), b.read(18, I::Probes), b.read(19, I::SunMaps), b.read(30, I::LampAtlas),
+                      {b.constants(1, decal_count, kPassConstants), b.read(20, I::Decals), data, ids, gathered, b.read(10, kept), b.read(16, I::Depths), b.read(17, I::SkyCube), b.read(18, I::Probes), b.read(19, I::SunMaps), b.read(30, I::LampAtlas),
                        linear, nearer, b.write(0, I::Lit)},
                       across, down, true);
         } else {
             b.compute(GpuPart::Surface, "enhanced_shade.hlsl", "surface",
                       {data, ids, b.write(1, I::Colour), b.write(2, I::Face), b.write(3, I::Numbers), b.write(4, I::OwnLight)}, across, down, true);
+            // The decals on the surfaces before the mirrors and the light read them: each pixel's images in place.
+            if (out.decals > 0) {
+                b.compute(GpuPart::Surface, "surface_decals.hlsl", "main",
+                          {b.constants(1, decal_count, kPassConstants), data, b.read(5, I::Depth), ids, b.read(20, I::Decals), b.write(1, I::Colour), b.write(2, I::Face),
+                           b.write(3, I::Numbers)},
+                          across, down, true);
+            }
             b.compute(GpuPart::Mirrors, "ssr_trace.hlsl", "main",
                       {frame, b.read(1, I::Depths), b.read(2, I::Face), b.read(3, I::Numbers), b.read(4, I::Motion), b.read(5, I::LightBefore), smooth, b.write(1, I::Mirrors)},
                       half_across, half_down);
@@ -590,7 +607,7 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
                 binds.push_back(b.write(n, image, p.write[n].level));
             }
         }
-        if (p.bloom || p.lens) {
+        if (p.bloom || p.samples) {
             binds.push_back(smooth);
         }
         const bool eye = std::string_view(p.file) == "hdr_exposure.hlsl";

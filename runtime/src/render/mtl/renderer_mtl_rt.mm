@@ -52,24 +52,44 @@ RendererMtl::RtCommands RendererMtl::rt_commands_begin() {
 }
 
 // The scene pass opens again (its contents loaded), and the tracer's factor, one pixel to one from the scene's corner,
-// multiplies the scene's colour.
+// multiplies the scene's colour; what it adds (rt_add) is added over that.
 void RendererMtl::rt_commands_end() {
     begin_scene_pass();
     reset_draw_bindings();
-    if (rt_factor_ == nullptr) {
+    const mtl::Texture* const factor = rt_factor_;
+    const mtl::Texture* const added = rt_added_;
+    rt_factor_ = nullptr;
+    rt_added_ = nullptr;
+    if (factor == nullptr) {
         return;
     }
-    const mtl::Texture& factor = *rt_factor_;
-    rt_factor_ = nullptr;
-    const SceneConversionShaderConstants constants = make_scene_conversion_constants(
-        0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(rt_factor_width_), static_cast<float>(rt_factor_height_));
+    rt_draw_over(*factor, UtilityBlend::Multiply, rt_factor_width_, rt_factor_height_);
+    if (added != nullptr) {
+        rt_draw_over(*added, UtilityBlend::Add, rt_factor_width_, rt_factor_height_);
+    }
+}
+
+void RendererMtl::rt_draw_over(const mtl::Texture& picture, UtilityBlend blend, unsigned width, unsigned height) {
+    const SceneConversionShaderConstants constants =
+        make_scene_conversion_constants(0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(width), static_cast<float>(height));
     constexpr auto kWriteRgb = static_cast<std::uint8_t>(MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue);
-    utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::SceneConversionPs, kWriteRgb, true), DepthUse::None,
-                 pass_width_, pass_height_,
-                 gpu::rect(0, 0, static_cast<std::int32_t>(rt_factor_width_), static_cast<std::int32_t>(rt_factor_height_)),
-                 &constants, sizeof(constants), factor.texture);
+    utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::SceneConversionPs, kWriteRgb, blend), DepthUse::None, pass_width_,
+                 pass_height_, gpu::rect(0, 0, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)), &constants,
+                 sizeof(constants), picture.texture);
     reset_draw_bindings();
     bind_scene();
+}
+
+bool RendererMtl::rt_over_ready() const noexcept {
+    return live_->color && live_->samples <= 1u;
+}
+
+// In the middle of the scene pass (draw_walker.cpp: at the clear layer's first draw, the draws made at once on pass_).
+void RendererMtl::rt_over(void* picture, unsigned width, unsigned height) {
+    if (picture == nullptr || !rt_over_ready() || !scene_pass_open_ || pass_ == nullptr || width == 0u || height == 0u) {
+        return;
+    }
+    rt_draw_over(*static_cast<const mtl::Texture*>(picture), UtilityBlend::Over, width, height);
 }
 
 bool RendererMtl::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {
@@ -91,6 +111,21 @@ void RendererMtl::rt_apply(void* factor, unsigned width, unsigned height) noexce
     rt_factor_ = live_->samples > 1u || width == 0u || height == 0u ? nullptr : static_cast<const mtl::Texture*>(factor);
     rt_factor_width_ = width;
     rt_factor_height_ = height;
+}
+
+bool RendererMtl::rt_target_read_begin(std::uint64_t key, rt::TextureView& view) {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color || (target_pass_active_ && target_key_ == key)) {
+        return false;
+    }
+    end_scene_pass();
+    view = {found->second.set.color->texture, 0u};
+    return true;
+}
+
+void RendererMtl::rt_add(void* added, unsigned width, unsigned height) noexcept {
+    // Drawn with the factor's size (rt_apply, called first): the two images are the same picture's.
+    rt_added_ = rt_factor_ != nullptr && width == rt_factor_width_ && height == rt_factor_height_ ? static_cast<const mtl::Texture*>(added) : nullptr;
 }
 
 }  // namespace galaxy::render

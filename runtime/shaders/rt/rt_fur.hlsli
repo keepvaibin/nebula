@@ -39,21 +39,28 @@ inline float rt_fur_facing(float nl, float nv) {
     return lerp(saturate(nl), strand, rt_fur_cover(nv));
 }
 
-// The strands' highlight, in light units (what a white Lambert face square to the light shows is 1): pi x F0 x D(H) /
-// (4 h.v), D the cone's lobe normalised over every direction; by the cover the eye sees and the skin's side.
-inline float rt_fur_shine(float3 n, float3 l, float3 v) {
+// A strand's highlight lobe along `t` for the light `l` and the eye `v` (unit vectors), times pi and a reflectance of
+// one: pi x D(H) / (4 h.v), D = sin(T, H)^kFurShine normalised over every direction of H. Its peak lies where the half
+// vector is square to the strand: the eye on the cone the strand mirrors the light into (T.V = -T.L), never back toward
+// the light. materials/fur.hlsl lights the drawn shells by the same lobe.
+inline float rt_fur_lobe(float3 t, float3 l, float3 v) {
     const float3 sum = l + v;
     const float length2 = dot(sum, sum);
     if (length2 <= 1e-8f) {
         return 0.0f;
     }
     const float3 h = sum / sqrt(length2);
-    const float th = dot(n, h);
+    const float th = dot(t, h);
     const float sine = sqrt(saturate(1.0f - th * th));
-    const float lobe = pow(sine, kFurShine) / kFurLobeArea;
     const float hv = max(dot(h, v), 0.1f);
+    return 3.14159265f * pow(sine, kFurShine) / (kFurLobeArea * 4.0f * hv);
+}
+
+// The strands' highlight, in light units (what a white Lambert face square to the light shows is 1): pi x F0 x D(H) /
+// (4 h.v), D the cone's lobe normalised over every direction; by the cover the eye sees and the skin's side.
+inline float rt_fur_shine(float3 n, float3 l, float3 v) {
     const float nl = dot(n, l);
-    return 3.14159265f * kFurSheen * lobe / (4.0f * hv) * rt_fur_cover(dot(n, v)) * saturate(kFurWrap + (1.0f - kFurWrap) * nl);
+    return kFurSheen * rt_fur_lobe(n, l, v) * rt_fur_cover(dot(n, v)) * saturate(kFurWrap + (1.0f - kFurWrap) * nl);
 }
 
 #endif  // RT_FUR_HLSLI

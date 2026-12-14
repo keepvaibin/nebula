@@ -1,6 +1,8 @@
 #include "Game/Player/PlayerModel.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/RenderTexture.hpp"
+#include "Game/Render/SilhouetteRim.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
@@ -137,7 +139,12 @@ void PlayerModel::drawIn(Material* pMaterial, u32 index) {
     }
     if (override >= 0) {
         const OverrideColor& rColor = kOverrideColors[override];
-        if (rColor.a == 2) {
+        if ((1u << override) == Pass_BehindMark && SilhouetteRim::drawsRim(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+            f32 color[4];
+            f32 shape[4];
+            SilhouetteRim::rows(color, shape);
+            draw.setSiteShader(NEBULA_SHADER_SILHOUETTE_RIM, color, shape);
+        } else if (rColor.a == 2) {
             const f32* pRegister = draw.getRegister(MaterialRegister_0);
             draw.setFlatColor(pRegister[0], pRegister[1], pRegister[2], pRegister[3]);
         } else {
@@ -189,16 +196,23 @@ void PlayerModel::sendPassState(u32 pass, MaterialDraw& rDraw) {
         state.color_write = 1;
         state.alpha_write = 0;
         break;
-    // Where the model is behind a surface: marked, and the fill darkens it.
-    case Pass_BehindMark:
-        PassStates::setDepth(state, true, NEBULA_COMPARE_GEQUAL, false);
-        state.cull = NEBULA_CULL_BACK;
-        PassStates::setNoBlend(state);
-        state.color_write = 0;
-        state.alpha_write = 0;
-        state.stencil_func = NEBULA_STENCIL_ALWAYS;
-        state.stencil_op = NEBULA_STENCIL_ADD;
+    // Where the model is behind a surface: in the original look marked, and the fill darkens it; in the enhanced and
+    // traced looks a rim of light strictly behind the frame's depth, nothing marked (Game/Render/SilhouetteRim.hpp).
+    case Pass_BehindMark: {
+        const SilhouetteRim::BehindPass behind = SilhouetteRim::behindPass(NebulaHost::option(NEBULA_OPTION_LOOK));
+        state.depth_test = behind.depth_test;
+        state.depth_func = behind.depth_func;
+        state.depth_write = behind.depth_write;
+        state.cull = behind.cull;
+        state.blend_op = behind.blend_op;
+        state.blend_src = behind.blend_src;
+        state.blend_dst = behind.blend_dst;
+        state.color_write = behind.color_write;
+        state.alpha_write = behind.alpha_write;
+        state.stencil_func = behind.stencil_func;
+        state.stencil_op = behind.stencil_op;
         break;
+    }
     case Pass_DepthOnly:
         PassStates::setDepth(state, true, NEBULA_COMPARE_ALWAYS, true);
         state.cull = NEBULA_CULL_FRONT;

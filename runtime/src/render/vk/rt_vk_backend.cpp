@@ -1894,6 +1894,9 @@ void Backend::build_micromap(const MicromapInput& input, const Structure& to, co
 
 // What the passes wrote before a build reads it, and a build's reads before the passes write again.
 // The aligned start a pass binds the buffer from (make_buffer), which is where its first byte is.
+// The instances pass writes the rows Direct3D 12 and Vulkan build from (rt_scene.h Instance).
+InstanceForm Backend::instance_form() const noexcept { return InstanceForm::Rows; }
+
 gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {
     if (state_ == nullptr || buffer >= state_->buffers.size() || state_->buffers[buffer].buffer == VK_NULL_HANDLE) {
         return 0u;

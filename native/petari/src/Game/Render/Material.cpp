@@ -339,6 +339,7 @@ void MaterialDraw::clear() {
     mCoordEdits = nullptr;
     mCoordinateTexture = false;
     mFlat = false;
+    mFlatShader = NEBULA_SHADER_FLAT_COLOR;
     mForm = -1;
     mOverride[0] = mOverride[1] = mOverride[2] = mOverride[3] = 0.0f;
 }
@@ -489,10 +490,18 @@ u32 MaterialDraw::getState() const {
 
 void MaterialDraw::setFlatColor(f32 r, f32 g, f32 b, f32 a) {
     mFlat = true;
+    mFlatShader = NEBULA_SHADER_FLAT_COLOR;
     mFlatColor[0] = r;
     mFlatColor[1] = g;
     mFlatColor[2] = b;
     mFlatColor[3] = a;
+}
+
+void MaterialDraw::setSiteShader(u32 shader, const f32* pColor, const f32* pShape) {
+    mFlat = true;
+    mFlatShader = shader;
+    memcpy(mFlatColor, pColor, sizeof(mFlatColor));
+    memcpy(mFlatShape, pShape, sizeof(mFlatShape));
 }
 
 s32 MaterialDraw::resolveForm() {
@@ -947,10 +956,15 @@ void MaterialDraw::drawUnder(TypedDraw& rDraw, Mesh* pMesh) {
 void MaterialDraw::drawFlat(Model* pModel, Mesh* pMesh) {
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.mesh = pMesh->mGpuMesh;
-    rItem.pipeline = Frame::sitePipeline(NEBULA_SHADER_FLAT_COLOR, Frame::finishState(getState()), pMesh->mFile);
-    f32 (*pRows)[4] = static_cast< f32 (*)[4] >(Frame::arena(16, 16));
+    rItem.pipeline = Frame::sitePipeline(mFlatShader, Frame::finishState(getState()), pMesh->mFile);
+    // FLAT_COLOR's one row, or a site shader's two (setSiteShader).
+    const u32 rowCount = mFlatShader == NEBULA_SHADER_FLAT_COLOR ? 1u : 2u;
+    f32 (*pRows)[4] = static_cast< f32 (*)[4] >(Frame::arena(16u * rowCount, 16));
     memcpy(pRows[0], mFlatColor, sizeof(mFlatColor));
-    rItem.constants = Frame::addConstants(NEBULA_NONE32, 0, 1, pRows, nullptr, 0);
+    if (rowCount > 1u) {
+        memcpy(pRows[1], mFlatShape, sizeof(mFlatShape));
+    }
+    rItem.constants = Frame::addConstants(NEBULA_NONE32, 0, rowCount, pRows, nullptr, 0);
     rItem.textures = 0;
     rItem.block = pModel->block(getMaterial());
     rItem.slot = pModel->getSlot();

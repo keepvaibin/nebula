@@ -5348,6 +5348,19 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
         }
     }
+    // The surfaces' decals (W4d: the game's footprints), as the list holds them: the scene camera's eye space is the
+    // tracer's. rt_surface.hlsl puts them on the opaque surfaces before any light.
+    in.decals[0] = in.decals[1] = 0u;
+    if (list.surface_decals != nullptr && list.surface_decal_count != 0u) {
+        items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
+        const std::uint32_t count = std::min<std::uint32_t>(list.surface_decal_count, NEBULA_SURFACE_DECALS_MOST);
+        static_assert(sizeof(NebulaSurfaceDecal) == 16u * sizeof(std::uint32_t), "a decal is sixteen words");
+        const std::size_t at = items.size();
+        in.decals[0] = static_cast<std::uint32_t>(at * 4u);
+        in.decals[1] = count;
+        items.resize(at + std::size_t{count} * 16u);
+        std::memcpy(items.data() + at, list.surface_decals, std::size_t{count} * sizeof(NebulaSurfaceDecal));
+    }
     if (rt_->frame_records.size() != 0u) {
         const std::uint32_t first = rt_->frame_records.append_to(items);
         for (std::size_t n = 0; n < item_count; ++n) {

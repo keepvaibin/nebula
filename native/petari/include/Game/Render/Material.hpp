@@ -229,6 +229,9 @@ public:
     u32 getState() const;
     // Flat colour in place of the material (NEBULA_SHADER_FLAT_COLOR).
     void setFlatColor(f32 r, f32 g, f32 b, f32 a);
+    // A site shader of the mesh's own vertices in place of the material, its two rows of constants (`pColor` first):
+    // the player's rim behind a surface (NEBULA_SHADER_SILHOUETTE_RIM, Game/Render/SilhouetteRim.hpp).
+    void setSiteShader(u32 shader, const f32* pColor, const f32* pShape);
 
     // A draw of `pMesh` under the matrices `pModel` made last.
     void draw(Model* pModel, Mesh* pMesh);
@@ -294,6 +297,8 @@ private:
     f32 mFogAnchor[4];
     f32 mScale0[4];
     f32 mFlatColor[4];
+    f32 mFlatShape[4];  // the site shader's second row (setSiteShader)
+    u32 mFlatShader;    // NEBULA_SHADER_FLAT_COLOR, or setSiteShader's
     s32 mForm;
     bool mFormLit;
 };
