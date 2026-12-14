@@ -369,3 +369,92 @@ fn the_writer_refuses_what_the_reader_would() {
     assert!(bytes > MOBILE_DEPTH_BYTES);
     assert_eq!(write(&p), Err(PackError::OverBudget { bytes, budget: MOBILE_DEPTH_BYTES }));
 }
+
+// ---- The stages' packs in the game's store (cook/fluid_embed.rs, W3 pillar 4).
+
+use nebula_import::cook::fluid_pack::embed::{self as fluid_embed, Embedded};
+use nebula_import::cook::{store, Stats};
+
+/// The golden stage's two packs, as the cook embeds a stage's.
+fn embedded_golden() -> Vec<Embedded> {
+    let desktop = golden();
+    let mut mobile = golden();
+    mobile.tier = Tier::Mobile;
+    vec![
+        Embedded { path: fluid_embed::stage_pak_path(&desktop.stage, Tier::Desktop), tier: Tier::Desktop, bytes: write(&desktop).unwrap() },
+        Embedded { path: fluid_embed::stage_pak_path(&mobile.stage, Tier::Mobile), tier: Tier::Mobile, bytes: write(&mobile).unwrap() },
+    ]
+}
+
+/// A store holding `paks` and their manifest, its placed files changed by `alter` before the index is written; its
+/// path in `dir`.
+fn store_with(dir: &std::path::Path, paks: Vec<Embedded>, alter: impl FnOnce(&mut Vec<store::Placed>)) -> anyhow::Result<std::path::PathBuf> {
+    let path = dir.join("game.pak");
+    let mut pak = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path)?;
+    let mut at = store::HEADER;
+    let mut stats = Stats::default();
+    let mut placed = fluid_embed::place_packs(&mut pak, &mut at, paks, &mut stats)?;
+    alter(&mut placed);
+    let end = store::write_index(&mut pak, at, &placed, b"RMGP01\0\0")?;
+    pak.set_len(end)?;
+    Ok(path)
+}
+
+#[test]
+fn the_stage_packs_are_embedded_and_verified_by_sha256() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_with(dir.path(), embedded_golden(), |_| {}).unwrap();
+    assert_eq!(fluid_embed::verify_store(&path).unwrap(), 2, "both tiers verified against the manifest");
+    let manifest = String::from_utf8(store::read_file(&path, fluid_embed::MANIFEST).unwrap()).unwrap();
+    let rows = fluid_embed::parse_manifest(manifest.as_bytes()).unwrap();
+    for (row, want) in rows.iter().zip(embedded_golden()) {
+        assert_eq!(row.path, want.path);
+        assert_eq!(row.bytes, want.bytes.len() as u64);
+        assert_eq!(row.sha256, fluid_embed::sha256(&want.bytes));
+        // The store gives back the writer's bytes, which the reader takes as the golden stage.
+        let stored = store::read_file(&path, &row.path).unwrap();
+        assert_eq!(stored, want.bytes);
+        assert_eq!(read(&stored).unwrap().tier, want.tier);
+    }
+}
+
+#[test]
+fn the_embedding_is_deterministic() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let pa = store_with(a.path(), embedded_golden(), |_| {}).unwrap();
+    let pb = store_with(b.path(), embedded_golden(), |_| {}).unwrap();
+    assert_eq!(std::fs::read(&pa).unwrap(), std::fs::read(&pb).unwrap(), "the same packs give the same store, byte for byte");
+    assert_eq!(fluid_embed::manifest(&embedded_golden()), fluid_embed::manifest(&embedded_golden()));
+}
+
+#[test]
+fn a_truncated_pack_in_the_store_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    // The index says the desktop pack is 16 bytes shorter than it was written: a truncated file in the store.
+    let path = store_with(dir.path(), embedded_golden(), |placed| {
+        let p = placed.iter_mut().find(|p| p.path.ends_with("/Fluid.nfld")).unwrap();
+        p.size -= 16;
+    })
+    .unwrap();
+    let why = format!("{:#}", fluid_embed::verify_store(&path).unwrap_err());
+    assert!(why.contains("truncated"), "{why}");
+}
+
+#[test]
+fn a_flipped_byte_or_a_swapped_tier_is_refused() {
+    let paks = embedded_golden();
+    let rows = fluid_embed::parse_manifest(&fluid_embed::manifest(&paks)).unwrap();
+    // A flipped byte keeps the length: the digest refuses it.
+    let mut flipped = paks[0].bytes.clone();
+    flipped[200] ^= 0x10;
+    let why = format!("{:#}", fluid_embed::verify_pack(&rows[0], &flipped).unwrap_err());
+    assert!(why.contains("SHA-256"), "{why}");
+    // The mobile pack under the desktop name, with a manifest row that matches its bytes: the tier check refuses it.
+    let swapped = fluid_embed::ManifestRow { path: rows[0].path.clone(), bytes: paks[1].bytes.len() as u64, sha256: fluid_embed::sha256(&paks[1].bytes) };
+    let why = format!("{:#}", fluid_embed::verify_pack(&swapped, &paks[1].bytes).unwrap_err());
+    assert!(why.contains("other tier"), "{why}");
+    // The right bytes pass.
+    fluid_embed::verify_pack(&rows[0], &paks[0].bytes).unwrap();
+    fluid_embed::verify_pack(&rows[1], &paks[1].bytes).unwrap();
+}
