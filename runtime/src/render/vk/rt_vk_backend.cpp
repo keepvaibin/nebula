@@ -166,7 +166,7 @@ struct Backend::State {
     // The passes' pipeline layout over `images` (the renderer's image set layout) and every pass's pipeline with it;
     // false when the layout or a pass is refused. `failed`: so it was after the start (Backend::failed). `behind`: the
     // start's, its pipelines made on threads of their own (Backend::poll).
-    [[nodiscard]] bool use_images_layout(VkDescriptorSetLayout images, bool behind = false);
+    [[nodiscard]] bool use_images_layout(VkDescriptorSetLayout image_set_layout, bool behind = false);
     bool failed = false;
     bool counted = false;  // the start's pipelines all made (Backend::clear_ready)
     bool running = false;  // all but the clear layer's made (or all), note_backend_started called for it (rt_active.h)
@@ -721,7 +721,7 @@ bool Backend::State::make_pipelines(bool behind) {
     return true;
 }
 
-bool Backend::State::use_images_layout(VkDescriptorSetLayout images, bool behind) {
+bool Backend::State::use_images_layout(VkDescriptorSetLayout image_set_layout, bool behind) {
     // The pipelines and the layout made with an earlier image set layout go (after the GPU's use of them).
     for (VkPipeline& pipeline : pipelines) {
         if (pipeline != VK_NULL_HANDLE) {
@@ -735,10 +735,10 @@ bool Backend::State::use_images_layout(VkDescriptorSetLayout images, bool behind
         vk::Context::get().defer([device = device, old] { vkDestroyPipelineLayout(device, old, nullptr); });
         layout = VK_NULL_HANDLE;
     }
-    images_layout = images;
+    images_layout = image_set_layout;
     // A refusal was the driver's over the old layout: each pass is asked again with this one.
     std::fill(std::begin(refused), std::end(refused), false);
-    const VkDescriptorSetLayout sets[2] = {set_layout, images};
+    const VkDescriptorSetLayout sets[2] = {set_layout, image_set_layout};
     VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout_info.setLayoutCount = 2u;
     layout_info.pSetLayouts = sets;
@@ -1511,8 +1511,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     // Every slot the pass leaves empty gets a null descriptor (the device has them: rt_caps.h empty_slots), as Direct3D
     // 12's null views: it reads zero. Left alone it would hold what an earlier set in the reset pool left there, a buffer
     // or image freed since among it.
-    static constexpr VkDescriptorBufferInfo kNoBuffer{VK_NULL_HANDLE, 0u, VK_WHOLE_SIZE};
-    static constexpr VkDescriptorImageInfo kNoImage{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    static constexpr VkDescriptorBufferInfo kNullBufferInfo{VK_NULL_HANDLE, 0u, VK_WHOLE_SIZE};
+    static constexpr VkDescriptorImageInfo kNullImageInfo{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
     const VkAccelerationStructureKHR no_scene = VK_NULL_HANDLE;
     VkWriteDescriptorSetAccelerationStructureKHR empty_scene{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
     empty_scene.accelerationStructureCount = 1u;
@@ -1532,8 +1532,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         switch (slot.descriptorType) {
             case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: empty.pNext = &empty_scene; break;
             case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: empty.pImageInfo = &kNoImage; break;
-            default: empty.pBufferInfo = &kNoBuffer; break;
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: empty.pImageInfo = &kNullImageInfo; break;
+            default: empty.pBufferInfo = &kNullBufferInfo; break;
         }
     }
     vkUpdateDescriptorSets(s.device, write_count, writes, 0u, nullptr);
