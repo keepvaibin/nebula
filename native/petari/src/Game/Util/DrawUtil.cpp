@@ -185,7 +185,9 @@ namespace MR {
         MR::useOrthographic(projMtx);
         Mtx34f mtxImm;
         mtxImm.identity();
-        // Half black where the volumes and marks left the stencil set, and the stencil cleared there.
+        // Half black where the volumes and marks left the stencil set, and the stencil cleared there. In the enhanced
+        // and traced looks the player's body behind a surface marks nothing (it is a rim of light of its own,
+        // Game/Render/SilhouetteRim.hpp), so this darkens the shadow volumes' marks alone: no box over his outline.
         SiteMaterial material;
         material.init(NEBULA_SHADER_FLAT_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false,
                            NEBULA_CULL_NONE);
