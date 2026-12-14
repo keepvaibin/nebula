@@ -150,10 +150,12 @@ void detail::expand_record_level(std::uint8_t layout, const std::uint8_t* src, s
         }
         break;
     case NEBULA_TEXTURE_BC1:
-    case NEBULA_TEXTURE_ASTC4: {
+    case NEBULA_TEXTURE_ASTC4:
+    case NEBULA_TEXTURE_BC7: {
         // As the GPU that samples the blocks shows them (texture_blocks.h, the cook's decoders).
         const bool astc = layout == NEBULA_TEXTURE_ASTC4;
-        const std::uint32_t bytes = astc ? texture_blocks::kAstcBytes : texture_blocks::kBc1Bytes;
+        const bool bc7 = layout == NEBULA_TEXTURE_BC7;
+        const std::uint32_t bytes = astc ? texture_blocks::kAstcBytes : bc7 ? texture_blocks::kBc7Bytes : texture_blocks::kBc1Bytes;
         const std::uint32_t blocks_x = (width + 3u) / 4u;
         texture_blocks::Texel texels[16];
         for (std::uint32_t by = 0; by < (height + 3u) / 4u; ++by) {
@@ -161,6 +163,8 @@ void detail::expand_record_level(std::uint8_t layout, const std::uint8_t* src, s
                 const std::uint8_t* block = src + (static_cast<std::size_t>(by) * blocks_x + bx) * bytes;
                 if (astc) {
                     (void)texture_blocks::astc_texels(block, texels);
+                } else if (bc7) {
+                    texture_blocks::bc7_texels(block, texels);
                 } else {
                     texture_blocks::bc1_texels(block, texels);
                 }
@@ -475,6 +479,9 @@ TextureStore::Staged TextureStore::stage(const std::uint8_t* texels, std::uint32
                             ? TexelFormat::Rgb565
                             : TexelFormat::Rgba8;
         break;
+    // A BC7 record's blocks where the GPU samples BC7, else its texels whole: its colours are 8-bit, and 565 would band them
+    // again.
+    case NEBULA_TEXTURE_BC7: staged.format = TextureBackend::supports_bc7() ? TexelFormat::Bc7 : TexelFormat::Rgba8; break;
     default: staged.format = TexelFormat::Rgba8; break;
     }
     const bool expand =
@@ -524,7 +531,8 @@ void TextureStore::write_levels(const Staged& staged, const std::uint8_t* texels
             }
         }
     } const convert_span{((layout == NEBULA_TEXTURE_BC1 && staged.format != TexelFormat::Bc1) ||
-                          (layout == NEBULA_TEXTURE_ASTC4 && staged.format != TexelFormat::Astc4x4)) &&
+                          (layout == NEBULA_TEXTURE_ASTC4 && staged.format != TexelFormat::Astc4x4) ||
+                          (layout == NEBULA_TEXTURE_BC7 && staged.format != TexelFormat::Bc7)) &&
                                  ::galaxy::diagnosing(::galaxy::kDiagnoseSceneLoads)
                              ? std::chrono::steady_clock::now()
                              : std::chrono::steady_clock::time_point{}};
@@ -1086,8 +1094,7 @@ bool can_leave_out(const std::uint32_t width, const std::uint32_t height, const 
     if (less >= levels || less > 15u || (std::min(width, height) >> less) < 4u) {
         return false;
     }
-    const bool blocks = format == TexelFormat::Bc1 || format == TexelFormat::Astc4x4;
-    return !blocks || (((width >> less) | (height >> less)) & 3u) == 0u;
+    return !texel_blocks(format) || (((width >> less) | (height >> less)) & 3u) == 0u;
 }
 }  // namespace
 

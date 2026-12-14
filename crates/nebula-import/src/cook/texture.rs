@@ -112,9 +112,11 @@ const LAYOUT_LA8: u8 = 2;
 /// The disc's CMPR blocks in the form the cooking device samples (nebula_cooked_texture.h, block_forms.rs).
 const LAYOUT_BC1: u8 = 3;
 const LAYOUT_ASTC4: u8 = 4;
+/// A computer's form: every level encoded from its 8-bit texels (block_forms.rs to_bc7).
+const LAYOUT_BC7: u8 = 5;
 
 fn is_block_layout(layout: u8) -> bool {
-    layout == LAYOUT_BC1 || layout == LAYOUT_ASTC4
+    layout == LAYOUT_BC1 || layout == LAYOUT_ASTC4 || layout == LAYOUT_BC7
 }
 /// The source format of a record that has no source image (nebula_cooked_texture.h NEBULA_TEXTURE_MADE).
 const MADE: u8 = 0xFF;
@@ -453,22 +455,33 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
         at += image.format.level_bytes(w, h);
         texels.push(out);
     }
-    // A level dithered into a checker of two colours, or with one over its detail, loses it here, once.
+    // A level stippled into a checker of two colours, or with one over its detail, loses it here, once.
     let mut filtered = false;
     for (l, level) in texels.iter_mut().enumerate() {
         let (w, h) = ((image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize);
         filtered |= flatten_texel_checker(level, w, h) || remove_texel_checker(level, w, h);
     }
-    // A colour image with one level, large enough for its minification to show: its lower levels, for the
-    // enhanced-mipmaps option.
-    let generate = minified && levels == 1 && matches!(image.format as u8, 4 | 5 | 6 | 8 | 9 | 10 | 14) && (image.width >= 64 || image.height >= 64);
+    // An image of one level: its lower levels, made in linear light (add_generated_levels), whatever its format and size.
+    // Original draws keep to the first level; Enhanced and Ray Traced sample the chain (draw_walker.cpp keeps_first_level).
+    let generate = minified && levels == 1 && image.width.max(image.height) > 1;
     if generate {
-        add_generated_levels(&mut texels, image.width, image.height);
+        add_generated_levels(&mut texels, image.width, image.height, level_mix(image.format));
     }
     let fits = fitting_layout(&texels);
-    // CMPR stays in blocks (4 or 8 bits a texel) in the form the device's GPU samples: opaque, whole blocks.
+    let form = block_forms::device_form();
+    // CMPR stays in blocks in the form the device's GPU samples: opaque, whole blocks. A computer's BC7 is encoded from
+    // the decoded texels, every level alike; BC1 and ASTC carry the disc's blocks over.
     let mut blocks = Vec::new();
-    if image.format == Format::Cmpr && !filtered && image.width % 4 == 0 && image.height % 4 == 0 {
+    let bc7 = form == BlockForm::Bc7
+        && image.format == Format::Cmpr
+        && image.width % 4 == 0
+        && image.height % 4 == 0
+        && texels.iter().flatten().all(|t| t[3] == 255);
+    if bc7 {
+        for (l, level) in texels.iter().enumerate() {
+            block_forms::bc7_blocks(level, (image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize, &mut blocks);
+        }
+    } else if form != BlockForm::Bc7 && image.format == Format::Cmpr && !filtered && image.width % 4 == 0 && image.height % 4 == 0 {
         let mut at = 0usize;
         for l in 0..levels {
             let (w, h) = ((image.width >> l).max(1), (image.height >> l).max(1));
@@ -479,12 +492,14 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
             blocks.clear();
         }
     }
-    let layout = if !blocks.is_empty() {
+    let layout = if bc7 {
+        LAYOUT_BC7
+    } else if !blocks.is_empty() {
         let mut made = Vec::new();
         for l in levels..texels.len() as u32 {
             encode_blocks(&texels[l as usize], (image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize, &mut made);
         }
-        let (layout, formed) = formed_blocks(block_forms::device_form(), &blocks, &made);
+        let (layout, formed) = formed_blocks(form, &blocks, &made);
         blocks = formed;
         layout
     } else if rank(wider) > rank(fits) {
@@ -520,6 +535,16 @@ fn formed_blocks(form: BlockForm, cmpr: &[u8], made: &[u8]) -> (u8, Vec<u8>) {
                 out.extend_from_slice(&block_forms::to_astc(b, Source::Bc1));
             }
             (LAYOUT_ASTC4, out)
+        }
+        BlockForm::Bc7 => {
+            let mut out = Vec::with_capacity((cmpr.len() + made.len()) * 2);
+            for b in cmpr.chunks_exact(block_forms::BC1_BLOCK) {
+                out.extend_from_slice(&block_forms::to_bc7(&block_forms::cmpr_texels(b)));
+            }
+            for b in made.chunks_exact(block_forms::BC1_BLOCK) {
+                out.extend_from_slice(&block_forms::to_bc7(&block_forms::bc1_texels(b)));
+            }
+            (LAYOUT_BC7, out)
         }
     }
 }
@@ -626,22 +651,163 @@ pub fn cook_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
     let pixels = texel_count(width, height)?;
     if rgba.len() != pixels * 4 { bail!("the RGBA image length does not match its dimensions"); }
     let mut texels = vec![rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect::<Vec<_>>()];
-    let generate = width >= 64 || height >= 64;
+    let generate = width.max(height) > 1;
     if generate {
-        add_generated_levels(&mut texels, width, height);
+        add_generated_levels(&mut texels, width, height, LevelMix::Colour);
     }
     let layout = fitting_layout(&texels);
     let flags = if generate { GENERATED_LEVELS } else { 0 };
     record_of(width, height, Format::Rgba8 as u8, flags, layout, [xxh64(rgba), 0], &[], &texels)
 }
 
-fn add_generated_levels(texels: &mut Vec<Vec<[u8; 4]>>, width: u32, height: u32) {
+/// How a made level mixes its texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LevelMix {
+    /// Colour in linear light weighted by alpha (premultiplied), alpha as it is.
+    Colour,
+    /// Every channel as it is and alike: an intensity image (I4, I8), whose one value is its colour and its alpha both.
+    Value,
+}
+
+fn level_mix(format: Format) -> LevelMix {
+    if matches!(format, Format::I4 | Format::I8) {
+        LevelMix::Value
+    } else {
+        LevelMix::Colour
+    }
+}
+
+/// The Kaiser window's shape and the filter's half width in lobes of the smaller level (NVIDIA Texture Tools' mipmap
+/// filter: alpha 4, width 3).
+const KAISER_BETA: f64 = 4.0;
+const KAISER_LOBES: f64 = 3.0;
+
+/// The zeroth modified Bessel function of the first kind, by its series.
+fn bessel_i0(x: f64) -> f64 {
+    let (mut sum, mut term, mut k) = (1.0f64, 1.0f64, 1.0f64);
+    while term > sum * 1e-12 {
+        term *= (x / (2.0 * k)) * (x / (2.0 * k));
+        sum += term;
+        k += 1.0;
+    }
+    sum
+}
+
+/// The filter at `x` smaller-level texels from a texel's middle: sinc under a Kaiser window `KAISER_LOBES` wide.
+fn kaiser_sinc(x: f64) -> f64 {
+    let t = x / KAISER_LOBES;
+    if t.abs() >= 1.0 {
+        return 0.0;
+    }
+    let sinc = if x.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) };
+    sinc * bessel_i0(KAISER_BETA * (1.0 - t * t).sqrt()) / bessel_i0(KAISER_BETA)
+}
+
+/// Each texel of a row `to` long from a row `from` long: its first source texel and its weights (summing to 1), the
+/// source's edge repeated past its ends.
+fn kaiser_taps(from: usize, to: usize) -> Vec<(isize, Vec<f32>)> {
+    let scale = from as f64 / to as f64;
+    (0..to)
+        .map(|x| {
+            let centre = (x as f64 + 0.5) * scale - 0.5;
+            let reach = KAISER_LOBES * scale;
+            let first = (centre - reach).ceil() as isize;
+            let last = (centre + reach).floor() as isize;
+            let mut weights: Vec<f64> = (first..=last).map(|s| kaiser_sinc((s as f64 - centre) / scale)).collect();
+            let sum: f64 = weights.iter().sum();
+            for w in &mut weights {
+                *w /= sum;
+            }
+            (first, weights.into_iter().map(|w| w as f32).collect())
+        })
+        .collect()
+}
+
+/// A level's texels in the mix's space: premultiplied linear colour, alpha, and the linear colour without alpha (for a
+/// made texel that keeps no alpha), or the four values as they are.
+type MixTexel = [f32; 8];
+
+fn to_mix(t: [u8; 4], mix: LevelMix, curve: &SrgbCurve) -> MixTexel {
+    match mix {
+        LevelMix::Colour => {
+            let a = t[3] as f32 / 255.0;
+            let c = [curve.to_linear[t[0] as usize], curve.to_linear[t[1] as usize], curve.to_linear[t[2] as usize]];
+            [c[0] * a, c[1] * a, c[2] * a, a, c[0], c[1], c[2], 0.0]
+        }
+        LevelMix::Value => [t[0] as f32 / 255.0, t[1] as f32 / 255.0, t[2] as f32 / 255.0, t[3] as f32 / 255.0, 0.0, 0.0, 0.0, 0.0],
+    }
+}
+
+fn from_mix(p: &MixTexel, mix: LevelMix, curve: &SrgbCurve) -> [u8; 4] {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    match mix {
+        LevelMix::Colour => {
+            let a = p[3].clamp(0.0, 1.0);
+            // Below half a 255th of alpha the premultiplied colour holds nothing: the colour without alpha stands.
+            let c = if a * 255.0 >= 0.5 { [p[0] / a, p[1] / a, p[2] / a] } else { [p[4], p[5], p[6]] };
+            let srgb = |v: f32| curve.srgb(v).round().clamp(0.0, 255.0) as u8;
+            [srgb(c[0]), srgb(c[1]), srgb(c[2]), byte(a)]
+        }
+        LevelMix::Value => [byte(p[0]), byte(p[1]), byte(p[2]), byte(p[3])],
+    }
+}
+
+/// One level smaller in the mix's space: the Kaiser-windowed sinc across, then down. Ringing past the values a texel can
+/// hold is cut (premultiplied colour within its alpha).
+fn kaiser_level(source: &[MixTexel], (sw, sh): (usize, usize), (w, h): (usize, usize)) -> Vec<MixTexel> {
+    let across = kaiser_taps(sw, w);
+    let down = kaiser_taps(sh, h);
+    let mut wide = vec![[0f32; 8]; w * sh];
+    for y in 0..sh {
+        for (x, (first, weights)) in across.iter().enumerate() {
+            let mut sum = [0f32; 8];
+            for (k, &wt) in weights.iter().enumerate() {
+                let s = (first + k as isize).clamp(0, sw as isize - 1) as usize;
+                let t = &source[y * sw + s];
+                for c in 0..8 {
+                    sum[c] += wt * t[c];
+                }
+            }
+            wide[y * w + x] = sum;
+        }
+    }
+    let mut out = vec![[0f32; 8]; w * h];
+    for (y, (first, weights)) in down.iter().enumerate() {
+        for x in 0..w {
+            let mut sum = [0f32; 8];
+            for (k, &wt) in weights.iter().enumerate() {
+                let s = (first + k as isize).clamp(0, sh as isize - 1) as usize;
+                let t = &wide[s * w + x];
+                for c in 0..8 {
+                    sum[c] += wt * t[c];
+                }
+            }
+            let a = sum[3].clamp(0.0, 1.0);
+            sum[3] = a;
+            for c in 0..3 {
+                sum[c] = sum[c].clamp(0.0, a.max(if a == 0.0 { 1.0 } else { a }));
+            }
+            for v in &mut sum[4..7] {
+                *v = v.clamp(0.0, 1.0);
+            }
+            out[y * w + x] = sum;
+        }
+    }
+    out
+}
+
+/// The levels below the first, each a half of the one above (at least a texel), to 1x1: filtered from the one above in
+/// linear light (kaiser_level), the chain kept in floats so no level is rounded twice.
+fn add_generated_levels(texels: &mut Vec<Vec<[u8; 4]>>, width: u32, height: u32, mix: LevelMix) {
+    let curve = srgb_curve();
     let chain = 32 - width.max(height).leading_zeros();
+    let mut level: Vec<MixTexel> = texels[0].iter().map(|&t| to_mix(t, mix, curve)).collect();
+    let mut size = (width as usize, height as usize);
     for l in 1..chain.min(MAX_LEVELS) {
-        let source = (((width >> (l - 1)).max(1)) as usize, ((height >> (l - 1)).max(1)) as usize);
-        let size = (((width >> l).max(1)) as usize, ((height >> l).max(1)) as usize);
-        let next = generated_level(texels.last().unwrap(), source, size);
-        texels.push(next);
+        let next = (((width >> l).max(1)) as usize, ((height >> l).max(1)) as usize);
+        level = kaiser_level(&level, size, next);
+        texels.push(level.iter().map(|p| from_mix(p, mix, curve)).collect());
+        size = next;
     }
 }
 
@@ -734,6 +900,7 @@ fn record_level_bytes(width: u32, height: u32, layout: u8) -> usize {
     match layout {
         LAYOUT_BC1 => w.div_ceil(4) * h.div_ceil(4) * block_forms::BC1_BLOCK,
         LAYOUT_ASTC4 => w.div_ceil(4) * h.div_ceil(4) * block_forms::ASTC_BLOCK,
+        LAYOUT_BC7 => w.div_ceil(4) * h.div_ceil(4) * block_forms::BC7_BLOCK,
         LAYOUT_L8 => w * h,
         LAYOUT_LA8 => w * h * 2,
         _ => w * h * 4,
@@ -746,7 +913,7 @@ fn expand_record_level(layout: u8, src: &[u8], width: u32, height: u32) -> Vec<[
     match layout {
         LAYOUT_L8 => src[..count].iter().map(|&l| [l, l, l, l]).collect(),
         LAYOUT_LA8 => src[..count * 2].chunks_exact(2).map(|p| [p[0], p[0], p[0], p[1]]).collect(),
-        LAYOUT_BC1 | LAYOUT_ASTC4 => block_texels(layout, src, width, height).expect("a record's blocks"),
+        LAYOUT_BC1 | LAYOUT_ASTC4 | LAYOUT_BC7 => block_texels(layout, src, width, height).expect("a record's blocks"),
         _ => src[..count * 4].chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect(),
     }
 }
@@ -879,50 +1046,6 @@ pub fn authored_levels(record: &[u8]) -> bool {
         level_at += record_level_bytes(w, h, layout);
     }
     false
-}
-
-/// One level below `source`: a premultiplied-alpha 2x2 box filter with fixed rounding.
-fn generated_level(source: &[[u8; 4]], (sw, sh): (usize, usize), (w, h): (usize, usize)) -> Vec<[u8; 4]> {
-    let mut out = vec![[0u8; 4]; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let (sx, sy) = (x * 2, y * 2);
-            if sx + 1 < sw && sy + 1 < sh {
-                let top = sy * sw + sx;
-                let (p0, p1, p2, p3) = (source[top], source[top + 1], source[top + sw], source[top + sw + 1]);
-                if p0[3] == p1[3] && p0[3] == p2[3] && p0[3] == p3[3] {
-                    // Equal alpha cancels; fully transparent texels keep zero colour.
-                    if p0[3] != 0 {
-                        let mean = |c: usize| ((p0[c] as u32 + p1[c] as u32 + p2[c] as u32 + p3[c] as u32 + 2) >> 2) as u8;
-                        out[y * w + x] = [mean(0), mean(1), mean(2), p0[3]];
-                    }
-                    continue;
-                }
-            }
-            let (mut premul, mut alpha, mut count) = ([0u32; 3], 0u32, 0u32);
-            for dy in 0..2 {
-                for dx in 0..2 {
-                    if sy + dy >= sh || sx + dx >= sw {
-                        continue;
-                    }
-                    let t = source[(sy + dy) * sw + sx + dx];
-                    for c in 0..3 {
-                        premul[c] += t[c] as u32 * t[3] as u32;
-                    }
-                    alpha += t[3] as u32;
-                    count += 1;
-                }
-            }
-            let divisor = if alpha == 0 { count } else { alpha };
-            out[y * w + x] = [
-                ((premul[0] + divisor / 2) / divisor) as u8,
-                ((premul[1] + divisor / 2) / divisor) as u8,
-                ((premul[2] + divisor / 2) / divisor) as u8,
-                ((alpha + count / 2) / count) as u8,
-            ];
-        }
-    }
-    out
 }
 
 /// An opaque level as four-colour blocks: end points along the block's main axis of colour.
@@ -1119,14 +1242,22 @@ fn cmpr_blocks(src: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
 /// A level of a block layout as a GPU that samples it shows it (block_forms.rs bc1_texels, astc_texels; the run time's
 /// expand_record_level decodes alike), or None when the bytes are short of it or hold a block the cook does not write.
 fn block_texels(layout: u8, src: &[u8], width: u32, height: u32) -> Option<Vec<[u8; 4]>> {
-    let bytes = if layout == LAYOUT_ASTC4 { block_forms::ASTC_BLOCK } else { block_forms::BC1_BLOCK };
+    let bytes = match layout {
+        LAYOUT_ASTC4 => block_forms::ASTC_BLOCK,
+        LAYOUT_BC7 => block_forms::BC7_BLOCK,
+        _ => block_forms::BC1_BLOCK,
+    };
     let (w, h) = (width as usize, height as usize);
     let across = w.div_ceil(4);
     let mut out = vec![[0u8; 4]; w * h];
     for by in 0..h.div_ceil(4) {
         for bx in 0..across {
             let block = src.get((by * across + bx) * bytes..(by * across + bx + 1) * bytes)?;
-            let texels = if layout == LAYOUT_ASTC4 { block_forms::astc_texels(block)? } else { block_forms::bc1_texels(block) };
+            let texels = match layout {
+                LAYOUT_ASTC4 => block_forms::astc_texels(block)?,
+                LAYOUT_BC7 => block_forms::bc7_texels(block),
+                _ => block_forms::bc1_texels(block),
+            };
             for row in 0..4 {
                 for column in 0..4 {
                     let (x, y) = (bx * 4 + column, by * 4 + row);
@@ -1153,7 +1284,7 @@ pub fn verify_record(record: &[u8]) -> Result<()> {
     }
     let word = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
     let (size, width, height, levels, layout) = (word(12) as usize, word(16), word(20), word(24), record[28]);
-    if layout > LAYOUT_ASTC4 || !(1..=MAX_LEVELS).contains(&levels) || !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
+    if layout > LAYOUT_BC7 || !(1..=MAX_LEVELS).contains(&levels) || !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
         bail!("a texture record of {width} by {height}, {levels} levels, layout {layout}");
     }
     let texels: usize = (0..levels).map(|l| record_level_bytes((width >> l).max(1), (height >> l).max(1), layout)).sum();
@@ -1182,7 +1313,7 @@ pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     let texels = &record[HEADER..];
     let n = (w * h) as usize;
     let out = match layout {
-        LAYOUT_BC1 | LAYOUT_ASTC4 => block_texels(layout, texels, w, h)?,
+        LAYOUT_BC1 | LAYOUT_ASTC4 | LAYOUT_BC7 => block_texels(layout, texels, w, h)?,
         LAYOUT_L8 => texels.get(..n)?.iter().map(|&v| [v, v, v, v]).collect(),
         LAYOUT_LA8 => texels.get(..n * 2)?.chunks_exact(2).map(|p| [p[0], p[0], p[0], p[1]]).collect(),
         _ => texels.get(..n * 4)?.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect(),
@@ -1198,7 +1329,7 @@ pub fn record_levels(record: &[u8]) -> Option<Vec<(u32, u32, Vec<[u8; 4]>)>> {
     }
     let word = |at: usize| u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]]);
     let (width, height, levels, layout) = (word(16), word(20), word(24), record[28]);
-    if width == 0 || height == 0 || levels == 0 || levels > MAX_LEVELS || layout > LAYOUT_ASTC4 {
+    if width == 0 || height == 0 || levels == 0 || levels > MAX_LEVELS || layout > LAYOUT_BC7 {
         return None;
     }
     let mut at = HEADER;
@@ -1350,7 +1481,7 @@ mod tests {
     #[test]
     fn cutout_levels_keep_the_first_levels_coverage() {
         // A 16x16 level 0: an off-centre ellipse of alpha 255 on alpha 0, red inside, black outside; its generated
-        // levels box-filtered, so the edge goes soft (at many different alphas: the shape has no symmetry) and a
+        // levels filtered in linear light, so the edge goes soft (at many different alphas: the shape has no symmetry) and a
         // GEQUAL 200 test loses coverage in the levels below.
         let mut first = vec![[0u8, 0, 0, 0]; 256];
         for y in 0..16 {
@@ -1362,7 +1493,7 @@ mod tests {
             }
         }
         let mut texels = vec![first];
-        super::add_generated_levels(&mut texels, 16, 16);
+        super::add_generated_levels(&mut texels, 16, 16, super::LevelMix::Colour);
         let mut record = super::record_of(16, 16, super::Format::Rgba8 as u8, super::GENERATED_LEVELS, super::LAYOUT_RGBA8, [0, 0], &[], &texels).unwrap();
         let passes: [bool; 256] = std::array::from_fn(|a| a >= 200);
         let share = |level: &[[u8; 4]]| level.iter().filter(|t| t[3] >= 200).count() as f64 / level.len() as f64;
@@ -1549,6 +1680,89 @@ mod tests {
         assert_eq!(xxh64(b""), 0xef46db3751d8e999);
         assert_eq!(xxh64(b"abc"), 0x44bc2cf5ad770999);
         assert_eq!(xxh64(b"Nobody inspects the spammish repetition"), 0xfbcea83c8a378bf1);
+    }
+
+    /// Made levels mix in linear light: a fine checker of black and white is a mid grey of half the light (sRGB 188), not
+    /// the half of the sRGB values (128) a box over the stored values gives.
+    #[test]
+    fn made_levels_mix_in_linear_light() {
+        let rgba: Vec<u8> = (0..16 * 16).flat_map(|i| {
+            let v = if (i % 16 + i / 16) % 2 == 0 { 255 } else { 0 };
+            [v, v, v, 255]
+        }).collect();
+        let record = cook_rgba(16, 16, &rgba).unwrap();
+        assert_eq!(record[30] & GENERATED_LEVELS, GENERATED_LEVELS);
+        let levels = record_levels(&record).unwrap();
+        assert_eq!(levels.len(), 5, "16, 8, 4, 2 and 1 texels a side");
+        for (w, _, level) in &levels[1..] {
+            for t in level {
+                // Within four of 188: the window lets a little of the checker's frequency through near the edges.
+                assert!((184..=192).contains(&t[0]) && t[0] == t[1] && t[1] == t[2] && t[3] == 255, "level {w}: {t:?}");
+            }
+        }
+    }
+
+    /// Colour is weighted by alpha: a transparent texel's colour does not bleed into the made level, and a level whose
+    /// alpha is all nought keeps its colour.
+    #[test]
+    fn made_levels_weigh_colour_by_alpha() {
+        let mut texels = vec![vec![[255u8, 0, 0, 255], [0, 255, 0, 0], [255, 0, 0, 255], [0, 255, 0, 0]]];
+        super::add_generated_levels(&mut texels, 2, 2, super::LevelMix::Colour);
+        assert_eq!(texels.len(), 2);
+        let t = texels[1][0];
+        assert_eq!(&t[..3], &[255, 0, 0], "the opaque red alone: {t:?}");
+        assert!(t[3].abs_diff(128) <= 1, "{t:?}");
+        let mut clear = vec![vec![[40u8, 90, 200, 0]; 4]];
+        super::add_generated_levels(&mut clear, 2, 2, super::LevelMix::Colour);
+        assert_eq!(clear[1][0], [40, 90, 200, 0]);
+    }
+
+    /// Every format and size of one level gets its chain: an 8x8 I8 (its value is its colour and its alpha, mixed alike
+    /// and kept L8), an 8x8 IA8 (intensity in linear light, alpha apart: LA8) and a 4x4 RGB565.
+    #[test]
+    fn small_and_intensity_images_get_levels() {
+        let data: Vec<u8> = (0..64).map(|i| (i * 4) as u8).collect();
+        let image = Image { format: Format::I8, width: 8, height: 8, levels: 1, data: &data, palette: None };
+        let record = cook(&image).unwrap();
+        assert_eq!((record[28], record_level_count(&record), record[30] & GENERATED_LEVELS), (LAYOUT_L8, 4, GENERATED_LEVELS));
+        let data: Vec<u8> = (0..128).map(|i| (i * 2) as u8).collect();
+        let image = Image { format: Format::Ia8, width: 8, height: 8, levels: 1, data: &data, palette: None };
+        let record = cook(&image).unwrap();
+        assert_eq!((record[28], record_level_count(&record)), (LAYOUT_LA8, 4));
+        let data: Vec<u8> = (0..32).map(|i| (i * 7) as u8).collect();
+        let image = Image { format: Format::Rgb565, width: 4, height: 4, levels: 1, data: &data, palette: None };
+        assert_eq!(record_level_count(&cook(&image).unwrap()), 3);
+        // A sheet (a font's) keeps its one level.
+        let image = Image { format: Format::I8, width: 8, height: 8, levels: 1, data: &[0u8; 64], palette: None };
+        assert_eq!(record_level_count(&cook_sheet(&image, LAYOUT_L8).unwrap()), 1);
+    }
+
+    /// On a computer an opaque CMPR image cooks to BC7 blocks of its decoded texels and of its made levels: no level in
+    /// RGB565, the first within a few 255ths of the console's colours.
+    #[test]
+    fn cmpr_cooks_to_bc7_on_a_computer() {
+        if block_forms::device_form() != BlockForm::Bc7 {
+            return;
+        }
+        // An 8x8 tile of four four-colour blocks (c0 > c1), each a different ramp.
+        let mut data = vec![0u8; 32];
+        for (b, (c0, c1)) in [(0xF800u16, 0x001Fu16), (0x07E0, 0x0041), (0xFFFF, 0x8410), (0xC618, 0x2104)].iter().enumerate() {
+            data[b * 8..b * 8 + 2].copy_from_slice(&c0.to_be_bytes());
+            data[b * 8 + 2..b * 8 + 4].copy_from_slice(&c1.to_be_bytes());
+            data[b * 8 + 4..b * 8 + 8].copy_from_slice(&[0b0010_0111, 0b1011_0001, 0b0110_1100, 0b1101_1000]);
+        }
+        let image = Image { format: Format::Cmpr, width: 8, height: 8, levels: 1, data: &data, palette: None };
+        let record = cook(&image).unwrap();
+        assert_eq!(record[28], LAYOUT_BC7);
+        assert_eq!(record_level_count(&record), 4);
+        assert_eq!(record[30] & GENERATED_LEVELS, GENERATED_LEVELS);
+        verify_record(&record).unwrap();
+        let mut console = vec![[0u8; 4]; 64];
+        decode_level(&image, &data, 8, 8, &[], &mut console);
+        let (_, _, shown) = record_level0(&record).unwrap();
+        for (a, b) in shown.iter().zip(&console) {
+            assert!((0..4).all(|c| a[c].abs_diff(b[c]) <= 8), "{a:?} against the console's {b:?}");
+        }
     }
 
     #[test]

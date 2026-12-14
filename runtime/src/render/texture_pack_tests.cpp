@@ -1025,6 +1025,39 @@ void test_categories_off() {
 
 // nebula_texture_level_bytes counts in 64 bits (M-168): an image of more than 4 GB of texels does not wrap to a small
 // size that a record's size check would pass.
+// A computer's store holds BC7 blocks (nebula_cooked_texture.h NEBULA_TEXTURE_BC7): 16 bytes a block at every level, decoded
+// on a GPU without BC7 by bcdec (texture_blocks.h bc7_texels) to the texels the cook's own decoder gives (block_forms.rs
+// bc7_texels, held to the same blocks: modes 1, 5, 6 and 7 here).
+void test_bc7_records() {
+    namespace blocks = galaxy::render::texture_blocks;
+    expect(nebula_texture_level_bytes(8u, 8u, 4u, NEBULA_TEXTURE_BC7) == 16u * (4u + 1u + 1u + 1u), "BC7 levels: 16 bytes a block");
+    struct Vector {
+        std::uint8_t block[16];
+        std::uint8_t texels[64];
+    };
+    static const Vector kVectors[] = {
+        {{0x76, 0xB9, 0x54, 0xB6, 0x93, 0xC2, 0x71, 0x34, 0x74, 0xAB, 0x85, 0xDF, 0x64, 0xEC, 0xBE, 0x24}, {209, 73, 191, 255, 231, 78, 211, 255, 74, 42, 66, 255, 74, 42, 66, 255, 177, 112, 176, 255, 168, 112, 191, 255, 168, 112, 191, 255, 154, 112, 214, 255, 158, 112, 206, 255, 172, 112, 184, 255, 163, 112, 199, 255, 181, 112, 169, 255, 165, 63, 150, 255, 209, 73, 191, 255, 209, 73, 191, 255, 209, 73, 191, 255}},
+        {{0xE0, 0x2E, 0x98, 0xC1, 0xE6, 0x25, 0x2E, 0x90, 0x77, 0x55, 0x99, 0x83, 0xB1, 0x93, 0x49, 0x58}, {93, 44, 11, 172, 95, 77, 11, 154, 96, 108, 228, 137, 95, 77, 157, 154, 95, 77, 228, 154, 95, 77, 11, 154, 95, 77, 82, 154, 95, 77, 157, 154, 92, 12, 82, 189, 96, 108, 157, 137, 92, 12, 11, 189, 96, 108, 82, 137, 93, 44, 11, 172, 92, 12, 157, 189, 92, 12, 82, 189, 96, 108, 82, 137}},
+        {{0x40, 0x0E, 0x75, 0x5A, 0x58, 0x33, 0xC6, 0xDA, 0x2D, 0x78, 0x56, 0xB4, 0x2D, 0xE3, 0xC0, 0x10}, {103, 104, 138, 192, 73, 145, 188, 196, 117, 84, 114, 189, 110, 94, 126, 191, 103, 104, 138, 192, 94, 116, 153, 193, 87, 126, 165, 194, 139, 52, 75, 186, 153, 33, 52, 184, 73, 145, 188, 196, 80, 135, 176, 195, 162, 21, 37, 182, 57, 167, 215, 199, 146, 43, 64, 185, 57, 167, 215, 199, 64, 157, 203, 198}},
+        {{0x80, 0x6B, 0x7E, 0x73, 0xDB, 0xC8, 0xA5, 0x9D, 0x7B, 0x94, 0xA7, 0xDA, 0x06, 0x8C, 0x81, 0x09}, {180, 169, 174, 71, 207, 182, 182, 44, 154, 227, 219, 81, 154, 227, 219, 81, 154, 227, 219, 81, 125, 142, 158, 125, 154, 227, 219, 81, 200, 175, 91, 100, 177, 202, 156, 90, 154, 227, 219, 81, 207, 182, 182, 44, 200, 175, 91, 100, 177, 202, 156, 90, 200, 175, 91, 100, 207, 182, 182, 44, 207, 182, 182, 44}},
+    };
+    bool same = true;
+    for (const Vector& v : kVectors) {
+        blocks::Texel texels[16];
+        blocks::bc7_texels(v.block, texels);
+        same = same && std::memcmp(texels, v.texels, sizeof(v.texels)) == 0;
+        std::vector<RGBA8> expanded(16u);
+        detail::expand_record_level(NEBULA_TEXTURE_BC7, v.block, 4u, 4u, expanded.data());
+        same = same && std::memcmp(expanded.data(), v.texels, sizeof(v.texels)) == 0;
+    }
+    expect(same, "every BC7 block decodes as the cook decodes it, and a record level expands to the same texels");
+    expect(galaxy::render::texel_blocks(galaxy::render::TexelFormat::Bc7) &&
+               galaxy::render::texel_row_bytes(galaxy::render::TexelFormat::Bc7, 9u) == 48u &&
+               galaxy::render::texel_rows(galaxy::render::TexelFormat::Bc7, 9u) == 3u,
+           "BC7 copies by rows of 16-byte blocks");
+    expect(galaxy::render::TextureBackend::supports_bc7(), "Direct3D 12 samples BC7");
+}
+
 void test_level_bytes() {
     expect(nebula_texture_level_bytes(65536u, 65536u, 1u, NEBULA_TEXTURE_RGBA8) == (std::uint64_t{1} << 34u),
            "65536 x 65536 RGBA8 is 2^34 bytes, not 0");
@@ -1196,6 +1229,7 @@ void test_mean_colour(Gpu& gpu) {
 int main() {
     set_names();
     test_level_bytes();
+    test_bc7_records();
     test_categories_off();
     const std::filesystem::path root = galaxy::test_temp_path("nebula-texture-pack-test");
     std::filesystem::remove_all(root);

@@ -39,14 +39,18 @@ enum {
        the block at bit 2 * (4y + x)); with c0 > c1, 2 and 3 are (2 c0 + c1) / 3 and (c0 + 2 c1) / 3, else 2 is
        (c0 + c1) / 2 and 3 transparent black (never used: the blocks are opaque). The endpoints are refit so that BC1's
        thirds come nearest the console's 5/8 + 3/8 mixes. ASTC4: 16 bytes a block, ASTC 4x4 LDR (one partition, RGB direct
-       endpoints at 8 bits, weights at 3, 4, 6, 8 or 12 levels), fitted to the console's colours. A GPU that samples
-       neither has the blocks decoded to texels when they are uploaded (render/texture_blocks.h). */
+       endpoints at 8 bits, weights at 3, 4, 6, 8 or 12 levels), fitted to the console's colours. BC7 (a computer's):
+       16 bytes a block, Direct3D 11's BC7, encoded from the console's decoded colours and the cook's made levels (no
+       level held in RGB565). A GPU that samples none of them has the blocks decoded to texels when they are uploaded
+       (render/texture_blocks.h). */
     NEBULA_TEXTURE_BC1 = 3,
     NEBULA_TEXTURE_ASTC4 = 4,
+    NEBULA_TEXTURE_BC7 = 5,
 };
 
 enum {
-    /* Levels below the first were made by the cook from the first: only the enhanced-mipmaps option samples them. */
+    /* Levels below the first were made by the cook from the first, in linear light: Original draws keep to the first level,
+       Enhanced and Ray Traced sample them (render/core/material_block.h keeps_first_level). */
     NEBULA_TEXTURE_GENERATED_LEVELS = 1u << 0,
     /* The record's own levels were drawn by hand, not made smaller from the first (the cook's judge, cook/texture.rs
        authored_levels, the same as the runtime's detail::authored_levels): a draw shows the level the game showed. Never
@@ -89,7 +93,7 @@ typedef struct NebulaTexture {
     uint32_t size;          /* the whole record, header included */
     uint32_t width, height; /* level 0, in texels */
     uint32_t levels;         /* 1 .. NEBULA_TEXTURE_MAX_LEVELS */
-    uint8_t layout;         /* NEBULA_TEXTURE_RGBA8, _L8, _LA8, _BC1 or _ASTC4 */
+    uint8_t layout;         /* NEBULA_TEXTURE_RGBA8, _L8, _LA8, _BC1, _ASTC4 or _BC7 */
     uint8_t source_format;  /* the pixel format the image was authored in (texture-pack names), NEBULA_TEXTURE_MADE (the host
                                names one by nebula_texture_linear_code and its level-0 texels) */
     uint8_t flags;          /* NEBULA_TEXTURE_GENERATED_LEVELS, NEBULA_TEXTURE_AUTHORED_LEVELS */
@@ -134,9 +138,9 @@ static inline uint64_t nebula_texture_level_bytes(uint32_t width, uint32_t heigh
     for (uint32_t l = 0; l < levels && l < 32u; l++) {
         const uint64_t w = width >> l != 0 ? width >> l : 1u;
         const uint64_t h = height >> l != 0 ? height >> l : 1u;
-        total += layout == NEBULA_TEXTURE_BC1     ? ((w + 3u) / 4u) * ((h + 3u) / 4u) * 8u
-                 : layout == NEBULA_TEXTURE_ASTC4 ? ((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u
-                                                  : w * h * nebula_texture_texel_bytes(layout);
+        total += layout == NEBULA_TEXTURE_BC1                                     ? ((w + 3u) / 4u) * ((h + 3u) / 4u) * 8u
+                 : layout == NEBULA_TEXTURE_ASTC4 || layout == NEBULA_TEXTURE_BC7 ? ((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u
+                                                                                  : w * h * nebula_texture_texel_bytes(layout);
     }
     return total;
 }

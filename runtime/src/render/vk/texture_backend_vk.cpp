@@ -48,6 +48,7 @@ VkFormat vulkan_format_of(TexelFormat format) noexcept {
            : format == TexelFormat::R16 ? VK_FORMAT_R16_UNORM
            : format == TexelFormat::Bc1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK
            : format == TexelFormat::Astc4x4 ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK
+           : format == TexelFormat::Bc7 ? VK_FORMAT_BC7_UNORM_BLOCK
            : format == TexelFormat::Rgb565 ? VK_FORMAT_R5G6B5_UNORM_PACK16
                                         : VK_FORMAT_R8G8B8A8_UNORM;
 }
@@ -98,8 +99,9 @@ bool TextureBackend::initialize(gpu::Device*, std::uint32_t view_capacity) {
     host_formats_ = 0u;
     if (vk::Context::get().host_image_copy()) {
         for (const TexelFormat format : {TexelFormat::Rgba8, TexelFormat::R8, TexelFormat::Rg8, TexelFormat::Bc1, TexelFormat::Astc4x4,
-                                         TexelFormat::Rgb565}) {
+                                         TexelFormat::Rgb565, TexelFormat::Bc7}) {
             if ((format != TexelFormat::Bc1 || supports_bc1()) && (format != TexelFormat::Astc4x4 || supports_astc4x4()) &&
+                (format != TexelFormat::Bc7 || supports_bc7()) &&
                 (format != TexelFormat::Rgb565 || supports_rgb565()) &&
                 host_copy_format(vulkan_format_of(format))) {
                 host_formats_ |= 1u << static_cast<unsigned>(format);
@@ -250,6 +252,10 @@ void TextureBackend::release_upload_chunk(UploadChunk& chunk) noexcept {
 }
 
 bool TextureBackend::supports_bc1() {
+    return vk::Context::get().bc_textures();
+}
+
+bool TextureBackend::supports_bc7() {
     return vk::Context::get().bc_textures();
 }
 

@@ -98,8 +98,9 @@ public:
                                            const Levels* fill = nullptr) const;
     void adopt_texture(const MadeTexture& made) noexcept;
     [[nodiscard]] static bool direct_written(const d3d11::Texture*) noexcept { return false; }
-    // Feature level 11_0 samples BC1 always and ASTC never: a store of ASTC blocks (a phone's) has its texels widened.
+    // Feature level 11_0 samples BC1 and BC7 always and ASTC never: a store of ASTC blocks (a phone's) has its texels widened.
     [[nodiscard]] static bool supports_bc1() noexcept { return true; }
+    [[nodiscard]] static bool supports_bc7() noexcept { return true; }
     [[nodiscard]] static bool supports_astc4x4() noexcept { return false; }
     [[nodiscard]] static bool supports_rgb565() noexcept { return false; }
     [[nodiscard]] static bool poolable(d3d11::Texture* texture, std::uint32_t& width, std::uint32_t& height,

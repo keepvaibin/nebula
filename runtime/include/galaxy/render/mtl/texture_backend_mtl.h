@@ -123,6 +123,7 @@ public:
     [[nodiscard]] bool host_writes() const noexcept { return false; }
     [[nodiscard]] static bool direct_written(const mtl::Texture*) noexcept { return false; }
     [[nodiscard]] static bool supports_bc1();
+    [[nodiscard]] static bool supports_bc7();
     [[nodiscard]] static bool supports_astc4x4();
     // Every Metal GPU samples BC1 (a Mac's AMD or Intel) or ASTC (Apple's): never needed.
     [[nodiscard]] static bool supports_rgb565() noexcept { return false; }

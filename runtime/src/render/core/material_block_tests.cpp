@@ -12,6 +12,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <vector>
 
 namespace {
@@ -496,7 +499,37 @@ void fog_range_as_the_game() {
 
 }  // namespace
 
+// Enhanced and Ray Traced sample the cook's made levels; Original keeps to the first (the console's draws). The walker builds
+// every sampler through keeps_first_level, and a sampler table built in one look is stale in the other.
+void made_levels_follow_the_look() {
+    check(keeps_first_level(true, false), "Original: a record with made levels keeps to its first level");
+    check(!keeps_first_level(true, true), "Enhanced and Ray Traced sample the made levels (trilinear, anisotropic)");
+    check(!keeps_first_level(false, false) && !keeps_first_level(false, true), "levels the game authored are sampled in every look");
+    check(sampler_generation_in(7u, true) != sampler_generation_in(7u, false), "a look change makes the sampler tables stale");
+    check(sampler_generation_in(7u, true) != sampler_generation_in(8u, true), "a generation change too");
+#ifdef GALAXY_DRAW_WALKER_CPP
+    std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    check(!text.empty(), "draw_walker.cpp is read");
+    std::size_t sites = 0, at = 0;
+    while ((at = text.find("keeps_first_level(handle.generated_mips, native_look)", at)) != std::string::npos) {
+        ++sites;
+        ++at;
+    }
+    check(sites == 2u, "both sampler builders ask keeps_first_level with the look");
+    check(text.find("if (handle.generated_mips) {") == std::string::npos, "no sampler keeps to the first level for every look");
+    std::size_t looks = 0;
+    at = 0;
+    while ((at = text.find("sampler_generation_in(renderer_.sampler_generation(), native_look)", at)) != std::string::npos) {
+        ++looks;
+        ++at;
+    }
+    check(looks == 2u, "both caches key their samplers by the look");
+#endif
+}
+
 int main() {
+    made_levels_follow_the_look();
     block_equals_fill_and_edits();
     mix_equals_todays();
     versions_and_forgetting();

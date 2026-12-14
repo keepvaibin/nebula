@@ -11,10 +11,14 @@
 #include <array>
 #include <cstdint>
 
+// bcdec's declarations; its decoders are compiled once, in texture_pack_codecs.cpp.
+#include "../../../../third_party/bcdec/bcdec.h"
+
 namespace galaxy::render::texture_blocks {
 
 inline constexpr std::uint32_t kBc1Bytes = 8u;
 inline constexpr std::uint32_t kAstcBytes = 16u;
+inline constexpr std::uint32_t kBc7Bytes = 16u;
 
 using Texel = std::array<std::uint8_t, 4>;  // r, g, b, a
 
@@ -180,6 +184,16 @@ inline bool astc_texels(const std::uint8_t* block, Texel* out) {
         out[i] = Texel{astc_mix(e[0], e[1], w), astc_mix(e[2], e[3], w), astc_mix(e[4], e[5], w), 0xFFu};
     }
     return true;
+}
+
+// A BC7 block's texels (row by row) as a GPU decodes them: bcdec's decoder, Direct3D 11's arithmetic, every mode (the cook's
+// own decoder, block_forms.rs bc7_texels, is held to bcdec's texels).
+inline void bc7_texels(const std::uint8_t* block, Texel (&out)[16]) {
+    std::uint8_t rgba[64];
+    bcdec_bc7(block, rgba, 16);
+    for (std::uint32_t i = 0; i < 16u; ++i) {
+        out[i] = Texel{rgba[i * 4u], rgba[i * 4u + 1u], rgba[i * 4u + 2u], rgba[i * 4u + 3u]};
+    }
 }
 
 }  // namespace galaxy::render::texture_blocks

@@ -266,10 +266,11 @@ fn bc1_blocks_as_astc() {
     }
 }
 
-/// The device's form: ASTC on phones and tablets, BC1 elsewhere.
+/// The device's form: ASTC on phones and tablets, BC7 elsewhere (a computer's GPU samples BC7: Direct3D 11's level and
+/// later, Vulkan's textureCompressionBC, Apple silicon's Macs).
 #[test]
 fn the_device_names_the_form() {
     let phone = cfg!(any(target_os = "android", target_os = "ios"));
-    assert_eq!(device_form(), if phone { BlockForm::Astc } else { BlockForm::Bc1 });
+    assert_eq!(device_form(), if phone { BlockForm::Astc } else { BlockForm::Bc7 });
 }
 

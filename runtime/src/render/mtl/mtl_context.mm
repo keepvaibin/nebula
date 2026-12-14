@@ -53,6 +53,7 @@ static_assert(static_cast<std::uint32_t>(Format::Stencil8) == MTLPixelFormatSten
 static_assert(static_cast<std::uint32_t>(Format::Astc4x4) == MTLPixelFormatASTC_4x4_LDR);
 #if TARGET_OS_OSX
 static_assert(static_cast<std::uint32_t>(Format::Bc1) == MTLPixelFormatBC1_RGBA);
+static_assert(static_cast<std::uint32_t>(Format::Bc7) == MTLPixelFormatBC7_RGBAUnorm);
 #endif
 static_assert(std::uint32_t{kUseSample} == std::uint32_t{MTLTextureUsageShaderRead} &&
               std::uint32_t{kUseWrite} == std::uint32_t{MTLTextureUsageShaderWrite} &&

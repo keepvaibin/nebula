@@ -31,6 +31,7 @@ mtl::Format format_of(TexelFormat format) noexcept {
            : format == TexelFormat::R16 ? mtl::Format::R16
            : format == TexelFormat::Bc1 ? mtl::Format::Bc1
            : format == TexelFormat::Astc4x4 ? mtl::Format::Astc4x4
+           : format == TexelFormat::Bc7 ? mtl::Format::Bc7
                                         : mtl::Format::Rgba8;
 }
 
@@ -289,6 +290,11 @@ bool TextureBackend::supports_bc1() {
     return mtl::Context::get().caps().bc_textures;
 }
 
+// BC7 comes with BC1 on a Mac (MTLDevice supportsBCTextureCompression: every Mac GPU, Apple silicon's included).
+bool TextureBackend::supports_bc7() {
+    return mtl::Context::get().caps().bc_textures;
+}
+
 bool TextureBackend::supports_astc4x4() {
     return mtl::Context::get().caps().apple_gpu;
 }
@@ -410,7 +416,8 @@ void TextureBackend::record_upload(mtl::Texture* texture, bool, const UploadChun
     id<MTLBlitCommandEncoder> const blit = (__bridge id<MTLBlitCommandEncoder>)upload_list_;
     id<MTLBuffer> const source = (__bridge id<MTLBuffer>)staging.resource->buffer;
     id<MTLTexture> const target = (__bridge id<MTLTexture>)texture->texture;
-    const bool blocks = texture->format == mtl::Format::Bc1 || texture->format == mtl::Format::Astc4x4;
+    const bool blocks =
+        texture->format == mtl::Format::Bc1 || texture->format == mtl::Format::Astc4x4 || texture->format == mtl::Format::Bc7;
     for (unsigned level = 0; level < levels; ++level) {
         const std::uint32_t level_width = std::max<std::uint32_t>(1u, width >> level);
         const std::uint32_t level_height = std::max<std::uint32_t>(1u, height >> level);

@@ -44,6 +44,7 @@ enum class Format : std::uint32_t {
     R32u = 53u,
     Rg32u = 103u,    // the visibility buffer's word (galaxy/render/rt/vis_buffer.h)
     Bc1 = 130u,
+    Bc7 = 152u,      // macOS: Apple silicon and the Macs' AMD and Intel GPUs
     Astc4x4 = 204u,  // LDR; every Apple GPU family
     Depth32fStencil8 = 260u,
     Depth32f = 252u,

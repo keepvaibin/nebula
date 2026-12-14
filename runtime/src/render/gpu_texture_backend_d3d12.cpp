@@ -312,6 +312,7 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
                           : format == TexelFormat::Rg8 ? DXGI_FORMAT_R8G8_UNORM
                           : format == TexelFormat::R16 ? DXGI_FORMAT_R16_UNORM
                           : format == TexelFormat::Bc1 ? DXGI_FORMAT_BC1_UNORM
+                          : format == TexelFormat::Bc7 ? DXGI_FORMAT_BC7_UNORM
                                                        : DXGI_FORMAT_R8G8B8A8_UNORM;
     rd.SampleDesc.Count = 1;
     rd.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN;

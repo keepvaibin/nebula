@@ -90,6 +90,7 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
                                                          TexelFormat format, bool, const Levels* fill) const {
     // One and two channels as they are staged, read as rrrr and rrrg through the view's form (write_view).
     const DXGI_FORMAT dxgi = format == TexelFormat::Bc1   ? DXGI_FORMAT_BC1_UNORM
+                             : format == TexelFormat::Bc7 ? DXGI_FORMAT_BC7_UNORM
                              : format == TexelFormat::R8  ? DXGI_FORMAT_R8_UNORM
                              : format == TexelFormat::Rg8 ? DXGI_FORMAT_R8G8_UNORM
                              : format == TexelFormat::R16 ? DXGI_FORMAT_R16_UNORM
