@@ -23,6 +23,7 @@
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
+#include "galaxy/render/detail_governor.h"
 #include "galaxy/render/present_clock.h"
 #include <nebula_cooked_texture.h>
 #include <nebula_game_api.h>
@@ -4554,6 +4555,16 @@ uint32_t svc_option(void*, uint32_t what) {
             return 0u;
         }
         return static_cast<uint32_t>(galaxy::get_runtime_settings().show_fps);
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_DISTANCE_MODELS:
+        // An actor's distance model only at the far scenery governor's last level on Auto (detail_governor.h).
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::detail_allows_distance_models(galaxy::render::get_render_config().far_scenery_governor,
+                                                             galaxy::render::g_detail_eased.load(std::memory_order_relaxed))
+                   ? 1u
+                   : 0u;
 #else
         return 0u;
 #endif

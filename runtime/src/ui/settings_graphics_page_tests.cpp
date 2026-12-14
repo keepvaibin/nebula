@@ -7,6 +7,9 @@
 #error The shared graphics page must not include Windows.h
 #endif
 
+// The renderers' governor (far_scenery_rows), after the check: it reads the clock, which may bring Windows.h.
+#include "galaxy/render/dynamic_resolution.h"
+
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -402,6 +405,43 @@ void folder_rows() {
 }
 }  // namespace
 
+// The far scenery governor's row (RenderConfig::far_scenery_governor): Auto by default on every renderer, one step to Off,
+// and Off holds the detail the renderers draw at level 0 whatever the GPU's time.
+void far_scenery_rows() {
+    Host host;
+    RenderConfig config{};
+    check(config.far_scenery_governor, "far scenery: Auto is the default");
+    check(value_of(host, config, "FAR SCENERY GOVERNOR") == "AUTO", "far scenery: the row says Auto");
+    step(host, config, "FAR SCENERY GOVERNOR", 1);
+    check(!config.far_scenery_governor && value_of(host, config, "FAR SCENERY GOVERNOR") == "OFF", "far scenery: one step to Off");
+    step(host, config, "FAR SCENERY GOVERNOR", -1);
+    check(config.far_scenery_governor, "far scenery: and back to Auto");
+    host.can = nvidia_pc();
+    check(has(graphics_page(config, host), "FAR SCENERY GOVERNOR"), "far scenery: on every graphics card");
+    {
+        // Both walk the levels down (--diagnostics detail-steps) to a thinned level, then the walk ends: Auto keeps the
+        // level it stands at (the GPU's time moves it, after its settling time), Off goes back to level 0 at once, every
+        // far object drawn whatever the GPU's time.
+        DynamicResolution off, on;
+        check(on.detail_auto() && off.detail_auto(), "far scenery: Auto is the default");
+        off.set_detail_walk(true, false);
+        on.set_detail_walk(true, false);
+        for (unsigned frame = 0u; frame < ::galaxy::kResolutionStepsPictures * 2u + 1u; ++frame) {
+            (void)off.update(false, FrameMap(1920u, 1080u), 8u, 40.0, 16.6);
+            (void)on.update(false, FrameMap(1920u, 1080u), 8u, 40.0, 16.6);
+        }
+        check(off.detail_level() >= 2u && on.detail_level() == off.detail_level(), "far scenery: the walk thins both");
+        off.set_detail_walk(false, false);
+        on.set_detail_walk(false, false);
+        off.set_detail_auto(false);
+        (void)off.update(false, FrameMap(1920u, 1080u), 8u, 40.0, 16.6);
+        (void)on.update(false, FrameMap(1920u, 1080u), 8u, 40.0, 16.6);
+        check(off.detail_level() == 0u && off.detail_eased() == 0.0f && !off.detail_auto(),
+              "far scenery: Off holds every far object whatever the GPU's time");
+        check(on.detail_level() >= 2u, "far scenery: Auto keeps the level the GPU's time set");
+    }
+}
+
 int main() {
     try {
         look_rows();
@@ -410,6 +450,7 @@ int main() {
         anti_aliasing_rows();
         frame_rows();
         folder_rows();
+        far_scenery_rows();
         std::cout << "graphics page: passed\n";
         return 0;
     } catch (const std::exception& error) {

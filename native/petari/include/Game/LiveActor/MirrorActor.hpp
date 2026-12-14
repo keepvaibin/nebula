@@ -12,6 +12,8 @@ public:
     virtual void calcViewAndEntry() override;
 
     bool isHostInTheOtherSideOfMirror() const;
+    // The host's image in the mirror is in the draw volume (culled by the mirror's view, not the main camera's).
+    bool isSeenInMirror() const;
     Vec3f getHostCenterPos() const;
 
     LiveActor* mHost;

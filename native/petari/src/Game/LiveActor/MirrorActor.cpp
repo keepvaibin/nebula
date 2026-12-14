@@ -1,5 +1,7 @@
 #include "Game/LiveActor/MirrorActor.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/MirrorCamera.hpp"
+#include <nebula_view_policy.h>
 #include "Game/LiveActor/ModelManager.hpp"
 #include "Game/NameObj/NameObjExecuteHolder.hpp"
 #include "Game/Util/CameraUtil.hpp"
@@ -31,8 +33,24 @@ void MirrorActor::init(const TableIter& /*rIter*/) {
     makeActorAppeared();
 }
 
+// The reflection is judged by what the mirror shows, never by the main camera's view of its host: the host's image
+// (mirrored through the mirror's plane) in the draw volume. A host behind the camera, or past the screen's side, still
+// shows in the ice when its image is in view; one clipped from running is held still there as it is in the scene.
+bool MirrorActor::isSeenInMirror() const {
+    if (!MR::isExistMirrorCamera()) {
+        return !MR::isClipped(mHost);
+    }
+    const MirrorCamera* pCamera = MR::getMirrorCamera();
+    const Vec3f center = getHostCenterPos();
+    const float point[3] = {center.x, center.y, center.z};
+    const float normal[3] = {pCamera->mMirrorNormal.x, pCamera->mMirrorNormal.y, pCamera->mMirrorNormal.z};
+    float image[3];
+    nebula_view::mirrorPoint(point, normal, -pCamera->mMirrorNormal.dot(pCamera->mMirrorPos), image);
+    return !MR::getClippingJudge()->isJudgedToClipDraw(Vec3f(image[0], image[1], image[2]), mRadius);
+}
+
 void MirrorActor::movement() {
-    if (MR::isDead(this) || MR::isDead(mHost) || MR::isClipped(mHost) || MR::isHiddenModel(mHost) || isHostInTheOtherSideOfMirror()) {
+    if (MR::isDead(this) || MR::isDead(mHost) || !isSeenInMirror() || MR::isHiddenModel(mHost) || isHostInTheOtherSideOfMirror()) {
         if (!mIsDisconnected) {
             mIsDisconnected = true;
 

@@ -60,6 +60,10 @@ public:
         detail_walk_ = walk;
         detail_held_ = held && !walk;
     }
+    // The far scenery governor (RenderConfig::far_scenery_governor): off holds the detail at level 0, every far object
+    // drawn whatever the GPU's time; the resolution alone answers to the budget.
+    void set_detail_auto(bool on) noexcept { detail_auto_ = on; }
+    [[nodiscard]] bool detail_auto() const noexcept { return detail_auto_; }
     // The step's rectangle of the extent (the extent while off).
     [[nodiscard]] FrameMap rectangle() const noexcept {
         if (!on_) {
@@ -121,7 +125,7 @@ private:
         // While the tracer runs the raster keeps its curved surfaces refined (detail_deepest_level): the structures hold
         // them whole, and the two must be one surface.
         detail_.set_deepest(detail_deepest_level(rt::rt_active()));
-        if (detail_held_) {
+        if (detail_held_ || (!detail_auto_ && !detail_walk_)) {
             detail_.set_level(0u);
             eased_ = 0.0f;
             return;
@@ -147,6 +151,7 @@ private:
     std::uint64_t walked_ = 0u;  // scene pictures since the walk began
     bool detail_walk_ = false;
     bool detail_held_ = false;
+    bool detail_auto_ = true;
     std::uint64_t detail_walked_ = 0u;
     float eased_ = 0.0f;  // the level as the walk draws it: towards detail_.level() at one level each kDetailFadeMs
     std::int64_t last_qpc_ = 0;

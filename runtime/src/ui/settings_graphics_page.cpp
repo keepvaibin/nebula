@@ -183,6 +183,9 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         [](RenderConfig& draft, int) { draft.dynamic_resolution = !draft.dynamic_resolution; },
                         "LOWERS THE RESOLUTION WHEN THE GRAPHICS CARD FALLS BEHIND AND RAISES IT AGAIN WHEN IT HAS ROOM"});
     }
+    rows.push_back({"FAR SCENERY GOVERNOR", render.far_scenery_governor ? "AUTO" : "OFF",
+                    [](RenderConfig& draft, int) { draft.far_scenery_governor = !draft.far_scenery_governor; },
+                    "AUTO THINS OUT SMALL FAR SCENERY WHEN THE GRAPHICS CARD FALLS BEHIND. OFF ALWAYS DRAWS ALL OF IT AT FULL DETAIL"});
     std::snprintf(text, sizeof(text), "%u%%", std::min(render.sharpness, 100u));
     rows.push_back({"SHARPENING", text,
                     [&host](RenderConfig& draft, int delta) {

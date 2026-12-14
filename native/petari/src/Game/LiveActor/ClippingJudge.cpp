@@ -4,15 +4,17 @@
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/LumaCore.hpp"
+#include <nebula_view_policy.h>
 
 namespace {
     // Level 0's entry is unused: it ends at the camera's far Z.
     const f32 sFarClipDistance[ClippingJudge::cFarClipLevelNum] = {
         0.0f, 60000.0f, 50000.0f, 40000.0f, 30000.0f, 20000.0f, 10000.0f, 5000.0f,
     };
-    // Objects closer than this in front of the camera are not drawn or run; the second while in first-person view.
-    const f32 cNearClip = 500.0f;
-    const f32 cNearClipSubjective = 100.0f;
+    // Objects closer than this in front of the camera do not run (the console's); the second while in first-person view.
+    // Whether they are drawn is the draw volume's, by the camera's own near plane (nebula_view_policy.h).
+    const f32 cNearClip = nebula_view::cRunNearClip;
+    const f32 cNearClipSubjective = nebula_view::cRunNearClipSubjective;
 
     // A view's volumes per far level from the camera's matrix and the near rectangle's half `width` and `height` at
     // `nearClip`: every level shares the four side planes and the near plane; only the far plane differs.
@@ -56,7 +58,8 @@ namespace {
     }
 };  // namespace
 
-ClippingJudge::ClippingJudge(const char* pName) : NameObj(pName), mFrustums(), mRunAll(false), mStep(0) {
+ClippingJudge::ClippingJudge(const char* pName)
+    : NameObj(pName), mFrustums(), mDrawFrustum(), mDrawNearClip(1.0f), mRunAll(false), mStep(0) {
     lumacore::setClass(this, lumacore::kClassId< ClippingJudge >);
     // Once a scene: the switch holds for the scene's length.
     mRunAll = NebulaHost::option(NEBULA_OPTION_RUN_ALL) != 0;
@@ -79,6 +82,10 @@ bool ClippingJudge::isJudgedUnseen(const Vec3f& rPos, f32 radius, s32 farClipLev
     return !mFrustums[farClipLevel].mayIntersectBall3(rPos, radius);
 }
 
+bool ClippingJudge::isJudgedToClipDraw(const Vec3f& rPos, f32 radius) const {
+    return !mDrawFrustum.mayIntersectBall3(rPos, radius);
+}
+
 // The run volumes: the camera's matrix and its own field of view with the reference volume's size, never the window's
 // aspect (the picture widens the view only below 4:3, which the reference's height holds).
 void ClippingJudge::calcViewingVolumes(f32 farZ) {
@@ -96,6 +103,11 @@ void ClippingJudge::calcViewingVolumes(f32 farZ) {
     f32 up = 0.0f;
     ReferenceVolume::tangents(MR::getFovy(), &across, &up);
     ::buildVolumes(mFrustums, cameraMtx, nearClip, nearClip * across, nearClip * up, farZ);
+    // The draw volume: the same sides and far Z, the camera's own near plane.
+    mDrawNearClip = nebula_view::drawNearClip(MR::getNearZ());
+    Hex3f drawLevels[cFarClipLevelNum];
+    ::buildVolumes(drawLevels, cameraMtx, mDrawNearClip, mDrawNearClip * across, mDrawNearClip * up, farZ);
+    mDrawFrustum = drawLevels[0];
 }
 
 namespace MR {

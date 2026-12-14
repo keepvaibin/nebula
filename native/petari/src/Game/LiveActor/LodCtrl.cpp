@@ -10,6 +10,8 @@
 #include "Game/Util/ModelUtil.hpp"
 #include <cstring>
 #include <nebula_game_api.h>
+#include <nebula_view_policy.h>
+#include "Game/System/NebulaHost.hpp"
 #include "Game/Util/StringUtil.hpp"
 
 namespace {
@@ -88,7 +90,10 @@ void LodCtrl::update() {
         if (mFarModel != nullptr && !MR::isDead(mFarModel)) {
             mFarModel->makeActorDead();
         }
-    } else if (mFarModel != nullptr && *mFar && !*mNear) {
+    } else if (mFarModel != nullptr &&
+               nebula_view::showsDistanceModel(NebulaHost::option(NEBULA_OPTION_DISTANCE_MODELS), *mFar, *mNear)) {
+        // The distance model only where the host allows it (the far scenery governor at the console's picture): on a
+        // computer with room every actor keeps its full model at every distance.
         if (!MR::isHiddenModel(mActor)) {
             MR::hideModelAndOnCalcAnim(mActor);
         }

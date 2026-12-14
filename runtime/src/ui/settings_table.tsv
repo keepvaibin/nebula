@@ -32,6 +32,7 @@ internal_height	config	render.internal_height	set	0|144|240|360|480|720|1080|144
 upscaler	config	render.chosen.upscaler	enum	auto|off|dlss|fsr3|xess|metalfx|sgsr2|fsr	off	Graphics	Upscaler	now	-	y	y	what the renderer and the device run; DLSS on NVIDIA RTX, MetalFX on Apple's systems, SGSR 2 with Vulkan and Metal and never ray traced	Upscaling
 sharpness	config	render.sharpness	int	0..100/10	0	Graphics	Sharpness	now	-	y	y	-	Sharpening (0-100)
 dynamic_resolution	config	render.dynamic_resolution	bool	0|1	0	Graphics	DynamicResolution	now	-	y	-	the renderer offers it (dynamic_resolution_offered), upscaling off; the render scale is its upper limit	Dynamic resolution
+far_scenery_governor	config	render.far_scenery_governor	bool	0|1	1	Graphics	FarSceneryGovernor	now	-	y	-	every renderer: Auto thins far scenery under the GPU's budget, Off draws all of it at full detail	Far scenery governor
 frame_generation	config	render.chosen.frame_generation	enum	off|dlss|fsr	0	Graphics	Interpolation	rebuild	-	y	y	dlss on NVIDIA RTX with DLSS, fsr with FSR 3 or XeSS on a display of 119 Hz or more	Interpolation
 max_fps	config	render.max_fps	float	0;1..;unlimited	60	Graphics	FrameRate	now	-	y	y	0 the display's rate, unlimited no cap (VSync off); without interpolation 30 or 60	Frame rate limit
 reflex	config	render.chosen.reflex	enum	off|on|boost	off	Graphics	Reflex	rebuild	-	y	-	NVIDIA, where the renderer offers it; on while DLSS frame generation runs	Reflex
