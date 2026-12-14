@@ -1001,6 +1001,10 @@ runtime/src/render/host_window_win32.cpp
     galaxy_test(galaxy_vk_driver_key_tests SOURCES runtime/src/render/vk/driver_key_tests.cpp
         runtime/src/render/vk/device_quirks_vk.cpp runtime/src/render/vk/vk_libraries.cpp
         LIBS nebula_vulkan_deps)
+    # The stage interface of the HLSL front end's modules (shader_compile_vk.h): a pixel stage keeps every varying it
+    # declares, so a pair that shares one Varyings has no output the pixel stage does not take (OutputNotConsumed).
+    galaxy_test(galaxy_vk_stage_interface_tests SOURCES runtime/src/render/vk/stage_interface_tests.cpp
+        runtime/src/render/vk/shader_compile_vk.cpp LIBS nebula_vulkan_deps nebula_shader_compiler)
 endif()
 
 # The Direct3D 11 backend (runtime/include/galaxy/render/d3d11/renderer_d3d11.h): NebulaD11, for the Windows

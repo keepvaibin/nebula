@@ -215,7 +215,7 @@ namespace Ui {
         if (!sAsked) {
             sAsked = true;
             const NebulaHostServices* const pHost = nebula_host();
-            u64 sizes[3] = {};
+            uint64_t sizes[3] = {};  // text_font's own type (nebula_game_api.h): u64 is another type where long is 64 bits
             const void* pParts[3] = {};
             for (u32 part = 0; part < 3; part++) {
                 pParts[part] = pHost->text_font(pHost->user, part, &sizes[part]);
