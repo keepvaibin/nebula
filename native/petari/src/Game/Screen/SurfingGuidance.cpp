@@ -33,7 +33,8 @@ void SurfingGuidance::init(const TableIter& /*rIter*/) {
 }
 
 void SurfingGuidance::activate() {
-    // Pictures of the remote (tilting it) only with one in hand; the tutorial runs on without them.
+    // Pictures of the remote being tilted where they teach what the player does (A3.4): a remote in hand, or a controller
+    // or phone whose own tilt steers (the host's NebulaButtonIcons::wii_remote); the tutorial runs on without them.
     if (!NebulaIcons::wiiRemoteInUse()) {
         return;
     }

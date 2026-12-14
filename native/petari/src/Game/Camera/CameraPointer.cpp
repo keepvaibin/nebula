@@ -2,6 +2,7 @@
 #include "Game/Camera/CameraParamChunk.hpp"
 #include "Game/Camera/CameraLocalUtil.hpp"
 #include "Game/Camera/CameraTargetObj.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
@@ -124,7 +125,8 @@ CameraTargetObj* CameraPointer::calc() {
 
     Pos3f panYMtx;
     panYMtx.identity();
-    panYMtx.makeRotate(Vec3f(1.0f, 0.0f, 0.0f), mBlendPointPos.y * mAngleYRange);
+    // The view's pitch held within NebulaCameraFrame::cLookPitch (A1.6): past the pole the view's up flipped.
+    panYMtx.makeRotate(Vec3f(1.0f, 0.0f, 0.0f), NebulaCameraFrame::pointerPanPitch(mBlendPointPos.y, mAngleYRange, mAngleX));
 
     Pos3f panXMtx;
     panXMtx.identity();

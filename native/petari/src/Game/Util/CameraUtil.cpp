@@ -1,5 +1,7 @@
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/Camera/CameraAnim.hpp"
 #include "Game/Camera/CameraCalc.hpp"
 #include "Game/Camera/CameraContext.hpp"
@@ -129,7 +131,26 @@ namespace MR {
     Frame::View cameraView() {
         const CameraContext* pContext = ::getCameraContext();
         Frame::View view = Frame::view();
-        view.perspective(pContext->mProjection, pContext->getNearZ(), pContext->getFarZ(), pContext->getRenderFovy());
+        // A1.6: on a picture wider than 16:9 the near plane is pulled in to stay inside the camera's wall ball
+        // (NebulaCameraFrame::pictureNear); only its depth rows change (makePerspective's), the shake's offset kept.
+        const f32 nearZ = pContext->getNearZ();
+        const f32 farZ = pContext->getFarZ();
+        f32 across = 0.0f;
+        f32 up = 0.0f;
+        f32 ballAcross = 0.0f;
+        f32 ballUp = 0.0f;
+        ReferenceVolume::pictureTangents(pContext->mFovy, pContext->getAspect(), &across, &up);
+        ReferenceVolume::pictureTangents(pContext->mFovy, ReferenceVolume::cWallBallAspect, &ballAcross, &ballUp);
+        const f32 pictureNearZ = NebulaCameraFrame::pictureNear(nearZ, across, up, ballAcross, ballUp);
+        if (pictureNearZ < nearZ && farZ > pictureNearZ) {
+            Proj3f picture = pContext->mProjection;
+            const f32 scale = 1.0f / (farZ - pictureNearZ);
+            picture.mMtx[2][2] = -pictureNearZ * scale;
+            picture.mMtx[2][3] = -(farZ * pictureNearZ) * scale;
+            view.perspective(picture, pictureNearZ, farZ, pContext->getRenderFovy());
+            return view;
+        }
+        view.perspective(pContext->mProjection, nearZ, farZ, pContext->getRenderFovy());
         return view;
     }
 

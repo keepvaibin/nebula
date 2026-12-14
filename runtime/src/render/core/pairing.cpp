@@ -346,15 +346,32 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
             }
             static const CameraMotion kNoCamera{};
             const CameraMotion& motion = camera != NEBULA_NONE32 ? now.camera_motion[camera] : kNoCamera;
+            const auto eye_first = static_cast<std::uint32_t>(now.eye_motions.size());
+            bool snapped = false, flipped = false;
             for (std::uint32_t j = 0; j < block.joint_count; ++j) {
                 const Affine34 bb = affine_of(block.joints + 3u * j);
                 const Affine34 a = other != nullptr ? affine_of(other->joints + 3u * j) : bb;
                 EyeMotion eye;
                 eye_motion(other != nullptr ? &a : nullptr, bb, motion, camera == NEBULA_NONE32, eye);
-                teleports += eye.snapped ? 1u : 0u;
-                flips += eye.flipped ? 1u : 0u;
+                snapped = snapped || eye.snapped;
+                flipped = flipped || eye.flipped;
                 now.joint_motion.push_back(static_cast<std::uint32_t>(now.eye_motions.size()));
                 now.eye_motions.push_back(eye);
+            }
+            // One verdict for the skeleton (A1.5): a joint that alone reads as a teleport (or a flip) is read so for every
+            // joint of its block, or a fast spin or a Fluff ride tears a limb from the body that carries it.
+            for (std::uint32_t k = eye_first; k < now.eye_motions.size(); ++k) {
+                EyeMotion& eye = now.eye_motions[k];
+                if (snapped && !eye.snapped && !eye.still) {
+                    affine_motion(eye.world.b, eye.world.b, eye.world);
+                    eye.still = true;
+                    eye.snapped = true;
+                } else if (!snapped && flipped && !eye.flipped && !eye.still) {
+                    take_rotation_of_b(eye.world);
+                    eye.flipped = true;
+                }
+                teleports += eye.snapped ? 1u : 0u;
+                flips += eye.flipped ? 1u : 0u;
             }
             now.motion_first[b] = first;
             continue;
@@ -363,8 +380,13 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
         if (other == nullptr || (now.camera_motion[block.camera].known && now.camera_motion[block.camera].cut)) {
             continue;
         }
-        bool any = false;
-        for (std::uint32_t j = 0; j < block.joint_count; ++j) {
+        // Each changed joint's motion and verdict, then one verdict for the skeleton (A1.5): a teleport of any joint (a
+        // respawn, a reused slot, a warp) shows every joint at b, and a flip of any (a turn past 150 degrees in a step)
+        // gives every moving joint b's rotation. Read joint by joint, a fast spin or a Fluff ride that carries one limb
+        // past a limit snaps that limb while its parent and children still move: the skeleton tears for a picture.
+        const auto motions_first = static_cast<std::uint32_t>(now.motions.size());
+        bool teleported = false, flipped = false;
+        for (std::uint32_t j = 0; j < block.joint_count && !teleported; ++j) {
             const float (*jb)[4] = block.joints + 3u * j;
             const float (*ja)[4] = other->joints + 3u * j;
             if (std::memcmp(ja, jb, 12u * sizeof(float)) == 0) {
@@ -380,24 +402,24 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
             const float y = v[1][0] * jb[0][3] + v[1][1] * jb[1][3] + v[1][2] * jb[2][3] + v[1][3];
             const float z = v[2][0] * jb[0][3] + v[2][1] * jb[1][3] + v[2][2] * jb[2][3] + v[2][3];
             const Plausibility plausible = plausibility(motion, std::sqrt(x * x + y * y + z * z));
-            if (plausible == Plausibility::teleport) {
-                ++teleports;
-                now.joint_motion.push_back(NEBULA_NONE32);
-                continue;
-            }
-            if (plausible == Plausibility::flip) {
-                ++flips;
-                take_rotation_of_b(motion);
-            }
+            teleported = plausible == Plausibility::teleport;
+            flipped = flipped || plausible == Plausibility::flip;
             now.joint_motion.push_back(static_cast<std::uint32_t>(now.motions.size()));
             now.motions.push_back(motion);
-            any = true;
         }
-        if (any) {
-            now.motion_first[b] = first;
-        } else {
+        const auto moving = static_cast<std::uint32_t>(now.motions.size()) - motions_first;
+        if (teleported || moving == 0u) {
+            // The whole skeleton shows b: no joint of the block moves.
+            teleports += teleported ? moving : 0u;
+            now.motions.resize(motions_first);
             now.joint_motion.resize(first);
+            continue;
         }
+        if (flipped) {
+            for (std::uint32_t k = motions_first; k < now.motions.size(); ++k) take_rotation_of_b(now.motions[k]);
+            flips += moving;
+        }
+        now.motion_first[b] = first;
     }
 }
 

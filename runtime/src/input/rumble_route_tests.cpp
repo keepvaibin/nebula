@@ -24,7 +24,27 @@ int main() {
         if (rumble_targets_hid_device({kind,0,ControlScheme::SwitchPro},{ControlScheme::SwitchPro,0})) ++failures;
         ++cases;
     }
+    // Two players (co-star): each controller runs at its own player's level; a controller nobody names is off.
+    const auto check = [&](bool ok, const char* what) {
+        ++cases;
+        if (!ok) {
+            ++failures;
+            std::cout << "FAIL: " << what << "\n";
+        }
+    };
+    const PlayerMotor one{{RumbleTarget::Kind::XInput, 0}, 200, 50};
+    const PlayerMotor two{{RumbleTarget::Kind::Hid, 1, ControlScheme::PlayStation}, 90, 80};
+    const std::array players{one, two};
+    check(xinput_slot_run(players, 0) == MotorRun{200, 50}, "player 1's XInput pad runs at player 1's level");
+    check(xinput_slot_run(players, 1) == MotorRun{}, "another XInput slot stays off");
+    check(hid_device_run(players, {ControlScheme::PlayStation, 1}) == MotorRun{90, 80},
+          "player 2's DualSense runs at player 2's level and strength");
+    check(hid_device_run(players, {ControlScheme::PlayStation, 0}) == MotorRun{}, "a HID pad nobody plays stays off");
+    const std::array both{PlayerMotor{{RumbleTarget::Kind::XInput, 2}, 40, 100}, PlayerMotor{{RumbleTarget::Kind::XInput, 2}, 120, 30}};
+    check(xinput_slot_run(both, 2) == MotorRun{120, 30}, "two players on one pad: the stronger level");
+    const std::array silent{PlayerMotor{{RumbleTarget::Kind::XInput, 3}, 255, 0}};
+    check(xinput_slot_run(silent, 3) == MotorRun{}, "vibration off (strength 0) runs nothing");
     std::cout << "Native rumble family/slot matrix cases=" << cases << " mismatches=" << failures
-              << "; non-HID targets checked\n";
+              << "; non-HID targets and two players checked\n";
     return failures ? 1 : 0;
 }

@@ -10,6 +10,8 @@
 #include "galaxy/native_input.h"
 #include "galaxy/input/co_star.h"
 #include "galaxy/input/controls_engine.h"
+#include "galaxy/input/device_presence.h"
+#include "galaxy/input/input_sample_hook.h"
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/raw_mouse_win32.h"
 #include "galaxy/input/key_positions.h"
@@ -17,6 +19,7 @@
 #include "galaxy/input/keyboard_state.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/pointer_control.h"
+#include "galaxy/input/rumble_route.h"
 #include "galaxy/rumble.h"
 #include "galaxy/tilt.h"
 #include "galaxy/display_aspect.h"
@@ -257,20 +260,20 @@ input::ButtonIconSpec button_icons(bool menu) noexcept {
     using input::ButtonIconStyle;
     using input::ControlScheme;
     // The game's thread asks each frame.
-    // The pads attached: once a second and when the last input's device changes (the presence thread's lists).
+    // The pads attached: at once when a controller comes or goes or the last input's device changes, else once a second
+    // (galaxy/input/device_presence.h; the presence thread's and the worker's lists).
+    static input::PresenceWatch s_presence;
     static std::array<ControlScheme, input::kMaxControllers> s_attached{};
     static std::array<std::uint32_t, input::kMaxControllers> s_attached_slot{};
     static std::array<input::ButtonIconModel, input::kMaxControllers> s_attached_icons{};
     static std::size_t s_attached_count = 0u;
-    static std::uint64_t s_attached_checked_ms = 0u;
     static std::optional<input::DeviceKey> s_device;
     static std::optional<ControlScheme> s_pad;
     static std::uint32_t s_pad_slot = 0u;
     const std::optional<input::DeviceKey> device = last_input_device();
     const std::uint64_t now_ms = GetTickCount64();
-    if (device != s_device || now_ms - s_attached_checked_ms >= 1000u) {
+    if (input::presence_stale(s_presence, input::controllers_generation(), device != s_device, now_ms)) {
         s_device = device;
-        s_attached_checked_ms = now_ms;
         std::array<input::ControllerInfo, input::kMaxControllers> attached{};
         s_attached_count = connected_controllers(attached);
         for (std::size_t i = 0; i < s_attached_count; ++i) {
@@ -1143,11 +1146,20 @@ galaxy::input::PlayerInput build_live_input(
         if (live_pads[i].sample.connected) newest = i;
     }
     update_co_star(live_pads, newest, controls.config);
-    // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page.
+    // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page. A gyro counts at a
+    // hand's turn (gyro_takes_icons: 1 rad/s), not a resting pad's drift; its motion is summed since the last read.
+    static std::uint64_t last_icon_read_us = 0u;
+    const std::uint64_t icon_read_us = controller_hid_now_us();
+    const float icon_seconds = last_icon_read_us != 0u && icon_read_us > last_icon_read_us
+                                   ? std::clamp(static_cast<float>(icon_read_us - last_icon_read_us) * 1e-6f, 0.001f, 0.1f)
+                                   : 1.0f / 60.0f;
+    last_icon_read_us = icon_read_us;
+    const auto content_aspect = static_cast<float>(galaxy::latched_content_aspect());
     for (const LivePad& pad : live_pads) {
         if (!pad.sample.connected) continue;
         if (pad_has_input(pad.sample) || pad.shake_remote || pad.shake_nunchuk ||
-            std::fabs(pad.gyro_x) + std::fabs(pad.gyro_y) > 0.003f ||
+            gyro_takes_icons(pad.gyro_x, pad.gyro_y, controls.config.tune(pad.sample.scheme).gyro_sensitivity, content_aspect,
+                             icon_seconds) ||
             std::fabs(pad.touch_dx) + std::fabs(pad.touch_dy) > 0.0005f) {
             g_last_input.store((static_cast<std::uint64_t>(pad.sample.scheme) << 32u) | pad.device_slot,
                                std::memory_order_relaxed);
@@ -1175,8 +1187,13 @@ galaxy::input::PlayerInput build_live_input(
     if (keyboard_levels.key(VK_MBUTTON)) keyboard_levels.mouse |= 1u << 2u;
     if (keyboard_levels.key(VK_XBUTTON1)) keyboard_levels.mouse |= 1u << 3u;
     if (keyboard_levels.key(VK_XBUTTON2)) keyboard_levels.mouse |= 1u << 4u;
+    // IN3: co-star mode with one controller and a mouse: the mouse is player 2's, out of player 1's controls.
+    const bool host_menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+    const bool mouse_for_co_star =
+        host_window_input_enabled && co_star_takes_mouse(live_pads, keyboard_or_mouse_attached(), host_menu);
+    if (mouse_for_co_star) keyboard_levels.mouse = 0u;
     const bool allow_absolute_pointer =
-        host_window_input_enabled && use_keyboard &&
+        host_window_input_enabled && use_keyboard && !mouse_for_co_star &&
         !galaxy::is_wii_remote_mode(input_mode);
 
     LiveControlsFrame frame{controls.config};
@@ -1191,11 +1208,13 @@ galaxy::input::PlayerInput build_live_input(
     frame.allow_absolute_pointer = allow_absolute_pointer;
     frame.drop_injected = drop_injected;
     frame.context = play_context;
-    frame.host_menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+    frame.host_menu = host_menu;
     frame.tilt_section = tilt_section;
     static LiveControlsEngine engine;
     WindowLiveControlsHost host(focused_window, window_focused);
     auto result = engine.sample(frame, host);
+    if (mouse_for_co_star) update_co_star_mouse(host.pointer(true, false));
+    g_gestures_by_motion.store(result.gestures_by_motion, std::memory_order_relaxed);
     hold_mouse_for_look(focused_window, result.mouse_look && window_focused);
     g_rumble_host = {};
     g_rumble_host.focused = result.rumble.focused;
@@ -1221,8 +1240,11 @@ galaxy::input::PlayerInput native_game_input(
         star_pointer_mode >= 0 && static_cast<std::uint32_t>(star_pointer_mode) < galaxy::input::kStarPointerModeCount
         ? galaxy::input::play_context_from_star_pointer_mode(static_cast<std::uint32_t>(star_pointer_mode))
         : galaxy::input::PlayContext::Play;
-    return build_live_input(current_frame, galaxy::get_runtime_input_mode_state(), context,
-                            galaxy::input::tilt::section_of(tilt_section));
+    galaxy::input::PlayerInput input = build_live_input(current_frame, galaxy::get_runtime_input_mode_state(), context,
+                                                        galaxy::input::tilt::section_of(tilt_section));
+    // The pads, the mouse and the motion sensors are read: the low latency vendor's input sample (A2.1).
+    galaxy::input::note_input_sampled();
+    return input;
 }
 
 void native_game_rumble(std::uint8_t strength, std::int32_t star_pointer_mode) noexcept {
@@ -1245,6 +1267,23 @@ void publish_rumble_for_mode(std::uint8_t strength, std::optional<std::uint32_t>
     const NativeSettingsVisibleProvider overlay = g_native_settings_visible.load(std::memory_order_acquire);
     request.paused = menu || (overlay != nullptr && overlay());
     publish_rumble_request(request);
+    // Player 2 (co-star) at the same moment, held by the same menus and focus, on its own controller and strength.
+    const CoStarRumble co_star = co_star_rumble();
+    RumbleRequest second{};
+    if (co_star.on) {
+        const auto [scheme, slot] = co_star.device;
+        if (scheme == galaxy::input::ControlScheme::Xbox && slot < XUSER_MAX_COUNT) {
+            second.target = {RumbleTarget::Kind::XInput, slot};
+        } else if (galaxy::input::scheme_uses_hid(scheme) && slot < kMaxHidPads) {
+            second.target = {RumbleTarget::Kind::Hid, slot, scheme};
+        }
+        second.motor_on = co_star.level != 0u;
+        second.level = galaxy::input::rumble::quantize_level(static_cast<float>(co_star.level) / 255.0f);
+        second.strength = co_star.strength;
+    }
+    second.focused = request.focused;
+    second.paused = request.paused;
+    publish_co_star_rumble_request(second);
 }
 
 }  // namespace

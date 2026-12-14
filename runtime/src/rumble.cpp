@@ -30,6 +30,11 @@ float level_fraction(std::uint8_t level) noexcept {
     return static_cast<float>(std::min(level, kLevelSteps)) / static_cast<float>(kLevelSteps);
 }
 
+// A2.2: the heavy (low-frequency) motor's share of a level at full strength. The Wii Remote's one motor is a light buzz,
+// which the light motor carries alone at the least strength; the stronger the player sets the rumble, the more of the
+// heavy motor's body joins it, up to half its speed (more drowns the buzz the game's rumble patterns are written for).
+constexpr float kXInputHeavyMax = 0.5f;
+
 }  // namespace
 
 std::uint8_t quantize_level(float level) noexcept {
@@ -132,7 +137,9 @@ std::size_t build_gamecube_rumble_report(std::uint8_t sequence, std::uint8_t lev
 XInputMotors xinput_motor_speeds(std::uint8_t level, std::uint8_t strength) noexcept {
     if (level == 0u || strength == 0u) return {};
     const float speed = level_fraction(level) * (kXInputSpeedMin + (1.0f - kXInputSpeedMin) * strength_fraction(strength));
-    return {0u, static_cast<std::uint16_t>(std::lround(65535.0f * std::clamp(speed, 0.0f, 1.0f)))};
+    const float heavy = level_fraction(level) * kXInputHeavyMax * strength_fraction(strength);
+    return {static_cast<std::uint16_t>(std::lround(65535.0f * std::clamp(heavy, 0.0f, 1.0f))),
+            static_cast<std::uint16_t>(std::lround(65535.0f * std::clamp(speed, 0.0f, 1.0f)))};
 }
 
 bool motor_should_run(const GateInputs& in) noexcept {

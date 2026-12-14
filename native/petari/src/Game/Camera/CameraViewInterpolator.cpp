@@ -1,4 +1,5 @@
 #include "Game/Camera/CameraViewInterpolator.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/Util/MotionSignal.hpp"
@@ -143,38 +144,23 @@ bool CameraViewInterpolator::calcCollision(const Pos3f& rMtx) {
 
     MR::normalize(&front);
 
-    Vec3f prevUp;
-    rMtx.getYDir(prevUp);
-    Vec3f up;
-    mTargetMtx.getYDir(up);
+    Vec3f targetFront;
+    mTargetMtx.getZDir(targetFront);
+    Vec3f targetUp;
+    mTargetMtx.getYDir(targetUp);
 
-    if (MR::abs(up.dot(front)) < 0.98f) {
-        Vec3f side = up.cross(front);
-        Vec3f newUp = front.cross(side);
-        if (!MR::isNearZero(newUp)) {
-            MR::normalize(&newUp);
-            mTargetMtx.setXDir(side);
-            mTargetMtx.setYDir(newUp);
-            mTargetMtx.setZDir(front);
-            mTargetMtx.setTrans(newPos);
-        } else {
-            mTargetMtx.setTrans(newPos);
-        }
-    } else if (MR::abs(prevUp.dot(front)) < 0.98f) {
-        Vec3f side = prevUp.cross(front);
-        Vec3f newUp = front.cross(side);
-        if (!MR::isNearZero(newUp)) {
-            MR::normalize(&newUp);
-            mTargetMtx.setXDir(side);
-            mTargetMtx.setYDir(newUp);
-            mTargetMtx.setZDir(front);
-            mTargetMtx.setTrans(newPos);
-        } else {
-            mTargetMtx.setTrans(newPos);
-        }
-    } else {
-        mTargetMtx.setTrans(newPos);
+    // The pushed camera's axes: the target's own frame carried by the push's turn, square and unit (A1.6). The console
+    // left `side` at the length of up x front (the sine between them), so the view matrix was no rotation and the
+    // renderer's slerp of the camera between steps refused it and lerped the matrix instead; and it switched between the
+    // target's and the previous frame's up at one cone edge (a roll flip).
+    Vec3f side;
+    Vec3f newUp;
+    if (NebulaCameraFrame::carriedAxes(&front.x, &targetFront.x, &targetUp.x, &side.x, &newUp.x)) {
+        mTargetMtx.setXDir(side);
+        mTargetMtx.setYDir(newUp);
+        mTargetMtx.setZDir(front);
     }
+    mTargetMtx.setTrans(newPos);
 
     return true;
 }

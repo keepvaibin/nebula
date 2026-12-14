@@ -7,6 +7,8 @@
 
 #include "galaxy/game_step.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/math/latency_policy.h"
+#include "galaxy/math/slot_phase.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <string>
 #include <vector>
 
 using namespace galaxy::render;
@@ -545,9 +548,10 @@ void check_ready_time_proofs() {
         std::printf("FAIL: G10.5 proof 1: %s: %lld, %lld wanted\n", what, got, wanted);
         ++failures;
     };
-    // (a) A ready time of 12 ms at 60 Hz: two refreshes (12 + 18.67 + the 1 ms guard). A burst of 30 ms in play, a lasting
-    // late spell, steps it up once to three; the clean spell after it, eight windows past the burst, takes it back to two in
-    // play (one step down, the second event); the wipe after holds two. The margin rule before G10.5 held three for good
+    // (a) A ready time of 12 ms at 60 Hz: two refreshes (12 + 18.67 + the 1 ms guard). Play starts at its depth before any
+    // need, one period (A2.1): its first windows, a lasting late spell, step it up once to two. A burst of 30 ms in play,
+    // another spell, steps it up once to three; the clean spell after it, eight windows past the burst, takes it back to
+    // two in play (one step down, the third event); the wipe after holds two. The margin rule before G10.5 held three for good
     // here: Android's margin is under a refresh (its loader takes whole refreshes off it), never the refresh and 2 ms the
     // rule stepped down at.
     {
@@ -556,14 +560,14 @@ void check_ready_time_proofs() {
         if (st.refreshes() != 2) fail("(a) after the boot's load, refreshes", st.refreshes(), 2);
         st.play(5 * s, 12'000'000, 0);
         st.play(5 * s, 30'000'000, 0);
-        if (st.refreshes() != 3 || st.steps != 1u) fail("(a) the burst in play: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
+        if (st.refreshes() != 3 || st.steps != 2u) fail("(a) the burst in play: refreshes (one step up)", st.refreshes() * 10 + st.steps, 32);
         st.play(10 * s, 12'000'000, 0);
-        if (st.refreshes() != 2 || st.steps != 2u) fail("(a) 10 s of play after the burst: refreshes (one step down)", st.refreshes() * 10 + st.steps, 22);
+        if (st.refreshes() != 2 || st.steps != 3u) fail("(a) 10 s of play after the burst: refreshes (one step down)", st.refreshes() * 10 + st.steps, 23);
         st.play(s + s / 2, 12'000'000, 1);  // a scene change under a closed wipe
         if (st.refreshes() != 2) fail("(a) the wipe after the burst: refreshes", st.refreshes(), 2);
         const unsigned late = st.late;
         st.play(5 * s, 12'000'000, 0);
-        if (st.late != late || st.steps != 2u) fail("(a) play after: late pictures", st.late - late, 0);
+        if (st.late != late || st.steps != 3u) fail("(a) play after: late pictures", st.late - late, 0);
         // A game that does not tell: the depth follows the needs and is back within 10 s too.
         Stage untold(60.0);
         untold.play(3 * s, 12'000'000, -1);
@@ -573,8 +577,10 @@ void check_ready_time_proofs() {
         if (untold.refreshes() != 2) fail("(a) not told, 10 s after the burst: refreshes", untold.refreshes(), 2);
     }
     // (b) A ready time of 20 ms at 60 Hz: three refreshes (20 + 18.67 + 1 = 39.67 ms), above two game steps: the fault
-    // state. The boot's load ends at play's depth before any (two): its late windows in play, a lasting spell, step it up
-    // once to three, held then with no picture late, every second of it counted (the [present-timing] line names it).
+    // state. The boot's load ends at play's depth before any (one period, A2.1; the slots come down to it a vsync a
+    // picture): its late windows in play, two lasting spells, step it up twice to three (each miss of two refreshes from
+    // one counts: a depth can cover it), held then with no picture late, every second of it counted (the [present-timing]
+    // line names it).
     {
         Stage st(60.0);
         st.play(3 * s, 20'000'000, 1);
@@ -582,21 +588,24 @@ void check_ready_time_proofs() {
         // a vsync after the last one's, PresentSlots::place, and skips one).
         st.play(3 * st.vsync, 20'000'000, 0);
         if (st.refreshes() != 2) fail("(b) the boot load's end: play's depth before any need, refreshes", st.refreshes(), 2);
-        st.play(4 * s - 3 * st.vsync, 20'000'000, 0);
-        if (st.refreshes() != 3 || st.steps != 1u) fail("(b) the late spell: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
+        st.play(8 * s - 3 * st.vsync, 20'000'000, 0);
+        if (st.refreshes() != 3 || st.steps != 2u) fail("(b) the late spells: refreshes (two steps up)", st.refreshes() * 10 + st.steps, 32);
         const unsigned late = st.late;
         const std::int64_t deep = st.deep_ns;
         st.play(10 * s, 20'000'000, 0);
-        if (st.refreshes() != 3 || st.steps != 1u) fail("(b) refreshes held", st.refreshes(), 3);
+        if (st.refreshes() != 3 || st.steps != 2u) fail("(b) refreshes held", st.refreshes(), 3);
         if (st.deep_ns - deep < 9 * s) fail("(b) seconds counted above two steps", (st.deep_ns - deep) / s, 10);
         if (st.late != late) fail("(b) late pictures at three refreshes", st.late - late, 0);
     }
     // (c) A mode change and a stage load do not deepen: late pictures in the 2 s after either neither step it up nor size
-    // the next moment's depth; they are counted. Past the 2 s late pictures step it up again.
+    // the next moment's depth; they are counted. Past the 2 s late pictures step it up again. (Play's first windows step it
+    // from one period to two first, as in (a).)
     {
         Stage st(60.0);
         st.play(3 * s, 12'000'000, 1);
-        st.play(3 * s, 12'000'000, 0);
+        st.play(5 * s, 12'000'000, 0);
+        if (st.refreshes() != 2 || st.steps != 1u) fail("(c) play's first spell: refreshes (one step up)", st.refreshes() * 10 + st.steps, 21);
+        st.steps = 0u;
         for (const char* what : {"a mode change", "a stage load"}) {
             st.slots.quiet(st.moment);
             const unsigned counted = st.quiet_late;
@@ -707,7 +716,188 @@ void check_queue() {
     }
 }
 
+// A2.1: a fresh run starts one game period deep (at least kLeastDepthNs), not two: at 240 Hz the first picture timed by
+// its moment asks for the vsync a period after it.
+void check_initial_depth() {
+    for (const double hz : {120.0, 144.0, 240.0, 360.0}) {
+        const auto vsync = static_cast<std::int64_t>(std::llround(1e9 / hz));
+        PresentSlots slots;
+        PresentClock clock;
+        clock.by_moment = true;
+        clock.moment = 100 * vsync;
+        clock.grid = 0;
+        clock.vsync = vsync;
+        clock.step = galaxy::kGameStepNs / vsync * vsync;
+        (void)slots.place(clock);
+        const std::int64_t wanted = std::max<std::int64_t>(galaxy::kGameStepNs, PresentSlots::kLeastDepthNs);
+        if (slots.depth_used() > wanted + vsync || slots.depth_used() < PresentSlots::kLeastDepthNs) {
+            std::printf("FAIL: %.0f Hz starts %lld ns deep, not one period (%lld ns)\n", hz,
+                        static_cast<long long>(slots.depth_used()), static_cast<long long>(wanted));
+            ++failures;
+        }
+    }
+}
+
+// A2.4: a step woken at its vsync slot (Linux, Android, Apple) starts as late as its work and the compositor's latch
+// allow: its input read that much nearer the refresh its picture shows at, and never so late the picture misses it.
+void check_slot_phase() {
+    using galaxy::math::SlotPhase;
+    const auto failed = [](const char* what, long long got) {
+        std::printf("FAIL: slot phase: %s (%lld)\n", what, got);
+        ++failures;
+    };
+    const std::int64_t period = galaxy::kGameStepNs;
+    for (const double hz : {60.0, 90.0, 120.0, 144.0}) {
+        const auto refresh = static_cast<std::int64_t>(std::llround(1e9 / hz));
+        const std::int64_t lead = SlotPhase::least_lead(period, PresentSlots::kLeastDepthNs, refresh);
+        if (lead < std::max(period, PresentSlots::kLeastDepthNs) || lead % refresh != 0) failed("the lead is the least depth in refreshes", lead);
+        // Steady play: 2 to 4 ms of work, a 9 ms step every 1500 (a shader compiled; each stops the hold for 600). The picture is asked for at the
+        // slot plus the lead; a step done later than the latch before it misses it.
+        SlotPhase phase;
+        Random random;
+        std::int64_t slot = 1'000'000'000, hold = 0, last_work = 0, held_sum = 0;
+        unsigned missed = 0, spikes = 0, held_steps = 0;
+        for (unsigned i = 0; i < 3000u; ++i) {
+            hold = phase.hold(last_work, lead, period, false);
+            const bool spike = i % 1500u == 750u;
+            spikes += spike ? 1u : 0u;
+            const std::int64_t work = spike ? 9'000'000 : 2'000'000 + std::llround(2'000'000.0 * random.next());
+            const std::int64_t done = slot + hold + work;
+            if (done + SlotPhase::kLatchNs > slot + lead) ++missed;
+            if (!spike && done > slot + period) failed("a held step ran into the next slot", done - slot - period);
+            if (hold > 0) {
+                ++held_steps;
+                held_sum += hold;
+            }
+            last_work = work;
+            slot += period;
+        }
+        if (missed > spikes) failed("held steps missed their pictures beyond the long ones", missed);
+        // The steady steps are held: input read on average at least 5 ms nearer its picture than at the slot.
+        if (held_steps < 1500u) failed("most steps are held", held_steps);
+        if (held_steps != 0u && held_sum / held_steps < 5'000'000) failed("the hold is the room the work leaves", held_sum / held_steps);
+    }
+    // In-between pictures keep their display lead: no hold. A stage's load (a step past its period): none until it settles.
+    SlotPhase between;
+    (void)between.hold(3'000'000, period, period, true);
+    if (between.hold(3'000'000, period, period, true) != 0) failed("in-between pictures: no hold", 1);
+    SlotPhase load;
+    (void)load.hold(3'000'000, period, period, false);
+    if (load.hold(3'000'000, period, period, false) <= 0) failed("play is held", 0);
+    if (load.hold(40'000'000, period, period, false) != 0 || !load.plain()) failed("a load's step: no hold", 1);
+    SlotPhase unknown;
+    if (unknown.hold(0, period, period, false) != 0) failed("no work told: no hold", 1);
+}
+
+// A2.1: low latency follows the player's mode on any vendor, apart from frame generation (which only raises Off to On),
+// and every frame calls the vendor in one order: mode, sleep, simulation start, input, stages, present end.
+void check_latency_pacer() {
+    using namespace galaxy::math;
+    const auto failed = [](const char* what) {
+        std::printf("FAIL: latency: %s\n", what);
+        ++failures;
+    };
+    struct Mock {
+        std::string calls;
+        bool refuse = false;
+        static bool set_mode(void* self, LatencyMode mode) {
+            auto* m = static_cast<Mock*>(self);
+            m->calls += mode == LatencyMode::Off ? "M0 " : mode == LatencyMode::On ? "M1 " : "M2 ";
+            return !m->refuse;
+        }
+        static void sleep(void* self, std::uint64_t frame) { static_cast<Mock*>(self)->calls += "S" + std::to_string(frame) + " "; }
+        static void mark(void* self, std::uint64_t frame, LatencyStage stage) {
+            static_cast<Mock*>(self)->calls += "K" + std::to_string(static_cast<int>(stage)) + ":" + std::to_string(frame) + " ";
+        }
+    };
+    if (latency_mode(LatencyMode::Off, false) != LatencyMode::Off || latency_mode(LatencyMode::Boost, false) != LatencyMode::Boost ||
+        latency_mode(LatencyMode::On, true) != LatencyMode::On) {
+        failed("the chosen mode runs as chosen");
+    }
+    if (latency_mode(LatencyMode::Off, true) != LatencyMode::On || latency_mode(LatencyMode::Boost, true) != LatencyMode::Boost) {
+        failed("frame generation raises Off to On and nothing else");
+    }
+    // Each adapter takes its own vendor's, and only when installed; with frame generation off, Reflex still runs.
+    if (latency_vendor(kPciNvidia, true, true, true) != LatencyVendor::Reflex ||
+        latency_vendor(kPciAmd, true, true, true) != LatencyVendor::AntiLag2 ||
+        latency_vendor(kPciIntel, true, true, true) != LatencyVendor::XeLL) {
+        failed("each adapter takes its own vendor's low latency");
+    }
+    if (latency_vendor(kPciAmd, true, false, true) != LatencyVendor::None || latency_vendor(kPciNvidia, false, true, true) != LatencyVendor::None ||
+        latency_vendor(0x5143u, true, true, true) != LatencyVendor::None) {
+        failed("another vendor's never drives an adapter");
+    }
+    for (const LatencyVendor vendor : {LatencyVendor::Reflex, LatencyVendor::AntiLag2, LatencyVendor::XeLL}) {
+        Mock mock;
+        LatencyPacer pacer;
+        pacer.bind(vendor, LatencyBackend{&mock, &Mock::set_mode, &Mock::sleep, &Mock::mark});
+        if (pacer.vendor() != vendor) failed("a complete table binds");
+        // Frame 0, On, not generating: the mode once, the sleep before the simulation's start, the input once.
+        pacer.begin_frame(LatencyMode::On, false);
+        pacer.begin_frame(LatencyMode::On, false);
+        pacer.input_sampled();
+        pacer.input_sampled();
+        for (const LatencyStage s : {LatencyStage::SimulationEnd, LatencyStage::RenderSubmitStart, LatencyStage::RenderSubmitEnd,
+                                     LatencyStage::PresentStart, LatencyStage::PresentEnd}) {
+            pacer.stage(s);
+        }
+        if (mock.calls != "M1 S0 K0:0 K6:0 K1:0 K2:0 K3:0 K4:0 K5:0 ") {
+            failed("frame 0: mode, sleep, simulation start, input once, stages in order");
+            std::printf("  got %s\n", mock.calls.c_str());
+        }
+        // Frame 1, the mode unchanged: no second set; Off chosen without generation: no sleep, markers still.
+        mock.calls.clear();
+        pacer.begin_frame(LatencyMode::On, false);
+        pacer.stage(LatencyStage::PresentEnd);
+        pacer.begin_frame(LatencyMode::Off, false);
+        pacer.stage(LatencyStage::PresentEnd);
+        if (mock.calls != "S1 K0:1 K5:1 M0 K0:2 K5:2 ") {
+            failed("an unchanged mode is set once; Off sleeps never and marks still");
+            std::printf("  got %s\n", mock.calls.c_str());
+        }
+        // Off chosen while generating: On (and its sleep); Boost: Boost.
+        mock.calls.clear();
+        pacer.begin_frame(LatencyMode::Off, true);
+        pacer.stage(LatencyStage::PresentEnd);
+        pacer.begin_frame(LatencyMode::Boost, true);
+        if (mock.calls != "M1 S3 K0:3 K5:3 M2 S4 K0:4 ") {
+            failed("frame generation's Off sleeps as On; Boost as Boost");
+            std::printf("  got %s\n", mock.calls.c_str());
+        }
+        // A refused mode is asked again next frame, and nothing sleeps under a mode never applied.
+        Mock refusing;
+        refusing.refuse = true;
+        LatencyPacer fresh;
+        fresh.bind(vendor, LatencyBackend{&refusing, &Mock::set_mode, &Mock::sleep, &Mock::mark});
+        fresh.begin_frame(LatencyMode::On, false);
+        fresh.stage(LatencyStage::PresentEnd);
+        fresh.begin_frame(LatencyMode::On, false);
+        if (refusing.calls != "M1 K0:0 K5:0 M1 K0:1 ") {
+            failed("a refused mode is asked again, and no sleep runs without it");
+            std::printf("  got %s\n", refusing.calls.c_str());
+        }
+        // Markers outside an open frame, and stages before begin, call nothing.
+        Mock idle;
+        LatencyPacer closed;
+        closed.bind(vendor, LatencyBackend{&idle, &Mock::set_mode, &Mock::sleep, &Mock::mark});
+        closed.input_sampled();
+        closed.stage(LatencyStage::PresentEnd);
+        if (!idle.calls.empty() || closed.frame() != 0u) failed("no frame open: nothing is marked or counted");
+    }
+    // An incomplete table or no vendor drives nothing.
+    Mock none;
+    LatencyPacer pacer;
+    pacer.bind(LatencyVendor::XeLL, LatencyBackend{&none, &Mock::set_mode, nullptr, &Mock::mark});
+    pacer.begin_frame(LatencyMode::On, false);
+    pacer.bind(LatencyVendor::None, LatencyBackend{&none, &Mock::set_mode, &Mock::sleep, &Mock::mark});
+    pacer.begin_frame(LatencyMode::On, false);
+    if (!none.calls.empty() || pacer.bound()) failed("an incomplete table or no vendor drives nothing");
+}
+
 int main() {
+    check_latency_pacer();
+    check_slot_phase();
+    check_initial_depth();
     check_queue();
     check_swap_queues();
     check_windows_by_time();

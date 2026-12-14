@@ -1,4 +1,5 @@
 #include "Game/Camera/CameraTwistedPassage.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/Camera/CameraParamChunk.hpp"
 #include "Game/Camera/CameraDirector.hpp"
 #include "Game/Camera/CameraLocalUtil.hpp"
@@ -102,24 +103,12 @@ void CameraTwistedPassage::initStartPos() {
     }
 }
 
+// The chord behind the rail's nearest point, then the one ahead, each only where the point projects within it (A1.6:
+// the console tested each with || where it meant &&, so every coordinate passed the first test, the chord ahead was never
+// tried and a projection far past the chord's end moved the camera along the rail by that much).
 f32 CameraTwistedPassage::calcNearestCoord(const Vec3f& rPos) const {
-    f32 nearCoord = mRailRider->calcNearestPos(rPos);
-
-    f32 coordHi1 = nearCoord;
-    f32 coordLo1 = nearCoord - 110.0f;
-    f32 coord = calcNearestCoordBetweenTwoRailCoord(coordHi1, coordLo1, rPos);
-    if (coord >= coordLo1 || coord <= coordHi1) {
-        return coord;
-    }
-
-    f32 coordHi2 = nearCoord;
-    f32 coordLo2 = nearCoord + 110.0f;
-    coord = calcNearestCoordBetweenTwoRailCoord(coordHi2, coordLo2, rPos);
-    if (coord >= coordHi2 || coord <= coordLo2) {
-        return coord;
-    }
-
-    return coordHi2;
+    return NebulaCameraFrame::nearestRailCoord(mRailRider->calcNearestPos(rPos), 110.0f,
+                                               [&](f32 coordA, f32 coordB) { return calcNearestCoordBetweenTwoRailCoord(coordA, coordB, rPos); });
 }
 
 f32 CameraTwistedPassage::calcNearestCoordBetweenTwoRailCoord(f32 coordA, f32 coordB, const Vec3f& rPos) const {

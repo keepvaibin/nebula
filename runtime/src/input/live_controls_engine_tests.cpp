@@ -273,8 +273,77 @@ void no_look_no_host_work() {
     for (int i = 0; i < 10; ++i) { host.advance(); (void)engine.sample(frame, host); }
     check(host.looks == 0, "with no look, the host's look motion is never asked");
 }
+// A2.3: a resting or barely held pad's gyro (0.3 rad/s of tremor or a bump of the desk) never takes the button icons; a
+// hand's turn (1.5 rad/s) does, at any sensitivity and either axis. The console-era test (0.003 pointer units a read)
+// took them at 0.06 rad/s.
+void resting_gyro_keeps_icons() {
+    const float read = 1.0f / 60.0f;
+    const float aspect = 16.0f / 9.0f;
+    for (const float sensitivity : {0.5f, 1.0f, 3.0f}) {
+        // Pointer units per radian across: a picture width (2) per 40 degrees, times the sensitivity.
+        const float per_radian = 2.0f / (40.0f * 3.14159265f / 180.0f) * sensitivity;
+        const float tremor = 0.3f * read * per_radian;
+        const float hand = 1.5f * read * per_radian;
+        check(!gyro_takes_icons(tremor, 0.0f, sensitivity, aspect, read), "a pad trembling at 0.3 rad/s keeps the icons where they are");
+        check(!gyro_takes_icons(0.0f, tremor * aspect, sensitivity, aspect, read), "and so up and down");
+        check(gyro_takes_icons(hand, 0.0f, sensitivity, aspect, read), "a hand turning a pad at 1.5 rad/s takes the icons");
+        check(gyro_takes_icons(0.0f, hand * aspect, sensitivity, aspect, read), "and so up and down");
+        // The same motion summed over a read twice as long is half the rate.
+        check(!gyro_takes_icons(hand * 1.2f, 0.0f, sensitivity, aspect, 2.0f * read), "the rate is over the read's own time");
+    }
+    check(!gyro_takes_icons(std::nanf(""), 0.0f, 1.0f, aspect, read), "a motion that is not a number takes nothing");
+}
+
+// A3.4: the game's pictures of the remote's gestures show for a controller that makes them by its own motion, and for
+// no other: a DualSense or Pro Controller with motion on (shake to spin; its tilt steers in a tilt section), not an Xbox
+// pad or a pad with its motion shake off, which spin by a button and steer by the stick.
+void gesture_pictures_by_device() {
+    auto config = default_controls_config();
+    LivePad motion; motion.sample.connected = true; motion.sample.scheme = ControlScheme::SwitchPro;
+    motion.imu_live = true; motion.gravity_valid = true;
+    config.tune(ControlScheme::SwitchPro).motion_shake = MotionShake::Remote;
+    check(pad_gestures_by_motion(motion, config.tune(ControlScheme::SwitchPro), false), "a motion controller shakes to spin: the spin picture shows");
+    check(pad_gestures_by_motion(motion, config.tune(ControlScheme::SwitchPro), true), "its tilt steers: the tilt picture shows");
+    config.tune(ControlScheme::SwitchPro).motion_shake = MotionShake::Off;
+    check(!pad_gestures_by_motion(motion, config.tune(ControlScheme::SwitchPro), false), "motion shake off spins by a button: no shake picture");
+    LivePad xbox; xbox.sample.connected = true; xbox.sample.scheme = ControlScheme::Xbox;
+    check(!pad_gestures_by_motion(xbox, config.tune(ControlScheme::Xbox), false) && !pad_gestures_by_motion(xbox, config.tune(ControlScheme::Xbox), true),
+          "an Xbox pad spins by a button and steers by its stick: no remote pictures");
+    LivePad gone = motion; gone.sample.connected = false;
+    check(!pad_gestures_by_motion(gone, config.tune(ControlScheme::SwitchPro), true), "a controller gone shows none");
+    // Through the engine: the controller in use is the one the verdict is for.
+    config.tune(ControlScheme::SwitchPro).motion_shake = MotionShake::Remote;
+    LiveControlsFrame frame{config}; frame.pads = std::span(&motion, 1); frame.use_pads = true; frame.window_focused = true;
+    LiveControlsEngine engine; Host host;
+    motion.sample.buttons = 1u;
+    check(engine.sample(frame, host).gestures_by_motion, "the engine tells the game a motion controller is in use");
+    LiveControlsFrame xframe{config}; xframe.pads = std::span(&xbox, 1); xframe.use_pads = true; xframe.window_focused = true;
+    xbox.sample.buttons = 1u; LiveControlsEngine xengine; host.clock += 16'667;
+    check(!xengine.sample(xframe, host).gestures_by_motion, "and an Xbox pad's none");
+    // A3.3 through the engine: an Xbox pad in hand, a motion controller resting beside it trembling at 0.3 rad/s: the
+    // Xbox pad keeps the controls (no remote pictures); a hand turning the other at 1.5 rad/s takes them.
+    LivePad pair[2] = {xbox, motion};
+    pair[1].sample.buttons = 0u; pair[1].device_slot = 1u;
+    const float per_radian = 2.0f / (40.0f * 3.14159265f / 180.0f);
+    LiveControlsFrame pframe{config}; pframe.pads = std::span(pair, 2); pframe.use_pads = true; pframe.window_focused = true;
+    LiveControlsEngine pengine;
+    host.clock += 16'667;
+    check(!pengine.sample(pframe, host).gestures_by_motion, "the Xbox pad in hand has the controls");
+    pair[0].sample.buttons = 0u;
+    for (int i = 0; i < 30; ++i) {
+        pair[1].gyro_x = 0.3f * per_radian / 60.0f;
+        host.clock += 16'667;
+        check(!pengine.sample(pframe, host).gestures_by_motion, "a resting motion controller's tremor takes nothing");
+    }
+    pair[1].gyro_x = 1.5f * per_radian / 60.0f;
+    host.clock += 16'667;
+    check(pengine.sample(pframe, host).gestures_by_motion, "a hand's turn of the motion controller takes the controls");
+}
+
 int main() {
     try {
+        resting_gyro_keeps_icons();
+        gesture_pictures_by_device();
         families_and_keyboard(); mouse_samples(); motion_context_and_instances(); host_controls_and_device_motion();
         no_look_no_host_work(); resting_mouse_over_host_menu();
         std::cout << "live controls families, mouse, motion, context, host controls and independent state passed\n";

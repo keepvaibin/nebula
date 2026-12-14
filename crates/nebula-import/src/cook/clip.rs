@@ -305,7 +305,98 @@ pub fn read(bytes: &[u8]) -> Result<ClipIr> {
         }
     }
     convert_rotations(&mut c, rotation_shift);
+    cubic_frames(&mut c);
     Ok(c)
+}
+
+/// A1.8: a track sampled at every frame (ANF1's joints, PAF1's colours: one value a frame, played at the nearest frame)
+/// becomes Hermite keys through its samples, one a frame (stride 3: time, value, tangent), so playback between two frames
+/// follows a curve with no corner where the nearest frame held each sample for a frame (a staircase at any rate other
+/// than a frame a step, and in slow motion). At whole frames the values are the samples, as before. A joint's tangent is
+/// the centred difference of its neighbours (Catmull-Rom; one-sided at the ends), a rotation unwrapped first so no key
+/// turns the long way round; a colour's is held monotone between its samples (Fritsch-Carlson), so no channel passes
+/// beyond the samples it lies between (never under 0 or over 255). Key tracks play in every player of the store (Clip.cpp
+/// evaluateKeys), so paks cooked before this play as they did and new ones play the curve.
+fn cubic_frames(c: &mut ClipIr) {
+    if c.kind != KIND_JOINTS && c.kind != KIND_COLORS {
+        return;
+    }
+    let turn = 65536.0 * super::model_ir::ANGLE_UNIT;
+    let source = std::mem::take(&mut c.values);
+    for (i, track) in c.tracks.iter_mut().enumerate() {
+        let size = match track.count {
+            0 => 0,
+            1 => 1,
+            n if track.stride <= STEP_NEAREST => n as usize,
+            n => n as usize * track.stride as usize,
+        };
+        let samples = &source[track.at as usize..track.at as usize + size];
+        track.at = c.values.len() as u32;
+        if track.stride != STEP_NEAREST || track.count < 2 {
+            c.values.extend_from_slice(samples);
+            continue;
+        }
+        let mut v = samples.to_vec();
+        if c.kind == KIND_JOINTS && i % 3 == 1 {
+            for k in 1..v.len() {
+                let turns = ((v[k] - v[k - 1]) / turn).round();
+                v[k] -= turns * turn;
+            }
+        }
+        let tangents = if c.kind == KIND_COLORS { monotone_tangents(&v) } else { centred_tangents(&v) };
+        for (k, (&value, &tangent)) in v.iter().zip(tangents.iter()).enumerate() {
+            c.values.extend_from_slice(&[k as f32, value, tangent]);
+        }
+        track.stride = 3;
+        track.integer_keys = false;
+    }
+}
+
+/// Catmull-Rom tangents of samples a frame apart: (v[k+1] - v[k-1]) / 2, one-sided at the ends.
+fn centred_tangents(v: &[f32]) -> Vec<f32> {
+    let n = v.len();
+    (0..n)
+        .map(|k| match k {
+            0 => v[1] - v[0],
+            k if k == n - 1 => v[n - 1] - v[n - 2],
+            k => 0.5 * (v[k + 1] - v[k - 1]),
+        })
+        .collect()
+}
+
+/// Fritsch-Carlson tangents of samples a frame apart: the curve between two samples never passes beyond either.
+fn monotone_tangents(v: &[f32]) -> Vec<f32> {
+    let n = v.len();
+    let d: Vec<f32> = (0..n - 1).map(|k| v[k + 1] - v[k]).collect();
+    let mut m: Vec<f32> = (0..n)
+        .map(|k| match k {
+            0 => d[0],
+            k if k == n - 1 => d[n - 2],
+            k if d[k - 1] * d[k] <= 0.0 => 0.0,
+            k => 0.5 * (d[k - 1] + d[k]),
+        })
+        .collect();
+    for k in 0..n - 1 {
+        if d[k] == 0.0 {
+            m[k] = 0.0;
+            m[k + 1] = 0.0;
+            continue;
+        }
+        let (a, b) = (m[k] / d[k], m[k + 1] / d[k]);
+        if a < 0.0 {
+            m[k] = 0.0;
+        }
+        if b < 0.0 {
+            m[k + 1] = 0.0;
+        }
+        let s = a * a + b * b;
+        if s > 9.0 {
+            let t = 3.0 / s.sqrt();
+            m[k] = t * a * d[k];
+            m[k + 1] = t * b * d[k];
+        }
+    }
+    m
 }
 
 /// Source rotation keys may share their value pool. Each converted track owns
@@ -460,6 +551,103 @@ mod tests {
         let at = word(&bytes, 36) as usize;
         assert_eq!(word(&bytes, 40), 4);
         assert_eq!([word(&bytes, at), word(&bytes, at + 4), word(&bytes, at + 8), word(&bytes, at + 12)], [65_535, 0x01000001, 1 << 31 | 1, u32::MAX]);
+    }
+}
+
+#[cfg(test)]
+mod cubic_frame_tests {
+    use super::*;
+
+    /// The store's Hermite between two stride-3 keys (Clip.cpp hermiteInterpolation): tangents in value per frame.
+    fn hermite(frame: f32, t0: f32, v0: f32, m0: f32, t1: f32, v1: f32, m1: f32) -> f32 {
+        let d = t1 - t0;
+        let t = (frame - t0) / d;
+        let (t2, t3) = (t * t, t * t * t);
+        (2.0 * t3 - 3.0 * t2 + 1.0) * v0 + (t3 - 2.0 * t2 + t) * d * m0 + (-2.0 * t3 + 3.0 * t2) * v1 + (t3 - t2) * d * m1
+    }
+
+    fn eval(c: &ClipIr, track: usize, frame: f32) -> f32 {
+        let t = c.tracks[track];
+        assert_eq!(t.stride, 3);
+        let keys = &c.values[t.at as usize..t.at as usize + t.count as usize * 3];
+        let k = (frame.floor() as usize).min(t.count as usize - 2);
+        let (a, b) = (&keys[k * 3..k * 3 + 3], &keys[k * 3 + 3..k * 3 + 6]);
+        hermite(frame, a[0], a[1], a[2], b[0], b[1], b[2])
+    }
+
+    fn sampled(kind: u8, tracks: Vec<Vec<f32>>) -> ClipIr {
+        let mut c = ClipIr { kind, ..ClipIr::default() };
+        for samples in tracks {
+            let at = c.values.len() as u32;
+            c.tracks.push(Track { count: samples.len() as u32, stride: STEP_NEAREST, integer_keys: false, at });
+            c.values.extend(samples);
+        }
+        c
+    }
+
+    /// An ANF1 joint track: keys through every sample, a C1 curve between that follows the motion closer than the
+    /// nearest frame does, its slope at each key the centred difference.
+    #[test]
+    fn a_full_frame_joint_track_plays_a_curve_through_its_samples() {
+        let truth = |f: f32| (f * 0.3).sin() * 50.0;
+        let samples: Vec<f32> = (0..20).map(|k| truth(k as f32)).collect();
+        let mut c = sampled(KIND_JOINTS, vec![samples.clone(), vec![0.0; 20], vec![1.0]]);
+        cubic_frames(&mut c);
+        assert_eq!(c.tracks[0].stride, 3);
+        assert_eq!(c.tracks[2].count, 1, "a constant stays one value");
+        for k in 0..19 {
+            assert!((eval(&c, 0, k as f32) - samples[k]).abs() < 1e-4, "the sample at frame {k}");
+        }
+        let (mut step_err, mut curve_err) = (0.0f32, 0.0f32);
+        for k in 1..18 {
+            let f = k as f32 + 0.4;
+            step_err = step_err.max((samples[k] - truth(f)).abs());
+            curve_err = curve_err.max((eval(&c, 0, f) - truth(f)).abs());
+        }
+        assert!(curve_err < 0.1 * step_err, "the curve follows the motion between frames ({curve_err} vs the step's {step_err})");
+        for k in 2..17 {
+            let h = 1e-2;
+            let left = (eval(&c, 0, k as f32 - 1e-3) - eval(&c, 0, k as f32 - 1e-3 - h)) / h;
+            let right = (eval(&c, 0, k as f32 + 1e-3 + h) - eval(&c, 0, k as f32 + 1e-3)) / h;
+            let centred = 0.5 * (samples[k + 1] - samples[k - 1]);
+            assert!((left - centred).abs() < 0.05 && (right - centred).abs() < 0.05, "C1 at frame {k}: {left} {right} {centred}");
+        }
+    }
+
+    /// A rotation sampled across half a turn's wrap (170 then -170 degrees) turns 20 degrees, not 340.
+    #[test]
+    fn a_rotation_across_the_wrap_turns_the_short_way() {
+        let deg = std::f32::consts::PI / 180.0;
+        let mut c = sampled(KIND_JOINTS, vec![vec![1.0; 3], vec![150.0 * deg, 170.0 * deg, -170.0 * deg, -150.0 * deg], vec![0.0; 3]]);
+        cubic_frames(&mut c);
+        let mid = eval(&c, 1, 1.5);
+        assert!((mid - 180.0 * deg).abs() < 1.0 * deg, "half way between 170 and -170 degrees is 180: {}", mid / deg);
+    }
+
+    /// A PAF1 colour channel never leaves the samples it lies between: no channel under 0 or over 255.
+    #[test]
+    fn a_full_frame_colour_stays_within_its_samples() {
+        let samples = vec![0.0, 0.0, 255.0, 255.0, 0.0, 128.0, 255.0, 255.0];
+        let mut c = sampled(KIND_COLORS, vec![samples.clone()]);
+        cubic_frames(&mut c);
+        for i in 0..70 {
+            let f = i as f32 * 0.1;
+            let k = (f.floor() as usize).min(samples.len() - 2);
+            let (lo, hi) = (samples[k].min(samples[k + 1]), samples[k].max(samples[k + 1]));
+            let v = eval(&c, 0, f);
+            assert!(v >= lo - 1e-3 && v <= hi + 1e-3, "frame {f}: {v} outside {lo}..{hi}");
+        }
+    }
+
+    /// The written clip carries the keys as the store's key tracks (stride 3, float keys).
+    #[test]
+    fn cubic_frames_are_written_as_key_tracks() {
+        let mut c = sampled(KIND_JOINTS, vec![vec![0.0, 1.0, 4.0], vec![0.0; 3], vec![0.0; 3]]);
+        cubic_frames(&mut c);
+        let bytes = write(&c);
+        let track = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[track + 4..track + 6], &[3, 0]);
+        assert_eq!(u32::from_le_bytes(bytes[track..track + 4].try_into().unwrap()), 3);
     }
 }
 

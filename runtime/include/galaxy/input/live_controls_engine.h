@@ -35,6 +35,15 @@ struct LivePad {
 
 
 bool pad_has_input(const galaxy::input::PadSample& sample);
+// A2.3: the turn rate (radians a second) at which a pad's gyro makes it the player's controller (its button icons on
+// screen): a hand picking it up. A pad resting on a desk or held still drifts and trembles at 0.05 to 0.5 rad/s, which the
+// pointer's gate shrinks but does not zero; at the console-era test (any pointer motion over 0.003 picture half-widths a
+// read: 0.06 rad/s at 60 reads a second) such a pad took the icons from the controller in the player's hands.
+inline constexpr float kIconGyroRadPerSecond = 1.0f;
+// Whether a pad's gyro pointer motion this read (`gyro_x`, `gyro_y`: pointer units, 2 a picture width across and the
+// picture's height times its `aspect` up, summed over the `seconds` since the last read at the scheme's
+// `gyro_sensitivity`, switch_controller.cpp's gain) turned faster than kIconGyroRadPerSecond.
+[[nodiscard]] bool gyro_takes_icons(float gyro_x, float gyro_y, float gyro_sensitivity, float aspect, float seconds) noexcept;
 struct PointerSample {
     bool polled = false;
     bool window_focused = false;
@@ -114,7 +123,15 @@ struct LiveControlsResult {
     // A mod's first-person look holds the controls with the keyboard and mouse in use: the window holds the mouse (its
     // cursor kept inside and hidden, its counts read) until this is false again.
     bool mouse_look = false;
+    // A3.4: the controller in use makes the Wii Remote's gesture this part of the game teaches by its own motion
+    // (pad_gestures_by_motion; a phone's own sensors with no controller in hand): the game's pictures of the gesture show.
+    bool gestures_by_motion = false;
 };
+// A3.4: whether `pad` makes the gesture a guidance teaches by its own motion: in a tilt section (`tilting`) a tilt (its
+// motion sensors tell gravity, so its tilt steers, live_controls_engine.cpp), otherwise a shake to spin (its motion
+// sensors report and its scheme's shake is on). A pad with none spins by a button and steers by its stick: the pictures
+// of a remote being shaken or tilted would teach it the wrong input.
+[[nodiscard]] bool pad_gestures_by_motion(const LivePad& pad, const galaxy::input::SchemeTuning& tuning, bool tilting) noexcept;
 class LiveControlsEngine {
 public:
     LiveControlsResult sample(const LiveControlsFrame& frame, LiveControlsHost& host);
@@ -147,5 +164,6 @@ private:
     galaxy::input::tilt::Tilt s_tilt{};
     bool s_previous_shake = false;
     bool s_device_input_suspended = false;
+    std::uint64_t s_motion_clock_us = 0u;  // the last sample's time: a gyro's motion over it is a rate (gyro_takes_icons)
 };
 }  // namespace galaxy::host::controls

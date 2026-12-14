@@ -22,6 +22,8 @@ namespace {
 std::mutex g_co_star_lock;
 bool g_co_star_on = false;                    // guarded by g_co_star_lock
 galaxy::input::PlayerInput g_co_star_input{};  // guarded by g_co_star_lock
+CoStarRumble g_co_star_rumble{};               // guarded by g_co_star_lock
+std::uint8_t g_co_star_level = 0;              // guarded by g_co_star_lock
 
 // Player 2, update_co_star's thread only (IN2): the controller that is player 2 (kept while it stays connected, so a
 // controller attached later never takes its place) and its pointer, back at the middle whenever player 2 begins.
@@ -96,12 +98,47 @@ void update_co_star(std::span<LivePad> pads, std::size_t newest, const galaxy::i
     } else {
         g_player2 = {};  // co-star off, or one controller: the next player 2 begins afresh
     }
+    CoStarRumble rumble{};
+    if (on && g_player2.device) {
+        const in::SchemeTuning& tuning = config.tune(g_player2.device->scheme);
+        rumble = {true, *g_player2.device, tuning.vibration ? tuning.rumble : std::uint8_t{0}};
+    }
     const std::lock_guard<std::mutex> lock(g_co_star_lock);
     g_co_star_on = on;
     g_co_star_input = player;
+    g_co_star_rumble = rumble;
+}
+
+bool co_star_takes_mouse(std::span<const LivePad> pads, bool mouse_attached, bool host_menu) noexcept {
+    const auto connected = std::count_if(pads.begin(), pads.end(), [](const LivePad& pad) { return pad.sample.connected; });
+    return galaxy::get_runtime_settings().co_star && connected == 1 && mouse_attached && !host_menu;
+}
+
+void update_co_star_mouse(const PointerSample& mouse) noexcept {
+    galaxy::input::PlayerInput player;
+    const bool on_picture = mouse.window_focused && mouse.projected.visible;
+    galaxy::input::set_pointer(player, on_picture ? mouse.projected.x : 0.0f, on_picture ? mouse.projected.y : 0.0f, on_picture);
+    player.buttons.a = mouse.window_focused && mouse.left_button;
+    player.buttons.b = mouse.window_focused && mouse.right_button;
+    const std::lock_guard<std::mutex> lock(g_co_star_lock);
+    g_co_star_on = true;
+    g_co_star_input = player;
+    g_co_star_rumble = {};
 }
 
 }  // namespace controls
+
+void native_game_co_star_rumble(std::uint8_t level) noexcept {
+    const std::lock_guard<std::mutex> lock(g_co_star_lock);
+    g_co_star_level = level;
+}
+
+CoStarRumble co_star_rumble() noexcept {
+    const std::lock_guard<std::mutex> lock(g_co_star_lock);
+    CoStarRumble rumble = g_co_star_rumble;
+    rumble.level = rumble.on ? g_co_star_level : std::uint8_t{0};
+    return rumble;
+}
 
 bool native_game_co_star(galaxy::input::PlayerInput* input) noexcept {
     const std::lock_guard<std::mutex> lock(g_co_star_lock);

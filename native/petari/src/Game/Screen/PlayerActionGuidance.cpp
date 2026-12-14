@@ -55,7 +55,8 @@ void PlayerActionGuidance::control() {
     }
 
     mTamakoroForced = false;
-    // Pictures of the remote (shaking it, tilting it) only with one in hand.
+    // Pictures of the remote's gestures (shaking it, tilting it) where they teach what the player does (A3.4): a remote
+    // in hand, or a controller or phone that makes the gesture by its own motion (the host's NebulaButtonIcons::wii_remote).
     if (!NebulaIcons::wiiRemoteInUse()) {
         mShow = false;
     }

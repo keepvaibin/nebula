@@ -101,6 +101,11 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
 [[nodiscard]] input::ButtonIconSpec button_icons(bool menu) noexcept;
 // The style the Auto setting shows now (the controller in use; the game's before it first asks).
 [[nodiscard]] input::ButtonIconStyle button_icons_auto_style() noexcept;
+// A3.4: the controller in use makes the Wii Remote's gestures (a shake to spin; in a tilt section, a tilt to steer) by
+// its own motion (controls/live_controls_engine.h LiveControlsResult::gestures_by_motion), so the game's pictures of
+// those gestures teach what this player does (NebulaButtonIcons::wii_remote). Written by the host's input poll with each
+// sample, read by the game's icons.
+inline std::atomic<bool> g_gestures_by_motion{false};
 // A person typed or clicked (overlay keys included).
 void note_keyboard_input() noexcept;
 // The key (virtual-key code) is one the keyboard's bindings give the game's HOME (its letter places read on the

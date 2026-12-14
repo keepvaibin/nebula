@@ -20,4 +20,32 @@ namespace galaxy::host::controls {
 // controller).
 void update_co_star(std::span<LivePad> pads, std::size_t newest, const galaxy::input::ControlsConfig& config);
 
+// IN3: co-star mode with one controller and a mouse (player 1 on the controller, player 2 on the mouse). True while the
+// setting is on, exactly one controller is connected, a mouse is attached and no menu of the host is open (the mouse is
+// the menu's then); the host keeps the mouse out of player 1's controls (no pointer from it, its buttons out of the
+// bindings) and hands it to update_co_star_mouse.
+[[nodiscard]] bool co_star_takes_mouse(std::span<const LivePad> pads, bool mouse_attached, bool host_menu) noexcept;
+// Player 2 from the mouse this sample, after update_co_star: its pointer where the cursor is on the picture (none while it
+// is off the picture or the window is not in front), its left button A (Star Bits fly at the pointer) and its right
+// button B. A mouse has no motor: player 2 has no vibration.
+void update_co_star_mouse(const PointerSample& mouse) noexcept;
+
 }  // namespace galaxy::host::controls
+
+namespace galaxy::host {
+
+// Player 2's vibration: the game's second channel (MR::setInputRumble channel 1) or a mod's, renewed with every input
+// sample as player 1's is (native_game_rumble). Each host's controller output takes it with co_star_rumble.
+void native_game_co_star_rumble(std::uint8_t level) noexcept;
+
+// Player 2's controller as of the last update_co_star, for its vibration: `on` while somebody plays it; its vibration
+// strength in percent (its controller's tuning: 0 with vibration off, rumble.h); the game's level for it (0..255).
+struct CoStarRumble {
+    bool on = false;
+    galaxy::input::DeviceKey device{};
+    std::uint8_t strength = 0;
+    std::uint8_t level = 0;
+};
+[[nodiscard]] CoStarRumble co_star_rumble() noexcept;
+
+}  // namespace galaxy::host

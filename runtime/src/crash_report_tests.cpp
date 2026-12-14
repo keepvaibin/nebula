@@ -3,6 +3,8 @@
 // text carries the session's mods.
 
 #include "galaxy/crash_report.h"
+#include "galaxy/input/crash_choice.h"
+#include "galaxy/input_bindings.h"
 #include "galaxy/render/mtl/command_buffer_failure.h"
 
 #include <atomic>
@@ -377,6 +379,39 @@ int main() {
     expect(report.find("Technical details:\nexception 0x40000005") != std::string::npos, "the technical line");
     char tiny[8];
     expect(format_report(named, "", tiny, sizeof(tiny)) == 7u && tiny[7] == '\0', "a short buffer is cut");
+
+    {
+        // The crash and stall dialogs from a controller (galaxy/input/crash_choice.h).
+        namespace sp = galaxy::input::settings_pad;
+        using galaxy::input::CrashAnswer;
+        using galaxy::input::CrashChoice;
+        using galaxy::input::crash_choice_step;
+        CrashChoice choice;
+        expect(crash_choice_step(choice, sp::kA) == CrashAnswer::None, "A held as the dialog opens answers nothing");
+        expect(crash_choice_step(choice, sp::kA) == CrashAnswer::None, "nor while it stays held");
+        expect(crash_choice_step(choice, 0u) == CrashAnswer::None, "letting go answers nothing");
+        expect(crash_choice_step(choice, sp::kA) == CrashAnswer::Yes, "A answers the default, Yes");
+        CrashChoice moved;
+        (void)crash_choice_step(moved, 0u);
+        expect(crash_choice_step(moved, sp::kRight) == CrashAnswer::None && !moved.yes_focused, "right moves to No");
+        expect(crash_choice_step(moved, 0u) == CrashAnswer::None, "the d-pad let go");
+        expect(crash_choice_step(moved, sp::kA) == CrashAnswer::No, "A answers No once No is chosen");
+        (void)crash_choice_step(moved, 0u);
+        expect(crash_choice_step(moved, sp::kUp) == CrashAnswer::None && moved.yes_focused, "up moves back to Yes");
+        (void)crash_choice_step(moved, 0u);
+        expect(crash_choice_step(moved, sp::kStart) == CrashAnswer::Yes, "Start answers as A does");
+        CrashChoice back;
+        (void)crash_choice_step(back, 0u);
+        expect(crash_choice_step(back, sp::kB) == CrashAnswer::No, "B answers No whatever is chosen");
+        CrashChoice both;
+        (void)crash_choice_step(both, 0u);
+        expect(crash_choice_step(both, sp::kA | sp::kB) == CrashAnswer::No, "A and B together: No, the safe answer");
+        CrashChoice nintendo;
+        (void)crash_choice_step(nintendo, 0u);
+        const std::uint16_t confirm = galaxy::input::settings_pad_buttons(
+            galaxy::input::ControlScheme::SwitchPro, galaxy::input::pad::bit(galaxy::input::pad::kEastBit));
+        expect(crash_choice_step(nintendo, confirm) == CrashAnswer::Yes, "a Nintendo controller's A (east) confirms");
+    }
 
     if (failures != 0) {
         std::cerr << failures << " crash report test(s) failed\n";

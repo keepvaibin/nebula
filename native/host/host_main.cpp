@@ -18,6 +18,8 @@
 #include <dwmapi.h>
 #endif
 #include "galaxy/frame_phase.h"
+#include "galaxy/math/slot_phase.h"
+#include "galaxy/render/present_slots.h"
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
@@ -95,10 +97,13 @@
 #include "galaxy/diag_report.h"
 #endif
 #include "galaxy/frame_timeline.h"
+#include "galaxy/input/co_star.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/mod_actions.h"
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
 #include "galaxy/controller_hid.h"
+#include "galaxy/input/crash_choice.h"
+#include <Xinput.h>
 #endif
 #include "galaxy/render_api.h"
 #include "galaxy/native_audio.h"
@@ -264,7 +269,7 @@ using Clock = std::chrono::steady_clock;
 
 // Sleeps until `when` on a high-resolution waitable timer (Windows 10 1803+; the scheduler tick otherwise), so the
 // frame, the audio interface and the remotes keep their periods to well under a millisecond.
-void sleep_until_precise(Clock::time_point when) {
+[[maybe_unused]] void sleep_until_precise(Clock::time_point when) {  // the Windows frame loop's
 #if defined(_WIN32)
     thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                                        TIMER_ALL_ACCESS);
@@ -358,7 +363,7 @@ galaxy::crash::Facts gCrashFacts;
 char gCrashText[1024];
 char gCrashActivityFile[512];
 char gCrashModRead[640];
-char gCrashPlugin[128];
+[[maybe_unused]] char gCrashPlugin[128];  // the Windows crash report's
 
 // On the failing thread: what it knows, into fixed buffers. The pads' rumble is stopped by the report's writer
 // (report_crash_facts), not here: its HID writes take locks the failing thread may hold (ST3).
@@ -1203,7 +1208,7 @@ std::atomic<bool> gPauseRequest{false};
 // not in front (`away`, minimised included) and whether it is minimised now. PAUSE has the game open its pause menu (the
 // pause button's path, so its timers stop), MUTE silences the sound (the mixer reads background_muted) and the game goes
 // on; KEEP RUNNING does nothing. Minimising holds the game whatever is chosen.
-void follow_focus_loss(bool away, bool minimised_now) {
+[[maybe_unused]] void follow_focus_loss(bool away, bool minimised_now) {  // desktop windows only
     static bool was_away = false;
     static bool away_minimised = false;
     static std::chrono::steady_clock::time_point lapse{};
@@ -1502,10 +1507,32 @@ void svc_frame_wait(void*) {
 #if defined(NEBULA_HOST_RENDERER)
         galaxy::timeline::record(galaxy::timeline::Event::StepWaitBegin, static_cast<std::uint64_t>(galaxy::qpc_from_ns(kept.ns)), 0u);
 #endif
-        const bool vsync = galaxy::sdl::wait_display_frame(period.count(), vsync_ns,
-                                                           galaxy::render::g_in_between_on.load(std::memory_order_relaxed));
+        const bool in_between_now = galaxy::render::g_in_between_on.load(std::memory_order_relaxed);
+        const bool vsync = galaxy::sdl::wait_display_frame(period.count(), vsync_ns, in_between_now);
         if (vsync) {
             due_qpc = vsync_ns;
+            // A2.4: the step starts as late in its slot as its work and the compositor's latch allow (SlotPhase), as
+            // Windows' FramePhase starts it: the input it reads is that much fresher, its picture shown at the same
+            // refresh. The step's moment stays the slot. The last step's work runs from its slot to its list done less
+            // the hold it was given.
+            static galaxy::math::SlotPhase slot_phase;
+            static std::int64_t held_slot_ns = 0;
+            static std::int64_t held_ns = 0;
+            std::int64_t refresh_ns = 0;
+            std::int64_t latest_vsync_ns = 0;
+            const bool refresh_known = galaxy::sdl::vsync_grid(latest_vsync_ns, refresh_ns);
+#if defined(NEBULA_HOST_RENDERER)
+            const std::int64_t since_slot = held_slot_ns != 0 ? galaxy::render::g_step_work.work(held_slot_ns) : 0;
+#else
+            const std::int64_t since_slot = 0;
+#endif
+            const std::int64_t last_work = since_slot > held_ns ? since_slot - held_ns : 0;
+            const std::int64_t lead = refresh_known ? galaxy::math::SlotPhase::least_lead(
+                                                          period.count(), galaxy::render::PresentSlots::kLeastDepthNs, refresh_ns)
+                                                    : 0;
+            held_ns = slot_phase.hold(last_work, lead, period.count(), in_between_now);
+            held_slot_ns = vsync_ns;
+            if (held_ns > 0) galaxy::PreciseWait::for_this_thread().until(vsync_ns + held_ns);
         } else {
             due_qpc = galaxy::qpc_from_ns(kept.ns);
             galaxy::PreciseWait::for_this_thread().until(due_qpc);
@@ -2278,6 +2305,60 @@ std::wstring wide_of(std::string_view text) {
     return wide;
 }
 
+// The crash and stall questions answered from a controller as well as the mouse and the keys (galaxy/input/crash_choice.h):
+// while the message box is open a thread reads every controller each 16 ms (XInput's slots and the HID controllers, in
+// the overlay's button word) and moves the box's focus between Yes and No, or presses the button chosen.
+BOOL CALLBACK find_message_box(HWND window, LPARAM found) {
+    wchar_t name[16] = {};
+    if (GetClassNameW(window, name, 16) > 0 && std::wcscmp(name, L"#32770") == 0) {
+        *reinterpret_cast<HWND*>(found) = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+int pad_message_box(const wchar_t* text, const wchar_t* caption, UINT flags) {
+    const DWORD box_thread = GetCurrentThreadId();
+    std::atomic<bool> closed{false};
+    std::thread pads([box_thread, &closed] {
+        galaxy::host::ensure_controller_hid_started();
+        galaxy::input::CrashChoice choice;
+        bool shown_yes = true;
+        std::vector<galaxy::host::HidPadState> hid;
+        while (!closed.load(std::memory_order_acquire)) {
+            HWND box = nullptr;
+            EnumThreadWindows(box_thread, find_message_box, reinterpret_cast<LPARAM>(&box));
+            if (box != nullptr) {
+                std::uint16_t buttons = 0u;
+                for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+                    XINPUT_STATE state{};
+                    // XInput's buttons are the overlay's word as they come.
+                    if (XInputGetState(slot, &state) == ERROR_SUCCESS) buttons |= state.Gamepad.wButtons;
+                }
+                const std::size_t count = galaxy::host::read_hid_pads(hid, false);
+                for (std::size_t i = 0; i < count; ++i) {
+                    buttons |= galaxy::input::settings_pad_buttons(hid[i].scheme, hid[i].decoded.buttons);
+                }
+                const galaxy::input::CrashAnswer answer = galaxy::input::crash_choice_step(choice, buttons);
+                if (answer != galaxy::input::CrashAnswer::None) {
+                    const int id = answer == galaxy::input::CrashAnswer::Yes ? IDYES : IDNO;
+                    PostMessageW(box, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(box, id)));
+                    return;
+                }
+                if (choice.yes_focused != shown_yes) {
+                    shown_yes = choice.yes_focused;
+                    PostMessageW(box, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(GetDlgItem(box, shown_yes ? IDYES : IDNO)), TRUE);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+    });
+    const int answer = MessageBoxW(nullptr, text, caption, flags);
+    closed.store(true, std::memory_order_release);
+    pads.join();
+    return answer;
+}
+
 int show_crash_report_dialog() {
     ::galaxy::win::set_process_dpi_awareness_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int count = 0;
@@ -2303,8 +2384,7 @@ int show_crash_report_dialog() {
     text += galaxy::crash::translated("Open the folder with the report?", language);
     const std::wstring wide = wide_of(text);
     const std::wstring caption = wide_of(galaxy::crash::translated("Nebula stopped", language));
-    if (MessageBoxW(nullptr, wide.c_str(), caption.c_str(), MB_ICONERROR | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST) ==
-        IDYES) {
+    if (pad_message_box(wide.c_str(), caption.c_str(), MB_ICONERROR | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST) == IDYES) {
         const std::wstring select = L"/select,\"" + file.wstring() + L"\"";
         ShellExecuteW(nullptr, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
     }
@@ -2323,7 +2403,7 @@ void hang_offer() {
             "NEB-N05: The game has shown no new picture for 10 seconds.\n\nStart it again? Your progress up to the last save is kept. The report is in the crash folder.",
             language));
         const std::wstring caption = wide_of(galaxy::crash::translated("Nebula stopped responding", language));
-        if (MessageBoxW(nullptr, text.c_str(), caption.c_str(), MB_ICONWARNING | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST) == IDYES) {
+        if (pad_message_box(text.c_str(), caption.c_str(), MB_ICONWARNING | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST) == IDYES) {
             gHangRestart.store(true, std::memory_order_release);
         }
     }).detach();
@@ -3366,9 +3446,17 @@ void svc_button_icons(void*, NebulaButtonIcons* icons) {
         icons->other[i][NEBULA_KEY_NAME_CHARS - 1] = '\0';
     }
 #endif
-#if defined(NEBULA_REAL_WIIMOTE)
-    icons->wii_remote = galaxy::host::real_wiimote_in_use() ? 1u : 0u;
+    // The game's pictures of the Wii Remote's gestures (how to shake it to spin, tilt it to steer) show where they teach
+    // what the player does (A3.4): a real remote in hand, or a controller (or a phone) that makes the gesture by its own
+    // motion. A controller that spins by a button and steers by its stick is shown none.
+    bool gesture_pictures = false;
+#if defined(NEBULA_HOST_RENDERER)
+    gesture_pictures = galaxy::host::g_gestures_by_motion.load(std::memory_order_relaxed);
 #endif
+#if defined(NEBULA_REAL_WIIMOTE)
+    gesture_pictures = gesture_pictures || galaxy::host::real_wiimote_in_use();
+#endif
+    icons->wii_remote = gesture_pictures ? 1u : 0u;
 }
 
 // The scale the renderer last drew the 2D layer at (render_core: the scene target in use when the scene ends).
@@ -3680,6 +3768,7 @@ int32_t svc_menu_finger(void*, NebulaMenuFinger* finger) {
 
 std::atomic<uint32_t> gTiltSection{0};
 std::atomic<uint8_t> gMotor{0};
+std::atomic<uint8_t> gMotor2{0};  // player 2's (co-star mode)
 
 // The game's thread only: the pointer mode the controls follow, held while a closed wipe covers the screen.
 galaxy::input::CoveredModeHold gModeHold;
@@ -4687,13 +4776,14 @@ NebulaInputSample rest_input_sample() {
 }
 
 #if defined(NEBULA_HOST_RENDERER)
-static_assert(NEBULA_BUTTON_A == galaxy::input::kButtonA && NEBULA_BUTTON_B == galaxy::input::kButtonB &&
-              NEBULA_BUTTON_1 == galaxy::input::kButton1 && NEBULA_BUTTON_2 == galaxy::input::kButton2 &&
-              NEBULA_BUTTON_PLUS == galaxy::input::kButtonPlus && NEBULA_BUTTON_MINUS == galaxy::input::kButtonMinus &&
-              NEBULA_BUTTON_HOME == galaxy::input::kButtonHome && NEBULA_BUTTON_UP == galaxy::input::kButtonUp &&
-              NEBULA_BUTTON_DOWN == galaxy::input::kButtonDown && NEBULA_BUTTON_LEFT == galaxy::input::kButtonLeft &&
-              NEBULA_BUTTON_RIGHT == galaxy::input::kButtonRight && NEBULA_BUTTON_C == galaxy::input::kButtonC &&
-              NEBULA_BUTTON_Z == galaxy::input::kButtonZ,
+// Unary plus: the two anonymous enums compared as numbers (C++20 deprecates enum-to-enum comparison).
+static_assert(+NEBULA_BUTTON_A == +galaxy::input::kButtonA && +NEBULA_BUTTON_B == +galaxy::input::kButtonB &&
+              +NEBULA_BUTTON_1 == +galaxy::input::kButton1 && +NEBULA_BUTTON_2 == +galaxy::input::kButton2 &&
+              +NEBULA_BUTTON_PLUS == +galaxy::input::kButtonPlus && +NEBULA_BUTTON_MINUS == +galaxy::input::kButtonMinus &&
+              +NEBULA_BUTTON_HOME == +galaxy::input::kButtonHome && +NEBULA_BUTTON_UP == +galaxy::input::kButtonUp &&
+              +NEBULA_BUTTON_DOWN == +galaxy::input::kButtonDown && +NEBULA_BUTTON_LEFT == +galaxy::input::kButtonLeft &&
+              +NEBULA_BUTTON_RIGHT == +galaxy::input::kButtonRight && +NEBULA_BUTTON_C == +galaxy::input::kButtonC &&
+              +NEBULA_BUTTON_Z == +galaxy::input::kButtonZ,
               "the host's buttons are the game's");
 
 NebulaInputSample input_sample(const galaxy::input::PlayerInput& input) {
@@ -4783,6 +4873,8 @@ bool input_device_missing(bool wii_remote) {
 galaxy::input::PlayerInput controls_input() {
     const int32_t mode = gStarPointerMode.load(std::memory_order_relaxed);
     const uint8_t strength = std::max(gMotor.load(std::memory_order_relaxed), galaxy::luma_input::mod_rumble(0));
+    galaxy::host::native_game_co_star_rumble(
+        std::max(gMotor2.load(std::memory_order_relaxed), galaxy::luma_input::mod_rumble(1)));
     galaxy::host::native_game_rumble(strength, mode);
     galaxy::extensions::motor(strength);
     return galaxy::host::native_game_input(gGameFrames.load(std::memory_order_relaxed), mode,
@@ -4985,8 +5077,13 @@ void svc_input_control(void*, uint32_t player, uint32_t what, uint32_t value) {
         return;
     }
 #endif
+    if (player == 1 && what == NEBULA_INPUT_RUMBLE) {
+        // Player 2's vibration (co-star mode): taken with the next input sample, as player 1's is renewed there.
+        gMotor2.store(static_cast<uint8_t>(value), std::memory_order_relaxed);
+        return;
+    }
     if (player != 0 || what != NEBULA_INPUT_RUMBLE) {
-        return;  // player 1's controller is never let go; there are no others
+        return;  // player 1's controller is never let go; player 2 only vibrates
     }
     gMotor.store(static_cast<uint8_t>(value), std::memory_order_relaxed);
 #if defined(NEBULA_REAL_WIIMOTE)

@@ -161,24 +161,127 @@ Rows34 joint_at(uint at) {
     return m;
 }
 
-// compose.cpp weighted_sum: each joint times its inverse bind, weighted, summed in the envelope's order.
+// ---- Dual-quaternion skinning (A1.2; galaxy/math/continuous_motion.h DqsAccumulator, step for step, as rt_pose.hlsl) ----
+static const float kDqsRigidTolerance = 1e-3f;
+
+float4 dq_multiply(float4 p, float4 q) {
+    return float4(p.w * q.xyz + q.w * p.xyz + cross(p.xyz, q.xyz), p.w * q.w - dot(p.xyz, q.xyz));
+}
+
+// Shepperd: the largest of the four squares first; r[row][col].
+float4 dq_from_rotation(float3x3 r) {
+    float4 q;
+    const float trace = r[0][0] + r[1][1] + r[2][2];
+    if (trace > 0.0f) {
+        const float s = 0.5f / sqrt(trace + 1.0f);
+        q = float4((r[2][1] - r[1][2]) * s, (r[0][2] - r[2][0]) * s, (r[1][0] - r[0][1]) * s, 0.25f / s);
+    } else if (r[0][0] > r[1][1] && r[0][0] > r[2][2]) {
+        const float s = 2.0f * sqrt(max(1.0f + r[0][0] - r[1][1] - r[2][2], 1e-30f));
+        q = float4(0.25f * s, (r[0][1] + r[1][0]) / s, (r[0][2] + r[2][0]) / s, (r[2][1] - r[1][2]) / s);
+    } else if (r[1][1] > r[2][2]) {
+        const float s = 2.0f * sqrt(max(1.0f + r[1][1] - r[0][0] - r[2][2], 1e-30f));
+        q = float4((r[0][1] + r[1][0]) / s, 0.25f * s, (r[1][2] + r[2][1]) / s, (r[0][2] - r[2][0]) / s);
+    } else {
+        const float s = 2.0f * sqrt(max(1.0f + r[2][2] - r[0][0] - r[1][1], 1e-30f));
+        q = float4((r[0][2] + r[2][0]) / s, (r[1][2] + r[2][1]) / s, 0.25f * s, (r[1][0] - r[0][1]) / s);
+    }
+    return q * rsqrt(max(dot(q, q), 1e-30f));
+}
+
+// One joint taken apart (continuous_motion.h dqs_joint): false when its 3x3 part is no rotation times one scale.
+bool dq_joint(Rows34 m, out float4 real, out float4 dual, out float scale, out bool mirrored) {
+    real = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    dual = (float4)0;
+    scale = 1.0f;
+    mirrored = false;
+    const float3 c0 = float3(m.r[0].x, m.r[1].x, m.r[2].x);
+    const float3 c1 = float3(m.r[0].y, m.r[1].y, m.r[2].y);
+    const float3 c2 = float3(m.r[0].z, m.r[1].z, m.r[2].z);
+    const float l0 = dot(c0, c0), l1 = dot(c1, c1), l2 = dot(c2, c2);
+    const float mean = (l0 + l1 + l2) / 3.0f;
+    if (!(mean > 1e-30f)) {
+        return false;
+    }
+    const float tol = kDqsRigidTolerance * mean;
+    if (abs(l0 - mean) > tol || abs(l1 - mean) > tol || abs(l2 - mean) > tol || abs(dot(c0, c1)) > tol || abs(dot(c0, c2)) > tol ||
+        abs(dot(c1, c2)) > tol) {
+        return false;
+    }
+    const float3x3 a = float3x3(m.r[0].xyz, m.r[1].xyz, m.r[2].xyz);
+    mirrored = determinant(a) < 0.0f;
+    scale = sqrt(mean);
+    const float inv = 1.0f / scale;
+    const float flip = mirrored ? -1.0f : 1.0f;
+    const float3x3 r = float3x3(a[0][0] * inv * flip, a[0][1] * inv, a[0][2] * inv,
+                                a[1][0] * inv * flip, a[1][1] * inv, a[1][2] * inv,
+                                a[2][0] * inv * flip, a[2][1] * inv, a[2][2] * inv);
+    real = dq_from_rotation(r);
+    dual = 0.5f * dq_multiply(float4(m.r[0].w, m.r[1].w, m.r[2].w, 0.0f), real);
+    return true;
+}
+
+// The envelope's place: each joint times its inverse bind, weighted in the envelope's order, blended as dual
+// quaternions where every joint is rigid and of one handedness (a twist keeps the limb's volume), else summed (compose.cpp
+// weighted_sum, the console's envelope sum, exact for what it is: a squash, a shear).
 Rows34 weighted_sum(uint first, uint count) {
     Rows34 sum;
     sum.r[0] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     sum.r[1] = sum.r[0];
     sum.r[2] = sum.r[0];
+    bool any = false, rigid = true, mirrored = false;
+    float total = 0.0f, scale = 0.0f;
+    float4 sum_real = (float4)0, sum_dual = (float4)0, first_real = (float4)0;
     [loop] for (uint i = 0u; i < count; ++i) {
         const uint4 mix = asuint(input_row(first + i));
         const Rows34 world = joint_at(mix.x);
         const Rows34 inverse = load34(mix.y);
         const float weight = asfloat(mix.z);
+        Rows34 product;
         [unroll] for (uint r = 0u; r < 3u; ++r) {
-            const float4 product = concat_row(world.r[r], inverse);
-            precise float4 v = sum.r[r] + product * weight;
+            product.r[r] = concat_row(world.r[r], inverse);
+            precise float4 v = sum.r[r] + product.r[r] * weight;
             sum.r[r] = v;
         }
+        if (!(weight > 0.0f) || !rigid) {
+            continue;
+        }
+        float4 real, dual;
+        float s;
+        bool m;
+        if (!dq_joint(product, real, dual, s, m) || (any && m != mirrored)) {
+            rigid = false;
+            continue;
+        }
+        if (!any) {
+            first_real = real;
+            mirrored = m;
+        } else if (dot(first_real, real) < 0.0f) {
+            real = -real;
+            dual = -dual;
+        }
+        any = true;
+        total += weight;
+        scale += weight * s;
+        sum_real += weight * real;
+        sum_dual += weight * dual;
     }
-    return sum;
+    const float len = sqrt(dot(sum_real, sum_real));
+    if (!any || !rigid || !(len > 1e-30f)) {
+        return sum;
+    }
+    const float4 real = sum_real / len;
+    const float4 dual = sum_dual / len;
+    const float4 t = dq_multiply(dual, float4(-real.xyz, real.w));
+    const float x = real.x, y = real.y, z = real.z, w = real.w;
+    const float flip = mirrored ? -1.0f : 1.0f;
+    Rows34 blended;
+    blended.r[0] = float4((1.0f - 2.0f * (y * y + z * z)) * scale * flip, 2.0f * (x * y - z * w) * scale, 2.0f * (x * z + y * w) * scale,
+                          2.0f * t.x * total);
+    blended.r[1] = float4(2.0f * (x * y + z * w) * scale * flip, (1.0f - 2.0f * (x * x + z * z)) * scale, 2.0f * (y * z - x * w) * scale,
+                          2.0f * t.y * total);
+    blended.r[2] = float4(2.0f * (x * z - y * w) * scale * flip, 2.0f * (y * z + x * w) * scale, (1.0f - 2.0f * (x * x + y * y)) * scale,
+                          2.0f * t.z * total);
+    return blended;
 }
 
 // compose.cpp billboard: each column's length on the diagonal, the translation kept.

@@ -234,6 +234,20 @@ void affine_motion(const Affine34& a, const Affine34& b, AffineMotion& out) noex
     float dot = da.q[0] * db.q[0] + da.q[1] * db.q[1] + da.q[2] * db.q[2] + da.q[3] * db.q[3];
     out.cos_turn = std::fabs(dot);
     if (da.mirrored != db.mirrored) {
+        // A reflection that comes or goes (Mario's wall slide and left punch mirror his model, mExtraScale.z = -1): no
+        // turn or stretch carries one handedness into the other without passing through a flat matrix (an element-wise
+        // lerp is det = 0 at t = 0.5). The reflection is a discrete change, as a selector is: from the first picture after
+        // a the turn and stretch are b's, and only the translation moves on its line.
+        for (unsigned i = 0; i < 4u; ++i) {
+            out.qa[i] = db.q[i];
+            out.qb[i] = db.q[i];
+        }
+        for (unsigned i = 0; i < 9u; ++i) {
+            out.stretch_a[i] = db.stretch[i];
+            out.stretch_b[i] = db.stretch[i];
+        }
+        out.cos_turn = 1.0f;
+        out.rigid = true;
         return;
     }
     const float sign = dot < 0.0f ? -1.0f : 1.0f;

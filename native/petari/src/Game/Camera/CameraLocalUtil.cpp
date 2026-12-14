@@ -5,6 +5,7 @@
 #include "Game/Camera/CameraPoseParam.hpp"
 #include "Game/Camera/CameraRegisterHolder.hpp"
 #include "Game/Camera/CameraTargetObj.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/MapUtil.hpp"
@@ -580,23 +581,24 @@ namespace CameraLocalUtil {
             }
         }
 
-        // An up vector that is zero or near the view direction is the man's up turned onto the new view direction.
+        // An up vector near the view direction turns over smoothly to the man's up carried onto the new view direction
+        // (the shortest turn from the man's view to this one), and is that alone when zero or along the view (A1.6,
+        // NebulaCameraFrame::safeUp: the console switched at 0.98 and the roll jumped there).
         void calcSafeUpVec(const CameraMan* pCameraMan, Vec3f* pUp, const Vec3f& rWatchPos, const Vec3f& rPos) {
             Vec3f camWatchDir = rWatchPos - rPos;
-            MR::normalize(&camWatchDir);
-            MR::normalizeOrZero(pUp);
-
-            if (MR::isNearZero(*pUp) || MR::abs(camWatchDir.dot(*pUp)) > 0.98f) {
-                Vec3f watchDir = getWatchPos(pCameraMan) - getPos(pCameraMan);
-                MR::normalize(&watchDir);
-                if (MR::abs(camWatchDir.dot(watchDir)) > 0.98f) {
-                    pUp->set(getUpVec(pCameraMan));
-                } else {
-                    Quat4f rot;
-                    rot.setRotate(watchDir, camWatchDir);
-                    rot.transform(getUpVec(pCameraMan), *pUp);
-                }
-                recalcUpVec(pUp, camWatchDir);
+            if (!NebulaCameraFrame::normalize(&camWatchDir.x)) {
+                return;
+            }
+            Vec3f watchDir = getWatchPos(pCameraMan) - getPos(pCameraMan);
+            const Vec3f manUp = getUpVec(pCameraMan);
+            Vec3f side;
+            Vec3f carried;
+            if (!NebulaCameraFrame::carriedAxes(&camWatchDir.x, &watchDir.x, &manUp.x, &side.x, &carried.x)) {
+                carried = manUp;
+            }
+            Vec3f up;
+            if (NebulaCameraFrame::safeUp(&camWatchDir.x, &pUp->x, &carried.x, &up.x)) {
+                pUp->set(up);
             }
         }
     }  // namespace

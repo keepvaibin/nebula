@@ -4,6 +4,7 @@
 #include "Game/Camera/CameraLocalUtil.hpp"
 #include "Game/Camera/CameraTargetObj.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/System/LumaCore.hpp"
 
 CameraWaterPlanet::CameraWaterPlanet(const char* pName) : Camera(pName), mDistMin(500.0f), mDistMax(2000.0f), mAngleX(MR::pi() / 4.0f) {
@@ -90,9 +91,13 @@ CameraTargetObj* CameraWaterPlanet::calc() {
     }
     MR::normalize(&watchFront);
 
-    Quat4f frontRot;
-    frontRot.setRotate(front, watchFront);
-    frontRot.transform(up);
+    // The up carried along the view's turn (the shortest turn from front to watchFront), squared to the new view and at
+    // unit length each step (A1.6): carried alone, it drifted off square and off unit a little every step.
+    Vec3f side;
+    Vec3f carried;
+    if (NebulaCameraFrame::carriedAxes(&watchFront.x, &front.x, &up.x, &side.x, &carried.x)) {
+        up = carried;
+    }
 
     Vec3f offset = pos - watchPos;
     f32 dist = offset.length();
