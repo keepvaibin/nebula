@@ -5,6 +5,7 @@
 
 #include "galaxy/render_api.h"
 #include "sdl_host.h"
+#include "co_star_mouse_sdl.h"
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/input/co_star.h"
@@ -602,10 +603,17 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         if (newest == pad_count || state.pad_ids[pads[i].device_slot] > state.pad_ids[pads[newest].device_slot]) newest = i;
     }
     controls::update_co_star(std::span<controls::LivePad>(pads.data(), pad_count), newest, config);
+    // 1P gamepad + 2P mouse (co_star_mouse_sdl.h): in co-star mode with one controller, a mouse is player 2's, out of
+    // player 1's pointer and bindings, as on Windows; never while a Nebula menu is open, and never a finger.
+    const bool host_menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+    const bool co_star_takes = controls::co_star_takes_mouse(std::span<const controls::LivePad>(pads.data(), pad_count),
+                                                             keyboard_or_mouse_attached(), host_menu);
+    const sdl::CoStarMouse co_star_mouse = sdl::co_star_mouse(co_star_takes, state.mouse_pointer, finger, state.keys.mouse);
 
     controls::LiveControlsFrame controls_frame{config, {}};
     controls_frame.pads = std::span<const controls::LivePad>(pads.data(), pad_count);
     controls_frame.keyboard_levels = state.keys;
+    controls_frame.keyboard_levels.mouse = co_star_mouse.player_one_buttons;
     controls_frame.script = controls::extension_controls(frame);
     controls_frame.script_pointer_grace_ms = 250u;
     controls_frame.game_frame = frame;
@@ -613,9 +621,9 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     controls_frame.use_keyboard = use_keyboard;
     controls_frame.use_pads = pad_count != 0u;
     controls_frame.allow_background_device_input = true;
-    controls_frame.allow_absolute_pointer = true;
+    controls_frame.allow_absolute_pointer = co_star_mouse.player_one_pointer;
     controls_frame.context = context;
-    controls_frame.host_menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+    controls_frame.host_menu = host_menu;
     controls_frame.tilt_section = section;
     controls_frame.extra = touch_logic(state);
     // No controller in hand: the device's own sensors are the remote's.
@@ -629,6 +637,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     static controls::LiveControlsEngine s_engine;
     SdlControlsHost host(finger, state, read, now, now_us);
     const controls::LiveControlsResult result = s_engine.sample(controls_frame, host);
+    if (co_star_mouse.to_player_two) controls::update_co_star_mouse(co_star_mouse.player_two);
     // Held only for a mouse that points here: a phone's finger is no mouse (Android's pointer capture is a mouse's).
     sdl::set_mouse_look(result.mouse_look && state.mouse_pointer);
     in::PlayerInput snapshot = result.input;
