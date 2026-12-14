@@ -20,6 +20,11 @@ namespace NebulaRunGraph {
         f32 bottom() const { return mTop - mHeight; }
     };
 
+    // A corner as a pane draws it. Panes are placed y up, but what a pane draws itself is y down from its place
+    // (Ui::Pane::LoadMtx turns the axis over): drawn as it stands, the panel's graph is upside down about its middle, over
+    // the words of other rows.
+    inline Corner toPane(const Corner& rCorner) { return {rCorner.x, -rCorner.y, rCorner.color}; }
+
     const f32 cBudgetMs = 1000.0f / 60.0f;
     const f32 cStutterMs = 25.0f;  // the result file's stutter (galaxy/benchmark_stats.h kStutterMs)
     const f32 cLineHalf = 0.7f;    // half the line's thickness, and its soft edge outside that

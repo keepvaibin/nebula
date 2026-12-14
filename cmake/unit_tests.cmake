@@ -211,6 +211,10 @@ galaxy_test(galaxy_benchmark_recommend_tests SOURCES ${rt}/benchmark_recommend_t
 galaxy_test(galaxy_benchmark_stats_tests SOURCES ${rt}/benchmark_stats_tests.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp)
 # The run panel's line and bars, and two results side by side.
 galaxy_test(galaxy_benchmark_live_tests SOURCES ${rt}/benchmark_live_tests.cpp)
+# Where the run panel's pieces go and where its graph lands (the game's NebulaRunPanel.hpp and NebulaRunGraph.hpp).
+galaxy_test(galaxy_benchmark_panel_tests SOURCES ${rt}/ui/benchmark_panel_tests.cpp)
+target_include_directories(galaxy_benchmark_panel_tests PRIVATE "${galaxy_root}/native/include" "${galaxy_root}/native/petari/include")
+target_compile_definitions(galaxy_benchmark_panel_tests PRIVATE NEBULA_GAME_SCREEN="${galaxy_root}/native/petari")
 galaxy_test(galaxy_benchmark_compare_tests SOURCES ${rt}/benchmark_compare_tests.cpp ${rt}/benchmark_compare.cpp
     ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp ${rt}/atomic_file.cpp)
 if(WIN32)
