@@ -16,7 +16,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -30,20 +29,7 @@
 using namespace galaxy::pbr;
 using namespace pbr_tests;
 
-namespace {
-int failures = 0;
-int checks = 0;
-}  // namespace
-
 namespace pbr_tests {
-
-void expect(bool ok, const std::string& what) {
-    ++checks;
-    if (!ok) {
-        std::printf("FAILED: %s\n", what.c_str());
-        ++failures;
-    }
-}
 
 float3 hdr10_display(float3 signal, float paper, double curve) {
     const auto nits = [curve](float v) {
@@ -53,21 +39,6 @@ float3 hdr10_display(float3 signal, float paper, double curve) {
     const double r = nits(signal.x) / paper, g = nits(signal.y) / paper, b = nits(signal.z) / paper;
     return {static_cast<float>(1.6604910021 * r - 0.5876411388 * g - 0.0728498633 * b), static_cast<float>(-0.1245504745 * r + 1.1328998971 * g - 0.0083494226 * b),
             static_cast<float>(-0.0181507634 * r - 0.1005788980 * g + 1.1187296614 * b)};
-}
-
-std::vector<std::string> lines_of(const std::string& path) {
-    std::ifstream in(path);
-    expect(in.good(), path + " can be read");
-    std::vector<std::string> out;
-    for (std::string line; std::getline(in, line);) {
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        if (!line.empty() && line[0] != '#') {
-            out.push_back(line);
-        }
-    }
-    return out;
 }
 
 }  // namespace pbr_tests
@@ -390,6 +361,5 @@ int main(int argc, char** argv) {
     the_bloom_keeps_the_light();
     the_cooked_section(folder);
     the_last_steps();
-    std::printf("%d checks, %d failed\n", checks, failures);
-    return failures == 0 ? 0 : 1;
+    return result();
 }

@@ -14,6 +14,7 @@
 #include "rt_common.hlsli"
 #include "shade_core.hlsli"
 #include "rt_environment.hlsli"
+#include "rt_offset.hlsli"
 #include "../pbr/surface_record.hlsli"
 
 // The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
@@ -173,11 +174,22 @@ uint rt_sun_mask(bool lit) {
     return kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow;  // a glowing body stands in the sun's way (rt_sun.hlsl)
 }
 
-// Where a ray from a pixel's surface starts: on the lit side s.origin, the smooth surface's point
-// (Hanika 2021: rt_surface.hlsl's lift along the geometric normal) off it by the skin; into the far side (through a
-// sheet, a body) the skin under the geometric surface, as rt_sun where n.s < 0.
+// Where a ray that leaves a surface starts (rt_offset.hlsli offset_ray_toward): off it along the geometric normal, on the
+// side the ray travels to, by the floats' own steps. A step of a coordinate is as small as the coordinate, and a place
+// near an axis of the eye's is no better known than the rows that put it there and the raster's grid of 1/256 pixel did: so
+// first by that much, kStartLeast and the distance's kStartRounding (0.08 units at 100 m, where the skin this takes the
+// place of was 30: a sheet, a step or a toe thinner than it let light through).
+static const float kStartRounding = 1.0f / 131072.0f, kStartLeast = 1.0f / 128.0f;
+float3 rt_start(float3 at, float3 ng, float3 dir) {
+    const float3 side = dot(ng, dir) >= 0.0f ? ng : -ng;
+    return offset_ray_toward(at + side * (length(at) * kStartRounding + kStartLeast), ng, dir);
+}
+// Where a ray from a pixel's surface starts: on the lit side from the smooth surface's point (Hanika 2021: the lift
+// rt_surface.hlsl measured along the geometric normal), into the far side (through a sheet, a body) from the facet, which
+// is the depth's place for the opaque layer and the lift over the guide's for the clear one.
 float3 rt_ray_origin(RtSurface s, float3 dir) {
-    return dot(dir, s.normal) >= 0.0f ? s.origin : s.at - s.normal * s.skin;
+    const bool lifted = dot(dir, s.normal) >= 0.0f || rt_second_layer();
+    return rt_start(lifted ? s.at + s.normal * s.lift : s.at, s.normal, dir);
 }
 
 // The near field's reach (COMPLETENESS 1): 1 % of the eye distance, 20 to 60 units. rt_near.hlsl sees 0..r at
@@ -439,6 +451,21 @@ RtFace rt_face(RtCorners c, float3 weight, float3 back, float grey) {
     return f;
 }
 
+// How far over its facet the round surface stands that a triangle's vertex normals describe, at a point of it (Hanika 2021:
+// rt_offset.hlsli terminator_lift), along the facet's normal `ng`: never under it, no farther than half the triangle is
+// wide, and nothing by a corner whose normal lies off the facet by more than 60 degrees (rt_face: not its shape).
+float rt_lift(RtCorners c, float3 weight, float3 at, float3 ng) {
+    float3 normal[3];
+    [unroll] for (uint k = 0u; k < 3u; ++k) {
+        const float3 unit = rt_safe_normalize(c.normal[k], ng);
+        const float side = dot(unit, ng);
+        normal[k] = abs(side) < 0.5f ? ng : side < 0.0f ? -unit : unit;
+    }
+    const float3 e0 = c.place[1] - c.place[0], e1 = c.place[2] - c.place[0];
+    const float most = 0.5f * sqrt(max(dot(e0, e0), dot(e1, e1)));
+    return clamp(dot(terminator_lift(at, c.place, normal, weight) - at, ng), 0.0f, most);
+}
+
 // The footprint of a cone `width` wide on the face, as two steps of the coordinate (xy across the look, zw along it, the
 // cone's width over its slant): F = a u + b v solved over the plane by its Gram matrix. 0 where the face has no map.
 float4 rt_footprint(RtFace f, float3 look, float width) {
@@ -471,6 +498,8 @@ struct RtMaterial {
     bool art_f0;          // a metal whose reflectance is its art's colour
     bool wet;             // the mask map's green is wetness
     float grey;           // rt_face's
+    uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
+    float cavity;         // how much of its mask map's cavity counts
 };
 
 // A map times one encoded colour, times the vertices' where `vertex` is 1.
@@ -500,6 +529,8 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.art_f0 = pbr_f0_is_art(r);
         m.wet = pbr_wet_mask(r);
         m.grey = 1.0f;
+        m.height = r.d.w;
+        m.cavity = pbr_cavity_share(r);
     } else {
         const float3 colour = rt_bytes3(w3.x);  // encoded, as its map and its vertices' colour are
         const uint ior_bits = w3.w >> 12u & 255u;
@@ -545,8 +576,27 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.art_f0 = true;
         m.wet = false;
         m.grey = kVertexGrey;
+        m.height = kPbrNoHeight;
+        m.cavity = 0.0f;
     }
     return m;
+}
+
+// The share of the sun a surface passes to its far side: its cooked record's, where the record is a thin sheet's (its
+// transport: rt_offset.hlsli rt_record_thin) whether its draw culls or not; a draw with no record is thin as a leaf card is
+// (rt_item_leaf).
+bool rt_item_thin(uint at, uint item_flags) {
+    const uint named = g_items.Load(at + 72u);
+    return (named & kRtRecordFlag) != 0u ? rt_record_thin(g_items.Load((named & ~kRtRecordFlag) * 64u)) : rt_item_leaf(item_flags);
+}
+float rt_item_through(uint at, uint item_flags) {
+    const uint named = g_items.Load(at + 72u);
+    float share = rt_item_leaf(item_flags) ? kCardThrough : 0.0f;
+    if ((named & kRtRecordFlag) != 0u) {
+        const uint record = (named & ~kRtRecordFlag) * 64u;
+        share = rt_record_thin(g_items.Load(record)) ? pbr_luminance(pbr_colour10(g_items.Load(record + 28u))) : 0.0f;
+    }
+    return share;
 }
 
 // ---- What its maps give at a point.
@@ -562,9 +612,10 @@ float2 rt_moved(uint at, float2 uv, inout float4 steps) {
     }
     return to;
 }
-// A record's map (pbr_texture_index) at `uv`, its level by the footprint's longer axis, its edges as the record says: 0
-// held at the edge, 1 repeated, 2 mirrored. `none` where it names no map.
-float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none) {
+// A record's map (pbr_texture_index) at `uv`, its edges as the record says: 0 held at the edge, 1 repeated, 2 mirrored.
+// `none` where it names no map. The footprint is the ellipse of `steps`' two steps: up to `taps` reads along its longer
+// axis, each at the level of the shorter one (the axis over `taps` where it is longer than that).
+float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint taps) {
     const uint index = pbr_texture_index(word);
     float4 read = none;
     [branch] if (index != kPbrNoTexture) {
@@ -572,12 +623,24 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none) {
         g_textures[NonUniformResourceIndex(index)].GetDimensions(width, height);
         const float2 size = float2(width, height);
         const float2 a = steps.xy * size, b = steps.zw * size;
-        const float level = max(0.5f * log2(max(max(dot(a, a), dot(b, b)), 1e-12f)) + bias, 0.0f);
+        const float a2 = dot(a, a), b2 = dot(b, b);
+        const float longer = sqrt(max(max(a2, b2), 1e-12f));
+        const float shorter = abs(a.x * b.y - a.y * b.x) / longer;
+        const float ratio = clamp(longer / max(shorter, 1e-6f), 1.0f, float(taps));
+        const float level = max(log2(longer / ratio) + bias, 0.0f);
+        const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
+        // A footprint within a texel is one read, however long it is.
+        const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;
         const uint2 wraps = pbr_texture_wraps(word);
-        const float2 held = clamp(uv, 0.5f / size, 1.0f - 0.5f / size);
-        const float2 mirrored = 1.0f - abs(frac(uv * 0.5f) * 2.0f - 1.0f);
-        const float2 at_map = select(wraps == 0u, held, select(wraps == 2u, mirrored, uv));
-        read = g_textures[NonUniformResourceIndex(index)].SampleLevel(g_wrap, at_map, level);
+        float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        [loop] for (uint k = 0u; k < min(reads, taps); ++k) {
+            const float2 here = uv + axis * ((float(k) + 0.5f) / float(reads) - 0.5f);
+            const float2 held = clamp(here, 0.5f / size, 1.0f - 0.5f / size);
+            const float2 mirrored = 1.0f - abs(frac(here * 0.5f) * 2.0f - 1.0f);
+            const float2 at_map = select(wraps == 0u, held, select(wraps == 2u, mirrored, here));
+            sum += g_textures[NonUniformResourceIndex(index)].SampleLevel(g_wrap, at_map, level);
+        }
+        read = sum / float(reads);
     }
     return read;
 }
@@ -588,22 +651,23 @@ struct RtPaint {
     float rough, metal;
     float3 emission;  // the scene's light
     float3 ns;        // the shading normal, its normal map's relief in it
+    float cavity;     // what its own creases leave of the light about it, 1 all (the enhanced raster's: a ray finds them)
 };
-// `face` at the point, `steps` the footprint on the mesh's coordinate.
-RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
+// `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `taps` rt_map's.
+RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, uint taps) {
     RtPaint p;
-    const float2 uv = rt_moved(at, face.uv, steps);
     const float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f);
-    const float4 art = rt_map(m.maps.x, uv, steps, rt_map_bias(at), one);
-    const float4 mask = rt_map(m.maps.y, uv, steps, 0.0f, one);
-    const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f));
-    const float4 glow = rt_map(m.maps.w, uv, steps, 0.0f, one);
+    const float4 art = rt_map(m.maps.x, uv, steps, rt_map_bias(at), one, taps);
+    const float4 mask = rt_map(m.maps.y, uv, steps, 0.0f, one, taps);
+    const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f), taps);
+    const float4 glow = rt_map(m.maps.w, uv, steps, 0.0f, one, taps);
     const float3 clean = max(m.art.vertex_on_map, m.art.vertex_on_base) > 0.0f ? face.clean : one.rgb;
     const float3 look = pbr_srgb_decode(pbr_art(m.art, art.rgb, face.vertex)) * clean;
     const float wetness = m.wet ? mask.g : 0.0f;
     p.alpha = art.a;
     p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
     p.metal = saturate(m.s.metalness * (m.wet ? 1.0f : mask.g));
+    p.cavity = lerp(1.0f, mask.b, m.cavity);
     const float3 albedo = min(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
     const float3 f0 = m.art_f0 ? min(look, 1.0f) : m.s.f0;
     p.colour = lerp(albedo, f0, p.metal);
@@ -617,6 +681,11 @@ RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
     const bool flat_ = pbr_texture_index(m.maps.z) == kPbrNoTexture;
     p.ns = flat_ ? face.ns : normalize(t * slope.x + b * slope.y + face.ns * rise);
     return p;
+}
+// A ray's hit: `steps` the cone's footprint on the mesh's coordinate, one read a map.
+RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
+    const float2 uv = rt_moved(at, face.uv, steps);
+    return rt_paint_at(at, m, face, uv, steps, 1u);
 }
 
 // ---- What a hit knows.
@@ -639,7 +708,8 @@ struct RtHit {
     bool listed;           // that light is one of the lamps' list: a ray that lights something takes it there
     bool glow_body;        // a lit body that glows (word 14 bit 25)
     bool being;            // a glowing body that is a being (item word 1 bit 30)
-    float through;         // the sun's share on its far side (a crown, a cloud, a leaf card); its sun ray passes its own item
+    float through;         // the sun's share on its far side (a crown, a cloud, a thin sheet); its sun ray passes its own item
+    float lift;            // how far over its facet its round surface stands (rt_lift): a ray toward a light leaves from there
 };
 
 // What the item's words alone say of a hit: its place, its class and what a walk does with it.
@@ -675,15 +745,19 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
     h.being = (h.glow_body || area) && (w0.y & kRtItemBeing) != 0u;
     h.glows = h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u;
     const float cooked_through = float(w3.z >> 26u) / 63.0f;
-    const bool card = (w0.y & kItemThin) != 0u && (w0.y & kItemAlphaTested) != 0u;
-    h.through = cooked_through > 0.0f ? cooked_through : card ? kCardThrough : 0.0f;
+    h.through = cooked_through > 0.0f ? cooked_through : rt_item_through(at, w0.y);
+    h.lift = 0.0f;
     return h;
 }
 
-// The face a ray met: its normals and its vertices' colour into `h`.
+// The face a ray met: its normals, its place and its vertices' colour into `h`. The place is the corners' by the hit's
+// weights: origin + direction x far is as far off the face as a float's step of `far` is long.
 RtFace rt_hit_face(uint at, uint4 w0, uint4 w1, uint4 w2, uint triangle_, float2 where_, float grey, inout RtHit h) {
     const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), triangle_);
-    const RtFace f = rt_face(c, float3(1.0f - where_.x - where_.y, where_.x, where_.y), h.view, grey);
+    const float3 weight = float3(1.0f - where_.x - where_.y, where_.x, where_.y);
+    const RtFace f = rt_face(c, weight, h.view, grey);
+    h.at = c.place[0] * weight.x + c.place[1] * weight.y + c.place[2] * weight.z;
+    h.lift = rt_lift(c, weight, h.at, f.ng);
     h.ng = f.ng;
     h.ns = f.ns;
     h.uv = f.uv;
@@ -864,19 +938,18 @@ PbrSurface rt_hit_surface(RtHit h, bool lighting) {
     return s;
 }
 
-// From just off a surface: along its geometric normal, more the farther from the eye (depth's steps grow).
+// From just off a surface, on the side its geometric normal points to (rt_start).
 float3 rt_off(float3 at, float3 ng) {
-    return at + ng * max(0.003f * length(at), 0.5f);
+    return rt_start(at, ng, ng);
 }
 
-// A hit's sun shadow ray: where it leaves and the item it passes. h.ng faces the ray that met it: a solid sheet's ray
-// leaves from the side seen; a crown's, a cloud's, a card's from the sun's side (the far side lit through it,
-// rt_hit_facing), its ray passing its own item (`self`; none else).
+// A hit's sun shadow ray: where it leaves and the item it passes. It leaves from the side the sun is on: where that is the
+// side seen, from the round surface the facet stands for (RtHit::lift); a crown's, a cloud's, a sheet's passes its own item
+// (`self`; none else), the far side lit through it (rt_hit_facing).
 void rt_hit_sun_way(RtHit h, out float3 from, out uint self) {
-    const bool clump = h.through > 0.0f;
-    const float3 n = clump && dot(h.ng, g_sun.xyz) < 0.0f ? -h.ng : h.ng;
-    from = rt_off(h.at, n);
-    self = clump ? h.slot : 0xFFFFFFFFu;
+    const bool front = dot(h.ng, g_sun.xyz) >= 0.0f;
+    from = rt_start(front ? h.at + h.ng * h.lift : h.at, h.ng, g_sun.xyz);
+    self = h.through > 0.0f ? h.slot : 0xFFFFFFFFu;
 }
 // What the blended things let through of a sun ray from `from` that the solid ones let through by `v`, at High as the
 // sun pass (a hit under water takes the sun through it).
@@ -1229,7 +1302,10 @@ float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, f
     // The lobe and the sun's disc folded together.
     PbrSurface lit = s;
     lit.roughness = sqrt(shade_widened(s.roughness, rt_sun_spread()));
-    const float3 lights = pbr_light(lit, look, v, l) * (kPbrPi * sun);
+    // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
+    // (rt_offset.hlsli chiang_factor), not at the shadow's straight edge.
+    const float soft = l.z > 0.0f ? chiang_factor(h.ng, h.ns, toward) : 1.0f;
+    const float3 lights = pbr_light(lit, look, v, l) * (kPbrPi * soft * sun);
     const float3 seen = d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = d + o;
     return pbr_gather(s, look, light, light, seen, seen, o, lights);

@@ -12,12 +12,22 @@ Texture2D<float> depth_ : register(t1);
 RWStructuredBuffer<uint> bins_ : register(u0);
 RWStructuredBuffer<PostEye> eye_ : register(u1);
 
+// A group counts its own pixels first: a picture's pixels fall into a few bins, and eight million of them adding to the same
+// few words wait for each other.
+groupshared uint g_own[kEyeBins];
+
 [numthreads(16, 16, 1)]
-void histogram(uint3 id : SV_DispatchThreadID) {
+void histogram(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
+    g_own[at] = 0u;  // as many threads as bins
+    GroupMemoryBarrierWithGroupSync();
     if (all(id.xy < frame_.scene_size)) {
         const float3 c = scene_.Load(int3(id.xy, 0)).rgb;
         const float nits = all(isfinite(c)) ? pbr_luminance(max(c, 0.0f)) * kPbrReferenceNits : 0.0f;
-        InterlockedAdd(bins_[eye_bin(nits)], 1u);
+        InterlockedAdd(g_own[eye_bin(nits)], 1u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (g_own[at] != 0u) {
+        InterlockedAdd(bins_[at], g_own[at]);
     }
 }
 

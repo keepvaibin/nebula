@@ -86,14 +86,26 @@ fn dxc() -> Option<PathBuf> {
     works(Path::new("dxc"))
 }
 
-/// One entry both ways: DXIL bytes, SPIR-V bytes, and the counts of its instructions, OpLoad and OpSwitch.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One entry both ways: DXIL bytes, SPIR-V bytes, the counts of its instructions, OpLoad and OpSwitch, whether it asks for
+/// ray queries, and its registers.
+#[derive(Debug, Clone, PartialEq)]
 struct Made {
     dxil: usize,
     spirv: usize,
     instructions: usize,
     loads: usize,
     switches: usize,
+    traces: bool,
+    binds: String,
+}
+
+/// The casters of the shadow maps are drawn; everything else is computed (compile_pbr_shaders.py KINDS).
+fn kind(entry: &str) -> &'static str {
+    match entry {
+        "corner" => "vs_6_6",
+        "holes" => "ps_6_6",
+        _ => "cs_6_6",
+    }
 }
 
 fn compile(dxc: &Path, folder: &Path, file: &Path, entry: &str) -> Result<Made, String> {
@@ -102,7 +114,7 @@ fn compile(dxc: &Path, folder: &Path, file: &Path, entry: &str) -> Result<Made, 
         let to = out.path().join(name);
         let said = Command::new(dxc)
             .current_dir(folder)
-            .args(["-nologo", "-T", "cs_6_6", "-E", entry, "-O3", "-WX", "-HV", "2021", "-Qstrip_debug", "-I"])
+            .args(["-nologo", "-T", kind(entry), "-E", entry, "-O3", "-WX", "-HV", "2021", "-Qstrip_debug", "-I"])
             .arg(folder)
             .args(more)
             .arg(file)
@@ -121,15 +133,38 @@ fn compile(dxc: &Path, folder: &Path, file: &Path, entry: &str) -> Result<Made, 
     let spirv = run("spirv", &["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
         "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"])?;
     let words: Vec<u32> = spirv.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-    let mut made = Made { dxil: dxil.len(), spirv: spirv.len(), instructions: 0, loads: 0, switches: 0 };
+    let mut made = Made { dxil: dxil.len(), spirv: spirv.len(), instructions: 0, loads: 0, switches: 0, traces: false, binds: String::new() };
+    let (mut sets, mut numbers) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
     let mut at = 5;
     while at < words.len() {
         made.instructions += 1;
         made.loads += usize::from(words[at] & 0xFFFF == 61);
         made.switches += usize::from(words[at] & 0xFFFF == 251);
+        // OpCapability RayQueryKHR; OpDecorate's DescriptorSet and Binding.
+        made.traces |= words[at] & 0xFFFF == 17 && words[at + 1] == 4472;
+        if words[at] & 0xFFFF == 71 && matches!(words[at + 2], 33 | 34) {
+            if words[at + 2] == 34 { &mut sets } else { &mut numbers }.insert(words[at + 1], words[at + 3]);
+        }
         at += (words[at] >> 16).max(1) as usize;
     }
+    made.binds = registers(&numbers.iter().map(|(id, &number)| (sets.get(id).copied().unwrap_or(0), number)).collect());
     Ok(made)
+}
+
+/// The registers a program binds, as sky_post_gpu.h gpu_bind_lines has them: those of the scene's own (b0, t1, t21 to t29, s0
+/// beside any texture of space 1) are one word.
+fn registers(all: &std::collections::BTreeSet<(u32, u32)>) -> String {
+    let scene = all.iter().any(|&(set, _)| set == 1) || [1, 4, 6].iter().all(|&n| all.contains(&(0, n))) || all.contains(&(0, 21));
+    let own = |number: u32| scene && matches!(number, 1 | 21..=29 | 100 | 300);
+    let mut binds = Vec::new();
+    for (kind, first, order) in [("b", 300, 0), ("t", 0, 1), ("u", 200, 2), ("s", 100, 3)] {
+        let these = all.iter().filter(|&&(set, n)| set == 0 && n / 100 * 100 == first && !own(n));
+        binds.extend(these.map(|&(_, n)| (order, n - first, format!("{kind}{}", n - first))));
+    }
+    binds.sort();
+    let mut out: Vec<String> = binds.into_iter().map(|b| b.2).collect();
+    out.extend(scene.then(|| "scene".to_string()));
+    out.join(" ")
 }
 
 /// The main pass: at most 64 KB of DXIL, and no switch on a material's kind.
@@ -167,12 +202,28 @@ fn the_shaders_compile_both_ways_and_the_main_pass_is_small() {
         (&pbr, "hdr_post_composite.hlsl", "tone"),
         (&pbr, "hdr_post_composite.hlsl", "finish"),
         (&pbr, "rcas_sharpen.hlsl", "main"),
+        (&pbr, "casters.hlsl", "corner"),
+        (&pbr, "casters.hlsl", "holes"),
+        (&pbr, "csm_shadows.hlsl", "main"),
+        (&pbr, "csm_shadows.hlsl", "even"),
+        (&pbr, "local_shadows.hlsl", "main"),
+        (&pbr, "bent_gtao.hlsl", "main"),
+        (&pbr, "bent_gtao.hlsl", "settle"),
+        (&pbr, "probe_gather.hlsl", "main"),
+        (&pbr, "ssr_trace.hlsl", "pyramid_first"),
+        (&pbr, "ssr_trace.hlsl", "pyramid"),
+        (&pbr, "ssr_trace.hlsl", "main"),
+        (&pbr, "ssr_trace.hlsl", "keep"),
+        (&pbr, "enhanced_shade.hlsl", "surface"),
+        (&pbr, "enhanced_shade.hlsl", "main"),
+        (&pbr, "enhanced_shade.hlsl", "whole"),
     ];
     // Every entry the folder's files declare is in the list above.
     for (file, text) in texts().iter().filter(|(f, _)| f.starts_with("pbr/") && f.ends_with(".hlsl")) {
-        let listed = entries.iter().filter(|e| e.0 == pbr && format!("pbr/{}", e.1) == *file).count();
+        let listed = entries.iter().filter(|e| e.0 == pbr && format!("pbr/{}", e.1) == *file && kind(e.2) == "cs_6_6").count();
         assert_eq!(text.matches("[numthreads(").count(), listed, "{file}: each of its entries is compiled");
     }
+    let mut bound = std::collections::BTreeMap::new();
     println!("{:<40} {:>9} {:>9} {:>8} {:>7} {:>9}", "entry", "DXIL", "SPIR-V", "instr", "OpLoad", "OpSwitch");
     let made: Vec<Result<Made, String>> = std::thread::scope(|all| {
         let dxc = &dxc;
@@ -184,8 +235,21 @@ fn the_shaders_compile_both_ways_and_the_main_pass_is_small() {
         println!("{:<40} {:>9} {:>9} {:>8} {:>7} {:>9}", format!("{file} {entry}"), made.dxil, made.spirv, made.instructions, made.loads, made.switches);
         if *file == "rt_surface.hlsl" {
             judge(&made).unwrap();
+        } else {
+            assert!(!made.traces, "{file} {entry}: a picture with no ray asks for no ray tracing");
+            bound.insert(format!("{file} {entry}"), made.binds);
         }
     }
+
+    // What each program binds is what the GPU's list gives it (sky_post_gpu.h), register for register.
+    let golden = std::fs::read_to_string(shaders().join("../src/render/pbr/gpu_binds_golden.txt")).unwrap();
+    let wrong = |golden: &str| -> Vec<String> {
+        let lines = golden.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
+        lines.filter(|l| !bound.iter().any(|(program, binds)| format!("{program} {binds}") == **l)).map(str::to_string).collect()
+    };
+    assert_eq!(wrong(&golden), Vec::<String>::new(), "the programs bind {bound:#?}");
+    assert_eq!(golden.lines().filter(|l| l.contains(".hlsl ")).count(), bound.len() - 2, "all but the two of surface_eval.hlsl are in the list");
+    assert_eq!(wrong(&golden.replace("settle b0 t0 t1 t2 t3", "settle b0 t0 t1 t2")).len(), 1, "planted: a register the list leaves out is seen");
 
     // Planted: a switch on the record's kind in the main pass, a warning, and a table that swells it past its size.
     let temp = tempfile::tempdir().unwrap();

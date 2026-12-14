@@ -13,11 +13,7 @@
 #define PBR_RGBA16F
 #endif
 
-#ifdef __spirv__
-[[vk::push_constant]] ConstantBuffer<BloomStep> step_;
-#else
 ConstantBuffer<BloomStep> step_ : register(b0);
-#endif
 Texture2D<float4> from_ : register(t0);
 Texture2D<float4> same_ : register(t1);
 SamplerState edge_ : register(s0);  // linear, clamped

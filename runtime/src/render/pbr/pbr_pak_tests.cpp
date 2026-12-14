@@ -19,21 +19,6 @@ using namespace galaxy::pbr;
 namespace pbr_tests {
 namespace {
 
-// Bytes that start at a multiple of sixteen, as a pak's section does.
-struct alignas(16) Row {
-    std::byte b[16];
-};
-struct Bytes {
-    std::vector<Row> rows;
-    std::size_t size = 0;
-    explicit Bytes(const std::vector<std::uint32_t>& words) : rows((words.size() * 4 + 15) / 16), size(words.size() * 4) {
-        std::memcpy(rows.data(), words.data(), size);
-    }
-    std::span<const std::byte> span() const { return {reinterpret_cast<const std::byte*>(rows.data()), size}; }
-    std::span<const std::byte> first(std::size_t n) const { return span().first(n); }
-    std::byte* data() { return reinterpret_cast<std::byte*>(rows.data()); }
-};
-
 struct Golden {
     std::vector<std::uint32_t> section, sky;
 };
