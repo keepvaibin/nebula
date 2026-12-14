@@ -7,8 +7,10 @@
 //
 // Streamline's header sets every preset to eDefault, which the plug-in may change with an update. Nebula pins the latest
 // transformer model, ePresetF, on every mode of the struct (a mode the player picks later has the same model), and says the
-// colour buffers are linear HDR: the tracer's picture is not tone-mapped before the denoiser (trap 4), the exposure goes in
-// as a tagged buffer, and the normals come packed with the roughness in w (rt_rr_guides.hlsl).
+// colour buffers are linear HDR: a frame that hands its signals over raw writes the light untouched (rt_tone.hlsli
+// kRtToneRaw: no display curve, no shoulder before the denoiser; audit 05 5.4 R1), no exposure is claimed (pre-exposure 1
+// and no exposure buffer tagged: the light is the scene's own, R7), and the normals come packed with the roughness in w
+// (rt_rr_guides.hlsl).
 //
 // The caller sets what changes per frame itself: the matrices (worldToCameraView, cameraViewToWorld) and, when the size
 // or the mode changes, the output size. Streamline's include directory is the includer's (sl_dlss_d.h).
@@ -30,7 +32,7 @@ inline void fill_dlssd_options(sl::DLSSDOptions& options, sl::DLSSMode mode, std
     options.outputWidth = output_width;
     options.outputHeight = output_height;
     options.sharpness = 0.0f;
-    options.preExposure = 1.0f;  // the exposure itself goes in as a tagged buffer (kBufferTypeExposure)
+    options.preExposure = 1.0f;  // the light is not exposed before the denoiser, and no exposure buffer is tagged (R7)
     options.exposureScale = 1.0f;
     options.colorBuffersHDR = sl::Boolean::eTrue;
     options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;

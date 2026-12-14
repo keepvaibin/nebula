@@ -4,17 +4,13 @@
 namespace galaxy::render::rt {
 
 DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept {
-    if (!rt_capable(caps) || denoiser.choice == kDenoiseBuiltIn) {
-        return DenoiserTier::None;  // no tracer, no signals to denoise; or the player's choice of the built-in filters
+    if (!rt_capable(caps) || (denoiser.choice != kDenoiseAuto && denoiser.choice != kDenoiseDlss)) {
+        return DenoiserTier::None;  // no tracer, no signals to denoise; or the built-in denoiser chosen (or a retired value)
     }
-    const bool auto_choice = denoiser.choice != kDenoiseDlss && denoiser.choice != kDenoiseNrd;
     switch (denoiser.api) {
     case DenoiserApi::D3D12:
     case DenoiserApi::Vulkan:
-        if ((auto_choice || denoiser.choice == kDenoiseDlss) && denoiser.dlss_rr_supported && denoiser.player_chose_dlss) {
-            return DenoiserTier::RayReconstruction;
-        }
-        return (auto_choice || denoiser.choice == kDenoiseNrd) && denoiser.nrd_built ? DenoiserTier::Nrd : DenoiserTier::None;
+        return denoiser.dlss_rr_supported && denoiser.player_chose_dlss ? DenoiserTier::RayReconstruction : DenoiserTier::None;
     case DenoiserApi::Metal:
         return denoiser.metalfx_denoised ? DenoiserTier::MetalFxDenoised : DenoiserTier::None;
     }
@@ -23,31 +19,32 @@ DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denois
 
 const char* denoiser_tier_name(DenoiserTier tier) noexcept {
     switch (tier) {
-    case DenoiserTier::None: return "built-in filters";
+    case DenoiserTier::None: return "built-in denoiser";
     case DenoiserTier::RayReconstruction: return "DLSS Ray Reconstruction";
-    case DenoiserTier::Nrd: return "NRD";
     case DenoiserTier::MetalFxDenoised: return kMetalDenoisedScalerClass;
     }
-    return "built-in filters";
+    return "built-in denoiser";
 }
 
 namespace {
 
-constexpr NrdInstance kNrd[kNrdInstanceCount] = {
-    {NrdDenoiser::SigmaShadowTranslucency, "SIGMA_SHADOW_TRANSLUCENCY", kSignalSun, "g_sun_raw"},
-    {NrdDenoiser::RelaxDiffuseSpecular, "RELAX_DIFFUSE_SPECULAR", kSignalLights, "g_di_diff_raw, g_di_spec_raw"},
-    {NrdDenoiser::ReblurDiffuseSpecularSh, "REBLUR_DIFFUSE_SPECULAR_SH", kSignalIndirect | kSignalReflect,
-     "g_gi_raw, g_refl_raw"},
+// The built-in denoiser's five passes over the lamps' light, in order (the bounce's are the same shaders at half size,
+// their nodes named "indirect-"): rt_walk.h kRtNodes holds them in this order and rt_frame_graph.h FgPass
+// DenoiseTemporal .. DenoiseAtrous2 times them.
+constexpr BuiltInPass kBuiltIn[kBuiltInPassCount] = {
+    {BuiltInStep::Temporal, RtShader::LightsTime, 0u, ImageFormat::Rgba16f, "lights-time"},
+    {BuiltInStep::Variance, RtShader::LightsVariance, 0u, ImageFormat::R16f, "lights-variance"},
+    {BuiltInStep::Atrous, RtShader::LightsSpace, 1u, ImageFormat::Rgba16f, "lights-space-1"},
+    {BuiltInStep::Atrous, RtShader::LightsSpace, 2u, ImageFormat::Rgba16f, "lights-space-2"},
+    {BuiltInStep::Atrous, RtShader::LightsSpace, 4u, ImageFormat::Rgba16f, "lights-space-4"},
 };
+static_assert(is_half_float(kBuiltIn[0].writes) && is_half_float(kBuiltIn[1].writes) && is_half_float(kBuiltIn[2].writes) &&
+                  is_half_float(kBuiltIn[3].writes) && is_half_float(kBuiltIn[4].writes),
+              "every built-in pass writes a half float");
 
 }  // namespace
 
-const NrdInstance* nrd_instances() noexcept { return kNrd; }
-
-NrdPacking nrd_packing() noexcept {
-    return {"-g_guide.r (eye distance, positive ahead)", "NRD_FrontEnd_PackNormalAndRoughness(worldN, roughness, material class)",
-            "(dx_uv, dy_uv, dz_viewZ)"};
-}
+const BuiltInPass* builtin_denoiser_passes() noexcept { return kBuiltIn; }
 
 #if !defined(__APPLE__)
 bool metalfx_denoised_scaler_available() noexcept { return false; }

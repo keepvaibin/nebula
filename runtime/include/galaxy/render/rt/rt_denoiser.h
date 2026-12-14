@@ -8,19 +8,22 @@
 // traced (g_more.z bit 2048), the programs composite them as always, and the tracer hands the guides below to the
 // renderer, which tags them for the denoiser with the composited picture, depth and motion.
 
+#include "galaxy/render/frame_snapshot.h"
+#include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_caps.h"
+#include "galaxy/render/rt/rt_shaders.h"
 
 #include <cstddef>
 #include <cstdint>
 
 namespace galaxy::render::rt {
 
-// The three tiers (spec section 4), best first, and none: the built-in filters. One is chosen from what the device and
-// the build report, never from which device it is. 0 stays the default a build without the others runs.
+// The outside tiers, best first, and none: the built-in denoiser (BuiltInDenoiser below). One is chosen from what the
+// device reports, never from which device it is. 0 stays the default every build runs. 2 is not used: the numbers are
+// the log's and the settings file's, and a value once given keeps its meaning.
 enum class DenoiserTier : std::uint8_t {
-    None = 0,               // the tracer's own filters (the default, and the fallback of every tier below)
+    None = 0,               // the built-in denoiser (the default, and the fallback of every tier below)
     RayReconstruction = 1,  // DLSS Ray Reconstruction through Streamline (NVIDIA RTX, Direct3D 12 and Vulkan)
-    Nrd = 2,                // NVIDIA NRD: SIGMA, RELAX, REBLUR (any GPU of the Direct3D 12 or Vulkan renderer)
     MetalFxDenoised = 3,    // MTLFXTemporalDenoisedScaler (macOS 16 and later)
 };
 
@@ -31,19 +34,18 @@ struct DenoiserCaps {
     DenoiserApi api = DenoiserApi::D3D12;
     bool dlss_rr_supported = false;    // Streamline's DLSS-D plug-in is installed and reports support on this GPU
     bool player_chose_dlss = false;    // the player's upscaler is DLSS (Ray Reconstruction replaces it too)
-    bool nrd_built = false;            // this build holds NRD's dispatches and shaders (not vendored yet: false today)
     bool metalfx_denoised = false;     // metalfx_denoised_scaler_available(): macOS 16 and the scaler's own check
     // The player's DENOISER (RenderConfig::ray_tracing_denoiser): 0 auto (the best tier the facts above allow), 1 DLSS
-    // Ray Reconstruction alone, 2 the built-in filters alone, 3 NRD alone; a tier chosen that cannot run falls back to
-    // the built-in filters, never to another tier.
+    // Ray Reconstruction alone, 2 the built-in denoiser alone; a tier chosen that cannot run, and any other value (a
+    // settings file of an older build), falls back to the built-in denoiser, never to another tier.
     std::uint8_t choice = 0u;
 };
-inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u, kDenoiseNrd = 3u;
+inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u;
 
 // The tier this run uses. None unless the device can trace (rt_capable); then, on Direct3D 12 and Vulkan,
-// RayReconstruction when the plug-in supports it and the player chose DLSS, else Nrd when this build holds it, else None;
-// on Metal, MetalFxDenoised when macOS has it, else None (the fallback below). The player's choice (DenoiserCaps::choice)
-// narrows it: the built-in filters alone, or only the one tier named.
+// RayReconstruction when the plug-in supports it and the player chose DLSS, else None; on Metal, MetalFxDenoised when
+// macOS has it, else None (the fallback below). The player's choice (DenoiserCaps::choice) narrows it: the built-in
+// denoiser alone, or only Ray Reconstruction.
 [[nodiscard]] DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept;
 [[nodiscard]] const char* denoiser_tier_name(DenoiserTier tier) noexcept;
 
@@ -56,27 +58,62 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // capability for the scaler), false everywhere else. The renderer fills DenoiserCaps::metalfx_denoised from it.
 [[nodiscard]] bool metalfx_denoised_scaler_available() noexcept;
 
-// The denoisers NRD is asked for (spec 4.2), one instance each: which signals of this header it takes, by the names
-// NRD's own Denoiser enum gives them. The sun's visibility goes to SIGMA (variable penumbra, a coloured translucent
-// shadow), the lamps' diffuse and specular to RELAX (fast-changing fireballs, Star Bits), indirect light and reflections to
-// REBLUR in its spherical-harmonics form (the resolve keeps the normal maps' detail).
-enum class NrdDenoiser : std::uint8_t { SigmaShadowTranslucency, RelaxDiffuseSpecular, ReblurDiffuseSpecularSh };
-struct NrdInstance {
-    NrdDenoiser denoiser;
-    const char* nrd_name;      // nrd::Denoiser's enumerator
-    std::uint32_t signals;     // the Signal bits it takes (below)
-    const char* inputs;        // what the pass packs for it, in the tracer's own names
+// The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Five passes over
+// each noisy diffuse signal (the lamps' light D at full size, the sky and bounce light I at half size; rt_walk.h kRtNodes),
+// every image they write a half float (FP16):
+//   1 temporal   rt_lights_time.hlsl      the frame before's average found again by the point's motion, kept where the
+//                                         pixel there was the same surface (rt_same_surface.hlsli: the same item, its
+//                                         distance within 2 %, its normal within kRtSameFacing), held inside this
+//                                         frame's neighbourhood; the luminance's two moments over time and the variance
+//                                         of the average (spatial where under four frames: Schied et al. 2017);
+//   2 variance   rt_lights_variance.hlsl  that variance smoothed once over 3 x 3 pixels of the same surface, written as
+//                                         the deviation (R16F: a variance in light units runs past the half float);
+//   3-5 a-trous  rt_lights_space.hlsl     5 x 5 taps 1, 2 and 4 pixels apart, edge-stopped by the same surface, the
+//                                         pixel's plane, its facing (cos^32) and the luminance against the deviation over
+//                                         the step's spacing.
+// The sun's visibility and the reflections keep their own filters (rt_sun_time/rt_sun_blur: a penumbra as wide as its
+// caster's distance; rt_reflect_time/rt_reflect_space: the mirror image's own motion and the lobe's footprint), which
+// read the same history rules.
+// While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these filter: each
+// pass hands its input through (g_more.z bit 2048), as the frame graph plans no built-in pass then (rt_frame_graph.h).
+enum class BuiltInStep : std::uint8_t { Temporal, Variance, Atrous };
+struct BuiltInPass {
+    BuiltInStep step;
+    RtShader shader;
+    std::uint8_t spacing;  // the a-trous step's pixels between taps (g_pass.y); 0 for the others
+    ImageFormat writes;    // the image it writes (each a half float)
+    const char* node;      // its node in rt_walk.h kRtNodes, for the lamps' light ("indirect-" for the bounce)
 };
-inline constexpr std::size_t kNrdInstanceCount = 3u;
-[[nodiscard]] const NrdInstance* nrd_instances() noexcept;  // kNrdInstanceCount of them
+inline constexpr std::size_t kBuiltInPassCount = 5u;
+[[nodiscard]] const BuiltInPass* builtin_denoiser_passes() noexcept;  // kBuiltInPassCount of them, in order
+// Whether an image format is a half float (every built-in pass writes one).
+[[nodiscard]] constexpr bool is_half_float(ImageFormat format) noexcept {
+    return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f;
+}
+// The facing a tap or a history must keep to count as the pixel's own surface: the dot of the two normals (the shaders'
+// rt_same_surface.hlsli kRtSameFacing, the same number: rt_shader_rules_tests.cpp reads it there). The guide's packed
+// normal is 5:5 bits on the octahedral map; its own error is under this, so no flat surface is split by it.
+inline constexpr float kRtSameFacing = 0.96f;
 
-// The guide pass's packing for NRD (rt_nrd_pack.hlsl, the shader lane's): what each NRD input is made from.
-struct NrdPacking {
-    const char* in_viewz;             // linear eye-space Z, positive ahead
-    const char* in_normal_roughness;  // NRD_FrontEnd_PackNormalAndRoughness(world normal, roughness, material class)
-    const char* in_mv;                // 3D motion: x and y in uv, z in view-space depth
+// The built-in denoiser's histories over the shots (frame_snapshot.h): they start over once at each new shot, at its
+// first picture, however many pictures the step that cut has (four at 240 Hz), and never within one. A
+// ShotContinuityTracker of the tracer's histories (TemporalConsumer::RtHistory: every cut, a camera's too) decides it.
+class BuiltInDenoiser {
+public:
+    // One picture: whether the histories start over at it (RtFrameInput::cut). A picture of a shot older than one already
+    // seen resets nothing.
+    bool reset_at(const PictureRequest& picture) noexcept {
+        const ShotTransition t = shots_.observe(picture);
+        return t.reset && !t.stale;
+    }
+    // The histories were lost another way (a resize, a recreated device): the next picture starts over.
+    void forget() noexcept { shots_.forget(); }
+    [[nodiscard]] std::uint64_t resets() const noexcept { return shots_.resets(); }
+    [[nodiscard]] std::uint64_t shot() const noexcept { return shots_.shot(); }
+
+private:
+    ShotContinuityTracker shots_{TemporalConsumer::RtHistory};
 };
-[[nodiscard]] NrdPacking nrd_packing() noexcept;
 
 // The signals an outside denoiser takes raw (all of them for one that takes the composited picture).
 enum Signal : std::uint32_t {
@@ -90,8 +127,8 @@ enum Signal : std::uint32_t {
 // This frame's guides, at the render size, as native textures in the shader-read state (D3D12: ID3D12Resource*;
 // Vulkan: the backend's texture), written by rt_rr_guides.hlsl.
 struct DenoiseGuides {
-    void* diffuse_albedo = nullptr;    // RGBA8: the surface's colour (white at the sky)
-    void* specular_albedo = nullptr;   // RGBA8: the split-sum environment term of what it mirrors
+    void* diffuse_albedo = nullptr;    // RGBA16F, linear: the surface's colour (white at the sky)
+    void* specular_albedo = nullptr;   // RGBA16F, linear: the split-sum environment term of what it mirrors
     void* normal_roughness = nullptr;  // RGBA16F: the world normal, w roughness
     void* hit_distance = nullptr;      // R16F: the reflection ray's length (0: none)
     void* diffuse_hit_distance = nullptr;  // R16F: the bounce ray's length (FP16_MAX: none, and at the sky)

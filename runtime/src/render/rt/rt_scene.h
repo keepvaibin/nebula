@@ -54,6 +54,11 @@ enum class Micromapped : std::uint8_t { None, Own, Other };
 // front, 2 the back, as Faces). `from`: kPlaceFromRows, or kPlaceFromView for an instance whose vertices are already the
 // world's (a skinned draw posed by the skin pass): its transform is the camera's view, which the pass is given.
 inline constexpr std::uint32_t kPlaceFromRows = 0u, kPlaceFromView = 1u;
+// PlacedInstance::marks. kPlacedMirrorView: a draw the game made for its own mirror view, under the mirror camera's
+// matrices (the console's reflection copy: the inverted Mario under Freezeflame's ice, a mirror object's double). The
+// traced ice and mirrors reflect the real model, so the copy is kept in the list (every index stays) under mask 0, which
+// no ray takes (rt_instances.hlsl kPlacedMirrorView).
+inline constexpr std::uint32_t kPlacedMirrorView = 1u;
 struct PlacedInstance {
     std::uint32_t rows_at;
     std::uint32_t id_mask;
@@ -61,7 +66,7 @@ struct PlacedInstance {
     std::uint32_t faces;
     std::uint64_t structure;
     std::uint32_t from;
-    std::uint32_t spare;
+    std::uint32_t marks;  // kPlacedMirrorView
 };
 static_assert(sizeof(PlacedInstance) == 32u);
 
@@ -132,6 +137,12 @@ public:
     // A skinned draw's instance: its vertices are the world's, so the pass gives it the camera's view (kPlaceFromView),
     // and a shadow's ray meets both its faces.
     void place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces, std::uint32_t kind = 0u);
+    // The instance placed last is the game's mirror-view copy (kPlacedMirrorView): no ray meets it.
+    void mark_mirror_view() noexcept {
+        if (!placed_.empty()) {
+            placed_.back().marks |= kPlacedMirrorView;
+        }
+    }
     [[nodiscard]] std::span<const PlacedInstance> placed() const noexcept { return placed_; }
 
     // The structure over instances() as they lie at `address` (the caller copied them there, 16-byte aligned), recorded
