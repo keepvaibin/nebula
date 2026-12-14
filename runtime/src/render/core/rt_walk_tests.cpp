@@ -3,6 +3,7 @@
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
+#include "galaxy/benchmark.h"
 #include "galaxy/render/affine.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
@@ -1008,6 +1009,256 @@ bool active_runs_the_graph() {
 
     walk.stop();
     ok &= expect(!walk.started(), "stopping lets everything go");
+    return ok;
+}
+
+// The stage's water traced (RtWalk refit_water, find_water_items, place_water): the golden fluid pak's bowl, its rings
+// refitted from the streams its async work wrote (rt::Geometry::move_refitted, once built only refitted), placed at their
+// snapped translations (rt::kPlaceFromViewAt), and the ring channel's sweep by its index list, each under the item of
+// its body's code-drawn sea, whose own copy no ray then meets; a frame with no draw of them places no ring.
+const unsigned char kWalkGoldenPak[] = {
+#include "render/water/water_pak_golden.inc"
+};
+bool the_water_rings_are_traced_under_their_draw() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    rt::set_rt_pak_reader([](std::string_view, std::vector<std::byte>& out) {
+        out.assign(reinterpret_cast<const std::byte*>(kWalkGoldenPak), reinterpret_cast<const std::byte*>(kWalkGoldenPak) + sizeof kWalkGoldenPak);
+        return true;
+    });
+    rt::note_rt_fluid_stage("GoldenBowl");
+    rt::rt_fluid_preload_settle();  // the worker's read done: the first frame takes the pak
+    World world;
+    RtInstanceIn sea = instance(3u, 7u);
+    sea.water_body = static_cast<std::uint8_t>(1u + static_cast<unsigned>(water::FluidBodyKind::Bowl));
+    sea.mask = rt::kMaskBlended;
+    world.instances.push_back(sea);
+    RtInstanceIn channel = instance(4u, 8u);  // the golden pak's ring channel (OceanRing's code-drawn sea)
+    channel.water_body = static_cast<std::uint8_t>(1u + static_cast<unsigned>(water::FluidBodyKind::Ring));
+    channel.mask = rt::kMaskBlended;
+    world.instances.push_back(channel);
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    rt::fake::log().async_queue = true;
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    walk.want(3u, triangle_mesh(0x30000u));
+    walk.want(4u, triangle_mesh(0x40000u));
+    const auto water_frame = [&](bool drawn) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        std::vector<RtInstanceIn> instances = world.instances;
+        if (!drawn) {
+            instances.resize(2u);  // neither sea drawn
+        }
+        in.instances = instances;
+        in.water = true;
+        rt::RtWaterView& v = in.water_view;
+        const water::Vec3 eye{100.0f, 400.0f, 1500.0f};
+        const float f = 1.0f / std::tan(0.5f), a = 16.0f / 9.0f, z_near = 10.0f, z_far = 60000.0f;
+        const std::array<float, 16> p{f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, z_far / (z_near - z_far), z_near * z_far / (z_near - z_far), 0, 0, -1, 0};
+        for (int r = 0; r < 4; ++r) {
+            v.world_to_clip[r * 4 + 0] = p[r * 4 + 0];
+            v.world_to_clip[r * 4 + 1] = p[r * 4 + 1];
+            v.world_to_clip[r * 4 + 2] = p[r * 4 + 2];
+            v.world_to_clip[r * 4 + 3] = p[r * 4 + 3] - p[r * 4 + 0] * eye.x - p[r * 4 + 1] * eye.y - p[r * 4 + 2] * eye.z;
+        }
+        v.eye = eye;
+        v.focus = {eye.x, 0.0f, eye.z - 300.0f};
+        v.sun = water::normalize(water::Vec3{0.3f, 0.8f, -0.2f});
+        v.time = 2.0 + static_cast<double>(world.frame_index) / 60.0;
+        v.game_step = true;
+        v.game_step_index = world.frame_index;
+        v.frame = world.frame_index;
+        v.fence_value = 900u + world.frame_index;
+        return walk.frame(in);
+    };
+    RtFrameReport last{};
+    for (unsigned f = 0; f < 6u; ++f) {
+        last = water_frame(true);
+    }
+    ok &= expect(last.refused == 0u && last.water_rings != 0u, "the bowl's rings are refitted from this frame's streams");
+    ok &= expect(last.water_placed == last.water_rings, "each in the scene under its body's water item once built");
+    ok &= expect(last.water_hidden == 2u, "the bowl's and the channel's code-drawn seas are met by no ray: their rings stand in for them");
+    // As placed: each sea's own copy with no mask (no ray meets it), each ring under its id with the sea's mask.
+    std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
+    for (const rt::PlacedInstance& placed : walk.scene().placed()) {
+        const std::uint32_t id = placed.id_mask & (rt::kItemsMost - 1u), mask = placed.id_mask >> 24u;
+        if (id != sea.id && id != channel.id) {
+            continue;
+        }
+        if (placed.from == rt::kPlaceFromViewAt) {
+            (mask == rt::kMaskBlended ? rings_masked : rings_unmasked) += 1u;
+        } else {
+            (mask == 0u ? flat_unmasked : flat_masked) += 1u;
+        }
+    }
+    ok &= expect(flat_unmasked == 2u && flat_masked == 0u, "the bowl's and the channel's flat copies are placed with no mask: no ray meets them");
+    ok &= expect(rings_masked == last.water_placed && rings_unmasked == 0u, "every ring is placed with its sea's mask, met as the water");
+    ok &= expect(rt::fake::log().faults == 0u, "no buffer is both read and written, no structure named before it was built");
+    const RtFrameReport undrawn = water_frame(false);
+    ok &= expect(undrawn.water_rings != 0u && undrawn.water_placed == 0u && undrawn.water_hidden == 0u,
+                 "no draw of the seas this frame: their rings are refitted but placed under no item");
+    walk.stop();
+    rt::note_rt_fluid_stage("");
+    rt::set_rt_pak_reader({});
+    return ok;
+}
+
+// The queues' spans (bench::note_queue_spans): while a benchmark times the tracer, each frame slot's finished frame
+// tells the tracer's graphics stretch (rt::kTimedTracer, from its builds to its last pass) on the back end's clock; a
+// frame with no async submission tells it alone, so the run's async_overlap is measured, never left unknown.
+struct SpansSeen {
+    std::uint32_t calls = 0u;
+    std::size_t last_count = 0u;
+    double begin = 0.0, end = 0.0;
+    bool compute = true;
+};
+SpansSeen g_spans_seen;
+void see_spans(const char* const* names, const double* begin_ms, const double* end_ms, const bool* compute, std::size_t count) {
+    ++g_spans_seen.calls;
+    g_spans_seen.last_count = count;
+    if (count != 0u && names[0] != nullptr) {
+        g_spans_seen.begin = begin_ms[0];
+        g_spans_seen.end = end_ms[0];
+        g_spans_seen.compute = compute[0];
+    }
+}
+void see_tracer_frame(const char* const*, const double*, std::size_t, double) {}
+
+bool the_queues_spans_are_told_while_timed() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    g_spans_seen = {};
+    ::galaxy::bench::g_tracer_frame_hook.store(see_tracer_frame);
+    ::galaxy::bench::g_queue_spans_hook.store(see_spans);
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    rt::fake::log().tick_ms = 0.001;  // after the start, which clears the log
+    walk.want(1u, triangle_mesh(0x10000u));
+    for (unsigned f = 0; f < 2u * kFramesInFlight + 2u; ++f) {
+        ++world.frame_index;
+        (void)walk.frame(world.input());
+    }
+    ok &= expect(walk.queue_spans_told() != 0u && g_spans_seen.calls == walk.queue_spans_told(),
+                 "each timed frame slot's finished frame tells the benchmark its queues' spans");
+    ok &= expect(g_spans_seen.last_count == 1u && !g_spans_seen.compute && g_spans_seen.end > g_spans_seen.begin,
+                 "a frame with no async submission: the tracer's graphics stretch alone, a real span");
+    ::galaxy::bench::g_queue_spans_hook.store(nullptr);
+    ::galaxy::bench::g_tracer_frame_hook.store(nullptr);
+    const std::uint64_t told = walk.queue_spans_told();
+    ++world.frame_index;
+    (void)walk.frame(world.input());
+    ok &= expect(walk.queue_spans_told() == told, "no benchmark timing the tracer: nothing told");
+    walk.stop();
+    return ok;
+}
+
+// The transient heap (rt_image_lives, rt::pack_transient_heap, RtWalk::ensure_images): over every mix of the parts, with
+// and without the guides, the images that share memory are no history, no noise, and written before any read in the
+// frame; those the renderer reads after the walk live to its end; the packing is sound (validate_packing) and takes
+// less than the same images committed. A frame on the stand-in device makes one heap, places those images in it, and
+// issues each aliasing barrier before its image's level, so no pass touches memory another image took (alias_faults);
+// the benchmark is told the heap and the committed size, and the stop tells it the heap is gone.
+bool the_transient_images_share_memory_by_their_lives() {
+    bool ok = true;
+    for (unsigned mix = 0u; mix < 128u; ++mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        in.guides = (mix & 64u) != 0u;
+        const RtPlan plan = rt_plan(in);
+        const RtSchedule schedule = rt_schedule(plan);
+        const std::vector<RtImageLife> lives = rt_image_lives(plan);
+        std::vector<rt::FgPlacement> transients;
+        for (const RtImageLife& life : lives) {
+            const RtResInfo& info = rt_res_info(life.res);
+            if (life.shared && (info.history || life.res == RtRes::BlueNoise)) {
+                std::cerr << "  mix " << mix << ": " << info.name << " shares memory but must keep its own\n";
+                ok = false;
+            }
+            if (rt_res_read_after_walk(life.res) && life.last != schedule.levels) {
+                std::cerr << "  mix " << mix << ": " << info.name << " is read after the walk but its life ends before\n";
+                ok = false;
+            }
+            // Its first touch in the recorded order is a write.
+            bool written = false, read_unwritten = false;
+            for (std::uint32_t k = 0; k < schedule.count && !written; ++k) {
+                const RtNode& node = kRtNodes[schedule.nodes[k]];
+                for (const RtRes res : node.reads) {
+                    read_unwritten = read_unwritten || (res != RtRes::None && rt_res_base(res) == life.res);
+                }
+                for (const RtRes res : node.writes) {
+                    written = written || res == life.res;
+                }
+            }
+            if (life.shared && read_unwritten) {
+                std::cerr << "  mix " << mix << ": " << info.name << " is read before it is written yet shares memory\n";
+                ok = false;
+            }
+            if (life.shared) {
+                const rt::FgFootprint size = rt::fg_estimated_footprint(info.format, 2560u, 1440u, 1u);
+                transients.push_back({static_cast<std::uint32_t>(life.res), life.first, life.last, 0u, size.bytes, size.alignment});
+            }
+        }
+        const rt::FgHeapPlan packed = rt::pack_transient_heap(transients, {});
+        const std::vector<std::string> why = rt::validate_packing(packed);
+        for (const std::string& reason : why) {
+            std::cerr << "  mix " << mix << ": " << reason << '\n';
+        }
+        ok &= expect(why.empty(), "the walk's packing is sound for every mix of parts");
+        ok &= expect(transients.size() < 2u || packed.heap_bytes < packed.committed_bytes, "and takes less than the images committed");
+    }
+    // The reference's and the path tracer's plans are not scheduled: nothing shares.
+    RtPlanInput reference_in{true, true, true};
+    reference_in.reference = true;
+    ok &= expect(rt_image_lives(rt_plan(reference_in)).empty(), "the reference's images are committed each on its own");
+
+    // On the stand-in device, every part on.
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    ::galaxy::bench::note_transient_heap(0u, 0u);
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    const rt::fake::Log& log = rt::fake::log();
+    walk.want(1u, triangle_mesh(0x10000u));
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.clear = true;
+    const RtFrameReport first = walk.frame(in);
+    const rt::FgHeapPlan& plan = walk.transient_heap_plan();
+    ok &= expect(first.refused == 0u && first.factor, "the frame records every pass");
+    ok &= expect(plan.heap_bytes != 0u && plan.heap_bytes < plan.committed_bytes && log.heaps == 1u,
+                 "its transient images take one heap, smaller than they took committed");
+    ok &= expect(log.placed_images == plan.placed.size() && log.placed_images >= 2u, "each placed in it");
+    ok &= expect(rt::validate_packing(plan).empty(), "at offsets whose images never live at once");
+    ok &= expect(log.aliases == plan.barriers.size() && log.alias_faults == 0u && log.faults == 0u,
+                 "each aliasing barrier recorded before its image's level: no pass touches memory another image took");
+    ok &= expect(::galaxy::bench::g_transient_heap.load() == plan.heap_bytes &&
+                     ::galaxy::bench::g_transient_unaliased.load() == plan.committed_bytes,
+                 "the benchmark is told the heap and what the same images take committed (note_transient_heap)");
+    ++world.frame_index;
+    const std::uint32_t aliases = log.aliases;
+    const RtFrameReport second = walk.frame(in);
+    ok &= expect(second.refused == 0u && log.heaps == 1u && log.aliases == aliases + plan.barriers.size() && log.alias_faults == 0u,
+                 "the next frame keeps the heap and issues its barriers again (the frame before's last holder first)");
+    // Another mix of parts packs the heap again: the old one goes with its images.
+    ++world.frame_index;
+    RtFrameInput dry = world.input();
+    dry.clear = false;
+    const RtFrameReport third = walk.frame(dry);
+    ok &= expect(third.refused == 0u && log.heaps == 2u && log.alias_faults == 0u, "another plan packs a heap of its own");
+    walk.stop();
+    ok &= expect(::galaxy::bench::g_transient_heap.load() == 0u && ::galaxy::bench::g_transient_unaliased.load() == 0u,
+                 "stopping tells the benchmark the heap is gone");
     return ok;
 }
 
@@ -2678,6 +2929,128 @@ bool the_raster_names_list_items() {
     return ok;
 }
 
+// The game's passes the traced picture stands for (rt_stands_for): its mirror view, its shadow capture and scene
+// shadows, the player's wall shade; never its fill, nor a draw that only shares one of their marks.
+bool the_game_passes_the_trace_stands_for_are_left_out() {
+    bool ok = true;
+    constexpr std::uint32_t kPlayer = NEBULA_CATEGORY_DRAW_PLAYER;
+    // NEBULA_STATE_DEPTH(test, func, write): bit 10 the test, 11-13 its function, 14 the write.
+    constexpr auto depth = [](bool test, std::uint32_t func, bool write) {
+        return (test ? 1u << 10u | func << 11u : 0u) | (write ? 1u << 14u : 0u);
+    };
+    const auto draw = [](std::uint32_t layer, std::uint32_t category, std::uint32_t shader, std::uint32_t state) {
+        RtRasterDraw d;
+        d.layer = layer;
+        d.target = layer == NEBULA_LAYER_TARGET;
+        d.category = category;
+        d.site_shader = shader;
+        d.state = state;
+        d.clear_traced = true;
+        return d;
+    };
+    // GameScene::drawMirror: the mirror layer's draws into the capture, a draw under the mirror camera, a mirror object.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_MIRROR, NEBULA_CATEGORY_DRAW + 9u, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true))) ==
+                     RtStandsFor::MirrorView,
+                 "the mirror layer's second scene is left out while tracing (GameScene::drawMirror)");
+    RtRasterDraw under_mirror = draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_DRAW + 9u, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true));
+    under_mirror.mirror_camera = true;
+    ok &= expect(rt_stands_for(under_mirror) == RtStandsFor::MirrorView, "a draw under the mirror camera is the mirror's view");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_MIRROR_MAP_OBJ, 0u, 0u)) == RtStandsFor::MirrorView,
+                 "a mirror object is the mirror's view");
+    RtRasterDraw unclear = draw(NEBULA_LAYER_MIRROR, NEBULA_CATEGORY_DRAW + 9u, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true));
+    unclear.clear_traced = false;
+    ok &= expect(rt_stands_for(unclear) == RtStandsFor::None,
+                 "with the clear layer untraced the mirror's view stays: the clear class's silvered sheets read it again");
+    // CollisionShadow::drawAndCaptureTex: the player drawn from the sun into his shadow texture, and its circle's fade.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_TARGET, NEBULA_CATEGORY_GAME_SHADOW, 0u, 0u)) == RtStandsFor::ShadowCapture,
+                 "the player's shadow capture into its texture is left out (its alpha shadow and TrampleStar's darkening read it)");
+    RtRasterDraw capture_circle = draw(NEBULA_LAYER_SCREEN, NEBULA_CATEGORY_GAME_SHADOW, NEBULA_SHADER_VERTEX_COLOR, 0u);
+    capture_circle.target = true;
+    ok &= expect(rt_stands_for(capture_circle) == RtStandsFor::ShadowCapture, "a game shadow into any target is the capture's");
+    // The scene's game shadows, but the fill.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_GAME_SHADOW, 0u, 0u)) == RtStandsFor::GameShadow,
+                 "a game shadow in the scene is left out");
+    RtRasterDraw fill = draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_GAME_SHADOW, 0u, 0u);
+    fill.phase = kRtFillPhase;
+    ok &= expect(rt_stands_for(fill) == RtStandsFor::None, "the fill stays: the player's shape where a surface hides him (L-SIL)");
+    // MarioActor::drawWallShade: TEX_VERTEX_ALPHA, depth GREATER, unwritten, in the player's draws.
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(true, NEBULA_COMPARE_GREATER, false))) ==
+                     RtStandsFor::WallShade,
+                 "the player's wall shade is left out while tracing (the traced wall darkens itself)");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(true, NEBULA_COMPARE_LEQUAL, false))) ==
+                         RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(true, NEBULA_COMPARE_GREATER, true))) ==
+                         RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_TEX_VERTEX_ALPHA, depth(false, NEBULA_COMPARE_GREATER, false))) ==
+                         RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_DRAW + 9u, NEBULA_SHADER_TEX_VERTEX_ALPHA,
+                                        depth(true, NEBULA_COMPARE_GREATER, false))) == RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, NEBULA_SHADER_VERTEX_COLOR, depth(true, NEBULA_COMPARE_GREATER, false))) ==
+                         RtStandsFor::None,
+                 "a draw sharing only some of the wall shade's marks stays (another test, a write, another category or program)");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true))) == RtStandsFor::None &&
+                     rt_stands_for(draw(NEBULA_LAYER_SCREEN, 0u, NEBULA_SHADER_TEX_VERTEX_ALPHA, 0u)) == RtStandsFor::None,
+                 "the player's body and a screen draw stay");
+    return ok;
+}
+
+// The eight code-drawn props (rt_site_prop): written into the depth before the tracer's point, each is a lit surface of
+// the traced scene (Flag, Creeper, PlantStalk, SpaceCocoon, SwingRope, Trapeze by TEX_MODULATE, WaterPlant, SpiderThread);
+// a thread in no depth, or a prop after the point, casts and reflects only.
+bool the_code_drawn_props_are_lit_and_traced() {
+    bool ok = true;
+    for (const std::uint32_t shader : {std::uint32_t{NEBULA_SHADER_TEX_MODULATE}, std::uint32_t{NEBULA_SHADER_WATER_PLANT},
+                                       std::uint32_t{NEBULA_SHADER_SPIDER_THREAD}}) {
+        ok &= expect(rt_site_prop(shader, true, true) == RtSiteProp::Lit,
+                     "a prop written into the depth before the tracer's point is a lit traced surface, the eye's rays' too");
+        ok &= expect(rt_site_prop(shader, true, false) == RtSiteProp::Shadow,
+                     "a prop drawn after the tracer's point keeps its raster pixels and casts the traced shadow");
+    }
+    ok &= expect(rt_site_prop(NEBULA_SHADER_SPIDER_THREAD, false, true) == RtSiteProp::Shadow,
+                 "a spider's thread drawn into no depth casts and reflects only");
+    ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_MODULATE, false, true) == RtSiteProp::None &&
+                     rt_site_prop(NEBULA_SHADER_WATER_PLANT, false, false) == RtSiteProp::None,
+                 "a blended sheet of the modulate programs drawn into no depth (a glow sheet, a beam) is no prop");
+    ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_VERTEX_ALPHA, true, true) == RtSiteProp::None &&
+                     rt_site_prop(NEBULA_SHADER_NORMAL_MAP, true, true) == RtSiteProp::None,
+                 "another program's mesh is no prop");
+    return ok;
+}
+
+// A normal-mapped object's maps (rt_normal_map_maps): its colour map (texture 2, through coordinate matrix 2) and its
+// object-space relief (texture 0, the mesh's own coordinate) both reach the tracer.
+bool a_normal_mapped_object_keeps_its_colour_and_relief() {
+    bool ok = true;
+    constexpr std::uint32_t kTarget = 0x80000000u;
+    // Texture 0 the normal map (number 7), texture 1 the ramp (a target of the game's: 0x80000003), texture 2 the colour (9).
+    const std::array<std::uint32_t, 6> pairs = {7u, 0u, kTarget | 3u, 0u, 9u, 0u};
+    float rows[18][4]{};
+    rows[16][0] = 2.0f;  // the colour map scaled twice across, moved a quarter down
+    rows[16][3] = 0.0f;
+    rows[17][1] = 1.0f;
+    rows[17][3] = 0.25f;
+    const RtNormalMapMaps maps = rt_normal_map_maps(pairs, 3u, rows, 18u, true, kTarget);
+    ok &= expect(maps.relief == (kRtObjectRelief | 7u), "its normal map is the tracer's object-space relief (item word 16)");
+    ok &= expect(maps.colour == 9u, "its colour map is texture 2 (item word 8), not the normal map");
+    ok &= expect(maps.moved && maps.rows[0][0] == 2.0f && maps.rows[1][1] == 1.0f && maps.rows[1][3] == 0.25f,
+                 "its colour map's coordinate is moved by coordinate matrix 2 (constant rows 16 and 17)");
+    // A target where a map would be, too few maps, too few rows, no coordinate.
+    const std::array<std::uint32_t, 6> targets = {kTarget | 7u, 0u, 3u, 0u, kTarget | 9u, 0u};
+    const RtNormalMapMaps none = rt_normal_map_maps(targets, 3u, rows, 18u, true, kTarget);
+    ok &= expect(none.relief == 0u && none.colour == 0xFFFFFFFFu && !none.moved, "a target is never read as a map");
+    const RtNormalMapMaps short_ = rt_normal_map_maps(pairs, 2u, rows, 16u, true, kTarget);
+    ok &= expect(short_.relief == (kRtObjectRelief | 7u) && short_.colour == 0xFFFFFFFFu && !short_.moved,
+                 "a table of two maps has no colour map; its relief stays");
+    const RtNormalMapMaps unrowed = rt_normal_map_maps(pairs, 3u, rows, 17u, true, kTarget);
+    ok &= expect(unrowed.colour == 9u && !unrowed.moved, "with its matrix's rows missing the colour map reads the mesh's own coordinate");
+    rows[17][2] = std::numeric_limits<float>::quiet_NaN();
+    const RtNormalMapMaps unfinite = rt_normal_map_maps(pairs, 3u, rows, 18u, true, kTarget);
+    ok &= expect(unfinite.colour == 9u && !unfinite.moved, "a matrix that is not finite moves nothing");
+    const RtNormalMapMaps uncoordinated = rt_normal_map_maps(pairs, 3u, rows, 18u, false, kTarget);
+    ok &= expect(uncoordinated.relief == 0u && uncoordinated.colour == 0xFFFFFFFFu, "with no coordinate in its vertices neither map is read");
+    return ok;
+}
+
 int main() {
     bool ok = true;
     ok &= the_raster_names_list_items();
@@ -2692,6 +3065,9 @@ int main() {
     ok &= the_graph_is_in_order();
     ok &= inactive_schedules_nothing_and_allocates_nothing();
     ok &= active_runs_the_graph();
+    ok &= the_transient_images_share_memory_by_their_lives();
+    ok &= the_queues_spans_are_told_while_timed();
+    ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= a_skinned_draw_is_posed_by_its_palette();
@@ -2721,6 +3097,9 @@ int main() {
     ok &= a_pictures_camera_is_logged_as_the_camera_step_takes_it();
     ok &= the_stage_rows_are_read();
     ok &= the_effect_rows_are_read();
+    ok &= the_game_passes_the_trace_stands_for_are_left_out();
+    ok &= the_code_drawn_props_are_lit_and_traced();
+    ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

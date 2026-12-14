@@ -538,6 +538,19 @@ public:
 
     // What the last record_async asked of the tracer: the ring BLAS refits, in order.
     [[nodiscard]] const std::vector<BlasUpdate>& refits() const noexcept { return refits_; }
+    // Each refit as the tracer builds it (rt::Geometry::move_refitted): the stream its structure is refitted from in
+    // this frame's double buffer (a ring's gathered slots, float3 a corner, non-indexed, relative to `translation`; a
+    // surface's displaced vertices, 32 bytes each with the place first, by its index list, in the world), and where its
+    // instance stands in the world (the ring's snapped TLAS translation; 0 for a surface).
+    struct TracedRing {
+        std::uint32_t body = 0u, ring = 0u;
+        WaterHandle vertices = kNoWaterHandle;
+        std::uint32_t stride = 12u, vertex_count = 0u;
+        WaterHandle indices = kNoWaterHandle;
+        std::uint32_t index_count = 0u;
+        Vec3 translation{};
+    };
+    [[nodiscard]] const std::vector<TracedRing>& traced() const noexcept { return traced_; }
     [[nodiscard]] const WaterGpuStats& stats() const noexcept { return stats_; }
     // The handle a resource has in the double buffer `buffer` (kNoWaterHandle outside a stage).
     [[nodiscard]] WaterHandle resource(WaterResource resource, std::uint32_t buffer) const noexcept;
@@ -557,6 +570,8 @@ private:
         std::uint32_t slots = 0u;
         std::array<WaterHandle, 2> displaced{kNoWaterHandle, kNoWaterHandle};
         std::array<WaterHandle, 2> blas{kNoWaterHandle, kNoWaterHandle};
+        WaterHandle indices = kNoWaterHandle;  // a surface's triangles (its structure's index list)
+        std::uint32_t index_count = 0u;
         Vec2 centre{};
     };
     struct Body {
@@ -607,6 +622,7 @@ private:
     std::array<std::array<std::int32_t, 2>, 2> ripple_last_origin_{};
     bool ripple_valid_ = false;
     std::vector<BlasUpdate> refits_;
+    std::vector<TracedRing> traced_;
     WaterGpuStats stats_{};
     std::uint32_t froxel_w_ = 0u, froxel_h_ = 0u, froxel_d_ = 0u;
 };

@@ -3,9 +3,9 @@
 
 // What the host tells the tracer's water (rt_water_scene.h) of the stage: how to read a pak entry (the host owns the
 // store: native/host/host_main.cpp sets the reader with the other tables, before the renderer starts) and the stage the
-// game plays (svc_game_stage, beside note_rt_stage). The render thread asks for the stage's fluid pak
-// (water_gpu_pass.h stage_pak_path: NebulaData/Fluid/<stage>/Fluid.nfld, cook/fluid_embed.rs) when the stage changes. Builds
-// with no tracer (Direct3D 11, Android) keep neither.
+// game plays (svc_game_stage, beside note_rt_stage). The stage's fluid pak (water_gpu_pass.h stage_pak_path:
+// NebulaData/Fluid/<stage>/Fluid.nfld, cook/fluid_embed.rs) is read on a worker thread when the stage changes, and the
+// render thread takes it once read. Builds with no tracer (Direct3D 11, Android) keep neither.
 
 #include <cstddef>
 #include <cstdint>
@@ -31,7 +31,19 @@ void note_rt_fluid_stage(const char* name) noexcept;
 
 // The render thread's view: the number of stage changes so far (a new one: load the stage's water) and the stage's name.
 [[nodiscard]] std::uint64_t rt_fluid_stage(std::string& name);
-// The stage's fluid pak, its bytes (empty: the stage has no water, no stage, or no reader).
+// The stage's fluid pak, its bytes (empty: the stage has no water, no stage, or no reader). Reads now, on the caller's
+// thread: the preload worker's own read (below), and tests.
 [[nodiscard]] std::vector<std::byte> rt_fluid_pak(std::string_view stage);
+
+// The preload (W4): each stage change told (note_rt_fluid_stage) wakes one worker thread of the tracer's, which reads the
+// new stage's pak through the host's reader while the render thread draws on; the render thread never reads a pak.
+// rt_fluid_pak_ready never waits: true, with the pak's bytes moved into `out` (empty: no water), once the worker has read
+// the stage of change number `change` (rt_fluid_stage's count); false while that read is still under way, or when a later
+// change has superseded it (the render thread then asks for the later one).
+[[nodiscard]] bool rt_fluid_pak_ready(std::uint64_t change, std::vector<std::byte>& out);
+// Waits until the worker has read the latest change (tests: a frame then finds the pak ready).
+void rt_fluid_preload_settle();
+// Paks the worker has read so far (tests).
+[[nodiscard]] std::uint64_t rt_fluid_preloads();
 
 }  // namespace galaxy::render::rt

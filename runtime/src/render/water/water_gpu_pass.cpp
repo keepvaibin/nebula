@@ -536,6 +536,7 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
         for (Stream& s : b.rings) {
             drop(s.vertices);
             drop(s.corners);
+            drop(s.indices);
             for (WaterHandle& h : s.displaced) {
                 drop(h);
             }
@@ -556,6 +557,7 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
     }
     free_retired(device, true);
     refits_.clear();
+    traced_.clear();
     stage_ = nullptr;
     atlas_across_ = atlas_along_ = 0u;
     froxel_w_ = froxel_h_ = froxel_d_ = 0u;
@@ -932,9 +934,13 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
             }
         }
         const RingBlasSlots* slots = clip ? g.slots[d.ring] : nullptr;
+        const std::vector<std::uint32_t>* surface_indices = clip || g.surface == nullptr ? nullptr : &g.surface->indices;
         std::uint64_t key = mix(14695981039346656037ull, vertices.data(), vertices.size());
         if (slots != nullptr) {
             key = mix(key, slots->corners.data(), slots->corners.size() * sizeof(std::uint32_t));
+        }
+        if (surface_indices != nullptr) {
+            key = mix(key, surface_indices->data(), surface_indices->size() * sizeof(std::uint32_t));
         }
         if (key == s.key && s.vertices != kNoWaterHandle) {
             continue;   // unchanged since its last upload
@@ -942,6 +948,9 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
         // Replaced: the old streams freed once no frame in flight reads them.
         retire(s.vertices);
         retire(s.corners);
+        retire(s.indices);
+        s.indices = kNoWaterHandle;
+        s.index_count = 0u;
         for (WaterHandle& h : s.displaced) {
             retire(h);
             h = kNoWaterHandle;
@@ -960,6 +969,13 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
                 std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(slots->corners.data()), slots->corners.size() * sizeof(std::uint32_t)),
                 "Nebula Water Ring Slots");
             s.slots = static_cast<std::uint32_t>(slots->corners.size() / 3u);
+        }
+        // A surface's triangles, for its structure (refitted straight from its displaced vertices: traced()).
+        if (surface_indices != nullptr && !surface_indices->empty()) {
+            s.indices = device.make_filled_buffer(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(surface_indices->data()),
+                                                                                surface_indices->size() * sizeof(std::uint32_t)),
+                                                  "Nebula Water Surface Indices");
+            s.index_count = static_cast<std::uint32_t>(surface_indices->size());
         }
         for (std::uint32_t p = 0; p < 2u; ++p) {
             s.displaced[p] = device.make_buffer(std::uint64_t{count} * sizeof(float) * 8u, "Nebula Water Displaced");
@@ -1008,6 +1024,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
                                                     const std::vector<WaterBodyGeometry>& geometry, const WaterFrameState& frame) {
     stats_ = {};
     refits_.clear();
+    traced_.clear();
     if (stage_ == nullptr) {
         return {"no stage begun"};
     }
@@ -1059,6 +1076,35 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         ripple_valid_ = true;
     }
     refits_ = plan.blas;
+    // What the tracer refits from (TracedRing): each refit's stream in this frame's buffer, and its instance's place.
+    for (const BlasUpdate& u : plan.blas) {
+        if (u.body >= bodies_.size() || u.ring >= kClipmapRings) {
+            continue;
+        }
+        const Stream& s = bodies_[u.body].rings[u.ring];
+        TracedRing t;
+        t.body = u.body;
+        t.ring = u.ring;
+        if (s.slots > 0u) {
+            t.vertices = s.blas[plan.buffer];
+            t.stride = 12u;
+            t.vertex_count = s.slots * 3u;
+            for (const TlasInstanceSnap& snap : plan.instances) {
+                if (snap.body == u.body && snap.ring == u.ring) {
+                    t.translation = snap.world_translation;
+                }
+            }
+        } else {
+            t.vertices = s.displaced[plan.buffer];
+            t.stride = 32u;
+            t.vertex_count = s.vertex_count;
+            t.indices = s.indices;
+            t.index_count = s.index_count;
+        }
+        if (t.vertices != kNoWaterHandle && t.vertex_count != 0u && (s.slots > 0u || (t.indices != kNoWaterHandle && t.index_count >= 3u))) {
+            traced_.push_back(t);
+        }
+    }
     // The barriers, in the plan's order.
     const auto handles = [&](const std::vector<WaterResource>& list) {
         std::vector<WaterHandle> out;

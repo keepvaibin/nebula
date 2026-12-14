@@ -1,0 +1,456 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""The tracer's and the water's shaders for Metal: translate_rt_shaders_msl.py DXC SPIRV_CROSS OUT.h
+
+One HLSL source serves every back end (compile_rt_shaders.py): dxc writes SPIR-V, and SPIRV-Cross writes MSL 3.1 from it.
+runtime/shaders/rt/shaders.tsv lists the shaders. The header holds:
+
+  kRtShaders        the table's rows, in RtShader's order: each shader's MSL text, its size and its threadgroup size
+                    (rt_mtl_backend.mm make_pipeline reads all three; its entry is `main0`, SPIRV-Cross's name for `main`).
+  kRtWaterPrograms  the water's programs (the `extra` rows named water_*), by name: the same three, and the place of each
+                    of its registers in Metal's argument tables (kind, register, space, count -> buffer, texture or sampler
+                    index), which the back end's make_program binds by.
+
+Where each register lands is decided here, before SPIRV-Cross runs: dxc binds every register of the shader's source to
+the Metal index it is to have (-fvk-bind-register), and SPIRV-Cross keeps those numbers (--msl-decoration-binding). The
+table's shaders use rt_mtl_indices.h's places (the back end binds them there); a water program's registers are numbered
+in register order within each Metal kind (buffers, textures, samplers apart). A register with no place, two registers
+on one place, a source with no [numthreads] for its entry, a missing water row, or any message from either tool is
+refused: no header is written.
+
+translate_rt_shaders_msl.py bound DXC WORK [SPIRV_VAL]: the dxc half alone (each shader's SPIR-V at its Metal places,
+validated), for a machine with no SPIRV-Cross.
+
+translate_rt_shaders_msl.py selftest: the rules above against stand-in tools (no SPIRV-Cross needed), each with its
+planted fault, and the header's form.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SOURCES = os.path.join(ROOT, "runtime", "shaders", "rt")
+INDICES = os.path.join(ROOT, "runtime", "src", "render", "mtl", "rt_mtl_indices.h")
+MSL_VERSION = "30100"  # MSL 3.1, as make_pipeline compiles it (MTLLanguageVersion3_1)
+WATER_PREFIX = "water_"
+# The water's programs (water_gpu_pass.h WaterProgram's table names): every one must have its row and its MSL.
+WATER_PROGRAMS = ("water_fft_rows", "water_fft_columns", "water_fft_mips", "water_ripple_fused", "water_displace_clipmap",
+                  "water_displace_surface", "water_gather_blas", "water_caustics_clear", "water_caustics_splat",
+                  "water_caustics_resolve", "water_ribbon_material", "water_ribbon_plunge", "water_froxel_inject",
+                  "water_froxel_integrate", "water_enhanced")
+
+DECLARATION = re.compile(r"^\s*(?:\w+\([^)]*\)\s+|\[\[[^\]]*\]\]\s*|\[\[vk::[^\]]*\]\]\s*)*(?:globallycoherent\s+)?([A-Za-z_][\w<>, ]*?)\s+(\w+)\s*(\[\s*(\d*)\s*\])?\s*:\s*register\(\s*([tsub])(\d+)\s*(?:,\s*space(\d+)\s*)?\)",
+                         re.M)
+CBUFFER = re.compile(r"^\s*cbuffer\s+(\w+)\s*:\s*register\(\s*(b)(\d+)\s*(?:,\s*space(\d+)\s*)?\)", re.M)
+INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+
+
+def read_source(path, seen=None):
+    """The source and every file it includes (relative to it, then to runtime/shaders/rt), once each, in order."""
+    seen = set() if seen is None else seen
+    path = os.path.normpath(path)
+    if path in seen:
+        return ""
+    seen.add(path)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    out = []
+    for m in INCLUDE.finditer(text):
+        for base in (os.path.dirname(path), SOURCES):
+            candidate = os.path.join(base, m.group(1))
+            if os.path.exists(candidate):
+                out.append(read_source(candidate, seen))
+                break
+    out.append(text)
+    return "\n".join(out)
+
+
+def metal_kind(type_name, register_class):
+    """b: buffer, t: texture, s: sampler, as SPIRV-Cross places the HLSL type in MSL."""
+    if register_class == "s":
+        return "s"
+    if register_class == "b":
+        return "b"
+    t = type_name.split("<")[0].strip().split()[-1]
+    if t.startswith(("Texture", "RWTexture", "RasterizerOrdered")) or t in ("Buffer", "RWBuffer"):
+        return "t"  # a texel buffer is a texture_buffer in MSL
+    return "b"  # (RW)StructuredBuffer, (RW)ByteAddressBuffer, ConstantBuffer, RaytracingAccelerationStructure
+
+
+def registers_of(text):
+    """[(class, reg, space, count, metal kind, name)] declared in the text, in register order; one entry a register."""
+    found = {}
+    for m in DECLARATION.finditer(text):
+        type_name, name, array, count, cls, reg, space = m.groups()
+        if type_name.strip() in ("return", "else"):
+            continue
+        n = int(count) if array and count else (1 if not array else 0)
+        key = (cls, int(reg), int(space or 0))
+        found[key] = (cls, int(reg), int(space or 0), n, metal_kind(type_name, cls), name)
+    for m in CBUFFER.finditer(text):
+        name, cls, reg, space = m.groups()
+        key = (cls, int(reg), int(space or 0))
+        found[key] = (cls, int(reg), int(space or 0), 1, "b", name)
+    return [found[k] for k in sorted(found, key=lambda k: (k[2], "btus".index(k[0]), k[1]))]
+
+
+def table_places(path=INDICES):
+    """rt_mtl_indices.h: {(class, reg, space): (metal kind, index)} for the tracer's table."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    consts = {m.group(1): int(m.group(2)) for m in re.finditer(r"k(\w+)\s*=\s*(\d+)u;", text)}
+    places = {("t", 0, 0): ("b", consts["BufferScene"])}
+    for r in range(1, 5):
+        places[("t", r, 0)] = ("b", consts["BufferRenderer"] + r - 1)
+    for r in range(21, 30):
+        places[("t", r, 0)] = ("b", consts["BufferMesh"] + r - 21)
+    places[("u", 8, 0)] = ("b", consts["BufferCounters"])
+    places[("u", 9, 0)] = ("b", consts["BufferWritten"])
+    places[("b", 0, 0)] = ("b", consts["BufferFrame"])
+    places[("b", 1, 0)] = ("b", consts["BufferPass"])
+    places[("t", 0, 1)] = ("b", consts["BufferTextureArray"])
+    places[("t", 30, 0)] = ("b", consts["BufferSharcHashRead"])
+    places[("t", 31, 0)] = ("b", consts["BufferSharcDataRead"])
+    places[("u", 10, 0)] = ("b", consts["BufferSharcHashWrite"])
+    places[("u", 11, 0)] = ("b", consts["BufferSharcDataWrite"])
+    for r in range(5, 9):
+        places[("t", r, 0)] = ("t", consts["TextureRenderer"] + r - 5)
+    for r in range(9, 21):
+        places[("t", r, 0)] = ("t", consts["TextureRead"] + r - 9)
+    for r in range(0, 8):
+        places[("u", r, 0)] = ("t", consts["TextureWritten"] + r)
+    places[("s", 0, 0)] = ("s", 0)
+    return places, consts["BufferProbeOut"]
+
+
+def place_table(registers, places, probe_out):
+    """[(class, reg, space, count, metal kind, index)] for a table shader; refuses a register with no place."""
+    out = []
+    for cls, reg, space, count, kind, name in registers:
+        place = places.get((cls, reg, space))
+        if place is None:
+            raise ValueError("%s (%s%d, space%d) has no place in rt_mtl_indices.h" % (name, cls, reg, space))
+        if (cls, reg, space) == ("u", 0, 0) and kind == "b":
+            place = ("b", probe_out)  # u0 where it is a buffer: the measuring pass
+        if place[0] != kind and (cls, reg, space) != ("t", 0, 1):
+            raise ValueError("%s (%s%d) is a %s in the source, a %s in rt_mtl_indices.h" % (name, cls, reg, kind, place[0]))
+        out.append((cls, reg, space, count, place[0], place[1]))
+    return out
+
+
+def place_water(registers):
+    """A water program's registers numbered in register order within each Metal kind (buffers under 31)."""
+    next_index = {"b": 0, "t": 0, "s": 0}
+    out = []
+    for cls, reg, space, count, kind, name in registers:
+        out.append((cls, reg, space, count, kind, next_index[kind]))
+        next_index[kind] += max(count, 1)
+    if next_index["b"] > 31 or next_index["t"] > 128 or next_index["s"] > 16:
+        raise ValueError("more resources than Metal's argument tables hold (%d buffers, %d textures, %d samplers)" %
+                         (next_index["b"], next_index["t"], next_index["s"]))
+    return out
+
+
+def check_unique(placed, what):
+    seen = {}
+    for cls, reg, space, count, kind, index in placed:
+        for i in range(index, index + max(count, 1)):
+            if (kind, i) in seen:
+                raise ValueError("%s: %s%d and %s both at %s index %d" % (what, seen[(kind, i)], reg, cls + str(reg), kind, i))
+            seen[(kind, i)] = cls + str(reg)
+
+
+def threads_of(text, entry):
+    m = re.search(r"\[\s*numthreads\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*\]\s*(?:\[[^\]]*\]\s*)*void\s+%s\s*\(" % re.escape(entry), text)
+    if m is None:
+        raise ValueError("no [numthreads] before %s" % entry)
+    return tuple(int(g) for g in m.groups())
+
+
+def rows_of(path):
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    if not lines or lines[0].split("\t") != ["name", "file", "entry", "use"]:
+        raise ValueError("%s: the header is name, file, entry, use" % path)
+    for line in lines[1:]:
+        if line and not line.startswith("#"):
+            rows.append(line.split("\t"))
+    return rows
+
+
+def compile_bound(dxc, work, name, path, entry, placed, spirv_val=None):
+    """The SPIR-V of one shader with every register at its Metal index (set 0), validated where spirv-val is given."""
+    spv = os.path.join(work, name + ".spv")
+    if os.path.exists(spv):
+        os.remove(spv)
+    command = [dxc, "-nologo", "-T", "cs_6_6", "-E", entry, "-O3", "-WX", "-HV", "2021", "-I", SOURCES, path, "-Fo", spv,
+               "-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-DNEBULA_VULKAN=1", "-DNEBULA_METAL=1"]
+    for cls, reg, space, _, _, index in placed:
+        # Every register at its Metal index, set 0: SPIRV-Cross's decoration binding keeps the number per kind.
+        command += ["-fvk-bind-register", "%s%d" % (cls, reg), str(space), str(index), "0"]
+    done = subprocess.run(command, capture_output=True, text=True)
+    said = (done.stdout + done.stderr).strip()
+    if done.returncode != 0 or said or not os.path.exists(spv):
+        raise ValueError("dxc: %s" % (said or "no output"))
+    if spirv_val:
+        done = subprocess.run([spirv_val, "--target-env", "vulkan1.2", spv], capture_output=True, text=True)
+        said = (done.stdout + done.stderr).strip()
+        if done.returncode != 0 or said:
+            raise ValueError("spirv-val: %s" % (said or "refused"))
+    return spv
+
+
+def translate(dxc, spirv_cross, work, name, path, entry, placed):
+    spv = compile_bound(dxc, work, name, path, entry, placed)
+    msl = os.path.join(work, name + ".metal")
+    if os.path.exists(msl):
+        os.remove(msl)
+    command = [spirv_cross, spv, "--msl", "--msl-version", MSL_VERSION, "--msl-decoration-binding", "--stage", "comp",
+               "--entry", "main", "--output", msl]
+    done = subprocess.run(command, capture_output=True, text=True)
+    said = (done.stdout + done.stderr).strip()
+    if done.returncode != 0 or said or not os.path.exists(msl):
+        raise ValueError("spirv-cross: %s" % (said or "no output"))
+    with open(msl, "rb") as f:
+        text = f.read()
+    if b"kernel void main0(" not in text:
+        raise ValueError("spirv-cross: the MSL has no kernel main0")
+    return text
+
+
+def c_bytes(label, data):
+    lines = ["alignas(4) static const char %s[] = {" % label]
+    for at in range(0, len(data), 24):
+        lines.append("    " + ",".join(str(b if b < 128 else b - 256) for b in data[at:at + 24]) + ",")
+    lines.append("    0};")  # the text ends in a zero; the size below leaves it out
+    return lines
+
+
+def bound(dxc, work, spirv_val=None):
+    """translate_rt_shaders_msl.py bound DXC WORK [SPIRV_VAL]: the first half alone, where no SPIRV-Cross is at hand: every
+    table shader and water program compiled by the real dxc with each register at its Metal index, validated."""
+    rows = rows_of(os.path.join(SOURCES, "shaders.tsv"))
+    places, probe_out = table_places()
+    os.makedirs(work, exist_ok=True)
+    problems, done = [], 0
+    for name, file, entry, use in rows:
+        if use != "table" and not name.startswith(WATER_PREFIX):
+            continue
+        path = os.path.join(SOURCES, file)
+        try:
+            text = read_source(path)
+            registers = registers_of(text)
+            placed = place_table(registers, places, probe_out) if use == "table" else place_water(registers)
+            check_unique(placed, name)
+            threads_of(text, entry)
+            compile_bound(dxc, work, name, path, entry, placed, spirv_val)
+            done += 1
+        except (OSError, ValueError) as error:
+            problems.append("%s (%s %s): %s" % (name, file, entry, error))
+    for p in problems:
+        sys.stderr.write(p + "\n")
+    print("bound: %d of %d shaders compiled at their Metal places%s, %d problem(s)" % (done, done + len(problems),
+                                                                                    " and validated" if spirv_val else "", len(problems)))
+    return 1 if problems else 0
+
+
+def build(dxc, spirv_cross, out, tsv=None, places_path=INDICES):
+    rows = rows_of(tsv or os.path.join(SOURCES, "shaders.tsv"))
+    places, probe_out = table_places(places_path)
+    work = os.path.splitext(out)[0] + "_objects"
+    os.makedirs(work, exist_ok=True)
+    table, water, problems = [], [], []
+    names = {r[0] for r in rows}
+    for missing in WATER_PROGRAMS:
+        if missing not in names:
+            problems.append("%s: no row in shaders.tsv (every water program needs its MSL)" % missing)
+    for name, file, entry, use in rows:
+        if use != "table" and not name.startswith(WATER_PREFIX):
+            continue  # the denoisers' and MetalFX's packers: Metal's tier has its own
+        path = os.path.join(SOURCES, file)
+        try:
+            text = read_source(path)
+            registers = registers_of(text)
+            placed = place_table(registers, places, probe_out) if use == "table" else place_water(registers)
+            check_unique(placed, name)
+            threads = threads_of(text, entry)
+            msl = translate(dxc, spirv_cross, work, name, path, entry, placed)
+        except (OSError, ValueError) as error:
+            problems.append("%s (%s %s): %s" % (name, file, entry, error))
+            continue
+        (table if use == "table" else water).append((name, threads, msl, placed))
+    if problems:
+        for p in problems:
+            sys.stderr.write(p + "\n")
+        sys.stderr.write("%d problem(s): no header written\n" % len(problems))
+        return 1
+    lines = ["// Generated by tools/dev/translate_rt_shaders_msl.py (MSL %s); do not edit." % MSL_VERSION, "#include <cstddef>", ""]
+    for name, _, msl, _ in table + water:
+        lines += c_bytes("g_rt_msl_%s" % name, msl)
+    lines += ["", "// The shader table, in RtShader's order: MSL text (entry main0), its size, its threadgroup.",
+              "static const struct { const char* data; std::size_t size; unsigned threads[3]; } kRtShaders[] = {"]
+    for name, threads, msl, _ in table:
+        lines.append("    {g_rt_msl_%s, %d, {%d, %d, %d}}," % (name, len(msl), *threads))
+    lines += ["};", "",
+              "// Where a water program's register sits in Metal's tables: kind 'b' buffer, 't' texture, 's' sampler.",
+              "struct RtMslBinding { char reg_class; unsigned reg, space, count; char metal_kind; unsigned index; };"]
+    for name, _, _, placed in water:
+        lines.append("static const RtMslBinding g_rt_msl_%s_bindings[] = {" % name)
+        for cls, reg, space, count, kind, index in placed:
+            lines.append("    {'%s', %d, %d, %d, '%s', %d}," % (cls, reg, space, count, kind, index))
+        lines.append("};")
+    lines += ["", "// The water's programs, by their table names (water_gpu_pass.h).",
+              "static const struct { const char* name; const char* data; std::size_t size; unsigned threads[3]; "
+              "const RtMslBinding* bindings; std::size_t binding_count; } kRtWaterPrograms[] = {"]
+    for name, threads, msl, placed in water:
+        lines.append("    {\"%s\", g_rt_msl_%s, %d, {%d, %d, %d}, g_rt_msl_%s_bindings, %d}," % (name, name, len(msl), *threads, name, len(placed)))
+    lines.append("};")
+    text = "\n".join(lines) + "\n"
+    old = None
+    if os.path.exists(out):
+        with open(out, encoding="utf-8") as f:
+            old = f.read()
+    if old != text:
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    print("msl: %d table shaders, %d water programs, 0 messages" % (len(table), len(water)))
+    return 0
+
+
+# ---- selftest ----
+
+FAKE_DXC = r'''
+import sys, os
+args = sys.argv[1:]
+out = args[args.index("-Fo") + 1]
+binds = [args[i + 1:i + 5] for i, a in enumerate(args) if a == "-fvk-bind-register"]
+if os.environ.get("FAKE_DXC_SAY"):
+    print(os.environ["FAKE_DXC_SAY"])
+with open(out, "w") as f:
+    f.write("spv %s %s\n" % (args[args.index("-E") + 1], " ".join(":".join(b) for b in binds)))
+'''
+FAKE_CROSS = r'''
+import sys, os
+args = sys.argv[1:]
+spv, out = args[0], args[args.index("--output") + 1]
+assert "--msl-decoration-binding" in args and args[args.index("--msl-version") + 1] == "30100"
+with open(spv) as f:
+    body = f.read()
+with open(out, "w") as f:
+    f.write("#include <metal_stdlib>\n// %s" % body)
+    if not os.environ.get("FAKE_CROSS_NO_KERNEL"):
+        f.write("kernel void main0(uint3 id [[thread_position_in_grid]]) {}\n")
+'''
+
+
+def selftest():
+    failures = []
+
+    def check(ok, what):
+        print(("ok   " if ok else "FAIL ") + what)
+        if not ok:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        dxc = os.path.join(tmp, "dxc.py")
+        cross = os.path.join(tmp, "cross.py")
+        with open(dxc, "w") as f:
+            f.write(FAKE_DXC)
+        with open(cross, "w") as f:
+            f.write(FAKE_CROSS)
+        wrap = []
+        for tool in (dxc, cross):
+            launcher = tool + (".cmd" if os.name == "nt" else ".sh")
+            with open(launcher, "w") as f:
+                f.write(('@"%s" -I "%s" %%*\n' if os.name == "nt" else '#!/bin/sh\nexec "%s" -I "%s" "$@"\n') % (sys.executable, tool))
+            os.chmod(launcher, 0o755)
+            wrap.append(launcher)
+        out = os.path.join(tmp, "rt_shaders_msl.h")
+
+        def run(tsv=None, env=None):
+            saved = dict(os.environ)
+            os.environ.update(env or {})
+            try:
+                if os.path.exists(out):
+                    os.remove(out)
+                code = build(wrap[0], wrap[1], out, tsv)
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            return code, (open(out, encoding="utf-8").read() if os.path.exists(out) else "")
+
+        code, header = run()
+        rows = rows_of(os.path.join(SOURCES, "shaders.tsv"))
+        table = [r for r in rows if r[3] == "table"]
+        check(code == 0 and header.count("{g_rt_msl_") == len(table) + 0 and "kRtShaders[]" in header,
+              "the table's %d shaders are in kRtShaders, in order" % len(table))
+        order = re.findall(r"^    \{g_rt_msl_(\w+), \d+", header, re.M)
+        check(order == [r[0] for r in table], "kRtShaders keeps RtShader's order")
+        check(all('{"%s", g_rt_msl_%s,' % (w, w) in header for w in WATER_PROGRAMS), "every water program is in kRtWaterPrograms")
+        disp = re.search(r"g_rt_msl_water_displace_clipmap_bindings\[\] = \{\n(.*?)\n\};", header, re.S)
+        check(disp is not None and "{'t', 3, 0, 1, 't'," in disp.group(1), "the clipmap's depth field (t3) is a texture of its own")
+        placed = re.findall(r"\{'(\w)', (\d+), (\d+), (\d+), '(\w)', (\d+)\}", disp.group(1) if disp else "")
+        kinds = {}
+        for _, _, _, count, kind, index in placed:
+            kinds.setdefault(kind, []).append(int(index))
+        check(all(v == sorted(v) and len(set(v)) == len(v) for v in kinds.values()) and kinds.get("b", [0])[0] == 0,
+              "a water program's places count up from 0 in each kind, none twice")
+        probe = re.search(r"\{g_rt_msl_(\w+), (\d+), \{(\d+), (\d+), (\d+)\}\}", header)
+        check(probe is not None and int(probe.group(3)) * int(probe.group(4)) * int(probe.group(5)) > 0, "each shader carries its threadgroup")
+
+        # Planted: a water row gone, a tool that speaks, an MSL with no kernel, a register with no place, a clash.
+        # (the planted runs on a short list, the table's first row and the water's, to keep the test quick)
+        with open(os.path.join(SOURCES, "shaders.tsv"), encoding="utf-8") as f:
+            text = f.read().splitlines()
+        short = [text[0], next(l for l in text[1:] if l.endswith("\ttable"))] + [l for l in text[1:] if l.startswith(WATER_PREFIX)]
+        tsv = os.path.join(tmp, "short.tsv")
+        with open(tsv, "w", encoding="utf-8") as f:
+            f.write("\n".join(short) + "\n")
+        code, header = run(tsv)
+        check(code == 0 and header.count('{"water_') == len(WATER_PROGRAMS), "the short list translates whole (the plants' control)")
+        less = os.path.join(tmp, "less.tsv")
+        with open(less, "w", encoding="utf-8") as f:
+            f.write("\n".join(l for l in short if not l.startswith("water_froxel_inject\t")) + "\n")
+        code, header = run(less)
+        check(code == 1 and not header, "planted: a water program with no row is refused, no header written")
+        code, header = run(tsv, env={"FAKE_DXC_SAY": "warning: something"})
+        check(code == 1 and not header, "planted: a message from dxc is refused")
+        code, header = run(tsv, env={"FAKE_CROSS_NO_KERNEL": "1"})
+        check(code == 1 and not header, "planted: an MSL without its kernel main0 is refused")
+        places, probe_out = table_places()
+        try:
+            place_table([("t", 40, 0, 1, "t", "g_nowhere")], places, probe_out)
+            check(False, "planted: a register with no place in rt_mtl_indices.h is refused")
+        except ValueError:
+            check(True, "planted: a register with no place in rt_mtl_indices.h is refused")
+        try:
+            check_unique([("t", 1, 0, 1, "b", 3), ("t", 2, 0, 2, "b", 2)], "clash")
+            check(False, "planted: two registers on one Metal index are refused")
+        except ValueError:
+            check(True, "planted: two registers on one Metal index are refused")
+        try:
+            threads_of("void main() {}", "main")
+            check(False, "planted: an entry with no [numthreads] is refused")
+        except ValueError:
+            check(True, "planted: an entry with no [numthreads] is refused")
+        check(registers_of("Texture2D<float4> g_a[4] : register(t2, space1);\nRWByteAddressBuffer g_b : register(u3);\n") ==
+              [("u", 3, 0, 1, "b", "g_b"), ("t", 2, 1, 4, "t", "g_a")], "registers: arrays, spaces and kinds read from declarations")
+    print("translate_rt_shaders_msl selftest: %s" % ("all pass" if not failures else "%d failed" % len(failures)))
+    return 1 if failures else 0
+
+
+def main(argv):
+    if len(argv) == 2 and argv[1] == "selftest":
+        return selftest()
+    if len(argv) in (4, 5) and argv[1] == "bound":
+        return bound(argv[2], argv[3], argv[4] if len(argv) == 5 else None)
+    if len(argv) != 4:
+        sys.stderr.write(__doc__.splitlines()[0] + "\n")
+        return 2
+    return build(argv[1], argv[2], argv[3])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

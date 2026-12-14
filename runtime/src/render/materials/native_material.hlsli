@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A written material: runtime/src/render/materials/<name>.hlsl includes this, defines MaterialConstants (its site's
 // SiteMaterial::constants, floats in order), `void material_vertex(NativeVertex v, inout NativeVaryings o)` (its texture
-// coordinates) and `float4 material_color(NativeVaryings i)` (its colour, alpha tested by the material itself; native_ps clamps the result to 0-1). Bindings
+// coordinates) and `float4 material_color(NativeVaryings i)` (its colour, alpha tested by the material itself; native_ps keeps its light above 0 and its alpha 0-1, and leaves light over 1 to a wide target). Bindings
 // and output variants are every program's (program.hlsli); b1 holds the material in both stages. NATIVE_WIDE: the vertices
 // are corners a site's line or point became. NATIVE_PARTICLE: the corners place themselves by the presented frame's time.
 // NATIVE_OWN_VERTEX: the includer writes its own vertex stage (particle_shapes.hlsl).
@@ -315,7 +315,12 @@ NativeVaryings native_vs(NativeVertexIn input) {
 
 
 NativeOut native_ps(NativeVaryings i) {
-    // The material's colour as it is; the target rounds it once.
-    const float4 c = saturate(material_color(i));
+    // The material's colour as it is, its light unclamped above 1 (W4): in the wide (FP16) scene of the enhanced look
+    // and of ray tracing a sea's glint, a glow's core or a flash keeps its highlight for the HDR picture and the bloom.
+    // Never below 0 (no light is negative; a NaN is 0, as saturate made it); the alpha stays 0-1, for its blend. In the
+    // original look the target is 8-bit UNORM, which clamps the output to 0-1 itself, before any blend too: its pixels
+    // are the same bits as with the old clamp.
+    const float4 m = material_color(i);
+    const float4 c = float4(max(m.rgb, 0.0), saturate(m.a));
     PROGRAM_RETURN(c);
 }

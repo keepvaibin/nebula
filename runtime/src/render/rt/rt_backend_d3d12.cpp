@@ -133,6 +133,13 @@ struct Backend::State {
     const std::uint64_t* times_mapped = nullptr;
     bool timed[kFramesInFlight][kTimedStretches]{};
     double ms_per_tick = 0.0;  // the direct queue's timestamp frequency (0: none known)
+    // The async submission's two timestamps a frame slot (begin_async, end_async), resolved into `async_times_read` on
+    // the compute queue's own list; its queue's frequency (queue_times puts both queues on the CPU's clock).
+    ComPtr<ID3D12QueryHeap> async_times;
+    ComPtr<ID3D12Resource> async_times_read;
+    const std::uint64_t* async_times_mapped = nullptr;
+    bool async_timed[kFramesInFlight]{};
+    std::uint64_t async_frequency = 0u;
     // prepare's UAV barriers (an image written again with no read between), kept so a frame allocates nothing new.
     std::vector<D3D12_RESOURCE_BARRIER> written_again;
     void forget_prepared() noexcept {
@@ -363,6 +370,24 @@ void Backend::wait() noexcept {
     }
 }
 
+std::uint32_t Backend::make_every_pass() {
+    std::uint32_t missing = 0u;
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        if (index == static_cast<unsigned>(RtShader::Probe) || (index == static_cast<unsigned>(RtShader::Omm) && (state_ == nullptr || !state_->micromaps))) {
+            continue;  // shaders_load's own root signature; the micromaps' pass where the start left them off
+        }
+        if (state_ == nullptr) {
+            ++missing;
+            continue;
+        }
+        state_->maker.wait();
+        if (state_->pipelines[index] == nullptr && !state_->make_pipeline(index)) {
+            ++missing;
+        }
+    }
+    return missing;
+}
+
 bool Backend::State::make_pipeline(unsigned index) {
     if (refused[index]) {
         return false;
@@ -508,6 +533,23 @@ bool Backend::start(gpu::Device* device, void*) {
         if (made) {
             state->compute_queue->SetName(L"Nebula RT Async Compute");
             state->compute_fence->SetName(L"Nebula RT Async Fence");
+            // Its timestamps (a compute queue writes them as a direct one does), for the queues' spans.
+            D3D12_QUERY_HEAP_DESC async_desc{};
+            async_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+            async_desc.Count = 2u * kFramesInFlight;
+            void* mapped = nullptr;
+            if (SUCCEEDED(state->compute_queue->GetTimestampFrequency(&state->async_frequency)) && state->async_frequency != 0u &&
+                SUCCEEDED(state->device->CreateQueryHeap(&async_desc, IID_PPV_ARGS(&state->async_times)))) {
+                state->async_times_read = state->buffer(std::uint64_t{async_desc.Count} * 8u, D3D12_HEAP_TYPE_READBACK,
+                                                        D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE, L"Nebula RT Async Times");
+                if (state->async_times_read != nullptr && SUCCEEDED(state->async_times_read->Map(0, nullptr, &mapped))) {
+                    state->async_times_mapped = static_cast<const std::uint64_t*>(mapped);
+                }
+            }
+            if (state->async_times_mapped == nullptr) {
+                state->async_times.Reset();
+                state->async_times_read.Reset();
+            }
         } else {
             state->compute_queue.Reset();
             state->compute_fence.Reset();
@@ -1033,6 +1075,9 @@ void* Backend::begin_async(unsigned frame_slot) {
     }
     s.compute_slot = slot;
     s.compute_open = true;
+    if (s.async_times != nullptr) {
+        s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2u);
+    }
     return s.compute_list.Get();
 }
 
@@ -1042,6 +1087,12 @@ std::uint64_t Backend::end_async() {
         return 0u;
     }
     s.compute_open = false;
+    if (s.async_times != nullptr) {
+        const UINT at = s.compute_slot * 2u;
+        s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at + 1u);
+        s.compute_list->ResolveQueryData(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at, 2u, s.async_times_read.Get(),
+                                         std::uint64_t{at} * 8u);
+    }
     if (FAILED(s.compute_list->Close())) {
         return 0u;
     }
@@ -1058,6 +1109,7 @@ std::uint64_t Backend::end_async() {
     }
     ++s.compute_value;
     s.compute_slot_value[s.compute_slot] = s.compute_value;
+    s.async_timed[s.compute_slot] = s.async_times != nullptr;
     return s.compute_value;
 }
 
@@ -1434,6 +1486,47 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     s.timed[slot][stretch] = false;
     const std::uint64_t* const at = s.times_mapped + std::size_t{slot * kTimedStretches + stretch} * 2u;
     return at[1] > at[0] ? at[1] - at[0] : 0u;
+}
+
+namespace {
+
+// A queue's timestamp in milliseconds on the CPU's clock (QueryPerformanceCounter), by the queue's calibration: the
+// GPU's tick and the CPU's counter read at one moment.
+bool cpu_ms_of(ID3D12CommandQueue* queue, std::uint64_t frequency, std::uint64_t ticks, double& ms) {
+    UINT64 gpu = 0u, cpu = 0u;
+    LARGE_INTEGER cpu_frequency{};
+    if (queue == nullptr || frequency == 0u || FAILED(queue->GetClockCalibration(&gpu, &cpu)) ||
+        !QueryPerformanceFrequency(&cpu_frequency) || cpu_frequency.QuadPart <= 0) {
+        return false;
+    }
+    const double since = static_cast<double>(static_cast<std::int64_t>(ticks - gpu)) / static_cast<double>(frequency);  // seconds
+    ms = (static_cast<double>(cpu) / static_cast<double>(cpu_frequency.QuadPart) + since) * 1000.0;
+    return true;
+}
+
+}  // namespace
+
+bool Backend::queue_times(unsigned frame_slot, void* graphics_queue, QueueTimes& out) const {
+    State& s = *state_;
+    const unsigned slot = frame_slot % kFramesInFlight;
+    out = {};
+    if (s.times_mapped == nullptr || !s.timed[slot][kTimedTracer] || s.ms_per_tick <= 0.0) {
+        return false;
+    }
+    const std::uint64_t* const graphics = s.times_mapped + std::size_t{slot * kTimedStretches + kTimedTracer} * 2u;
+    auto* const queue = static_cast<ID3D12CommandQueue*>(graphics_queue);
+    UINT64 graphics_frequency = 0u;  // the renderer's queue's own, as its calibration counts
+    if (queue == nullptr || FAILED(queue->GetTimestampFrequency(&graphics_frequency)) || graphics[1] <= graphics[0] || !cpu_ms_of(queue, graphics_frequency, graphics[0], out.graphics_begin_ms) ||
+        !cpu_ms_of(queue, graphics_frequency, graphics[1], out.graphics_end_ms)) {
+        return false;
+    }
+    if (s.async_timed[slot]) {
+        s.async_timed[slot] = false;
+        const std::uint64_t* const async = s.async_times_mapped + std::size_t{slot} * 2u;
+        out.async = async[1] > async[0] && cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[0], out.async_begin_ms) &&
+                    cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[1], out.async_end_ms);
+    }
+    return true;
 }
 
 std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {

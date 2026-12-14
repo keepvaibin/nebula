@@ -213,7 +213,7 @@ def put_frames(folder, frames, name="present_%d", ext=".png"):
             Image.fromarray(fr).save(path)
 
 
-def stability(gates, build, denoiser="nrd"):
+def stability(gates, build, denoiser="builtin"):
     """judge_stability of a stop `s` whose frames `build(rt_dir)` writes."""
     with tempfile.TemporaryDirectory() as d:
         rt = pathlib.Path(d, "rt")
@@ -236,9 +236,9 @@ def flicker_cases():
     return [
         ("a still sequence at 0.28 levels passes with rr (limit 0.35)", 0.3, "rr", False),
         ("a still sequence at 0.42 levels is refused with rr (limit 0.35)", 0.5, "rr", True),
-        ("a still sequence at 0.42 levels passes with nrd (limit 0.65)", 0.5, "nrd", False),
-        ("a still sequence at 0.62 levels passes with nrd", 0.8, "nrd", False),
-        ("a still sequence at 0.76 levels is refused with nrd", 1.0, "nrd", True),
+        ("a still sequence at 0.42 levels passes with builtin (limit 0.65)", 0.5, "builtin", False),
+        ("a still sequence at 0.62 levels passes with builtin", 0.8, "builtin", False),
+        ("a still sequence at 0.76 levels is refused with builtin", 1.0, "builtin", True),
         ("a still sequence at 0.90 levels is refused with rr", 1.2, "rr", True),
         ("a still sequence at 0.19 levels passes with both", 0.2, "rr", False),
     ]
@@ -249,8 +249,8 @@ def run_flicker_cases():
         r = still_result(still_frames(sigma), denoiser)
         value = r["figures"].get("flicker_levels", -1)
         check(not r["bad_input"] and flicker_refused(r) == refuse, "%s (%.3f levels)" % (name, value))
-    r = still_result(still_frames(0.2), "nrd")
-    check(not r["why"] and r["figures"]["flicker_limit"] == 0.65, "the default limit is nrd's 0.65")
+    r = still_result(still_frames(0.2), "builtin")
+    check(not r["why"] and r["figures"]["flicker_limit"] == 0.65, "the default limit is builtin's 0.65")
     r = still_result(still_frames(0.2), "rr")
     check(r["figures"]["flicker_limit"] == 0.35, "rr's limit is 0.35 levels")
     # The same noise as PFM (linear light) frames reads through the display form.
@@ -285,12 +285,12 @@ def flicker_agrees_with_flickppm():
     a, b = flickppm_number(small, 160), ours(small, width=160)
     check(abs(a - b) < 6e-4, "flicker agrees with flickppm.py at another width (%.4f and %.4f)" % (b, a))
     # The gate reads present_N.ppm in numeric order (2 before 10) and gives the same number as the tool.
-    r = still_result(frames, "nrd", ext=".ppm")
+    r = still_result(frames, "builtin", ext=".ppm")
     check(abs(r["figures"]["flicker_levels"] - flickppm_number(frames)) < 6e-4, "the gate on present_N.ppm frames gives flickppm.py's number")
     # Order matters to the measure: frame 10 and 11 read after 9, not after 1.
     wild = still_frames(0.2)
     wild[10] = np.clip(wild[10].astype(int) + 40, 0, 255).astype(np.uint8)
-    r = still_result(wild, "nrd", ext=".ppm")
+    r = still_result(wild, "builtin", ext=".ppm")
     check(abs(r["figures"]["flicker_levels"] - flickppm_number(wild)) < 6e-4, "frames 10 and 11 are read after 9 (numeric order)")
 
 
@@ -449,10 +449,10 @@ def stability_exit_codes():
         check(rt_verify.main(argv + ["--report", str(report)]) == 0 and "cut_swing_frames" in report.read_text(encoding="utf-8"),
               "good still and cut frames exit 0 and the report has the figures")
         put_frames(rt / "a" / "still", still_frames(1.0))
-        check(rt_verify.main(argv) == 1, "a flicker of 0.76 levels exits 1 with nrd")
+        check(rt_verify.main(argv) == 1, "a flicker of 0.76 levels exits 1 with builtin")
         check(rt_verify.main(argv + ["--denoiser", "rr", "--only", "b"]) == 0, "--denoiser rr judges the stops with its own limit")
         put_frames(rt / "a" / "still", still_frames(0.5))
-        check(rt_verify.main(argv + ["--denoiser", "rr"]) == 1 and rt_verify.main(argv) == 0, "0.42 levels: exit 1 with rr, 0 with nrd")
+        check(rt_verify.main(argv + ["--denoiser", "rr"]) == 1 and rt_verify.main(argv) == 0, "0.42 levels: exit 1 with rr, 0 with builtin")
         put_frames(rt / "a" / "still", still_frames(1.0))
         shutil.rmtree(rt / "b" / "still")
         put_frames(rt / "b" / "still", still_frames(0.2)[:3])
@@ -504,13 +504,13 @@ def planted_stability():
         check(ok, "planted: %s, %s" % (what, "the case it is for is no longer refused" if ok else "STILL REFUSED"))
 
     mid_rr = lambda: not flicker_refused(still_result(still_frames(0.5), "rr"))        # refused with the true limits
-    high_nrd = lambda: not flicker_refused(still_result(still_frames(1.0), "nrd"))
-    # limits swapped between rr and nrd: rr's 0.42-level case passes (0.65 for rr) and nrd's 0.62 case is refused (0.35)
-    plant(metrics, "FLICKER_LIMITS", {"rr": 0.65, "nrd": 0.35}, "the limits swapped between rr and nrd (rr case)", mid_rr)
-    plant(metrics, "FLICKER_LIMITS", {"rr": 0.65, "nrd": 0.35}, "the limits swapped between rr and nrd (nrd case)",
-          lambda: flicker_refused(still_result(still_frames(0.8), "nrd")))
-    plant(metrics, "FLICKER_LIMITS", {"rr": 0.35, "nrd": 100.0}, "nrd's limit made unreachable", high_nrd)
-    plant(metrics, "flicker_levels", lambda frames, width=960: 0.0, "the flicker measure always zero", high_nrd)
+    high_builtin = lambda: not flicker_refused(still_result(still_frames(1.0), "builtin"))
+    # limits swapped between rr and builtin: rr's 0.42-level case passes (0.65 for rr) and builtin's 0.62 case is refused (0.35)
+    plant(metrics, "FLICKER_LIMITS", {"rr": 0.65, "builtin": 0.35}, "the limits swapped between rr and builtin (rr case)", mid_rr)
+    plant(metrics, "FLICKER_LIMITS", {"rr": 0.65, "builtin": 0.35}, "the limits swapped between rr and builtin (builtin case)",
+          lambda: flicker_refused(still_result(still_frames(0.8), "builtin")))
+    plant(metrics, "FLICKER_LIMITS", {"rr": 0.35, "builtin": 100.0}, "builtin's limit made unreachable", high_builtin)
+    plant(metrics, "flicker_levels", lambda frames, width=960: 0.0, "the flicker measure always zero", high_builtin)
     real_swing = metrics.swing
     wild_before = lambda i, fr: fr * (2.0 if i % 2 else 0.4) * np.array([1.2, 1.0, 0.8])
     plant(metrics, "swing", lambda stats, cut, **k: real_swing(stats, 1, **k), "the swing counted from frame 1, before the cut",
@@ -524,7 +524,7 @@ def planted_stability():
     plant(metrics, "FRESH_PPM", math.inf, "the history-free limit made unreachable", ghost)
     real_stability = rt_verify.judge_stability
 
-    def passes_missing(row, rt_dir, denoiser="nrd"):
+    def passes_missing(row, rt_dir, denoiser="builtin"):
         r = real_stability(row, rt_dir, denoiser)
         r["bad_input"] = []
         return r

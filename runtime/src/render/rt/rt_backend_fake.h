@@ -63,6 +63,10 @@ struct Log {
     bool async_queue = false;
     std::uint32_t async_submits = 0u;
     std::uint64_t async_wait = 0u;
+    // A test's: the stand-in's timestamps (time_mark, the async submission's), each the count of passes and async
+    // submissions so far in ticks of `tick_ms` milliseconds (0: the device has no timestamps, as before).
+    double tick_ms = 0.0;
+    const void* commands = nullptr;  // the commands the last begin named
     // Programs of their own layout: made, and refused (a layout program_layout_fault refuses, or every one while
     // `refuse_programs`: a build without their shaders); their dispatches in order, and those refused (program_check);
     // their images alive and those filled (the last one's texels); program_reads calls.

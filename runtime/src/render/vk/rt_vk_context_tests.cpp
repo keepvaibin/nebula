@@ -2,13 +2,16 @@
 // The Vulkan device's ray tracing (vk_context.h rt_caps, rt/rt_caps.h): on a device with ray queries and acceleration
 // structures the context makes the device with them and stores the capability record; on any other device it makes the
 // device as before; the upload ring's buffers carry the address and build-input usage and the memory allocator the
-// address flag; the tracer's start() makes nothing while the setting is off; and with the setting on it gets as far as
-// the build's shader bytes allow. This needs a Vulkan device (a machine without one prints SKIPPED and passes).
+// address flag; the tracer's start() makes nothing while the setting is off; and with the setting on the build holds
+// every shader of the table and the driver makes every pass, the reference's and the water programs too, none refused
+// (a refusal, or a build without the tracer's SPIR-V, fails the test). This needs a Vulkan device (a machine without
+// one prints SKIPPED and passes).
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/rt/rt_shaders.h"
+#include "galaxy/render/rt/rt_water_device.h"
 #include "galaxy/render/vk/vk_context.h"
 
 #include <vk_mem_alloc.h>
@@ -98,6 +101,17 @@ VkDescriptorSetLayout stand_in_images_layout(VkDevice device) {
     return vkCreateDescriptorSetLayout(device, &info, nullptr, &layout) == VK_SUCCESS ? layout : VK_NULL_HANDLE;
 }
 
+// Every shader of the table in this build: rt_sources.cmake compiles them at build (a Vulkan renderer with no tracer
+// SPIR-V would start no tracer, every pass refused: what the test once passed through while logging the refusals).
+std::uint32_t table_shaders_held() {
+    using namespace galaxy::render;
+    std::uint32_t held = 0u;
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        held += rt_shader(static_cast<RtShader>(index)).size != 0u ? 1u : 0u;
+    }
+    return held;
+}
+
 bool start_with_the_setting_on(vk::Context& context) {
     using namespace galaxy::render;
     bool ok = true;
@@ -109,34 +123,41 @@ bool start_with_the_setting_on(vk::Context& context) {
         rt::Backend backend;
         ok &= expect(!backend.start(context.device(), images) && !backend.started() && !rt::rt_active(),
                      "a device made without ray tracing starts no tracer");
-    } else if (real.shaders) {
-        // A build with the tracer's SPIR-V: start succeeds on this device and the gate opens.
-        rt::Backend backend;
-        ok &= expect(backend.start(context.device(), images), "the Vulkan back end starts on a device with ray queries");
-        ok &= expect(backend.started() && !rt::rt_active(), "the gate stays shut while its passes' pipelines are made");
-        backend.wait();
-        ok &= expect(backend.poll() && !backend.failed() && rt::rt_active(), "and opens once they are all made");
-        backend.stop();
-        ok &= expect(!rt::rt_active(), "stopping closes it");
     } else {
-        // No shader bytes in this build: start refuses at the gate, naming the missing shaders.
+        // The build holds the whole table: shaders == kRtShaders, never a tracer without its passes.
+        const std::uint32_t held = table_shaders_held();
+        std::cout << "tracer shaders: " << held << " of " << static_cast<unsigned>(RtShader::Count) << " in this build\n";
+        ok &= expect(real.shaders && rt_shaders_present(), "the build holds the tracer's SPIR-V (rt_sources.cmake compiles it)");
+        ok &= expect(held == static_cast<std::uint32_t>(RtShader::Count), "every shader of the table is in the build");
+        {
+            rt::Backend backend;
+            ok &= expect(backend.start(context.device(), images), "the Vulkan back end starts on a device with ray queries");
+            ok &= expect(backend.started() && !rt::rt_active(), "the gate stays shut while its passes' pipelines are made");
+            backend.wait();
+            ok &= expect(backend.poll() && !backend.failed() && rt::rt_active(), "and opens once they are all made, none refused");
+            ok &= expect(backend.clear_ready(), "the clear layer's passes are made with them");
+            // The passes made at their first dispatch (the reference's) too: every pass of the table on this driver.
+            const std::uint32_t missing = backend.make_every_pass();
+            std::cout << "tracer passes: " << missing << " refused\n";
+            ok &= expect(missing == 0u, "the driver makes every pass of the table: none refused");
+            ok &= expect(!backend.failed(), "and the tracer still runs");
+            // Every water program (its own layouts, rt_water_device.h) on the same device.
+            {
+                rt::RtWaterDevice water(backend);
+                ok &= expect(water.make_programs(), "every water program's pipeline is made");
+            }
+            backend.stop();
+            ok &= expect(!rt::rt_active(), "stopping closes it");
+            ok &= expect(backend.make_every_pass() != 0u, "a tracer not started has no pass");
+        }
+        // The same device with the shaders taken as absent: start refuses at the gate, naming them, and makes nothing.
+        RtCaps without_shaders = real;
+        without_shaders.shaders = false;
+        set_rt_caps(without_shaders);
         {
             rt::Backend backend;
             ok &= expect(!backend.start(context.device(), images) && !rt::rt_active(), "no shaders, no tracer");
             ok &= expect(std::strstr(rt_refusal(rt_caps()), "shaders") != nullptr, "and the refusal names the shaders");
-        }
-        // The same record with the shaders taken as present: every check in start() before the pipelines passes on this
-        // device (limits, formats, wave features, query pools, the passes' set layout), and the pipelines (made on threads
-        // of their own after it) are what fail.
-        RtCaps with_shaders = real;
-        with_shaders.shaders = true;
-        set_rt_caps(with_shaders);
-        {
-            rt::Backend backend;
-            const bool began = backend.start(context.device(), images);
-            backend.wait();
-            ok &= expect(began && !backend.poll() && backend.failed() && !rt::rt_active(),
-                         "without shader bytes the passes' pipelines are refused: the tracer fails and never runs");
         }
         set_rt_caps(real);
     }

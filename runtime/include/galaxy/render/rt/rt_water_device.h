@@ -39,6 +39,11 @@ struct RtWaterFrame {
     void* graphics_queue = nullptr;
     std::uint64_t index = 0u;  // the frame's number, counting up (frees wait kFramesInFlight + 1 of them)
     RtWaterAllocate allocate;
+    // The renderer's graphics commands so far sent to its queue now, and the commands the frame goes on in (null: it
+    // could not). Called at the graphics queue's wait for the async work (wait): what the frame recorded before the
+    // wait runs beside the async submission, not behind the wait. Empty: the frame is sent whole at its end (the
+    // wait holds all of it; Vulkan, whose wait the renderer's next submission carries, and Metal).
+    std::function<void*()> submit_so_far;
 };
 
 // Where a handle the device gave points: kRtWaterBuffer set, a buffer of the tracer's; clear, a program image.
@@ -86,6 +91,7 @@ public:
     // this frame (async_compute() is false for such a frame: the async work would run before them), handles held.
     struct Stats {
         std::uint32_t dispatches = 0u, refused = 0u, submits = 0u, waits = 0u;
+        std::uint32_t splits = 0u;  // the graphics commands sent before a wait (RtWaterFrame::submit_so_far)
         std::uint32_t graphics_uploads = 0u;
         std::uint32_t held = 0u, retiring = 0u;
         water::GraphicsPhase last_wait_before = water::GraphicsPhase::TlasBuild;

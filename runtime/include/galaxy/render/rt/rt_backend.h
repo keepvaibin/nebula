@@ -90,9 +90,20 @@ inline constexpr std::uint32_t kSizeSlots = 1024u;
 inline constexpr std::uint64_t kFramesToRelease = kFramesInFlight + 1u;
 // The stretches of a frame's commands the GPU times (Backend::time_mark): the sun pass and the structures'
 // builds (the build budget); with the pass times asked for (--diagnostics rt-pass-times, core/rt_walk.h RtPassTimes),
-// the walk's passes from the first to the last, and each pass of the frame graph by its node (kTimedPassFirst + node).
+// the walk's passes from the first to the last, and each pass of the frame graph by its node (kTimedPassFirst + node);
+// and the tracer's whole work on the graphics queue, from its structures' builds to its last pass (kTimedTracer: the
+// graphics side of the queues' spans, Backend::queue_times).
 inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kTimedPassFirst = 3u, kTimedPasses = 64u,
-                          kTimedStretches = kTimedPassFirst + kTimedPasses;
+                          kTimedTracer = kTimedPassFirst + kTimedPasses, kTimedStretches = kTimedTracer + 1u;
+
+// One frame's work on the two queues as the GPU ran it, in milliseconds on one clock both share (Backend::queue_times):
+// the tracer's on the graphics queue (kTimedTracer) and the async compute queue's submission (begin_async to
+// end_async, each timestamp when every command before it finished). `async` false: the frame sent no async work.
+struct QueueTimes {
+    double graphics_begin_ms = 0.0, graphics_end_ms = 0.0;
+    double async_begin_ms = 0.0, async_end_ms = 0.0;
+    bool async = false;
+};
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
 // Rg32ui: two uints a pixel, the visibility buffer's word (vis_buffer.h kVisFormat, kWaterVisFormat); R32ui one.
@@ -286,6 +297,11 @@ public:
     // with poll on a start whose pipelines were all made at once (a warm driver cache, the fake).
     [[nodiscard]] bool clear_ready() noexcept;
     void wait() noexcept;
+    // Every pass of the table made now (after the start's, which it waits for), the reference's too that are otherwise
+    // made at their first dispatch: a device test's proof that the driver takes the whole table. The passes still
+    // without a pipeline afterwards (refused by the driver, or no shader bytes); every pass of the table when the
+    // tracer was not started. Never while a frame is recorded.
+    [[nodiscard]] std::uint32_t make_every_pass();
 
     [[nodiscard]] BuildSizes sizes(const TriangleInput& input, BuildKind kind) const;
 
@@ -474,6 +490,12 @@ public:
     [[nodiscard]] std::uint64_t timed_ticks(unsigned stretch, unsigned frame_slot) const;
     // The milliseconds of one of the GPU's ticks as timed_ticks counts them (0: the device has no timestamps).
     [[nodiscard]] double ms_per_tick() const noexcept;
+    // The frame slot's last finished frame on both queues (QueueTimes), read before its kTimedTracer stretch is (reading
+    // that clears it): Direct3D 12 puts each queue's timestamps on the CPU's clock by its own calibration
+    // (GetClockCalibration on `graphics_queue`, the renderer's ID3D12CommandQueue*, and on the async queue); Vulkan's
+    // queues share the device's time domain. False when the frame did not time the tracer's stretch, or the device has
+    // no timestamps. Reading clears the async submission's.
+    [[nodiscard]] bool queue_times(unsigned frame_slot, void* graphics_queue, QueueTimes& out) const;
     // The passes about to be recorded, one after another with no pass between them that reads what another writes
     // (core/rt_walk.h rt_schedule: one level of the frame graph): each image put in the use its pass has for it, and
     // one written again waited for, all in one batch of barriers, so the passes of a level run side by side and their

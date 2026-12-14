@@ -199,8 +199,9 @@ def snell_window_degrees(linear, fov_degrees):
 
 # flickppm.py scales every snapshot to this width before measuring.
 FLICKER_WIDTH = 960
-# The most flicker, in 8-bit luminance levels, a still camera may show: the DLSS Ray Reconstruction transformer, and NRD.
-FLICKER_LIMITS = {"rr": 0.35, "nrd": 0.65}
+# The most flicker, in 8-bit luminance levels, a still camera may show: the DLSS Ray Reconstruction transformer, and the
+# built-in denoiser (rt_denoiser.h BuiltInDenoiser: temporal, variance, a-trous).
+FLICKER_LIMITS = {"rr": 0.35, "builtin": 0.65}
 # After a camera cut the picture's state is "settled" at the mean of the last SETTLE_FRAMES frames of the sequence.
 SETTLE_FRAMES = 8
 # A frame swings when its mean luminance is more than 1 % of the settled one off, or its chroma (channel_shares) more than

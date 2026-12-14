@@ -43,6 +43,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
 #include <fstream>
 #include <string>
 #include <limits>
@@ -2763,8 +2766,44 @@ void test_rt_device() {
           "rt device: moved rings' streams are filled into the async commands, before the dispatches that read them");
     end();
 
+    // Frame 4: Direct3D 12's cut (RtWaterFrame::submit_so_far): at the graphics queue's wait the commands so far are sent,
+    // the frame goes on in the renderer's next commands, and the wait follows the cut. The queues' spans
+    // (Backend::queue_times): the tracer's stretch on the graphics commands and the async submission on one clock, the
+    // async work inside the graphics stretch.
+    gpu_scene(s, 4, true, {800.0f, 0.0f});
+    log.tick_ms = 0.001;
+    static int next_commands;
+    unsigned cuts = 0u;
+    backend.frame(0u);
+    backend.begin(&frame_commands, 0u, &descriptors);
+    backend.time_mark(rt::kTimedTracer, false);
+    rt::RtWaterFrame cut = frame_of(4);
+    cut.submit_so_far = [&]() -> void* {
+        ++cuts;
+        return &next_commands;
+    };
+    dev.begin_frame(cut);
+    s.input.separate_families = dev.separate_families();
+    const std::uint32_t splits = dev.stats().splits, submits4 = log.async_submits;
+    const std::uint64_t waited4 = log.async_wait;
+    const WaterComputePlan p4 = plan_water_compute(s.frame, s.bodies, s.input);
+    check(pass.record_async(dev, p4, s.bodies, s.input, s.geometry, s.state).empty() && log.faults == 0u, "rt device cut: the frame is recorded");
+    check(cuts == 1u && dev.stats().splits == splits + 1u && log.async_submits == submits4 + 1u && log.async_wait > waited4 &&
+              log.commands == &next_commands,
+          "rt device cut: the commands so far are sent once at the wait, the wait follows, and the frame goes on in the next commands");
+    backend.time_mark(rt::kTimedTracer, true);
+    dev.end_frame();
+    backend.end();
+    rt::QueueTimes times;
+    check(backend.queue_times(0u, nullptr, times) && times.async && times.graphics_end_ms > times.graphics_begin_ms &&
+              times.async_end_ms > times.async_begin_ms && times.async_begin_ms >= times.graphics_begin_ms &&
+              times.async_end_ms <= times.graphics_end_ms,
+          "rt device: the queues' spans: the async submission inside the tracer's graphics stretch, on one clock");
+    check(backend.queue_times(0u, nullptr, times) && !times.async, "rt device: and read once (the next read has no async span)");
+    log.tick_ms = 0.0;
+
     // Planted: a buffer handed where the binding takes an image, and graphics work while the async commands are open.
-    begin(4);
+    begin(5);
     {
         WaterBinds bad;
         bad.refs[*water_binding(WaterProgram::CausticsClear, "g_accumulate")] = WaterRef::buffer(pass.resource(WaterResource::Splashes, 0));
@@ -2783,10 +2822,10 @@ void test_rt_device() {
         check(log.async_wait == waited, "rt device planted: a wait for a value never signalled waits for nothing");
     }
     end();
-    check(log.async_submits == 3u && log.faults == 0u, "rt device: an async recording left open is submitted at the frame's end");
+    check(log.async_submits == 4u && log.faults == 0u, "rt device: an async recording left open is submitted at the frame's end");
 
     // The raster path on the graphics commands: inject, integrate, composite.
-    begin(5);
+    begin(6);
     {
         WaterFrameState st = s.state;
         st.width = 1920;
@@ -2807,7 +2846,7 @@ void test_rt_device() {
         v.sun_depth = WaterRef::view(&marker[6], 2);
         v.out = WaterRef::view(&marker[7], 1);
         const std::size_t from = log.program_dispatches.size();
-        const bool raster = pass.record_rt_off(dev, v, st, 5);
+        const bool raster = pass.record_rt_off(dev, v, st, 6);
         if (!raster) {
             std::printf("  (raster: %s; the back end: %s)\n", dev.stats().last_refusal != nullptr ? dev.stats().last_refusal : "-",
                         log.last_dispatch_refusal.c_str());
@@ -2828,12 +2867,12 @@ void test_rt_device() {
     // The stage ends: every handle freed, but only gone once no frame in flight can read it.
     std::uint64_t bytes = 0;
     check(backend.program_images_live(bytes) > 0u, "rt device: the stage holds program images");
-    begin(6);
+    begin(7);
     pass.end_stage(dev);
     end();
     check(dev.stats().held == 0u && dev.stats().retiring > 0u && backend.program_images_live(bytes) > 0u,
           "rt device: the freed handles are held while frames in flight may read them");
-    for (std::uint64_t f = 7; f < 7 + rt::kFramesToRelease; ++f) {
+    for (std::uint64_t f = 8; f < 8 + rt::kFramesToRelease; ++f) {
         begin(f);
         end();
     }
@@ -2901,6 +2940,22 @@ void test_rt_scene() {
     (void)reference.load(golden);
     check(std::memcmp(scene.medium().values, reference.medium().values, sizeof reference.medium().values) == 0,
           "rt scene: the walk's water medium is the stage's (rt_water_medium)");
+    // The bowl's shoreline is its pak's bed (rt_water_scene.cpp prepare_bodies): the golden field's first column holds no
+    // water, so a point over it is dry land the surface stops short of; the field's deep middle is water.
+    {
+        const Boundary* bowl = scene.boundary(0u);
+        bool sound = bowl != nullptr && bowl->shore != nullptr && bowl->shore->width == 10u && bowl->shore->height == 7u &&
+                     bowl->shore->texel == 25.0f && bowl->shore_slope > 0.0f && bowl->shore->fine.size() == 70u;
+        if (sound) {
+            const DepthField& bed = *bowl->shore;
+            const Vec2 dry{bed.origin.x + 0.5f * bed.texel, bed.origin.y + 3.5f * bed.texel};
+            const Vec2 wet{bed.origin.x + 5.5f * bed.texel, bed.origin.y + 3.5f * bed.texel};
+            sound = bowl->shore_value(dry) > 0.0f && !bowl->inside(dry) && bowl->shore_value(wet) < -100.0f &&
+                    std::fabs(depth_at(bed, wet) - (5.0f * 400.0f + 3.0f * 37.0f) * DepthField::kQuarter) < 1e-3f;
+        }
+        check(sound, "rt scene: the bowl's Boundary ends at its pak's shoreline (Fluid.nfld depth field)");
+        check(scene.boundary(1u) == nullptr, "rt scene: a channel has no clipmap Boundary");
+    }
 
     // The camera over the bowl looking down its -z, Mario beside it, the sun high.
     const auto view_of = [&](std::uint64_t frame, Vec3 eye) {
@@ -2947,6 +3002,38 @@ void test_rt_scene() {
               log.dispatch_refusals == 0u && log.faults == 0u,
           "rt scene: the next frame runs async, one submission, no mesh rebuilt for an eye that stayed");
     check(!scene.refits().empty(), "rt scene: the bowl's rings hand their refits to the tracer");
+    {
+        // What the tracer refits each from (water_gpu_pass.h TracedRing): a clipmap ring's gathered slots in this frame's
+        // buffer, three corners a slot, at the ring's snapped TLAS translation; a surface's (the ring channel's sweep)
+        // displaced vertices, 32 bytes each, by its uploaded index list, in the world.
+        const auto& traced = scene.pass().traced();
+        bool sound = !traced.empty() && traced.size() == scene.refits().size();
+        std::uint32_t rings = 0u, surfaces = 0u;
+        for (const WaterGpuPass::TracedRing& t : traced) {
+            const auto snap = std::find_if(scene.last_plan().instances.begin(), scene.last_plan().instances.end(),
+                                           [&](const TlasInstanceSnap& i) { return i.body == t.body && i.ring == t.ring; });
+            sound = sound && dev.buffer_of(t.vertices) != rt::kNoBuffer && t.vertex_count != 0u;
+            if (t.stride == 12u) {
+                ++rings;
+                sound = sound && t.vertex_count % 3u == 0u && t.indices == kNoWaterHandle && snap != scene.last_plan().instances.end() &&
+                        t.translation.x == snap->world_translation.x && t.translation.y == snap->world_translation.y &&
+                        t.translation.z == snap->world_translation.z;
+            } else {
+                ++surfaces;
+                sound = sound && t.stride == 32u && dev.buffer_of(t.indices) != rt::kNoBuffer && t.index_count >= 3u && t.index_count % 3u == 0u &&
+                        t.translation.x == 0.0f && t.translation.y == 0.0f && t.translation.z == 0.0f;
+            }
+        }
+        sound = sound && rings != 0u && surfaces != 0u;
+        if (!sound) {
+            std::printf("  (traced %zu of %zu refits)\n", traced.size(), scene.refits().size());
+            for (const WaterGpuPass::TracedRing& t : traced) {
+                std::printf("  (body %u ring %u buffer %u stride %u vertices %u indices %u at %.1f %.1f %.1f)\n", t.body, t.ring,
+                            dev.buffer_of(t.vertices), t.stride, t.vertex_count, t.indices, t.translation.x, t.translation.y, t.translation.z);
+            }
+        }
+        check(sound, "rt scene: each ring's refit names its gathered stream in this frame's buffer and its snapped place (TracedRing)");
+    }
     end();
     begin(3);
     check(scene.record(dev, view_of(3, eye + Vec3{900.0f, 0.0f, 0.0f})).empty() && scene.rebuilt() > 0u && log.faults == 0u,
@@ -2992,23 +3079,75 @@ void test_rt_scene() {
     std::string stage;
     const std::uint64_t before = rt::rt_fluid_stage(stage);
     rt::note_rt_fluid_stage("BeachBowlGalaxy");
+    rt::rt_fluid_preload_settle();  // the worker's read of it done before this thread reads `asked`
     std::uint64_t changes = rt::rt_fluid_stage(stage);
     check(changes == before + 1u && stage == "BeachBowlGalaxy", "rt fluid stage: a stage played is a change the render thread sees, by name");
     rt::note_rt_fluid_stage("BeachBowlGalaxy");
+    rt::rt_fluid_preload_settle();  // the worker's read of it done before this thread reads `asked`
     check(rt::rt_fluid_stage(stage) == changes, "rt fluid stage: the same stage told again is no change");
     const std::vector<std::byte> pak = rt::rt_fluid_pak(stage);
     check(pak.size() == golden.size() && !asked.empty() && asked.back() == stage_pak_path("BeachBowlGalaxy", false),
           "rt fluid stage: the stage's pak is read whole from its desktop path");
     rt::note_rt_fluid_stage("DryGalaxy");
+    rt::rt_fluid_preload_settle();  // the worker's read of it done before this thread reads `asked`
     changes = rt::rt_fluid_stage(stage);
     check(stage == "DryGalaxy" && rt::rt_fluid_pak(stage).empty(), "rt fluid stage planted: a stage the pak holds no water for reads nothing");
     rt::note_rt_fluid_stage(nullptr);
+    rt::rt_fluid_preload_settle();  // the worker's read of it done before this thread reads `asked`
     check(rt::rt_fluid_stage(stage) == changes + 1u && stage.empty() && rt::rt_fluid_pak(stage).empty(),
           "rt fluid stage: leaving the stage is a change to none, and none reads nothing");
     rt::set_rt_pak_reader({});
     rt::note_rt_fluid_stage("BeachBowlGalaxy");
+    rt::rt_fluid_preload_settle();  // the worker's read of it done before this thread reads `asked`
     check(rt::rt_fluid_pak("BeachBowlGalaxy").empty(), "rt fluid stage planted: with no reader no pak is read");
     rt::note_rt_fluid_stage(nullptr);
+    rt::rt_fluid_preload_settle();  // the worker's read of it done before this thread reads `asked`
+    rt::rt_fluid_preload_settle();
+
+    // The preload: the worker reads the stage's pak on its own thread while the caller goes on; the render thread takes
+    // it once, never waiting; a read a later change overtook is never handed out.
+    {
+        std::mutex gate_lock;
+        std::condition_variable gate;
+        bool open = false;
+        std::vector<std::thread::id> readers;
+        rt::set_rt_pak_reader([&](std::string_view path, std::vector<std::byte>& out) {
+            std::unique_lock<std::mutex> held(gate_lock);
+            readers.push_back(std::this_thread::get_id());
+            gate.wait(held, [&] { return open; });
+            if (path == stage_pak_path("BeachBowlGalaxy", false)) {
+                out.assign(golden.begin(), golden.end());
+                return true;
+            }
+            return false;
+        });
+        const std::uint64_t reads_before = rt::rt_fluid_preloads();
+        rt::note_rt_fluid_stage("DryGalaxy");
+        const std::uint64_t dry = rt::rt_fluid_stage(stage);
+        std::vector<std::byte> got;
+        check(!rt::rt_fluid_pak_ready(dry, got), "rt fluid preload: while the worker reads, the render thread is told not yet (no wait)");
+        rt::note_rt_fluid_stage("BeachBowlGalaxy");
+        const std::uint64_t beach = rt::rt_fluid_stage(stage);
+        {
+            const std::lock_guard<std::mutex> hold(gate_lock);
+            open = true;
+        }
+        gate.notify_all();
+        rt::rt_fluid_preload_settle();
+        check(!rt::rt_fluid_pak_ready(dry, got), "rt fluid preload planted: the overtaken stage's read is never handed out");
+        check(rt::rt_fluid_pak_ready(beach, got) && got.size() == golden.size() &&
+                  std::memcmp(got.data(), golden.data(), golden.size()) == 0,
+              "rt fluid preload: the latest stage's pak is handed over whole once read");
+        bool off_thread = !readers.empty();
+        for (const std::thread::id& id : readers) {
+            off_thread = off_thread && id != std::this_thread::get_id();
+        }
+        check(off_thread && rt::rt_fluid_preloads() > reads_before, "rt fluid preload: every read ran on the worker's thread, not the caller's");
+        check(!rt::rt_fluid_pak_ready(beach, got), "rt fluid preload: a pak is handed over once");
+        rt::set_rt_pak_reader({});
+        rt::note_rt_fluid_stage(nullptr);
+        rt::rt_fluid_preload_settle();
+    }
 }
 #endif
 }  // namespace

@@ -653,8 +653,25 @@ struct RtPaint {
     float3 ns;        // the shading normal, its normal map's relief in it
     float cavity;     // what its own creases leave of the light about it, 1 all (the enhanced raster's: a ray finds them)
 };
-// `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `taps` rt_map's.
-RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, uint taps) {
+// An item's object-space relief (item word 16 with kRtObjectRelief, rt_walk.h rt_normal_map_maps): NormalMapBase's normal
+// map (normal_map.hlsl texture 0), each texel a normal of the object's own frame, its bytes less 128 in x, y and z. Read
+// at the mesh's own coordinate (`own`, `own_steps`: the game moves no matrix over it) and turned into the world by the
+// item's normal rows (a code-drawn mesh's one matrix: rt_corners' row for matrix 0), on the side of `toward` (the face's
+// shading normal, which faces the eye's side).
+static const uint kRtObjectRelief = 1u << 31u;
+float3 rt_object_relief(uint at, uint word, float2 own, float4 own_steps, uint taps, float3 toward) {
+    const uint map = (word & kPbrNoTexture) | 1u << 23u | 1u << 25u;  // repeated both ways, as the raster's sampler
+    const float3 bytes = rt_map(map, own, own_steps, 0.0f, float4(128.0f, 128.0f, 255.0f, 255.0f) / 255.0f, taps).rgb;
+    const float3 normal = bytes * 255.0f - 128.0f;
+    const uint row = mesh_at(8u) + g_items.Load(at + 28u) * 16u;
+    const float3 world = float3(dot(asfloat(g_rows.Load3(row + 48u)), normal), dot(asfloat(g_rows.Load3(row + 64u)), normal),
+                                dot(asfloat(g_rows.Load3(row + 80u)), normal));
+    const float3 n = rt_safe_normalize(world, toward);
+    return dot(n, toward) < 0.0f ? -n : n;
+}
+// `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `own_steps` the footprint on
+// the mesh's own coordinate (face.uv, before the draw moves it), `taps` rt_map's.
+RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float4 own_steps, uint taps) {
     RtPaint p;
     const float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f);
     const float4 art = rt_map(m.maps.x, uv, steps, rt_map_bias(at), one, taps);
@@ -680,12 +697,17 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float rise = sqrt(max(1.0f - dot(slope, slope), 0.01f));
     const bool flat_ = pbr_texture_index(m.maps.z) == kPbrNoTexture;
     p.ns = flat_ ? face.ns : normalize(t * slope.x + b * slope.y + face.ns * rise);
+    const uint object_relief = g_items.Load(at + 64u);
+    [branch] if ((object_relief & kRtObjectRelief) != 0u) {
+        p.ns = rt_object_relief(at, object_relief, face.uv, own_steps, taps, face.ns);
+    }
     return p;
 }
 // A ray's hit: `steps` the cone's footprint on the mesh's coordinate, one read a map.
 RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
+    const float4 own_steps = steps;
     const float2 uv = rt_moved(at, face.uv, steps);
-    return rt_paint_at(at, m, face, uv, steps, 1u);
+    return rt_paint_at(at, m, face, uv, steps, own_steps, 1u);
 }
 
 // ---- What a hit knows.

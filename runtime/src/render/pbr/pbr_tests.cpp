@@ -15,6 +15,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <cstdio>
 #include <map>
 #include <sstream>
@@ -345,6 +348,101 @@ void the_bloom_keeps_the_light() {
     expect(near(after.at(3, 3), {0.5f, 0.4f, 3.0f}, 1e-4f) && near(after.at(160, 90), {0.5f, 0.4f, 3.0f}, 1e-4f), "an even picture stays as it is");
 }
 
+// Every written site material ends in native_ps (materials/native_material.hlsli): its light reaches a wide target
+// unclamped above 1 (FP16 HDR, W4), never below 0, its alpha 0-1. The original look's 8-bit target clamps the rest
+// itself, so its pixels are unchanged.
+void the_sites_reach_hdr(const std::string& folder) {
+    std::ifstream in(folder + "/../materials/native_material.hlsli", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t at = text.find("NativeOut native_ps(NativeVaryings i) {");
+    const std::size_t end = at == std::string::npos ? std::string::npos : text.find("\n}", at);
+    expect(at != std::string::npos && end != std::string::npos, "native_material.hlsli has its native_ps");
+    if (at == std::string::npos || end == std::string::npos) {
+        return;
+    }
+    std::string body;
+    for (std::size_t i = at; i < end; ++i) {  // the code alone: comments and spaces out
+        if (text.compare(i, 2, "//") == 0) {
+            i = text.find('\n', i);
+            if (i == std::string::npos || i >= end) {
+                break;
+            }
+            continue;
+        }
+        if (text[i] != ' ' && text[i] != '\n' && text[i] != '\r') {
+            body += text[i];
+        }
+    }
+    expect(body.find("saturate(material_color") == std::string::npos && body.find("saturate(m)") == std::string::npos &&
+               body.find("saturate(m.rgb") == std::string::npos && body.find("min(m.rgb") == std::string::npos,
+           "the site materials' light is not clamped to 1 (FP16 HDR)");
+    expect(body.find("max(m.rgb,0.0)") != std::string::npos, "the site materials' light is held at 0 and above");
+    expect(body.find("saturate(m.a)") != std::string::npos, "the site materials' alpha stays 0-1 for its blend");
+
+    // The heat and cold water ripples (frame_ripple.hlsl) bend the frame in two dimensions, the column wave in row units
+    // (Hor+): not the console's row shear alone.
+    std::ifstream ripple_in(folder + "/../materials/frame_ripple.hlsl", std::ios::binary);
+    std::string ripple((std::istreambuf_iterator<char>(ripple_in)), std::istreambuf_iterator<char>());
+    std::erase_if(ripple, [](char c) { return c == ' ' || c == '\n' || c == '\r'; });
+    expect(ripple.find("constfloat2offset=float2(ripple_wave(row,") != std::string::npos &&
+               ripple.find("0.5*ripple_wave(column,") != std::string::npos &&
+               ripple.find("constfloat2uv=i.uv[0].xy-offset/float2(material.wave.z,material.wave.y);") != std::string::npos &&
+               ripple.find("(material.wave.y/max(material.wave.z,1.0))") != std::string::npos,
+           "the ripples bend the frame across and down, the column wave in rows (Hor+)");
+}
+
+// A function's code from `start` to its closing brace, comments and spaces out; empty when it is not there.
+std::string code_of(const std::string& text, const char* start) {
+    const std::size_t at = text.find(start);
+    const std::size_t end = at == std::string::npos ? std::string::npos : text.find("\n}", at);
+    std::string body;
+    if (at == std::string::npos || end == std::string::npos) {
+        return body;
+    }
+    for (std::size_t i = at; i < end; ++i) {
+        if (text.compare(i, 2, "//") == 0) {
+            i = text.find('\n', i);
+            if (i == std::string::npos || i >= end) {
+                break;
+            }
+            continue;
+        }
+        if (text[i] != ' ' && text[i] != '\n' && text[i] != '\r') {
+            body += text[i];
+        }
+    }
+    return body;
+}
+
+std::uint64_t fnv1a(const std::string& text) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const char c : text) {
+        h = (h ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+    }
+    return h;
+}
+
+// Fur (materials/fur.hlsl, W4): the enhanced look lights the strands as strands (Kajiya and Kay: the sine between strand
+// and light, the highlight's cone cos(theta_L - theta_V)), behind enh_on(); the original look's channels and pixel stage
+// are byte for byte the code it shipped with (their code's FNV-1a), so its pixels are unchanged.
+void the_fur_is_lit_as_strands(const std::string& folder) {
+    std::ifstream in(folder + "/../materials/fur.hlsl", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string original = code_of(text, "void fur_light(float3 eye");
+    const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
+    expect(original.size() == 759u && fnv1a(original) == 0xd2de0fa01d7510a2ull, "the original look's fur channels are the code it shipped with");
+    expect(pixel.size() == 496u && fnv1a(pixel) == 0x624dfc18e125d602ull, "the fur's pixel stage is the code it shipped with");
+    const std::string vertex = code_of(text, "void material_vertex(NativeVertex v, inout NativeVaryings o) {");
+    expect(vertex.find("[branch]if(enh_on()){fur_light_strands(v.eye,native_lit_normal(v),v.color0,c0,c1);}else{fur_light(v.eye,native_lit_normal(v),v.color0,c0,c1);}") !=
+               std::string::npos,
+           "the enhanced look lights the fur as strands, the original as it was");
+    const std::string strands = code_of(text, "float3 fur_one_kk(");
+    expect(strands.find("constfloatsin_tl=sqrt(saturate(1.0-tl*tl));") != std::string::npos &&
+               strands.find("pow(saturate(tl*tv+sin_tl*sin_tv),kFurShine)") != std::string::npos &&
+               strands.find("lit*sin_tl*saturate(kFurWrap+(1.0-kFurWrap)*dot(nrm,ldir))") != std::string::npos,
+           "a strand's light is Kajiya-Kay's: the sine to the light, the highlight's cone");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -361,5 +459,7 @@ int main(int argc, char** argv) {
     the_bloom_keeps_the_light();
     the_cooked_section(folder);
     the_last_steps();
+    the_sites_reach_hdr(folder);
+    the_fur_is_lit_as_strands(folder);
     return result();
 }

@@ -123,6 +123,7 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
     stage_.clear();
     planner_.reset();
     bodies_.clear();
+    beds_.clear();
     descs_.clear();
     compute_.clear();
     geometry_.clear();
@@ -134,11 +135,29 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
 void RtWaterScene::prepare_bodies() {
     const WaterStageData& d = stage_.data();
     bodies_.assign(d.bodies().size(), Body{});
+    beds_.assign(d.bodies().size(), DepthField{});
     descs_.clear();
     for (std::uint32_t i = 0; i < d.bodies().size(); ++i) {
         Body& b = bodies_[i];
         b.compute.index = i;
         b.compute.desc = d.body_desc(i);
+        // The bed under it, placed in its surface frame as the GPU pass places its depth image (water_gpu_pass.cpp
+        // begin_stage): the Boundary's shoreline, so its rings end where the water is shallower than kShoreMinDepth and
+        // the shore foam (wash_foam over the same field) meets the surface's own edge.
+        const DepthFieldView field = d.field_of(d.bodies()[i]);
+        if (field.header != nullptr && !field.fine.empty() && field.header->texel > 0.0f) {
+            DepthField& bed = beds_[i];
+            const FluidBodyDesc& desc = b.compute.desc;
+            const Vec3 o{field.header->origin[0], field.header->origin[1], field.header->origin[2]};
+            bed.width = field.header->width;
+            bed.height = field.header->height;
+            bed.texel = field.header->texel;
+            bed.origin = {dot(o - desc.origin, desc.side), dot(o - desc.origin, desc.front)};
+            bed.fine.assign(field.fine.begin(), field.fine.end());
+            bed.coarse_factor = field.header->coarse_factor;
+            bed.coarse.assign(field.coarse.begin(), field.coarse.end());
+            b.compute.desc.depth = &bed;
+        }
         descs_.push_back(b.compute.desc);
         if ((d.bodies()[i].flags & kNfldBodyFall) != 0u) {
             b.compute.fall = true;

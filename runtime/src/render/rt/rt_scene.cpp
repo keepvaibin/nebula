@@ -88,6 +88,7 @@ void Scene::clear() noexcept {
 void Scene::begin() noexcept {
     instances_.clear();
     placed_.clear();
+    translations_.clear();
     built_ = false;
     fits_ = true;
 }
@@ -169,6 +170,13 @@ void Scene::place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, s
 void Scene::place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces, std::uint32_t kind) {
     place(0u, id, mask, structure, faces, kind);
     placed_.back().from = kPlaceFromView;
+}
+
+void Scene::place_in_view_at(const float (&translation)[3], std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces,
+                             std::uint32_t kind) {
+    place(static_cast<std::uint32_t>(translations_.size()), id, mask, structure, faces, kind);
+    placed_.back().from = kPlaceFromViewAt;
+    translations_.push_back({translation[0], translation[1], translation[2], 0.0f});
 }
 
 void Scene::no_micromap(std::uint32_t instance) noexcept {

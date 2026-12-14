@@ -9,7 +9,9 @@
 // 32 bytes an instance (rt_scene.h PlacedInstance): its rows' first byte in g_rows, its id and mask word, its flags
 // word (high 8 bits, without the turn of a one-sided draw), which faces its draw shows (0 both, 1 front, 2 back), its
 // structure's address (two uints), where its transform is from (0 its rows, 1 the view: a skinned draw, its vertices
-// posed in the world's space by rt_skin.hlsl), and its marks (kPlacedMirrorView).
+// posed in the world's space by rt_skin.hlsl; 2 the view by a translation, its first word then the translation's index
+// among the float4s after the instances: the water's snapped rings, rt_scene.h kPlaceFromViewAt), and its marks
+// (kPlacedMirrorView).
 ByteAddressBuffer g_placed : register(t1);
 ByteAddressBuffer g_rows : register(t29);
 RWByteAddressBuffer g_out : register(u9);
@@ -45,6 +47,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         r0 = asuint(g_view[0]);
         r1 = asuint(g_view[1]);
         r2 = asuint(g_view[2]);
+    } else if (tail.z == 2u) {
+        // The view by the translation T: each row's xyz kept, its w moved by the row's xyz dotted with T.
+        const float3 t = asfloat(g_placed.Load3(g_count.y + g_count.x * 32u + head.x * 16u));
+        r0 = asuint(float4(g_view[0].xyz, g_view[0].w + dot(g_view[0].xyz, t)));
+        r1 = asuint(float4(g_view[1].xyz, g_view[1].w + dot(g_view[1].xyz, t)));
+        r2 = asuint(float4(g_view[2].xyz, g_view[2].w + dot(g_view[2].xyz, t)));
     } else {
         r0 = g_rows.Load4(row);
         r1 = g_rows.Load4(row + 16u);

@@ -177,6 +177,16 @@ struct FgHeapPlan {
     [[nodiscard]] std::uint64_t saved_bytes() const noexcept { return committed_bytes - total_bytes(); }
 };
 
+// The packing over lives the caller names (the walk's own images: core/rt_walk.cpp): each placement's `image` the
+// caller's index, `first` and `last` its own step numbers, `bytes` and `alignment` its footprint (offset ignored).
+// `own` is kept apart (committed each on its own). Offsets by size, largest first, each at the lowest aligned offset
+// that overlaps no placed image whose life meets its own; an aliasing barrier before each image's first step from the
+// image that held its memory last (this frame's, or the previous frame's last holder at the frame's start).
+[[nodiscard]] FgHeapPlan pack_transient_heap(std::vector<FgPlacement> transients, std::vector<FgPlacement> own,
+                                             const FgFaults& faults = {});
+// A packing's invariants on its own (empty: sound): every placed image inside the heap and aligned; no two whose lives
+// meet share a byte; every image whose memory another holds too has an aliasing barrier at its first step.
+[[nodiscard]] std::vector<std::string> validate_packing(const FgHeapPlan& plan);
 // Each image of the timeline's denoiser placed: lives from the graphics steps of its first and last pass; offsets by
 // size, largest first, each at the lowest aligned offset that overlaps no placed image whose life meets its own.
 [[nodiscard]] FgHeapPlan plan_transient_heap(const FgTimeline& timeline, std::uint32_t width, std::uint32_t height,
