@@ -6,10 +6,12 @@ and a whole live run in which stand-in programs take the game's place (no game i
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -21,7 +23,9 @@ sys.path.insert(0, str(HERE))
 
 import contact_sheets  # noqa: E402
 import imaging  # noqa: E402
+import judge_milestones  # noqa: E402
 import judge_motion_temporal as motion  # noqa: E402
+import milestones  # noqa: E402
 import picture_error  # noqa: E402
 import run_overhaul_gpu_verify as run  # noqa: E402
 import scenes  # noqa: E402
@@ -145,6 +149,19 @@ def test_a_sheet_shows_the_verdict(tmp_path, scene):
     assert red[1] > red[0] and red[1] > red[2]
 
 
+def test_a_milestones_sheet_has_a_column_a_look(tmp_path, scene):
+    """A picture a look side by side, a row a picture; what is missing is said and the sheet is still one of 4K."""
+    path = tmp_path / "menu.png"
+    reports = {ENHANCED: Report("e", [Finding("interface.rows", 9.0, 9.0, "rows", False)]), TRACED: Report("t", [Finding("interface.rows", 6.0, 9.0, "rows", False)])}
+    contact_sheets.milestone_sheet(path, "The menu", [(ENHANCED, "Enhanced"), (TRACED, "Ray Traced")], [("display", {ENHANCED: scene, TRACED: scene}), ("accessibility", {ENHANCED: scene, TRACED: None})], reports, "what it is")
+    whole = imaging.load(path)
+    assert whole.shape == (2160, 3840, 3)
+    ground = np.array([int(contact_sheets.SURFACE[i:i + 2], 16) for i in (1, 3, 5)]) / 255.0 if isinstance(contact_sheets.SURFACE, str) else np.array(contact_sheets.SURFACE) / 255.0
+    drawn = (np.abs(whole - ground).max(axis=-1) > 0.1)
+    quarters = [drawn[y0:y1, x0:x1].mean() for y0, y1 in ((300, 1150), (1250, 2100)) for x0, x1 in ((40, 1880), (1960, 3800))]
+    assert min(quarters[:3]) > 0.3 and quarters[3] < 0.1, quarters
+
+
 def test_a_sheet_is_made_of_what_there_is(tmp_path, scene):
     assert contact_sheets.looks_sheet(tmp_path / "a.png", "Leaf", None, scene, None, None) == {}
     assert contact_sheets.before_after_sheet(tmp_path / "b.png", "Leaf", None, scene) == {}
@@ -255,6 +272,49 @@ def test_the_manifest_is_whole():
             assert {look for n, r, look, _, _ in runs if n == s.key and r == renderer} >= set(LOOKS) | {BUILT_IN, "reference"}
 
 
+def test_the_milestones_are_whole():
+    """Each in every look it names on each renderer, with a check of its own in each, a fault for the dry run, and a key the
+    runs' names can be taken apart by."""
+    runs = run.Plan().runs()
+    for m in milestones.MILESTONES:
+        assert "-" not in m.key and m.key not in scenes.BY_KEY and m.looks and set(m.looks) <= set(LOOKS) | {BUILT_IN}
+        assert {(r, look) for n, r, look, _, _ in runs if n == m.key} == {(r, look) for r in scenes.RENDERERS for look in m.looks}
+        fault, told = milestones.FAULTS[m.key]
+        assert fault and told in {n for c in m.checks for n in c.names}
+        for look in m.looks:
+            test = milestones.milestone_test(m, look, run.SETTINGS[look], run.WINDOW)
+            taken = [s["picture"] for s in test["steps"] if "picture" in s]
+            assert taken == [n for _, n in m.pictures] and len({w.split("=")[0] for w in test.get("settings", ())}) == len(test.get("settings", ())), m.key
+            assert set(m.settings) <= set(test["settings"]), m.key
+    assert [s["settings"] for s in milestones.BY_MILESTONE["menu"].steps] == ["display", "accessibility"]
+    asked = {w.split("=")[0] for m in milestones.MILESTONES for w in m.settings}
+    assert {"GALAXY_HDR", "GALAXY_HDR_BLACK"} <= asked
+    assert {w for m in milestones.MILESTONES for w in m.diagnostics} >= {"hdr-highlights", "rt-items"}
+    named = {n for m in milestones.MILESTONES for c in m.checks for n in c.names}
+    assert named >= {n for n in run.calibration.LIMITS if n.startswith(("interface.", "display.", "effects."))}
+
+
+@pytest.mark.parametrize("key", milestones.BY_MILESTONE)
+def test_a_milestones_missing_picture_never_skips_a_check(key):
+    m = milestones.BY_MILESTONE[key]
+    for look in m.looks:
+        found = scenes.judge_scene(m, look, shots_of(""))
+        assert {f.check for f in found} == {n for c in m.checks if look in c.looks for n in c.names} and not any(f.ok for f in found), look
+
+
+def test_the_menus_measures_are_the_menus_own():
+    """judge_milestones.py looks for the rows where the menu puts them: the numbers of NebulaSettingsLayout.hpp."""
+    source = (run.TREE / "native/petari/include/Game/Screen/NebulaSettingsLayout.hpp").read_text(encoding="utf-8")
+    own = {name: float(value) for name, value in re.findall(r"const f32 (c\w+) = ([\d.]+)f;", source)}
+    judge = judge_milestones
+    assert f"the screen is {judge.SCREEN:.0f} high" in source and (judge.MARGIN, judge.PAD_X) == (own["cMargin"], own["cPadX"])
+    assert judge.LIST_TOP == own["cMargin"] + own["cPadY"] + own["cTabHeight"] + own["cTabFoot"]
+    assert judge.SCREEN - judge.LIST_FOOT == own["cMargin"] + own["cPadY"] + own["cFooterHeight"] + 2 * own["cStatusGap"] + own["cStatusHeight"]
+    assert int((judge.LIST_FOOT - judge.LIST_TOP) / own["cRowLeast"] + 0.001) == judge.ROWS_LEAST
+    menu = (run.TREE / "native/petari/src/Game/Screen/NebulaSettingsMenu.cpp").read_text(encoding="utf-8")
+    assert f"cMaxWidth = {judge.PANEL_MOST:.1f}f;" in menu
+
+
 def test_each_look_is_its_own():
     """No two looks with the same settings, rays only where they belong, and the reference drawn at full size."""
     sets = [tuple(sorted(s)) for s in run.SETTINGS.values()]
@@ -279,7 +339,10 @@ def test_the_reference_has_its_paths():
 
 def test_a_plan_of_a_part_says_so():
     part = run.Plan(("castle", "shore"), (TRACED,), ("vulkan",))
-    assert len(part.partial) == 3 and {r for _, r, _, _, _ in part.runs()} == {"vulkan"}
+    assert part.partial[:2] == ["scenes: only shore, castle", "milestones: none"] and len(part.partial) == 4 and part.milestones == ()
+    own = run.Plan(("menu", "hole"), (ORIGINAL,), ("d3d12",))
+    assert own.scenes == () and [m.key for m in own.milestones] == ["menu", "hole"] and [n for n, *_ in own.runs() if n in ("menu", "hole")] == ["menu"]
+    assert {r for _, r, _, _, _ in part.runs()} == {"vulkan"}
     assert ORIGINAL in {look for _, _, look, _, _ in part.runs()}       # its held picture is a reference of the traced look
     for wrong in ((("nowhere",), None, None), (None, ("shiny",), None), (None, None, ("metal",))):
         with pytest.raises(run.CannotRun):
@@ -309,6 +372,27 @@ def test_a_benchmark_is_held_to_its_limits(config):
                   lambda by, result: by["AstroGalaxy"]["measures"]["frame_breakdown"].update(explained=False),
                   lambda by, result: result["runs"][0].update(scenes=[by["AstroGalaxy"]]), lambda by, result: result["runs"][0].update(scenes=[by["HeavenlyBeachGalaxy"]])):
         assert not all(r.ok for r in rows(spoil))
+
+
+@pytest.mark.parametrize("config", vr.CONFIGS, ids=lambda c: c.key)
+def test_the_cards_time_and_memory_add_up(config):
+    """Each planted fault of the frame's parts, the two queues and the shared heap is told by the one row that holds them."""
+    traced = "GALAXY_RAY_TRACING=1" in config.settings
+    for fault in run.CARD_FAULTS + (run.RAYS_FAULTS if traced else ()):
+        bad = [r.what for r in vr.judge_benchmark("d3d12", config, run.made_bench(config, fault)) if not r.ok]
+        assert len(bad) == 1 and bad[0].endswith("time and memory"), (fault, bad)
+    scene = next(s for s in run.made_bench(config)["runs"][0]["scenes"] if s["stage"] == "HeavenlyBeachGalaxy")
+    assert vr.judge_telemetry(config, scene) == []
+    for nothing in (dict(scene, measures={}), dict(scene, measures=None), {"stage": "HeavenlyBeachGalaxy"}):
+        assert vr.judge_telemetry(config, nothing)
+    assert ("water" in vr.needed_buckets(config, "HeavenlyBeachGalaxy")) == traced and "water" not in vr.needed_buckets(config, "BattleShipGalaxy")
+
+
+def test_the_frames_parts_are_the_games():
+    """The 12 parts this report adds up are the ones the game tells, by its own names and in its own order (diag_report.cpp)."""
+    source = (run.TREE / "runtime" / "src" / "diag_report.cpp").read_text(encoding="utf-8")
+    table = source[source.index('{"gpu_buckets_ms"'):source.index('{"async_overlap"')]
+    assert tuple(re.findall(r'\{"(\w+)", n\}', table)) == vr.BUCKETS + ("untimed", "frame", "async") and len(vr.BUCKETS) == 12
 
 
 def test_the_speed_limits_are_the_contracts():
@@ -426,6 +510,9 @@ class Rehearsal:
         self.bin.mkdir()
         for name in run.IN_BIN:
             (self.bin / name).write_bytes(name.encode())
+        monkeypatch.setattr(run, "BINS", ())
+        monkeypatch.setattr(run, "PAK", folder / "none.pak")
+        monkeypatch.setattr(run, "IN_PAK", ())              # the stand-in's data is a header and no more (test_game_data_is_looked_through)
         (folder / "vendor").mkdir()
         (folder / "vendor" / "library.dll").write_bytes(b"x")
         (folder / "image.iso").write_bytes(b"x")
@@ -570,6 +657,119 @@ def test_a_live_run_needs_what_it_needs(rehearsal, monkeypatch, capsys):
     assert r.go() == 2 and not r.calls("cook") and "planted: ZeroDivisionError" in capsys.readouterr().err
 
 
+def test_a_live_run_judges_the_milestones(rehearsal):
+    """Each with its sheet and all its checks, and one with a fault in it fails by its name."""
+    r = rehearsal
+    asked = run.Plan(("menu", "bars"), None, ("d3d12",))
+    for fault, told in (("", set()), ("milestone", {("menu", "interface.rows"), ("bars", "display.bars")})):
+        run.made_shots(r.folder / "shots", asked, fault)
+        (r.bin / "Nebula.exe").write_bytes(b"a game with " + (fault or "none").encode())
+        code = r.go("--renderers", "d3d12", "--scenes", "menu,bars")
+        found = r.report()
+        assert code == (1 if fault else 0) and found["missing"] == [] and found["head"]["Milestones"] == 2
+        assert {(s["scene"], s["look"]) for s in found["scenes"]} == {("white furnace", "all")} | {(m.key, look) for m in asked.milestones for look in m.looks}
+        for m in asked.milestones:
+            for s in (s for s in found["scenes"] if s["scene"] == m.key):
+                assert [f["check"] for f in s["findings"]] == [n for c in m.checks if s["look"] in c.looks for n in c.names]
+        assert {(s["scene"], f["check"]) for s in found["scenes"] for f in s["findings"] if not f["ok"]} == told
+        assert len(found["contact_sheets"]) == 2 and all((r.out / s).is_file() for s in found["contact_sheets"])
+
+
+def test_the_programs_come_from_several_folders(rehearsal, capsys):
+    """The first folder that has a part gives it, in a folder of the run's own: a build that goes on changes nothing in it.
+    What no folder has is named, and nothing is started."""
+    r = rehearsal
+    game, rest = r.folder / "game", r.folder / "rest"
+    for name in run.IN_BIN:
+        folder = game / "luma_types" if name == "luma_types.json" else game if name in ("Nebula.exe", "smg_game.dll") else rest / "cargo/release"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"first " + name.encode())
+    (rest / "Nebula.exe").write_bytes(b"second")
+    (game / "D3D12").mkdir()
+    (game / "D3D12" / "D3D12Core.dll").write_bytes(b"runtime")
+    r.bin = f"{game};{rest}"
+    r.go("--renderers", "d3d12", "--looks", "original")
+    own = r.out / "bin"
+    assert {p.relative_to(own).as_posix(): p.read_bytes() for p in own.rglob("*") if p.is_file()} == {n: b"first " + n.encode() for n in run.IN_BIN} | {"D3D12/D3D12Core.dll": b"runtime"}
+    assert r.calls("test") and r.report()["head"]["Programs"] == f"{game}; {rest}"
+    (game / "D3D12" / "D3D12Core.dll").write_bytes(b"another")
+    assert (own / "D3D12" / "D3D12Core.dll").read_bytes() == b"runtime"
+    r.go("--renderers", "d3d12", "--looks", "original")
+    assert r.calls("test"), "pictures drawn by another Direct3D runtime were kept"
+    (rest / "cargo/release/luma-test.dll").unlink()
+    assert r.go("--renderers", "d3d12") == 2 and "luma-test.dll" in capsys.readouterr().err and not r.calls("test")
+
+
+def test_game_data_made_before_is_taken(rehearsal, capsys):
+    """--pak: nothing is imported, the data is the very file, and other data is taken anew. `cook` imports it all the same."""
+    r = rehearsal
+    header = lambda store: b"NBSTORE".ljust(8, b"\0") + store.to_bytes(4, "little") + bytes(36) + b"RMGE01" + bytes(10) + bytes(64)  # noqa: E731
+    pak = r.folder / "made before" / "game.pak"
+    pak.parent.mkdir()
+    pak.write_bytes(header(r.plan["store"]))
+    r.go("--renderers", "d3d12", "--looks", "original", "--pak", str(pak))
+    assert not r.calls("cook") and r.calls("test") and os.path.samefile(r.out / "data/game.pak", pak)
+    row = r.row("game data")
+    assert row["ok"] and run.file_hash(pak) in row["note"] and str(pak) in row["value"]
+    r.go("--renderers", "d3d12", "--looks", "original", "--pak", str(pak))
+    assert not r.calls("cook") and not r.calls("test")
+    other = r.folder / "other.pak"
+    other.write_bytes(header(r.plan["store"] - 1) + b"x")
+    assert r.go("--renderers", "d3d12", "--looks", "original", "--pak", str(other)) == 1
+    assert os.path.samefile(r.out / "data/game.pak", other) and not r.row("game data")["ok"]
+    r.go("--renderers", "d3d12", "--looks", "original", "--pak", "cook")
+    assert len(r.calls("cook")) == 1 and not os.path.samefile(r.out / "data/game.pak", other) and other.read_bytes() == header(r.plan["store"] - 1) + b"x"
+
+
+def test_game_data_is_looked_through(monkeypatch, tmp_path):
+    """Data that lost a part while it was cooked is refused before anything starts, and the part is named; so is data of
+    another version, another disc, and a file that is not there."""
+    pak = tmp_path / "game.pak"
+    pak.write_bytes(b"NPBR" + b"NPRO" + b"NBPI" + b"NFLD" + b"none" + bytes(100))
+    at = {b"NPBR": 0, b"NPRO": 4, b"NBPI": 8, b"NFLD": 12, b"": 16}
+    names = {}
+    for begins, ends, magic, count, _ in run.IN_PAK:
+        for i in range(count):
+            names[begins if count == 1 else f"{begins}Stage{i}{ends}"] = (at[magic], 40)
+    whole = run.load_module
+    wanted = int(whole(run.TREE / "tools/gate/gamedata.py", "gamedata").tree_store_version(run.TREE))
+    said = {"header": (wanted, "RMGE01"), "files": names}
+
+    def stands(path, name):
+        module = whole(path, name)
+        if name == "pakfiles":
+            module.files = lambda f: said["files"]
+        elif name == "gamedata":
+            module.read_header = lambda p: said["header"]
+        return module
+    monkeypatch.setattr(run, "load_module", stands)
+    args = run.arguments(["--dry-run", "--pak", str(pak)])
+    assert "23 skies" in run.check_data(args, None)
+    faults = [(dict(files={k: v for k, v in names.items() if not k.startswith(begins) or not k.endswith(ends)}), name) for begins, ends, _, _, name in run.IN_PAK]
+    faults += [(dict(files={k: v for k, v in names.items() if k != "NebulaData/Sky/Stage7"}), "skies: 22 of 23"), (dict(files=dict(names, **{"NebulaData/Surfaces.npbr": (16, 40)})), "the surfaces: 0 of 1"),
+               (dict(files=dict(names, **{"NebulaData/Surfaces.npbr": (0, 4)})), "the surfaces: 0 of 1"), (dict(header=(wanted - 1, "RMGE01")), f"store {wanted - 1}"), (dict(header=(wanted, "RMGP01")), "RMGP01")]
+    good = dict(said)
+    for change, word in faults:
+        said.update(good, **change)
+        with pytest.raises(run.CannotRun, match=word):
+            run.check_data(args, None)
+    with pytest.raises(run.CannotRun, match="no game data"):
+        run.check_data(run.arguments(["--dry-run", "--pak", str(tmp_path / "none.pak")]), None)
+    assert "afresh" in run.check_data(run.arguments(["--dry-run", "--pak", "cook"]), None)
+
+
+def test_what_is_not_drawn_is_said(monkeypatch):
+    """The sky's last pass counts as drawn when something calls for it, not when a renderer has it to give."""
+    has = "SkyPostSeatD3D12* RendererD3D12::sky_post(std::string& why) {\n"
+    texts = {"renderer_d3d12.cpp": has, "a_tests.cpp": "x->sky_post(why); classic_opaque_draws"}
+    monkeypatch.setattr(run, "_texts", lambda *a, **k: [(pathlib.Path(n), t) for n, t in texts.items()])
+    assert run.check_drawn(None, None).count("NOT ") == 2
+    texts["frame.cpp"] = "if (auto* seat = renderer.sky_post(why)) {"
+    assert run.check_drawn(None, None).count("NOT ") == 1 and "frame.cpp" in run.check_drawn(None, None)
+    texts["items.cpp"] = 'log("classic_opaque_draws=%u")'
+    assert "NOT " not in run.check_drawn(None, None) and "items.cpp" in run.check_drawn(None, None)
+
+
 def test_git_only_looks(monkeypatch):
     asked = []
     monkeypatch.setattr(subprocess, "run", lambda words, **more: asked.append(words))
@@ -611,6 +811,11 @@ DRY_FAULTS = {
     "a scene left out": (run.check_manifest, lambda m: plant(m, scenes, "SCENES", scenes.SCENES[:-1]), "1 to 16"),
     "a stage with a slip in it": (run.check_manifest, lambda m: plant(m, scenes, "SEQUENCES", (spelt("EggStarGalaxie"),)), "EggStarGalaxie"),
     "a class the game has not": (run.check_manifest, lambda m: plant(m, run, "game_classes", lambda b: {"Mario"}), "class"),
+    "a milestone left out": (run.check_manifest, lambda m: plant(m, milestones, "MILESTONES", milestones.MILESTONES[1:]), "milestones"),
+    "a milestone's stage with a slip in it": (run.check_manifest, lambda m: plant(m, milestones, "MILESTONES", (copy.copy(milestones.MILESTONES[0]),) + (spelt("EggStarGalaxie", milestones.MILESTONES[1]),)
+                                                                                 + milestones.MILESTONES[2:]), "EggStarGalaxie"),
+    "a view the game has not": (run.check_diagnostics, lambda m: plant(m, milestones, "MILESTONES", (dataclasses.replace(milestones.MILESTONES[1], diagnostics=("hdr-hilites",)),)), "hdr-hilites"),
+    "programs in no folder": (run.check_machine, lambda m: plant(m, run, "BINS", (HERE,)), "none of the programs' folders"),
     "a check no scene makes": (run.check_bindings, lambda m: plant(m, run.calibration, "LIMITS", dict(run.calibration.LIMITS, **{"water.new": 1.0})), "water.new"),
     "a furnace that gives light": (run.check_furnace, lambda m: plant(m, run.lighting, "white_furnace", lambda a: [Finding("lighting.furnace_most", 1.2, 1.02, "")]), "FAIL"),
     "a machine without the disc": (run.check_machine, lambda m: None, "no disc image"),
@@ -620,8 +825,8 @@ DRY_FAULTS = {
 }
 
 
-def spelt(stage: str):
-    other = copy.copy(scenes.SEQUENCES[0])
+def spelt(stage: str, one=scenes.SEQUENCES[0]):
+    other = copy.copy(one)
     object.__setattr__(other, "stage", stage)
     return other
 
@@ -629,6 +834,8 @@ def spelt(stage: str):
 @pytest.mark.parametrize("fault", DRY_FAULTS)
 def test_the_dry_run_tells_a_fault(fault, monkeypatch):
     check, spoil, word = DRY_FAULTS[fault]
+    monkeypatch.setattr(run, "BINS", ())        # this machine's own builds may be whole or not
+    monkeypatch.setattr(run.calibration, "ISSUES", HERE)     # and the owner's pictures may be elsewhere
     args = run.arguments(["--dry-run"] + (["--disc-image", "Z:/nowhere.iso"] if "disc" in fault else []))
     if "disc" not in fault:
         assert check(args, None)

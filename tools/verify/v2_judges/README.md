@@ -9,10 +9,12 @@ program that takes all the pictures and the speed measurements and writes one re
 | `judge_water.py` | squares, straight seams, chrome streaks, a waterfall's flow, waves near and far, water outside its vessel, clarity, texture blocks |
 | `judge_lighting_pbr.py` | the sun's direction, highlights burnt to white, painted highlights, unlit things, colour that does not belong, light above the reference, the white furnace, fireflies, bloom that pulses, banding |
 | `judge_motion_temporal.py` | shimmer, Star Bits in lockstep, the way into first person, sharpness, history at a camera cut |
+| `judge_milestones.py` | the settings menu's rows and letters, light past white, black bars, and the effects the tracer tells of: a black hole's lens, strand fur, bubbles and their film, lamp beams, the console's shading gone |
 | `picture_error.py` | PSNR, SSIM, FLIP and the error in light against a reference |
-| `contact_sheets.py` | 3840 x 2160 sheets: the three looks beside the reference, and before beside after |
+| `contact_sheets.py` | 3840 x 2160 sheets: the three looks beside the reference, a milestone in each look, and before beside after |
 | `scenes.py` | the 16 scenes and 5 sequences: where the camera stands, what is photographed when, which checks hold |
-| `verify_report.py` | the limits of the benchmark and the cold compile, and the report |
+| `milestones.py` | 8 short runs for what none of the 16 scenes shows: the menu, HDR10, the bars, five effects |
+| `verify_report.py` | the limits of the benchmark and the cold compile, the sums of the graphics card's time and memory, and the report |
 | `run_overhaul_gpu_verify.py` | the whole run |
 | `calibration.py`, `synthetic.py` | what each check must refuse and must accept |
 | `test_judges.py`, `test_gpu_verify.py`, `mutation_check.py` | the tests, and the test of the tests |
@@ -25,7 +27,7 @@ pictures give the same figures.
 ```
 python -m pytest tools/verify/v2_judges                     the tests
 python tools/verify/v2_judges/run_overhaul_gpu_verify.py --dry-run
-python tools/verify/v2_judges/run_overhaul_gpu_verify.py --bin FOLDER --out FOLDER
+python tools/verify/v2_judges/run_overhaul_gpu_verify.py --out FOLDER --bin "FOLDER;FOLDER" --pak GAME.PAK
 python tools/verify/v2_judges/mutation_check.py             changes the programs one line at a time: every change must be noticed
 python tools/verify/v2_judges/calibration.py --markdown     the tables below
 ```
@@ -34,14 +36,32 @@ python tools/verify/v2_judges/calibration.py --markdown     the tables below
 judge on made pictures, plants faults that must be told, makes the contact sheets and a report, and judges the calibration
 pictures. It takes about two minutes.
 
-A live run cooks `game.pak` with the importer in `--bin`, measures the cold compiles, runs the benchmark in six configurations
+`--bin` names the folders the programs come from, with `;` between; the first that has a part gives it, and a run uses its own
+copy of them. The dry run says what no folder has. What a player's copy has beside the program, `D3D12` and `fonts`, is taken
+too: without the first a run draws with Windows' own Direct3D runtime. `--pak` names a `game.pak` made before; `--pak cook` makes
+one with the importer in `--bin`. Either is looked through before anything starts: its store version, its disc, and that the
+surfaces, skies, baked light, fluids and pipelines are all in it, because the game plays on without them and says so in one
+line. Without the two options the overhaul's own builds and data are taken where they are there.
+
+A live run measures the cold compiles, runs the benchmark in six configurations
 on Direct3D 12 and Vulkan, takes the pictures, judges them and writes `overhaul-gpu-verify-report.md` and `.json` into `--out`.
 It waits for the machine's gate lock first and frees it however it ends. Stopped and started again with the same `--out`, it
-goes on where it was; pictures of another build are taken again. `--scenes`, `--looks` and `--renderers` run a part, and the
-report then says it is a part.
+goes on where it was; pictures of another build are taken again. `--scenes` (scenes and milestones by key), `--looks` and `--renderers` run a part, and the report then says it is a part.
+
+The milestones `light` and `bars` need the display in HDR before the run starts: a hidden game never switches it, and
+`display.hdr` then fails by name.
 
 Cold compiles need `--diagnostics rt-cold-pipelines`. A live run refuses to start without it, because the other way to a
 cold start would be to empty the driver's cache.
+
+The mods have a check of their own beside this folder, `tools/verify/mod_check`: this tree's validator, given a `game.pak` and the
+names a build says of its game, with every mod's errors, notes and rules not checked counted apart. It starts no game either:
+
+```
+cd tools/verify/mod_check
+cargo run --release --locked -- --pak GAME.PAK --names BUILD/luma --nebula 2.0.0 --with LUMAKIT.luma MOD...
+MOD_CHECK_PAK=GAME.PAK MOD_CHECK_NAMES=BUILD/luma cargo test --release --locked -- --include-ignored
+```
 
 ## Reading a result
 
@@ -62,6 +82,12 @@ or region is missing has no number and fails; nothing is skipped in silence.
   `water.blocks` and `water.clarity`. Three have refused real pictures, with no clean one to set beside them: `geometry.card`,
   `lighting.baked_highlight` and `lighting.unlit`. When one of these fails in a live run, look at the place it names before
   believing it.
+- **A capture is the SDR picture.** Light past white is judged in the game's own view of it (`--diagnostics hdr-highlights`), and the
+  bars as they are captured. What the display shows of either is for an eye or a light meter.
+- **The milestones' judges were set on made pictures and made log lines**, but for the three checks of the menu that the old
+  menu's picture refuses (`interface.rows`, `interface.row_pitch`, and `interface.text_edge`, with that picture stretched). Look
+  at the first live run's sheets before believing a figure.
+- **`effects.classic_draws` needs the game to tell `classic_opaque_draws`.** A game that does not fails it, and the dry run says so.
 - **The game's pictures are not in the repository.** `NEBULA_V2_ISSUES` and `NEBULA_V2_EVIDENCE` say where they are. Without them the
   tests skip those rows; with `NEBULA_V2_PICTURES=required` a missing picture is a failure.
 - **`lighting.sun_fixed` reads the log**, and the game writes the sun's line again only when the sun turned by 10 degrees or has another
@@ -179,6 +205,10 @@ Values as measured; the margin is how many times the value is inside or outside 
 | the way into first person | smooth, inward, sharp | `motion.entry_lost` | 0 | ≤ 0.2 | pass | ∞ |
 | the way into first person | smooth, inward, sharp | `motion.sharpness` | 1.19 | ≥ 0.45 | pass | 2.6x |
 | two Star Bits | each with its own phase | `motion.twinkle` | 0.0238 | ≤ 0.5 | pass | 21.0x |
+| the menu before its new design | six rows of unequal height | `interface.rows` | 6 | ≥ 9 | FAIL | 1.5x |
+| the menu before its new design | six rows of unequal height | `interface.row_pitch` | 0.153 | ≤ 0.04 | FAIL | 3.8x |
+| the menu's letters, as the game drew them | sharp at 1280 x 720 | `interface.text_edge` | 0.862 | ≥ 0.45 | pass | 1.9x |
+| the menu's letters, a quarter as large and stretched | soft letters | `interface.text_edge` | 0.282 | ≥ 0.45 | FAIL | 1.6x |
 
 ### Planted faults
 
@@ -319,5 +349,49 @@ Values as measured; the margin is how many times the value is inside or outside 
 | shots, no id for a cut, clean | clean | `motion.shot_id` | 0 | ≤ 0 | pass | ∞ |
 | shots, no id for a cut, clean | clean | `motion.history_reset` | 0 | ≤ 0 | pass | ∞ |
 | shots, no id for a cut, planted | the id stays | `motion.shot_id` | 1 | ≤ 0 | FAIL | ∞ |
+| menu, few rows, clean | clean | `interface.rows` | 9 | ≥ 9 | pass | 1.0x |
+| menu, few rows, clean | clean | `interface.row_pitch` | 0.00625 | ≤ 0.04 | pass | 6.4x |
+| menu, few rows, planted | five high rows | `interface.rows` | 5 | ≥ 9 | FAIL | 1.8x |
+| menu, a row out of its place, clean | clean | `interface.rows` | 9 | ≥ 9 | pass | 1.0x |
+| menu, a row out of its place, clean | clean | `interface.row_pitch` | 0.00625 | ≤ 0.04 | pass | 6.4x |
+| menu, a row out of its place, planted | two units low | `interface.row_pitch` | 0.0813 | ≤ 0.04 | FAIL | 2.0x |
+| menu, letters, clean | clean | `interface.text_edge` | 0.974 | ≥ 0.45 | pass | 2.2x |
+| menu, letters, planted | a small picture of them, stretched | `interface.text_edge` | 0.286 | ≥ 0.45 | FAIL | 1.6x |
+| menu, letters at 4K, clean | clean | `interface.text_edge` | 0.984 | ≥ 0.45 | pass | 2.2x |
+| menu, letters at 4K, planted | a small picture of them, stretched | `interface.text_edge` | 0.256 | ≥ 0.45 | FAIL | 1.8x |
+| menu, its pages, clean | clean | `interface.pages_apart` | 0.0368 | ≥ 0.02 | pass | 1.8x |
+| menu, its pages, planted | the page asked for is not known | `interface.pages_apart` | 0 | ≥ 0.02 | FAIL | ∞ |
+| lava in HDR, clean | clean | `display.past_white` | 0.0855 | ≥ 0.0002 | pass | 427.3x |
+| lava in HDR, planted | cut off at white | `display.past_white` | 0 | ≥ 0.0002 | FAIL | ∞ |
+| menu in HDR, clean | clean | `display.interface_white` | 0 | ≤ 0.0005 | pass | ∞ |
+| menu in HDR, planted | drawn in the scene's light | `display.interface_white` | 0.103 | ≤ 0.0005 | FAIL | 205.1x |
+| HDR10, off, clean | clean | `display.hdr` | 0 | ≤ 0 | pass | ∞ |
+| HDR10, off, planted | it never goes on | `display.hdr` | 1 | ≤ 0 | FAIL | ∞ |
+| HDR10, refused, clean | clean | `display.hdr` | 0 | ≤ 0 | pass | ∞ |
+| HDR10, refused, planted | the swap chain takes none | `display.hdr` | 1 | ≤ 0 | FAIL | ∞ |
+| HDR10, no layer, clean | clean | `display.hdr` | 0 | ≤ 0 | pass | ∞ |
+| HDR10, no layer, planted | the interface has no picture of its own | `display.hdr` | 1 | ≤ 0 | FAIL | ∞ |
+| HDR10, ten bits, clean | clean | `display.hdr` | 0 | ≤ 0 | pass | ∞ |
+| HDR10, ten bits, planted | no light past white is kept | `display.hdr` | 1 | ≤ 0 | FAIL | ∞ |
+| bars, clean | clean | `display.bars` | 0 | ≤ 0 | pass | ∞ |
+| bars, planted | one level of grey | `display.bars` | 1 | ≤ 0 | FAIL | ∞ |
+| surfaces, clean | clean | `effects.surfaces` | 5.51e+03 | ≥ 1000 | pass | 5.5x |
+| surfaces, planted | the game's data has none | `effects.surfaces` | 0 | ≥ 1000 | FAIL | ∞ |
+| black hole, its place, clean | clean | `effects.hole_place` | 0 | ≤ 0.5 | pass | ∞ |
+| black hole, its place, planted | two radii beside it | `effects.hole_place` | 1.92 | ≤ 0.5 | FAIL | 3.8x |
+| black hole, its lens, clean | clean | `effects.hole_bends` | 0.432 | ≥ 0.2 | pass | 2.2x |
+| black hole, its lens, planted | light goes by it straight | `effects.hole_bends` | 0.00115 | ≥ 0.2 | FAIL | 173.6x |
+| black hole, its horizon, clean | clean | `effects.hole_dark` | 0 | ≤ 0.02 | pass | ∞ |
+| black hole, its horizon, planted | what is behind it shows | `effects.hole_dark` | 0.0368 | ≤ 0.02 | FAIL | 1.8x |
+| fur, clean | clean | `effects.fur` | 3 | ≥ 1 | pass | 3.0x |
+| fur, planted | lit as a smooth skin | `effects.fur` | 0 | ≥ 1 | FAIL | ∞ |
+| bubbles, clean | clean | `effects.spheres` | 0 | ≤ 0 | pass | ∞ |
+| bubbles, planted | the game's flat pictures | `effects.spheres` | 0.688 | ≤ 0 | FAIL | ∞ |
+| lamps, clean | clean | `effects.beams` | 3 | ≥ 1 | pass | 3.0x |
+| lamps, planted | a cone that lights nothing | `effects.beams` | 0 | ≥ 1 | FAIL | ∞ |
+| a big bubble's film, clean | clean | `effects.film` | 12 | ≥ 6 | pass | 2.0x |
+| a big bubble's film, planted | clear glass | `effects.film` | 1 | ≥ 6 | FAIL | 6.0x |
+| the console's shading, clean | clean | `effects.classic_draws` | 0 | ≤ 0 | pass | ∞ |
+| the console's shading, planted | it still draws | `effects.classic_draws` | 812 | ≤ 0 | FAIL | ∞ |
 | cut, clean | clean | `motion.after_cut` | -5.07e-05 | ≤ 0.02 | pass | ∞ |
 | cut, planted | a tenth of the old shot | `motion.after_cut` | 0.0958 | ≤ 0.02 | FAIL | 4.8x |

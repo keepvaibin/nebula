@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """The overhaul's verification on the graphics card, whole: fresh game data, cold compiles, six benchmarks, 16 scenes in three
-looks on two renderers, 4,096-path references, every judge, contact sheets and one report.
+looks on two renderers, 4,096-path references, the milestones (milestones.py: the menu, HDR, the bars, the tracer's effects),
+every judge, contact sheets and one report.
 
     python run_overhaul_gpu_verify.py --dry-run
-    python run_overhaul_gpu_verify.py --bin FOLDER --out FOLDER [--scenes shore,bee] [--looks traced] [--renderers d3d12]
+    python run_overhaul_gpu_verify.py --out FOLDER [--bin "FOLDER;FOLDER"] [--pak GAME.PAK|cook] [--scenes shore,menu] [--looks traced] [--renderers d3d12]
+
+--bin takes the programs from several folders, the first that has a part giving it, and --pak the game data: a game.pak
+imported before, or `cook` to import it afresh from the disc's image. Both are looked through before anything is started.
 
 --dry-run starts no game and does not take the machine's lock. It proves that a live run can be made: every program, argument,
 setting, stage and test it would use is there, every judge runs, planted faults are refused, sheets and report come out right.
@@ -46,6 +50,7 @@ import numpy as np  # noqa: E402
 import calibration  # noqa: E402
 import contact_sheets  # noqa: E402
 import imaging  # noqa: E402
+import milestones as added  # noqa: E402
 import judge_lighting_pbr as lighting  # noqa: E402
 import picture_error  # noqa: E402
 import scenes as manifest  # noqa: E402
@@ -59,7 +64,24 @@ WHO = "v2-verify"
 DISC = "RMGE01"
 WINDOW = vr.OUTPUT
 EXES = {"d3d12": "Nebula.exe", "vulkan": "NebulaVk.exe"}
-IN_BIN = ("Nebula.exe", "NebulaVk.exe", "nebula-import.exe", "smg_game.dll", "luma-test.dll", "nebula_test_extension.dll")
+IN_BIN = ("Nebula.exe", "NebulaVk.exe", "nebula-import.exe", "nebula_import.dll", "smg_game.dll", "luma-test.dll", "nebula_test_extension.dll",
+          "luma_types.json")
+# What else a build gives, used where it is there: the Direct3D runtime and the fonts a player's copy has. Without them Windows'
+# own runtime draws, and the game's text comes from the disc's small letters.
+ALSO_IN_BIN = ("smg_game_plain.dll", "smg_game.luma-placement.json", "D3D12", "fonts")
+WITHIN = ("", "luma_types", "luma", "cargo/release", "release", "game", "game/luma_types", "msvc")      # where in a build's folder a part may be
+
+# The overhaul's own builds and data on the machine it is verified on. Elsewhere there are none, and --bin and --pak name them.
+WAVE = pathlib.Path("D:/NebulaWork/v2-overhaul")
+BINS = (WAVE / "wave5/bin-parts", WAVE / "builds/integrate-msvc", WAVE / "builds/agent-2/game-unified")
+PAK = WAVE / "wave5/pak-v64/game.pak"
+COOK = "cook"
+
+# What game data made by this tree holds besides the disc's own files: a name's beginning and end, how its files begin, and how
+# many there are for the American disc. A cook that lost one of them plays on without it and says nothing.
+IN_PAK = (("NebulaData/Surfaces.npbr", "", b"NPBR", 1, "the surfaces"), ("NebulaData/Sky/", "", b"", 23, "skies"),
+          ("NebulaData/Probes/", "", b"NPRO", 46, "stages' baked light"), ("NebulaData/Fluid/", "/Fluid.nfld", b"NFLD", 48, "stages' fluids"),
+          ("NebulaData/Fluid/", "/FluidMobile.nfld", b"NFLD", 48, "stages' fluids for a phone"), ("NebulaData/Pipelines.bin", "", b"NBPI", 1, "the pipelines"))
 
 _STILL = ("GALAXY_DYNAMIC_RESOLUTION=0", "GALAXY_FRAME_GENERATION=0", "GALAXY_MAX_FPS=60")
 _RAYS = ("GALAXY_RAY_TRACING=1", "GALAXY_RAY_TRACING_QUALITY=high")
@@ -122,17 +144,19 @@ def _pick(asked, known: tuple, what: str) -> tuple:
 
 
 class Plan:
-    """The scenes, looks and renderers asked for, and from them every run of the game."""
+    """The scenes, milestones, looks and renderers asked for, and from them every run of the game."""
 
     def __init__(self, scenes=None, looks=None, renderers=None):
-        self.scenes = tuple(manifest.BY_KEY[k] for k in _pick(scenes, tuple(manifest.BY_KEY), "scene"))
+        keys = _pick(scenes, tuple(manifest.BY_KEY) + tuple(added.BY_MILESTONE), "scene")
+        self.scenes = tuple(manifest.BY_KEY[k] for k in keys if k in manifest.BY_KEY)
+        self.milestones = tuple(added.BY_MILESTONE[k] for k in keys if k in added.BY_MILESTONE)
         self.looks = _pick(looks, LOOKS + (BUILT_IN,), "look")
         self.renderers = _pick(renderers, RENDERERS, "renderer")
         self.sequences = tuple(q for q in manifest.SEQUENCES if q.scene in {s.key for s in self.scenes})
         self.partial = []
-        for mine, whole, what in ((self.scenes, manifest.SCENES, "scenes"), (self.looks, LOOKS + (BUILT_IN,), "looks"), (self.renderers, RENDERERS, "renderers")):
+        for mine, whole, what in ((self.scenes, manifest.SCENES, "scenes"), (self.milestones, added.MILESTONES, "milestones"), (self.looks, LOOKS + (BUILT_IN,), "looks"), (self.renderers, RENDERERS, "renderers")):
             if len(mine) != len(whole):
-                self.partial.append(f"{what}: only " + ", ".join(getattr(m, "key", m) for m in mine))
+                self.partial.append(f"{what}: " + ("only " + ", ".join(getattr(m, "key", m) for m in mine) if mine else "none"))
 
     @property
     def rays(self) -> bool:
@@ -157,6 +181,10 @@ class Plan:
                 for look in self.looks:
                     if look in sequence.looks:
                         made.append((sequence.key, renderer, look, manifest.sequence_test(sequence, look, SETTINGS[look]), [n for _, n in sequence.pictures]))
+            for m in self.milestones:
+                for look in self.looks:
+                    if look in m.looks:
+                        made.append((m.key, renderer, look, added.milestone_test(m, look, SETTINGS[look], WINDOW), [n for _, n in m.pictures]))
         return made
 
 
@@ -174,6 +202,83 @@ def file_hash(path) -> str:
 def clean_env() -> dict:
     """This process's environment without a setting a shell left in it."""
     return {k: v for k, v in os.environ.items() if not k.upper().startswith(("GALAXY_", "LUMA_TEST_", "NEBULA_"))}
+
+
+def bin_folders(given) -> list:
+    """The folders the programs come from: those named, else the overhaul's own where they are."""
+    return [pathlib.Path(f.strip()) for f in given.split(";") if f.strip()] if given else [f for f in BINS if f.is_dir()]
+
+
+def find_parts(folders) -> tuple:
+    """{a part's name: where it is} from the first folder that has it, and the needed ones no folder has."""
+    found = {}
+    for name in IN_BIN + ALSO_IN_BIN:
+        there = [p for f in folders for w in WITHIN if (p := f / w / name).exists()]
+        if there:
+            found[name] = there[0]
+    return found, [n for n in IN_BIN if n not in found]
+
+
+def _linked(source: pathlib.Path, target: pathlib.Path) -> None:
+    """A file again without a second copy of it; a copy where the disks differ."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+
+
+def assemble(folders, target: pathlib.Path) -> pathlib.Path:
+    """One folder with every part, as the game and the test runner want them. One folder that is whole is used as it is. The
+    parts are copies: a build that goes on in its folder must not change what is measured."""
+    found, lacks = find_parts(folders)
+    if lacks:
+        raise CannotRun(f"in none of {', '.join(map(str, folders)) or 'no folder'}: {', '.join(lacks)}")
+    if len(folders) == 1 and all(found[n] == folders[0] / n for n in found):
+        return folders[0]
+    part = target.with_name(target.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(parents=True)
+    for name, source in found.items():
+        (shutil.copytree if source.is_dir() else shutil.copy2)(source, part / name)
+    shutil.rmtree(target, ignore_errors=True)
+    os.replace(part, target)
+    return target
+
+
+def pak_lacks(pak) -> list:
+    """What game data lacks of IN_PAK, each in a few words."""
+    files = load_module(TREE / "tools" / "verify" / "pakfiles.py", "pakfiles")
+    lacks = []
+    with open(pak, "rb") as f:
+        there = files.files(f)
+        for begins, ends, magic, count, what in IN_PAK:
+            whole = 0
+            for path, (at, size) in there.items():
+                if path.startswith(begins) and path.endswith(ends):
+                    f.seek(at)
+                    whole += size > len(magic) and f.read(len(magic)) == magic
+            if whole < count:
+                lacks.append(f"{what}: {whole} of {count}")
+    return lacks
+
+
+def judge_pak(pak) -> tuple:
+    """Whether a game.pak is one this tree's game reads, of the American disc and whole; what it is, what it must be and what
+    it lacks, in words."""
+    data = load_module(TREE / "tools" / "gate" / "gamedata.py", "gamedata")
+    store, disc = data.read_header(pak)
+    wanted = int(data.tree_store_version(TREE))
+    lacks = pak_lacks(pak) if store == wanted else []
+    return (store == wanted and disc == DISC and not lacks, f"store {store} of {disc}, {pathlib.Path(pak).stat().st_size / 1e9:.1f} GB",
+            f"store {wanted} of {DISC}, whole", "; ".join(lacks))
+
+
+def given_pak(args) -> pathlib.Path | None:
+    """The game data to play, or None to import it afresh: the one named, else the overhaul's own where it is."""
+    if args.pak:
+        return None if args.pak == COOK else pathlib.Path(args.pak).resolve()
+    return PAK if PAK.is_file() else None
 
 
 def cook_command(importer, image, folder) -> list:
@@ -196,7 +301,9 @@ class Live:
 
     def __init__(self, args, say):
         self.say = say
-        self.out, self.bin = pathlib.Path(args.out).resolve(), pathlib.Path(args.bin).resolve()
+        self.out = pathlib.Path(args.out).resolve()
+        self.bin = assemble(bin_folders(args.bin), self.out / "bin").resolve()
+        self.given = given_pak(args)
         self.image, self.vendor = pathlib.Path(args.disc_image), pathlib.Path(args.vendor)
         self.pak = self.out / "data" / "game.pak"
         self.warm = self.out / "warm"
@@ -205,15 +312,17 @@ class Live:
     def stamp(self) -> None:
         """What every picture depends on besides its test: the programs and the game data."""
         h = hashlib.sha256()
-        for name in IN_BIN:
-            h.update(file_hash(self.bin / name).encode())
+        for name in IN_BIN + ("smg_game_plain.dll", "D3D12/D3D12Core.dll", "fonts/nebula-fonts.pak"):
+            h.update((file_hash(self.bin / name) if (self.bin / name).is_file() else "none").encode())
         h.update((self.pak.parent / "made-by.txt").read_bytes())
         h.update(str(self.pak.stat().st_size).encode())
         self.build = h.hexdigest()
 
     def cook(self) -> vr.Row:
-        """Fresh game data with this build's importer, from the disc's image. Data this very importer made here is kept."""
-        data = load_module(TREE / "tools" / "gate" / "gamedata.py", "gamedata")
+        """Game data for the run in its own folder: the one named, without a second copy of it, or a fresh one made by this
+        build's importer from the disc's image. Data this very importer made here is kept."""
+        if self.given:
+            return self._take_data()
         importer = self.bin / "nebula-import.exe"
         library = self.bin / "nebula_import.dll"
         key = file_hash(importer) + (file_hash(library) if library.is_file() else "")
@@ -230,10 +339,18 @@ class Live:
             (part / "made-by.txt").write_text(key + "\n", encoding="utf-8")
             shutil.rmtree(self.out / "data", ignore_errors=True)
             os.replace(part, self.out / "data")
-        store, disc = data.read_header(self.pak)
-        wanted = int(data.tree_store_version(TREE))
-        return vr.Row("game data", store == wanted and disc == DISC, f"store {store} of {disc}, {self.pak.stat().st_size / 1e9:.1f} GB, {time.monotonic() - started:.0f} s",
-                      f"store {wanted} of {DISC}")
+        ok, what, wanted, lacks = judge_pak(self.pak)
+        return vr.Row("game data", ok, f"{what}, {time.monotonic() - started:.0f} s", wanted, f"it lacks {lacks}" if lacks else "")
+
+    def _take_data(self) -> vr.Row:
+        """The game data named on the command line."""
+        ok, what, wanted, lacks = judge_pak(self.given)
+        key, mark = file_hash(self.given), self.out / "data" / "made-by.txt"
+        if not (self.pak.is_file() and mark.is_file() and mark.read_text(encoding="utf-8").strip() == key):
+            shutil.rmtree(self.out / "data", ignore_errors=True)
+            _linked(self.given, self.pak)
+            mark.write_text(key + "\n", encoding="utf-8")
+        return vr.Row("game data", ok, f"{what}, {self.given}", wanted, (f"it lacks {lacks}; " if lacks else "") + f"SHA-256 {key}")
 
     def prepare(self) -> None:
         """The folder every run's own data folder starts from: the upscaler's libraries and nothing else."""
@@ -379,6 +496,10 @@ def judge_cell(job) -> tuple:
         except OSError as error:
             findings = [manifest.not_judged(n, error) for n in sequence.names]
         return key, renderer, look, Report(f"{key}, {look}, {renderer}", findings), None
+    if kind == "milestone":
+        m = added.BY_MILESTONE[key]
+        shots = Shots(lambda n: folder / f"{n}.png", log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "")
+        return key, renderer, look, Report(f"{m.title}, {look}, {renderer}", manifest.judge_scene(m, look, shots)), None
     scene = manifest.BY_KEY[key]
     shots = Shots(lambda n: folder / f"{n}.png", log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "", **others)
     report = Report(f"{scene.title}, {look}, {renderer}", manifest.judge_scene(scene, look, shots))
@@ -400,8 +521,12 @@ def issue_report(clock: str) -> Report:
 
 def sheet_job(job) -> str:
     kind, path, title, about, files, reports = job
-    pictures = [imaging.load(f) if f and pathlib.Path(f).is_file() else None for f in files]
+    load = lambda f: imaging.load(f) if f and pathlib.Path(f).is_file() else None  # noqa: E731
     pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+    if kind == "milestone":
+        contact_sheets.milestone_sheet(path, title, [(look, TITLES[look]) for look in files[0][1]], [(name, {look: load(f) for look, f in row.items()}) for name, row in files], reports=reports, about=about)
+        return str(path)
+    pictures = [load(f) for f in files]
     if kind == "looks":
         contact_sheets.looks_sheet(path, title, *pictures, reports=reports, about=about)
     else:
@@ -427,6 +552,8 @@ def judge_all(shots: pathlib.Path, sheets: pathlib.Path, plan: Plan, summary: vr
     jobs = [cell_job(shots, scene, renderer, look) for renderer in plan.renderers for scene in plan.scenes for look in plan.looks]
     jobs += [("sequence", q.key, renderer, look, str(shots / renderer / q.key / look), {}) for renderer in plan.renderers for q in plan.sequences
              for look in plan.looks if look in q.looks]
+    jobs += [("milestone", m.key, renderer, look, str(shots / renderer / m.key / look), {}) for renderer in plan.renderers for m in plan.milestones
+             for look in plan.looks if look in m.looks]
     with concurrent.futures.ProcessPoolExecutor(workers) as pool:
         by = {}
         for key, renderer, look, report, figures in pool.map(judge_cell, jobs):
@@ -452,6 +579,12 @@ def judge_all(shots: pathlib.Path, sheets: pathlib.Path, plan: Plan, summary: vr
                     work.append(("pair", str(sheets / f"{scene.number:02}-{scene.key}-{renderer}-{clock}.png"), f"{scene.title}: {clock}",
                                  f"{renderer}; the same place, not the same camera", (str(calibration.issue_path(clock)), files[2]),
                                  (told[clock], by.get((scene.key, renderer, TRACED)))))
+            for m in plan.milestones:
+                looks = [look for look in plan.looks if look in m.looks]
+                if looks:
+                    rows = [(n, {look: str(shots / renderer / m.key / look / f"{n}.png") for look in looks}) for _, n in m.pictures]
+                    work.append(("milestone", str(sheets / f"{m.number:02}-{m.key}-{renderer}.png"), m.title, ". ".join(filter(None, (renderer, m.about))), rows,
+                                 {look: by[m.key, renderer, look] for look in looks}))
         for path in pool.map(sheet_job, work):
             summary.sheets.append(pathlib.Path(path).relative_to(sheets.parent).as_posix())
 
@@ -469,7 +602,7 @@ def _words(text) -> list:
 
 
 def live(args) -> int:
-    if not args.bin or not args.out:
+    if not bin_folders(args.bin) or not args.out:
         raise CannotRun("a live run needs --bin and --out")
     plan = Plan(_words(args.scenes), _words(args.looks), _words(args.renderers))
     out = pathlib.Path(args.out).resolve()
@@ -489,12 +622,12 @@ def live(args) -> int:
     run = Live(args, say)
     summary = vr.Summary(partial=list(plan.partial))
     began = datetime.datetime.now()
-    summary.head = {"Started": f"{began:%Y-%m-%d %H:%M}", "Commit": git("rev-parse", "HEAD"), "Programs": str(run.bin), "Renderers": ", ".join(plan.renderers),
-                    "Looks": ", ".join(TITLES[look] for look in plan.looks), "Scenes": len(plan.scenes), "Output": "3840 x 2160"}
+    summary.head = {"Started": f"{began:%Y-%m-%d %H:%M}", "Commit": git("rev-parse", "HEAD"), "Programs": "; ".join(map(str, bin_folders(args.bin))), "Renderers": ", ".join(plan.renderers),
+                    "Looks": ", ".join(TITLES[look] for look in plan.looks), "Scenes": len(plan.scenes), "Milestones": len(plan.milestones), "Output": "3840 x 2160"}
     runs = plan.runs()
-    say(f"{len(runs)} runs of {len(plan.scenes)} scenes and {len(plan.sequences)} sequences, {len(vr.CONFIGS) * len(plan.renderers)} benchmarks")
+    say(f"{len(runs)} runs of {len(plan.scenes)} scenes, {len(plan.sequences)} sequences and {len(plan.milestones)} milestones, {len(vr.CONFIGS) * len(plan.renderers)} benchmarks")
     with gate_lock(GATE_LOCK, args.wait, say):
-        say("cooking the game's data")
+        say(f"the game's data: {run.given}" if run.given else "cooking the game's data")
         summary.rows.append(run.cook())
         run.stamp()
         run.prepare()
@@ -541,20 +674,62 @@ def _cold_patch(given) -> pathlib.Path | None:
     return None
 
 
+BENCH_FAULTS = ("slow", "hidden", "unfinished", "small", "bucket")
+CARD_FAULTS = ("no table", "lost part", "sums", "strange part")     # what judge_telemetry must tell in every configuration
+RAYS_FAULTS = ("no queues", "queue sums", "overlap", "idle queue", "no heap", "useless heap", "saved")     # and with ray tracing
+
+
 def made_bench(config, fault: str = "") -> dict:
     """A benchmark's file as the game writes it, with every figure inside its limit. Faults: "slow", "hidden" (time no row
-    explains), "unfinished", "small" (not drawn at 4K), "bucket" (a pass told no time)."""
+    explains), "unfinished", "small" (not drawn at 4K), "bucket" (a pass told no time, and the game says so); in the graphics
+    card's figures, with the game saying that all is well: "no table", "lost part" (one told no time), "sums" (a tenth of the
+    frame in no part), "strange part"; "no queues", "queue sums", "overlap" (better than its figures), "idle queue" (no work on
+    it with water in view), "no heap", "useless heap" (as large as its images apart), "saved" (more than its figures)."""
+    traced = "GALAXY_RAY_TRACING=1" in config.settings
     stages = []
     for stage, most in (("AstroGalaxy", config.dry_ms), ("HeavenlyBeachGalaxy", config.water_ms), ("BattleShipGalaxy", config.dry_ms)):
         ms = most * (1.3 if fault == "slow" and stage == "HeavenlyBeachGalaxy" else 0.8)
         whole = fault != "bucket"
+        wet = stage in vr.WATER
+        table, queues, memory = made_card(ms, traced, wet)
+        if fault == "bucket" or fault == "lost part":
+            table["paths" if traced else "post"] = None
+            table["untimed"] += 0.75 * ms - sum(v for k, v in table.items() if v is not None and k not in ("frame", "async")) + table["async"]
+        elif fault == "sums":
+            table["frame"] *= 1.1
+        elif fault == "strange part":
+            table["fog"] = 0.0
+        elif fault == "queue sums":
+            queues["exposed_ms"] += 0.1
+        elif fault == "overlap":
+            queues["efficiency"] = 1.0
+        elif fault == "idle queue" and wet:
+            queues = {"graphics_ms": queues["graphics_ms"], "async_ms": 0.0, "hidden_ms": 0.0, "exposed_ms": 0.0, "frame_ms": queues["graphics_ms"], "efficiency": 0.0}
+        elif fault == "no heap":
+            memory |= {k: None for k in memory if k.startswith("transient")}
+        elif fault == "useless heap":
+            memory |= {"transient_unaliased_mb": memory["transient_heap_mb"], "transient_saved_mb": 0.0}
+        elif fault == "saved":
+            memory["transient_saved_mb"] *= 2.0
         stages.append({"stage": stage, "settings_held": True, "output": [1920, 1080] if fault == "small" else [3840, 2160], "average_fps": 1000.0 / ms,
                        "low_1_fps": 700.0 / ms, "low_01_fps": 500.0 / ms, "frame_ms": {"average": ms, "p50": ms, "p95": 1.1 * ms, "p99": 1.3 * ms, "worst": 2.0 * ms},
                        "measures": {"missed_pictures": 0, "whole": whole, "faults": [] if whole else ["unified path: no time told"],
                                     "frame_breakdown": {"cpu_submit_ms": 0.1, "gpu_active_ms": 0.7 * ms, "present_wait_ms": 0.1 * ms, "swapchain_acquire_ms": 0.0,
                                                         "pacing_sleep_ms": 0.0, "explained": fault != "hidden"},
-                                    "gpu_buckets_ms": {"visibility": 0.2 * ms, "unified_path": 0.3 * ms if whole else None}, "memory": {"dedicated_peak_mb": 4000.0}}})
+                                    "gpu_buckets_ms": None if fault == "no table" else table, "async_overlap": None if fault == "no queues" else queues, "memory": memory}})
     return {"status": "failed" if fault == "unfinished" else "complete", "failure": "the device was lost" if fault == "unfinished" else "", "runs": [{"scenes": stages}]}
+
+
+def made_card(ms: float, traced: bool, wet: bool) -> tuple:
+    """One stage's figures of the graphics card, right in themselves: the frame's parts, its two queues, its memory."""
+    graphics, compute = 0.75 * ms, 0.25 * ms if traced else 0.0
+    parts = {b: (graphics + compute) / 14.0 if b in ("visibility", "post") or (traced and (wet or b != "water")) else None for b in vr.BUCKETS}
+    rest = graphics + compute - sum(v for v in parts.values() if v is not None)
+    queues = {"graphics_ms": graphics, "async_ms": compute, "hidden_ms": 0.8 * compute, "exposed_ms": 0.2 * compute, "frame_ms": graphics + 0.2 * compute,
+              "efficiency": 0.8 if compute else 0.0}
+    heap = {"transient_heap_mb": 620.0, "transient_unaliased_mb": 1480.0, "transient_saved_mb": 860.0} if traced else {k: None for k in (
+        "transient_heap_mb", "transient_unaliased_mb", "transient_saved_mb")}
+    return parts | {"untimed": rest, "frame": graphics, "async": compute}, queues, {"dedicated_peak_mb": 4000.0} | heap
 
 
 def made_cold(fault: str = "") -> dict:
@@ -566,9 +741,10 @@ def made_cold(fault: str = "") -> dict:
 
 
 def made_shots(folder: pathlib.Path, plan: Plan, fault: str = "", size=(384, 216)) -> None:
-    """Pictures of no game, small, for every run of the plan: one smooth scene that moves as its run says. They go through
-    every judge and sheet. Faults: "cut" (the old shot stays in the new one's first pictures), "log" (no cut is told),
-    "sun" (it turns with the camera), "missing" (the held picture is not there)."""
+    """Pictures of no game, small, for every run of the plan: one smooth scene that moves as its run says, and each
+    milestone's own. They go through every judge and sheet. Faults: "cut" (the old shot stays in the new one's first pictures),
+    "log" (no cut is told), "sun" (it turns with the camera), "missing" (the held picture is not there), "milestone" (what
+    added.FAULTS names for each)."""
     width, height = size
     y, x = np.mgrid[0:height, 0:width].astype(np.float64)
     rng = np.random.default_rng(5)
@@ -591,6 +767,12 @@ def made_shots(folder: pathlib.Path, plan: Plan, fault: str = "", size=(384, 216
     for name, renderer, look, _, names in plan.runs():
         target = folder / renderer / name / look
         target.mkdir(parents=True, exist_ok=True)
+        if name in added.BY_MILESTONE:
+            own, log = added.made(name, added.FAULTS[name][0] if fault == "milestone" else "")
+            (target / "run.log").write_text(log, encoding="utf-8")
+            for n in names:
+                imaging.save(target / f"{n}.png", own[n])
+            continue
         (target / "run.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
         for i, n in enumerate(names):
             if not (fault == "missing" and n == "held" and look == TRACED):
@@ -620,23 +802,24 @@ def check_programs(args, plan) -> str:
 def check_diagnostics(args, plan) -> str:
     """The game's debug views, and the cold compile in the tree or in the patch that brings it."""
     text = (TREE / "runtime" / "include" / "galaxy" / "launch_args.h").read_text(encoding="utf-8")
-    for word in ("rt-paths", "rt-view-source"):
+    words = sorted({"rt-paths", "rt-view-source"} | {w for m in added.MILESTONES for w in m.diagnostics})
+    for word in words:
         if f'"{word}"' not in text:
             raise CannotRun(f"--diagnostics {word} is not known to the game")
     if cold_known():
-        return "rt-paths, rt-view-source and rt-cold-pipelines"
+        return f"{', '.join(words)} and rt-cold-pipelines"
     patch = _cold_patch(args.patches)
     if patch is None:
         raise CannotRun("--diagnostics rt-cold-pipelines is neither in the game nor in a patch (--patches)")
     git("apply", "--check", patch.as_posix())
-    return f"rt-paths and rt-view-source; rt-cold-pipelines comes with {patch.name}, which applies"
+    return f"{', '.join(words)}; rt-cold-pipelines comes with {patch.name}, which applies"
 
 
 def check_settings(args, plan) -> str:
     """Every setting is one the settings tool writes, with a value the game reads."""
     names = settings_names()
     text = (TREE / "runtime" / "src" / "render" / "render_config.cpp").read_text(encoding="utf-8")
-    words = {w for s in SETTINGS.values() for w in s} | {w for c in vr.CONFIGS for w in c.settings}
+    words = {w for s in SETTINGS.values() for w in s} | {w for c in vr.CONFIGS for w in c.settings} | {w for m in added.MILESTONES for w in m.settings}
     for word in sorted(words):
         name, _, value = word.partition("=")
         if name not in names:
@@ -655,7 +838,7 @@ def _texts(*folders, kinds=(".h", ".cpp", ".inc", ".tsv", ".json", ".txt")):
 
 def game_classes(bin_folder) -> set:
     """The game's classes: from the programs' own description when there are programs, else from the generated reference."""
-    for path in (pathlib.Path(bin_folder) / "luma_types.json", pathlib.Path(bin_folder) / "luma" / "luma_types.json") if bin_folder else ():
+    for path in filter(None, [find_parts(bin_folders(bin_folder))[0].get("luma_types.json")]):
         if path.is_file():
             data = json.loads(path.read_text(encoding="utf-8"))
             return {row["name"] for row in data.get("types", []) + data.get("aliases", []) if row.get("name")}
@@ -664,10 +847,12 @@ def game_classes(bin_folder) -> set:
 
 
 def check_manifest(args, plan) -> str:
-    """The 16 scenes in every look on every renderer, each test read by the test runner's own parser."""
+    """The 16 scenes in every look on every renderer and the milestones, each test read by the test runner's own parser."""
     scenes = manifest.SCENES
     if [s.number for s in scenes] != list(range(1, 17)) or len(manifest.BY_KEY) != 16:
         raise CannotRun("the manifest does not hold scenes 1 to 16, each once")
+    if [m.number for m in added.MILESTONES] != list(range(17, 17 + len(added.BY_MILESTONE))) or set(added.BY_MILESTONE) & set(manifest.BY_KEY):
+        raise CannotRun("the milestones are not numbered on from the scenes, each once")
     seen = {i for s in scenes for i in s.issues}
     owners = {c for case in calibration.ISSUE_CASES for c in case.issues}
     if seen != owners:
@@ -675,10 +860,11 @@ def check_manifest(args, plan) -> str:
     runs = Plan().runs()
     cells = {(n, r, look) for n, r, look, _, _ in runs}
     lacks = [(s.key, r, look) for s in scenes for r in RENDERERS for look in LOOKS + (BUILT_IN, "reference") if (s.key, r, look) not in cells]
+    lacks += [(m.key, r, look) for m in added.MILESTONES for r in RENDERERS for look in m.looks if (m.key, r, look) not in cells]
     if lacks:
         raise CannotRun(f"no run for {lacks[0]}")
     classes = game_classes(args.bin)
-    stages = {s.stage for s in scenes} | {q.stage for q in manifest.SEQUENCES}
+    stages = {s.stage for s in scenes} | {q.stage for q in manifest.SEQUENCES} | {m.stage for m in added.MILESTONES if m.stage}
     for path, text in _texts(TREE / "runtime", TREE / "native", TREE / "data"):
         stages -= {s for s in stages if s in text}
         if not stages:
@@ -694,18 +880,19 @@ def check_manifest(args, plan) -> str:
         for test in tests.values():
             (folder / "test.json").write_text(json.dumps(test), encoding="utf-8")
             runner.read_test(folder, types)
-    return f"16 scenes x {len(LOOKS)} looks x {len(RENDERERS)} renderers, references, {len(manifest.SEQUENCES)} sequences: {len(runs)} runs, {len(tests)} tests read"
+    return f"16 scenes x {len(LOOKS)} looks x {len(RENDERERS)} renderers, references, {len(manifest.SEQUENCES)} sequences, {len(added.MILESTONES)} milestones: {len(runs)} runs, {len(tests)} tests read"
 
 
 def check_bindings(args, plan) -> str:
-    """Every limit the judges have is used by a scene, a sequence or the furnace."""
-    used = {n for s in manifest.SCENES for c in s.checks for n in c.names} | {n for q in manifest.SEQUENCES for n in q.names} | {f.check for f in furnace().findings}
+    """Every limit the judges have is used by a scene, a milestone, a sequence or the furnace."""
+    used = {n for s in manifest.SCENES + added.MILESTONES for c in s.checks for n in c.names} | {n for q in manifest.SEQUENCES for n in q.names} | {f.check for f in furnace().findings}
     if used != set(calibration.LIMITS):
         raise CannotRun(f"checks and scenes do not agree: {sorted(used ^ set(calibration.LIMITS))}")
     bare = [(s.key, look) for s in manifest.SCENES for look in (ENHANCED, TRACED, BUILT_IN) if not any(look in c.looks for c in s.checks)]
+    bare += [(m.key, look) for m in added.MILESTONES for look in m.looks if not any(look in c.looks for c in m.checks)]
     if bare:
         raise CannotRun(f"nothing judges {bare[0]}")
-    return f"{len(used)} checks on {len(manifest.SCENES)} scenes"
+    return f"{len(used)} checks on {len(manifest.SCENES)} scenes and {len(added.MILESTONES)} milestones"
 
 
 def check_furnace(args, plan) -> str:
@@ -741,13 +928,43 @@ def check_lock(args, plan) -> str:
     return "taken, refused to a second, freed, freed after a failure: on a lock of its own"
 
 
+def check_drawn(args, plan) -> str:
+    """Which of the overhaul's parts this tree's game draws in a frame. What it does not draw yet is said here and not refused:
+    the checks that look for it fail in a live run."""
+    asks = re.compile(r"(?<![:\w])sky_post\((?!std::string)")      # a call, not the function itself or its declaration
+    callers, counted = set(), set()
+    for path, text in _texts(TREE / "runtime" / "src", kinds=(".cpp", ".h", ".inc")):
+        if not path.stem.endswith("_tests"):
+            callers |= {path.name} if asks.search(text) else set()
+            counted |= {path.name} if "classic_opaque" in text else set()
+    drawn = [f"the sky's last pass (SkyPost) with its HDR lens, asked for by {', '.join(sorted(callers))}" if callers
+             else "NOT DRAWN YET: the sky's last pass (SkyPost) and its HDR lens, which nothing asks for in a frame"]
+    drawn += [f"the console's solid draws, counted by {', '.join(sorted(counted))}" if counted
+              else "NOT TOLD YET: classic_opaque_draws, so effects.classic_draws fails in a live run"]
+    return "; ".join(drawn)
+
+
+def check_data(args, plan) -> str:
+    """The game data a live run would play, read before anything starts: its version, its disc and everything the import adds."""
+    pak = given_pak(args)
+    if pak is None:
+        return "imported afresh from the disc's image by the live run, and looked through then"
+    if not pak.is_file():
+        raise CannotRun(f"no game data: {pak}")
+    ok, what, wanted, lacks = judge_pak(pak)
+    if not ok:
+        raise CannotRun(f"{pak}: {what}, where the game wants {wanted}" + (f"; it lacks {lacks}" if lacks else ""))
+    return f"{what}, with {', '.join(f'{count} {name}' if count > 1 else name for *_, count, name in IN_PAK)}: {pak}"
+
+
 def check_machine(args, plan) -> str:
     """What a live run needs from this machine, besides the game's programs."""
     lacks = [f"{what}: {path}" for what, path in (("no disc image", args.disc_image), ("no upscaler libraries", args.vendor), ("no folder for the lock", GATE_LOCK.parent),
                                                  ("no folder for the run lock", RUN_LOCK.parent),
                                                  ("none of the owner's pictures", calibration.ISSUES)) if not pathlib.Path(path).exists()]
-    if args.bin:
-        lacks += [f"not in {args.bin}: {n}" for n in IN_BIN if not (pathlib.Path(args.bin) / n).is_file()]
+    folders = bin_folders(args.bin)
+    if folders:
+        lacks += [f"in none of the programs' folders: {n}" for n in find_parts(folders)[1]]
     if lacks:
         raise CannotRun("; ".join(lacks))
     place = pathlib.Path(args.out).resolve() if args.out else GATE_LOCK.parent
@@ -756,7 +973,7 @@ def check_machine(args, plan) -> str:
     free = shutil.disk_usage(place).free / 1e9
     if free < 80.0:
         raise CannotRun(f"{place} has {free:.0f} GB free; a whole run needs 80")
-    return f"disc image, upscaler libraries, lock folders, {free:.0f} GB free"
+    return f"{'programs' if folders else 'no programs named (--bin)'}, disc image, upscaler libraries, lock folders, {free:.0f} GB free"
 
 
 def check_hands_off(args, plan) -> str:
@@ -777,10 +994,15 @@ def check_speed(args, plan) -> str:
     for config in vr.CONFIGS:
         if not all(r.ok for r in vr.judge_benchmark("d3d12", config, made_bench(config))):
             raise CannotRun(f"{config.key}: a benchmark inside its limits is refused")
-        for fault in ("slow", "hidden", "unfinished", "small", "bucket"):
+        for fault in BENCH_FAULTS:
             faults += 1
             if all(r.ok for r in vr.judge_benchmark("d3d12", config, made_bench(config, fault))):
                 raise CannotRun(f"{config.key}: a benchmark with the fault '{fault}' passes")
+        for fault in CARD_FAULTS + (RAYS_FAULTS if "GALAXY_RAY_TRACING=1" in config.settings else ()):
+            faults += 1
+            failed = [r.what for r in vr.judge_benchmark("d3d12", config, made_bench(config, fault)) if not r.ok]
+            if len(failed) != 1 or not failed[0].endswith("time and memory"):
+                raise CannotRun(f"{config.key}: the fault '{fault}' in the graphics card's figures is told by {failed or 'nothing'}")
     if not all(r.ok for r in vr.judge_cold("d3d12", made_cold())):
         raise CannotRun("a cold compile inside its limits is refused")
     for fault in ("pipeline", "total", "cached", "lies"):
@@ -821,6 +1043,21 @@ def check_pipeline(args, plan) -> str:
                     raise CannotRun(f"{key}: {broken[0].line() if broken else sorted(names ^ {f.check for f in report.findings})}")
                 checks += len(report.findings)
 
+        # The milestones in every look, clean and then each with its fault.
+        own = Plan(tuple(added.BY_MILESTONE), None, ("d3d12",))
+        for fault in ("", "milestone"):
+            made_shots(top / f"own{fault}", own, fault)
+            summary = vr.Summary(rows=[vr.Row("made", True)])
+            judge_all(top / f"own{fault}", top / f"own{fault}-sheets", own, summary, args.jobs)
+            if len(summary.sheets) != len(own.milestones) or summary.missing:
+                raise CannotRun(f"{len(summary.sheets)} sheets of {len(own.milestones)} milestones")
+            for key, _, look, report in summary.reports:
+                names = {n for c in added.BY_MILESTONE[key].checks if look in c.looks for n in c.names}
+                failed, wanted = {f.check for f in report.failures}, {added.FAULTS[key][1]} & names if fault else set()
+                if {f.check for f in report.findings} != names or failed != wanted:
+                    raise CannotRun(f"{key}, {look}, {'its fault' if fault else 'clean pictures'}: failed {sorted(failed)}, not {sorted(wanted)}")
+                checks += len(report.findings)
+
         clean = {f.check for f in judge_cell(cell_job(top / "shots", manifest.BY_KEY["castle"], "d3d12", TRACED))[3].failures}
         for fault, check in (("cut", "motion.after_cut"), ("log", "motion.shot_id"), ("sun", "lighting.sun_fixed"), ("missing", "geometry.facets")):
             made_shots(top / fault, Plan(("castle",), (TRACED,), ("d3d12",)), fault)
@@ -830,7 +1067,7 @@ def check_pipeline(args, plan) -> str:
             planted = vr.Summary(rows=[vr.Row("made", True)], reports=[("castle", "d3d12", TRACED, report)])
             if planted.ok or "**FAIL**" not in vr.markdown(planted):
                 raise CannotRun(f"the report passes with the planted fault '{fault}'")
-    return f"{checks} checks run on made pictures of every scene, {expected} sheets at 3840 x 2160, the report in both forms; 4 planted faults told"
+    return f"{checks} checks run on made pictures of every scene, {expected} sheets at 3840 x 2160, the report in both forms; {4 + len(added.FAULTS)} planted faults told"
 
 
 def check_calibration(args, plan) -> str:
@@ -849,7 +1086,8 @@ def check_calibration(args, plan) -> str:
 
 
 PREFLIGHT = (("programs and arguments", check_programs), ("diagnostics", check_diagnostics), ("settings", check_settings), ("manifest", check_manifest),
-             ("judge bindings", check_bindings), ("white furnace", check_furnace), ("lock", check_lock), ("this machine", check_machine), ("hands off", check_hands_off))
+             ("judge bindings", check_bindings), ("white furnace", check_furnace), ("lock", check_lock), ("this machine", check_machine),
+             ("game data", check_data), ("what is drawn", check_drawn), ("hands off", check_hands_off))
 REHEARSAL = (("speed limits", check_speed), ("pictures to report", check_pipeline), ("calibration", check_calibration))
 
 
@@ -881,9 +1119,11 @@ def dry_run(args) -> int:
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="prove that a live run can be made, without the game")
-    parser.add_argument("--bin", help="the built programs: Nebula.exe, NebulaVk.exe, nebula-import.exe and what stands beside them")
+    parser.add_argument("--bin", help="the built programs, Nebula.exe, NebulaVk.exe, nebula-import.exe and what stands beside them: a folder, or several with ; "
+                                      f"between, the first that has a part giving it (default: {'; '.join(f.as_posix() for f in BINS)}, those that are there)")
+    parser.add_argument("--pak", help=f"the game data: a game.pak imported before, or {COOK} (default: {PAK.as_posix()} where it is there, else {COOK})")
     parser.add_argument("--out", help="where everything goes")
-    parser.add_argument("--scenes", help="only these, by key, with commas between")
+    parser.add_argument("--scenes", help="only these scenes and milestones, by key, with commas between")
     parser.add_argument("--looks", help=f"only these of {', '.join(LOOKS + (BUILT_IN,))}")
     parser.add_argument("--renderers", help=f"only these of {', '.join(RENDERERS)}")
     parser.add_argument("--disc-image", default="D:/NebulaWork/testimg/SMG-rebuilt.iso")

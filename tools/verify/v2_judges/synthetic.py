@@ -429,3 +429,137 @@ def cut_pictures(fault: bool) -> tuple:
     new = np.exp(0.5 * _noise(20, height, width, 4.0))[..., None] * np.array([0.1, 0.25, 0.4])
     first = 0.9 * new + 0.1 * old if fault else new * (1 + 0.01 * _noise(21, height, width, 0.8))[..., None]
     return imaging.encode(first), imaging.encode(old), imaging.encode(new)
+
+
+# ---- the settings menu, high dynamic range and the effects of judge_milestones.py --------------------------------------
+
+def menu(fault: str = "", page: int = 0, height: int = 1080) -> np.ndarray:
+    """The settings menu by NebulaSettingsLayout.hpp and NebulaSettingsPalette.hpp: nine rows, two of them headings, some
+    that only show something. Faults: "few" (rows as high as the design before: five), "uneven" (the last row lower than its
+    place), "soft" (its letters a quarter as large, stretched)."""
+    from PIL import Image, ImageDraw, ImageFont
+    width, unit = height * 16 // 9, height / 456.0
+    half = min(width / unit - 24.0, 900.0) * 0.5
+    left, right = width * 0.5 - (half - 22.0) * unit, width * 0.5 + (half - 22.0) * unit
+    count = 5 if fault == "few" else 9
+    pitch = 305.0 / count
+
+    def boxes(draw) -> None:
+        draw.rounded_rectangle((width * 0.5 - half * unit, 12 * unit, width * 0.5 + half * unit, height - 12 * unit), 18 * unit, (255, 255, 255))
+        draw.rounded_rectangle((width * 0.5 - (half - 7) * unit, 19 * unit, width * 0.5 + (half - 7) * unit, height - 19 * unit), 12 * unit, (200, 219, 245))
+        for i in range(count):
+            middle = (60.0 + (i + 0.5) * pitch + (2.5 if fault == "uneven" and i == 8 else 0.0)) * unit
+            if i in (0, 4) and fault != "few":
+                draw.rectangle((left + 110 * unit, middle + unit, right, middle + 3 * unit), (180, 194, 222))
+                continue
+            fill = (255, 255, 255) if i == 1 else (219, 231, 249) if i in (3, 6) else (238, 244, 252)
+            tall = (pitch - 3.0) * 0.5 * unit
+            draw.rounded_rectangle((left, middle - tall, right, middle + tall), 12 * unit, fill)
+
+    def words(draw, scale: float) -> None:
+        font = ImageFont.load_default(round(15.5 * unit * scale))
+        for i in range(count):
+            middle = (60.0 + (i + 0.5) * pitch) * unit
+            draw.text(((left + 16 * unit) * scale, middle * scale), f"{('Screen', 'Comet shapes')[page]} {'ABCDEFGHI'[i] * (3 + i % 4 + 5 * page)}", (63, 71, 104), font, "lm")
+    picture = Image.new("RGB", (width, height), (9, 16, 40))
+    boxes(ImageDraw.Draw(picture))
+    if fault == "soft":
+        small = picture.resize((width // 4, height // 4), Image.BOX)
+        words(ImageDraw.Draw(small), 0.25)
+        soft = small.resize((width, height), Image.BILINEAR)
+        cut = tuple(int(v) for v in (left + 14 * unit, 60 * unit, left + 260 * unit, 365 * unit))
+        picture.paste(soft.crop(cut), cut[:2])
+    else:
+        words(ImageDraw.Draw(picture), 1.0)
+    return np.asarray(picture, np.float32) / 255.0
+
+
+def highlights(fault: str = "", menu_open: bool = False, height: int = 540) -> np.ndarray:
+    """A capture of the light past white (--diagnostics hdr-highlights): the picture in grey, a lava lake and its lamp
+    marked. Faults: "cut" (nothing past white), "glow" (the menu over it drawn in the scene's light)."""
+    width = height * 16 // 9
+    y, x = _grid(height, width)
+    grey = 0.2 + 0.05 * _noise(31, height, width, 9.0)
+    rgb = np.repeat(np.clip(grey, 0.0, 0.5)[..., None], 3, axis=2)
+    if fault != "cut":
+        for radius, colour in ((0.22, (1, 1, 0)), (0.16, (1, 0.5, 0)), (0.10, (1, 0, 0)), (0.04, (1, 0, 1))):
+            rgb[np.hypot(x - 0.3 * width, y - 0.75 * height) < radius * height] = colour
+    if menu_open:
+        panel = menu("", height=height)
+        shown = np.repeat((0.5 * (panel @ imaging.LUMA))[..., None], 3, axis=2)
+        unit = height / 456.0
+        over = (np.abs(x - width * 0.5) < (min(width / unit - 24.0, 900.0) * 0.5) * unit) & (np.abs(y - height * 0.5) < height * 0.5 - 12 * unit)
+        rgb[over] = shown[over]
+        if fault == "glow":
+            rgb[over & (panel.min(axis=-1) > 0.99)] = (1, 1, 0)
+    return rgb.astype(np.float32)
+
+
+def hdr_lines(fault: str = "") -> str:
+    """What a run in HDR10 logs. Faults: "off" (it never goes on), "refused" (the swap chain takes no HDR10), "layer" (no
+    picture of its own for the interface), "narrow" (the scene holds no light past white)."""
+    lines = [] if fault == "off" else ["[hdr] on peak 1000 nits paper 200"]
+    lines += ["[hdr] scene 10-bit" if fault == "narrow" else "[hdr] scene float: light past white kept"]
+    lines += {"refused": ["[hdr] the swap chain cannot present HDR10 here: staying SDR"], "layer": ["[hdr] 2D layer pipelines failed: the HUD is drawn in the float scene"]}.get(fault, [])
+    return "\n".join(lines) + "\n"
+
+
+def barred(fault: bool, width: int = 640, height: int = 1920) -> np.ndarray:
+    """A window narrower than the narrowest picture: bars over and under it. Fault: they are one level of grey, as a raised
+    black level leaves them."""
+    high = round(width * 21 / 9)
+    top = (height - high) // 2
+    rgb = np.full((height, width, 3), 1.0 / 255.0 if fault else 0.0, np.float32)
+    rgb[top:top + high] = np.clip(0.35 + 0.1 * _noise(7, high, width, 6.0), 0.02, 1.0)[..., None]
+    return rgb
+
+
+def tracer_lines(fault: str = "", lens=(1500.0, -800.0, -20000.0), radius: float = 1700.0, bent: int = 150000) -> str:
+    """The tracer's summary of a frame with every effect in it (runtime/src/render/core/rt_glue.cpp). Faults: "surfaces" (the
+    game's data has none), "elsewhere" (the lens beside the hole), "straight" (nothing bent), "skin" (fur lit smooth),
+    "flat" (bubbles left as pictures), "dark" (no beam), "classic" (the console's shading still draws)."""
+    x, y, z = lens if fault != "elsewhere" else (lens[0] + 2.0 * radius, lens[1], lens[2])
+    return "\n".join((
+        "[rt] no surfaces' section (cannot be read): each draw goes by its own words" if fault == "surfaces" else "[rt] the pak's surfaces: 5512 records",
+        f"[rt] frame 900: emitters: 4 game lamps, 2 glowing parts as lamps (of 2 glowing draws), {0 if fault == 'dark' else 3} lamp beams (of 5 volumes and cones; 0 glowing cones)",
+        f"[rt] frame 900: 3 shapes drawn with fur, {0 if fault == 'skin' else 3} items lit as strands; 1 draws the review hides while tracing; 1 black hole lenses of 1 cores drawn "
+        f"(bound bits 1; the nearest at {x:.0f} {y:.0f} {z:.0f} in the eye's space, radius {radius:.1f}; {400 if fault == 'straight' else bent} pixels it bends or swallows)",
+        f"[rt] frame 900: bubbles: {20 if fault == 'flat' else 64} traced as spheres in 2 draws, {44 if fault == 'flat' else 0} left as the game's sprites",
+        f"[rt] frame 900: classic_opaque_draws={812 if fault == 'classic' else 0}")) + "\n"
+
+
+def black_hole(fault: bool, place=(0.5, 0.5), radius: float = 0.1, height: int = 540) -> np.ndarray:
+    """Stars and a nebula about a black hole `radius` of the picture's height wide. Fault: what is behind it shows through."""
+    width = height * 16 // 9
+    y, x = _grid(height, width)
+    light = np.clip(0.05 + 0.03 * _noise(41, height, width, 20.0), 0.0, 1.0)[..., None] * np.array((0.8, 0.6, 1.0))
+    stars = np.random.default_rng(42).random((height, width)) > 0.997
+    light[stars] = 0.8
+    away = np.hypot(x + 0.5 - place[0] * width, y + 0.5 - place[1] * height) / (radius * height)
+    light *= 1.0 if fault else np.clip((away - 1.0) / 0.1, 0.0, 1.0)[..., None]
+    return imaging.encode(light)
+
+
+def soap(fault: bool, place=(0.5, 0.5), radius: float = 0.3, height: int = 540, light: float = 1.0) -> np.ndarray:
+    """A big bubble before a meadow, its film by runtime/shaders/pbr/bubble_film.hlsli: water between two faces of air, its
+    thickness swirled and drained. Fault: clear glass, the film's colours left out."""
+    width = height * 16 // 9
+    y, x = _grid(height, width)
+    ground = np.clip(0.25 + 0.05 * _noise(51, height, width, 4.0), 0.02, 1.0)[..., None] * np.array((0.35, 0.8, 0.3))
+    u, v = (x + 0.5 - place[0] * width) / (radius * height), (place[1] * height - y - 0.5) / (radius * height)
+    inside = u * u + v * v < 1.0
+    cosine = np.sqrt(np.maximum(1.0 - u * u - v * v, 0.0))
+    sine2 = (1.0 - cosine ** 2) / 1.333 ** 2
+    within = np.sqrt(1.0 - sine2)
+    s, p = (cosine - 1.333 * within) / (cosine + 1.333 * within), (1.333 * cosine - within) / (1.333 * cosine + within)
+    face = 0.5 * (s * s + p * p)
+    swirl = 0.5 * np.sin(4.0 * u + 2.0 * v) + 0.3 * np.sin(6.0 * v - 2.0 * u + 1.7) + 0.2 * np.sin(9.0 * u - 3.0 * v + 4.1)
+    thick = np.clip(470.0 + 192.0 * swirl - 90.0 * v, 320.0, 620.0)
+    phase = 2.0 * np.pi * 2.0 * 1.333 * thick * within
+    swing = np.stack([4.0 * np.sin(0.5 * phase / n) ** 2 for n in (650.0, 550.0, 450.0)], axis=-1)
+    back = face[..., None] * swing
+    film = back / np.maximum((1.0 - face)[..., None] ** 2 + back, 1e-6)
+    if fault:
+        film = np.repeat((2.0 * face / (1.0 + face))[..., None], 3, axis=2)
+    share = film.max(axis=-1, keepdims=True)
+    return imaging.encode(np.where(inside[..., None], ground * (1.0 - share) + light * film, ground))

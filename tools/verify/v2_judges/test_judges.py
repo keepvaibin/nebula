@@ -24,6 +24,7 @@ import calibration  # noqa: E402
 import imaging  # noqa: E402
 import judge_geometry as geometry  # noqa: E402
 import judge_lighting_pbr as lighting  # noqa: E402
+import judge_milestones as added  # noqa: E402
 import judge_motion_temporal as motion  # noqa: E402
 import judge_water as water  # noqa: E402
 import synthetic as made  # noqa: E402
@@ -116,6 +117,10 @@ def test_limits_are_pinned():
              "motion.twinkle": motion.LOCKSTEP_LIMIT, "motion.entry_stretch": motion.STRETCH_LIMIT, "motion.entry_back": motion.BACK_LIMIT,
              "motion.entry_jump": motion.JUMP_LIMIT, "motion.sharpness": motion.SHARP_LEAST, "motion.after_cut": motion.MIX_LIMIT,
              "motion.entry_lost": motion.LOST_LIMIT, "motion.entry_closes": motion.CLOSES_LEAST, "water.fall_flow": water.FLOW_LEAST, "motion.shot_id": 0.0, "motion.history_reset": 0.0}
+    names |= {"interface.rows": added.ROWS_LEAST, "interface.row_pitch": added.PITCH_MOST, "interface.text_edge": added.EDGE_LEAST, "interface.pages_apart": added.APART_LEAST,
+              "display.past_white": added.WHITE_SHARE, "display.interface_white": added.UI_WHITE_SHARE, "display.hdr": 0.0, "display.bars": 0.0,
+              "effects.surfaces": added.RECORDS_LEAST, "effects.hole_place": added.HOLE_OFF, "effects.hole_bends": added.HOLE_BEND, "effects.hole_dark": added.HOLE_LIGHT,
+              "effects.fur": added.ONE, "effects.spheres": 0.0, "effects.beams": added.ONE, "effects.film": added.FILM_HUES, "effects.classic_draws": 0.0}
     assert names == LIMITS
 
 
@@ -200,6 +205,49 @@ def test_an_empty_region_is_no_pass():
     assert not lighting.sun_fixed(np.zeros((0, 3)), steps=3).ok
     assert not lighting.sun_fixed(np.zeros((3, 3))).ok
     assert not all(f.ok for f in lighting.white_furnace([]))
+    assert not any(f.ok for f in added.menu_rows(grey))
+    assert not added.text_edge(grey).ok
+    assert not added.pages_apart(grey, grey).ok
+    assert not added.film(grey, nothing).ok and not added.film(grey).ok
+    assert not added.past_white(grey).ok
+    assert not added.interface_white(np.full((540, 960, 3), 0.1, np.float32)).ok     # no menu stands open
+    assert not added.bars(np.zeros((1920, 640, 3), np.float32)).ok                  # nothing is drawn between them
+
+
+def test_a_picture_of_another_kind_is_no_pass():
+    """The view of the light past white, and a window with bars: another picture cannot be judged as one, and says so."""
+    with pytest.raises(ValueError, match="not the view"):
+        added.past_white(made.soap(False))
+    with pytest.raises(ValueError, match="no bars"):
+        added.bars(np.full((540, 960, 3), 0.4, np.float32))
+
+
+def test_a_log_that_tells_nothing_is_no_pass():
+    """Each judge of the run's log, with the line it reads taken out of it."""
+    log, where = made.tracer_lines(), (0.5, 0.5)
+    without = lambda word: "\n".join(line for line in log.splitlines() if word not in line)  # noqa: E731
+    assert added.fur(log).ok and added.spheres(log).ok and added.beams(log).ok and added.surfaces(log).ok and added.classic_draws(log).ok
+    assert not added.surfaces(without("surfaces")).ok and not added.hdr_log("").ok and not added.hdr_log(without("hdr")).ok
+    for judged in (lambda: added.fur(without("fur")), lambda: added.spheres(without("bubbles")), lambda: added.beams(without("beams")),
+                   lambda: added.classic_draws(without("classic")), lambda: added.hole_place(without("black hole"), 0.0, 20000.0),
+                   lambda: added.hole_bends(without("black hole"), 20000.0, 60.0, 540), lambda: added.hole_dark(made.black_hole(False), without("black hole"), where, 20000.0, 60.0)):
+        with pytest.raises(ValueError, match="does not tell"):
+            judged()
+
+
+def test_the_last_word_of_the_log_counts():
+    """The tracer tells its figures again each 300 frames, and the first are from before the scene stands."""
+    before, after = made.tracer_lines("skin"), made.tracer_lines()
+    assert added.fur(before + after).ok and not added.fur(after + before).ok
+    assert added.spheres(made.tracer_lines("flat") + after).ok and not added.spheres(after + made.tracer_lines("flat")).ok
+
+
+def test_the_bars_are_where_the_game_puts_them():
+    """content_viewport.h: a picture between 9:21 and 96:9 fills the window, else it stands in the middle of it."""
+    assert added.content_box(3840, 2160) == (0, 0, 3840, 2160) and added.content_box(900, 2100) == (0, 0, 900, 2100)
+    assert added.content_box(640, 1920) == (0, 213, 640, 1706)
+    left, top, right, bottom = added.content_box(6400, 400)
+    assert (top, bottom) == (0, 400) and right - left == round(400 * 96 / 9) and abs(left - (6400 - right)) <= 1
     assert not all(f.ok for f in motion.shot_resets([], [], []))
 
 
