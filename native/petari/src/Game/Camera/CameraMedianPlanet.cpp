@@ -3,6 +3,7 @@
 #include "Game/Camera/CameraCalc.hpp"
 #include "Game/Camera/CameraLocalUtil.hpp"
 #include "Game/Camera/CameraTargetObj.hpp"
+#include "Game/System/CameraFrame.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/GravityUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
@@ -79,9 +80,20 @@ void CameraMedianPlanet::constrainDipAngle(Vec3f* pPos) {
 
 void CameraMedianPlanet::makeTargetMtx(Pos3f* pMtx) {
     const CameraTargetObj* target = CameraLocalUtil::getTarget(this);
-    pMtx->setXDir(target->getSideVec());
-    pMtx->setYDir(-target->getGravityVector());
-    pMtx->setZDir(target->getFrontVec());
+    const Vec3f side = target->getSideVec();
+    const Vec3f up = -target->getGravityVector();
+    const Vec3f front = target->getFrontVec();
+    // A rotation (A1.6, NebulaCameraFrame::targetAxes): the target's axes leaned off square in a gravity's turn.
+    Vec3f squareSide, squareUp, squareFront;
+    if (NebulaCameraFrame::targetAxes(&side.x, &up.x, &front.x, &squareSide.x, &squareUp.x, &squareFront.x)) {
+        pMtx->setXDir(squareSide);
+        pMtx->setYDir(squareUp);
+        pMtx->setZDir(squareFront);
+    } else {
+        pMtx->setXDir(side);
+        pMtx->setYDir(up);
+        pMtx->setZDir(front);
+    }
     pMtx->setTrans(target->getPosition());
 }
 

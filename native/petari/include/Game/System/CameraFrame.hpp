@@ -86,6 +86,32 @@ namespace NebulaCameraFrame {
         return normalize(up);
     }
 
+    // A1.6, CameraMedianPlanet::makeTargetMtx: the player's frame as a rotation, its up (against gravity, unit) kept, its
+    // front squared to it and its side up x front. The console set the target's side, up and front as they came: in a
+    // gravity's turn they lean off square, the matrix is no rotation, and its inverse bends the camera's place and its dip
+    // limit. A front along the up takes the side's: front = side x up. False when nothing stands (the caller keeps the
+    // target's axes).
+    inline bool targetAxes(const float* side, const float* up, const float* front, float* outSide, float* outUp, float* outFront) {
+        float u[3] = {up[0], up[1], up[2]};
+        if (!normalize(u)) {
+            return false;
+        }
+        float f[3];
+        if (!squareTo(u, front, f)) {
+            float fromSide[3];
+            cross(side, u, fromSide);
+            if (!squareTo(u, fromSide, f)) {
+                return false;
+            }
+        }
+        cross(u, f, outSide);
+        for (int i = 0; i < 3; ++i) {
+            outUp[i] = u[i];
+            outFront[i] = f[i];
+        }
+        return true;
+    }
+
     // A1.6, CameraLocalUtil::calcSafePose: the up a camera looking along unit `front` takes when it was given `wanted`
     // (any length) and has `fallback` (an up already carried onto this view, unit): the wanted up squared to the view,
     // turning over to the fallback as the wanted up nears the view axis (|wanted . front| from cSafeUpBegin to
@@ -143,6 +169,16 @@ namespace NebulaCameraFrame {
     const float cLookFriction = 0.9f;
     inline float lookClamp(float v, float lo, float hi) {
         return v < lo ? lo : v > hi ? hi : v;
+    }
+    // A1.6, CameraPointer (the look that follows the pointer): the pan's pitch (radians) for the pointer's height `pointY`
+    // (-1..1) over `rangeY`, the view tilted by `tilt` on top (with the pan's yaw at 0 the two turn about the same axis and
+    // the view's pitch is pan - tilt; a yaw turns the tilt's axis away from the pan's, so the view leans less). The view's
+    // pitch is held within cLookPitch either way: the console's default range of 90 degrees with a
+    // tilt reached and passed the pole, where the view's up flipped.
+    inline float pointerPanPitch(float pointY, float rangeY, float tilt) {
+        const float limit = cLookPitch * 3.14159265358979f / 180.0f;
+        const float pitch = lookClamp(pointY, -1.0f, 1.0f) * rangeY - tilt;
+        return lookClamp(pitch, -limit, limit) + tilt;
     }
     inline void lookStep(float stickX, float stickY, float* pAngle, float* pRate) {
         const float sx = lookClamp(stickX, -1.0f, 1.0f);
