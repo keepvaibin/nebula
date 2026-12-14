@@ -5,7 +5,7 @@
 static const unsigned char nebula_shader_rows[] = {
     0, /* NONE */
     8, /* WHIRLPOOL */
-    8, /* OCEAN_BOWL */
+    9, /* OCEAN_BOWL */
     1, /* SCREEN_BLUR */
     1, /* FLAT_COLOR */
     0, /* RETIRED_5 */
@@ -18,7 +18,7 @@ static const unsigned char nebula_shader_rows[] = {
     9, /* OCEAN_RING_PIPE_INSIDE */
     4, /* OCEAN_SPHERE */
     5, /* OCEAN_SPHERE_ENV */
-    15, /* OCEAN_RING */
+    16, /* OCEAN_RING */
     8, /* OCEAN_RING_BLOOM */
     19, /* WATER_ROAD */
     9, /* OCEAN_RING_PIPE_OUTSIDE */
