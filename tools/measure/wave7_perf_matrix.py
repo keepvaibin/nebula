@@ -133,7 +133,9 @@ def scene_row(scene: dict) -> dict:
         "frames": scene.get("frames"),
         "fps": _num(scene.get("average_fps")),
         "frame_ms": _num(frame.get("average")),
+        "frame_p50_ms": _num(frame.get("p50")),
         "frame_p99_ms": _num(frame.get("p99")),
+        "pipelines_built": _num((scene.get("work") or {}).get("pipelines_built")),
         "gpu_ms": _num((scene.get("gpu_ms") or {}).get("average")),
         "limiter": scene.get("limiter"),
         "render_cpu_ms": _num((cpu.get("render") or {}).get("average")),
@@ -167,6 +169,18 @@ def flags_of(row: dict, config: Config, traced: bool) -> list:
         flags.append(f"cpu-hidden: {hidden:.3f} ms")
     if list(row.get("output") or []) != list(config.size):
         flags.append(f"output: {'x'.join(str(v) for v in row.get('output') or []) or 'none'} not {config.size[0]}x{config.size[1]}")
+    # What the game itself says is not whole about the window (measures.faults: e.g. "the tracer timed 632 of 980
+    # frames", frames shown untraced that lift the average), even where it still calls the run complete.
+    for fault in row.get("faults") or []:
+        flags.append(f"game fault: {fault}")
+    built = row.get("pipelines_built")
+    if built:
+        flags.append(f"pipelines built in the window: {built:g}")
+    # The card cannot do more work a frame than the frame lasts: an average card time over the frame time means frames
+    # that carried no card work of their own were counted (the median frame is then the honest figure).
+    gpu, frame = row.get("gpu_ms"), row.get("frame_ms")
+    if gpu is not None and frame is not None and gpu > frame * 1.05:
+        flags.append(f"card time {gpu:.3f} ms over the frame's {frame:.3f} ms (median frame {row.get('frame_p50_ms') or 0:.3f} ms)")
     return flags
 
 
@@ -179,7 +193,7 @@ def read_cell(work: pathlib.Path, config: Config, renderer: str) -> dict:
         lost = len(re.findall(r"DEVICE.REMOVED|DXGI_ERROR_DEVICE_REMOVED|VK_ERROR_DEVICE_LOST", log.read_text(encoding="utf-8", errors="replace")))
     meta = work / "meta.json"
     if meta.is_file():
-        cell.update({k: v for k, v in json.loads(meta.read_text(encoding="utf-8")).items() if k in ("exit", "seconds", "command")})
+        cell.update({k: v for k, v in json.loads(meta.read_text(encoding="utf-8")).items() if k in ("exit", "seconds", "machine_busy_percent", "command")})
     if not result.is_file():
         cell["failure"] = f"no benchmark.json (exit {cell.get('exit')})"
         cell["flags"].append("incomplete: no result")
@@ -230,7 +244,8 @@ def assemble(bin_folder: pathlib.Path, target: pathlib.Path) -> str:
     for name in tuple(EXES.values()) + BESIDE:
         source = bin_folder / name
         if not source.exists():
-            if name in ("NebulaVk.exe", "D3D12", "nebula_import.dll"):
+            # The benchmark applies no mod: the host loads smg_game_plain.dll alone.
+            if name in ("NebulaVk.exe", "D3D12", "nebula_import.dll", "smg_game.dll"):
                 continue
             raise CannotRun(f"{source} is missing")
         if source.is_dir():
@@ -263,8 +278,20 @@ def stage_folder(pak: pathlib.Path, out: pathlib.Path, stages: str) -> pathlib.P
     return folder / "game.pak"
 
 
+def machine_times() -> tuple | None:
+    """(idle, busy) of the whole machine in 100 ns units (GetSystemTimes), None off Windows."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+    if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+    return idle.value, kernel.value + user.value - idle.value
+
+
 def run_cell(bins: pathlib.Path, pak: pathlib.Path, out: pathlib.Path, config: Config, renderer: str, vendor: pathlib.Path,
-             minutes: float, say=print) -> dict:
+             minutes: float, say=None) -> dict:
+    say = say or (lambda line: print(line, flush=True))
     work = out / "cells" / f"{config.key}-{renderer}"
     shutil.rmtree(work, ignore_errors=True)
     (work / "settings").mkdir(parents=True)
@@ -279,7 +306,7 @@ def run_cell(bins: pathlib.Path, pak: pathlib.Path, out: pathlib.Path, config: C
                "--settings", str(work / "settings"), "--crash-dumps", str(work), "--no-focus", "1"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GALAXY_", "NEBULA_", "GIT_"))}
     env["LOCALAPPDATA"] = str(appdata)
-    started = time.monotonic()
+    started, before = time.monotonic(), machine_times()
     with open(work / "run.log", "wb") as log:
         game = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(bins))
         try:
@@ -289,9 +316,14 @@ def run_cell(bins: pathlib.Path, pak: pathlib.Path, out: pathlib.Path, config: C
             game.wait()
             code = "timeout"
     seconds = time.monotonic() - started
-    (work / "meta.json").write_text(json.dumps({"exit": code, "seconds": round(seconds, 1), "command": command}, indent=1), encoding="utf-8")
+    after = machine_times()
+    # The whole machine's processors busy over the run, the game's own share included: other work beside the game shows as
+    # a figure well over what the game alone takes, and its render-thread times are read against it.
+    busy = None if not (before and after) else round(100.0 * (after[1] - before[1]) / max(1, (after[0] - before[0]) + (after[1] - before[1])), 1)
+    (work / "meta.json").write_text(json.dumps({"exit": code, "seconds": round(seconds, 1), "machine_busy_percent": busy, "command": command},
+                                               indent=1), encoding="utf-8")
     cell = read_cell(work, config, renderer)
-    say(f"{config.key:22} {renderer:7} exit {code} {seconds:6.0f} s  {cell['status']}  {len(cell['rows'])} stages  "
+    say(f"{config.key:22} {renderer:7} exit {code} {seconds:6.0f} s  machine busy {busy}%  {cell['status']}  {len(cell['rows'])} stages  "
         f"{'; '.join(sorted(set(f.split(':')[0] for r in cell['rows'] for f in r['flags']) | set(f.split(':')[0] for f in cell['flags']))) or 'no flags'}")
     return cell
 
@@ -322,22 +354,34 @@ def table_md(matrix: dict) -> str:
     lines = [f"# Performance matrix: {matrix['label']}", "",
              f"Made {matrix['made_utc']}. North star: {matrix['north_star_ms']} ms (240 fps). Every figure is the game's own "
              "benchmark.json (average over the stage's window). `untimed` = GPU time between the tracer's timed passes; "
-             "`cpu hidden` = render-thread time no span explains.", ""]
+             "`cpu hidden` = render-thread time no span explains. `machine busy`: every processor of the machine over the run, "
+             "the game's own share included (other agents' builds share this machine).", ""]
     about = matrix.get("about") or {}
     for key in ("commit", "bin_hash", "pak", "pak_sha256_head", "machine"):
         if key in about:
             lines.append(f"- {key}: `{about[key]}`")
-    lines += ["", "| config | renderer | stage | fps | frame ms | p99 ms | gpu ms | vs 4.167 | limiter | render cpu ms | untimed gpu ms | cpu hidden ms | output | flags |",
-              "|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---|"]
+    lines += ["", "| config | renderer | stage | fps | frame ms | p99 ms | gpu ms | vs 4.167 | limiter | render cpu ms | untimed gpu ms | cpu hidden ms | output | machine busy | flags |",
+              "|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|"]
     for cell in matrix["cells"]:
         if not cell["rows"]:
-            lines.append(f"| {cell['config']} | {cell['renderer']} | — | | | | | | | | | | | {'; '.join(cell['flags'])} |")
+            lines.append(f"| {cell['config']} | {cell['renderer']} | — | | | | | | | | | | | | {'; '.join(cell['flags'])} |")
         for row in cell["rows"]:
             gap = row.get("north_star_gap_ms")
             lines.append(f"| {cell['config']} | {cell['renderer']} | {STAGE_TITLES.get(row['stage'], row['stage'])} | {_f(row['fps'], 1)} | "
                          f"{_f(row['frame_ms'])} | {_f(row['frame_p99_ms'])} | {_f(row['gpu_ms'])} | {'—' if gap is None else f'{gap:+.3f}'} | "
                          f"{row['limiter']} | {_f(row['render_cpu_ms'])} | {_f(row['untimed_gpu_ms'])} | {_f(row['unexplained_cpu_ms'])} | "
-                         f"{'x'.join(str(v) for v in row['output'])} | {'; '.join(row['flags'] + cell['flags']) or '—'} |")
+                         f"{'x'.join(str(v) for v in row['output'])} | {_f(cell.get('machine_busy_percent'), 0)}% | "
+                         f"{'; '.join(row['flags'] + cell['flags']) or '—'} |")
+    order = ("async_simulation", "visibility", "top_level", "surface", "world_cache", "direct_light", "paths", "water", "volume",
+             "finish", "denoise", "post", "untimed", "async", "frame")
+    lines += ["", "## Card time by bucket (ms, average; the game's gpu_buckets_ms)", "",
+              "| config | renderer | stage | " + " | ".join(order) + " |", "|---|---|---|" + "---:|" * len(order)]
+    for cell in matrix["cells"]:
+        for row in cell["rows"]:
+            b = row.get("buckets_ms")
+            if b:
+                lines.append(f"| {cell['config']} | {cell['renderer']} | {STAGE_TITLES.get(row['stage'], row['stage'])} | "
+                             + " | ".join(_f(b.get(k)) for k in order) + " |")
     lines += ["", "## Tracer passes (ms, average)", ""]
     for cell in matrix["cells"]:
         for row in cell["rows"]:
@@ -403,6 +447,12 @@ def made_result(config: Config, renderer: str, fault: str = "") -> dict:
             scene["output"] = [3840, 2130]
         if fault == "empty" and stage == "OceanFloaterLandGalaxy":
             scene["frames"] = 0
+        if fault == "untraced" and stage == "AstroGalaxy":
+            # As Vulkan's Observatory read on 12-15: a third of the frames shown without the tracer lift the average.
+            scene["measures"]["faults"] = ["the tracer timed 632 of 980 frames"]
+            scene.update(frame_ms={"average": 3.3, "p50": 5.0, "p99": 6.0}, average_fps=300.0)
+        if fault == "pipelines" and stage == "EggStarGalaxy":
+            scene["work"] = {"pipelines_built": 72}
         scenes.append(scene)
     status = "aborted" if fault == "aborted" else "complete"
     return {"schema": 4, "status": status, "failure": "stopped" if status != "complete" else "", "backend": renderer,
@@ -430,7 +480,8 @@ def self_test() -> int:
             print(f"self-test: a clean result is flagged: {bad}")
             return 1
         planted = {"limiter": "limiter", "untimed": "untimed", "no-buckets": "untimed", "hidden": "cpu-hidden", "clipped": "output",
-                   "empty": "incomplete", "aborted": "incomplete", "no-result": "incomplete"}
+                   "empty": "incomplete", "aborted": "incomplete", "no-result": "incomplete", "untraced": "game fault",
+                   "pipelines": "pipelines built"}
         for fault, flag in planted.items():
             cell = cell_for(fault)
             flags = [f for r in cell["rows"] for f in r["flags"]] + cell["flags"]
@@ -438,6 +489,11 @@ def self_test() -> int:
                 print(f"self-test: planted fault '{fault}' was not flagged as {flag}: {flags}")
                 return 1
             refused += 1
+        untraced = cell_for("untraced")
+        if not any(f.startswith("card time") for r in untraced["rows"] for f in r["flags"]):
+            print("self-test: a card time over the frame time was not flagged")
+            return 1
+        refused += 1
         lost = cell_for("", "[d3d12] DXGI_ERROR_DEVICE_REMOVED 0x887a0006\n")
         if not any(f.startswith("device") for f in lost["flags"]):
             print("self-test: a lost card in the log was not flagged")

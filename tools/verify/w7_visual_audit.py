@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import tempfile
 import pathlib
 import shutil
 import subprocess
@@ -44,7 +45,9 @@ import judge_lighting_pbr as lighting  # noqa: E402
 import judge_motion_temporal as motion  # noqa: E402
 import scenes  # noqa: E402
 
-RUN_LOCK = pathlib.Path("D:/NebulaWork/rt-work/luma-run.lock")
+# The harness runner's own run lock (it refuses to start while the file exists): one of this tool's, never a
+# path another agent's runs share. The card itself is held by the caller (orchestrator.py run-with-lock).
+RUN_LOCK = pathlib.Path(os.environ.get("W7_RUN_LOCK", os.path.join(tempfile.gettempdir(), "w7-run.lock")))
 _STILL = ("GALAXY_DYNAMIC_RESOLUTION=0", "GALAXY_FRAME_GENERATION=0", "GALAXY_MAX_FPS=60")
 TRACED = ("GALAXY_RAY_TRACING=1", "GALAXY_RAY_TRACING_QUALITY=high", "GALAXY_UPSCALER=dlss", "GALAXY_TEMPORAL_QUALITY=quality",
           "GALAXY_RAY_TRACING_DENOISER=dlss") + _STILL

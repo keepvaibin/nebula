@@ -58,7 +58,9 @@ import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parents[1]
-RUN_LOCK = pathlib.Path("D:/NebulaWork/rt-work/luma-run.lock")
+# The harness runner's own run lock (it refuses to start while the file exists): one of this tool's, never a
+# path another agent's runs share. The card itself is held by the caller (orchestrator.py run-with-lock).
+RUN_LOCK = pathlib.Path(os.environ.get("W7_RUN_LOCK", os.path.join(tempfile.gettempdir(), "w7-run.lock")))
 
 FRAMES = 8
 RATIO = 1.5
