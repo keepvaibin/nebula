@@ -4,7 +4,8 @@
 // each along its authored falloff, under a soft shoulder; the ambient is a sky hemisphere about the player's up whose
 // reflection takes its share from the diffuse light; the first light's highlight is GGX, its lobe widened by the normal's
 // change across the pixel (Tokuyoshi and Kaplanyan 2019); an environment map gains Fresnel. Highlights are added after the
-// stages.
+// stages. On skin, fruit, cream and snow (draw_wrap) the lights come round the bend, red the farthest, and leave their
+// own strong hue behind: a face under a blue sky is warm, never grey.
 
 #ifndef PROGRAM_LIT_HLSLI
 #define PROGRAM_LIT_HLSLI
@@ -28,10 +29,43 @@ bool enh_on() { return (view_flags & 2u) != 0u; }
 float3 enh_lin(float3 c) { return pow(max(c, 0.0), 2.2); }
 float3 enh_srgb(float3 c) { return pow(max(c, 0.0), 1.0 / 2.2); }
 
+// Light that wanders inside: one model with the tracer's and the physical look's (shaders/pbr/surface_closure.hlsli
+// pbr_wrapped, pbr_flesh_light), the wrap a mesh's mean, made at the cook (pbr_pack.rs wraps_of). pbr_tests.cpp holds the
+// numbers to theirs.
+static const float kEnhWrapStep = 1.0 / 1024.0;
+static const float kEnhFarShare = 0.35;
+static const float kEnhFarWay = 3.0;
+static const float kEnhWrapMost = 0.35;
+
+float3 enh_wrap() {
+    return float3(draw_wrap & 255u, (draw_wrap >> 8u) & 255u, (draw_wrap >> 16u) & 255u) * kEnhWrapStep;
+}
+float3 enh_wrap_lobe(float nl, float3 w) {
+    return max(nl + w, 0.0) / ((1.0 + w) * (1.0 + w));
+}
+// The facing (n.l), its edge wrapped: the near lobe and the far one.
+float3 enh_wrapped(float nl) {
+    const float3 w = enh_wrap();
+    return lerp(enh_wrap_lobe(nl, min(w, kEnhWrapMost)), enh_wrap_lobe(nl, min(w * kEnhFarWay, kEnhWrapMost)), kEnhFarShare);
+}
+// The light on the surface: its own hue goes by how much farther red wanders than blue, its luminance stays.
+float3 enh_flesh(float3 light) {
+    const float3 w = enh_wrap();
+    const float share = saturate((w.r - w.b) / max(max(w.r, w.g), max(w.b, 1e-6)));
+    return lerp(light, dot(light, float3(0.2126, 0.7152, 0.0722)), share);
+}
+
 // Identity up to the knee, then an exponential shoulder towards 1.
-float3 enh_shoulder(float3 x) {
+float3 enh_knee(float3 x) {
     const float3 over = kEnhKnee + (1.0 - kEnhKnee) * (1.0 - exp((kEnhKnee - x) / (1.0 - kEnhKnee)));
     return lerp(x, over, step(kEnhKnee, x));
+}
+// The sum of a surface's lights as its colour takes it (every program's lit channel ends in it).
+float3 enh_shoulder(float3 light) {
+    [branch] if (draw_wrap != 0u) {
+        light = enh_flesh(light);
+    }
+    return enh_knee(light);
 }
 
 float enh_ggx(float NoH, float a2) {
@@ -160,7 +194,10 @@ void enh_add_one_light(uint base, uint n, bool spot, uint diffuse, bool first, b
     enh_light(base, n, spot, eye, ldir, attn, lcol);
     float facing = diffuse == 1u ? dot(g_enh.N, ldir) : diffuse == 2u ? max(dot(g_enh.N, ldir), 0.0) : 1.0;
     const float x = attn * facing;
-    const float3 added = lerp(enh_lin(amb + lcol * x) - amb_lin, (enh_lin(amb + lcol) - amb_lin) * x, kEnhRamp);
+    float3 added = lerp(enh_lin(amb + lcol * x) - amb_lin, (enh_lin(amb + lcol) - amb_lin) * x, kEnhRamp);
+    [branch] if (draw_wrap != 0u && diffuse == 2u) {
+        added = enh_lin(amb + lcol * (attn * enh_wrapped(dot(g_enh.N, ldir)))) - amb_lin;
+    }
     acc += added;
     if (first && diffuse != 0u && g_enh.valid) {
         enh_highlight(g_enh, ldir, enh_lin(lcol) * attn, metal);
@@ -200,7 +237,7 @@ float3 enh_finish(float3 frag, EnhShade e) {
     const float peak = max(max(c.r, c.g), max(c.b, 1e-4));
     const float3 f0 = saturate(c * (max(peak, kEnhMetalF0) / peak));
     const float3 lit = c + e.spec + e.metal * (f0 + (1.0 - f0) * e.metal_fw);
-    return enh_srgb((view_flags & 4u) != 0u ? lit : enh_shoulder(lit));
+    return enh_srgb((view_flags & 4u) != 0u ? lit : enh_knee(lit));
 }
 
 // enh_finish of a program that adds no highlight (its spec and metal stay zero, so lit is the colour's own linear value):
@@ -208,7 +245,7 @@ float3 enh_finish(float3 frag, EnhShade e) {
 float3 enh_finish_bare(float3 frag) {
     float3 x = saturate(frag);
     [branch] if ((view_flags & 4u) == 0u) {
-        x = enh_srgb(enh_shoulder(enh_lin(x)));
+        x = enh_srgb(enh_knee(enh_lin(x)));
     }
     return x;
 }

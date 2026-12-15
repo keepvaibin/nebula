@@ -94,7 +94,7 @@ void the_record_is_the_importers(const std::map<std::string, SurfaceRecord>& gol
     art.vertex_on_map = false;
     art.vertex_on_base = true;
     expect(near(pbr_art(closure_art(art), half, {0.5f, 1.0f, 0.0f}), {0.375f, 0.5f, 0.0f}, 1e-6f), "on the base alone, and never under black");
-    expect(near(closure_surface(art).albedo.x, pbr_srgb_decode1(0.75f), 1e-6f), "a surface before its maps: both white");
+    expect(near(closure_surface(art).albedo, pbr_srgb_decode(float3(0.5f, 1.0f, 0.0f)), 1e-6f), "a surface before its maps: both white, past white whole");
     expect(near(s.anisotropy, -0.5f, 0.004f) && near(s.brush, 0.25f, 0.002f) && near(s.coat, 0.8f, 0.002f) && near(s.coat_roughness, 0.2f, 0.002f) &&
                near(s.coat_ior, 1.333f, 0.002f),
            "every field: the coat's");
@@ -120,6 +120,67 @@ void the_record_is_the_importers(const std::map<std::string, SurfaceRecord>& gol
     }
     expect(others == 0u, "and no other bit of it");
     expect(unpack_surface(with_maps(placed, {0u, 0u, 0u, 0u, 0x10005u})).height_slot == kNoHeight, "a height map past its bits is none");
+}
+
+// A strong skin, as the game doubles its art: what made Mario's face grey and his coins silver.
+void a_colour_past_white_keeps_its_hue() {
+    SurfaceNumbers n;
+    n.gain = {2.0f, 2.0f, 2.0f};
+    n.vertex_on_map = true;
+    const PbrArt skin = closure_art(n);
+    const float3 texel(0.9f, 0.62f, 0.45f);
+    for (const float vertex : {0.2f, 0.5f, 0.75f, 1.0f}) {
+        const float3 c = pbr_art(skin, texel, {vertex, vertex, vertex});
+        expect(c.x <= 1.0f + 1e-6f && near(c.y / c.x, 0.62f / 0.9f, 1e-4f) && near(c.z / c.x, 0.5f, 1e-4f), "a surface's art past white keeps its hue");
+    }
+    expect(near(pbr_art_light(skin, texel, {1.0f, 1.0f, 1.0f}), {1.0f, 1.0f, 0.9f}, 1e-6f), "a light's stops a channel at a time");
+    expect(near(pbr_within({2.9f, 1.65f, 0.75f}, 0.9f), {0.9f, 0.9f * 1.65f / 2.9f, 0.9f * 0.75f / 2.9f}, 1e-5f), "held whole");
+    expect(near(pbr_within({0.4f, -0.1f, 0.2f}, 0.9f), {0.4f, 0.0f, 0.2f}, 0.0f), "under its most as it is, never under black");
+}
+
+// Light that wanders inside: it takes no more than came, reddens the shade's edge, and makes none of its own.
+void flesh_is_warm_and_gives_no_light() {
+    const float3 skin(0.8f, 0.3f, 0.15f), snow(2.0f, 3.0f, 4.0f), none(0.0f, 0.0f, 0.0f);
+    for (const float bend : {0.5f, 4.0f, 20.0f, 1.0e6f}) {
+        const float3 wrap = pbr_wrap_of(skin, bend);
+        float3 sum(0.0f, 0.0f, 0.0f);
+        constexpr int kSteps = 20000;
+        for (int i = 0; i < kSteps; ++i) {
+            sum = sum + pbr_wrapped(-1.0f + 2.0f * (static_cast<float>(i) + 0.5f) / kSteps, wrap) * (4.0f / kSteps);
+        }
+        expect(near(sum, {1.0f, 1.0f, 1.0f}, 2e-3f), "the two lobes send back what came, whatever the bend");
+    }
+    const float3 wrap = pbr_wrap_of(skin, 4.0f), edge = pbr_wrapped(0.0f, wrap);
+    expect(edge.x > edge.y && edge.y > edge.z && edge.z > 0.0f, "red wanders farthest round the edge");
+    expect(near(pbr_wrapped(-kPbrWrapMost - 1e-4f, pbr_wrap_of(snow, 0.01f)), none, 0.0f), "none past the farthest");
+    expect(near(pbr_wrapped(0.7f, none), {0.7f, 0.7f, 0.7f}, 1e-6f), "where none wanders the facing is the facing");
+    expect(near(pbr_scattered_shadow(none, skin), none, 0.0f) && near(pbr_scattered_shadow({1.0f, 1.0f, 1.0f}, skin), {1.0f, 1.0f, 1.0f}, 1e-6f), "a whole shadow stays whole");
+    const float3 half = pbr_scattered_shadow({0.5f, 0.5f, 0.5f}, skin);
+    expect(half.x > half.y && half.y > half.z && half.z > 0.5f, "a shadow's edge is warm on skin");
+    // The file select's blue and violet nebula on Mario's face, and on his cap, which is felt.
+    const float3 nebula(0.12f, 0.2f, 0.9f), face(0.8f, 0.36f, 0.2f);
+    const float3 seen = face * pbr_flesh_light(nebula, skin);
+    expect(seen.x > seen.y && seen.y > seen.z * 0.9f, "a face under a blue sky is no blue or grey");
+    expect(near(pbr_luminance(pbr_flesh_light(nebula, skin)), pbr_luminance(nebula), 1e-5f), "the light on it is as much as came");
+    expect(near(pbr_flesh_light(none, skin), none, 0.0f) && near(pbr_flesh_light(nebula, none), nebula, 0.0f) && near(pbr_flesh_light(nebula, snow), nebula, 1e-6f),
+           "no light gives none; felt and snow take the light as it is");
+}
+
+// The raster's enhanced look wraps its lights on skin by the same numbers as the tracer and the physical look.
+void the_raster_wraps_as_the_closure(const std::string& folder) {
+    std::ifstream file(folder + "/../materials/program_lit.hlsli");
+    std::stringstream text;
+    text << file.rdbuf();
+    const std::string source = text.str();
+    const auto number = [&](const std::string& name) {
+        const std::size_t at = source.find("static const float " + name + " = ");
+        return at == std::string::npos ? -1.0f : std::strtof(source.c_str() + at + name.size() + 22u, nullptr);
+    };
+    expect(number("kEnhFarShare") == kPbrFarShare && number("kEnhFarWay") == kPbrFarWay && number("kEnhWrapMost") == kPbrWrapMost,
+           "program_lit.hlsli's two lobes are surface_closure.hlsli's");
+    expect(source.find("static const float kEnhWrapStep = 1.0 / 1024.0;") != std::string::npos, "its wrap's step is the cook's (pbr_pack.rs WRAP_STEPS)");
+    expect(source.find("return enh_knee(light);") != std::string::npos && source.find("light = enh_flesh(light);") != std::string::npos,
+           "every program's light sum leaves its hue on flesh before its shoulder");
 }
 
 // V-14, C-15.
@@ -187,6 +248,35 @@ void the_white_furnace(const std::string& folder, const std::map<std::string, Su
     }
     expect(rows >= 8 * 70, "the importer summed every substance that is drawn");
     std::printf("C-15: %d of the importer's sums, at most %.6f off\n", rows, off);
+}
+
+// Red felt under a violet sky (Mario's cap on the File Select, the Observatory): red as shown, at every look. Felt is
+// the record's; `sky` the nebula's light.
+void red_felt_stays_red(const std::map<std::string, SurfaceRecord>& golden) {
+    const auto felt = golden.find("felt");
+    expect(felt != golden.end(), "the golden records hold felt");
+    if (felt == golden.end()) {
+        return;
+    }
+    PbrSurface s = closure_surface(unpack_surface(felt->second));
+    s.albedo = {0.733f, 0.0122f, 0.0123f};
+    PbrSurface undyed = s;
+    undyed.albedo = {0.9f, 0.9f, 0.9f};
+    float worst = 0.0f, planted = 0.0f;
+    for (const float3 sky : {float3(0.10f, 0.08f, 0.30f), float3(0.06f, 0.09f, 0.24f), float3(0.20f, 0.10f, 0.45f)}) {
+        for (const float nv : {0.05f, 0.2f, 0.4f, 0.7f, 1.0f}) {
+            const PbrLook o = pbr_look(s, nv, 0.0f, 1e6f), white = pbr_look(undyed, nv, 0.0f, 1e6f);
+            const auto blue = [&](float3 share) {
+                const float3 shown = pbr_srgb_encode(share * sky);
+                return shown.z / shown.x;
+            };
+            worst = max(worst, blue(o.diffuse + o.sheen + o.mirror));
+            planted = max(planted, blue(o.diffuse + white.sheen + white.mirror));
+        }
+    }
+    std::printf("red felt under a violet sky: blue at most %.3f of red as shown; planted, a mirror with no hue: %.3f at its edge\n", worst, planted);
+    expect(worst <= 0.35f, "red felt is never pink");
+    expect(planted > 0.35f, "planted: a mirror and a sheen with no hue turn its edge pink");
 }
 
 // V-09: the same art under the same light on a standard display and on an HDR one, as ten-bit codes of both wires. Art
@@ -592,12 +682,15 @@ void the_bubble_film(const std::string& folder) {
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
     const std::string enhanced = code_of(text, "float4 bubble_enhanced(NativeVaryings i, float env) {");
-    const std::string original = code_of(text, "    float3 c = saturate(rainbow.rgb");
-    expect(pixel.find("[branch]if((view_flags&2u)!=0u){returnbubble_enhanced(i,env);}float3c=saturate(rainbow.rgb") != std::string::npos,
+    const std::string original = code_of(text, "        const float3 c = saturate(lerp(saturate(rainbow.rgb");
+    expect(pixel.find("[branch]if((view_flags&2u)!=0u){result=bubble_enhanced(i,env);}else{constfloat3c=saturate(lerp(saturate(rainbow.rgb") !=
+               std::string::npos,
            "the enhanced look draws the bubble's film, the original its painted rainbow");
     expect(enhanced.find("constfloat3film=bubble_film(place,c,dot(n,up_eye),0.0);") != std::string::npos && enhanced.find("bubble_over(film,light)") != std::string::npos,
            "the enhanced bubble is the film's light over the scene");
-    expect(fnv1a(original) == 0x2a8066b46c0616a0ull, "the original look's bubble colour is the code it shipped with");
+    // One exit for fxc /WX (no value left unset on a path): the shipped sum, over colour and alpha written as one
+    // expression each, the same arithmetic in the same order.
+    expect(fnv1a(original) == 0x60323d44515ea886ull, "the original look's bubble colour is the code it shipped with");
     printf("bubble: Airy's sum against every reflection %.2e off; the mean against the slab's %.2e; %d leads across the bands, chroma %.2f (worn %.2f)\n",
            worst_series, worst_mean, leads, most_chroma, film_chroma);
 }
@@ -614,6 +707,10 @@ int main(int argc, char** argv) {
     } else {
         expect(false, "surface_record_golden.txt has its records");
     }
+    a_colour_past_white_keeps_its_hue();
+    flesh_is_warm_and_gives_no_light();
+    the_raster_wraps_as_the_closure(folder);
+    red_felt_stays_red(golden);
     the_displays_agree();
     the_bloom_keeps_the_light();
     the_cooked_section(folder);

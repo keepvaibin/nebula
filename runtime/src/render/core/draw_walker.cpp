@@ -2376,6 +2376,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             root.flags = ((item.flags & NEBULA_ITEM_SPREAD_LINES) != 0u ? 1u : 0u) |
                          ((item.flags & NEBULA_ITEM_SPREAD_POINTS) != 0u ? 2u : 0u) |
                          ((item.flags & NEBULA_ITEM_BAND) != 0u ? 4u : 0u);
+            root.wrap = mesh != nullptr ? mesh->wrap : 0u;
             root.half_line = item.line_width * view.frame_height;
             root.half_point = item.point_size * view.frame_height;
             encoder.set_root(root);

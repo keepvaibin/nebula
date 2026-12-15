@@ -39,9 +39,28 @@ struct PbrArt {
     float vertex_on_map;
     float vertex_on_base;
 };
-inline float3 pbr_art(PbrArt a, float3 texel, float3 vertex) {
+inline float3 pbr_art_mixed(PbrArt a, float3 texel, float3 vertex) {
     const float3 one = float3(1.0f, 1.0f, 1.0f);
-    return saturate(a.gain * texel * lerp(one, vertex, a.vertex_on_map) + a.base * lerp(one, vertex, a.vertex_on_base));
+    return a.gain * texel * lerp(one, vertex, a.vertex_on_map) + a.base * lerp(one, vertex, a.vertex_on_base);
+}
+
+// A colour no channel of which passes `most`, its hue kept: the whole colour comes down together. By channel the strongest
+// stops first and the others catch it up, so a warm skin lifted past white ended as even grey, gold as silver and red as
+// pink.
+inline float3 pbr_within(float3 colour, float most) {
+    const float3 c = max(colour, float3(0.0f, 0.0f, 0.0f));
+    const float strongest = max(c.x, max(c.y, c.z));
+    return strongest > most ? c * (most / strongest) : c;
+}
+
+// The art as a surface's colour: past white it comes down whole (most of the game's programs double their art).
+inline float3 pbr_art(PbrArt a, float3 texel, float3 vertex) {
+    return pbr_within(pbr_art_mixed(a, texel, vertex), 1.0f);
+}
+
+// The art as light: each channel stops at white by itself, as the console's does, so a flame's middle is white.
+inline float3 pbr_art_light(PbrArt a, float3 texel, float3 vertex) {
+    return saturate(pbr_art_mixed(a, texel, vertex));
 }
 
 struct PbrSurface {
@@ -70,6 +89,45 @@ inline float pbr_luminance(float3 c) {
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
 
+// ---- Light that wanders inside (skin, fruit, cream, snow) ----
+
+// The shade's edge is two lobes: the near light comes out close to where it went in, and a share of it kPbrFarShare
+// wanders kPbrFarWay times as far round the bend, red the farthest (scatter's red is the longest in skin). Each lobe
+// (n.l + w) / (1 + w)^2 over every n.l above -w sums to 1 whatever w is, so the two together take no more than came.
+static const float kPbrFarShare = 0.35f;
+static const float kPbrFarWay = 3.0f;
+// The farthest either reaches past the edge (n.l): a light more than this behind a face gives it nothing.
+static const float kPbrWrapMost = 0.35f;
+inline float3 pbr_wrap_lobe(float nl, float3 w) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    return max(one * nl + w, float3(0.0f, 0.0f, 0.0f)) / ((one + w) * (one + w));
+}
+inline float3 pbr_wrapped(float nl, float3 wrap) {
+    const float3 most = float3(kPbrWrapMost, kPbrWrapMost, kPbrWrapMost);
+    return lerp(pbr_wrap_lobe(nl, min(wrap, most)), pbr_wrap_lobe(nl, min(wrap * kPbrFarWay, most)), kPbrFarShare);
+}
+// How far the light comes round: `scatter` units inside on a bend of `bend` units (its radius; large: flat).
+inline float3 pbr_wrap_of(float3 scatter, float bend) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    return saturate(scatter / (scatter + one * max(bend, 1e-3f)));
+}
+// A shadow's soft edge on such a surface: light from the lit side wanders in under it, red the farthest, so the edge is
+// warm on skin. Whole light stays whole and none stays none: there is no light of its own in the dark.
+inline float3 pbr_scattered_shadow(float3 seen, float3 scatter) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    return pow(saturate(seen), one / (one + scatter));
+}
+// Light on flesh, by how much farther red wanders in it than blue (skin 0.81, a damp smooth skin 0.5, snow none): what
+// comes out has passed through blood and fat, which give a strong hue of the light's own back as their own warmth. The
+// light's luminance stays, that share of its hue goes: a blue nebula's light leaves a face warm and dim, never grey. A
+// white light is untouched, and none is none.
+inline float3 pbr_flesh_light(float3 light, float3 scatter) {
+    const float strongest = max(scatter.x, max(scatter.y, scatter.z));
+    const float flesh = strongest > 0.0f ? saturate((scatter.x - scatter.z) / strongest) : 0.0f;
+    const float even = pbr_luminance(light);
+    return lerp(light, float3(even, even, even), flesh);
+}
+
 inline float pbr_pow5(float x) {
     const float x2 = x * x;
     return x2 * x2 * x;
@@ -92,6 +150,23 @@ inline float2 pbr_dfg(float nv, float rough) {
     const float2 a = lerp(kShadeDfg[y0 * 32u + x0], kShadeDfg[y0 * 32u + x0 + 1u], fx);
     const float2 b = lerp(kShadeDfg[(y0 + 1u) * 32u + x0], kShadeDfg[(y0 + 1u) * 32u + x0 + 1u], fx);
     return lerp(a, b, fy);
+}
+
+// ---- Dyed fibres ----
+
+// Matter this rough has no face to mirror with: felt, wool and earth send light back off fibres and grains that it meets
+// more than once, so what they mirror has their own colour, as what their body sends back has. With a mirror of no colour
+// a violet sky lay over Mario's red cap and made it pink.
+static const float kPbrMattFrom = 0.75f;
+static const float kPbrMattWhole = 0.95f;
+// A colour's hue: its strongest channel 1. White, grey and black have none.
+inline float3 pbr_hue(float3 colour) {
+    const float strongest = max(colour.x, max(colour.y, colour.z));
+    return strongest > 1e-4f ? colour * (1.0f / strongest) : float3(1.0f, 1.0f, 1.0f);
+}
+// How much of its body's hue a mirror this rough has.
+inline float pbr_matt(float rough, float metalness) {
+    return saturate((rough - kPbrMattFrom) / (kPbrMattWhole - kPbrMattFrom)) * (1.0f - metalness);
 }
 
 // ---- Thin films ----
@@ -163,8 +238,9 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
     o.coat = saturate(s.coat) * coat_all;
     o.coat_boost = saturate(s.coat) * coat_all / max(coat_single, 1e-4f);
     float3 left = one * (1.0f - o.coat);
-    // The sheen.
-    o.sheen = left * s.sheen * pbr_sheen_rise(o.nv, s.sheen_roughness);
+    // The sheen: the cloth's own fibres, so of its colour.
+    const float3 hue = pbr_hue(s.albedo);
+    o.sheen = left * s.sheen * hue * pbr_sheen_rise(o.nv, s.sheen_roughness);
     left = left - o.sheen;
     // The mirror. Under a coat the surface meets the coat and not air, but a coat of 1.5 over paint of 1.5 is one body:
     // what it loses there is the coat's to show.
@@ -184,7 +260,7 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
     } else if (thin) {
         mirror = pbr_sheet_mirror(mirror, s.through);
     }
-    mirror = saturate(mirror);
+    mirror = saturate(mirror) * lerp(one, hue, pbr_matt(s.roughness, s.metalness));
     o.mirror = left * mirror;
     o.mirror_boost = o.mirror / max(single, one * 1e-4f);
     left = (left - o.mirror) * (1.0f - s.metalness);
@@ -208,8 +284,7 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
         }
     }
     // Light that wanders `scatter` units comes out round a bend of `bend` units: the shade's edge softens, the sum stays.
-    const float3 reach = s.scatter / (s.scatter + one * max(bend, 1e-3f));
-    o.wrap = s.transport == kPbrThin ? float3(0.0f, 0.0f, 0.0f) : saturate(reach);
+    o.wrap = s.transport == kPbrThin ? float3(0.0f, 0.0f, 0.0f) : pbr_wrap_of(s.scatter, bend);
     return o;
 }
 
@@ -254,10 +329,9 @@ inline float3 pbr_brushed(PbrSurface s, PbrLook o, float3 v, float2 a) {
 // the surface's own frame: z the normal, x the tangent. A light behind the surface (l.z < 0) comes through it.
 inline float3 pbr_light(PbrSurface s, PbrLook o, float3 v, float3 l) {
     float3 sum = float3(0.0f, 0.0f, 0.0f);
-    // The body, its edge wrapped: (n.l + w) / (1 + w)^2 over every n.l above -w sums to 1 whatever w is.
+    // The body, its edge wrapped by what wanders inside.
     const float3 one = float3(1.0f, 1.0f, 1.0f);
-    const float3 facing = max(one * l.z + o.wrap, float3(0.0f, 0.0f, 0.0f));
-    sum = sum + o.diffuse * facing / ((one + o.wrap) * (one + o.wrap)) / kPbrPi;
+    sum = sum + o.diffuse * pbr_wrapped(l.z, o.wrap) / kPbrPi;
     if (l.z < 0.0f) {
         return sum + o.behind * (-l.z) / kPbrPi;
     }

@@ -58,6 +58,7 @@ struct View {
     float scale[4] = {1.0f, 1.0f, 1.0f, 0.0f};
     std::uint32_t first_instance = 0, draw_flags = 0;
     float half_line = 0.0f, half_point = 0.0f;
+    std::uint32_t wrap = 0, pad[3] = {};
 };
 
 inline constexpr const char* kStandIn = R"(
@@ -83,6 +84,7 @@ cbuffer View : register(b1) {
     uint draw_flags;
     float draw_half_line;
     float draw_half_point;
+    uint draw_wrap;
 };
 float3 row_times_point(uint r, float4 p) { return float3(dot(rows[r], p), dot(rows[r + 1u], p), dot(rows[r + 2u], p)); }
 cbuffer MaterialBlock : register(b2) { MaterialConstants material; };
@@ -299,7 +301,7 @@ float4 harness_ps(RawVaryings raw) : SV_Target {
         context_->PSSetShader(pixel_.Get(), nullptr, 0);
         context_->PSSetConstantBuffers(0, 1, pixels.GetAddressOf());
         context_->PSSetConstantBuffers(2, 1, material.GetAddressOf());
-        static_assert(sizeof(View) == 128);
+        static_assert(sizeof(View) == 144);
         const ComPtr<ID3D11Buffer> view_rows = buffer(&view_block_, sizeof(view_block_));
         context_->PSSetConstantBuffers(1, 1, view_rows.GetAddressOf());
         for (UINT s = 0; s < 8u; ++s) {

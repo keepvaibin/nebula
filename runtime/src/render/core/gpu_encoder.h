@@ -42,9 +42,11 @@ struct DrawRoot {
     // galaxy/render/rt/vis_buffer.h), each instance of the call the next item, its triangle the raster's SV_PrimitiveID.
     // The tracer takes the list item to its own item (RtWalk::frame_vis_items).
     std::uint32_t vis_item = 0u;
-    // Keeps the block a whole 16-byte register: Direct3D 11's channel forms follow it at sizeof(DrawRoot), where
-    // program.hlsli's draw_forms (a uint2, never split across registers) lies.
-    std::uint32_t pad = 0u;
+    // How far light comes round the mesh's bends inside it, three bytes (NEBULA_MATL_WRAP_SHIFT): the enhanced look's
+    // lights on skin, fruit, cream and snow (program_lit.hlsli). The block's last word, which ends a whole 16-byte
+    // register: Direct3D 11's channel forms follow it at sizeof(DrawRoot), where program.hlsli's draw_forms (a uint2,
+    // never split across registers) lies.
+    std::uint32_t wrap = 0u;
     [[nodiscard]] bool operator==(const DrawRoot&) const noexcept = default;
 };
 

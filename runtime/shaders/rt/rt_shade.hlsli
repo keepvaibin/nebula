@@ -406,6 +406,20 @@ RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint triangle_
     return c;
 }
 
+// The radius of the bend a triangle stands for, units: how far its corners lie apart for how far their normals turn (its
+// sharpest side). 1e6 (flat) where they do not turn.
+static const float kRtFlat = 1.0e6f;
+float rt_bend(RtCorners c) {
+    const float3 n0 = rt_safe_normalize(c.normal[0], float3(0.0f, 0.0f, 0.0f)), n1 = rt_safe_normalize(c.normal[1], float3(0.0f, 0.0f, 0.0f)),
+                 n2 = rt_safe_normalize(c.normal[2], float3(0.0f, 0.0f, 0.0f));
+    const float3 turn = float3(dot(n1 - n0, n1 - n0), dot(n2 - n1, n2 - n1), dot(n0 - n2, n0 - n2));
+    const float3 e0 = c.place[1] - c.place[0], e1 = c.place[2] - c.place[1], e2 = c.place[0] - c.place[2];
+    const float3 apart = max(float3(dot(e0, e0), dot(e1, e1), dot(e2, e2)), 1e-6f);
+    const float3 sharp = turn / apart;
+    const float most = max(sharp.x, max(sharp.y, sharp.z));
+    return most > 1.0f / (kRtFlat * kRtFlat) ? rsqrt(most) : kRtFlat;
+}
+
 // The triangle's faces by a point's weights among its corners.
 struct RtFace {
     float3 ng;          // the geometric normal, toward `back`
@@ -488,7 +502,6 @@ float4 rt_footprint(RtFace f, float3 look, float width) {
 // material's record, its tint and its light as the game animates them this step). A draw nothing cooked a record for (a
 // mod's mesh, code-drawn water) has none, and is what its item's own words say: a colour, a roughness, a metalness, an
 // index and an emission. Both give one RtMaterial; nothing after this asks which it was.
-static const uint kRtRecordFlag = 1u << 31u;
 static const float kRtSceneNits = 100.0f;  // the scene's 1.0, cd/m2
 
 struct RtMaterial {
@@ -590,6 +603,19 @@ bool rt_item_thin(uint at, uint item_flags) {
     const uint named = g_items.Load(at + 72u);
     return (named & kRtRecordFlag) != 0u ? rt_record_thin(g_items.Load((named & ~kRtRecordFlag) * 64u)) : rt_item_leaf(item_flags);
 }
+// How far light wanders inside an item's surface (its record's scatter, units); 0 for one with no record.
+float3 rt_item_scatter(uint at) {
+    const uint named = g_items.Load(at + 72u);
+    return (named & kRtRecordFlag) != 0u ? pbr_shared_exponent(g_items.Load((named & ~kRtRecordFlag) * 64u + kRtRecordScatter)) : float3(0.0f, 0.0f, 0.0f);
+}
+// The bend of the triangle a pixel shows, units (rt_bend); flat where the tracer cannot read its mesh.
+float rt_item_bend(uint at, uint triangle_) {
+    const uint4 w0 = g_items.Load4(at);
+    [branch] if (w0.z >= kMeshNone || triangle_ == 0xFFFFFFFFu) {
+        return kRtFlat;
+    }
+    return rt_bend(rt_corners(w0, g_items.Load4(at + 16u), g_items.Load(at + 40u), 0u, triangle_));
+}
 float rt_item_through(uint at, uint item_flags) {
     const uint named = g_items.Load(at + 72u);
     float share = rt_item_leaf(item_flags) ? kCardThrough : 0.0f;
@@ -686,11 +712,13 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
     p.metal = saturate(m.s.metalness * (m.wet ? 1.0f : mask.g));
     p.cavity = lerp(1.0f, mask.b, m.cavity);
-    const float3 albedo = min(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
-    const float3 f0 = m.art_f0 ? min(look, 1.0f) : m.s.f0;
+    // Held whole, not by channel (pbr_within): the gain that takes painted shade out may lift a colour past what a surface
+    // sends back, and a channel at a time that made Mario's face grey and a coin silver.
+    const float3 albedo = pbr_within(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
+    const float3 f0 = m.art_f0 ? pbr_within(look, 1.0f) : m.s.f0;
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
-    p.emission = m.s.emission * pbr_srgb_decode(pbr_art(m.light, glow.rgb, face.vertex)) * clean_light;
+    p.emission = m.s.emission * pbr_srgb_decode(pbr_art_light(m.light, glow.rgb, face.vertex)) * clean_light;
     // The relief along the map's two directions; the third channel from the two.
     const float2 slope = relief.rg * 2.0f - 1.0f;
     const float3 t = rt_safe_normalize(face.along_u - face.ns * dot(face.along_u, face.ns), float3(0.0f, 0.0f, 0.0f));
@@ -733,6 +761,7 @@ struct RtHit {
     bool being;            // a glowing body that is a being (item word 1 bit 30)
     float through;         // the sun's share on its far side (a crown, a cloud, a thin sheet); its sun ray passes its own item
     float lift;            // how far over its facet its round surface stands (rt_lift): a ray toward a light leaves from there
+    float bend;            // the radius of its surface's bend, units (rt_bend), where light wanders inside it; else kRtFlat
 };
 
 // What the item's words alone say of a hit: its place, its class and what a walk does with it.
@@ -753,6 +782,7 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
     h.metal = float(w2.w >> 24u) / 255.0f;
     h.base = rt_bytes3(w3.x);
     h.share = 0.0f;
+    h.bend = kRtFlat;
     h.alpha = 1.0f;
     h.paint_alpha = -1.0f;
     h.emission = float3(0.0f, 0.0f, 0.0f);
@@ -784,6 +814,7 @@ RtFace rt_hit_face(uint at, uint4 w0, uint4 w1, uint4 w2, uint triangle_, float2
     h.ng = f.ng;
     h.ns = f.ns;
     h.uv = f.uv;
+    h.bend = rt_bend(c);
     return f;
 }
 
@@ -800,6 +831,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.emission = m.s.emission * pbr_srgb_decode(saturate(m.light.gain + m.light.base));
     if (w0.z < kMeshNone) {
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, m.grey, h);
+        h.bend = any(m.s.scatter > 0.0f) ? h.bend : kRtFlat;
         const RtPaint p = rt_paint(at, m, f, rt_footprint(f, direction, rt_cone_width(origin, far_, cone)));
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
@@ -952,7 +984,7 @@ PbrSurface rt_hit_surface(RtHit h, bool lighting) {
     const RtMaterial m = rt_material(at, uint4(h.slot, h.item_flags, 0u, 0u), g_items.Load4(at + 32u), g_items.Load4(at + 48u));
     PbrSurface s = m.s;
     const float3 colour = rt_lin(h.base);
-    s.albedo = min(colour, kShadeBaseMost);
+    s.albedo = pbr_within(colour, kShadeBaseMost);
     s.f0 = m.art_f0 ? colour : s.f0;
     s.roughness = h.roughness;
     s.metalness = h.metal;
@@ -1317,7 +1349,7 @@ float rt_hit_open(float3 o) {
 // ray that lights something takes `o` there, the mean over its half of the world.
 float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, float3 o) {
     const PbrSurface s = rt_hit_surface(h, lighting);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, 1.0e6f);
+    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 t, b;
     rt_basis(h.ns, t, b);
     const float3 v = float3(dot(h.view, t), dot(h.view, b), max(dot(h.view, h.ns), kPbrNvLeast));
@@ -1328,9 +1360,9 @@ float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, f
     // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
     // (rt_offset.hlsli chiang_factor), not at the shadow's straight edge.
     const float soft = l.z > 0.0f ? chiang_factor(h.ng, h.ns, toward) : 1.0f;
-    const float3 lights = pbr_light(lit, look, v, l) * (kPbrPi * soft * sun);
+    const float3 lights = pbr_light(lit, look, v, l) * pbr_flesh_light(kPbrPi * soft * sun, s.scatter);
     const float3 seen = d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
-    const float3 light = d + o;
+    const float3 light = pbr_flesh_light(d + o, s.scatter);
     return pbr_gather(s, look, light, light, seen, seen, o, lights);
 }
 
@@ -1345,7 +1377,9 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         sent = rt_hit_emission(h, lighting);
     } else {
         float3 v = float3(1.0f, 1.0f, 1.0f);
-        if (rt_hit_facing(h) > 0.0f && (options & kRtShadeSunRay) != 0u) {
+        // Where light wanders inside, the edge of the shade takes some too (pbr_wrapped), so its ray is asked as well.
+        const bool edge = h.bend < kRtFlat && dot(h.ns, g_sun.xyz) > -kPbrWrapMost;
+        if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = rt_hit_sun(h, false, float2(0.0f, 0.0f));
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);

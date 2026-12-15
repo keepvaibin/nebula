@@ -42,7 +42,7 @@ cbuffer Draw : register(b3) {
     uint draw_maps;
     // The draw's first frame list item from 1 (0: it names none): NATIVE_VIS's word (gpu::DrawRoot::vis_item).
     uint draw_vis_item;
-    uint draw_pad_;  // the block a whole register: Direct3D 11's forms follow at 32 (gpu::DrawRoot::pad)
+    uint draw_wrap;  // how far light comes round the mesh's bends inside it, 0 for most (program_lit.hlsli enh_wrap; gpu::DrawRoot::wrap)
 #if NEBULA_VIEW_FORMS
     // Direct3D 11, whose views cannot repeat a channel: each map's channel form, four bits a map from map 0 (x maps 0-7,
     // y 8-15): 0 rgba, 1 aaaa, 2 rrrr, 3 rgb with alpha one, 4 rrrg (d3d11 TextureBackend::write_view).
