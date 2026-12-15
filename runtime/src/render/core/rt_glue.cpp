@@ -1064,16 +1064,20 @@ std::string rt_environment_missing_why(core::Registries& registries, const Nebul
 // channel with its type in bits 24-31, three spare.
 constexpr std::uint32_t kRtFogWords = 8u;
 constexpr std::uint32_t kRtMapIndex = (1u << 20u) - 1u;
-// The bias of a map whose sampler reads its first level only (its level filter 0, or its levels' most 0: the raster's
-// sampler takes no other, texture_pack_tests "a sampler reading the first level only"): any footprint's level less
-// 15, which the tracer's reads floor at the first (rt_common.hlsli kRtFirstLevelBias). Reverse's and Honeyhive's falls
-// read their warp map and their Fall map so: at the footprint's level the warp map's noise was filtered flat, its
-// offsets one, and the fall's streaks ran straight and fine where the game's are scattered into broad blotches.
+// The bias of a warped draw's map whose sampler reads its first level only (its level filter 0, or its levels' most
+// 0): any footprint's level less 15, which the tracer's reads floor at the first (rt_common.hlsli rt_map_bias).
+// Reverse's and Honeyhive's falls read their warp map and their Fall map so: at the footprint's level the warp map's
+// noise was filtered flat, its offsets one, and the fall's streaks ran straight and fine where the game's are scattered
+// into broad blotches. A warped coordinate has no footprint of the mesh's to read a level by.
 constexpr float kRtFirstLevelBias = -15.0f;
-// The level bias the raster's sampler adds to map `texture` of the draw's table (make_sampler_key): the material's own
-// LOD bias, and for levels drawn by hand `lines` (the frame's lines over the game's); kRtFirstLevelBias where it reads
-// its first level only; 0 where the table does not list it (rt_frame.hlsli rt_map_bias, item word 27).
-float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines) {
+// The level bias the tracer reads map `texture` of the draw's table at, on the footprint of its ray cone over the
+// cook's levels (texture.rs add_generated_levels: an image of one level has its lower ones made in linear light, a
+// Kaiser filter): the material's own LOD bias and for levels drawn by hand `lines` (the frame's lines over the game's)
+// as the raster's sampler adds them (make_sampler_key), never under 0. A Wii bias under 0 picks a finer level than the
+// footprint holds, and a sampler that reads the first level only kept every distance at the first: both alias as the
+// camera moves (Good Egg's rock and grass shimmered, E2E P1-7). kRtFirstLevelBias for a `warped` draw's map that reads
+// its first level only; 0 where the table does not list it (rt_common.hlsli rt_map_bias, item word 27).
+float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines, bool warped) {
     if (texture == kRtNoMap) {
         return 0.0f;
     }
@@ -1082,14 +1086,15 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
         if (table.list_pairs[std::size_t{n} * 2u] != texture) {
             continue;
         }
-        if (table.list[n].mip_filter == 0u || (std::isfinite(table.list[n].max_lod) && table.list[n].max_lod <= 0.0f)) {
-            return kRtFirstLevelBias;
+        const bool first_only = table.list[n].mip_filter == 0u || (std::isfinite(table.list[n].max_lod) && table.list[n].max_lod <= 0.0f);
+        if (first_only) {
+            return warped ? kRtFirstLevelBias : 0.0f;
         }
         float bias = std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f;
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
             bias += std::isfinite(lines) ? lines : 0.0f;
         }
-        return std::clamp(bias, -15.0f, 15.0f);
+        return std::clamp(bias, 0.0f, 15.0f);
     }
     return 0.0f;
 }
@@ -4654,7 +4659,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[1] |= clipped ? kRtItemClipped : 0u;
             words[8] = cut.map;  // its colour and alpha; kRtNoMap: no map read
             {
-                const float map_bias = rt_map_bias(registries_, item, cut.map, walk_.mip_lines);
+                const float map_bias = rt_map_bias(registries_, item, cut.map, walk_.mip_lines, look.warp_coord != 0u);
                 std::memcpy(&words[27], &map_bias, sizeof(float));
             }
             std::memcpy(&words[9], &cut.from, sizeof(float));
@@ -5168,7 +5173,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     // Each map's sampler as the raster takes it: the bias it adds, its levels' least and most, its
                     // level filter (0 the first level only, 1 the nearest, 2 between) and its minifying filter.
                     for (std::uint32_t n = 0; n < table.count && n < table.list.size() && std::size_t{n} * 2u + 1u < table.list_pairs.size(); ++n) {
-                        const float b = rt_map_bias(registries_, item, table.list_pairs[std::size_t{n} * 2u], walk_.mip_lines);
+                        const float b = rt_map_bias(registries_, item, table.list_pairs[std::size_t{n} * 2u], walk_.mip_lines, look.warp_coord != 0u);
                         const NebulaFrameTexture& t = table.list[n];
                         char one[96];
                         std::snprintf(one, sizeof(one), " %u:%+.2f lod %.2f..%.2f mip %u min %u", n, static_cast<double>(b),

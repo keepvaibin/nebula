@@ -703,11 +703,14 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     }
     return p;
 }
-// A ray's hit: `steps` the cone's footprint on the mesh's coordinate, one read a map.
+// A ray's hit: `steps` the cone's footprint on the mesh's coordinate (rt_footprint over rt_cone_width), up to
+// kRtHitTaps reads a map along its longer axis. With one read a map, a grazing floor seen in a mirror or by an
+// indirect ray read every map at the level of its longer side or aliased along it (E2E P1-7).
+static const uint kRtHitTaps = 4u;
 RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
     const float4 own_steps = steps;
     const float2 uv = rt_moved(at, face.uv, steps);
-    return rt_paint_at(at, m, face, uv, steps, own_steps, 1u);
+    return rt_paint_at(at, m, face, uv, steps, own_steps, kRtHitTaps);
 }
 
 // ---- What a hit knows.

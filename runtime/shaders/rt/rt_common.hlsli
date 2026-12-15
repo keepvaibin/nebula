@@ -26,9 +26,13 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
 // 26 its fog (rt_fogged).
 ByteAddressBuffer g_items : register(t1);
+// The level bias of an item's colour map (item word 27, rt_glue.cpp rt_map_bias): 0 to 15 over its footprint's level,
+// never finer than the footprint (a Wii bias under 0 aliased as the camera moved); kRtFirstLevelBias (-15) alone under
+// 0, for a warped draw whose map is read at its first level as the game reads it.
+static const float kRtFirstLevelBias = -15.0f;
 float rt_map_bias(uint at_item) {
     const float bias = asfloat(g_items.Load(at_item + 108u));
-    return bias == bias && abs(bias) < 16.0f ? bias : 0.0f;
+    return bias == kRtFirstLevelBias ? bias : bias == bias && bias > 0.0f && bias < 16.0f ? bias : 0.0f;
 }
 
 // The game's fog over what a draw shows, in the display's values (item word 26: its block's byte in this buffer, 0 none;

@@ -294,6 +294,30 @@ bool a_painted_light_shows_itself() {
     return ok;
 }
 
+// E2E P1-7: a map is read at its footprint's level, never finer. The item's bias (word 27) is 0 to 15 over the
+// footprint, the Wii's negative biases taken to 0 on the CPU (rt_glue.cpp rt_map_bias) and refused again in the shader;
+// a sampler that reads its first level only is kept there for a warped draw alone (its coordinate has no footprint).
+// A secondary hit (a mirror's, a bounce's) reads its map with kRtHitTaps reads along the footprint's longer axis, not
+// one: Good Egg's rock and grass shimmered in reflections.
+bool maps_are_read_at_their_footprint() {
+    const std::string common = shader("rt_common.hlsli");
+    const std::string shade = shader("rt_shade.hlsli");
+    std::ifstream glue_in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream glue_text;
+    glue_text << glue_in.rdbuf();
+    const std::string glue = glue_text.str();
+    bool ok = expect(!common.empty() && !shade.empty() && !glue.empty(), "rt_common.hlsli, rt_shade.hlsli and rt_glue.cpp are read");
+    ok &= expect(constant(shade, "kRtHitTaps") >= 4.0, "a secondary hit reads its map with at least four reads");
+    ok &= expect(holds(body(shade, "RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps)"), "own_steps, kRtHitTaps);"), "rt_paint reads with kRtHitTaps");
+    ok &= expect(holds(body(common, "float rt_map_bias(uint at_item)"),
+                       "return bias == kRtFirstLevelBias ? bias : bias == bias && bias > 0.0f && bias < 16.0f ? bias : 0.0f;"),
+                 "the shader takes 0 to 15 alone, or the first-level mark");
+    const std::string cpu = body(glue, "float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines, bool warped)");
+    ok &= expect(holds(cpu, "return warped ? kRtFirstLevelBias : 0.0f;") && holds(cpu, "return std::clamp(bias, 0.0f, 15.0f);"),
+                 "the CPU forces the first level on a warped draw alone and never biases under 0");
+    return ok;
+}
+
 // E2E P0-6: a stage between two wide suns across from each other (Melty Molten's lava) lights every surface by the one it
 // faces (rt_frame.hlsli rt_sun_about): by one alone, the ground Mario starts on there had its back to it and took none.
 // No surface's shading reads g_sun.xyz itself; the air alone does, and the filter's width, the same either way.
@@ -342,6 +366,7 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
     ok &= a_painted_light_shows_itself();
+    ok &= maps_are_read_at_their_footprint();
     ok &= every_surface_takes_the_sun_it_faces();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
