@@ -85,6 +85,13 @@ int refuse_exit_code(void*, unsigned long*) {
     SetLastError(ERROR_INVALID_HANDLE);
     return FALSE;
 }
+// Set where the child was in the job before it was put there: no moment leaves it outside.
+bool sMadeInJob = false;
+int seen_assign(void* job, void* process) {
+    BOOL in_job = FALSE;
+    sMadeInJob = IsProcessInJob(process, job, &in_job) && in_job;
+    return AssignProcessToJobObject(job, process);
+}
 int kernel_assign(void* job, void* process) {
     return AssignProcessToJobObject(job, process);
 }
@@ -138,6 +145,10 @@ int main() {
 
     const Run whole = run(self, nullptr, false);
     check(whole.result == TRUE && whole.code == kChildCode && started(), "a child that runs to its end gives its code");
+
+    const NebulaSiblingCalls seen = {seen_assign, kernel_resume, kernel_wait, kernel_exit_code};
+    const Run made = run(self, &seen, false);
+    check(made.result == TRUE && made.code == kChildCode && sMadeInJob, "the child is made in the job, not put there after");
 
     const NebulaSiblingCalls assign = {refuse_assign, kernel_resume, kernel_wait, kernel_exit_code};
     const Run held = run(self, &assign, false);

@@ -5,6 +5,8 @@
 #include "archive.h"
 #include "common.h"
 
+#include <shellapi.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -75,7 +77,72 @@ void WorkEnd() {
     }
 }
 
+// A Setup that ends at any moment of starting a program leaves none behind. The parents are this test itself ("hurry
+// <microseconds>"), each in a job that only counts: once the parent ended, the job empties.
+int Hurry(const wstring& self, long long microseconds) {
+    static std::atomic<bool> began{false};
+    std::thread([&self] {
+        ProcessRunner runner;
+        began = true;
+        try {
+            runner.RunCommandLine(self, L"child", L"", nullptr, {}, CancelToken());
+        } catch (const Error&) {
+        }
+    }).detach();
+    while (!began) YieldProcessor();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(microseconds);
+    while (std::chrono::steady_clock::now() < until) YieldProcessor();
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+}
+
+void NoneLeftBehind(const wstring& self) {
+    DWORD left = 0;
+    unsigned failed = 0;
+    for (unsigned i = 0; i < 60; i++) {
+        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        wstring line = L"\"" + self + L"\" hurry " + std::to_wstring(i * 200);
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION parent{};
+        if (!CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr,
+                            &startup, &parent)) {
+            failed++;
+            CloseHandle(job);
+            continue;
+        }
+        if (!AssignProcessToJobObject(job, parent.hProcess)) failed++;
+        ResumeThread(parent.hThread);
+        WaitForSingleObject(parent.hProcess, 60000);
+        CloseHandle(parent.hThread);
+        CloseHandle(parent.hProcess);
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION counts{};
+        for (unsigned waited = 0; waited < 300; waited++) {  // a program being ended is gone in a moment
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &counts, sizeof(counts), nullptr) ||
+                counts.ActiveProcesses == 0)
+                break;
+            Sleep(10);
+        }
+        left += counts.ActiveProcesses;
+        TerminateJobObject(job, 1);
+        CloseHandle(job);
+    }
+    if (left || failed) std::printf("%lu programs left behind, %u parents did not run\n", left, failed);
+    expect(left == 0 && failed == 0, "a Setup that ends while it starts a program leaves none behind");
+}
+
 int main() {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    int count = 0;
+    wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (count >= 2 && wstring(words[count - 1]) == L"child") {
+        Sleep(120000);
+        return 0;
+    }
+    if (count >= 3 && wstring(words[1]) == L"hurry") return Hurry(self, _wtoi64(words[2]));
+    LocalFree(words);
+    NoneLeftBehind(self);
     WorkEnd();
     const wstring root = PathCombine(TempDirectory(), L"nebula-setup-helpers-" + std::to_wstring(GetCurrentProcessId()));
     CreateDirs(root);
