@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -32,6 +33,8 @@ std::atomic<const NebulaRtSignals*> g_record{nullptr};
 std::atomic<SetTracingFn> g_set_tracing{nullptr};
 // The module's nebula_picture_takes, kept as g_set_tracing is.
 std::atomic<PictureTakesFn> g_picture_takes{nullptr};
+// The bits last told to a module (~0: none yet), so the log shows each change once.
+std::atomic<std::uint32_t> g_takes_told{~0u};
 // Calls to rt_game_signals() while unbound: one in kRetryEvery looks for the module (the first too).
 std::atomic<unsigned> g_unbound_calls{0};
 constexpr unsigned kRetryEvery = 256u;
@@ -105,6 +108,7 @@ bool rt_game_bind_loaded() {
 void rt_game_unbind() {
     g_set_tracing.store(nullptr, std::memory_order_release);
     g_picture_takes.store(nullptr, std::memory_order_release);
+    g_takes_told.store(~0u, std::memory_order_relaxed);
     g_record.store(nullptr, std::memory_order_release);
 }
 
@@ -124,7 +128,14 @@ void rt_game_set_tracing(bool on) {
 
 void rt_game_set_picture_takes(std::uint32_t bits) {
     (void)rt_game_signals();
-    if (const PictureTakesFn takes = g_picture_takes.load(std::memory_order_acquire)) takes(bits);
+    const PictureTakesFn takes = g_picture_takes.load(std::memory_order_acquire);
+    if (takes == nullptr) return;
+    takes(bits);
+    if (g_takes_told.exchange(bits, std::memory_order_relaxed) != bits) {
+        std::fprintf(stderr, "[picture] footprints %s, screen effects %s\n",
+                     (bits & NEBULA_PICTURE_TAKES_DECALS) != 0u ? "as the picture's decals" : "drawn by the game",
+                     (bits & NEBULA_PICTURE_TAKES_LENS) != 0u ? "by the picture's lens" : "drawn by the game");
+    }
 }
 
 bool rt_game_read(NebulaRtSignals* out) {
