@@ -109,6 +109,7 @@ class Target:
     scenario: int = 1
     hud: tuple = ()             # boxes taken out of the mask: the HUD drawn over it, which never moves and would lower the figure
     runs: str = ""              # another target's runs this one is judged on (the same place, a second mask); none of its own
+    turn: float = TURN          # degrees a frame: a narrow view turns less, so the picture moves a few pixels a frame as the others'
 
     @property
     def run_key(self) -> str:
@@ -131,7 +132,7 @@ TARGETS = (
            Camera((-6700, -350, 1500), (-7100, -900, 0), 50), ((0.38, 0.25, 0.82, 1.0),), {"position": [-6500, -700, 300]},
            hud=((0.70, 0.38, 0.80, 0.58), (0.82, 0.0, 1.0, 0.32), (0.83, 0.74, 1.0, 0.94)), runs="shore"),
     Target("waterfall", "Honeyhive: the waterfall", "HoneyBeeKingdomGalaxy",
-           Camera((-1736, -4685, 6165), (-1467, -4427, 5216), 6), ((0.31, 0.05, 0.69, 0.58),)),
+           Camera((-1736, -4685, 6165), (-1467, -4427, 5216), 6), ((0.31, 0.05, 0.69, 0.58),), turn=0.02),
 )
 BY_KEY = {t.key: t for t in TARGETS}
 _STILL = ("GALAXY_DYNAMIC_RESOLUTION=0", "GALAXY_FRAME_GENERATION=0", "GALAXY_MAX_FPS=60")
@@ -156,7 +157,7 @@ def reference_places() -> list:
 
 def _test(name: str, about: str, target: Target, settings, steps, diagnostics=()) -> dict:
     test = {"harness": 1, "name": name, "about": about, "stage": {"name": target.stage, "scenario": target.scenario},
-            "limit_seconds": 1200, "window": list(WINDOW), "settings": list(settings), "steps": sorted(steps, key=lambda s: s["at"]),
+            "limit_seconds": 3600 if diagnostics else 1200, "window": list(WINDOW), "settings": list(settings), "steps": sorted(steps, key=lambda s: s["at"]),
             "expect": []}
     if target.player:
         test["player"] = dict(target.player)
@@ -170,7 +171,7 @@ def traced_test(target: Target) -> dict:
     steps += [{"at": STILL + i, "picture": f"s{i}"} for i in range(FRAMES)]
     steps += [{"at": LET_GO, "freeze": False}]
     # The camera's k-th step goes to place k + 1; one frame later it is shown.
-    steps += [{"at": MOVE_FROM + k, "camera": target.camera.turned(TURN * (k + 1)).step()} for k in range(PREROLL + FRAMES + 2)]
+    steps += [{"at": MOVE_FROM + k, "camera": target.camera.turned(target.turn * (k + 1)).step()} for k in range(PREROLL + FRAMES + 2)]
     steps += [{"at": MOVE + i, "picture": f"m{i}"} for i in range(FRAMES)]
     steps += [{"at": MOVE + FRAMES + 10, "end": True}]
     return _test(f"shimmer-{target.key}-traced", f"{target.title}: eight still and eight moving frames, ray traced", target, TRACED, steps)
@@ -187,7 +188,7 @@ def reference_test(target: Target) -> dict:
     # read it as 16 levels of jitter). The camera given at the step the world is let go is applied by that one step
     # (the facts' camera.pos, one frame later).
     for k in reference_places():
-        steps += [{"at": t, "freeze": False}, {"at": t, "camera": target.camera.turned(TURN * k).step()}, {"at": t + 1, "freeze": True},
+        steps += [{"at": t, "freeze": False}, {"at": t, "camera": target.camera.turned(target.turn * k).step()}, {"at": t + 1, "freeze": True},
                   {"at": t + 1 + PATH_FRAMES, "picture": f"r{k}"}]
         t += PATH_FRAMES + 4
     steps += [{"at": t + 4, "end": True}]
@@ -611,7 +612,7 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
                 cannot.append(f"{target.key} moving, surfaces: {v.surface_why}")
         except CannotJudge as error:
             cannot.append(f"{target.key}: {error}")
-    report = {"renderer": renderer, "ratio": RATIO, "floor": FLOOR, "frames": FRAMES, "turn_degrees": TURN,
+    report = {"renderer": renderer, "ratio": RATIO, "floor": FLOOR, "frames": FRAMES, "turn_degrees": {x.key: x.turn for x in targets},
               "verdicts": [{k: v for k, v in dataclasses.asdict(r).items()} for r in results], "not_judged": cannot}
     (out / f"shimmer-{renderer}.json").write_text(json.dumps(report, indent=1), encoding="utf-8", newline="\n")
     lines = [f"# Shimmer, {renderer}", "", "| target | mode | jitter (levels) | p95 | reference | limit | verdict | detail |", "|---|---|---:|---:|---:|---:|---|---|"]
