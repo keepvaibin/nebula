@@ -20,6 +20,7 @@
 #else
 #include "galaxy/render/renderer_d3d12.h"
 #endif
+#include "galaxy/render/interval_bins.h"
 #include "galaxy/render/render_queue.h"
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/scene_view.h"
@@ -55,6 +56,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 struct NebulaRtSignals;  // the game's ray-tracing record (native/petari/include/Game/Util/RtSignals.h)
@@ -764,6 +766,9 @@ private:
     std::uint64_t stat_compose_jobs_ = 0u, stat_compose_missed_walks_ = 0u;
     unsigned compose_room_missed_ = 0u;  // walks the matrix ring had no room for the compose pass in (logged five times)
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
+    // begin_walk_frame's, kept from frame to frame: the frame's incoming models (id, place) sorted, and each block's model.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_incoming_models_;
+    std::vector<const core::GpuModel*> frame_block_models_;
     std::uint64_t stat_rows_qpc_ = 0u, stat_rows_walks_ = 0u;  // the walks' time to the end of their rows, and how many
     // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks
     // ([draw-counts], G10.11). Triangles are indices / 3 (vertices / 3 without indices), lines and points as the same.
@@ -985,38 +990,27 @@ private:
     bool movie_drawn_since_report_ = false;            // and once more when it stops or the render thread ends
     std::uint32_t movie_walks_ = 0;                    // walks that drew the movie: a report after its first 60
     void report_movie_stats();
-    std::array<std::uint64_t,512> pointer_latency_bins_{};
-    std::uint64_t pointer_response_count_{}, pointer_latency_total_{}, pointer_latency_max_{}, pointer_report_ns_{};
-    std::array<std::uint64_t,512> pointer_acquisition_age_bins_{};
-    std::uint64_t pointer_acquisition_age_count_{}, pointer_acquisition_age_total_{}, pointer_acquisition_age_max_{};
+    // --diagnostics pointer-latency (record_pointer_response): from the pad sample a list answered to its first picture
+    // presented, in nanoseconds, and that sample's age when the controls took it, in milliseconds; a line every two
+    // seconds.
+    IntervalBins pointer_latency_;
+    IntervalBins pointer_acquisition_age_;
+    std::uint64_t pointer_report_ns_ = 0u;
     void record_pointer_response(const DisplayTexture& texture) noexcept;
     void note_picture_shown(const DisplayTexture& texture) noexcept;
+    // The steady clock's time of each picture made or first shown (render thread). The telemetry publisher reads the last
+    // one from its own thread; --diagnostics frame-tails bins the intervals between them for its line every two seconds.
     struct MonotonicCadenceAccumulator {
-        static constexpr std::size_t kMaxRetainedIntervals = 20'000u;
-
-        // Render-owner only, fixed-size window tails for normal play monitoring.
-        std::array<std::uint64_t,512> monitor_bins{};
-        std::uint64_t monitor_intervals{},monitor_total_ns{},monitor_max_ns{};
+        IntervalBins tails;  // nanoseconds, in millisecond bins
         bool has_last_sample = false;
-        std::uint64_t last_sample_ns = 0;
-        std::array<std::uint64_t, kMaxRetainedIntervals> interval_samples{};
-        std::size_t retained_interval_samples = 0;
-        bool interval_samples_overflowed = false;
-        std::atomic<std::uint64_t> samples{0};
-        std::atomic<std::uint64_t> intervals{0};
-        std::atomic<std::uint64_t> total_interval_ns{0};
-        std::atomic<std::uint64_t> min_interval_ns{~std::uint64_t{0}};
-        std::atomic<std::uint64_t> max_interval_ns{0};
-        std::atomic<std::uint64_t> published_first_sample_ns{0};
-        std::atomic<std::uint64_t> published_last_sample_ns{0};
+        std::uint64_t last_sample_ns = 0u;
+        std::atomic<std::uint64_t> published_last_sample_ns{0u};
     };
-    std::uint64_t frame_tail_report_ns_{};
+    std::uint64_t frame_tail_report_ns_ = 0u;
     void report_frame_tail_window() noexcept;
     void trace_memory();
-    static void record_monotonic_cadence_sample(
-        MonotonicCadenceAccumulator& accumulator) noexcept;
-    static void reset_monotonic_cadence(
-        MonotonicCadenceAccumulator& accumulator) noexcept;
+    static void record_monotonic_cadence_sample(MonotonicCadenceAccumulator& accumulator) noexcept;
+    static void reset_monotonic_cadence(MonotonicCadenceAccumulator& accumulator) noexcept;
     TextureStore texture_store_;
     DisplayPictures display_pictures_;
     WindowOwner window_owner_;

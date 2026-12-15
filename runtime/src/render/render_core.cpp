@@ -311,18 +311,27 @@ bool RenderCore::initialize(int w, int h) {
     present_chunks_in_flight_ = 0;
     render_thread_ = std::thread(&RenderCore::render_thread_main, this);
     if (::galaxy::diagnosing(::galaxy::kDiagnoseTelemetry)) {
+        // --diagnostics telemetry: a publisher of the picture counts. It is optional: without memory or a thread for it
+        // the game plays on with a line saying so.
+        const auto counts = [this] {
+            const DisplayPresentStats stats = display_present_stats();
+            return galaxy::telemetry::Counts{
+                pictures_made(),
+                stats.new_pictures_shown,
+                stats.presented,
+                stats.pictures_shown_again,
+                stats.last_presented_picture,
+                stats.last_presented_frame_stamp,
+                stats.last_presented_slot,
+                picture_made_cadence_.published_last_sample_ns.load(std::memory_order_relaxed),
+                new_picture_shown_cadence_.published_last_sample_ns.load(std::memory_order_relaxed)};
+        };
         try {
-            frame_telemetry_ = std::make_unique<galaxy::telemetry::Publisher>([this] {
-                const auto stats = display_present_stats();
-                return galaxy::telemetry::Counts{
-                    pictures_made(), stats.new_pictures_shown, stats.presented,
-                    stats.pictures_shown_again, stats.last_presented_picture,
-                    stats.last_presented_frame_stamp, stats.last_presented_slot,
-                    picture_made_cadence_.published_last_sample_ns.load(std::memory_order_relaxed),
-                    new_picture_shown_cadence_.published_last_sample_ns.load(std::memory_order_relaxed)};
-            }, static_cast<std::uint64_t>(w), static_cast<std::uint64_t>(h),
-               renderer_.frame_map().height);
-        } catch (...) { /* Optional startup allocation cannot fail gameplay. */ }
+            frame_telemetry_ = std::make_unique<galaxy::telemetry::Publisher>(
+                counts, static_cast<std::uint64_t>(w), static_cast<std::uint64_t>(h), renderer_.frame_map().height);
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "[telemetry] off: %s\n", error.what());
+        }
     }
     return true;
 }
@@ -357,87 +366,43 @@ DisplayPresentStats RenderCore::display_present_stats() const noexcept {
     return stats;
 }
 
-void RenderCore::record_monotonic_cadence_sample(
-    MonotonicCadenceAccumulator& accumulator) noexcept {
-    const auto signed_now_ns =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch())
-            .count();
-    const std::uint64_t now_ns =
-        signed_now_ns > 0 ? static_cast<std::uint64_t>(signed_now_ns) : 0u;
-    const std::uint64_t prior_samples =
-        accumulator.samples.fetch_add(1u, std::memory_order_relaxed);
-    accumulator.published_last_sample_ns.store(
-        now_ns, std::memory_order_relaxed);
+void RenderCore::record_monotonic_cadence_sample(MonotonicCadenceAccumulator& accumulator) noexcept {
+    const std::uint64_t now_ns = steady_now_ns();
+    accumulator.published_last_sample_ns.store(now_ns, std::memory_order_relaxed);
     if (!accumulator.has_last_sample) {
         accumulator.has_last_sample = true;
         accumulator.last_sample_ns = now_ns;
-        if (prior_samples == 0u) {
-            accumulator.published_first_sample_ns.store(
-                now_ns, std::memory_order_relaxed);
-        }
         return;
     }
-
-    const std::uint64_t interval_ns =
-        now_ns >= accumulator.last_sample_ns
-            ? now_ns - accumulator.last_sample_ns
-            : 0u;
+    const std::uint64_t interval_ns = now_ns >= accumulator.last_sample_ns ? now_ns - accumulator.last_sample_ns : 0u;
     accumulator.last_sample_ns = now_ns;
-    const bool monitor=::galaxy::diagnosing(::galaxy::kDiagnoseFrameTails);
-    if(monitor) {
-        ++accumulator.monitor_intervals; accumulator.monitor_total_ns+=interval_ns;
-        accumulator.monitor_max_ns=std::max(accumulator.monitor_max_ns,interval_ns);
-        ++accumulator.monitor_bins[std::min<std::size_t>(interval_ns/1000000u,511u)];
-    }
-    if (accumulator.retained_interval_samples <
-        accumulator.interval_samples.size()) {
-        accumulator.interval_samples[accumulator.retained_interval_samples++] =
-            interval_ns;
-    } else {
-        accumulator.interval_samples_overflowed = true;
-    }
-    accumulator.intervals.fetch_add(1u, std::memory_order_relaxed);
-    accumulator.total_interval_ns.fetch_add(
-        interval_ns, std::memory_order_relaxed);
-
-    std::uint64_t observed_min =
-        accumulator.min_interval_ns.load(std::memory_order_relaxed);
-    while (interval_ns < observed_min &&
-           !accumulator.min_interval_ns.compare_exchange_weak(
-               observed_min,
-               interval_ns,
-               std::memory_order_relaxed,
-               std::memory_order_relaxed)) {
-    }
-    std::uint64_t observed_max =
-        accumulator.max_interval_ns.load(std::memory_order_relaxed);
-    while (interval_ns > observed_max &&
-           !accumulator.max_interval_ns.compare_exchange_weak(
-               observed_max,
-               interval_ns,
-               std::memory_order_relaxed,
-               std::memory_order_relaxed)) {
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseFrameTails)) {
+        accumulator.tails.add(interval_ns, 1'000'000u);
     }
 }
 
-void RenderCore::reset_monotonic_cadence(
-    MonotonicCadenceAccumulator& accumulator) noexcept {
-    accumulator.monitor_bins.fill(0u);
-    accumulator.monitor_intervals=accumulator.monitor_total_ns=accumulator.monitor_max_ns=0u;
+void RenderCore::reset_monotonic_cadence(MonotonicCadenceAccumulator& accumulator) noexcept {
+    accumulator.tails.clear();
     accumulator.has_last_sample = false;
-    accumulator.last_sample_ns = 0;
-    accumulator.retained_interval_samples = 0;
-    accumulator.interval_samples_overflowed = false;
-    accumulator.samples.store(0, std::memory_order_relaxed);
-    accumulator.intervals.store(0, std::memory_order_relaxed);
-    accumulator.total_interval_ns.store(0, std::memory_order_relaxed);
-    accumulator.min_interval_ns.store(
-        ~std::uint64_t{0}, std::memory_order_relaxed);
-    accumulator.max_interval_ns.store(0, std::memory_order_relaxed);
-    accumulator.published_first_sample_ns.store(0, std::memory_order_relaxed);
-    accumulator.published_last_sample_ns.store(0, std::memory_order_relaxed);
+    accumulator.last_sample_ns = 0u;
+    accumulator.published_last_sample_ns.store(0u, std::memory_order_relaxed);
 }
+
+namespace {
+
+// The diagnostics lines' window: one line every two seconds.
+constexpr std::uint64_t kDiagnosticsLineNs = 2'000'000'000u;
+
+// After an snprintf into a buffer of N chars at `used`: the text's new length, kept inside the buffer when the line was
+// cut short.
+template <std::size_t N>
+void put_text(const char (&)[N], std::size_t& used, int written) noexcept {
+    if (written > 0) {
+        used = std::min(used + static_cast<std::size_t>(written), N - 1u);
+    }
+}
+
+}  // namespace
 
 #if defined(_WIN32)
 namespace {
@@ -513,96 +478,111 @@ void RenderCore::trace_memory() {
     }(renderer_);
 }
 
+// --diagnostics frame-tails: every two seconds, the intervals between pictures made and between new pictures first
+// presented (the copy to the window and Present's return, not the panel's light), as percentile upper edges.
 void RenderCore::report_frame_tail_window() noexcept {
-    const bool enabled=::galaxy::diagnosing(::galaxy::kDiagnoseFrameTails);
-    if(!enabled) return;
-    const auto now=new_picture_shown_cadence_.last_sample_ns;
-    if(!frame_tail_report_ns_) { frame_tail_report_ns_=now; return; }
-    if(now-frame_tail_report_ns_<2000000000u) return;
-    const auto elapsed=now-frame_tail_report_ns_;frame_tail_report_ns_=now;
-    try {
-        std::ostringstream row;
-        row<<"[new-frame-tails] boundary=owned-display picture-copy-and-first-Present-return physical-display-time=unmeasured window-ns="<<elapsed;
-        const auto append=[&](const char* name,MonotonicCadenceAccumulator& a) {
-            const auto percentile=[&](unsigned p) {
-                const auto rank=(a.monitor_intervals*p+99u)/100u;
-                std::uint64_t n=0u;
-                for(std::size_t i=0;i<a.monitor_bins.size();++i) {
-                    n+=a.monitor_bins[i];
-                    if(n>=rank && rank) return i==511u ? a.monitor_max_ns/1000u : (i+1u)*1000u;
-                }
-                return std::uint64_t{0};
-            };
-            row<<' '<<name<<"-intervals="<<a.monitor_intervals<<' '<<name<<"-mean-us="
-               <<(a.monitor_intervals?a.monitor_total_ns/a.monitor_intervals/1000u:0u)
-               <<' '<<name<<"-p95-upper-us="<<percentile(95u)<<' '<<name<<"-p99-upper-us="<<percentile(99u)
-               <<' '<<name<<"-max-us="<<a.monitor_max_ns/1000u;
-            // Percentile ladder (1 ms bins) to show the shape of the interval distribution: even steps
-            // for a continuous process, plateaus for intervals quantized to display refreshes. Meaningful
-            // only in a window with tens of intervals.
-            row<<' '<<name<<"-pct-upper-us="
-               <<percentile(5u)<<'/'<<percentile(10u)<<'/'<<percentile(25u)<<'/'
-               <<percentile(50u)<<'/'<<percentile(75u)<<'/'<<percentile(90u);
-            a.monitor_bins.fill(0u);a.monitor_intervals=a.monitor_total_ns=a.monitor_max_ns=0u;
-        };
-        append("production",picture_made_cadence_);append("first-present",new_picture_shown_cadence_);
-        row<<'\n';std::cerr<<row.str();
-    } catch (...) { /* Optional monitoring must not unwind rendering. */ }
+    if (!::galaxy::diagnosing(::galaxy::kDiagnoseFrameTails)) {
+        return;
+    }
+    const std::uint64_t now = new_picture_shown_cadence_.last_sample_ns;
+    if (frame_tail_report_ns_ == 0u) {
+        frame_tail_report_ns_ = now;
+        return;
+    }
+    if (now - frame_tail_report_ns_ < kDiagnosticsLineNs) {
+        return;
+    }
+    const std::uint64_t elapsed = now - frame_tail_report_ns_;
+    frame_tail_report_ns_ = now;
+    char line[1024];
+    std::size_t used = 0u;
+    put_text(line, used,
+             std::snprintf(line, sizeof(line),
+                           "[new-frame-tails] boundary=owned-display picture-copy-and-first-Present-return "
+                           "physical-display-time=unmeasured window-ns=%llu",
+                           static_cast<unsigned long long>(elapsed)));
+    const std::pair<const char*, IntervalBins*> windows[] = {{"production", &picture_made_cadence_.tails},
+                                                             {"first-present", &new_picture_shown_cadence_.tails}};
+    for (const auto& [name, window] : windows) {
+        IntervalBins& tails = *window;
+        // The ladder of 1 ms bins shows the distribution's shape: even steps for a smooth process, plateaus for intervals
+        // held to display refreshes. It means something only in a window of tens of intervals.
+        put_text(
+            line, used,
+            std::snprintf(line + used, sizeof(line) - used,
+                          " %s-intervals=%llu %s-mean-us=%llu %s-p95-upper-us=%llu %s-p99-upper-us=%llu %s-max-us=%llu"
+                          " %s-pct-upper-us=%llu/%llu/%llu/%llu/%llu/%llu",
+                          name, static_cast<unsigned long long>(tails.count), name,
+                          static_cast<unsigned long long>(tails.mean() / 1000u), name,
+                          static_cast<unsigned long long>(tails.upper_us(95u)), name,
+                          static_cast<unsigned long long>(tails.upper_us(99u)), name,
+                          static_cast<unsigned long long>(tails.largest / 1000u), name,
+                          static_cast<unsigned long long>(tails.upper_us(5u)),
+                          static_cast<unsigned long long>(tails.upper_us(10u)),
+                          static_cast<unsigned long long>(tails.upper_us(25u)),
+                          static_cast<unsigned long long>(tails.upper_us(50u)),
+                          static_cast<unsigned long long>(tails.upper_us(75u)),
+                          static_cast<unsigned long long>(tails.upper_us(90u))));
+        tails.clear();
+    }
+    std::fprintf(stderr, "%s\n", line);
 }
 
+// --diagnostics pointer-latency: the first picture presented for a pad sample a list answered (render_frame stamps it),
+// timed from when the controls took the sample; a line every two seconds with the window's percentiles.
 void RenderCore::record_pointer_response(const DisplayTexture& texture) noexcept {
-    const bool enabled=::galaxy::diagnosing(::galaxy::kDiagnosePointerLatency);
-    if (!enabled) return;
-    const auto& stamp=texture.pointer_response;
-    if (!stamp.serial || !stamp.selected_ns || !stamp.drawn_ns ||
-        (stamp.generation==last_response_.generation && stamp.serial<=last_response_.serial)) return;
-    const auto now=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (now<stamp.selected_ns || stamp.processed_ns<stamp.selected_ns || stamp.drawn_ns<stamp.processed_ns) return;
-    last_response_=stamp;
-    const auto latency=now-stamp.selected_ns;
-    ++pointer_response_count_; pointer_latency_total_+=latency;
-    pointer_latency_max_=std::max(pointer_latency_max_,latency);
-    ++pointer_latency_bins_[std::min<std::size_t>(latency/1000000u,511u)];
-    if(stamp.acquisition_age_known) {
-        ++pointer_acquisition_age_count_;
-        pointer_acquisition_age_total_+=stamp.acquisition_age_ms;
-        pointer_acquisition_age_max_=std::max(pointer_acquisition_age_max_,stamp.acquisition_age_ms);
-        ++pointer_acquisition_age_bins_[std::min<std::uint64_t>(stamp.acquisition_age_ms,511u)];
+    if (!::galaxy::diagnosing(::galaxy::kDiagnosePointerLatency)) {
+        return;
     }
-    if (now-pointer_report_ns_<2000000000u) return;
-    pointer_report_ns_=now;
-    const auto percentile=[&](unsigned p) {
-        const auto rank=(pointer_response_count_*p+99u)/100u;
-        std::uint64_t count=0u;
-        for (std::size_t i=0u;i<pointer_latency_bins_.size();++i) {
-            count+=pointer_latency_bins_[i];
-            if(count>=rank) return i==511u ? pointer_latency_max_/1000u : (i+1u)*1000u;
-        }
-        return std::uint64_t{0};
-    };
-    try {
-        std::ostringstream row;
-        row<<"[mouse-response-latency] boundary=selected-pad-sample-to-first-marked-display picture-Present-return physical-display-time=unmeasured"
-           <<" samples="<<pointer_response_count_<<" mean-us="<<pointer_latency_total_/pointer_response_count_/1000u
-           <<" p50-upper-us="<<percentile(50u)<<" p95-upper-us="<<percentile(95u)<<" p99-upper-us="<<percentile(99u)
-           <<" max-us="<<pointer_latency_max_/1000u<<" source-serial="<<stamp.serial<<" generation="<<stamp.generation
-           <<" display-serial="<<texture.picture_number<<" selected-ns="<<stamp.selected_ns<<" processed-ns="<<stamp.processed_ns
-           <<" drawn-ns="<<stamp.drawn_ns<<" present-return-ns="<<now
-           <<" acquisition-age-clock=GetTickCount64-coarse-ms acquisition-age-samples="<<pointer_acquisition_age_count_
-           <<" acquisition-age-mean-ms="<<(pointer_acquisition_age_count_?pointer_acquisition_age_total_/pointer_acquisition_age_count_:0u)
-           <<" acquisition-age-max-ms="<<pointer_acquisition_age_max_
-           <<" source-acquisition-age-known="<<stamp.acquisition_age_known
-           <<" source-acquisition-age-ms="<<stamp.acquisition_age_ms;
-        const auto age_rank=(pointer_acquisition_age_count_*95u+99u)/100u;
-        std::uint64_t age_seen=0u,age_p95=0u;
-        for(std::size_t i=0;age_rank && i<pointer_acquisition_age_bins_.size();++i) {
-            age_seen+=pointer_acquisition_age_bins_[i];
-            if(age_seen>=age_rank) {age_p95=i==511u?pointer_acquisition_age_max_:i;break;}
-        }
-        row<<" acquisition-age-p95-upper-ms="<<age_p95<<" present-moved-pictures="<<present_moved_pictures_<<'\n';
-        std::cerr<<row.str();
-    } catch (...) { /* observational text must not unwind rendering */ }
+    const PointerResponseStamp& stamp = texture.pointer_response;
+    if (stamp.serial == 0u || stamp.selected_ns == 0u || stamp.drawn_ns == 0u ||
+        (stamp.generation == last_response_.generation && stamp.serial <= last_response_.serial)) {
+        return;
+    }
+    const std::uint64_t now = steady_now_ns();
+    if (now < stamp.selected_ns || stamp.processed_ns < stamp.selected_ns || stamp.drawn_ns < stamp.processed_ns) {
+        return;
+    }
+    last_response_ = stamp;
+    pointer_latency_.add(now - stamp.selected_ns, 1'000'000u);
+    if (stamp.acquisition_age_known) {
+        pointer_acquisition_age_.add(stamp.acquisition_age_ms, 1u);
+    }
+    if (now - pointer_report_ns_ < kDiagnosticsLineNs) {
+        return;
+    }
+    pointer_report_ns_ = now;
+    // The age's bins are whole milliseconds: a bin's own number is its samples' age.
+    const std::size_t age_bin = pointer_acquisition_age_.percentile_bin(95u);
+    std::uint64_t age_p95 = 0u;
+    if (age_bin == IntervalBins::kBins - 1u) {
+        age_p95 = pointer_acquisition_age_.largest;
+    } else if (age_bin < IntervalBins::kBins) {
+        age_p95 = age_bin;
+    }
+    std::fprintf(
+        stderr,
+        "[mouse-response-latency] boundary=selected-pad-sample-to-first-marked-display picture-Present-return "
+        "physical-display-time=unmeasured samples=%llu mean-us=%llu p50-upper-us=%llu p95-upper-us=%llu "
+        "p99-upper-us=%llu max-us=%llu source-serial=%llu generation=%llu display-serial=%llu selected-ns=%llu "
+        "processed-ns=%llu drawn-ns=%llu present-return-ns=%llu acquisition-age-clock=GetTickCount64-coarse-ms "
+        "acquisition-age-samples=%llu acquisition-age-mean-ms=%llu acquisition-age-max-ms=%llu "
+        "source-acquisition-age-known=%d source-acquisition-age-ms=%llu acquisition-age-p95-upper-ms=%llu "
+        "present-moved-pictures=%llu\n",
+        static_cast<unsigned long long>(pointer_latency_.count),
+        static_cast<unsigned long long>(pointer_latency_.mean() / 1000u),
+        static_cast<unsigned long long>(pointer_latency_.upper_us(50u)),
+        static_cast<unsigned long long>(pointer_latency_.upper_us(95u)),
+        static_cast<unsigned long long>(pointer_latency_.upper_us(99u)),
+        static_cast<unsigned long long>(pointer_latency_.largest / 1000u),
+        static_cast<unsigned long long>(stamp.serial), static_cast<unsigned long long>(stamp.generation),
+        static_cast<unsigned long long>(texture.picture_number), static_cast<unsigned long long>(stamp.selected_ns),
+        static_cast<unsigned long long>(stamp.processed_ns), static_cast<unsigned long long>(stamp.drawn_ns),
+        static_cast<unsigned long long>(now), static_cast<unsigned long long>(pointer_acquisition_age_.count),
+        static_cast<unsigned long long>(pointer_acquisition_age_.mean()),
+        static_cast<unsigned long long>(pointer_acquisition_age_.largest), stamp.acquisition_age_known ? 1 : 0,
+        static_cast<unsigned long long>(stamp.acquisition_age_ms), static_cast<unsigned long long>(age_p95),
+        static_cast<unsigned long long>(present_moved_pictures_));
 }
 
 void RenderCore::note_picture_shown(
@@ -658,8 +638,7 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
     if (::galaxy::diagnosing(::galaxy::kDiagnosePointerLatency)) {
         PresentPointer step;
         if (read_present_pointer(kStepPointer, step) && step.sequence * kPointerSerialRoom != producer_pointer_response_.serial) {
-            const auto now_ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count());
+            const std::uint64_t now_ns = steady_now_ns();
             producer_pointer_response_.serial = step.sequence * kPointerSerialRoom;
             producer_pointer_response_.generation = 1u;
             producer_pointer_response_.selected_ns = step.sampled_ns != 0u && step.sampled_ns <= now_ns ? step.sampled_ns : now_ns;
@@ -667,7 +646,7 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
             producer_pointer_response_.drawn_ns = now_ns;
         }
     }
-    chunk.pointer_response=producer_pointer_response_;
+    chunk.pointer_response = producer_pointer_response_;
     chunk.list = std::exchange(producer_list_, nullptr);
     if (chunk.list != nullptr) {
         galaxy::bench::note_frame_list(chunk.list->item_count);
@@ -680,8 +659,8 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
         chunk.list_step_qpc = step_moment_for(chunk.list_asked_qpc);
         chunk.shows = list_shows;
     }
-    chunk.prerecorded_movie=producer_movie_content_;
-    chunk.movie_frame=producer_movie_frame_;
+    chunk.prerecorded_movie = producer_movie_content_;
+    chunk.movie_frame = producer_movie_frame_;
     chunk.present_swap_chain = present_swap_chain;
     chunk.black = black;
     chunk.present_asked_qpc = present_swap_chain ? galaxy::qpc_now() : 0;
@@ -2228,15 +2207,14 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     std::size_t matrix_bytes = std::size_t{list.item_count} * 16u + 32u;
     // The frame's incoming models (a load's) by id, sorted once: an id's first entry, the one a search from the front finds.
     const auto& models = entry.registry_ops.models;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> incoming;
-    if (!models.empty()) {
-        incoming.reserve(models.size());
-        for (std::uint32_t i = 0; i < models.size(); ++i) {
-            incoming.emplace_back(models[i].first, i);
-        }
-        std::sort(incoming.begin(), incoming.end());
+    std::vector<std::pair<std::uint32_t, std::uint32_t>>& incoming = frame_incoming_models_;
+    incoming.clear();
+    for (std::uint32_t i = 0; i < models.size(); ++i) {
+        incoming.emplace_back(models[i].first, i);
     }
-    std::vector<const core::GpuModel*> block_models(list.block_count, nullptr);
+    std::sort(incoming.begin(), incoming.end());
+    std::vector<const core::GpuModel*>& block_models = frame_block_models_;
+    block_models.assign(list.block_count, nullptr);
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const auto& block = list.blocks[b];
         std::size_t matrices = block.joint_count;

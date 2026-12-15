@@ -2,6 +2,7 @@
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/resolution_fit.h"
 #include "galaxy/render/dynamic_resolution.h"
+#include "galaxy/render/interval_bins.h"
 #include "galaxy/render/resolution_governor.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/test_temp.h"
@@ -1258,6 +1259,37 @@ int main() {
                          "the far scenery governor on: the detail first, then the resolution");
     }
 
+    {
+        // The diagnostics lines' windows (interval_bins.h): percentile edges of nanosecond samples in millisecond bins,
+        // the last bin's edge the largest sample, nothing with no samples.
+        using galaxy::render::IntervalBins;
+        IntervalBins bins;
+        passed &=
+            expect(bins.upper_us(50u) == 0u && bins.percentile_bin(99u) == IntervalBins::kBins && bins.mean() == 0u,
+                   "no samples: no percentile and no mean");
+        for (unsigned i = 0; i < 90u; ++i) {
+            bins.add(16'600'000u, 1'000'000u);  // 16.6 ms: bin 16
+        }
+        for (unsigned i = 0; i < 9u; ++i) {
+            bins.add(33'300'000u, 1'000'000u);  // 33.3 ms: bin 33
+        }
+        bins.add(900'000'000u, 1'000'000u);  // 900 ms: past the last bin
+        passed &= expect(bins.count == 100u && bins.upper_us(50u) == 17'000u && bins.upper_us(90u) == 17'000u &&
+                             bins.upper_us(91u) == 34'000u && bins.upper_us(99u) == 34'000u,
+                         "each percentile at its bin's upper edge, ranked by ceil(count * p / 100)");
+        passed &= expect(bins.percentile_bin(100u) == IntervalBins::kBins - 1u && bins.upper_us(100u) == 900'000u &&
+                             bins.largest == 900'000'000u,
+                         "the last bin's edge is the largest sample");
+        passed &= expect(bins.mean() == (90u * 16'600'000ull + 9u * 33'300'000ull + 900'000'000ull) / 100u,
+                         "the mean of the window");
+        bins.clear();
+        passed &= expect(bins.count == 0u && bins.largest == 0u && bins.upper_us(95u) == 0u, "a cleared window is empty");
+        IntervalBins whole;  // whole-unit samples: a bin's number is its samples' value
+        whole.add(3u, 1u);
+        whole.add(7u, 1u);
+        passed &= expect(whole.percentile_bin(50u) == 3u && whole.percentile_bin(95u) == 7u,
+                         "whole-unit samples land in the bin of their value");
+    }
 
     {
         // A hand-edited or damaged config.ini (1E): every key with values out of range, of the wrong kind, overlong, with
