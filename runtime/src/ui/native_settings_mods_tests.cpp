@@ -8,6 +8,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 #include "galaxy/native_settings_pad.h"
+#include "galaxy/render/renderer_check.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/test_wait.h"
@@ -998,7 +999,9 @@ void shown_on_the_page() {
 }
 }  // namespace devices
 
-int main() {
+int main(int argc, char** argv) {
+    // The menu asks which renderers start by starting this program again: no answer here, and no second test.
+    if (argc > 1 && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) return 1;
     const std::filesystem::path root = galaxy::test_temp_path("nebula_settings_mods_toolkit");
     std::error_code ec;
     std::filesystem::remove_all(root, ec);

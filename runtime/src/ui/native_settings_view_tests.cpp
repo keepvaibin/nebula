@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -30,7 +31,9 @@ std::uint64_t hash_rows(const galaxy::render::NativeSettingsView& view) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // The menu asks which renderers start by starting this program again: no answer here, and no second test.
+    if (argc > 1 && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) return 1;
     using galaxy::render::NativeSettingsInput;
     galaxy::render::native_settings_input(NativeSettingsInput::Open, 0);
     const galaxy::render::NativeSettingsView first = galaxy::render::native_settings_view();
