@@ -9,10 +9,14 @@ On a made-up tree in a temporary folder, mod_tests.sync_by_content:
 - writes a file whose bytes changed, and removes one the tree no longer has.
 mod_tests.check_nebula_inputs, on made-up dep-info and build script output: a build that read only input paths
 passes; one that read another tree path names it.
+On this tree: every file the two crates' sources compile in (include!, include_str!, include_bytes!; not their unit
+tests, which LumaLink does not build) is an input path, so an importer that begins to read another folder fails here and not at the next build of LumaLink, which no mod test
+runs without.
 Exit 0 when every case holds.
 """
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import time
@@ -77,6 +81,20 @@ if sync is not None and inputs is not None:
         outside = inputs(cache)
         check(outside is not None and outside.endswith("nebula_game_api.h"),
               "a build that read another tree path names it")
+
+TREE = HERE.parents[2]
+compiled_in = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"')
+read = 0
+for crate in ("nebula-import", "luma-validate"):
+    for source in sorted((TREE / "crates" / crate / "src").rglob("*.rs")):
+        if source.stem.endswith("tests"):
+            continue
+        for rel in compiled_in.findall(source.read_text(encoding="utf-8").split("\n#[cfg(test)]\nmod ")[0]):
+            path = pathlib.Path(os.path.normpath(source.parent / rel)).relative_to(TREE).as_posix()
+            read += 1
+            check(any(path == i or path.startswith(i + "/") for i in mod_tests.NEBULA_INPUTS),
+                  "%s compiles in %s, which mod_tests.NEBULA_INPUTS does not hold" % (source.relative_to(TREE).as_posix(), path))
+check(read >= 30, "the crates' compiled-in files are found (%d)" % read)
 
 if failures:
     print("harness_pin_sync_test.py: FAILED:\n  " + "\n  ".join(failures))
