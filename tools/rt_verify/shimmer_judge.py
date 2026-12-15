@@ -64,6 +64,9 @@ RUN_LOCK = pathlib.Path(os.environ.get("W7_RUN_LOCK", os.path.join(tempfile.gett
 
 FRAMES = 8
 RATIO = 1.5
+# The surfaces-only figure of a moving camera: a pixel within EDGE_MARGIN of a reference gradient over EDGE_LEVELS levels a
+# pixel is left out; judged when SURFACE_SHARE of the mask or more is left.
+EDGE_LEVELS, EDGE_MARGIN, SURFACE_SHARE = 6.0, 3, 0.1
 FLOOR = 0.35
 MEAN_LEVEL_LIMIT = 0.5          # a frame's mean level may be off the reference's by at most this share
 TURN = 0.15                     # degrees round the place looked at, each frame
@@ -104,6 +107,12 @@ class Target:
     mask: tuple                 # boxes (x0, y0, x1, y1) in shares of the picture, joined
     player: dict | None = None
     scenario: int = 1
+    hud: tuple = ()             # boxes taken out of the mask: the HUD drawn over it, which never moves and would lower the figure
+    runs: str = ""              # another target's runs this one is judged on (the same place, a second mask); none of its own
+
+    @property
+    def run_key(self) -> str:
+        return self.runs or self.key
 
 
 # The places of tools/verify/v2_judges/scenes.py (the owner's pictures' cameras), the masks on what Audit 05 names.
@@ -113,9 +122,14 @@ TARGETS = (
            {"at": "class:EarthenPipe#1"}),
     Target("saucer", "Battlerock: metal saucer and ship", "BattleShipGalaxy",
            Camera((-17932.059, 8182.48, 4840.677), (-18832.059, 7472.48, 3240.677), 45), ((0.0, 0.5, 0.52, 1.0),),
-           {"at": "class:BlueChip#0"}),
+           {"at": "class:BlueChip#0"}, hud=((0.0, 0.8, 0.17, 0.94),)),
     Target("shore", "Beach Bowl: the sea from the shore", "HeavenlyBeachGalaxy",
            Camera((-6700, -350, 1500), (-7100, -900, 0), 50), ((0.02, 0.4, 0.5, 0.85),), {"position": [-6500, -700, 300]}),
+    # The shore's runs again, on the sand and the shallow water over it (the shore's mask is the sky and the water's edge
+    # against it; the open sea above that is drawn by the traced look only, and has no reference to be judged by).
+    Target("shallows", "Beach Bowl: the shallows over the sand", "HeavenlyBeachGalaxy",
+           Camera((-6700, -350, 1500), (-7100, -900, 0), 50), ((0.38, 0.25, 0.82, 1.0),), {"position": [-6500, -700, 300]},
+           hud=((0.70, 0.38, 0.80, 0.58), (0.82, 0.0, 1.0, 0.32), (0.83, 0.74, 1.0, 0.94)), runs="shore"),
     Target("waterfall", "Honeyhive: the waterfall", "HoneyBeeKingdomGalaxy",
            Camera((-1736, -4685, 6165), (-1467, -4427, 5216), 6), ((0.31, 0.05, 0.69, 0.58),)),
 )
@@ -167,9 +181,14 @@ def reference_test(target: Target) -> dict:
     held = HOLD + PATH_FRAMES
     steps += [{"at": held + 8 * j, "picture": f"h{j}"} for j in range(FRAMES)]
     t = held + 8 * FRAMES + 2
+    # One world step a place, as the traced frames take one a frame: what moves by itself (water, a waterfall, the sky)
+    # is then as far along at each place as in the traced frame of that place, and the alignment, measured on the
+    # reference, holds for both (with two steps a place the run of 12-15 left Beach Bowl's water edge out of step and
+    # read it as 16 levels of jitter). The camera given at the step the world is let go is applied by that one step
+    # (the facts' camera.pos, one frame later).
     for k in reference_places():
-        steps += [{"at": t, "freeze": False}, {"at": t, "camera": target.camera.turned(TURN * k).step()}, {"at": t + 2, "freeze": True},
-                  {"at": t + 2 + PATH_FRAMES, "picture": f"r{k}"}]
+        steps += [{"at": t, "freeze": False}, {"at": t, "camera": target.camera.turned(TURN * k).step()}, {"at": t + 1, "freeze": True},
+                  {"at": t + 1 + PATH_FRAMES, "picture": f"r{k}"}]
         t += PATH_FRAMES + 4
     steps += [{"at": t + 4, "end": True}]
     return _test(f"shimmer-{target.key}-reference", f"{target.title}: 4096 paths a pixel at each camera place", target, REFERENCE, steps, ("rt-paths",))
@@ -178,6 +197,8 @@ def reference_test(target: Target) -> dict:
 def plan(out: pathlib.Path, targets) -> list:
     written = []
     for target in targets:
+        if target.runs:
+            continue
         for test in (traced_test(target), reference_test(target)):
             folder = out / "tests" / test["name"]
             folder.mkdir(parents=True, exist_ok=True)
@@ -186,9 +207,11 @@ def plan(out: pathlib.Path, targets) -> list:
     return written
 
 
-def capture(out: pathlib.Path, bins: pathlib.Path, pak: pathlib.Path, renderer: str, targets, warm: pathlib.Path) -> int:
+def capture(out: pathlib.Path, bins: pathlib.Path, pak: pathlib.Path, renderer: str, targets, warm: pathlib.Path, looks=("traced", "reference")) -> int:
     failed = 0
     for folder in plan(out, targets):
+        if not folder.name.endswith(tuple(f"-{look}" for look in looks)):
+            continue
         name = folder.name
         work = out / "runs" / f"{name}-{renderer}"
         shutil.rmtree(work, ignore_errors=True)
@@ -203,8 +226,9 @@ def capture(out: pathlib.Path, bins: pathlib.Path, pak: pathlib.Path, renderer: 
         shutil.rmtree(target, ignore_errors=True)
         if pictures.is_dir():
             shutil.copytree(pictures, target)
-            if (played / "run.log").is_file():
-                shutil.copy2(played / "run.log", target / "run.log")
+            for kept in ("run.log", "facts.jsonl"):
+                if (played / kept).is_file():
+                    shutil.copy2(played / kept, target / kept)
         count = len(list(target.glob("*.png"))) if target.is_dir() else 0
         print(f"{name} {renderer}: exit {code}, {count} pictures")
         failed += code != 0
@@ -224,11 +248,13 @@ def levels(rgb: np.ndarray) -> np.ndarray:
     return (rgb @ LUMA).astype(np.float32) * 255.0
 
 
-def mask_of(shape, boxes) -> np.ndarray:
+def mask_of(shape, boxes, out=()) -> np.ndarray:
     height, width = shape[:2]
     mask = np.zeros((height, width), bool)
     for x0, y0, x1, y1 in boxes:
         mask[int(y0 * height):int(math.ceil(y1 * height)), int(x0 * width):int(math.ceil(x1 * width))] = True
+    for x0, y0, x1, y1 in out:
+        mask[int(y0 * height):int(math.ceil(y1 * height)), int(x0 * width):int(math.ceil(x1 * width))] = False
     return mask
 
 
@@ -409,9 +435,12 @@ def judge_still(traced: list, held: list, mask: np.ndarray, target: str = "") ->
     return v
 
 
-def judge_moving(traced: list, places: dict, expected: list, mask: np.ndarray, target: str = "", block: int = 16) -> Verdict:
+def judge_moving(traced: list, places: dict, expected: list, mask: np.ndarray, target: str = "", block: int = 16,
+                 game_frames: list | None = None) -> Verdict:
     """Eight frames of a moving camera, and the reference at each camera place (`places`: place -> picture in levels);
-    `expected[i]`: the place frame i should show."""
+    `expected[i]`: the place frame i should show. `game_frames`: the game frame each picture was taken at, from the
+    run's facts. Where they are known, they decide which place each frame shows (the camera steps once a game frame):
+    a guess from the pictures is fooled where the sky and water move by themselves, and is kept as a note only."""
     if len(traced) < FRAMES:
         raise CannotJudge(f"{target} moving: {len(traced)} frames")
     need = sorted(set(expected) | {p + d for p in expected for d in (-1, 1)})
@@ -430,10 +459,19 @@ def judge_moving(traced: list, places: dict, expected: list, mask: np.ndarray, t
         best = min(errors, key=errors.get)
         shown.append(best)
         lag.append(best - expected[i])
-    steps = np.diff(shown)
     detail = ""
+    if game_frames is not None and len(game_frames) >= len(traced) and all(g is not None for g in game_frames[:len(traced)]):
+        guessed = shown
+        shown = [expected[0] + (game_frames[i] - game_frames[0]) for i in range(len(traced))]
+        lag = [s - e for s, e in zip(shown, expected)]
+        if guessed != shown:
+            detail = f"the pictures alone suggest places {guessed}; the game's frames {game_frames[:len(traced)]} say {shown}"
+        missing = [p for p in shown if p not in places]
+        if missing:
+            raise CannotJudge(f"{target} moving: the frames show places {shown}, no reference at {missing}")
+    steps = np.diff(shown)
     if not np.all(steps == 1):
-        detail = f"the frames show camera places {shown}, not one step a frame"
+        detail = "; ".join(x for x in (detail, f"the frames show camera places {shown}, not one step a frame") if x)
     middle = FRAMES // 2
     anchor = places[shown[middle]]
     t_aligned, r_aligned = [], []
@@ -463,7 +501,70 @@ def judge_moving(traced: list, places: dict, expected: list, mask: np.ndarray, t
     v = Verdict(target, "moving", t, r, limit, t <= limit and not off and bool(np.all(steps == 1)),
                 float(np.percentile(t_map[trusted], 95)), detail, lag)
     v.map = np.where(trusted, t_map, 0.0)
+    # The surfaces alone: the pixels near an edge of the reference (where depth moves one side against the other and
+    # no flow of blocks holds both) are where the alignment leaves its residue, in the reference as much as the traced
+    # frames, and that residue sets the limit above. Away from the edges is where a surface's own shimmer shows: the
+    # same rule again on those pixels only.
+    gy, gx = np.gradient(anchor.astype(np.float32))
+    edge = np.hypot(gx, gy) > EDGE_LEVELS
+    near = edge.copy()
+    for dy in range(-EDGE_MARGIN, EDGE_MARGIN + 1):
+        for dx in range(-EDGE_MARGIN, EDGE_MARGIN + 1):
+            near |= _shift(edge, dx, dy)
+    surface = trusted & ~near
+    if surface.sum() < SURFACE_SHARE * mask.sum():
+        v.surface = None
+        v.surface_why = f"{100.0 * surface.sum() / mask.sum():.0f}% of the mask is away from the reference's edges"
+    else:
+        ts, rs = float(t_map[surface].mean()), float(r_map[surface].mean())
+        limit_s = RATIO * max(rs, FLOOR)
+        # Tile by tile as well: a shimmering panel over part of the target is diluted in one mean over all of it.
+        worst = _worst_tile(t_map, r_map, surface)
+        tile_ok = worst is None or worst[0] <= worst[2]
+        tile_text = "" if worst is None else (f"worst tile at {worst[3]}: {worst[0]:.3f} against {worst[1]:.3f}, limit {worst[2]:.3f}")
+        v.surface = Verdict(target, "moving, surfaces", ts, rs, limit_s,
+                            ts <= limit_s and tile_ok and not off and bool(np.all(steps == 1)),
+                            float(np.percentile(t_map[surface], 95)),
+                            "; ".join(x for x in (f"{100.0 * surface.sum() / mask.sum():.0f}% of the mask, away from edges", tile_text) if x), lag)
+        v.surface.map = np.where(surface, t_map, 0.0)
     return v
+
+
+def _worst_tile(t_map: np.ndarray, r_map: np.ndarray, where: np.ndarray):
+    """The tile (a thirtieth of the picture's width, at least 32 pixels) whose traced jitter is furthest over its own
+    limit, among tiles half or more in `where`: (traced, reference, limit, (x, y) of its corner in pixels), None
+    without such a tile."""
+    h, w = t_map.shape
+    size = max(32, w // 30)
+    worst = None
+    for y in range(0, h - size + 1, size):
+        for x in range(0, w - size + 1, size):
+            cell = where[y:y + size, x:x + size]
+            if cell.mean() < 0.5:
+                continue
+            tt = float(t_map[y:y + size, x:x + size][cell].mean())
+            rr = float(r_map[y:y + size, x:x + size][cell].mean())
+            limit = RATIO * max(rr, FLOOR)
+            if worst is None or tt - limit > worst[0] - worst[2]:
+                worst = (tt, rr, limit, (x, y))
+    return worst
+
+
+def picture_frames(facts: pathlib.Path, names) -> list | None:
+    """The game frame each named picture was taken at (the harness's facts: picture.<name> -> game_frame), None without
+    the facts."""
+    if not facts.is_file():
+        return None
+    found = {}
+    for line in facts.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            fact = json.loads(line)
+        except ValueError:
+            continue
+        key = str(fact.get("key", ""))
+        if key.startswith("picture.") and isinstance(fact.get("value"), dict):
+            found[key[len("picture."):]] = fact["value"].get("game_frame")
+    return [found.get(n) for n in names]
 
 
 def read_run(folder: pathlib.Path, names) -> list:
@@ -486,12 +587,12 @@ def save_map(path: pathlib.Path, jitter: np.ndarray, scale: float = 4.0) -> None
 def judge(out: pathlib.Path, renderer: str, targets) -> int:
     results, cannot = [], []
     for target in targets:
-        traced_dir = out / "shots" / renderer / f"shimmer-{target.key}-traced"
-        reference_dir = out / "shots" / renderer / f"shimmer-{target.key}-reference"
+        traced_dir = out / "shots" / renderer / f"shimmer-{target.run_key}-traced"
+        reference_dir = out / "shots" / renderer / f"shimmer-{target.run_key}-reference"
         try:
             still = read_run(traced_dir, [f"s{i}" for i in range(FRAMES)])
             held = read_run(reference_dir, [f"h{i}" for i in range(FRAMES)])
-            mask = mask_of(still[0].shape, target.mask)
+            mask = mask_of(still[0].shape, target.mask, target.hud)
             # The black bands of a clipped window are no part of the target.
             mask &= held[0] > 0.5
             v = judge_still(still, held, mask, target.key)
@@ -499,9 +600,15 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
             save_map(out / f"jitter-{renderer}-{target.key}-still.png", v.map)
             moving = read_run(traced_dir, [f"m{i}" for i in range(FRAMES)])
             places = {k: read_run(reference_dir, [f"r{k}"])[0] for k in reference_places()}
-            v = judge_moving(moving, places, moving_places(), mask, target.key)
+            v = judge_moving(moving, places, moving_places(), mask, target.key,
+                             game_frames=picture_frames(traced_dir / "facts.jsonl", [f"m{i}" for i in range(FRAMES)]))
             results.append(v)
             save_map(out / f"jitter-{renderer}-{target.key}-moving.png", v.map)
+            if v.surface is not None:
+                results.append(v.surface)
+                save_map(out / f"jitter-{renderer}-{target.key}-moving-surfaces.png", v.surface.map)
+            else:
+                cannot.append(f"{target.key} moving, surfaces: {v.surface_why}")
         except CannotJudge as error:
             cannot.append(f"{target.key}: {error}")
     report = {"renderer": renderer, "ratio": RATIO, "floor": FLOOR, "frames": FRAMES, "turn_degrees": TURN,
@@ -536,10 +643,14 @@ def _texture(rng, height: int, width: int) -> np.ndarray:
     return (40 + 170 * base / base.max()).astype(np.float32)
 
 
-def _scene(rng, size=(270, 480), shift=(1.3, 0.4)):
-    """Reference frames of a camera that moves `shift` pixels a frame, at 12 places; a still held reference."""
+def _scene(rng, size=(270, 480), shift=(1.3, 0.4), plateau=False):
+    """Reference frames of a camera that moves `shift` pixels a frame, at 12 places; a still held reference. `plateau`: a
+    smooth surface (a slow ramp, as a lit metal panel) over the middle of the world, with hard edges round it."""
     h, w = size
     world = _texture(rng, h + 80, w + 80)
+    if plateau:
+        yy, xx = np.mgrid[0:120, 0:300].astype(np.float32)
+        world[110:230, 130:430] = 120.0 + 0.05 * xx + 0.03 * yy
     y, x = np.mgrid[0:h, 0:w].astype(np.float32)
     places = {k: sample(world, x + 40 + shift[0] * k, y + 40 + shift[1] * k) for k in range(12)}
     return world, places
@@ -599,6 +710,48 @@ def self_test() -> int:
             print(f"shimmer_judge self-test: planted fault '{name}' passes: {verdict.line()}")
             return 1
         refused.append(f"{name}: {verdict.line()}")
+    # The surfaces-only figure: on a world with a smooth panel, a steady renderer passes it, and a faint shimmer on
+    # the panel alone (1 level, new each frame), the size the edges' residue can hide in the whole mask, fails it.
+    _, flat = _scene(np.random.default_rng(11), plateau=True)
+    panel = np.zeros((h, w), bool)
+    panel[90:170, 110:340] = True
+
+    def flat_moving(noise: float, on_panel: float = 0.0) -> list:
+        frames = []
+        for k in expected:
+            f = flat[k] + rng.normal(0, noise, (h, w)).astype(np.float32)
+            if on_panel:
+                f = f + np.where(panel, rng.normal(0, on_panel, (h, w)), 0.0).astype(np.float32)
+            frames.append(f)
+        return frames
+
+    checks += 1
+    steady = judge_moving(flat_moving(0.1), flat, expected, mask)
+    if steady.surface is None or not steady.surface.passed:
+        print(f"shimmer_judge self-test: a steady renderer's surfaces fail or are not judged: "
+              f"{steady.surface.line() if steady.surface else steady.surface_why}")
+        return 1
+    checks += 1
+    shimmer = judge_moving(flat_moving(0.1, on_panel=1.0), flat, expected, mask)
+    if shimmer.surface is None or shimmer.surface.passed:
+        print(f"shimmer_judge self-test: a panel that shimmers passes its surfaces: "
+              f"{shimmer.surface.line() if shimmer.surface else shimmer.surface_why}")
+        return 1
+    refused.append(f"moving, a smooth panel shimmering 1 level (whole mask {'passes' if shimmer.passed else 'fails'}): {shimmer.surface.line()}")
+    # The game's frames decide the places: consecutive frames over a scene whose pictures alone mislead pass, and a
+    # skipped game frame (two steps between pictures) fails.
+    checks += 1
+    told = judge_moving(moving_of(0.1), places, expected, mask, game_frames=list(range(500, 500 + FRAMES)))
+    if not told.passed:
+        print(f"shimmer_judge self-test: consecutive game frames fail: {told.line()}")
+        return 1
+    checks += 1
+    skipped = judge_moving([places[k] for k in expected[:4]] + [places[k + 1] for k in expected[4:7]] + [places[expected[7] + 1]],
+                           places, expected, mask, game_frames=[500, 501, 502, 503, 505, 506, 507, 508])
+    if skipped.passed:
+        print(f"shimmer_judge self-test: a skipped game frame passes: {skipped.line()}")
+        return 1
+    refused.append(f"moving, a game frame skipped between pictures: {skipped.line()}")
     # What cannot be judged is never a pass.
     for name, run in (("too few frames", lambda: judge_still(still_ref[:3], still_ref, mask)),
                       ("no reference for a place", lambda: judge_moving(moving_of(0.1), {k: v for k, v in places.items() if k != 5}, expected, mask)),
@@ -652,6 +805,7 @@ def main(argv=None) -> int:
             p.add_argument("--bin", required=True)
             p.add_argument("--pak", required=True)
             p.add_argument("--warm", required=True, help="a folder whose Nebula/vendor holds the upscaler's libraries")
+            p.add_argument("--looks", default="traced,reference", help="which of each target's runs: traced, reference or both")
     sub.add_parser("self-test")
     args = parser.parse_args(argv)
     if args.what == "self-test":
@@ -663,7 +817,8 @@ def main(argv=None) -> int:
             print(folder)
         return 0
     if args.what == "capture":
-        return 1 if capture(out, pathlib.Path(args.bin).resolve(), pathlib.Path(args.pak).resolve(), args.renderer, targets, pathlib.Path(args.warm).resolve()) else 0
+        return 1 if capture(out, pathlib.Path(args.bin).resolve(), pathlib.Path(args.pak).resolve(), args.renderer, targets, pathlib.Path(args.warm).resolve(),
+                                tuple(x for x in args.looks.split(",") if x)) else 0
     return judge(out, args.renderer, targets)
 
 
