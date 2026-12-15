@@ -46,4 +46,32 @@ namespace Ui {
         bool mWide;  // a 16:9 picture on a wide display: the backings and cinema bars follow it
         HudFrame::Edges mEdges;  // where AnchorLeft, Right, Top and Bottom go
     };
+
+    // How far an anchored pane's branch moves for the edges it follows (square units, y up): AnchorLeft and AnchorRight
+    // out to the sides HudFrame::edges gives, AnchorTop and AnchorBottom up and down to the top and bottom it gives.
+    inline void edgeOffset(u32 fit, const HudFrame::Edges& rEdges, f32* pX, f32* pY) {
+        *pX = (fit & AnchorLeft) ? -rEdges.mLeft : (fit & AnchorRight) ? rEdges.mRight : 0.0f;
+        *pY = (fit & AnchorTop) ? rEdges.mTop : (fit & AnchorBottom) ? -rEdges.mBottom : 0.0f;
+    }
+
+    // A cinema bar (AnchorCinemaUpper, AnchorCinemaLower) of authored or animated height `height` on a canvas taller than
+    // 456: its draw height and how far its branch moves, so its outer edge stays on the canvas's. Wait, Appear and End
+    // author a 60-unit bar; Close and Open animate it to 250 to meet at the centre, so a closing bar also gains its share
+    // of the extra half height.
+    struct CinemaBar {
+        f32 mDrawHeight;
+        f32 mShift;
+    };
+
+    inline CinemaBar cinemaBar(const Canvas& rCanvas, f32 height, bool upper) {
+        CinemaBar bar = {height, 0.0f};
+        if (rCanvas.mVerticalDelta == 0.0f || !(height > 0.0f)) {
+            return bar;
+        }
+        f32 closing = (height - 60.0f) / 190.0f;
+        closing = closing < 0.0f ? 0.0f : closing > 1.0f ? 1.0f : closing;
+        bar.mDrawHeight = height + closing * rCanvas.mVerticalDelta;
+        bar.mShift = upper ? rCanvas.mVerticalDelta : -rCanvas.mVerticalDelta;
+        return bar;
+    }
 }  // namespace Ui

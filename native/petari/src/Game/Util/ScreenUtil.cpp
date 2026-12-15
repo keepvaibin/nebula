@@ -1,3 +1,4 @@
+#include "Game/System/DisplayShape.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include <nebula_view_policy.h>
@@ -93,11 +94,11 @@ namespace MR {
     }
 
     f32 getLayoutCanvasWidth() {
-        return getDisplay().layout_width * Ui::cAuthoredToSquare;
+        return DisplayShape::canvasWidth(getDisplay());
     }
 
     f32 getLayoutCanvasHeight() {
-        return static_cast< f32 >(getScreenHeight()) * getDisplay().vertical_fit;
+        return DisplayShape::canvasHeight(getDisplay());
     }
 
     f32 getScreenAspect() {

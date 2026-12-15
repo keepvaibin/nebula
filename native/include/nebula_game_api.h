@@ -424,9 +424,9 @@ enum {
 typedef struct NebulaDisplay {
     int32_t wide;          /* 0: 16:9, nothing changes */
     float content_aspect;  /* width / height, NEBULA_DISPLAY_NARROWEST_ASPECT to NEBULA_DISPLAY_WIDEST_ASPECT */
-    int32_t screen_width;  /* MR::getScreenWidth in the 16:9 mode (832 at 16:9) */
+    int32_t screen_width;  /* MR::getScreenWidth: 832 at 16:9, in proportion to the shape (nebula_view::screenWidthUnits) */
     float layout_width;    /* the layout canvas (608 at 16:9 and narrower) */
-    float vertical_fit;    /* the layouts' height scale under 16:9 (1 at 16:9 and wider) */
+    float vertical_fit;    /* how much taller than 16:9's the view and the layouts' canvas are (1 at 16:9 and wider) */
 } NebulaDisplay;
 
 /* The input mode the player chose (NEBULA_OPTION_INPUT_MODE). */

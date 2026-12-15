@@ -39,6 +39,27 @@ namespace nebula_view {
         out[2] = p[2] - n[2] * twice;
     }
 
+    /* The shape the game's pictures and layouts are composed for. */
+    constexpr double cDesignAspect = 16.0 / 9.0;
+    /* The game's screen units across a 16:9 picture (NebulaFrameClock::cWideScreenWidth); 456 lines down on every shape. */
+    constexpr double cDesignScreenUnits = 832.0;
+
+    /* How much taller than a 16:9 picture's view a picture of `aspect` (width / height) shows, the 3D and the 2D alike:
+       1 at 16:9 and wider (the view widens, Hor+); narrower, the 16:9 width is kept and the view grows taller (Vert+).
+       The camera's drawn field of view (CameraContext::getRenderFovy) and the layouts' canvas (NebulaDisplay::vertical_fit)
+       take this one number, so a 2D display over a 3D place stays over it on every shape. */
+    inline double verticalFit(double aspect) {
+        return aspect < cDesignAspect ? cDesignAspect / aspect : 1.0;
+    }
+
+    /* The game's screen width (MR::getScreenWidth) for a picture of `aspect`: 832 units at 16:9 and in proportion to the
+       aspect on every other shape, an even number, so a screen unit is as wide on every picture (456 lines tall). The host's
+       galaxy::make_display_aspect gives the same number. */
+    inline int screenWidthUnits(double aspect) {
+        const double half = cDesignScreenUnits * (aspect / cDesignAspect) * 0.5;
+        return 2 * static_cast< int >(half + 0.5);
+    }
+
     /* The screen's margin (MR::getScreenMargin), anchored to its height past 16:9 (Hor+): 4.5% of the width up to 16:9,
        4.5% of 16:9's width at the screen's height on a wider one, so an ultrawide screen's margin stays a 16:9 screen's
        and the HUD keeps its place beside the picture's middle, not out at its far edges. */

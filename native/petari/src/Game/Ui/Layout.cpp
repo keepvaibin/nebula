@@ -434,19 +434,10 @@ namespace Ui {
                     pPane->mDrawSize = Size(rCanvas.mWidth, rCanvas.mHeight);
                     continue;
                 }
-                // Wait, Appear and End author a 60-unit bar; Close and Open animate it to 250 to meet at the
-                // centre, so a closing bar also gains its share of the extra half height.
-                const f32 height = pPane->mSize.height;
-                pPane->mDrawSize = Size(rCanvas.mWidth, height);
-                if (rCanvas.mVerticalDelta == 0.0f || !(height > 0.0f)) {
-                    continue;
-                }
-                f32 closing = (height - 60.0f) / 190.0f;
-                closing = closing < 0.0f ? 0.0f : closing > 1.0f ? 1.0f : closing;
-                pPane->mDrawSize.height = height + closing * rCanvas.mVerticalDelta;
-                if (drawn) {
-                    const bool upper = (rAnchor.mFit & AnchorCinemaUpper) != 0;
-                    TranslateBranch(rOrder, place, 0.0f, upper ? rCanvas.mVerticalDelta : -rCanvas.mVerticalDelta);
+                const CinemaBar bar = cinemaBar(rCanvas, pPane->mSize.height, (rAnchor.mFit & AnchorCinemaUpper) != 0);
+                pPane->mDrawSize = Size(rCanvas.mWidth, bar.mDrawHeight);
+                if (drawn && bar.mShift != 0.0f) {
+                    TranslateBranch(rOrder, place, 0.0f, bar.mShift);
                 }
                 continue;
             }
@@ -516,12 +507,13 @@ namespace Ui {
             }
         }
         const HudFrame::Edges& rEdges = rCanvas.mEdges;
-        f32 x = (rAnchor.mFit & AnchorLeft) ? -rEdges.mLeft : (rAnchor.mFit & AnchorRight) ? rEdges.mRight : 0.0f;
+        f32 x = 0.0f;
+        f32 y = 0.0f;
+        edgeOffset(rAnchor.mFit, rEdges, &x, &y);
         // A pane the game slides off the 16:9 canvas (local x reaching mWidth) must leave the wider one too.
         if (rAnchor.mFit & AnchorSlide) {
             x += pPane->mTranslate.x * deltaX / rAnchor.mWidth;
         }
-        const f32 y = (rAnchor.mFit & AnchorTop) ? rEdges.mTop : (rAnchor.mFit & AnchorBottom) ? -rEdges.mBottom : 0.0f;
         if (x != 0.0f || y != 0.0f) {
             TranslateBranch(rOrder, place, x, y);
         }

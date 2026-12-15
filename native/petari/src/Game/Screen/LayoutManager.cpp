@@ -1,3 +1,4 @@
+#include "Game/System/DisplayShape.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/LayoutAspect.hpp"
@@ -407,8 +408,9 @@ void LayoutManager::calcAnimWithoutLocationAdjust(const Ui::DrawInfo& rDrawInfo)
 
 void LayoutManager::copyPaneMtxRef(const Ui::Pane* pPane, MtxPtr pMtxRef) {
     NebulaMtxCopy(pPane->mGlbMtx, pMtxRef);
-    // Across in screen units, the pane effects' projection (ParticleDrawExecutor), at every shape.
-    pMtxRef[0][3] *= MR::getScreenWidth() / MR::getLayoutCanvasWidth();
+    // In the pane effects' space (ParticleDrawExecutor::draw2D, DisplayShape::effectUnitsAcross): the canvas's place,
+    // across in that space's units. It grows with the canvas, so an effect keeps its pane's place and size on every shape.
+    pMtxRef[0][3] *= DisplayShape::effectUnitsAcross(MR::getDisplay());
 }
 
 void LayoutManager::copyPaneMtxRefs() {

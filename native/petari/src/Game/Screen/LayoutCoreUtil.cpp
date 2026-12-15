@@ -1,3 +1,4 @@
+#include "Game/System/DisplayShape.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/CustomTagProcessor.hpp"
@@ -88,14 +89,11 @@ namespace LayoutCoreUtil {
 namespace MR {
     // The layout canvas setupDrawForLayout projects, square (pointer hit tests, panes following screen positions).
     void convertScreenPosToLayoutPos(Vec2f* pLayoutPos, const Vec2f& rScreenPos) {
-        const f32 width = MR::getLayoutCanvasWidth();
-        pLayoutPos->x = rScreenPos.x * width / MR::getScreenWidth() - width * 0.5f;
-        pLayoutPos->y = -(rScreenPos.y - MR::getScreenHeight() * 0.5f) * MR::getDisplay().vertical_fit;
+        DisplayShape::screenToCanvas(MR::getDisplay(), rScreenPos.x, rScreenPos.y, &pLayoutPos->x, &pLayoutPos->y);
     }
 
     void convertLayoutPosToScreenPos(Vec2f* pScreenPos, const Vec2f& rLayoutPos) {
-        pScreenPos->x = rLayoutPos.x * MR::getScreenWidth() / MR::getLayoutCanvasWidth() + MR::getScreenWidth() * 0.5f;
-        pScreenPos->y = MR::getScreenHeight() * 0.5f - rLayoutPos.y / MR::getDisplay().vertical_fit;
+        DisplayShape::canvasToScreen(MR::getDisplay(), rLayoutPos.x, rLayoutPos.y, &pScreenPos->x, &pScreenPos->y);
     }
 
     void convertPaneLocalPosToScreenPos(Vec2f* pScreenPos, const Ui::Pane* pPane, const Vec2f& rLocalPos) {

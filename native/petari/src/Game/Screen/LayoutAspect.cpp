@@ -83,7 +83,7 @@ namespace {
     }
 
     // The edges the player's choices and the display's safe area leave the corner displays.
-    HudFrame::Edges getEdges(f32 width, f32 height) {
+    HudFrame::Wish getWish() {
         const PlayOptions& rOptions = PlayOptionsOf::now();
         HudFrame::Wish wish;
         wish.mShape = rOptions.mHudShape;
@@ -93,23 +93,12 @@ namespace {
         wish.mSafeTop = rOptions.mSafeTop;
         wish.mSafeRight = rOptions.mSafeRight;
         wish.mSafeBottom = rOptions.mSafeBottom;
-        return HudFrame::edges(wish, width, height);
+        return wish;
     }
 
-    // The canvas setupDrawForLayout projects, in the layouts' authored units: 608x456 at 16:9.
+    // The canvas setupDrawForLayout projects this pass (LayoutAspect::canvasFor).
     Canvas getCanvas() {
-        Canvas canvas = {NebulaFrameClock::cLayoutWidth, NebulaFrameClock::cScreenHeight, 0.0f, 0.0f, 1.0f, 1.0f, false, {}};
-        if (MR::getDisplay().wide) {
-            canvas.mWide = true;
-            canvas.mWidth = MR::getDisplay().layout_width;
-            canvas.mHeight = NebulaFrameClock::cScreenHeight * MR::getDisplay().vertical_fit;
-            canvas.mHorizontalDelta = (canvas.mWidth - NebulaFrameClock::cLayoutWidth) * 0.5f;
-            canvas.mVerticalDelta = (canvas.mHeight - NebulaFrameClock::cScreenHeight) * 0.5f;
-        }
-        canvas.mScaleX = canvas.mWidth / NebulaFrameClock::cLayoutWidth;
-        canvas.mScaleY = canvas.mHeight / NebulaFrameClock::cScreenHeight;
-        canvas.mEdges = getEdges(canvas.mWidth * Ui::cAuthoredToSquare, canvas.mHeight);
-        return canvas;
+        return LayoutAspect::canvasFor(MR::getDisplay(), getWish());
     }
 };  // namespace
 
