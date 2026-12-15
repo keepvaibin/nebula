@@ -314,6 +314,10 @@ bool a_ring_is_never_read_as_the_drawn_mesh() {
     ok &= expect(holds(named, "return ring < rings.y ? kRingHit | ring : primitive;") && holds(named, "if (table == 0u)"),
                  "an instance among the rings is a ring's hit, any other keeps its triangle, and no table is no ring");
     ok &= expect(constant(common, "kRingHit") == 2147483648.0, "a ring's hit is no triangle number");
+    const std::string corners = body(common, "bool triangle_corners_eye(");
+    ok &= expect(corners.find("if (arena >= kMeshNone || (triangle_ & kRingHit) != 0u) {\n        return false;") < corners.find("triangle_corners(first") &&
+                     holds(shader("rt_frame.hlsli"), "static const uint kVisRingHit = 1u << 31u;"),
+                 "the clear layer's word for a pixel on the rings (its bit is a ring hit's) reads no triangle either");
     ok &= expect(holds(body(shade, "bool rt_water_nearest("), "triangle_ = found ? rt_hit_triangle(instance, triangle_) : 0u;"),
                  "the nearest water names its ring");
     const std::string met = body(shade, "RtShellsMet rt_look_shells_met(");
@@ -498,6 +502,10 @@ bool the_cooks_cutout_states_answer_first() {
     bool ok = expect(!common.empty() && !frame.empty() && !walk.empty(), "rt_common.hlsli, rt_frame.hlsli and rt_walk.h are read");
     ok &= expect(constant(frame, "kItemBytes") == 128.0 && holds(walk, "inline constexpr std::size_t kRtItemWords = 32u;"),
                  "an item is 32 words, 128 bytes, on both sides");
+    std::ifstream scene_in(g_root + "/runtime/src/render/pbr/gpu_scene.cpp", std::ios::binary);
+    std::ostringstream scene_text;
+    scene_text << scene_in.rdbuf();
+    ok &= expect(holds(scene_text.str(), "constexpr std::uint32_t kItemWords = 32;"), "the graphics card tests' scene writes items of that size");
     const std::string there = body(common, "bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye)");
     const std::size_t asks = there.find("const uint state = cutout_state(arena, base + states, triangle_, where_);");
     const std::size_t reads = there.find(".SampleLevel(");

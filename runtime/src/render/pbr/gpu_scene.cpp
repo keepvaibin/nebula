@@ -20,7 +20,8 @@ using namespace galaxy::pbr;
 namespace {
 
 using Place = double[3];
-constexpr std::uint32_t kCornersBytes = 12, kHeadBytes = 24, kRecordBytes = 64, kItemWords = 28;
+constexpr std::uint32_t kCornersBytes = 12, kHeadBytes = 24, kRecordBytes = 64;
+constexpr std::uint32_t kItemWords = 32;  // rt_frame.hlsli kItemBytes (rt_shader_rules_tests.cpp holds it to it)
 constexpr float3 kTorchAt{-300.0f, 140.0f, -450.0f};
 constexpr float kFloorGain = 0.6f;
 

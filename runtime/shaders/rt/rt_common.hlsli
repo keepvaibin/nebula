@@ -419,11 +419,13 @@ void triangle_coordinates(uint arena, uint stream_at, uint3 corner, out float2 c
 }
 
 // A triangle's corners in the eye's space: `first`, `second` the item's words 0-3 and 4-7, `stream` its word 10 (the
-// matrix stream). False where the item names no mesh.
+// matrix stream). False where the item names no mesh, and for a number no mesh has: a traced ring's hit (kRingHit), the
+// clear layer's word for a pixel on the rings (rt_frame.hlsli kVisRingHit, the same bit: its other bits are a distance)
+// and kItemNoTriangle. Read as a triangle's, such a number is far past the mesh's end (rt_sun.hlsl's own triangle on water).
 bool triangle_corners_eye(uint4 first, uint4 second, uint stream, uint triangle_, out float3 place[3]) {
     place[0] = place[1] = place[2] = float3(0.0f, 0.0f, 0.0f);
     const uint arena = first.z;
-    if (arena >= kMeshNone) {
+    if (arena >= kMeshNone || (triangle_ & kRingHit) != 0u) {
         return false;
     }
     const uint base = mesh_at(arena);
