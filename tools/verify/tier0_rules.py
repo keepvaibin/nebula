@@ -17,6 +17,9 @@ Each rule prints its findings as `rule: file:line: what`; exit 1 when there is o
                   (tools/nebula_text_fonts.py --check, which needs Python alone).
   text-fit        Every text of the settings menu fits the place it is drawn in, in all 14 languages, at the usual window and at
                   its narrowest (tools/settings_fit.py).
+  text-prose      The English of the text table and the host's own capitals read as plain game text: no narration, filler or
+                  placeholder, American spelling in UsEnglish with a British EuEnglish beside it, sentences that end as
+                  sentences (tools/nebula_text_prose.py).
 """
 import importlib.util
 import os
@@ -244,8 +247,29 @@ def text_fit(tree, say=print):
     return ["text-fit: %s" % line for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
 
 
+# ---- text-prose ----
+
+TEXT_PROSE_TOOL = "tools/nebula_text_prose.py"
+
+
+def text_prose(tree, say=print):
+    tree = pathlib.Path(tree)
+    table, tool = (tree / TEXT_TABLE).is_file(), (tree / TEXT_PROSE_TOOL).is_file()
+    if not table and not tool:
+        say("owed: %s and %s: the menu's texts are not in this tree yet" % (TEXT_TABLE, TEXT_PROSE_TOOL))
+        return []
+    if not (table and tool):
+        return ["text-prose: %s: not there, though %s is" % ((TEXT_TABLE, TEXT_PROSE_TOOL) if tool else (TEXT_PROSE_TOOL, TEXT_TABLE))]
+    r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree / TEXT_PROSE_TOOL)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=120)
+    if r.returncode == 0:
+        return []
+    lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
+    return ["text-prose: %s" % line for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
+
+
 RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts,
-         "text-fit": text_fit}
+         "text-fit": text_fit, "text-prose": text_prose}
 
 
 def main(argv):
