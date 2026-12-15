@@ -2470,6 +2470,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // Pipelines not yet asked for, for the settings in use.
     {
         const bool wide = wide_scene_;
+        const bool float_scene = renderer_.float_scene();
         // Native interpolation replays geometry and does not write temporal reconstruction targets.
         const bool motion = renderer_.temporal_mode();
         const bool one_pass = motion && renderer_.motion_pass_only();
@@ -2480,10 +2481,11 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         }
         follow_vis_forms();
         const std::uint32_t settings =
-            samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u);
+            samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u) |
+            (float_scene ? 64u : 0u);
         if (settings != pipelines_settings_) {
             if (pipelines_queued_.load(std::memory_order_relaxed) != 0u) {
-                // Every registered pipeline queued again for the new settings (samples, wide, motion, lit, one pass).
+                // Every registered pipeline queued again for the new settings (samples, wide, motion, lit, one pass, HDR).
                 std::fprintf(stderr, "[pipelines] the scene's settings changed (%x -> %x): every pipeline is queued again\n",
                              pipelines_settings_, settings);
                 pipelines_settle_ = true;
@@ -2494,9 +2496,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         }
         const std::uint32_t count = registries_.pipeline_count();
         if (pipelines_queued_.load(std::memory_order_relaxed) != count) {
-            std::vector<unsigned> variants{samples, 8u};
-            if (samples != 0u) variants.push_back(0u);
-            if (wide) variants.push_back(samples | kSceneVariantHdr);
+            const std::vector<unsigned> variants = prepared_scene_variants(samples, wide, float_scene);
             std::vector<core::Pipelines::Prepared> entries;
             entries.reserve(count - pipelines_queued_.load(std::memory_order_relaxed));
             for (std::uint32_t id = pipelines_queued_.load(std::memory_order_relaxed); id < count; ++id) {

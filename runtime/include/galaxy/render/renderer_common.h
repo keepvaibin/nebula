@@ -39,6 +39,17 @@ inline constexpr std::uint8_t kSceneVariantTarget = 8u;
 // by variant.
 inline constexpr std::size_t kSceneVariantCount = std::size_t{kSceneVariantTarget} * 2u;
 
+// The scene target kinds a frame of these settings draws to, whose pipelines are made before play. `wide`: the 3D scene
+// in the wide target (scene_wide). `float_scene`: HDR output, where every target of the scene is in the wide format in every
+// look; the flat kinds stay for its 2D layer. One sample too: the picture at the window's size has no more.
+[[nodiscard]] inline std::vector<unsigned> prepared_scene_variants(unsigned samples_log2, bool wide, bool float_scene) {
+    std::vector<unsigned> variants{samples_log2, kSceneVariantTarget};
+    if (samples_log2 != 0u) variants.push_back(0u);
+    if (wide || float_scene) variants.push_back(samples_log2 | kSceneVariantHdr);
+    if (float_scene && samples_log2 != 0u) variants.push_back(kSceneVariantHdr);
+    return variants;
+}
+
 // The picture channel each sampled channel reads (0-3: R, G, B, A; 4 one) for a target pass's NebulaTargetChannels:
 // RGBA, ALPHA (A A A A), RED (R R R R), RGB (alpha one).
 [[nodiscard]] constexpr std::array<std::uint8_t, 4> target_channel_swizzle(std::uint8_t channels) noexcept {

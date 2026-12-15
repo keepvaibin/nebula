@@ -202,6 +202,8 @@ public:
     [[nodiscard]] bool vis_scene() const noexcept { return vis_scene_; }
     // Whether a traced scene draws it here: its forms are made as soon as ray tracing is wanted (follow_vis_forms).
     [[nodiscard]] bool draws_vis() const noexcept { return draw_layout_.vis_passes; }
+    // HDR output keeps the scene in the wide format, in every look (prepared_scene_variants).
+    [[nodiscard]] bool float_scene() const noexcept { return float_scene_; }
     [[nodiscard]] bool rt_water_vis_begin();
     void rt_water_vis_end();
     [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
