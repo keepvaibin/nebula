@@ -569,11 +569,8 @@ private:
     // With the passes timed, the buffer's GPU time counts as `pass`'s.
     void next_command_buffer(GpuPass pass);
     // WP-C1: the slot's last frame's GPU times from its retained command buffers (start, end: host seconds, 0 when none
-    // said; pass_ms: each pass's own time, the part it shares with a pass before it counted once: give_own_times), then
-    // the buffers let go. release_timed lets them go unread.
+    // said; pass_ms: each pass's sum), then the buffers let go. release_timed lets them go unread.
     void read_timed(Frame& frame, double& start, double& end, GpuPassMs& pass_ms);
-    double gpu_worked_until_ms_ = 0.0;             // the end of the last buffer read, the host's clock
-    std::vector<GpuStretch> timed_stretches_;      // read_timed's, kept for its memory
     static void release_timed(Frame& frame) noexcept;
 
     // Frame recording.
