@@ -110,6 +110,51 @@ std::vector<float> run(AudioMixer& mixer, std::uint32_t subframes, float gain = 
     return {out.begin(), out.end()};
 }
 
+// Two mixers on one thread (a capture's beside the game's): the frame end_frame returns is the mixer's own, valid until
+// that mixer's next call, and once the first frame is made a game frame allocates nothing in end_frame.
+void test_frames_are_the_mixers_own() {
+    Game up;
+    Game down;
+    for (std::uint32_t i = 0; i < 4096u; ++i) {
+        up.put16(i * 2u, 8192);
+        down.put16(i * 2u, -8192);
+    }
+    up.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_LEFT, 32767, true);
+    down.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_LEFT, 32767, true);
+    AudioMixer first(48000u);
+    AudioMixer second(48000u);
+    up.attach(first);
+    down.attach(second);
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        first.mix(1.0f);
+    }
+    const std::span<const float> first_frame = first.end_frame();
+    const std::vector<float> first_kept(first_frame.begin(), first_frame.end());
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        second.mix(1.0f);
+    }
+    const std::span<const float> second_frame = second.end_frame();
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        second.mix(1.0f);  // the second mixer's next frame, built while the first one's is still being read
+    }
+    expect(first_frame.size() == 4u * 120u * 2u && first_kept[2u * 200u] > 0.0f && second_frame[2u * 200u] < 0.0f &&
+               std::equal(first_frame.begin(), first_frame.end(), first_kept.begin()),
+           "each mixer's frame is its own until its next end_frame, whatever the other mixer on the thread does",
+           first_frame[2u * 200u]);
+    (void)second.end_frame();
+    std::uint64_t allocated = 0u;
+    for (std::uint32_t frame = 0; frame < 8u; ++frame) {
+        for (std::uint32_t i = 0; i < 4u; ++i) {
+            first.mix(1.0f);
+        }
+        const std::uint64_t before = g_allocations.load(std::memory_order_relaxed);
+        (void)first.end_frame();
+        allocated += g_allocations.load(std::memory_order_relaxed) - before;
+    }
+    expect(NEBULA_SANITIZER_OWNS_NEW || allocated == 0u, "end_frame allocates nothing after the first frame",
+           static_cast<double>(allocated));
+}
+
 void test_subframe_lengths() {
     Game game;
     AudioMixer mixer48(48000u);
@@ -1572,6 +1617,7 @@ void test_pull_in_pieces() {
 }  // namespace
 
 int main() {
+    test_frames_are_the_mixers_own();
     test_subframe_lengths();
     test_gain_chain();
     test_ramp();

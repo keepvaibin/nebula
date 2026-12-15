@@ -619,6 +619,7 @@ private:
     VkRect2D pass_area_{};
     unsigned record_base_ = 0u;
     std::vector<std::uint8_t> record_aux_;
+    std::vector<VkCommandBuffer> record_run_;  // parallel_record_end: one pass's chunks, kept from frame to frame
     std::uint8_t record_variant_ = 0u;
     gpu::Encoder::Layout encoding_layout_{};
     std::mutex constants_mutex_;  // the chunks' encoders share the frame's descriptor sets (constants_set)

@@ -254,6 +254,7 @@ private:
                                               std::uint32_t size) const;
     [[nodiscard]] std::uint32_t authored_to_output_delay(double authored_samples) const noexcept;
     void size_fir_scratch();
+    void reserve_frames(std::size_t subframe);
 
     std::uint32_t rate_;
     double authored_ratio_;  // output samples per 32 kHz sample
@@ -295,7 +296,8 @@ private:
     std::array<EffectState, 6> effect_states_{};
     SampleDelay fold_left_, fold_right_;           // the surround buses, one subframe late
     SampleDelay panner_send_left_, panner_send_right_;  // the panner's rear sends: one subframe, half a subframe
-    std::vector<float> frame_;                     // the frame's output so far, interleaved (left, right)
+    // The frame's output so far, interleaved (left, right), and the last frame ended (end_frame's span).
+    std::vector<float> frame_, frame_out_;
     std::vector<float> frame_surround_, surround_out_;
     std::vector<float> frame_lfe_, lfe_out_;       // the Native profile's subwoofer feed (placed)
     double stream_place_ = 0.0;

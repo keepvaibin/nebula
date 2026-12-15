@@ -46,10 +46,9 @@ public:
     // oldest first; the others here, oldest first.
     template <class Hand>
     void release(unsigned slot, Hand&& hand) {
-        std::vector<Entry>& list = slots_[slot];
         // Taken out first: an owner's destruction may retire another, which waits for the slot's next release.
         std::vector<Entry> taken;
-        taken.swap(list);
+        taken.swap(slots_[slot]);
         std::vector<std::unique_ptr<Base>> later;
         for (Entry& entry : taken) {
             bytes_ -= entry.bytes;
@@ -66,6 +65,11 @@ public:
                     owner.reset();
                 }
             });
+        }
+        // The slot keeps its room for its next frame: one that retires as many allocates only the owners' holders.
+        taken.clear();
+        if (slots_[slot].empty()) {
+            slots_[slot].swap(taken);
         }
     }
 

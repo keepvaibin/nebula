@@ -3058,17 +3058,16 @@ void RendererVk::parallel_record_end() {
     }
     // Else the pass the walk had open ran its draws before; the chunks run in passes of their own (secondary buffers only).
     end_scene_pass("parallel recording");
-    std::vector<VkCommandBuffer> run;
     for (std::size_t first = 0; first < record_aux_.size();) {
         const unsigned aux = effective_draw_aux(record_aux_[first]);
-        run.clear();
+        record_run_.clear();
         std::size_t next = first;
         while (next < record_aux_.size() && effective_draw_aux(record_aux_[next]) == aux) {
-            run.push_back(list[record_base_ + next].commands);
+            record_run_.push_back(list[record_base_ + next].commands);
             ++next;
         }
         begin_scene_pass_with(aux, nullptr, false, "parallel recording", 0u, true);
-        vkCmdExecuteCommands(commands_, static_cast<std::uint32_t>(run.size()), run.data());
+        vkCmdExecuteCommands(commands_, static_cast<std::uint32_t>(record_run_.size()), record_run_.data());
         end_scene_pass("parallel recording");
         first = next;
     }

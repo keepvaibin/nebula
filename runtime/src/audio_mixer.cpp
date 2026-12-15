@@ -136,9 +136,7 @@ AudioMixer::AudioMixer(std::uint32_t rate)
     fold_right_.reset(subframe);
     panner_send_left_.reset(subframe);
     panner_send_right_.reset(subframe / 2u);
-    frame_.reserve(subframe * 2u * 16u);
-    frame_surround_.reserve(subframe * 3u * 16u);
-    frame_lfe_.reserve(subframe * 16u);
+    reserve_frames(subframe);
     size_fir_scratch();
     for (std::size_t k = 0; k < FeedbackDelayNetwork::kLines; ++k) {
         vbap_gains(SpeakerSet::Surround51, kNetworkAzimuths[k], network_gains_[k].data());
@@ -207,6 +205,7 @@ void AudioMixer::set_rate(std::uint32_t rate) {
     fold_right_.reset(subframe);
     panner_send_left_.reset(subframe);
     panner_send_right_.reset(subframe / 2u);
+    reserve_frames(subframe);
     subframe_counter_ = 0u;
     frame_.clear();
     frame_surround_.clear();
@@ -364,9 +363,23 @@ void AudioMixer::mix(float gain, std::uint32_t used) {
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
 }
 
+// Room for a frame of 16 subframes in each buffer end_frame swaps, so no game frame allocates.
+void AudioMixer::reserve_frames(std::size_t subframe) {
+    constexpr std::size_t kFrameSubframes = 16u;
+    for (std::vector<float>* pair : {&frame_, &frame_out_}) {
+        pair->reserve(subframe * 2u * kFrameSubframes);
+    }
+    for (std::vector<float>* surround : {&frame_surround_, &surround_out_}) {
+        surround->reserve(subframe * 3u * kFrameSubframes);
+    }
+    for (std::vector<float>* lfe : {&frame_lfe_, &lfe_out_}) {
+        lfe->reserve(subframe * kFrameSubframes);
+    }
+}
+
 std::span<const float> AudioMixer::end_frame() {
     ++stats_.frames;
-    static thread_local std::vector<float> out;
+    std::vector<float>& out = frame_out_;
     out.swap(frame_);
     frame_.clear();
     surround_out_.swap(frame_surround_);
