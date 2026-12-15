@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the GPU's time by pass (gpu_pass_times.h, P-022), the one copy every renderer uses: the billing of each
-// interval between two timestamps, the settings page's running averages and their clearing, the logs' window, and the
-// benchmark's hook.
+// interval between two timestamps, of spans that overlap (gpu_pass_times_spans.h, Metal's command buffers and encoders),
+// the settings page's running averages and their clearing, the logs' window, the benchmark's hook, and the frame
+// table's buckets for the tracer's passes.
 #include "galaxy/render/gpu_pass_times.h"
+#include "gpu_pass_times_spans.h"
 
 #include "galaxy/benchmark.h"
 #include "galaxy/render_api.h"
@@ -13,6 +15,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace galaxy::render;
 
@@ -68,6 +71,71 @@ void test_timestamp_wrap() {
     const GpuPassMs ms = gpu_pass_ms(ticks, marks, 2u, 1.0, 36u);
     check(near(ms[static_cast<std::size_t>(GpuPass::Scene)], 10.0) && near(ms[static_cast<std::size_t>(GpuPass::Present)], 10.0),
           "the passes of a frame across the counter's wrap keep their time");
+}
+
+double sum_of(const std::vector<double>& values) {
+    double sum = 0.0;
+    for (const double v : values) sum += v;
+    return sum;
+}
+
+void test_overlapping_spans() {
+    // A traced frame on Metal as Apple M6 timed it: the scene's buffer (the tracer inside) from 0 to 145 ms; the post
+    // buffers the GPU took up at 5 ms while they waited on it, each ending after it; the present's last.
+    const std::vector<TimedSpan> frame = {{0.0, 145.0}, {5.0, 145.4}, {5.1, 145.9}, {5.2, 146.3}, {5.3, 146.5}, {5.4, 147.0}};
+    double raw = 0.0;
+    for (const TimedSpan& span : frame) raw += span.end - span.begin;
+    check(raw > 5.0 * 145.0, "the spans as given add up to five frames (the fault this billing removes)");
+    const std::vector<double> billed = exclusive_spans(frame);
+    check(billed.size() == frame.size(), "a time for each span, in their order");
+    check(sum_of(billed) <= 147.0 + 1e-9, "the billed spans add up to at most the first begin to the last end");
+    check(near(sum_of(billed), 147.0), "and to their union: no time is lost");
+    check(near(billed[0], 145.0), "the time two spans share goes to the one given first (the work still running)");
+    check(near(billed[1], 0.4) && near(billed[2], 0.5) && near(billed[3], 0.4) && near(billed[4], 0.2) && near(billed[5], 0.5),
+          "a span that started while earlier work ran is billed only what it ran alone");
+    for (std::size_t i = 0; i < frame.size(); ++i) {
+        check(billed[i] >= 0.0 && billed[i] <= frame[i].end - frame[i].begin + 1e-9, "no span is billed more than its own length");
+    }
+
+    // Spans apart are billed whole; one wholly inside an earlier one nothing; one that began before the earlier one
+    // (a buffer submitted first but started later) keeps its leading part.
+    const std::vector<double> apart = exclusive_spans(std::vector<TimedSpan>{{0.0, 2.0}, {3.0, 4.5}});
+    check(near(apart[0], 2.0) && near(apart[1], 1.5), "spans that do not meet are each billed whole");
+    const std::vector<double> nested = exclusive_spans(std::vector<TimedSpan>{{0.0, 10.0}, {2.0, 3.0}});
+    check(near(nested[0], 10.0) && near(nested[1], 0.0), "a later span inside an earlier one is billed nothing");
+    const std::vector<double> leading = exclusive_spans(std::vector<TimedSpan>{{4.0, 10.0}, {1.0, 6.0}});
+    check(near(leading[0], 6.0) && near(leading[1], 3.0), "a later span's time before the earlier one began is its own");
+    const std::vector<double> swapped = exclusive_spans(std::vector<TimedSpan>{{1.0, 6.0}, {4.0, 10.0}});
+    check(near(swapped[0], 5.0) && near(swapped[1], 4.0), "the order given decides who is billed the shared time");
+
+    // A span that ends before it begins, or is not finite, has no time and takes none from the others.
+    const double nan = std::nan("");
+    const std::vector<double> bad = exclusive_spans(std::vector<TimedSpan>{{5.0, 1.0}, {nan, 3.0}, {0.0, 2.0}, {1.0, 1.0}});
+    check(bad[0] == 0.0 && bad[1] == 0.0 && near(bad[2], 2.0) && bad[3] == 0.0, "a span that is not whole is left out");
+    check(exclusive_spans(std::vector<TimedSpan>{}).empty(), "no spans, no times");
+
+    // The page's passes from such a frame, billed as RendererMtl::read_timed bills them: their sum is never over the
+    // frame's GPU time (end - start).
+    const GpuPass passes[] = {GpuPass::Scene, GpuPass::Bloom, GpuPass::Camera, GpuPass::FramePass, GpuPass::DisplayCopy, GpuPass::Present};
+    GpuPassMs ms{};
+    for (std::size_t i = 0; i < billed.size(); ++i) ms[static_cast<std::size_t>(passes[i])] += billed[i];
+    double pass_sum = 0.0;
+    for (const double v : ms) pass_sum += v;
+    check(pass_sum <= 147.0 + 1e-9 && near(ms[static_cast<std::size_t>(GpuPass::Present)], 0.5),
+          "the passes add up to at most the frame's GPU time");
+}
+
+void test_tracer_buckets() {
+    // Every pass the tracer times has a bucket (core/rt_walk.h kRtNodes): the variance passes of the lamps' and the
+    // bounce light's filters were missing, and every traced frame's table was refused for them.
+    const char* const tracer[] = {"lights-variance", "indirect-variance", "lights-time", "indirect-time", "clear", "transmit",
+                                  "sun-clear", "surface-clear", "primary-vis-clear", "clear-time"};
+    for (const char* name : tracer) {
+        check(frame_bucket(name) != FrameBucket::Count, name);
+    }
+    check(frame_bucket("lights-variance") == FrameBucket::Denoise && frame_bucket("indirect-variance") == FrameBucket::Denoise,
+          "a filter's variance is the denoiser's");
+    check(frame_bucket("no-such-pass") == FrameBucket::Count, "a name no table lists has no bucket");
 }
 
 void test_names() {
@@ -175,6 +243,8 @@ void test_frame_time() {
 int main() {
     test_billing();
     test_timestamp_wrap();
+    test_overlapping_spans();
+    test_tracer_buckets();
     test_names();
     test_averages();
     test_window();
