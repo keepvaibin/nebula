@@ -53,7 +53,7 @@ namespace FileSelectInfoSub {
     class SlideState : public NerveExecutor {
     public:
         /// @brief Creates a new `SlideState`.
-        /// @param pHost TODO.
+        /// @param pHost The file select info this state slides.
         SlideState(FileSelectInfo* pHost);
 
         void exeNormalPos();
@@ -68,7 +68,7 @@ namespace FileSelectInfoSub {
     class CharaState : public NerveExecutor {
     public:
         /// @brief Creates a new `CharaState`.
-        /// @param pHost TODO.
+        /// @param pHost The file select info whose character this state switches.
         CharaState(FileSelectInfo* pHost);
 
         void exeMario();

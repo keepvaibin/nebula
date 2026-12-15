@@ -1,6 +1,5 @@
 #pragma once
 
-
 class LayoutActor;
 namespace Ui {
     class TexMap;
@@ -12,10 +11,8 @@ namespace Ui {
 namespace NebulaIcons {
     // Once the system fonts are made (the picture font among them): the font's sheets, widths and code map of ours.
     void init();
-    // Each frame: the icons again when the host's choice changed, and a little more of their larger paintings.
+    // Each frame: the icons again when the host's choice changed.
     void update();
-    // A glyph sheet is being drawn from (CharWriter): ours are painted larger from the first time.
-    void noteDrawn(const void* pSheet);
     // `pActor` (an IconAButton) drawn with the A button over people and signs as the icons have it: ours in place of
     // its own two pictures while it draws, its own after.
     void drawWithIcons(const LayoutActor* pActor);

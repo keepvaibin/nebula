@@ -30,10 +30,6 @@ namespace FloatUtil {
         return NebulaSqrt(val);
     }
 
-    inline f32 sqrtInline(f32 val) {
-        return NebulaSqrt(val);
-    }
-
     inline f32 asin(f32 val) {
         if (val >= 1.0f) {
             return 1.5707964f;
@@ -113,10 +109,6 @@ namespace Angle {
         return NebulaCos(angle);
     }
 
-    inline f32 cosLap(f32 angle) {
-        return NebulaCos(angle * 6.2831855f);
-    }
-
     inline f32 sinDegree(f32 angle) {
         return NebulaSin(angle * 0.017453292f);
     }
@@ -133,10 +125,6 @@ namespace Angle {
         return NebulaAtan2(x, y);
     }
 
-    inline f32 acosDegree(f32 x) {
-        return NebulaAcos(x) * cRadianToDegree;
-    }
-
     // Through the C library's sin and cos.
     inline f32 libSin(f32 angle) {
         return sin(angle);
@@ -146,20 +134,6 @@ namespace Angle {
         return cos(angle);
     }
 }  // namespace Angle
-
-inline void eulerToQuat(s16 x, s16 y, s16 z, Quaternion* quat) {
-    f32 cosX, cosY, cosZ, sinX, sinY, sinZ;
-    Angle::sinCosShort(x / 2, &sinX, &cosX);
-    Angle::sinCosShort(y / 2, &sinY, &cosY);
-    Angle::sinCosShort(z / 2, &sinZ, &cosZ);
-
-    f32 cyz = cosY * cosZ;
-    f32 syz = sinY * sinZ;
-    quat->w = cosX * (cyz) + sinX * (syz);
-    quat->x = sinX * (cyz)-cosX * (syz);
-    quat->y = cosZ * (cosX * sinY) + sinZ * (sinX * cosY);
-    quat->z = sinZ * (cosX * cosY) - cosZ * (sinX * sinY);
-}
 
 inline void eulerRadiansToQuat(f32 x, f32 y, f32 z, Quaternion* quat) {
     f32 sine[3], cosine[3];
@@ -199,33 +173,6 @@ inline T fastSqrt(T value) {
     return NebulaSqrt(value);
 }
 
-inline void copyFloats3(void* dest, const void* src) {
-    memcpy(dest, src, 3 * sizeof(f32));
-}
-
-inline void copyFloats6(void* dest, const void* src) {
-    memcpy(dest, src, 6 * sizeof(f32));
-}
-
-inline void copyFloats12(void* pDest, const void* pSrc) {
-    memcpy(pDest, pSrc, 12 * sizeof(f32));
-}
-
-inline void copyFloats16(void* pDest, const void* pSrc) {
-    memcpy(pDest, pSrc, 16 * sizeof(f32));
-}
-
-template < typename T >
-inline T maxOf(T a, T b) {
-    T ret;
-    if (a > b) {
-        ret = a;
-    } else {
-        ret = b;
-    }
-    return ret;
-}
-
 // The game's random numbers: the same sequence as long as the same calls happen.
 class FastRandom {
 public:
@@ -258,14 +205,6 @@ inline void negateInternal(const f32* rSrc, f32* rDest) {
     rDest[0] = -rSrc[0];
     rDest[1] = -rSrc[1];
     rDest[2] = -rSrc[2];
-}
-
-// x and y are vec1 - vec2, z is vec2 - vec1: callers depend on this sign.
-inline static void subInternal(const f32* vec1, const f32* vec2, f32* dst) {
-    const f32 z = vec2[2] - vec1[2];
-    dst[0] = vec1[0] - vec2[0];
-    dst[1] = vec1[1] - vec2[1];
-    dst[2] = z;
 }
 
 inline void mulInternal(const f32* vec1, const f32* vec2, f32* dst) {
@@ -327,10 +266,6 @@ public:
         if (y <= max.y) {
             y = max.y;
         }
-    }
-
-    inline bool isAbove(const Vec2< T >& other) const {
-        return (x >= other.x) && (y >= other.y) ? true : false;
     }
 
     inline bool isZero() const {
@@ -1315,32 +1250,6 @@ public:
         return NebulaQuatDotProduct(this, this);
     }
 
-    void makeMtx(MtxPtr pMtx) const {
-        f32 yy = 2.0f * y * y;
-        f32 zz = 2.0f * z * z;
-        f32 xx = 2.0f * x * x;
-
-        f32 xy = 2.0f * x * y;
-        f32 xz = 2.0f * x * z;
-        f32 yz = 2.0f * y * z;
-
-        f32 wx = 2.0f * w * x;
-        f32 wy = 2.0f * w * y;
-        f32 wz = 2.0f * w * z;
-
-        pMtx[0][0] = 1.0f - yy - zz;
-        pMtx[0][1] = xy - wz;
-        pMtx[0][2] = xz + wy;
-
-        pMtx[1][0] = xy + wz;
-        pMtx[1][1] = 1.0f - xx - zz;
-        pMtx[1][2] = yz - wx;
-
-        pMtx[2][0] = xz - wy;
-        pMtx[2][1] = yz + wx;
-        pMtx[2][2] = 1.0f - xx - yy;
-    }
-
     /* Operators */
     Quat4f& operator=(const Quat4f& rSrc) {
         x = rSrc.x;
@@ -1649,14 +1558,6 @@ struct Mtx34f {
         mMtx[2][2] *= scalar;
     }
 
-    inline Mtx* toMtx() {
-        return (Mtx*)mMtx;
-    }
-
-    inline const Mtx* toCMtx() const {
-        return (const Mtx*)mMtx;
-    }
-
     inline MtxPtr toMtxPtr() {
         return (MtxPtr)mMtx;
     }
@@ -1883,12 +1784,6 @@ struct Rot3f : public Mtx34f {
         mMtx[2][0] = rSrcZ.x;
         mMtx[2][1] = rSrcZ.y;
         mMtx[2][2] = rSrcZ.z;
-    }
-
-    void getEulerDegree(Vec3f& rDest) const {
-        Vec3f rot;
-        getEulerXYZ(rot);
-        rDest.set< f32 >(rot.x * (180.0f / PI), rot.y * (180.0f / PI), rot.z * (180.0f / PI));
     }
 
     void getEuler(Vec3f& rDest) const {
@@ -2291,12 +2186,6 @@ struct Pos3f : public Rot3f {
         makeQuat(q);
     }
 
-    void makeRotateRate(const Vec3f& rFrom, const Vec3f& rTo, f32 ratio) {
-        Quat4f q;
-        q.setRotate(rFrom, rTo, ratio);
-        makeQuat(q);
-    }
-
     void makeQuat(const Quat4f& rSrcQuat) {
         zeroTrans();
         Rot3f::setQuat(rSrcQuat);
@@ -2358,11 +2247,6 @@ struct Pos3f : public Rot3f {
 
     void setQT(const Quat4f& rSrcQuat, const Vec3f& rSrcTrans) {
         Rot3f::setQuat(rSrcQuat);
-        setTrans(rSrcTrans);
-    }
-
-    void setRTDegree(const Vec3f& rRot, const Vec3f& rSrcTrans) {
-        Rot3f::setRotate(rRot);
         setTrans(rSrcTrans);
     }
 
@@ -2461,14 +2345,6 @@ struct Mtx44f {
         return (Mtx44Ptr)mMtx;
     }
 
-    inline const Mtx44* toCMtx44() const {
-        return (const Mtx44*)mMtx;
-    }
-
-    inline Mtx44Ptr toMtx44Ptr() {
-        return (Mtx44Ptr)mMtx;
-    }
-
     operator ArrType*() {
         return mMtx;
     }
@@ -2559,14 +2435,6 @@ struct Proj3f : public Mtx44f {
 
     Proj3f(const Proj3f& rSrc) {
         __builtin_memcpy((void*)this, rSrc, sizeof(Mtx44));
-    }
-
-    f32 getFocalLength(f32 fov) {
-        return 1.0f / (f32)::tan(((2.0f * FloatUtil::PI()) * fov) / (360.0f * 2.0f));
-    }
-
-    f32 getPower(f32 fov) {
-        return ::tan(((2.0f * FloatUtil::PI()) * fov) / (360.0f * 2.0f));
     }
 
     void makePerspective(f32 fov, f32 aspect, f32 near, f32 far) {
