@@ -43,10 +43,11 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
         us, eu, jp = store(folder / "us.pak", "RMGE01"), store(folder / "eu.pak", "RMGP01"), store(folder / "jp.pak", "RMGJ01")
-        odd = store(folder / "odd.pak", "RMGK01")
+        kr = store(folder / "kr.pak", "RMGK01")
+        odd = store(folder / "odd.pak", "RMGX01")    # no release has it
         (folder / "short.pak").write_bytes(b"NBSTORE\0")
-        check(luma_test.pak_disc(us) == "RMGE01" and luma_test.pak_disc(eu) == "RMGP01" and luma_test.pak_disc(jp) == "RMGJ01",
-              "the disc at byte 48")
+        check(luma_test.pak_disc(us) == "RMGE01" and luma_test.pak_disc(eu) == "RMGP01" and luma_test.pak_disc(jp) == "RMGJ01"
+              and luma_test.pak_disc(kr) == "RMGK01", "the disc at byte 48")
         check(luma_test.pak_disc(odd) is None and luma_test.pak_disc(folder / "short.pak") is None, "no known disc: None")
 
         def args(*pak_for):

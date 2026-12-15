@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""menu_walk_test.py: the mod UI tests' steps walked on the settings menu itself, with no game.
+"""menu_walk_mods.py: the mod UI tests' steps walked on the settings menu itself, with no game.
 
-python -X utf8 -I tools/test_driver/tests/menu_walk_test.py --walk <menu_walk> --extension <nebula_test_extension>
+python -X utf8 -I tools/test_driver/tests/menu_walk_mods.py --walk <menu_walk> --extension <nebula_test_extension>
     --mod-library <a mod's library> [--importer <nebula_import>] [--tests <tests/mods>] [--work <folder>] [--only <text>]
 
 Each test under tests/mods that opens the MODS page or answers it (by menu steps, luma_test.py read_menu_step, or keys) is

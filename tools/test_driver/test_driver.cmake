@@ -41,7 +41,7 @@ if(NOT APPLE AND NOT ANDROID)
     if(MSVC)
         target_compile_options(galaxy_menu_walk PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
     endif()
-    add_test(NAME galaxy_menu_walk_tests COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/tests/menu_walk_test.py"
+    add_test(NAME galaxy_menu_walk_tests COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/tests/menu_walk_mods.py"
         --walk "$<TARGET_FILE:galaxy_menu_walk>" --extension "$<TARGET_FILE:nebula_test_extension>"
         --mod-library "$<TARGET_FILE:galaxy_menu_walk_mod>" --work "${CMAKE_CURRENT_BINARY_DIR}/test-work/menu-walk")
 endif()
