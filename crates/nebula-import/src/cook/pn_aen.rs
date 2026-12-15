@@ -9,12 +9,20 @@
 //!  - **Per-edge decisions (I-5).** An edge is decided once, from its own data in canonical order (lower place first),
 //!    and every face holding it reads that decision:
 //!     - smooth (two faces whose corner normals agree within 2° at both ends; faces within 62°; both ends' averaged
-//!       normals within 35° of both faces): a PN cubic from the averaged (AEN) normals;
+//!       normals within 35° of both faces): a PN cubic from the averaged (AEN) normals, each end leaning only as far as
+//!       the surface there turns (below);
 //!     - a feature (an open boundary, split normals, three or more faces): along its crease curve where each end sits on
 //!       a gentle, evenly sampled crease backed by a curved surface (today's crease tests: turn 0.5° to 62°, lengths
 //!       within 2.5×, a smoothed normal of the surface in the crease's plane within 10° of the circle's), the end straight
 //!       otherwise (a corner or a dart end);
 //!     - straight where any face holding it cannot be refined (no normals, a tangent frame, a matrix the model lacks).
+//!  - **A lean needs a surface that turns.** A normal averaged equally over a plank's long flat top and the narrow border
+//!    that rounds its end leans by half their turn, and a cubic across the whole length of the plank takes that for the
+//!    curve of one large arc: the plank arches. So an end's lean toward the edge is measured against the lean of its
+//!    faces' own normal weighted by their areas, which a round surface's even faces give as well and a plank's border
+//!    does not. Faces whose lengths are within 2.5× of each other (the crease's own limit) keep the whole lean, past 4×
+//!    none is left, and between the two it goes evenly. An end on a crease has faces on one side alone, so the lean its
+//!    far end kept speaks for it too.
 //!  - **Levels.** An edge's bow is the cubic's largest distance from its chord over 16 points; its level the least L with
 //!    bow / 4^L ≤ τ, capped at L_max = 5 (32 segments). An edge whose bow is within τ is straight.
 //!  - **Fold guard.** A refined face whose patch normal turns more than 60° from its shading normal anywhere it is
@@ -39,6 +47,10 @@ pub const MOST_LEVELS: u32 = 5;
 pub const BOW_SAMPLES: u32 = 16;
 /// N_s · N_g at or below this folds.
 pub const FOLD_DOT: f64 = 0.5;
+/// The area-weighted lean over the normal's own, for faces 2.5 and 4 times as long as their neighbours (each 2 / (1 + r)):
+/// from the first up a lean is kept whole, from the second down none of it.
+pub const LEAN_WHOLE: f64 = 2.0 / 3.5;
+pub const LEAN_NONE: f64 = 2.0 / 5.0;
 
 type D3 = [f64; 3];
 /// A 3x4 row-major affine matrix (the game's Mtx).
@@ -449,6 +461,8 @@ pub struct RefineStats {
     pub folded_faces: u64,
     pub demoted_edges: u64,
     pub most_bow: f64,
+    /// Smooth edges whose ends' normals lean further than the surface there turns (a plank's rounded end).
+    pub leans_cut: u64,
     pub capped_edges: u64,
     /// CS-01: edges whose faces' emitted segments disagree (a crack or T-junction).
     pub cs01: u64,
@@ -499,11 +513,13 @@ pub struct Options {
     pub weld: Weld,
     pub tolerance: Tolerance,
     pub fold_guard: bool,
+    /// Off (a planted fault): every smooth edge takes its normals' whole lean, and a plank with rounded ends arches.
+    pub lean_needs_turn: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { weld: Weld::BindSpace, tolerance: Tolerance::Model, fold_guard: true }
+        Options { weld: Weld::BindSpace, tolerance: Tolerance::Model, fold_guard: true, lean_needs_turn: true }
     }
 }
 
@@ -544,6 +560,8 @@ struct Edge {
     bow: f64,
     /// AEN normals at a and b (smooth edges).
     aen: Option<(D3, D3)>,
+    /// The share of each end's lean its surface bears out (1: all of it).
+    lean: [f64; 2],
     crease: bool,
     tau: f64,
 }
@@ -578,6 +596,11 @@ fn bow_of(p0: D3, p1: D3, p2: D3, p3: D3) -> f64 {
         most = most.max(length(sub(r, mul(dir, along))));
     }
     most
+}
+
+/// The share of a lean (a sine toward the chord) that `turns`, the lean its faces' areas give, bears out.
+fn lean_share(lean: f64, turns: f64) -> f64 {
+    if lean == 0.0 { 1.0 } else { ((turns / lean - LEAN_NONE) / (LEAN_WHOLE - LEAN_NONE)).clamp(0.0, 1.0) }
 }
 
 fn level_of(bow: f64, tau: f64) -> u32 {
@@ -838,7 +861,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
             let next = edges.len() as u32;
             let e = *edge_of.entry(key).or_insert(next);
             if e == next {
-                edges.push(Edge { a: key.0, b: key.1, faces: Vec::new(), class: EdgeClass::Locked, curve: Curve::Straight, level: 0, bow: 0.0, aen: None, crease: false, tau: f.tau });
+                edges.push(Edge { a: key.0, b: key.1, faces: Vec::new(), class: EdgeClass::Locked, curve: Curve::Straight, level: 0, bow: 0.0, aen: None, lean: [1.0; 2], crease: false, tau: f.tau });
             }
             edges[e as usize].faces.push((fi as u32, k as u8));
         }
@@ -976,6 +999,29 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
         let toward = |p: D3| if dot(t, sub(p, pq)) >= 0.0 { t } else { mul(t, -1.0) };
         crease_tangent[q] = Some([(n0, toward(pa)), (n1, toward(pb))]);
     }
+    // How much of each smooth edge's lean its surface bears out.
+    if options.lean_needs_turn {
+        for e in edges.iter_mut().filter(|e| e.class == EdgeClass::Smooth) {
+            let (na, nb) = e.aen.unwrap();
+            let chord = normalized(sub(place_pos[e.b as usize], place_pos[e.a as usize]));
+            let ends = [(e.a, na, mul(chord, -1.0)), (e.b, nb, chord)];  // each end's way out of the edge
+            let lean = ends.map(|(_, n, out)| dot(n, out));
+            let turns = ends.map(|(q, n, out)| {
+                let mut sum = [0.0; 3];
+                for f in faces_at[q as usize].iter().map(|&fi| &faces[fi as usize]) {
+                    if dot(normal_at(f, q), n) >= agree {
+                        sum = add(sum, mul(f.facet, length(cross(sub(f.pos[1], f.pos[0]), sub(f.pos[2], f.pos[0])))));
+                    }
+                }
+                dot(normalized(sum), out)
+            });
+            let own = [0, 1].map(|k| lean_share(lean[k], turns[k]));
+            e.lean = [0, 1].map(|k| {
+                let on_crease = !feature_ends[ends[k].0 as usize].is_empty();
+                if on_crease { own[k].max(lean_share(lean[k], lean[1 - k] * own[1 - k])) } else { own[k] }
+            });
+        }
+    }
     // Each edge's curve, bow and level.
     for e in edges.iter_mut() {
         let (pa, pb) = (place_pos[e.a as usize], place_pos[e.b as usize]);
@@ -984,8 +1030,8 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
         let control = match e.class {
             EdgeClass::Smooth => {
                 let (na, nb) = e.aen.unwrap();
-                let wab = dot(chord, na);
-                let wba = dot(mul(chord, -1.0), nb);
+                let wab = dot(chord, na) * e.lean[0];
+                let wba = dot(mul(chord, -1.0), nb) * e.lean[1];
                 Some((mul(sub(add(mul(pa, 2.0), pb), mul(na, wab)), 1.0 / 3.0), mul(sub(add(mul(pb, 2.0), pa), mul(nb, wba)), 1.0 / 3.0)))
             }
             EdgeClass::Boundary | EdgeClass::Feature | EdgeClass::NonManifold => {
@@ -1118,6 +1164,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
     let mut by_class: HashMap<EdgeClass, u64> = HashMap::new();
     for e in &edges {
         *by_class.entry(e.class).or_insert(0) += 1;
+        out.stats.leans_cut += u64::from(e.lean != [1.0; 2]);
         if e.level > 0 {
             if e.crease {
                 out.stats.bent_crease += 1;
@@ -1997,6 +2044,59 @@ mod tests {
         }
         ir.shapes.push(ShapeIr { groups, ..ShapeIr::default() });
         ir
+    }
+
+    /// A plank 800 long and 100 wide, its top flat, a border 12 wide at 30 degrees round it and sides under that; each
+    /// corner's normal is its facets' plain mean, as a model's author has it.
+    fn plank() -> ModelIr {
+        let ring = |x: f32, y: f32, z: f32| [[-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]];
+        let positions: Vec<[f32; 3]> = [ring(400.0, 50.0, 0.0), ring(412.0, 62.0, -7.0), ring(412.0, 62.0, -40.0)].concat();
+        let mut quads = vec![[0u32, 1, 2, 3]];
+        for low in [0u32, 4] {
+            quads.extend((0..4).map(|k| [low + k, low + 4 + k, low + 4 + (k + 1) % 4, low + (k + 1) % 4]));
+        }
+        let at = |i: u32| widen(positions[i as usize]);
+        let mut normals = vec![[0.0; 3]; positions.len()];
+        for q in &quads {
+            let n = normalized(cross(sub(at(q[1]), at(q[0])), sub(at(q[3]), at(q[0]))));
+            q.iter().for_each(|&i| normals[i as usize] = add(normals[i as usize], n));
+        }
+        let mut ir = ModelIr::default();
+        ir.arrays.normals = normals.into_iter().map(|n| narrow(normalized(n))).collect();
+        let mut g = GroupIr { attributes: ATTR_NORMAL, ..GroupIr::default() };
+        for i in quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]) {
+            g.indices.push(g.corners.len() as u32);
+            g.corners.push(Corner { position: i, normal: i, ..Corner::default() });
+        }
+        ir.arrays.positions = positions;
+        ir.shapes.push(ShapeIr { groups: vec![g], ..ShapeIr::default() });
+        ir
+    }
+
+    /// Good Egg's rail: a plank whose ends are rounded by a narrow border stays flat. Its top corners' normals lean
+    /// outward, and the planted whole lean arches it. A round surface's evenly sized faces bear their normals out: the
+    /// sphere is refined the same with the rule and without it.
+    #[test]
+    fn a_plank_with_rounded_ends_stays_flat_and_a_sphere_stays_round() {
+        let top = |r: &ModelRefine| r.shapes[0].iter().flat_map(|s| &s.added).map(|a| a.position[2]).fold(f32::MIN, f32::max);
+        let ir = plank();
+        let r = refine_model(&ir).unwrap();
+        assert!(top(&r) <= 0.0, "the plank's top rises by {}", top(&r));
+        assert!(r.stats.leans_cut > 0 && watertight_violations(&ir, &r) == (0, 0), "{:?}", r.stats);
+        let whole = Options { lean_needs_turn: false, ..Options::default() };
+        let planted = refine_model_with(&ir, whole).unwrap();
+        assert!(top(&planted) > 20.0, "the whole lean must arch it: {}", top(&planted));
+        for steps in 0..4 {
+            let sphere = two_group_sphere(1000.0, steps, 0.93);
+            let (r, all) = (refine_model(&sphere).unwrap(), refine_model_with(&sphere, whole).unwrap());
+            assert!(r.stats.leans_cut == 0 && r.stats == all.stats, "{steps}: {:?}\n{:?}", r.stats, all.stats);
+        }
+        for (r, l) in [(1.0, 1.0), (2.4, 1.0), (4.1, 0.0)] {
+            assert_eq!(lean_share(0.3, 0.3 * 2.0 / (1.0 + r)), l, "faces {r} times as long");
+        }
+        assert!(lean_share(0.3, -0.3) == 0.0 && lean_share(0.0, 0.2) == 1.0);
+        let half = lean_share(0.3, 0.3 * (LEAN_WHOLE + LEAN_NONE) / 2.0);
+        assert!((half - 0.5).abs() < 1e-9, "{half}");
     }
 
     /// G-05: one tolerance a model keeps a sphere whose small cap is its own group watertight; the planted per-group
