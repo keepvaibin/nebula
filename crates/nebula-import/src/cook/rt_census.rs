@@ -381,9 +381,11 @@ pub const TINTED_PANES: [(&str, &str, f32); 12] = [
     ("trialbubblesplanet", "lambert4_v", 0.15),
     ("marbleplanet", "BackInsideMat", 0.15),
 ];
-/// Insect wings (m17 audit): a thin clear membrane, chitin's index, 0.35 of its painted veins kept (a clear shell's
-/// most, clear_tint_most), no body, thickness 0.
-pub const INSECT_WING: Recipe = Recipe { class: "glass", roughness: Some(0.05), ior: Some(1.56), tint_keep: Some(0.35), body: Some(0.0) };
+/// Insect wings: a soft translucent membrane, the game's own blended draw (its painted veins at the art's alpha), 0.4
+/// rough, INSECT_WING_THROUGH of the sun through it; no index, no thickness, no tint: never the clear layer's glass,
+/// whose refraction and crisp Fresnel rim drew them as bubbles (w5 P0, owner item 9).
+pub const INSECT_WING: Recipe = Recipe { class: "translucent", roughness: Some(0.4), ior: None, tint_keep: None, body: None };
+pub const INSECT_WING_THROUGH: f32 = 0.5;
 pub const INSECT_WINGS: [(&str, &str); 4] =
     [("beemariowing", "WingMat"), ("honeyqueenwing", "lambert2_v_x*"), ("bossstinkbugwing", "Wing_v*"), ("bossstinkbugwing", "lambert2_v_x*")];
 /// The census families every pair of which a row reviews (m17: zero unreviewed glass or water): the review's

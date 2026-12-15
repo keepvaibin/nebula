@@ -60,7 +60,7 @@ feather	fur	0.05 0.85			1.55	0.6			0.08 0.08 0.08 0.4	thin	0.25 0.25 0.25	0.8			
 chitin	shell	0.03 0.60			1.56	0.35		0.6 0.15 1.5		opaque								beetles, crabs, shells, scales
 bone	shell	0.20 0.85			1.55	0.55				opaque				0.4 0.35 0.3				bones, teeth, horns, claws, eggs
 eye	eye	0.02 0.90			1.376	0.3		1.0 0.02 1.376		opaque								an eyeball under its clear cornea
-membrane	membrane	0.05 0.90			1.56	0.25				thin	0.85 0.87 0.83	0.1				320		insect wings: a clear film that bends nothing, with veins
+membrane	membrane	0.05 0.90			1.56	0.45				thin	0.85 0.87 0.83	0.6						insect wings: a soft translucent sheet that bends nothing, with veins: the light through it spread (0.6) and its sheen broad (0.45 rough), no thin-film colours. As a clear film (spread 0.1, 0.25 rough, a 320 nm film) Bee Mario's and the Queen Bee's wings read as soap bubbles (w5 P0)
 wing-scales	membrane	0.05 0.85			1.56	0.35				thin	0.35 0.35 0.35	0.8				250		butterfly wings: coloured scales on a film
 ghost	ghost	0.60 0.90			1.33	0.5				medium	0.75 0.78 0.85		60	25 25 28	0.2		0 6	Boos and spirits: one soft scattering body with its own faint light
 fruit-skin	food	0.04 0.75			1.45	0.4		0.6 0.15 1.45		opaque				0.5 0.3 0.2				apples, melons, coconuts: wax over flesh
