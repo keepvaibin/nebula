@@ -231,7 +231,13 @@ typedef struct LumaNetLocalService {
        9th request or a 17th socket, a body above LUMA_NET_SEND_QUEUED_MOST: LUMA_E_LIMIT, reported. The service sends
        Host, Content-Length (with a body),
        Accept-Encoding: gzip (without LUMA_NET_HTTP_RAW), Connection: close and User-Agent: Nebula/<version> <mod
-       id> unless the mod names one. */
+       id> unless the mod names one. A redirect is followed up to LUMA_NET_REDIRECTS_MOST times, to a host the service
+       may reach and never from https to http (ERROR with LUMA_E_DENIED). After a 303, and after a 301 or 302 to a POST,
+       the next request is a GET with no body (a HEAD stays a HEAD). To another scheme, host or port, only these of the
+       mod's headers go with it: Accept, Accept-Charset, Accept-Language, Cache-Control, Content-Encoding,
+       Content-Language, Content-Type, If-Match, If-Modified-Since, If-None-Match, If-Range, If-Unmodified-Since,
+       Pragma, Range and User-Agent, so a key or a cookie never reaches a place it was not meant for; to send one there,
+       the mod sets LUMA_NET_HTTP_NO_REDIRECT and makes the second request itself. */
     /* events: HEADERS(socket, value, data), DATA(socket, data), DONE(socket, value), ERROR(socket, status, value) */
     int32_t (*http)(const LumaMod* mod, const LumaNetHttpRequest* request, LumaEventFn fn, void* user, LumaHandle* out);
     /* 1.4. A WebSocket client to `url` ("ws://" or "wss://", then as http's url; the host as tcp_connect's), asking

@@ -298,7 +298,7 @@ Setup's game importer, `nebula-import.exe` (`crates/nebula-import`), reads disc 
 `nod` crate 1.4.4 by Luke Street (<https://github.com/encounter/nod>, MIT OR Apache-2.0). `nod`
 contains the Wii common keys needed to read a Wii disc partition.
 
-`nebula-import.exe` links 67 crates (`Cargo.lock`) under MIT, Apache-2.0, BSD-2-Clause,
+`nebula-import.exe` links 68 crates (`Cargo.lock`) under MIT, Apache-2.0, BSD-2-Clause,
 BSD-3-Clause, Zlib or 0BSD terms, and the C libraries zstd (BSD-3-Clause), liblzma (0BSD) and
 bzip2 (bzip2 license). Their license texts are in
 [docs/licenses/rust-dependencies.txt](docs/licenses/rust-dependencies.txt). The `nod` crate ships
@@ -339,7 +339,7 @@ game activity. Copyright (C) 1997-2026 Sam Lantinga. License: Zlib, its `LICENSE
   <https://github.com/Kotlin/kotlinx.coroutines>: Apache-2.0. Copyright JetBrains s.r.o. and
   Kotlin Programming Language contributors.
 - `libnebula_import.so` (`crates/nebula-import`, setup from the player's disc image) links `nod`
-  and 63 other crates; their license texts are in
+  and 64 other crates; their license texts are in
   [docs/licenses/rust-dependencies-android.txt](docs/licenses/rust-dependencies-android.txt)
   (`tools/rust_licenses.py`), which the app shows under Open source licenses.
 - libadrenotools, revision `8fae8ce254dfc1344527e05301e43f37dea2df80`, with liblinkernsbypass,
@@ -379,12 +379,10 @@ Nebula was developed under the name GalaxyRecomp. Revisions before the change to
 | Project | License | Adapted for | Nebula files |
 |---|---|---|---|
 | Aurora | MIT | THP movie decoding (parser, Huffman tables, IDCT) | `runtime/src/movie_video.cpp`, `runtime/include/galaxy/movie_video.h` |
-| Aurora | MIT | Blend and pipeline state canonicalization | `runtime/src/render/shader_keys.cpp` |
-| Aurora | MIT | Indirect texture stage sampling, indirect matrix scale decoding | `runtime/include/galaxy/render/texture_sampling.h`, `runtime/src/render/render_core.cpp` |
-| Aurora | MIT | Content-keyed texture cache | `runtime/src/render/texture_cache.cpp` |
+| Aurora | MIT | Content-keyed texture cache | `runtime/src/render/texture_store.cpp`, `runtime/include/galaxy/render/texture_store.h` |
 | Aurora | MIT | Presentation viewport, logical-to-physical viewport and scissor mapping | `runtime/include/galaxy/content_viewport.h`, `runtime/src/render/render_config.cpp`, `runtime/src/render/renderer_d3d12.cpp` |
 | Dusklight | CC0 1.0 | Layout fitting and pointer focus handling | `runtime/include/galaxy/content_viewport.h`, `runtime/include/galaxy/native_input.h`, `runtime/include/galaxy/host_pointer_events.h` |
-| Dusklight | CC0 1.0 | Widescreen camera and HUD scaling | `runtime/include/galaxy/experimental_ultrawide_aspect.h` |
+| Dusklight | CC0 1.0 | Widescreen camera and HUD scaling | `runtime/include/galaxy/display_aspect.h` |
 | Petari | CC0 1.0 | Audio engine behaviour and command formats for the native audio host | `native/petari/src/Game/Sound`, `runtime/include/galaxy/native_audio_bus.h` |
 
 GPL-2.0-or-later code is used under version 3 of the license in this GPL-3.0-only work.

@@ -12,7 +12,7 @@ name: Release
 # A pre-release (a version with "-": 2.0.0-beta.1) is built with no mod support (CMake NEBULA_MODS=OFF, set for every
 # build below by the environment variable of that name): only the plain game module, no LumaKit (the lumakit job is
 # skipped), no mod entry in any package. The version's label (-beta.1) goes to every build the same way
-# (NEBULA_VERSION_SUFFIX, cmake/nebula_options.cmake). tools/release_workflow_test.py runs both rules.
+# (NEBULA_VERSION_SUFFIX, cmake/nebula_options.cmake). tools/gate/tests/release_workflow_test.py runs both rules.
 # A release is built only from a commit main holds whose Check run (check.yml) passed: the first job asks GitHub
 # (tools/release_guard.py) and every package job needs it; a dry run only reports the answer. Each package job ends
 # with the start check check.yml runs, on the package as built (P-023).

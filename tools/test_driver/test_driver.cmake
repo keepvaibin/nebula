@@ -48,7 +48,7 @@ if(NOT APPLE AND NOT ANDROID)
     if(NEBULA_IMPORTER_DLL)
         set(galaxy_menu_walk_importer --importer "${NEBULA_IMPORTER_DLL}")
     endif()
-    add_test(NAME galaxy_menu_walk_tests COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/tests/menu_walk_test.py"
+    add_test(NAME galaxy_menu_walk_tests COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/tests/menu_walk_mods.py"
         --walk "$<TARGET_FILE:galaxy_menu_walk>" --extension "$<TARGET_FILE:nebula_test_extension>"
         --mod-library "$<TARGET_FILE:galaxy_menu_walk_mod>" --work "${CMAKE_CURRENT_BINARY_DIR}/test-work/menu-walk"
         ${galaxy_menu_walk_importer})

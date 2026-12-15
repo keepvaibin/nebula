@@ -839,8 +839,8 @@ centre, scale, rotation, translation and the effect matrix. The game's `CoordMat
 fields, and `BtkPlayer` sets the order. A form's `first_vertex_row` and `first_pixel_row` index `CBLK` and `CROW`
 directly (they numbered the same entries as `FROW`); a warp matrix's rows and the alpha references are `CBLK`'s alone.
 The cook's row numbers (`programs.rs`) end in `constant_rows.rs`: the model file holds none. The layout material still
-names its rows by them (`Game/Render/LayoutRows.hpp`, read by `Game/Ui/Material.cpp`) until the layouts (step 6) give it
-a record of its own.
+names its rows by them (`native/petari/include/Game/Render/LayoutRows.hpp`, read by
+`native/petari/src/Game/Ui/Material.cpp`) until the layouts (step 6) give it a record of its own.
 
 ### 2.10 Step 2: samplers decided at the cook, a texture list made once
 
@@ -1030,13 +1030,13 @@ writes.
   compared with what was sent); `NEBULA_FRAME_SOURCE_FIRST` starts an instance over, sent at its first write and
   after `NEBULA_INSTANCE_RESEND_LISTS` lists unnamed; the render thread forgets an instance after
   `NEBULA_INSTANCE_FORGET_LISTS`. The render thread keeps each instance's values by list serial
-  (`core/material_block.h`): a block is the slot's rows with the instance's values, the ambient pair and the record's
-  own sources over them, in that order. A record with nothing paired before and nothing moving draws the slot itself;
-  an instance whose values are the same at both ends of a walk's mix draws a block written once into persistent
-  upload memory (`core/instance_blocks.h`, freed by fence); a block that changes is built and mixed into the ring for
-  the walk, only its differing rows mixed, a coordinate's rows through `tex_matrix_at`. The player opacity pass's
-  form stays on the old path until R3.8. `--diagnostics gpu-passes` adds `material-list-bytes` (per list),
-  `material-ring-blocks` (per walk), `material-instance-writes` and `material-instances` to `[draw-counts]`.
+  (`runtime/src/render/core/material_block.h`): a block is the slot's rows with the instance's values, the ambient pair
+  and the record's own sources over them, in that order. A record with nothing paired before and nothing moving draws
+  the slot itself; an instance whose values are the same at both ends of a walk's mix draws a block written once into
+  persistent upload memory (`runtime/src/render/core/instance_blocks.h`, freed by fence); a block that changes is built
+  and mixed into the ring for the walk, only its differing rows mixed, a coordinate's rows through `tex_matrix_at`. The
+  player opacity pass's form stays on the old path until R3.8. `--diagnostics gpu-passes` adds `material-list-bytes`
+  (per list), `material-ring-blocks` (per walk), `material-instance-writes` and `material-instances` to `[draw-counts]`.
 - As built (R3.7): a billboard's coordinate that reads the eye is sent as its matrix is (`Material::fillRow` without
   the step's view); the record names the camera the game drew it under (`NebulaFrameConstants.camera`) and the render
   thread turns the rows CROW marks `NEBULA_SOURCE_EYE_ON_BILLBOARD` by that camera as the picture has it
