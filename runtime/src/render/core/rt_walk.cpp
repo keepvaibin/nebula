@@ -1909,7 +1909,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // while the eye stood still is one out of sight of a scene that did not change for it, not a stale one, so a
         // paused game, a held calibration picture or a still camera keeps every cell (rt_sharc.hlsl sharc_resolve).
         fc.sharc[1] = (shading_frame ? 3u : 0u) | (rt_view_held(in) && history ? 0u : 4u);
-        fc.sharc[2] = rt_sharc_stride(std::uint64_t{in.width} * in.height);
+        fc.sharc[2] = rt_sharc_stride(in.parts);
         fc.sharc[3] = kRtSharcMostSamples;
     }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
@@ -1935,6 +1935,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, in.frame_index);
+    // The near rays' (rt_near.hlsl): half the pixels a frame below High; their filter (rt_near_time.hlsl) fills the rest.
+    const std::uint32_t near_checker = plan.paths ? 0u : rt_near_checker_phase(in.parts, in.frame_index);
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
@@ -2030,7 +2032,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.value[0][0] = static_cast<float>(kRtPathsEach);
                 pc.value[0][1] = static_cast<float>(kRtPathsMost);
             } else if (node.shader == RtShader::NearRays) {
-                // g_pass.z 1: the shading frame is there (t4 at g_pass.w): the near rays' hits are shaded, else V_near alone.
+                // g_pass.y the checkerboard's phase (0 every pixel); z 1: the shading frame is there (t4 at g_pass.w): the
+                // near rays' hits are shaded, else V_near alone.
+                pc.pass[1] = near_checker;
                 pc.pass[2] = shading_frame ? 1u : 0u;
                 pc.pass[3] = shading_frame ? shade_at : 0u;
             } else if (node.shader == RtShader::PrimaryVis) {
@@ -2112,8 +2116,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);
-            if (checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) {
+            if ((checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) ||
+                (near_checker != 0u && node.shader == RtShader::NearRays)) {
                 groups_x = ceil_div(ceil_div(in.width, 2u), 8u);  // half of each row a frame
+            } else if (node.shader == RtShader::Lights && !node.clear && lights_level(in.parts) == 1u) {
+                // Low's checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
+                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
+            } else if (node.shader == RtShader::Reflect && !plan.paths && reflect_level(in.parts) < 3u && !plan.guides) {
+                // Below High, raw signals aside, a thread a 2 x 2 block (rt_reflect.hlsl main: a quarter of the pixels a frame).
+                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
+                groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
             } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(in.width, 16u);
                 groups_y = ceil_div(in.height, 16u);
@@ -2126,7 +2138,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 groups_x = rt::kSharcCells / 64u;
                 groups_y = 1u;
             } else if (node.grid == RtGrid::Sparse) {
-                const unsigned stride = rt_sharc_stride(std::uint64_t{in.width} * in.height);
+                const unsigned stride = rt_sharc_stride(in.parts);
                 groups_x = ceil_div(ceil_div(in.width, stride), 8u);
                 groups_y = ceil_div(ceil_div(in.height, stride), 8u);
             } else if (node.grid == RtGrid::Froxels) {

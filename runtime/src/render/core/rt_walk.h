@@ -146,15 +146,13 @@ enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Half, Cells, Sparse, Fr
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr unsigned kRtSharcStride = 4u;
 inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
-// The cache's update rays a frame: one pixel in a stride by stride block, kRtSharcStride up to twice 1440p's pixels and
-// kRtSharcWideStride from there (4K: 3840 x 2160 / 36 = 2560 x 1440 / 16, the same 230,400 paths). The cache's cells
-// are world-sized (by their distance from the eye, rt_sharc.hlsli), so the paths a frame, not the picture's pixels, set
-// how fast each fills; at 4K the stride of 4 traced twice 1440p's paths into the same cells (Beach Bowl: 0.86 ms).
+// The cache's update rays a frame: one pixel in a stride by stride block, by the sky and bounce light's level
+// (rt_sharc_stride, after the parts word's helpers): Ultra one pixel in 16 (kRtSharcStride), High and Medium one in 36
+// (kRtSharcWideStride, the nearest square stride to one in 32), Low one in 64 (kRtSharcLowStride). The cache's cells are
+// world-sized (by their distance from the eye, rt_sharc.hlsli), so the paths a frame set how fast each fills: High's 4K
+// traces 1440p's 230,400 paths a frame as before (Beach Bowl at a stride of 4: 0.86 ms).
 inline constexpr unsigned kRtSharcWideStride = 6u;
-inline constexpr std::uint64_t kRtSharcWideFrom = 2u * 2560u * 1440u;
-[[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint64_t pixels) noexcept {
-    return pixels >= kRtSharcWideFrom ? kRtSharcWideStride : kRtSharcStride;
-}
+inline constexpr unsigned kRtSharcLowStride = 8u;
 
 // One pass of the frame graph. `reads` and `writes` are by register: reads[i] is t(9 + i), writes[i] u(i); None leaves
 // the register unbound. The blue noise is bound at t20 for every pass (rt_sample.hlsli), and the renderer's depth and the
@@ -620,6 +618,18 @@ inline constexpr unsigned kRtPartCount = 6u;
 [[nodiscard]] constexpr std::uint32_t rt_parts_without(std::uint32_t parts, unsigned part) noexcept {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
+}
+// The radiance cache's update stride (kRtSharcStride above) by the sky and bounce light's level (part 2): Ultra 4, High
+// and Medium 6, Low (and off: the cache then serves the reflections and the clear layer alone) 8.
+[[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
+    const unsigned level = rt_part_level(parts, 2u);
+    return level >= 4u ? kRtSharcStride : level >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
+}
+// The near rays' checkerboard (rt_near.hlsl): below High (the sky and bounce light's level 1 or 2) half the pixels a
+// frame, alternating frame by frame; its phase this frame, 1 or 2, else 0 (every pixel: High, Ultra).
+[[nodiscard]] constexpr std::uint32_t rt_near_checker_phase(std::uint32_t parts, std::uint64_t frame_index) noexcept {
+    const unsigned level = rt_part_level(parts, 2u);
+    return level == 1u || level == 2u ? 1u + static_cast<std::uint32_t>(frame_index & 1u) : 0u;
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)

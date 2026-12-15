@@ -13,7 +13,7 @@
 // mirror image by (the in-lobe hit distance a reflection denoiser reprojects by). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
 // over the specular albedo, so the filter takes their noise out with the rest.
 // Pass constants: g_pass.y 3 Ultra (High, two rays a pixel), 2 High (every reflecting class, the lights shadowed at
-// hits), 1 Medium; g_pass.z bit 0 the
+// hits), 1 below High (Medium and Low, by the part's level: their roughness, traced_rough); g_pass.z bit 0 the
 // sky and bounce light's I is there to read, bit 1 the walk before's local lights (LampsSeen, t16), bit 2 the local
 // lights' highlights (t14), bit 3 the walk before's blended guide (t17) is bound (rt_screen_lights); g_pass.w the
 // shading frame's first byte in t4.
@@ -43,14 +43,24 @@ uint mirror_word(int3 here) {
     return item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 60u) : 0u;
 }
 
+// The roughness up to which the presets below High trace a lobe (the task w7-rt-unified-passes): Medium 0.55, Low 0.35
+// (past it the sky and bounce light I stands for what the lobe mirrors, as past High's kTracedRoughHigh).
+static const float kTracedRoughMediumPreset = 0.55f, kTracedRoughLow = 0.35f;
+
+// The roughness the reflections trace up to: High's (g_pass.y 2 and 3), else by the reflections' own level (Medium 2,
+// Low 1).
+float traced_rough() {
+    return g_pass.y >= 2u ? kTracedRoughHigh : rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow;
+}
+
 // Whether the reflections pass writes a surface's reflection under the preset: glass and water always, any lit
-// class up to the preset's roughness (rt_mirror.hlsli kTracedRough*).
-bool reflects(uint bits, float roughness, bool high) {
+// class up to the preset's roughness (traced_rough).
+bool reflects(uint bits, float roughness) {
     const uint klass = bits & 15u;
     if (klass == kRtGlass || klass == kRtWater) {
         return true;
     }
-    return mirror_lit(bits) && roughness <= (high ? kTracedRoughHigh : kTracedRoughMedium);
+    return mirror_lit(bits) && roughness <= traced_rough();
 }
 
 #include "rt_mirror_sprites.hlsli"  // mirror_sprites: the particles on a mirror ray's way
@@ -99,138 +109,156 @@ bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out f
     return true;
 }
 
+
+// Below High (g_pass.y 1, and not raw signals for an outside denoiser, which take every pixel) a quarter of the pixels a
+// frame (12.2 item 6: the rays of half resolution, the picture's edges kept at full): one of each 2 x 2 block, the one
+// the frame's turn picks (as the sky and bounce light's), so four frames visit every pixel. A block that is not one
+// surface (a strip one pixel wide, an edge) traces every pixel every frame: its neighbours' rays are another surface's,
+// so the filter had nothing of its own to hold (a 2 x 2 stipple along thin strips). Each thread is one block there (a
+// grid of half the width and height, the walk's dispatch): the waves trace whole, where a thread a pixel left three of
+// four lanes idle in every wave and the pass cost nearly what High's does.
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
     g_raw.GetDimensions(width, height);
-    if (id.x >= width || id.y >= height || g_pass.x != 0u) {
+    if (g_pass.x != 0u) {
         return;
     }
-    const int3 here = int3(id.xy, 0);
-    const float4 guide = g_guide.Load(here);
-    const float4 material = g_material.Load(here);
-    const uint bits = uint(material.b * 255.0f + 0.5f);
-    const bool high = g_pass.y >= 2u;
-    if (guide.a == 0.0f || !reflects(bits, material.r, high)) {
-        g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        return;
+    // High and raw signals: a thread a pixel; below High a thread a block (one pixel's body below either way: the pass's
+    // code once).
+    const bool quarter = g_pass.y < 2u && (g_more.z & 2048u) == 0u;
+    static const uint2 kVisit[4] = {uint2(0u, 0u), uint2(1u, 1u), uint2(1u, 0u), uint2(0u, 1u)};
+    const uint2 block = quarter ? id.xy * 2u : id.xy;
+    const uint2 visit = kVisit[g_more.y & 3u];
+    bool one_surface = false;
+    if (quarter && block.x < width && block.y < height) {
+        const uint own = g_item_map.Load(int3(block + visit, 0)).x;
+        one_surface = g_item_map.Load(int3(block, 0)).x == own && g_item_map.Load(int3(block + uint2(1u, 0u), 0)).x == own &&
+                      g_item_map.Load(int3(block + uint2(0u, 1u), 0)).x == own && g_item_map.Load(int3(block + uint2(1u, 1u), 0)).x == own;
     }
-    // Medium traces a quarter of the pixels a frame (12.2 item 6: the rays of half resolution, the picture's edges
-    // kept at full): one of each 2 x 2 block, the one the frame's turn picks (as the sky and bounce light's), so four
-    // frames visit every pixel. The others say so (a -1): the filter over time keeps their history.
-    // A block that is not one surface (a strip one pixel wide, an edge) traces every pixel every frame: its neighbours'
-    // rays are another surface's, so the filter had nothing of its own to hold (a 2 x 2 stipple along thin strips).
-    if (!high && (g_more.z & 2048u) == 0u) {  // raw signals for an outside denoiser: every pixel
-        static const uint2 kVisit[4] = {uint2(0u, 0u), uint2(1u, 1u), uint2(1u, 0u), uint2(0u, 1u)};
-        const int2 block = int2(id.xy & ~1u);
-        const uint own = g_item_map.Load(here).x;
-        const bool one_surface = g_item_map.Load(int3(block, 0)).x == own && g_item_map.Load(int3(block + int2(1, 0), 0)).x == own &&
-                                 g_item_map.Load(int3(block + int2(0, 1), 0)).x == own && g_item_map.Load(int3(block + int2(1, 1), 0)).x == own;
-        if (one_surface && any((id.xy & 1u) != kVisit[g_more.y & 3u])) {
-            g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
-            return;
+    [loop] for (uint k = 0u; k < (quarter ? 4u : 1u); ++k) {
+        const uint2 offset = uint2(k & 1u, k >> 1u);
+        const uint2 at = block + offset;
+        if (at.x >= width || at.y >= height) {
+            continue;
         }
-    }
-    rt_shade_begin(g_pass.w);
-    const RtSurface s = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
-    const float3 look = normalize(s.at);
-    const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
-    const float roughness = material.r;  // water's: its waves' (rt_surface.hlsl; was 0)
-    uint seed = rt_seed(id.xy, g_more.y, 41u);
-    // One ray (two at Ultra for a rough face); where it meets nothing, the sky along it.
-    const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
-    const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
-    float far_ = kReflectReach;
-    const uint rays = g_pass.y >= 3u && roughness >= 0.03f ? 2u : 1u;
-    float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
-    for (uint ray_ = 0u; ray_ < rays; ++ray_) {
-        // A direction of the lobe the surface can send light along: over both the smooth and the geometric surface. One
-        // under either carries no light of this lobe (its G1 is 0); with one ray a pixel the estimate is the lobe's mean,
-        // so such a draw is drawn again (white noise from the seed), not turned up: a direction mirrored about the
-        // geometric normal is one the lobe does not hold. After kLobeDraws, the mirror's own direction.
-        float3 dir = reflect(look, n);
-        if (roughness >= 0.03f) {
-            float2 u = ray_ == 0u ? rt_sample(id.xy, g_more.y, kSampleReflect) : rt_random2(seed);
-            for (uint draw = 0u; draw < kLobeDraws; ++draw) {
-                const float3 l = rt_ggx_reflect(n, -look, roughness * roughness, u);
-                if (dot(l, n) > 0.0f && dot(l, s.normal) > 0.0f) {
-                    dir = l;
-                    break;
-                }
-                u = rt_random2(seed);
-            }
+        const uint2 px = at;
+        const bool left_out = one_surface && any(offset != visit);  // the quarter's pixel this frame's turn does not trace
+        const int3 here = int3(px, 0);
+        const float4 guide = g_guide.Load(here);
+        const float4 material = g_material.Load(here);
+        const uint bits = uint(material.b * 255.0f + 0.5f);
+        if (guide.a == 0.0f || !reflects(bits, material.r)) {
+            g_raw[px] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            continue;
         }
-        if (dot(dir, s.normal) <= kReflectLift) {
-            // The mirror's own under the geometric surface (a smooth normal far off it): laid along the face, lifted
-            // kReflectLift off it, where the rays that just clear it go. Flipped in the flat face it jumped to the far
-            // side of the normal, and each triangle of a smooth dome showed its own crease at grazing (C8).
-            dir = normalize(dir - s.normal * (dot(dir, s.normal) - kReflectLift));
+        // Below High a quarter of the pixels a frame (the quarter, main): a pixel the frame's turn leaves out says so (a -1),
+        // and the filter over time keeps its history.
+        if (left_out) {
+            g_raw[px] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+            continue;
         }
-        const float3 from = rt_ray_origin(s, dir);
-        const float cone = abs(g_ray.x) + 0.5f * roughness;
-        // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
-        // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
-        // way to the first thing met (kReflectReach where none).
-        g_look_shells = true;  // the bubbles and barriers on its way (rt_look_shells)
-        const RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
-        g_look_shells = false;
-        if (ray_ == 0u) {
-            far_ = look_.far_;
-        }
-        float3 end = look_.shown;
-        if (look_.hit) {
-            float3 o = rt_sky_about(look_.h.ns);
-            float3 d_seen = float3(0.0f, 0.0f, 0.0f);
-            bool d_known = false;
-            if (look_.faces == 0u) {
-                // A thing met first (no clear face before it) takes what the screen knows of it: its I, and the lamps on it
-                // as the screen has them (g_pass.z bit 1: the walk before's), else the grid's.
-                float3 known;
-                if ((g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_indirect, look_.h, known)) {
-                    o = known;
-                } else if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
-                    o = known;
-                }
-                d_known = (g_pass.z & 2u) != 0u &&
-                          rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
-            }
-            // A smooth metal met: what it reflects is one more mirror ray's light (metal in metal). The surface that ray
-            // meets is shaded first, by the same call as the metal after it (one shading in the shader, not two): its
-            // light is the metal's `o`.
-            RtHit bounce = look_.h;
-            float3 bounce_o = o;
-            uint first = 1u;
-            if (look_.faces == 0u && rt_metal_in_metal(rt_hit_material(look_.h, false))) {
-                float3 sky;
-                if (rt_metal_next(look_.h, seed, bounce, bounce_o, sky)) {
-                    first = 0u;
-                } else {
-                    o = sky;
+        rt_shade_begin(g_pass.w);
+        const RtSurface s = rt_surface(int2(px), guide, g_normals.Load(here), g_motion.Load(here).w);
+        const float3 look = normalize(s.at);
+        const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
+        const float roughness = material.r;  // water's: its waves' (rt_surface.hlsl; was 0)
+        uint seed = rt_seed(px, g_more.y, 41u);
+        // One ray (two at Ultra for a rough face); where it meets nothing, the sky along it.
+        const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
+        const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
+        float far_ = kReflectReach;
+        const uint rays = g_pass.y >= 3u && roughness >= 0.03f ? 2u : 1u;
+        float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
+        for (uint ray_ = 0u; ray_ < rays; ++ray_) {
+            // A direction of the lobe the surface can send light along: over both the smooth and the geometric surface. One
+            // under either carries no light of this lobe (its G1 is 0); with one ray a pixel the estimate is the lobe's mean,
+            // so such a draw is drawn again (white noise from the seed), not turned up: a direction mirrored about the
+            // geometric normal is one the lobe does not hold. After kLobeDraws, the mirror's own direction.
+            float3 dir = reflect(look, n);
+            if (roughness >= 0.03f) {
+                float2 u = ray_ == 0u ? rt_sample(px, g_more.y, kSampleReflect) : rt_random2(seed);
+                for (uint draw = 0u; draw < kLobeDraws; ++draw) {
+                    const float3 l = rt_ggx_reflect(n, -look, roughness * roughness, u);
+                    if (dot(l, n) > 0.0f && dot(l, s.normal) > 0.0f) {
+                        dir = l;
+                        break;
+                    }
+                    u = rt_random2(seed);
                 }
             }
-            [loop] for (uint shade = first; shade < 2u; ++shade) {
-                const bool metal_hit = shade == 1u;
-                if (metal_hit) {
-                    bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
+            if (dot(dir, s.normal) <= kReflectLift) {
+                // The mirror's own under the geometric surface (a smooth normal far off it): laid along the face, lifted
+                // kReflectLift off it, where the rays that just clear it go. Flipped in the flat face it jumped to the far
+                // side of the normal, and each triangle of a smooth dome showed its own crease at grazing (C8).
+                dir = normalize(dir - s.normal * (dot(dir, s.normal) - kReflectLift));
+            }
+            const float3 from = rt_ray_origin(s, dir);
+            const float cone = abs(g_ray.x) + 0.5f * roughness;
+            // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
+            // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
+            // way to the first thing met (kReflectReach where none).
+            g_look_shells = true;  // the bubbles and barriers on its way (rt_look_shells)
+            const RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
+            g_look_shells = false;
+            if (ray_ == 0u) {
+                far_ = look_.far_;
+            }
+            float3 end = look_.shown;
+            if (look_.hit) {
+                float3 o = rt_sky_about(look_.h.ns);
+                float3 d_seen = float3(0.0f, 0.0f, 0.0f);
+                bool d_known = false;
+                if (look_.faces == 0u) {
+                    // A thing met first (no clear face before it) takes what the screen knows of it: its I, and the lamps on it
+                    // as the screen has them (g_pass.z bit 1: the walk before's), else the grid's.
+                    float3 known;
+                    if ((g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_indirect, look_.h, known)) {
+                        o = known;
+                    } else if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
+                        o = known;
+                    }
+                    d_known = (g_pass.z & 2u) != 0u &&
+                              rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
                 }
-                const float3 sent = rt_hit_radiance_with(bounce, metal_hit ? kRtShadeSunRay | kRtShadeLightRay : kRtShadeSunRay | kRtShadeLighting,
-                                                         metal_hit ? o : bounce_o, metal_hit && d_known, d_seen, seed);
-                if (metal_hit) {
-                    end = sent;
-                } else {
-                    o = max(sent, 0.0f);
+                // A smooth metal met: what it reflects is one more mirror ray's light (metal in metal). The surface that ray
+                // meets is shaded first, by the same call as the metal after it (one shading in the shader, not two): its
+                // light is the metal's `o`.
+                RtHit bounce = look_.h;
+                float3 bounce_o = o;
+                uint first = 1u;
+                if (look_.faces == 0u && rt_metal_in_metal(rt_hit_material(look_.h, false))) {
+                    float3 sky;
+                    if (rt_metal_next(look_.h, seed, bounce, bounce_o, sky)) {
+                        first = 0u;
+                    } else {
+                        o = sky;
+                    }
+                }
+                [loop] for (uint shade = first; shade < 2u; ++shade) {
+                    const bool metal_hit = shade == 1u;
+                    if (metal_hit) {
+                        bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
+                    }
+                    const float3 sent = rt_hit_radiance_with(bounce, metal_hit ? kRtShadeSunRay | kRtShadeLightRay : kRtShadeSunRay | kRtShadeLighting,
+                                                             metal_hit ? o : bounce_o, metal_hit && d_known, d_seen, seed);
+                    if (metal_hit) {
+                        end = sent;
+                    } else {
+                        o = max(sent, 0.0f);
+                    }
                 }
             }
+            // The sprites before the first thing the ray met (look_.far_, from `from`): they lie over all of it, untinted.
+            // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.
+            seen_sum += mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);
         }
-        // The sprites before the first thing the ray met (look_.far_, from `from`): they lie over all of it, untinted.
-        // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.
-        seen_sum += mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);
+        float3 seen = seen_sum / float(rays);
+        if ((g_pass.z & 4u) != 0u) {
+            seen += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
+        }
+        // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
+        // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
+        g_raw[px] = rt_finite(float4(min(seen, 64.0f), clamp(far_, 1.0f, kNoOccluder)));
     }
-    float3 seen = seen_sum / float(rays);
-    if ((g_pass.z & 4u) != 0u) {
-        seen += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
-    }
-    // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
-    // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
-    g_raw[id.xy] = rt_finite(float4(min(seen, 64.0f), clamp(far_, 1.0f, kNoOccluder)));
 }

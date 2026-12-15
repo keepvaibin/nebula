@@ -44,7 +44,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const float roughness = g_material.Load(int3(pixel, 0)).r;
-    if (centre.a == 0.0f || guide.a == 0.0f || roughness < 0.05f) {
+    if (centre.a == 0.0f || guide.a == 0.0f || roughness < 0.05f || (g_more.z & 2048u) != 0u) {  // raw signals: the centre alone
         g_out[id.xy] = rt_finite(centre);
         return;
     }
@@ -97,7 +97,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float weight = kTap[0] * kTap[0];
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            if ((x == 0 && y == 0) || (g_more.z & 2048u) != 0u) {  // raw signals: the centre alone
+            if (x == 0 && y == 0) {
                 continue;
             }
             const int2 at = pixel + int2(x, y) * step_;

@@ -8,7 +8,13 @@
 // (irradiance / pi) as I. The half-size gather sees from that reach on (rt_indirect.hlsl, High), and
 // rt_indirect_up.hlsl writes I = I_far * V_near + near light (both filtered: rt_near_time.hlsl), so a foot's contact
 // in shade stays as sharp as the pixels and a red wall throws red on the floor beside it. The sun has its own shadow.
-// Pass constants: g_pass.z 1 the shading frame is there (t4 at g_pass.w): hits are shaded; 0 V_near alone (near light 0).
+// Medium and Low (the sky and bounce light's part below High: the walk's g_pass.y 1 or 2, the phase): the rays are cast
+// for half the pixels a frame, on a checkerboard alternating frame by frame (a pixel (x, y) traced where x + y + phase is
+// even), each thread one traced pixel of a half-width grid, so the waves are whole and the cost halves; Medium two rays
+// a traced pixel (one a pixel over the picture), Low one. The pixel each thread leaves out beside it is marked (a -1),
+// and the filter over time (rt_near_time.hlsl) fills it from the traced pixels of its surface around it.
+// Pass constants: g_pass.y the checkerboard's phase (0 every pixel, High and Ultra); g_pass.z 1 the shading frame is
+// there (t4 at g_pass.w): hits are shaded; 0 V_near alone (near light 0).
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
@@ -24,9 +30,18 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);  // rgb the near li
 static const float kNearLightMost = 32.0f;
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 thread : SV_DispatchThreadID) {
     uint width, height;
     g_raw.GetDimensions(width, height);
+    const uint phase = g_pass.y;
+    uint3 id = thread;
+    if (phase != 0u) {
+        id.x = thread.x * 2u + ((thread.y + phase) & 1u);
+        const uint2 left_out = uint2(id.x ^ 1u, thread.y);
+        if (left_out.x < width && left_out.y < height) {
+            g_raw[left_out] = float4(0.0f, 0.0f, 0.0f, -1.0f);  // filled by rt_near_time.hlsl
+        }
+    }
     if (id.x >= width || id.y >= height) {
         return;
     }
@@ -51,7 +66,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint seed = rt_seed(id.xy, g_more.y, 67u);
     float open_ = 0.0f;
     float3 light = float3(0.0f, 0.0f, 0.0f);
-    [loop] for (uint k = 0u; k < 2u; ++k) {
+    const uint rays = phase != 0u && rt_part(kPartIndirect) <= 1u ? 1u : 2u;  // Low: one ray a traced pixel
+    [loop] for (uint k = 0u; k < rays; ++k) {
         float3 dir = rt_cosine(s.smooth_, rt_sample(id.xy, g_more.y, kSampleNear + (k != 0u ? kSampleSecond : 0u)));
         if (dot(dir, s.normal) <= 0.0f) {
             dir = reflect(dir, s.normal);  // under the geometric surface: turned up over it (as the reflections' rays)
@@ -81,5 +97,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         light += sent;
         g_ray_own_slot = own_item != 0u && (g_items.Load(own_at + 4u) & kItemSetCharacter) != 0u ? g_items.Load(own_at) : 0xFFFFFFFFu;
     }
-    g_raw[id.xy] = rt_finite(float4(0.5f * light, 0.5f * open_));
+    const float each = 1.0f / float(rays);
+    g_raw[id.xy] = rt_finite(float4(each * light, each * open_));
 }
