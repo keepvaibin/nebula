@@ -184,7 +184,7 @@ FUR = re.compile(r"(\d+) shapes drawn with fur, (\d+) items lit as strands")
 BUBBLES = re.compile(r"bubbles: (\d+) traced as spheres in \d+ draws, (\d+) left as the game's sprites")
 BEAMS = re.compile(r"(\d+) lamp beams \(of (\d+) volumes and cones")
 RECORDS = re.compile(r"\[rt\] the pak's surfaces: (\d+) records")
-CLASSIC = re.compile(r"classic[ _-]opaque[ _-]draws\D{0,3}(\d+)")
+CLASSIC = re.compile(r"native-draws\(vis-only/classic-opaque\)=(\d+)/(\d+)")
 
 
 def _last(pattern, log: str, what: str):
@@ -274,6 +274,11 @@ def film(rgb: np.ndarray, region: Region = WHOLE) -> Finding:
 
 
 def classic_draws(log: str) -> Finding:
-    """Outside the Original look no solid surface is drawn by the console's own shading."""
-    count = _last(CLASSIC, log, "classic_opaque_draws, so nothing shows whether the console's shading still draws")
+    """Outside the Original look no solid surface is drawn by the console's own shading. The game counts both kinds anew every
+    two seconds, and only while it shows the overhaul's picture: one console draw at any time is a fault, and a last line that
+    counts nothing at all says that the game had gone back to its own colours."""
+    seen = int(_last(CLASSIC, log, "native-draws, so nothing shows whether the console's shading still draws")[0])
+    if not seen:
+        raise ValueError("the last native-draws count no solid surface: the picture is the game's own")
+    count = max(int(classic) for _, classic in CLASSIC.findall(log))
     return Finding("effects.classic_draws", float(count), 0.0, "draws", advice="the console's shading still draws solid surfaces in this look")

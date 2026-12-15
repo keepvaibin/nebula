@@ -42,9 +42,10 @@ class Milestone:
 
 
 def milestone_test(m: Milestone, look: str, settings, window) -> dict:
+    own = {s.partition("=")[0] for s in m.settings}         # a milestone's value stands for the look's
     steps = list(m.steps) + [{"at": f, "picture": n} for f, n in m.pictures] + [{"at": m.end, "end": True}]
     test = {"harness": 1, "name": f"v2-{m.number:02}-{m.key}-{look}", "about": f"{m.title}, {look}", "limit_seconds": 600, "window": list(m.window or window),
-            "settings": list(settings) + list(m.settings), "steps": sorted(steps, key=lambda s: s["at"]), "expect": []}
+            "settings": [s for s in settings if s.partition("=")[0] not in own] + list(m.settings), "steps": sorted(steps, key=lambda s: s["at"]), "expect": []}
     if m.stage:
         test["stage"] = {"name": m.stage, "scenario": m.scenario}
     else:
@@ -115,7 +116,8 @@ MILESTONES = (
                   SURFACES,
                   _log("effects.fur", RAYS, lambda s: judge.fur(s.log)),
                   _log("effects.classic_draws", DRAWN, lambda s: judge.classic_draws(s.log)),
-              ), player={"form": "bee"}),
+              # The game tells native-draws with its present statistics, and only while it draws pictures between its own steps.
+              ), player={"form": "bee"}, settings=("GALAXY_MAX_FPS=120",), diagnostics=("rt-items", "present-stats")),
     Milestone(23, "spheres", "Beach Bowl, bubbles under water", "HeavenlyBeachGalaxy", RAYS, _view(WATER_VIEW), ((HELD, "held"),), (
                   _log("effects.spheres", RAYS, lambda s: judge.spheres(s.log)),
               ), player={"at": "class:Shellfish#0"}),

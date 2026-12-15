@@ -517,7 +517,8 @@ def barred(fault: bool, width: int = 640, height: int = 1920) -> np.ndarray:
 def tracer_lines(fault: str = "", lens=(1500.0, -800.0, -20000.0), radius: float = 1700.0, bent: int = 150000) -> str:
     """The tracer's summary of a frame with every effect in it (runtime/src/render/core/rt_glue.cpp). Faults: "surfaces" (the
     game's data has none), "elsewhere" (the lens beside the hole), "straight" (nothing bent), "skin" (fur lit smooth),
-    "flat" (bubbles left as pictures), "dark" (no beam), "classic" (the console's shading still draws)."""
+    "flat" (bubbles left as pictures), "dark" (no beam), "classic" (the console's shading still draws), "own" (the
+    game went back to its own colours, so nothing is counted)."""
     x, y, z = lens if fault != "elsewhere" else (lens[0] + 2.0 * radius, lens[1], lens[2])
     return "\n".join((
         "[rt] no surfaces' section (cannot be read): each draw goes by its own words" if fault == "surfaces" else "[rt] the pak's surfaces: 5512 records",
@@ -525,7 +526,8 @@ def tracer_lines(fault: str = "", lens=(1500.0, -800.0, -20000.0), radius: float
         f"[rt] frame 900: 3 shapes drawn with fur, {0 if fault == 'skin' else 3} items lit as strands; 1 draws the review hides while tracing; 1 black hole lenses of 1 cores drawn "
         f"(bound bits 1; the nearest at {x:.0f} {y:.0f} {z:.0f} in the eye's space, radius {radius:.1f}; {400 if fault == 'straight' else bent} pixels it bends or swallows)",
         f"[rt] frame 900: bubbles: {20 if fault == 'flat' else 64} traced as spheres in 2 draws, {44 if fault == 'flat' else 0} left as the game's sprites",
-        f"[rt] frame 900: classic_opaque_draws={812 if fault == 'classic' else 0}")) + "\n"
+        f"[interp-stats] generated-per-frame=1 sequences=118 items-culled=40 native-draws(vis-only/classic-opaque)={0 if fault == 'own' else 18400}/"
+        f"{812 if fault == 'classic' else 0} draws-no-pipeline=0")) + "\n"
 
 
 def black_hole(fault: bool, place=(0.5, 0.5), radius: float = 0.1, height: int = 540) -> np.ndarray:

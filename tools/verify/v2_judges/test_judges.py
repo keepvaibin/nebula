@@ -242,6 +242,44 @@ def test_the_last_word_of_the_log_counts():
     assert added.spheres(made.tracer_lines("flat") + after).ok and not added.spheres(after + made.tracer_lines("flat")).ok
 
 
+def test_a_bright_line_between_the_rows_is_no_row():
+    """A mark three units high where no box is: the list counts the same rows as without it, and they stand as evenly."""
+    plain = made.menu()
+    marked, unit = plain.copy(), plain.shape[0] / added.SCREEN
+    marked[int(64 * unit):int(67 * unit), int(plain.shape[1] * 0.1):int(plain.shape[1] * 0.9)] = 1.0
+    assert [f.value for f in added.menu_rows(marked)] == [f.value for f in added.menu_rows(plain)]
+    assert all(f.ok for f in added.menu_rows(marked))
+
+
+def test_a_peak_no_higher_than_the_paper_white_is_no_hdr():
+    """A display that says its peak is the paper white leaves no room for light past it."""
+    told = added.HDR_ON.search(made.hdr_lines())
+    peak, paper = told.groups()
+    for said, right in ((int(paper) + 1, True), (int(paper), False), (int(paper) - 1, False)):
+        judged = added.hdr_log(made.hdr_lines().replace(f"peak {peak} nits", f"peak {said} nits"))
+        assert judged.ok == right, judged.line()
+    assert peak != paper
+
+
+def test_a_hole_nearer_or_farther_than_its_place_is_told():
+    """In the right direction and at another distance: the lens belongs to another hole, or to none."""
+    side = float(np.hypot(1500.0, 800.0))
+    assert added.hole_place(made.tracer_lines(), side, 20000.0).ok
+    for depth in (18000.0, 22000.0):
+        assert not added.hole_place(made.tracer_lines(lens=(1500.0, -800.0, -depth)), side, 20000.0).ok
+
+
+def test_the_console_draws_are_counted_over_the_whole_run():
+    """The game counts anew every two seconds: a console draw in any of the lines is a fault, and a last line without one
+    solid surface says that the overhaul's picture was given up."""
+    good, bad, own = (made.tracer_lines(f) for f in ("", "classic", "own"))
+    assert added.classic_draws(good).ok and added.classic_draws(own + good).ok
+    assert not added.classic_draws(bad + good).ok and not added.classic_draws(good + bad).ok
+    for log in (own, good + own):
+        with pytest.raises(ValueError, match="the game's own"):
+            added.classic_draws(log)
+
+
 def test_the_bars_are_where_the_game_puts_them():
     """content_viewport.h: a picture between 9:21 and 96:9 fills the window, else it stands in the middle of it."""
     assert added.content_box(3840, 2160) == (0, 0, 3840, 2160) and added.content_box(900, 2100) == (0, 0, 900, 2100)

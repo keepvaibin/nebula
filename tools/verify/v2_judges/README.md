@@ -87,7 +87,9 @@ or region is missing has no number and fails; nothing is skipped in silence.
 - **The milestones' judges were set on made pictures and made log lines**, but for the three checks of the menu that the old
   menu's picture refuses (`interface.rows`, `interface.row_pitch`, and `interface.text_edge`, with that picture stretched). Look
   at the first live run's sheets before believing a figure.
-- **`effects.classic_draws` needs the game to tell `classic_opaque_draws`.** A game that does not fails it, and the dry run says so.
+- **`effects.classic_draws` needs the game to tell `native-draws(vis-only/classic-opaque)`** in its present statistics, which it
+  does only while it draws pictures between its own steps: the milestone `fur` runs at 120 pictures a second for that. A game that
+  does not tell it fails the check, and the dry run says so.
 - **The game's pictures are not in the repository.** `NEBULA_V2_ISSUES` and `NEBULA_V2_EVIDENCE` say where they are. Without them the
   tests skip those rows; with `NEBULA_V2_PICTURES=required` a missing picture is a failure.
 - **`lighting.sun_fixed` reads the log**, and the game writes the sun's line again only when the sun turned by 10 degrees or has another

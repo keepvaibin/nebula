@@ -761,12 +761,14 @@ def test_game_data_is_looked_through(monkeypatch, tmp_path):
 def test_what_is_not_drawn_is_said(monkeypatch):
     """The sky's last pass counts as drawn when something calls for it, not when a renderer has it to give."""
     has = "SkyPostSeatD3D12* RendererD3D12::sky_post(std::string& why) {\n"
-    texts = {"renderer_d3d12.cpp": has, "a_tests.cpp": "x->sky_post(why); classic_opaque_draws"}
+    texts = {"renderer_d3d12.cpp": has, "a_tests.cpp": "x->sky_post(why); native-draws(vis-only/classic-opaque)="}
     monkeypatch.setattr(run, "_texts", lambda *a, **k: [(pathlib.Path(n), t) for n, t in texts.items()])
     assert run.check_drawn(None, None).count("NOT ") == 2
     texts["frame.cpp"] = "if (auto* seat = renderer.sky_post(why)) {"
     assert run.check_drawn(None, None).count("NOT ") == 1 and "frame.cpp" in run.check_drawn(None, None)
-    texts["items.cpp"] = 'log("classic_opaque_draws=%u")'
+    texts["items.cpp"] = "++classic_opaque_draws;"         # counted, and told to nobody
+    assert run.check_drawn(None, None).count("NOT ") == 1
+    texts["items.cpp"] = 'message << " native-draws(vis-only/classic-opaque)=" << seen'
     assert "NOT " not in run.check_drawn(None, None) and "items.cpp" in run.check_drawn(None, None)
 
 

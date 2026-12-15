@@ -936,11 +936,11 @@ def check_drawn(args, plan) -> str:
     for path, text in _texts(TREE / "runtime" / "src", kinds=(".cpp", ".h", ".inc")):
         if not path.stem.endswith("_tests"):
             callers |= {path.name} if asks.search(text) else set()
-            counted |= {path.name} if "classic_opaque" in text else set()
+            counted |= {path.name} if "native-draws(vis-only/classic-opaque)=" in text else set()      # the line judge_milestones.py reads
     drawn = [f"the sky's last pass (SkyPost) with its HDR lens, asked for by {', '.join(sorted(callers))}" if callers
              else "NOT DRAWN YET: the sky's last pass (SkyPost) and its HDR lens, which nothing asks for in a frame"]
-    drawn += [f"the console's solid draws, counted by {', '.join(sorted(counted))}" if counted
-              else "NOT TOLD YET: classic_opaque_draws, so effects.classic_draws fails in a live run"]
+    drawn += [f"the console's solid draws, told by {', '.join(sorted(counted))}" if counted
+              else "NOT TOLD YET: native-draws (classic_opaque_draws), so effects.classic_draws fails in a live run"]
     return "; ".join(drawn)
 
 
