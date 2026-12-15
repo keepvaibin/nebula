@@ -180,7 +180,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                             settings.button_icons = static_cast<ButtonIcons>(
                                 settings_step(static_cast<unsigned>(settings.button_icons), 6u, delta));
                         },
-                        "THE BUTTONS THE GAME'S ICONS SHOW. AUTO: THE CONTROLLER IN USE"});
+                        "WHICH BUTTON ICONS THE GAME SHOWS. AUTO MATCHES THE CONTROLLER IN USE"});
     }
     {
         // In steps the eye can tell apart; Auto: as large as this screen calls for.
@@ -197,7 +197,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                             }
                             draft_runtime.menu_text_size = kSizes[settings_step(index, static_cast<unsigned>(std::size(kSizes)), delta)];
                         },
-                        "HOW LARGE THE MENUS ARE DRAWN. AUTO: FOR THIS SCREEN'S SIZE"});
+                        "THE SIZE OF MENU TEXT. AUTO SIZES IT FOR THIS SCREEN"});
     }
     {
         // Nebula's own language, any of the table's with any disc. Both rows apply at the next start
@@ -232,7 +232,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                               const unsigned next = settings_step(now, static_cast<unsigned>(stories.size()) + 1u, delta);
                               draft_runtime.story_language = next == 0u ? GameLanguage() : stories[next - 1u];
                           },
-                          "THE STORY AND DIALOGUE, IN A LANGUAGE ON YOUR DISC. AUTO: THE ONE THAT FITS NEBULA'S"};
+                          "THE LANGUAGE OF THE STORY AND DIALOGUE, FROM THOSE ON YOUR DISC. AUTO FOLLOWS THE MENU LANGUAGE"};
         story.names = 2u;
         rows.push_back(std::move(story));
     }
@@ -243,7 +243,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                             draft_runtime.focus_loss = static_cast<FocusLoss>(
                                 settings_step(static_cast<unsigned>(draft_runtime.focus_loss), 3u, delta));
                         },
-                        "WHEN ANOTHER PROGRAM COMES IN FRONT. PAUSE USES THE GAME'S OWN PAUSE MENU. MINIMISING ALWAYS HOLDS THE GAME"});
+                        "WHAT HAPPENS WHEN ANOTHER WINDOW IS IN FRONT. PAUSE OPENS THE PAUSE MENU. MINIMIZING ALWAYS PAUSES THE GAME"});
     }
     {
         static constexpr const char* kShown[] = {"OFF", "FPS", "FPS + FRAME TIME"};
@@ -252,7 +252,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                             draft_runtime.show_fps = static_cast<ShowFps>(
                                 settings_step(static_cast<unsigned>(draft_runtime.show_fps), 3u, delta));
                         },
-                        "THE FRAME RATE IN THE PICTURE'S TOP RIGHT CORNER. FRAME TIME ADDS HOW LONG EACH PICTURE TOOK"});
+                        "SHOWS THE FRAME RATE IN THE TOP-RIGHT CORNER. FRAME TIME ALSO SHOWS HOW LONG EACH FRAME TAKES"});
     }
     if (state.discord_offered) {
         rows.push_back({"DISCORD STATUS", runtime.discord_status ? std::string("ON") : std::string("OFF"),

@@ -157,7 +157,7 @@ void look_rows() {
     for (int s = 0; s < 5; ++s) step(host, config, "RAY TRACING PRESET", -1);
     check(config.chosen.rt_preset == RtPreset::Low && config.ray_tracing_enabled, "and down past Low stays Low, still ray traced");
     host.rounded = true;
-    check(help_of(host, config, "RAY TRACING PRESET") == "YOUR OWN LEVELS FROM THE LAST VERSION BECAME THE PRESET NEAREST TO THEM",
+    check(help_of(host, config, "RAY TRACING PRESET") == "YOUR CUSTOM LEVELS FROM THE LAST VERSION WERE CHANGED TO THE NEAREST PRESET",
           "levels of 2.0.0 that became a preset are said");
     host.rounded = false;
 }

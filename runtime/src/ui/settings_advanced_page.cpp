@@ -46,7 +46,7 @@ std::vector<SettingsRow> AdvancedPageModel::rows(Close close) {
                                   << star_ << '\n';
                         if (close) close();
                     },
-                    "LOADS IT WITH THE GAME OWN STAGE CHANGE, FROM ANY GALAXY"));
+                    "TRAVELS THERE THE WAY THE GAME DOES, FROM ANY GALAXY"));
     rows.push_back(button_row("GRAND STARS", {"GET"},
                     [this, close](RenderConfig&, unsigned) {
                         request_grand_stars();

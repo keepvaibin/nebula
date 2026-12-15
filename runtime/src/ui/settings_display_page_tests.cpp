@@ -96,7 +96,7 @@ int main() {
         host.variable = true;
         rows = galaxy::ui::display_page(config, host);
         check(row(rows, "REFRESH RATE").value == "144 HZ (VARIABLE)", "a variable display is said so");
-        check(row(rows, "REFRESH RATE").help == "THE DISPLAY REFRESHES AS EACH PICTURE COMES", "a variable display's help");
+        check(row(rows, "REFRESH RATE").help == "THE DISPLAY REFRESHES WHEN EACH FRAME IS READY", "a variable display's help");
         host.variable = false;
         rows = galaxy::ui::display_page(config, host);
         check(row(rows, "REFRESH RATE").value == "144 HZ" &&
@@ -162,14 +162,14 @@ int main() {
             ten.ten_bit = true;
             ten_rows = galaxy::ui::display_page(plain, ten);
             check(row(ten_rows, "10-BIT OUTPUT").value == "OFF" &&
-                      row(ten_rows, "10-BIT OUTPUT").help == "TEN BITS A CHANNEL TO THE DISPLAY: SMOOTHER SKIES AND SHADOWS",
+                      row(ten_rows, "10-BIT OUTPUT").help == "SENDS 10-BIT COLOR TO THE DISPLAY FOR SMOOTHER SKIES AND SHADOWS",
                   "the 10-bit row, off");
             row(ten_rows, "10-BIT OUTPUT").change(plain, 1);
             check(plain.ten_bit_output, "the 10-bit row turns it on");
             ten.ten_bit_in_use = true;
             ten_rows = galaxy::ui::display_page(plain, ten);
             check(row(ten_rows, "10-BIT OUTPUT").value == "ON" &&
-                      row(ten_rows, "10-BIT OUTPUT").help == "WAITING: THE DISPLAY KEEPS IT AT EIGHT BITS",
+                      row(ten_rows, "10-BIT OUTPUT").help == "THE DISPLAY IS STILL USING 8-BIT OUTPUT",
                   "8 bits kept: named");
             ten.ten_bit_active = true;
             ten_rows = galaxy::ui::display_page(plain, ten);

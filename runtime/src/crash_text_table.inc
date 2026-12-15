@@ -75,7 +75,7 @@ constexpr const char* kRows[][14] = {
     {"Show All", "", "Tout afficher", "Tout afficher", "Mostrar todo", "Mostrar todo", "Alle einblenden", "Mostra tutte", "Toon alles", "Mostrar tudo", "すべてを表示", "모두 보기", "全部显示", "全部顯示"},
     {"Quit Nebula", "", "Quitter Nebula", "Quitter Nebula", "Salir de Nebula", "Salir de Nebula", "Nebula beenden", "Esci da Nebula", "Stop Nebula", "Sair do Nebula", "Nebula を終了", "Nebula 종료", "退出 Nebula", "結束 Nebula"},
     {"Window", "", "Fenêtre", "Fenêtre", "Ventana", "Ventana", "Fenster", "Finestra", "Venster", "Janela", "ウインドウ", "윈도우", "窗口", "視窗"},
-    {"Minimize", "", "Réduire", "Réduire", "Minimizar", "Minimizar", "Minimieren", "Riduci a icona", "Minimaliseer", "Minimizar", "しまう", "최소화", "最小化", "縮到最小"},
+    {"Minimize", "Minimise", "Réduire", "Réduire", "Minimizar", "Minimizar", "Minimieren", "Riduci a icona", "Minimaliseer", "Minimizar", "しまう", "최소화", "最小化", "縮到最小"},
     {"Zoom", "", "Réduire/agrandir", "Réduire/agrandir", "Ampliar", "Ampliar", "Zoomen", "Ridimensiona", "In-/uitzoomen", "Ampliar", "拡大/縮小", "확대/축소", "缩放", "縮放"},
     {"File", "", "Fichier", "Fichier", "Archivo", "Archivo", "Ablage", "Archivio", "Archief", "Arquivo", "ファイル", "파일", "文件", "檔案"},
     {"Close Window", "", "Fermer la fenêtre", "Fermer la fenêtre", "Cerrar ventana", "Cerrar ventana", "Fenster schließen", "Chiudi finestra", "Sluit venster", "Fechar janela", "ウインドウを閉じる", "윈도우 닫기", "关闭窗口", "關閉視窗"},

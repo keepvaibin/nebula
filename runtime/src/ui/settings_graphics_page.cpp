@@ -41,15 +41,15 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     std::vector<SettingsRow> rows;
     char text[96]{};
     rows.push_back(button_row("PRESET", {"PERFORMANCE"}, [](RenderConfig& draft, unsigned) { apply_performance_preset(draft); },
-                              "LOWER RESOLUTION AND EVERY OPTIONAL EFFECT OFF FOR THE STEADIEST FRAME RATE"));
+                              "LOWERS THE RESOLUTION AND TURNS OFF OPTIONAL EFFECTS FOR A STEADY FRAME RATE"));
     const bool traced = look_run(render, state.can) == Look::RayTraced;
     rows.push_back({"PICTURE", {}, nullptr, {}, true});
     {
         static constexpr const char* kLooks[] = {"ORIGINAL", "ENHANCED", "RAY TRACED"};
         static constexpr const char* kHelp[] = {
-            "THE GAME'S OWN LIGHT AND MATERIALS, AT ANY RESOLUTION",
-            "HIGHLIGHTS, SOFT SKY LIGHT AND SHINIER METALS FROM THE GAME'S OWN LIGHTS",
-            "LIGHT, SHADOWS, REFLECTIONS AND WATER TRACED THROUGH THE WHOLE SCENE. IT LOWERS THE FRAME RATE"};
+            "THE ORIGINAL LIGHTING AND MATERIALS, AT ANY RESOLUTION",
+            "ADDS HIGHLIGHTS, SOFT SKY LIGHT AND SHINIER METALS",
+            "RAY-TRACED LIGHTING, SHADOWS, REFLECTIONS AND WATER, AT A LOWER FRAME RATE"};
         const Look look = render.chosen.look;
         const Offer& offer = look == Look::RayTraced ? state.can.ray_traced : state.can.enhanced;
         std::string value = kLooks[static_cast<std::size_t>(look)];
@@ -86,7 +86,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             settle(draft, host.query(draft));
                         },
                         state.ray_tracing_rounded
-                            ? "YOUR OWN LEVELS FROM THE LAST VERSION BECAME THE PRESET NEAREST TO THEM"
+                            ? "YOUR CUSTOM LEVELS FROM THE LAST VERSION WERE CHANGED TO THE NEAREST PRESET"
                             : "HIGHER PRESETS TRACE MORE LIGHT AND LOWER THE FRAME RATE"});
         // What cleans the traced light's noise. A choice this device does not run says why, and steps from there.
         static constexpr const char* kDenoisers[] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN"};
@@ -106,8 +106,8 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                 offered[settings_step(index, static_cast<unsigned>(offered.size()), delta)];
                             settle(draft, now);
                         },
-                        "CLEANS UP THE NOISE OF THE TRACED LIGHT. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING, AND THE "
-                        "GAME'S OWN FILTERS OTHERWISE"});
+                        "REMOVES NOISE FROM RAY TRACING. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING AND THE "
+                        "BUILT-IN DENOISER OTHERWISE"});
         // The mark under the player to judge a landing, in RenderConfig::ray_tracing_landing_shadow's order.
         static constexpr const char* kLanding[3] = {"OFF", "AIRBORNE", "CLASSIC"};
         rows.push_back({"  LANDING SHADOW", kLanding[std::min(render.ray_tracing_landing_shadow, 2u)],
@@ -115,7 +115,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             draft.ray_tracing_landing_shadow =
                                 settings_step(std::min(draft.ray_tracing_landing_shadow, 2u), 3u, delta);
                         },
-                        "A SOFT MARK UNDER THE PLAYER WHILE IN THE AIR, TO JUDGE A LANDING. CLASSIC SHOWS IT ALWAYS, LIKE THE "
+                        "SHOWS A SHADOW UNDER THE PLAYER IN THE AIR TO HELP WITH LANDINGS. CLASSIC ALWAYS SHOWS IT, LIKE THE "
                         "ORIGINAL GAME"});
     }
     rows.push_back({"RESOLUTION", {}, nullptr, {}, true});
@@ -155,7 +155,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             settle(draft, now);
                             normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
-                        "RENDERS FEWER PIXELS AND REBUILDS A SHARP IMAGE. AUTO TAKES THE BEST ONE THIS DEVICE RUNS"});
+                        "RENDERS FEWER PIXELS AND REBUILDS A SHARP IMAGE. AUTO PICKS THE BEST ONE FOR THIS DEVICE"});
     }
     {
         const unsigned scale = render_scale_shown(render, state.output_size.second);
@@ -176,16 +176,16 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             draft.internal_height = 0u;  // the exact height it stood for goes with the first change
                             settle(draft, now);
                         },
-                        "HOW LARGE THE GAME IS DRAWN BEFORE IT FILLS THE SCREEN. HIGHER LOOKS SHARPER, LOWER RUNS FASTER"});
+                        "THE RESOLUTION THE GAME RENDERS AT BEFORE SCALING TO THE SCREEN. HIGHER LOOKS SHARPER, LOWER RUNS FASTER"});
     }
     if (state.dynamic_resolution_offered) {
         rows.push_back({"DYNAMIC RESOLUTION", render.dynamic_resolution ? "ON" : "OFF",
                         [](RenderConfig& draft, int) { draft.dynamic_resolution = !draft.dynamic_resolution; },
-                        "LOWERS THE RESOLUTION WHEN THE GRAPHICS CARD FALLS BEHIND AND RAISES IT AGAIN WHEN IT HAS ROOM"});
+                        "LOWERS THE RESOLUTION WHEN THE FRAME RATE DROPS AND RAISES IT AGAIN WHEN IT RECOVERS"});
     }
     rows.push_back({"FAR SCENERY GOVERNOR", render.far_scenery_governor ? "AUTO" : "OFF",
                     [](RenderConfig& draft, int) { draft.far_scenery_governor = !draft.far_scenery_governor; },
-                    "AUTO THINS OUT SMALL FAR SCENERY WHEN THE GRAPHICS CARD FALLS BEHIND. OFF ALWAYS DRAWS ALL OF IT AT FULL DETAIL"});
+                    "AUTO SKIPS SMALL DISTANT DETAILS WHEN THE FRAME RATE DROPS. OFF ALWAYS DRAWS EVERYTHING"});
     std::snprintf(text, sizeof(text), "%u%%", std::min(render.sharpness, 100u));
     rows.push_back({"SHARPENING", text,
                     [&host](RenderConfig& draft, int delta) {
@@ -227,7 +227,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             const unsigned steps = static_cast<unsigned>(std::countr_zero(most_samples)) + 1u;
                             draft.msaa_samples = 1u << settings_step(index, steps, delta);
                         },
-                        "SAMPLES EACH EDGE OF THE 3D SCENE SEVERAL TIMES. COSTS GPU TIME"});
+                        "SMOOTHS THE EDGES OF 3D MODELS. COSTS GPU TIME"});
     }
 
     rows.push_back({"FRAME RATE", {}, nullptr, {}, true});
@@ -283,10 +283,10 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         },
                         mode == Interpolation::kOff ? "THE GAME RUNS AT " + std::to_string(kStepRate) + ". INTERPOLATION ADDS FRAMES BETWEEN"
                         : mode == Interpolation::kNative
-                            ? std::string("NEBULA DRAWS EXTRA FRAMES FROM THE GAME MOTION")
+                            ? std::string("NEBULA ADDS FRAMES BASED ON THE GAME'S MOTION")
                         : mode == Interpolation::kFsrGeneration
-                            ? "AMD GENERATES ONE FRAME BETWEEN EACH OF THE GAME'S " + std::to_string(kStepRate)
-                            : "NVIDIA GENERATES THE FRAMES BETWEEN THE GAME'S " + std::to_string(kStepRate)});
+                            ? "AMD FSR GENERATES ONE FRAME BETWEEN EACH PAIR OF REAL FRAMES"
+                            : "NVIDIA DLSS GENERATES FRAMES BETWEEN THE REAL FRAMES"});
     }
     const double measured = state.measured_fps;
     char now[48]{};
@@ -335,7 +335,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         static constexpr const char* kReflex[] = {"OFF", "ON", "ON AND BOOST"};
         const bool held = reflex_held_on(render, state.can);
         SettingsRow row{"REFLEX", held ? "ON (FRAME GENERATION)" : kReflex[static_cast<std::size_t>(render.chosen.reflex)], nullptr,
-                        "SHORTENS THE TIME FROM A PRESS TO THE PICTURE. BOOST ALSO KEEPS THE GRAPHICS CARD'S CLOCK UP"};
+                        "REDUCES INPUT LAG. BOOST ALSO KEEPS THE GRAPHICS CARD'S CLOCK SPEED UP"};
         if (!held) {
             row.change = [](RenderConfig& draft, int delta) {
                 draft.chosen.reflex =
@@ -423,7 +423,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
             help += ". FILES WITH A DOLPHIN NAME: " + std::to_string(packs.dolphin.size()) + ". IMPORT THE PACK AS A MOD TO USE THEM";
         }
         if (!packs.unknown.empty()) {
-            help += ". FILES THAT NAME NO TEXTURE OF THIS GAME: " + std::to_string(packs.unknown.size()) + ". THE FIRST: " +
+            help += ". FILES THAT MATCH NO GAME TEXTURE: " + std::to_string(packs.unknown.size()) + ". FIRST: " +
                     mods_ui_text(packs.unknown.front(), 48u);
         }
         rows.push_back({"  REPLACEMENTS", packs.indexed ? std::string(value) : std::string("READING"), nullptr, help});

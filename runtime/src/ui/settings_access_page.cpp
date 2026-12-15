@@ -43,7 +43,7 @@ std::string percent(unsigned value) { return std::to_string(value) + "%"; }
 std::vector<SettingsRow> access_page(const RuntimeSettings& runtime, RuntimeSettings& draft) {
     const AccessSettings& access = runtime.access;
     std::vector<SettingsRow> rows;
-    rows.push_back({"SEEING", {}, nullptr, {}, true});
+    rows.push_back({"VISION", {}, nullptr, {}, true});
     {
         static constexpr const char* kFilters[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
         rows.push_back({"COLOUR FILTER", kFilters[std::min<std::size_t>(static_cast<std::size_t>(access.colour_filter), 3u)],
@@ -51,46 +51,46 @@ std::vector<SettingsRow> access_page(const RuntimeSettings& runtime, RuntimeSett
                             draft.access.colour_filter =
                                 static_cast<ColourFilter>(settings_step(static_cast<unsigned>(draft.access.colour_filter), 4u, delta));
                         },
-                        "MOVES COLOURS APART THAT LOOK THE SAME: PROTANOPIA AND DEUTERANOPIA RED AND GREEN, TRITANOPIA BLUE AND YELLOW"});
+                        "SEPARATES COLORS THAT ARE HARD TO TELL APART. PROTANOPIA AND DEUTERANOPIA FOR RED AND GREEN, TRITANOPIA FOR BLUE AND YELLOW"});
     }
     if (access.colour_filter != ColourFilter::Off) {
         rows.push_back(slider_row("FILTER STRENGTH", percent(access.colour_strength), runtime, draft,
                                   [](RuntimeSettings& s) -> unsigned& { return s.access.colour_strength; }, 0u, 100u, 10u,
-                                  "HOW FAR THE COLOURS MOVE"));
+                                  "HOW STRONGLY THE COLORS ARE SHIFTED"));
     }
     rows.push_back(switch_row("COMET SHAPES", "OFF", "ON", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.comet_badges; },
-                              "EACH PRANKSTER COMET HAS A SHAPE OF ITS OWN BESIDE ITS COLOUR"));
+                              "GIVES EACH PRANKSTER COMET A SHAPE AS WELL AS A COLOR"));
     rows.push_back(switch_row("HIGH-CONTRAST POINTER", "OFF", "ON", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.clear_pointer; },
-                              "THE STAR POINTER IN YELLOW AND BLACK, A LITTLE LARGER"));
+                              "A LARGER STAR POINTER IN YELLOW AND BLACK"));
     rows.push_back(slider_row("SCREEN SHAKE", access.screen_shake == 0u ? std::string("OFF") : percent(access.screen_shake), runtime, draft,
                               [](RuntimeSettings& s) -> unsigned& { return s.access.screen_shake; }, 0u, 100u, 10u,
-                              "HOW FAR THE CAMERA SHAKES. OFF: IT HOLDS STILL"));
+                              "HOW MUCH THE CAMERA SHAKES. OFF KEEPS IT STILL"));
     rows.push_back({"DIALOGUE", {}, nullptr, {}, true});
     rows.push_back(slider_row("DIALOGUE SIZE", percent(access.subtitle_scale), runtime, draft,
                               [](RuntimeSettings& s) -> unsigned& { return s.access.subtitle_scale; }, 80u, 180u, 10u,
-                              "THE LETTERS OF WHAT PEOPLE SAY AND OF THE STORY SCENES"));
+                              "THE TEXT SIZE OF DIALOGUE AND STORY SCENES"));
     rows.push_back(slider_row("DIALOGUE BACKGROUND", access.subtitle_backing == 0u ? std::string("OFF") : percent(access.subtitle_backing),
                               runtime, draft, [](RuntimeSettings& s) -> unsigned& { return s.access.subtitle_backing; }, 0u, 100u, 10u,
-                              "A DARK PLATE BEHIND THE STORY SCENES' TEXT"));
+                              "A DARK BACKGROUND BEHIND STORY SCENE TEXT"));
     rows.push_back(switch_row("SPEAKER NAMES", "OFF", "ON", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.speaker_names; },
-                              "WHO IS SPEAKING, ABOVE WHAT THEY SAY"));
-    rows.push_back({"PLAYING", {}, nullptr, {}, true});
+                              "SHOWS WHO IS SPEAKING ABOVE THEIR LINES"));
+    rows.push_back({"GAMEPLAY", {}, nullptr, {}, true});
     rows.push_back(switch_row("CROUCH", "HOLD", "TOGGLE", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.toggle_crouch; },
-                              "TOGGLE: PRESS ONCE TO CROUCH, AGAIN TO STAND UP"));
+                              "TOGGLE CROUCHES ON ONE PRESS AND STANDS UP ON THE NEXT"));
     rows.push_back(switch_row("SPIN WHILE HELD", "OFF", "ON", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.hold_to_spin; },
-                              "HOLD THE SPIN BUTTON AND MARIO SPINS AGAIN WHENEVER HE CAN"));
+                              "HOLD THE SPIN BUTTON TO KEEP SPINNING"));
     rows.push_back(switch_row("SPIN HELP", "OFF", "ON", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.early_spin; },
-                              "A SPIN PRESSED A LITTLE TOO EARLY STARTS AS SOON AS IT CAN"));
+                              "A SPIN PRESSED SLIGHTLY TOO EARLY STILL HAPPENS"));
     rows.push_back({"HEARING", {}, nullptr, {}, true});
     rows.push_back(switch_row("MONO SOUND", "OFF", "ON", runtime, draft,
                               [](RuntimeSettings& s) -> bool& { return s.access.mono_audio; },
-                              "BOTH SIDES PLAY THE SAME SOUND"));
+                              "PLAYS THE SAME SOUND FROM BOTH SIDES"));
     return rows;
 }
 
@@ -99,24 +99,24 @@ std::vector<SettingsRow> hud_rows(const RuntimeSettings& runtime, RuntimeSetting
     std::vector<SettingsRow> rows;
     rows.push_back({"HUD", {}, nullptr, {}, true});
     {
-        static constexpr const char* kShapes[] = {"MATCH THE PICTURE", "16:9", "21:9"};
+        static constexpr const char* kShapes[] = {"MATCH SCREEN", "16:9", "21:9"};
         rows.push_back({"HUD SHAPE", kShapes[std::min<std::size_t>(static_cast<std::size_t>(hud.shape), 2u)],
                         [&draft](RenderConfig&, int delta) {
                             draft.hud.shape = static_cast<HudShape>(settings_step(static_cast<unsigned>(draft.hud.shape), 3u, delta));
                         },
-                        "WHERE COINS, LIVES AND STARS SIT ON A WIDE PICTURE. 16:9 KEEPS THEM NEAR THE MIDDLE"});
+                        "WHERE THE HUD SITS ON A WIDE SCREEN. 16:9 KEEPS IT NEAR THE MIDDLE"});
     }
     rows.push_back(slider_row("HUD SIZE", percent(hud.scale), runtime, draft, [](RuntimeSettings& s) -> unsigned& { return s.hud.scale; }, 70u,
-                              160u, 10u, "THE COUNTERS AND METERS IN THE CORNERS"));
+                              160u, 10u, "THE SIZE OF THE COUNTERS AND METERS"));
     rows.push_back(slider_row("HUD MARGIN", percent(hud.margin), runtime, draft, [](RuntimeSettings& s) -> unsigned& { return s.hud.margin; }, 0u,
-                              15u, 1u, "MOVES THE COUNTERS IN FROM THE EDGES. NOTCHES AND ROUNDED CORNERS ARE ALWAYS KEPT CLEAR"));
+                              15u, 1u, "MOVES THE HUD AWAY FROM THE SCREEN EDGES. NOTCHES AND ROUNDED CORNERS ARE ALWAYS AVOIDED"));
     {
         static constexpr const char* kSigns[] = {"OFF", "WHEN LOW", "ALWAYS"};
         rows.push_back({"CONTROLLER BATTERY", kSigns[std::min<std::size_t>(static_cast<std::size_t>(hud.battery), 2u)],
                         [&draft](RenderConfig&, int delta) {
                             draft.hud.battery = static_cast<BatterySign>(settings_step(static_cast<unsigned>(draft.hud.battery), 3u, delta));
                         },
-                        "A SMALL BATTERY IN THE CORNER FOR A WIRELESS CONTROLLER"});
+                        "SHOWS A WIRELESS CONTROLLER'S BATTERY LEVEL IN THE CORNER"});
     }
     return rows;
 }

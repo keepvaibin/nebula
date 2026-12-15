@@ -43,7 +43,7 @@ const char* refusal_text(render::RendererRefusal refusal) {
     case RendererRefusal::kConstantBufferOffsets: return "NEEDS CONSTANT BUFFER OFFSETS";
     case RendererRefusal::kVulkanVersion: return "NEEDS VULKAN 1.1";
     case RendererRefusal::kNoSwapchain:
-    case RendererRefusal::kNoPresentQueue: return "CANNOT SHOW PICTURES IN A WINDOW";
+    case RendererRefusal::kNoPresentQueue: return "CANNOT DISPLAY IN A WINDOW";
     default: return nullptr;
     }
 }
@@ -208,7 +208,7 @@ std::vector<SettingsRow> system_page(const render::RenderFeatureCaps& caps, std:
         const std::function<void()> toggle = capture->toggle;
         rows.push_back({"CAPTURE WHILE HIDDEN", capture->while_hidden ? "ON" : "OFF",
                         [toggle](RenderConfig&, int delta) { if (delta != 0) toggle(); },
-                        "A MOD THAT MAY READ THE PICTURE OR THE MICROPHONE GOES ON WHILE THE WINDOW IS MINIMISED"});
+                        "LETS A MOD USE THE SCREEN OR MICROPHONE WHILE THE WINDOW IS MINIMIZED"});
     }
     if (benchmark != nullptr) benchmark_rows(rows, *benchmark);
     if (updates != nullptr) {
@@ -272,7 +272,7 @@ std::vector<SettingsRow> system_page(const render::RenderFeatureCaps& caps, std:
         void (*const toggle)() = timing->toggle;
         rows.push_back({"GPU TIMING", timing->on ? "ON" : "OFF",
                         [toggle](RenderConfig&, int) { if (toggle) toggle(); },
-                        "MILLISECONDS THE GPU SPENDS ON EACH PASS OF A FRAME. OFF AT EVERY START; WHILE OFF NOTHING IS MEASURED"});
+                        "GPU TIME FOR EACH RENDER PASS, IN MILLISECONDS. TURNS OFF AT EVERY START"});
         // Each feature's passes under its one name (gpu_pass_label), in the renderer's order.
         std::vector<std::pair<std::string, float>> features;
         float total = 0.0f;

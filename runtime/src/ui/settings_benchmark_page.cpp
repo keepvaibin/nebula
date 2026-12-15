@@ -97,7 +97,7 @@ const char* limiter_text(const std::string& limiter) {
     if (limiter == "render thread") return "THE RENDER THREAD";
     if (limiter == "game thread") return "THE GAME THREAD";
     if (limiter == "display") return "THE DISPLAY'S REFRESH RATE";
-    if (limiter == "game frames") return "THE GAME'S OWN 60 FRAMES A SECOND";
+    if (limiter == "game frames") return "THE GAME'S 60 FPS LIMIT";
     return "WAITING ON THE SYSTEM";
 }
 

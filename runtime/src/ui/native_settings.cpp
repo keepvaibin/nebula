@@ -4833,7 +4833,7 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
                                                  show_controls_message("THE MAIN SAVE IS COPIED HERE AT THE NEXT START");
                                              } else {
                                                  s_mods_draft.save_copies.erase(found->pack_id);
-                                                 show_controls_message("THE PACK KEEPS ITS OWN SAVE");
+                                                 show_controls_message("THE PACK USES A SEPARATE SAVE");
                                              }
                                              break;
                                          }
@@ -5558,7 +5558,7 @@ void device_rows_locked(std::vector<SettingsRow>& rows, const std::vector<galaxy
 std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
 #if defined(__APPLE__)
     // Mods are not on Apple's systems: the page says so, and nothing on it is chosen.
-    return {SettingsRow{"THIS IS STILL A WORK IN PROGRESS. PLEASE COME BACK LATER!", {}, nullptr, {}, true}};
+    return {SettingsRow{"MODS ARE NOT AVAILABLE ON THIS SYSTEM", {}, nullptr, {}, true}};
 #else
     std::vector<SettingsRow> rows;
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
@@ -7621,13 +7621,13 @@ NativeSettingsView build_native_settings_view() {
                 switch (info.kind) {
                 case ControlsRow::CoStar: view.help = "A SECOND CONTROLLER AIMS A SECOND POINTER THAT COLLECTS STAR BITS"; break;
                 case ControlsRow::TouchSize:
-                    view.help = "REMEMBERED FOR EACH SIZE AND TURN OF THE SCREEN. AUTO: FOR THIS SCREEN'S SIZE";
+                    view.help = "SAVED FOR EACH SCREEN SIZE AND ORIENTATION. AUTO SIZES THE BUTTONS FOR THIS SCREEN";
                     break;
-                case ControlsRow::TouchOpacity: view.help = "HOW SOLID THE BUTTONS ARE DRAWN"; break;
+                case ControlsRow::TouchOpacity: view.help = "HOW OPAQUE THE BUTTONS ARE"; break;
                 case ControlsRow::TouchVibration: view.help = "A SHORT BUZZ WHEN A BUTTON IS PRESSED"; break;
                 case ControlsRow::TouchPlaces:
-                    view.help = s_transaction.draft().reset_touch_places ? "THE BUTTONS GO BACK TO THEIR FIRST PLACES WHEN APPLIED"
-                                                           : "PUTS THE BUTTONS BACK WHERE THE GAME PLACES THEM ON THIS SCREEN";
+                    view.help = s_transaction.draft().reset_touch_places ? "THE BUTTONS RETURN TO THEIR DEFAULT PLACES WHEN APPLIED"
+                                                           : "MOVES THE BUTTONS BACK TO THEIR DEFAULT PLACES ON THIS SCREEN";
                     break;
                 default: break;
                 }
@@ -7638,16 +7638,16 @@ NativeSettingsView build_native_settings_view() {
         }
         if (tab == kAudioTab && row == view.selected) {
             if (row == kAudioProfileRow) {
-                view.help = "ORIGINAL SOUNDS AS THE CONSOLE DOES. ENHANCED HAS FULLER REVERB AND PLACES SOUNDS ON YOUR SPEAKERS";
+                view.help = "ORIGINAL SOUNDS LIKE THE WII. ENHANCED ADDS FULLER REVERB AND PLACES SOUNDS AROUND YOUR SPEAKERS";
             } else if (row == kAudioSpaceRow) {
-                view.help = "WITH ENHANCED SOUND: THE SPACE THE GAME SOUNDS LIKE. AUTO FOLLOWS WHERE YOU ARE";
+                view.help = "THE ROOM SOUND FOR ENHANCED AUDIO. AUTO MATCHES THE CURRENT AREA";
             } else if (row == kAudioHeadphonesRow) {
-                view.help = "WITH ENHANCED SOUND: TURN THIS ON WHEN YOU LISTEN ON HEADPHONES, SO SOUNDS COME FROM AROUND YOU";
+                view.help = "TURN ON FOR HEADPHONES WITH ENHANCED AUDIO, SO SOUNDS COME FROM ALL AROUND YOU";
             }
         }
         if (tab == kAudioTab && row == kAudioResetRow) {
             shown.buttons = true;
-            if (row == view.selected) view.help = "EVERY VOLUME AND THE SOUND OUTPUT BACK TO THEIR DEFAULTS WHEN APPLIED";
+            if (row == view.selected) view.help = "RESETS ALL VOLUMES AND THE SOUND OUTPUT WHEN APPLIED";
         }
         view.rows.push_back(std::move(shown));
     }

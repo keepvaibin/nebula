@@ -92,7 +92,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
         // shown as it comes.
         if (state.frame_rates.variable_refresh) {
             value += " (VARIABLE)";
-            help = "THE DISPLAY REFRESHES AS EACH PICTURE COMES";
+            help = "THE DISPLAY REFRESHES WHEN EACH FRAME IS READY";
         }
         rows.push_back({"REFRESH RATE", value, nullptr, help});
     }
@@ -132,7 +132,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
                             derive_engine_fields(draft, auto_upscaler());
                             normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
-                        mode == PresentMode::Fast ? "SHOWS THE NEWEST PICTURE AT EACH REFRESH: NO TEARING, THE GAME NEVER WAITS"
+                        mode == PresentMode::Fast ? "SHOWS THE NEWEST FRAME AT EACH REFRESH. NO TEARING, AND THE GAME NEVER WAITS"
                                                   : "WAITS FOR THE DISPLAY: NO TEARING, A LITTLE MORE LATENCY"});
     }
     // Only on a display that takes HDR: the picture is sent as HDR10, white at the paper white, highlights up to the
@@ -152,7 +152,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
                             [](RenderConfig& draft, int delta) {
                                 draft.paper_white = static_cast<unsigned>(std::clamp(static_cast<int>(draft.paper_white) + delta * 10, 80, 500));
                             },
-                            "BRIGHTNESS OF THE PICTURE'S WHITE. RAISE IT IN A BRIGHT ROOM"});
+                            "THE BRIGHTNESS OF WHITE. RAISE IT IN A BRIGHT ROOM"});
             // The display's own peak and black found on test patterns, and the paper white over the game: only on an
             // HDR picture (HDR applied and the swap chain HDR10, frame generation or not).
             const bool ready = state.hdr_in_use && state.hdr_active;
@@ -161,7 +161,7 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
                 calibrate = [&host](RenderConfig& draft, unsigned) { host.calibrate_hdr(draft); };
             }
             rows.push_back(button_row("HDR CALIBRATION", {ready ? "CALIBRATE" : "-CALIBRATE"}, std::move(calibrate),
-                                      ready                ? "MATCHES THE PICTURE TO THIS DISPLAY'S BRIGHTEST AND DARKEST LEVELS"
+                                      ready                ? "MATCHES THE IMAGE TO THIS DISPLAY'S BRIGHTEST AND DARKEST LEVELS"
                                       : !state.hdr_in_use ? "APPLY HDR FIRST"
                                                            : waiting));
         }
@@ -171,8 +171,8 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
         const bool waits = state.ten_bit_in_use && !state.ten_bit_active;
         rows.push_back({"10-BIT OUTPUT", render.ten_bit_output ? "ON" : "OFF",
                         [](RenderConfig& draft, int) { draft.ten_bit_output = !draft.ten_bit_output; },
-                        render.ten_bit_output && waits ? "WAITING: THE DISPLAY KEEPS IT AT EIGHT BITS"
-                                                       : "TEN BITS A CHANNEL TO THE DISPLAY: SMOOTHER SKIES AND SHADOWS"});
+                        render.ten_bit_output && waits ? "THE DISPLAY IS STILL USING 8-BIT OUTPUT"
+                                                       : "SENDS 10-BIT COLOR TO THE DISPLAY FOR SMOOTHER SKIES AND SHADOWS"});
     }
     return rows;
 }
