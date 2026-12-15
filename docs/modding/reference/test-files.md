@@ -310,7 +310,7 @@ The path is inside the run's save folder, with forward slashes.
 |---|---|
 | `{"picture": "NAME", "like": "refs/NAME.png", "within": {"rmse": 6.0}}` | The picture differs from the reference by at most this RMSE. |
 | `{"picture": "NAME", "unlike": "refs/NAME.png", "beyond": {"rmse": 6.0}}` | The picture differs by more than this. |
-| `{"picture": "NAME", "box": [x, y, w, h], "mean_rgb": [r, g, b], "within": 12}` | The box's average color is within this distance of `[r, g, b]`. |
+| `{"picture": "NAME", "box": [x, y, w, h], "mean_rgb": [r, g, b], "within": 12}` | The box's average color is within this distance of `[r, g, b]`. The box names pixels of the test's window; on a screen that scales its windows, the harness scales the box with the picture. |
 
 `like` and `unlike` also take `"box": [x, y, w, h]` to compare part of the picture. A reference path can hold `{renderer}`, which becomes the run's renderer, so each renderer has its own references. A picture and a reference of different sizes fail the check. A missing reference stops the test.
 

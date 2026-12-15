@@ -3222,6 +3222,16 @@ def ref_path(folder, ref, renderer, platform):
     return folder / ref.replace("{renderer}", named)
 
 
+def box_in_picture(box, window, width, height):
+    """A test's box names pixels of its window. A screen that scales its windows (150%) makes the picture larger in the
+    same shape: the same place of it. A picture of another shape is taken as it is."""
+    if width == window[0] or width * window[1] != height * window[0]:
+        return box
+    left, top, right, bottom = (edge * width / window[0] for edge in (box[0], box[1], box[0] + box[2], box[1] + box[3]))
+    x, y = round(left), round(top)
+    return [x, y, max(1, round(right) - x), max(1, round(bottom) - y)]
+
+
 def evaluate(test, renderer, run_folder, ran):
     """The verdict and every check, from the run's files."""
     limit = ran.get("limit", test["limit"])     # less than the test's own where the gate knows its usual time (Place.limit)
@@ -3475,6 +3485,8 @@ def evaluate(test, renderer, run_folder, ran):
                 continue
             w, h, rgb = read_png(png)
             box = c["box"]
+            if c["kind"] == "mean_rgb":
+                box = box_in_picture(box, test["window"], w, h)
             if box and (box[0] + box[2] > w or box[1] + box[3] > h):
                 raise HarnessError("the box %s is outside the %dx%d picture %s" % (box, w, h, c["picture"]))
             if c["kind"] == "mean_rgb":
@@ -3486,7 +3498,7 @@ def evaluate(test, renderer, run_folder, ran):
                             sums[k] += rgb[(y * w + x) * 3 + k]
                 mean = [s / (bw * bh) for s in sums]
                 distance = math.sqrt(sum((m - r) ** 2 for m, r in zip(mean, c["rgb"])))
-                add("picture %s box %s mean %s within %s" % (c["picture"], box, c["rgb"], c["within"]), distance <= c["within"],
+                add("picture %s box %s mean %s within %s" % (c["picture"], c["box"], c["rgb"], c["within"]), distance <= c["within"],
                     [round(m, 2) for m in mean])
                 continue
             ref = ref_path(test["folder"], c["ref"], renderer, HOST["platform"])
