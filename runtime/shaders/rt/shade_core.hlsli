@@ -44,7 +44,7 @@ ShadeMaterial shade_material(float3 base, float rough, float metal, float ior, f
     m.metal = saturate(metal);
     // A metal's colour is its reflectance and may near 1 (silver 0.97); an albedo stops at kShadeBaseMost.
     const float most = lerp(kShadeBaseMost, 1.0f, m.metal);
-    m.base = clamp(base, float3(0.0f, 0.0f, 0.0f), float3(most, most, most));
+    m.base = pbr_within(base, most);
     m.rough = saturate(rough);
     m.ior = max(ior, 1.0f);
     m.emit = max(emit, float3(0.0f, 0.0f, 0.0f));

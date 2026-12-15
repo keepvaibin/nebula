@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Light: one sun that stays where it is, highlights that surfaces can have, and a picture after tone mapping without
-fireflies or bands."""
+fireflies or bands, skin that is warm and a red cap that is red."""
 from __future__ import annotations
 
 import re
@@ -21,6 +21,11 @@ FURNACE_MOST, FURNACE_LEAST = 1.02, 0.95
 FIREFLY_LIMIT = 20.0
 PULSE_LIMIT = 0.05
 BAND_LIMIT = 0.10
+WARM_LEAST = 0.95           # of the skin
+FAIR_LEAST = 0.15           # the same for fair skin: Rosalina's and Peach's, as the game paints it 0.24
+SKIN_LEAST = 0.25           # saturation: the most channel less the least, over the most
+CAP_LIMIT = 0.35            # blue over red, as shown
+DARK = 0.04                 # a pixel under this shows no hue
 
 SUN_LINE = re.compile(r"\[rt\] the traced sun: .*?\(toward (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) in the world")
 
@@ -179,6 +184,46 @@ def unlit(rgb: np.ndarray, thing: Region, around: Region, limit: float = UNLIT_L
     height, width = rgb.shape[:2]
     box = (thing.box[0] * width, thing.box[1] * height, thing.box[2] * width, thing.box[3] * height)
     return Finding("lighting.unlit", value, limit, "times its surroundings", box=box, advice="it glows: its art is shown at full light in the shade")
+
+
+def _coloured(rgb: np.ndarray, region: Region) -> np.ndarray:
+    """The pixels of `region` light enough to have a hue, n x 3; none where that is not half of them: a thing in the
+    dark says nothing of its colour."""
+    inside = rgb[region.mask(rgb)]
+    light = inside[inside.max(axis=-1) > DARK] if len(inside) else inside
+    return light if len(light) >= max(LEAST_SEEN, 0.5 * len(inside)) else light[:0]
+
+
+def _shares(rgb: np.ndarray, region: Region) -> tuple:
+    height, width = rgb.shape[:2]
+    return region.box[0] * width, region.box[1] * height, region.box[2] * width, region.box[3] * height
+
+
+def skin(rgb: np.ndarray, region: Region, warm: float = WARM_LEAST, saturated: float = SKIN_LEAST) -> list:
+    """Living skin, whatever light is on it: `region` is the skin alone (a cheek, a nose, an ear). Its red over its
+    green over its blue on nearly all of it, and a colour: the middle pixel's saturation. A face under a blue sky is
+    dim and warm; one gone grey, pale or violet is the fault."""
+    seen = _coloured(rgb, region)
+    if not len(seen):
+        return [unseen("lighting.skin_warm", warm, "of the skin", at_most=False), unseen("lighting.skin_saturation", saturated, "of its light", at_most=False)]
+    step = 1.0 / 255.0
+    order = (seen[:, 0] >= seen[:, 1] + step) & (seen[:, 1] >= seen[:, 2] + step)
+    middle = np.median(seen, axis=0)
+    shown = "the middle " + " ".join(f"{v * 255:.0f}" for v in middle)
+    box = _shares(rgb, region)
+    return [Finding("lighting.skin_warm", float(order.mean()), warm, "of the skin", False, box, shown, "skin with more blue than green, or no redder than green: grey, pale or violet"),
+            Finding("lighting.skin_saturation", float((middle.max() - middle.min()) / middle.max()), saturated, "of its light", False, box, shown, "skin with hardly a colour: it has gone grey")]
+
+
+def red_cap(rgb: np.ndarray, region: Region, limit: float = CAP_LIMIT) -> Finding:
+    """Mario's cap: `region` is its red cloth alone, without the badge. The middle pixel's blue over its red, as shown:
+    red cloth gives blue light back as nothing, so a cap that is pink or magenta has light on it that never came off it."""
+    seen = _coloured(rgb, region)
+    if not len(seen):
+        return unseen("lighting.cap_red", limit, "blue over red")
+    middle = np.median(seen, axis=0)
+    return Finding("lighting.cap_red", float(middle[2] / max(middle[0], 1e-3)), limit, "blue over red", box=_shares(rgb, region),
+                   detail="the middle " + " ".join(f"{v * 255:.0f}" for v in middle), advice="the cap is pink: the sky's or the sheen's light lies over its red")
 
 
 def foreign(rgb: np.ndarray, region: Region, around: Region = SCENE, limit: float = FOREIGN_LIMIT, apart: float = 0.12) -> Finding:

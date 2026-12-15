@@ -136,7 +136,7 @@ float3 lit(PbrFrame f, int2 pixel, PbrPixel p, PbrLook look, PbrAxes a, float su
 
     PbrAround o;
     // The light about it, from the way the place sees the most of: its own normal in the open.
-    o.front = baked.face(f, normalize(p.n + bent * (1.0f - seen)));
+    o.front = pbr_flesh_light(baked.face(f, normalize(p.n + bent * (1.0f - seen))), p.s.scatter);
     o.behind = float3(0.0f, 0.0f, 0.0f);
     o.beyond = float3(0.0f, 0.0f, 0.0f);
     [branch] if (p.s.transport != kPbrOpaque) {
@@ -201,7 +201,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const PbrPixel p = pbr_pixel_back(f, at.xy, i, g_depth_map);
         float3 sum = float3(0.0f, 0.0f, 0.0f);
         [branch] if (p.there) {
-            const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, 1.0e6f);
+            const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, p.bend);
             sum = lit(f, at.xy, p, look, pbr_axes(p), sun_seen_.Load(at), (f.flags & kPbrReflects) != 0u);
         }
         put(id.xy, sum);
@@ -228,7 +228,7 @@ void whole(uint3 id : SV_DispatchThreadID) {
             p.s.f0 = s.albedo;
             p.s.roughness = s.roughness;
             p.n = s.n;
-            const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, 1.0e6f);
+            const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, p.bend);
             const PbrAxes a = pbr_axes(p);
             float seen = 1.0f;
             [branch] if ((f.flags & kPbrSunMapped) != 0u) {

@@ -50,7 +50,11 @@ void pbr_add_one_light(uint base, uint n, bool spot, uint diffuse, bool first, f
     float facing = diffuse == 1u ? dot(g_enh.N, ldir) : diffuse == 2u ? max(dot(g_enh.N, ldir), 0.0) : 1.0;
     const float x = attn * facing;
     const float3 amb_lin = g_pbr.amb_lin;
-    g_pbr.direct += lerp(enh_lin(amb + lcol * x) - amb_lin, (enh_lin(amb + lcol) - amb_lin) * x, kEnhRamp);
+    float3 added = lerp(enh_lin(amb + lcol * x) - amb_lin, (enh_lin(amb + lcol) - amb_lin) * x, kEnhRamp);
+    [branch] if (draw_wrap != 0u && diffuse == 2u) {
+        added = enh_lin(amb + lcol * (attn * enh_wrapped(dot(g_enh.N, ldir)))) - amb_lin;
+    }
+    g_pbr.direct += added;
     if (first && diffuse != 0u && g_enh.valid) {
         g_pbr.key = enh_lin(lcol) * attn;
         g_pbr.key_dir = ldir;
@@ -107,7 +111,11 @@ float3 pbr_finish(float3 base_srgb, float metal, float rough, float ao, float3 r
     }
     const float r = max(rough, kPbrRoughMin);
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
-    float3 lit = base * (1.0 - metal) * (g_pbr.ambient * ao + g_pbr.direct);
+    float3 light = g_pbr.ambient * ao + g_pbr.direct;
+    [branch] if (draw_wrap != 0u) {
+        light = enh_flesh(light);
+    }
+    float3 lit = base * (1.0 - metal) * light;
     if (g_pbr.has_key) {
         const float NoL = saturate(dot(g_enh.Nv, g_pbr.key_dir));
         if (NoL > 0.0) {
@@ -122,7 +130,7 @@ float3 pbr_finish(float3 base_srgb, float metal, float rough, float ao, float3 r
         }
     }
     lit += enh_lin(saturate(reflection_srgb));
-    return saturate(enh_srgb((view_flags & 4u) != 0u ? lit : enh_shoulder(lit)));
+    return saturate(enh_srgb((view_flags & 4u) != 0u ? lit : enh_knee(lit)));
 }
 
 #endif  // PROGRAM_PBR_HLSLI

@@ -30,7 +30,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             i.light = float3(0.0f, 0.0f, 0.0f);
             const PbrPixel p = pbr_pixel_back(f, at.xy, i, g_depth_map);
             [branch] if (p.there) {
-                const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, 1.0e6f);
+                const PbrLook look = pbr_look(p.s, dot(p.n, p.view), p.thickness, p.bend);
                 PbrLampAtlas atlas;
                 atlas.atlas = atlas_;
                 atlas.near_ = near_;

@@ -230,11 +230,11 @@ static const float kFallAerationLength = 400.0f;           // fluid_pack.rs FALL
 // Aerated white water's albedo: air bubbles in clear water scatter every wavelength alike many times (no tint: the
 // owner's bar, clearer and never bluer).
 static const float3 kFoamAlbedo = float3(0.86f, 0.86f, 0.86f);
-// The falls' two-phase flow (Vlachos 2010): each phase's period, seconds, and the sheet's speed, units/s (a fall some
-// metres high: 4 to 5 m/s at its foot). A phase's offset never passes half a period of flow, so the field keeps its
+// The falls' two-phase flow (Vlachos 2010): each phase's period, seconds, and the sheet's speed, units/s (what a fall of
+// sixteen metres has at its foot; the game's falls are four to thirty metres high, and its own art of them runs faster still). A phase's offset never passes half a period of flow, so the field keeps its
 // precision however long the stage runs.
-static const float kFallFlowPeriod = 1.5f;
-static const float kFallFlowSpeed = 450.0f;
+static const float kFallFlowPeriod = 1.0f;
+static const float kFallFlowSpeed = 1800.0f;
 
 // The water as the passes show it (the owner's bar, 12-08: clearer each pass, never bluer). The stage's clear way (its
 // green 1/e way: rt_common.hlsli rt_water_clear, the raster's EnhancedConstants clear_way) sets how far one sees; the

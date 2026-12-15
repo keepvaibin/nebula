@@ -350,7 +350,7 @@ constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u, kRtSiteBu
 // tracer's point is a lit surface of the traced scene to every ray (RtSiteProp::Lit); a thread in no depth or a prop
 // after the point keeps its raster pixels and is met by the tracer's other rays (rt::kMaskSolid). Luma's own blended
 // sheets write no depth and stay out.
-constexpr float kRtSitePropCutoff = 0.5f;
+constexpr float kRtSitePropCutoff = 0.5f;  // tex_modulate.hlsl's visibility form cuts there too
 // A code-drawn glow with no material record (no rt_glow.tsv row to light it): its chain's colour and its candela a
 // metre of its length (as a long thin model's row gives it), from its draw's constant rows. A whirlpool accelerator's
 // stream (its high colour, the second row: a soft cyan-white), a launch star's flight path (its normal orange: the
@@ -1449,6 +1449,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         if (list.sky_up_known != 0u) {
             std::memcpy(in.up, list.sky_up, sizeof(list.sky_up));
         }
+        in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
+                                                  list.world_steps, walk_.time.t);
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
         const std::uint32_t key_set = rt_scene_items(pass, in);
         // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).
@@ -2171,6 +2173,7 @@ bool RenderCore::rt_takes_lamps() {
     rt_->frame_raster_over.clear();
     rt_->frame_hidden_review.clear();
     rt_->frame_hidden_site.clear();
+    rt_->frame_solid_site.clear();
     rt_->frame_clear_picture = nullptr;
     rt_->frame_cue_on = false;
     rt_->frame_on_ground = false;
@@ -2328,8 +2331,8 @@ void RenderCore::rt_review_hidden() {
     // (OCEAN_SPHERE_ENV: the traced sphere gives both its sides), and where the clear layer is traced, the screen's
     // underwater warp and darkening while the camera is in water (WATER_CAMERA: the traced water's volume and bend are
     // that view; over it the picture was fogged twice and its edges warped) and a sea's bloom (OCEAN_BOWL_BLOOM,
-    // OCEAN_RING_BLOOM: over the traced water it brightened it twice), and a normal-mapped object the game blends (traced
-    // as a solid).
+    // OCEAN_RING_BLOOM: over the traced water it brightened it twice). Beside them, the blended surfaces traced as solids
+    // (a normal-mapped object, a lit prop), which the raster draws as solids (frame_solid_site).
     {
         const RenderConfig& config = get_render_config();
         const std::uint32_t parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
@@ -2358,18 +2361,20 @@ void RenderCore::rt_review_hidden() {
                 }
                 const std::uint32_t shader = rt_site_shader(vertex);
                 // A blended normal-mapped object of the scene is traced as a solid (rt_scene_items site_normal): its raster
-                // draw is left out where the depth the tracer reads holds it (drawn before the point, its depth written),
-                // so the traced picture shows it. Drawn after the point, or with no depth, no pixel of the traced picture
-                // is it: left out, it was seen nowhere but in reflections (C5); the game's draw stands over the picture.
+                // draw is a solid's where the depth the tracer reads holds it (drawn before the point, its depth written),
+                // so the visibility buffer names it and the traced picture shows it. Drawn after the point, or with no
+                // depth, no pixel of the traced picture is it: the game's draw stands over the picture (C5).
                 const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
                 const bool normal_blended = shader == NEBULA_SHADER_NORMAL_MAP && draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
                                             ((state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u) && p < tracer_at &&
                                             (state & kRtDepthWrite) != 0u;
                 // A lit prop (core::rt_site_prop Lit: blended, its depth written before the point) is the traced picture's
-                // surface: its raster strip is left out as the normal-mapped object's is.
+                // surface: its raster strip is a solid's as the normal-mapped object's is.
                 const bool prop_lit = draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u && (state & kRtBlendBits) != 0u &&
                                       core::rt_site_prop(shader, (state & kRtDepthWrite) != 0u, p < tracer_at) == core::RtSiteProp::Lit;
-                if (normal_blended || prop_lit || (clear_traced && shader == NEBULA_SHADER_OCEAN_SPHERE_ENV) ||
+                if (normal_blended || prop_lit) {
+                    rt_->frame_solid_site.push_back(i);
+                } else if ((clear_traced && shader == NEBULA_SHADER_OCEAN_SPHERE_ENV) ||
                     (clear_traced && ((shader == NEBULA_SHADER_WATER_CAMERA && under_water) || shader == NEBULA_SHADER_OCEAN_BOWL_BLOOM ||
                                       shader == NEBULA_SHADER_OCEAN_RING_BLOOM))) {
                     site_hidden.push_back(i);
@@ -2413,6 +2418,9 @@ void RenderCore::rt_review_hidden() {
         }
         std::sort(site_hidden.begin(), site_hidden.end());
         site_hidden.erase(std::unique(site_hidden.begin(), site_hidden.end()), site_hidden.end());
+        std::vector<std::uint32_t>& solid = rt_->frame_solid_site;
+        std::sort(solid.begin(), solid.end());
+        solid.erase(std::unique(solid.begin(), solid.end()), solid.end());
     }
     std::vector<std::uint32_t>& hidden = rt_->frame_hidden_review;
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
@@ -2599,7 +2607,7 @@ std::uint64_t RenderCore::rt_replay_state() const noexcept {
     };
     add(1u | (rt_->frame_clear_picture != nullptr ? 2u : 0u) | (rt_->frame_clear_laid ? 4u : 0u));
     for (const std::vector<std::uint32_t>* each :
-         {&rt_->frame_hidden_volumes, &rt_->frame_hidden_lights, &rt_->frame_hidden_site, &rt_->frame_hidden_clear,
+         {&rt_->frame_hidden_volumes, &rt_->frame_hidden_lights, &rt_->frame_hidden_site, &rt_->frame_solid_site, &rt_->frame_hidden_clear,
           &rt_->frame_hidden_review, &rt_->frame_raster_over, &rt_->frame_held_overlays, &rt_->frame_zero_items, &rt_->frame_fill_items}) {
         add(each->size());
         for (const std::uint32_t word : *each) {
@@ -2806,6 +2814,26 @@ void RenderCore::rt_light_volumes() {
 
 bool RenderCore::rt_hides_site(std::uint32_t draw) const noexcept {
     return rt_ != nullptr && std::binary_search(rt_->frame_hidden_site.begin(), rt_->frame_hidden_site.end(), draw);
+}
+
+bool RenderCore::rt_solid_site(std::uint32_t draw) const noexcept {
+    return rt_ != nullptr && !rt_->frame_solid_site.empty() &&
+           std::binary_search(rt_->frame_solid_site.begin(), rt_->frame_solid_site.end(), draw);
+}
+
+// A blended surface the tracer shades, as a solid (core::rt_solid_state). Registered once and made as any pipeline is
+// (null until made: the game's own draw stands there).
+gpu::Pipeline* RenderCore::rt_solid_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux) {
+    auto [it, added] = rt_solid_ids_.try_emplace(id, NEBULA_NONE32);
+    if (added) {
+        NebulaPipelineDesc desc = entry.desc;
+        desc.state = core::rt_solid_state(desc.state);
+        it->second = registries_.pipeline_register(desc, entry.inputs.data());
+    }
+    if (it->second >= registries_.pipeline_count()) {
+        return nullptr;  // registered this list: the next takes it
+    }
+    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
 }
 
 bool RenderCore::rt_hides_clear(std::uint32_t draw) const noexcept {
@@ -4152,7 +4180,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const bool site_prop = prop != core::RtSiteProp::None;
             const bool prop_lit = prop == core::RtSiteProp::Lit;
             // A normal-mapped object (NormalMapBase: Snow Cap's island, a shape the game lights through a gradient of
-            // its own) is a solid of the world whatever its blend: traced as one, its raster draw left out (rt_review_hidden).
+            // its own) is a solid of the world whatever its blend: traced as one, its raster draw a solid's (rt_solid_site).
             const bool site_normal = second && site_shader == NEBULA_SHADER_NORMAL_MAP;
             if (mesh.site_stride != 0u && (site_clear || site_prop || site_normal || !second)) {
                 // Its corners as the tracer's mesh (the frame's site arena, sent after the loop), posed by the skin pass.
@@ -4571,10 +4599,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const std::uint64_t seen_key = std::uint64_t{item.mesh} << 32u | row;
             // Water, falling water and glass of the second layer: the clear layer's (rt_clear.hlsl), its blended draw
             // left out where its structure is built (each draw of it, a mesh drawn twice too; by the draw, not its
-            // object's slot, which names the object's other parts as well). Water drawn opaque keeps its draw: its depth
-            // stands against the opaque draws after it, and the clear layer, drawn over later, covers its colour.
+            // object's slot, which names the object's other parts as well). Water drawn opaque (a fall's sheet, a shore's
+            // shallows) too: the raster leaves it out (rt_review_hidden), so this list is the one way the first interface
+            // has of it (rt_water_vis). Listed only where blended, Beach Bowl's two falling sheets (ExFallMatSplash_v)
+            // were in no picture at all, the bare rock behind them showing.
             const std::uint32_t look_class = look.look & 255u;
-            const bool clear_draw = second && (blended || later_clear) && rt_class_clear(look_class);
+            const bool clear_draw = second && (blended || later_clear || water_body) && rt_class_clear(look_class);
             if (clear_draw) {
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});

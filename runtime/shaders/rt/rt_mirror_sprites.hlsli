@@ -20,6 +20,7 @@ static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHas
 static const uint kSpriteBytes = 48u, kSpriteFaces = 8u;
 static const float kSpriteReach = 2.4494898f;     // rt_pose_pass.h kParticleReach
 static const float kSpriteLightMost = 4.0f;      // rt_particles.h kRtSpriteLightMost
+static const float kSpriteManyTimes = 0.75f;     // particle_shapes.hlsl PARTICLE_MANY_TIMES
 float4 sprite_rgba(uint w) {
     return float4(float(w >> 24u), float(w >> 16u & 255u), float(w >> 8u & 255u), float(w & 255u)) / 255.0f;
 }
@@ -36,9 +37,9 @@ float3 sprite_light(uint4 light, float3 dir, float peak) {
     direct *= direct * kSpriteLightMost;
     const float3 key = sprite_unit10(light.z) * 2.0f - 1.0f;
     const float turn = max(1.0f + g * g - 2.0f * g * dot(key, dir), 1e-4f);
-    const float phase = min((1.0f - g * g) / (turn * sqrt(turn)), 4.0f);
+    const float once = min((1.0f - g * g) / (turn * sqrt(turn)), 4.0f);
     const float wrapped = 0.35f + 0.65f * saturate((0.5f - dot(dir, key)) / 1.5f);
-    const float3 taken = about * (1.0f - 0.3f * dot(dir, g_up.xyz)) + direct * (phase * wrapped);
+    const float3 taken = about * (1.0f - 0.3f * dot(dir, g_up.xyz)) + direct * lerp(once, wrapped, kSpriteManyTimes);
     return lerp(float3(1.0f, 1.0f, 1.0f), clamp(taken, 0.15f, 3.0f), scatter) * lerp(1.0f, gain, peak * peak);
 }
 float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 behind) {

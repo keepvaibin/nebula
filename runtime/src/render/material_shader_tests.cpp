@@ -715,7 +715,8 @@ float4 probe(NativeVaryings i) {
     };
     const float through = light(-1, 1, 1), front = light(1, 1, 1), shade = light(-1, 0, 1), own = light(-1, 1, 0);
     std::cout << "smoke: the sun behind it " << through << ", behind the eye " << front << ", in the shade " << shade << '\n';
-    expect(through > 1.5f * front && front > shade, "smoke scatters the sun on toward the eye");
+    expect(through > 1.25f * front && front > shade, "smoke scatters the sun on toward the eye");
+    expect(front > 0.65f, "white spray with the sun behind the eye is white");
     expect(shade > 0.2f && shade < 0.4f, "smoke in the shade takes the light from all about");
     expect(own == 1.0f, "a sprite that scatters nothing is as painted");
 }

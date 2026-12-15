@@ -30,7 +30,7 @@ extern "C" const NebulaHostServices* nebula_host(void);
 // and soundRate, which read only the host's clocks and one atomic.
 //
 // No cost with no mod (services/time.md 8): beginFrame is an increment and one load (sAnyControl) while no mod has set
-// a rate, a hold or steps; beginStep an increment and one load (sStepHandlers); the frame start's time hooks are set in
+// a rate, a hold or steps; beginStep two increments, the frame's state and one load (sStepHandlers); the frame start's time hooks are set in
 // LumaServices only while a mod has a timer or a frame handler; the sound engine reads one atomic.
 
 namespace luma {
@@ -134,6 +134,7 @@ namespace luma {
             // The counts and the frame's clock readings.
             u64 sFrame = 0;
             u64 sStep = 0;
+            u32 sWorldSteps = 0;  // worldSteps
             bool sInUse = false;  // a mod has called time: from then on each frame reads the clock
             s64 sFrameStartNs = 0;
             s64 sFrameNs = 0;
@@ -1102,8 +1103,13 @@ namespace luma {
             return !clockSuspended(findState());
         }
 
-        void beginStep() {
+        void beginStep(bool isSceneStart) {
             sStep++;
+            if (isSceneStart) {
+                sWorldSteps = 0;
+            } else if (state() != LUMA_TIME_MENU) {
+                sWorldSteps++;
+            }
             const u32 stepInFrame = sStepInFrame++;
             if (sStepOrderCount == 0) {
                 return;
@@ -1122,6 +1128,8 @@ namespace luma {
                 }
             }
         }
+
+        u32 worldSteps() { return sWorldSteps; }
 
         u32 soundRate() { return __atomic_load_n(&sSoundRate, __ATOMIC_RELAXED); }
 

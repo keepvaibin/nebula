@@ -351,7 +351,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed but for the near field's contact shade.
     const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : open_.xxx;
     // Its relief's own shadow (rt_surface.hlsl): a height map is in no ray's way.
-    const float3 v = reached * (1.0f - g_material.Load(pixel).a);
+    // Where light wanders inside (skin, fruit, cream, snow: its record's scatter), the shadow's edge and the shade's are
+    // soft and warm (surface_closure.hlsli pbr_scattered_shadow, pbr_wrapped), by the bend of the triangle shown.
+    const float3 scatter = own_item != 0u && !furred && back_share <= 0.0f ? rt_item_scatter(g_at.x + (own_item - 1u) * kItemBytes) : float3(0.0f, 0.0f, 0.0f);
+    const bool scatters = any(scatter > 0.0f);
+    const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), scatter);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
     // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.
@@ -383,7 +387,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float most = max(colour.r, max(colour.g, colour.b));
         sun_tint = most > 1e-4f ? lerp(sun_tint, colour / most, 0.5f) : sun_tint;
     }
-    const float3 sun = rt_own_sun(own, (sun_traced ? rt_sun_facing(facing) : float3(0.0f, 0.0f, 0.0f)) * own.sun);  // by n.l, the raster's curve
+    float3 fallen = rt_sun_facing(facing);  // by n.l, the raster's curve
+    [branch] if (scatters && turned > -kPbrWrapMost) {
+        const float3 round = pbr_wrapped(turned, pbr_wrap_of(scatter, rt_item_bend(g_at.x + (own_item - 1u) * kItemBytes, g_item_map.Load(pixel).y)));
+        fallen = float3(rt_sun_facing(round.r).r, rt_sun_facing(round.g).g, rt_sun_facing(round.b).b);
+    }
+    const float3 sun = rt_own_sun(own, (sun_traced ? fallen : float3(0.0f, 0.0f, 0.0f)) * own.sun);
     float3 light = sun * sun_tint * v + sky_seen;
     // The light as it falls, past white too (no console clamp at white): the display curve (rt_tone.hlsli rt_shoulder)
     // rolls a blazing sunlit face toward white keeping its hue, so the sun's highlights and the shade beside them keep
@@ -413,7 +422,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
     // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
-    const float3 lit = colour * (light * cue + lamps);
+    // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light.
+    const float3 lit = colour * pbr_flesh_light(light * cue + lamps, scatter);
     float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
     if (furred && sun_traced) {
         shaded += rt_own_sun(own, rt_sun_facing(1.0f) * own.sun) * v * (rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way) * cue);

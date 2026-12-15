@@ -2187,9 +2187,19 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             if (::galaxy::diagnosing(::galaxy::kDiagnoseProgramsDrawn)) [[unlikely]] {
                 note_program_drawn(entry.desc.vertex, entry.desc.pixel);
             }
-            gpu::Pipeline* pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
-                                      : fill        ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
-                                                    : pipelines_.get(item.pipeline, entry, target_variant, aux);
+            // A blended code-drawn surface the tracer shades (a flag, a vine, a normal-mapped object) is drawn as a solid,
+            // its visibility word with it; as the game draws it until that form is made.
+            gpu::Pipeline* pipeline = nullptr;
+            if (vis_picture && !rt_zero_walk_ && !rt_water_vis_walk_ && !fill && rt_solid_site(i)) {
+                const std::uint8_t solid_aux = static_cast<std::uint8_t>(aux_with_vis(core::scene_aux(core::rt_solid_state(state), false)));
+                pipeline = rt_solid_pipeline(item.pipeline, entry, target_variant, solid_aux);
+                aux = pipeline != nullptr ? solid_aux : aux;
+            }
+            if (pipeline == nullptr) {
+                pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
+                           : fill        ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
+                                         : pipelines_.get(item.pipeline, entry, target_variant, aux);
+            }
             if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !fill) {
                 // Its visibility form not made yet (the tracer's first frames, while its start is hidden): its motion form,
                 // the word left as cleared there (no item: the tracer keeps the frame's own light on those pixels).
@@ -2405,6 +2415,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             root.flags = ((item.flags & NEBULA_ITEM_SPREAD_LINES) != 0u ? 1u : 0u) |
                          ((item.flags & NEBULA_ITEM_SPREAD_POINTS) != 0u ? 2u : 0u) |
                          ((item.flags & NEBULA_ITEM_BAND) != 0u ? 4u : 0u);
+            root.wrap = mesh != nullptr ? mesh->wrap : 0u;
             root.half_line = item.line_width * view.frame_height;
             root.half_point = item.point_size * view.frame_height;
             encoder.set_root(root);

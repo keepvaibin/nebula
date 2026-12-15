@@ -529,6 +529,10 @@ darknessroomdoora	kin_m_v	metal	0.14	1							a painted reflection 0.98 of its co
 darknessroomdoora	tetu_m_v	metal	0.22	1							room surface: a metal fitting by its name, was dielectric Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.22, was 0.30. Finish (TIER_A_FINISH, 12-11): weathered at 0.22 (was 0.28).		art
 darknessroomplanet	mokume_v	gloss	0.40	0							room surface: varnished wood, was dielectric
 deathpromenade2dplanet	lambert15_v	gloss	0.15	0							a painted reflection 0.50 of its colour, not named a metal: gloss kept, polished (roughness 0.15)
+demoletter	BoxMat_v	emissive									Peach's letter in the opening: a flat painted set (her portrait, the moon, the nebula behind), no surface of the world; lit as one its dark half went grey and its bright half shone, cut along the paint (12-15). Shown as it is drawn, its own light
+demoletter	MoonMat_v	emissive									Peach's letter: the painted set (BoxMat_v's note)
+demoletter	Peach2D_v	emissive									Peach's letter: the painted set (BoxMat_v's note)
+demoletter	SkyMat_v	emissive									Peach's letter: the painted set (BoxMat_v's note)
 groundstar	FooMat	gloss	0.03	0							a painted reflection 0.69 of its colour, not named a metal: gloss kept, polished (roughness 0.03)
 heavensdoorinsiderotatepartsa	MetalEnvMapMat_v	metal	0.14	1							room surface: a metal fitting by its name, was gloss Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.14, was 0.30. Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.28).		art
 heavensdoorinsiderotatepartsb	MetalEnvMapMat_v	metal	0.14	1							room surface: a metal fitting by its name, was gloss Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.14, was 0.30. Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.28).		art

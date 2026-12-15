@@ -34,6 +34,7 @@ struct PbrPixel {
     float thickness;    // of a body, units
     float relief;       // what its height map leaves of the sun
     float cavity;       // and its creases of the light about it
+    float bend;         // the radius of its bend, units, where light wanders inside it (rt_bend); else flat
 };
 
 // The item a pixel shows; none (w 0) where nothing of the scene was drawn.
@@ -108,6 +109,7 @@ PbrPixel pbr_pixel_read(PbrFrame f, int2 pixel) {
         p.along = along * cos(turn) + cross(p.n, along) * sin(turn);
         p.thickness = asfloat(g_items.Load(d.at + 68u));
         p.cavity = paint.cavity;
+        p.bend = any(m.s.scatter > 0.0f) ? rt_bend(c) : kRtFlat;
     }
     return p;
 }
@@ -150,6 +152,7 @@ PbrPixel pbr_pixel_back(PbrFrame f, int2 pixel, PbrImages i, Texture2D<float> de
         p.thickness = asfloat(g_items.Load(d.at + 68u));
         p.relief = i.colour.a;
         p.cavity = i.numbers.b;
+        p.bend = any(m.s.scatter > 0.0f) ? rt_item_bend(d.at, d.triangle_) : kRtFlat;
     }
     return p;
 }
@@ -177,7 +180,7 @@ float3 pbr_one_light(PbrPixel p, PbrLook look, PbrAxes a, float3 toward, float s
     s.coat_roughness = pbr_wide_rough(p.s.coat_roughness, spread);
     const float3 l = a.in_(toward);
     const float soft = l.z > 0.0f ? chiang_factor(p.face, p.n, toward) : 1.0f;
-    return pbr_light(s, look, a.v, l) * (light * soft);
+    return pbr_light(s, look, a.v, l) * pbr_flesh_light(light * soft, s.scatter);
 }
 
 // The lamps that reach a pixel, each with its shadow: the tile's list is a bit a lamp.

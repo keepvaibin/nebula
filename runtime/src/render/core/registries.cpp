@@ -868,6 +868,9 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         }
         gpu_mesh.material = mesh.material < view.material_count ? mesh.material : NEBULA_MODEL_NONE;
         gpu_mesh.surface = surface_of(file, view, mesh.material);
+        if (mesh.material < view.material_count) {
+            gpu_mesh.wrap = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, mesh.material).flags >> NEBULA_MATL_WRAP_SHIFT;
+        }
     }
 }
 

@@ -279,6 +279,28 @@ impl Arena {
             Node::Key(a, ..) => self.run(a, inputs),
         }
     }
+
+    /// `run` with the top of the last clamp open: what the stages give before the screen's limit. Opened where that only
+    /// carries the value on (a clamp, a clamped value as an operand, a product of two that are not below 0); in a sum a
+    /// clamped value can stand on both sides of a mix, so a sum takes its own as they are.
+    pub fn run_open(&self, id: Id, inputs: &dyn Inputs) -> f64 {
+        match self.nodes[id as usize] {
+            Node::Clamp(a) => self.run_open(a, inputs).max(0.0),
+            Node::Wrap(a) if matches!(self.nodes[a as usize], Node::Clamp(_)) => self.run_open(a, inputs),
+            Node::Mul(a, b) if self.run(a, inputs) >= 0.0 && self.run(b, inputs) >= 0.0 => self.run_open(a, inputs) * self.run_open(b, inputs),
+            _ => self.run(id, inputs),
+        }
+    }
+}
+
+/// A colour with the brightness of `held` (its strongest channel) and the hue of `open`, the same colour before the
+/// console's clamp. The clamp stops a channel at a time: most programs of the game double the art, red reaches 1 first
+/// and green and blue catch up, so a skin painted bright came out even white, and gold silver. On the console the light
+/// is under full and the player sees the hue; a surface's own colour has to keep it.
+pub fn hue_kept(held: [f64; 3], open: [f64; 3]) -> [f64; 3] {
+    let strongest = |c: [f64; 3]| c[0].max(c[1]).max(c[2]);
+    let (to, from) = (strongest(held), strongest(open));
+    if from <= 1.0 || to <= 0.0 { held } else { open.map(|v| v * to / from) }
 }
 
 fn wrapped(v: f64) -> f64 {

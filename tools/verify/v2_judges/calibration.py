@@ -30,7 +30,7 @@ from verdict import SCENE, WHOLE, Finding, Region  # noqa: E402
 PASS_MARGIN, FAIL_MARGIN = 1.25, 1.2    # how far a clean picture must be inside a limit, and a faulty one outside
 
 # Where a share of two numbers says nothing of how clear a pass is: what a clean value must be.
-CLEAR = {"lighting.furnace_most": 1.005, "lighting.furnace_least": 0.99, "water.waves_cover": 1.0,
+CLEAR = {"lighting.furnace_most": 1.005, "lighting.furnace_least": 0.99, "water.waves_cover": 1.0, "lighting.skin_warm": 0.99,
          "interface.rows": 9.0}
 
 # Every limit, once more. A judge whose limit moved is judged against pictures nobody looked at again: change both, and
@@ -42,6 +42,7 @@ LIMITS = {
     "lighting.sun_fixed": 0.5, "lighting.sun_views": 0.25, "lighting.hot_spots": 0.015, "lighting.baked_highlight": 0.04,
     "lighting.unlit": 2.0, "lighting.foreign": 0.10, "lighting.overshoot": 0.004, "lighting.furnace_most": 1.02,
     "lighting.furnace_least": 0.95, "lighting.fireflies": 20.0, "lighting.bloom_pulse": 0.05, "lighting.banding": 0.10,
+    "lighting.skin_warm": 0.95, "lighting.skin_saturation": (0.25, 0.15), "lighting.cap_red": 0.35,
     "motion.shimmer": 0.02, "motion.twinkle": 0.5, "motion.entry_stretch": 0.03, "motion.entry_back": 0.01, "motion.entry_jump": 4.0,
     "motion.entry_lost": 0.2, "motion.entry_closes": 0.1, "motion.sharpness": 0.45, "motion.shot_id": 0.0, "motion.history_reset": 0.0, "motion.after_cut": 0.02,
     "interface.rows": 9.0, "interface.row_pitch": 0.04, "interface.text_edge": 0.45, "interface.pages_apart": 0.02,
@@ -298,6 +299,11 @@ MADE_CASES = [case for pair in (
     _pair("ball's paint", lambda f: lighting.baked_highlight(made.metal_ball(f), Region((0.1, 0.1, 0.9, 0.9))), "lighting.baked_highlight", "paint", "a painted highlight"),
     _pair("ball against a reference", lambda f: lighting.overshoot(made.metal_ball(f), made.metal_ball()), "lighting.overshoot", "lobe", "a lobe too many"),
     _pair("fern", lambda f: lighting.unlit(made.fern(f), Region((0.5, 0, 1, 1)), Region((0, 0, 0.5, 1))), "lighting.unlit", True, "art at full light"),
+    _pair("a face, grey", lambda f: lighting.skin(made.mario(f), Region(made.SKIN)), "lighting.skin_saturation", "grey", "its skin has no colour"),
+    _pair("a face, violet", lambda f: lighting.skin(made.mario(f), Region(made.SKIN)), "lighting.skin_warm", "violet", "the sky's hue lies on it"),
+    _pair("a face in the shade", lambda f: lighting.skin(made.mario(f, 0.05), Region(made.SKIN)), "lighting.skin_saturation", "grey", "dim, and with no colour"),
+    _pair("a fair face", lambda f: lighting.skin(made.mario(f or "fair"), Region(made.SKIN), saturated=lighting.FAIR_LEAST), "lighting.skin_saturation", "pale", "fair skin with its colour washed out"),
+    _pair("a red cap", lambda f: lighting.red_cap(made.mario(f), Region(made.CAP)), "lighting.cap_red", "pink", "the sky is mirrored over it"),
     _pair("wing", lambda f: lighting.foreign(made.wing(f), Region((0.3, 0.2, 0.7, 0.8)), WHOLE), "lighting.foreign", True, "a room that is not there"),
     _pair("furnace, light lost", lambda f: lighting.white_furnace(made.furnace(f)), "lighting.furnace_least", "lost", "one scatter alone"),
     _pair("furnace, light gained", lambda f: lighting.white_furnace(made.furnace(f)), "lighting.furnace_most", "gained", "a lobe twice"),

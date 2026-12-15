@@ -546,15 +546,28 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
 /// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
 /// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
 /// and `Fit::off` says how much that is. `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
-fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool) -> Colour {
+/// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
+fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool) -> Colour {
     let (points, _) = art.points(material, FIT_POINTS);
     let first = |c: [f64; 4]| [c[0], c[1], c[2]];
     let mut maps = BTreeSet::new();
     art.split.art[..3].iter().for_each(|&id| art.split.full.maps(id, &mut maps));
     let maps: BTreeSet<(u8, u8)> = maps.into_iter().map(|f| (f.map, f.coord)).collect();
-    let target: Vec<V3> =
-        points.iter().map(|(shape, at)| first(art.show(*shape, at, false)).map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)) * level.exp2())).collect();
+    let both: Vec<(V3, V3)> = points
+        .iter()
+        .map(|(shape, at)| {
+            let (held, open) = art.shown(*shape, at, false);
+            let held = first(held);
+            if lit { (art_split::hue_kept(held, open), open.map(|v| v.max(0.0))) } else { (held, held) }
+        })
+        .collect();
+    let target: Vec<V3> = both.iter().map(|b| b.0.map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)) * level.exp2())).collect();
     let shown: Vec<V3> = target.iter().map(|t| t.map(encoded)).collect();
+    // The same before the screen's limit: where the stages only multiply, a gain past 1 says it exactly, and the record's
+    // own limit (ArtColour::at) does what the console's did. Found beside the limited one; the nearer is taken.
+    let past = lit && both.iter().any(|b| b.1.iter().any(|&v| v > 1.0));
+    let by = encoded(level.exp2());
+    let opened: Vec<V3> = both.iter().zip(&shown).map(|(b, s)| if b.1.iter().any(|&v| v > 1.0) { b.1.map(|v| v / over * by) } else { *s }).collect();
     let vertex: Vec<V3> = points
         .iter()
         .map(|(shape, at)| {
@@ -578,7 +591,8 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool) -> 
                 _ => [1.0; 3],
             })
             .collect();
-        for (on_map, on_base, base) in [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)] {
+        let forms = [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)];
+        for (shown, (on_map, on_base, base)) in [&shown, &opened].into_iter().take(1 + usize::from(past)).flat_map(|s| forms.map(|f| (s, f))) {
             // Without a map the gain is a colour, and a base says nothing new but beside the vertex colour.
             if base && (!based || map.is_none() && on_map == on_base) {
                 continue;
@@ -599,7 +613,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool) -> 
                 .iter()
                 .enumerate()
                 .map(|(n, t)| {
-                    let c = own.at(texels[n], vertex[n]);
+                    let c = if lit { own.at(texels[n], vertex[n]) } else { own.light_at(texels[n], vertex[n]) };
                     luma([0, 1, 2].map(|k: usize| (t[k] - c[k]).abs()))
                 })
                 .sum::<f64>()
@@ -652,7 +666,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     for (i, m) in ir.materials.iter().enumerate() {
         let (Some(split), Some((signature, row, substance))) = (&splits[i], &found[i]) else { continue };
         let based = substance.surface.metalness == 0.0 || row.set.f0_from_art;
-        let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based);
+        let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based, albedo_range(substance).is_some());
         let mut s = materials_table::surface(row, substance, colour.art);
         // A row's own colour stands in the art's place. The art lays its light out as it does its colour: one map is both.
         s.texture[0] = if row.set.albedo.is_none() { colour.slot } else { NO_TEXTURE };
@@ -683,6 +697,41 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, matter });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+}
+
+/// A wrap's step (program_lit.hlsli kEnhWrapStep).
+pub const WRAP_STEPS: f64 = 1024.0;
+
+/// How far light comes round each material's bends inside it, for the raster's lights: over its triangles, by their
+/// area, the mean of scatter / (scatter + bend), the bend a triangle's least radius by its corners' normals
+/// (surface_closure.hlsli `pbr_wrap_of`, rt_shade.hlsli `rt_bend`). Three bytes of 1 / WRAP_STEPS, red lowest; 0 where
+/// no light wanders inside.
+fn wraps_of(laid: &Laid, made: &[Made]) -> Vec<u32> {
+    let mut sum = vec![([0.0f64; 3], 0.0f64); laid.ir.materials.len()];
+    let scatter: BTreeMap<u32, [f32; 3]> = made
+        .iter()
+        .filter(|m| m.surface.transport != Transport::Thin && m.surface.scatter.iter().any(|&s| s > 0.0))
+        .map(|m| (m.material, m.surface.scatter))
+        .collect();
+    for (shape, posed) in laid.ir.shapes.iter().zip(&laid.posed) {
+        let (Some(scatter), Some(sum)) = (scatter.get(&shape.material), sum.get_mut(shape.material as usize)) else { continue };
+        let apart = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let square = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>();
+        for t in posed.indices.chunks_exact(3) {
+            let [p, n] = [&posed.positions, &posed.normals].map(|of| [0, 1, 2].map(|k: usize| of[t[k] as usize]));
+            let (u, v) = (apart(p[1], p[0]), apart(p[2], p[0]));
+            let area = square([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]).sqrt();
+            let sharp = (0..3).map(|k| square(apart(n[(k + 1) % 3], n[k])) / square(apart(p[(k + 1) % 3], p[k])).max(1e-6)).fold(0.0, f64::max).sqrt();
+            for k in 0..3 {
+                let s = f64::from(scatter[k]) * sharp;
+                sum.0[k] += area * s / (s + 1.0);
+            }
+            sum.1 += area;
+        }
+    }
+    sum.iter()
+        .map(|(w, area)| (0..3).fold(0, |word, k| word | ((w[k] / area.max(f64::MIN_POSITIVE) * WRAP_STEPS).round().min(255.0) as u32) << (8 * k)))
+        .collect()
 }
 
 /// What the cook has to say of itself.
@@ -731,12 +780,15 @@ impl Gathered {
     }
 
     /// A model of the disc, its own bytes' `hash` beside it. What comes back takes the light painted into its art out,
-    /// in stops a vertex of each shape (debake_map.rs `vertex_stops`); None for a model the tables do not know.
-    pub fn model(&mut self, file: &str, hash: u64, ir: &ModelIr, tables: &Tables, written: &Written) -> Option<Vec<Vec<f64>>> {
+    /// in stops a vertex of each shape (debake_map.rs `vertex_stops`), and each material's wrap (`wraps_of`); None for a
+    /// model the tables do not know.
+    pub fn model(&mut self, file: &str, hash: u64, ir: &ModelIr, tables: &Tables, written: &Written) -> Option<(Vec<Vec<f64>>, Vec<u32>)> {
         let model = stem(file);
-        let made = Laid::new(ir).and_then(|laid| made_of(&model, &laid, tables, written)).with_context(|| file.to_string());
+        let made = Laid::new(ir)
+            .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
+            .with_context(|| file.to_string());
         match made {
-            Ok((made, stops)) => {
+            Ok((made, stops, wraps)) => {
                 if let Some(object) = probe_bake::own_model(file) {
                     if let Ok(laid) = Laid::new(ir) {
                         self.grounds.solid(object, &laid, &|material| made.iter().find(|m| m.material == material)?.matter);
@@ -744,7 +796,7 @@ impl Gathered {
                 }
                 let key = model_key(&model, hash);
                 self.models.push((model, key, made));
-                Some(stops)
+                Some((stops, wraps))
             }
             Err(why) => {
                 self.unknown.get_or_insert(format!("{why:#}"));
@@ -950,8 +1002,40 @@ fn skies(
 
 #[cfg(test)]
 mod tests {
+    use super::super::debake;
     use super::super::sky_hdr::{Random, Star};
     use super::*;
+
+    /// A ball of eight faces `r` units about, of one material that light wanders `scatter` units inside of.
+    fn ball(r: f32, scatter: [f32; 3], transport: Transport) -> u32 {
+        let ir = ModelIr {
+            materials: vec![Default::default()],
+            shapes: vec![model_ir::ShapeIr { material: 0, ..Default::default() }],
+            ..Default::default()
+        };
+        let corners = [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0f64]];
+        let indices = [0u32, 1].iter().flat_map(|&x| [2, 3].iter().flat_map(move |&y| [4, 5].iter().flat_map(move |&z| [x, y, z]))).collect();
+        let posed = debake::Posed { positions: corners.map(|c| c.map(|v| v * f64::from(r))).to_vec(), normals: corners.to_vec(), indices };
+        let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
+        let surface = materials_table::Surface { scatter, transport, ..Default::default() };
+        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, matter: None }])[0]
+    }
+
+    #[test]
+    fn light_comes_round_skin_by_its_bend_and_round_nothing_else() {
+        let skin = [0.8, 0.3, 0.15];
+        let at = |word: u32| [0, 8, 16].map(|s| f64::from(word >> s & 255) / WRAP_STEPS);
+        let small = at(ball(4.0, skin, Transport::Opaque));
+        for k in 0..3 {
+            let want = f64::from(skin[k]) / (f64::from(skin[k]) + 4.0);
+            assert!((small[k] - want).abs() < 1.0 / WRAP_STEPS, "a ball's bend is its radius: {small:?}");
+        }
+        let large = at(ball(40.0, skin, Transport::Opaque));
+        assert!(large[0] > large[1] && large[1] > large[2] && large[2] > 0.0 && large[0] < small[0], "{large:?}: less round a gentle bend, red the most");
+        assert_eq!(ball(4.0, [0.0; 3], Transport::Opaque), 0, "light wanders in no stone");
+        assert_eq!(ball(4.0, skin, Transport::Thin), 0, "a leaf lets its light through, round no bend");
+        assert_eq!(ball(0.01, [9.0; 3], Transport::Opaque), 0xFF_FFFF, "no more than its byte holds, and no word of another's");
+    }
 
     const HEAD_ROW: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tnote\n";
 

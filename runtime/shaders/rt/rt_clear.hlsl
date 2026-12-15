@@ -25,7 +25,7 @@
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z bit 1 the air's
 // scatter is bound (t18), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
-#define NEBULA_RT_FALLS 1  // the stage's falls at t19 (rt_waves.hlsli fall_aeration_at)
+#define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #include "rt_shade.hlsli"
 #include "rt_mirror_sprites.hlsli"
 #include "rt_sharc.hlsli"
@@ -319,7 +319,7 @@ void clear_pixel(uint3 id, bool lone) {
     const bool polished = crystal || mode == kOpticGlass;
     // A fall's white water by its aeration down from its lip (Vlachos 2010; audit 03 §6.3): a(s) = 1 - exp(-s / L_a),
     // its face 0.05 rough at the lip to 0.5 aerated, its white water 0.2 to 0.9 of it (fall_opacity).
-    const float aeration = foam ? fall_aeration_at(rt_wave_world(s.at)) : 0.0f;
+    const float aeration = foam ? fall_aeration_at(rt_wave_world(s.at), rt_world_dir(s.normal)) : 0.0f;
     const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
                                  : foam ? max(material_rough, fall_roughness(aeration))
                                  : max(material_rough, water ? kWaterGlint : kGlassGlint);

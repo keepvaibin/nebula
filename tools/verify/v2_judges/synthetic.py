@@ -240,6 +240,30 @@ def metal_ball(fault: str = "") -> np.ndarray:
     return imaging.encode(_over(np.ones((height, width, 3)) * 0.02, rgb, np.clip((1 - out) * 200, 0, 1)))
 
 
+def mario(fault: str = "", light: float = 0.5) -> np.ndarray:
+    """A face under a red cap, both balls, before a violet sky, lit warm from the left. Faults: "grey" (the skin's hue
+    washed out, as a violet sky's light over paint gone pale left it), "violet" (the sky's hue on it, whole), "pink" (the
+    sky mirrored over the cap). "fair" is skin as the game paints Rosalina's, "pale" that washed out. `light`: the key's, small for a face in the shade."""
+    height, width = 480, 480
+    y, x = _grid(height, width)
+    sky = np.array([0.10, 0.08, 0.30])
+    rgb = np.ones((height, width, 3)) * sky
+
+    def ball(centre, radius, albedo, film=0.0):
+        out = np.hypot(x - centre[0], y - centre[1]) / radius
+        up = np.sqrt(np.clip(1 - out ** 2, 0, 1))
+        facing = np.clip((-(x - centre[0]) / radius * 0.6 + up * 0.8), 0, 1)[..., None]
+        lit = np.asarray(albedo) * (facing * light * np.array([1.0, 0.95, 0.85]) + 0.12 * light) + film * sky
+        return lit, np.clip((1 - out) * radius, 0, 1)
+    face = {"grey": (0.42, 0.38, 0.37), "violet": (0.40, 0.24, 0.55), "fair": (0.92, 0.63, 0.49), "pale": (0.92, 0.85, 0.81)}.get(fault, (0.80, 0.36, 0.22))
+    rgb = _over(rgb, *ball((240, 290), 130, face))
+    rgb = _over(rgb, *ball((240, 130), 100, (0.62, 0.03, 0.03), 0.8 * light if fault == "pink" else 0.0))
+    return imaging.encode(rgb)
+
+
+SKIN, CAP = (0.35, 0.50, 0.65, 0.75), (0.38, 0.12, 0.62, 0.38)      # where mario() has its skin alone and its cap alone
+
+
 def fern(fault: bool) -> np.ndarray:
     """Leaves in the shade of a wall; the fault: the leaves' art at full light."""
     height, width = 300, 480

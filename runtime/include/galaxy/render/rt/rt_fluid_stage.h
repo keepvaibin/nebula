@@ -37,9 +37,9 @@ void note_rt_fluid_stage(const char* name) noexcept;
 
 // The preload (W4): each stage change told (note_rt_fluid_stage) wakes one worker thread of the tracer's, which reads the
 // new stage's pak through the host's reader while the render thread draws on; the render thread never reads a pak.
-// rt_fluid_pak_ready never waits: true, with the pak's bytes moved into `out` (empty: no water), once the worker has read
-// the stage of change number `change` (rt_fluid_stage's count); false while that read is still under way, or when a later
-// change has superseded it (the render thread then asks for the later one).
+// rt_fluid_pak_ready never waits: true, with the pak's bytes copied into `out` (empty: no water; a tracer made again in
+// mid-stage asks again), once the worker has read the stage of change number `change` (rt_fluid_stage's count); false while
+// that read is still under way, or when a later change has superseded it (the render thread then asks for the later one).
 [[nodiscard]] bool rt_fluid_pak_ready(std::uint64_t change, std::vector<std::byte>& out);
 // Waits until the worker has read the latest change (tests: a frame then finds the pak ready).
 void rt_fluid_preload_settle();

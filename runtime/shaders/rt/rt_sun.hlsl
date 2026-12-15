@@ -6,7 +6,8 @@
 //        let through (let_through: a red crystal's shadow is red);
 //   a    how far along the ray the nearest such thing stood, in units (kNoOccluder: nothing): the sun filter's blur
 //        follows the penumbra's true width by it (rt_sun_time, rt_sun_blur).
-// A surface turned from the sun takes none of its key whatever V is: no ray, V = 1 and no occluder, so the filter
+// A surface turned from the sun takes none of its key whatever V is (but where light wanders inside it, whose shade's
+// edge takes some: kPbrWrapMost past it, the ray asked as on the lit side): no ray, V = 1 and no occluder, so the filter
 // draws no edge there; the light pass puts the facing in (rt_apply.hlsl).
 #include "rt_common.hlsli"
 
@@ -64,7 +65,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float turned = dot(on_water ? s.normal : s.smooth_, sun_way);
     const float through = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;
     const float facing = thin || through > 0.0f || on_water ? abs(turned) : turned;
-    if (facing > 0.0f) {
+    bool edge = false;
+    [branch] if (facing <= 0.0f && facing > -kPbrWrapMost && own_item != 0u) {
+        const uint named = g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 72u);
+        edge = (named & kRtRecordFlag) != 0u && rt_record_scatters(g_items.Load((named & ~kRtRecordFlag) * 64u + kRtRecordScatter));
+    }
+    if (facing > 0.0f || edge) {
         const float3 toward = within(sun_way, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun));
         // From a place within the pixel: where the eye's ray through that place meets the surface's own plane, no
         // farther than the pixel's width at this distance, and on the pixel's own triangle (rt_on_triangle): half as far
@@ -85,7 +91,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                                                                                                              : float3(0.0f, 0.0f, 0.0f);
             }
         }
-        const float3 from_surface = (turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
+        const float3 from_surface = (turned >= 0.0f || edge ? s.origin : s.at - s.normal * s.skin) + within_pixel;
         // A two-sided cutout's ray starts kCardClear out; distances stay counted from the surface.
         const uint card_item = thin ? g_item_map.Load(int3(pixel, 0)).x : 0u;
         const float clear = card_item != 0u && (g_items.Load(g_at.x + (card_item - 1u) * kItemBytes + 4u) & kItemAlphaTested) != 0u

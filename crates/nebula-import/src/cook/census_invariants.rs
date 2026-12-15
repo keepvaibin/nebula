@@ -155,6 +155,9 @@ pub struct Fact {
     pub cast: V3,
     /// Whether a clip of the game moves a colour it reads.
     pub pulse: bool,
+    /// Whether its colour reads a register, a constant or a material colour: what the game sets there as it runs reaches
+    /// the tracer's records (rt_records.cpp rt_record_live).
+    pub live: bool,
 }
 
 /// What the rules look at: the disc's surfaces, stages, skies and particles.
@@ -322,11 +325,13 @@ fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> V
             shown: [0.0; 3],
             cast: [0.0; 3],
             pulse: false,
+            live: false,
         };
         if let Some(split) = &kept[i] {
             fact.view = split.reachable_view();
             fact.review = split.review.clone();
             fact.pulse = pulses(m, split, written);
+            split.art[..3].iter().for_each(|&id| split.full.walk(id, &mut |n| fact.live |= matches!(n, art_split::Node::Row(_))));
             let art = Art { laid, m, split };
             let lit = substance(i).is_some_and(shines);
             let (points, area) = art.points(i, if lit { 1 << 16 } else { 8192 });
@@ -431,6 +436,12 @@ pub fn gate(verdicts: &[Verdict]) -> Result<()> {
 pub const DIELECTRIC_F0: [f32; 2] = [0.0175, 0.08];
 /// Paint with every channel under this is black: there is no colour in it to lift, and it needs a reason.
 const BLACK: f64 = 0.002;
+/// The most saturation the split may take from a skin (C-08): over the disc it takes at most 0.10, and a clamp a channel
+/// at a time took 0.12 to 0.90 from every face of the game.
+const HUE_LOST: f64 = 0.12;
+/// A skin whose brightest channel is under the one and whose saturation is under the other is dark and grey.
+const GREY_SKIN: f64 = 0.25;
+const GREY_SATURATION: f64 = 0.2;
 /// The furnace's floor where nothing absorbs, and its ceiling.
 pub const FURNACE: [f32; 2] = [0.98, 1.0];
 
@@ -448,7 +459,7 @@ pub fn judge(corpus: &Corpus, tables: &Tables, sources: &[(&str, &str)]) -> Vec<
         ("C-05", "the clean colour does not follow the bind normal"),
         ("C-06", "a soft or living thing is no glass and no metal"),
         ("C-07", "a metal has its reflectance, all else its index"),
-        ("C-08", "albedo lies between 0.02 and 0.90"),
+        ("C-08", "albedo lies between 0.02 and 0.90, and skin keeps its colour"),
         ("C-09", "a surface lights by what it shows"),
         ("C-10", "nothing drawn is a painted reflection alone"),
         ("C-11", "smooth ground is wet, coated or polished"),
@@ -576,6 +587,7 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
 
     if !shines(s) && !matches!(s.family, Family::Mark | Family::Sky) && surface.metalness == 0.0 {
         albedo_rule(f, row, &surface, &what, &mut c[7]);
+        colour_rule(f, row, s, &what, &mut c[7]);
     }
     if shines(s) && f.area > 0.0 {
         light_rule(f, row, s, &what, &mut c[8]);
@@ -632,6 +644,29 @@ fn albedo_rule(f: &Fact, row: &Row, surface: &Surface, what: &str, v: &mut Verdi
         v.review.push(format!("{what}, {fault}: {}", row.reason));
     } else {
         v.failures.push(format!("{what}: {fault}, and no reason"));
+    }
+}
+
+/// C-08, for what must never go grey. No reason excuses a fault here.
+///
+/// Skin keeps the colour it is painted: the split may take the light out of it, never the red. Mario's face is
+/// clamp(2 (light + paint)) at full light, and cut off a channel at a time its red stopped at 1 while its green and blue
+/// came up to it: his eyelids were cooked (0.80, 0.78, 0.60) from a paint of (0.80, 0.52, 0.44), and the tracer showed a
+/// grey face. And what is cooked dark and grey follows the colour the game gives it as it runs (`live`): a skin, and any
+/// surface let be because its own art is black.
+fn colour_rule(f: &Fact, row: &Row, s: &Substance, what: &str, v: &mut Verdict) {
+    if row.set.albedo.is_some() {
+        return;
+    }
+    let most = |c: V3| c.iter().fold(0.0f64, |a, &v| a.max(v));
+    let saturation = |c: V3| if most(c) > 0.0 { (most(c) - c.iter().fold(f64::MAX, |a, &v| a.min(v))) / most(c) } else { 0.0 };
+    let skin = s.family == Family::Skin;
+    if skin && saturation(f.painted) - saturation(f.albedo) > HUE_LOST {
+        v.failures.push(format!("{what}: its colour is lost, a saturation of {:.2} painted and {:.2} cooked", saturation(f.painted), saturation(f.albedo)));
+    }
+    let dead = most(f.albedo) < BLACK || (skin && most(f.albedo) < GREY_SKIN && saturation(f.albedo) < GREY_SATURATION);
+    if dead && !f.live && (skin || row.excused.contains(&8)) {
+        v.failures.push(format!("{what}: cooked {:.3} {:.3} {:.3}, and it follows no colour the game gives it", f.albedo[0], f.albedo[1], f.albedo[2]));
     }
 }
 
@@ -885,9 +920,13 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
     let edge = (nv * (1.0 - nv).powi(6) * 13.0).clamp(0.0, 1.0) * s.metalness;
     let bands = film(nv, s.ior, s.film_nm);
     let albedo = s.art.open();
+    // Its fibres' and grains' own hue (pbr_hue, pbr_matt): the sheen's whole, the mirror's by how rough it is.
+    let strongest = albedo.into_iter().fold(0.0f32, f32::max);
+    let hue = if strongest > 1e-4 { albedo.map(|c| c / strongest) } else { [1.0; 3] };
+    let matt = ((s.roughness - 0.75) / 0.2).clamp(0.0, 1.0) * (1.0 - s.metalness);
     [0, 1, 2].map(|k| {
         let mut left = 1.0 - coat;
-        let sheen = left * s.sheen[k] * rise;
+        let sheen = left * s.sheen[k] * hue[k] * rise;
         left -= sheen;
         let through = s.through[k];
         let mut mirror = all(dielectric + (s.f0[k] - dielectric) * s.metalness, own) * (1.0 + (s.edge_tint[k] - 1.0) * edge);
@@ -897,7 +936,7 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
             let rt = mirror * through;
             mirror += (1.0 - mirror) * (1.0 - mirror) * mirror * through * through / (1.0 - rt * rt).max(1e-4);
         }
-        let mirror = left * mirror.clamp(0.0, 1.0);
+        let mirror = left * mirror.clamp(0.0, 1.0) * (1.0 + (hue[k] - 1.0) * matt);
         left = (left - mirror) * (1.0 - s.metalness);
         let body = match s.transport {
             Transport::Opaque => left * albedo[k],
@@ -1245,13 +1284,45 @@ mod tests {
         let mut assets = game();
         assets[2].map = [[0; 3]; 2];
         plant("C-08", "bush/Skin: black on the disc", &assets, &|_, _| {});
-        assets[2].row.2 = "C-08: a burnt bush";
-        let (corpus, tables) = read(&assets);
+        assets[2].row.2 = "C-08: the game sets its colour as it runs";
+        let (mut corpus, tables) = read(&assets);
+        corpus.surfaces[2].live = true;
         gate(&judge(&corpus, &tables, &[("made_of.rs", CLEAN)])).unwrap();
         // A colour given by hand is held to the same.
         let mut assets = game();
         assets[2].row.1 = "albedo=0.97,0.97,0.97";
         plant("C-08", "a mean albedo of 0.9700", &assets, &|_, _| {});
+    }
+
+    #[test]
+    fn c08_a_grey_face_is_refused() {
+        // The face of MarioFace as the disc has it, dark and grey, with no colour of the game's to follow.
+        let face = |map, set| {
+            let mut assets = game();
+            assets.push(asset("face", map, even, "skin", set));
+            assets
+        };
+        const GREY: [[u8; 3]; 2] = [[96, 96, 96], [106, 106, 106]];
+        const WARM: [[u8; 3]; 2] = [[220, 150, 125], [230, 160, 130]];
+        plant("C-08", "face/Skin: cooked", &face(GREY, ""), &|_, _| {});
+        // A reason does not excuse it; a colour the game gives, or one by hand, does.
+        let mut excused = face(GREY, "");
+        excused[7].row.2 = "C-08: the game sets its colour as it runs";
+        plant("C-08", "it follows no colour the game gives it", &excused, &|_, _| {});
+        for (assets, live) in [(face(GREY, ""), true), (face(GREY, "albedo=0.8,0.34,0.22"), false), (face(WARM, ""), false)] {
+            let (mut corpus, tables) = read(&assets);
+            corpus.surfaces[7].live = live;
+            gate(&judge(&corpus, &tables, &[("made_of.rs", CLEAN)])).unwrap();
+        }
+        // Mario's eyelids as the clamp a channel at a time cooked them, from what the disc paints.
+        plant("C-08", "its colour is lost", &face(WARM, ""), &|c, _| {
+            (c.surfaces[7].painted, c.surfaces[7].albedo) = ([0.70, 0.45, 0.38], [0.80, 0.78, 0.60]);
+        });
+        // Black art let be because the game colours it, and nothing that takes the game's colour.
+        let mut assets = game();
+        assets[2].map = [[0; 3]; 2];
+        assets[2].row.2 = "C-08: the game sets its colour as it runs";
+        plant("C-08", "bush/Skin: cooked", &assets, &|c, _| c.surfaces[2].live = false);
     }
 
     #[test]

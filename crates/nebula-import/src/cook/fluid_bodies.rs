@@ -297,7 +297,7 @@ impl RegistryRow {
 
 /// A fact the registry must keep (audit 03 §2.2, §7.6, §11): model, material, class (None: not a fluid), role, body
 /// kind where it is pinned.
-pub const PINNED: [(&str, &str, Option<FluidClass>, Role, Option<BodyKind>); 18] = [
+pub const PINNED: [(&str, &str, Option<FluidClass>, Role, Option<BodyKind>); 20] = [
     ("heavenlybeachplanetwater", "GxCupMat", None, Role::Solid, None),
     ("oceanringplanet", "Tube2_v", None, Role::Solid, None),
     ("oceanringplanet", "TubuOut_v", None, Role::Solid, None),
@@ -316,6 +316,8 @@ pub const PINNED: [(&str, &str, Option<FluidClass>, Role, Option<BodyKind>); 18]
     ("underseatunnelplanet", "WaterBack_v", Some(FluidClass::Water), Role::Twin, Some(BodyKind::Tunnel)),
     ("twinfalllakeplanet", "mizu_shita_v_x", Some(FluidClass::Water), Role::Surface, Some(BodyKind::Pool)),
     ("heavenlybeachplanetwater", "CxSeaMat", Some(FluidClass::Water), Role::Superseded, Some(BodyKind::Bowl)),
+    ("heavenlybeachplanetwater", "DxFallMat_v_x", Some(FluidClass::Water), Role::Surface, Some(BodyKind::River)),
+    ("heavenlybeachplanetwater", "ExFallMatSplash_v", Some(FluidClass::Water), Role::Fall, Some(BodyKind::Fall)),
 ];
 
 /// Registry rows for a pair rt_census.tsv does not list: the planar mirror over Beach Bowl's cold lake, which
@@ -1242,6 +1244,11 @@ pub const EMITTERS: [&str; 9] =
 pub const MIRROR_OBJECTS: [&str; 2] = ["MirrorReflectionTwinFallLake", "MirrorModelTwinFallLake"];
 /// The item that turns Mario to Ice Mario, whose IceStep tiles lie on water (§11.4).
 pub const ICE_ITEM: &str = "MorphItemNeoIce";
+/// Two parts of a fall's mesh whose bounds stand nearer than this (units; Mario stands some 160) are one sheet.
+const SHEET_GAP: f32 = 20.0;
+/// Water falls where its sheet stands steeper than 45 degrees: its normal's part along up under this.
+const FALL_SLOPE: f32 = 0.7;
+
 /// A placed object's sub-models (createSubModel's suffixes, the LOD models): what its archive holds of its own.
 const MODEL_SUFFIXES: [&str; 6] = ["", "water", "low", "middle", "indirect", "bloom"];
 const SUFFIX_NAMES: [&str; 6] = ["", "Water", "Low", "Middle", "Indirect", "Bloom"];
@@ -1299,6 +1306,84 @@ fn uv_scale(tris: &[[V3; 3]], uvs: &[[[f32; 2]; 3]]) -> [f32; 2] {
     if w > 0.0 { [lu / w, lv / w] } else { [0.0, 0.0] }
 }
 
+/// Whether a triangle falls: it stands steeper than FALL_SLOPE.
+fn falls(t: &[V3; 3], up: V3) -> bool {
+    let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    dot(n, up).abs() < FALL_SLOPE * length(n)
+}
+
+/// Twice the area of a mesh's triangles that fall, and of all.
+fn falling_area(mesh: &[[V3; 3]], up: V3) -> (f32, f32) {
+    mesh.iter().fold((0.0, 0.0), |(steep, all), t| {
+        let a = length(cross(sub(t[1], t[0]), sub(t[2], t[0])));
+        (steep + if falls(t, up) { a } else { 0.0 }, all + a)
+    })
+}
+
+/// The separate sheets of a fall's mesh, as the numbers of their triangles, the largest first: one material often draws
+/// several falls (Beach Bowl's upper and lower ones, the two of its cold lake), and each has a lip of its own. Triangles
+/// that share a corner are one sheet; so are sheets whose bounds meet (two layers of one fall, a strip beside another).
+/// Water that lies level (the cup between Beach Bowl's two, the skirt where a fall lands) falls nowhere: it joins no two
+/// sheets, is the nearest one's, and counts for no sheet's size.
+pub fn sheets_of(mesh: &[[V3; 3]], up: V3) -> Vec<Vec<usize>> {
+    fn root(of: &mut [usize], mut i: usize) -> usize {
+        while of[i] != i {
+            of[i] = of[of[i]];
+            i = of[i];
+        }
+        i
+    }
+    // Where nothing falls it is one sheet of level water.
+    let steep: Vec<bool> = if mesh.iter().any(|t| falls(t, up)) { mesh.iter().map(|t| falls(t, up)).collect() } else { vec![true; mesh.len()] };
+    let mut of: Vec<usize> = (0..mesh.len()).collect();
+    let mut first: BTreeMap<[i64; 3], usize> = BTreeMap::new();
+    for (i, t) in mesh.iter().enumerate().filter(|(i, _)| steep[*i]) {
+        for p in t {
+            let j = *first.entry(p.map(|c| c.round() as i64)).or_insert(i);
+            let (a, b) = (root(&mut of, i), root(&mut of, j));
+            of[a.max(b)] = a.min(b);
+        }
+    }
+    let mut parts: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in (0..mesh.len()).filter(|&i| steep[i]) {
+        parts.entry(root(&mut of, i)).or_default().push(i);
+    }
+    let side = unit(cross(up, if up[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] })).unwrap_or([1.0, 0.0, 0.0]);
+    let axes = [side, up, cross(side, up)];
+    let bounds = |of: &[usize]| bounds_in(of.iter().flat_map(|&i| mesh[i]), [0.0; 3], &axes);
+    let mut sheets: Vec<(Vec<usize>, (V3, V3))> = parts.into_values().map(|p| { let b = bounds(&p); (p, b) }).collect();
+    // How far apart two bounds stand: 0 where they meet. Bounds that meet are joined until none do, then each level part
+    // with the nearest.
+    let apart = |a: &(V3, V3), b: &(V3, V3)| length([0, 1, 2].map(|k| (a.0[k] - b.1[k]).max(b.0[k] - a.1[k]).max(0.0)));
+    loop {
+        let mut pair: Option<(usize, usize, f32)> = None;
+        for i in 0..sheets.len() {
+            for j in i + 1..sheets.len() {
+                let level = [i, j].iter().any(|&k| sheets[k].1 .1[1] - sheets[k].1 .0[1] <= SHEET_GAP);
+                let far = apart(&sheets[i].1, &sheets[j].1);
+                if (far <= SHEET_GAP || level) && pair.map_or(true, |(_, _, best)| far < best) {
+                    pair = Some((i, j, far));
+                }
+            }
+        }
+        let Some((i, j, _)) = pair else { break };
+        let (more, _) = sheets.swap_remove(j);
+        sheets[i].0.extend(more);
+        sheets[i].1 = bounds(&sheets[i].0);
+    }
+    for i in (0..mesh.len()).filter(|&i| !steep[i]) {
+        let b = bounds(&[i]);
+        let nearest = sheets.iter_mut().min_by(|x, y| apart(&x.1, &b).total_cmp(&apart(&y.1, &b)));
+        nearest.expect("a steep triangle is in a sheet").0.push(i);
+    }
+    for (s, _) in &mut sheets {
+        s.sort_unstable();
+    }
+    let area = |of: &[usize]| of.iter().map(|&i| falling_area(&mesh[i..=i], up).0).sum::<f32>();
+    sheets.sort_by(|a, b| area(&b.0).total_cmp(&area(&a.0)).then(a.0[0].cmp(&b.0[0])));
+    sheets.into_iter().map(|(p, _)| p).collect()
+}
+
 /// A fall's ribbon inputs from its sheet: down is the placement's -up, the lip the sheet's topmost band.
 fn fall_of(mesh: &[[V3; 3]], uvs: &[[[f32; 2]; 3]], up: V3, scroll: [f32; 2]) -> Option<FallDesc> {
     let points: Vec<V3> = mesh.iter().flatten().copied().collect();
@@ -1308,21 +1393,29 @@ fn fall_of(mesh: &[[V3; 3]], uvs: &[[[f32; 2]; 3]], up: V3, scroll: [f32; 2]) ->
         return None;
     }
     let drop = top - bottom;
-    // The lip: points within 2% of the drop (at least 5 units) of the top; its ends are the two farthest apart.
-    let band = (0.02 * drop).max(5.0);
-    let lip_points: Vec<V3> = points.iter().copied().filter(|p| dot(*p, up) >= top - band).collect();
-    let (mut a, mut b, mut far) = (lip_points[0], lip_points[0], 0.0f32);
-    for &p in &lip_points {
-        for &q in &lip_points {
-            let d = length(sub(p, q));
-            if d > far {
-                (a, b, far) = (p, q, d);
+    // The lip: points within 2% of the drop (at least 5 units) of the top; its ends are the two farthest apart. A lip is
+    // wider than the band is high: where one corner stands over the rest (Beach Bowl's lower fall, 57 units), the band
+    // doubles until it is, to a quarter of the drop at most.
+    let mut band = (0.02 * drop).max(5.0);
+    let (a, b, far) = loop {
+        let lip_points: Vec<V3> = points.iter().copied().filter(|p| dot(*p, up) >= top - band).collect();
+        let (mut a, mut b, mut far) = (lip_points[0], lip_points[0], 0.0f32);
+        for &p in &lip_points {
+            for &q in &lip_points {
+                let d = length(sub(p, q));
+                if d > far {
+                    (a, b, far) = (p, q, d);
+                }
+            }
+            if lip_points.len() > 2048 {
+                break;
             }
         }
-        if lip_points.len() > 2048 {
-            break;
+        if far > band || 2.0 * band > 0.25 * drop {
+            break (a, b, far);
         }
-    }
+        band *= 2.0;
+    };
     let per_unit = uv_scale(mesh, uvs);
     let v0 = ((scroll[0] * per_unit[0]).powi(2) + (scroll[1] * per_unit[1]).powi(2)).sqrt() * STEPS_PER_SECOND;
     Some(FallDesc { lip: [a, b], drop, width: far, v0, scroll, down: scale(up, -1.0) })
@@ -1552,37 +1645,51 @@ pub fn cook_stage(source: &mut dyn FluidSource, registry: &Registry, stage: &str
                 continue;
             }
             let up = unit(p.mtx.column(1)).unwrap_or([0.0, 1.0, 0.0]);
-            let (axes, area) = mesh_frame(&mesh, up);
-            let centre = {
-                let (low, high) = bounds_in(mesh.iter().flatten().copied(), [0.0; 3], &axes);
-                let c = scale(add(low, high), 0.5);
-                add(add(scale(axes[0], c[0]), scale(axes[1], c[1])), scale(axes[2], c[2]))
-            };
-            let (low, high) = bounds_in(mesh.iter().flatten().copied(), centre, &axes);
-            let fall = if g.kind == BodyKind::Fall { fall_of(&mesh, &uvs, up, g.scroll) } else { None };
-            out.bodies.push(Body {
-                kind: g.kind,
-                label: key.split_once(':').map(|(_, l)| l.to_string()).unwrap_or_default(),
-                class: g.class,
-                medium: g.medium,
-                waves: g.waves,
-                zone: p.zone,
-                layer: p.layer.clone(),
-                object: p.name.clone(),
-                l_id: p.l_id,
-                model: models.into_iter().collect::<Vec<_>>().join(","),
-                lods: lods.into_iter().collect(),
-                origin: centre,
-                axes,
-                size: [0.5 * (high[0] - low[0]), 0.5 * (high[1] - low[1]), 0.5 * (high[2] - low[2])],
-                rail: None,
-                triangles: mesh.len() as u32,
-                area,
-                physics: Vec::new(),
-                icestep: false,
-                fall,
-                mesh,
-            });
+            let label = key.split_once(':').map(|(_, l)| l.to_string()).unwrap_or_default();
+            if g.kind == BodyKind::Fall {
+                let (steep, all) = falling_area(&mesh, up);
+                if steep < 0.5 * all {
+                    let share = 100.0 * steep / all.max(f32::MIN_POSITIVE);
+                    bail!("{stage}: {key} is called a fall, and {share:.0}% of its mesh falls: its rows name level water (fluid.tsv)");
+                }
+            }
+            // A fall is a body a sheet, each with its own lip; any other mesh is one body.
+            let sheets = if g.kind == BodyKind::Fall { sheets_of(&mesh, up) } else { vec![(0..mesh.len()).collect()] };
+            for (nth, of) in sheets.iter().enumerate() {
+                let mesh: Vec<[V3; 3]> = of.iter().map(|&i| mesh[i]).collect();
+                let uvs: Vec<[[f32; 2]; 3]> = of.iter().filter_map(|&i| uvs.get(i).copied()).collect();
+                let (axes, area) = mesh_frame(&mesh, up);
+                let centre = {
+                    let (low, high) = bounds_in(mesh.iter().flatten().copied(), [0.0; 3], &axes);
+                    let c = scale(add(low, high), 0.5);
+                    add(add(scale(axes[0], c[0]), scale(axes[1], c[1])), scale(axes[2], c[2]))
+                };
+                let (low, high) = bounds_in(mesh.iter().flatten().copied(), centre, &axes);
+                let fall = if g.kind == BodyKind::Fall { fall_of(&mesh, &uvs, up, g.scroll) } else { None };
+                out.bodies.push(Body {
+                    kind: g.kind,
+                    label: if nth == 0 { label.clone() } else { format!("{label}.{}", nth + 1) },
+                    class: g.class,
+                    medium: g.medium,
+                    waves: g.waves,
+                    zone: p.zone,
+                    layer: p.layer.clone(),
+                    object: p.name.clone(),
+                    l_id: p.l_id,
+                    model: models.iter().cloned().collect::<Vec<_>>().join(","),
+                    lods: lods.iter().cloned().collect(),
+                    origin: centre,
+                    axes,
+                    size: [0.5 * (high[0] - low[0]), 0.5 * (high[1] - low[1]), 0.5 * (high[2] - low[2])],
+                    rail: None,
+                    triangles: mesh.len() as u32,
+                    area,
+                    physics: Vec::new(),
+                    icestep: false,
+                    fall,
+                    mesh,
+                });
+            }
         }
     }
     // A superseded mesh names the code body that replaces it: that body must be in the stage.

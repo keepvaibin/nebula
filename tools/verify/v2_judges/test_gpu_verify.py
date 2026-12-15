@@ -287,6 +287,8 @@ def test_the_milestones_are_whole():
             assert taken == [n for _, n in m.pictures] and len({w.split("=")[0] for w in test.get("settings", ())}) == len(test.get("settings", ())), m.key
             assert set(m.settings) <= set(test["settings"]), m.key
     assert [s["settings"] for s in milestones.BY_MILESTONE["menu"].steps] == ["display", "accessibility"]
+    select = milestones.milestone_test(milestones.BY_MILESTONE["select"], TRACED, run.SETTINGS[TRACED], run.WINDOW)
+    assert select["save"] == {"spin": True} and select["stage"] == {"name": "FileSelect", "scenario": 1, "ready": "loaded"}
     asked = {w.split("=")[0] for m in milestones.MILESTONES for w in m.settings}
     assert {"GALAXY_HDR", "GALAXY_HDR_BLACK"} <= asked
     assert {w for m in milestones.MILESTONES for w in m.diagnostics} >= {"hdr-highlights", "rt-items"}

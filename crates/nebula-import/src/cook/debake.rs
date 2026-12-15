@@ -846,12 +846,17 @@ pub fn level(out: &mut Unpainted, albedo: f64, range: [f64; 2], light: &[f64], w
     let lit = quantile_of(painted, weight, 0.9);
     let mean = |stops: &dyn Fn(usize) -> f64| -> f64 { (0..light.len()).map(|v| weight[v] * light[v] * 2f64.powf(stops(v))).sum() };
     let before = mean(&|_| 0.0).max(1e-9);
-    let after = mean(&|v| (lit - painted[v]).clamp(-STOPS, STOPS));
+    // No point is lifted past the brightest its paint shows: the light's fit is smooth, and where a small part (a nose,
+    // an ear) is painted bright on a side the fit takes for shade, the lift went up to four stops over white. The
+    // renderers hold a colour under white, and Mario's face came out even grey.
+    let bright = quantile_of(light, weight, 0.98).max(PAINT_LEAST);
+    let lift = |v: usize| (lit - painted[v]).min((bright / light[v].max(PAINT_LEAST)).log2().max(0.0)).clamp(-STOPS, STOPS);
+    let after = mean(&lift);
     let now = albedo * after / before;
     // No surface is brighter than the brightest its paint shows, nor outside its substance's range.
-    let most = albedo * quantile_of(light, weight, 0.98).max(before) / before;
+    let most = albedo * bright.max(before) / before;
     let shift = if now > 0.0 { (now.min(most).clamp(range[0], range[1]) / now).log2() } else { 0.0 };
-    out.stops = painted.iter().map(|p| (lit - p + shift).clamp(-STOPS, STOPS)).collect();
+    out.stops = (0..light.len()).map(|v| (lift(v) + shift).clamp(-STOPS, STOPS)).collect();
 }
 
 #[cfg(test)]
@@ -985,6 +990,25 @@ mod tests {
         let mean = |g: &dyn Fn(usize) -> f64| (0..paint.len()).map(|v| w[v] * paint[v][0] * g(v)).sum::<f64>();
         let albedo = 0.5 * mean(&|v| 2f64.powf(out.stops[v])) / mean(&|_| 1.0);
         assert!((albedo - 0.35).abs() < 1e-6, "a lifted skin does not go pale past what skin is: {albedo}");
+    }
+
+    #[test]
+    fn a_bright_point_on_the_painted_shade_is_not_lifted_past_its_paint() {
+        // A face lit from above, its nose painted as bright as its brow on the side the fit takes for shade.
+        let b = ball(16, 100.0, [0.0; 3]);
+        let nose = |n: &V3| n[1] < -0.2 && n[1] > -0.5 && n[2] > 0.8;
+        let skin = [1.0, 0.57, 0.26];
+        let paint: Vec<V3> = b.normals.iter().map(|n| skin.map(|c| c * if nose(n) { 1.0 } else { 0.12 + 0.88 * n[1].max(0.0) })).collect();
+        let (out, _) = taken(&b, paint.clone());
+        let w = vertex_areas(&b);
+        let light: Vec<f64> = paint.iter().map(|&c| luma(c)).collect();
+        let bright = quantile_of(&light, &w, 0.98);
+        let shift = |v: usize| light[v] * 2f64.powf(out.stops[v]);
+        let most = (0..paint.len()).map(shift).fold(0.0f64, f64::max);
+        let held = (0..paint.len()).filter(|&v| nose(&b.normals[v])).map(shift).fold(0.0f64, f64::max);
+        assert!(b.normals.iter().any(nose), "the nose has points");
+        assert!(out.stops.iter().any(|&s| s > 1.0), "the painted shade is still lifted");
+        assert!(held <= most * 1.0001 && most <= bright * 1.05, "no point over the brightest of the paint: {most} of {bright}");
     }
 
     #[test]

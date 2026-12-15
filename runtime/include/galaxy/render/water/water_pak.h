@@ -230,7 +230,8 @@ private:
 // sigma_s and the index, per unit, the pak's own numbers: the pass holds them to the stage's clear way), from the
 // stage's largest body of the water class by its surface's area, zero where it has none (the pass then takes the
 // calibrated water); and the falls' texels (rt_waves.hlsli g_falls at t8: three RGBA32F texels a fall, (lip0, drop),
-// (lip1, aeration length), (down, width), at most kRtFallsMost rows).
+// (lip1, aeration length), (down, bow), at most kRtFallsMost rows). The bow is how far the sheet's bounds stand out from
+// its lip's plane: 0 for a flat sheet, a radius for a curtain round a planet's rim.
 inline constexpr std::size_t kRtFallsMost = 32;     // rt_waves.hlsli kFallsMost
 inline constexpr std::size_t kRtFallTexels = 3;
 struct RtWaterMedium {

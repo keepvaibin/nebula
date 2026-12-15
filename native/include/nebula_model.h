@@ -555,6 +555,9 @@ enum {
     NEBULA_MATL_TRANSLUCENT = 1u << 0,  /* drawn in the translucent buffer (decided at the cook) */
     NEBULA_MATL_NORMAL_SCALE = 1u << 1, /* its normals are scaled by normal_scale */
     NEBULA_MATL_ON_BILLBOARD = 1u << 2, /* its joint turns to the eye; eye-space coordinates read world rows */
+    /* How far light comes round its bends inside it (skin, fruit, cream, snow), a byte each for red, green and blue in
+       steps of 1/1024 of a right angle's cosine; 0 for everything else (pbr_pack.rs wraps_of, program_lit.hlsli). */
+    NEBULA_MATL_WRAP_SHIFT = 8,
 };
 typedef struct NebulaModelMatl {
     uint32_t name_at, name_hash;

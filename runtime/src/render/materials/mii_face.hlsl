@@ -173,7 +173,7 @@ float3 mii_substance(uint chain, float3 c, float a, float3 eye, float3 nrm, floa
         // Drawn over what is behind it by its alpha, a thin lens still shows its whole highlight.
         lit = lit * (1.0 - reflected) + over / (substance == kGlasses ? max(a, 0.25) : 1.0);
     }
-    return enh_srgb((view_flags & 4u) != 0u ? lit : enh_shoulder(lit));
+    return enh_srgb((view_flags & 4u) != 0u ? lit : enh_knee(lit));
 }
 
 float4 material_color(NativeVaryings i) {

@@ -7,13 +7,13 @@ program that takes all the pictures and the speed measurements and writes one re
 |---|---|
 | `judge_geometry.py` | dark facets, raster polygons in the traced picture, speckle, card edges, corners on round outlines |
 | `judge_water.py` | squares, straight seams, chrome streaks, a waterfall's flow, waves near and far, water outside its vessel, clarity, texture blocks |
-| `judge_lighting_pbr.py` | the sun's direction, highlights burnt to white, painted highlights, unlit things, colour that does not belong, light above the reference, the white furnace, fireflies, bloom that pulses, banding |
+| `judge_lighting_pbr.py` | the sun's direction, highlights burnt to white, painted highlights, unlit things, colour that does not belong, living skin gone grey or pale, Mario's cap gone pink, light above the reference, the white furnace, fireflies, bloom that pulses, banding |
 | `judge_motion_temporal.py` | shimmer, Star Bits in lockstep, the way into first person, sharpness, history at a camera cut |
 | `judge_milestones.py` | the settings menu's rows and letters, light past white, black bars, and the effects the tracer tells of: a black hole's lens, strand fur, bubbles and their film, lamp beams, the console's shading gone |
 | `picture_error.py` | PSNR, SSIM, FLIP and the error in light against a reference |
 | `contact_sheets.py` | 3840 x 2160 sheets: the three looks beside the reference, a milestone in each look, and before beside after |
 | `scenes.py` | the 16 scenes and 5 sequences: where the camera stands, what is photographed when, which checks hold |
-| `milestones.py` | 8 short runs for what none of the 16 scenes shows: the menu, HDR10, the bars, five effects |
+| `milestones.py` | 11 short runs for what none of the 16 scenes shows: the menu, HDR10, the bars, five effects, and faces and Mario's cap on the file select, in Good Egg's shade and on the Observatory |
 | `verify_report.py` | the limits of the benchmark and the cold compile, the sums of the graphics card's time and memory, and the report |
 | `run_overhaul_gpu_verify.py` | the whole run |
 | `calibration.py`, `synthetic.py` | what each check must refuse and must accept |
@@ -104,6 +104,11 @@ or region is missing has no number and fails; nothing is skipped in silence.
 - **First person and Melty Molten use the game's own camera**, so their pictures move if the game's camera does.
 - **The benchmark limits are those of one machine**, an RTX 5090 at 3840 x 2160 (Contract 5 of the overhaul). Contract 5 names no limit for DLSS
   Performance with the built-in denoiser; it is held to the one for DLSS Quality.
+
+- **Skin and the cap are judged where they stand in the picture.** The regions of `select`, `shade` and `plaza` were read off the
+  first live pictures (2026-12-15); another pose of Mario moves them off his cheek, and the check then fails by name. The old traced
+  File Select, his face grey, was refused (`lighting.skin_saturation` 0.09); no real picture of a pink cap was at hand, so
+  `lighting.cap_red` has refused a made one alone. Rosalina's fair skin has a lower limit of its own (`FAIR_LEAST`).
 
 ## Calibration
 
@@ -272,6 +277,20 @@ Values as measured; the margin is how many times the value is inside or outside 
 | ball against a reference, planted | a lobe too many | `lighting.overshoot` | 0.045 | ≤ 0.004 | FAIL | 11.3x |
 | fern, clean | clean | `lighting.unlit` | 1.05 | ≤ 2 | pass | 1.9x |
 | fern, planted | art at full light | `lighting.unlit` | 7.89 | ≤ 2 | FAIL | 3.9x |
+| a face, grey, clean | clean | `lighting.skin_warm` | 1 | ≥ 0.95 | pass | 1.1x |
+| a face, grey, clean | clean | `lighting.skin_saturation` | 0.488 | ≥ 0.25 | pass | 2.0x |
+| a face, grey, planted | its skin has no colour | `lighting.skin_saturation` | 0.117 | ≥ 0.25 | FAIL | 2.1x |
+| a face, violet, clean | clean | `lighting.skin_warm` | 1 | ≥ 0.95 | pass | 1.1x |
+| a face, violet, clean | clean | `lighting.skin_saturation` | 0.488 | ≥ 0.25 | pass | 2.0x |
+| a face, violet, planted | the sky's hue lies on it | `lighting.skin_warm` | 0 | ≥ 0.95 | FAIL | ∞ |
+| a face in the shade, clean | clean | `lighting.skin_warm` | 1 | ≥ 0.95 | pass | 1.1x |
+| a face in the shade, clean | clean | `lighting.skin_saturation` | 0.568 | ≥ 0.25 | pass | 2.3x |
+| a face in the shade, planted | dim, and with no colour | `lighting.skin_saturation` | 0.144 | ≥ 0.25 | FAIL | 1.7x |
+| a fair face, clean | clean | `lighting.skin_warm` | 1 | ≥ 0.95 | pass | 1.1x |
+| a fair face, clean | clean | `lighting.skin_saturation` | 0.297 | ≥ 0.15 | pass | 2.0x |
+| a fair face, planted | fair skin with its colour washed out | `lighting.skin_saturation` | 0.114 | ≥ 0.15 | FAIL | 1.3x |
+| a red cap, clean | clean | `lighting.cap_red` | 0.194 | ≤ 0.35 | pass | 1.8x |
+| a red cap, planted | the sky is mirrored over it | `lighting.cap_red` | 0.677 | ≤ 0.35 | FAIL | 1.9x |
 | wing, clean | clean | `lighting.foreign` | 0 | ≤ 0.1 | pass | ∞ |
 | wing, planted | a room that is not there | `lighting.foreign` | 0.585 | ≤ 0.1 | FAIL | 5.8x |
 | furnace, light lost, clean | clean | `lighting.furnace_most` | 1 | ≤ 1.02 | pass | 1.0x |

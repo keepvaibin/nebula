@@ -57,6 +57,12 @@ float chiang_factor(float3 ng, float3 ns, float3 wi) {
     return -g * g * g + g * g + g;
 }
 
+// An item's word 18 (byte 72) names its record: this bit, and the record's number under it.
+static const uint kRtRecordFlag = 1u << 31u;
+// A record's scatter (surface_record.hlsli pbr_open: c.y), its byte in the 64; its low 27 bits 0 where none wanders.
+static const uint kRtRecordScatter = 36u;
+bool rt_record_scatters(uint word) { return (word & 0x7FFFFFFu) != 0u; }
+
 bool rt_record_thin(uint word0) { return (word0 >> 30u) == 1u; }
 
 #endif

@@ -49,8 +49,8 @@ private:
 };
 
 // Everything of a list a walk reads, by content: the arrays, and what a block's and a constants' pointers name (the
-// pointers themselves are left out, as are the fields between that hold nothing, and the host's own game_frame and
-// released).
+// pointers themselves are left out, as are the fields between that hold nothing, the world's step count, and the host's
+// own game_frame and released).
 [[nodiscard]] inline std::uint64_t list_draws_hash(const NebulaFrameList& l) noexcept {
     DrawsHash h;
     for (std::uint32_t i = 0u; i < l.pass_count; ++i) {

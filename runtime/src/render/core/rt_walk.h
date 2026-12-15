@@ -700,9 +700,10 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
 // depth the tracer reads):
 //   Lit:     written into that depth: a surface of the traced scene to every ray, the eye's too (rt::kMaskOpaque and
 //            kMaskSolid), shaded by the tracer's closure under the traced sun, sky and lamps with its first map's colour
-//            and its smooth normals, alpha-tested by that map; its raster draw left out (rt_review_hidden), as a blended
-//            normal-mapped object's is. Before W4 its pixels were the raster's flat vertex-lit strip over the traced
-//            picture, which met it only as a shadow caster.
+//            and its smooth normals, alpha-tested by that map; its raster draw made without its blend
+//            (rt_solid_state), as a blended normal-mapped object's is: the tracer's first surface is the raster's
+//            visibility buffer, and left out of it Peach's castle's banners were seen nowhere at all. Before W4 its pixels
+//            were the raster's flat vertex-lit strip over the traced picture, which met it only as a shadow caster.
 //   Shadow:  a thread drawn into no depth, or a prop drawn after the point: the raster's pixels stay (no traced pixel is
 //            it), and the tracer's other rays meet it (kMaskSolid: shadows, the bounce, reflections).
 //   None:    any other code-drawn mesh.
@@ -824,7 +825,7 @@ struct RtFrameInput {
     float before_from_eye[3][4]{{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
     float eye_from_world[3][4]{};          // the camera's view: a skinned instance's transform (its vertices are the world's)
     float history_scale = 1.0f;
-    float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
+    float stage_seconds = 0.0f;            // the stage's time, wrapped at an hour (rt_stage_seconds; g_stage.z)
     std::uint32_t parts = kRtPartsHigh;
     bool cut = false;                      // the camera cut or the stage changed: no history
     bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
@@ -908,6 +909,12 @@ struct RtFrameInput {
 inline constexpr float kRtIntervalLongest = 0.25f;
 [[nodiscard]] float rt_frame_interval_mean(float mean, float interval) noexcept;
 [[nodiscard]] float rt_history_scale_of(float mean_interval) noexcept;
+
+// The traced water's time (RtFrameInput::stage_seconds, g_stage.z: the falls' flow, the sea's waves, the caustics) for a
+// picture at `t` between two lists (1: the later), from the steps the stage's world had moved at each (NebulaFrameList
+// world_steps): it goes on evenly at any frame rate, stands while the world is held, and starts again with a stage.
+// Wrapped at an hour, a whole count of the falls' periods, where a float still holds a step.
+[[nodiscard]] float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t) noexcept;
 
 // The camera's move between two frames' views (each the eye from the world): this frame's eye space from the frame
 // before's (eye_from_before, a point the frame before saw carried into this frame) and its inverse, the frame before's
@@ -1180,6 +1187,10 @@ public:
     // Code-drawn stand-ins the tracer replaces, left out in whatever layer the game draws them (RenderCore::rt_hides_site,
     // rt_glue.cpp rt_review_hidden): a water sphere's painted inside, the underwater screen filter, a sea's bloom.
     std::vector<std::uint32_t> frame_hidden_site;
+    // The blended code-drawn surfaces the tracer shades (a flag, a vine, a normal-mapped object: rt_review_hidden), drawn
+    // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
+    // the tracer to read.
+    std::vector<std::uint32_t> frame_solid_site;
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
     // hidden clear draw's turn in the walk (RenderCore::rt_clear_over): the blended draws the game made before its water
     // stay under it, those after it over it. Null once drawn, or with none this walk.

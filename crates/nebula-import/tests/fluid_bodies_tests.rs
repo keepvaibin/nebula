@@ -82,6 +82,19 @@ fn square(material: &str, centre: [f32; 3], size: f32) -> MaterialMesh {
     MaterialMesh { name: material.into(), triangles: vec![[a, b, c], [a, c, d]], uvs: vec![[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]]] }
 }
 
+/// A sheet of a fall facing z: `w` wide from `top` down to `foot`, its rows each a pair of triangles.
+fn sheet(material: &str, centre: [f32; 2], w: f32, top: f32, foot: f32, rows: usize) -> MaterialMesh {
+    let ([x, z], h) = (centre, w / 2.0);
+    let (mut triangles, mut uvs) = (Vec::new(), Vec::new());
+    for r in 0..rows {
+        let y = |r: usize| top + (foot - top) * r as f32 / rows as f32;
+        let (a, b, c, d) = ([x - h, y(r), z], [x + h, y(r), z], [x + h, y(r + 1), z], [x - h, y(r + 1), z]);
+        triangles.extend([[a, b, c], [a, c, d]]);
+        uvs.extend([[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]]]);
+    }
+    MaterialMesh { name: material.into(), triangles, uvs }
+}
+
 /// A ball of radius r as an octahedron (eight triangles).
 fn ball(material: &str, centre: [f32; 3], r: f32) -> MaterialMesh {
     let [x, y, z] = centre;
@@ -289,7 +302,7 @@ fn good_egg(f: &mut Fake) {
     f.stage_tables("TwinFallLakeZone", &[("jmp/placement/common/objinfo", vec![row("TwinFallLakePlanet", 0, [0.0; 3], [1.0; 3])])]);
     f.add_object(
         "TwinFallLakePlanet",
-        &[("twinfalllakeplanet", vec![square("mizu_shita_v_x", [0.0, 0.0, 0.0], 3000.0), square("taki_v_x", [0.0, 500.0, 0.0], 400.0)])],
+        &[("twinfalllakeplanet", vec![square("mizu_shita_v_x", [0.0, 0.0, 0.0], 3000.0), sheet("taki_v_x", [0.0, 0.0], 400.0, 900.0, 100.0, 2)])],
         floor(-300.0, 4000.0),
     );
 }
@@ -346,6 +359,66 @@ fn t14_unplaced_zones_and_unplaced_models_are_refused() {
     good_egg(&mut f);
     let census = cook_all(&mut f, &fr, &["EggStarGalaxy"]).unwrap();
     assert!(census.unreached.iter().any(|(_, m)| m == "oceanjshapeplanet"), "{:?}", census.unreached);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Falls: each sheet of a material is a body with its own lip.
+
+#[test]
+fn two_falls_of_one_material_have_a_lip_each() {
+    // Beach Bowl's: an upper fall, and a wider lower one in front of it, one material; the lower one in two layers.
+    let mut both = sheet("ExFallMatSplash_v", [0.0, -10000.0], 800.0, 1496.0, 700.0, 4);
+    for part in [sheet("", [0.0, -2800.0], 3000.0, 900.0, 250.0, 3), sheet("", [0.0, -2790.0], 2000.0, 880.0, 300.0, 1)] {
+        both.triangles.extend(part.triangles);
+        both.uvs.extend(part.uvs);
+    }
+    let up = [0.0, 1.0, 0.0];
+    let sheets = sheets_of(&both.triangles, up);
+    assert_eq!(sheets, vec![(8..16).collect::<Vec<_>>(), (0..8).collect()], "the larger first; two layers of one fall are one sheet");
+    // The skirt where the upper one lands, level and 300 units out of it: no fall of its own, the upper one's.
+    let mut skirted = both.triangles.clone();
+    skirted.extend(square("", [0.0, 690.0, -9500.0], 400.0).triangles);
+    assert_eq!(sheets_of(&skirted, up), vec![(8..16).collect::<Vec<_>>(), (0..8).chain(16..18).collect()]);
+    // The cup's level water from the upper one's foot to the lower one's lip, corners shared with both: still two.
+    let (a, b, c, d) = ([-400.0, 700.0, -10000.0], [400.0, 700.0, -10000.0], [1500.0, 900.0, -2800.0], [-1500.0, 900.0, -2800.0]);
+    let mut joined = both.triangles.clone();
+    joined.extend([[a, b, c], [a, c, d]]);
+    let split = sheets_of(&joined, up);
+    assert_eq!(split.len(), 2, "{split:?}");
+    assert!((8..16).all(|i| split[0].contains(&i)) && (0..8).all(|i| split[1].contains(&i)), "{split:?}");
+    // Level water alone is one.
+    assert_eq!(sheets_of(&floor(0.0, 100.0), up), vec![vec![0, 1]]);
+
+    let mut f = Fake::default();
+    f.stage_tables("HeavenlyBeachGalaxy", &[("jmp/placement/common/objinfo", vec![row("HeavenlyBeachPlanet", 2, [0.0; 3], [1.0; 3])])]);
+    let river = square("DxFallMat_v_x", [0.0, 900.0, -4000.0], 2000.0);
+    f.add_object("HeavenlyBeachPlanet", &[("heavenlybeachplanetwater", vec![river, both])], floor(-2000.0, 16000.0));
+    let s = cook_stage(&mut f, &Registry::shipped().unwrap(), "HeavenlyBeachGalaxy").unwrap();
+    let falls: Vec<_> = s.bodies.iter().filter(|b| b.kind == BodyKind::Fall).collect();
+    assert_eq!(falls.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["main", "main.2"]);
+    let ribbons: Vec<_> = falls.iter().map(|b| b.fall.as_ref().unwrap()).collect();
+    assert_eq!((ribbons[0].lip[0][1], ribbons[0].lip[0][2], ribbons[0].drop, ribbons[0].width), (900.0, -2800.0, 650.0, 3000.0));
+    assert_eq!((ribbons[1].lip[0][1], ribbons[1].lip[0][2], ribbons[1].drop, ribbons[1].width), (1496.0, -10000.0, 796.0, 800.0));
+    // One corner 40 units over the rest of the lower one's lip: the lip is still its whole width.
+    let mut peaked = sheet("ExFallMatSplash_v", [0.0, -2800.0], 3000.0, 900.0, 250.0, 3);
+    let corner = peaked.triangles.iter().flatten().copied().max_by(|p, q| p[1].total_cmp(&q[1])).unwrap();
+    for p in peaked.triangles.iter_mut().flatten().filter(|p| **p == corner) {
+        p[1] += 40.0;
+    }
+    let mut g = Fake::default();
+    g.stage_tables("HeavenlyBeachGalaxy", &[("jmp/placement/common/objinfo", vec![row("HeavenlyBeachPlanet", 2, [0.0; 3], [1.0; 3])])]);
+    g.add_object("HeavenlyBeachPlanet", &[("heavenlybeachplanetwater", vec![peaked])], vec![]);
+    let one = cook_stage(&mut g, &Registry::shipped().unwrap(), "HeavenlyBeachGalaxy").unwrap();
+    let ribbon = one.bodies.iter().find_map(|b| b.fall.clone()).unwrap();
+    assert!(ribbon.width >= 3000.0 && (ribbon.drop - 690.0).abs() < 0.1, "{ribbon:?}");
+    assert_eq!(s.count(BodyKind::River), 1, "the level water over them is a river, no fall");
+
+    // Planted fault: the level reaches called the fall, as the registry once had them. The pins refuse the table, and
+    // the cook refuses the mesh.
+    let wrong = Registry::parse(&registry_with("heavenlybeachplanetwater", "DxFallMat_v_x", &[(3, "fall"), (4, "Fall:reach"), (6, "-")])).unwrap();
+    assert!(wrong.verify().unwrap_err().to_string().contains("DxFallMat_v_x"));
+    let e = cook_stage(&mut f, &wrong, "HeavenlyBeachGalaxy").unwrap_err().to_string();
+    assert!(e.contains("Fall:reach is called a fall, and 0% of its mesh falls"), "{e}");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -521,8 +594,8 @@ fn disc_census_counts_every_stage() {
 
 /// The disc census (the US disc, RMGE01, SMG-rebuilt.iso), one line a stage: Census::table's form. Tab separated.
 const EXPECTED_CENSUS: &str = r#"stage	bodies	Bowl	Ring	Sphere	Road	AreaBox	AreaSphere	AreaCylinder	Pool	River	Tunnel	Globe	Fall	classes	suppressed	emitters	depth_desktop	depth_mobile
-AstroDome	13	0	0	0	0	0	0	0	12	0	0	0	1	Honey,Quicksand,Toxic,Water	0	0	515966	515966
-AstroGalaxy	2	0	0	0	0	0	0	0	1	0	0	0	1	Water	0	0	9988	9988
+AstroDome	14	0	0	0	0	0	0	0	12	0	0	0	2	Honey,Quicksand,Toxic,Water	0	0	515966	515966
+AstroGalaxy	5	0	0	0	0	0	0	0	1	0	0	0	4	Water	0	0	9988	9988
 BattleShipGalaxy	1	0	0	0	0	0	0	0	1	0	0	0	0	Lava	0	0	41142	41142
 BeltConveyerExGalaxy	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
 BreakDownPlanetGalaxy	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
@@ -539,11 +612,11 @@ FileSelect	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
 FishTunnelGalaxy	12	0	0	8	0	3	0	0	0	0	1	0	0	Water	1	14	1532812	1532812
 FlipPanelExGalaxy	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
 FloaterOtaKingGalaxy	2	0	0	0	0	0	0	0	2	0	0	0	0	Lava	1	0	4153848	1077462
-HeavenlyBeachGalaxy	13	1	0	0	0	2	0	5	2	0	0	0	3	Water	11	11	1474946	1474946
+HeavenlyBeachGalaxy	26	1	0	0	0	2	0	5	2	1	0	0	15	Water	10	11	1562506	1562506
 HeavensDoorGalaxy	1	0	0	0	0	0	0	0	1	0	0	0	0	Water	0	0	10580	10580
 HellProminenceGalaxy	98	0	0	0	0	0	0	0	92	3	0	3	0	Lava,Water	3	0	1769342	1769342
 HoneyBeeExGalaxy	3	0	0	0	0	0	0	0	3	0	0	0	0	Honey	0	0	464530	464530
-HoneyBeeKingdomGalaxy	9	0	0	0	0	0	0	0	7	1	0	0	1	Honey,Water	2	2	833374	833374
+HoneyBeeKingdomGalaxy	10	0	0	0	0	0	0	0	7	1	0	0	2	Honey,Water	2	2	833374	833374
 IceVolcanoGalaxy	91	0	0	0	0	51	0	0	40	0	0	0	0	Lava,Water	0	0	1275738	1275738
 KoopaBattleVs1Galaxy	1	0	0	0	0	0	0	0	1	0	0	0	0	Lava	1	0	14354	14354
 KoopaBattleVs2Galaxy	1	0	0	0	0	0	0	0	1	0	0	0	0	Lava	1	0	14020	14020
@@ -556,7 +629,7 @@ OceanRingGalaxy	2	0	1	0	1	0	0	0	0	0	0	0	0	Water	0	0	0	0
 PeachCastleFinalGalaxy	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
 PeachCastleGardenGalaxy	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
 PhantomGalaxy	0	0	0	0	0	0	0	0	0	0	0	0	0	-	0	0	0	0
-ReverseKingdomGalaxy	6	0	0	0	0	0	0	0	4	1	0	0	1	Water	3	2	356516	356516
+ReverseKingdomGalaxy	7	0	0	0	0	0	0	0	4	1	0	0	2	Water	3	2	356516	356516
 SandClockGalaxy	10	0	0	0	0	0	0	0	8	2	0	0	0	Quicksand,Water	0	0	5809366	1816478
 SkullSharkGalaxy	1	0	0	1	0	0	0	0	0	0	0	0	0	Water	1	0	0	0
 SnowCapsuleGalaxy	1	0	0	0	0	0	0	0	0	0	0	1	0	Water	1	0	0	0

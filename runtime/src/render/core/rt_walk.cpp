@@ -4,6 +4,7 @@
 #include "render/core/frame_core.h"
 
 #include "galaxy/benchmark.h"
+#include "galaxy/game_step.h"
 #include "galaxy/launch_args.h"
 #include "render/rt/rt_blue_noise.inc"
 
@@ -254,6 +255,12 @@ float rt_history_scale_of(float mean_interval) noexcept {
         return 1.0f;
     }
     return std::clamp(1.0f / (60.0f * mean_interval), 0.5f, 4.0f);
+}
+
+float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t) noexcept {
+    const std::uint32_t from = std::min(steps_before, steps);  // a new stage's list counts from its own start
+    const double at = static_cast<double>(from) + static_cast<double>(steps - from) * static_cast<double>(std::clamp(t, 0.0f, 1.0f));
+    return static_cast<float>(std::fmod(at / kGameStepRate, 3600.0));
 }
 
 RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before, bool before_known) noexcept {
@@ -1896,7 +1903,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // What the raster drew (t8) and the visibility table (t3, at g_pass.w): the lookup's inputs.
             binds.textures[3] = node.clear ? in.water_vis : in.vis;
             binds.buffers[2] = vis_table_view;
-        } else if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
+        } else if (node.shader == RtShader::Surface || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
                    node.shader == RtShader::TransmitReference) {
             binds.textures[3] = falls_now_;  // t8: the stage's falls (rt_waves.hlsli g_falls); none: a null view, its height 0
         }

@@ -183,16 +183,20 @@ float3 stripe_place(uint at, uint kind, bool second, float s, float time) {
 }
 
 // The light a particle takes at `eye` with the normal `n` (both in the view), as a factor of its colour in linear light:
-// the key light scattered toward the eye by Henyey and Greenstein's function (1 where it scatters alike every way),
-// wrapped round the puff and as much of it as reaches the emitter, and the light from all about, more from above.
+// the key light, as much of it as reaches the emitter, and the light from all about, more from above. A sprite stands for a
+// cloud, not a drop: PARTICLE_MANY_TIMES of the key light was scattered many times over and leaves alike every way, wrapped
+// round the puff (Bohren 1987), so spray with the sun behind the eye is white; by one scattering alone it gave back a
+// tenth. The rest was scattered once, toward the eye by Henyey and Greenstein's function (1 where it scatters alike every
+// way), through the thin of the puff whichever way it faces: smoke before the sun shines.
+#define PARTICLE_MANY_TIMES 0.75
 float3 particle_light(float3 eye, float3 n, float3 key) {
     const float3 to_eye = dot(eye, eye) > 0.0 ? normalize(-eye) : float3(0.0, 0.0, 1.0);
     const float g = material.substance.z;
     const float around = max(1.0 + g * g + 2.0 * g * dot(key, to_eye), 1.0e-4);
-    const float phase = min((1.0 - g * g) / (around * sqrt(around)), 4.0);
+    const float once = min((1.0 - g * g) / (around * sqrt(around)), 4.0);
     const float wrapped = 0.35 + 0.65 * saturate((dot(n, key) + 0.5) / 1.5);
     const float3 up = (view_flags & 1u) != 0u ? view_sky_up : float3(0.0, 1.0, 0.0);
-    const float3 light = material.ambient.rgb * (1.0 + 0.3 * dot(n, up)) + material.key_light.rgb * (material.key_way.w * phase * wrapped);
+    const float3 light = material.ambient.rgb * (1.0 + 0.3 * dot(n, up)) + material.key_light.rgb * (material.key_way.w * lerp(once, wrapped, PARTICLE_MANY_TIMES));
     return lerp(float3(1.0, 1.0, 1.0), clamp(light, 0.15, 3.0), material.substance.y);
 }
 

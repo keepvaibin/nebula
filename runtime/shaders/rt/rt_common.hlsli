@@ -934,18 +934,9 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
 
 // Aerated water: a waterfall's sheet, foam, spray (NEBULA_HIT class 10; and falling water the old cook made clear glass
 // at index 1.33 and roughness 8: rt_clear_fall). Never a metre of sea: a veil kFoamVeil units through where its art
-// leaves gaps; in the clear layer its face is its art as the game paints it (rt_clear.hlsl); its pixels are reactive
-// for the upscalers. Its class: rt_frame.hlsli kClassWaterFoam. A fall is water: its clear stretches glossy
-// (kFallGloss: the Fresnel mirror of the sky, the cliffs and the sun's glint, as the pools above and below it), its
-// white water no rougher than kFoamRough (wet droplets still glint), by the art's whiteness between the two
-// (rt_surface.hlsl).
-static const float kFallGloss = 0.08f, kFoamRough = 0.45f;
-// How white a fall's art is at a pixel: its least channel (display values) from kFoamClear (clear water) to
-// kFoamWhite (foam). White water is white in every channel; a tinted stretch (Beach Bowl's cyan bands) is not.
-static const float kFoamClear = 0.55f, kFoamWhite = 0.9f;
-float rt_fall_white(float3 art_shown) {
-    return smoothstep(kFoamClear, kFoamWhite, min(art_shown.r, min(art_shown.g, art_shown.b)));
-}
+// leaves gaps; its pixels are reactive for the upscalers. Its class: rt_frame.hlsli kClassWaterFoam. A fall is water,
+// its shine by its aeration as its white water is (water_optics.hlsli fall_roughness): the clear stretches mirror the sky,
+// the cliffs and the sun's glint, the foam glints as wet droplets do, and both move down with the flow.
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;
 

@@ -448,6 +448,17 @@ impl Art<'_> {
     /// The material's colour and alpha at a point of a shape, at full light. `neutral`: every map at its mean, its colour as one grey, so
     /// what is left to vary is the paint on the mesh.
     pub fn show(&self, shape: usize, at: &At, neutral: bool) -> [f64; 4] {
+        self.shown(shape, at, neutral).0
+    }
+
+    /// The colour of a thing that is lit: `show`'s brightness, its hue from before the console's clamp (hue_kept).
+    pub fn surface(&self, shape: usize, at: &At, neutral: bool) -> [f64; 3] {
+        let (held, open) = self.shown(shape, at, neutral);
+        art_split::hue_kept(three(held), open)
+    }
+
+    /// `show`, and its colour before the last clamp.
+    pub fn shown(&self, shape: usize, at: &At, neutral: bool) -> ([f64; 4], [f64; 3]) {
         let mesh = &self.laid.meshes[shape];
         let mut vertex = [[0.0; 4]; 2];
         for (&v, s) in at.corner.iter().zip(at.share) {
@@ -475,7 +486,7 @@ impl Art<'_> {
             })
         };
         let inputs = ArtAt { m: self.m, maps: &maps, ramp: &ramp, vertex };
-        self.split.art.map(|id| self.split.full.run(id, &inputs))
+        (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)))
     }
 
     /// Points spread evenly over the material's area, `count` in all, the same on every run: (shape, point), and the
@@ -624,7 +635,10 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             let Some(split) = splits.get(i).and_then(Option::as_ref) else { return out };
             let art = Art { laid, m, split };
             let (points, _) = art.points(i, MEAN_POINTS);
-            let mut shown: Vec<[f64; 3]> = points.iter().map(|(shape, at)| three(art.show(*shape, at, false))).collect();
+            let lit = range(i);
+            // Art that is light keeps the console's white-hot clamp; a surface keeps its hue.
+            let at_point = |shape: usize, at: &At, neutral: bool| if lit.is_some() { art.surface(shape, at, neutral) } else { three(art.show(shape, at, neutral)) };
+            let mut shown: Vec<[f64; 3]> = points.iter().map(|(shape, at)| at_point(*shape, at, false)).collect();
             let mut tops: Vec<f64> = shown.iter().map(|c| c[0].max(c[1]).max(c[2])).collect();
             tops.sort_by(f64::total_cmp);
             out.over = tops.get(tops.len().saturating_sub(1 + tops.len() / 50)).copied().unwrap_or(1.0).max(1.0);
@@ -642,7 +656,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             shown.iter_mut().for_each(|c| *c = linear3(*c, over));
             out.painted = mean(&shown);
             out.albedo = out.painted;
-            let Some(range) = range(i) else { return out };
+            let Some(range) = lit else { return out };
             // The range is of the luminance; a strong hue's own channel is held to it as well.
             let strongest = out.painted.iter().fold(0.0f64, |a, &v| a.max(v));
             let most = if strongest > 0.0 { range[1] * (luma(out.painted) / strongest).min(1.0) } else { range[1] };
@@ -655,7 +669,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                     if posed.positions.is_empty() {
                         continue;
                     }
-                    let neutral: Vec<[f64; 3]> = (0..posed.positions.len()).map(|v| three(art.show(shape, &Art::at_vertex(v), true))).collect();
+                    let neutral: Vec<[f64; 3]> = (0..posed.positions.len()).map(|v| at_point(shape, &Art::at_vertex(v), true)).collect();
                     // Its own overbright.
                     let top = neutral.iter().flatten().fold(1.0f64, |a, &v| a.max(v));
                     let paint = neutral.iter().map(|&c| linear3(c, top)).collect();

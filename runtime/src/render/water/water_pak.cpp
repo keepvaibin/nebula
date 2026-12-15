@@ -463,7 +463,18 @@ std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage) {
         }
         texels.push_back({b.lip0[0], b.lip0[1], b.lip0[2], b.drop});
         texels.push_back({b.lip1[0], b.lip1[1], b.lip1[2], b.aeration_length});
-        texels.push_back({b.down[0], b.down[1], b.down[2], b.width});
+        // The lip's plane: across its ends and down. The body's box in that plane's normal: its middle's way off the lip,
+        // and its half depth.
+        const Vec3 down{b.down[0], b.down[1], b.down[2]}, lip0{b.lip0[0], b.lip0[1], b.lip0[2]}, lip1{b.lip1[0], b.lip1[1], b.lip1[2]};
+        const Vec3 facing = cross(lip1 - lip0, down);
+        const float facing_length = std::sqrt(dot(facing, facing));
+        float bow = 0.0f;
+        if (facing_length > 0.0f) {
+            const auto along = [&](const Vec3& v) { return std::fabs(dot(v, facing)) / facing_length; };
+            bow = along(Vec3{b.origin[0], b.origin[1], b.origin[2]} - (lip0 + lip1) * 0.5f) + along(Vec3{b.side[0], b.side[1], b.side[2]}) * b.size[0] +
+                  along(Vec3{b.up[0], b.up[1], b.up[2]}) * b.size[1] + along(Vec3{b.front[0], b.front[1], b.front[2]}) * b.size[2];
+        }
+        texels.push_back({b.down[0], b.down[1], b.down[2], bow});
     }
     return texels;
 }

@@ -113,7 +113,8 @@ def test_limits_are_pinned():
              "lighting.sun_views": lighting.SUN_VIEW_LIMIT, "lighting.hot_spots": lighting.HOT_LIMIT, "lighting.baked_highlight": lighting.BAKED_LIMIT,
              "lighting.unlit": lighting.UNLIT_LIMIT, "lighting.foreign": lighting.FOREIGN_LIMIT, "lighting.overshoot": lighting.OVERSHOOT_LIMIT,
              "lighting.furnace_most": lighting.FURNACE_MOST, "lighting.furnace_least": lighting.FURNACE_LEAST, "lighting.fireflies": lighting.FIREFLY_LIMIT,
-             "lighting.bloom_pulse": lighting.PULSE_LIMIT, "lighting.banding": lighting.BAND_LIMIT, "motion.shimmer": motion.BOIL_LIMIT,
+             "lighting.bloom_pulse": lighting.PULSE_LIMIT, "lighting.banding": lighting.BAND_LIMIT, "lighting.skin_warm": lighting.WARM_LEAST,
+             "lighting.skin_saturation": (lighting.SKIN_LEAST, lighting.FAIR_LEAST), "lighting.cap_red": lighting.CAP_LIMIT, "motion.shimmer": motion.BOIL_LIMIT,
              "motion.twinkle": motion.LOCKSTEP_LIMIT, "motion.entry_stretch": motion.STRETCH_LIMIT, "motion.entry_back": motion.BACK_LIMIT,
              "motion.entry_jump": motion.JUMP_LIMIT, "motion.sharpness": motion.SHARP_LEAST, "motion.after_cut": motion.MIX_LIMIT,
              "motion.entry_lost": motion.LOST_LIMIT, "motion.entry_closes": motion.CLOSES_LEAST, "water.fall_flow": water.FLOW_LEAST, "motion.shot_id": 0.0, "motion.history_reset": 0.0}
@@ -192,6 +193,9 @@ def test_an_empty_region_is_no_pass():
     assert not lighting.hot_spots(grey, nothing).ok
     assert not lighting.baked_highlight(grey, nothing).ok
     assert not lighting.unlit(grey, nothing, WHOLE).ok
+    assert not any(f.ok for f in lighting.skin(grey, nothing)) and not lighting.red_cap(grey, nothing).ok
+    black = np.full((200, 300, 3), (0.035, 0.02, 0.005), np.float32)        # no light, and so no hue, whatever is left of one
+    assert not any(f.ok for f in lighting.skin(black, WHOLE)) and not lighting.red_cap(black, WHOLE).ok
     assert not lighting.foreign(grey, nothing).ok
     assert not lighting.overshoot(grey, grey, nothing).ok
     assert not lighting.fireflies([grey] * 3, nothing).ok
