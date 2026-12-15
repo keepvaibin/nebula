@@ -1,6 +1,7 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/resolution_fit.h"
+#include "galaxy/render/dynamic_resolution.h"
 #include "galaxy/render/resolution_governor.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/test_temp.h"
@@ -288,9 +289,6 @@ int main() {
     bool passed = old_files();
 
     {
-        const auto same = [](const std::vector<unsigned>& got, std::initializer_list<unsigned> want) {
-            return std::equal(got.begin(), got.end(), want.begin(), want.end());
-        };
         using galaxy::render::aspect_window_sizes;
         using galaxy::render::kAspectRatios;
         if (!aspect_window_sizes(0u, 4000u, 4000u).empty()) {
@@ -1197,6 +1195,69 @@ int main() {
         floored.set_floor(8u);
         passed &= expect(floored.sixteenths() == 14u, "a lower floor leaves the step");
     }
+
+    {
+        // Dynamic resolution's step: one function on every renderer (DynamicResolution::picture_step), with the settings
+        // and the switches each renderer gathers the same way (dynamic_resolution_live.h).
+        using galaxy::render::DynamicResolution;
+        using galaxy::render::FrameMap;
+        using galaxy::render::ResolutionInputs;
+        const FrameMap extent(2560u, 1600u);
+        constexpr double kOverMs = 40.0;  // the scene pictures' GPU time, past any budget
+        galaxy::render::RenderConfig cfg;
+        cfg.dynamic_resolution = true;
+        ResolutionInputs inputs;
+        inputs.offered = true;
+        inputs.refresh_hz = 60.0;
+        inputs.picture_ms = 20.0;
+        const auto steps = [&](DynamicResolution& resolution, unsigned pictures, double gpu_ms) {
+            FrameMap rect;
+            for (unsigned p = 0; p < pictures; ++p) {
+                rect = resolution.picture_step(cfg, inputs, extent, 8u, gpu_ms, p, 0u);
+            }
+            return rect;
+        };
+
+        DynamicResolution not_offered;
+        inputs.offered = false;
+        passed &= expect(steps(not_offered, 200u, kOverMs) == extent && !not_offered.on(),
+                         "a renderer that does not offer dynamic resolution draws the whole render size");
+        inputs.walk_resolution = true;
+        passed &= expect(steps(not_offered, 200u, 0.0) == extent, "nor walks its steps");
+        inputs.walk_resolution = false;
+        inputs.offered = true;
+
+        DynamicResolution off;
+        cfg.dynamic_resolution = false;
+        passed &= expect(steps(off, 200u, kOverMs) == extent, "the setting off draws the whole render size");
+        cfg.dynamic_resolution = true;
+
+        // The far scenery governor off: every far object drawn, and the resolution alone answers to the budget (it moved
+        // only once the detail had reached its deepest level, which a detail held at level 0 never does).
+        cfg.far_scenery_governor = false;
+        DynamicResolution alone;
+        // 40 pictures of 20 ms: the governor's settling (20 pictures and 200 ms), then 3 over the budget.
+        const FrameMap lowered = steps(alone, 40u, kOverMs);
+        passed &= expect(alone.sixteenths() < 16u && lowered.width < extent.width && lowered.height < extent.height &&
+                             alone.detail_level() == 0u,
+                         "the far scenery governor off: the resolution alone follows a GPU over the budget");
+        passed &= expect(steps(alone, 400u, 200.0).width == extent.width / 2u,
+                         "and stops at the floor (8/16 of each side)");
+
+        // The governor on: the detail is spent first, the resolution only once it is at its deepest level.
+        cfg.far_scenery_governor = true;
+        DynamicResolution detail_first;
+        bool resolution_waited = true;
+        unsigned pictures = 0u;
+        while (detail_first.sixteenths() == 16u && pictures < 5000u) {
+            (void)detail_first.picture_step(cfg, inputs, extent, 8u, kOverMs, pictures++, 0u);
+            resolution_waited &= detail_first.sixteenths() == 16u ||
+                                 detail_first.detail_level() == galaxy::render::kDetailLevelCount - 1u;
+        }
+        passed &= expect(detail_first.sixteenths() < 16u && resolution_waited,
+                         "the far scenery governor on: the detail first, then the resolution");
+    }
+
 
     {
         // A hand-edited or damaged config.ini (1E): every key with values out of range, of the wrong kind, overlong, with

@@ -16,9 +16,23 @@
 #include "galaxy/render/rt/rt_active.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace galaxy::render {
+
+// What one scene picture's step reads besides the settings, the same on every renderer (dynamic_resolution_live.h
+// gathers them live; a test gives its own).
+struct ResolutionInputs {
+    bool offered = false;          // the renderer draws the scene in a part of its targets (dynamic_resolution_offered)
+    bool walk_resolution = false;  // --diagnostics resolution-steps
+    bool walk_detail = false;      // --diagnostics detail-steps
+    bool fixed_steps = false;      // a run of fixed steps (NEBULA_EXT_FIXED_STEPS): the detail is held
+    bool log_steps = false;        // --diagnostics resolution-steps or present-stats: a line at each step change
+    double refresh_hz = 0.0;       // the display's refresh
+    double picture_ms = 0.0;       // the time since the picture before; 0: the clock's
+};
 
 // One picture's budget, ms: the period of the rate pictures are presented at, or for an unlimited rate the display's
 // refresh (Unlimited draws as many pictures as the device makes; dynamic resolution keeps each within the display's
@@ -43,11 +57,33 @@ public:
     // setting: it is spent first, and the resolution only once it is all spent; going up, the resolution comes back whole
     // first. Its level, eased over kDetailFadeMs, is published for the walk (g_detail_eased). While the tracer runs it goes
     // no deeper than kDetailDeepestTraced, and the resolution takes over from there.
-    FrameMap update(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms) noexcept {
-        const FrameMap rect = choose(on, extent, floor, gpu_ms, budget_ms);
+    // `picture_ms`: the time since the picture before, 0 for the clock's.
+    FrameMap update(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms,
+                    double picture_ms = 0.0) noexcept {
+        const double measured = since_last_picture_ms();
+        const FrameMap rect = choose(on, extent, floor, gpu_ms, budget_ms, picture_ms > 0.0 ? picture_ms : measured);
         g_resolution_sixteenths.store(sixteenths(), std::memory_order_relaxed);
         g_resolution_floor.store(lowest_sixteenths(), std::memory_order_relaxed);
         g_detail_eased.store(eased_, std::memory_order_relaxed);
+        return rect;
+    }
+    // Once a scene picture, on every renderer: the setting, the far scenery governor and the present rate from `cfg`,
+    // the switches from `inputs`. `frame` and `samplers` (the samplers made so far, so what a step adds shows) only
+    // name the step in its log line. Returns the step's rectangle of `extent`.
+    FrameMap picture_step(const RenderConfig& cfg, const ResolutionInputs& inputs, const FrameMap& extent,
+                          unsigned floor, double gpu_ms, std::uint64_t frame, std::size_t samplers) noexcept {
+        const unsigned before = sixteenths();
+        set_detail_auto(cfg.far_scenery_governor);
+        set_detail_walk(inputs.walk_detail, inputs.fixed_steps);
+        set_walk(inputs.offered && inputs.walk_resolution);
+        const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, inputs.refresh_hz);
+        const FrameMap rect = update(cfg.dynamic_resolution && inputs.offered, extent, floor, gpu_ms,
+                                     resolution_budget_ms(rate, inputs.refresh_hz), inputs.picture_ms);
+        if (inputs.log_steps && sixteenths() != before) {
+            std::fprintf(stderr, "[dynres] frame %llu: %u/16, %ux%u of %ux%u (floor %u/16), samplers %zu\n",
+                         static_cast<unsigned long long>(frame), sixteenths(), rect.width, rect.height, extent.width,
+                         extent.height, lowest_sixteenths(), samplers);
+        }
         return rect;
     }
     [[nodiscard]] unsigned detail_level() const noexcept { return detail_.level(); }
@@ -78,11 +114,16 @@ public:
     [[nodiscard]] unsigned lowest_sixteenths() const noexcept { return on_ ? governor_.floor_sixteenths() : 16u; }
 
 private:
-    FrameMap choose(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms) noexcept {
+    double since_last_picture_ms() noexcept {
         const std::int64_t now = qpc_now();
-        const double picture_ms =
+        const double ms =
             last_qpc_ != 0 ? static_cast<double>(now - last_qpc_) * 1000.0 / static_cast<double>(qpc_frequency()) : 0.0;
         last_qpc_ = now;
+        return ms;
+    }
+
+    FrameMap choose(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms,
+                    double picture_ms) noexcept {
         const double arbiter_ms = g_resolution_budget_ms.load(std::memory_order_relaxed);
         if (arbiter_ms > 0.0) {
             budget_ms = arbiter_ms;
@@ -115,11 +156,15 @@ private:
             const std::uint64_t lowest = governor_.lowest_step();
             const std::uint64_t phase = lowest != 0u ? (walked_++ / kResolutionStepsPictures) % (2u * lowest) : 0u;
             governor_.set_step(static_cast<unsigned>(phase <= lowest ? phase : 2u * lowest - phase));
-        } else if (detail_.lowest()) {
+        } else if (detail_.lowest() || detail_off()) {
             (void)governor_.update(gpu_ms, budget_ms, picture_ms);
         }
         return rectangle();
     }
+
+    // The player turned the far scenery governor off: the detail stays at level 0 and the resolution alone answers to the
+    // budget. (A run of fixed steps holds both; a detail walk walks the detail.)
+    [[nodiscard]] bool detail_off() const noexcept { return !detail_auto_ && !detail_walk_ && !detail_held_; }
 
     void follow_detail(double gpu_ms, double budget_ms, double picture_ms, bool may_rise) noexcept {
         // While the tracer runs the raster keeps its curved surfaces refined (detail_deepest_level): the structures hold

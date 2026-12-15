@@ -12,6 +12,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/texture_store.h"
@@ -641,25 +642,10 @@ void RendererD3D11::begin_scene_rectangle() {
         // Once a scene picture: the governor takes the scene pictures' GPU time against the picture's budget. No
         // temporal upscaler here: every step is open.
         rectangle_frame_ = frame_index_;
-        const RenderConfig cfg = get_render_config();
-        const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_);
-        const unsigned before = dynamic_resolution_.sixteenths();
-        dynamic_resolution_.set_detail_auto(cfg.far_scenery_governor);
-        dynamic_resolution_.set_detail_walk(::galaxy::diagnosing(::galaxy::kDiagnoseDetailSteps),
-                                            (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
-        dynamic_resolution_.set_walk(dynamic_resolution_offered() &&
-                                     ::galaxy::diagnosing(::galaxy::kDiagnoseResolutionSteps));
-        scene_rectangle_ = dynamic_resolution_.update(cfg.dynamic_resolution && dynamic_resolution_offered(), scene_extent_,
-                                                      kResolutionSixteenths[kResolutionStepCount - 1u],
-                                                      frame_gpu_.scene_ema_ms(), resolution_budget_ms(rate, display_refresh_hz_));
-        if (::galaxy::diagnosing(::galaxy::kDiagnoseResolutionSteps | ::galaxy::kDiagnosePresentStats) &&
-            dynamic_resolution_.sixteenths() != before) {
-            // With the samplers made so far, so what a step adds shows.
-            std::fprintf(stderr, "[dynres] frame %llu: %u/16, %ux%u of %ux%u (floor %u/16), samplers %zu\n",
-                         static_cast<unsigned long long>(frame_index_), dynamic_resolution_.sixteenths(),
-                         scene_rectangle_.width, scene_rectangle_.height, scene_extent_.width, scene_extent_.height,
-                         dynamic_resolution_.lowest_sixteenths(), samplers_.size());
-        }
+        constexpr unsigned kEveryStep = kResolutionSixteenths[kResolutionStepCount - 1u];
+        scene_rectangle_ = dynamic_resolution_.picture_step(
+            get_render_config(), live_resolution_inputs(display_refresh_hz_), scene_extent_, kEveryStep,
+            frame_gpu_.scene_ema_ms(), frame_index_, samplers_.size());
     }
     if (!(scene_rectangle_.width <= live_extent_->width && scene_rectangle_.height <= live_extent_->height) ||
         scene_rectangle_.empty() || *live_map_ == scene_rectangle_) {

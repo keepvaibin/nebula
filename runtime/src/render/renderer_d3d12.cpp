@@ -1,4 +1,5 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/windows_later.h"
@@ -1528,25 +1529,9 @@ void RendererD3D12::begin_scene_rectangle() {
     if (rectangle_frame_ != frame_index_) {
         // Once a scene picture: the governor takes the scene pictures' GPU time against the picture's budget.
         rectangle_frame_ = frame_index_;
-        const RenderConfig cfg = get_render_config();
-        const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_);
-        const unsigned before = dynamic_resolution_.sixteenths();
-        dynamic_resolution_.set_detail_auto(cfg.far_scenery_governor);
-        dynamic_resolution_.set_detail_walk(::galaxy::diagnosing(::galaxy::kDiagnoseDetailSteps),
-                                            (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
-        dynamic_resolution_.set_walk(dynamic_resolution_offered() &&
-                                     ::galaxy::diagnosing(::galaxy::kDiagnoseResolutionSteps));
-        scene_rectangle_ = dynamic_resolution_.update(cfg.dynamic_resolution && dynamic_resolution_offered(), scene_extent_,
-                                                      dynamic_resolution_floor(), frame_gpu_.scene_ema_ms(),
-                                                      resolution_budget_ms(rate, display_refresh_hz_));
-        if (::galaxy::diagnosing(::galaxy::kDiagnoseResolutionSteps | ::galaxy::kDiagnosePresentStats) &&
-            dynamic_resolution_.sixteenths() != before) {
-            // With the samplers made so far, so what a step adds shows.
-            std::fprintf(stderr, "[dynres] frame %llu: %u/16, %ux%u of %ux%u (floor %u/16), samplers %zu\n",
-                         static_cast<unsigned long long>(frame_index_), dynamic_resolution_.sixteenths(),
-                         scene_rectangle_.width, scene_rectangle_.height, scene_extent_.width, scene_extent_.height,
-                         dynamic_resolution_.lowest_sixteenths(), static_cast<std::size_t>(sampler_slots_.used()));
-        }
+        scene_rectangle_ = dynamic_resolution_.picture_step(
+            get_render_config(), live_resolution_inputs(display_refresh_hz_), scene_extent_, dynamic_resolution_floor(),
+            frame_gpu_.scene_ema_ms(), frame_index_, static_cast<std::size_t>(sampler_slots_.used()));
     }
     if (!(scene_rectangle_.width <= live_->extent.width && scene_rectangle_.height <= live_->extent.height) ||
         scene_rectangle_.empty() || live_->map == scene_rectangle_) {
