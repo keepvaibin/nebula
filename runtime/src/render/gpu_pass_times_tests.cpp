@@ -170,10 +170,29 @@ void test_frame_time() {
     check(time.scene_ema_ms() == 0.0 && near(time.generated_ema_ms(), 6.0), "the scene's reset leaves the generated average");
 }
 
+void test_own_times() {
+    // Four passes on one clock, the work before them ended at 2: the first began at 0 beside it; the second and third run
+    // beside each other and the first; the last after a gap. Named out of order.
+    std::array<GpuStretch, 4> ran{{{9.0, 10.0, 3u}, {1.0, 6.0, 1u}, {0.0, 4.0, 0u}, {3.0, 7.0, 2u}}};
+    std::array<double, 4> own{};
+    const double until = give_own_times(ran, 2.0, [&own](std::size_t pass, double time) { own[pass] += time; });
+    check(near(until, 10.0), "the clock stands at the last end");
+    check(near(own[0], 2.0), "the first from the end of the work before it");
+    check(near(own[1], 2.0) && near(own[2], 1.0), "passes beside each other share their time, none of it twice");
+    check(near(own[3], 1.0), "after a gap from its own beginning");
+    check(near(own[0] + own[1] + own[2] + own[3], 6.0), "together the time the GPU worked: 2 to 7 and 9 to 10");
+    // One that ended inside the work before has no time of its own, and the clock does not go back.
+    std::array<GpuStretch, 1> inside{{{3.0, 5.0, 0u}}};
+    double given = 0.0;
+    check(near(give_own_times(inside, 8.0, [&given](std::size_t, double time) { given += time; }), 8.0) && given == 0.0,
+          "work wholly beside earlier work adds nothing");
+}
+
 }  // namespace
 
 int main() {
     test_billing();
+    test_own_times();
     test_timestamp_wrap();
     test_names();
     test_averages();

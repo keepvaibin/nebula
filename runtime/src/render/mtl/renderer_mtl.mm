@@ -657,6 +657,7 @@ void RendererMtl::wait_for_fence_value(std::uint64_t fence_value) {
     // A GPU that is only slow (another program on it, a long shader compile) is waited for, in slices that say so, and
     // the game's quit ends the wait; only a failed command buffer or a minute without an end is a lost device, which
     // the render core recovers from (its text has to say so: crash_report.cpp gpu_lost reads it).
+    const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::FrameWait);
     mtl::Context& context = mtl::Context::get();
     constexpr int kSlices = 6;
     for (int slice = 1; !context.wait(fence_value, 10'000'000'000ull); ++slice) {
@@ -693,6 +694,7 @@ void RendererMtl::release_timed(Frame& frame) noexcept {
 // none says.
 void RendererMtl::read_timed(Frame& frame, double& start, double& end, GpuPassMs& pass_ms) {
     start = end = 0.0;
+    timed_stretches_.clear();
     for (Frame::Timed& timed : frame.timed) {
         id<MTLCommandBuffer> const commands = (__bridge id<MTLCommandBuffer>)timed.commands;
         if (commands.status == MTLCommandBufferStatusCommitted || commands.status == MTLCommandBufferStatusScheduled) {
@@ -709,9 +711,11 @@ void RendererMtl::read_timed(Frame& frame, double& start, double& end, GpuPassMs
         end = std::max(end, ended);
         const auto at = static_cast<std::size_t>(timed.pass);
         if (at < kGpuPassCount) {
-            pass_ms[at] += (ended - began) * 1000.0;
+            timed_stretches_.push_back({began * 1000.0, ended * 1000.0, at});
         }
     }
+    gpu_worked_until_ms_ = give_own_times(timed_stretches_, gpu_worked_until_ms_,
+                                          [&pass_ms](std::size_t pass, double ms) { pass_ms[pass] += ms; });
     release_timed(frame);
 }
 
@@ -794,7 +798,10 @@ void RendererMtl::begin_frame_in_pool() {
             throw std::runtime_error("a command buffer failed: " + what);
         }
     }
-    context.collect();
+    {
+        const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::ResourceFree);
+        context.collect();
+    }
     // What this slot gave up goes first: its fence has passed, and what follows (the idle targets, the swept slots, the
     // sampler reset) retires to it again.
     retire_ring_.release(frame_slot_);
@@ -946,7 +953,10 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
             // itself (I-012, Apple's half: a present at a requested time); a timed present of it is refused (Core
             // Animation raises CAMetalDrawableInvalidOperation, "-presentAtTime should not be called when using
             // CAMetalDisplayLink"). The layer's own goes up as soon as the frame's commands are scheduled.
-            [commands_of(frame.lists.back()) presentDrawable:(__bridge id<CAMetalDrawable>)drawable_];
+            {
+                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+                [commands_of(frame.lists.back()) presentDrawable:(__bridge id<CAMetalDrawable>)drawable_];
+            }
             galaxy::pacing::presented(pacing_id);
             // The rate the display links ask (P-034): the display's fastest only while in-between pictures fill it.
             if (const int fills = interpolation_mode() ? 1 : 0; fills != display_fills_) {
@@ -954,10 +964,13 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
                 host_window::set_display_fills(fills != 0);
             }
         }
-        for (std::size_t i = 0; i + 1u < frame.lists.size(); ++i) {
-            (void)context.commit(frame.lists[i]);
+        {
+            const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
+            for (std::size_t i = 0; i + 1u < frame.lists.size(); ++i) {
+                (void)context.commit(frame.lists[i]);
+            }
+            fence = context.commit_frame(frame.lists.back());
         }
-        fence = context.commit_frame(frame.lists.back());
         for (std::size_t i = 0; i < frame.lists.size(); ++i) {
             frame.timed.push_back(Frame::Timed{frame.lists[i], i < frame.list_passes.size() ? frame.list_passes[i] : GpuPass::Scene});
         }
@@ -1374,7 +1387,10 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         galaxy::timeline::record_at(galaxy::timeline::Event::AcquireBegin, static_cast<std::uint64_t>(asked));
         void* linked = nullptr;
         double shown_at = 0.0;
-        const bool from_link = host_window::metal_link_drawable(linked, shown_at, 50'000'000);
+        const bool from_link = [&] {
+            const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+            return host_window::metal_link_drawable(linked, shown_at, 50'000'000);
+        }();
         const double waited = static_cast<double>(galaxy::qpc_now() - asked) * 1000.0 / static_cast<double>(galaxy::qpc_frequency());
         // A picture that waited over half a refresh for the link's drawable is a whole update late: the update before
         // it went to the picture before, itself late by one. Each picture then takes the update meant for the next and
@@ -1394,8 +1410,13 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
             surface_lock_ = {};
             return false;
         }
-        id<CAMetalDrawable> const drawable =
-            from_link ? (__bridge_transfer id<CAMetalDrawable>)linked : [(__bridge CAMetalLayer*)layer_.layer nextDrawable];
+        id<CAMetalDrawable> const drawable = [&]() -> id<CAMetalDrawable> {
+            if (from_link) {
+                return (__bridge_transfer id<CAMetalDrawable>)linked;
+            }
+            const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+            return [(__bridge CAMetalLayer*)layer_.layer nextDrawable];
+        }();
         galaxy::timeline::record(galaxy::timeline::Event::AcquireEnd, 0u, drawable == nil ? 1u : 0u);
         stats_.drawable_wait_ms += waited;
         stats_.drawable_wait_max_ms = std::max(stats_.drawable_wait_max_ms, waited);

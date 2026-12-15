@@ -4,6 +4,7 @@
 // its API's part: where it marks and how it reads its timestamps back.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -53,6 +54,28 @@ using GpuPassMs = std::array<double, kGpuPassCount>;
 // an interval that goes backwards is skipped, and a mark of Count bills nothing.
 GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick,
                       unsigned valid_bits = 64u) noexcept;
+
+// One pass's stretch of a GPU's clock, from its first work to its last.
+struct GpuStretch {
+    double begin = 0.0, end = 0.0;
+    std::size_t pass = 0u;  // the caller's number
+};
+// The time of passes that run beside each other: an Apple GPU draws one pass while it sorts the next one's triangles, and
+// starts a frame before it ends the last. Their stretches, added up, count the shared time once for each pass: a frame of
+// 64 ms told 378 ms of passes. Each pass is given the time from the end of the work that ended before it (or its own
+// beginning, when later) to its own end, so all of them add up to the time the GPU worked and no more. `until`: the end of
+// the work before these on the same clock; returns it moved past them. `give(pass, time)`. `ran` is left in order of end.
+template <typename Give>
+double give_own_times(std::span<GpuStretch> ran, double until, Give&& give) {
+    std::stable_sort(ran.begin(), ran.end(), [](const GpuStretch& a, const GpuStretch& b) { return a.end < b.end; });
+    for (const GpuStretch& one : ran) {
+        if (const double own = one.end - std::max(one.begin, until); own > 0.0) {
+            give(one.pass, own);
+        }
+        until = std::max(until, one.end);
+    }
+    return until;
+}
 
 // The frame's twelve buckets (audit 05 section 13.10): what the raster's passes above, the tracer's passes
 // (core/rt_walk.h kRtNodes) and the frame graph's (rt/rt_frame_graph.h) are added up into, so that one table covers the

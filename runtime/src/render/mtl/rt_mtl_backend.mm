@@ -25,6 +25,7 @@
 #import <objc/message.h>
 #include <TargetConditionals.h>
 
+#include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/mtl/mtl_context.h"
 #include "galaxy/render/mtl/shader_msl.h"
 #include "render/mtl/rt_mtl_indices.h"
@@ -34,10 +35,12 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 #endif
@@ -919,6 +922,9 @@ void Backend::frame(unsigned frame_slot) noexcept {
             NSData* data = [s.samples resolveCounterRange:NSMakeRange(NSUInteger{frame_slot} * State::kEncodersTimed * 2u, NSUInteger{t.encoders} * 2u)];
             const auto* stamps = data != nil ? static_cast<const MTLCounterResultTimestamp*>(data.bytes) : nullptr;
             const std::size_t count = data != nil ? data.length / sizeof(MTLCounterResultTimestamp) : 0u;
+            std::array<GpuStretch, kTimedPasses> passes{};
+            std::size_t passes_ran = 0u;
+            std::uint64_t clock_from = 0u;
             for (unsigned i = 0; i < kTimedStretches && stamps != nullptr; ++i) {
                 if (!t.ended[i] || t.first[i] < 0 || t.last[i] < t.first[i] || std::size_t(t.last[i]) * 2u + 1u >= count) {
                     continue;
@@ -928,12 +934,27 @@ void Backend::frame(unsigned frame_slot) noexcept {
                 if (begin == MTLCounterErrorValue || end == MTLCounterErrorValue || end <= begin) {
                     continue;  // a sample the GPU did not write: no time rather than a wrong one
                 }
+                if (i >= kTimedPassFirst && i < kTimedPassFirst + kTimedPasses) {
+                    // From the walk's first pass on one clock: a double holds the ticks of a walk, not the clock's own.
+                    if (passes_ran == 0u) {
+                        clock_from = begin;
+                    }
+                    const auto since = [&clock_from](std::uint64_t at) {
+                        return at >= clock_from ? static_cast<double>(at - clock_from) : -static_cast<double>(clock_from - at);
+                    };
+                    passes[passes_ran++] = {since(begin), since(end), i};
+                    continue;
+                }
                 s.finished[frame_slot][i] = end - begin;
                 if (i == kTimedTracer) {
                     s.tracer_span[frame_slot][0] = begin;
                     s.tracer_span[frame_slot][1] = end;
                 }
             }
+            // Passes with nothing between them run beside each other: each its own part of the walk (gpu_pass_times.h).
+            (void)give_own_times(std::span(passes).first(passes_ran), -HUGE_VAL, [&](std::size_t stretch, double ticks) {
+                s.finished[frame_slot][stretch] = static_cast<std::uint64_t>(ticks);
+            });
         }
     }
     t.reset();
