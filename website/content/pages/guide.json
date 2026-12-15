@@ -55,10 +55,10 @@
       "row_5": "Storage",
       "cell_5": "8 GB free for setup",
       "row_6": "Your game",
-      "cell_6": "Super Mario Galaxy for Wii, from a US, PAL or JP disc. Super Mario Galaxy 2 is not supported.",
+      "cell_6": "Super Mario Galaxy for Wii, from a US, PAL, Japanese or Korean disc. Super Mario Galaxy 2 is not supported.",
       "row_7": "Accepted formats",
-      "cell_7": "ISO, RVZ or an extracted game folder",
-      "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Spanish, Italian and Dutch; and the JP disc in Japanese."
+      "cell_7": "ISO, RVZ, WIA, WBFS, CISO, GCZ or an extracted game folder",
+      "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Spanish, Italian and Dutch; the JP disc in Japanese; and the Korean disc in Korean."
     },
     "install": {
       "div_1": "INSTALL",
@@ -128,7 +128,7 @@
       "item_1": "Windows: choose Update. Nebula closes and Setup installs the new version. Run Setup again to repair, restore the previous version or uninstall.",
       "item_2": "macOS: choose Update, then Restart.",
       "item_3": "Linux: choose Update, then Restart. This works for the AppImage and for a copy installed with install.sh.",
-      "item_4": "Android: install the new app over the old one.",
+      "item_4": "Android: choose Update. The app downloads the new version, and Android’s installer asks you to confirm it.",
       "paragraph_2": "Before a major update, choose Export saves on the GENERAL page.",
       "link_1": "Back up or import saves"
     },
