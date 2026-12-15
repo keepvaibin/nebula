@@ -18,7 +18,19 @@
 
    No game code reads it (W3/T11): the game draws the same pictures with the tracer as without, and what a tracer shows
    itself the renderer leaves out on its side. The record only echoes the value the game had when the frame opened, in
-   `tracing`. */
+   `tracing`.
+
+   A third export says what the host's picture takes from the frame list itself, so that draw code hands over one form of
+   a thing and never two, nor none:
+
+       void nebula_picture_takes(uint32_t bits);
+
+   NEBULA_PICTURE_TAKES_DECALS: the surfaces' decals (NebulaFrameList.surface_decals: the footprints pressed into the
+   ground), which a picture puts on itself; without it the game draws its own quads. NEBULA_PICTURE_TAKES_LENS: the screen
+   effects' record (NebulaFrameList.screen_lens), which the picture's lens (hdr_lens.hlsl) turns into the effects; without
+   it the game draws its own (the depth of field, the blurs, the lens flare, the comet's tint, the heat haze, the fall-out
+   field). Only draw code reads it, to choose the form; no game state follows from it. 0 (both drawn by the game) is what
+   every run starts with. */
 #ifndef NEBULA_RT_SIGNALS_H
 #define NEBULA_RT_SIGNALS_H
 
@@ -31,6 +43,9 @@ extern "C" {
 #define NEBULA_RT_SIGNALS_VERSION 1u
 #define NEBULA_RT_SIGNALS_EXPORT "nebula_rt_signals"
 #define NEBULA_RT_SET_TRACING_EXPORT "nebula_rt_set_tracing"
+#define NEBULA_PICTURE_TAKES_EXPORT "nebula_picture_takes"
+#define NEBULA_PICTURE_TAKES_DECALS 1u
+#define NEBULA_PICTURE_TAKES_LENS 2u
 
 /* Capacities. A frame with more lights or drop shadows keeps the first ones and counts the rest in *_overflow. */
 #define NEBULA_RT_MAX_LIGHTS 512u

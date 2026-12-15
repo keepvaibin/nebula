@@ -5,35 +5,42 @@
 // list carries it to the host (NebulaScreenLens, nebula_screen_lens_record.h), and the picture takes the effects from its own
 // light and depth. Header only, so native/tests holds each decision and each number to what the console drew.
 //
-// The original look (NEBULA_OPTION_LOOK 0) keeps every effect exactly as the console drew it, copies and all; the others
-// draw none of them and take no copy of the frame.
+// The original look (NEBULA_OPTION_LOOK 0) keeps every effect exactly as the console drew it, copies and all. The others
+// leave an effect to the picture's lens only while the host's picture takes the record (RtSignals.h
+// NEBULA_PICTURE_TAKES_LENS, GameLightSignal::pictureTakes): until it does, the game draws its own, so no look loses one.
 
 #include <nebula_types.h>
 
 #include <nebula_screen_lens_record.h>
 
+#include "Game/Util/RtSignals.h"
+
 namespace ScreenLens {
-    // ---- Which effects the look draws itself. One word each, so that each effect's draw code asks its own question.
-    inline bool depthOfFieldCopies(u32 look) {
-        return look == 0u;
+    // ---- Which effects the game draws itself, by the look and what the host's picture takes (`takes`:
+    // NEBULA_PICTURE_TAKES_* bits). One word each, so that each effect's draw code asks its own question.
+    inline bool drawsOwn(u32 look, u32 takes) {
+        return look == 0u || (takes & NEBULA_PICTURE_TAKES_LENS) == 0u;
     }
-    inline bool fullScreenBlurCopies(u32 look) {
-        return look == 0u;
+    inline bool depthOfFieldCopies(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
     }
-    inline bool screenBlurCopies(u32 look) {
-        return look == 0u;
+    inline bool fullScreenBlurCopies(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
     }
-    inline bool lensFlareCopies(u32 look) {
-        return look == 0u;
+    inline bool screenBlurCopies(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
     }
-    inline bool heatHazeBoard(u32 look) {
-        return look == 0u;
+    inline bool lensFlareCopies(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
     }
-    inline bool cometOverlay(u32 look) {
-        return look == 0u;
+    inline bool heatHazeBoard(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
     }
-    inline bool fallOutFieldMask(u32 look) {
-        return look == 0u;
+    inline bool cometOverlay(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
+    }
+    inline bool fallOutFieldMask(u32 look, u32 takes) {
+        return drawsOwn(look, takes);
     }
 
     // This step's record: zeroed after the frame list takes it. Constant-initialised (the game module has no statics

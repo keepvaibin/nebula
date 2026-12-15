@@ -11,6 +11,7 @@
 #include <nebula_types.h>
 
 #include "Game/Render/LookChoices.hpp"
+#include "Game/Util/RtSignals.h"
 
 namespace SurfaceDecals {
     // A print's look: the colour's share taken at its floor, the roughness added there, the dent's depth in units.
@@ -20,9 +21,11 @@ namespace SurfaceDecals {
     // How far the box reaches over and under the ground, units: the ground under a print is seldom flat.
     inline constexpr f32 cPrintReach = 12.0f;
 
-    // Whether the look records the prints as decals (and draws none of their quads).
-    inline bool drawsDecals(u32 look) {
-        return look >= LookChoices::cEnhanced;
+    // Whether the look records the prints as decals (and draws none of their quads): only while the host's picture takes
+    // them (`takes`: RtSignals.h NEBULA_PICTURE_TAKES_* bits, GameLightSignal::pictureTakes). Until it does, the game
+    // draws its own quads in every look, so no look loses its footprints.
+    inline bool drawsDecals(u32 look, u32 takes) {
+        return look >= LookChoices::cEnhanced && (takes & NEBULA_PICTURE_TAKES_DECALS) != 0u;
     }
 
     // One row of the eye space's map to the unit box: `axis` and `centre` in the eye's space, `half` the box's half size.

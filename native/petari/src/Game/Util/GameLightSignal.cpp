@@ -46,6 +46,9 @@ namespace {
     // read by no game code (W3/T11). A file-scope word, no function-local static. 0 is what every run starts with and what
     // a replay sees.
     u32 sTracing;
+    // What the host's picture takes from the frame list itself (nebula_picture_takes; RtSignals.h): read by draw code
+    // alone, to hand over one form of a footprint or a screen effect. A file-scope word; 0 at every start.
+    u32 sPictureTakes;
 
     // What is being made, and what the renderer reads (version and size fixed from the start).
     NebulaRtSignals sWork;
@@ -87,7 +90,24 @@ extern "C" NEBULA_GAME_API void nebula_rt_set_tracing(uint32_t on) {
 #endif
 }
 
+// The host says what its picture takes from the frame list itself (NEBULA_PICTURE_TAKES_* bits).
+extern "C" NEBULA_GAME_API void nebula_picture_takes(uint32_t bits) {
+#if defined(__clang__) || defined(__GNUC__)
+    __atomic_store_n(&sPictureTakes, bits, __ATOMIC_RELAXED);
+#else
+    std::atomic_ref< u32 >(sPictureTakes).store(bits, std::memory_order_relaxed);
+#endif
+}
+
 namespace GameLightSignal {
+    u32 pictureTakes() {
+#if defined(__clang__) || defined(__GNUC__)
+        return __atomic_load_n(&sPictureTakes, __ATOMIC_RELAXED);
+#else
+        return std::atomic_ref< u32 >(sPictureTakes).load(std::memory_order_relaxed);
+#endif
+    }
+
     void sceneStart() {
         sRequesterCount = 0;
         sRequestsDropped = 0;

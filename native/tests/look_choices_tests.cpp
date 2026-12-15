@@ -48,10 +48,14 @@ int main() {
     expect(color[2] > 1.0f && color[3] == 1.0f && shape[0] >= 2.0f && shape[1] > 0.0f && shape[1] < 0.1f,
            "the rim's light passes white in a wide target, its edge whole, its exponent and core");
 
-    // A footprint as a decal (Game/Render/SurfaceDecal.hpp, W4d): the original look draws its quad, the others record it.
-    expect(!SurfaceDecals::drawsDecals(LookChoices::cOriginal) && SurfaceDecals::drawsDecals(LookChoices::cEnhanced) &&
-               SurfaceDecals::drawsDecals(LookChoices::cTraced),
-           "the original look draws the prints' quads; the enhanced and traced looks press them into the ground");
+    // A footprint as a decal (Game/Render/SurfaceDecal.hpp, W4d): the original look draws its quad; the others record it
+    // while the host's picture takes decals, and draw the quad while it does not (P0-5: no look loses its prints).
+    const u32 decals = NEBULA_PICTURE_TAKES_DECALS, lens = NEBULA_PICTURE_TAKES_LENS;
+    expect(!SurfaceDecals::drawsDecals(LookChoices::cOriginal, decals) && SurfaceDecals::drawsDecals(LookChoices::cEnhanced, decals) &&
+               SurfaceDecals::drawsDecals(LookChoices::cTraced, decals | lens),
+           "the original look draws the prints' quads; the enhanced and traced looks press them into a picture that takes them");
+    expect(!SurfaceDecals::drawsDecals(LookChoices::cEnhanced, 0u) && !SurfaceDecals::drawsDecals(LookChoices::cTraced, lens),
+           "a picture that takes no decals gets the quads in every look");
     {
         // A camera turned a quarter about y and moved: the eye's x is the world's -z, its z the world's x.
         const f32 view[3][4] = {{0.0f, 0.0f, -1.0f, 5.0f}, {0.0f, 1.0f, 0.0f, -3.0f}, {1.0f, 0.0f, 0.0f, -100.0f}};

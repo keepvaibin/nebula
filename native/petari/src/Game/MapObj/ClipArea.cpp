@@ -1,4 +1,5 @@
 #include "Game/MapObj/ClipArea.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -37,7 +38,7 @@ void ClipArea::draw() const {
     }
     // The enhanced and traced pictures take the volume as a distance function at each pixel's place (ScreenLens.hpp,
     // hdr_lens.hlsli): no stencil volume, no mask.
-    if (!ScreenLens::fallOutFieldMask(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    if (!ScreenLens::fallOutFieldMask(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         u32 kind = 0;
         f32 radius = 0.0f, height = 0.0f;
         if (mShape->lensShape(&kind, &radius, &height)) {

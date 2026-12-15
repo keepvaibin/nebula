@@ -97,17 +97,22 @@ void beams() {
 
 int main() {
     beams();
-    // Which look draws which effect itself.
+    // Which look draws which effect itself: the original look always; the others only while the host's picture does not
+    // take the record (P0-4: until its lens runs, the game's own effects stay).
     for (u32 look = 0; look < 3; look++) {
-        const bool original = look == 0;
-        expect(ScreenLens::depthOfFieldCopies(look) == original, "the depth of field copies the frame in the original look alone");
-        expect(ScreenLens::fullScreenBlurCopies(look) == original, "the full-screen blur copies the screen in the original look alone");
-        expect(ScreenLens::screenBlurCopies(look) == original, "the screen blur captures the frame in the original look alone");
-        expect(ScreenLens::lensFlareCopies(look) == original, "the lens flare copies the frame twice in the original look alone");
-        expect(ScreenLens::heatHazeBoard(look) == original, "the heat haze's board copies the frame in the original look alone");
-        expect(ScreenLens::cometOverlay(look) == original, "the comet's filter lays its overlay in the original look alone");
-        expect(ScreenLens::fallOutFieldMask(look) == original, "the fall-out field draws its half-size mask in the original look alone");
+        for (u32 takes = 0u; takes <= (NEBULA_PICTURE_TAKES_DECALS | NEBULA_PICTURE_TAKES_LENS); takes++) {
+            const bool own = look == 0 || (takes & NEBULA_PICTURE_TAKES_LENS) == 0u;
+            expect(ScreenLens::depthOfFieldCopies(look, takes) == own, "the depth of field copies the frame unless the lens takes it");
+            expect(ScreenLens::fullScreenBlurCopies(look, takes) == own, "the full-screen blur copies the screen unless the lens takes it");
+            expect(ScreenLens::screenBlurCopies(look, takes) == own, "the screen blur captures the frame unless the lens takes it");
+            expect(ScreenLens::lensFlareCopies(look, takes) == own, "the lens flare copies the frame twice unless the lens takes it");
+            expect(ScreenLens::heatHazeBoard(look, takes) == own, "the heat haze's board copies the frame unless the lens takes it");
+            expect(ScreenLens::cometOverlay(look, takes) == own, "the comet's filter lays its overlay unless the lens takes it");
+            expect(ScreenLens::fallOutFieldMask(look, takes) == own, "the fall-out field draws its half-size mask unless the lens takes it");
+        }
     }
+    expect(ScreenLens::depthOfFieldCopies(1u, 0u) && ScreenLens::lensFlareCopies(2u, NEBULA_PICTURE_TAKES_DECALS),
+           "the enhanced and traced looks keep the game's own effects while no lens takes them");
 
     // The depth the console read, back to the eye's distance: exact at both ends, rising, and the default areas'
     // bytes (242 near, 248 far) focus behind the player.

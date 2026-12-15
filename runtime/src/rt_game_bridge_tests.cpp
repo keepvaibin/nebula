@@ -48,10 +48,18 @@ void fake_set_tracing(std::uint32_t on) {
     g_tracing_last = on;
     ++g_tracing_calls;
 }
-// A module with both exports (the record from `Export`), and one whose only export is the record.
+// The stand-in's nebula_picture_takes: the last bits it was given and how many times it was called.
+std::uint32_t g_takes_last = 0xdeadbeefu;
+int g_takes_calls = 0;
+void fake_picture_takes(std::uint32_t bits) {
+    g_takes_last = bits;
+    ++g_takes_calls;
+}
+// A module with all its exports (the record from `Export`), and one whose only export is the record.
 template <const NebulaRtSignals* (*Export)(void)>
 void* resolver_with_setter(const char* name) {
     if (std::strcmp(name, NEBULA_RT_SET_TRACING_EXPORT) == 0) return reinterpret_cast<void*>(&fake_set_tracing);
+    if (std::strcmp(name, NEBULA_PICTURE_TAKES_EXPORT) == 0) return reinterpret_cast<void*>(&fake_picture_takes);
     return std::strcmp(name, NEBULA_RT_SIGNALS_EXPORT) == 0 ? reinterpret_cast<void*>(Export) : nullptr;
 }
 
@@ -185,6 +193,27 @@ void test_set_tracing() {
     galaxy::rt_game_unbind();
 }
 
+// What the picture takes (P0-4/P0-5): reaches a bound module's export as given, and nothing otherwise.
+void test_picture_takes() {
+    galaxy::rt_game_unbind();
+    g_takes_calls = 0;
+    g_takes_last = 0xdeadbeefu;
+    galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS);
+    expect(g_takes_calls == 0, "picture_takes with no module bound reaches nothing");
+    expect(galaxy::rt_game_bind(&resolver_with_setter<fake_export>), "a module with the picture export: bound");
+    galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS | NEBULA_PICTURE_TAKES_LENS);
+    expect(g_takes_calls == 1 && g_takes_last == 3u, "both bits reach the module as given");
+    galaxy::rt_game_set_picture_takes(0u);
+    expect(g_takes_calls == 2 && g_takes_last == 0u, "none: the game draws both itself");
+    galaxy::rt_game_unbind();
+    galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS);
+    expect(g_takes_calls == 2, "after unbind picture_takes reaches nothing");
+    expect(galaxy::rt_game_bind(&resolver_of<fake_export>), "a module with the record only: bound");
+    galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS);
+    expect(g_takes_calls == 2, "an absent picture export is a no-op");
+    galaxy::rt_game_unbind();
+}
+
 void test_absent() {
     galaxy::rt_game_unbind();
     // This program is not the game: no loaded module has the export, so nothing binds.
@@ -279,6 +308,7 @@ int main() {
     test_record_rules();
     test_bind();
     test_set_tracing();
+    test_picture_takes();
     test_absent();
     test_read();
     test_threads();

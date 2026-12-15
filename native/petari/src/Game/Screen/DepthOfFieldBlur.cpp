@@ -1,4 +1,5 @@
 #include "Game/Render/FrameList.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Screen/DepthOfFieldBlur.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/Material.hpp"
@@ -70,7 +71,7 @@ void DepthOfFieldBlur::draw() const {
         return;
     }
     // The enhanced and traced pictures focus their own light by the depth (ScreenLens.hpp): no copy of the frame.
-    if (!ScreenLens::depthOfFieldCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    if (!ScreenLens::depthOfFieldCopies(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         ScreenLens::focus(ScreenLens::record(), mIntensity * getFadeLevel(), distanceOf(mBlurMinDist, 242), distanceOf(mBlurMaxDist, 248), MR::getRenderNearZ(),
                           MR::getFarZ());
         return;

@@ -1,4 +1,5 @@
 #include "Game/Util/FootPrint.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -136,9 +137,10 @@ void FootPrint::draw() const {
         return;
     }
 
-    // The enhanced and traced looks press each print into the ground (Game/Render/SurfaceDecal.hpp): a decal the picture
-    // puts on before any light, its strength the print's fade, in place of the quad below.
-    if (SurfaceDecals::drawsDecals(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    // The enhanced and traced looks press each print into the ground (Game/Render/SurfaceDecal.hpp) while the host's picture
+    // takes the decals: a decal the picture puts on before any light, its strength the print's fade, in place of the quad
+    // below. Otherwise the quad, in every look.
+    if (SurfaceDecals::drawsDecals(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         const f32 (*pView)[4] = MR::getCameraViewMtx().mMtx;
         for (int i = 0; i < mPrintNum; i++) {
             if (!mPrints[i].mIsValid) {

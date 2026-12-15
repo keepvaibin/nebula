@@ -1,4 +1,5 @@
 #include "Game/Screen/FullScreenBlur.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Util/CameraUtil.hpp"
@@ -20,7 +21,7 @@ namespace MR {
     void drawFullScreenBlur(f32 param1, f32 param2, u8 param3, u8 param4) {
         // The enhanced and traced pictures sweep their own light toward the middle (ScreenLens.hpp): no copy of the
         // screen, no blur texture kept from frame to frame.
-        if (!ScreenLens::fullScreenBlurCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+        if (!ScreenLens::fullScreenBlurCopies(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
             ScreenLens::sweep(ScreenLens::record(), param1, param2, param3, param4, NebulaFrameClock::cLayoutWidth);
             return;
         }

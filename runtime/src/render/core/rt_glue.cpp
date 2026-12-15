@@ -1143,7 +1143,14 @@ void RenderCore::rt_follow_setting() {
     // tracer shows itself (the ocean sphere's inner wall, Mario's drawn shadow). Untold, the game drew the water ball's
     // inner wall under the trace, and the traced surface met it just under the water: Bonefin's ball a milky shell with
     // Kingfin and the sunken ship gone, where the game shows them through the water.
-    const auto tell_game = [this] { galaxy::rt_game_set_tracing(rt_ != nullptr && rt_ready_ && rt::rt_active()); };
+    // And what the picture takes from the list (P0-5): the tracer puts the footprints' decals on its surfaces
+    // (rt_surface.hlsl); a picture without it gets the game's own quads. The screen effects' record no live picture takes
+    // (hdr_lens.hlsl runs in the enhanced deferred list alone, sky_post_gpu.cpp): the game draws its own effects.
+    const auto tell_game = [this] {
+        const bool tracing = rt_ != nullptr && rt_ready_ && rt::rt_active();
+        galaxy::rt_game_set_tracing(tracing);
+        galaxy::rt_game_set_picture_takes(tracing ? NEBULA_PICTURE_TAKES_DECALS : 0u);
+    };
     struct TellAtEnd {
         const decltype(tell_game)& tell;
         ~TellAtEnd() { tell(); }
@@ -1231,6 +1238,7 @@ void RenderCore::rt_hold_for_start() {
     rt_->wait_ready();
     rt_ready_told();
     galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
+    galaxy::rt_game_set_picture_takes(rt_ready_ && rt::rt_active() ? NEBULA_PICTURE_TAKES_DECALS : 0u);
 }
 
 // The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.
