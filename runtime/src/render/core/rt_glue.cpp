@@ -14,6 +14,7 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
+#include "render/core/material_block.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_records.h"
@@ -1105,7 +1106,7 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
         if (first_only) {
             return warped ? kRtFirstLevelBias : 0.0f;
         }
-        float bias = game_lod_bias(std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f, true);
+        float bias = core::game_lod_bias(std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f, true);
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
             bias += std::isfinite(lines) ? lines : 0.0f;
         }

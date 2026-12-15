@@ -57,6 +57,7 @@ void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel) {
 
 namespace galaxy::render {
 
+using core::game_lod_bias;
 using core::keeps_first_level;
 using core::kRowsPerLight;
 using core::kRowsPerMatrix;
