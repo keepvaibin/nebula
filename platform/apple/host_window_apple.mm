@@ -627,7 +627,7 @@ void close_gamepad(GCController* controller) {
         }
         if (@available(macOS 11.0, *)) {
             [pad.player stopAtTime:0 error:nil];
-            pad.engine.resetHandler = nil;
+            pad.engine.resetHandler = ^{};  // the handler is never null; this one holds nothing
             [pad.engine stopWithCompletionHandler:nil];
         }
         controller.extendedGamepad.valueChangedHandler = nil;
