@@ -3,6 +3,7 @@
 // the gpu:: functions gpu_types.h declares for every back end.
 #include "galaxy/render/d3d11/d3d11_context.h"
 
+#include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_common.h"
@@ -467,6 +468,7 @@ std::uint64_t Context::signal() {
         }
         immediate_->End(fence_queries_[value % fence_queries_.size()].Get());
     }
+    const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
     immediate_->Flush();
     return value;
 }
