@@ -516,7 +516,15 @@ void made_levels_follow_the_look() {
         ++sites;
         ++at;
     }
-    check(sites == 2u, "both sampler builders ask keeps_first_level with the look");
+    // Every place that takes the game's level range into a sampler (the two sampler key builders and the tracer's
+    // per-list bias, walk_bound_tables) asks with the look.
+    std::size_t builders = 0;
+    at = 0;
+    while ((at = text.find("mode.max_lod = t.max_lod;", at)) != std::string::npos) {
+        ++builders;
+        ++at;
+    }
+    check(builders >= 2u && sites == builders, "every sampler builder asks keeps_first_level with the look");
     check(text.find("if (handle.generated_mips) {") == std::string::npos, "no sampler keeps to the first level for every look");
     std::size_t looks = 0;
     at = 0;
