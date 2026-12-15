@@ -88,18 +88,9 @@ constexpr BucketName kBucketOf[] = {
     {"reflect-time", FrameBucket::Denoise}, {"reflect-space-1", FrameBucket::Denoise},
     {"reflect-space-2", FrameBucket::Denoise}, {"clear-time", FrameBucket::Denoise},
     {"rr-guides", FrameBucket::Denoise},
-    // The frame graph's (rt/rt_frame_graph.h FgPass; "tlas", "surface" and "volume" are above). The wait for the compute
-    // queue is for what the top level is built from.
-    {"pose", FrameBucket::AsyncSimulation}, {"water-fft", FrameBucket::AsyncSimulation},
-    {"ripple-wake", FrameBucket::AsyncSimulation}, {"clipmap-displace", FrameBucket::AsyncSimulation},
-    {"caustic-splats", FrameBucket::AsyncSimulation}, {"blas-refits", FrameBucket::AsyncSimulation},
-    {"visibility", FrameBucket::Visibility}, {"async-wait", FrameBucket::TopLevel},
-    {"world-cache", FrameBucket::WorldCache}, {"restir-direct", FrameBucket::DirectLight},
-    {"unified-path", FrameBucket::Paths}, {"water-walk", FrameBucket::Water}, {"finish-16", FrameBucket::Finish},
-    {"dlss-rr", FrameBucket::Denoise}, {"denoise-temporal", FrameBucket::Denoise},
-    {"denoise-variance", FrameBucket::Denoise}, {"denoise-atrous-1", FrameBucket::Denoise},
-    {"denoise-atrous-2", FrameBucket::Denoise}, {"denoise-atrous-4", FrameBucket::Denoise},
-    {"post", FrameBucket::Post},
+    // The water's async submission beside the tracer's graphics work (core/rt_walk.cpp read_pass_times): the spectrum,
+    // ripples, clipmap displacement and refits.
+    {"water async", FrameBucket::AsyncSimulation},
 };
 
 std::size_t index(FrameBucket bucket) noexcept {

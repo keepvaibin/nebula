@@ -29,8 +29,7 @@ const char* denoiser_tier_name(DenoiserTier tier) noexcept {
 namespace {
 
 // The built-in denoiser's five passes over the lamps' light, in order (the bounce's are the same shaders at half size,
-// their nodes named "indirect-"): rt_walk.h kRtNodes holds them in this order and rt_frame_graph.h FgPass
-// DenoiseTemporal .. DenoiseAtrous2 times them.
+// their nodes named "indirect-"): rt_walk.h kRtNodes holds them in this order.
 constexpr BuiltInPass kBuiltIn[kBuiltInPassCount] = {
     {BuiltInStep::Temporal, RtShader::LightsTime, 0u, ImageFormat::Rgba16f, "lights-time"},
     {BuiltInStep::Variance, RtShader::LightsVariance, 0u, ImageFormat::R16f, "lights-variance"},

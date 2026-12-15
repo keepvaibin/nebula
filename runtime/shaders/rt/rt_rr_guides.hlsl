@@ -43,7 +43,7 @@
 //   R6 the albedos are half floats (RGBA16F, linear: the DLSS-RR Integration Guide 3.4.1-3.4.2), so a dark metal's
 //      range is not eight bits' darkest levels;
 //   R7 no exposure is claimed (rt_denoiser_dlssd.h);
-//   R8 while these guides are written no built-in filter is planned (rt_frame_graph.h validate_timeline).
+//   R8 while these guides are written no built-in filter filters (rt_denoiser.h raw_signals).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_mirror.hlsli"  // mirror_material: the composite's own lobes

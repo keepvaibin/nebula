@@ -359,7 +359,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "${nebula_sdl_rt_dir}/rt_pose_pass.cpp"
         "${nebula_sdl_rt_dir}/vis_buffer.cpp"
         "${nebula_sdl_rt_dir}/rt_scene.cpp"
-        "${nebula_sdl_rt_dir}/rt_frame_graph.cpp"
+        "${nebula_sdl_rt_dir}/rt_transient_heap.cpp"
         "${nebula_sdl_rt_dir}/rt_program.cpp"
         "${nebula_sdl_rt_dir}/rt_water_device.cpp"
         "${nebula_sdl_rt_dir}/rt_water_scene.cpp"

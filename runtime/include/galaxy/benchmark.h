@@ -104,7 +104,7 @@ inline void note_queue_spans(const char* const* names, const double* begin_ms, c
     }
 }
 
-// The transient images' shared heap (rt/rt_frame_graph.h FgHeapPlan): what it takes, and what the same images take
+// The transient images' shared heap (rt/rt_transient_heap.h TransientHeapPlan): what it takes, and what the same images take
 // committed one by one. Told when the heap is made or freed (0, 0), whether a benchmark runs or not: a run reads what
 // stands.
 inline std::atomic<std::uint64_t> g_transient_heap{0u};

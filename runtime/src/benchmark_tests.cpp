@@ -161,13 +161,14 @@ std::vector<std::string> planted_breakdown() {
 
 // ---- the twelve buckets ----
 
-// The frame graph's frame (rt/rt_frame_graph.h), its tracer's passes and the raster's scene that holds them.
+// A traced frame as the tracer's walk names its passes (core/rt_walk.h kRtNodes), the water's async submission beside
+// it, and the raster's scene that holds them.
 struct Frame {
     std::vector<render::PassMs> raster{{"scene", 3.1}, {"upscale", 0.9}, {"bloom", 0.1}, {"present", 0.2}};
-    std::vector<render::PassMs> tracer{{"tlas", 0.05},         {"surface", 0.25}, {"world-cache", 0.15},
-                                       {"restir-direct", 0.45}, {"unified-path", 0.8}, {"water-walk", 0.7},
-                                       {"volume", 0.05},        {"finish-16", 0.05}};
-    std::vector<render::PassMs> compute{{"pose", 0.02}, {"water-fft", 0.1}, {"caustic-splats", 0.05}, {"blas-refits", 0.2}};
+    std::vector<render::PassMs> tracer{{"tlas", 0.05},  {"surface", 0.25}, {"sharc-update", 0.15},
+                                       {"sun", 0.45},   {"paths", 0.8},    {"transmit", 0.7},
+                                       {"volume", 0.05}, {"apply", 0.05}};
+    std::vector<render::PassMs> compute{{"water async", 0.37}};
     double walk = 2.55;
     [[nodiscard]] render::FrameTable table() const { return render::frame_table(raster, tracer, walk, "scene", compute); }
 };
@@ -189,7 +190,7 @@ void bucket_tests() {
     const render::FrameTable table = Frame{}.table();
     check(table.traced && near(table.frame_ms, 4.3) && near(table.async_ms, 0.37), "the frame and the compute queue");
     check(near(bucket_ms(table, FrameBucket::Visibility), 0.55), "the scene less the walk inside it");
-    check(near(bucket_ms(table, FrameBucket::AsyncSimulation), 0.37), "poses, water, caustics, refits");
+    check(near(bucket_ms(table, FrameBucket::AsyncSimulation), 0.37), "the water's async submission");
     check(near(bucket_ms(table, FrameBucket::TopLevel), 0.05), "the top level");
     check(near(bucket_ms(table, FrameBucket::Surface), 0.25), "surface");
     check(near(bucket_ms(table, FrameBucket::WorldCache), 0.15), "world cache");

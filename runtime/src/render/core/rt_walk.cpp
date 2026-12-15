@@ -815,7 +815,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         }
         retire_heap(frame_index);
         alias_lives_ = lives;
-        std::vector<rt::FgPlacement> transients;
+        std::vector<rt::HeapPlacement> transients;
         for (const RtImageLife& life : lives) {
             if (!life.shared) {
                 continue;
@@ -829,15 +829,15 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
             }
         }
         if (transients.size() >= 2u) {
-            rt::FgHeapPlan packed = rt::pack_transient_heap(std::move(transients), {});
+            rt::TransientHeapPlan packed = rt::pack_transient_heap(std::move(transients), {});
             const std::uint32_t heap = backend_.make_heap(packed.heap_bytes, "Nebula RT Walk Transient Heap");
             if (heap != rt::kNoHeap) {
                 alias_heap_ = heap;
                 alias_plan_ = std::move(packed);
-                for (const rt::FgPlacement& placed : alias_plan_.placed) {
+                for (const rt::HeapPlacement& placed : alias_plan_.placed) {
                     aliased_[placed.image] = true;
                 }
-                for (const rt::FgAliasBarrier& barrier : alias_plan_.barriers) {
+                for (const rt::AliasBarrier& barrier : alias_plan_.barriers) {
                     alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.before), static_cast<RtRes>(barrier.after)});
                 }
                 // What the frame's transient images take shared, and what they took committed one by one.
@@ -872,7 +872,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         extent(info, w, h, d);
         if (aliased_[r]) {
             const auto placed = std::find_if(alias_plan_.placed.begin(), alias_plan_.placed.end(),
-                                             [&](const rt::FgPlacement& p) { return p.image == r; });
+                                             [&](const rt::HeapPlacement& p) { return p.image == r; });
             images_[0][r] = placed != alias_plan_.placed.end()
                                 ? backend_.make_placed_image(alias_heap_, placed->offset, info.format, w, h, info.name, d)
                                 : rt::kNoImage;

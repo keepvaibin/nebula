@@ -982,17 +982,13 @@ void analyse_measures(Analysis& a, const Window& w) {
             m.faults.push_back("the tracer timed " + std::to_string(w.tracer.frames) + " of " + std::to_string(drawn) + " frames");
         }
         if (w.tracer.full) m.faults.push_back("the tracer has more passes than the benchmark keeps");
-        // What must have been timed: the picture's drawing and its end in every frame, the bucket of each pass the tracer
-        // says it recorded, and with the frame graph ("unified-path": rt/rt_frame_graph.h) its whole chain.
+        // What must have been timed: the picture's drawing and its end in every frame, and the bucket of each pass the
+        // tracer says it recorded.
         render::FrameBucketSet needed = render::needed_buckets(false, false);
-        bool graph = false, water = false;
         for (std::size_t slot = 0; slot < w.tracer.count; ++slot) {
             const render::FrameBucket bucket = render::frame_bucket(w.tracer.names[slot]);
             if (bucket != render::FrameBucket::Count) needed |= render::bucket_bit(bucket);
-            graph = graph || std::strcmp(w.tracer.names[slot], "unified-path") == 0;
-            water = water || bucket == render::FrameBucket::Water;
         }
-        if (graph) needed |= render::needed_buckets(true, water);
         for (std::string& fault : render::check_frame_table(a.table, needed)) m.faults.push_back(std::move(fault));
     }
     if (w.queues.frames != 0u) {

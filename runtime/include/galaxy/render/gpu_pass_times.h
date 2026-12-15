@@ -55,7 +55,7 @@ GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned
                       unsigned valid_bits = 64u) noexcept;
 
 // The frame's twelve buckets (audit 05 section 13.10): what the raster's passes above, the tracer's passes
-// (core/rt_walk.h kRtNodes) and the frame graph's (rt/rt_frame_graph.h) are added up into, so that one table covers the
+// (core/rt_walk.h kRtNodes) and the water's async submission are added up into, so that one table covers the
 // whole frame whichever of them drew it. In the frame's order.
 enum class FrameBucket : std::uint8_t {
     AsyncSimulation,  // poses, water (spectrum, ripples, displacement), caustics, structure refits
@@ -78,8 +78,8 @@ inline constexpr std::size_t kFrameBucketCount = static_cast<std::size_t>(FrameB
 extern const char* const kFrameBucketKeys[kFrameBucketCount];
 extern const char* const kFrameBucketNames[kFrameBucketCount];
 
-// The bucket of a pass by its name: the page's and the logs' names of GpuPass, the tracer's and the frame graph's. A
-// name no table lists is Count: the caller reports it, never adds it to a bucket it might not belong to.
+// The bucket of a pass by its name: the page's and the logs' names of GpuPass, the tracer's walk's and the water's async
+// submission's. A name no table lists is Count: the caller reports it, never adds it to a bucket it might not belong to.
 [[nodiscard]] FrameBucket frame_bucket(std::string_view pass) noexcept;
 
 // One pass's milliseconds a frame.
