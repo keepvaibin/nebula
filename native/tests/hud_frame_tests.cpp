@@ -87,6 +87,9 @@ namespace {
             for (u32 j = 0; j < i; j++) {
                 expect(std::strcmp(rule.mLayout, cFitRules[j].mLayout) != 0 || std::strcmp(rule.mPane, cFitRules[j].mPane) != 0, "one rule a pane");
             }
+            // CoinCounter and StarPieceCounter follow these panes, so a rule there moves the counter twice: at a 10% margin
+            // the Star Bits stood on the coins.
+            expect(std::strncmp(rule.mPane, "Position", 8) != 0 && std::strncmp(rule.mPane, "TPosition", 9) != 0, "the pane a counter follows has no rule");
             expect(!((rule.mFit & FitLeft) && (rule.mFit & FitRight)) && !((rule.mFit & FitTop) && (rule.mFit & FitBottom)), "one side each way");
         }
         expect(koopa, "Bowser's wipe covers the canvas at every picture shape");

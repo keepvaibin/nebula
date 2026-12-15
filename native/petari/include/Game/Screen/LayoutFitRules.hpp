@@ -33,7 +33,8 @@ namespace LayoutFit {
 
     // From the authored pane trees: location-adjusted panes in the outer part of the canvas follow their edge,
     // full-canvas fills span it, menus keep their centred composition. Layouts the game positions every frame
-    // (balloons, map icons, pointers) are absent.
+    // (balloons, map icons, pointers) are absent, and so are the panes a counter takes its place from (Position, TPosition:
+    // CoinCounter, StarPieceCounter): the counter's own rule moves it, and one on both would move it twice.
     inline const FitRule cFitRules[] = {
         {"AllStarList", "PicBG", FitWidth | FitHeight},
         {"AllStarList", "PicBelt1", FitWidth},
@@ -126,9 +127,6 @@ namespace LayoutFit {
         {"StarCounter", "StarCounter", FitLeft | FitTop | FitHud},
         {"StarPieceCounter", "StarPieceCounter", FitRight | FitBottom | FitHud},
         {"StarPieceCounter", "TSPiece", FitBottom | FitHud},
-        // Where its digits' effects start.
-        {"StarPieceCounter", "Position", FitRight | FitBottom | FitHud},
-        {"StarPieceCounter", "TPosition", FitBottom | FitHud},
         {"StarPieceTargetCounter", "SPTargetCounter", FitRight | FitHud},
         {"SuddenDeathMeter", "MoveMeter", FitRight | FitTop | FitHud},
         {"SysInfoWindow", "BG", FitWidth | FitHeight},

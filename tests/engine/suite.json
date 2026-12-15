@@ -43,6 +43,7 @@
     "stream-cold-store",
     "title-reset-benchmark",
     "title-pointer",
+    "play-hud-margin",
     "play-pointer-clear",
     "ten-bit-output",
     "file-select",
