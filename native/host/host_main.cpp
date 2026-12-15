@@ -3615,12 +3615,6 @@ uint32_t svc_material_form_register(void*, const float (*rows)[4], const NebulaM
 uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc* desc, const NebulaLayoutInput* inputs) {
     return galaxy::render::registries().pipeline_register(*desc, inputs);
 }
-void svc_texture_hd(void*, uint32_t texture, const void* hd) {
-    galaxy::render::textures().set_built_in(texture, hd);
-}
-uint32_t svc_texture_hd_lost(void*) {
-    return galaxy::render::textures().built_ins_lost();
-}
 void svc_submit_frame(void*, NebulaFrameList* list) {
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
         // The first 3D scene (the title's, or a test's galaxy) is where the game first shows a menu: one the boot's
@@ -3680,10 +3674,6 @@ uint32_t svc_material_form_register(void*, const float (*)[4], const NebulaModel
 }
 uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc*, const NebulaLayoutInput*) {
     return 0u;
-}
-void svc_texture_hd(void*, uint32_t, const void*) {}
-uint32_t svc_texture_hd_lost(void*) {
-    return 0;
 }
 void svc_submit_frame(void*, NebulaFrameList* list) {
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
@@ -8421,8 +8411,6 @@ int main(int argc, char** argv) {
     // A mod's request screen pauses the game as Start does (services/mods.md 9, services/save.md 8).
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
-    services.texture_hd = svc_texture_hd;
-    services.texture_hd_lost = svc_texture_hd_lost;
     services.mod_action_keys = svc_mod_action_keys;
     services.text_font = svc_text_font;
     services.model_register = svc_model_register;

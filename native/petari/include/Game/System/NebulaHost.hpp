@@ -127,14 +127,6 @@ namespace NebulaHost {
         return host->mod_action_keys != nullptr ? host->mod_action_keys(host->user, pModId, pAction, pText, capacity) : 0;
     }
 
-    inline void textureHd(u32 texture, const void* pHd) {
-        nebula_host()->texture_hd(nebula_host()->user, texture, pHd);
-    }
-
-    inline u32 textureHdLost() {
-        return nebula_host()->texture_hd_lost(nebula_host()->user);
-    }
-
     inline u32 layer2DLines() {
         return nebula_host()->layer_2d_lines(nebula_host()->user);
     }
