@@ -21,5 +21,5 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 float4 material_color(NativeVaryings i) {
     const float place = length(i.uv[0].xyz) / max(i.uv[0].w, 1.0e-6);
     const float layers = 1.0 + 2.0 * saturate((1.0 - place) / (1.0 - 0.81));
-    return float4(material.color.rgb, 1.0 - pow(1.0 - material.color.a, layers));
+    return float4(material.color.rgb, 1.0 - pow(saturate(1.0 - material.color.a), layers));
 }

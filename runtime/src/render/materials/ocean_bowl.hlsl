@@ -33,11 +33,12 @@ float4 material_color(NativeVaryings i) {
     }
     const float3 pattern = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 0.5;
     const float3 ring = material.band.rgb * level_line(pattern.r, material.band.a);
+    float4 c = float4(pattern + ring, alpha);
     if (material.warp.z > 0.5) {
         const float2 step = TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0 - 128.0;
         const float2 screen = (i.uv[2].z != 0.0 ? i.uv[2].xy / i.uv[2].z : i.uv[2].xy) + step * material.warp.xy;
         const float3 behind = TEX(1).Sample(SAMP(1), screen).rgb;  // the scene behind, moved; its tint apart
-        return sea_colour(pattern, ring, behind, material.tint.rgb, float3(0.0, 0.0, 0.0), alpha);
+        c = sea_colour(pattern, ring, behind, material.tint.rgb, float3(0.0, 0.0, 0.0), alpha);
     }
-    return float4(pattern + ring, alpha);
+    return c;
 }

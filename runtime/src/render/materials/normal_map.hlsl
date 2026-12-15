@@ -99,14 +99,17 @@ float2 ramp_texel(int2 at) {
 
 // The ramp at `at` (in texels) as the game sampled it: the nearest texel, or between the four about it.
 float2 ramp_at(float2 at) {
+    float2 ramp;
     if ((uint(material.ramp.w) & 1u) != 0u) {
-        return ramp_texel(int2(floor(at)));
+        ramp = ramp_texel(int2(floor(at)));
+    } else {
+        const float2 p = at - 0.5;
+        const int2 i = int2(floor(p));
+        const float2 f = p - floor(p);
+        ramp = lerp(lerp(ramp_texel(i), ramp_texel(i + int2(1, 0)), f.x), lerp(ramp_texel(i + int2(0, 1)), ramp_texel(i + int2(1, 1)), f.x),
+                    f.y);
     }
-    const float2 p = at - 0.5;
-    const int2 i = int2(floor(p));
-    const float2 f = p - floor(p);
-    return lerp(lerp(ramp_texel(i), ramp_texel(i + int2(1, 0)), f.x), lerp(ramp_texel(i + int2(0, 1)), ramp_texel(i + int2(1, 1)), f.x),
-                f.y);
+    return ramp;
 }
 
 float4 material_color(NativeVaryings i) {

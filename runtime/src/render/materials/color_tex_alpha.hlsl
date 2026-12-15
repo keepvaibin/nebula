@@ -38,5 +38,5 @@ float4 material_color(NativeVaryings i) {
     if (!shown) {
         discard;
     }
-    return float4(i.color.rgb, material.params.w > 1.0 ? 1.0 - pow(1.0 - a, material.params.w) : a);
+    return float4(i.color.rgb, material.params.w > 1.0 ? 1.0 - pow(saturate(1.0 - a), material.params.w) : a);
 }

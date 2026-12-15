@@ -59,12 +59,12 @@ float4 material_color(NativeVaryings i) {
     const float4 rainbow = TEX(0).Sample(SAMP(0), i.uv[0].xy);
     const float2 env_uv = i.uv[1].z != 0.0 ? i.uv[1].xy / i.uv[1].z : i.uv[1].xy;
     const float env = TEX(1).Sample(SAMP(1), env_uv).a;
+    float4 result;
     [branch] if ((view_flags & 2u) != 0u) {
-        return bubble_enhanced(i, env);
+        result = bubble_enhanced(i, env);
+    } else {
+        const float3 c = saturate(lerp(saturate(rainbow.rgb + material.mix_color.rgb * env), material.over_color.rgb, material.over_color.a));
+        result = float4(c, lerp(env, 0.875, material.over_color.a));
     }
-    float3 c = saturate(rainbow.rgb + material.mix_color.rgb * env);
-    float a = env;
-    c = saturate(lerp(c, material.over_color.rgb, material.over_color.a));
-    a = lerp(a, 0.875, material.over_color.a);
-    return float4(c, a);
+    return result;
 }

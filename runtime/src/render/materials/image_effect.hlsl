@@ -22,6 +22,7 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 
 float4 material_color(NativeVaryings i) {
     const uint mode = uint(material.params.x);
+    float4 result;
     if (mode == 7u) {
         uint width, height;
         TEX(0).GetDimensions(width, height);
@@ -29,22 +30,22 @@ float4 material_color(NativeVaryings i) {
         const float2 uv = i.uv[0].xy;
         const float4 box = (TEX(0).Sample(SAMP(0), uv + float2(-texel.x, -texel.y)) + TEX(0).Sample(SAMP(0), uv + float2(texel.x, -texel.y)) +
                             TEX(0).Sample(SAMP(0), uv + float2(-texel.x, texel.y)) + TEX(0).Sample(SAMP(0), uv + float2(texel.x, texel.y))) * 0.25;
-        return saturate(box * material.color);
+        result = saturate(box * material.color);
+    } else {
+        const float4 t = TEX(0).Sample(SAMP(0), i.uv[0].xy);
+        if (mode == 0u) {
+            result = saturate(t * material.color);
+        } else if (mode == 1u) {
+            const float on = t.r > material.color.r ? 1.0 : 0.0;
+            result = float4(on, on, on, 1.0);
+        } else if (mode == 4u) {
+            result = float4(t.a, t.a, t.a, t.a);
+        } else if (mode == 6u) {
+            const float y = dot(t.rgb, float3(0.2126, 0.7152, 0.0722));
+            result = float4(y, y, y, 1.0);
+        } else {
+            result = float4(material.edge.rgb, saturate(material.edge.a * t.a));
+        }
     }
-    const float4 t = TEX(0).Sample(SAMP(0), i.uv[0].xy);
-    if (mode == 0u) {
-        return saturate(t * material.color);
-    }
-    if (mode == 1u) {
-        const float on = t.r > material.color.r ? 1.0 : 0.0;
-        return float4(on, on, on, 1.0);
-    }
-    if (mode == 4u) {
-        return float4(t.a, t.a, t.a, t.a);
-    }
-    if (mode == 6u) {
-        const float y = dot(t.rgb, float3(0.2126, 0.7152, 0.0722));
-        return float4(y, y, y, 1.0);
-    }
-    return float4(material.edge.rgb, saturate(material.edge.a * t.a));
+    return result;
 }

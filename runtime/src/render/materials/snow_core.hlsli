@@ -63,7 +63,9 @@ inline float snow_stamp_distance(float px, float py, SnowStamp s) {
     const float abx = s.ends.z - s.ends.x, aby = s.ends.w - s.ends.y;
     const float apx = px - s.ends.x, apy = py - s.ends.y;
     const float ab2 = abx * abx + aby * aby;
-    const float along = ab2 > 0.0f ? saturate((apx * abx + apy * aby) / ab2) : 0.0f;
+    // A stamp whose ends meet is a disc. The divisor stays at least the smallest normal float, so no compiler sees a
+    // division by zero in the branch it may evaluate anyway; every other length divides as it is.
+    const float along = ab2 > 0.0f ? saturate((apx * abx + apy * aby) / max(ab2, 1.175494351e-38f)) : 0.0f;
     const float dx = apx - abx * along, dy = apy - aby * along;
     return sqrt(dx * dx + dy * dy) / max(s.shape.x, 1e-6f);
 }
