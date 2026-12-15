@@ -281,17 +281,39 @@ float3 fall_field(float3 at, float3 n, float3 down, float pixel, out float varia
 // the world (rt_wave_world): a(s) = 1 - exp(-s / L_a), s the point's way down from its lip, on the nearest fall's sheet
 // (Vlachos 2010; audit 03 §6.3). core/rt_walk.cpp binds them at t8 of the clear layer's passes (RtFrameInput falls,
 // galaxy/render/water/water_pak.h rt_fall_texels): three texels a row, one row a fall: (lip0, drop), (lip1, aeration
-// length), (down, width). With none bound (a null view: its height 0), the aeration a fall has one aeration length
+// length), (down, bow: how far the sheet stands out from its lip's plane). With none bound (a null view: its height 0), the aeration a fall has one aeration length
 // down (1 - 1/e).
 Texture2D<float4> g_falls : register(t8);
 static const uint kFallsMost = 32u;   // water_pak.h kRtFallsMost
+// A fall is never evenly white: its air gathers in filaments down the flow with clear gaps between them, few at the lip
+// and wide at the foot. `a` the sheet's mean aeration at `q` (across the sheet, down from its lip): a filament's is up to
+// kFilamentWhite of the way to whole, a gap's kFilamentGap of the mean. Long narrow noise (kFilamentCell units across and
+// along, a finer one at kFilamentFine of it), carried by the same two-phase flow as the ribs (fall_field), so the white
+// water runs down with the sheet. No art of the game's is read.
+static const float2 kFilamentCell = float2(62.0f, 520.0f);
+static const float kFilamentFine = 0.37f, kFilamentGap = 0.3f, kFilamentWhite = 0.85f;
+float fall_filament_rest(float2 q) {
+    q.x += kFallMeander * (2.0f * sea_noise(float2(q.x / kFallPatch.x * 0.5f, q.y / kFallMeanderLength) + 23.7f) - 1.0f);
+    const float2 c = q / kFilamentCell;
+    return 0.64f * sea_noise(c + 5.3f) + 0.36f * sea_noise(c / kFilamentFine + 71.9f);
+}
+float fall_filaments(float a, float2 q) {
+    const FlowPhases f = flow_phases(float2(0.0f, kFallFlowSpeed), g_stage.z, kFallFlowPeriod);
+    const float w0 = f.weight0, w1 = 1.0f - f.weight0;
+    // The two copies' blend narrows their spread about the middle by the weights' root sum of squares: given back.
+    const float field = 0.5f + ((fall_filament_rest(q - f.offset0) - 0.5f) * w0 + (fall_filament_rest(q - f.offset1 + kFallPhaseSeed) - 0.5f) * w1) *
+                                   rsqrt(max(w0 * w0 + w1 * w1, 0.5f));
+    const float white = smoothstep(0.28f, 0.50f, field);
+    return lerp(kFilamentGap * a, lerp(a, 1.0f, kFilamentWhite * saturate(3.0f * a)), white);
+}
+
 float fall_aeration_at(float3 p) {
     uint width, count;
     g_falls.GetDimensions(width, count);
     if (count == 0u || width < 3u) {
         return fall_aeration(kFallAerationLength, kFallAerationLength);
     }
-    float best = 3.0e38f, s_best = kFallAerationLength, length_best = kFallAerationLength;
+    float best = 3.0e38f, s_best = kFallAerationLength, length_best = kFallAerationLength, across_best = 0.0f;
     [loop] for (uint i = 0u; i < min(count, kFallsMost); ++i) {
         const float4 a = g_falls.Load(int3(0, int(i), 0));
         const float4 b = g_falls.Load(int3(1, int(i), 0));
@@ -307,16 +329,19 @@ float fall_aeration_at(float3 p) {
         const float across = abs(dot(rel, across_unit));
         // How far the point stands off the fall's sheet: past its lip's ends, above its lip or below its foot, and off
         // its plane (what is left of the way from the lip once along and across are taken out).
+        // Within its bow it is on the sheet: a curtain round a planet's rim stands a whole radius off its lip's line, and
+        // by that line alone Beach Bowl's took the water of the falls above it.
         const float off = max(across - half_width, 0.0f) + max(-s, 0.0f) + max(s - drop, 0.0f);
         const float3 sheet = rel - down * s;
-        const float dist = off + length(sheet - across_unit * dot(sheet, across_unit));
+        const float dist = off + max(length(sheet - across_unit * dot(sheet, across_unit)) - c.w, 0.0f);
         if (dist < best) {
             best = dist;
             s_best = clamp(s, 0.0f, drop);
             length_best = aeration_length;
+            across_best = dot(rel, across_unit);
         }
     }
-    return fall_aeration(s_best, length_best);
+    return fall_filaments(fall_aeration(s_best, length_best), float2(across_best, s_best));
 }
 #endif
 

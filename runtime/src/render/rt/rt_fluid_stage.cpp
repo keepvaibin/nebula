@@ -24,7 +24,6 @@ struct FluidStage {
     bool stopping = false;
     std::uint64_t ready_change = 0u;  // the change whose pak ready_bytes holds (0: none read yet)
     std::vector<std::byte> ready_bytes;
-    bool handed = false;              // ready_bytes went to the render thread: no second hand-over of the same change
     std::uint64_t preloads = 0u;
 
     ~FluidStage() {
@@ -56,7 +55,6 @@ struct FluidStage {
             if (change == changes) {
                 ready_change = change;
                 ready_bytes = std::move(bytes);
-                handed = false;
                 settled.notify_all();
             }
         }
@@ -133,12 +131,13 @@ bool rt_fluid_pak_ready(std::uint64_t change, std::vector<std::byte>& out) {
         out.clear();
         return true;  // never a stage told: no water, nothing to read
     }
-    if (s.ready_change != change || change != s.changes || s.handed) {
+    if (s.ready_change != change || change != s.changes) {
         return false;
     }
-    out = std::move(s.ready_bytes);
-    s.ready_bytes.clear();
-    s.handed = true;
+    // A copy, the pak kept while its stage stands: a tracer made again in mid-stage (the device lost and made anew, the
+    // renderer changed) asks for the same change. Handed over once, its water was gone until the next stage: every fall
+    // the flat fallback's, its streaks and its white water lost.
+    out = s.ready_bytes;
     return true;
 }
 

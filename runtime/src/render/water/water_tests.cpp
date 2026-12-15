@@ -1019,8 +1019,12 @@ void test_pak_golden() {
     const auto texels = rt_fall_texels(d);
     const NfldBody& fall_body = d.bodies()[2];
     check(texels.size() == kRtFallTexels && texels[0][0] == -200.0f && texels[0][3] == 1300.0f && texels[1][0] == 200.0f &&
-              texels[1][1] == 2350.0f && texels[1][3] == 400.0f && texels[2][1] == -1.0f && texels[2][3] == fall_body.width,
-          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, width)");
+              texels[1][1] == 2350.0f && texels[1][3] == 400.0f && texels[2][1] == -1.0f,
+          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow)");
+    // The golden fall's lip runs along x at z 900, down -y: its plane's normal is z, and the bow is the box's farthest z.
+    float far_z = std::fabs(fall_body.origin[2] - 900.0f);
+    far_z += std::fabs(fall_body.side[2]) * fall_body.size[0] + std::fabs(fall_body.up[2]) * fall_body.size[1] + std::fabs(fall_body.front[2]) * fall_body.size[2];
+    check(std::fabs(texels[2][3] - far_z) < 1e-2f, "NFLD: a fall's bow is how far its box stands out from its lip's plane");
     WaterStageData none;
     check(rt_water_medium(none).values[0][1] == 0.0f && rt_fall_texels(none).empty(), "NFLD: no pak, no medium and no falls");
     // Two water bodies: the ring made water with its own medium, larger than the bowl and then smaller; the tracer takes
@@ -1743,6 +1747,8 @@ void test_shader_guard() {
               waves.find("StructuredBuffer<WaterFall>") == std::string::npos &&
               waves.find("staticconstuintkFallsMost=32u;") != std::string::npos && kRtFallsMost == 32 && kRtFallTexels == 3,
           "shader guard: the falls are a Texture2D at t8, three texels a fall, at most kRtFallsMost");
+    check(waves.find("max(length(sheet-across_unit*dot(sheet,across_unit))-c.w,0.0f)") != std::string::npos,
+          "shader guard: a point within a sheet's bow is on it");
     const std::string at = squash(function_body(code("rt/rt_waves.hlsli"), "float fall_aeration_at("));
     check(at.find("if(count==0u||width<3u){returnfall_aeration(kFallAerationLength,kFallAerationLength);}") != std::string::npos,
           "shader guard: with no falls bound a fall takes its mean aeration, one aeration length down");
@@ -3143,7 +3149,9 @@ void test_rt_scene() {
             off_thread = off_thread && id != std::this_thread::get_id();
         }
         check(off_thread && rt::rt_fluid_preloads() > reads_before, "rt fluid preload: every read ran on the worker's thread, not the caller's");
-        check(!rt::rt_fluid_pak_ready(beach, got), "rt fluid preload: a pak is handed over once");
+        std::vector<std::byte> again;
+        check(rt::rt_fluid_pak_ready(beach, again) && again == got && !again.empty(),
+              "rt fluid preload: a tracer made again in mid-stage (a new device) is handed the stage's pak too");
         rt::set_rt_pak_reader({});
         rt::note_rt_fluid_stage(nullptr);
         rt::rt_fluid_preload_settle();

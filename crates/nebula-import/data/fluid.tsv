@@ -30,8 +30,9 @@ heavenlybeachplanetwater	CxSeaMat	Water	superseded	Bowl	sea	0.45	the bowl's sea 
 heavenlybeachplanetwater	FxSeaMatBuckFace	Water	twin	Bowl	sea	0.45	CxSeaMat's back face
 heavenlybeachplanetwater	GxCupMat	none	solid	-	none	-	an opaque, depth-writing cup, not shallows (§2.2): a solid wall
 heavenlybeachplanetwater	BxCupMatBackFace	none	solid	-	none	-	the cup's back face: the same solid wall
-heavenlybeachplanetwater	DxFallMat_v_x	Water	fall	Fall:main	river	-	the main fall, y 1050 to 2350
-heavenlybeachplanetwater	ExFallMatSplash_v*	Water	superseded	Fall:main	river	-	the main fall's splash: the fall body's splash and mist (§6.4)
+heavenlybeachplanetwater	DxFallMat_v_x	Water	surface	River:main	river	1	the two level reaches above the falls, y 2350 and 1064 to 1180: nothing of it falls
+heavenlybeachplanetwater	ExFallMatSplash_v	Water	fall	Fall:main	river	-	the two falling sheets, y 3744 to 1180 and 1189 to 0
+heavenlybeachplanetwater	ExFallMatSplash_v_x	Water	superseded	Fall:main	river	-	the foam lying at the lower fall's lip and foot: the fall body's splash and mist (§6.4)
 heavenlybeachplanetwater	HxCupFallMat_v_x	Water	fall	Fall:curtain	river	-	the overflow curtain at r 7255 to 7317, y 5 to -37026
 heavenlybeachplanetwater	AxCupFallMatBackFace_v_x	Water	twin	Fall:curtain	river	-	the curtain's back face
 # Buoy Base (OceanFloaterLandGalaxy): the same cup set as Beach Bowl, around its own OceanBowl.

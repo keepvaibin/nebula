@@ -4539,10 +4539,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const std::uint64_t seen_key = std::uint64_t{item.mesh} << 32u | row;
             // Water, falling water and glass of the second layer: the clear layer's (rt_clear.hlsl), its blended draw
             // left out where its structure is built (each draw of it, a mesh drawn twice too; by the draw, not its
-            // object's slot, which names the object's other parts as well). Water drawn opaque keeps its draw: its depth
-            // stands against the opaque draws after it, and the clear layer, drawn over later, covers its colour.
+            // object's slot, which names the object's other parts as well). Water drawn opaque (a fall's sheet, a shore's
+            // shallows) too: the raster leaves it out (rt_review_hidden), so this list is the one way the first interface
+            // has of it (rt_water_vis). Listed only where blended, Beach Bowl's two falling sheets (ExFallMatSplash_v)
+            // were in no picture at all, the bare rock behind them showing.
             const std::uint32_t look_class = look.look & 255u;
-            const bool clear_draw = second && (blended || later_clear) && rt_class_clear(look_class);
+            const bool clear_draw = second && (blended || later_clear || water_body) && rt_class_clear(look_class);
             if (clear_draw) {
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});

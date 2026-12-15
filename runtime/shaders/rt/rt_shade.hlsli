@@ -293,8 +293,17 @@ bool rt_water_candidate(uint candidate, float3 origin, float3 dir, float at_t) {
     return (g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) == kClassWater && candidate != g_water_left &&
            (g_water_left == 0xFFFFFFFFu || dot(off, off) >= kClearSheetGap * kClearSheetGap);
 }
+// A ray that would start past its end is not traced (a wall nearer than kWaterLayer ends the first leg before the water
+// search starts): Direct3D 12 and Vulkan leave such a ray undefined.
 bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out uint item, out uint triangle_, out float2 where_,
                       out float t) {
+    item = 0u;
+    triangle_ = 0u;
+    where_ = float2(0.0f, 0.0f);
+    t = reach;
+    if (!(reach > from_t)) {
+        return false;
+    }
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
@@ -302,10 +311,6 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     ray.TMax = reach;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
-    item = 0u;
-    triangle_ = 0u;
-    where_ = float2(0.0f, 0.0f);
-    t = reach;
     bool found = false;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());

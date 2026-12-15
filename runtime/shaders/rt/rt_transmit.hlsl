@@ -423,6 +423,12 @@ float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed)
 // stripes along every bevel (Space Junk's octagonal tube and its pull-star crystal, RTAAA-025).
 bool own_face(uint self, float3 from, float3 dir, float least, float reach, out uint triangle_, out float2 where_, out float far_,
               bool exit_only) {
+    triangle_ = 0u;
+    where_ = float2(0.0f, 0.0f);
+    far_ = reach;
+    if (!(reach > least)) {
+        return false;
+    }
     RayDesc ray;
     ray.Origin = from;
     ray.Direction = dir;
@@ -435,9 +441,6 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
             query.CommitNonOpaqueTriangleHit();
         }
     }
-    triangle_ = 0u;
-    where_ = float2(0.0f, 0.0f);
-    far_ = reach;
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
         return false;
     }
