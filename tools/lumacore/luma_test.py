@@ -3199,6 +3199,9 @@ CONSTANTS_WATCH = "[constants] watch"
 
 WRITTEN_CHECK = "every picture asked was written"
 LOSS_CHECK = "nothing the game asked for was lost"
+# The renderer's line after a lost device (render_core.cpp): the game makes a new one and plays on, so only this says it.
+RESET_CHECK = "the graphics card was reset only where the test asked"
+RESET_LINE = "[render] the graphics card was reset"
 NO_LOSS_REPORT = "no [loss] report at the exit"
 
 
@@ -3369,6 +3372,9 @@ def evaluate(test, renderer, run_folder, ran):
         counts = re.findall(r"([\w-]+)=(\d+)", report[-1]) if report else []
         add(LOSS_CHECK, bool(report) and bool(counts) and all(v == "0" for _, v in counts),
             report[-1] if report else NO_LOSS_REPORT)
+        resets = [line for line in log_lines if RESET_LINE in line]
+        asked = sum(1 for s in test["steps"] if s["action"] == "lose_device")
+        add(RESET_CHECK, len(resets) <= asked, resets[:3])
     if test["ends"] == "end" and end:
         # Every picture a step asked was written (the host writes them from the GPU at its exit, waiting 5 s): a test
         # whose picture never came is not a pass, whether or not a check of its own reads that picture.

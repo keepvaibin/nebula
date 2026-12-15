@@ -1,4 +1,5 @@
-"""harness_loss_test.py: the every-test check "nothing the game asked for was lost", without the game.
+"""harness_loss_test.py: the every-test checks "nothing the game asked for was lost" and "the graphics card was reset
+only where the test asked", without the game.
 
 python -X utf8 -I tools/lumacore/tests/harness_loss_test.py [--work <folder>]
 
@@ -8,7 +9,9 @@ Judges run folders written here (run.log and facts.jsonl, as a run leaves them) 
 - no [loss] line at all (the host did not report): the check fails;
 - only the first-loss line ([loss] first ...) and no counts: the check fails;
 - a later [loss] line wins over an earlier one;
-- a test that ends in a crash is not held to it.
+- a test that ends in a crash is not held to it;
+- a reset card the test did not ask for fails, though the game played on and lost nothing; one lose_device step allows
+  one reset and no more.
 Exit 0 when every case holds.
 """
 import json
@@ -24,10 +27,10 @@ NAME = "nothing the game asked for was lost"
 ZERO = "[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0"
 
 
-def judge(work, name, log_lines, ends="end"):
+def judge(work, name, log_lines, ends="end", check=NAME, lose=0):
     folder = work / name
     folder.mkdir()
-    steps = [{"at": 10, "end": True}]
+    steps = [{"at": 1 + i, "lose_device": True} for i in range(lose)] + [{"at": 10, "end": True}]
     (folder / "test.json").write_text(json.dumps({"harness": 1, "name": name, "about": "loss", "bare": True,
                                                   "ends": ends, "steps": steps,
                                                   "expect": [{"log": "crash: "}] if ends == "crash" else []}), encoding="utf-8")
@@ -38,7 +41,7 @@ def judge(work, name, log_lines, ends="end"):
     (run / "facts.jsonl").write_text(json.dumps({"frame": 10, "key": "harness.end", "value": {"frame": 10}}) + "\n",
                                      encoding="utf-8")
     _, _, checks, _ = luma_test.evaluate(test, "d3d12", run, {"code": 0, "seconds": 1.0, "mods": []})
-    return [c for c in checks if c["check"] == NAME]
+    return [c for c in checks if c["check"] == check]
 
 
 def main():
@@ -64,6 +67,15 @@ def main():
     one(judge(work, "first_then_zero", [ZERO, "[loss] first textures-blank: texture 12"]), "pass",
         "the first-loss line is not the count line")
     check(judge(work, "crash", ["host: started"], ends="crash") == [], "a crash test is not held to the check")
+
+    reset = "[render] the graphics card was reset: device removed while polling a GPU fence"
+    by_reset = luma_test.RESET_CHECK
+    one(judge(work, "no_reset", [ZERO], check=by_reset), "pass", "a card that was not reset passes")
+    found = judge(work, "reset", [reset, ZERO], check=by_reset)
+    one(found, "fail", "a reset the test did not ask for fails")
+    check(bool(found) and found[0]["actual"] == [reset], "the failure names the line: %s" % found)
+    one(judge(work, "asked", [reset, ZERO], check=by_reset, lose=1), "pass", "the reset the test asked for passes")
+    one(judge(work, "one_more", [reset, reset, ZERO], check=by_reset, lose=1), "fail", "one more than it asked for fails")
 
     print("\n".join(failed) if failed else "harness loss: every case holds")
     return 1 if failed else 0
