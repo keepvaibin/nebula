@@ -4,6 +4,7 @@
 // BLOCK (both shown unavailable), as the menu's view gives them to the game.
 #include "galaxy/asset_store.h"
 #include "galaxy/luma_capture_service.h"
+#include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
@@ -400,6 +401,65 @@ void log_open() {
     expect(v.status != galaxy::render::NativeSettingsStatus::ModAbout, "and closes back to the log");
     expect(leave(kBack), "the log closes");
     galaxy::modlog::begin(nullptr, 0u);
+}
+
+// FORGET on the log's REMOVED MODS line (services/mods.md 8) drops a removed mod's kept data only once the player says yes:
+// pressing it asks; a held key's repeats and Escape keep everything; Enter on a fresh press forgets, once.
+std::vector<std::string> s_forgotten;
+void forget_asks_first() {
+    galaxy::luma_mods::set_save_half({[](std::vector<std::string>& out) { out = {"gone-mod"}; },
+                                      [](std::string_view id) -> std::uint64_t { return id == "gone-mod" ? 4096u : 0u; },
+                                      [](std::string_view id) { s_forgotten.emplace_back(id); }});
+    // The page reads what removed mods keep once a visit: RESCAN reads it again, as a player's would.
+    expect(press("RESCAN"), "the lists offer RESCAN");
+    const auto open_log = [] {
+        NativeSettingsView v = view();
+        bool pressed = false;
+        for (std::size_t r = 0; r < v.rows.size() && !pressed; ++r) {
+            if (!v.rows[r].buttons) continue;
+            int at = 0;
+            for (std::size_t from = 0;; ++at) {
+                const std::size_t bar = v.rows[r].value.find('|', from);
+                if (v.rows[r].value.compare(from, 3, "LOG") == 0) {
+                    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(r));
+                    galaxy::render::native_settings_input(NativeSettingsInput::Press, at);
+                    pressed = true;
+                    break;
+                }
+                if (bar == std::string::npos) break;
+                from = bar + 1u;
+            }
+        }
+        if (!pressed) return false;
+        v = view();
+        for (std::size_t r = 0; r < v.rows.size(); ++r) {
+            // Its words are the log's table's (none loaded here): the line is the REMOVED MODS line's one FORGET.
+            if (v.rows[r].buttons && v.rows[r].value == "FORGET") {
+                galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(r));
+                galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
+                return true;
+            }
+        }
+        dump(v);
+        return false;
+    };
+    const auto asking = [] { return view().status == galaxy::render::NativeSettingsStatus::ModForgetAsk; };
+    expect(open_log(), "the log lists the removed mod with FORGET");
+    expect(asking() && s_forgotten.empty(), "FORGET asks first and forgets nothing");
+    (void)galaxy::render::native_settings_handle_window_key(0x0Du, true);  // Enter held from before: a repeat
+    expect(asking() && s_forgotten.empty(), "a held key's repeat answers nothing");
+    (void)galaxy::render::native_settings_handle_window_key(0x1Bu, false);  // Escape
+    expect(!asking() && s_forgotten.empty(), "Escape keeps what the mod kept");
+    (void)galaxy::render::native_settings_handle_window_key(0x08u, false);  // Backspace: off the log
+    expect(open_log() && asking(), "FORGET asks again");
+    (void)galaxy::render::native_settings_handle_window_key(0x08u, false);  // Backspace
+    expect(!asking() && s_forgotten.empty(), "Backspace keeps it too");
+    (void)galaxy::render::native_settings_handle_window_key(0x08u, false);
+    expect(open_log() && asking(), "and FORGET asks once more");
+    (void)galaxy::render::native_settings_handle_window_key(0x0Du, false);  // Enter, pressed now
+    expect(!asking() && s_forgotten.size() == 1u && s_forgotten.front() == "gone-mod", "Enter on a fresh press forgets it, once");
+    if (view().locked) (void)leave(kBack);
+    galaxy::luma_mods::set_save_half({});
 }
 
 // An import's result page (MODQA-012): a finding's row has OPEN, which shows the whole of it, its file first. A mod
@@ -1126,6 +1186,7 @@ int main(int argc, char** argv) {
     card();
     devices::shown_on_the_page();
     log_open();
+    forget_asks_first();
     import_finding_open(root / "dropped" / "drop-mod");
     lock_matrices(root / "dropped" / "drop-mod");
     code_question(root);
