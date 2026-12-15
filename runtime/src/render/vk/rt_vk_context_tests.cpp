@@ -16,6 +16,7 @@
 
 #include <vk_mem_alloc.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -141,6 +142,21 @@ bool start_with_the_setting_on(vk::Context& context) {
             std::cout << "tracer passes: " << missing << " refused\n";
             ok &= expect(missing == 0u, "the driver makes every pass of the table: none refused");
             ok &= expect(!backend.failed(), "and the tracer still runs");
+            // A heap two images share, a flat one and a volume (the walk's transient images): the device gives the memory
+            // and takes both images at its start.
+            {
+                const rt::ImageFootprint flat = backend.image_footprint(rt::ImageFormat::Rgba16f, 640u, 360u);
+                const rt::ImageFootprint volume = backend.image_footprint(rt::ImageFormat::Rgba16f, 160u, 90u, 4u);
+                ok &= expect(flat.bytes != 0u && volume.bytes != 0u, "both images tell their size");
+                const std::uint32_t heap = backend.make_heap(std::max(flat.bytes, volume.bytes), "shared by two images");
+                ok &= expect(heap != rt::kNoHeap, "the device gives the shared heap");
+                const std::uint32_t a = backend.make_placed_image(heap, 0u, rt::ImageFormat::Rgba16f, 640u, 360u, "the flat one");
+                const std::uint32_t b = backend.make_placed_image(heap, 0u, rt::ImageFormat::Rgba16f, 160u, 90u, "the volume", 4u);
+                ok &= expect(a != rt::kNoImage && b != rt::kNoImage && a != b, "and takes both images at its start");
+                backend.free_image(a);
+                backend.free_image(b);
+                backend.free_heap(heap);
+            }
             // Every water program (its own layouts, rt_water_device.h) on the same device.
             {
                 rt::RtWaterDevice water(backend);

@@ -1411,6 +1411,7 @@ private:
     std::vector<AliasAt> alias_at_;
     std::vector<RtImageLife> alias_lives_;
     rt::FgHeapPlan alias_plan_;
+    bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_heaps_;  // frame, heap
     std::uint32_t parity_ = 0u;
     bool history_ = false;

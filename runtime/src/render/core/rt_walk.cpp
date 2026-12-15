@@ -841,6 +841,10 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                 }
                 // What the frame's transient images take shared, and what they took committed one by one.
                 ::galaxy::bench::note_transient_heap(alias_plan_.heap_bytes, alias_plan_.committed_bytes);
+            } else if (!heap_refused_told_) {
+                heap_refused_told_ = true;
+                std::fprintf(stderr, "[rt] the device gave no shared memory for the frame's images (%.1f MB): each takes its own (%.1f MB)\n",
+                             static_cast<double>(packed.heap_bytes) / 1048576.0, static_cast<double>(packed.committed_bytes) / 1048576.0);
             }
         }
         alias_lives_ = lives;  // (retire_heap cleared it)
