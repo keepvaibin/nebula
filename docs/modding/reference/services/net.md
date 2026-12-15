@@ -318,9 +318,7 @@ int32_t http(const LumaMod* mod, const LumaNetHttpRequest* request, LumaEventFn 
 
 Needs `net.local` 1.3 or later.
 
-Sends an HTTP/1.1 request to a host of this machine or the local network (as tcp_connect's). `LUMA_PENDING` and `*out` (the request's handle): HEADERS, DATA, then DONE, or ERROR. `close` on it cancels it (no event after). A request smaller than 1.3's, a url not http(s) or past `LUMA_NET_URL_MOST`, a host outside those, a method not listed, a header the service writes or of the wrong form, more than `LUMA_NET_REQUEST_HEADERS_MOST`, a timeout past `LUMA_NET_TIMEOUT_MOST_MS`, an unknown flag, a null request, url, fn or out: `LUMA_E_ARGUMENT` (reported); a 9th request or a 17th socket, a body above `LUMA_NET_SEND_QUEUED_MOST`: `LUMA_E_LIMIT` (reported). The service sends Host, Content-Length (with a body), Accept-Encoding: gzip (without `LUMA_NET_HTTP_RAW`), Connection: close and User-Agent: Nebula/&lt;version&gt; &lt;mod id&gt; unless the mod names one.
-
-A redirect is followed up to `LUMA_NET_REDIRECTS_MOST` times, to a host the service may reach. After a 303, and after a 301 or 302 to a `POST`, the next request is a `GET` with no body. When the redirect leads to another scheme, host or port, only these headers of yours go with the request: Accept, Accept-Charset, Accept-Language, Cache-Control, Content-Encoding, Content-Language, Content-Type, If-Match, If-Modified-Since, If-None-Match, If-Range, If-Unmodified-Since, Pragma, Range and User-Agent. Every other header stays behind, so a key or a cookie never reaches a place it was not meant for. To send one there, use `LUMA_NET_HTTP_NO_REDIRECT` and make the second request yourself.
+Sends an HTTP/1.1 request to a host of this machine or the local network (as tcp_connect's). `LUMA_PENDING` and `*out` (the request's handle): HEADERS, DATA, then DONE, or ERROR. `close` on it cancels it (no event after). A request smaller than 1.3's, a url not http(s) or past `LUMA_NET_URL_MOST`, a host outside those, a method not listed, a header the service writes or of the wrong form, more than `LUMA_NET_REQUEST_HEADERS_MOST`, a timeout past `LUMA_NET_TIMEOUT_MOST_MS`, an unknown flag, a null request, url, fn or out: `LUMA_E_ARGUMENT` (reported); a 9th request or a 17th socket, a body above `LUMA_NET_SEND_QUEUED_MOST`: `LUMA_E_LIMIT` (reported). The service sends Host, Content-Length (with a body), Accept-Encoding: gzip (without `LUMA_NET_HTTP_RAW`), Connection: close and User-Agent: Nebula/&lt;version&gt; &lt;mod id&gt; unless the mod names one. A redirect is followed up to `LUMA_NET_REDIRECTS_MOST` times, to a host the service may reach and never from https to http (ERROR with `LUMA_E_DENIED`). After a 303, and after a 301 or 302 to a POST, the next request is a GET with no body (a HEAD stays a HEAD). To another scheme, host or port, only these of the mod's headers go with it: Accept, Accept-Charset, Accept-Language, Cache-Control, Content-Encoding, Content-Language, Content-Type, If-Match, If-Modified-Since, If-None-Match, If-Range, If-Unmodified-Since, Pragma, Range and User-Agent, so a key or a cookie never reaches a place it was not meant for; to send one there, the mod sets `LUMA_NET_HTTP_NO_REDIRECT` and makes the second request itself.
 
 Events: `HEADERS(socket, value, data)`, `DATA(socket, data)`, `DONE(socket, value)`, `ERROR(socket, status, value)`.
 
@@ -576,7 +574,7 @@ int32_t http(const LumaMod* mod, const LumaNetHttpRequest* request, LumaEventFn 
 
 Needs `net.internet` 1.3 or later.
 
-As net.local's http, to the hosts luma.json names (tcp_connect's rules; each redirect's host too). A redirect from `https` to `http` is refused: ERROR with `LUMA_E_DENIED`.
+As net.local's http, to the hosts luma.json names (tcp_connect's rules; each redirect's host too).
 
 Events: `HEADERS(socket, value, data)`, `DATA(socket, data)`, `DONE(socket, value)`, `ERROR(socket, status, value)`.
 

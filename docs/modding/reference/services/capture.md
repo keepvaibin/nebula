@@ -18,7 +18,7 @@ The player grants each permission on the consent screen. The device opens on a t
 
 The header is `native/include/luma_capture.h`. In LumaScript, a service is called by the last part of its name, such as `microphone.` for `audio.microphone`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
-## What the player sees
+### What the player sees
 
 While a mod has a microphone or a camera open, a sign in the top left corner of the picture names the mod: "Voice Chat is using the microphone". No mod can draw over it. The **MODS** page shows the same line over its lists.
 
