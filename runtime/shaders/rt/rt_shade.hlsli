@@ -274,7 +274,8 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
 }
 
 // The nearest water face on a ray within [from_t, reach] (a body drawn as several sheets: its nearest is its surface):
-// its item, triangle, the weights of its second and third corners and its distance. Water is blended (kMaskBlended, the
+// its item, triangle (rt_hit_triangle: a traced ring's number for a hit on one), the weights of its second and third
+// corners and its distance. Water is blended (kMaskBlended, the
 // geometry built opaque: every candidate offered), its class item word 11's.
 // A body of water a look has just left through its own surface (the eye under it, looking out through Snell's window):
 // its faces are not met again. The traced sheet and the surface the screen shows stand apart by its waves and its
@@ -288,6 +289,13 @@ static uint g_water_left = 0xFFFFFFFFu;
 static float3 g_water_left_at = float3(0.0f, 0.0f, 0.0f);
 bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out uint item, out uint triangle_, out float2 where_,
                       out float t) {
+    item = 0u;
+    triangle_ = 0u;
+    where_ = float2(0.0f, 0.0f);
+    t = reach;
+    if (!(reach > from_t)) {
+        return false;  // what stands nearer than the search's start ends it: a ray past its own end is undefined
+    }
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
@@ -295,10 +303,7 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     ray.TMax = reach;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
-    item = 0u;
-    triangle_ = 0u;
-    where_ = float2(0.0f, 0.0f);
-    t = reach;
+    uint instance = 0u;
     bool found = false;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());
@@ -315,11 +320,13 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
         if (at_t < t) {
             t = at_t;
             item = candidate;
+            instance = query.CandidateInstanceIndex();
             triangle_ = query.CandidatePrimitiveIndex();
             where_ = query.CandidateTriangleBarycentrics();
             found = true;
         }
     }
+    triangle_ = found ? rt_hit_triangle(instance, triangle_) : 0u;
     return found;
 }
 
@@ -786,6 +793,14 @@ RtFace rt_hit_face(uint at, uint4 w0, uint4 w1, uint4 w2, uint triangle_, float2
     return f;
 }
 
+// The face of a hit on a traced ring of water (rt_hit_triangle): its body's still surface where the ray met the ring,
+// which is the place the hit's record holds. A ring has no coordinates and no vertex colour.
+void rt_ring_face(uint triangle_, inout RtHit h) {
+    const float3 n = rt_ring_normal(triangle_, h.at);
+    h.ng = dot(n, h.view) < 0.0f ? -n : n;
+    h.ns = h.ng;
+}
+
 // Everything a hit knows: its record (rt_material), its face and its maps at the ray cone's footprint (Akenine-Moller et
 // al. 2021, "Improved Shader and Texture Level of Detail Using Ray Cones"): `cone` is the ray's spread, radians a unit.
 void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, float cone, out RtHit h) {
@@ -797,7 +812,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.metal = m.s.metalness;
     h.base = rt_enc(saturate(m.s.albedo));
     h.emission = m.s.emission * pbr_srgb_decode(saturate(m.light.gain + m.light.base));
-    if (w0.z < kMeshNone) {
+    if (rt_ring_hit(triangle_)) {
+        rt_ring_face(triangle_, h);
+    } else if (w0.z < kMeshNone) {
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, m.grey, h);
         const RtPaint p = rt_paint(at, m, f, rt_footprint(f, direction, rt_cone_width(origin, far_, cone)));
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
@@ -816,7 +833,9 @@ void rt_hit_read_shape(uint item, uint triangle_, float2 where_, float far_, flo
     const uint at = g_at.x + item * kItemBytes;
     const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
     h = rt_hit_record(item, at, w0, w2, w3, far_, origin, direction);
-    if (w0.z < kMeshNone) {
+    if (rt_ring_hit(triangle_)) {
+        rt_ring_face(triangle_, h);
+    } else if (w0.z < kMeshNone) {
         const bool coloured = (h.flags & kRtHitVertexColour) != 0u;
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, kVertexGrey, h);
         h.vertex = coloured ? rt_lin(f.vertex) * f.clean : h.vertex;

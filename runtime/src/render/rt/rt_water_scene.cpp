@@ -52,6 +52,27 @@ namespace {
 
 }  // namespace
 
+std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDesc& channel) {
+    if (sphere_kind(body.kind)) {
+        return {{body.origin, {0.0f, 0.0f, 0.0f}}};
+    }
+    const std::uint32_t parts = channel_kind(body.kind) ? rail_parts(channel) : 0u;
+    if (parts == 0u) {
+        return {{body.origin, normalize(body.up)}};
+    }
+    // Eight stretches a part where they fit, the rail's two ends always among the rows (a closed rail's last is its first).
+    const std::uint32_t steps = std::min(parts * 8u, kRtWaterRowsMost - 1u);
+    std::vector<RtWaterRow> rows;
+    rows.reserve(steps + 1u);
+    for (std::uint32_t k = 0; k <= steps; ++k) {
+        const RailSample at = sample_rail(channel, static_cast<float>(parts) * static_cast<float>(k) / static_cast<float>(steps));
+        // The sweep's normal there (build_channel).
+        const Vec3 side = normalize(cross(at.up, at.tangent));
+        rows.push_back({at.position, normalize(cross(at.tangent, side))});
+    }
+    return rows;
+}
+
 RtFallAtlas rt_fall_atlas(const WaterfallRibbonDesc& fall) noexcept {
     float width = 0.0f;
     for (std::size_t i = 1; i < fall.lip.size(); ++i) {
@@ -174,6 +195,7 @@ void RtWaterScene::prepare_bodies() {
         } else if (channel_kind(b.compute.desc.kind)) {
             b.channel = rt_channel_of(d, i);
         }
+        b.rows = rt_water_rows(b.compute.desc, b.channel);
     }
     occluded_.assign(bodies_.size(), false);
 }

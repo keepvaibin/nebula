@@ -337,6 +337,59 @@ uint3 vertex_rows3(uint arena, uint base, uint first_row, uint stream, uint3 cor
     return row + arena_word3(arena, base + (stream - 1u) + corner * 4u) * 96u;
 }
 
+// ---- The water's traced rings (core/rt_walk.cpp place_water). A ring stands under its body's drawn water item, so its
+// hits are shaded as that water; but its triangles are its own, not the drawn mesh's. Read as the drawn mesh's, a ring's
+// triangle number named indices and vertices past that mesh's end: a normal and a place of nothing, and on Direct3D 12 a
+// read outside the buffer, which hung the card. So a hit on a ring carries kRingHit and the ring's number in place of a
+// triangle's, and its face is its body's own still surface (rt_ring_normal), the waves over it the water's field as on
+// any other water.
+// The rings' table, after the items (g_sky_faces.z its first byte in the items' buffer as a uint's bits, 0: no ring this
+// frame): the scene's instance the first ring is, how many follow it in order; then two words a ring, its body's first
+// row (a byte in the buffer) and how many. A row is eight floats, in the eye's space: a place of the surface and its
+// normal there, each with a word free. One row: a flat body (its normal), or a round one (no normal: the row's place is its
+// centre); more: a channel's rail, in order.
+static const uint kRingHit = 0x80000000u;
+// What a hit's triangle number is: the ring's for a hit on one. `instance` the hit's instance index in the scene.
+uint rt_hit_triangle(uint instance, uint primitive) {
+    const uint table = asuint(g_sky_faces.z);
+    if (table == 0u) {
+        return primitive;
+    }
+    const uint2 rings = g_items.Load2(g_at.x + table);
+    const uint ring = instance - rings.x;  // an instance before the first wraps past every ring
+    return ring < rings.y ? kRingHit | ring : primitive;
+}
+bool rt_ring_hit(uint triangle_) {
+    return (triangle_ & kRingHit) != 0u;
+}
+// The normal of the still surface of the ring's body at the place `at` (the eye's space), away from the water.
+float3 rt_ring_normal(uint triangle_, float3 at) {
+    const uint2 body = g_items.Load2(g_at.x + asuint(g_sky_faces.z) + 8u + (triangle_ & ~kRingHit) * 8u);
+    uint row = g_at.x + body.x;
+    float3 place = asfloat(g_items.Load3(row)), normal = asfloat(g_items.Load3(row + 16u));
+    if (body.y < 2u) {
+        const float3 out_ = at - place;
+        return dot(normal, normal) > 0.25f ? normal : out_ * rsqrt(max(dot(out_, out_), 1e-12f));
+    }
+    // The rail's nearest stretch, its two rows' normals mixed along it.
+    float3 best = normal;
+    float nearest = 3.0e38f;
+    [loop] for (uint k = 1u; k < body.y; ++k) {
+        row += 32u;
+        const float3 next_place = asfloat(g_items.Load3(row)), next_normal = asfloat(g_items.Load3(row + 16u));
+        const float3 along = next_place - place;
+        const float share = saturate(dot(at - place, along) / max(dot(along, along), 1e-6f));
+        const float3 off = at - place - along * share;
+        if (dot(off, off) < nearest) {
+            nearest = dot(off, off);
+            best = lerp(normal, next_normal, share);
+        }
+        place = next_place;
+        normal = next_normal;
+    }
+    return best * rsqrt(max(dot(best, best), 1e-12f));
+}
+
 // The three vertices of triangle `triangle_` of the item whose words `first`, `second` are: three 16-bit indices (each
 // read from the 4-byte word it lies in) or three 32-bit ones, one arena read a corner in one loop.
 uint3 triangle_corners(uint4 first, uint4 second, uint triangle_) {
@@ -817,38 +870,45 @@ float3 rt_clear_face(uint at) {
 // It fades in over the first 40 units (no lines on a wet shore) and out with the water's clear way (deep beds take
 // the light even). Waves shorter than the sun's disc at that depth focus nothing that shows (the footprint).
 static const float kCausticMost = 4.0f;
-float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
+// `at_ray`: the place met, by the ray (a ring's hit has no triangle of the item's to read: rt_hit_triangle).
+float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, float depth) {
     const uint at = g_at.x + item * kItemBytes;
     const uint4 first = g_items.Load4(at), second = g_items.Load4(at + 16u);
-    if (first.z >= kMeshNone || !(depth > 0.0f)) {
+    const bool ring = rt_ring_hit(triangle_);
+    if ((!ring && first.z >= kMeshNone) || !(depth > 0.0f)) {
         return 1.0f;
     }
     const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, 40.0f, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
-    const uint stream = g_items.Load(at + 40u);
-    const uint arena = first.z;
-    const uint base = mesh_at(arena);
-    const uint3 corner = triangle_corners(first, second, triangle_);
-    float3 q[3];
-    // The last corner's rows place the surface (as the loop over the corners kept them before).
-    const uint row = vertex_rows3(arena, base, second.w, stream, corner).z;
-    const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
-    uint3 w0, w1, w2;
-    arena_words3(arena, base + second.z + corner * 12u, w0, w1, w2);
-    q[0] = asfloat(w0);
-    q[1] = asfloat(w1);
-    q[2] = asfloat(w2);
-    const float3 at_mesh = q[0] * (1.0f - where_.x - where_.y) + q[1] * where_.x + q[2] * where_.y;
-    const float3 n_mesh = cross(q[1] - q[0], q[2] - q[0]);
-    if (!(dot(n_mesh, n_mesh) > 1e-18f)) {
-        return 1.0f;
-    }
     // The surface's point and normal in the eye's space, then the waves' world (rt_wave_world: the surface's field).
-    const float4 hm = float4(at_mesh, 1.0f);
-    const float3 at_eye = float3(dot(r0, hm), dot(r1, hm), dot(r2, hm));
-    const float3 n_eye = float3(dot(r0.xyz, n_mesh), dot(r1.xyz, n_mesh), dot(r2.xyz, n_mesh));
+    float3 at_eye = at_ray, n_eye;
+    if (ring) {
+        n_eye = rt_ring_normal(triangle_, at_ray);
+    } else {
+        const uint stream = g_items.Load(at + 40u);
+        const uint arena = first.z;
+        const uint base = mesh_at(arena);
+        const uint3 corner = triangle_corners(first, second, triangle_);
+        float3 q[3];
+        // The last corner's rows place the surface (as the loop over the corners kept them before).
+        const uint row = vertex_rows3(arena, base, second.w, stream, corner).z;
+        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+        uint3 w0, w1, w2;
+        arena_words3(arena, base + second.z + corner * 12u, w0, w1, w2);
+        q[0] = asfloat(w0);
+        q[1] = asfloat(w1);
+        q[2] = asfloat(w2);
+        const float3 at_mesh = q[0] * (1.0f - where_.x - where_.y) + q[1] * where_.x + q[2] * where_.y;
+        const float3 n_mesh = cross(q[1] - q[0], q[2] - q[0]);
+        if (!(dot(n_mesh, n_mesh) > 1e-18f)) {
+            return 1.0f;
+        }
+        const float4 hm = float4(at_mesh, 1.0f);
+        at_eye = float3(dot(r0, hm), dot(r1, hm), dot(r2, hm));
+        n_eye = float3(dot(r0.xyz, n_mesh), dot(r1.xyz, n_mesh), dot(r2.xyz, n_mesh));
+    }
     if (!(dot(n_eye, n_eye) > 1e-18f)) {
         return 1.0f;
     }
@@ -900,7 +960,7 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     float water_near = 3.0e38f, water_far = 0.0f;
     // The water face it counts (the first met): its caustic read after the walk, once, not inside the walk's candidate
     // loop (RTQA-051: the waves' curvature and the face's corners inlined in every ray query's traversal of it).
-    uint caustic_item = 0xFFFFFFFFu, caustic_triangle = 0u;
+    uint caustic_item = 0xFFFFFFFFu, caustic_triangle = 0u, caustic_instance = 0u;
     float2 caustic_where = float2(0.0f, 0.0f);
     float caustic_t = 0.0f;
     while (query.Proceed()) {
@@ -928,6 +988,7 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
             if (counts) {
                 caustic_item = item;
                 caustic_triangle = query.CandidatePrimitiveIndex();
+                caustic_instance = query.CandidateInstanceIndex();
                 caustic_where = query.CandidateTriangleBarycentrics();
                 caustic_t = on_water ? 0.0f : query.CandidateTriangleRayT();
             }
@@ -950,7 +1011,8 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     }
     // The caustics with the clear layer: the counted water face's.
     if (caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
-        tint *= caustic_there(caustic_item, caustic_triangle, caustic_where, caustic_t);
+        tint *= caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle), caustic_where,
+                              origin + direction * caustic_t, caustic_t);
     }
     // One layer: the point is under that water, the way is to it; two or more: the ray crosses a body of water.
     if (waters != 0u && !on_water) {

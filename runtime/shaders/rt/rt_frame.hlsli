@@ -51,7 +51,9 @@ cbuffer FrameConstants : register(b0) {
                            // light set most of the scene is lit by (K, 0 to 1; GX's channel, program.hlsli light_term)
     float4 g_sky_light;    // rgb: the lighting sky's, as the raster sums it: the ambient those draws read (A, 0 to 1);
                            // w: the exposure
-    float4 g_sky_faces;    // x 1: the sky picture is drawn this frame (g_sky_picture, rt_shade.hlsli rt_sky_picture)
+    float4 g_sky_faces;    // x 1: the sky picture is drawn this frame (g_sky_picture, rt_shade.hlsli rt_sky_picture); z: the first
+                           // byte of the water rings' table in the items' buffer, a uint's bits, 0 none
+                           // (rt_common.hlsli rt_hit_triangle)
     // The radiance cache's world space (rt_sharc.hlsli). The eye's space is the camera's, which moves every frame; the
     // cache's cells stay put in the world. Rows of a 3x4 matrix taking a point of the eye's space to the world's, its
     // translation from the anchor (a point snapped to kSharcAnchorStep near the camera, moved only when the camera

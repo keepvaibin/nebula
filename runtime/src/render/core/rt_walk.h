@@ -519,7 +519,8 @@ struct RtFrameConstants {
     float before[3][4];
     std::uint32_t kept[4];  // z 1: the frame before's images are this frame's history; w the histories' factor (float bits)
     std::uint32_t clip[4];
-    float sun_light[4], sky_light[4], sky_faces[4];
+    float sun_light[4], sky_light[4];
+    float sky_faces[4];  // x 1: the sky picture is drawn; z the water rings' table's first byte (a uint's bits, 0 none)
     float world_from_eye[3][4];
     float sharc_anchor[4];
     std::uint32_t sharc[4];
@@ -1049,6 +1050,8 @@ public:
     [[nodiscard]] const rt::RtWaterScene& water() const noexcept { return water_scene_; }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
+    // The placed water rings' table (water_table_), as the last frame made it.
+    [[nodiscard]] std::span<const std::uint32_t> water_table() const noexcept { return water_table_; }
     [[nodiscard]] std::uint32_t skin_buffer() const noexcept { return skin_buffer_; }
     [[nodiscard]] std::uint32_t posed_buffer() const noexcept { return posed_buffer_; }
     [[nodiscard]] const rt::PoseSchedule& pose_schedule() const noexcept { return pose_schedule_; }
@@ -1365,6 +1368,7 @@ private:
     // draws whose item they take (RtInstanceIn::water_body), and their translation in the world.
     struct WaterRing {
         std::uint64_t key = 0u;
+        std::uint32_t body = 0u;  // the stage's
         std::uint8_t water_body = kRtWaterBodyNone;
         float translation[3]{};
     };
@@ -1377,7 +1381,11 @@ private:
     };
     void refit_water(RtFrameReport& report);
     [[nodiscard]] WaterItems find_water_items(const RtFrameInput& in) const;
-    void place_water(const WaterItems& items, RtFrameReport& report);
+    void place_water(const WaterItems& items, const float (&eye_from_world)[3][4], RtFrameReport& report);
+    // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance
+    // the first is and how many there are, two words a ring, then their bodies' rows in the eye's space. A row's byte in
+    // it is the table's own; the upload adds where the table lies. Empty with no ring.
+    std::vector<std::uint32_t> water_table_;
     rt::TextureView falls_now_{};             // this frame's t8 of the clear layer: the water's falls, else in.falls
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
