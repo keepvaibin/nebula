@@ -19,47 +19,7 @@ static const float kStep = 1.0f / 255.0f;
 
 groupshared uint g_states[16];
 
-// The Vulkan specification's reference (VK_EXT_opacity_micromap, "Reference Code"): which micro-triangle of a
-// triangle at `level` holds the point at barycentrics u, v (the second and third corners' weights).
-uint micro_index(float u, float v, uint level) {
-    u = clamp(u, 0.0f, 1.0f);
-    v = clamp(v, 0.0f, 1.0f);
-    const float fu = u * float(1u << level), fv = v * float(1u << level);
-    uint iu = uint(fu), iv = uint(fv);
-    const float uf = fu - float(iu), vf = fv - float(iv);
-    if (iu >= (1u << level)) {
-        iu = (1u << level) - 1u;
-    }
-    if (iv >= (1u << level)) {
-        iv = (1u << level) - 1u;
-    }
-    const uint iuv = iu + iv;
-    if (iuv >= (1u << level)) {
-        iu -= iuv - (1u << level) + 1u;
-    }
-    uint iw = ~(iu + iv);
-    if (uf + vf >= 1.0f && iuv < (1u << level) - 1u) {
-        --iw;
-    }
-    uint b0 = ~(iu ^ iw);
-    b0 &= (1u << level) - 1u;
-    const uint t = (iu ^ iv) & b0;
-    uint f = t;
-    f ^= f >> 1u;
-    f ^= f >> 2u;
-    f ^= f >> 4u;
-    f ^= f >> 8u;
-    uint b1 = ((f ^ iu) & ~b0) | t;
-    b0 = (b0 | (b0 << 8u)) & 0x00ff00ffu;
-    b0 = (b0 | (b0 << 4u)) & 0x0f0f0f0fu;
-    b0 = (b0 | (b0 << 2u)) & 0x33333333u;
-    b0 = (b0 | (b0 << 1u)) & 0x55555555u;
-    b1 = (b1 | (b1 << 8u)) & 0x00ff00ffu;
-    b1 = (b1 | (b1 << 4u)) & 0x0f0f0f0fu;
-    b1 = (b1 | (b1 << 2u)) & 0x33333333u;
-    b1 = (b1 | (b1 << 1u)) & 0x55555555u;
-    return b0 | (b1 << 1u);
-}
+// micro_index: rt_common.hlsli (cutout_there reads the cook's states by it too).
 
 // Micro-triangle `m` of the grid, row by row from the first corner's edge (row r holds 2 (16 - r) - 1, upright and
 // upside down by turns): its corners' barycentrics.

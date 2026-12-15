@@ -81,6 +81,20 @@ void rt_want_micromap(core::RtWalk& rt, std::uint64_t key, std::uint32_t id, boo
     rt.want_micromap(key, choice);
 }
 
+// Whether mesh `id`'s cooked cutout states (GpuMesh::cutout_states) stand for its maps as drawn: always with no pack on,
+// never while the packs' index is being built, else unless a pack replaces a map of its model (rt_want_micromap's rule:
+// the states were made from the model's own maps, and a replaced map's alpha cuts elsewhere).
+bool rt_states_stand(std::uint32_t id, const TextureStore& textures, std::uint64_t pack_key) {
+    if (pack_key == 0u) {
+        return true;
+    }
+    rt::CookedMicromapSource source;
+    if (pack_key == TextureStore::kPackPending || !rt::cooked_micromaps().find(id, source) || source.maps == nullptr) {
+        return false;
+    }
+    return std::none_of(source.maps->begin(), source.maps->end(), [&textures](std::uint64_t map) { return textures.texture_pack_replaces(map); });
+}
+
 // A developer's view of the composite (core::RtFrameInput::view): --diagnostics rt-view-* (launch_args.h).
 std::uint32_t rt_view() {
     return static_cast<std::uint32_t>((::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseView) >> ::galaxy::kRtDiagnoseViewShift);
@@ -2061,6 +2075,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u,
                          counts ? counted[52] : 0u, counts ? counted[62] : 0u);
+            // E2E P1-4: what the cook's cutout states answered (counter 63) and what still read the alpha map (21).
+            std::fprintf(stderr, "[rt] frame %llu: cutouts: %u of %u items carry the cook's states; hits answered by the states %u, by the map %u\n",
+                         static_cast<unsigned long long>(frame_index_), rt_->frame_cutout_states, rt_->frame_cutouts,
+                         counts ? counted[63] : 0u, counts ? counted[21] : 0u);
         }
         // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed): this frame's
         // guides where the graph made them; none, and it evaluates as DLSS alone.
@@ -3526,6 +3544,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_set_ambient.assign(list.light_set_count, NEBULA_NONE32);
     rt_->frame_set_ambients.clear();
     rt_->frame_own_named = 0u;
+    rt_->frame_cutout_states = 0u;
     rt_->frame_far_glow = false;
     // Matter Splatter's clip areas (ClipArea, ClipAreaDrop: the paint that shows the hidden platforms): the game draws
     // each volume as its unit model (a sphere 100 units across, a box) under its world matrix into the stencil, and
@@ -4661,6 +4680,18 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             {
                 const float map_bias = rt_map_bias(registries_, item, cut.map, walk_.mip_lines, look.warp_coord != 0u);
                 std::memcpy(&words[27], &map_bias, sizeof(float));
+            }
+            // Its cutout states (word 28, their first byte from 1; 0 none): the cook's micromap of the form drawn, read by a
+            // ray before the alpha map (rt_common.hlsli cutout_there; E2E P1-4: Metal's structures take no micromap, so
+            // every hit on a leaf read its map). None for a draw that shows another model's material: the states are of
+            // the mesh's own.
+            {
+                const gpu::Address states = curved ? mesh.refined_cutout_states : mesh.cutout_states;
+                words[28] = cut.cutout && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
+                                    rt_states_stand(item.mesh, texture_store_, rt_->micromap_pack_key)
+                                ? offset(states) + 1u
+                                : 0u;
+                rt_->frame_cutout_states += words[28] != 0u ? 1u : 0u;
             }
             std::memcpy(&words[9], &cut.from, sizeof(float));
             // The matrix stream's first byte from 1 (a skinned draw's own matrix per vertex); 0: the one row places

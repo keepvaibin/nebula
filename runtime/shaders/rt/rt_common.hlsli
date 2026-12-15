@@ -15,7 +15,7 @@
 #include "shade_core.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
-// Twenty-eight uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
+// Thirty-two uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
 // triangle: the arena bound (8 up: none), its attributes' and indices' first bytes there, an index's bytes, its
 // positions' first byte, its matrix's first row; for an alpha-tested material its first map among the textures (all
 // ones: none) and the alpha from which it is there; its matrix stream's first byte from 1 (0: the one row places every
@@ -24,7 +24,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
 // word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 its own light (rt_item_light); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
-// 26 its fog (rt_fogged).
+// 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare.
 ByteAddressBuffer g_items : register(t1);
 // The level bias of an item's colour map (item word 27, rt_glue.cpp rt_map_bias): 0 to 15 over its footprint's level,
 // never finer than the footprint (a Wii bias under 0 aliased as the camera moved); kRtFirstLevelBias (-15) alone under
@@ -498,6 +498,62 @@ bool clip_shows(float3 at) {
     return (g_clip.z & 3u) == 2u ? !inside : inside;
 }
 
+// The Vulkan specification's reference (VK_EXT_opacity_micromap, "Reference Code"): which micro-triangle of a
+// triangle at `level` holds the point at barycentrics u, v (the second and third corners' weights). rt_omm.hlsl bakes by
+// it, cutout_there reads the cook's states by it, omm_bake.rs micro_index is it line for line.
+uint micro_index(float u, float v, uint level) {
+    u = clamp(u, 0.0f, 1.0f);
+    v = clamp(v, 0.0f, 1.0f);
+    const float fu = u * float(1u << level), fv = v * float(1u << level);
+    uint iu = uint(fu), iv = uint(fv);
+    const float uf = fu - float(iu), vf = fv - float(iv);
+    if (iu >= (1u << level)) {
+        iu = (1u << level) - 1u;
+    }
+    if (iv >= (1u << level)) {
+        iv = (1u << level) - 1u;
+    }
+    const uint iuv = iu + iv;
+    if (iuv >= (1u << level)) {
+        iu -= iuv - (1u << level) + 1u;
+    }
+    uint iw = ~(iu + iv);
+    if (uf + vf >= 1.0f && iuv < (1u << level) - 1u) {
+        --iw;
+    }
+    uint b0 = ~(iu ^ iw);
+    b0 &= (1u << level) - 1u;
+    const uint t = (iu ^ iv) & b0;
+    uint f = t;
+    f ^= f >> 1u;
+    f ^= f >> 2u;
+    f ^= f >> 4u;
+    f ^= f >> 8u;
+    uint b1 = ((f ^ iu) & ~b0) | t;
+    b0 = (b0 | (b0 << 8u)) & 0x00ff00ffu;
+    b0 = (b0 | (b0 << 4u)) & 0x0f0f0f0fu;
+    b0 = (b0 | (b0 << 2u)) & 0x33333333u;
+    b0 = (b0 | (b0 << 1u)) & 0x55555555u;
+    b1 = (b1 | (b1 << 8u)) & 0x00ff00ffu;
+    b1 = (b1 | (b1 << 4u)) & 0x0f0f0f0fu;
+    b1 = (b1 | (b1 << 2u)) & 0x33333333u;
+    b1 = (b1 | (b1 << 1u)) & 0x55555555u;
+    return b0 | (b1 << 1u);
+}
+
+// The cook's cutout states (item word 28, their first byte in the mesh's arena from 1; 0 none: rt_glue.cpp): 64 bytes a
+// triangle, a micro-triangle's two bits at level 4 by micro_index, packed from each byte's lowest bit (omm_bake.rs).
+// OPAQUE (1) where every texel the test below can read there (the first level's) passes the material's test, in every map
+// of the model; TRANSPARENT (0) where every one fails; else unknown (3): the map is read. A back end whose structures take a
+// micromap meets only the unknown micro-triangles here; one that takes none (Metal, Shader Model 6.6) skips the map at
+// every micro-triangle the cook decided (E2E P1-4).
+static const uint kCutoutStatesLevel = 4u, kCutoutStatesBytes = 64u, kCutoutOpaque = 1u, kCutoutTransparent = 0u;
+uint cutout_state(uint arena, uint states_from_1, uint triangle_, float2 where_) {
+    const uint micro = micro_index(where_.x, where_.y, kCutoutStatesLevel);
+    const uint byte_ = states_from_1 - 1u + triangle_ * kCutoutStatesBytes + (micro >> 2u);
+    return (arena_word(arena, byte_ & ~3u) >> ((byte_ & 3u) * 8u + (micro & 3u) * 2u)) & 3u;
+}
+
 // Whether an alpha-tested surface is there where a ray meets it: item `item`'s triangle `triangle_`, at `where_`
 // among its corners (the second and third's weights), `at_eye` the place met. Its first map's alpha at the vertices'
 // first coordinates, against the material's threshold: what the cutout of a leaf, a fence or a flower is drawn by.
@@ -524,6 +580,17 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
         return false;
     }
     const uint base = mesh_at(arena);
+    // The cook's answer where it has one: its states were made through the map's plain coordinate, so never where a
+    // block moves it (opacity_symbolic.rs texel_alpha bakes none for a moved coordinate; the check keeps the two apart).
+    const uint states = g_items.Load(at + 112u);
+    const uint block = g_items.Load(at + 84u);
+    if (states != 0u && (block == 0u || (g_items.Load(block + 12u) & kCoordBase) == 0u)) {
+        const uint state = cutout_state(arena, base + states, triangle_, where_);
+        if (state == kCutoutOpaque || state == kCutoutTransparent) {
+            rt_count(63u);
+            return state == kCutoutOpaque;
+        }
+    }
     const uint3 corner = triangle_corners(first, second, triangle_);
     // A vertex's colour word and first coordinate: the 12 bytes from its 12th.
     float2 c0, c1, c2;

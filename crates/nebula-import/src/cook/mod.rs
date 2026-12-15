@@ -282,7 +282,10 @@ fn cook_entry_at(name: &str, bytes: Vec<u8>, depth: usize, stats: &mut Stats) ->
         bail!("{name}: archives inside archives more than {ARCHIVE_DEPTH_MAX} deep");
     }
     let mut items = Vec::new();
-    for member in archive::members(&bytes).with_context(|| format!("{name}: archive"))? {
+    let members = archive::members(&bytes).with_context(|| format!("{name}: archive"))?;
+    // What its texture-pattern clips swap, for its models' cutout states.
+    let _swaps = omm_bake::ArchiveSwaps::set(&members);
+    for member in members {
         let file = member.path.rsplit('/').next().unwrap_or(&member.path);
         if tool_leftover(file) {
             stats.left_out.push(LeftOut { path: format!("{name}/{file}"), why: TOOL_LEFTOVER });

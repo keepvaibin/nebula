@@ -294,6 +294,63 @@ bool a_painted_light_shows_itself() {
     return ok;
 }
 
+// E2E P1-4: a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, item word 28): on a
+// back end whose structures take no micromap (Metal; Direct3D 12 at Shader Model 6.6) every hit on a leaf read its map.
+// The states are read first, through the coordinate the cook baked them on (none where a block moves it), and decide
+// OPAQUE and TRANSPARENT micro-triangles alone; the reading's bits are omm_bake.rs's layout (a twin over a built
+// triangle); the item row is 32 words on both sides.
+bool the_cooks_cutout_states_answer_first() {
+    const std::string common = shader("rt_common.hlsli");
+    const std::string frame = shader("rt_frame.hlsli");
+    std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::ostringstream walk_text;
+    walk_text << walk_in.rdbuf();
+    const std::string walk = walk_text.str();
+    bool ok = expect(!common.empty() && !frame.empty() && !walk.empty(), "rt_common.hlsli, rt_frame.hlsli and rt_walk.h are read");
+    ok &= expect(constant(frame, "kItemBytes") == 128.0 && holds(walk, "inline constexpr std::size_t kRtItemWords = 32u;"),
+                 "an item is 32 words, 128 bytes, on both sides");
+    const std::string there = body(common, "bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye)");
+    const std::size_t asks = there.find("const uint state = cutout_state(arena, base + states, triangle_, where_);");
+    const std::size_t reads = there.find(".SampleLevel(");
+    ok &= expect(asks != std::string::npos && reads != std::string::npos && asks < reads, "the states are asked before the map is read");
+    ok &= expect(holds(there, "const uint states = g_items.Load(at + 112u);"), "the states are item word 28");
+    ok &= expect(holds(there, "if (states != 0u && (block == 0u || (g_items.Load(block + 12u) & kCoordBase) == 0u)) {"),
+                 "never where a block moves the map's coordinate");
+    ok &= expect(holds(there, "if (state == kCutoutOpaque || state == kCutoutTransparent) {") &&
+                     holds(there, "return state == kCutoutOpaque;"),
+                 "the decided states alone answer; an unknown one reads the map");
+    ok &= expect(constant(common, "kCutoutStatesLevel") == 4.0 && constant(common, "kCutoutStatesBytes") == 64.0 &&
+                     constant(common, "kCutoutOpaque") == 1.0 && constant(common, "kCutoutTransparent") == 0.0,
+                 "level 4, 64 bytes a triangle, OPAQUE 1, TRANSPARENT 0 (omm_bake.rs)");
+    const std::string state = body(common, "uint cutout_state(uint arena, uint states_from_1, uint triangle_, float2 where_)");
+    ok &= expect(holds(state, "const uint byte_ = states_from_1 - 1u + triangle_ * kCutoutStatesBytes + (micro >> 2u);") &&
+                     holds(state, "return (arena_word(arena, byte_ & ~3u) >> ((byte_ & 3u) * 8u + (micro & 3u) * 2u)) & 3u;"),
+                 "a micro-triangle's two bits, four to a byte from its lowest, bytes little-endian in a word");
+    // The twin: two triangles' states laid as omm_bake.rs lays them (state s of micro-triangle m at byte m / 4, bits
+    // 2 (m % 4)), read back through words as the shader reads them, at an odd first byte.
+    std::uint8_t arena[4 + 2 * 64 + 4]{};
+    const std::uint32_t first = 4u;
+    const auto state_of = [](std::uint32_t t, std::uint32_t m) { return (m * 7u + t * 3u) % 5u == 0u ? 3u : (m + t) % 2u; };
+    for (std::uint32_t t = 0; t < 2u; ++t) {
+        for (std::uint32_t m = 0; m < 256u; ++m) {
+            arena[first + t * 64u + m / 4u] |= static_cast<std::uint8_t>(state_of(t, m) << (2u * (m % 4u)));
+        }
+    }
+    const auto word_at = [&](std::uint32_t byte) {
+        return std::uint32_t{arena[byte]} | std::uint32_t{arena[byte + 1u]} << 8u | std::uint32_t{arena[byte + 2u]} << 16u |
+               std::uint32_t{arena[byte + 3u]} << 24u;
+    };
+    bool twin = true;
+    for (std::uint32_t t = 0; t < 2u; ++t) {
+        for (std::uint32_t m = 0; m < 256u; ++m) {
+            const std::uint32_t byte = first + 1u - 1u + t * 64u + (m >> 2u);
+            twin &= ((word_at(byte & ~3u) >> ((byte & 3u) * 8u + (m & 3u) * 2u)) & 3u) == state_of(t, m);
+        }
+    }
+    ok &= expect(twin, "every micro-triangle's state reads back as laid");
+    return ok;
+}
+
 // E2E P1-7: a map is read at its footprint's level, never finer. The item's bias (word 27) is 0 to 15 over the
 // footprint, the Wii's negative biases taken to 0 on the CPU (rt_glue.cpp rt_map_bias) and refused again in the shader;
 // a sampler that reads its first level only is kept there for a warped draw alone (its coordinate has no footprint).
@@ -366,6 +423,7 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
     ok &= a_painted_light_shows_itself();
+    ok &= the_cooks_cutout_states_answer_first();
     ok &= maps_are_read_at_their_footprint();
     ok &= every_surface_takes_the_sun_it_faces();
     if (ok) {

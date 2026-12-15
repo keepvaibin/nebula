@@ -15,6 +15,7 @@
 
 use super::model_ir::{MaterialIr, ModelIr, ShapeIr, ATTR_COLOR0, NONE};
 use super::model_write::MeshStreams;
+use super::programs;
 
 /// What the final alpha reads, by bit. Bits 0 to 7 are maps 0 to 7.
 pub const READS_VERTEX: u32 = 1 << 8;
@@ -482,17 +483,62 @@ pub fn alpha_mode(m: &MaterialIr) -> AlphaMode {
     }
 }
 
+/// Whether map `slot` is read through its own plain coordinate `coord` alone: a generator of a mesh coordinate through
+/// the identity, with no warp moving it (anything else moves under a clip or with the view).
+fn plain_coordinate(m: &MaterialIr, slot: u8, coord: u8) -> bool {
+    let Some(c) = m.coords.get(coord as usize) else { return false };
+    c.matrix == NONE
+        && (4..=11).contains(&c.source)
+        && c.kind == 1
+        && !m.stages.iter().take(m.pixel_stage_count as usize).any(|s| s.map == slot && (s.coord != coord || s.warp.iter().any(|&w| w != 0)))
+}
+
+/// A cutout as a ray tests it, over one map's 8-bit texel alpha (omm_bake.rs bakes the cook's states from it).
+pub struct RayTest {
+    /// The material's slot whose map is read, and the coordinate it is read through.
+    pub slot: u8,
+    pub coord: u8,
+    pub passes: [bool; 256],
+}
+
+/// The ray's test of material `m` (its opacity `o`), where the cook can answer it before the ray does: by the raster's
+/// own program where that is a function of one map's alpha; else as the ray's shader asks (rt_common.hlsli cutout_there,
+/// rt_glue.cpp draw_map_of): the first map's alpha against the form's cutoff, for a compare that keeps the higher
+/// alphas. That shader reads no channel's alpha, so a leaf whose alpha is its map's by its light's (every flower of
+/// Gusty Garden's planets, C04_LIT_ALPHA) is met by its map alone, and a state made the same way answers as it does.
+pub fn ray_test(m: &MaterialIr, o: &MaterialOpacity) -> Option<RayTest> {
+    if o.test != AlphaTest::Cutout || o.class != OpacityClass::Cutout {
+        return None;
+    }
+    if let Some(t) = &o.texel {
+        t.threshold?;
+        return Some(RayTest { slot: t.slot, coord: t.coord, passes: std::array::from_fn(|a| t.passes(a as f32 / 255.0)) });
+    }
+    if o.base_slot == 0xFF || !matches!(o.mode, AlphaMode::Greater | AlphaMode::GEqual) {
+        return None;
+    }
+    let form = programs::describe(m, programs::Form::default()).ok()?;
+    let greater = match form.alpha_mode {
+        programs::ALPHA_GREATER => true,
+        programs::ALPHA_GEQUAL => false,
+        _ => return None,
+    };
+    let coord = m.stages.iter().take(m.pixel_stage_count as usize).find(|s| s.map == o.base_slot)?.coord;
+    if form.base_slot != o.base_slot || !plain_coordinate(m, o.base_slot, coord) {
+        return None;
+    }
+    let passes = std::array::from_fn(|a| {
+        let a = a as f32 / 255.0;
+        if greater { a > form.alpha_cutoff } else { a >= form.alpha_cutoff }
+    });
+    Some(RayTest { slot: o.base_slot, coord, passes })
+}
+
 /// The test's answer as a function of one map's texel alpha, where the program is one and its passing values are one
 /// interval reaching an end of 0..1 (a single threshold): what a micromap can be baked from. None otherwise.
 fn texel_alpha(m: &MaterialIr, program: Option<(Vec<Stage>, usize, u8, u8)>) -> Option<TexelAlpha> {
     let (stages, tested, slot, coord) = program?;
-    // The map must be read through its own plain coordinate: a generator of a mesh coordinate through the identity,
-    // with no warp moving it (anything else moves under a clip or with the view).
-    let c = m.coords.get(coord as usize)?;
-    if c.matrix != NONE || !(4..=11).contains(&c.source) || c.kind != 1 {
-        return None;
-    }
-    if m.stages.iter().take(m.pixel_stage_count as usize).any(|s| s.map == slot && s.warp.iter().any(|&w| w != 0)) {
+    if !plain_coordinate(m, slot, coord) {
         return None;
     }
     let mut t = TexelAlpha {
@@ -767,6 +813,20 @@ mod tests {
         let o = classify(&m, false, [None, None]);
         assert_eq!(o.class, OpacityClass::Cutout);
         assert!(o.c04 & C04_LIT_ALPHA != 0);
+        // The raster's answer is no function of the map alone; the ray's is, as its shader asks: the map against the
+        // cutoff, a lit leaf's the plain one's. Not where the coordinate moves, nor for a compare that keeps the lower.
+        assert!(o.texel.is_none());
+        let t = ray_test(&m, &o).expect("a lit leaf has the ray's test");
+        assert!((t.slot, t.coord) == (0, 0) && t.passes[128] && !t.passes[127]);
+        let mut greater = m.clone();
+        greater.alpha_comp0 = 4;
+        assert!(!ray_test(&greater, &classify(&greater, false, [None, None])).unwrap().passes[128], "greater than, not from");
+        let mut moved = m.clone();
+        moved.coords[0].matrix = 0;
+        assert!(ray_test(&moved, &classify(&moved, false, [None, None])).is_none(), "a coordinate a clip moves");
+        let mut below = m.clone();
+        below.alpha_comp0 = 1;
+        assert!(ray_test(&below, &classify(&below, false, [None, None])).is_none(), "a compare that keeps the lower alphas");
         assert!(o.texel.is_none());
         // The same with the channel unlit and vertex alpha that varies: C-04 vertex alpha.
         m.channels[1].enable = 0;

@@ -2,12 +2,13 @@
 //! triangle), conservative against every lookup the ray's alpha test can make.
 //!
 //!  - A micro-triangle is OPAQUE (1) only when every texel a bilinear lookup anywhere inside it can read passes the
-//!    material's test, at every level a sampler of the texture can reach; TRANSPARENT (0) only when every one fails;
+//!    material's test, at the level the ray's test reads (the first); TRANSPARENT (0) only when every one fails;
 //!    else UNKNOWN-OPAQUE (3), and the ray asks the material as before.
-//!  - Every texture of the model counts for every slot (a texture-pattern clip swaps a slot's texture for another of
-//!    the model's own): a state holds for all of them or it is unknown.
-//!  - Only a cutout whose test is a function of one map's texel alpha alone gets a micromap (opacity_symbolic
-//!    TexelAlpha with a threshold): a varying, lit (C-15) or register-animated alpha has none, which is all-unknown.
+//!  - Every texture the slot can show counts: the material's own, and each one a texture-pattern clip of the model's
+//!    archive swaps it for (ArchiveSwaps); every texture of the model where the cook has no archive to ask. A state
+//!    holds for all of them or it is unknown.
+//!  - The test is the ray's (opacity_symbolic::ray_test), so a decided state is the answer the ray would have found. A
+//!    cutout whose coordinate moves, or whose test keeps no plain end of the alphas, has none, which is all-unknown.
 //!    Only meshes of one draw matrix (static structures) take one (rt_geometry.h give_micromap).
 //!  - The bytes are the runtime's own (rt_backend.h MicromapInput, the layout rt_omm.hlsl writes): from 0 each
 //!    triangle's 64 bytes of states, two bits a micro-triangle by the bird-curve index (VK_EXT_opacity_micromap
@@ -18,7 +19,7 @@
 use super::card_trim::convex_hull;
 use super::model_ir::*;
 use super::model_write::MeshStreams;
-use super::opacity_symbolic::{AlphaTest, MaterialOpacity, OpacityClass};
+use super::opacity_symbolic::{self, MaterialOpacity};
 use super::texture;
 
 pub const LEVEL: u32 = 4;
@@ -93,7 +94,10 @@ pub fn micro_corners(m: u32) -> [[f64; 2]; 3] {
     }
 }
 
-/// One texture's alphas at every level a sampler can reach, and its wrap modes.
+/// One texture's alphas at the level the ray's test reads, the first (rt_common.hlsli cutout_there, SampleLevel 0; the
+/// GPU's own baker, rt_omm.hlsl, reads the same), and its wrap modes. Every level down to the last was asked before: the
+/// last is one texel, the map's mean, so no hole of a leaf was ever transparent throughout and few micro-triangles of a
+/// small-mapped one opaque (Gusty Garden's hits took the map 265 times for each answered by a state; E2E P1-4).
 #[derive(Clone)]
 pub struct AlphaLevels {
     pub levels: Vec<(u32, u32, Vec<u8>)>,
@@ -102,16 +106,11 @@ pub struct AlphaLevels {
 }
 
 pub fn alpha_levels(t: &TextureIr, record: &[u8]) -> Option<AlphaLevels> {
-    let levels = texture::record_levels(record)?;
-    let count = levels.len();
-    let range = if matches!(t.min_filter, 0 | 1) || count == 0 {
-        0..count.min(1)
-    } else {
-        let lo = (t.min_lod.max(0.0).floor() as usize).min(count - 1);
-        let hi = if t.max_lod > 0.0 { (t.max_lod.ceil() as usize + 1).min(count) } else { count };
-        lo..hi.max(lo + 1)
-    };
-    Some(AlphaLevels { levels: levels[range].iter().map(|(w, h, t)| (*w, *h, t.iter().map(|c| c[3]).collect())).collect(), wrap_s: t.wrap_s, wrap_t: t.wrap_t })
+    Some(first_level(&texture::record_levels(record)?, t.wrap_s, t.wrap_t))
+}
+
+fn first_level(levels: &[(u32, u32, Vec<[u8; 4]>)], wrap_s: u8, wrap_t: u8) -> AlphaLevels {
+    AlphaLevels { levels: levels.iter().take(1).map(|(w, h, t)| (*w, *h, t.iter().map(|c| c[3]).collect())).collect(), wrap_s, wrap_t }
 }
 
 fn wrap(i: i64, n: u32, mode: u8) -> usize {
@@ -126,8 +125,8 @@ fn wrap(i: i64, n: u32, mode: u8) -> usize {
     }) as usize
 }
 
-/// A micro-triangle's state over UV triangle `uv`: every texel a bilinear lookup inside its bounds can read, at every
-/// level of every texture.
+/// A micro-triangle's state over UV triangle `uv`: every texel a bilinear lookup inside its bounds can read, of
+/// every texture.
 pub fn micro_state(uv: [[f64; 2]; 3], textures: &[AlphaLevels], passes: &[bool; 256]) -> u8 {
     let (mut all_pass, mut all_fail) = (true, true);
     let lo = [uv[0][0].min(uv[1][0]).min(uv[2][0]), uv[0][1].min(uv[1][1]).min(uv[2][1])];
@@ -216,17 +215,67 @@ pub fn state_of(map: &Micromap, t: u32, index: u32) -> u8 {
     (map.bytes[at] >> ((index % 4) * 2)) & 3
 }
 
-/// The material's test as a table over 8-bit texel alpha, for a cutout decidable by one map's alpha; None otherwise.
-pub fn pass_table(o: &MaterialOpacity) -> Option<[bool; 256]> {
-    let t = o.texel.as_ref()?;
-    if o.test != AlphaTest::Cutout || o.class != OpacityClass::Cutout || t.threshold.is_none() {
-        return None;
+/// The textures an archive's texture-pattern clips (BTP) swap into a material's slots: by the material's name as a clip
+/// is bound to a model's (lower case), the model's textures its tracks name.
+pub type Swaps = std::collections::HashMap<Vec<u8>, std::collections::BTreeSet<u32>>;
+
+thread_local! {
+    static ARCHIVE_SWAPS: std::cell::RefCell<Option<std::rc::Rc<Swaps>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While it lives, the archive whose members this thread cooks: what its clips swap. The game binds a model's clips from
+/// its own archive, or a character's from one that holds its clips alone (shown_maps; leaves_and_cutouts_disc.rs checks
+/// the disc for a swap the states miss). A clip that cannot be read leaves nothing known, and every texture of a model
+/// counts, as outside any archive.
+pub struct ArchiveSwaps(Option<std::rc::Rc<Swaps>>);
+
+impl ArchiveSwaps {
+    pub fn set(members: &[super::archive::Member]) -> ArchiveSwaps {
+        // An archive inside another: the outer's clips stand too.
+        let outer = ARCHIVE_SWAPS.with(|s| s.borrow().clone());
+        ArchiveSwaps::known(swaps_of(members, outer.as_deref()))
     }
-    let mut passes = [false; 256];
-    for (a, p) in passes.iter_mut().enumerate() {
-        *p = t.passes(a as f32 / 255.0);
+
+    /// The swaps themselves (None: not known).
+    pub fn known(swaps: Option<Swaps>) -> ArchiveSwaps {
+        ArchiveSwaps(ARCHIVE_SWAPS.with(|s| std::mem::replace(&mut *s.borrow_mut(), swaps.map(std::rc::Rc::new))))
     }
-    Some(passes)
+}
+
+impl Drop for ArchiveSwaps {
+    fn drop(&mut self) {
+        ARCHIVE_SWAPS.with(|s| *s.borrow_mut() = self.0.take());
+    }
+}
+
+pub fn swaps_of(members: &[super::archive::Member], outer: Option<&Swaps>) -> Option<Swaps> {
+    let mut swaps = outer.cloned().unwrap_or_default();
+    for member in members.iter().filter(|m| m.path.to_ascii_lowercase().ends_with(".btp")) {
+        let expanded = if super::archive::is_compressed(&member.bytes) { Some(super::archive::expand(&member.bytes).ok()?) } else { None };
+        let clip = super::clip::read(expanded.as_ref().unwrap_or(&member.bytes)).ok()?;
+        for target in &clip.targets {
+            swaps.entry(target.name.to_ascii_lowercase()).or_default().extend(clip.indices.iter().copied());
+        }
+    }
+    Some(swaps)
+}
+
+/// The textures slot `slot` of material `m` can show, of the model's `textures` (`materials` its materials): its own, those
+/// its archive's clips swap in, and those no material of the model names and no clip of the archive swaps in. A model
+/// carries such a map for a swap from elsewhere (the player's blinks: MarioAnime.arc's clips and the game's code), and which
+/// slot takes it is not known here. All of them where no archive is being cooked. None (empty) where the slot
+/// names no texture of the model.
+pub fn shown_maps(m: &MaterialIr, slot: u8, materials: &[MaterialIr], textures: &[AlphaLevels]) -> Vec<AlphaLevels> {
+    let Some(own) = m.textures.get(slot as usize).and_then(|t| textures.get(*t as usize)) else { return Vec::new() };
+    ARCHIVE_SWAPS.with(|s| match &*s.borrow() {
+        None => textures.to_vec(),
+        Some(swaps) => {
+            let named: std::collections::BTreeSet<u32> = materials.iter().flat_map(|m| &m.textures).chain(swaps.values().flatten()).copied().collect();
+            let swapped = swaps.get(&m.name.as_bytes().to_ascii_lowercase()).into_iter().flatten().copied();
+            let others = swapped.chain((0..textures.len() as u32).filter(|t| !named.contains(t)));
+            std::iter::once(own).chain(others.filter_map(|t| textures.get(t as usize))).cloned().collect()
+        }
+    })
 }
 
 /// Every texture of the model as micromaps read it; None when one cannot be read (then none is baked).
@@ -334,14 +383,17 @@ pub fn rtom_section(ir: &ModelIr, meshes: &[MeshStreams], opacity: &[Option<Mate
     let mut textures: Option<Option<Vec<AlphaLevels>>> = None;
     for (shape, m) in ir.shapes.iter().zip(meshes) {
         let mut forms: [Option<Micromap>; 2] = [None, None];
-        let wanted = opacity.get(shape.material as usize).and_then(Option::as_ref).and_then(|o| pass_table(o).map(|p| (p, o.texel.as_ref().unwrap().coord as usize)));
-        if let Some((passes, coord)) = wanted {
+        let material = ir.materials.get(shape.material as usize); // none for a shape of no material
+        let cutout = material.zip(opacity.get(shape.material as usize).and_then(Option::as_ref));
+        if let Some((material, test)) = cutout.and_then(|(m, o)| Some((m, opacity_symbolic::ray_test(m, o)?))) {
+            let coord = test.coord as usize;
             if m.single_matrix != NONE && m.has_coord(coord) {
                 let tex = textures.get_or_insert_with(|| model_textures(ir, records));
-                if let Some(tex) = tex.as_ref().filter(|t| !t.is_empty()) {
-                    forms[0] = Some(bake_mesh(m, &m.indices, coord, tex, &passes));
+                let shown = tex.as_ref().map(|t| shown_maps(material, test.slot, &ir.materials, t)).unwrap_or_default();
+                if !shown.is_empty() {
+                    forms[0] = Some(bake_mesh(m, &m.indices, coord, &shown, &test.passes));
                     if !m.refined_indices.is_empty() {
-                        forms[1] = Some(bake_mesh(m, &m.refined_indices, coord, tex, &passes));
+                        forms[1] = Some(bake_mesh(m, &m.refined_indices, coord, &shown, &test.passes));
                     }
                 }
             }
@@ -430,6 +482,60 @@ mod tests {
         }
         m.indices = vec![0, 1, 2, 0, 2, 3];
         m
+    }
+
+    /// A slot counts its own map and those its archive's clips swap in; every map of the model where no archive is known.
+    #[test]
+    fn a_slot_counts_the_maps_it_can_show() {
+        let map = |a: u8| AlphaLevels { levels: vec![(1, 1, vec![a])], wrap_s: 1, wrap_t: 1 };
+        let maps = [map(10), map(20), map(30), map(40)];
+        let mut leaf = super::super::model_ir::plain_material("Leaf_v", [255; 4], Some(1), false, Some(128), true);
+        leaf.textures = vec![1];
+        let mut bark = super::super::model_ir::plain_material("Bark_v", [255; 4], Some(1), false, None, true);
+        bark.textures = vec![0, 2];
+        let plain = bark.clone();
+        let of = |m: &MaterialIr, others: &[MaterialIr]| shown_maps(m, 0, others, &maps).iter().map(|t| t.levels[0].2[0]).collect::<Vec<u8>>();
+        let seen = |m: &MaterialIr| of(m, &[m.clone(), plain.clone()]);
+        assert_eq!(seen(&leaf), [10, 20, 30, 40], "no archive: all of them");
+        {
+            let _archive = ArchiveSwaps::known(Some(Swaps::from([(b"leaf_v".to_vec(), [3u32].into())])));
+            assert_eq!(seen(&leaf), [20, 40], "its own and the one swapped in");
+            leaf.name = "Ground_v".into();
+            assert_eq!(seen(&leaf), [20], "a material no clip names: its own");
+            {
+                let _still = ArchiveSwaps::known(Some(Swaps::default()));
+                assert_eq!(seen(&leaf), [20, 40], "a map nothing here names is another archive's clip's to swap in");
+                bark.textures = vec![0, 2, 3];
+                assert_eq!(of(&leaf, &[leaf.clone(), bark.clone()]), [20], "one a material names is that material's");
+            }
+            {
+                let _unread = ArchiveSwaps::known(None);
+                assert_eq!(seen(&leaf), [10, 20, 30, 40], "a clip that cannot be read: all of them");
+            }
+            assert_eq!(seen(&leaf), [20], "and the archive's again after it");
+            leaf.textures = vec![NONE];
+            assert!(seen(&leaf).is_empty(), "a slot with no map has no states");
+        }
+        assert_eq!(ARCHIVE_SWAPS.with(|s| s.borrow().is_none()), true);
+    }
+
+    /// The ray's test reads the first level: a hole there is transparent though the last level, the map's mean, passes,
+    /// and a leaf opaque there though it fails.
+    #[test]
+    fn the_states_are_the_first_levels() {
+        let (w, h) = (64u32, 64u32);
+        let first: Vec<[u8; 4]> = (0..w * h).map(|i| [0, 0, 0, if i % w < w / 2 { 255 } else { 0 }]).collect();
+        let passes = std::array::from_fn(|a| a >= 128);
+        let hole = [[0.6, 0.1], [0.9, 0.1], [0.6, 0.9]];
+        let leaf = [[0.1, 0.1], [0.4, 0.1], [0.1, 0.9]];
+        for mean in [255u8, 0] {
+            let tex = vec![first_level(&[(w, h, first.clone()), (1, 1, vec![[0, 0, 0, mean]])], 1, 1)];
+            assert!(bake_triangle(hole, &tex, &passes).iter().all(|b| *b == 0), "the hole, the last level {mean}");
+            assert!(bake_triangle(leaf, &tex, &passes).iter().all(|b| *b == 0x55), "the leaf, the last level {mean}");
+        }
+        // Planted: with the last level counted, no hole is decided.
+        let all = AlphaLevels { levels: vec![(w, h, first.iter().map(|c| c[3]).collect()), (1, 1, vec![255])], wrap_s: 1, wrap_t: 1 };
+        assert!(bake_triangle(hole, &[all], &passes).iter().all(|b| *b == 0xFF));
     }
 
     #[test]

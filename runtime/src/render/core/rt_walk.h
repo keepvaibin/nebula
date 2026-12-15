@@ -475,8 +475,9 @@ bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index,
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
-inline constexpr std::size_t kRtItemWords = 28u;
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29-31 spare: a
+// row of whole 16-byte steps).
+inline constexpr std::size_t kRtItemWords = 32u;
 
 // Fur (FurCtrl::drawFur): a fur's shells are drawn as its model's object (the item's slot), each layer a part past the
 // model's own meshes' numbers, kRtFurPartFirst + shape x kRtFurPartStep + layer; the model's own draw of that shape is
@@ -1267,7 +1268,8 @@ public:
     std::vector<ModelResource> model_resource;
     std::uint32_t frame_own_light[3]{};  // lit draws with their own light (item word 22), of those a brighter ambient; lit with one
     float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
-    std::uint32_t frame_own_named = 0u;  // draws whose ambient the game names (the list's pair), not their material's
+    std::uint32_t frame_own_named = 0u;
+    std::uint32_t frame_cutout_states = 0u;  // cutout items that carry the cook's states (item word 28)  // draws whose ambient the game names (the list's pair), not their material's
     bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
     // This frame's clip areas (Matter Splatter's paint, FallOutFieldDraw): the game fills over the clipped map parts
     // where its volumes say; 16 words a volume (rows from the eye's space to the unit shape's, then the shape).

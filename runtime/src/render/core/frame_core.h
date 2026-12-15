@@ -130,6 +130,11 @@ struct GpuMesh {
     // Its material's colour program (RTMT, rt_measure.rs program), placed after the gains: the stages a ray's hit runs
     // for the colour the game draws (rt_common.hlsli rt_program_colour). 0 where it has none.
     gpu::Address program = 0u;
+    // The cook's cutout states (its model's RTOM, omm_bake.rs), placed after the programs where a tracer can run: the
+    // first byte of the plain triangles' states, then of the refined triangles', 64 bytes a triangle (level 4, two bits a
+    // micro-triangle); 0 where the form has none. A ray on a back end whose structures take no micromap (Metal, Shader
+    // Model 6.6) reads them before the alpha map (rt_common.hlsli cutout_there): E2E P1-4.
+    gpu::Address cutout_states = 0u, refined_cutout_states = 0u;
     std::uint32_t vertex_count = 0u, refined_vertex_count = 0u;
     std::uint32_t index_count = 0u, refined_index_count = 0u;
     float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on

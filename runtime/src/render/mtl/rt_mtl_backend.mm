@@ -780,7 +780,9 @@ bool Backend::poll() noexcept { return started(); }  // (its start makes every p
 bool Backend::clear_ready() noexcept { return started(); }  // (the clear layer's passes with the rest)
 void Backend::wait() noexcept {}
 // Its start makes every pass at once and refuses to start without all of them: none is missing once started; without
-// a start every pass of the table is (the probe is shaders_load's; Metal builds no opacity micromaps).
+// a start every pass of the table is (the probe is shaders_load's; Metal builds no opacity micromaps: Metal has none.
+// A cutout's rays read the cook's micromap states from the mesh's own memory instead, before its alpha map, and skip
+// the map wherever the cook decided the micro-triangle: rt_common.hlsli cutout_state, E2E P1-4).
 std::uint32_t Backend::make_every_pass() {
     std::uint32_t missing = 0u;
     for (unsigned index = 0; index < kShaderCount; ++index) {

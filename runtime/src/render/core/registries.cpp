@@ -674,8 +674,8 @@ std::size_t rt_programs_offset(const void* file, const NebulaModelView& view) {
     return (before + 15u) & ~std::size_t{15u};
 }
 
-// A model's placed bytes: its geometry, its gains and its colour programs where it has them.
-std::size_t model_bytes(const void* file, const NebulaModelView& view) {
+// The end of a model's geometry, gains and colour programs in its placed bytes.
+std::size_t rt_programs_end(const void* file, const NebulaModelView& view) {
     const RtGains gains = rt_gains_of(file, view);
     const RtPrograms programs = rt_programs_of(file, view);
     if (programs.size != 0u) {
@@ -684,7 +684,47 @@ std::size_t model_bytes(const void* file, const NebulaModelView& view) {
     return gains.word_count != 0u ? rt_gains_offset(view) + std::size_t{gains.word_count} * 4u : std::size_t{view.geometry_size};
 }
 
-// The gains and the colour programs into the placed bytes (`cpu`: their first byte).
+// The cook's cutout states (the model's RTOM section, whole: each micromap's offset in it is the record's) where a
+// tracer can run; none in a build without one, or where the section does not hold together (cooked_micromaps_of says so).
+NebulaModelMicromaps rt_states_of(const void* file, const NebulaModelView& view) {
+    NebulaModelMicromaps maps{};
+    if constexpr (rt::kRtCompiledIn) {
+        const auto& header = *static_cast<const NebulaModelHeader*>(file);
+        if (nebula_model_micromaps(&header, header.size, view.mesh_count, &maps) != NEBULA_MODEL_RTOM_FINE) {
+            maps = NebulaModelMicromaps{};
+        }
+    }
+    return maps;
+}
+
+// Where the states lie in a model's placed bytes: after its programs (or gains, or geometry), on 16 bytes.
+std::size_t rt_states_offset(const void* file, const NebulaModelView& view) {
+    return (rt_programs_end(file, view) + 15u) & ~std::size_t{15u};
+}
+
+// A model's placed bytes: its geometry, its gains, its colour programs and its cutout states where it has them.
+std::size_t model_bytes(const void* file, const NebulaModelView& view) {
+    const NebulaModelMicromaps states = rt_states_of(file, view);
+    return states.size != 0u ? rt_states_offset(file, view) + states.size : rt_programs_end(file, view);
+}
+
+// Mesh `m`'s cutout states for its form of `triangles` triangles (`refined`: its curved form): the byte of the first
+// in the section, or none. The record of the form asked first, then the other form's where it is the one of that count
+// (rt_omm_upload.h choose_cooked_micromap's rule: a mesh whose curved form adds no triangles).
+bool rt_states_at(const NebulaModelMicromaps& states, std::uint32_t m, bool refined, std::uint32_t triangles, std::uint32_t& at) {
+    NebulaModelMicromap micromap{};
+    if (states.size == 0u || triangles == 0u) {
+        return false;
+    }
+    if (nebula_model_micromap(&states, m, refined ? 1 : 0, triangles, &micromap) != NEBULA_MODEL_RTOM_FINE &&
+        nebula_model_micromap(&states, m, refined ? 0 : 1, triangles, &micromap) != NEBULA_MODEL_RTOM_FINE) {
+        return false;
+    }
+    at = micromap.at;
+    return true;
+}
+
+// The gains, the colour programs and the cutout states into the placed bytes (`cpu`: their first byte).
 void fill_gains(std::byte* cpu, const void* file, const NebulaModelView& view) noexcept {
     const RtGains gains = rt_gains_of(file, view);
     if (gains.word_count != 0u && cpu != nullptr) {
@@ -693,6 +733,10 @@ void fill_gains(std::byte* cpu, const void* file, const NebulaModelView& view) n
     const RtPrograms programs = rt_programs_of(file, view);
     if (programs.size != 0u && cpu != nullptr) {
         std::memcpy(cpu + rt_programs_offset(file, view), at<std::byte>(file, programs.from), programs.size);
+    }
+    const NebulaModelMicromaps states = rt_states_of(file, view);
+    if (states.size != 0u && cpu != nullptr) {
+        std::memcpy(cpu + rt_states_offset(file, view), states.bytes, states.size);
     }
 }
 
@@ -840,6 +884,7 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
     };
     const RtGains gains = rt_gains_of(live.file, view);
     const RtPrograms programs = rt_programs_of(live.file, view);
+    const NebulaModelMicromaps states = rt_states_of(live.file, view);
     // Only a build that can hold a tracer keeps the micromaps (Direct3D 11 and Android never read them).
     const CookedMicromapsOfModel micromaps = rt::kRtCompiledIn ? cooked_micromaps_of(live.file, view) : CookedMicromapsOfModel{};
     // The skinned meshes' pose inputs (SKN4, TANG, BNRM and the model's bind tables) for the tracer's pose pass.
@@ -883,6 +928,15 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
         if (programs.size != 0u && placed.gpu != 0u && gpu_mesh.look.program_at >= programs.from &&
             gpu_mesh.look.program_at < std::uint64_t{programs.from} + programs.size) {
             gpu_mesh.program = placed.gpu + rt_programs_offset(live.file, view) + (gpu_mesh.look.program_at - programs.from);
+        }
+        if (states.size != 0u && placed.gpu != 0u) {
+            std::uint32_t at_plain = 0u, at_refined = 0u;
+            if (rt_states_at(states, m, false, mesh.index_count / 3u, at_plain)) {
+                gpu_mesh.cutout_states = placed.gpu + rt_states_offset(live.file, view) + at_plain;
+            }
+            if (mesh.refined_index_count != 0u && rt_states_at(states, m, true, mesh.refined_index_count / 3u, at_refined)) {
+                gpu_mesh.refined_cutout_states = placed.gpu + rt_states_offset(live.file, view) + at_refined;
+            }
         }
         gpu_mesh.arena = placed.arena;
         gpu_mesh.model = id;

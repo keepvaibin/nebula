@@ -90,13 +90,15 @@ fn every_disc_model_cooks_alike_twice_with_thin_from_geometry_trimmed_cards_and_
         trim.check_failures += t.check_failures;
         trim.clumps += t.clumps;
         trim.bent_vertices += t.bent_vertices;
+        let _swaps = omm_bake::ArchiveSwaps::known(disc.swaps.get(&m.arc).cloned().flatten());
         let _ = omm_bake::rtom_section(&ir, &flat, &opacity, &records, &mut omm);
         // Parity: every 8th triangle of each micromapped mesh (both forms), 4 samples a micro-triangle side.
         if let Some(textures) = omm_bake::model_textures(&ir, &records) {
             for (shape, mesh) in ir.shapes.iter().zip(&flat) {
                 let Some(o) = opacity.get(shape.material as usize).and_then(Option::as_ref) else { continue };
-                let Some(passes) = omm_bake::pass_table(o) else { continue };
-                let coord = o.texel.as_ref().unwrap().coord as usize;
+                let material = &ir.materials[shape.material as usize];
+                let Some(test) = opacity_symbolic::ray_test(material, o) else { continue };
+                let (coord, passes, textures) = (test.coord as usize, test.passes, omm_bake::shown_maps(material, test.slot, &ir.materials, &textures));
                 if mesh.single_matrix == model_ir::NONE || !mesh.has_coord(coord) || textures.is_empty() {
                     continue;
                 }
