@@ -247,17 +247,10 @@ if ($rowsModule) {
     Copy-Item -LiteralPath $placementFacts -Destination $assetLuma
 }
 
-# The fonts that draw the game's text in its 14 languages (GameFiles.textFonts unpacks them), made on this machine from the
-# table of texts, with their own license beside the others below.
+# A work folder of an older build may still hold the fonts Nebula once made for its text: the game's text is drawn by the
+# disc's fonts alone, so none go into the app.
 $assetFonts = Join-Path $Work "assets/fonts"
-New-Item -ItemType Directory -Force $assetFonts | Out-Null
-# Through Invoke-Logged as every cargo step: cargo writes its progress to stderr, which under "Stop" ends the build at
-# its first "Compiling" line whenever a crate is built again.
-Invoke-Logged (Join-Path $Work "text-fonts.log") {
-    cargo run --release --locked --manifest-path "$root/Cargo.toml" -p nebula-import --bin nebula-import -- text-fonts `
-        "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" --output "$assetFonts/nebula-fonts.pak"
-}
-if (-not (Test-Path -LiteralPath "$assetFonts/nebula-fonts.pak")) { throw "The fonts of the game's text could not be made" }
+if (Test-Path -LiteralPath $assetFonts) { Remove-Item -Recurse -Force -LiteralPath $assetFonts }
 
 # The mods that come with the game (GameFiles.shippedMods unpacks them, the game installs them).
 $assetMods = Join-Path $Work "assets/mods"
@@ -290,7 +283,6 @@ $texts = [ordered]@{
     "volk.txt" = @("$Deps/volk-vulkan-sdk-1.4.350.1/LICENSE.md")
     "VulkanMemoryAllocator.txt" = @("$Deps/VulkanMemoryAllocator-v3.4.0/LICENSE.txt")
     "libadrenotools.txt" = @("$Deps/libadrenotools-8fae8ce/LICENSE", "$Deps/libadrenotools-8fae8ce/lib/linkernsbypass/LICENSE")
-    "NebulaText-OFL.txt" = @("$root/assets/fonts/nebula-text/OFL.txt")
     "rust-dependencies-android.txt" = @("$root/docs/licenses/rust-dependencies-android.txt")
     "libarchive.txt" = @("$root/third_party/archive/libarchive/COPYING")
     "xz.txt" = @("$root/third_party/archive/xz/COPYING.0BSD")

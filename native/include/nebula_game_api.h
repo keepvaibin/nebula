@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 181u
+#define NEBULA_GAME_API_VERSION 182u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1322,18 +1322,7 @@ typedef struct NebulaHostServices {
        "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
        action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
-    /* The fonts made from outlines that draw the game's text in the session's language (text_column), each a cooked file
-       mapped read-only for the process's life: `part` NEBULA_TEXT_FONT_*. *size gets its bytes. Null, and 0, when the
-       program has none: the game's own fonts then draw everything. Any thread. */
-    const void* (*text_font)(void* user, uint32_t part, uint64_t* size);
 } NebulaHostServices;
-
-/* text_font's parts. */
-enum {
-    NEBULA_TEXT_FONT_SET = 0,     /* the language's characters (NFNT version 4) */
-    NEBULA_TEXT_FONT_WIDE = 1,    /* its region's others (NFNT version 4) */
-    NEBULA_TEXT_FONT_KERNING = 2, /* the first file's pairs (NTBL left, right, x in its own pixels) */
-};
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */
 enum {

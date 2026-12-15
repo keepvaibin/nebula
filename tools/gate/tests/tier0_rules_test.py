@@ -112,19 +112,30 @@ with tempfile.TemporaryDirectory() as tmp:
     check(any("empty OWED_DOC" in line for line in rules.validator_doc(tree, quiet)), "an owed document that was mended is said")
 rules.OWED, rules.OWED_DOC = OWED, OWED_DOC
 
-# The fonts of the menu's languages: the tree's own check is run and what it names is said; one without the other is refused.
+# The disc's fonts draw every text: the tree's own check of the texts against the disc font's measures is run and what it
+# names is said; one without the other is refused; a font of Nebula's own, planted where a package or the program would
+# take it, is refused wherever it is.
 with tempfile.TemporaryDirectory() as tmp:
     tree = pathlib.Path(tmp)
     said = []
-    check(not rules.text_fonts(tree, said.append) and any("owed" in line for line in said), "a tree without the fonts says they are owed: %s" % said)
-    write(tree, rules.TEXT_FONTS_TOOL, "import sys\nprint('KR lacks U+AE30')\nsys.exit(1)\n")
-    check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "a check without the fonts is refused")
-    write(tree, rules.TEXT_FONTS + "/OFL.txt", "OFL")
-    check(any("KR lacks U+AE30" in line for line in rules.text_fonts(tree, quiet)), "a font that lacks a character is refused, and named")
+    check(not rules.text_fonts(tree, said.append) and any("owed" in line for line in said), "a tree without the measures says they are owed: %s" % said)
+    write(tree, rules.TEXT_FONTS_TOOL, "import sys\nprint('S.PERMISSIONS JpJapanese: U+6A29')\nsys.exit(1)\n")
+    check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "a check without the measures is refused")
+    write(tree, rules.TEXT_METRICS, "{}")
+    check(any("U+6A29" in line for line in rules.text_fonts(tree, quiet)), "a text with a character the disc's font lacks is refused, and named")
     write(tree, rules.TEXT_FONTS_TOOL, "raise SystemExit('--check' not in __import__('sys').argv)\n")
-    check(not rules.text_fonts(tree, quiet), "fonts that hold every character pass: %s" % rules.text_fonts(tree, quiet))
+    check(not rules.text_fonts(tree, quiet), "texts the disc's font draws pass: %s" % rules.text_fonts(tree, quiet))
+    for name, text in (("installer/package-linux.sh", 'cp fonts.bin "$files/fonts/nebula-fonts.pak"\n'),
+                       ("native/host/host_main.cpp", '} else if (key == "--text-fonts") {\n'),
+                       ("native/include/nebula_game_api.h", "    const void* (*text_font)(void* user, uint32_t part, uint64_t* size);\n"),
+                       ("assets/fonts/nebula-text/NebulaText-JP.ttf", "font"),
+                       ("platform/android/assets/fonts.pak", "pak")):
+        write(tree, name, text)
+        check(any(name in line for line in rules.text_fonts(tree, quiet)), "a font of Nebula's own is refused: %s" % name)
+        (tree / name).unlink()
+    check(not rules.text_fonts(tree, quiet), "and the tree passes again once it is gone")
     (tree / rules.TEXT_FONTS_TOOL).unlink()
-    check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "fonts without their check are refused")
+    check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "measures without their check are refused")
 
 # The menu's texts in their places: the same.
 with tempfile.TemporaryDirectory() as tmp:

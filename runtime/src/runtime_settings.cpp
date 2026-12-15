@@ -443,11 +443,25 @@ std::string_view host_text_column(std::string_view language, std::string_view re
     return {};
 }
 
+bool text_language_drawn(const TextLanguage& language) {
+    // The scripts every release's message font lacks: drawn only by the font of data that has the language.
+    const bool own_script = same_name(language.game, "Korean") || same_name(language.game, "SimpChinese") ||
+                            same_name(language.game, "TradChinese");
+    if (!own_script) return true;
+    const bool chinese = same_name(language.game, "SimpChinese") || same_name(language.game, "TradChinese");
+    return game_language_available(language.game) || (chinese && game_language_available("Chinese"));
+}
+
 std::string_view text_column(std::string_view language) {
     const SystemLanguage system = read_locale(system_locale());
+    const auto drawn = [](std::string_view column) {
+        return !column.empty() && std::any_of(std::begin(kTextLanguages), std::end(kTextLanguages), [column](const TextLanguage& own) {
+                   return own.column == column && text_language_drawn(own);
+               });
+    };
     std::string_view column = host_text_column(language, system.region);
-    if (column.empty()) column = host_text_column(system.language, system.region);
-    return column.empty() ? std::string_view("UsEnglish") : column;
+    if (!drawn(column)) column = host_text_column(system.language, system.region);
+    return drawn(column) ? column : std::string_view("UsEnglish");
 }
 
 std::string text_column_for_boot() {

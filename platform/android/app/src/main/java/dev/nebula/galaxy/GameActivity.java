@@ -175,11 +175,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             args.add("--luma-facts");
             args.add(facts.getPath());
         }
-        final File fonts = GameFiles.textFonts(this);
-        if (fonts != null) {
-            args.add("--text-fonts");
-            args.add(fonts.getPath());
-        }
         addDriver(args);
         return args.toArray(new String[0]);
     }

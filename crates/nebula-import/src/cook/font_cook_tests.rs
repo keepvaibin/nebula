@@ -164,13 +164,6 @@ fn table(json: Value) -> Vec<u8> {
     crate::cook::table::TableIr::from_json(json.to_string().as_bytes()).unwrap().to_ntbl()
 }
 
-/// A font that draws each of the codes (ascending) with the same plain letter.
-pub(crate) fn plain_glyph_font(codes: &[u32]) -> Vec<u8> {
-    let glyph = || TestGlyph { advance: 600, contours: vec![vec![(100, 0), (100, 700), (500, 700), (500, 0)]] };
-    let map: Vec<(u32, u16)> = codes.iter().enumerate().map(|(i, &code)| (code, i as u16 + 1)).collect();
-    test_font(&(0..=codes.len()).map(|_| glyph()).collect::<Vec<_>>(), &map, &[])
-}
-
 #[test]
 fn a_fonts_glyphs_become_the_games_font_form() {
     let (files, facts) = cook_with(r#"{"file":"Title.ttf","size":40}"#, plain_font()).unwrap();

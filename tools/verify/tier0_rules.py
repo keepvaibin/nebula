@@ -13,8 +13,9 @@ Each rule prints its findings as `rule: file:line: what`; exit 1 when there is o
                   project. Every font file and font pak in the tree has its own section and its license beside it.
   validator-doc   The document of the validator's rules says each rule and reason as the validator does, and the kept report's
                   form is the one its description names (tools/verify/validator_doc.py; with --write it mends the document).
-  text-fonts      Every character of the text table's 14 languages has a glyph in the font that draws its language
-                  (tools/nebula_text_fonts.py --check, which needs Python alone).
+  text-fonts      Nebula ships no font of its own (no font pak, no --text-fonts, no font folder): the disc's fonts draw every
+                  text. Every character of the texts the game draws, in the 11 languages every release's message font
+                  draws, is in that font (tools/disc_font_metrics.py --check, from its measures kept in the tree).
   text-fit        Every text of the settings menu fits the place it is drawn in, in all 14 languages, at the usual window and at
                   its narrowest (tools/settings_fit.py).
 """
@@ -202,26 +203,41 @@ def validator_doc(tree, say=print):
 
 # ---- text-fonts ----
 
-TEXT_FONTS = "assets/fonts/nebula-text"
-TEXT_FONTS_TOOL = "tools/nebula_text_fonts.py"
+TEXT_METRICS = "tools/disc_font_metrics.json"
+TEXT_FONTS_TOOL = "tools/disc_font_metrics.py"
+# Nebula ships no font of its own: the disc's fonts draw the game's text and Nebula's. These name the pak of fonts it once
+# made, the argument that handed it over, their source folder and the host's service that read it.
+SHIPPED_FONT = re.compile(r"nebula-fonts\.pak|--text-fonts|assets/fonts/nebula-text|\btext_font\b|NEBULA_TEXT_FONT_")
+SHIPPED_PLACES = REMOVED_PLACES + ("installer", "cmake", "assets")
 
 
 def text_fonts(tree, say=print):
     tree = pathlib.Path(tree)
-    fonts, tool = (tree / TEXT_FONTS).is_dir(), (tree / TEXT_FONTS_TOOL).is_file()
-    if not fonts and not tool:
-        say("owed: %s and %s: the fonts of the 14 languages are not in this tree yet" % (TEXT_FONTS, TEXT_FONTS_TOOL))
-        return []
-    if not (fonts and tool):
-        return ["text-fonts: %s: not there, though %s is" % ((TEXT_FONTS, TEXT_FONTS_TOOL) if tool else (TEXT_FONTS_TOOL, TEXT_FONTS))]
+    found = []
+    for name in tracked(tree, SHIPPED_PLACES):
+        if name in ALLOWED_FILES or name.startswith("third_party/"):
+            continue
+        if name.startswith("assets/fonts/nebula-text/") or name.endswith("fonts.pak"):
+            found.append("text-fonts: %s: a font of Nebula's own; the disc's fonts draw every text" % name)
+            continue
+        if pathlib.PurePosixPath(name).suffix not in TEXT:
+            continue
+        text = (tree / name).read_text(encoding="utf-8", errors="replace")
+        for number, line in enumerate(text.splitlines(), 1):
+            if SHIPPED_FONT.search(line):
+                found.append("text-fonts: %s:%d: a font of Nebula's own; the disc's fonts draw every text: %s" % (name, number, line.strip()[:80]))
+    metrics, tool = (tree / TEXT_METRICS).is_file(), (tree / TEXT_FONTS_TOOL).is_file()
+    if not metrics and not tool:
+        say("owed: %s and %s: the disc font's measures are not in this tree yet" % (TEXT_METRICS, TEXT_FONTS_TOOL))
+        return found
+    if not (metrics and tool):
+        return found + ["text-fonts: %s: not there, though %s is" % ((TEXT_METRICS, TEXT_FONTS_TOOL) if tool else (TEXT_FONTS_TOOL, TEXT_METRICS))]
     r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree / TEXT_FONTS_TOOL), "--check"], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=120)
     if r.returncode == 0:
-        return []
+        return found
     lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
-    return ["text-fonts: %s: %s" % (TEXT_FONTS, line) for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
-
-
+    return found + ["text-fonts: %s: %s" % (TEXT_METRICS, line) for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
 # ---- text-fit ----
 
 TEXT_TABLE = "localization/NebulaText.tsv"

@@ -104,10 +104,6 @@ if [ -z "$nomods" ]; then
     fi
 fi
 for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do cp "$repo/$f" "$files/"; done
-# The fonts of Nebula's own text in its 14 languages, a file of their own beside their license (SIL OFL 1.1).
-mkdir -p "$files/fonts"
-"$files/nebula-import" text-fonts "$repo/localization/NebulaText.tsv" "$repo/assets/fonts/nebula-text" --output "$files/fonts/nebula-fonts.pak"
-cp "$repo/assets/fonts/nebula-text/OFL.txt" "$files/fonts/"
 # The form of the game.pak this importer writes (galaxy/store_version.inc): nebula-launch, install.sh and AppRun prepare
 # a game of another form again (an update), as the game cannot read it.
 tr -d ' \r\n' < "$repo/runtime/include/galaxy/store_version.inc" > "$files/STORE_VERSION"

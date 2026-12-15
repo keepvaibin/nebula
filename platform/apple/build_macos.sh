@@ -182,12 +182,6 @@ for library in programs_2_4.metallib programs_3_0.metallib utility.metallib; do
     fi
 done
 
-# The fonts that draw the game's text in its 14 languages, a file of their own beside their license (SIL OFL 1.1).
-mkdir -p "$app/Contents/Resources/fonts"
-cargo run --release --locked --manifest-path "$root/Cargo.toml" -p nebula-import --bin nebula-import -- text-fonts \
-    "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" --output "$app/Contents/Resources/fonts/nebula-fonts.pak"
-cp "$root/assets/fonts/nebula-text/OFL.txt" "$app/Contents/Resources/fonts/"
-
 # The mods that come with the game (the game installs them from here at start: galaxy/platform_paths.h
 # package_directory).
 if [ -n "$shipped" ]; then

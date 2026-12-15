@@ -33,17 +33,6 @@ namespace {
         return fabs(a - b) <= by;
     }
 
-    // What the session's host gives (NebulaHostServices::text_font).
-    std::vector< u8 > sParts[3];
-    u32 sAsked;
-
-    const void* hostFont(void* pUser, uint32_t part, uint64_t* pSize) {
-        (void)pUser;
-        sAsked++;
-        *pSize = part < 3 ? sParts[part].size() : 0;
-        return *pSize != 0 ? sParts[part].data() : nullptr;
-    }
-
     template < typename T >
     void put(std::vector< u8 >& rOut, const T& rValue) {
         const u8* const p = reinterpret_cast< const u8* >(&rValue);
@@ -310,12 +299,13 @@ namespace {
         expect(!face.open(nullptr, 0, wide.mData, wide.mSize, nullptr), "no face without the language's own");
     }
 
-    void testTheSessionsFace() {
-        sParts[NEBULA_TEXT_FONT_SET] = makeFont(4, Ui::SHEET_FIELDS, faceLetters(cLatin), 48, 54, 40.0f, 6, 0.0f);
-        sParts[NEBULA_TEXT_FONT_KERNING] = kernTable('T', 'o', -3);
-        const Ui::OutlineFace* const pFace = Ui::OutlineFace::session();
-        expect(pFace != nullptr && pFace->find('Q', nullptr) != nullptr && pFace->kern('T', 'o') == -3, "the host's files make the session's face");
-        expect(Ui::OutlineFace::session() == pFace && sAsked == 3, "asked once", sAsked);
+    // A mod's face with its kerning: the files are only ever bytes handed to open (the game's own text has no face).
+    void testAFacesKerning() {
+        Held set(makeFont(4, Ui::SHEET_FIELDS, faceLetters(cLatin), 48, 54, 40.0f, 6, 0.0f));
+        const std::vector< u8 > kerns = kernTable('T', 'o', -3);
+        Ui::OutlineFace face;
+        expect(face.open(set.mData, set.mSize, nullptr, 0, kerns.data()), "a mod's file makes a face");
+        expect(face.find('Q', nullptr) != nullptr && face.kern('T', 'o') == -3 && face.kern('o', 'T') == 0, "its kerning is read");
     }
 
     // A cooked table of one pair (crates/nebula-import cook/table.rs to_ntbl).
@@ -343,12 +333,6 @@ namespace {
         return out;
     }
 }  // namespace
-
-extern "C" const NebulaHostServices* nebula_host(void) {
-    static NebulaHostServices host;
-    host.text_font = hostFont;
-    return &host;
-}
 
 namespace {
     std::vector< u8 > fileBytes(const char* pPath) {
@@ -391,7 +375,7 @@ int main(int count, char** pArguments) {
     testAFaceIsReadWhole();
     testAGameFontTakesItsLetters();
     testTheRegionsOthers();
-    testTheSessionsFace();
+    testAFacesKerning();
     if (sFailures == 0) {
         printf("Outline font tests passed\n");
     }

@@ -2113,21 +2113,13 @@ def described(bin_folder, name):
     return None
 
 
-def link_or_copy(source, target):
-    """A file in a run's folder without a second copy of its bytes (the fonts are 236 MB, a run only reads them); a copy where
-    the two folders are on different disks."""
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copy2(source, target)
-
-
 def copy_companions(bin_folder, target):
-    """What a player's copy has beside the program and a run must too, where the build has it: the shader compiler, the Direct3D
-    runtime the game was built for (without it Windows' own draws, with what that one lacks) and the fonts of the game's text."""
-    for folder in ("dxc", "D3D12", "fonts"):
+    """What a player's copy has beside the program and a run must too, where the build has it: the shader compiler and the
+    Direct3D runtime the game was built for (without it Windows' own draws, with what that one lacks). No fonts: the disc's
+    draw every text."""
+    for folder in ("dxc", "D3D12"):
         if (pathlib.Path(bin_folder) / folder).is_dir():
-            shutil.copytree(pathlib.Path(bin_folder) / folder, pathlib.Path(target) / folder, copy_function=link_or_copy if folder == "fonts" else shutil.copy2)
+            shutil.copytree(pathlib.Path(bin_folder) / folder, pathlib.Path(target) / folder, copy_function=shutil.copy2)
 
 
 # The address sanitizer's runtime, which a sanitizer build's game modules import (build_windows.ps1 -Sanitize puts it in the bin folder).

@@ -3,8 +3,8 @@
     python tools/nebula_text.py            writes native/petari/src/Game/System/NebulaTextTable.inc
     python tools/nebula_text.py --check    exits 1 when the .inc does not match the table, a text has no row, or a
                                            cell does not read as its column's language (nebula_text_languages.py)
-    python tools/nebula_text.py --fonts    exits 1 when a language has a character its font of assets/fonts/nebula-text lacks
-                                           (nebula_text_fonts.py, which also makes those fonts)
+    python tools/nebula_text.py --fonts    exits 1 when a text the game draws has a character the disc's message font lacks
+                                           (disc_font_metrics.py --check, from the font's measures kept in the tree)
     python tools/nebula_text.py --fonts <LayoutData/Font.arc, or the folder lumalink extract writes>
                                            exits 1 when a game row of a disc's language has a character the disc's
                                            message font lacks (it would draw as the font's alternate, '?')
@@ -444,8 +444,8 @@ def main():
     if '--fonts' in sys.argv:
         given = sys.argv[sys.argv.index('--fonts') + 1:]
         if not given:
-            place = os.path.join(ROOT, 'tools', 'nebula_text_fonts.py')
-            spec = importlib.util.spec_from_file_location('nebula_text_fonts', place)
+            place = os.path.join(ROOT, 'tools', 'disc_font_metrics.py')
+            spec = importlib.util.spec_from_file_location('disc_font_metrics', place)
             fonts = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(fonts)
             return fonts.check()

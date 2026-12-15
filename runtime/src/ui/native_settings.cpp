@@ -5964,6 +5964,10 @@ public:
             state.column = text_column(settings.language);
             state.saved_language = saved.language;
             state.saved_column = text_column(saved.language);
+            state.drawn_columns.clear();
+            for (const TextLanguage& language : kTextLanguages) {
+                if (text_language_drawn(language)) state.drawn_columns.push_back(language.column);
+            }
             const auto own = std::find_if(std::begin(kTextLanguages), std::end(kTextLanguages),
                                           [&state](const TextLanguage& language) { return language.column == state.column; });
             const bool fits = own == std::end(kTextLanguages) || own->game == story || !settings.story_language.empty();

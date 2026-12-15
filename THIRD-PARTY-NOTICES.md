@@ -210,19 +210,9 @@ grant: `third_party/libwebp/PATENTS`; authors: `third_party/libwebp/AUTHORS`.
 > (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 > OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## Resource Han Rounded 0.990 (SIL Open Font License 1.1)
-
-`assets/fonts/nebula-text/` and `nebula-fonts.pak` hold "Nebula Text", the fonts of Nebula's own text in its 14 languages,
-reduced and converted from the release v0.990 of <https://github.com/CyanoHao/Resource-Han-Rounded> (a round form of Source
-Han Sans). Copyright 2018-2019 Cyano Hao. Portions Copyright 2014, 2015, 2018 Adobe (<http://www.adobe.com/>), with
-Reserved Font Name 'Source'. Modifications copyright (c) 2026 keepvaibin. "Nebula Text" is licensed under the SIL Open Font
-License, Version 1.1, and not under Nebula's GPL: `assets/fonts/nebula-text/OFL.txt`. The same file is installed beside
-`nebula-fonts.pak`, and the fonts are never built into the program. `tools/nebula_text_fonts.py` makes them and names the
-archives it takes by their SHA-256.
-
 ## msdfgen's method (no code of it)
 
-The importer turns those fonts' outlines into distance fields with three channels and a fourth for the true distance
+The importer turns a mod's fonts' outlines into distance fields with three channels and a fourth for the true distance
 (`crates/nebula-import/src/cook/font_mtsdf.rs`). The method is Viktor Chlumsky's, published with
 <https://github.com/Chlumsky/msdfgen> (MIT) and in his thesis "Shape Decomposition for Multi-channel Distance Fields"
 (2015). The code is Nebula's own; nothing of msdfgen's is in it, so no licence of it applies, and the credit is given here.
