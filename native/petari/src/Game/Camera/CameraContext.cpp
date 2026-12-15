@@ -1,4 +1,5 @@
 #include "Game/Camera/CameraContext.hpp"
+#include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
@@ -39,16 +40,17 @@ f32 CameraContext::getAspect() const {
     return MR::getScreenAspect();
 }
 
-// The vertical field of view the picture is drawn with: the camera's, and below 4:3 (the native build's wide shapes) widened
-// so the view keeps 4:3's width and grows taller (Vert+). What projects as the picture does (particles, clipping,
-// blur, the pointer) uses it; the cameras' own framing keeps mFovy.
+// The vertical field of view the picture is drawn with (ReferenceVolume::pictureUp): the camera's from 4:3 to about
+// 25.9:9; below 4:3 (the native build's tall shapes) widened so the view keeps 4:3's width and grows taller (Vert+);
+// above 25.9:9 narrowed so the view keeps that shape's width, 100 degrees at the camera's 45, and grows shorter (E2E
+// P1-11: first person stretched at 32:9). What projects as the picture does (particles, clipping, blur, the pointer)
+// uses it; the cameras' own framing keeps mFovy.
 f32 CameraContext::getRenderFovy() const {
     const f32 aspect = MR::getDisplay().content_aspect;
-    if (aspect < 4.0f / 3.0f - 1e-4f) {
-        const f32 halfTan = tanf(mFovy * (0.5f * PI / 180.0f)) * (4.0f / 3.0f) / aspect;
-        return 2.0f * atanf(halfTan) * (180.0f / PI);
+    if (aspect >= 4.0f / 3.0f - 1e-4f && aspect <= ReferenceVolume::cWidestKeptAspect) {
+        return mFovy;
     }
-    return mFovy;
+    return 2.0f * atanf(ReferenceVolume::pictureUp(mFovy, aspect)) * (180.0f / PI);
 }
 
 void CameraContext::setViewMtx(const Pos3f& rMtx) {
