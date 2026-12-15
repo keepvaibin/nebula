@@ -38,10 +38,7 @@ MANNERED = [
 
 # Rows whose wording waits on a file outside the text table: the validator's texts are quoted word for word by
 # docs/modding/reference/validator-rules.md (tier0_rules.py validator-doc), so they change with it.
-OWED = {
-    'Validator.Cook.Cooked': 'docs/modding/reference/validator-rules.md quotes it',
-    'Validator.Rich.Color': 'docs/modding/reference/validator-rules.md quotes it',
-}
+OWED = {}
 
 # British spellings and their American forms (the word as it starts: minimis matches minimise, minimised, minimising).
 BRITISH = re.compile(r'\b(colour\w*|minimis\w*|maximis\w*|centre\w*|cancelled|cancelling|favourit\w*|behaviour\w*|grey\w*|'

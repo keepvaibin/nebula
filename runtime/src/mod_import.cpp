@@ -747,7 +747,7 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
             std::error_code pending_error;
             fs::remove_all(waiting, pending_error);
             fs::rename(writer.staging, waiting, pending_error);
-            if (pending_error) return fail("IN USE: " + facts.id + ". CLOSE WHAT HAS ITS FILES OPEN AND TRY AGAIN");
+            if (pending_error) return fail("IN USE: " + facts.id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN");
             result.pending = true;
         } else {
             fs::rename(writer.staging, final_folder, error);
@@ -984,7 +984,7 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
             fs::rename(writer.staging, waiting, pending_error);
             if (pending_error) {
                 fs::remove_all(writer.staging, error);
-                result.message = "IN USE: " + result.id + ". CLOSE WHAT HAS ITS FILES OPEN AND TRY AGAIN";
+                result.message = "IN USE: " + result.id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN";
                 return result;
             }
             previous.clear();
@@ -1171,7 +1171,7 @@ bool remove_mod(const fs::path& mods_folder, const std::string& id, std::string*
     const fs::path aside = staging_folder(mods_folder, id + "-removed");
     fs::rename(folder, aside, error);
     if (error) {
-        if (message != nullptr) *message = "IN USE: " + id + ". CLOSE WHAT HAS ITS FILES OPEN AND TRY AGAIN";
+        if (message != nullptr) *message = "IN USE: " + id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN";
         return false;
     }
     fs::remove_all(pending_folder(mods_folder, id), error);

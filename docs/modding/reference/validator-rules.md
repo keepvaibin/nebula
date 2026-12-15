@@ -193,7 +193,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Budget.Depth` | levels of nesting |
 | `Budget.Items` | records |
 | `Budget.Steps` | work (steps) |
-| `Check.Failed` | the check stopped on a fault of its own |
+| `Check.Failed` | the check itself failed |
 | `Check.SelfDescription` | the game's list of what mods may use could not be read; reinstall Nebula |
 
 ### The ZIP archive
@@ -714,7 +714,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Clip.Undrawn` | the animation {animation} changes the material {material}, which no mesh draws |
 | `Cook.Collision.Attribute` | a collision part uses material {found}; the most is {max} |
 | `Cook.ConsoleOnly` | {file}: only the console reads this file (its banner, HOME menu or module list); the game has no use for it |
-| `Cook.Cooked` | it is already in the form Nebula cooks to ({kind}), which a mod does not give; give the game's own form ({expected}) |
+| `Cook.Cooked` | it is already in the form Nebula cooks to ({kind}), which a mod does not give; give the original form ({expected}) |
 | `Cook.Effect.Choice` | {where} is "{value}", which is not one of {expected} |
 | `Cook.Effect.Color` | {where} is "{value}", not a color written as rrggbbaa |
 | `Cook.Effect.Count` | the mods' particles come to {count}; the game takes at most {max} |
@@ -979,7 +979,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Rich.CalloutKind` | a callout is [!NOTE], [!TIP] or [!WARNING] |
 | `Rich.Caption` | a caption is 1 to 120 characters of plain text |
 | `Rich.CloseWithoutOpen` | this closes nothing |
-| `Rich.Color` | a colour is written #RRGGBB |
+| `Rich.Color` | a color is written #RRGGBB |
 | `Rich.Control` | a control character is not allowed |
 | `Rich.Crossed` | marks cross: close the inner one first |
 | `Rich.Html` | raw HTML is not allowed |
