@@ -1394,6 +1394,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             list->SetComputeRootUnorderedAccessView(kSharcParam + 2u + i, resource->GetGPUVirtualAddress());
         }
     }
+    // The pass by name, for PIX and RenderDoc. A lost card's records (dump_device_removal) count it, without its text.
+    list->SetMarker(1u, kRtShaderNames[index], static_cast<UINT>(std::strlen(kRtShaderNames[index]) + 1u));
     list->Dispatch(groups_x, groups_y, 1);
     return true;
 }
