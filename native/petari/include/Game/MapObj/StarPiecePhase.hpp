@@ -5,8 +5,8 @@
 // F4: each Star Bit's own phase. Pieces made together (a group, a burst) used to start their spin at the same angle and
 // their gettable sparkle at the same step, so a field of them strobed in lockstep. The phase is a hash of where the piece
 // comes from (the scene, its placement, its index there), with no clock in it: the same piece has the same phase on
-// every run and in a replay. It seeds the spin's starting angle, the sparkle counter's start (0..89) and the sparkle's
-// period (90 steps, give or take 10%).
+// every run and in a replay. It seeds the spin's starting angle and speed, the sparkle counter's start (0..89) and the
+// sparkle's period (90 steps, give or take 10%).
 namespace StarPiecePhase {
     // The sparkle's period in steps and its spread either way (10% of 90).
     constexpr s32 cSparklePeriod = 90;
@@ -57,5 +57,19 @@ namespace StarPiecePhase {
     // The spin's starting angle, in 1/65536 turns (0..65535).
     constexpr u32 spinTurn(u32 phase) {
         return mix(phase ^ 0xa511e9b3u) >> 16;
+    }
+
+    // E2E P1-10: the console spun every piece 15 degrees a step, 2.5 turns a second at the 60 Hz tick, which the owner
+    // found too fast. Each piece now spins at 50% to 70% of that, its own share from its phase: 1.25 to 1.75 turns a
+    // second, never two neighbours in step. The share in 1/4096 (2048..2867): exact integers, the same on every build.
+    constexpr u32 cSpinShareLeast = 2048;
+    constexpr u32 cSpinShareMost = 2867;
+    constexpr u32 spinShare(u32 phase) {
+        return cSpinShareLeast + mix(phase ^ 0x7e3a52c1u) % (cSpinShareMost - cSpinShareLeast + 1);
+    }
+
+    // Degrees a step for a piece whose console speed was `console`.
+    constexpr f32 spinSpeed(u32 phase, f32 console) {
+        return console * static_cast< f32 >(spinShare(phase)) / 4096.0f;
     }
 }  // namespace StarPiecePhase
