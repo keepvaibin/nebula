@@ -366,8 +366,8 @@ private:
     [[nodiscard]] bool rt_water_vis_item(std::uint32_t draw) const noexcept {
         return std::binary_search(rt_water_vis_items_.begin(), rt_water_vis_items_.end(), draw);
     }
-    // The pipelines' visibility forms (aux 5 to 7) are prepared with the scene's: from the first scene that draws the
-    // visibility buffer until the tracer stops (walk_scene_begin).
+    // The pipelines' visibility forms (aux 5 and 6) are prepared with the scene's while ray tracing is wanted on a device
+    // that traces (before the frame's pipelines are queued).
     void follow_vis_forms();
 #if defined(NEBULA_RT_HOST)
     void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw

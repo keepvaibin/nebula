@@ -446,6 +446,8 @@ public:
     // rt_water_vis_end; false without the targets. rt_vis_begin hands the tracer both words as its passes read them (the
     // first interface's texture null where none was drawn this frame), until rt_vis_end; false without a visibility scene.
     [[nodiscard]] bool vis_scene() const noexcept { return vis_scene_; }
+    // Whether a traced scene draws it here: its forms are made as soon as ray tracing is wanted (follow_vis_forms).
+    [[nodiscard]] bool draws_vis() const noexcept { return true; }
     [[nodiscard]] bool rt_water_vis_begin();
     void rt_water_vis_end();
     [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);

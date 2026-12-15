@@ -200,6 +200,8 @@ public:
     // rt_water_vis_begin and _end around the clear draws' first interface (aux 7); rt_vis_begin and _end around the
     // tracer's reading of both.
     [[nodiscard]] bool vis_scene() const noexcept { return vis_scene_; }
+    // Whether a traced scene draws it here: its forms are made as soon as ray tracing is wanted (follow_vis_forms).
+    [[nodiscard]] bool draws_vis() const noexcept { return draw_layout_.vis_passes; }
     [[nodiscard]] bool rt_water_vis_begin();
     void rt_water_vis_end();
     [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);

@@ -2475,6 +2475,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         const bool one_pass = motion && renderer_.motion_pass_only();
         const bool layer = motion && renderer_.has_layer_targets();
         const unsigned samples = renderer_.scene_samples_log2();
+        follow_vis_forms();
         const std::uint32_t settings =
             samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u);
         if (settings != pipelines_settings_) {
