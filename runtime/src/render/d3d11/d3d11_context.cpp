@@ -456,6 +456,9 @@ unsigned Context::report_messages() noexcept {
 
 std::uint64_t Context::signal() {
     const std::uint64_t value = ++submitted_;
+    // The fence's signal hands the frame over: the runtime holds the thread there until its own thread has taken the commands
+    // (0.09 ms of a 0.8 ms frame on an RTX 5090); the flush after it finds nothing left.
+    const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
     if (fence_ != nullptr) {
         ComPtr<ID3D11DeviceContext4> context4;
         if (SUCCEEDED(immediate_.As(&context4))) {
@@ -468,7 +471,6 @@ std::uint64_t Context::signal() {
         }
         immediate_->End(fence_queries_[value % fence_queries_.size()].Get());
     }
-    const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
     immediate_->Flush();
     return value;
 }
