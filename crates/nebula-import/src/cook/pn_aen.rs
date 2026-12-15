@@ -95,6 +95,24 @@ fn apply(m: &M34, p: D3) -> D3 {
     ]
 }
 /// A normal through m: the inverse transpose of its linear part, renormalised.
+/// A direction of a surface (a tangent) moved by `m`'s turn and scale, unit.
+fn apply_direction(m: &M34, v: D3) -> D3 {
+    normalized([
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ])
+}
+
+/// A vertex's two tangent directions (its NBT's second and third vectors, in their order) made square to its normal
+/// and to each other, the first kept nearest its own way and the pair's handedness kept: Gram-Schmidt. Zero where the
+/// vertex has none, or one lies along the normal.
+fn square_frame(n: D3, frame: [D3; 2]) -> [D3; 2] {
+    let first = normalized(sub(frame[0], mul(n, dot(n, frame[0]))));
+    let second = normalized(sub(sub(frame[1], mul(n, dot(n, frame[1]))), mul(first, dot(first, frame[1]))));
+    if first == [0.0; 3] || second == [0.0; 3] { [[0.0; 3]; 2] } else { [first, second] }
+}
+
 fn apply_normal(inverse: &M34, n: D3) -> D3 {
     normalized([
         inverse[0][0] * n[0] + inverse[1][0] * n[1] + inverse[2][0] * n[2],
@@ -380,6 +398,10 @@ pub enum RefIndex {
 pub struct AddedVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    /// Its tangent and binormal in its group's NBT order (model_write::corner_normal's second and third), square to its
+    /// normal: its corners' mixed by the same weights as its coordinates, moved as its normal is, then squared. Zero
+    /// where its group carries no NBT.
+    pub frame: [[f32; 3]; 2],
     pub uv: Vec<[f32; 2]>,
     pub color0: u32,
     pub color1: u32,
@@ -492,6 +514,8 @@ struct Face {
     place: [u32; 3],
     pos: [D3; 3],
     nrm: [D3; 3],
+    /// Each corner's tangent and binormal (NBT groups), in the same space as `nrm`; zero where its group has none.
+    frame: [[D3; 2]; 3],
     weights: [Weights; 3],
     dm: [u32; 3],
     /// Unit facet normal oriented to agree with the corner normals (zero when degenerate).
@@ -674,7 +698,9 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
         let tables = group_tables(shape);
         for (gi, group) in shape.groups.iter().enumerate() {
             let attr = group.attributes;
-            let can_refine_group = normals_present && attr & ATTR_NORMAL != 0 && attr & ATTR_NBT == 0;
+            // A group with an NBT is refined as one with normals alone: its tangent and binormal follow its new points
+            // (AddedVertex::frame). Pipes, planets and the bumped ground of Good Egg and Beach Bowl were left flat.
+            let can_refine_group = normals_present && attr & ATTR_NORMAL != 0;
             for tri in group.indices.chunks_exact(3) {
                 let mut f = Face {
                     shape: si as u32,
@@ -683,6 +709,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     place: [0; 3],
                     pos: [[0.0; 3]; 3],
                     nrm: [[0.0; 3]; 3],
+                    frame: [[[0.0; 3]; 2]; 3],
                     weights: [Vec::new(), Vec::new(), Vec::new()],
                     dm: [0; 3],
                     facet: [0.0; 3],
@@ -693,11 +720,14 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                 for k in 0..3 {
                     let Some(c) = group.corners.get(tri[k] as usize) else { bail!("a triangle names corner {} of {}", tri[k], group.corners.len()) };
                     let raw = widen(a.positions.get(c.position as usize).copied().unwrap_or([0.0; 3]));
-                    let n = if attr & ATTR_NORMAL != 0 && attr & ATTR_NBT == 0 { widen(a.normals.get(c.normal as usize).copied().unwrap_or([0.0; 3])) } else { [0.0; 3] };
+                    let full = super::model_write::corner_normal(a, attr, c);
+                    let n = widen(full[0]);
+                    let raw_frame = if attr & ATTR_NBT != 0 { [widen(full[1]), widen(full[2])] } else { [[0.0; 3]; 2] };
                     let dm = resolved_matrix(&tables[gi], attr, c);
                     f.dm[k] = dm;
                     let (p, nb, w) = match ir.draw_matrices.get(dm as usize) {
                         Some(&(0, j)) if (j as usize) < binds.world.len() => {
+                            f.frame[k] = raw_frame.map(|v| apply_direction(&binds.world[j as usize], v));
                             (apply(&binds.world[j as usize], raw), apply_normal(&binds.inverse[j as usize], n), vec![(j, 1.0)])
                         }
                         Some(&(0, _)) => {
@@ -739,6 +769,9 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     f.place[k] = id;
                     f.pos[k] = p;
                     f.nrm[k] = nb;
+                    if !matches!(ir.draw_matrices.get(dm as usize), Some(&(0, j)) if (j as usize) < binds.world.len()) {
+                        f.frame[k] = raw_frame.map(normalized);  // in the space its normal stays in
+                    }
                     f.weights[k] = w;
                     if nb == [0.0; 3] {
                         f.refinable = false;
@@ -1221,7 +1254,8 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     point = Pt::Inner(fi as u32, w[1], w[2]);
                     uvw = bary;
                 }
-                let (position, normal_out, matrix) = place_vertex(pos, normal, &weights, &dms, &binds, ir, out, &mut envelope_of, &mut dm_of)?;
+                let mixed = [0, 1].map(|s: usize| (0..3).fold([0.0; 3], |sum, k| add(sum, mul(f.frame[k][s], uvw[k]))));
+                let (position, normal_out, frame, matrix) = place_vertex(pos, normal, mixed, &weights, &dms, &binds, ir, out, &mut envelope_of, &mut dm_of)?;
                 if let Pt::Edge(id) = point {
                     let geometry = (bits3(widen(position)), on_edge.and_then(|k| (edges[face_edges[fi][k] as usize].class == EdgeClass::Smooth).then(|| bits3(widen(normal_out)))), matrix);
                     match emitted.get(&id) {
@@ -1245,10 +1279,11 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     .collect();
                 let color0 = mix_colour(&[cattr[0].color0, cattr[1].color0, cattr[2].color0], &uvw);
                 let color1 = mix_colour(&[cattr[0].color1, cattr[1].color1, cattr[2].color1], &uvw);
-                let added = AddedVertex { position, normal: normal_out, uv, color0, color1, matrix };
-                let mut key: Vec<u32> = Vec::with_capacity(9 + added.uv.len() * 2);
+                let added = AddedVertex { position, normal: normal_out, frame, uv, color0, color1, matrix };
+                let mut key: Vec<u32> = Vec::with_capacity(15 + added.uv.len() * 2);
                 key.extend(added.position.iter().map(|v| v.to_bits()));
                 key.extend(added.normal.iter().map(|v| v.to_bits()));
+                key.extend(added.frame.iter().flatten().map(|v| v.to_bits()));
                 for t in &added.uv {
                     key.push(t[0].to_bits());
                     key.push(t[1].to_bits());
@@ -1575,6 +1610,7 @@ fn seg_key(a: Pt, b: Pt) -> (u64, u64) {
 fn place_vertex(
     pos: D3,
     normal: D3,
+    frame: [D3; 2],
     weights: &Weights,
     dms: &[u32],
     binds: &BindSpace,
@@ -1582,7 +1618,9 @@ fn place_vertex(
     out: &mut ModelRefine,
     envelope_of: &mut HashMap<Vec<(u32, u32)>, u32>,
     dm_of: &mut HashMap<(u8, u32), u32>,
-) -> Result<([f32; 3], [f32; 3], u32)> {
+) -> Result<([f32; 3], [f32; 3], [[f32; 3]; 2], u32)> {
+    // Its tangent and binormal moved as its normal is, then squared to the normal it ends with.
+    let squared = |n: D3, frame: [D3; 2]| square_frame(n, frame).map(narrow);
     if dms.iter().all(|&d| d == dms[0]) {
         let d = dms[0];
         match ir.draw_matrices.get(d as usize) {
@@ -1590,10 +1628,10 @@ fn place_vertex(
                 let j = j as usize;
                 let local = apply(&binds.inverse[j], pos);
                 let n = apply_normal(&binds.world[j], normal);
-                return Ok((narrow(local), narrow(n), d));
+                return Ok((narrow(local), narrow(n), squared(n, frame.map(|v| apply_direction(&binds.inverse[j], v))), d));
             }
-            Some(_) => return Ok((narrow(pos), narrow(normalized(normal)), d)),
-            None if ir.draw_matrices.is_empty() => return Ok((narrow(pos), narrow(normalized(normal)), d)),
+            Some(_) => return Ok((narrow(pos), narrow(normalized(normal)), squared(normalized(normal), frame), d)),
+            None if ir.draw_matrices.is_empty() => return Ok((narrow(pos), narrow(normalized(normal)), squared(normalized(normal), frame), d)),
             None => bail!("a refined vertex of draw matrix {d} the model lacks"),
         }
     }
@@ -1605,7 +1643,7 @@ fn place_vertex(
         if let Some(&d) = dm_of.get(&(0, j)) {
             let local = apply(&binds.inverse[j as usize], pos);
             let n = apply_normal(&binds.world[j as usize], normal);
-            return Ok((narrow(local), narrow(n), d));
+            return Ok((narrow(local), narrow(n), squared(n, frame.map(|v| apply_direction(&binds.inverse[j as usize], v))), d));
         }
     }
     let key: Vec<(u32, u32)> = envelope.iter().map(|&(j, w)| (j, w.to_bits())).collect();
@@ -1640,7 +1678,7 @@ fn place_vertex(
             d
         }
     };
-    Ok((narrow(pos), narrow(normalized(normal)), d))
+    Ok((narrow(pos), narrow(normalized(normal)), squared(normalized(normal), frame), d))
 }
 
 /// A face's cubic patch (PN, Vlachos 2001) and its quadratic normal field.
@@ -2001,6 +2039,50 @@ mod tests {
         assert_eq!((r.stats.places, r.stats.cs08), (6, 0), "six places in bind space");
         let planted = refine_model_with(&ir, Options { weld: Weld::RawPositions, ..Options::default() }).unwrap();
         assert!(planted.stats.cs08 > 0 && planted.stats.places == 3, "{:?}", planted.stats);
+    }
+
+    /// A group with an NBT (a tangent frame for its bump or normal map) curves as one with normals alone, and every point
+    /// the refinement adds carries a tangent and binormal square to its normal and to each other, of its corners'
+    /// handedness, near its corners' own where it stands near them (E2E P1-5: such groups were left flat).
+    #[test]
+    fn a_group_with_a_tangent_frame_curves_and_its_frame_follows() {
+        let mut ir = two_group_sphere(1000.0, 2, 2.0);
+        let v = ir.arrays.normals.clone();
+        let frame_of = |n: [f32; 3]| -> [f32; 9] {
+            let n64 = widen(n);
+            let t = normalized(cross([0.0, 1.0, 0.0], n64));
+            let t = if t == [0.0; 3] { [1.0, 0.0, 0.0] } else { t };
+            let b = cross(n64, t);
+            [n[0], n[1], n[2], b[0] as f32, b[1] as f32, b[2] as f32, t[0] as f32, t[1] as f32, t[2] as f32]
+        };
+        ir.arrays.nbt = v.iter().map(|&n| frame_of(n)).collect();
+        for g in &mut ir.shapes[0].groups {
+            g.attributes = ATTR_NORMAL | ATTR_NBT;
+        }
+        let r = refine_model(&ir).unwrap();
+        assert!(r.stats.refined_triangles > r.stats.plain_triangles, "the NBT sphere bends: {:?}", r.stats);
+        assert_eq!((r.stats.cs01, r.stats.cs05, r.stats.cs08), (0, 0, 0));
+        assert_eq!(watertight_violations(&ir, &r), (0, 0));
+        let shape = r.shapes[0].as_ref().unwrap();
+        assert!(!shape.added.is_empty());
+        for a in &shape.added {
+            let (n, [s1, s2]) = (widen(a.normal), a.frame.map(widen));
+            assert!((length(s1) - 1.0).abs() < 1e-5 && (length(s2) - 1.0).abs() < 1e-5, "{a:?}");
+            assert!(dot(n, s1).abs() < 1e-5 && dot(n, s2).abs() < 1e-5 && dot(s1, s2).abs() < 1e-5, "square: {a:?}");
+            // The corners' frames are [n, b, t] with b = n x t: dot(n x b, t) is -1 for each, and so for every point.
+            assert!(dot(cross(n, s1), s2) < -0.99, "handedness: {a:?}");
+            // On the sphere the frame the corners would have at the point, within the angle of a face; away from the
+            // poles, where the test's own field (about the y axis) turns faster than a face is wide.
+            let want = frame_of(narrow(normalized(widen(a.position))));
+            assert!(n[1].abs() > 0.9 || dot(s1, [want[3] as f64, want[4] as f64, want[5] as f64]) > 0.95, "near its corners' own: {a:?}");
+        }
+        // A group without one: its points carry none.
+        let plain = refine_model(&two_group_sphere(1000.0, 2, 2.0)).unwrap();
+        assert!(plain.shapes[0].as_ref().unwrap().added.iter().all(|a| a.frame == [[0.0; 3]; 2]));
+        // The mesh the cook writes takes the frames: tangents for the added points, not zeros.
+        let mesh = super::super::model_write::flatten(&ir.arrays, &ir.shapes[0], Some(shape)).unwrap();
+        let first = mesh.base_vertices as usize;
+        assert!(mesh.tangents[first..].iter().all(|t| t[0] != [0.0; 3] && t[1] != [0.0; 3]));
     }
 
     /// G-09 at the refiner: the same model twice gives the same refinement, vertex for vertex.
