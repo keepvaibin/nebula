@@ -147,10 +147,10 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
             }
             set_post_process_status(post_.status());
             if (!ao_.initialize(d3d)) {
-                std::cerr << "[ambient-occlusion] off on this device" << std::endl;
+                std::cerr << "[ambient-occlusion] off on this device\n";
             }
             if (!scene_camera_.initialize(d3d)) {
-                std::cerr << "[scene-camera] off on this device" << std::endl;
+                std::cerr << "[scene-camera] off on this device\n";
             }
         } else {
             PostProcessStatus off{};

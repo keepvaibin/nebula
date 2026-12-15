@@ -1772,33 +1772,48 @@ bool snapshot_mutation_invocation_matches_its_nothrow_contract() {
 }
 
 bool published_content_is_coherent_and_bounded() {
-    if (!expect(galaxy::presentation_content_aspect(21.0/9.0,true)==21.0/9.0 &&
-        galaxy::presentation_content_aspect(16.0/10.0,true)==16.0/10.0 &&
-        galaxy::presentation_content_aspect(4.0/3.0,true)==4.0/3.0 &&
-        galaxy::presentation_content_aspect(21.0/9.0,false)==21.0/9.0,
-        "a movie keeps the gameplay aspect at every output; the game fits it by its frames' aspect")) return false;
+    if (!expect(galaxy::presentation_content_aspect(21.0 / 9.0, true) == 21.0 / 9.0 &&
+                    galaxy::presentation_content_aspect(16.0 / 10.0, true) == 16.0 / 10.0 &&
+                    galaxy::presentation_content_aspect(4.0 / 3.0, true) == 4.0 / 3.0 &&
+                    galaxy::presentation_content_aspect(21.0 / 9.0, false) == 21.0 / 9.0,
+                "a movie keeps the gameplay aspect at every output; the game fits it by its frames' aspect")) {
+        return false;
+    }
     galaxy::PresentationContentPublication publication;
-    bool passed=expect(!publication.read(),"unpublished presentation has no invented input rectangle");
-    passed &= expect(publication.publish(3840,2160,{480,0,2880,2160}),"4:3 physical pillarbox publishes");
-    const auto first=publication.read();
-    passed &= expect(first && first->surface_width==3840 && first->viewport.left==480 &&
-        first->viewport.width==2880 && first->generation==1u,"input receives the exact final-blit rectangle");
-    passed &= expect(!publication.publish(10,10,{9,0,5,5}) && publication.read()->generation==1u,
-        "invalid bounds cannot overwrite a valid presentation");
-    std::atomic<bool> done{false},bad{false};
-    std::thread writer([&]{for(unsigned i=0;i<10000u;++i){
-        if(i&1u) publication.publish(854,480,{0,0,853,480});
-        else publication.publish(3840,2160,{480,0,2880,2160});
-    }done.store(true);});
-    while(!done.load()) if(const auto value=publication.read()) {
-        const bool small=value->surface_width==854 && value->surface_height==480 &&
-            value->viewport.left==0 && value->viewport.width==853 && value->viewport.height==480;
-        const bool large=value->surface_width==3840 && value->surface_height==2160 &&
-            value->viewport.left==480 && value->viewport.width==2880 && value->viewport.height==2160;
-        if(!small && !large) bad.store(true);
+    bool passed = expect(!publication.read(), "unpublished presentation has no invented input rectangle");
+    passed &= expect(publication.publish(3840, 2160, {480, 0, 2880, 2160}), "4:3 physical pillarbox publishes");
+    const auto first = publication.read();
+    passed &= expect(first && first->surface_width == 3840 && first->viewport.left == 480 &&
+                         first->viewport.width == 2880 && first->generation == 1u,
+                     "input receives the exact final-blit rectangle");
+    passed &= expect(!publication.publish(10, 10, {9, 0, 5, 5}) && publication.read()->generation == 1u,
+                     "invalid bounds cannot overwrite a valid presentation");
+    std::atomic<bool> done{false}, bad{false};
+    std::thread writer([&] {
+        for (unsigned i = 0; i < 10000u; ++i) {
+            if (i & 1u) {
+                publication.publish(854, 480, {0, 0, 853, 480});
+            } else {
+                publication.publish(3840, 2160, {480, 0, 2880, 2160});
+            }
+        }
+        done.store(true);
+    });
+    while (!done.load()) {
+        if (const auto value = publication.read()) {
+            const bool small = value->surface_width == 854 && value->surface_height == 480 &&
+                               value->viewport.left == 0 && value->viewport.width == 853 &&
+                               value->viewport.height == 480;
+            const bool large = value->surface_width == 3840 && value->surface_height == 2160 &&
+                               value->viewport.left == 480 && value->viewport.width == 2880 &&
+                               value->viewport.height == 2160;
+            if (!small && !large) {
+                bad.store(true);
+            }
+        }
     }
     writer.join();
-    return passed && expect(!bad.load(),"concurrent resize publication never mixes rectangles and surface dimensions");
+    return passed && expect(!bad.load(), "concurrent resize publication never mixes rectangles and surface dimensions");
 }
 
 }  // namespace

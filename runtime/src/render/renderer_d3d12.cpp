@@ -922,9 +922,12 @@ unsigned RendererD3D12::msaa_max_samples() const {
     msaa_max_samples_ = 1u;
     for (unsigned samples = 8u; samples > 1u; samples /= 2u) {
         // Both colour formats (the scene's with HDR output and without), so the count holds when HDR turns on.
-        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS color{kSceneColorFormat, samples};
-        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS wide{kSceneHdrColorFormat, samples};
-        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS depth{kSceneDepthFormat, samples};
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS color{kSceneColorFormat, samples,
+                                                            D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0u};
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS wide{kSceneHdrColorFormat, samples,
+                                                           D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0u};
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS depth{kSceneDepthFormat, samples,
+                                                            D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0u};
         if (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &color, sizeof(color))) &&
             SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &wide, sizeof(wide))) &&
             SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &depth, sizeof(depth))) &&
@@ -1932,7 +1935,8 @@ void RendererD3D12::prepare_utility_pipelines() {
     // The texture targets' format at a sample count the scene's formats take may still be one the device does not
     // draw: asked, not assumed (CreateGraphicsPipelineState would fail and the clear's check throws).
     const auto target_takes = [&](unsigned samples) {
-        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{kTargetColorFormat, samples};
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{kTargetColorFormat, samples,
+                                                             D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE, 0u};
         return samples == 1u ||
                (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels))) &&
                 levels.NumQualityLevels > 0u);
@@ -2952,8 +2956,7 @@ RendererD3D12::Kept RendererD3D12::take_apart_lost_device() {
     } catch (const std::exception& error) {
         std::cerr << "[Renderer] the lost device's shutdown: " << error.what() << "\n";
     }
-    Kept kept{window_, card_};
-    kept.debug_device = std::move(debug_device_);
+    Kept kept{.window = window_, .card = card_, .debug_device = std::move(debug_device_)};
     return kept;
 }
 

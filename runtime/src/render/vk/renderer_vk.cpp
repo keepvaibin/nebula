@@ -4,6 +4,7 @@
 
 #include "renderer_vk_internal.h"
 #include "galaxy/path_text.h"
+#include "galaxy/platform_paths.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/frame_timeline.h"
@@ -456,12 +457,12 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
                 post = std::async(std::launch::async,
                                   [this, passes = scene_passes(float_scene_)] { return post_.build(passes); });
                 if (!ao_.initialize()) {
-                    std::cerr << "[ambient-occlusion] off on this device" << std::endl;
+                    std::cerr << "[ambient-occlusion] off on this device\n";
                 } else {
                     ao_.prepare_pipelines(scene_passes(false), scene_passes(true));
                 }
                 if (!scene_camera_.initialize()) {
-                    std::cerr << "[scene-camera] off on this device" << std::endl;
+                    std::cerr << "[scene-camera] off on this device\n";
                 } else {
                     scene_camera_.prepare_pipelines(scene_passes(false), scene_passes(true));
                 }
@@ -2575,11 +2576,7 @@ std::FILE* present_records() {
             if (!folder.empty()) {
                 const std::filesystem::path path =
                     folder / ("present-records-" + std::to_string(::galaxy::current_process_id()) + ".txt");
-                #if defined(_WIN32)
-                g_present_records = _wfopen(path.c_str(), L"w");
-#else
-                g_present_records = std::fopen(path.c_str(), "w");
-#endif
+                g_present_records = ::galaxy::open_path(path, "w");
                 std::fprintf(stderr, "[present-records] %s: %s\n", galaxy::path_text(path).c_str(),
                              g_present_records != nullptr ? "open" : "not opened");
                 if (g_present_records != nullptr) {

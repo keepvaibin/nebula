@@ -349,14 +349,17 @@ void test_blocks_pair_by_slots_of_any_size() {
 
 void test_wide_identity_parts_do_not_alias_generations() {
     ListStore before, now;
-    before.joints = {rotation_y(0.0f,0.0f,0.0f,0.0f)};now.joints=before.joints;
-    before.blocks={block_of(before.joints[0],&before.scale_free,1u,1u)};
-    now.blocks={block_of(now.joints[0],&now.scale_free,1u,1u)};
-    before.blocks[0].camera=now.blocks[0].camera=NEBULA_NONE32;
+    before.joints = {rotation_y(0.0f, 0.0f, 0.0f, 0.0f)};
+    now.joints = before.joints;
+    before.blocks = {block_of(before.joints[0], &before.scale_free, 1u, 1u)};
+    now.blocks = {block_of(now.joints[0], &now.scale_free, 1u, 1u)};
+    before.blocks[0].camera = now.blocks[0].camera = NEBULA_NONE32;
     before.items = {item_of(0u, 5u, 1u, 0x10000u), item_of(0u, 5u, 0x10001u, 0u)};
     now.items = {before.items[1], before.items[0], item_of(0u, 5u, 1u, 0u)};
-    before.finish(); now.finish();
-    before.data.serial = 10; now.data.serial = 11;
+    before.finish();
+    now.finish();
+    before.data.serial = 10;
+    now.data.serial = 11;
     Pairing pairing;
     pairing.pair(now.data, &before.data);
     check(now.data.item_before[0] == 1u && now.data.item_before[1] == 0u && now.data.item_before[2] == NEBULA_NONE32,
@@ -397,7 +400,8 @@ void test_joints_between_frames() {
     check(same_rows(rows, as_rows(before.joints[0]), 3u), "at t = 0 a joint is the frame before's");
     joints_at(now.data, now.blocks[0], 0u, 0.5f, nullptr, rows);
     check(close_to(rows[0][3], 20.0f), "half way a joint's position is half way");
-    check(close_to(rows[0][0], std::cos(0.1f)) && close_to(rows[0][2], std::sin(0.1f)), "half way a joint's rotation is half way");
+    check(close_to(rows[0][0], std::cos(0.1f)) && close_to(rows[0][2], std::sin(0.1f)),
+          "half way a joint's rotation is half way");
 }
 
 void test_teleport_shows_this_frame() {
@@ -425,17 +429,23 @@ void test_teleport_shows_this_frame() {
 }
 
 void test_eye_space_world_rows() {
-    const Affine34 world={1,0,0,500,0,1,0,200,0,0,1,-10000};
+    const Affine34 world = {1, 0, 0, 500, 0, 1, 0, 200, 0, 0, 1, -10000};
     for (const float yaw : {0.0f, .1f, 1.0f}) {
-        const float c=std::cos(yaw), s=std::sin(yaw);
-        const Affine34 view={c,0,s,50,0,1,0,-10,-s,0,c,30};
-        const Affine34 eye=affine_multiply(view,world);
-        Affine34 inverse;check(affine_inverse(view,inverse),"camera is invertible");
-        std::uint32_t flags=1u;
-        ComposeInput in;in.joints=reinterpret_cast<const float(*)[4]>(eye.data());in.scale_flags=&flags;in.joint_count=1;
-        in.world_view=reinterpret_cast<const float(*)[4]>(inverse.data());
-        float rows[6][4]{};compose_world_rows(in,rows);
-        check(same_rows(rows,reinterpret_cast<const float(*)[4]>(world.data()),3u),"eye-space model world texture coordinates stay fixed as the camera rotates");
+        const float c = std::cos(yaw), s = std::sin(yaw);
+        const Affine34 view = {c, 0, s, 50, 0, 1, 0, -10, -s, 0, c, 30};
+        const Affine34 eye = affine_multiply(view, world);
+        Affine34 inverse;
+        check(affine_inverse(view, inverse), "camera is invertible");
+        std::uint32_t flags = 1u;
+        ComposeInput in;
+        in.joints = reinterpret_cast<const float (*)[4]>(eye.data());
+        in.scale_flags = &flags;
+        in.joint_count = 1;
+        in.world_view = reinterpret_cast<const float (*)[4]>(inverse.data());
+        float rows[6][4]{};
+        compose_world_rows(in, rows);
+        check(same_rows(rows, reinterpret_cast<const float (*)[4]>(world.data()), 3u),
+              "eye-space model world texture coordinates stay fixed as the camera rotates");
     }
 }
 
