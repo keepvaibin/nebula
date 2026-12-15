@@ -2475,6 +2475,9 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         const bool one_pass = motion && renderer_.motion_pass_only();
         const bool layer = motion && renderer_.has_layer_targets();
         const unsigned samples = renderer_.scene_samples_log2();
+        if (pipelines_settle_walked_) {
+            pipelines_settle_ = pipelines_settle_walked_ = false;
+        }
         follow_vis_forms();
         const std::uint32_t settings =
             samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u);
@@ -2483,6 +2486,8 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
                 // Every registered pipeline queued again for the new settings (samples, wide, motion, lit, one pass).
                 std::fprintf(stderr, "[pipelines] the scene's settings changed (%x -> %x): every pipeline is queued again\n",
                              pipelines_settings_, settings);
+                pipelines_settle_ = true;
+                pipelines_settle_walked_ = false;
             }
             pipelines_settings_ = settings;
             pipelines_queued_.store(0u, std::memory_order_relaxed);
@@ -2508,9 +2513,9 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             pipelines_queued_.store(count, std::memory_order_relaxed);
             pipelines_noted_ = std::max(pipelines_noted_, count);
         }
-        // Fixed steps: a missing pipeline is waited for, not left out, and a scene's load gate drains the queue and the left
-        // forms here.
-        pipelines_.set_wait_for_missing((galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
+        // Fixed steps, and the first scene after a setting changed in play: a missing pipeline is waited for, not left out.
+        // A scene's load gate drains the queue and the left forms here.
+        pipelines_.set_wait_for_missing((galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u || pipelines_settle_);
         if (pipelines_drain_.exchange(false, std::memory_order_acq_rel)) {
             pipelines_.drain();
         }

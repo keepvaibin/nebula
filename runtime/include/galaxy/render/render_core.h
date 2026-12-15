@@ -724,6 +724,9 @@ private:
     std::atomic<std::uint32_t> pipelines_queued_{0u};
     std::atomic<bool> pipelines_drain_{false};  // drain_pipelines: made before the next picture
     std::uint32_t pipelines_settings_ = ~0u;
+    // A setting changed in play queued every pipeline again: the next picture with a scene waits for the forms its draws
+    // need, as a load's does, instead of leaving those draws out; `walked`: that picture's scene has begun.
+    bool pipelines_settle_ = false, pipelines_settle_walked_ = false;
     std::uint32_t pipelines_noted_ = 0u;  // the registered pipelines handed to note_registered once (render thread)
     bool pixel_lit_ = false;
 
