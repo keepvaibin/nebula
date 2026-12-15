@@ -526,11 +526,10 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     // one clock, so the benchmark's async_overlap is what the GPU ran side by side. A frame without async work tells
     // its graphics span alone (the overlap's async time 0 for it).
     if (rt::QueueTimes times; ::galaxy::bench::tracer_timed() && backend_.queue_times(frame_slot, graphics_queue, times)) {
-        const char* const names[2] = {"tracer", "water async"};
         const double begin[2] = {times.graphics_begin_ms, times.async_begin_ms};
         const double end[2] = {times.graphics_end_ms, times.async_end_ms};
         const bool compute[2] = {false, true};
-        ::galaxy::bench::note_queue_spans(names, begin, end, compute, times.async ? 2u : 1u);
+        ::galaxy::bench::note_queue_spans(kRtQueueNames, begin, end, compute, times.async ? 2u : 1u);
         ++queue_spans_told_;
     }
     if (pass_times_.width != width || pass_times_.height != height || pass_times_.parts != parts) {
@@ -563,7 +562,7 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
             }
         }
         if (const std::uint64_t builds = backend_.timed_ticks(rt::kTimedBuilds, frame_slot); builds != 0u) {
-            names[count] = "builds";
+            names[count] = kRtBuildsName;
             ms[count++] = static_cast<double>(builds) * ms_per_tick;
             whole += static_cast<double>(builds) * ms_per_tick;
         }

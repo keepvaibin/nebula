@@ -333,6 +333,10 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::None, RtGrid::Pixels, 0u, 0u, true},
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
+// What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
+// name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
+inline constexpr const char* kRtBuildsName = "builds";
+inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // the graphics queue's, the compute queue's
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
 // none): I where the sky and bounce light did not run, the lamps' highlights on a frame without lamps, R where the
 // reflections did not run, the specular picture where its pass was refused, the clear layer's colour on a frame

@@ -5,6 +5,7 @@
 // none.
 #include "galaxy/benchmark.h"
 #include "galaxy/render/affine.h"
+#include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/rt/vis_buffer.h"
@@ -165,6 +166,18 @@ bool the_graph_is_in_order() {
         }
     }
     ok &= expect(kRtNodes[kRtNodeCount - 1u].shader == RtShader::Apply, "the factor is the last pass");
+    // The benchmark's twelve parts hold everything the tracer tells them: a pass without one is time no part shows.
+    const auto counted = [&ok](const char* name) {
+        if (::galaxy::render::frame_bucket(name) == ::galaxy::render::FrameBucket::Count) {
+            std::cerr << "  no part of the benchmark's frame takes " << name << "\n";
+            ok = false;
+        }
+    };
+    for (const RtNode& node : kRtNodes) {
+        counted(node.name);
+    }
+    counted(kRtBuildsName);
+    counted(kRtQueueNames[1]);
     // Each plan, real-time and reference, starts with the visibility buffer and ends with the factor; the reference's
     // has none of the filter's passes, the real-time one none of the reference's.
     rt::fake::ScopedRtOn on;

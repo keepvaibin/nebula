@@ -71,6 +71,15 @@ void frame_stats_tests() {
     // A list shorter than a hundred frames, and one with frames that are no time.
     const std::vector<double> few{4.0, -1.0, 8.0, 0.0, std::numeric_limits<double>::infinity(), 6.0};
     check(bench::check_frame_stats(bench::frame_stats(few), few).empty(), "a short list with broken times");
+    // A live run's count is seldom a whole ten, hundred or thousand: the lows hold at every count, each frame another time.
+    std::vector<double> odd;
+    for (std::size_t n = 1u; n <= 2111u; ++n) {
+        odd.push_back(2.0 + static_cast<double>(n * 7919u % 2111u) / 100.0);
+        if (const std::string fault = bench::check_frame_stats(bench::frame_stats(odd), odd); !fault.empty()) {
+            check(false, "the statistics of " + std::to_string(n) + " frames: " + fault);
+            break;
+        }
+    }
 }
 
 // A 1% low worked out wrongly in each of the ways it has been in other tools.
