@@ -1,0 +1,44 @@
+{
+  "harness": 1,
+  "name": "rt-arrival",
+  "about": "Good Egg Galaxy's arrival with the Ray Traced look, at the game's own speed and as many pictures as the card makes, past the camera cut where play begins (about game frame 735), where the stage's water first comes near: the card is never reset (a ray that met that water read the drawn mesh past its end, which hung an RTX 5090, and the harness's own check fails a run whose card was reset unasked), and no draw of play waits for a traced scene's pipeline form (asked for by the first traced scene, those forms came after its pictures: hundreds of draws were missing on a cold driver cache). The forms the renderer derives when a draw first fades (state bits from 27) are made then in every look and don't count. A card that cannot trace draws the stage without the tracer and says so.",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_LOOK=ray_traced",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "time": "real",
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 860,
+      "picture": "play"
+    },
+    {
+      "at": 1000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] .*: not started \\("
+    },
+    {
+      "no_log": "the visibility forms on: every pipeline is queued again"
+    },
+    {
+      "no_log": "missed by a draw in play: .* aux (5|6), .*record [0-9a-f]{38}0[0-7]"
+    }
+  ]
+}

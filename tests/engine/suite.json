@@ -51,6 +51,7 @@
     "fsr-generation-resize",
     "upscaler-switch-no-drain",
     "msaa-scene",
-    "msaa-change-in-play"
+    "msaa-change-in-play",
+    "rt-arrival"
   ]
 }
