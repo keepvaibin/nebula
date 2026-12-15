@@ -4,6 +4,7 @@
 #include "galaxy/render/water/water_waves.h"
 
 #include <algorithm>
+#include <iostream>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -130,6 +131,7 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
     occluded_.clear();
     plan_ = WaterComputePlan{};
     rebuilt_ = 0u;
+    told_ = false;
 }
 
 void RtWaterScene::prepare_bodies() {
@@ -249,6 +251,7 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     input.body_eyes.assign(bodies_.size(), Vec2{});
     input.focus = view.focus;
     input.sun = view.sun;
+    input.caustics_read = false;  // the tracer lights its water's caustics itself (rt_common.hlsli): none reads the image
 
     WaterFrameInput fi;
     fi.time = view.time;
@@ -278,6 +281,14 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     }
     const WaterFramePlan frame = planner_->plan(fi, descs_, wv, occluded_);
     plan_ = plan_water_compute(frame, compute_, input);
+    if (!told_ && !plan_.dispatches.empty()) {
+        // Once a stage: what the traced frame's water runs, so a log shows it plans no caustics (no traced shader reads them).
+        told_ = true;
+        const auto caustics = std::count_if(plan_.dispatches.begin(), plan_.dispatches.end(), [](const ComputeDispatch& d) {
+            return d.pass == WaterPass::CausticsClear || d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve;
+        });
+        std::cerr << "[water] traced plan: " << plan_.dispatches.size() << " dispatches, " << caustics << " caustics\n";
+    }
 
     WaterFrameState state;
     state.time = static_cast<float>(std::fmod(view.time, 3600.0));

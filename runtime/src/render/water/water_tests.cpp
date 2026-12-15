@@ -1262,6 +1262,24 @@ void test_compute_plan() {
         check(refused_for(validate_water_compute(p, s.bodies, s.input), "not the stage's sun"), "planted: the caustics on another light are refused");
     }
     {
+        // The tracer's frame reads no caustics (rt_water_scene.cpp: it lights them itself): none planned, the plan sound,
+        // nothing about them handed to the graphics queue; planned all the same, refused.
+        WaterComputeInput traced = s.input;
+        traced.caustics_read = false;
+        const WaterComputePlan p = plan_water_compute(s.frame, s.bodies, traced);
+        const bool none = std::none_of(p.dispatches.begin(), p.dispatches.end(), [](const ComputeDispatch& d) {
+            return d.pass == WaterPass::CausticsClear || d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve;
+        });
+        check(none && !p.caustics.has_value() && validate_water_compute(p, s.bodies, traced).empty() &&
+                  p.dispatches.size() + 6u == plan.dispatches.size(),
+              "compute: a frame that reads no caustics plans none (two cascades of clear, splat and resolve fewer)");
+        ComputeFaults unread;
+        unread.unread_caustics = true;
+        check(refused_for(validate_water_compute(plan_water_compute(s.frame, s.bodies, traced, unread), s.bodies, traced),
+                          "caustics_clear runs in a frame that reads no caustics"),
+              "planted: caustics planned for a frame that reads none are refused");
+    }
+    {
         WaterComputePlan p = plan;   // the columns before the rows
         std::swap(p.dispatches[0], p.dispatches[1]);
         check(refused_for(validate_water_compute(p, s.bodies, s.input), "fft_columns before fft_rows"), "planted: the FFT out of order is refused");

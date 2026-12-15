@@ -218,6 +218,10 @@ struct WaterComputeInput {
     std::vector<Vec2> body_eyes;      // per body (index into bodies), the eye in its frame plane
     Vec3 focus{};                     // the caustics' focus (Mario), stage space
     std::optional<Vec3> sun;          // caustics_toward's (none: no caustics)
+    // Whether anything this frame reads the caustics image: the raster path's water does (water_enhanced.hlsl,
+    // water_froxels.hlsl: WaterGpuPass::record_rt_off); the tracer does not, it lights its water's caustics itself
+    // (rt_common.hlsli). False: no caustics pass is planned.
+    bool caustics_read = true;
 };
 
 // Planted faults for the invariant tests (never set in the engine).
@@ -227,6 +231,7 @@ struct ComputeFaults {
     bool drop_async_wait = false;
     bool drop_acquire = false;
     bool stale_buffer = false;       // frame N writes the buffer frame N-1 read
+    bool unread_caustics = false;    // the caustics planned for a frame that reads none
 };
 
 struct WaterComputePlan {
@@ -254,7 +259,8 @@ struct WaterComputePlan {
 //   one ComputeSignal after the last compute dispatch and one AsyncWait for that fence value before the TLAS build
 //   (serial: UavToRead barriers instead, no fence);
 //   a GraphicsAcquire before the TLAS build for every resource the compute family wrote, where the families differ;
-//   every dispatch writing this frame's buffer (frame parity), not the one the previous frame read.
+//   every dispatch writing this frame's buffer (frame parity), not the one the previous frame read;
+//   no caustics pass in a frame that reads no caustics (WaterComputeInput::caustics_read).
 [[nodiscard]] std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, const std::vector<WaterComputeBody>& bodies,
                                                             const WaterComputeInput& input);
 

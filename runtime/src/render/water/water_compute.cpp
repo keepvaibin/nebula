@@ -383,8 +383,9 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
         }
     }
 
-    // 5. The caustics (O5) in the stage sun's light space: fine every frame, coarse every second, none without a sun.
-    if (input.sun.has_value() && (frame.caustics_fine || frame.caustics_coarse)) {
+    // 5. The caustics (O5) in the stage sun's light space: fine every frame, coarse every second, none without a sun, and
+    // none in a frame whose picture reads none (the tracer's).
+    if (input.sun.has_value() && (frame.caustics_fine || frame.caustics_coarse) && (input.caustics_read || faults.unread_caustics)) {
         CausticsLight light = caustics_light(*input.sun, input.focus);
         light.cascades[0].run = frame.caustics_fine;
         light.cascades[1].run = frame.caustics_coarse;
@@ -633,7 +634,15 @@ std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, co
             }
         }
     }
-    // The caustics: the stage's sun, never another.
+    // The caustics: only for a picture that reads them, and from the stage's sun, never another.
+    if (!input.caustics_read) {
+        for (const ComputeDispatch& d : plan.dispatches) {
+            if (d.pass == WaterPass::CausticsClear || d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve) {
+                v.push_back(format("%s runs in a frame that reads no caustics", d.entry));
+                break;
+            }
+        }
+    }
     if (plan.caustics.has_value()) {
         const CausticsLight& c = *plan.caustics;
         if (!input.sun.has_value()) {
