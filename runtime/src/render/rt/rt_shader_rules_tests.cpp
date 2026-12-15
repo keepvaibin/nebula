@@ -14,7 +14,10 @@
 //   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance);
 //   a painted material whose light is painted into its art, and every draw of the sky's dome, shows itself in the
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
-//   title screen's far Earth.
+//   title screen's far Earth;
+//   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
+//   transmit_kind): each pixel is written by one of transmit, transmit_under and transmit_glass, the loop runs for the
+//   traced alone, and the glass build's class is a constant (its water and falls paths left out of it).
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
@@ -292,6 +295,76 @@ bool a_painted_light_shows_itself() {
     return ok;
 }
 
+// The clear layer's refraction (rt_transmit.hlsl): which build writes a pixel is told apart (transmit_kind) before the
+// loop that traces it. Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame
+// over Sand Clock on Apple's M6 at 2560x1440. A twin of transmit_kind over every class, the eye above and under water:
+// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3), cleared where no class
+// refracts, and a pixel of another build's left alone.
+bool transmit_tells_its_pixels_apart_first() {
+    const std::string text = shader("rt_transmit.hlsl");
+    bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
+    const std::string kind = body(text, "uint transmit_kind(uint3 id)");
+    ok &= expect(holds(kind, "kind = kTransmitClear;\n        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
+                 "no clear surface: T cleared");
+    ok &= expect(holds(kind, "const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;") &&
+                     holds(kind, "const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;"),
+                 "water, falls and glass refract; water seen from under it by the frame's flag");
+    ok &= expect(holds(kind, "#if RT_TRANSMIT_PIXELS == 3\n            kind = klass == kClassGlass ? kTransmitTraced : kTransmitNone;") &&
+                     holds(kind, "#elif RT_TRANSMIT_PIXELS == 2\n            kind = !refracts ? kTransmitClear : from_under ? kTransmitTraced : kTransmitNone;") &&
+                     holds(kind, "kind = klass == kClassGlass || from_under ? kTransmitNone : refracts ? kTransmitTraced : kTransmitClear;\n#else\n"
+                                 "            kind = refracts ? kTransmitTraced : kTransmitClear;"),
+                 "each build's pixels (the twin's rules below)");
+    ok &= expect(kind.find("return ") == kind.rfind("return "), "one exit (each early return is another OpSwitch)");
+    const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
+    ok &= expect(holds(pixel, "#if RT_TRANSMIT_PIXELS == 3\n    const uint klass = kClassGlass;"),
+                 "the glass build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
+    ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
+    const std::string main_ = body(text, "void main(uint3 thread : SV_DispatchThreadID)");
+    const std::size_t told = main_.find("const bool mine = transmit_take(id, width, height);");
+    const std::size_t loop = main_.find("[loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {");
+    ok &= expect(told != std::string::npos && loop != std::string::npos && told < loop, "told apart before the loop, which runs for the traced alone");
+    ok &= expect(holds(main_, "if (also) {\n        theirs = transmit_take(partner, width, height);") &&
+                     holds(body(text, "bool transmit_take(uint3 px, uint width, uint height)"),
+                           "const uint kind = transmit_kind(px);\n    if (kind == kTransmitClear) {\n        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);"),
+                 "a cleared pixel is written before the loop, its partner's where it is lone");
+    ok &= expect(main_.find("transmit_pixel(") != std::string::npos && main_.find("transmit_pixel(") == main_.rfind("transmit_pixel("),
+                 "one call: the body inlined once");
+    // The twin: 0 none, 1 cleared, 2 traced.
+    constexpr std::uint32_t kGlass = 3u, kWater = 9u, kFoam = 10u;
+    const auto twin = [](int build, std::uint32_t klass, bool under) -> int {
+        if (build == 3 && klass != kGlass) {
+            return 0;
+        }
+        if (build == 1 && klass == kGlass) {
+            return 0;
+        }
+        if (klass != kWater && klass != kFoam && klass != kGlass) {
+            return 1;
+        }
+        const bool from_under = klass == kWater && under;
+        if ((build == 2 && !from_under) || (build == 1 && from_under)) {
+            return 0;
+        }
+        return 2;
+    };
+    for (std::uint32_t klass = 0u; klass <= 12u; ++klass) {
+        for (const bool under : {false, true}) {
+            int traced = 0, cleared = 0;
+            for (const int build : {1, 2, 3}) {
+                if (build == 2 && !under) {
+                    continue;  // the walk dispatches transmit_under only with the eye under water
+                }
+                traced += twin(build, klass, under) == 2 ? 1 : 0;
+                cleared += twin(build, klass, under) == 1 ? 1 : 0;
+            }
+            const bool refracts = klass == kWater || klass == kFoam || klass == kGlass;
+            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared >= 1,
+                         "each refracting pixel traced by one build, every other cleared");
+        }
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -305,6 +378,7 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
     ok &= a_painted_light_shows_itself();
+    ok &= transmit_tells_its_pixels_apart_first();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
