@@ -60,6 +60,19 @@ class Camera:
         a = math.radians(degrees)
         return vector * math.cos(a) + np.cross(axis, vector) * math.sin(a) + axis * float(axis @ vector) * (1.0 - math.cos(a))
 
+    def seen(self, point, aspect: float = 16.0 / 9.0) -> tuple:
+        """Where a place of the world stands in the picture: across and down in shares of it, how far off the view's
+        middle line and how far ahead in the world's units."""
+        eye = np.array(self.eye, float)
+        ahead = np.array(self.at, float) - eye
+        ahead /= np.linalg.norm(ahead)
+        right = np.cross(ahead, np.array(self.up, float))
+        right /= np.linalg.norm(right)
+        way = np.array(point, float) - eye
+        depth, across, up = float(way @ ahead), float(way @ right), float(way @ np.cross(right, ahead))
+        half = math.tan(math.radians(self.fov) * 0.5)
+        return 0.5 + across / (2.0 * depth * half * aspect), 0.5 - up / (2.0 * depth * half), math.hypot(across, up), depth
+
     def round(self, degrees: float) -> "Camera":
         """The eye gone this far round the place it looks at."""
         at = np.array(self.at, float)

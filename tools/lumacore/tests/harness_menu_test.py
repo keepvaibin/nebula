@@ -111,6 +111,18 @@ def screens():
     check(names == luma_test.MENU_SCREENS, "the runner's screens are the menu's: %s" % sorted(names ^ luma_test.MENU_SCREENS))
 
 
+def pages():
+    """Every page of the settings menu opens by its number; a menu step takes only the pages the menu knows by name."""
+    source = (TREE / "runtime" / "include" / "galaxy" / "ui" / "settings_tabs.h").read_text(encoding="utf-8")
+    count = int(re.search(r"kSettingsTabCount = (\d+)u", source).group(1))
+    check(sorted(luma_test.SETTINGS_PAGES.values()) == list(range(count)), "the runner's pages are the menu's %d: %s" % (count, luma_test.SETTINGS_PAGES))
+    for name, constant in (("mods", "kSettingsTabMods"), ("advanced", "kSettingsTabAdvanced"), ("accessibility", "kSettingsTabAccessibility")):
+        check(luma_test.SETTINGS_PAGES[name] == int(re.search(constant + r" = (\d+)u", source).group(1)), "%s is %s" % (name, constant))
+    check("step 5 settings 8" in plan({"at": 5, "settings": "accessibility"}), "the accessibility page opens: %s" % plan({"at": 5, "settings": "accessibility"}))
+    refused({"menu": "accessibility"}, "must name a page")
+    refused({"wait": {"screen": "accessibility"}}, "must name a page, a screen or a window")
+
+
 def ends(work):
     for name, given, frame, ok in (("after_menu_late", [{"menu": "mods"}], 900, True), ("after_menu_early", [{"menu": "mods"}], 29, False),
                                    ("timed_late", [{"at": 5, "wait": True}], 900, False), ("timed", [{"at": 5, "wait": True}], 30, True)):
@@ -217,6 +229,7 @@ def main():
     plans()
     refusals()
     screens()
+    pages()
     ends(work)
     no_counted_keys()
     held(work)

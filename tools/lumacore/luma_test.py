@@ -147,7 +147,10 @@ def rise_of(numbers):
 # them (runtime/src/ui/native_settings.cpp kNativeSettingsTabNames), and the number the host opens each by. "advanced"
 # is shown in test builds and dev mode only; elsewhere the host opens "display" for it.
 SETTINGS_PAGES = {"display": 0, "graphics": 1, "controls": 2, "audio": 3, "general": 4, "mods": 5, "system": 6,
-                  "advanced": 7}
+                  "advanced": 7, "accessibility": 8}
+# The pages a menu step can name. The menu itself knows the accessibility page by no name yet (menu_steps.cpp kPages): a step
+# that opened it would never see it open, so it is refused here; {"settings": "accessibility"} opens it by its number.
+MENU_PAGES = {name: number for name, number in SETTINGS_PAGES.items() if name != "accessibility"}
 # A menu step (runtime/include/galaxy/ui/menu_steps.h) has no frame: it runs after the steps before it, as soon as the menu
 # shows what it needs, also while the menu holds the game's start. It waits this long of real time, or its limit_ms.
 MENU_LIMIT_MS = 4000
@@ -155,7 +158,7 @@ MENU_LIMIT_MOST_MS = 10000
 # Where a menu step can wait for the menu to be (menu_steps.cpp kWindows, kScreens, kPages).
 MENU_SCREENS = {"leave", "joy_con", "arrange", "keep_display", "restart", "download", "mod_question", "benchmark", "calibration",
                 "capture", "text", "mod_offer", "mod_install", "import_result", "mod_crash", "mod_common", "consent", "mod_log",
-                "mod_page", "importing", "save_ask", "save_writing"} | set(SETTINGS_PAGES)
+                "mod_page", "importing", "save_ask", "save_writing"} | set(MENU_PAGES)
 # Nebula's own words (localization/NebulaText.tsv), where a test names a row or a button by its id.
 TEXT_TABLE = pathlib.Path(__file__).resolve().parents[2] / "localization" / "NebulaText.tsv"
 # Revision 6: a mod's own fact is mod.<id>.<key>; the id is luma.md's (3 to 64 of a-z 0-9 - .,
@@ -1013,9 +1016,9 @@ def read_menu_step(s, path):
         return named[0], given[named[0]]
 
     if kind == "menu":
-        if not isinstance(v, str) or v not in SETTINGS_PAGES:
-            raise HarnessError("%s.menu must name a page: %s" % (path, " ".join(sorted(SETTINGS_PAGES))))
-        words = ["menu", str(SETTINGS_PAGES[v])]
+        if not isinstance(v, str) or v not in MENU_PAGES:
+            raise HarnessError("%s.menu must name a page: %s" % (path, " ".join(sorted(MENU_PAGES))))
+        words = ["menu", str(MENU_PAGES[v])]
     elif kind == "press":
         words = ["press", text_id(v, path + ".press")]
     elif kind == "choose":
@@ -2113,6 +2116,23 @@ def described(bin_folder, name):
     return None
 
 
+def link_or_copy(source, target):
+    """A file in a run's folder without a second copy of its bytes (the fonts are 236 MB, a run only reads them); a copy where
+    the two folders are on different disks."""
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+
+
+def copy_companions(bin_folder, target):
+    """What a player's copy has beside the program and a run must too, where the build has it: the shader compiler, the Direct3D
+    runtime the game was built for (without it Windows' own draws, with what that one lacks) and the fonts of the game's text."""
+    for folder in ("dxc", "D3D12", "fonts"):
+        if (pathlib.Path(bin_folder) / folder).is_dir():
+            shutil.copytree(pathlib.Path(bin_folder) / folder, pathlib.Path(target) / folder, copy_function=link_or_copy if folder == "fonts" else shutil.copy2)
+
+
 # The address sanitizer's runtime, which a sanitizer build's game modules import (build_windows.ps1 -Sanitize puts it in the bin folder).
 SANITIZER_RUNTIME = "clang_rt.*.dll"
 
@@ -2220,8 +2240,7 @@ def run_one(test, renderer, args, run_folder, previous):
     placement = described(bin_folder, "smg_game.luma-placement.json")
     if placement is not None:
         shutil.copyfile(placement, run_folder / "bin" / "smg_game.luma-placement.json")
-    if (bin_folder / "dxc").is_dir():
-        shutil.copytree(bin_folder / "dxc", run_folder / "bin" / "dxc")
+    copy_companions(bin_folder, run_folder / "bin")
     if (bin_folder / HOST["importer_exe"]).is_file():
         shutil.copy2(bin_folder / HOST["importer_exe"], run_folder / "bin" / HOST["importer_exe"])
     # The game loads the importer's library from its own folder (mod_plugins.cpp validate_message): a run without it

@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 FORMAT = 1
 WATER = ("HeavenlyBeachGalaxy", "OceanFloaterLandGalaxy")       # the benchmark's stages with open water in view
 OUTPUT = (3840, 2160)
+# The twelve parts of a frame's time on the graphics card, as the game's file names them (gpu_pass_times.cpp kFrameBucketKeys).
+BUCKETS = ("async_simulation", "visibility", "top_level", "surface", "world_cache", "direct_light", "paths", "water", "volume", "finish", "denoise", "post")
+SLACK_MS, SLACK_SHARE = 0.02, 0.01      # how far the parts may be from their whole: the game's own slack
 
 
 @dataclass(frozen=True)
@@ -86,12 +89,69 @@ def judge_cold(renderer: str, result: dict) -> list:
     return rows
 
 
+def needed_buckets(config: Config, stage: str) -> tuple:
+    """The parts that must have been timed: with ray tracing all of them, water only where there is some; without it the
+    picture's drawing and its end."""
+    if "GALAXY_RAY_TRACING=1" not in config.settings:
+        return ("visibility", "post")
+    return tuple(b for b in BUCKETS if b != "water" or stage in WATER)
+
+
+def _apart(one: float, other: float) -> bool:
+    """Whether two figures that must be one are not."""
+    return not abs(one - other) <= max(SLACK_MS, SLACK_SHARE * abs(other))
+
+
+def judge_telemetry(config: Config, scene: dict) -> list:
+    """What is wrong with one stage's figures of where the graphics card's time and memory went, in words; none: nothing. The
+    sums are done again here, whatever the game says of itself."""
+    stage, measures, traced = str(scene.get("stage")), scene.get("measures") or {}, "GALAXY_RAY_TRACING=1" in config.settings
+    said = []
+    table = measures.get("gpu_buckets_ms")
+    if not isinstance(table, dict):
+        said.append("no table of the frame's parts")
+    else:
+        said += [f"{b} told no time" for b in needed_buckets(config, stage) if not _number(table.get(b)) >= -SLACK_MS]
+        unknown = sorted(set(table) - set(BUCKETS) - {"untimed", "frame", "async"})
+        if unknown:
+            said.append(f"parts nobody knows: {', '.join(unknown)}")
+        parts = sum(v for v in (_number(table.get(b)) for b in BUCKETS + ("untimed",)) if math.isfinite(v))
+        whole = _number(table.get("frame")) + (0.0 if table.get("async") is None else _number(table["async"]))
+        if _apart(parts, whole) or not whole > 0.0:
+            said.append(f"the parts add up to {parts:.2f} ms of {whole:.2f}")
+    overlap = measures.get("async_overlap")
+    if not isinstance(overlap, dict):
+        said += ["nothing told of the two queues side by side"] if traced else []
+    else:
+        graphics, compute, hidden, exposed, frame, share = (_number(overlap.get(k)) for k in ("graphics_ms", "async_ms", "hidden_ms", "exposed_ms", "frame_ms", "efficiency"))
+        if _apart(hidden + exposed, compute) or _apart(graphics + exposed, frame) or not min(graphics, compute, hidden, exposed) >= 0.0:
+            said.append(f"the queues do not add up: graphics {graphics:.2f}, compute {compute:.2f} (hidden {hidden:.2f}, exposed {exposed:.2f}), frame {frame:.2f} ms")
+        elif not (0.0 <= share <= 1.0 and abs(share * compute - hidden) <= SLACK_MS):
+            said.append(f"an overlap of {share:.2f} where {hidden:.2f} of {compute:.2f} ms are hidden")
+        if traced and stage in WATER and not compute > 0.0:
+            said.append("nothing ran on the compute queue, with water to simulate")
+    memory = measures.get("memory") or {}
+    peak, heap, apart, saved = (_number(memory.get(k)) for k in ("dedicated_peak_mb", "transient_heap_mb", "transient_unaliased_mb", "transient_saved_mb"))
+    if not peak > 0.0:
+        said.append("no peak of the memory")
+    if traced:
+        if not heap > 0.0:
+            said.append("the tracer's images share no heap")
+        elif not heap < apart:
+            said.append(f"the shared heap of {heap:.0f} MB saves nothing: {apart:.0f} MB apart")
+        elif not abs(apart - heap - saved) <= 1.0:
+            said.append(f"{saved:.0f} MB saved where the figures give {apart - heap:.0f}")
+        elif not heap <= peak:
+            said.append(f"a heap of {heap:.0f} MB in a peak of {peak:.0f}")
+    return said
+
+
 def judge_benchmark(renderer: str, config: Config, result: dict) -> list:
     """One configuration's file: whole, at the size asked for, with nothing hidden in a frame, and as fast as it must be."""
     name = f"{config.title}, {renderer}"
     if result.get("status") != "complete" or not result.get("runs"):
         return [Row(name, False, note=f"the benchmark did not finish: {result.get('failure') or result.get('status')}")]
-    rows, faults, slowest = [], [], {True: None, False: None}
+    rows, faults, wrong, slowest = [], [], [], {True: None, False: None}
     scenes = result["runs"][0].get("scenes") or []
     for scene in scenes:
         stage = str(scene.get("stage"))
@@ -108,6 +168,7 @@ def judge_benchmark(renderer: str, config: Config, result: dict) -> list:
             faults.append(f"{stage}: " + ("; ".join(measures.get("faults") or ["measures not whole"]) if isinstance(measures, dict) else "no measures"))
         elif not (measures.get("frame_breakdown") or {}).get("explained"):
             faults.append(f"{stage}: part of the frame's time is in no row")
+        wrong += [f"{stage}: {w}" for w in judge_telemetry(config, scene)]
         wet = stage in WATER
         if slowest[wet] is None or ms > slowest[wet][0]:
             slowest[wet] = (ms, stage, scene)
@@ -119,7 +180,9 @@ def judge_benchmark(renderer: str, config: Config, result: dict) -> list:
         ms, stage, scene = worst
         rows.append(Row(f"{name}, worst stage {what}", ms <= most, f"{ms:.2f} ms ({1000.0 / ms:.0f} a second)", f"{most:.2f} ms",
                         f"{stage}; 1 % low {_number(scene.get('low_1_fps')):.0f}, 0.1 % low {_number(scene.get('low_01_fps')):.0f} a second"))
-    rows.append(Row(f"{name}, measures", not faults, f"{len(scenes)} stages", "every one whole", "; ".join(faults[:6]) + (f"; {len(faults) - 6} more" if len(faults) > 6 else "")))
+    for what, against, must in (("measures", faults, "every one whole"), ("the graphics card's time and memory", wrong, "every part told, the sums right")):
+        rows.append(Row(f"{name}, {what}", bool(scenes) and not against, f"{len(scenes)} stages", must,
+                        "; ".join(against[:6]) + (f"; {len(against) - 6} more" if len(against) > 6 else "")))
     return rows
 
 
@@ -213,7 +276,8 @@ def markdown(s: Summary) -> str:
 
 
 def _breakdown(renderer: str, key: str, result: dict) -> list:
-    """Where the frame's time went, a row a stage: the frame, then the parts the render thread waited in, then the GPU's passes."""
+    """Where the frame's time went, a row a stage: the frame, then the parts the render thread waited in, then the GPU's
+    passes, its two queues side by side and the memory the tracer's images share."""
     scenes = ((result.get("runs") or [{}])[0].get("scenes")) or []
     if not scenes:
         return []
@@ -237,6 +301,12 @@ def _breakdown(renderer: str, key: str, result: dict) -> list:
     if buckets:
         out += _table(("Stage",) + tuple(b.replace("_", " ") for b in buckets),
                       [[scene.get("stage")] + [ms(((scene.get("measures") or {}).get("gpu_buckets_ms") or {}).get(b)) for b in buckets] for scene in scenes])
+    queues = ("graphics_ms", "async_ms", "hidden_ms", "exposed_ms", "frame_ms", "efficiency")
+    heaps = ("transient_heap_mb", "transient_unaliased_mb", "transient_saved_mb")
+    if any((scene.get("measures") or {}).get("async_overlap") for scene in scenes):
+        out += _table(("Stage", "Graphics queue", "Compute queue", "Hidden", "Exposed", "Both", "Overlap", "Shared heap, MB", "The same apart, MB", "Saved, MB"),
+                      [[scene.get("stage")] + [ms(((scene.get("measures") or {}).get("async_overlap") or {}).get(q)) for q in queues]
+                       + [ms(((scene.get("measures") or {}).get("memory") or {}).get(h)) for h in heaps] for scene in scenes])
     return out
 
 

@@ -22,12 +22,15 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-JUDGES = ("judge_geometry.py", "judge_water.py", "judge_lighting_pbr.py", "judge_motion_temporal.py")
-AROUND = ("picture_error.py", "contact_sheets.py", "scenes.py", "verify_report.py", "run_overhaul_gpu_verify.py")
+JUDGES = ("judge_geometry.py", "judge_water.py", "judge_lighting_pbr.py", "judge_motion_temporal.py", "judge_milestones.py")
+AROUND = ("picture_error.py", "contact_sheets.py", "scenes.py", "milestones.py", "verify_report.py", "run_overhaul_gpu_verify.py")
 LEFT_OUT = "not pinned and not suns_line and not the_contracts"      # the pins themselves, and the one test that reads the renderer's source
 
 # Limits that a value must reach; every other is one it must stay under.
-AT_LEAST = {"WAVE_FLOOR", "CLOSES_LEAST", "WAVE_COVER", "CLARITY_LEAST", "FLOW_LEAST", "FURNACE_LEAST", "SHARP_LEAST"}
+AT_LEAST = {"WAVE_FLOOR", "CLOSES_LEAST", "WAVE_COVER", "CLARITY_LEAST", "FLOW_LEAST", "FURNACE_LEAST", "SHARP_LEAST", "ROWS_LEAST", "EDGE_LEAST",
+            "APART_LEAST", "WHITE_SHARE", "HOLE_BEND", "FILM_HUES", "RECORDS_LEAST", "ONE"}
+FROM_NOTHING = {"APART_LEAST", "WHITE_SHARE", "RECORDS_LEAST", "ONE"}       # whose fault is none at all: loose is a limit of 0
+SIZES = {"LONGEST", "SCREEN", "MARGIN", "PAD_X", "PANEL_MOST", "LIST_TOP", "LIST_FOOT"}     # no limits: what the menu measures
 
 # (file, what it says, what the mutant says, why it matters). What it says must be there exactly once.
 LOGIC = [
@@ -82,6 +85,28 @@ LOGIC = [
     ("judge_motion_temporal.py", "            expected[cut - 1] = 1", "            expected[cut - 1] = change[cut - 1]", "any shot id at a cut"),
     ("judge_motion_temporal.py", "bad = np.nonzero((history == 0) != reset)[0]", "bad = np.nonzero((history == 0) & ~reset)[0]", "history kept over a cut"),
     ("judge_motion_temporal.py", "float(((one - new) * way).sum() / size)", "float(((one - one) * way).sum() / size)", "nothing is left of the old shot"),
+    ("judge_milestones.py", "(a, b) for a, b in _runs(over > 0.035) if b - a >= 10.0 * unit", "(a, b) for a, b in _runs(over > 0.035) if b - a >= 1.0 * unit", "anything lighter is a row"),
+    ("judge_milestones.py", "    pitch = float(gaps.min())", "    pitch = float(gaps.min()) * 0.5", "two rows are counted for one"),
+    ("judge_milestones.py", "float(np.abs(steps - np.maximum(np.rint(steps), 1.0)).max())", "float(np.abs(steps - np.maximum(np.rint(steps), 1.0)).min())", "the most even row"),
+    ("judge_milestones.py", "float(np.median(share)), EDGE_LEAST", "float(share.max()), EDGE_LEAST", "one sharp letter is enough"),
+    ("judge_milestones.py", "if float((marked | grey).mean()) < 0.98:", "if False:", "any picture is the view of the light"),
+    ("judge_milestones.py", "near((1, 1, 0)) | near((1, 0.5, 0))", "near((0.5, 0.5, 0.5)) | near((1, 0.5, 0))", "grey is past white"),
+    ("judge_milestones.py", "float(marked[cut].mean()), UI_WHITE_SHARE", "float(marked[cut].mean()) * 0.0, UI_WHITE_SHARE", "a menu may glow"),
+    ("judge_milestones.py", '    if not told:\n        against', '    if False:\n        against', "no HDR10 output is no fault"),
+    ("judge_milestones.py", "elif int(told[-1][0]) <= int(told[-1][1]):", "elif False:", "a peak under the paper white"),
+    ("judge_milestones.py", "    if \"[hdr] scene float\" not in log:", "    if False:", "a scene cut at white"),
+    ("judge_milestones.py", "    outside[top:bottom, left:right] = False", "    outside[:] = False; outside[0, 0] = True", "one pixel of the bars"),
+    ("judge_milestones.py", 'Finding("display.bars", float(level.max()), 0.0', 'Finding("display.bars", float(level.max()), 1e6', "bars of any level"),
+    ("judge_milestones.py", "    return found[-1]\n", "    return found[0]\n", "the first figures of the log count"),
+    ("judge_milestones.py", "- side, abs(float(z)) - depth)", "- side, 0.0)", "the hole may be at any depth"),
+    ("judge_milestones.py", "light[away < 0.8 * size], light[", "light[away < 0.01 * size], light[", "the horizon is not looked into"),
+    ("judge_milestones.py", "float(min(int(shapes), int(strands)))", "float(int(shapes))", "fur drawn as a skin"),
+    ("judge_milestones.py", 'Finding("effects.spheres", share, 0.0,', 'Finding("effects.spheres", share, 1e6,', "flat bubbles pass"),
+    ("judge_milestones.py", 'Finding("effects.beams", float(lit), ONE', 'Finding("effects.beams", float(seen), ONE', "a cone counts as a beam"),
+    ("judge_milestones.py", "float((shares >= 0.002).sum())", "float((shares >= 0.0).sum())", "a hue nobody sees"),
+    ("judge_milestones.py", "    if not seen:\n        raise ValueError(\"the last native-draws", "    if False:\n        raise ValueError(\"the last native-draws", "the game's own colours pass"),
+    ("judge_milestones.py", "max(int(classic) for _, classic in CLASSIC.findall(log))", "int(CLASSIC.findall(log)[-1][1])", "only the last console draws count"),
+    ("judge_milestones.py", 'Finding("effects.classic_draws", float(count), 0.0', 'Finding("effects.classic_draws", float(count), 1e6', "the console's shading passes"),
     ("picture_error.py", "-10.0 * math.log10(error)", "-20.0 * math.log10(error)", "PSNR of the amplitude"),
     ("picture_error.py", "c1, c2 = 0.01 ** 2, 0.03 ** 2", "c1, c2 = 0.1 ** 2, 0.3 ** 2", "SSIM with loose constants"),
     ("picture_error.py", "    return np.clip(colour, 0, 1) ** (1 - feature)", "    return np.clip(colour, 0, 1) * 0.5", "FLIP without features and to a half"),
@@ -108,13 +133,33 @@ LOGIC = [
     ("verify_report.py", "and all(r[3].ok for r in self.reports)", "", "failing scenes pass"),
     ("verify_report.py", "(v if math.isfinite(v) else None)", "v", "infinity in JSON"),
     ("run_overhaul_gpu_verify.py", "    finally:\n        gate.free_gate_lock(", "    except ArithmeticError:\n        gate.free_gate_lock(", "the lock is kept"),
-    ("run_overhaul_gpu_verify.py", "h.update(file_hash(self.bin / name).encode())", "h.update(name.encode())", "another game's pictures are kept"),
+    ("run_overhaul_gpu_verify.py", "h.update((file_hash(self.bin / name) if (self.bin / name).is_file() else \"none\").encode())", "h.update(name.encode())", "another game's pictures are kept"),
     ("run_overhaul_gpu_verify.py", "        shutil.rmtree(target, ignore_errors=True)       # an older", "        # an older", "an old picture stands in"),
     ("run_overhaul_gpu_verify.py", "            if code == 0 and not lacks and (played", "            if code != 3 and not lacks and (played", "a failing test's pictures are taken"),
     ("run_overhaul_gpu_verify.py", 'played = work / "runs" / folder.name / test["name"] / renderer\n', 'played = min((work / "runs" / folder.name / test["name"]).glob("*"), key=lambda p: -len(p.name), default=work)\n', "the play thrown away is taken"),
     ("run_overhaul_gpu_verify.py", "if done.returncode != 0 or not (part", "if not (part", "a failed cook is used"),
     ("run_overhaul_gpu_verify.py", 'not k.upper().startswith(("GALAXY_", "LUMA_TEST_", "NEBULA_"))', "True", "the shell's settings reach the game"),
     ("run_overhaul_gpu_verify.py", "store == wanted and disc == DISC", "disc == DISC", "data of another tree passes"),
+    ("run_overhaul_gpu_verify.py", "disc == DISC and not lacks", "disc == DISC", "data that lost a part passes"),
+    ("run_overhaul_gpu_verify.py", "            if whole < count:", "            if whole < 1:", "one sky is enough"),
+    ("run_overhaul_gpu_verify.py", "whole += size > len(magic) and f.read(len(magic)) == magic", "whole += 1", "a part is not opened"),
+    ("run_overhaul_gpu_verify.py", "            found[name] = there[0]", "            found[name] = there[-1]", "the last folder gives a part"),
+    ("run_overhaul_gpu_verify.py", "(shutil.copytree if source.is_dir() else shutil.copy2)(source, part / name)", "(shutil.copytree(source, part / name, copy_function=os.link) if source.is_dir() else os.link(source, part / name))",
+     "a build that goes on changes what is measured"),
+    ("run_overhaul_gpu_verify.py", "        if not (self.pak.is_file() and mark.is_file() and mark.read_text(encoding=\"utf-8\").strip() == key):\n            shutil.rmtree(self.out / \"data\"",
+     "        if not self.pak.is_file():\n            shutil.rmtree(self.out / \"data\"", "the data played before stays"),
+    ("run_overhaul_gpu_verify.py", "        return None if args.pak == COOK else pathlib.Path(args.pak).resolve()", "        return pathlib.Path(args.pak).resolve()", "cook is a file's name"),
+    ("run_overhaul_gpu_verify.py", 'if not path.stem.endswith("_tests"):', "if True:", "a test's call counts as drawn"),
+    ("run_overhaul_gpu_verify.py", 'Report(f"{m.title}, {look}, {renderer}", manifest.judge_scene(m, look, shots))', 'Report(f"{m.title}, {look}, {renderer}", manifest.judge_scene(m, look, shots)[:1])',
+     "a milestone's first check alone is made"),
+    ("milestones.py", 'not in own] + list(m.settings)', "not in own]", "the HDR milestones run without HDR"),
+    ("milestones.py", 'if s.partition("=")[0] not in own]', "if True]", "a setting is given twice"),
+    ("milestones.py", "{\"at\": 540, \"settings\": \"accessibility\"}", "{\"at\": 540, \"settings\": \"display\"}", "the Accessibility page is never opened"),
+    ("contact_sheets.py", "GAP + c * (width + GAP), BAR + GAP + r * (tall + 46 + GAP), width, tall, f\"{label}: {name}\"", "GAP, BAR + GAP + r * (tall + 46 + GAP), width, tall, f\"{label}: {name}\"",
+     "the looks lie on top of one another"),
+    ("verify_report.py", "    return not abs(one - other) <= max(SLACK_MS, SLACK_SHARE * abs(other))", "    return False", "the frame's parts need not add up"),
+    ("verify_report.py", "if not _number(table.get(b)) >= -SLACK_MS]", "if False]", "a part that is not told"),
+    ("verify_report.py", "        elif not heap < apart:", "        elif False:", "a heap that shares nothing passes"),
     ("run_overhaul_gpu_verify.py", '        (folder / "benchmark.tsv").unlink(missing_ok=True)', "        # (folder)", "the cold list is written through the link"),
     ("run_overhaul_gpu_verify.py", 'summary.missing.append(f"{one[3][\'name\']} on {one[1]}: {why}")', "pass", "a run that failed is not told"),
     ("run_overhaul_gpu_verify.py", 'env=dict(clean_env(), LOCALAPPDATA=str(work / "appdata"))', "env=clean_env()", "a benchmark uses the player's folder"),
@@ -135,10 +180,10 @@ def loosened() -> list:
             if len(names) != len(values):
                 raise SystemExit(f"{name}: cannot read {line!r}")
             for i, one in enumerate(names):
-                if one == "LONGEST":        # a size, not a limit
+                if one in SIZES:
                     continue
                 loose = list(values)
-                loose[i] = loose[i] * 1e-6 if one in AT_LEAST else loose[i] * 1e6 + 1e6
+                loose[i] = 0.0 if one in FROM_NOTHING else loose[i] * 1e-6 if one in AT_LEAST else loose[i] * 1e6 + 1e6
                 found.append((name, line, f"{', '.join(names)} = {', '.join(repr(v) for v in loose)}", f"{one} loosened"))
     return found
 

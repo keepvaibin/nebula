@@ -21,6 +21,7 @@ if str(HERE) not in sys.path:
 import imaging  # noqa: E402
 import judge_geometry as geometry  # noqa: E402
 import judge_lighting_pbr as lighting  # noqa: E402
+import judge_milestones as added  # noqa: E402
 import judge_motion_temporal as motion  # noqa: E402
 import judge_water as water  # noqa: E402
 import synthetic as made  # noqa: E402
@@ -29,7 +30,8 @@ from verdict import SCENE, WHOLE, Finding, Region  # noqa: E402
 PASS_MARGIN, FAIL_MARGIN = 1.25, 1.2    # how far a clean picture must be inside a limit, and a faulty one outside
 
 # Where a share of two numbers says nothing of how clear a pass is: what a clean value must be.
-CLEAR = {"lighting.furnace_most": 1.005, "lighting.furnace_least": 0.99, "water.waves_cover": 1.0}
+CLEAR = {"lighting.furnace_most": 1.005, "lighting.furnace_least": 0.99, "water.waves_cover": 1.0,
+         "interface.rows": 9.0}
 
 # Every limit, once more. A judge whose limit moved is judged against pictures nobody looked at again: change both, and
 # README.md's tables, after measuring.
@@ -42,6 +44,10 @@ LIMITS = {
     "lighting.furnace_least": 0.95, "lighting.fireflies": 20.0, "lighting.bloom_pulse": 0.05, "lighting.banding": 0.10,
     "motion.shimmer": 0.02, "motion.twinkle": 0.5, "motion.entry_stretch": 0.03, "motion.entry_back": 0.01, "motion.entry_jump": 4.0,
     "motion.entry_lost": 0.2, "motion.entry_closes": 0.1, "motion.sharpness": 0.45, "motion.shot_id": 0.0, "motion.history_reset": 0.0, "motion.after_cut": 0.02,
+    "interface.rows": 9.0, "interface.row_pitch": 0.04, "interface.text_edge": 0.45, "interface.pages_apart": 0.02,
+    "display.past_white": 0.0002, "display.interface_white": 0.0005, "display.hdr": 0.0, "display.bars": 0.0,
+    "effects.surfaces": 1000.0, "effects.hole_place": 0.5, "effects.hole_bends": 0.2, "effects.hole_dark": 0.02, "effects.fur": 1.0, "effects.spheres": 0.0,
+    "effects.beams": 1.0, "effects.film": 6.0, "effects.classic_draws": 0.0,
 }
 
 
@@ -230,7 +236,16 @@ EVIDENCE_CASES = [
     _good("pipe's bloom, path traced", lambda: lighting.bloom_pulse(run("n5-pipe-paths", ("p0", "p1", "p2", "p3")), SCENE), "a steady glow"),
     _good("the way into first person", lambda: motion.first_person(run("p9-fp169-off", [f"f{i:02}" for i in range(4, 25, 2)]), SCENE), "smooth, inward, sharp"),
     _good("two Star Bits", lambda: motion.twinkle(motion.lights(run("p9-glint", glints()), [(0.36, 0.25, 0.64, 0.75), (0.82, 0.25, 0.97, 0.6)])), "each with its own phase"),
+    _bad("the menu before its new design", ("interface.rows", "interface.row_pitch"), lambda: added.menu_rows(capture("p0-menu-before")), "six rows of unequal height"),
+    _good("the menu's letters, as the game drew them", lambda: added.text_edge(capture("p0-menu-before")), "sharp at 1280 x 720"),
+    _bad("the menu's letters, a quarter as large and stretched", "interface.text_edge", lambda: added.text_edge(stretched(capture("p0-menu-before"), 4)), "soft letters"),
 ]
+
+
+def stretched(rgb, times: int):
+    """The picture made `times` smaller and large again, as letters read from too small a picture are."""
+    small = imaging.resize(rgb, rgb.shape[1] // times, rgb.shape[0] // times)
+    return imaging.resize(small, rgb.shape[1], rgb.shape[0])
 
 
 def glints() -> list:
@@ -249,6 +264,15 @@ def _pair(name, judge, checks, fault, shows) -> list:
 
 CURVE = dict(centre=(0.5, 0.5), angles=(20, 160), radii=(0.2, 0.45))
 MARIO = (0.25, 0.5)
+# The made black hole: where it is in the picture, the hole's distance off the view's middle and ahead, the view's angle.
+HOLE, HOLE_SIDE, HOLE_DEPTH, HOLE_FOV = (0.45, 0.53), 1700.0, 20000.0, 45.0
+
+
+def _hole(fault: bool):
+    radius = 1700.0 / HOLE_DEPTH / imaging.np.tan(imaging.np.radians(HOLE_FOV) * 0.5) * 0.5
+    return added.hole_dark(made.black_hole(fault, HOLE, radius), made.tracer_lines(), HOLE, HOLE_DEPTH, HOLE_FOV)
+
+
 MADE_CASES = [case for pair in (
     _pair("curved rim", lambda f: geometry.facets(made.curved_rim(f), WHOLE), "geometry.facets", True, "dark diamonds"),
     _pair("grass", lambda f: geometry.facets(made.curved_rim(f, 2.2), WHOLE), "geometry.facets", True, "neon diamonds"),
@@ -293,6 +317,27 @@ MADE_CASES = [case for pair in (
     _pair("shots, history lost", lambda f: motion.shot_resets(*made.shot_record(f)), "motion.history_reset", "lost", "with no cut"),
     _pair("shots, two ids a cut", lambda f: motion.shot_resets(*made.shot_record(f)), "motion.shot_id", "twice", "the id goes up twice"),
     _pair("shots, no id for a cut", lambda f: motion.shot_resets(*made.shot_record(f)), "motion.shot_id", "missed", "the id stays"),
+    _pair("menu, few rows", lambda f: added.menu_rows(made.menu(f)), "interface.rows", "few", "five high rows"),
+    _pair("menu, a row out of its place", lambda f: added.menu_rows(made.menu(f)), "interface.row_pitch", "uneven", "two units low"),
+    _pair("menu, letters", lambda f: added.text_edge(made.menu(f)), "interface.text_edge", "soft", "a small picture of them, stretched"),
+    _pair("menu, letters at 4K", lambda f: added.text_edge(made.menu(f, height=2160)), "interface.text_edge", "soft", "a small picture of them, stretched"),
+    _pair("menu, its pages", lambda f: added.pages_apart(made.menu(), made.menu(page=0 if f else 1)), "interface.pages_apart", True, "the page asked for is not known"),
+    _pair("lava in HDR", lambda f: added.past_white(made.highlights(f)), "display.past_white", "cut", "cut off at white"),
+    _pair("menu in HDR", lambda f: added.interface_white(made.highlights(f, menu_open=True)), "display.interface_white", "glow", "drawn in the scene's light"),
+    _pair("HDR10, off", lambda f: added.hdr_log(made.hdr_lines(f)), "display.hdr", "off", "it never goes on"),
+    _pair("HDR10, refused", lambda f: added.hdr_log(made.hdr_lines(f)), "display.hdr", "refused", "the swap chain takes none"),
+    _pair("HDR10, no layer", lambda f: added.hdr_log(made.hdr_lines(f)), "display.hdr", "layer", "the interface has no picture of its own"),
+    _pair("HDR10, ten bits", lambda f: added.hdr_log(made.hdr_lines(f)), "display.hdr", "narrow", "no light past white is kept"),
+    _pair("bars", lambda f: added.bars(made.barred(f)), "display.bars", True, "one level of grey"),
+    _pair("surfaces", lambda f: added.surfaces(made.tracer_lines(f)), "effects.surfaces", "surfaces", "the game's data has none"),
+    _pair("black hole, its place", lambda f: added.hole_place(made.tracer_lines(f), HOLE_SIDE, HOLE_DEPTH), "effects.hole_place", "elsewhere", "two radii beside it"),
+    _pair("black hole, its lens", lambda f: added.hole_bends(made.tracer_lines(f), HOLE_DEPTH, HOLE_FOV, 1080), "effects.hole_bends", "straight", "light goes by it straight"),
+    _pair("black hole, its horizon", _hole, "effects.hole_dark", True, "what is behind it shows"),
+    _pair("fur", lambda f: added.fur(made.tracer_lines(f)), "effects.fur", "skin", "lit as a smooth skin"),
+    _pair("bubbles", lambda f: added.spheres(made.tracer_lines(f)), "effects.spheres", "flat", "the game's flat pictures"),
+    _pair("lamps", lambda f: added.beams(made.tracer_lines(f)), "effects.beams", "dark", "a cone that lights nothing"),
+    _pair("a big bubble's film", lambda f: added.film(made.soap(f), Region((0.3, 0.15, 0.7, 0.85))), "effects.film", True, "clear glass"),
+    _pair("the console's shading", lambda f: added.classic_draws(made.tracer_lines(f)), "effects.classic_draws", "classic", "it still draws"),
     _pair("cut", lambda f: motion.after_cut(*made.cut_pictures(f)), "motion.after_cut", True, "a tenth of the old shot"),
 ) for case in pair]
 

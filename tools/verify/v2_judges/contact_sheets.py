@@ -3,6 +3,7 @@
 
 looks_sheet        Original | Enhanced | Ray Traced | 4096-SPP Reference, each one's difference from the reference, and
                    the place that differs most at its own size
+milestone_sheet    the same pictures of one thing in each look beside one another, with no reference
 before_after_sheet Before | After, the difference between them, and the scorecards in full
 
     python contact_sheets.py looks OUT.png --title T ORIGINAL ENHANCED TRACED REFERENCE
@@ -211,6 +212,21 @@ def looks_sheet(path, title: str, original, enhanced, traced, reference, reports
             _frame(sheet, draw, crop, x, third, width, rest, f"{label}, 1:1 at {x0}, {y0}")
     sheet.save(path)
     return measures
+
+
+def milestone_sheet(path, title: str, looks: list, rows: list, reports: dict | None = None, about: str = "") -> None:
+    """One thing in every look that shows it: a column for each of `looks`, (its key, its name), and a row a picture, (its name,
+    {look's key: picture}). `reports` are by look."""
+    reports = reports or {}
+    sheet = Image.new("RGB", (WIDTH, HEIGHT), SURFACE)
+    draw = ImageDraw.Draw(sheet)
+    _header(draw, title, about, [(label, reports.get(key)) for key, label in looks])
+    width = (WIDTH - GAP * (len(looks) + 1)) // max(1, len(looks))
+    tall = (HEIGHT - BAR - GAP) // max(1, len(rows)) - GAP - 46
+    for r, (name, one) in enumerate(rows):
+        for c, (key, label) in enumerate(looks):
+            _frame(sheet, draw, one.get(key), GAP + c * (width + GAP), BAR + GAP + r * (tall + 46 + GAP), width, tall, f"{label}: {name}", report=reports.get(key))
+    sheet.save(path, compress_level=4)
 
 
 def before_after_sheet(path, title: str, before, after, report_before: Report | None = None, report_after: Report | None = None, about: str = "",
