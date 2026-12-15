@@ -512,6 +512,60 @@ void test_movie_thread() {
 #endif
 }
 
+// A movie that runs on faster than its decoder keeps up: each picture asks for a frame ten on, past the decoder's reach, so
+// the frame asked for is never the one there. The newest frame decoded shows, never one after the frame asked for and never
+// one before the last shown; the old decoder threw each away at the jump and the screen stayed black.
+void test_overtaken() {
+#if defined(_WIN32)
+    constexpr std::int32_t kFrames = 2000;
+    const std::vector<std::uint8_t> movie = cooked_movie(kFrames);
+    std::vector<std::unique_ptr<std::vector<std::uint8_t>>> buffers;
+    std::mutex buffers_mutex;
+    MoviePlayback playback;
+    playback.configure({}, [&](std::uint64_t size) {
+        std::lock_guard<std::mutex> lock(buffers_mutex);
+        buffers.push_back(std::make_unique<std::vector<std::uint8_t>>(static_cast<std::size_t>(size)));
+        TextureBackend::UploadChunk chunk{};
+        chunk.cpu_base = buffers.back()->data();
+        chunk.size = size;
+        return chunk;
+    });
+    MovieFrameMark mark{};
+    const char name[] = "/MovieData/Test.thp";
+    std::memcpy(mark.name.data(), name, sizeof(name));
+    mark.frame_rate = 30.0f;
+    mark.data = movie.data();
+    mark.size = movie.size();
+    mark.width = 16;
+    mark.height = 16;
+    std::int32_t last = -1;
+    int pictures = 0;
+    bool in_order = true;
+    for (std::int32_t wanted = 0; wanted < kFrames / 2; wanted += 10) {
+        mark.frame = wanted;
+        if (const MovieFrame* shown = playback.frame(mark)) {
+            in_order &= shown->frame <= wanted && shown->frame >= last;
+            pictures += shown->frame != last ? 1 : 0;
+            last = shown->frame;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    expect(pictures >= 10, "a movie ahead of its decoder shows the newest frames decoded, not black");
+    expect(in_order, "those frames never run ahead of the movie and never go back");
+    // Back to the start: no frame from before the jump shows as if it came first.
+    mark.frame = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const MovieFrame* shown = nullptr;
+    while (std::chrono::steady_clock::now() < deadline) {
+        shown = playback.frame(mark);
+        if (shown != nullptr && shown->frame == 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    expect(shown != nullptr && shown->frame == 0, "a jump back starts again at its frame");
+    playback.shutdown();
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -521,6 +575,7 @@ int main() {
     test_ten_bits();
     test_index();
     test_movie_thread();
+    test_overtaken();
     if (failures == 0) std::cout << "movie playback tests passed\n";
     return failures == 0 ? 0 : 1;
 }
