@@ -41,9 +41,17 @@ if(NOT APPLE AND NOT ANDROID)
     if(MSVC)
         target_compile_options(galaxy_menu_walk PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
     endif()
+    # The importer (crates/nebula-import, built by cargo: tools/gate/build_windows.ps1) beside the walk: a code mod's
+    # import, and its consent screen, need it (tests/mods/consent/6401-import).
+    set(NEBULA_IMPORTER_DLL "" CACHE FILEPATH "nebula_import.dll for the menu walk's import tests")
+    set(galaxy_menu_walk_importer)
+    if(NEBULA_IMPORTER_DLL)
+        set(galaxy_menu_walk_importer --importer "${NEBULA_IMPORTER_DLL}")
+    endif()
     add_test(NAME galaxy_menu_walk_tests COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/tests/menu_walk_test.py"
         --walk "$<TARGET_FILE:galaxy_menu_walk>" --extension "$<TARGET_FILE:nebula_test_extension>"
-        --mod-library "$<TARGET_FILE:galaxy_menu_walk_mod>" --work "${CMAKE_CURRENT_BINARY_DIR}/test-work/menu-walk")
+        --mod-library "$<TARGET_FILE:galaxy_menu_walk_mod>" --work "${CMAKE_CURRENT_BINARY_DIR}/test-work/menu-walk"
+        ${galaxy_menu_walk_importer})
 endif()
 
 # The extension's data guard: a test run never touches a player's folders.

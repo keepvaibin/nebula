@@ -6,7 +6,7 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
-rust-version = "1.74"
+rust-version = "1.82"  # is_none_or, iter::repeat_n (1.82), File::set_modified (1.75)
 
 [workspace.dependencies]
 anyhow = "1.0"
