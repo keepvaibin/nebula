@@ -1,0 +1,70 @@
+{
+  "harness": 1,
+  "name": "look-change-in-play",
+  "about": "The look changed by the player in Nebula Settings while the game runs at its own speed, as many pictures as the card makes (Graphics, LOOK, Original to Enhanced and back, each applied with Enter). The renderer takes the look at once and the game a list later: the first picture after the change still holds the old list's draws, and the next one asks for the per-pixel lights' own pipelines. Draws wait for their pipelines until the game's lists have settled: while the wait ended after one picture, 46 forms were left out of the pictures after it on a cold driver cache. The harness fails a run that lost a draw.",
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "systems": [
+    "windows"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 800,
+      "settings": "graphics"
+    },
+    {
+      "at": 830,
+      "row": "LOOK"
+    },
+    {
+      "at": 860,
+      "key": "right"
+    },
+    {
+      "at": 890,
+      "key": "enter"
+    },
+    {
+      "at": 960,
+      "key": "left"
+    },
+    {
+      "at": 990,
+      "key": "enter"
+    },
+    {
+      "at": 1080,
+      "picture": "after"
+    },
+    {
+      "at": 1100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[settings\\] LOOK: ",
+      "times": 2
+    },
+    {
+      "log": "\\[pipelines\\] the scene's settings changed \\([0-9a-f]+ -> [0-9a-f]+\\): every pipeline is queued again"
+    }
+  ]
+}

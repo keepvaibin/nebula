@@ -52,6 +52,7 @@
     "upscaler-switch-no-drain",
     "msaa-scene",
     "msaa-change-in-play",
+    "look-change-in-play",
     "rt-arrival",
     "hdr-arrival"
   ]

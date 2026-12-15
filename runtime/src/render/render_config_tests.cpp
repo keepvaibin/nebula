@@ -314,6 +314,33 @@ int main() {
     }
 
     {
+        // A setting changed in play: draws wait until the game's lists have been drawn with no pipeline missing, however many
+        // pictures a list is drawn in. The game takes the setting a list or more after the renderer, and misses again then.
+        galaxy::render::PipelineSettle settle;
+        constexpr unsigned kQuiet = galaxy::render::PipelineSettle::kQuietLists;
+        settle.drew(1u, 5u);
+        bool ok = !settle.waits();  // nothing changed yet
+        settle.begin();
+        std::uint64_t list = 2u, misses = 85u;  // the first picture after the change misses 80
+        settle.drew(list, misses);
+        ok = ok && settle.waits();
+        for (int picture = 0; picture < 50; ++picture) {
+            settle.drew(list, misses);  // the same list again and again at a high rate
+        }
+        ok = ok && settle.waits();
+        settle.drew(++list, misses += 46u);  // the game's own lists have the setting now
+        for (unsigned quiet = 1u; quiet < kQuiet; ++quiet) {
+            settle.drew(++list, misses);
+            ok = ok && settle.waits();
+        }
+        settle.drew(++list, misses);
+        ok = ok && !settle.waits();
+        settle.drew(++list, misses + 1u);  // a miss in play long after the change is no reason to wait
+        ok = ok && !settle.waits();
+        passed &= expect(ok, "draws wait for their pipelines until the lists after a changed setting miss none");
+    }
+
+    {
         using galaxy::render::aspect_window_sizes;
         using galaxy::render::kAspectRatios;
         if (!aspect_window_sizes(0u, 4000u, 4000u).empty()) {

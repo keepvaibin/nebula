@@ -50,6 +50,34 @@ inline constexpr std::size_t kSceneVariantCount = std::size_t{kSceneVariantTarge
     return variants;
 }
 
+// How long draws wait for their pipelines after a setting changed in play queued every pipeline again. The renderer takes
+// a setting at once, the game with a later list: its first pictures still hold the draws of the old one (the per-pixel
+// lights' own forms come with the next list). So the wait lasts until kQuietLists of the game's lists in a row were drawn
+// with no pipeline missing, not for one picture.
+class PipelineSettle {
+public:
+    static constexpr unsigned kQuietLists = 8u;
+    void begin() noexcept { left_ = kQuietLists; }
+    // A picture's 3D scene was drawn from the game's list `list`; `misses`: the pipelines draws have missed so far.
+    void drew(std::uint64_t list, std::uint64_t misses) noexcept {
+        if (left_ == 0u) {
+            return;
+        }
+        if (misses != misses_) {
+            misses_ = misses;
+            left_ = kQuietLists;
+        } else if (list != list_) {
+            --left_;
+        }
+        list_ = list;
+    }
+    [[nodiscard]] bool waits() const noexcept { return left_ != 0u; }
+
+private:
+    unsigned left_ = 0u;
+    std::uint64_t list_ = 0u, misses_ = 0u;
+};
+
 // The picture channel each sampled channel reads (0-3: R, G, B, A; 4 one) for a target pass's NebulaTargetChannels:
 // RGBA, ALPHA (A A A A), RED (R R R R), RGB (alpha one).
 [[nodiscard]] constexpr std::array<std::uint8_t, 4> target_channel_swizzle(std::uint8_t channels) noexcept {

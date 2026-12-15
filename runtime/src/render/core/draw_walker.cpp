@@ -2552,7 +2552,7 @@ float program_mip_bias(R& renderer) {
 }  // namespace
 
 void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
-    pipelines_settle_walked_ = pipelines_settle_;
+    pipelines_settle_list_ = walk_.now->serial;
     const NebulaFrameList& list = *walk_.now->list;
     const bool wide = wide_scene_;
     // The scene is drawn in dynamic resolution's rectangle from here (its clear may have opened it already).
@@ -2680,8 +2680,7 @@ void RenderCore::follow_vis_forms() {
         pipelines_.set_vis_forms(want);
         if (pipelines_queued_.exchange(0u, std::memory_order_relaxed) != 0u) {  // all queued again with them (or without)
             std::fprintf(stderr, "[pipelines] the visibility forms %s: every pipeline is queued again\n", want ? "on" : "off");
-            pipelines_settle_ = true;
-            pipelines_settle_walked_ = false;
+            pipelines_settle_.begin();
         }
     }
 }
