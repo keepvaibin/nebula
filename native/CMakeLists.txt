@@ -468,11 +468,12 @@ elseif(NEBULA_LTO)
     endif()
 endif()
 
-# CPU level. On Windows the module is built for x86-64-v3 (AVX2, FMA3, BMI1, BMI2, F16C, LZCNT, MOVBE), and
-# native/build.ps1 builds it again for x86-64-v2 (SSE4.2, POPCNT, the level Setup requires) into x86-64-v2/: the host
-# loads that one on a CPU without x86-64-v3. -ffp-contract=off (above) keeps every multiply and add a separate
-# rounding with FMA3 present, and nothing in the module tests the CPU: both builds give the same results.
-if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
+# CPU level. On x86-64 Windows and Linux the module is built for x86-64-v3 (AVX2, FMA3, BMI1, BMI2, F16C, LZCNT, MOVBE),
+# and native/build.ps1 and platform/linux/build_linux.sh build it again for x86-64-v2 (SSE4.2, POPCNT, the level Setup
+# requires) into x86-64-v2/: the host loads that one on a CPU without x86-64-v3 (host_main.cpp default_module_path).
+# -ffp-contract=off (above) keeps every multiply and add a separate rounding with FMA3 present, and nothing in the module
+# tests the CPU: both builds give the same results. Android and Apple keep their toolchain's level.
+if((WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)) AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
     set(nebula_cpu_level_default "x86-64-v3")
 else()
     set(nebula_cpu_level_default "")

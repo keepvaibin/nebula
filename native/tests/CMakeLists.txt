@@ -42,6 +42,8 @@ native_test(native_layout_pick_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/layout_p
 native_test(native_uninstall_choice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/uninstall_choice_tests.cpp")
 # Windows Setup's update channels (installer/native/release_channel.h, header only): run on every platform.
 native_test(native_release_channel_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/release_channel_tests.cpp")
+# The host's choice of game module by CPU level (host/cpu_level_x86.h, header only): x86-64-v3 or the x86-64-v2 build.
+native_test(native_cpu_level_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/cpu_level_tests.cpp")
 native_test(native_formatted_name_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/formatted_name_tests.cpp"
     "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp" "${game_src}/Util/TextRunBuffer.cpp"
     "${game_src}/System/NebulaFormat.c")

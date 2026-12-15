@@ -15,7 +15,8 @@
 #                              [--appimage <appimagetool> [--runtime <file>]]
 #
 # --bin      a Linux build's program folder: nebula, libsmg_game.so, libsmg_game_plain.so, libSDL3.so.0,
-#            nebula-import, libnebula_import.so, and the game's self-description (luma/ or the files it is made of)
+#            nebula-import, libnebula_import.so, and the game's self-description (luma/ or the files it is made of);
+#            on x86-64 also x86-64-v2/ with both modules built for a CPU without x86-64-v3 (platform/linux/build_linux.sh)
 # --shipped  the mods the game comes with (*.luma: LumaKit), installed in luma/mods
 # --output   where the package goes (default: dist/)
 # --no-mods  a package with no mod support (also set by the environment variable NEBULA_MODS=OFF): no libsmg_game.so
@@ -70,6 +71,14 @@ for f in nebula $modules nebula-import libnebula_import.so; do
     [ -f "$bin/$f" ] || { echo "package-linux.sh: $bin has no $f" >&2; exit 1; }
     cp "$bin/$f" "$files/"
 done
+# The modules are built for x86-64-v3; a CPU without it loads the x86-64-v2 build (host_main.cpp default_module_path).
+if [ "$arch" = x64 ]; then
+    mkdir -p "$files/x86-64-v2"
+    for f in $modules; do
+        [ -f "$bin/x86-64-v2/$f" ] || { echo "package-linux.sh: $bin has no x86-64-v2/$f" >&2; exit 1; }
+        cp "$bin/x86-64-v2/$f" "$files/x86-64-v2/"
+    done
+fi
 cp -P "$bin"/libSDL3.so* "$files/" 2>/dev/null || { echo "package-linux.sh: $bin has no libSDL3.so" >&2; exit 1; }
 for f in libnebula_test_extension.so luma-test.so; do
     [ -f "$bin/$f" ] && echo "package-linux.sh: $f is a test part: left out"
