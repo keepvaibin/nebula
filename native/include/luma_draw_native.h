@@ -21,11 +21,11 @@
    - Left: the target and depth in those states again, the function's own resources in whatever state it wants. The host
      waits for all the function recorded before its own next work, so the function needs no barrier at its end but those
      that bring back a state it changed.
-   - Order: WORLD_BEFORE runs before the game draws its world, WORLD_OPAQUE_AFTER once the opaque world is drawn (with ray
-     tracing on, over the traced picture), WORLD_AFTER after the world's effects and before the scene is scaled to the
+   - Order: WORLD_BEFORE runs before the game draws its world, WORLD_OPAQUE_AFTER once the opaque world is drawn (with the
+     tracer on, over the traced picture), WORLD_AFTER after the world's effects and before the scene is scaled to the
      screen, PRESENT over everything.
 
-   Ray tracing (1.1). The tracer cannot see what a function draws. A mod whose luma.json has "renderer": {"trace": true}
+   The tracer (1.1). The tracer cannot see what a function draws. A mod whose luma.json has "renderer": {"trace": true}
    gives it the same shape as triangles (trace): from then on the shape is in the traced scene wherever the mod places it,
    so it is lit, casts shadows and is seen in reflections and through glass, as the game's own code-drawn shapes are. In a
    picture the tracer lights (the frame's `traced` is 1) the host draws those shapes itself, and the mod's function leaves
@@ -195,7 +195,7 @@ typedef struct LumaDrawNativeService {
        LUMA_E_ARGUMENT, reported. */
     int32_t (*backend)(const LumaMod* mod, uint32_t* out);
     /* 1.1. Game thread. A shape for the tracer, copied: not in the scene until trace_place. For a mod whose luma.json has
-       "renderer": {"trace": true}; another: LUMA_E_DENIED, reported. LUMA_OK and *out, with ray tracing off too (the shape
+       "renderer": {"trace": true}; another: LUMA_E_DENIED, reported. LUMA_OK and *out, with the tracer off too (the shape
        is there when the player turns it on). A null mesh or out, no corners or triangles, an index past the corners, a
        number that is not finite or farther than LUMA_DRAW_NATIVE_TRACED_FAR: LUMA_E_ARGUMENT, reported; one of the
        limits on such shapes: LUMA_E_LIMIT, reported. */

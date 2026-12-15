@@ -25,13 +25,13 @@ The contract holds whatever order and states the renderer works in. The host put
 |---|---|
 | **Found** | The target in its state for drawing (the state or layout each backend's structure names) and the depth for writing. Every write the host made to them, and to anything else on the device, is finished and visible to any work you record: draws, compute and copies. The target is `width` by `height` from its top left corner. |
 | **Left** | The target and depth in those states again. Your own resources stay in whatever state you want. The host waits for all you recorded before its own next work, so the only barriers you need at the end are those that bring back a state you changed. |
-| **Order** | `WORLD_BEFORE` runs before the game draws its world. `WORLD_OPAQUE_AFTER` runs once the opaque world is drawn; with ray tracing on, over the traced picture. `WORLD_AFTER` runs after the world's effects, before the scene is scaled to the screen. `PRESENT` runs over everything. |
+| **Order** | `WORLD_BEFORE` runs before the game draws its world. `WORLD_OPAQUE_AFTER` runs once the opaque world is drawn; with the tracer on, over the traced picture. `WORLD_AFTER` runs after the world's effects, before the scene is scaled to the screen. `PRESENT` runs over everything. |
 
 Direct3D 11 and Metal order their resources themselves, so the host records no barrier there. The contract is the same.
 
 On Direct3D 12, the target and depth are in the states named as `ResourceBarrier` knows them, whichever kind of barrier the host records itself. To use enhanced barriers on one of them, take it to `D3D12_RESOURCE_STATE_COMMON` first, and bring it back from there.
 
-### Shapes in the ray-traced scene
+### Shapes in the traced scene
 
 The tracer cannot see what your function draws. To put a shape in the traced scene, give the tracer the same shape as triangles:
 
@@ -40,7 +40,7 @@ The tracer cannot see what your function draws. To put a shape in the traced sce
 1. Call `trace_place` with where it stands, each time it moves.
 1. In your function, leave your own drawing of the shape out when the frame's `traced` is 1. The host draws it in that picture, lit by the tracer. In every other picture, draw it yourself.
 
-The shape is solid and takes its colour from its corners. It is lit, casts shadows and is seen in reflections and through glass, as the shapes the game draws in code are. With ray tracing off, or on a device without it, nothing changes: `traced` is always 0 there.
+The shape is solid and takes its colour from its corners. It is lit, casts shadows and is seen in reflections and through glass, as the shapes the game draws in code are. With the tracer off, or on a device without it, nothing changes: `traced` is always 0 there.
 
 ## Limits and constants
 
@@ -225,7 +225,7 @@ Needs `draw.native` 1.1 or later.
 
 C only. Scripts cannot call this function.
 
-Call it on the game thread. A shape for the tracer, copied: not in the scene until trace_place. For a mod whose luma.json has "renderer": {"trace": true}; another: `LUMA_E_DENIED` (reported). `LUMA_OK` and `*out`, with ray tracing off too (the shape is there when the player turns it on). A null mesh or out, no corners or triangles, an index past the corners, a number that is not finite or farther than `LUMA_DRAW_NATIVE_TRACED_FAR`: `LUMA_E_ARGUMENT` (reported); one of the limits on such shapes: `LUMA_E_LIMIT` (reported).
+Call it on the game thread. A shape for the tracer, copied: not in the scene until trace_place. For a mod whose luma.json has "renderer": {"trace": true}; another: `LUMA_E_DENIED` (reported). `LUMA_OK` and `*out`, with the tracer off too (the shape is there when the player turns it on). A null mesh or out, no corners or triangles, an index past the corners, a number that is not finite or farther than `LUMA_DRAW_NATIVE_TRACED_FAR`: `LUMA_E_ARGUMENT` (reported); one of the limits on such shapes: `LUMA_E_LIMIT` (reported).
 
 ### `trace_place`
 
