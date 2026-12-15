@@ -187,6 +187,7 @@ target_compile_definitions(galaxy_rt_bindings_tests PRIVATE
     NEBULA_RT_BACKEND_H="${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/galaxy/render/rt/rt_backend.h"
     NEBULA_RT_BACKEND_D3D12="${galaxy_rt_dir}/rt_backend_d3d12.cpp"
     NEBULA_RT_BACKEND_VK="${galaxy_rt_render_dir}/vk/rt_vk_backend.cpp"
+    NEBULA_RT_BACKEND_VK_SLOTS="${galaxy_rt_render_dir}/vk/rt_vk_backend.h"
     NEBULA_RT_BACKEND_MTL="${galaxy_rt_render_dir}/mtl/rt_mtl_backend.mm"
     NEBULA_RT_BACKEND_FAKE="${galaxy_rt_dir}/rt_backend_fake.cpp")
 # The tracer's shader rules read from the shader sources (the tree's root its argument): the world cache's jitter, metal
