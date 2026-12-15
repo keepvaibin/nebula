@@ -5,8 +5,13 @@
 // (ShotContinuityTracker), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
+#include "galaxy/render/render_config.h"
+#include "render/rt/rt_backend_d3d12.h"
 
+#include <array>
 #include <cctype>
+#include <cstdint>
+#include <vector>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -239,6 +244,128 @@ bool the_retired_tier_is_gone(const char* root) {
     return ok;
 }
 
+// The temporal upscaler that runs for the one chosen (render_config.h temporal_upscaler_run, audit 05 U3): DLSS or XeSS
+// whose files are missing, or not for this card, runs FSR 3.1 at the same render size (the renderer logs it, and the
+// settings name what runs); FSR 3.1 chosen runs as chosen; a back end without FSR 3.1 runs none (the scene is drawn at
+// the render size, as before). The choice itself stays the player's (cfg.upscaler is not rewritten).
+bool the_missing_upscaler_falls_back_to_fsr3() {
+    bool ok = true;
+    // DLSS (3): installed runs DLSS; missing runs FSR 3.1; missing with no FSR 3.1 here runs none.
+    ok &= expect(temporal_upscaler_run(3u, true, true, false) == 3u, "DLSS installed: DLSS runs");
+    ok &= expect(temporal_upscaler_run(3u, true, false, false) == 2u, "DLSS missing: FSR 3.1 runs");
+    ok &= expect(temporal_upscaler_run(3u, true, false, true) == 2u, "DLSS missing: FSR 3.1, not XeSS, runs");
+    ok &= expect(temporal_upscaler_run(3u, false, false, true) == 0u, "DLSS missing and no FSR 3.1: none runs");
+    // XeSS (4): the same.
+    ok &= expect(temporal_upscaler_run(4u, true, true, true) == 4u, "XeSS installed: XeSS runs");
+    ok &= expect(temporal_upscaler_run(4u, true, true, false) == 2u, "XeSS missing: FSR 3.1 runs, not DLSS");
+    ok &= expect(temporal_upscaler_run(4u, false, true, false) == 0u, "XeSS missing and no FSR 3.1: none runs");
+    // FSR 3.1 (2) as chosen; the spatial and off choices run no temporal upscaler.
+    ok &= expect(temporal_upscaler_run(2u, true, false, false) == 2u, "FSR 3.1 runs as chosen");
+    ok &= expect(temporal_upscaler_run(2u, false, true, true) == 0u, "FSR 3.1 chosen where there is none: none");
+    for (unsigned other : {0u, 1u, 5u, 6u, 7u, 99u}) {
+        ok &= expect(temporal_upscaler_run(other, true, true, true) == 0u, "no temporal upscaler for another choice");
+    }
+    // What the settings and the log name.
+    ok &= expect(std::strcmp(temporal_upscaler_name(2u), "FSR 3.1") == 0 && std::strcmp(temporal_upscaler_name(3u), "DLSS") == 0 &&
+                     std::strcmp(temporal_upscaler_name(4u), "XeSS") == 0 && std::strcmp(temporal_upscaler_name(0u), "none") == 0,
+                 "the upscalers' names");
+    note_temporal_upscaler_running(2u);
+    ok &= expect(temporal_upscaler_running() == 2u, "what runs is noted");
+    note_temporal_upscaler_running(0u);
+    ok &= expect(temporal_upscaler_running() == 0u, "and noted again when none runs");
+    return ok;
+}
+
+// The Direct3D 12 back end turns opacity micromaps on only with a whole Shader Model 6.9 table (rt_backend_d3d12.h
+// dxil_shader_model): a DXIL container's program version read from its 'DXIL' part, and anything not a whole container
+// read as none. Containers built here as dxc lays them out: "DXBC", digest, version, size, part count, part offsets.
+std::vector<unsigned char> container(std::uint32_t program_version, bool program_part = true, std::uint32_t lie_size = 0u) {
+    std::vector<unsigned char> b;
+    const auto put = [&b](std::uint32_t v) {
+        for (unsigned k = 0; k < 4u; ++k) {
+            b.push_back(static_cast<unsigned char>(v >> (8u * k)));
+        }
+    };
+    const auto tag = [&b](const char* four) { b.insert(b.end(), four, four + 4); };
+    tag("DXBC");
+    for (unsigned k = 0; k < 16u; ++k) {
+        b.push_back(0u);
+    }
+    put(1u);                       // version 1.0
+    put(0u);                       // size: set below
+    put(2u);                       // two parts
+    put(40u);                      // part 0 at 40: 'SFI0', 8 bytes
+    put(56u);                      // part 1 at 56
+    tag("SFI0");
+    put(8u);
+    put(0u);
+    put(0u);
+    tag(program_part ? "DXIL" : "STAT");
+    put(12u);
+    put(program_version);          // the program header's version word
+    put(3u);
+    put(0u);
+    const std::uint32_t size = lie_size != 0u ? lie_size : static_cast<std::uint32_t>(b.size());
+    for (unsigned k = 0; k < 4u; ++k) {
+        b[24u + k] = static_cast<unsigned char>(size >> (8u * k));
+    }
+    return b;
+}
+
+bool the_dxil_shader_model_is_read() {
+    bool ok = true;
+    const auto model = [](const std::vector<unsigned char>& b) { return galaxy::render::rt::dxil_shader_model(b.data(), b.size()); };
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 9u)) == 69u, "a compute program of 6.9 reads 69");
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 6u)) == 66u, "a compute program of 6.6 reads 66");
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 9u, false)) == 0u, "no program part: none");
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 9u, true, 4096u)) == 0u, "a container whose size is not its own: none");
+    std::vector<unsigned char> cut = container((5u << 16u) | (6u << 4u) | 9u);
+    cut.resize(60u);
+    ok &= expect(model(cut) == 0u, "a container cut short: none");
+    std::vector<unsigned char> wrong = container((5u << 16u) | (6u << 4u) | 9u);
+    wrong[0] = 'X';
+    ok &= expect(model(wrong) == 0u, "not a DXIL container: none");
+    std::vector<unsigned char> far_part = container((5u << 16u) | (6u << 4u) | 9u);
+    far_part[36u] = 0xF0u;  // part 1's offset past the end
+    ok &= expect(model(far_part) == 0u, "a part past the end: none");
+    std::vector<unsigned char> long_part = container((5u << 16u) | (6u << 4u) | 9u);
+    long_part[60u] = 0xFFu;  // the program part's size: more bytes than the container holds after it
+    ok &= expect(model(long_part) == 0u, "a part longer than the container: none");
+    ok &= expect(galaxy::render::rt::dxil_shader_model(nullptr, 64u) == 0u, "no bytes: none");
+    // The back end reads it from the 6.9 table and says why the micromaps are off where they are (a source check).
+    return ok;
+}
+
+bool the_backend_runs_micromaps_with_the_69_table(const std::string& base) {
+    bool ok = true;
+    const std::string text = read_file(base + "/runtime/src/render/rt/rt_backend_d3d12.cpp");
+    ok &= expect(text.find("dxil_shader_model(static_cast<const unsigned char*>(code.data), code.size) != 69u") != std::string::npos, "every pass of the 6.9 table is read");
+    ok &= expect(text.find("const RtShaderBytes code = micromaps ? shader_69(index) : rt_shader(static_cast<RtShader>(index));") !=
+                     std::string::npos,
+                 "the micromaps' passes are the 6.9 table's");
+    ok &= expect(text.find("state->micromaps = why_off == nullptr;") != std::string::npos, "micromaps on only with nothing missing");
+    ok &= expect(text.find("PRE_SM69_SHADERS;") == std::string::npos && text.find("= D3D12_PIPELINE_STATE_FLAG_RAYQUERY") == std::string::npos,
+                 "the preview runtime's opt-in flag is never set");
+    return ok;
+}
+
+// The Direct3D 12 renderer asks temporal_upscaler_run for what it creates and logs a fallback (a source check: the
+// renderer needs a device to run).
+bool the_renderer_runs_and_logs_the_fallback(const std::string& base) {
+    bool ok = true;
+    const std::string text = read_file(base + "/runtime/src/render/renderer_d3d12.cpp");
+    ok &= expect(text.find("temporal_upscaler_run(upscaler, fsr3_available(), streamline::dlss_supported(), xess_library::available())") !=
+                     std::string::npos,
+                 "the renderer asks what runs from what is installed");
+    ok &= expect(text.find("const unsigned kind = temporal_upscaler_here(cfg.upscaler);") != std::string::npos,
+                 "the upscaler created is the one that runs, not the one chosen");
+    ok &= expect(text.find("return temporal_upscaler_here(get_render_config().upscaler) != 0u;") != std::string::npos,
+                 "the render size is the chosen scale wherever a temporal upscaler runs");
+    ok &= expect(text.find("runs instead at the same render size") != std::string::npos && text.find("note_temporal_upscaler_running(kind);") != std::string::npos,
+                 "a fallback is logged and noted");
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -251,6 +378,10 @@ int main(int argc, char** argv) {
     ok &= the_builtin_denoiser_has_five_half_float_passes();
     ok &= the_histories_start_over_once_a_shot();
     ok &= the_retired_tier_is_gone(root);
+    ok &= the_missing_upscaler_falls_back_to_fsr3();
+    ok &= the_renderer_runs_and_logs_the_fallback(root);
+    ok &= the_dxil_shader_model_is_read();
+    ok &= the_backend_runs_micromaps_with_the_69_table(root);
     if (ok) {
         std::cout << "rt denoiser tests passed\n";
     }

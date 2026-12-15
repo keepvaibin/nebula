@@ -11,6 +11,7 @@
 #include "render/barriers_d3d12.h"
 #include "render/core/present_gate.h"
 #include "render/core/utility_pipeline_d3d12.h"
+#include "render/rt/rt_backend_d3d12.h"
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -23,11 +24,47 @@
 #include <cstring>
 #include <string>
 
+// The table again as Shader Model 6.9 DXIL (compile_rt_shaders.py dxil69, made by the build where a dxc writes 6.9):
+// its ray queries meet opacity micromaps (rt_query.hlsli NEBULA_SM69). A build without it runs the 6.6 table alone and
+// leaves the micromaps off.
+#if defined(GALAXY_RT_DXIL) && __has_include("rt_shaders_dxil69.h")
+#include "rt_shaders_dxil69.h"
+#define NEBULA_RT_SM69_TABLE 1
+#endif
+
 namespace galaxy::render::rt {
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
+#if defined(NEBULA_RT_SM69_TABLE)
+static_assert(sizeof(kRtShaders69) / sizeof(kRtShaders69[0]) == static_cast<std::size_t>(RtShader::Count),
+              "the 6.9 table holds one entry per shader, in RtShader's order");
+#endif
+// A pass's bytes in the 6.9 table (empty in a build without it).
+RtShaderBytes shader_69(unsigned index) noexcept {
+#if defined(NEBULA_RT_SM69_TABLE)
+    if (index < static_cast<unsigned>(RtShader::Count)) {
+        return {kRtShaders69[index].data, kRtShaders69[index].size};
+    }
+#endif
+    (void)index;
+    return {};
+}
+// Whether the 6.9 table is whole: every pass the back end makes there, and each one's program Shader Model 6.9
+// (dxil_shader_model). Else why not, for the log.
+const char* table_69_missing() noexcept {
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        const RtShaderBytes code = shader_69(index);
+        if (code.size == 0u) {
+            return "this build has no Shader Model 6.9 shaders";
+        }
+        if (dxil_shader_model(static_cast<const unsigned char*>(code.data), code.size) != 69u) {
+            return "a shader of the 6.9 table is not Shader Model 6.9";
+        }
+    }
+    return nullptr;
+}
 // The passes' root parameters: the ones of rt_bindings.hlsli's first registers, then the four of the SHaRC cache.
 constexpr unsigned kSharcParam = 12u + kPassMeshBuffers;
 constexpr unsigned kRootParams = kSharcParam + 4u;
@@ -194,7 +231,8 @@ struct Backend::State {
     // counted by Backend::frame).
     std::vector<std::pair<std::uint64_t, ComPtr<ID3D12Resource>>> uploads;
     std::uint64_t frames = 0u;
-    // Opacity micromaps: the device has DXR 1.2 and takes the ray queries' opt-in (pipeline_flags).
+    // Opacity micromaps: the device has DXR 1.2 and Shader Model 6.9, and the passes are the 6.9 table's (their ray
+    // queries' own opt-in, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS).
     bool micromaps = false;
     D3D12_PIPELINE_STATE_FLAGS pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
     // The device's adapter, for its memory budget (memory_budget), and the last answer, asked at most every 100 ms (as
@@ -393,7 +431,7 @@ bool Backend::State::make_pipeline(unsigned index) {
     if (refused[index]) {
         return false;
     }
-    const RtShaderBytes code = rt_shader(static_cast<RtShader>(index));
+    const RtShaderBytes code = micromaps ? shader_69(index) : rt_shader(static_cast<RtShader>(index));
     D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
     desc.pRootSignature = pass_root.Get();
     desc.CS = {code.data, code.size};
@@ -464,18 +502,32 @@ bool Backend::start(gpu::Device* device, void*) {
         return false;
     }
     // Opacity micromaps: DXR 1.2 as released meets them in the ray queries of Shader Model 6.9 shaders
-    // (RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS). The tracer's are 6.6 (tools/dev/compile_rt_shaders.py), and the opt-in
-    // flag for older shaders (D3D12_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS) was the
-    // preview runtime's: the shipped Agility runtime (1.620.2) refuses it as an invalid bit, a debug-layer error at
-    // every start. Off until the shaders are 6.9; the device's tier is only told.
+    // (RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS). The opt-in flag for older shaders
+    // (D3D12_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS) was the preview runtime's: the
+    // shipped Agility runtime (1.620.2) refuses it as an invalid bit. So the passes are the 6.9 table's
+    // (compile_rt_shaders.py dxil69) where the device has DXR 1.2 and Shader Model 6.9 and the table is whole: the
+    // micromaps on, the cut-out cards' rays asking the shader only where a micromap leaves a triangle unknown (audit 05
+    // O6: rays through them a third faster, the same picture). Elsewhere the 6.6 table, without micromaps; the log says why.
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
     if (FAILED(state->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5)))) {
         options5 = {};
     }
-    state->micromaps = false;
+    D3D12_FEATURE_DATA_SHADER_MODEL model{D3D_SHADER_MODEL_6_9};
+    if (FAILED(state->device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model)))) {
+        model.HighestShaderModel = D3D_SHADER_MODEL_5_1;
+    }
+    const char* why_off = options5.RaytracingTier < D3D12_RAYTRACING_TIER_1_2 ? "the device has no DXR 1.2"
+                          : model.HighestShaderModel < D3D_SHADER_MODEL_6_9 ? "the device has no Shader Model 6.9"
+                                                                           : table_69_missing();
+    state->micromaps = why_off == nullptr;
     state->pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-    std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps off (the tracer's shaders are Shader Model 6.6)\n",
-                 static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
+    if (state->micromaps) {
+        std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps on (Shader Model 6.9 shaders)\n",
+                     static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
+    } else {
+        std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps off (%s)\n",
+                     static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u, why_off);
+    }
     // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
     // the driver's compile), but the reference's (rt_shader_made_on_first_use): those at their first dispatch. A pass
     // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace.

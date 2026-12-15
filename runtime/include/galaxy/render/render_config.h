@@ -762,6 +762,34 @@ inline unsigned nearest_mode(unsigned percent, bool dlss) noexcept {
 
 inline unsigned auto_upscaler() noexcept { return detail::auto_upscaler_running.load(std::memory_order_relaxed); }
 
+// The temporal upscaler that runs for the one configured (RenderConfig::upscaler, engine numbering), given which of FSR 3,
+// DLSS and XeSS can run on this device with what is installed: DLSS or XeSS that cannot (its files not installed or
+// broken, another maker's card) gives way to FSR 3.1 at the same render scale (audit 05 2.5, U3), so a player whose
+// download failed never gets a picture no upscaler enlarged under the chosen name; 0 where no temporal upscaler runs.
+// The choice itself stays (cfg.upscaler, config.ini): once the files are installed the chosen one runs.
+[[nodiscard]] constexpr unsigned temporal_upscaler_run(unsigned upscaler, bool fsr3, bool dlss, bool xess) noexcept {
+    switch (upscaler) {
+    case 2u: return fsr3 ? 2u : 0u;
+    case 3u: return dlss ? 3u : fsr3 ? 2u : 0u;
+    case 4u: return xess ? 4u : fsr3 ? 2u : 0u;
+    default: return 0u;
+    }
+}
+// What the log, the settings and the benchmark name: the temporal upscaler the renderer runs now (temporal_upscaler_run's
+// answer, 0 none), set by the renderer each time it makes one.
+namespace detail {
+inline std::atomic<unsigned> temporal_upscaler_running{0u};
+}  // namespace detail
+inline void note_temporal_upscaler_running(unsigned engine) noexcept {
+    detail::temporal_upscaler_running.store(engine, std::memory_order_relaxed);
+}
+[[nodiscard]] inline unsigned temporal_upscaler_running() noexcept {
+    return detail::temporal_upscaler_running.load(std::memory_order_relaxed);
+}
+[[nodiscard]] constexpr const char* temporal_upscaler_name(unsigned engine) noexcept {
+    return engine == 2u ? "FSR 3.1" : engine == 3u ? "DLSS" : engine == 4u ? "XeSS" : engine == 5u ? "SGSR 2" : engine == 6u ? "MetalFX" : "none";
+}
+
 inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noexcept {
     const GraphicsChoices& chosen = cfg.chosen;
     // Ray traced is its own picture: the raster lighting under it is the plain one, whatever was chosen before it.
