@@ -18,8 +18,6 @@ namespace {
     const f32 cShadowFrom = 30.0f;
     // What is shown goes over to what was found in about this many steps.
     const f32 cShadowFollow = 1.0f / 12.0f;
-    // The second light of an area fills what the first leaves dark: from all about, half as strong as facing it.
-    const f32 cFillShare = 0.5f;
 
     bool hasLights() {
         if (!MR::isExistSceneObj(SceneObj_LightDirector)) {
@@ -42,10 +40,7 @@ namespace {
         const u8 key[3] = {rInfo.mInfo0.mColor.r, rInfo.mInfo0.mColor.g, rInfo.mInfo0.mColor.b};
         const u8 fill[3] = {rInfo.mInfo1.mColor.r, rInfo.mInfo1.mColor.g, rInfo.mInfo1.mColor.b};
         const u8 ambient[3] = {rInfo.mColor.r, rInfo.mColor.g, rInfo.mColor.b};
-        for (u32 c = 0; c < 3; c++) {
-            rLight.mKey[c] = ParticleSubstance::linear(key[c]);
-            rLight.mAmbient[c] = ParticleSubstance::linear(ambient[c]) + cFillShare * ParticleSubstance::linear(fill[c]);
-        }
+        ParticleSubstance::lightsOf(key, fill, ambient, rLight.mKey, rLight.mAmbient);
 
         Vec3f way;
         LightFunction::calcLightWorldPos(&way, rInfo.mInfo0);

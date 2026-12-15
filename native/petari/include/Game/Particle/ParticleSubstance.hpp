@@ -115,4 +115,28 @@ namespace ParticleSubstance {
         // v^2.2 within 0.001 over the range: v^2 * (v^0.2 by a quadratic).
         return v * v * (0.6445f + v * (0.5365f - 0.1819f * v));
     }
+
+    // The second light of an area fills what the first leaves dark, from one side: round a whole puff a quarter of it, the
+    // mean of a cosine over a ball. It stands for no thing that shines: by its strength alone (Rec. 709's luminance), for
+    // by its hue Beach Bowl's (0, 138, 188) made white spray cyan.
+    const f32 cFillShare = 0.25f;
+
+    // What an area's three colours give a particle, in linear light: the key light's part and the light from all about.
+    // The game adds them as the display shows them (a face square to the key is the ambient and the key together, at most
+    // white), so each light is what it adds to the ambient there. Taken to linear light one by one, Beach Bowl's
+    // (91, 105, 137) and (150, 135, 92), white together, made its falls' white spray a dark blue.
+    inline void lightsOf(const u8 (&rKey)[3], const u8 (&rFill)[3], const u8 (&rAmbient)[3], f32 (&rKeyOut)[3], f32 (&rAboutOut)[3]) {
+        const f32 share[3] = {0.2126f, 0.7152f, 0.0722f};
+        f32 fill = 0.0f;
+        for (u32 c = 0; c < 3; c++) {
+            const u32 lit = u32(rAmbient[c]) + rKey[c];
+            const u32 filled = u32(rAmbient[c]) + rFill[c];
+            rAboutOut[c] = linear(rAmbient[c]);
+            rKeyOut[c] = linear(static_cast< u8 >(lit < 255 ? lit : 255)) - rAboutOut[c];
+            fill += share[c] * (linear(static_cast< u8 >(filled < 255 ? filled : 255)) - rAboutOut[c]);
+        }
+        for (u32 c = 0; c < 3; c++) {
+            rAboutOut[c] += cFillShare * fill;
+        }
+    }
 }  // namespace ParticleSubstance

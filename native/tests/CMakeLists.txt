@@ -96,6 +96,8 @@ native_test(native_alias_names_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/alias_na
 native_test(native_rich_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/rich_page_tests.cpp")
 # The particle shapes' corners (R4.4) against the old eye-space matrices through the camera's inverse.
 native_test(native_particle_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_shape_tests.cpp")
+# The light a particle takes from its area's lights: white spray is white (header only).
+native_test(native_particle_substance_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_substance_tests.cpp")
 # The fur's strand field (W4): 256 x 256 with every level, round smooth strands in the console's number and kinds.
 native_test(native_fur_map_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/fur_map_tests.cpp" "${game_src}/Util/FurMap.cpp")
 # The full-screen blur's layers (W4, Hor+): the same zoom across as a share of the width on every screen, centred.
