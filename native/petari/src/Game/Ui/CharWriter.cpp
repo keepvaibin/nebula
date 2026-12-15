@@ -181,6 +181,11 @@ namespace Ui {
     }
 
     void CharWriter::LoadTexture(const Glyph& glyph, u8 slot) {
+        // An icon of shapes made without a font (AssistMarks' comet badges and clear pointer) has no sheet: the shader
+        // draws its rows (form.x 2) and reads no texture, so the slot keeps what it holds.
+        if (glyph.pSheet == nullptr) {
+            return;
+        }
         WriterState& rLocal = drawerState();
         LoadingTexture loadInfo;
 
