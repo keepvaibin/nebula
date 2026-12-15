@@ -1504,6 +1504,11 @@ std::span<const LumaServiceProvider* const> providers(void (*)(const char*)) noe
     return kProviders;
 }
 
+std::vector<std::string> absent_permissions() {
+    if (kHasDevices) return {};
+    return {LUMA_AUDIO_MICROPHONE_NAME, LUMA_CAPTURE_CAMERA_NAME};
+}
+
 std::vector<DeviceInUse> devices_in_use() {
     std::vector<DeviceInUse> out;
     const std::lock_guard<std::mutex> lock(g_lock);

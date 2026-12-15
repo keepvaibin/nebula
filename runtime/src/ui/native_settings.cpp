@@ -3008,7 +3008,9 @@ void answer_consent(ConsentAnswer answer) {
             bool first = true;
             for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
                 std::string said = "not asked";
-                if (yes) {
+                if (yes && permission.absent) {
+                    said = "absent";  // never asked, nothing stored (mod_consent.h set_absent_permissions)
+                } else if (yes) {
                     const auto chosen = s_consent_chosen.find(consent_choice_key(mod->id, permission.name));
                     const bool granted = answer == ConsentAnswer::Allow || permission.required ||
                                          chosen == s_consent_chosen.end() || chosen->second;
@@ -4085,9 +4087,11 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
         }
         std::string fact_rows;
         for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
-            optional = optional || !permission.required;
-            const bool fresh = permission.changed || (permission.answer == galaxy::mods::Answer::NotAsked &&
-                                                      facts.code_answer == galaxy::mods::Answer::Granted);
+            // One this build cannot serve (mod_consent.h set_absent_permissions) is shown, not asked: no choice, never new.
+            optional = optional || (!permission.required && !permission.absent);
+            const bool fresh = !permission.absent &&
+                               (permission.changed || (permission.answer == galaxy::mods::Answer::NotAsked &&
+                                                       facts.code_answer == galaxy::mods::Answer::Granted));
             std::string label = words(permission.row.c_str());
             if (label.empty()) label = permission.name;
             // The aside as the language writes one (full-width brackets in Japanese and Chinese; F-C27-3).
@@ -4098,12 +4102,15 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             if (!permission.why.empty()) {
                 help += ' ' + words("Consent.Why") + " \u201C" + mods_ui_text(permission.why, 200u) + "\u201D";
             }
+            if (permission.absent) help += ' ' + words("Consent.AbsentText");
             const std::string key = consent_choice_key(id, permission.name);
             const auto chosen = s_consent_chosen.find(key);
             const bool allowed = chosen == s_consent_chosen.end() || chosen->second;
             std::string value;
             std::function<void(RenderConfig&, int)> change;
-            if (permission.required) {
+            if (permission.absent) {
+                value = words("Consent.Absent");
+            } else if (permission.required) {
                 value = words("Consent.Required");
             } else if (s_consent_choosing) {
                 value = words(allowed ? "Consent.Allowed" : "Consent.Denied");
@@ -4132,7 +4139,7 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             fact_rows += ",\"roots\":";
             galaxy::modlog::append_json_text(fact_rows, permission.roots);
             fact_rows += std::string(",\"required\":") + (permission.required ? "true" : "false") +
-                         ",\"new\":" + (fresh ? "true" : "false") + '}';
+                         ",\"new\":" + (fresh ? "true" : "false") + ",\"absent\":" + (permission.absent ? "true" : "false") + '}';
         }
         std::string json = std::string("{\"code\":") + (facts.code ? "true" : "false") +
                            ",\"code_changed\":" + (facts.code_changed ? "true" : "false") + ",\"rows\":[" + fact_rows + "]";
@@ -4392,6 +4399,16 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
         rows.push_back(std::move(code));
         std::string declined;
         for (const galaxy::mods::PermissionFacts& permission : consent.permissions) {
+            // One this build cannot serve, never asked: said, with nothing to turn (mod_consent.h set_absent_permissions).
+            if (permission.absent && permission.answer == galaxy::mods::Answer::NotAsked) {
+                std::string name = galaxy::modlog::row_words(permission.row.c_str(), id, {});
+                if (name.empty()) name = permission.name;
+                SettingsRow absent{name, galaxy::modlog::row_words("Consent.Absent", id, {}), nullptr,
+                                   galaxy::modlog::row_words("Consent.AbsentText", id, {})};
+                absent.names = 1u | 2u | 4u;
+                rows.push_back(std::move(absent));
+                continue;
+            }
             if (permission.answer == galaxy::mods::Answer::NotAsked) continue;
             const bool granted = permission.answer == galaxy::mods::Answer::Granted;
             std::string name = galaxy::modlog::row_words(permission.row.c_str(), id, {});

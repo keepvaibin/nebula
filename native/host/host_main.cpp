@@ -63,6 +63,7 @@
 #include "galaxy/luma_input_service.h"
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_support.h"
+#include "galaxy/mod_consent.h"
 #include "galaxy/mods.h"
 #include "galaxy/mod_crash.h"
 #include <luma_input.h>
@@ -7736,6 +7737,8 @@ void print_version(const char* program) {
 
 int main(int argc, char** argv) {
     galaxy::luma::set_table_reader(&galaxy::modlog::check::table_rows);  // before the mods are first listed
+    // The permissions no service here can serve (a capture backend this system lacks): never asked (mod_consent.h).
+    galaxy::mods::set_absent_permissions(galaxy::luma_capture::absent_permissions());
     // Before any thread writes: every line of the log whole (galaxy/whole_lines.h).
     galaxy::whole_lines::install();
     // --help and --version alone: printed, and nothing else runs (no log, no crash report).

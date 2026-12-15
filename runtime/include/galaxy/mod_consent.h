@@ -28,6 +28,7 @@ struct PermissionFacts {
     Answer answer = Answer::NotAsked;
     bool changed = false;   // answered before, for a declaration that differs now (asked again)
     bool required = false;  // the entry library imports its service without LUMA_OPTIONAL; `native` always
+    bool absent = false;    // this build cannot serve it (set_absent_permissions): never asked, shown as not here
 };
 
 // One question per mod: its code and its permissions together.
@@ -45,18 +46,28 @@ struct ModConsent {
 // stored answer stands for the same declaration; it is then stored again as permission_digest.
 [[nodiscard]] std::string old_permission_digest(const galaxy::luma::Permission& permission);
 
+// The permissions this build cannot serve: their service has no backend on this system (the microphone and the camera
+// where luma_capture has none: luma_capture::absent_permissions). Such a permission is never asked, since nothing the
+// player could answer would make it work: a mod gets it without a question unless the player declined it before
+// (its calls only answer LUMA_E_ABSENT, as on a computer without a microphone), and the Mods page says it is not
+// available here. No answer is stored for it, so a build that serves it asks. The host sets them once at its start,
+// before the first scan; none by default (a test, a tool). Any thread.
+void set_absent_permissions(std::vector<std::string> names);
+[[nodiscard]] bool permission_absent(std::string_view name);
+
 // The mod's code and declared permissions with their answers.
 [[nodiscard]] ModConsent consent_facts(const ModInfo& mod);
 // True when it has code whose answer is NotAsked for its current token, or code Granted with a declared permission
-// NotAsked (changed ones included): the screen asks before the mod starts. Never for a mod without code; for code the
-// player said Not now to, only while the mod is on (Not now turns it off; turning it on asks again).
+// NotAsked (changed ones included; never an absent one): the screen asks before the mod starts. Never for a mod without
+// code; for code the player said Not now to, only while the mod is on (Not now turns it off; turning it on asks again).
 [[nodiscard]] bool consent_needed(const ModInfo& mod);
 // Records the player's answer for the mod's code (its current token).
 void record_code_answer(ModInfo& mod, bool granted);
 // Records the player's answer for one permission, for its declaration as shown now. False: the mod does not declare it
 // (a caller bug, logged).
 bool record_answer(ModInfo& mod, std::string_view permission, bool granted);
-// The names to pass to luma_load_mod: Granted answers for the declarations as they are now, in the manifest's order.
+// The names to pass to luma_load_mod: Granted answers for the declarations as they are now, and the absent ones not
+// declined, in the manifest's order.
 [[nodiscard]] std::vector<std::string> granted_permissions(const ModInfo& mod);
 // The names the player declined, for the declarations as they are now, in the manifest's order.
 [[nodiscard]] std::vector<std::string> declined_permissions(const ModInfo& mod);

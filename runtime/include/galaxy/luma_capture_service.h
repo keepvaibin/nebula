@@ -16,6 +16,11 @@ namespace galaxy::luma_capture {
 // The providers, in catalog order, for luma_services::provide_all (game thread, once, before the first mod).
 [[nodiscard]] std::span<const LumaServiceProvider* const> providers(void (*log)(const char*)) noexcept;
 
+// The capture permissions this build cannot serve: both names when it has no backend for this system (every open
+// answers LUMA_E_ABSENT), else none. The host gives them to mods::set_absent_permissions at its start, so the player is
+// never asked for a permission that cannot work here.
+[[nodiscard]] std::vector<std::string> absent_permissions();
+
 // A device a mod has open now, for the sign on the picture and the Mods page: the player always sees who listens or watches.
 struct DeviceInUse {
     std::string mod;  // its id
