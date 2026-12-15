@@ -163,8 +163,8 @@ const SITE: u64 = 1 << 63;
 /// The particle shaders' NebulaShaderId values (nebula_game_api.h; tests/shader_ids.rs holds them to it).
 pub const SHADER_PARTICLE: u64 = 30;
 pub const SHADER_PARTICLE_SHAPES: u64 = 49;
-/// NebulaParticleShape (nebula_frame_list.h): five rows of four.
-const PARTICLE_SHAPE_BYTES: u32 = 80;
+/// NebulaParticleShape (nebula_frame_list.h): eight rows of four (tests/shader_ids.rs holds it to the header).
+pub const PARTICLE_SHAPE_BYTES: u32 = 128;
 const STATE_COLOR_WRITE: u32 = 1 << 17;
 const STATE_PIXEL_SHADING: u32 = 1 << 25;
 // ParticleShapeData (ParticleData.hpp) as particles.rs writes it.
@@ -316,7 +316,7 @@ mod tests {
         let mut list = BTreeSet::new();
         particle_draw(&mut list, state);
         let expected: BTreeSet<Vec<u8>> =
-            ["62000000000000803c00000000000080511d02000000000050"].iter().map(|h| recorded(h)).collect();
+            ["62000000000000803c00000000000080511d02000000000080"].iter().map(|h| recorded(h)).collect();
         assert_eq!(list, expected);
     }
 
@@ -348,6 +348,17 @@ mod tests {
             records.extend(record);
         }
         assert_eq!(unshipped(&records), Vec::new());
+    }
+
+    /// The shadow volumes and the clip areas count with their depth clamped (ShadowVolumeDrawer.cpp, ClipArea.cpp): nothing in
+    /// the game asks for the operation that clips, so a line with it is a form no draw finds and the clamped one is missing.
+    #[test]
+    fn every_volume_site_line_is_the_clamped_one() {
+        for (n, line) in include_str!("../../data/site_pipelines.txt").lines().enumerate() {
+            let record = parse_line(line).unwrap();
+            let state = u32::from_le_bytes(record[16..20].try_into().unwrap());
+            assert!(state & 1 << 26 == 0 || state >> 22 & 3 == 1, "site_pipelines.txt line {} clips its volume", n + 1);
+        }
     }
 
     #[test]
