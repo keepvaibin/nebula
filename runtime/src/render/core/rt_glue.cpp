@@ -1086,11 +1086,12 @@ constexpr std::uint32_t kRtMapIndex = (1u << 20u) - 1u;
 constexpr float kRtFirstLevelBias = -15.0f;
 // The level bias the tracer reads map `texture` of the draw's table at, on the footprint of its ray cone over the
 // cook's levels (texture.rs add_generated_levels: an image of one level has its lower ones made in linear light, a
-// Kaiser filter): the material's own LOD bias and for levels drawn by hand `lines` (the frame's lines over the game's)
-// as the raster's sampler adds them (make_sampler_key), never under 0. A Wii bias under 0 picks a finer level than the
-// footprint holds, and a sampler that reads the first level only kept every distance at the first: both alias as the
-// camera moves (Good Egg's rock and grass shimmered, E2E P1-7). kRtFirstLevelBias for a `warped` draw's map that reads
-// its first level only; 0 where the table does not list it (rt_common.hlsli rt_map_bias, item word 27).
+// Kaiser filter): the material's own LOD bias, none under 0 (material_block.h game_lod_bias: the console's sharpening for
+// its 480 lines), and for levels drawn by hand `lines` (the frame's lines over the game's), as the raster's sampler adds
+// them (make_sampler_key). A bias under 0 picks a finer level than the footprint holds, and a sampler that reads the first
+// level only kept every distance at the first: both alias as the camera moves (Good Egg's rock and grass shimmered, E2E
+// P1-7). kRtFirstLevelBias for a `warped` draw's map that reads its first level only; 0 where the table does not list it
+// (rt_common.hlsli rt_map_bias, item word 27).
 float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines, bool warped) {
     if (texture == kRtNoMap) {
         return 0.0f;
@@ -1104,7 +1105,7 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
         if (first_only) {
             return warped ? kRtFirstLevelBias : 0.0f;
         }
-        float bias = std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f;
+        float bias = game_lod_bias(std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f, true);
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
             bias += std::isfinite(lines) ? lines : 0.0f;
         }

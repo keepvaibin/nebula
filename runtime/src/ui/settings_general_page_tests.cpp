@@ -33,8 +33,10 @@ public:
     mutable galaxy::ui::SaveImportTargets targets{};
     mutable unsigned stepped = 0;
     mutable int action = -1;
+    std::vector<std::string_view> drawn;  // the columns the disc's fonts draw; empty: all
     galaxy::ui::GeneralPageState query(const galaxy::RuntimeSettings& settings) const override {
         galaxy::ui::GeneralPageState state;
+        state.drawn_columns = drawn;
         state.auto_icons = galaxy::ButtonIcons::Keyboard;
         state.column = settings.language.empty() ? std::string_view("EuFrench") : column_of(settings.language);
         state.saved_language = saved_language;
@@ -117,6 +119,26 @@ int main() {
             row(rows, "LANGUAGE").change(render, -1);
             check(runtime.language == "French", "a language whose region the system picks comes back as it was saved");
             host.saved_language.clear();
+            runtime.language.clear();
+        }
+        {
+            // A disc whose fonts draw no Hangul and too few Han characters (every release here: Latin, kana and the kanji
+            // Nebula's Japanese uses): the row offers the eleven it draws, never a language whose text would be '?'.
+            host.drawn = {"UsEnglish", "EuEnglish", "EuGerman", "EuFrench", "UsFrench", "EuSpanish", "UsSpanish", "EuItalian",
+                          "EuDutch", "UsPortuguese", "JpJapanese"};
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            for (std::size_t i = 0; i < std::size(galaxy::kTextLanguages); ++i) row(rows, "LANGUAGE").change(render, -1);
+            std::vector<std::string> shown;
+            for (std::size_t i = 0; i < std::size(galaxy::kTextLanguages); ++i) {
+                rows = galaxy::ui::general_page(runtime, runtime, host);
+                shown.push_back(row(rows, "LANGUAGE").value);
+                row(rows, "LANGUAGE").change(render, 1);
+            }
+            check(std::count(shown.begin(), shown.end(), "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E") == 4u && runtime.language == "Japanese",
+                  "the last the fonts draw is Japanese, and no step past it");
+            check(std::find(shown.begin(), shown.end(), "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4") == shown.end(),
+                  "Korean is not offered where no font draws it");
+            host.drawn.clear();
             runtime.language.clear();
         }
         {

@@ -4,14 +4,11 @@
 #include "Game/Util/Table.hpp"
 #include <nebula_cooked_texture.h>
 #include <nebula_game_api.h>
-#include <nebula_module.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <new>
-
-extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace Ui {
     namespace {
@@ -208,27 +205,6 @@ namespace Ui {
         return pGlyph;
     }
 
-    const OutlineFace* OutlineFace::session() {
-        // Made at the first font's load (the game's start, one thread) and kept for the process.
-        static OutlineFace* spFace;
-        static bool sAsked;
-        if (!sAsked) {
-            sAsked = true;
-            const NebulaHostServices* const pHost = nebula_host();
-            uint64_t sizes[3] = {};  // text_font's own type (nebula_game_api.h): u64 is another type where long is 64 bits
-            const void* pParts[3] = {};
-            for (u32 part = 0; part < 3; part++) {
-                pParts[part] = pHost->text_font(pHost->user, part, &sizes[part]);
-            }
-            void* const pMemory = ::malloc(sizeof(OutlineFace));
-            OutlineFace* const pFace = pMemory != nullptr ? new (pMemory) OutlineFace() : nullptr;
-            if (pFace != nullptr && pFace->open(pParts[NEBULA_TEXT_FONT_SET], sizes[NEBULA_TEXT_FONT_SET], pParts[NEBULA_TEXT_FONT_WIDE],
-                            sizes[NEBULA_TEXT_FONT_WIDE], pParts[NEBULA_TEXT_FONT_KERNING])) {
-                spFace = pFace;
-            }
-        }
-        return spFace;
-    }
 
     namespace {
         // A letter both draw, as tall in each as its capitals are: the first of these the two have.

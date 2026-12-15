@@ -162,13 +162,6 @@ if [ -n "$baseline" ]; then
     [ -n "$nomods" ] || cp "$baseline/libsmg_game.so" "$bin/x86-64-v2/"
 fi
 cp "$work/cargo/dist/nebula-import" "$work/cargo/dist/libnebula_import.so" "$bin/"
-# The fonts that draw Nebula's own text in its 14 languages, a file of their own beside their license (SIL OFL 1.1), made
-# by the importer just built, as installer/package-linux.sh makes them: the program reads them beside itself
-# (galaxy/ui/text_fonts.h text_fonts_file), so a run from this folder draws the menus' text as the package does.
-mkdir -p "$bin/fonts"
-"$bin/nebula-import" text-fonts "$root/localization/NebulaText.tsv" "$root/assets/fonts/nebula-text" \
-    --output "$bin/fonts/nebula-fonts.pak"
-cp "$root/assets/fonts/nebula-text/OFL.txt" "$bin/fonts/"
 if [ -z "$nomods" ]; then
     cp "$work/game/libsmg_game.so" "$bin/"
     cp -R "$work/game/luma/." "$bin/luma/"

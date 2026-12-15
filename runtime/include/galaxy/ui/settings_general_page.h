@@ -41,6 +41,8 @@ struct GeneralPageState {
     std::string_view column = "UsEnglish";
     GameLanguage saved_language;  // empty: Auto
     std::string_view saved_column = "UsEnglish";
+    // The columns the row offers, in kTextLanguages' order: those the disc's fonts draw (text_language_drawn). Empty: all.
+    std::vector<std::string_view> drawn_columns;
     std::string language_help;  // which language the story is in, in the played language already
     // STORY LANGUAGE: the languages the game's data has, and "Auto (English)" in the played language.
     std::vector<GameLanguage> story_languages;

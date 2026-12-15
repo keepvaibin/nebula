@@ -843,11 +843,11 @@ int main() {
         }
     }
     {
-        // All 14 can be chosen with each disc, are saved, and come back: the menus in that column, the story in what the
-        // disc has.
+        // All 14 can be chosen with each disc, are saved, and come back: the menus in that column where the disc's fonts
+        // draw it (Korean and Chinese only with data that has them), the story in what the disc has.
         const std::vector<std::vector<std::string>> discs = {{"UsEnglish", "UsFrench", "UsSpanish"},
                                                              {"EuEnglish", "EuFrench", "EuGerman", "EuItalian", "EuSpanish"},
-                                                             {"JpJapanese"}};
+                                                             {"JpJapanese"}, {"KrKorean"}};
         for (const std::vector<std::string>& disc : discs) {
             galaxy::set_game_languages(disc);
             for (const galaxy::TextLanguage& language : galaxy::kTextLanguages) {
@@ -861,9 +861,14 @@ int main() {
                 const galaxy::RuntimeSettings back = galaxy::get_runtime_settings();
                 const std::string name(language.name);
                 passed &= expect(back.language == language.name && back.story_language.empty(), (name + " comes back").c_str());
-                passed &= expect(galaxy::text_column(back.language) == language.column, (name + ": its own column with any disc").c_str());
+                const bool own_script = language.game == "Korean" || language.game == "SimpChinese" || language.game == "TradChinese";
+                const bool drawn = !own_script || (disc[0] == "KrKorean" && language.game == "Korean");
+                passed &= expect(galaxy::text_language_drawn(language) == drawn, (name + ": drawn where the disc's fonts have it").c_str());
+                passed &= expect(galaxy::text_column(back.language) == (drawn ? language.column : galaxy::text_column("")),
+                                 (name + ": its own column where it is drawn, else Auto's").c_str());
                 const GameLanguage story = galaxy::story_language_resolved(back.language, back.story_language);
-                const std::string folder = galaxy::game_language_folder(disc[0][0] == 'E' ? "RMGP01" : disc[0][0] == 'J' ? "RMGJ01" : "RMGE01", story);
+                const char* const release = disc[0][0] == 'E' ? "RMGP01" : disc[0][0] == 'J' ? "RMGJ01" : disc[0][0] == 'K' ? "RMGK01" : "RMGE01";
+                const std::string folder = galaxy::game_language_folder(release, story);
                 passed &= expect(std::find(disc.begin(), disc.end(), folder) != disc.end(), (name + ": the story from a folder the disc has").c_str());
                 passed &= expect(!galaxy::game_language_available(language.game) || story == language.game,
                                  (name + ": the story in it where the disc has it").c_str());
@@ -876,6 +881,8 @@ int main() {
                          "the story's own choice where the disc has it, else the one that fits the menus");
         galaxy::set_game_languages(std::vector<std::string>{"EuEnglish", "CnChinese"});
         passed &= expect(galaxy::story_language_resolved("TradChinese", "") == "Chinese", "a pack's one Chinese serves both scripts");
+        passed &= expect(galaxy::text_column("TradChinese") == "TwTradChinese" && galaxy::text_column("SimpChinese") == "CnSimpChinese",
+                         "and its font draws Nebula's text in both");
         write_text(settings_path, "language=simp_chinese\nstory_language=english\n");
         galaxy::load_runtime_settings_from_file();
         passed &= expect(galaxy::get_runtime_settings().language == "SimpChinese" && galaxy::get_runtime_settings().story_language == "English",

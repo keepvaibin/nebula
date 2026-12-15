@@ -407,7 +407,7 @@ const wchar_t* const kNativeFiles[] = {
     L"smg_game_plain.dll", L"x86-64-v2\\smg_game_plain.dll", L"nebula_import.dll", L"nebula-import.exe", L"dxc\\dxc.exe",
     L"dxc\\dxcompiler.dll", L"dxc\\dxil.dll", L"dxc\\LICENSE-MS.txt", L"dxc\\LICENCE-MIT.txt", L"dxc\\LICENSE-LLVM.txt",
     L"glslang\\glslang.exe", L"glslang\\LICENSE.txt", L"D3D12\\D3D12Core.dll", L"D3D12\\LICENSE.txt", L"LICENSE",
-    L"THIRD-PARTY-NOTICES.md", L"README.md", L"fonts\\nebula-fonts.pak", L"fonts\\OFL.txt"};
+    L"THIRD-PARTY-NOTICES.md", L"README.md"};
 
 // The lowest CPU level the package's programs and game modules are built for (Nebula.exe starts the x86-64-v2 program
 // where the CPU lacks AVX2).

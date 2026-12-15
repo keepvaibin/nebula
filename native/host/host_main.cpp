@@ -83,7 +83,6 @@
 #include "galaxy/windows_power.h"
 #endif
 #include "galaxy/ui/safe_area.h"
-#include "galaxy/ui/text_fonts.h"
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
@@ -3409,25 +3408,6 @@ int64_t svc_calendar_ns(void*) {
 }
 
 std::atomic<int32_t> gStarPointerMode{-1};
-
-// The fonts beside the program that draw the game's text (nebula_game_api.h text_font), opened at the first ask.
-const void* svc_text_font(void*, uint32_t part, uint64_t* size) {
-    *size = 0;
-    if (part > NEBULA_TEXT_FONT_KERNING) return nullptr;
-    static const galaxy::ui::TextFonts* const fonts = [] {
-        static galaxy::ui::TextFonts opened;
-        log_line("text fonts:", opened.open(galaxy::ui::text_fonts_file(::galaxy::launch_args().text_fonts, galaxy::package_directory()))
-                                    ? "made from outlines"
-                                    : "none beside the program: the game's own");
-        return &opened;
-    }();
-#if defined(NEBULA_HOST_RENDERER)
-    static const std::string column = galaxy::text_column_for_boot();
-#else
-    static const std::string column = "UsEnglish";
-#endif
-    return fonts->part(column, static_cast<galaxy::ui::TextFonts::Part>(part), *size);
-}
 
 // A mod's action for its keycap (nebula_game_api.h mod_action_keys): on the controller the icons show, the player's
 // first binding there, else its default there.
@@ -7604,8 +7584,6 @@ void read_launch_args(int argc, char** argv) {
             args.shipped_mods = path_at(i + 1);
         } else if (key == "--luma-facts") {
             args.luma_facts = path_at(i + 1);
-        } else if (key == "--text-fonts") {
-            args.text_fonts = path_at(i + 1);
         } else if (key == "--gpu-driver") {
             args.gpu_driver = path_at(i + 1);
         } else if (key == "--gpu-driver-library") {
@@ -8043,7 +8021,7 @@ int main(int argc, char** argv) {
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
                    key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
                    key == "--imports-taken" ||
-                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--text-fonts" ||
+                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" ||
                    key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--dev-mode" || key == "--dev-session" || key == "--mandatory-mod" || key == "--dev-save" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
@@ -8413,7 +8391,6 @@ int main(int argc, char** argv) {
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
     services.mod_action_keys = svc_mod_action_keys;
-    services.text_font = svc_text_font;
     services.model_register = svc_model_register;
     services.model_free = svc_model_free;
     services.mesh_register = svc_mesh_register;

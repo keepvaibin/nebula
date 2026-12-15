@@ -176,6 +176,15 @@ static const uint kClipEdge = 16u;
 // strong, weak or coin set; the planet set): the share's tint bound a ray takes (rt_shade.hlsli rt_tint_bound). The
 // set's number (bits 8 up) stays under bit 28.
 static const uint kItemSetCharacter = 1u << 28u, kItemSetPlanet = 1u << 29u;
+// Bit 25 (rt_walk.h kRtItemRinged): a water draw whose body the stage's traced rings take (RtWaterScene's displaced
+// rings of the whole sea, RtWalk::refit_water): no ray meets its own triangles, and the clear layer's visibility names
+// the rings where the eye's ray meets them, never this draw (rt_water_vis.hlsli). The rings are placed under the first
+// such draw of their body; a ray that meets them names that item and a triangle of a ring, not of the item's mesh.
+static const uint kItemRinged = 1u << 25u;
+// The clear layer's visibility word (rt_primary_vis.hlsl) for a pixel the eye's ray meets a body's rings on: its y bit
+// 31, its other bits the ray's distance (rt_eye_ray's units, a float's bits: never negative, never all ones) in place
+// of a triangle, which the rings' are not of the item's mesh (rt_surface.hlsl surface_ring_pixel).
+static const uint kVisRingHit = 1u << 31u;
 // How far a planet's drawn (curved) face may stand in front of its traced (plain) triangles, of the depth
 // (rt_primary_vis.hlsl, rt_surface.hlsl).
 static const float kPlanetBulge = 0.03f;

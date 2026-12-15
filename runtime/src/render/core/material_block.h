@@ -324,6 +324,13 @@ private:
 [[nodiscard]] constexpr bool keeps_first_level(bool generated_mips, bool native_look) noexcept {
     return generated_mips && !native_look;
 }
+// A game map's own level bias as a look takes it. The console sharpened some maps with a negative bias (-1 to -2) for its
+// 480-line picture; at a modern resolution that samples finer than a pixel's footprint, and the map shimmers as the camera
+// moves. The original look keeps the game's bias; the enhanced and the traced looks take none below 0 (rt_glue.cpp
+// rt_map_bias and rt_common.hlsli rt_map_bias do the same for the tracer's reads).
+[[nodiscard]] constexpr float game_lod_bias(float bias, bool native_look) noexcept {
+    return native_look && bias < 0.0f ? 0.0f : bias;
+}
 // A renderer's sampler generation with the look in its lowest bit: samplers made for one look are stale in the other.
 [[nodiscard]] constexpr std::uint32_t sampler_generation_in(std::uint32_t generation, bool native_look) noexcept {
     return generation << 1u | (native_look ? 1u : 0u);

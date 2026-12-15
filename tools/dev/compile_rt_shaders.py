@@ -28,7 +28,10 @@ vis_buffer (both pixel stages), vis_resolve, rt_primary_vis, rt_omm, rt_query, r
 through kernels that call every function they give) each compiled for DXIL 6.9 (-D NEBULA_SM69), DXIL 6.6 and SPIR-V
 (the build's own Vulkan flags, validated by spirv-val where it is given), each with no message under -WX. And the rules
 the compiler cannot see: rt_primary_vis traces nothing and reads no depth (no ray, no slack, no planet allowance: the
-visibility buffer is looked up, audit 02 2.5); rt_same_surface's facing cut is the guide normal's own packing limit (the
+visibility buffer is looked up, audit 02 2.5), but for the clear layer's water where the stage's traced rings take a
+body (rt_water_vis.hlsli: the whole sea's displaced surface in place of the game's grid about the player): that one ray
+meets the blended mask alone, names only items marked kItemRinged, reads no depth, and is asked only under the clear
+layer's pass (g_pass.x 1) with rings placed (g_pass.y 1); rt_same_surface's facing cut is the guide normal's own packing limit (the
 largest step between neighbouring cells of rt_pack_normal's octahedral grid, recomputed here); and the shaders'
 constants are the CPU's that the tests hold them to (rt_offset.h, height_displace.h, vis_buffer.h)."""
 import os
@@ -180,6 +183,11 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 """
 
+# The clear layer's water rings (rt_water_vis.hlsli), the one ray primary visibility may trace: what its source must hold
+# and may not use, and how rt_primary_vis.hlsl asks it.
+WATER_VIS_HOLDS = ("kMaskBlended", "kItemRinged", "RAY_FLAG_FORCE_NON_OPAQUE")
+WATER_VIS_FORBIDDEN = ("g_depth_map", "rt_eye_z", "kPlanetBulge", "slack", "kMaskOpaque", "kMaskSolid", "kMaskDraws", "kMaskCutout", "TraceRay(")
+WATER_VIS_ASKED = "g_pass.x == 1u && g_pass.y == 1u"
 # What rt_primary_vis may not use: a ray, the drawn depth, or anything of the depth-slack test it replaced.
 PRIMARY_VIS_FORBIDDEN = ("RayQuery", "TraceRay", "RayDesc", "rt_query_", "rt_eye_ray", "nearest_on_ray", "rt_eye_z", "kPlanetBulge", "slack",
                          "second_on_depth", "planet_behind", "clear_on_ray", "g_depth_map", "rt_far", "g_scene")
@@ -253,6 +261,18 @@ def check_gate_rules():
     for word in PRIMARY_VIS_FORBIDDEN:
         if word.lower() in text.lower():
             failures.append("rt_primary_vis.hlsl uses %s: primary visibility is the raster's visibility buffer looked up (no ray, no depth, no slack)" % word)
+    rings = source_text(os.path.join(SOURCES, "rt_water_vis.hlsli"))
+    for word in WATER_VIS_HOLDS:
+        if word not in rings:
+            failures.append("rt_water_vis.hlsli has no %s: the clear layer's ray meets the blended rings alone" % word)
+    for word in WATER_VIS_FORBIDDEN:
+        if word.lower() in rings.lower():
+            failures.append("rt_water_vis.hlsli uses %s: the rings' ray meets the blended rings alone and reads no depth" % word)
+    if rings.count("TraceRayInline") != 1:
+        failures.append("rt_water_vis.hlsli traces %d rays: one, the eye's against the rings" % rings.count("TraceRayInline"))
+    asked = text.find("water_rings_seen(")
+    if asked < 0 or WATER_VIS_ASKED not in text[:asked] or text.find("water_rings_seen(", asked + 1) >= 0:
+        failures.append("rt_primary_vis.hlsl asks the rings (water_rings_seen) outside the clear layer's pass with rings placed (%s), or more than once" % WATER_VIS_ASKED)
     step = packing_step_degrees()
     facing = constants_of(os.path.join(SOURCES, "rt_same_surface.hlsli")).get("kRtSameFacing")
     if step is None or facing is None:

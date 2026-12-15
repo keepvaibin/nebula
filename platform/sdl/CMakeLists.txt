@@ -238,7 +238,6 @@ add_library(galaxy_render_vk STATIC
     ${rt}/atomic_file.cpp
     ${rt}/asset_store.cpp
     ${rt}/async_read.cpp
-    ${rt}/ui/text_fonts.cpp
     ${rt}/save_files.cpp
     ${rt}/save_transfer.cpp
     ${rt}/mii_import.cpp

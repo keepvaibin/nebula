@@ -78,8 +78,8 @@ inline constexpr std::string_view kGameLanguages[] = {"English", "German", "Fren
 
 
 // The languages Nebula itself speaks, one for each column of NebulaText.tsv, in the order the LANGUAGE row steps through
-// them. The player can choose any of them with any disc; which language the story is in is the disc's to say
-// (story_language_resolved).
+// them. The player can choose any the disc's fonts draw (text_language_drawn); which language the story is in is the
+// disc's to say (story_language_resolved).
 struct TextLanguage {
     std::string_view name;    // the value of RuntimeSettings::language
     std::string_view column;  // the column of NebulaText.tsv
@@ -222,8 +222,14 @@ struct SystemLanguage {
 // South Africa, "French" Canada's in Canada, "Spanish" Spain's in Spain, "Chinese" Traditional in Taiwan, Hong Kong and
 // Macau. Empty for a language the table has no column for.
 [[nodiscard]] std::string_view host_text_column(std::string_view language, std::string_view region) noexcept;
-// The column Nebula's texts are in with this `language` setting; Auto, or a language with no column: the system's, else
-// English.
+// Whether the game's fonts draw Nebula's text in `language` with this data. Nebula's text is drawn with the disc's own
+// fonts only, and every release's message font holds the Latin letters, the kana and the kanji Nebula's Japanese uses
+// (tools/disc_font_metrics.py checks the table against it); Korean and Chinese are drawn only where the data has the
+// language (its release's font, or a language pack's in the font's place). Before the data is read, the game's own
+// languages.
+[[nodiscard]] bool text_language_drawn(const TextLanguage& language);
+// The column Nebula's texts are in with this `language` setting; Auto, a language with no column or one the game's fonts
+// do not draw (text_language_drawn): the system's, else English.
 [[nodiscard]] std::string_view text_column(std::string_view language);
 // The column of this session: the setting's when the game first asks (at boot), then fixed with the game's language. The
 // host's own texts (its windows, menus, dialogs, setup) and the game's menus both use it; before the game has asked, the

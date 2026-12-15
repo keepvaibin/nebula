@@ -66,9 +66,9 @@ WINDOW = vr.OUTPUT
 EXES = {"d3d12": "Nebula.exe", "vulkan": "NebulaVk.exe"}
 IN_BIN = ("Nebula.exe", "NebulaVk.exe", "nebula-import.exe", "nebula_import.dll", "smg_game.dll", "luma-test.dll", "nebula_test_extension.dll",
           "luma_types.json")
-# What else a build gives, used where it is there: the Direct3D runtime and the fonts a player's copy has. Without them Windows'
-# own runtime draws, and the game's text comes from the disc's small letters.
-ALSO_IN_BIN = ("smg_game_plain.dll", "smg_game.luma-placement.json", "D3D12", "fonts")
+# What else a build gives, used where it is there: the Direct3D runtime a player's copy has. Without it Windows' own runtime
+# draws. (No fonts: the disc's draw every text.)
+ALSO_IN_BIN = ("smg_game_plain.dll", "smg_game.luma-placement.json", "D3D12")
 WITHIN = ("", "luma_types", "luma", "cargo/release", "release", "game", "game/luma_types", "msvc")      # where in a build's folder a part may be
 
 # The overhaul's own builds and data on the machine it is verified on. Elsewhere there are none, and --bin and --pak name them.
@@ -312,7 +312,7 @@ class Live:
     def stamp(self) -> None:
         """What every picture depends on besides its test: the programs and the game data."""
         h = hashlib.sha256()
-        for name in IN_BIN + ("smg_game_plain.dll", "D3D12/D3D12Core.dll", "fonts/nebula-fonts.pak"):
+        for name in IN_BIN + ("smg_game_plain.dll", "D3D12/D3D12Core.dll"):
             h.update((file_hash(self.bin / name) if (self.bin / name).is_file() else "none").encode())
         h.update((self.pak.parent / "made-by.txt").read_bytes())
         h.update(str(self.pak.stat().st_size).encode())

@@ -284,11 +284,6 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
     Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula-import.exe') -Destination (Join-Path $app 'nebula-import.exe')
     Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula_import.dll') -Destination (Join-Path $app 'nebula_import.dll')
-    # The fonts of Nebula's own text in its 14 languages, a file of their own beside their license (SIL OFL 1.1).
-    $fonts = Join-Path $app 'fonts'
-    New-Item -ItemType Directory -Force $fonts | Out-Null
-    Invoke-Checked (Join-Path $app 'nebula-import.exe') @('text-fonts', (Join-Path $repo 'localization\NebulaText.tsv'), (Join-Path $repo 'assets\fonts\nebula-text'), '--output', (Join-Path $fonts 'nebula-fonts.pak'))
-    Copy-Item -LiteralPath (Join-Path $repo 'assets\fonts\nebula-text\OFL.txt') -Destination (Join-Path $fonts 'OFL.txt')
     # What LumaLink matches this Nebula by (luma\target.json) and what it serves (luma\capabilities.json), read from the
     # luma folder's own self-description and services list by the importer just built.
     if (-not $NoMods) {

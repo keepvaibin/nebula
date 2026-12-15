@@ -3,9 +3,9 @@
 #include "Game/Ui/Font.hpp"
 #include "Game/Util/Color.hpp"
 
-// The fonts made from outlines ("NFNT" version 4, crates/nebula-import cook/font_cook.rs outline_font) that draw the game's
-// text: the host gives the session language's file, its region's file of the other characters and the first one's kerning
-// (NebulaHostServices::text_font). A game font keeps its own line and size; each character the files hold is drawn from them,
+// Fonts made from outlines ("NFNT" version 4, crates/nebula-import cook/font_cook.rs outline_font), opened from bytes a mod
+// supplies. The game's text always draws with the disc's fonts: no face is made from a file of the program's own. A game font
+// a face is fitted to (ResFontBase::DrawFrom) keeps its own line and size; each character the files hold is drawn from them,
 // fitted to the game font (OutlineFit), and the rest stay the game font's.
 namespace Ui {
     namespace detail {
@@ -85,10 +85,10 @@ namespace Ui {
         u32 mCount;
     };
 
-    // A language's files: its own, then its region's others.
+    // A face's files: its own, then a second file of the characters the first lacks.
     class OutlineFace {
     public:
-        // Takes the host's files: false without the language's own.
+        // Takes the files' bytes, which stay where they are while the face is used: false without the first.
         bool open(const void* pSet, u64 setSize, const void* pWide, u64 wideSize, const void* pKerns);
         // The glyph that draws `ch` and its file, null without one. A no-break space is the space.
         const OutlineGlyph* find(CharCode ch, const OutlineFile** ppFile) const;
@@ -98,9 +98,6 @@ namespace Ui {
         s32 kern(CharCode left, CharCode right) const {
             return mKerns.find(left, right);
         }
-
-        // The session language's, from the host: the same one each time, null when the host has none.
-        static const OutlineFace* session();
 
     private:
         OutlineFile mSet;

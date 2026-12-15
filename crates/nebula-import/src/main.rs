@@ -50,8 +50,6 @@ Usage: nebula-import COMMAND
   movie VIDEO [SOUND] NAME.nmov           an AV1 WebM or IVF video (and its sound) as a Nebula movie
   luma-target LUMA-FOLDER VERSION [--no-dev-mode]
                                           writes target.json and capabilities.json for LumaLink in LUMA-FOLDER
-  text-fonts NEBULATEXT.TSV FONTS-FOLDER --output nebula-fonts.pak
-                                          makes the fonts of Nebula's own text, for a package
   --help                                  prints this
 ";
 
@@ -134,11 +132,6 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
         [command, input, audio, output] if command == "movie" => movie(input, Some(audio), output),
         [command, input, output] if command == "programs" => {
             cook::programs::write_set(Path::new(input), Path::new(output))?;
-            Ok(ExitCode::SUCCESS)
-        }
-        [command, table, fonts, option, output] if command == "text-fonts" && option == "--output" => {
-            let size = cook::font_cook::text_fonts::write_text_fonts(Path::new(table), Path::new(fonts), Path::new(output))?;
-            println!("text-fonts: {size} bytes");
             Ok(ExitCode::SUCCESS)
         }
         [command, input, option, output] if command == "cook" && option == "--output" => {

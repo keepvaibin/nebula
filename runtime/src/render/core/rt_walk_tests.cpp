@@ -1065,9 +1065,33 @@ bool the_water_rings_are_traced_under_their_draw() {
     walk.want(2u, triangle_mesh(0x20000u));
     walk.want(3u, triangle_mesh(0x30000u));
     walk.want(4u, triangle_mesh(0x40000u));
+    // The frame's item table (a word 0 that names each item) and what the walk uploads of it: the water draws the rings
+    // take are marked kRtItemRinged on its copy (the clear layer's visibility names the rings, never them).
+    std::vector<std::uint32_t> table(10u * kRtItemWords, 0u);
+    for (std::uint32_t id = 0u; id < 10u; ++id) {
+        table[std::size_t{id} * kRtItemWords] = 0xA5000000u | id;
+        table[std::size_t{id} * kRtItemWords + 1u] = 4u | (id + 1u) << 8u;  // a surface, light set id + 1
+    }
+    std::vector<std::pair<const std::uint32_t*, std::size_t>> uploads;
+    const auto uploaded_flags = [&](std::uint32_t id) -> std::uint32_t {
+        for (const auto& [words, bytes] : uploads) {
+            if (bytes >= table.size() * 4u && words[0] == table[0] && words[std::size_t{9u} * kRtItemWords] == table[std::size_t{9u} * kRtItemWords]) {
+                return words[std::size_t{id} * kRtItemWords + 1u];
+            }
+        }
+        return 0xFFFFFFFFu;
+    };
     const auto water_frame = [&](bool drawn) {
         ++world.frame_index;
         RtFrameInput in = world.input();
+        in.items = table;
+        uploads.clear();
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            uploads.emplace_back(static_cast<const std::uint32_t*>(up.cpu), up.cpu != nullptr ? bytes : 0u);
+            return up;
+        };
         std::vector<RtInstanceIn> instances = world.instances;
         if (!drawn) {
             instances.resize(2u);  // neither sea drawn
@@ -1117,9 +1141,16 @@ bool the_water_rings_are_traced_under_their_draw() {
     ok &= expect(flat_unmasked == 2u && flat_masked == 0u, "the bowl's and the channel's flat copies are placed with no mask: no ray meets them");
     ok &= expect(rings_masked == last.water_placed && rings_unmasked == 0u, "every ring is placed with its sea's mask, met as the water");
     ok &= expect(rt::fake::log().faults == 0u, "no buffer is both read and written, no structure named before it was built");
+    const auto ringed = [&](std::uint32_t id) { return (uploaded_flags(id) & kRtItemRinged) != 0u; };
+    ok &= expect(ringed(sea.id) && ringed(channel.id) && !ringed(1u) && !ringed(2u) && !ringed(9u),
+                 "the bowl's and the channel's seas are marked ringed on the uploaded table, no other item");
+    ok &= expect((uploaded_flags(sea.id) & ~kRtItemRinged) == table[std::size_t{sea.id} * kRtItemWords + 1u] && (table[std::size_t{sea.id} * kRtItemWords + 1u] & kRtItemRinged) == 0u,
+                 "the mark leaves the item's other flags and light set, and the frame's own table, as they were");
     const RtFrameReport undrawn = water_frame(false);
     ok &= expect(undrawn.water_rings != 0u && undrawn.water_placed == 0u && undrawn.water_hidden == 0u,
                  "no draw of the seas this frame: their rings are refitted but placed under no item");
+    ok &= expect(uploaded_flags(sea.id) != 0xFFFFFFFFu && !ringed(sea.id) && !ringed(channel.id),
+                 "no ring placed: no item is marked, the clear layer names the game's water as drawn");
     walk.stop();
     rt::note_rt_fluid_stage("");
     rt::set_rt_pak_reader({});

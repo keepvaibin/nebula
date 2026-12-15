@@ -562,7 +562,7 @@ add_executable(nebula_native_host host/host_main.cpp ../runtime/src/whole_lines.
     ../runtime/src/mod_log.cpp ../runtime/src/mod_check.cpp ../runtime/src/luma_game_store.cpp ../runtime/src/mod_screens.cpp ../runtime/src/mod_start_check.cpp ../runtime/src/mod_plugins.cpp ../runtime/src/game_module.cpp host/luma_guard.cpp host/crash_watch.cpp
     ../runtime/src/luma.cpp ../runtime/src/dev_session.cpp ../runtime/src/mods.cpp ../runtime/src/mod_consent.cpp ../runtime/src/texture_categories.cpp ../runtime/src/dolphin_pack.cpp ../runtime/src/mod_xml.cpp ../runtime/src/atomic_file.cpp ../runtime/src/save_files.cpp ../runtime/src/asset_store.cpp ../runtime/src/async_read.cpp
     ../runtime/src/crash_report.cpp ../runtime/src/discord_presence.cpp ../runtime/src/mii_import.cpp
-    ../runtime/src/mii_formats.cpp ../runtime/src/pointer_control.cpp ../runtime/src/ui/text_fonts.cpp
+    ../runtime/src/mii_formats.cpp ../runtime/src/pointer_control.cpp
     # The start check asks whether the compiler of mods' programs is there (mod_start_check.cpp): the same answer as
     # the windowed host's on Windows (dxc beside the program) and Apple (none yet); elsewhere Vulkan's, whose HLSL
     # front end is part of the program (mod_shader_present_vk.cpp, without the front end itself).

@@ -95,23 +95,6 @@ pub unsafe extern "C" fn nebula_import_build(
     }
 }
 
-/// Makes nebula-fonts.pak at `output` (cook/text_fonts.rs): the fonts of Nebula's own text in its 14 languages, from the table of texts
-/// `table` (localization/NebulaText.tsv) and the folder `fonts` of the four NebulaText-*.ttf. The release build calls it. Null when it
-/// succeeded, else the reason, the caller's to give back to nebula_import_free.
-///
-/// # Safety
-/// Each argument is null or a NUL-terminated path.
-#[no_mangle]
-pub unsafe extern "C" fn nebula_import_text_fonts(table: *const c_char, fonts: *const c_char, output: *const c_char) -> *mut c_char {
-    let (Some(table), Some(fonts), Some(output)) = (path_of(table), path_of(fonts), path_of(output)) else {
-        return c_string("no table, no fonts or no destination was given");
-    };
-    match guard(|| Err(anyhow::anyhow!(STOPPED)), || crate::cook::font_cook::text_fonts::write_text_fonts(&table, &fonts, &output)) {
-        Ok(_) => std::ptr::null_mut(),
-        Err(error) => c_string(&format!("{error:#}")),
-    }
-}
-
 /// Gives back a text one of these functions returned.
 ///
 /// # Safety
@@ -151,7 +134,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert_eq!(seen, 8, "the exported functions that do work");
+        assert_eq!(seen, 7, "the exported functions that do work");
     }
 
     #[cfg(unix)]

@@ -134,16 +134,6 @@ final class GameFiles {
         return unpacked(context, "luma", LUMA_FACTS);
     }
 
-    static final String TEXT_FONTS = "nebula-fonts.pak";
-
-    /**
-     * The fonts that draw the game's text (its assets' fonts folder), unpacked as lumaFacts is; the game takes them by
-     * --text-fonts. Null when the app has none: the fonts of the game's disc then draw its text.
-     */
-    static File textFonts(Context context) {
-        return unpacked(context, "fonts", TEXT_FONTS);
-    }
-
     // The asset folder/name, copied into the app's private storage once for each install or update of the app. Null when
     // the app has none or it could not be copied (said in the log).
     private static File unpacked(Context context, String assets, String name) {

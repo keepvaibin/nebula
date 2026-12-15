@@ -4,24 +4,11 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/AssetFolder.hpp"
 #include "Game/System/GameAssets.hpp"
-#include "Game/Ui/OutlineFont.hpp"
 #include <nebula_format.h>
-#include <nebula_module.h>
 #include <Game/Ui/ResFont.hpp>
 
-namespace {
-    // The letters of a game font drawn from the session language's outlines (OutlineFont.hpp). A mod's own file in the
-    // font's place keeps its letters. The picture font is never one: its codes name pictures.
-    void drawFromOutlines(Ui::ResFont* pFont, const char* pPath) {
-        const Ui::OutlineFace* const pFace = Ui::OutlineFace::session();
-        if (pFace == nullptr || GameAssets::find(pPath) != GameAssets::findGame(pPath)) {
-            return;
-        }
-        if (!pFont->DrawFrom(*pFace)) {
-            nebula_log("[font] %s keeps its own letters: too few of them to fit the outlines by\n", pPath);
-        }
-    }
-}  // namespace
+// Every font here is the disc's own (or a mod's file in its place): the game's text and Nebula's own text draw with the
+// letters the disc's fonts have, cooked to distance sheets by the store.
 
 GameSystemFontHolder::GameSystemFontHolder() : mEmbeddedFontFolder(), mEmbeddedMessageFont(), mMessageFont(), mPictureFont(), mMenuFont(), mNumberFont(), mCinemaFont(), mMiiFont() {
 }
@@ -52,9 +39,6 @@ void GameSystemFontHolder::createFontFromEmbeddedData() {
     mEmbeddedFontFolder = pArchive->getSubFolder(embeddedFontPath, pArena);
     mEmbeddedMessageFont = new (pArena, 4) Ui::ResFont();
     mEmbeddedMessageFont->SetResource(mEmbeddedFontFolder->getResource("MessageFont26.brfnt"));
-    char wholePath[128];
-    nebula_snprintf(wholePath, sizeof(wholePath), "/NebulaData/ErrorMessageArchive%s/MessageFont26.brfnt", embeddedFontPath);
-    drawFromOutlines(mEmbeddedMessageFont, wholePath);
 }
 
 namespace {
@@ -84,16 +68,10 @@ void GameSystemFontHolder::createFontFromFile() {
     mNumberFont->SetAlternateChar('?');
     mCinemaFont->SetAlternateChar('?');
 
-    drawFromOutlines(mMessageFont, "/LayoutData/Font/MessageFont26.brfnt");
-    drawFromOutlines(mMenuFont, "/LayoutData/Font/MenuFont64.brfnt");
-    drawFromOutlines(mNumberFont, "/LayoutData/Font/NumberFont.brfnt");
-    drawFromOutlines(mCinemaFont, "/LayoutData/Font/CinemaFont26.brfnt");
-
     // The Korean release's font for Mii names, whose letters its message font has not all of.
     if (GameAssets::find("/LayoutData/MiiFont/MiiFont26.brfnt") >= 0) {
         mMiiFont = createFont(MR::getArchive("/LayoutData/MiiFont"), "/MiiFont26.brfnt");
         mMiiFont->SetAlternateChar('?');
-        drawFromOutlines(mMiiFont, "/LayoutData/MiiFont/MiiFont26.brfnt");
     }
 
     if (mEmbeddedMessageFont != nullptr) {

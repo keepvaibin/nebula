@@ -423,9 +423,6 @@ struct LaunchArgs {
     // --luma-facts: the game's placement facts (smg_game.luma-placement.json) for the stage cook; empty: luma/ in the
     // package's folder, else beside the cooker. Android's app gives the copy it unpacks from its assets.
     std::filesystem::path luma_facts;
-    // --text-fonts: nebula-fonts.pak, the fonts that draw the game's text (ui/text_fonts.h); empty: fonts/ in the package's
-    // folder. Android's app gives the copy it unpacks from its assets.
-    std::filesystem::path text_fonts;
     // --mod-dev, each time given: a mod in dev mode (reload.md 4; `lumalink run` passes it): its reload requests
     // (<mods>/.reload/<id>.request) are taken while the game runs.
     std::vector<std::string> mod_dev;

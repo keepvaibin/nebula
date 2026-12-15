@@ -48,12 +48,13 @@ class NebulaTextTest(unittest.TestCase):
         self.assertEqual(nebula_text.host_missing("A TEXT NO ROW HAS", ids), ["A TEXT NO ROW HAS"])
         self.assertEqual(nebula_text.host_missing("AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS", ids), [])
 
-    def test_every_package_carries_the_fonts(self):
-        # An app without them draws the 14 languages with the disc's own font, which lacks most of their characters.
+    def test_no_package_carries_a_font_of_its_own(self):
+        # The disc's fonts draw the game's text and Nebula's: no package makes or carries another.
         for script in ("installer/build-native-setup.ps1", "installer/package-linux.sh", "platform/android/build_apk.ps1",
-                       "platform/apple/build_macos.sh", "platform/ios/build_ios.sh"):
-            lines = [line for line in (ROOT / script).read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#")]
-            self.assertTrue(any("nebula-fonts.pak" in line for line in lines), script + " puts no nebula-fonts.pak in its package")
+                       "platform/apple/build_macos.sh", "platform/ios/build_ios.sh", "platform/linux/build_linux.sh"):
+            text = (ROOT / script).read_text(encoding="utf-8")
+            self.assertNotIn("text-fonts", text, script + " makes fonts of Nebula's own")
+            self.assertNotIn("fonts.pak", text, script + " puts a font pak in its package")
 
     def scanned(self, scan, source):
         root = pathlib.Path(tempfile.mkdtemp(prefix="nebula-text-"))

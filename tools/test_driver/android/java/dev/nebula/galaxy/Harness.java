@@ -122,12 +122,6 @@ final class Harness {
             arguments.add("--luma-facts");
             arguments.add(facts.getPath());
         }
-        // And the fonts that draw its text.
-        final File fonts = GameFiles.textFonts(activity);
-        if (fonts != null) {
-            arguments.add("--text-fonts");
-            arguments.add(fonts.getPath());
-        }
         // The run's --diagnostics (luma_test_android.py writes the runner's and the test's names to diagnostics.txt);
         // the game checks the names, so one it does not know ends the start with its message.
         final String diagnostics = diagnostics(new File(folder, "diagnostics.txt"));

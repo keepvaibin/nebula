@@ -31,8 +31,9 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         work = pathlib.Path(folder)
         build, run = work / "bin", work / "run-bin"
-        files = {"D3D12/D3D12Core.dll": b"runtime", "D3D12/d3d12SDKLayers.dll": b"layers", "fonts/nebula-fonts.pak": b"fonts", "fonts/OFL.txt": b"licence"}
-        for name, data in dict(files, **{"generated/a.bin": b"x", "Nebula.exe": b"x"}).items():
+        files = {"D3D12/D3D12Core.dll": b"runtime", "D3D12/d3d12SDKLayers.dll": b"layers"}
+        # A build folder an older build left a folder of fonts in: a run takes none (the disc's fonts draw every text).
+        for name, data in dict(files, **{"generated/a.bin": b"x", "Nebula.exe": b"x", "fonts/old.bin": b"fonts"}).items():
             (build / name).parent.mkdir(parents=True, exist_ok=True)
             (build / name).write_bytes(data)
         run.mkdir()

@@ -4,8 +4,10 @@
     python tools/settings_fit.py --list     every text's place, scale and lines in the language that needs the most
 
 NebulaSettingsMenu.cpp never narrows a text: one too long for its place is drawn a little smaller, then on two lines, and
-only past that cut short (fitLine). This does the same with the widths of Nebula's own fonts, the letters' advances times
-WIDE: no wider than the game's font, which OutlineFont.cpp fits them into ("Display mode" measures 0.74 of its em there).
+only past that cut short (fitLine). This does the same with the widths of the font that draws it, the disc's message font
+(tools/disc_font_metrics.json: each character's advance, as NebulaUi.cpp's text boxes scale it, and their spacing). Korean
+and Chinese are drawn by the font of data that has the language, which no disc measured here has: their characters are
+measured as the disc font's kanji are, a full-width cell each.
 The host's texts (rows "S.*") are checked in the place they are for: a sentence under the list, the rest as a row's
 name and as a setting's value between its arrows. The answers of every question, the page names, the footer's buttons, the
 names beside a row's own buttons and the values after a slider are checked where they are drawn. The menu's measures, its
@@ -19,9 +21,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import nebula_text  # noqa: E402
-from nebula_text_fonts import COLUMNS, FOLDER, glyphs_of  # noqa: E402
+import disc_font_metrics  # noqa: E402
 
-WIDE = 0.78
 SCREEN = 810.0  # 16:9
 LEAST = 480.0   # the window's own least width, a 4:3 screen at a large text size
 PADS = re.compile(r"const (?:f32|float) (c\w+) = ([\d.]+)f;")
@@ -39,13 +40,14 @@ def constants():
     return out
 
 
-class Face:
-    def __init__(self, region):
-        glyphs, advance = glyphs_of(FOLDER / ("NebulaText-%s.ttf" % region))
-        self.advance = {code: advance(glyph) * WIDE for code, glyph in glyphs.items()}
+class Face(disc_font_metrics.Font):
+    def __init__(self):
+        super().__init__()
+        kanji = sorted(a for code, a in self.advances.items() if 0x4E00 <= code <= 0x9FFF)
+        self.cell = (kanji[len(kanji) // 2] if kanji else self.em) / self.em * self.aspect + self.space
 
     def width(self, text):
-        return sum(self.advance.get(ord(c), WIDE) for c in text)
+        return sum(self.advance(c) if self.has(c) or not (unspaced(c) or 0xAC00 <= ord(c) < 0xD7B0) else self.cell for c in text)
 
 
 def unspaced(c):
@@ -230,10 +232,10 @@ def check_buttons(k, rows, header, faces, region_of):
 def check(show=False):
     k = constants()
     k.setdefault("cRowButtonGap", 8.0)
-    faces = {region: Face(region) for region in COLUMNS}
-    region_of = {column: region for region, columns in COLUMNS.items() for column in columns}
     with open(nebula_text.TABLE, encoding="utf-8") as f:
         header = f.readline().rstrip("\r\n").split("\t")
+    faces = {"disc": Face()}
+    region_of = {column: "disc" for column in header[1:]}
     rows = {cells[0]: [nebula_text.unescape(cell) for cell in cells] for cells in nebula_text.table_rows()}
     failed = check_panel(k, rows, header, faces, region_of) + check_buttons(k, rows, header, faces, region_of)
     for cells in nebula_text.table_rows():

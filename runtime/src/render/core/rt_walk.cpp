@@ -1333,6 +1333,8 @@ RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
 }
 
 void RtWalk::place_water(const WaterItems& items, RtFrameReport& report) {
+    rings_placed_ = false;
+    ring_bodies_placed_.fill(false);
     for (const WaterRing& ring : water_rings_) {
         const std::uint64_t name = geometry_.name(ring.key);
         if (!items.found[ring.water_body]) {
@@ -1344,6 +1346,8 @@ void RtWalk::place_water(const WaterItems& items, RtFrameReport& report) {
         }
         scene_.place_in_view_at(ring.translation, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
         ++report.water_placed;
+        rings_placed_ = true;
+        ring_bodies_placed_[ring.water_body] = true;
     }
 }
 
@@ -1408,6 +1412,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     release_retired(in.frame_index);
+    rings_placed_ = false;  // place_water's, this frame's alone
+    ring_bodies_placed_.fill(false);
+    ringed_items_.clear();
     const auto tell = [&](const char* why) {
         report.why = why;
         if (why != told_) {
@@ -1499,7 +1506,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     scene_.begin();
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
+    ringed_items_.clear();
     for (const RtInstanceIn& instance : in.instances) {
+        if (water_items.hidden[instance.water_body]) {
+            ringed_items_.emplace_back(instance.id, instance.water_body);
+        }
         const std::uint64_t name = geometry_.name(instance.key);
         if (name == 0u) {
             geometry_.drawn_at(instance.key, 0.0f);
@@ -1514,6 +1525,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     for (std::size_t i = 0; i < in.skins.size() && i < posed_.size(); ++i) {
+        if (water_items.hidden[in.skins[i].water_body]) {
+            ringed_items_.emplace_back(in.skins[i].id, in.skins[i].water_body);
+        }
         const std::uint64_t name = posed_[i] != 0u ? geometry_.name(in.skins[i].key) : 0u;
         if (name == 0u) {
             report.waiting += posed_[i];  // posed, its first build still to come
@@ -1634,6 +1648,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memset(items.cpu, 0, item_bytes);
     if (!in.items.empty()) {
         std::memcpy(items.cpu, in.items.data(), in.items.size_bytes());
+        // The water draws the rings take: named by no pixel of the clear layer (rt_water_vis.hlsli).
+        auto* const words = static_cast<std::uint32_t*>(items.cpu);
+        const std::size_t count = in.items.size() / kRtItemWords;
+        for (const auto& [id, water_body] : ringed_items_) {
+            if (ring_bodies_placed_[water_body] && id < count) {
+                words[std::size_t{id} * kRtItemWords + 1u] |= kRtItemRinged;
+            }
+        }
     }
     std::memset(sets.cpu, 0, set_bytes);
     if (!in.sets.empty()) {
@@ -1920,7 +1942,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (ready && pass.cpu != nullptr) {
             RtPassConstants pc{};
             pc.pass[0] = node.clear ? 1u : 0u;  // g_pass.x: the second layer (rt_frame.hlsli rt_second_layer)
-            pc.pass[1] = step;
+            // g_pass.y: the step; primary-vis-clear's, 1 where the water's rings stand in the scene (rt_water_vis.hlsli).
+            pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ ? 1u : 0u) : step;
             pc.pass[2] = node.last;
             // g_pass.w: the near field's filter, that its history holds the frame before's (rt_near_time.hlsl); the
             // real-time apply, that the near field is bound (the reference's has none: it is open).

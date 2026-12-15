@@ -13,12 +13,18 @@
 // The clear layer's (g_pass.x 1: core/rt_walk.h "primary-vis-clear"): its first interface as the raster drew it (t8,
 // RtFrameInput::water_vis, the same word: the clear draws' own programs in their vis form, the nearest by a depth of its
 // own, render_core's walk_water_vis), named through the same map.
+// Where the stage's traced rings take a body of water (g_pass.y 1: a frame with rings placed), the clear layer names them
+// in place of the game's own sea draws (rt_water_vis.hlsli): a raster word that names a draw of such a body
+// (kItemRinged) is dropped, and the eye's ray met with the rings names the nearer of them and the raster's own clear
+// surface (glass, ice, water no ring takes), by the distance along the ray to each. The opaque layer is the raster's
+// word looked up alone.
 // Both read the frame's visibility table at t3 from byte g_pass.w (in these passes alone; rt_walk.h rt_vis_table_write):
 // the items in the frame's table, the water slots given and each slot's item (rt::WaterSlots), the list map's count,
 // then by frame list item the tracer's item from 1 (0: none; RtWalk::frame_vis_items).
 #define VIS_BUFFER_WORDS_ONLY
 #include "rt_common.hlsli"
 #include "vis_buffer.hlsl"
+#include "rt_water_vis.hlsli"
 
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
 // What the raster drew (vis_buffer.h kVisFormat; the clear layer: kWaterVisFormat, the same word).
@@ -63,5 +69,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (g_pass.x == 0u) {
         rt_count(named ? 30u : 31u);  // a drawn pixel the tracer names, and one it does not
     }
-    g_vis[id.xy] = named ? uint2(item + 1u, primitive) : uint2(0u, kItemNoTriangle);
+    uint2 word = named ? uint2(item + 1u, primitive) : uint2(0u, kItemNoTriangle);
+    [branch] if (g_pass.x == 1u && g_pass.y == 1u && in_viewport(centre)) {
+        // The water the rings take: a draw of it is never named; the rings are, where nothing the raster drew of the
+        // clear layer stands nearer.
+        if (named && (g_items.Load(g_at.x + item * kItemBytes + 4u) & kItemRinged) != 0u) {
+            word = uint2(0u, kItemNoTriangle);
+            named = false;
+        }
+        uint ring_item;
+        float ring_t;
+        if (water_rings_seen(centre, table_items(), ring_item, ring_t) &&
+            (!named || ring_t < water_vis_drawn_t(centre, item, primitive))) {
+            word = uint2(ring_item + 1u, kVisRingHit | asuint(ring_t));
+        }
+    }
+    g_vis[id.xy] = word;
 }

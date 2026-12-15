@@ -198,21 +198,26 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                         "THE SIZE OF MENU TEXT. AUTO SIZES IT FOR THIS SCREEN"});
     }
     {
-        // Nebula's own language, any of the table's with any disc. Both rows apply at the next start
-        // (game_language_for_boot); every language is named in itself, shown as it is.
-        constexpr unsigned kCount = static_cast<unsigned>(std::size(kTextLanguages));
-        const auto place = [](std::string_view column) {
+        // Nebula's own language, any of the table's the disc's fonts draw (GeneralPageState::drawn_columns). Both rows apply
+        // at the next start (game_language_for_boot); every language is named in itself, shown as it is.
+        std::vector<const TextLanguage*> offered;
+        for (const TextLanguage& own : kTextLanguages) {
+            const auto& drawn = state.drawn_columns;
+            if (drawn.empty() || std::find(drawn.begin(), drawn.end(), own.column) != drawn.end()) offered.push_back(&own);
+        }
+        const auto place = [offered](std::string_view column) {
             unsigned at = 0u;
-            for (unsigned i = 0u; i < kCount; ++i) {
-                if (kTextLanguages[i].column == column) at = i;
+            for (unsigned i = 0u; i < offered.size(); ++i) {
+                if (offered[i]->column == column) at = i;
             }
             return at;
         };
-        SettingsRow language{"LANGUAGE", std::string(kTextLanguages[place(state.column)].shown),
-                             [&draft_runtime, &host, place](RenderConfig&, int delta) {
+        SettingsRow language{"LANGUAGE", std::string(offered[place(state.column)]->shown),
+                             [&draft_runtime, &host, place, offered](RenderConfig&, int delta) {
                                  if (delta == 0) return;
                                  const GeneralPageState live = host.query(draft_runtime);
-                                 const TextLanguage& chosen = kTextLanguages[settings_step(place(live.column), kCount, delta)];
+                                 const TextLanguage& chosen =
+                                     *offered[settings_step(place(live.column), static_cast<unsigned>(offered.size()), delta)];
                                  // Back on the one that runs: as it was saved (Auto, or French where the region picks which), so
                                  // nothing is left to apply.
                                  draft_runtime.language = chosen.column == live.saved_column ? live.saved_language : GameLanguage(chosen.name);

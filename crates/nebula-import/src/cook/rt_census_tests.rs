@@ -663,14 +663,18 @@ fn every_glass_sphere_is_clear() {
             faults.push(format!("tinted pane {model} {material}: {:?}, its own tint {tint} over its own art", row.map(|r| (r.tint_keep, r.colour))));
         }
     }
-    // Insect wings: a thin clear membrane.
+    // Insect wings: a soft translucent membrane, never glass: no index, no thickness, no tint, the sun half through.
     let wings = in_family(&families, &INSECT_WINGS);
     let (more, wing_count) = held_to(review, &wings, &INSECT_WING, "insect wing");
     faults.extend(more);
     assert!(wing_count >= 6, "the insect wings: {wing_count}");
     for &(model, material) in &wings {
-        if !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0)) {
-            faults.push(format!("insect wing {model} {material}: not a thin membrane (thickness 0)"));
+        let row = review.merged(model, material);
+        let soft = row.as_ref().is_some_and(|r| {
+            r.ior.is_none() && r.thickness.is_none() && r.tint_keep.is_none() && r.through.is_some_and(|t| (t - INSECT_WING_THROUGH).abs() < 1e-6)
+        });
+        if !soft {
+            faults.push(format!("insect wing {model} {material}: not a soft membrane (no ior, thickness or tint; the sun {INSECT_WING_THROUGH} through)"));
         }
     }
     // Balls of water in the air: the water globe's optics, as thick as their solid; their painted rims left out.
