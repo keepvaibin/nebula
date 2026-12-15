@@ -14,6 +14,7 @@ namespace NebulaSettingsPalette {
     const u32 cWarning = 0xA8281AFF;
     const u32 cButtonText = 0x3C3C3CFF;
     const u32 cButtonOffText = 0x4A5062FF;
+    const f32 cOffPlate = 0.35f;  // how much of its art an unavailable button keeps
     const u32 cChanged = 0xB4530AFF;  // a row's mark: changed, not applied
     const u32 cHighlightFill = 0xFFFFFFFF;
     const u32 cFrameFill = 0xFFFFFFB4;   // a row's frame, over the window

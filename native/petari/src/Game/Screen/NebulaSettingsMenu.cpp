@@ -577,7 +577,7 @@ namespace {
         KeyCap mKey;
         f32 mWordWidth;
         s32 mAction;
-        bool mOff;  // unavailable (the results window's first and last pages): grey, the pointer passes over it
+        bool mOff;  // unavailable (Apply with nothing changed, the results window's first and last pages): pale, the pointer passes over it
     };
 
     // A cell of the results window's table (settings_benchmark_page.h): its line and columns, its look, its width at
@@ -3482,6 +3482,9 @@ void NebulaSettingsScreen::hideQuestionExtras() {
 void NebulaSettingsScreen::setOff(Button& rButton, bool off) {
     rButton.mOff = off;
     setTextColor(rButton.mChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
+    // The word keeps its contrast (NebulaSettingsPalette.hpp), so its plate and its key tell that it does nothing now.
+    rButton.mChip.mArt->SetAlpha(off ? cOffPlate : 1.0f);
+    dimKeyCap(rButton.mKey, off);
 }
 
 // The benchmark's questions and the send's screens, longer than the others: what is asked, then what it means (what the
