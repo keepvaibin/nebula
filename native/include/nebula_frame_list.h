@@ -276,7 +276,7 @@ enum {
     NEBULA_CATEGORY_DRAW_PLAYER = NEBULA_CATEGORY_DRAW + 30, /* MR::DrawType_Player: the player's body */
 };
 
-/* A particle the particle material's shapes program draws (particle_shapes.hlsl, R4.4): five rows of four, in the world.
+/* A particle the particle material's shapes program draws (particle_shapes.hlsl, R4.4): eight rows of four, in the world.
    The program builds its shape from the camera of the picture drawn, by kind (`kind`'s low byte):
    - NEBULA_PARTICLE_WORLD: the material's quad (two, crossed) on the shape's planes, its corner `now + a x + b y + c z`
      (a, b, c the shape's matrix's columns, scaled).
