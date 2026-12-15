@@ -188,7 +188,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                     "AUTO SKIPS SMALL DISTANT DETAILS WHEN THE FRAME RATE DROPS. OFF ALWAYS DRAWS EVERYTHING"});
     std::snprintf(text, sizeof(text), "%u%%", std::min(render.sharpness, 100u));
     rows.push_back({"SHARPENING", text,
-                    [&host](RenderConfig& draft, int delta) {
+                    [](RenderConfig& draft, int delta) {
                         draft.sharpness = static_cast<unsigned>(
                             std::clamp(static_cast<int>(std::min(draft.sharpness, 100u)) + delta * 10, 0, 100));
                     },
@@ -202,13 +202,13 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         std::string value = state.anti_aliasing_text;
         if (const std::size_t colon = value.find(": "); colon != std::string::npos) value.erase(0, colon + 2u);
         rows.push_back({"ANTI-ALIASING", value,
-                        [&host](RenderConfig& draft, int delta) { draft.aa_mode = settings_step(std::min(draft.aa_mode, 2u), 3u, delta); },
+                        [](RenderConfig& draft, int delta) { draft.aa_mode = settings_step(std::min(draft.aa_mode, 2u), 3u, delta); },
                         "SMOOTHS EDGES. AUTO SKIPS IT WHEN THE IMAGE IS ALREADY SUPERSAMPLED"});
     }
     if (!temporal && (render.aa_mode == 1u || render.aa_mode == 2u)) {
         static constexpr const char* kQuality[] = {"LOW", "MEDIUM", "HIGH", "ULTRA"};
         rows.push_back({"SMAA QUALITY", kQuality[std::min(render.smaa_quality, 3u)],
-                        [&host](RenderConfig& draft, int delta) {
+                        [](RenderConfig& draft, int delta) {
                             draft.smaa_quality = settings_step(std::min(draft.smaa_quality, 3u), 4u, delta);
                         },
                         "HIGHER FINDS MORE EDGES"});
@@ -295,7 +295,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         // 0 is the display's rate, which no faster than the step is the step's.
         const unsigned rate = frame_rate_target(render.max_fps);
         rows.push_back({"FRAME RATE LIMIT", std::to_string(rate != 0u && rate <= kHalfStepRate ? kHalfStepRate : kStepRate) + " FPS",
-                        [&host](RenderConfig& draft, int delta) {
+                        [](RenderConfig& draft, int delta) {
                             draft.max_fps = static_cast<float>(delta < 0 ? kHalfStepRate : kStepRate);
                         },
                         now});
@@ -354,7 +354,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
             std::snprintf(text, sizeof(text), "%uX ANISOTROPIC", std::min(render.anisotropic_filtering, 16u));
         }
         rows.push_back({"TEXTURE FILTERING", text,
-                        [&host](RenderConfig& draft, int delta) {
+                        [](RenderConfig& draft, int delta) {
                             std::size_t index = 0u;
                             for (std::size_t i = 0; i < kAnisotropy.size(); ++i) {
                                 if (kAnisotropy[i] <= draft.anisotropic_filtering) index = i;
@@ -366,7 +366,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     }
     if (state.curved_surfaces_offered) {
         rows.push_back({"CURVED SURFACES", render.curved_surfaces ? "ON" : "OFF",
-                        [&host](RenderConfig& draft, int) { draft.curved_surfaces = !draft.curved_surfaces; },
+                        [](RenderConfig& draft, int) { draft.curved_surfaces = !draft.curved_surfaces; },
                         "ROUNDS THE OUTLINES OF CURVED MODELS"});
     }
     if (!traced) {
@@ -375,7 +375,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
             return !config.ambient_occlusion ? 0u : config.ambient_occlusion_ssao ? 1u : 2u;
         };
         rows.push_back({"AMBIENT OCCLUSION", kOcclusion[occlusion_mode(render)],
-                        [&host, occlusion_mode](RenderConfig& draft, int delta) {
+                        [occlusion_mode](RenderConfig& draft, int delta) {
                             const unsigned mode = settings_step(occlusion_mode(draft), 3u, delta);
                             draft.ambient_occlusion = mode != 0u;
                             draft.ambient_occlusion_ssao = mode == 1u;  // off: as a new file has it, so going there and back is no change
@@ -383,29 +383,26 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         "SOFT SHADOWS IN CORNERS, CREASES AND WHERE THINGS MEET THE GROUND"});
     }
     {
-        {
-            // In steps of ten percent; 0 off.
-            const unsigned value = std::min(render.bloom, kMaxBloom);
-            if (value == 0u) {
-                std::snprintf(text, sizeof(text), "OFF");
-            } else {
-                std::snprintf(text, sizeof(text), "%u%%", value);
-            }
-            rows.push_back({"BLOOM", text,
-                            [&host](RenderConfig& draft, int delta) {
-                                draft.bloom = static_cast<unsigned>(std::clamp(
-                                    static_cast<int>(std::min(draft.bloom, kMaxBloom)) + delta * 10, 0,
-                                    static_cast<int>(kMaxBloom)));
-                            },
-                            "HOW STRONGLY BRIGHT THINGS GLOW"});
-            rows.back().slider_steps = static_cast<std::uint16_t>(kMaxBloom / 10u);
-            rows.back().slider_at = static_cast<std::uint16_t>(value / 10u);
+        // In steps of ten percent; 0 off.
+        const unsigned value = std::min(render.bloom, kMaxBloom);
+        if (value == 0u) {
+            std::snprintf(text, sizeof(text), "OFF");
+        } else {
+            std::snprintf(text, sizeof(text), "%u%%", value);
         }
+        rows.push_back({"BLOOM", text,
+                        [](RenderConfig& draft, int delta) {
+                            const int now = static_cast<int>(std::min(draft.bloom, kMaxBloom));
+                            draft.bloom = static_cast<unsigned>(std::clamp(now + delta * 10, 0, static_cast<int>(kMaxBloom)));
+                        },
+                        "HOW STRONGLY BRIGHT THINGS GLOW"});
+        rows.back().slider_steps = static_cast<std::uint16_t>(kMaxBloom / 10u);
+        rows.back().slider_at = static_cast<std::uint16_t>(value / 10u);
     }
     // Texture packs (the enabled mods') apply with the settings above; the folders of dumped textures and movies.
     rows.push_back({"TEXTURE PACKS", {}, nullptr, {}, true});
     rows.push_back({"TEXTURE PACKS", !render.texture_packs ? "OFF" : render.texture_pack_preload ? "PRELOAD" : "ON",
-                    [&host](RenderConfig& draft, int delta) {
+                    [](RenderConfig& draft, int delta) {
                         const int mode = !draft.texture_packs ? 0 : draft.texture_pack_preload ? 2 : 1;
                         const unsigned next = settings_step(static_cast<unsigned>(mode), 3u, delta);
                         draft.texture_packs = next != 0u;
@@ -429,7 +426,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         rows.push_back({"  REPLACEMENTS", packs.indexed ? std::string(value) : std::string("READING"), nullptr, help});
     }
     rows.push_back({"DUMP TEXTURES", render.texture_dump ? "ON" : "OFF",
-                    [&host](RenderConfig& draft, int) { draft.texture_dump = !draft.texture_dump; },
+                    [](RenderConfig& draft, int) { draft.texture_dump = !draft.texture_dump; },
                     "SAVES EVERY TEXTURE THE GAME SHOWS, FOR MAKING A PACK"});
     if (state.folders_open) {
         rows.push_back(button_row("TEXTURE DUMPS FOLDER", {"OPEN"},
@@ -443,6 +440,5 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     }
     return rows;
 }
-
 
 }  // namespace galaxy::ui

@@ -156,9 +156,8 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
     char text[32]{};
     std::snprintf(text, sizeof(text), "%uX", std::clamp(runtime.text_speed, 1u, 4u));
     rows.push_back({"TEXT SPEED", runtime.text_speed >= 4u ? std::string("INSTANT") : std::string(text),
-                    [&draft_runtime, &host](RenderConfig&, int delta) {
-                        RuntimeSettings& settings = draft_runtime;
-                        settings.text_speed = settings_step(std::clamp(settings.text_speed, 1u, 4u) - 1u, 4u, delta) + 1u;
+                    [&draft_runtime](RenderConfig&, int delta) {
+                        draft_runtime.text_speed = settings_step(std::clamp(draft_runtime.text_speed, 1u, 4u) - 1u, 4u, delta) + 1u;
                     },
                     "HOW FAST DIALOGUE TEXT APPEARS. INSTANT: EACH PAGE AT ONCE"});
     {
@@ -175,10 +174,9 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                                                              : " (WII)";
         }
         rows.push_back({"BUTTON ICONS", icons,
-                        [&draft_runtime, &host](RenderConfig&, int delta) {
-                            RuntimeSettings& settings = draft_runtime;
-                            settings.button_icons = static_cast<ButtonIcons>(
-                                settings_step(static_cast<unsigned>(settings.button_icons), 6u, delta));
+                        [&draft_runtime](RenderConfig&, int delta) {
+                            draft_runtime.button_icons = static_cast<ButtonIcons>(
+                                settings_step(static_cast<unsigned>(draft_runtime.button_icons), 6u, delta));
                         },
                         "WHICH BUTTON ICONS THE GAME SHOWS. AUTO MATCHES THE CONTROLLER IN USE"});
     }
@@ -256,7 +254,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
     }
     if (state.discord_offered) {
         rows.push_back({"DISCORD STATUS", runtime.discord_status ? std::string("ON") : std::string("OFF"),
-                        [&draft_runtime, &host](RenderConfig&, int delta) {
+                        [&draft_runtime](RenderConfig&, int delta) {
                             if (delta == 0) return;
                             draft_runtime.discord_status = !draft_runtime.discord_status;
                         },
@@ -265,7 +263,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
     {
         rows.push_back({"MIIS", {}, nullptr, {}, true});
         std::string status = state.choosing_miis ? "CHOOSING FILES" : state.mii_status;
-        rows.push_back(button_row("IMPORT MIIS", {"IMPORT"}, [&draft_runtime, &host](RenderConfig&, unsigned) { host.act(GeneralPageAction::ImportMiis); },
+        rows.push_back(button_row("IMPORT MIIS", {"IMPORT"}, [&host](RenderConfig&, unsigned) { host.act(GeneralPageAction::ImportMiis); },
                                   status.empty() ? std::string("MIIS FROM A WII, DS, 3DS, WII U, SWITCH, MII STUDIO OR MII "
                                                                "CREATOR, FOR THE MII ICONS")
                                                  : status));
