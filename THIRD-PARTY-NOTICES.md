@@ -379,12 +379,10 @@ Nebula was developed under the name GalaxyRecomp. Revisions before the change to
 | Project | License | Adapted for | Nebula files |
 |---|---|---|---|
 | Aurora | MIT | THP movie decoding (parser, Huffman tables, IDCT) | `runtime/src/movie_video.cpp`, `runtime/include/galaxy/movie_video.h` |
-| Aurora | MIT | Blend and pipeline state canonicalization | `runtime/src/render/shader_keys.cpp` |
-| Aurora | MIT | Indirect texture stage sampling, indirect matrix scale decoding | `runtime/include/galaxy/render/texture_sampling.h`, `runtime/src/render/render_core.cpp` |
-| Aurora | MIT | Content-keyed texture cache | `runtime/src/render/texture_cache.cpp` |
+| Aurora | MIT | Content-keyed texture cache | `runtime/src/render/texture_store.cpp`, `runtime/include/galaxy/render/texture_store.h` |
 | Aurora | MIT | Presentation viewport, logical-to-physical viewport and scissor mapping | `runtime/include/galaxy/content_viewport.h`, `runtime/src/render/render_config.cpp`, `runtime/src/render/renderer_d3d12.cpp` |
 | Dusklight | CC0 1.0 | Layout fitting and pointer focus handling | `runtime/include/galaxy/content_viewport.h`, `runtime/include/galaxy/native_input.h`, `runtime/include/galaxy/host_pointer_events.h` |
-| Dusklight | CC0 1.0 | Widescreen camera and HUD scaling | `runtime/include/galaxy/experimental_ultrawide_aspect.h` |
+| Dusklight | CC0 1.0 | Widescreen camera and HUD scaling | `runtime/include/galaxy/display_aspect.h` |
 | Petari | CC0 1.0 | Audio engine behaviour and command formats for the native audio host | `native/petari/src/Game/Sound`, `runtime/include/galaxy/native_audio_bus.h` |
 
 GPL-2.0-or-later code is used under version 3 of the license in this GPL-3.0-only work.
