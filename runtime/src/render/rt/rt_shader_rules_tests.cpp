@@ -17,7 +17,8 @@
 //   title screen's far Earth;
 //   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
 //   transmit_kind): each pixel is written by one of transmit, transmit_under and transmit_glass, the loop runs for the
-//   traced alone, and the glass build's class is a constant (its water and falls paths left out of it).
+//   traced alone, and the glass build's class is a constant (its water and falls paths left out of it);
+//   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met).
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
@@ -365,6 +366,27 @@ bool transmit_tells_its_pixels_apart_first() {
     return ok;
 }
 
+// A look's leg walks the blended instances once (rt_shade.hlsli rt_look_shells_met): its shells and, where the leg
+// asks for it, its nearest water face by rt_water_nearest's own test, the shells' walk cut short only when no water is
+// wanted. Walked once for the shells and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's
+// M6 at 2560x1440, 42 in one walk.
+bool a_look_walks_the_blended_once() {
+    const std::string text = shader("rt_shade.hlsli");
+    bool ok = expect(!text.empty(), "rt_shade.hlsli is read");
+    const std::string met = body(text, "RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from)");
+    ok &= expect(holds(met, "if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {"),
+                 "the nearest water face by rt_water_nearest's test, from its start");
+    ok &= expect(holds(met, "if (++s.n == kLookShellsMost && !water_wanted) {\n            query.Abort();"),
+                 "the walk stops at the shells' most only where no water is wanted");
+    ok &= expect(holds(body(text, "bool rt_water_nearest(float3 origin"), "if (!rt_water_candidate(candidate, origin, dir, at_t)) {"),
+                 "rt_water_nearest takes the same faces");
+    const std::string look = body(text, "RtLook rt_look(float3 from");
+    ok &= expect(holds(look, "shells = rt_look_shells_met(origin, dir, met ? t : leg_reach, water_wanted, leg == 0u ? kWaterLayer : 0.0f);") &&
+                     holds(look, "water_ = water_known ? shells.water"),
+                 "the leg's water is the shells' walk's where it asked for it");
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -379,6 +401,7 @@ int main(int argc, char** argv) {
     ok &= the_fog_is_radial();
     ok &= a_painted_light_shows_itself();
     ok &= transmit_tells_its_pixels_apart_first();
+    ok &= a_look_walks_the_blended_once();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
