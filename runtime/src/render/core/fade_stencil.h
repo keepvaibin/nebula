@@ -45,6 +45,15 @@ inline constexpr std::uint32_t kStateFillHeld = kStateParkBoth | 1u << kStatePat
 inline constexpr std::uint32_t kStateParkClear = kStateParkBoth | 2u << kStatePatternShift;  // the bit cleared
 inline constexpr std::uint32_t kParkStencilBit = 0x80u;  // the forms' reference
 
+// A blended code-drawn surface the tracer shades (RenderCore::rt_solid_pipeline): the game's draw with no blend, so it
+// writes the visibility word as any solid does. Its stencil is the game's own.
+inline constexpr std::uint32_t kStateTracedSolid = 1u << kStatePatternShift;
+// A blended draw's state as a solid's (bits 0-9 the blend: 0 replaces): its depth test and write, culling, stencil and
+// colour writes as they were.
+[[nodiscard]] constexpr std::uint32_t rt_solid_state(std::uint32_t state) noexcept {
+    return (state & ~(kStateRendererBits | 0x3FFu)) | kStateTracedSolid;
+}
+
 inline constexpr std::uint32_t kGameStencilMask = 0x0Fu;
 inline constexpr std::uint32_t kFadeStencilMask = 0xF0u;
 inline constexpr unsigned kFadeStencilShift = 4u;

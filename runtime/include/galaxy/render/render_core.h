@@ -414,6 +414,12 @@ private:
     [[nodiscard]] bool rt_hides_clear(std::uint32_t draw) const noexcept;
     // A code-drawn stand-in the traced picture replaces, in any layer (RtWalk::frame_hidden_site).
     [[nodiscard]] bool rt_hides_site(std::uint32_t draw) const noexcept;
+    // A blended code-drawn surface the tracer shades (RtWalk::frame_solid_site), and its draw's form: no blend, the
+    // visibility word written. Null: not made yet.
+    [[nodiscard]] bool rt_solid_site(std::uint32_t draw) const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                   std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_solid_ids_;
     // The clear layer's colour drawn over the scene, once a walk: at the first hidden clear draw's turn (draw_walker.cpp),
     // else at the scene's end. A pass that holds that turn is walked with its draws made at once (rt_clear_over_in).
     void rt_clear_over();
@@ -460,6 +466,10 @@ private:
     [[nodiscard]] bool rt_hides_light(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_site(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_solid_site(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
     void rt_clear_over() noexcept {}
     void rt_reactive() noexcept {}
     void rt_clear_over_at(std::uint32_t) noexcept {}

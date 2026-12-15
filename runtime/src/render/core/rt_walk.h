@@ -698,9 +698,10 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
 // depth the tracer reads):
 //   Lit:     written into that depth: a surface of the traced scene to every ray, the eye's too (rt::kMaskOpaque and
 //            kMaskSolid), shaded by the tracer's closure under the traced sun, sky and lamps with its first map's colour
-//            and its smooth normals, alpha-tested by that map; its raster draw left out (rt_review_hidden), as a blended
-//            normal-mapped object's is. Before W4 its pixels were the raster's flat vertex-lit strip over the traced
-//            picture, which met it only as a shadow caster.
+//            and its smooth normals, alpha-tested by that map; its raster draw made without its blend
+//            (rt_solid_state), as a blended normal-mapped object's is: the tracer's first surface is the raster's
+//            visibility buffer, and left out of it Peach's castle's banners were seen nowhere at all. Before W4 its pixels
+//            were the raster's flat vertex-lit strip over the traced picture, which met it only as a shadow caster.
 //   Shadow:  a thread drawn into no depth, or a prop drawn after the point: the raster's pixels stay (no traced pixel is
 //            it), and the tracer's other rays meet it (kMaskSolid: shadows, the bounce, reflections).
 //   None:    any other code-drawn mesh.
@@ -1177,6 +1178,10 @@ public:
     // Code-drawn stand-ins the tracer replaces, left out in whatever layer the game draws them (RenderCore::rt_hides_site,
     // rt_glue.cpp rt_review_hidden): a water sphere's painted inside, the underwater screen filter, a sea's bloom.
     std::vector<std::uint32_t> frame_hidden_site;
+    // The blended code-drawn surfaces the tracer shades (a flag, a vine, a normal-mapped object: rt_review_hidden), drawn
+    // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
+    // the tracer to read.
+    std::vector<std::uint32_t> frame_solid_site;
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
     // hidden clear draw's turn in the walk (RenderCore::rt_clear_over): the blended draws the game made before its water
     // stay under it, those after it over it. Null once drawn, or with none this walk.

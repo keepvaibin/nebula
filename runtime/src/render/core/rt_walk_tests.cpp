@@ -8,6 +8,7 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/rt/vis_buffer.h"
+#include "render/core/fade_stencil.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
 #include "render/core/picture_eye.h"
@@ -1820,6 +1821,10 @@ static_assert(rt_zero_depth_func(1u << 10u | 4u << 11u) == (1u << 10u | 6u << 11
 static_assert(rt_zero_depth_func(1u << 10u | 3u << 11u) == (1u << 10u | 3u << 11u));
 static_assert(rt_zero_depth_func(1u << 10u | 7u << 11u) == (1u << 10u | 7u << 11u));
 static_assert(rt_zero_depth_func(1u << 17u) == 1u << 17u);
+// A blended prop's solid form: no blend, marked the renderer's, every other bit kept; a solid's the same but the mark.
+static_assert(rt_solid_state(0x00035051u) == (0x00035000u | kStateTracedSolid));
+static_assert(rt_solid_state(0x00035000u) == (0x00035000u | kStateTracedSolid));
+static_assert((kStateTracedSolid & ~kStateRendererBits) == 0u && stencil_state(rt_solid_state(0x00035051u)).enabled == stencil_state(0x00035000u).enabled);
 
 bool the_frame_before_is_found_from_this_frames_eye() {
     bool ok = true;
