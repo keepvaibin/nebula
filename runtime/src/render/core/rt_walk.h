@@ -73,6 +73,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace galaxy::render::core {
@@ -486,6 +487,13 @@ inline constexpr std::uint32_t kRtFurPartFirst = 0x1000u, kRtFurPartStep = 64u;
 // the skin between them (rt_fur.hlsli). Set by rt_glue.cpp from the frame's fur draws, never by a material record (none of
 // word 15's other bits: rt_record.h's looks, a clear thing's index and tint keep, a water's wave scale).
 inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
+// Item word 1 bit 25 (rt_frame.hlsli kItemRinged): a water draw whose body the traced rings take this frame
+// (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
+// walk on its copy of the table; the light set (bits 8-24) stays under it.
+inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
+// The clear layer's visibility word for a pixel on the rings (rt_frame.hlsli kVisRingHit): y bit 31, the ray's distance
+// in the rest.
+inline constexpr std::uint32_t kRtVisRingHit = 1u << 31u;
 inline bool rt_fur_shape(std::uint32_t part, std::uint32_t& shape) noexcept {
     if (part < kRtFurPartFirst) {
         return false;
@@ -1378,6 +1386,13 @@ private:
     void refit_water(RtFrameReport& report);
     [[nodiscard]] WaterItems find_water_items(const RtFrameInput& in) const;
     void place_water(const WaterItems& items, RtFrameReport& report);
+    // This frame's: the water draws the rings take (their item and water-body value), the values with a ring in the
+    // scene, and whether any ring stands there (the clear layer's visibility then meets them: g_pass.y of
+    // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
+    // whose rings wait for their first build keeps its drawn water.
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
+    std::array<bool, 256> ring_bodies_placed_{};
+    bool rings_placed_ = false;
     rt::TextureView falls_now_{};             // this frame's t8 of the clear layer: the water's falls, else in.falls
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;

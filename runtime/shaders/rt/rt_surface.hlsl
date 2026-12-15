@@ -54,6 +54,9 @@ static const float kShoreLift = 2.0f;
 // open sea's (the stage's calm), so a lagoon and the sea it opens on meet with one sea's waves.
 static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
+// The most a grazing look stretches a pixel's footprint on water along the look (1 / cos, 89.1 degrees): past it the
+// stretch is the ray's own spread over the waves' slopes, which the footprint's variance (Toksvig) already holds.
+static const float kWaterStretch = 64.0f;
 
 // How far the nearest solid thing stands along a ray, or -1 (its own query: the solid ground alone, every triangle whole).
 float water_bed(float3 from, float3 dir, float reach) {
@@ -81,9 +84,15 @@ float3 water_tilted(float3 smooth_, float3 gradient) {
 // away. One sea across every body of water: the field is in the world's space (rt_wave_world). A sheet that lies level (a
 // splash's foot) has no way down it and stays smooth.
 float3 water_normal(float3 place, float3 smooth_, float calm_body, bool falls, out float variance) {
-    // The pixel's footprint on the surface: stretched along the look by 1 / cos, to a hundred times.
-    const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.01f);
+    // The pixel's footprint on the surface: `across` wide, stretched along the look by 1 / cos to kWaterStretch times.
+    // The sea's waves take it as an ellipse (rt_waves.hlsli sea_extent: each wave by its extent along its own way); a
+    // fall's ribs by its longer axis. By the stretch alone, a hundred times at grazing and taken every way, every wave of
+    // the far sea fell under the filter at once: flat water past a ring about the eye.
+    const float3 eye_way = normalize(place);
+    const float across = -place.z * abs(g_ray.x);
+    const float stretch = 1.0f / max(abs(dot(smooth_, eye_way)), 1.0f / kWaterStretch);
     const float3 at_world = rt_wave_world(place), n_world = rt_world_dir(smooth_);
+    const float pixel = across * stretch;
     float3 gradient;
     float kept;
     [branch] if (falls) {
@@ -98,7 +107,9 @@ float3 water_normal(float3 place, float3 smooth_, float calm_body, bool falls, o
         const float over = water_bed(rt_start(place, smooth_, smooth_), smooth_, max(0.005f * length(place), 1.0f) + kShoreLift);
         const bool none = bed < -kShoreLift - 0.5f;
         const float open_sea = none ? 1.0f : smoothstep(kLagoonDepth, kOpenDepth, bed);
-        gradient = sea_field(at_world, n_world, pixel, lerp(calm_body, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea), variance);
+        const float3 look_world = rt_world_dir(eye_way);
+        gradient = sea_field(at_world, n_world, across, look_world - n_world * dot(look_world, n_world), stretch,
+                             lerp(calm_body, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea), variance);
         // The waves die down where the bed is near under the surface: the water laps onto a beach and does not break over it.
         kept = over >= 0.0f ? 0.0f : none ? 1.0f : smoothstep(0.0f, kShoreCalm, bed);
     }
@@ -260,6 +271,74 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
     return p;
 }
 
+// A pixel of the clear layer whose word names a body's traced rings (rt_primary_vis.hlsl, kVisRingHit): its place the
+// eye's ray at the distance the word holds. The rings' triangles are not the item's mesh's, so their shape is read off
+// the pixel and its neighbours that meet the same rings: the surface through the three nearest places (on each axis
+// the side whose place lies nearer this one's, so a crest's edge takes the side it belongs to), the displaced sea's own
+// facet, about which its waves tilt the shading normal as on any water (water_normal). Its colour is the record's; it
+// is lit, takes the sun and mirrors as water; its motion is the eye's alone (the sea stands in the world).
+bool ring_place(int2 q, uint item, out float3 place) {
+    place = float3(0.0f, 0.0f, 0.0f);
+    uint width, height;
+    g_guide.GetDimensions(width, height);
+    if (any(q < int2(0, 0)) || q.x >= int(width) || q.y >= int(height)) {
+        return false;
+    }
+    const uint2 named = g_item_map.Load(int3(q, 0));
+    if (named.x != item || named.y == kItemNoTriangle || (named.y & kVisRingHit) == 0u) {
+        return false;
+    }
+    place = rt_eye_ray(g_ray, float2(q) + 0.5f) * asfloat(named.y & ~kVisRingHit);
+    return true;
+}
+float3 ring_side(int2 pixel, int2 way, uint item, float3 place, out bool found) {
+    float3 a, b;
+    const bool has_a = ring_place(pixel + way, item, a), has_b = ring_place(pixel - way, item, b);
+    found = has_a || has_b;
+    if (has_a && has_b) {
+        return dot(a - place, a - place) <= dot(b - place, b - place) ? a - place : place - b;
+    }
+    return has_a ? a - place : place - b;
+}
+SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
+    SurfacePixel p = surface_none();
+    const float2 centre = float2(pixel) + 0.5f;
+    const float3 ray = rt_eye_ray(g_ray, centre);
+    const uint at = g_at.x + (item - 1u) * kItemBytes;
+    const uint4 w0 = g_items.Load4(at), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const float away = f16tof32(f32tof16(t));  // the clear layer's place is the guide's distance, a half float's
+    const float3 place = ray * away;
+    const float3 view = -normalize(ray);
+    bool across_found, down_found;
+    const float3 across = ring_side(pixel, int2(1, 0), item, ray * t, across_found);
+    const float3 down = ring_side(pixel, int2(0, 1), item, ray * t, down_found);
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : view;
+    float3 facet = across_found && down_found ? cross(down, across) : up;
+    facet = dot(facet, facet) > 1e-12f ? normalize(facet) : up;
+    facet = dot(facet, view) >= 0.0f ? facet : -facet;
+    const float lift_exact = dot(ray * t - place, facet);
+    const float lift = lift_exact + abs(lift_exact) * (1.0f / 1024.0f);
+
+    const float4 b = float4(place, 1.0f);
+    const float3 before = float3(dot(g_before[0], b), dot(g_before[1], b), dot(g_before[2], b));
+    const float away_before = before.z < -1.0f ? -before.z : 0.0f;
+    const float2 was = float2((before.x / max(away_before, 1.0f) - g_ray_before.y) / g_ray_before.x,
+                              (before.y / max(away_before, 1.0f) - g_ray_before.w) / g_ray_before.z);
+    p.motion = float4(away_before > 0.0f ? was - centre : float2(0.0f, 0.0f), away_before, lift);
+    p.guide = float4(away, float(w0.x & 1023u), float(w0.x >> 10u), rt_pack_normal(facet));
+
+    const RtMaterial m = rt_material(at, w0, w2, w3);
+    float variance;
+    const float3 shading = water_normal(place, facet, sea_calm(w3.w), false, variance);
+    p.normals = float4(rt_oct(shading), rt_oct(facet));
+    const uint class_ = w2.w & 255u;
+    const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);
+    p.material = float4(sqrt(sqrt(saturate(variance))), 0.0f, float((class_ & 15u) | flags) / 255.0f, 0.0f);
+    p.base = float4(rt_enc(saturate(m.s.albedo)), 0.0f);  // the record's colour alone (rt_common.hlsli kRtLayerOwn)
+    rt_count_sum(51u, 1u);
+    return p;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -273,7 +352,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             g_layer_item[id.xy] = rt_finite(float2(float(named.x & 1023u), float(named.x >> 10u)));
         }
         SurfacePixel p = surface_none();
-        if (named.x != 0u && (second || !rt_far(g_depth, depth)) && in_viewport(float2(pixel) + 0.5f)) {
+        if (second && named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u && in_viewport(float2(pixel) + 0.5f)) {
+            p = surface_ring_pixel(pixel, named.x, asfloat(named.y & ~kVisRingHit));
+        } else if (named.x != 0u && (second || !rt_far(g_depth, depth)) && in_viewport(float2(pixel) + 0.5f)) {
             p = surface_pixel(pixel, named.x, named.y, depth, second);
         }
         g_guide[id.xy] = rt_finite(p.guide);

@@ -17,19 +17,30 @@
 // the lengths, so every run of lengths crosses every way: spread about one wind, three quarters of them within 45
 // degrees of it, Beach Bowl's shallows showed ruled parallel lines), each its
 // own phase, moving by deep water's dispersion (omega^2 = g k, g kSeaGravity units a second squared: longer waves run faster) on the game's time.
-// Lengths 920 units (some six Marios) down to 35; the slopes sum to 0.17 root mean square, a light breeze's over open
-// water (Cox and Munk 1954: slope variance 0.003 + 0.00512 U, U 5 m/s): the mirror and the bed seen through the water
-// bend as a calm sea's do. Table: lengths, steepness and phases a fixed seed's; way i at (0.5 + 0.618 i) mod 1 of the half turn.
+// Lengths 920 units (some six Marios) down to 35, under kSeaSwells swells of 3400 to 1150 units from the same wind
+// (within 25 degrees of it, gentler, 0.03 steep), so the far sea keeps broad rollers where the wind sea's waves are
+// shorter than its pixels; the slopes sum to 0.175 root mean square, a light breeze's over open water (Cox and Munk
+// 1954: slope variance 0.003 + 0.00512 U, U 5 m/s): the mirror and the bed seen through the water bend as a calm sea's do. Table: lengths, steepness and phases a fixed seed's; way i at (0.5 + 0.618 i) mod 1 of the half turn.
 // `at`: the point on one of the mesh's three planes, in its units (sea_field), so the waves stand still on the water
 // as the eye moves. The slope (dh/da, dh/db). A wave shorter than kWaveFootprints pixels' footprints (`pixel`, units)
 // fades out over the next doubling, and the slope it no longer gives goes to `variance` (half its steepness squared a
 // sine: the roughness, Toksvig): no shimmer where a pixel holds many waves, and the far sea's mirror blurs as it does
-// in life.
-static const uint kSeaWaves = 32u;
+// in life. The footprint is an ellipse (sea_footprint): a grazing look stretches it along the look alone, and a wave
+// is filtered by the footprint's extent along its own way, so the waves whose crests run toward the eye stay sharp to
+// the horizon while those across the look fade; by the ellipse's longer axis every wave faded alike, and past some
+// distance the sea fell flat in a ring about the eye.
+static const uint kSeaSwells = 4u;
+static const uint kSeaWaves = 32u + kSeaSwells;
 static const float kSeaGravity = 980.0f;  // a unit a centimetre: Mario stands some 160 units
 static const float kWaveFootprints = 4.0f;
 static const float4 kSeaWave[kSeaWaves] = {
     // x, y: direction on the water's plane (downwind, +x, within a half turn); z: length (units); w: steepness (a k)
+    // The swells: within 25 degrees of the wind, a geometric step of 0.71 between them, jittered.
+    float4(0.9563f, 0.2924f, 3400.0f, 0.0300f),
+    float4(0.9336f, -0.3584f, 2430.0f, 0.0300f),
+    float4(0.9976f, 0.0698f, 1720.0f, 0.0300f),
+    float4(0.9135f, 0.4067f, 1150.0f, 0.0300f),
+    // The wind sea.
     float4(1.0000f, 0.0000f, 919.1f, 0.0425f),
     float4(0.3624f, -0.9320f, 786.3f, 0.0425f),
     float4(0.7374f, 0.6755f, 757.6f, 0.0425f),
@@ -64,6 +75,7 @@ static const float4 kSeaWave[kSeaWaves] = {
     float4(0.8777f, 0.4791f, 35.5f, 0.0425f),
 };
 static const float kSeaPhase[kSeaWaves] = {
+    0.8731f, 4.1187f, 5.6402f, 2.2549f,
     2.5417f, 2.0214f, 0.0412f, 6.2296f, 3.2735f, 5.2301f, 2.7313f, 2.9287f,
     3.6394f, 3.0527f, 1.5669f, 2.4679f, 2.8295f, 5.1364f, 1.9897f, 2.4458f,
     5.6042f, 4.6238f, 5.8538f, 0.4385f, 0.1526f, 4.3898f, 4.3694f, 1.9047f,
@@ -102,10 +114,29 @@ float sea_calm(uint word15) {
 // The crests a little sharper than a sine's (a Gerstner wave's: slopes steeper toward a crest, flatter in a trough):
 // kSeaCrest the steepness share, mild, so no wave folds over.
 static const float kSeaCrest = 0.6f;
+// A pixel's footprint on the water: `pixel` its width across the look (units), `look` the look's way on the plane (a
+// unit 2-vector; 0 for a footprint the same every way) and `stretch` its length along the look over its width (1 / cos
+// of the look to the normal). Its extent along a wave's way `way`: the ellipse's half-axis there.
+struct SeaFootprint {
+    float pixel;
+    float2 look;
+    float stretch;
+};
+SeaFootprint sea_round(float pixel) {
+    SeaFootprint f;
+    f.pixel = pixel;
+    f.look = float2(0.0f, 0.0f);
+    f.stretch = 1.0f;
+    return f;
+}
+float sea_extent(SeaFootprint f, float2 way) {
+    const float along = dot(way, f.look);
+    return f.pixel * sqrt(1.0f + (f.stretch * f.stretch - 1.0f) * along * along);
+}
 // The field on a plane: the slope (dh/da, dh/db), its curvature (d2h/da2, d2h/dadb, d2h/db2) for the caustics, and
 // the slope variance the footprint's filter took away. The current (g_water.zw, units a second along the plane)
 // carries the whole field along a river or a ring of water.
-void sea_waves_at(float2 at, float pixel, float calm, out float2 slope, out float3 curvature, out float variance) {
+void sea_waves_at(float2 at, SeaFootprint footprint, float calm, out float2 slope, out float3 curvature, out float variance) {
     slope = float2(0.0f, 0.0f);
     curvature = float3(0.0f, 0.0f, 0.0f);
     variance = 0.0f;
@@ -124,7 +155,7 @@ void sea_waves_at(float2 at, float pixel, float calm, out float2 slope, out floa
         const float4 wave = kSeaWave[i];
         const float k = 6.2831853f / wave.z;
         const float omega = sqrt(kSeaGravity * k);
-        const float kept = saturate(wave.z / (kWaveFootprints * max(pixel, 1e-3f)) - 1.0f);
+        const float kept = saturate(wave.z / (kWaveFootprints * max(sea_extent(footprint, wave.xy), 1e-3f)) - 1.0f);
         const float steep = wave.w * patch_[min(i * 3u / kSeaWaves, 2u)] * calm;
         if (kept > 0.0f) {
             const float phase = k * dot(wave.xy, place) - omega * seconds + kSeaPhase[i];
@@ -135,10 +166,10 @@ void sea_waves_at(float2 at, float pixel, float calm, out float2 slope, out floa
         variance += (1.0f - kept * kept) * 0.5f * steep * steep;
     }
 }
-float2 sea_waves(float2 at, float pixel, float calm, out float variance) {
+float2 sea_waves(float2 at, SeaFootprint footprint, float calm, out float variance) {
     float2 slope;
     float3 curvature;
-    sea_waves_at(at, pixel, calm, slope, curvature, variance);
+    sea_waves_at(at, footprint, calm, slope, curvature, variance);
     return slope;
 }
 
@@ -146,8 +177,9 @@ float2 sea_waves(float2 at, float pixel, float calm, out float variance) {
 // (x = 0, y = 0, z = 0; the level sea is the y plane's, the wind along x), each a slope on its plane, blended by how
 // the surface faces them (the normal's components to the fourth power: triplanar, so a sphere, a ring or a wall of
 // water takes waves all round and a level sea one plane's alone). `at` the point, `n` the smooth normal, both in the
-// mesh's space; `pixel` the footprint in its units; `calm` the body's (sea_calm). The gradient (dh/dx, dh/dy, dh/dz); `variance` the slope the
-// filter took away (sea_waves).
+// mesh's space; `pixel` the footprint's width across the look in its units, `look` the look's way in the same space (0:
+// a round footprint) and `stretch` the footprint's length along it over its width; `calm` the body's (sea_calm). The
+// gradient (dh/dx, dh/dy, dh/dz); `variance` the slope the filter took away (sea_waves).
 // The planes' weights (x = 0, y = 0, z = 0) for a surface of normal `n`: its components to the fourth power, a plane
 // under 2 % none, the rest summing to 1.
 float3 sea_weights(float3 n) {
@@ -163,7 +195,7 @@ float2 sea_plane(float3 at, float3 w, uint p, out float weight) {
     weight = p == 0u ? w.y : p == 1u ? w.x : w.z;
     return p == 0u ? at.xz : p == 1u ? at.zy + float2(3719.0f, 1931.0f) : at.xy + float2(-2659.0f, 4421.0f);
 }
-float3 sea_field(float3 at, float3 n, float pixel, float calm, out float variance) {
+float3 sea_field(float3 at, float3 n, float pixel, float3 look, float stretch, float calm, out float variance) {
     const float3 w = sea_weights(n);
     float3 gradient = float3(0.0f, 0.0f, 0.0f);
     variance = 0.0f;
@@ -172,7 +204,13 @@ float3 sea_field(float3 at, float3 n, float pixel, float calm, out float varianc
         const float2 on = sea_plane(at, w, p, weight);
         if (weight > 0.0f) {
             float v;
-            const float2 s = sea_waves(on, pixel, calm, v);
+            // The look on this plane, in its (a, b) as sea_plane lays them.
+            const float2 way = p == 0u ? look.xz : p == 1u ? look.zy : look.xy;
+            const float way_length = length(way);
+            SeaFootprint footprint = sea_round(pixel);
+            footprint.look = way_length > 1e-3f ? way / way_length : float2(0.0f, 0.0f);
+            footprint.stretch = stretch;
+            const float2 s = sea_waves(on, footprint, calm, v);
             gradient += weight * (p == 0u ? float3(s.x, 0.0f, s.y) : p == 1u ? float3(0.0f, s.y, s.x) : float3(s.x, s.y, 0.0f));
             variance += weight * v;
         }
@@ -196,7 +234,7 @@ float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
         float weight;
         const float2 on = sea_plane(at, w, p, weight);
         if (weight > 0.0f) {
-            sea_waves_at(on, pixel, calm, slope, h, variance);
+            sea_waves_at(on, sea_round(pixel), calm, slope, h, variance);
             hessian += weight * (p == 0u ? float3x3(h.x, 0.0f, h.y, 0.0f, 0.0f, 0.0f, h.y, 0.0f, h.z)
                                  : p == 1u ? float3x3(0.0f, 0.0f, 0.0f, 0.0f, h.z, h.y, 0.0f, h.y, h.x)
                                            : float3x3(h.x, h.y, 0.0f, h.y, h.z, 0.0f, 0.0f, 0.0f, 0.0f));
