@@ -1,4 +1,5 @@
 #include <nebula_game_api.h>
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/MapObj/FallOutFieldDraw.hpp"
@@ -87,7 +88,7 @@ void FallOutFieldDraw::draw() const {
     }
     // The enhanced and traced pictures fill by the volumes' distance functions at the picture's whole size, the glow by
     // the true distance to their edge (ScreenLens.hpp, hdr_lens.hlsli): no half-size mask, blur or copy of the depth.
-    if (!ScreenLens::fallOutFieldMask(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    if (!ScreenLens::fallOutFieldMask(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         ScreenLens::field(ScreenLens::record(), mFillInsideVolume, ::sEdgeColor.r, ::sEdgeColor.g, ::sEdgeColor.b, ::sEdgeColor.a, 0.015f);
         return;
     }

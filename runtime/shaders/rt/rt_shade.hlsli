@@ -287,6 +287,13 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
 // sky seen up through Snell's window.
 static uint g_water_left = 0xFFFFFFFFu;
 static float3 g_water_left_at = float3(0.0f, 0.0f, 0.0f);
+// Whether a blended candidate at `at_t` along a ray from `origin` is a water face rt_water_nearest takes.
+// Not another sheet of the surface just left (within kClearSheetGap of where the look left it).
+bool rt_water_candidate(uint candidate, float3 origin, float3 dir, float at_t) {
+    const float3 off = origin + dir * at_t - g_water_left_at;
+    return (g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) == kClassWater && candidate != g_water_left &&
+           (g_water_left == 0xFFFFFFFFu || dot(off, off) >= kClearSheetGap * kClearSheetGap);
+}
 bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out uint item, out uint triangle_, out float2 where_,
                       out float t) {
     item = 0u;
@@ -307,15 +314,9 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     bool found = false;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());
-        if ((g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) != kClassWater || candidate == g_water_left) {
-            continue;
-        }
         const float at_t = query.CandidateTriangleRayT();
-        if (g_water_left != 0xFFFFFFFFu) {
-            const float3 off = origin + dir * at_t - g_water_left_at;
-            if (dot(off, off) < kClearSheetGap * kClearSheetGap) {
-                continue;  // another sheet of the surface just left
-            }
+        if (!rt_water_candidate(candidate, origin, dir, at_t)) {
+            continue;
         }
         if (at_t < t) {
             t = at_t;
@@ -1444,14 +1445,21 @@ static const uint kLookShellsMost = 4u;
 // rt_hit_read, a shell a turn of its loop, laid by rt_look_shell_lay. A read inside the walk's candidate loop was a
 // second inlined hit read: with it the reflect pass took 6.5 s and the clear pass 9 s to compile on Vulkan with no
 // cache, 4.6 s and 6.2 s without it (RTQA-051).
+// The same walk of the blended instances finds the leg's nearest water face where `water_wanted` (rt_water_nearest's,
+// from `water_from`: the leg's water, read once its shells are), so a leg walks them once: walked once for the shells
+// and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's M6 at 2560x1440, 42 in one walk.
 struct RtShellsMet {
     uint n;
     uint item[kLookShellsMost];
     uint triangle_[kLookShellsMost];
     float2 where_[kLookShellsMost];
     float t[kLookShellsMost];
+    bool water;
+    uint w_item, w_triangle;
+    float2 w_where;
+    float w_t;
 };
-RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float from_t, float to_t) {
+RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from) {
     RtShellsMet s;
     s.n = 0u;
     [unroll] for (uint k = 0u; k < kLookShellsMost; ++k) {
@@ -1460,19 +1468,34 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float from_t, float to
         s.where_[k] = float2(0.0f, 0.0f);
         s.t[k] = 0.0f;
     }
-    if (!(to_t > from_t)) {
+    s.water = false;
+    s.w_item = 0u;
+    s.w_triangle = 0u;
+    s.w_where = float2(0.0f, 0.0f);
+    s.w_t = to_t;
+    if (!(to_t > 0.0f)) {
         return s;
     }
+    uint w_instance = 0u;
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
-    ray.TMin = from_t;
+    ray.TMin = 0.0f;
     ray.TMax = to_t;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
-        if (item == g_look_shells_own) {
+        const float at_t = query.CandidateTriangleRayT();
+        if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {
+            s.water = true;
+            s.w_item = item;
+            w_instance = query.CandidateInstanceIndex();
+            s.w_triangle = query.CandidatePrimitiveIndex();
+            s.w_where = query.CandidateTriangleBarycentrics();
+            s.w_t = at_t;
+        }
+        if (item == g_look_shells_own || s.n == kLookShellsMost) {
             continue;
         }
         const uint at = g_at.x + item * kItemBytes;
@@ -1484,10 +1507,13 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float from_t, float to
         s.item[s.n] = item;
         s.triangle_[s.n] = query.CandidatePrimitiveIndex();
         s.where_[s.n] = query.CandidateTriangleBarycentrics();
-        s.t[s.n] = query.CandidateTriangleRayT();
-        if (++s.n == kLookShellsMost) {
+        s.t[s.n] = at_t;
+        if (++s.n == kLookShellsMost && !water_wanted) {
             query.Abort();
         }
+    }
+    if (s.water) {
+        s.w_triangle = rt_hit_triangle(w_instance, s.w_triangle);  // a ring of water names itself, as rt_water_nearest's does
     }
     return s;
 }
@@ -1583,6 +1609,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     // and what they let through summed as rt_look_shells summed them, laid on the walk once the last is read, before
     // the leg's water or hit (the leg resumed as for water).
     RtShellsMet shells = (RtShellsMet)0;
+    bool water_known = false;  // `shells` holds the leg's water too (its walk asked for it)
     uint shell = 0u;
     float3 shell_light = float3(0.0f, 0.0f, 0.0f), shell_passes = float3(1.0f, 1.0f, 1.0f);
     [loop] for (uint step = 0u; step < clear_faces + 3u + (clear_faces + 2u) * (kLookShellsMost + 1u); ++step) {
@@ -1605,8 +1632,10 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
             met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
         }
         const bool in_water = g_look_under && !watered && !dome;
+        const bool water_wanted = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces));
         if (!resumed && g_look_shells && !dome && !in_water) {
-            shells = rt_look_shells_met(origin, dir, 0.0f, met ? t : leg_reach);
+            shells = rt_look_shells_met(origin, dir, met ? t : leg_reach, water_wanted, leg == 0u ? kWaterLayer : 0.0f);
+            water_known = true;
             shell = 0u;
             shell_light = float3(0.0f, 0.0f, 0.0f);
             shell_passes = float3(1.0f, 1.0f, 1.0f);
@@ -1620,11 +1649,17 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
                 continue;
             }
         }
-        uint w_item = 0u, w_triangle = 0u;
-        float2 w_where = float2(0.0f, 0.0f);
-        float w_t = 0.0f;
-        const bool water_ = !reading_shell && !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces)) &&
-                            rt_water_nearest(origin, dir, leg == 0u ? kWaterLayer : 0.0f, met ? t : leg_reach, w_item, w_triangle, w_where, w_t);
+        uint w_item = shells.w_item, w_triangle = shells.w_triangle;
+        float2 w_where = shells.w_where;
+        float w_t = shells.w_t;
+        bool water_ = false;
+        if (!reading_shell && water_wanted) {
+            water_ = water_known ? shells.water
+                                 : rt_water_nearest(origin, dir, leg == 0u ? kWaterLayer : 0.0f, met ? t : leg_reach, w_item, w_triangle, w_where, w_t);
+        }
+        if (!reading_shell) {
+            water_known = false;
+        }
         if (!water_ && !reading_shell) {
             if (!met && !dome) {
                 l.far_ = l.far_ < 0.0f ? reach : l.far_;

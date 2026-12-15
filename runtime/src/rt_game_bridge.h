@@ -7,6 +7,8 @@
 
 #include "../../native/petari/include/Game/Util/RtSignals.h"
 
+#include <cstdint>
+
 namespace galaxy {
 
 // A way to find a symbol of the loaded game module by name; null when it has none. The host already has one for the module
@@ -30,6 +32,10 @@ bool rt_game_bind_loaded();
 // version or size) is not bound, so it is never called. While unbound, a call now and then looks for the loaded module, as
 // rt_game_signals does. Call it once a frame (any thread; the module reads it with an atomic load).
 void rt_game_set_tracing(bool on);
+// Tells the game what the picture takes from the frame list itself (RtSignals.h NEBULA_PICTURE_TAKES_* bits): the
+// footprints as decals, the screen effects as the lens's record. What it does not take, the game draws in its own form, so
+// a look never loses either. As rt_game_set_tracing: nothing while no module is bound, or for a module without the export.
+void rt_game_set_picture_takes(std::uint32_t bits);
 
 // Forgets the record (the module is unloaded, or a test ends).
 void rt_game_unbind();

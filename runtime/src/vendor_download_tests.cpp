@@ -233,6 +233,11 @@ void pinned_files() {
     check(model != dlss.end() && model->sha256 == "4bc7ea5fcb2f32cf86bc2cb072e8d2860914a0be511cbdcb2fc206c1d9d83b80" &&
               model->size == 48343664u && model->compressed == 21565278u && model->feature == Feature::DlssRayReconstruction,
           "Ray Reconstruction's model is pinned");
+    const auto xess = vd::detail::pinned_parts(Package::Xess);
+    const auto xell = std::find_if(xess.begin(), xess.end(), [](const vd::detail::TestPart& part) { return part.entry == "bin/libxell.dll"; });
+    check(xell != xess.end() && xell->sha256 == "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7" && xell->size == 415368u &&
+              xell->compressed == 137708u && xell->feature == Feature::Xess,
+          "Intel XeLL's library is pinned with XeSS");
     for (const Package package : {Package::Dlss, Package::Xess}) {
         for (const vd::detail::TestPart& part : vd::detail::pinned_parts(package)) {
             check(part.sha256.size() == 64u && part.sha256.find_first_not_of("0123456789abcdef") == std::string::npos && part.size != 0u &&

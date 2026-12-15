@@ -166,18 +166,6 @@ bool the_graph_is_in_order() {
         }
     }
     ok &= expect(kRtNodes[kRtNodeCount - 1u].shader == RtShader::Apply, "the factor is the last pass");
-    // The benchmark's twelve parts hold everything the tracer tells them: a pass without one is time no part shows.
-    const auto counted = [&ok](const char* name) {
-        if (::galaxy::render::frame_bucket(name) == ::galaxy::render::FrameBucket::Count) {
-            std::cerr << "  no part of the benchmark's frame takes " << name << "\n";
-            ok = false;
-        }
-    };
-    for (const RtNode& node : kRtNodes) {
-        counted(node.name);
-    }
-    counted(kRtBuildsName);
-    counted(kRtQueueNames[1]);
     // Each plan, real-time and reference, starts with the visibility buffer and ends with the factor; the reference's
     // has none of the filter's passes, the real-time one none of the reference's.
     rt::fake::ScopedRtOn on;
@@ -1253,7 +1241,7 @@ bool the_transient_images_share_memory_by_their_lives() {
         const RtPlan plan = rt_plan(in);
         const RtSchedule schedule = rt_schedule(plan);
         const std::vector<RtImageLife> lives = rt_image_lives(plan);
-        std::vector<rt::FgPlacement> transients;
+        std::vector<rt::HeapPlacement> transients;
         for (const RtImageLife& life : lives) {
             const RtResInfo& info = rt_res_info(life.res);
             if (life.shared && (info.history || life.res == RtRes::BlueNoise)) {
@@ -1280,11 +1268,11 @@ bool the_transient_images_share_memory_by_their_lives() {
                 ok = false;
             }
             if (life.shared) {
-                const rt::FgFootprint size = rt::fg_estimated_footprint(info.format, 2560u, 1440u, 1u);
+                const rt::ImageFootprint size = rt::estimated_footprint(info.format, 2560u, 1440u, 1u);
                 transients.push_back({static_cast<std::uint32_t>(life.res), life.first, life.last, 0u, size.bytes, size.alignment});
             }
         }
-        const rt::FgHeapPlan packed = rt::pack_transient_heap(transients, {});
+        const rt::TransientHeapPlan packed = rt::pack_transient_heap(transients, {});
         const std::vector<std::string> why = rt::validate_packing(packed);
         for (const std::string& reason : why) {
             std::cerr << "  mix " << mix << ": " << reason << '\n';
@@ -1310,7 +1298,7 @@ bool the_transient_images_share_memory_by_their_lives() {
     RtFrameInput in = world.input();
     in.clear = true;
     const RtFrameReport first = walk.frame(in);
-    const rt::FgHeapPlan& plan = walk.transient_heap_plan();
+    const rt::TransientHeapPlan& plan = walk.transient_heap_plan();
     ok &= expect(first.refused == 0u && first.factor, "the frame records every pass");
     ok &= expect(plan.heap_bytes != 0u && plan.heap_bytes < plan.committed_bytes && log.heaps == 1u,
                  "its transient images take one heap, smaller than they took committed");
@@ -3276,8 +3264,21 @@ bool a_normal_mapped_object_keeps_its_colour_and_relief() {
     return ok;
 }
 
+// Every pass the walk times lands in a bucket of the benchmark's frame table (gpu_pass_times.h): its nodes, its builds,
+// and the water's async submission. A name with none would end a traced benchmark with a fault.
+bool every_timed_pass_has_a_bucket() {
+    bool ok = true;
+    for (const RtNode& node : kRtNodes) {
+        ok &= expect(frame_bucket(node.name) != FrameBucket::Count, (std::string("a bucket for the walk's ") + node.name).c_str());
+    }
+    ok &= expect(frame_bucket(kRtBuildsName) == FrameBucket::AsyncSimulation, "a bucket for the structures' builds");
+    ok &= expect(frame_bucket(kRtQueueNames[1]) == FrameBucket::AsyncSimulation, "a bucket for the water's async submission");
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= every_timed_pass_has_a_bucket();
     ok &= the_raster_names_list_items();
     ok &= the_particles_are_placed_under_their_own_bit();
     ok &= the_schedule_keeps_every_need_and_batches_levels();

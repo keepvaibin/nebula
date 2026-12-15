@@ -94,7 +94,7 @@ inline constexpr std::uint32_t kSizeSlots = 1024u;
 inline constexpr std::uint64_t kFramesToRelease = kFramesInFlight + 1u;
 // The stretches of a frame's commands the GPU times (Backend::time_mark): the sun pass and the structures'
 // builds (the build budget); with the pass times asked for (--diagnostics rt-pass-times, core/rt_walk.h RtPassTimes),
-// the walk's passes from the first to the last, and each pass of the frame graph by its node (kTimedPassFirst + node);
+// the walk's passes from the first to the last, and each of its passes by its node (kTimedPassFirst + node);
 // and the tracer's whole work on the graphics queue, from its structures' builds to its last pass (kTimedTracer: the
 // graphics side of the queues' spans, Backend::queue_times).
 inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kTimedPassFirst = 3u, kTimedPasses = 64u,
@@ -125,7 +125,7 @@ enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2
     return 4u;
 }
 inline constexpr std::uint32_t kNoImage = ~0u;
-// A heap of device memory that placed images share (Backend::make_heap; rt_frame_graph.h's transient heap).
+// A heap of device memory that placed images share (Backend::make_heap; rt_transient_heap.h).
 inline constexpr std::uint32_t kNoHeap = ~0u;
 // What an image of the tracer's takes in a heap: its bytes and the alignment its offset needs (Direct3D 12:
 // GetResourceAllocationInfo; Vulkan: the image's memory requirements).
@@ -370,7 +370,7 @@ public:
     [[nodiscard]] std::uint32_t make_image(ImageFormat format, std::uint32_t width, std::uint32_t height, const char* name,
                                            std::uint32_t depth = 1u);
     void free_image(std::uint32_t image) noexcept;
-    // Placed images (rt_frame_graph.h FgTransientHeap): an image's footprint in a heap; a heap of `bytes` of device
+    // Placed images (rt_transient_heap.h): an image's footprint in a heap; a heap of `bytes` of device
     // memory for UAV textures (kNoHeap when the device has none left); an image as make_image makes one, but placed at
     // `offset` in `heap` (aligned to its footprint's alignment, inside the heap; kNoImage otherwise), so images whose lives
     // never meet share memory. A heap is freed after its images, once nothing recorded can still read it.
@@ -384,7 +384,7 @@ public:
     // `after` begins with undefined contents, in write use (Direct3D 12: an aliasing barrier; Vulkan: a memory dependency
     // and a layout change from undefined). Recorded into the frame's commands; nothing outside a begin.
     void alias(std::uint32_t before, std::uint32_t after);
-    // The async compute queue (rt_frame_graph.h): whether this device runs one beside the graphics queue; the commands
+    // The async compute queue (the water's simulation: core/rt_walk.cpp): whether this device runs one beside the graphics queue; the commands
     // of this frame's async steps (begun on first call in a frame, in frame slot `frame_slot`; null without the queue);
     // their submission, which signals the queue's timeline fence and returns the value; and the graphics queue's wait
     // for that value before the submission that holds the top-level build. Direct3D 12 records it on `graphics_queue`

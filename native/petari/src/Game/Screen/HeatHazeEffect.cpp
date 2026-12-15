@@ -1,4 +1,5 @@
 #include "Game/Screen/HeatHazeEffect.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/LiveActor/ModelManager.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/AreaObj/HazeCube.hpp"
@@ -33,7 +34,7 @@ void HeatHazeEffect::calcAndSetBaseMtx() {
 // The enhanced and traced pictures shimmer their own light behind the board (ScreenLens.hpp): the board is not entered
 // into the indirect list, which would copy the frame for it.
 void HeatHazeEffect::calcViewAndEntry() {
-    if (!ScreenLens::heatHazeBoard(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    if (!ScreenLens::heatHazeBoard(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         if (!MR::isDead(this)) {
             ScreenLens::haze(ScreenLens::record(), mHazeDistance);
         }

@@ -79,6 +79,8 @@ constexpr Part kDlssParts[] = {
 
 constexpr Part kXessParts[] = {
     {"bin/libxess.dll", L"libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704u, 59737353u, Feature::Xess},
+    // Intel XeLL, the low latency on Intel GPUs (render/vendor_latency.h): in the same SDK.
+    {"bin/libxell.dll", L"libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", 415368u, 137708u, Feature::Xess},
     {"LICENSE.txt", L"LICENSE.txt", "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df", 4194u, 1970u, Feature::Xess},
     {"third-party-programs.txt", L"third-party-programs.txt", "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c", 35788u, 9217u, Feature::Xess},
 };

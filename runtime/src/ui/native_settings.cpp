@@ -287,8 +287,10 @@ ui::Capabilities graphics_capabilities() {
         .ray_reconstruction = offer(window.dlss_rr, rtx ? "NEEDS ITS DLSS FILES" : "NEEDS AN NVIDIA RTX GPU"),
         .dlss_frames = offer(frame_generation_offered(), rtx ? "NEEDS ITS DLSS FILES" : "NEEDS AN NVIDIA RTX GPU"),
         .fsr_frames = offer(window.fsr_frame_generation, "NOT WITH THIS RENDERER"),
-        .reflex = offer(caps.reflex.settings_exposed, "NEEDS AN NVIDIA GPU"),
+        // NVIDIA's Reflex, else the adapter's own vendor's low latency (AMD Anti-Lag 2, Intel XeLL).
+        .reflex = offer(caps.reflex.settings_exposed || caps.low_latency.settings_exposed, "NEEDS AN NVIDIA GPU"),
         .present_fast = offer(caps.present_fast.settings_exposed, "NOT ON THIS DISPLAY"),
+        .latency_vendor = caps.reflex.settings_exposed ? std::uint8_t{0} : caps.low_latency_vendor,
     };
 }
 

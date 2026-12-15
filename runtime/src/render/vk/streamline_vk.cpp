@@ -114,6 +114,10 @@ galaxy::math::LatencyMode chosen_latency_mode() noexcept {
 // A stage of the presented frame: through the pacer inside a frame it opened, else as before.
 void latency_stage(streamline::Marker m) noexcept {
     const std::lock_guard<std::mutex> lock(g_latency_lock);
+    // AMD's Anti-Lag 2 drives this adapter (Reflex is NVIDIA's alone): its pacer marks the frame.
+    if (!g_latency.bound() && galaxy::render::vendor_latency::marker(static_cast<unsigned>(m))) {
+        return;
+    }
     if (!g_latency.bound() || !g_latency.open()) {
         g_generation.marker(m);
         return;
@@ -850,6 +854,9 @@ void open_frame(bool amd_generation) noexcept {
             g_latency.begin_frame(chosen_latency_mode(), frame_generation_running());
             return;
         }
+    }
+    if (galaxy::render::vendor_latency::sleep(frame_generation_running())) {
+        return;  // AMD's Anti-Lag 2 slept and marked the start
     }
     g_generation.marker(streamline::Marker::kSimulationStart);
 }

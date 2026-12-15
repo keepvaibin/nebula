@@ -569,50 +569,52 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
 #define RT_TRANSMIT_PIXELS 1
 #endif
 #endif
-void transmit_pixel(uint3 id, bool lone) {
+// What this build does at a pixel, read before anything is traced: nothing (off the picture, or another build's pixel:
+// left as that build writes it), T cleared (no clear surface of the classes refracted), or traced.
+static const uint kTransmitNone = 0u, kTransmitClear = 1u, kTransmitTraced = 2u;
+// One exit (each early return of an inlined function is another OpSwitch in its SPIR-V).
+uint transmit_kind(uint3 id) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    if (id.x >= width || id.y >= height) {
-        return;
-    }
-    const int3 here = int3(id.xy, 0);
-#if RT_TRANSMIT_REFERENCE
-    g_t_mean[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own below)
+    uint kind = kTransmitNone;
+    if (id.x < width && id.y < height) {
+        const int3 here = int3(id.xy, 0);
+        const uint item = g_item_map.Load(here).x;
+        kind = kTransmitClear;
+        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {
+            const uint klass = g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u;
+            const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
+            const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;
+#if RT_TRANSMIT_PIXELS == 3
+            kind = klass == kClassGlass ? kTransmitTraced : kTransmitNone;  // the rest transmit's
+#elif RT_TRANSMIT_PIXELS == 2
+            kind = !refracts ? kTransmitClear : from_under ? kTransmitTraced : kTransmitNone;  // the rest transmit's or glass's
+#elif RT_TRANSMIT_PIXELS == 1
+            // Glass is transmit_glass's, water seen from under it transmit_under's.
+            kind = klass == kClassGlass || from_under ? kTransmitNone : refracts ? kTransmitTraced : kTransmitClear;
+#else
+            kind = refracts ? kTransmitTraced : kTransmitClear;
 #endif
+        }
+    }
+    return kind;
+}
+
+// A pixel transmit_kind gives as traced.
+void transmit_pixel(uint3 id, bool lone) {
+    const int3 here = int3(id.xy, 0);
     const float4 guide = g_guide.Load(here);
     const uint item = g_item_map.Load(here).x;
-    if (g_pass.x == 0u || guide.a == 0.0f || item == 0u) {
-        g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        return;
-    }
     const uint at = g_at.x + (item - 1u) * kItemBytes;
-    const uint look_word = g_items.Load(at + 44u);
 #if RT_TRANSMIT_PIXELS == 3
-    if ((look_word & 255u) != kClassGlass) {
-        return;  // transmit's
-    }
-    const uint klass = kClassGlass;
-#elif RT_TRANSMIT_PIXELS == 1
-    const uint klass = look_word & 255u;
-    if (klass == kClassGlass) {
-        return;  // transmit_glass's
-    }
+    const uint klass = kClassGlass;  // glass's alone (transmit_kind): the water's and the falls' paths left out of the build
 #else
-    const uint klass = look_word & 255u;
+    const uint klass = g_items.Load(at + 44u) & 255u;
 #endif
     const bool water = klass == kClassWater;
     const bool foam = klass == kClassWaterFoam;
     const float thickness = max(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f);  // a record's word: finite, never under 0
-    if (!(water || foam || klass == kClassGlass)) {
-        g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        return;
-    }
     const bool from_under = water && (g_more.z & 4096u) != 0u;
-#if RT_TRANSMIT_PIXELS == 2
-    if (!from_under) {
-        return;  // transmit's
-    }
-#endif
     rt_shade_begin(g_pass.w);
 #if RT_TRANSMIT_PIXELS != 1
     if (from_under) {
@@ -718,7 +720,7 @@ void transmit_pixel(uint3 id, bool lone) {
     }
 #else
     if (from_under) {
-        return;  // transmit_under's
+        return;  // transmit_under's (transmit_kind gives none of them to this build)
     }
 #endif
 #if RT_TRANSMIT_PIXELS != 2
@@ -1476,17 +1478,40 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
 }
 
+// A pixel told apart before the loop: T cleared where nothing is traced (the reference's sums too); whether it is traced.
+bool transmit_take(uint3 px, uint width, uint height) {
+#if RT_TRANSMIT_REFERENCE
+    if (px.x < width && px.y < height) {
+        g_t_mean[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
+    }
+#endif
+    const uint kind = transmit_kind(px);
+    if (kind == kTransmitClear) {
+        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    return kind == kTransmitTraced;
+}
+
+// The pixels a thread traces: its own, and on the checkerboard its row partner where the board left it out with no
+// traced pixel of its surface beside it (rt_checker_lone). One call in a loop: the body inlined once (twice, the SPIR-V
+// of rt_transmit.hlsl overflows its ids). Each pixel is told apart (transmit_kind) before the loop, which runs only for
+// the traced: told apart inside it, a pixel with no clear surface still paid the loop's set-up, and a stage with almost
+// none (Sand Clock) took 9.7 ms of transmit a frame on Apple's M6 at 2560x1440.
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID) {
     const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
     uint width, height;
     g_out.GetDimensions(width, height);
-    // Its row partner, left out with no traced pixel of its surface beside it, traced here too. One call in a loop: the
-    // body inlined once (twice, the SPIR-V of rt_transmit.hlsl overflows its ids).
     const uint3 partner = rt_checker_partner(id);
     const bool also = g_pass.y != 0u && partner.x < width && partner.y < height &&
                       rt_checker_lone(int2(partner.xy), g_guide, width, height);
-    [loop] for (uint n = 0u; n < (also ? 2u : 1u); ++n) {
+    const bool mine = transmit_take(id, width, height);
+    bool theirs = false;
+    if (also) {
+        theirs = transmit_take(partner, width, height);
+    }
+    const uint traced = (mine ? 1u : 0u) | (theirs ? 2u : 0u);  // bit 0 its own pixel, bit 1 its partner
+    [loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {
         transmit_pixel(n == 0u ? id : partner, n != 0u);
     }
 }

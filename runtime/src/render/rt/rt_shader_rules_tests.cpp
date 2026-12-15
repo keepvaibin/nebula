@@ -14,9 +14,13 @@
 //   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance);
 //   a painted material whose light is painted into its art, and every draw of the sky's dome, shows itself in the
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
-//   title screen's far Earth.
+//   title screen's far Earth;
+//   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
+//   transmit_kind): each pixel is written by one of transmit, transmit_under and transmit_glass, the loop runs for the
+//   traced alone, and the glass build's class is a constant (its water and falls paths left out of it);
+//   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met);
 //   a hit on a traced ring of water never reads the drawn mesh by the ring's own triangle number, which is past that
-//     mesh's end (rt_common.hlsli rt_hit_triangle): on Direct3D 12 that read hung the card.
+//     mesh's end (rt_common.hlsli rt_hit_triangle): on Direct3D 12 that read hung the card;
 //   a ray whose start is not a plain number is traced only where its end lies past it (every .hlsl and .hlsli of rt and
 //     water): Direct3D 12 and Vulkan both leave a ray that starts past its end undefined.
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
@@ -310,6 +314,10 @@ bool a_ring_is_never_read_as_the_drawn_mesh() {
     ok &= expect(constant(common, "kRingHit") == 2147483648.0, "a ring's hit is no triangle number");
     ok &= expect(holds(body(shade, "bool rt_water_nearest("), "triangle_ = found ? rt_hit_triangle(instance, triangle_) : 0u;"),
                  "the nearest water names its ring");
+    const std::string met = body(shade, "RtShellsMet rt_look_shells_met(");
+    ok &= expect(holds(met, "w_instance = query.CandidateInstanceIndex();") &&
+                     holds(met, "if (s.water) {\n        s.w_triangle = rt_hit_triangle(w_instance, s.w_triangle);"),
+                 "the water a look's one walk finds names its ring");
     ok &= expect(holds(body(common, "float3 let_through_from("), "caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle)"),
                  "the water a light passes names its ring");
     ok &= expect(holds(body(transmit, "bool own_face("), "triangle_ = rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex());"),
@@ -376,9 +384,100 @@ bool no_ray_starts_past_its_end() {
             }
         }
     }
-    ok &= expect(checked >= 3u, "the rays that start at a variable are found");
+    ok &= expect(checked >= 2u, "the rays that start at a variable are found");
     std::size_t none = 0;
     ok &= expect(unchecked_rays("float f() {\n    ray.TMin = near_;\n    ray.TMax = far_;\n}\n", none).size() == 1u, "an unchecked ray is named");
+    return ok;
+}
+
+// The clear layer's refraction (rt_transmit.hlsl): which build writes a pixel is told apart (transmit_kind) before the
+// loop that traces it. Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame
+// over Sand Clock on Apple's M6 at 2560x1440. A twin of transmit_kind over every class, the eye above and under water:
+// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3), cleared where no class
+// refracts, and a pixel of another build's left alone.
+bool transmit_tells_its_pixels_apart_first() {
+    const std::string text = shader("rt_transmit.hlsl");
+    bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
+    const std::string kind = body(text, "uint transmit_kind(uint3 id)");
+    ok &= expect(holds(kind, "kind = kTransmitClear;\n        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
+                 "no clear surface: T cleared");
+    ok &= expect(holds(kind, "const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;") &&
+                     holds(kind, "const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;"),
+                 "water, falls and glass refract; water seen from under it by the frame's flag");
+    ok &= expect(holds(kind, "#if RT_TRANSMIT_PIXELS == 3\n            kind = klass == kClassGlass ? kTransmitTraced : kTransmitNone;") &&
+                     holds(kind, "#elif RT_TRANSMIT_PIXELS == 2\n            kind = !refracts ? kTransmitClear : from_under ? kTransmitTraced : kTransmitNone;") &&
+                     holds(kind, "kind = klass == kClassGlass || from_under ? kTransmitNone : refracts ? kTransmitTraced : kTransmitClear;\n#else\n"
+                                 "            kind = refracts ? kTransmitTraced : kTransmitClear;"),
+                 "each build's pixels (the twin's rules below)");
+    ok &= expect(kind.find("return ") == kind.rfind("return "), "one exit (each early return is another OpSwitch)");
+    const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
+    ok &= expect(holds(pixel, "#if RT_TRANSMIT_PIXELS == 3\n    const uint klass = kClassGlass;"),
+                 "the glass build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
+    ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
+    const std::string main_ = body(text, "void main(uint3 thread : SV_DispatchThreadID)");
+    const std::size_t told = main_.find("const bool mine = transmit_take(id, width, height);");
+    const std::size_t loop = main_.find("[loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {");
+    ok &= expect(told != std::string::npos && loop != std::string::npos && told < loop, "told apart before the loop, which runs for the traced alone");
+    ok &= expect(holds(main_, "if (also) {\n        theirs = transmit_take(partner, width, height);") &&
+                     holds(body(text, "bool transmit_take(uint3 px, uint width, uint height)"),
+                           "const uint kind = transmit_kind(px);\n    if (kind == kTransmitClear) {\n        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);"),
+                 "a cleared pixel is written before the loop, its partner's where it is lone");
+    ok &= expect(main_.find("transmit_pixel(") != std::string::npos && main_.find("transmit_pixel(") == main_.rfind("transmit_pixel("),
+                 "one call: the body inlined once");
+    // The twin: 0 none, 1 cleared, 2 traced.
+    constexpr std::uint32_t kGlass = 3u, kWater = 9u, kFoam = 10u;
+    const auto twin = [](int build, std::uint32_t klass, bool under) -> int {
+        if (build == 3 && klass != kGlass) {
+            return 0;
+        }
+        if (build == 1 && klass == kGlass) {
+            return 0;
+        }
+        if (klass != kWater && klass != kFoam && klass != kGlass) {
+            return 1;
+        }
+        const bool from_under = klass == kWater && under;
+        if ((build == 2 && !from_under) || (build == 1 && from_under)) {
+            return 0;
+        }
+        return 2;
+    };
+    for (std::uint32_t klass = 0u; klass <= 12u; ++klass) {
+        for (const bool under : {false, true}) {
+            int traced = 0, cleared = 0;
+            for (const int build : {1, 2, 3}) {
+                if (build == 2 && !under) {
+                    continue;  // the walk dispatches transmit_under only with the eye under water
+                }
+                traced += twin(build, klass, under) == 2 ? 1 : 0;
+                cleared += twin(build, klass, under) == 1 ? 1 : 0;
+            }
+            const bool refracts = klass == kWater || klass == kFoam || klass == kGlass;
+            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared >= 1,
+                         "each refracting pixel traced by one build, every other cleared");
+        }
+    }
+    return ok;
+}
+
+// A look's leg walks the blended instances once (rt_shade.hlsli rt_look_shells_met): its shells and, where the leg
+// asks for it, its nearest water face by rt_water_nearest's own test, the shells' walk cut short only when no water is
+// wanted. Walked once for the shells and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's
+// M6 at 2560x1440, 42 in one walk.
+bool a_look_walks_the_blended_once() {
+    const std::string text = shader("rt_shade.hlsli");
+    bool ok = expect(!text.empty(), "rt_shade.hlsli is read");
+    const std::string met = body(text, "RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from)");
+    ok &= expect(holds(met, "if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {"),
+                 "the nearest water face by rt_water_nearest's test, from its start");
+    ok &= expect(holds(met, "if (++s.n == kLookShellsMost && !water_wanted) {\n            query.Abort();"),
+                 "the walk stops at the shells' most only where no water is wanted");
+    ok &= expect(holds(body(text, "bool rt_water_nearest(float3 origin"), "if (!rt_water_candidate(candidate, origin, dir, at_t)) {"),
+                 "rt_water_nearest takes the same faces");
+    const std::string look = body(text, "RtLook rt_look(float3 from");
+    ok &= expect(holds(look, "shells = rt_look_shells_met(origin, dir, met ? t : leg_reach, water_wanted, leg == 0u ? kWaterLayer : 0.0f);") &&
+                     holds(look, "water_ = water_known ? shells.water"),
+                 "the leg's water is the shells' walk's where it asked for it");
     return ok;
 }
 
@@ -397,6 +496,8 @@ int main(int argc, char** argv) {
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
+    ok &= transmit_tells_its_pixels_apart_first();
+    ok &= a_look_walks_the_blended_once();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

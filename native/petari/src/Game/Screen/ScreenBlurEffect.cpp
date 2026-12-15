@@ -1,4 +1,5 @@
 #include "Game/Screen/ScreenBlurEffect.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
@@ -67,7 +68,7 @@ void ScreenBlurEffect::draw() const {
     // The enhanced and traced pictures trail their own far light (ScreenLens.hpp): no copy of the frame or its depth.
     // They leave no capture, so a return to the original look draws from its next one (from the start it draws as the
     // console did).
-    if (!ScreenLens::screenBlurCopies(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    if (!ScreenLens::screenBlurCopies(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         if (!mSkipDraw) {
             ScreenLens::trail(ScreenLens::record(), getFadeLevel() * (220.0f / 255.0f) * mIntensity, MR::getRenderNearZ(), MR::getFarZ());
         }

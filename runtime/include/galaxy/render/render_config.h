@@ -503,6 +503,10 @@ struct RenderFeatureCaps {
     RenderFeatureStatus taa;
     RenderFeatureStatus streamline;
     RenderFeatureStatus reflex;
+    // AMD Anti-Lag 2 or Intel XeLL drives the adapter's low latency (render/vendor_latency.h), and which:
+    // galaxy::math::LatencyVendor's value (AntiLag2, XeLL; None when neither runs).
+    RenderFeatureStatus low_latency;
+    std::uint8_t low_latency_vendor = 0;
     RenderFeatureStatus dlss_super_resolution;
     RenderFeatureStatus dlss_frame_generation;
 };

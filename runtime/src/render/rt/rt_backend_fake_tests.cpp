@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The stand-in back end (rt_backend_fake.h) and the contract it holds the tracer's callers to, the SHaRC cache's binds in
 // particular (rt_backend.h PassBinds t30, t31, u10, u11): a pass that uses no cache binds none, a buffer read is in read use
-// and a buffer written in write use, one buffer is never both in a pass, and what is not there is a fault. The shader table
+// and a buffer written in write use, one buffer is never both in a pass, and what is not there is a fault; the async queue's commands signal what the
+// graphics queue waits for. The shader table
 // answers empty in a build that holds no tracer shaders, and shaders_load says so without a crash.
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_shaders.h"
@@ -267,6 +268,24 @@ bool program_layouts_and_images_are_checked() {
     return ok;
 }
 
+// The async compute queue: none on a device without one; with one, its commands signal a value the graphics queue waits
+// for, and a wait for a value never submitted is a fault.
+bool the_async_queue_waits_for_its_value() {
+    const fake::ScopedRtOn on;
+    Backend backend;
+    bool ok = expect(backend.start(nullptr), "the stand-in starts");
+    ok &= expect(!backend.async_compute() && backend.begin_async(0u) == nullptr, "no async queue: no async commands");
+    fake::log().async_queue = true;
+    ok &= expect(backend.async_compute() && backend.begin_async(0u) != nullptr, "an async queue: its commands");
+    const std::uint64_t value = backend.end_async();
+    ok &= expect(value == 1u && fake::log().async_submits == 1u, "submitted, it signals value 1");
+    backend.wait_async(nullptr, value);
+    ok &= expect(fake::log().async_wait == 1u && fake::log().faults == 0u, "the graphics queue waits for it");
+    backend.wait_async(nullptr, value + 1u);
+    ok &= expect(fake::log().faults == 1u, "a wait for a value not submitted is a fault");
+    return ok;
+}
+
 int main() {
     bool ok = a_pass_binds_no_cache_by_default();
     ok &= a_filled_buffer_holds_its_bytes();
@@ -275,6 +294,7 @@ int main() {
     ok &= no_shaders_no_crash();
     ok &= the_cache_has_the_specs_size();
     ok &= program_layouts_and_images_are_checked();
+    ok &= the_async_queue_waits_for_its_value();
     if (ok) {
         std::cout << "rt backend fake tests passed\n";
     }

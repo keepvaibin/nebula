@@ -1,4 +1,5 @@
 #include "Game/Screen/GalaxyCometScreenFilter.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
@@ -22,7 +23,7 @@ void GalaxyCometScreenFilter::setCometType(const char* pCometName) {
 // The original look lays the comet's colour over the finished picture in eight bits; the enhanced and traced pictures
 // grade their linear light toward it instead (ScreenLens.hpp), where a highlight stays one.
 void GalaxyCometScreenFilter::draw() const {
-    if (!ScreenLens::cometOverlay(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+    if (!ScreenLens::cometOverlay(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
         if (MR::isExecuteDrawLayout(this)) {
             ScreenLens::comet(ScreenLens::record(), mCometId);
         }

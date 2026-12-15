@@ -1274,6 +1274,20 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
             swap_maintenance.pNext = nullptr;
         }
     }
+    // AMD Anti-Lag 2 (render/vendor_latency.h): the extension and its feature where the driver has both; the renderer binds
+    // it as the low latency of an AMD adapter.
+    VkPhysicalDeviceAntiLagFeaturesAMD anti_lag{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD};
+    anti_lag_ = false;
+    if (has_device_extension(physical_, VK_AMD_ANTI_LAG_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &anti_lag;
+        vkGetPhysicalDeviceFeatures2(physical_, &features);
+        anti_lag_ = anti_lag.antiLag == VK_TRUE;
+        if (anti_lag_) {
+            device_extensions.push_back(VK_AMD_ANTI_LAG_EXTENSION_NAME);
+        }
+        anti_lag.pNext = nullptr;
+    }
     // Graphics pipeline libraries (core/pipelines_vk.cpp): the four parts of a pipeline made once and linked quickly at a draw's
     // first use. Taken only where the driver says linking is fast (graphicsPipelineLibraryFastLinking): else a library is a
     // detour, and the monolithic pipeline stays.
@@ -1497,6 +1511,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (present_mode_switching_) {
         swap_maintenance.pNext = const_cast<void*>(device_info.pNext);
         device_info.pNext = &swap_maintenance;
+    }
+    if (anti_lag_) {
+        anti_lag.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &anti_lag;
     }
     if (pipeline_libraries_) {
         pipeline_library.pNext = const_cast<void*>(device_info.pNext);

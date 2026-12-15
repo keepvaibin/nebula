@@ -28,6 +28,7 @@
 #include "galaxy/render/mtl/mtl_context.h"
 #include "galaxy/render/mtl/shader_msl.h"
 #include "render/mtl/rt_mtl_indices.h"
+#include "render/gpu_pass_times_spans.h"
 #include "render/rt/rt_scene.h"
 
 #include <algorithm>
@@ -919,6 +920,7 @@ void Backend::frame(unsigned frame_slot) noexcept {
             NSData* data = [s.samples resolveCounterRange:NSMakeRange(NSUInteger{frame_slot} * State::kEncodersTimed * 2u, NSUInteger{t.encoders} * 2u)];
             const auto* stamps = data != nil ? static_cast<const MTLCounterResultTimestamp*>(data.bytes) : nullptr;
             const std::size_t count = data != nil ? data.length / sizeof(MTLCounterResultTimestamp) : 0u;
+            std::uint64_t begins[kTimedStretches]{}, ends[kTimedStretches]{};
             for (unsigned i = 0; i < kTimedStretches && stamps != nullptr; ++i) {
                 if (!t.ended[i] || t.first[i] < 0 || t.last[i] < t.first[i] || std::size_t(t.last[i]) * 2u + 1u >= count) {
                     continue;
@@ -928,11 +930,36 @@ void Backend::frame(unsigned frame_slot) noexcept {
                 if (begin == MTLCounterErrorValue || end == MTLCounterErrorValue || end <= begin) {
                     continue;  // a sample the GPU did not write: no time rather than a wrong one
                 }
+                begins[i] = begin;
+                ends[i] = end;
                 s.finished[frame_slot][i] = end - begin;
                 if (i == kTimedTracer) {
                     s.tracer_span[frame_slot][0] = begin;
                     s.tracer_span[frame_slot][1] = end;
                 }
+            }
+            // The passes' stretches overlap where a pass's first encoder starts before the last of the pass before it
+            // ends (Apple's GPUs run encoders side by side where nothing orders them): each pass is billed in its
+            // encoders' order with no instant counted twice (gpu_pass_times_spans.h), so the passes add up to at most
+            // the walk that held them.
+            unsigned order[kTimedPasses];
+            unsigned timed = 0u;
+            std::uint64_t base = ~std::uint64_t{0};
+            for (unsigned p = 0; p < kTimedPasses; ++p) {
+                if (ends[kTimedPassFirst + p] != 0u) {
+                    order[timed++] = p;
+                    base = std::min(base, begins[kTimedPassFirst + p]);
+                }
+            }
+            std::sort(order, order + timed, [&t](unsigned a, unsigned b) { return t.first[kTimedPassFirst + a] < t.first[kTimedPassFirst + b]; });
+            std::vector<TimedSpan> spans(timed);
+            for (unsigned k = 0; k < timed; ++k) {
+                const unsigned at = kTimedPassFirst + order[k];
+                spans[k] = TimedSpan{static_cast<double>(begins[at] - base), static_cast<double>(ends[at] - base)};
+            }
+            const std::vector<double> billed = exclusive_spans(spans);
+            for (unsigned k = 0; k < timed; ++k) {
+                s.finished[frame_slot][kTimedPassFirst + order[k]] = static_cast<std::uint64_t>(std::llround(billed[k]));
             }
         }
     }

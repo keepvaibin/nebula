@@ -2,6 +2,7 @@
 // The GRAPHICS page's rows: what each shows and changes, on devices that run everything and on devices that run little.
 // That every row's change is counted, applied and undone is settings_transaction_tests.cpp's.
 #include "galaxy/ui/settings_graphics_page.h"
+#include "galaxy/math/latency_policy.h"
 
 #if defined(_WINDOWS_) || defined(_INC_WINDOWS)
 #error The shared graphics page must not include Windows.h
@@ -383,6 +384,22 @@ void frame_rows() {
     host.can.reflex = no("NEEDS AN NVIDIA GPU");
     rows = graphics_page(config, host);
     check(!has(rows, "REFLEX"), "no Reflex row where it cannot run");
+    // An AMD or an Intel GPU: the row is its own vendor's low latency (render/vendor_latency.h), Off and On alone.
+    host.can.reflex = {true, nullptr};
+    for (const auto& [vendor, label] : {std::pair{galaxy::math::LatencyVendor::AntiLag2, "ANTI-LAG"}, std::pair{galaxy::math::LatencyVendor::XeLL, "XELL"}}) {
+        host.can.latency_vendor = static_cast<std::uint8_t>(vendor);
+        config = config_of(UpscalerChoice::Off);
+        check(!has(graphics_page(config, host), "REFLEX") && value_of(host, config, label) == "OFF", std::string(label) + " in Reflex's place, off by default");
+        step(host, config, label, 1);
+        check(config.chosen.reflex == ReflexMode::On, std::string(label) + " turns on");
+        step(host, config, label, 1);
+        check(config.chosen.reflex == ReflexMode::On, std::string(label) + " has no Boost");
+        config.chosen.reflex = ReflexMode::Boost;
+        check(value_of(host, config, label) == "ON", std::string(label) + ": a Boost chosen on another card shows as On");
+        step(host, config, label, -1);
+        check(config.chosen.reflex == ReflexMode::Off, std::string(label) + " turns off from there");
+    }
+    host.can.latency_vendor = 0u;
 }
 
 void folder_rows() {

@@ -29,4 +29,8 @@ namespace GameLightSignal {
     void modLight(u64 id, const f32 position[3], const f32 colour[3], f32 reach, f32 candela, f32 radius, u32 flags);
     // ShadowVolumeDrawer::draw: a drop shadow drawn as a volume now (while the scene's draw is open).
     void dropShadow(const Vec3f& rPosition, const Vec3f& rDirection, f32 length, u32 caster, u32 volume);
+
+    // What the host's picture takes from the frame list itself (RtSignals.h NEBULA_PICTURE_TAKES_*), for draw code
+    // alone: a footprint's and a screen effect's form.
+    u32 pictureTakes();
 };  // namespace GameLightSignal

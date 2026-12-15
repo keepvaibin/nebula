@@ -75,7 +75,7 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // caster's distance; rt_reflect_time/rt_reflect_space: the mirror image's own motion and the lobe's footprint), which
 // read the same history rules.
 // While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these filter: each
-// pass hands its input through (g_more.z bit 2048), as the frame graph plans no built-in pass then (rt_frame_graph.h).
+// pass hands its input through (g_more.z bit 2048): never both denoisers in one frame.
 enum class BuiltInStep : std::uint8_t { Temporal, Variance, Atrous };
 struct BuiltInPass {
     BuiltInStep step;

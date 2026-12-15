@@ -44,7 +44,7 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
-#include "galaxy/render/rt/rt_frame_graph.h"
+#include "galaxy/render/rt/rt_transient_heap.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
 #include "galaxy/render/rt/rt_water_device.h"
@@ -1066,7 +1066,7 @@ public:
     // The pass times' window so far (--diagnostics rt-pass-times; all zero without).
     [[nodiscard]] const RtPassTimes& pass_times() const noexcept { return pass_times_; }
     // The transient heap's packing as made last (empty heap_bytes: none, every image committed on its own).
-    [[nodiscard]] const rt::FgHeapPlan& transient_heap_plan() const noexcept { return alias_plan_; }
+    [[nodiscard]] const rt::TransientHeapPlan& transient_heap_plan() const noexcept { return alias_plan_; }
     // The frames whose queues' spans went to the benchmark (bench::note_queue_spans).
     [[nodiscard]] std::uint64_t queue_spans_told() const noexcept { return queue_spans_told_; }
     // The image `res` is made as, in this frame's parity (kNoImage: not made).
@@ -1410,7 +1410,7 @@ private:
     };
     std::vector<AliasAt> alias_at_;
     std::vector<RtImageLife> alias_lives_;
-    rt::FgHeapPlan alias_plan_;
+    rt::TransientHeapPlan alias_plan_;
     bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_heaps_;  // frame, heap
     std::uint32_t parity_ = 0u;

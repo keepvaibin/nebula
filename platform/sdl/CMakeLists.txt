@@ -193,6 +193,8 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/vk/sgsr2_vk.cpp
     ${rt}/render/vk/ffx_vk_forward.cpp
     ${rt}/render/vk/fsr_frame_generation_vk.cpp
+    ${rt}/render/vk/vendor_latency_vk.cpp
+    ${rt}/render/vendor_latency.cpp
     ${rt}/render/vk/scene_camera_vk.cpp
     ${rt}/render/vk/compose_rows_vk.cpp
     ${rt}/render/vk/renderer_vk_frame.cpp
@@ -359,7 +361,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "${nebula_sdl_rt_dir}/rt_pose_pass.cpp"
         "${nebula_sdl_rt_dir}/vis_buffer.cpp"
         "${nebula_sdl_rt_dir}/rt_scene.cpp"
-        "${nebula_sdl_rt_dir}/rt_frame_graph.cpp"
+        "${nebula_sdl_rt_dir}/rt_transient_heap.cpp"
         "${nebula_sdl_rt_dir}/rt_program.cpp"
         "${nebula_sdl_rt_dir}/rt_water_device.cpp"
         "${nebula_sdl_rt_dir}/rt_water_scene.cpp"

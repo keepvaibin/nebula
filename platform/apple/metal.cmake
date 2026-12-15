@@ -114,7 +114,7 @@ target_sources(galaxy_render_mtl PRIVATE
     "${nebula_apple_rt_dir}/rt_pose_pass.cpp"
     "${nebula_apple_rt_dir}/vis_buffer.cpp"
     "${nebula_apple_rt_dir}/rt_scene.cpp"
-    "${nebula_apple_rt_dir}/rt_frame_graph.cpp"
+    "${nebula_apple_rt_dir}/rt_transient_heap.cpp"
     "${nebula_apple_rt_dir}/rt_program.cpp"
     "${nebula_apple_rt_dir}/rt_water_device.cpp"
     "${nebula_apple_rt_dir}/rt_water_scene.cpp"

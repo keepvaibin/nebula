@@ -35,6 +35,8 @@
 #include "galaxy/render/streamline_bridge.h"
 #include "streamline_plugins.h"
 #include "galaxy/render/xess_library.h"
+#include "galaxy/render/vendor_latency.h"
+#include "galaxy/input/input_sample_hook.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/runtime_settings.h"
@@ -2409,6 +2411,17 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             streamline::latency_ready(),
             streamline::latency_ready() ? "NVIDIA Reflex is running (Off, On or On + Boost)"
                                         : "NVIDIA Reflex needs Streamline's Reflex and PCL on an NVIDIA GPU");
+        {
+            // Without Reflex, the adapter's own vendor's low latency: AMD Anti-Lag 2 or Intel XeLL (render/vendor_latency.h),
+            // on the device itself, not Streamline's proxy.
+            const bool reflex = streamline::latency_ready();
+            const bool vendor = !reflex && vendor_latency::attach_d3d12(device_.Get(), adapter_desc.VendorId);
+            if (vendor) {
+                galaxy::input::install_input_sampled(&vendor_latency::input_sampled);
+            }
+            caps.low_latency = make_render_feature_status(true, vendor, vendor, vendor, vendor_latency::status_text(reflex));
+            caps.low_latency_vendor = static_cast<std::uint8_t>(vendor_latency::vendor());
+        }
         caps.dlss_super_resolution = make_render_feature_status(
             caps.streamline_bridge_built,
             dlss_ready,
@@ -3008,6 +3021,10 @@ void RendererD3D12::shutdown() {
         temporal_pending_ = {};
         retire_ring_.release_all();
         streamline::shutdown();
+        if (vendor_latency::bound()) {
+            galaxy::input::install_input_sampled(nullptr);
+        }
+        vendor_latency::detach_d3d12();  // before the device goes
     });
     if (fence_event_) { CloseHandle(fence_event_); fence_event_ = nullptr; }
     memory_.release();

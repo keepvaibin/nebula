@@ -168,6 +168,7 @@ private:
     water::WaterComputePlan plan_{};
     bool begun_ = false;
     std::uint32_t rebuilt_ = 0u;
+    bool told_ = false;  // the stage's first plan logged (its dispatches, and that it has no caustics pass)
 };
 
 }  // namespace galaxy::render::rt
