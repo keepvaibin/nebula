@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The milestones: short runs of their own for what the overhaul added and none of the 16 motion scenes shows. The settings
-menu, light past white, the bars round the picture, the effects the tracer counts, and the console's shading gone from the
-other looks.
+menu, light past white, the bars round the picture, the effects the tracer counts, the console's shading gone from the
+other looks, and living skin and Mario's cap in their own colours in any light.
 
 They are numbered on from the scenes. Each place comes from the stage's own placement in the game's data, so where a thing
 stands in the picture is worked out, not read off a capture. No picture of these exists from before: their judges were set
@@ -14,9 +14,13 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
+import judge_lighting_pbr as lighting
 import judge_milestones as judge
 import synthetic
 from scenes import DRAWN, ENHANCED, LOOKS, ORIGINAL, RAYS, TRACED, Camera, Check
+from synthetic import CAP, SKIN
 from verdict import Region
 
 HELD, LAST = 470, 900       # the tracer tells its figures each 300 frames: two times at the least before the end
@@ -34,6 +38,8 @@ class Milestone:
     checks: tuple
     scenario: int = 1
     player: dict | None = None
+    save: dict | None = None
+    ready: str = ""         # what the stage waits for: the harness's own word, none: play
     window: tuple | None = None     # none: the size every scene has
     settings: tuple = ()            # besides the look's own
     diagnostics: tuple = ("rt-items",)
@@ -47,11 +53,13 @@ def milestone_test(m: Milestone, look: str, settings, window) -> dict:
     test = {"harness": 1, "name": f"v2-{m.number:02}-{m.key}-{look}", "about": f"{m.title}, {look}", "limit_seconds": 600, "window": list(m.window or window),
             "settings": [s for s in settings if s.partition("=")[0] not in own] + list(m.settings), "steps": sorted(steps, key=lambda s: s["at"]), "expect": []}
     if m.stage:
-        test["stage"] = {"name": m.stage, "scenario": m.scenario}
+        test["stage"] = {"name": m.stage, "scenario": m.scenario} | ({"ready": m.ready} if m.ready else {})
     else:
         test["bare"] = True
     if m.player:
         test["player"] = dict(m.player)
+    if m.save:
+        test["save"] = dict(m.save)
     if m.diagnostics:
         test["diagnostics"] = list(m.diagnostics)
     return test
@@ -64,6 +72,14 @@ def _view(camera: Camera) -> tuple:
 
 def _log(name: str, looks: tuple, judged, *needs) -> Check:
     return Check((name,), ("log",) + needs, looks, judged)
+
+
+def _skin(picture: str, looks: tuple, box: tuple, least: float = lighting.SKIN_LEAST) -> Check:
+    return Check(("lighting.skin_warm", "lighting.skin_saturation"), (picture,), looks, lambda s: lighting.skin(s.picture(picture), Region(box), saturated=least))
+
+
+def _cap(picture: str, looks: tuple, box: tuple) -> Check:
+    return Check(("lighting.cap_red",), (picture,), looks, lambda s: lighting.red_cap(s.picture(picture), Region(box)))
 
 
 SURFACES = _log("effects.surfaces", RAYS, lambda s: judge.surfaces(s.log))
@@ -80,6 +96,11 @@ BUBBLE_VIEW = Camera((8370.0, -3500.0, 690.0), (7470.0, -3700.0, -210.0), 45.0)
 LAMP_VIEW = Camera((0.0, 900.0, -1800.0), (-200.0, 900.0, -3300.0), 50.0)
 BEE_VIEW = Camera((-1525.4, -4752.9, 5583.4), (-1455.4, -4752.9, 5323.4), 40.0)
 WATER_VIEW = Camera((-3500.0, -1600.0, 0.0), (-7200.0, -1100.0, 0.0), 60.0)
+# Mario in Good Egg after a short step: on the planet's far side from its sun, his face to the eye. The Observatory's
+# plaza after the same: Mario turned from its light, then Rosalina where she stands.
+SHADE_VIEW = Camera((-2876.0, -13081.0, -14883.0), (-3097.0, -13140.0, -15127.0), 40.0)
+PLAZA_VIEW = Camera((3193.0, 960.0, -4266.0), (3002.0, 880.0, -3999.0), 40.0)
+ROSALINA_VIEW = Camera((1596.0, 985.0, -2123.0), (1325.0, 960.0, -1764.0), 40.0)
 HDR = ("GALAXY_HDR=1", "GALAXY_HDR_PEAK=1000")
 
 MILESTONES = (
@@ -124,6 +145,20 @@ MILESTONES = (
     Milestone(24, "beams", "Sling Pod's river, its lamps' beams", "TransformationExGalaxy", RAYS, _view(LAMP_VIEW), ((HELD, "held"),), (
                   _log("effects.beams", RAYS, lambda s: judge.beams(s.log)),
               )),
+    Milestone(25, "select", "The file select, Mario's face and cap", "FileSelect", DRAWN, ({"at": 500, "hold": ["A"], "frames": 4},), ((840, "face"),), (
+                  _skin("face", DRAWN, (0.396, 0.680, 0.408, 0.697)), _skin("face", DRAWN, (0.342, 0.700, 0.356, 0.730)),
+                  _cap("face", DRAWN, (0.385, 0.585, 0.415, 0.615)),
+              ), save={"spin": True}, ready="loaded", diagnostics=(), end=870, about="before the violet nebula, where his face went grey and his cap pink"),
+    Milestone(26, "shade", "Good Egg, Mario in the planet's own shade", "EggStarGalaxy", RAYS, ({"at": 1500, "stick": [0, -1], "frames": 60}, {"at": 1700, "camera": SHADE_VIEW.step()}),
+              ((1790, "face"),), (
+                  _skin("face", RAYS, (0.516, 0.500, 0.532, 0.524)), _skin("face", RAYS, (0.449, 0.477, 0.465, 0.501)), _cap("face", RAYS, (0.501, 0.344, 0.517, 0.368)),
+              ), diagnostics=(), end=1820, about="no sun on his face: the sky's blue light and the ground's alone"),
+    Milestone(27, "plaza", "The Observatory, Mario and Rosalina", "AstroGalaxy", RAYS,
+              ({"at": 600, "stick": [0, -1], "frames": 40}, {"at": 700, "camera": PLAZA_VIEW.step()}, {"at": 800, "camera": ROSALINA_VIEW.step()}),
+              ((790, "mario"), (890, "rosalina")), (
+                  _skin("mario", RAYS, (0.474, 0.545, 0.488, 0.565)), _skin("mario", RAYS, (0.540, 0.521, 0.556, 0.545)), _cap("mario", RAYS, (0.470, 0.374, 0.486, 0.398)),
+                  _skin("rosalina", RAYS, (0.501, 0.483, 0.517, 0.507), lighting.FAIR_LEAST),
+              ), diagnostics=(), end=920, about="night over the plaza"),
 )
 BY_MILESTONE = {m.key: m for m in MILESTONES}
 
@@ -132,7 +167,27 @@ BY_MILESTONE = {m.key: m for m in MILESTONES}
 
 # The fault planted in each (a word of synthetic.py's makers), and the one check that must tell it.
 FAULTS = {"menu": ("few", "interface.rows"), "light": ("cut", "display.past_white"), "bars": ("lifted", "display.bars"), "hole": ("straight", "effects.hole_bends"),
-          "film": ("glass", "effects.film"), "fur": ("skin", "effects.fur"), "spheres": ("flat", "effects.spheres"), "beams": ("dark", "effects.beams")}
+          "film": ("glass", "effects.film"), "fur": ("skin", "effects.fur"), "spheres": ("flat", "effects.spheres"), "beams": ("dark", "effects.beams"),
+          "select": ("pink", "lighting.cap_red"), "shade": ("grey", "lighting.skin_saturation"), "plaza": ("violet", "lighting.skin_warm")}
+
+
+def _faces(key: str, fault: str) -> dict:
+    """A milestone's pictures with Mario's made face: its skin and its cap laid where each of its checks looks for them."""
+    laid = {"select": {"face": ((SKIN, (0.30, 0.64, 0.45, 0.76)), (CAP, (0.36, 0.55, 0.44, 0.63)))},
+            "shade": {"face": ((SKIN, (0.42, 0.45, 0.56, 0.55)), (CAP, (0.48, 0.32, 0.54, 0.39)))},
+            "plaza": {"mario": ((SKIN, (0.45, 0.50, 0.58, 0.59)), (CAP, (0.45, 0.35, 0.51, 0.42))), "rosalina": ((SKIN, (0.46, 0.45, 0.56, 0.54)),)}}[key]
+    face = synthetic.mario(fault, 0.12 if key == "shade" else 0.5)
+    height, width = face.shape[:2]
+    pictures = {}
+    for name, parts in laid.items():
+        rgb = np.full((540, 960, 3), synthetic.imaging.encode(np.array([0.02, 0.015, 0.06])))
+        for source, to in parts:
+            cut = face[int(source[1] * height):int(source[3] * height), int(source[0] * width):int(source[2] * width)]
+            top, bottom, left, right = (round(v) for v in (to[1] * 540, to[3] * 540, to[0] * 960, to[2] * 960))
+            ys, xs = np.linspace(0, cut.shape[0] - 1, bottom - top).astype(int), np.linspace(0, cut.shape[1] - 1, right - left).astype(int)
+            rgb[top:bottom, left:right] = cut[ys][:, xs]
+        pictures[name] = rgb
+    return pictures
 
 
 def made(key: str, fault: str = "") -> tuple:
@@ -143,6 +198,8 @@ def made(key: str, fault: str = "") -> tuple:
         return {"scene": synthetic.highlights(fault), "menu": synthetic.highlights(menu_open=True, height=1080)}, synthetic.hdr_lines()
     if key == "bars":
         return {"held": synthetic.barred(bool(fault))}, synthetic.hdr_lines()
+    if key in ("select", "shade", "plaza"):
+        return _faces(key, fault), ""
     if key == "film":
         return {"held": synthetic.soap(bool(fault))}, ""
     radius = 1700.0                 # of the made hole, in the world's units
