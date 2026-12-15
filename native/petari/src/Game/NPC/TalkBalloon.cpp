@@ -498,7 +498,9 @@ void TalkBalloonEvent::updateBeak() {
     TalkMessageCtrl* messageCtrl = mMessageCtrl;
     Vec2f v1(messageCtrl->mBalloonPos.x, messageCtrl->mBalloonPos.y);
 
-    if (0.0f <= v1.x && v1.x < MR::getScreenWidth() && 120.0f <= v1.y &&
+    // The beak shows for a speaker on screen below the balloon's band at the top: 120 units of the layouts' canvas, which
+    // a picture narrower than 16:9 makes taller than the screen's lines (its vertical fit).
+    if (0.0f <= v1.x && v1.x < MR::getScreenWidth() && 120.0f / MR::getDisplay().vertical_fit <= v1.y &&
         v1.y < static_cast< s32 >(NebulaFrameClock::cScreenLines)) {
         MR::showPane(this, "ShaBeak");
         MR::showPane(this, "PicBeak");

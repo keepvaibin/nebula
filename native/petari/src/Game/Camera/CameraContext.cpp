@@ -1,4 +1,5 @@
 #include "Game/Camera/CameraContext.hpp"
+#include "Game/System/DisplayShape.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
@@ -39,16 +40,12 @@ f32 CameraContext::getAspect() const {
     return MR::getScreenAspect();
 }
 
-// The vertical field of view the picture is drawn with: the camera's, and below 4:3 (the native build's wide shapes) widened
-// so the view keeps 4:3's width and grows taller (Vert+). What projects as the picture does (particles, clipping,
-// blur, the pointer) uses it; the cameras' own framing keeps mFovy.
+// The vertical field of view the picture is drawn with (DisplayShape::drawnFovy): the camera's on a picture 16:9 or wider
+// (the view widens), and on a narrower one widened by the display's vertical fit, so the view keeps 16:9's width and grows
+// taller by the same number the layouts' canvas does: a 3D place and the 2D over it agree on every shape. What projects
+// as the picture does (particles, clipping, blur, the pointer) uses it; the cameras' own framing keeps mFovy.
 f32 CameraContext::getRenderFovy() const {
-    const f32 aspect = MR::getDisplay().content_aspect;
-    if (aspect < 4.0f / 3.0f - 1e-4f) {
-        const f32 halfTan = tanf(mFovy * (0.5f * PI / 180.0f)) * (4.0f / 3.0f) / aspect;
-        return 2.0f * atanf(halfTan) * (180.0f / PI);
-    }
-    return mFovy;
+    return DisplayShape::drawnFovy(mFovy, MR::getDisplay());
 }
 
 void CameraContext::setViewMtx(const Pos3f& rMtx) {

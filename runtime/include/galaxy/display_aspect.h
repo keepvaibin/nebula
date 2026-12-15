@@ -69,18 +69,18 @@ inline void latch_display_aspect(int width, int height) noexcept {
 
 [[nodiscard]] inline std::optional<DisplayAspect>
 make_display_aspect(double content_aspect) noexcept {
-    // Wider than 16:9 the view widens (Hor+); narrower than 4:3 it keeps 4:3's width and grows taller (Vert+,
-    // display_native.c and CameraContext::getRenderFovy). Beyond kWidestContentAspect or kNarrowestContentAspect the
-    // picture keeps those shapes and the presentation fits it to the output.
+    // Wider than 16:9 the view widens (Hor+); narrower, the view and the layouts keep 16:9's width and grow taller
+    // (Vert+: nebula_view::verticalFit, CameraContext::getRenderFovy). Beyond kWidestContentAspect or
+    // kNarrowestContentAspect the picture keeps those shapes and the presentation fits it to the output.
     constexpr double kWideLogicalWidth = 832.0;
     if (!std::isfinite(content_aspect) || content_aspect <= 0.0) {
         return std::nullopt;
     }
     const double aspect = std::clamp(content_aspect, kNarrowestContentAspect, kWidestContentAspect);
-    // An even number of units, as the game's own 608 and 832 (624 at 4:3 and narrower; 4992 at the widest).
+    // In proportion to the shape, an even number of units as the game's own 608 and 832 (624 at 4:3, 4992 at the
+    // widest, 200 at the narrowest), so a unit is as wide on every picture: nebula_view::screenWidthUnits, the game's.
     const unsigned width = static_cast<unsigned>(
-        std::lround(kWideLogicalWidth *
-                    (std::max(aspect, 4.0 / 3.0) / kDesignContentAspect) * 0.5)) * 2u;
+        std::lround(kWideLogicalWidth * (aspect / kDesignContentAspect) * 0.5)) * 2u;
     return DisplayAspect{aspect, width};
 }
 

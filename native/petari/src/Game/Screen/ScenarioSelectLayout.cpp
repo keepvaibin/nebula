@@ -456,8 +456,10 @@ ScenarioSelectStar* ScenarioSelectLayout::getSelectedStar() const {
     return nullptr;
 }
 
+// The inverse of the picture's projection (ScenarioSelectScene::setupCameraMtx): its drawn field of view, which a picture
+// narrower than 16:9 widens, so the place drawn there is under the screen position on every shape.
 void ScenarioSelectLayout::calcWorldPositionFromScreenPos(Vec3f* pWorldPos, const Vec2f& rScreenPos, f32 depth) const {
-    f32 fovy = mCameraContext->getFovy() * (PI / 180.0f);
+    f32 fovy = mCameraContext->getRenderFovy() * (PI / 180.0f);
     f32 height = static_cast< s32 >(NebulaFrameClock::cScreenLines);
     f32 focalLength = (height * 0.5f) / MR::tan(fovy * 0.5f);
     f32 distance;

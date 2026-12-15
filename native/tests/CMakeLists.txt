@@ -142,6 +142,12 @@ native_test(native_gravity_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/gravit
 target_compile_definitions(native_gravity_bound_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The reference volume the rules' "seen" asks holds every offered shape's picture (G5.1, header only).
 native_test(native_reference_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/reference_volume_tests.cpp")
+# The picture's shape on every display (DisplayShape.hpp, LayoutAspect::canvasFor, Ui::edgeOffset, Ui::cinemaBar): at 4:3,
+# 3:2, 16:10, 16:9, 21:9, 32:9, 5:4, an iPad and a phone held upright the canvas covers the picture, edges are flush, the
+# 3D view and the 2D agree, pointers come back to the pixel and pane effects stay on their panes; and the game's code that
+# draws, places and reads the shape calls those functions (read as text).
+native_test(native_display_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/display_shape_tests.cpp")
+target_compile_definitions(native_display_shape_tests PRIVATE NATIVE_GAME_SRC="${game_src}")
 # A camera's axes square, unit and roll-continuous; the twisted passage's rail coordinate; the subjective look's limits;
 # the picture's near plane inside the camera's wall ball (A1.6, Game/System/CameraFrame.hpp, header only).
 native_test(native_camera_frame_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/camera_frame_tests.cpp")

@@ -1,4 +1,5 @@
 #include "Game/Effect/ParticleDrawExecutor.hpp"
+#include "Game/System/DisplayShape.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Effect/EffectSystem.hpp"
@@ -65,11 +66,10 @@ void ParticleDrawExecutor::draw2D() const {
     cameraMtx.identity();
     ParticleCamera drawInfo(cameraMtx.toMtxPtr());
 
-    f32 width;
-    f32 height = static_cast< s32 >(NebulaFrameClock::cScreenLines);
-    width = MR::getScreenWidth();
-    width *= 0.5f;
-    height *= 0.5f;
+    // The pane effects' space: the screen's units, grown with the layouts' canvas on a picture narrower than 16:9, so an
+    // effect is as large against its pane as at 16:9 (LayoutManager::copyPaneMtxRef places them).
+    const f32 width = DisplayShape::effectHalfWidth(MR::getDisplay());
+    const f32 height = DisplayShape::effectHalfHeight(MR::getDisplay());
 
     Mtx44 projection;
     NebulaMtxOrtho(projection, height, -height, -width, width, -1000.0f, 1000.0f);

@@ -49,10 +49,13 @@ void MultiSceneActor::calcAnim() {
     Model* pModel = mModelManager->getModel();
     MR::makeMtxTR(pModel->mBaseTransformMtx, mTranslation, mRotation);
     pModel->setBaseScale(mScale);
-    // The star-select sky (ScenarioSelectLayout) is one quad at z = -1000 sized for 16:9: a wider picture scales it
-    // about its centre so it still covers the screen. The base matrix is rotation and translation only.
+    // The star-select sky (ScenarioSelectLayout) is one quad at z = -1000 sized for 16:9: a wider picture, or a narrower
+    // one that shows more above and below (its vertical fit), scales it about its centre so it still covers the screen.
+    // The base matrix is rotation and translation only.
     if (mIsScenarioSelectSky) {
-        const f32 k = MR::getDisplay().layout_width / NebulaFrameClock::cLayoutWidth;
+        const f32 wider = MR::getDisplay().layout_width / NebulaFrameClock::cLayoutWidth;
+        const f32 taller = MR::getDisplay().vertical_fit;
+        const f32 k = wider > taller ? wider : taller;
         if (k > 1.0f) {
             const f32 offsetZ = pModel->mBaseScale.z * (1.0f - k) * -1000.0f;
             pModel->mBaseScale.x *= k;

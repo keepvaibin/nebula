@@ -233,13 +233,15 @@ final class TouchControlsView extends View {
         home.x = corner ? buttons.get(TWO_BUTTON).x : homeX;
         home.y = corner ? buttons.get(TWO_BUTTON).y : homeY;
         if (corner && getWidth() > 0 && getHeight() > 0) {
-            // 8 canvas units clear of the game's own buttons.
+            // 8 canvas units clear of the game's own buttons. A unit of the layouts' square canvas (MR::getLayoutCanvasWidth):
+            // narrower than 16:9 the canvas is 16:9's 810.67 units across the screen's width (it grows taller), from 16:9
+            // up it is 456 down the screen's height (it grows wider).
             final float aspect = (float) getWidth() / getHeight();
-            final float unit = aspect < 4.0f / 3.0f ? getWidth() / 608.0f : getHeight() / 456.0f;
+            final float unit = aspect < 16.0f / 9.0f ? getWidth() / (608.0f * 4.0f / 3.0f) : getHeight() / 456.0f;
             final float gap = 8.0f * unit;
-            // The file card (FileInfo: 286 canvas units either side, its foot 110 under the canvas's top) spans a screen
-            // narrower than 16:9 at the top: HOME goes under its foot.
-            if (home.x - home.radius < getWidth() / 2.0f + 286.0f * unit) {
+            // The file card (FileInfo: 286 of the layout's authored units either side, each 4/3 of a canvas unit across,
+            // its foot 110 under the canvas's top) spans a screen narrower than 16:9 at the top: HOME goes under its foot.
+            if (home.x - home.radius < getWidth() / 2.0f + 286.0f * (4.0f / 3.0f) * unit) {
                 home.y = Math.max(home.y, 110.0f * unit + gap + home.radius);
             }
             // The save select's Quit and Settings hold the top corners: HOME goes under them.

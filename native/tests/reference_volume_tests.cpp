@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference volume the rules' "seen" asks (G5, FRAME-MODEL 2.18): the picture of every offered shape, at every field
 // of view, lies inside it, and it is no larger than the widest and the tallest of those pictures. The pictures are drawn
-// as CameraContext::getRenderFovy draws them: from 4:3 up the height kept, below it 4:3's width kept.
+// as CameraContext::getRenderFovy draws them: from 16:9 up the height kept, below it 16:9's width kept.
 #include "Game/LiveActor/ReferenceVolume.hpp"
 
 #include <math.h>
@@ -30,11 +30,11 @@ namespace {
     }
 
     // The picture's half tangents as the projection gives them: the render field of view (CameraContext::getRenderFovy's
-    // arithmetic) and the aspect.
+    // arithmetic: the 16:9 picture's width kept below 16:9) and the aspect.
     void drawnTangents(f32 fovy, f32 aspect, double* pAcross, double* pUp) {
         double renderFovy = fovy;
-        if (aspect < 4.0 / 3.0 - 1e-4) {
-            const double halfTan = tan(fovy * (0.5 * 3.14159265358979 / 180.0)) * (4.0 / 3.0) / aspect;
+        if (aspect < 16.0 / 9.0) {
+            const double halfTan = tan(fovy * (0.5 * 3.14159265358979 / 180.0)) * (16.0 / 9.0) / aspect;
             renderFovy = 2.0 * atan(halfTan) * (180.0 / 3.14159265358979);
         }
         *pUp = tan(renderFovy * (3.14159265358979 / 360.0));
@@ -48,11 +48,11 @@ namespace {
         f32 mostUp = 0.0f;
         for (int i = 0; i < 20000; i++) {
             const f32 fovy = 5.0f + 140.0f * random01();
-            // The ends of the range too, and 4:3, where the drawing changes.
+            // The ends of the range too, and 16:9, where the drawing changes.
             const f32 pick = random01();
             const f32 aspect = pick < 0.05f   ? cWidest
                                : pick < 0.1f  ? cNarrowest
-                               : pick < 0.15f ? 4.0f / 3.0f
+                               : pick < 0.15f ? 16.0f / 9.0f
                                               : cNarrowest + (cWidest - cNarrowest) * random01();
             f32 across = 0.0f;
             f32 up = 0.0f;

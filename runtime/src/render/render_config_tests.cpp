@@ -314,8 +314,9 @@ int main() {
             std::cerr << "21:9 window sizes within 2600 x 1400 must run from 840 x 360 to 2520 x 1080\n";
             passed = false;
         }
-        // Every shape from a phone held upright to three 32:9 panels: the game's screen width in even units, 832 at
-        // 16:9; 48:9 at 4K (11520 x 2160) three times as wide; anything wider held to 96:9.
+        // Every shape from a phone held upright to three 32:9 panels: the game's screen width in even units in proportion
+        // to the shape, 832 at 16:9 (a unit as wide on every picture); 48:9 at 4K (11520 x 2160) three times as wide;
+        // anything wider held to 96:9, anything narrower to 9:21.
         const auto units = [](double aspect) {
             const auto shape = galaxy::make_display_aspect(aspect);
             return shape ? shape->game_screen_width : 0u;
@@ -324,7 +325,8 @@ int main() {
             const auto shape = galaxy::make_display_aspect(aspect);
             return shape ? shape->content_aspect : 0.0;
         };
-        if (units(16.0 / 9.0) != 832u || units(4.0 / 3.0) != 624u || units(9.0 / 21.0) != 624u ||
+        if (units(16.0 / 9.0) != 832u || units(4.0 / 3.0) != 624u || units(16.0 / 10.0) != 748u || units(3.0 / 2.0) != 702u ||
+            units(5.0 / 4.0) != 586u || units(9.0 / 21.0) != 200u || units(0.1) != 200u ||
             units(32.0 / 9.0) != 1664u || units(11520.0 / 2160.0) != 2496u || units(96.0 / 9.0) != 4992u ||
             units(40.0) != 4992u || held(40.0) != galaxy::kWidestContentAspect ||
             held(0.1) != galaxy::kNarrowestContentAspect || units(0.0) != 0u ||
