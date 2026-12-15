@@ -871,95 +871,6 @@ void test_judged_once(Gpu& gpu) {
     store.shutdown();
 }
 
-// P-216: the game paints each larger picture of its icon sheets in one buffer and hands it over (set_built_in) before
-// painting the next in the same memory: each texture shows its own painting. P-343: the store keeps no copy (one was
-// 5.3 MB an icon sheet for as long as the game ran): a device restart drops the paintings and counts in built_ins_lost,
-// and the game hands them again.
-void test_built_in_restart(Gpu& gpu) {
-    const auto record = [](std::uint32_t side) {
-        std::vector<std::byte> bytes(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(side, side, 1u, NEBULA_TEXTURE_RGBA8));
-        nebula_texture_init(bytes.data(), side, side, 1u, NEBULA_TEXTURE_RGBA8, 0u);
-        return bytes;
-    };
-    std::vector<std::byte> first = record(16u);
-    std::vector<std::byte> second = record(16u);
-    const auto image_of = [](std::vector<std::byte>& bytes) {
-        NebulaTextureImage image{};
-        image.bytes = bytes.data();
-        image.size = static_cast<std::uint32_t>(bytes.size());
-        image.width = 16u;
-        image.height = 16u;
-        image.format = NEBULA_TEXTURE_IMAGE;
-        image.levels = 1u;
-        return image;
-    };
-    // The painting buffer: the first texture's painting 64 texels square, then the second's 32 in the same memory.
-    std::vector<std::byte> painting(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(64u, 64u, 1u, NEBULA_TEXTURE_RGBA8));
-    const auto paint = [&](std::uint32_t side) { nebula_texture_init(painting.data(), side, side, 1u, NEBULA_TEXTURE_RGBA8, 0u); };
-    const auto owner = std::make_unique<TextureStore>();
-    TextureStore& store = *owner;
-    DeviceGate gate;
-    gate.set_device(gpu.device.Get());
-    expect(store.initialize(gpu.device.Get(), gate), "store initializes");
-    unsigned frame = 0;
-    std::vector<std::uint32_t> freed;
-    const auto next_frame = [&] {
-        if (frame != 0u) {
-            gpu.run();
-        }
-        store.begin_frame(frame++ % 2u, 2u);
-        store.backend().set_upload_list(gpu.list.Get());
-        if (const auto ops = store.take_ops()) {
-            store.apply_ops(*ops, freed);
-        }
-    };
-    const std::uint32_t first_id = store.register_image(image_of(first));
-    const std::uint32_t second_id = store.register_image(image_of(second));
-    paint(64u);
-    store.set_built_in(first_id, painting.data());
-    paint(32u);
-    store.set_built_in(second_id, painting.data());
-    next_frame();
-    const auto shown_width = [&](std::uint32_t id) {
-        const TextureHandle handle = store.handle(id);
-        return handle.resource != nullptr ? static_cast<std::uint32_t>(handle.resource->GetDesc().Width) : 0u;
-    };
-    expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u, "each texture shows its own painting");
-    expect(store.built_ins_lost() == 0u, "no painting lost before a restart");
-    gpu.run();
-    store.backend().set_upload_list(nullptr);
-    store.shutdown();
-    store.restart(gpu.device.Get());
-    frame = 0u;
-    next_frame();
-    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u,
-           "after a device restart each texture shows the game's own until its painting is handed again");
-    expect(store.built_ins_lost() == 1u, "a restart that dropped paintings is counted");
-    // Handed again, as the game does when the count changes: each its own painting.
-    paint(64u);
-    store.set_built_in(first_id, painting.data());
-    paint(32u);
-    store.set_built_in(second_id, painting.data());
-    next_frame();
-    expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u, "paintings handed again after a restart show");
-    // Taken back: the game's own texture again.
-    store.set_built_in(first_id, nullptr);
-    store.set_built_in(second_id, nullptr);
-    next_frame();
-    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u, "a painting taken back: the game's texture");
-    gpu.run();
-    store.backend().set_upload_list(nullptr);
-    store.shutdown();
-    store.restart(gpu.device.Get());
-    frame = 0u;
-    next_frame();
-    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u, "no painting after a restart once taken back");
-    expect(store.built_ins_lost() == 1u, "a restart that dropped none is not counted");
-    gpu.run();
-    store.backend().set_upload_list(nullptr);
-    store.shutdown();
-}
-
 }  // namespace
 
 // A block record's blocks decoded as the cook decodes them (crates/nebula-import/src/cook/block_forms.rs bc1_texels,
@@ -1063,6 +974,62 @@ void test_level_bytes() {
            "65536 x 65536 RGBA8 is 2^34 bytes, not 0");
     expect(nebula_texture_level_bytes(32u, 32u, 6u, NEBULA_TEXTURE_RGBA8) == 4u * (1024u + 256u + 64u + 16u + 4u + 1u),
            "the levels of 32 x 32 RGBA8");
+}
+
+// A device restart queues every live image again under its id: each shows its own texture on the new device.
+void test_restart(Gpu& gpu) {
+    const auto record = [](std::uint32_t side) {
+        std::vector<std::byte> bytes(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(side, side, 1u, NEBULA_TEXTURE_RGBA8));
+        nebula_texture_init(bytes.data(), side, side, 1u, NEBULA_TEXTURE_RGBA8, 0u);
+        return bytes;
+    };
+    std::vector<std::byte> first = record(16u);
+    std::vector<std::byte> second = record(32u);
+    const auto image_of = [](std::vector<std::byte>& bytes, std::uint32_t side) {
+        NebulaTextureImage image{};
+        image.bytes = bytes.data();
+        image.size = static_cast<std::uint32_t>(bytes.size());
+        image.width = side;
+        image.height = side;
+        image.format = NEBULA_TEXTURE_IMAGE;
+        image.levels = 1u;
+        return image;
+    };
+    const auto owner = std::make_unique<TextureStore>();
+    TextureStore& store = *owner;
+    DeviceGate gate;
+    gate.set_device(gpu.device.Get());
+    expect(store.initialize(gpu.device.Get(), gate), "store initializes");
+    unsigned frame = 0;
+    std::vector<std::uint32_t> freed;
+    const auto next_frame = [&] {
+        if (frame != 0u) {
+            gpu.run();
+        }
+        store.begin_frame(frame++ % 2u, 2u);
+        store.backend().set_upload_list(gpu.list.Get());
+        if (const auto ops = store.take_ops()) {
+            store.apply_ops(*ops, freed);
+        }
+    };
+    const auto shown_width = [&](std::uint32_t id) {
+        const TextureHandle handle = store.handle(id);
+        return handle.resource != nullptr ? static_cast<std::uint32_t>(handle.resource->GetDesc().Width) : 0u;
+    };
+    const std::uint32_t first_id = store.register_image(image_of(first, 16u));
+    const std::uint32_t second_id = store.register_image(image_of(second, 32u));
+    next_frame();
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 32u, "each image shows its own texture");
+    gpu.run();
+    store.backend().set_upload_list(nullptr);
+    store.shutdown();
+    store.restart(gpu.device.Get());
+    frame = 0u;
+    next_frame();
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 32u, "after a device restart each image shows its own texture");
+    gpu.run();
+    store.backend().set_upload_list(nullptr);
+    store.shutdown();
 }
 
 // G3.7 (N-1083): cooked images the GPU cannot sample in their block form (ASTC 4x4 on Direct3D 12; widened to RGBA8 while
@@ -1251,7 +1218,7 @@ int main() {
             test_packs(gpu, root);
             test_cache(gpu, root);
             test_judged_once(gpu);
-            test_built_in_restart(gpu);
+            test_restart(gpu);
             test_load_workers(gpu, root);
             test_mean_colour(gpu);
         } catch (const std::exception& error) {

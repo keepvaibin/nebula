@@ -110,6 +110,8 @@ cmake -S "$root/platform/sdl" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Releas
 cmake --build "$work/host" --target main $jobs
 
 # The game module: both builds of it, the self-description and the services list (no mod support: the plain build only).
+# On x86-64 the module is built for x86-64-v3 (native/CMakeLists.txt NEBULA_CPU_LEVEL) and again for x86-64-v2 into
+# game-x86-64-v2, which the host loads on a CPU without x86-64-v3.
 # shellcheck disable=SC2086
 cmake -S "$root/native" -B "$work/game" -G Ninja -DCMAKE_BUILD_TYPE=Release $toolchain -DNEBULA_PGO=ON
 if [ -n "$nomods" ]; then
@@ -118,6 +120,20 @@ if [ -n "$nomods" ]; then
 else
     # shellcheck disable=SC2086
     cmake --build "$work/game" --target smg_game smg_game_plain luma_self_description luma_services_file $jobs
+fi
+baseline=
+if [ "$(uname -m)" = x86_64 ]; then
+    baseline="$work/game-x86-64-v2"
+    # shellcheck disable=SC2086
+    cmake -S "$root/native" -B "$baseline" -G Ninja -DCMAKE_BUILD_TYPE=Release $toolchain -DNEBULA_PGO=ON \
+        -DNEBULA_CPU_LEVEL=x86-64-v2 -DNEBULA_NATIVE_TESTS=OFF
+    if [ -n "$nomods" ]; then
+        # shellcheck disable=SC2086
+        cmake --build "$baseline" --target smg_game_plain $jobs
+    else
+        # shellcheck disable=SC2086
+        cmake --build "$baseline" --target smg_game smg_game_plain $jobs
+    fi
 fi
 
 # The importer: the program Setup's import runs and the library the game cooks mods' files with. The source paths it
@@ -140,6 +156,11 @@ cp "$work/host/nebula" "$bin/nebula"
 [ -e "$work/host/libSDL3.so.0" ] || { echo "build_linux.sh: the host build has no libSDL3.so.0" >&2; exit 1; }
 cp -P "$work/host"/libSDL3.so* "$bin/"
 cp "$work/game/libsmg_game_plain.so" "$bin/"
+if [ -n "$baseline" ]; then
+    mkdir -p "$bin/x86-64-v2"
+    cp "$baseline/libsmg_game_plain.so" "$bin/x86-64-v2/"
+    [ -n "$nomods" ] || cp "$baseline/libsmg_game.so" "$bin/x86-64-v2/"
+fi
 cp "$work/cargo/dist/nebula-import" "$work/cargo/dist/libnebula_import.so" "$bin/"
 # The fonts that draw Nebula's own text in its 14 languages, a file of their own beside their license (SIL OFL 1.1), made
 # by the importer just built, as installer/package-linux.sh makes them: the program reads them beside itself

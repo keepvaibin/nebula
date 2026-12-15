@@ -338,7 +338,7 @@ bool TextureStore::updates_images(const Ops* ops) noexcept {
         return false;
     }
     return std::any_of(ops->list.begin(), ops->list.end(), [](const Op& op) {
-        return op.kind == Op::Kind::Update || op.kind == Op::Kind::BuiltIn || (op.kind == Op::Kind::Create && op.resize);
+        return op.kind == Op::Kind::Update || (op.kind == Op::Kind::Create && op.resize);
     });
 }
 
@@ -411,12 +411,6 @@ void TextureStore::restart(gpu::Device* device) {
             const std::lock_guard guard(lock_);
             queued_->list.push_back(std::move(op));
         }
-    }
-    // The game's larger paintings are not kept (a copy was 5.3 MB an icon sheet for as long as the game ran, P-343): the
-    // images are drawn as they are, and the game, seeing built_ins_lost change, hands the paintings again.
-    if (!built_ins_.empty()) {
-        built_ins_.clear();
-        built_ins_lost_.fetch_add(1u, std::memory_order_release);
     }
 }
 
@@ -736,7 +730,6 @@ void TextureStore::free_image(std::uint32_t id) {
     linear_images_.erase(id);
     sources_.erase(id);
     means_.erase(id);
-    built_ins_.erase(id);
     queued_->list.push_back(std::move(op));
 }
 
@@ -807,45 +800,6 @@ std::uint32_t TextureStore::mean_colour(std::uint32_t id) {
 std::uint32_t TextureStore::new_target() {
     const std::lock_guard guard(lock_);
     return kTargetBit | next_target_++;
-}
-
-void TextureStore::set_built_in(std::uint32_t id, const void* record_bytes) {
-    if (id == 0u || is_target(id)) {
-        return;
-    }
-    gate_->use([&] {
-        // Staged here, from the game's memory, as the game's API says (texture_hd): the game paints its next sheet in the
-        // same memory at once (P-216). No copy is kept: a device restart drops the painting (restart).
-        const NebulaTexture* record = nullptr;
-        if (record_bytes != nullptr) {
-            record = nebula_texture_record(record_bytes);
-            if (record == nullptr || record->layout != NEBULA_TEXTURE_RGBA8 || record->levels == 0u ||
-                record->levels > NEBULA_TEXTURE_MAX_LEVELS ||
-                NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(record->width, record->height, record->levels, record->layout) >
-                    record->size) {
-                return;
-            }
-        }
-        queue_built_in(id, record);
-        const std::lock_guard guard(lock_);
-        if (record == nullptr) {
-            built_ins_.erase(id);
-        } else {
-            built_ins_.insert(id);
-        }
-    });
-}
-
-void TextureStore::queue_built_in(std::uint32_t id, const NebulaTexture* record) {
-    Op op;
-    op.kind = Op::Kind::BuiltIn;
-    op.id = id;
-    if (record != nullptr) {
-        op.staged = stage(reinterpret_cast<const std::uint8_t*>(record) + NEBULA_TEXTURE_HEADER, record->width, record->height,
-                          record->levels, record->layout);
-    }
-    const std::lock_guard guard(lock_);
-    queued_->list.push_back(std::move(op));
 }
 
 std::shared_ptr<TextureStore::Ops> TextureStore::take_ops() {
@@ -1028,7 +982,6 @@ void TextureStore::apply_ops(Ops& ops, std::vector<std::uint32_t>& freed) {
         case Op::Kind::Update: update_entry(op); break;
         case Op::Kind::Free:
         case Op::Kind::FreeTarget: held_frees_.push_back(op.id); break;
-        case Op::Kind::BuiltIn: apply_built_in(op); break;
         }
         op.staged.chunk.reset();
     }
@@ -1046,44 +999,6 @@ void TextureStore::apply_ops(Ops& ops, std::vector<std::uint32_t>& freed) {
     if (ops.serial > applied_ops_.load(std::memory_order_relaxed)) {
         applied_ops_.store(ops.serial, std::memory_order_release);
     }
-}
-
-void TextureStore::apply_built_in(Op& op) {
-    Entry* const entry = op.id < entries_.size() ? entries_[op.id].get() : nullptr;
-    if (entry == nullptr) {
-        return;
-    }
-    if (entry->built_in.texture) {
-        retire(std::move(entry->built_in.texture), ~0u);
-    }
-    entry->built_in = {};
-    if (op.staged.chunk != nullptr) {
-        try {
-            std::uint64_t bytes = 0u;
-            gpu::TextureRef texture;
-            {
-                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::TextureCreate);
-                texture = backend_.create_texture(op.staged.width, op.staged.height, op.staged.levels, bytes, TexelFormat::Rgba8, true);
-            }
-            if (texture) {
-                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::TextureUpload);
-                backend_.record_upload(gpu::raw(texture), false, *op.staged.chunk, op.staged.offset, op.staged.width, op.staged.height,
-                                       op.staged.levels, op.staged.offsets.data(), op.staged.pitches.data());
-                keep(op.staged.chunk);
-                entry->built_in.texture = std::move(texture);
-                entry->built_in.width = op.staged.width;
-                entry->built_in.height = op.staged.height;
-                entry->built_in.levels = op.staged.levels;
-                entry->built_in.bytes = bytes;
-                entry->built_in.lod_shift = static_cast<float>(std::max(0.0, std::log2(static_cast<double>(op.staged.width) / static_cast<double>(entry->own.width))));
-            }
-        } catch (const std::exception& error) {
-            // Out of video memory: the original stays.
-            std::cerr << "[texture] built-in replacement upload failed: " << error.what() << '\n';
-            entry->built_in = {};
-        }
-    }
-    look_up(op.id, *entry);
 }
 
 namespace {
@@ -1270,9 +1185,6 @@ void TextureStore::free_entry(std::uint32_t id) {
     }
     Entry& entry = *entries_[id];
     stop_showing(entry);
-    if (entry.built_in.texture) {
-        retire(std::move(entry.built_in.texture), ~0u);
-    }
     retire(std::move(entry.texture), entry.own.srv_index);
     entries_[id].reset();
     // Below entries_.size(): a target's id (kTargetBit) is never an entry.
@@ -1354,7 +1266,7 @@ void TextureStore::show(Entry& entry, const TextureReplacement& replacement, std
     }
 }
 
-// Decides what stands for an entry: a pack's replacement, else the game's larger painting, else the original.
+// Decides what stands for an entry: a pack's replacement, else the original.
 void TextureStore::look_up(std::uint32_t id, Entry& entry) {
     const bool was_own = entry.current.srv_index == entry.own.srv_index;
     stop_showing(entry);
@@ -1376,12 +1288,6 @@ void TextureStore::look_up(std::uint32_t id, Entry& entry) {
             }
             return;
         }
-    }
-    // A dump wants the image itself.
-    if (entry.built_in.texture && !packs_.dumping()) {
-        show(entry, entry.built_in, TexturePacks::kNone);
-        ++revision_;
-        return;
     }
     if (!was_own) {
         ++revision_;

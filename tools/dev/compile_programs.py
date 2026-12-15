@@ -327,7 +327,8 @@ def main():
             for d in defines:
                 command.insert(1, "-D" + d + "=1")
         elif backend == "dxbc":
-            command = [FXC, "/nologo", "/T", stage + "_5_0", "/E", entry, "/O3", "/Qstrip_debug", "/Qstrip_reflect",
+            # Warnings are errors here as with dxc: a stage fxc doubts stops the build.
+            command = [FXC, "/nologo", "/WX", "/T", stage + "_5_0", "/E", entry, "/O3", "/Qstrip_debug", "/Qstrip_reflect",
                        "/I", MATERIALS, "/Fo", temp, source]
             for d in defines:
                 command.insert(1, "/D" + (d if "=" in d else d + "=1"))

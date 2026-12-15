@@ -2,7 +2,7 @@
 
 // TextureStore: textures by id. A service copies an image's levels into mapped staging memory on the calling thread
 // and queues the work; the render thread applies the queue at the first walk of the list submitted after it.
-// Replacements (texture packs, the game's larger paintings, movies) take an id's place in `handle`.
+// Replacements (texture packs, movies) take an id's place in `handle`.
 
 #include "galaxy/platform_time.h"
 #include "galaxy/windows_api.h"
@@ -84,7 +84,7 @@ public:
     [[nodiscard]] static constexpr bool is_target(std::uint32_t id) noexcept { return (id & kTargetBit) != 0u; }
 
     struct Ops;
-    // The operations change an image some draw may show (an update, a built-in painting, one made again smaller or whole):
+    // The operations change an image some draw may show (an update, one made again smaller or whole):
     // a list drawn with them is no repeat of the one before (render_core.cpp list_still_run). Null: none.
     [[nodiscard]] static bool updates_images(const Ops* ops) noexcept;
 
@@ -104,13 +104,6 @@ public:
     [[nodiscard]] std::uint32_t mean_colour(std::uint32_t id);
     static constexpr std::uint32_t kMeanTexels = 4096u;
     [[nodiscard]] std::uint32_t new_target();
-    // `record`, the game's larger painting of texture `id` (an RGBA8 record), shown unless a pack names it; null: that one
-    // goes. Staged before this returns, no copy kept: a device restart drops every painting and counts in
-    // built_ins_lost, and the game hands them again. A record of another kind is ignored.
-    void set_built_in(std::uint32_t id, const void* record);
-    [[nodiscard]] std::uint32_t built_ins_lost() const noexcept {
-        return built_ins_lost_.load(std::memory_order_acquire);
-    }
     // What was queued since the last call: the render thread applies it when the list after it first walks.
     [[nodiscard]] std::shared_ptr<Ops> take_ops();
 
@@ -227,7 +220,7 @@ private:
         bool named = false;
     };
     struct Op {
-        enum class Kind : std::uint8_t { Create, Update, Free, FreeTarget, BuiltIn };
+        enum class Kind : std::uint8_t { Create, Update, Free, FreeTarget };
         Kind kind = Kind::Create;
         std::uint32_t id = 0u;
         Staged staged;
@@ -252,7 +245,6 @@ private:
         PackName name;
         std::uint32_t pack_slot = TexturePacks::kNone;
         bool pack_waiting = false;
-        TextureReplacement built_in;
         // The frame a walk last named it, the bytes its own texture holds, and what the budget made of it: the top levels left
         // out of its own texture (`dropped`; own.width and own.height stay the game's), the levels and bytes it has whole.
         std::uint64_t named = 0u;
@@ -301,8 +293,6 @@ private:
     // `registered`: the image's source as registered, whose answer on levels drawn by hand stands (a restage judges nothing).
     bool stage_image(Op& op, const void* bytes, std::uint32_t size, std::uint32_t width, std::uint32_t height,
                      std::uint8_t format, std::uint32_t drop = 0u, const Source* registered = nullptr, bool defer = false);
-    // A BuiltIn op for `id` staged from `record` (checked, the store's copy); null: its painting goes.
-    void queue_built_in(std::uint32_t id, const NebulaTexture* record);
     void create_entry(Op& op);
     // `once`: the texture's levels are written once (a new id), so it may be a direct-write texture; an id that is updated
     // keeps a texture the GPU copies into.
@@ -310,7 +300,6 @@ private:
     void update_entry(Op& op);
     void resize_entry(Op& op);
     void free_entry(std::uint32_t id);
-    void apply_built_in(Op& op);
     void dump_base_level(const Staged& staged, const PackName& name);
     void keep(ChunkRef chunk);
     void look_up(std::uint32_t id, Entry& entry);
@@ -330,8 +319,6 @@ private:
     std::unordered_map<std::uint32_t, std::uint32_t> means_;  // mean_colour's answers, by id
     // register_image's stages that the load workers write, by id, until applied, freed or updated.
     std::unordered_map<std::uint32_t, std::shared_ptr<Pending>> pending_;
-    std::unordered_set<std::uint32_t> built_ins_;  // the ids shown with a painting (set_built_in)
-    std::atomic<std::uint32_t> built_ins_lost_{0u};  // the device restarts that dropped any
     std::vector<ResizeRequest> resize_requests_;  // the budget's: staged by the next take_ops
     DeviceGate* gate_ = nullptr;
     ChunkRef arena_chunk_;
