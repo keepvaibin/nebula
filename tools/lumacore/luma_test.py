@@ -148,9 +148,6 @@ def rise_of(numbers):
 # is shown in test builds and dev mode only; elsewhere the host opens "display" for it.
 SETTINGS_PAGES = {"display": 0, "graphics": 1, "controls": 2, "audio": 3, "general": 4, "mods": 5, "system": 6,
                   "advanced": 7, "accessibility": 8}
-# The pages a menu step can name. The menu itself knows the accessibility page by no name yet (menu_steps.cpp kPages): a step
-# that opened it would never see it open, so it is refused here; {"settings": "accessibility"} opens it by its number.
-MENU_PAGES = {name: number for name, number in SETTINGS_PAGES.items() if name != "accessibility"}
 # A menu step (runtime/include/galaxy/ui/menu_steps.h) has no frame: it runs after the steps before it, as soon as the menu
 # shows what it needs, also while the menu holds the game's start. It waits this long of real time, or its limit_ms.
 MENU_LIMIT_MS = 4000
@@ -158,7 +155,7 @@ MENU_LIMIT_MOST_MS = 10000
 # Where a menu step can wait for the menu to be (menu_steps.cpp kWindows, kScreens, kPages).
 MENU_SCREENS = {"leave", "joy_con", "arrange", "keep_display", "restart", "download", "mod_question", "benchmark", "calibration",
                 "capture", "text", "mod_offer", "mod_install", "import_result", "mod_crash", "mod_common", "consent", "mod_log",
-                "mod_page", "importing", "save_ask", "save_writing"} | set(MENU_PAGES)
+                "mod_page", "importing", "save_ask", "save_writing"} | set(SETTINGS_PAGES)
 # Nebula's own words (localization/NebulaText.tsv), where a test names a row or a button by its id.
 TEXT_TABLE = pathlib.Path(__file__).resolve().parents[2] / "localization" / "NebulaText.tsv"
 # Revision 6: a mod's own fact is mod.<id>.<key>; the id is luma.md's (3 to 64 of a-z 0-9 - .,
@@ -1016,9 +1013,9 @@ def read_menu_step(s, path):
         return named[0], given[named[0]]
 
     if kind == "menu":
-        if not isinstance(v, str) or v not in MENU_PAGES:
-            raise HarnessError("%s.menu must name a page: %s" % (path, " ".join(sorted(MENU_PAGES))))
-        words = ["menu", str(MENU_PAGES[v])]
+        if not isinstance(v, str) or v not in SETTINGS_PAGES:
+            raise HarnessError("%s.menu must name a page: %s" % (path, " ".join(sorted(SETTINGS_PAGES))))
+        words = ["menu", str(SETTINGS_PAGES[v])]
     elif kind == "press":
         words = ["press", text_id(v, path + ".press")]
     elif kind == "choose":

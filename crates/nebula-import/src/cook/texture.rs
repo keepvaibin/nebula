@@ -6,7 +6,7 @@
 //! texels are stored in the smallest layout that holds them exactly; the renderer widens them to RGBA8 as it uploads.
 
 use super::block_forms::{self, BlockForm, Source};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 
 /// The disc's texel formats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -432,7 +432,36 @@ pub fn sheet_layout(image: &Image) -> Result<u8> {
     Ok(cook_sheet(image, LAYOUT_L8)?[28])
 }
 
-fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
+/// What a level 0 holds, as a number: its size and its texels, whatever file or name it came from.
+pub fn texels_hash(width: u32, height: u32, texels: &[[u8; 4]]) -> u64 {
+    let mut bytes = Vec::with_capacity(8 + texels.len() * 4);
+    bytes.extend(width.to_le_bytes());
+    bytes.extend(height.to_le_bytes());
+    bytes.extend(texels.iter().flatten());
+    xxh64(&bytes)
+}
+
+/// What a model's surface is known by in the part its image has (materials_table.rs `signature`): the same number on
+/// every device, whatever block form its GPU samples. An opaque CMPR image counts as its BC1 blocks show it, the form
+/// data/materials.tsv was reviewed in; its record holds BC7 on a computer and ASTC on a phone, each of which shows other
+/// texels by a few 255ths. Every other image counts as its record holds it (`record`: the image's own, a normal map's
+/// after swap_normal_map).
+pub fn surface_hash(image: &Image, record: &[u8]) -> Result<u64> {
+    if image.format != Format::Cmpr {
+        let (width, height, texels) = record_level0(record).context("a texture record without its first level")?;
+        return Ok(texels_hash(width, height, &texels));
+    }
+    let (levels, filtered) = source_levels(image)?;
+    if let Some(blocks) = opaque_blocks(image, filtered) {
+        let first: Vec<u8> = blocks[..record_level_bytes(image.width, image.height, LAYOUT_BC1)].chunks_exact(block_forms::BC1_BLOCK).flat_map(block_forms::to_bc1).collect();
+        let shown = block_texels(LAYOUT_BC1, &first, image.width, image.height).context("a level's BC1 blocks")?;
+        return Ok(texels_hash(image.width, image.height, &shown));
+    }
+    Ok(texels_hash(image.width, image.height, &levels[0]))
+}
+
+/// The image's own levels as RGBA texels, and whether one of them lost a checker of two colours.
+fn source_levels(image: &Image) -> Result<(Vec<Vec<[u8; 4]>>, bool)> {
     texel_count(image.width, image.height)?;
     let levels = held_levels(image);
     if levels == 0 {
@@ -461,6 +490,26 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
         let (w, h) = ((image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize);
         filtered |= flatten_texel_checker(level, w, h) || remove_texel_checker(level, w, h);
     }
+    Ok((texels, filtered))
+}
+
+/// Every level of a CMPR image as the disc's blocks, when they can stay blocks: whole ones, opaque, no checker taken out.
+fn opaque_blocks(image: &Image, filtered: bool) -> Option<Vec<u8>> {
+    if filtered || image.format != Format::Cmpr || image.width % 4 != 0 || image.height % 4 != 0 {
+        return None;
+    }
+    let (mut blocks, mut at) = (Vec::new(), 0usize);
+    for l in 0..held_levels(image) {
+        let (w, h) = ((image.width >> l).max(1), (image.height >> l).max(1));
+        cmpr_blocks(&image.data[at..], w, h, &mut blocks);
+        at += image.format.level_bytes(w, h);
+    }
+    blocks_opaque(&blocks).then_some(blocks)
+}
+
+fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
+    let (mut texels, filtered) = source_levels(image)?;
+    let levels = held_levels(image);
     // An image of one level: its lower levels, made in linear light (add_generated_levels), whatever its format and size.
     // Original draws keep to the first level; Enhanced and Ray Traced sample the chain (draw_walker.cpp keeps_first_level).
     let generate = minified && levels == 1 && image.width.max(image.height) > 1;
@@ -481,16 +530,8 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
         for (l, level) in texels.iter().enumerate() {
             block_forms::bc7_blocks(level, (image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize, &mut blocks);
         }
-    } else if form != BlockForm::Bc7 && image.format == Format::Cmpr && !filtered && image.width % 4 == 0 && image.height % 4 == 0 {
-        let mut at = 0usize;
-        for l in 0..levels {
-            let (w, h) = ((image.width >> l).max(1), (image.height >> l).max(1));
-            cmpr_blocks(&image.data[at..], w, h, &mut blocks);
-            at += image.format.level_bytes(w, h);
-        }
-        if !blocks_opaque(&blocks) {
-            blocks.clear();
-        }
+    } else if form != BlockForm::Bc7 {
+        blocks = opaque_blocks(image, filtered).unwrap_or_default();
     }
     let layout = if bc7 {
         LAYOUT_BC7
@@ -1763,6 +1804,43 @@ mod tests {
         for (a, b) in shown.iter().zip(&console) {
             assert!((0..4).all(|c| a[c].abs_diff(b[c]) <= 8), "{a:?} against the console's {b:?}");
         }
+    }
+
+    /// A surface's signature takes the same number for an image whatever block form the record holds it in: the one
+    /// data/materials.tsv was reviewed by. A number made from the record's own texels moves with the form (BC7's are not
+    /// BC1's), and with it every key of the table.
+    #[test]
+    fn a_surface_is_known_by_the_same_number_in_every_block_form() {
+        let mut data = vec![0u8; 32];
+        for (b, (c0, c1)) in [(0xF800u16, 0x001Fu16), (0x07E0, 0x0041), (0xFFFF, 0x8410), (0xC618, 0x2104)].iter().enumerate() {
+            data[b * 8..b * 8 + 2].copy_from_slice(&c0.to_be_bytes());
+            data[b * 8 + 2..b * 8 + 4].copy_from_slice(&c1.to_be_bytes());
+            data[b * 8 + 4..b * 8 + 8].copy_from_slice(&[0b0010_0111, 0b1011_0001, 0b0110_1100, 0b1101_1000]);
+        }
+        let image = Image { format: Format::Cmpr, width: 8, height: 8, levels: 1, data: &data, palette: None };
+        let mut disc = Vec::new();
+        cmpr_blocks(&data, 8, 8, &mut disc);
+        let shown = |form: BlockForm| {
+            let (layout, blocks) = formed_blocks(form, &disc, &[]);
+            texels_hash(8, 8, &block_texels(layout, &blocks, 8, 8).unwrap())
+        };
+        assert!(shown(BlockForm::Bc1) != shown(BlockForm::Bc7) && shown(BlockForm::Bc1) != shown(BlockForm::Astc), "each form shows other texels");
+        let record = cook(&image).unwrap();
+        assert_eq!(surface_hash(&image, &record).unwrap(), shown(BlockForm::Bc1), "the form the table was reviewed in");
+        // A texel of nothing: no block form, so the record's own texels, which are the disc's.
+        let mut clear = data.clone();
+        clear[..5].copy_from_slice(&[0, 1, 0xFF, 0xFF, 0xFF]);
+        let image = Image { format: Format::Cmpr, width: 8, height: 8, levels: 1, data: &clear, palette: None };
+        let record = cook(&image).unwrap();
+        assert_eq!(record[28], LAYOUT_RGBA8);
+        let (w, h, texels) = record_level0(&record).unwrap();
+        assert_eq!(surface_hash(&image, &record).unwrap(), texels_hash(w, h, &texels));
+        // Another format: what its record holds.
+        let grey: Vec<u8> = (0..32).collect();
+        let image = Image { format: Format::I8, width: 8, height: 4, levels: 1, data: &grey, palette: None };
+        let record = cook(&image).unwrap();
+        let texels: Vec<[u8; 4]> = grey.iter().map(|&v| [v; 4]).collect();
+        assert_eq!(surface_hash(&image, &record).unwrap(), texels_hash(8, 4, &texels));
     }
 
     #[test]

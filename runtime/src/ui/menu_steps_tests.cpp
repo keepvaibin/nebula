@@ -6,6 +6,7 @@
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/ui/menu_steps.h"
+#include "galaxy/ui/settings_tabs.h"
 #include "galaxy/ui/settings_threads.h"
 
 #include <algorithm>
@@ -125,9 +126,10 @@ void places() {
     for (unsigned s = 1u; s < static_cast<unsigned>(SettingsScreen::Count); ++s) {
         names.insert(menu_place({SettingsWindow::None, static_cast<SettingsScreen>(s)}, true, 0u));
     }
-    for (unsigned tab = 0u; tab < 8u; ++tab) names.insert(menu_place({}, true, tab));
+    for (unsigned tab = 0u; tab < kSettingsTabCount; ++tab) names.insert(menu_place({}, true, tab));
     names.insert(menu_place({}, false, 0u));
-    expect(names.size() == 11u + 11u + 8u + 1u && names.count("") == 0u && names.count("none") == 0u, "every place has a name of its own");
+    expect(names.count("page") == 0u && menu_place({}, true, kSettingsTabAccessibility) == "accessibility", "every page by its name");
+    expect(names.size() == 11u + 11u + kSettingsTabCount + 1u && names.count("") == 0u && names.count("none") == 0u, "every place has a name of its own");
     expect(menu_place({SettingsWindow::ModQuestion, SettingsScreen::ModPage}, true, 5u) == "mod_question", "a question hides its screen");
 }
 }  // namespace
@@ -246,6 +248,8 @@ int main(int argc, char** argv) {
     if (galaxy::ui::menu_state().flow.window != galaxy::ui::SettingsWindow::None) does("answer|no", "restart later");
 
     does("wait|screen|mods", "the lists");
+    does("menu|8", "the last page by its number");
+    does("wait|screen|accessibility", "and its name");
     galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
     galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
     for (int tries = 0; tries < 3 && galaxy::render::native_settings_overlay_visible(); ++tries) {

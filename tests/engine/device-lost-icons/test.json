@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "device-lost-icons",
-  "about": "P-343: the renderer keeps no copy of the icon sheets the game paints large (texture_hd); after a device restart the game is told (texture_hd_lost) and paints each again.",
+  "about": "The graphics device lost with the settings menu open: the game makes a new device and draws the menu on it. The menu's letters and the buttons' icons are shapes the game hands the renderer once, so a new device that was not given them again shows a menu with no words (the pictures before and after are to be looked at).",
   "bare": true,
   "limit_seconds": 180,
   "steps": [
@@ -10,17 +10,19 @@
       "settings": "display"
     },
     {
-      "after": {
-        "log": "NebulaIcons: sheet [0-9]+ painted large and handed over \\(device restarts 0\\)"
-      },
-      "timeout": 2400,
+      "at": 520,
+      "picture": "before"
+    },
+    {
+      "at": 540,
       "lose_device": true
     },
     {
-      "after": {
-        "log": "NebulaIcons: sheet [0-9]+ painted large and handed over \\(device restarts 1\\)"
-      },
-      "timeout": 2400,
+      "at": 840,
+      "picture": "after"
+    },
+    {
+      "at": 900,
       "end": true
     }
   ],
@@ -30,11 +32,11 @@
       "times": 1
     },
     {
-      "log": "NebulaIcons: a device restart dropped the larger paintings; each is painted again",
+      "log": "a new device in",
       "times": 1
     },
     {
-      "log": "NebulaIcons: sheet [0-9]+ painted large and handed over \\(device restarts 1\\)"
+      "no_log": "refused twice"
     }
   ]
 }

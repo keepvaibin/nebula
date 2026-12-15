@@ -252,25 +252,28 @@ pub fn twins_clear() {
     *TWINS.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// One model file read before the cook (its path in the pak, archives' members included). A file that does not
-/// read is left out here (its cook says why).
-pub fn twins_add(name: &str, bytes: &[u8]) {
+/// One model file read before the cook, on any thread. A file that does not read is left out here (its cook says why).
+pub fn twins_read(bytes: &[u8]) -> Option<ModelIr> {
+    read_file(bytes, Source::of(bytes), &mut Stats::default()).ok()
+}
+
+/// That model's readings, in the disc's order: a far twin's follow the near models put before it (follow_twin), so this
+/// part is never done out of turn.
+pub fn twins_put(name: &str, ir: &ModelIr) {
     let stem = name.rsplit('/').next().unwrap_or(name);
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    let mut stats = Stats::default();
-    let Ok(ir) = read_file(bytes, Source::of(bytes), &mut stats) else { return };
     let materials: Vec<(String, Reading)> = ir
         .materials
         .iter()
         .enumerate()
         .map(|(i, m)| {
             let mut r = read(m);
-            super::rt_measure::finish_reading(&ir, &stem, i, 0.0, [0.5; 3], &mut r);
+            super::rt_measure::finish_reading(ir, &stem, i, 0.0, [0.5; 3], &mut r);
             (m.name.to_ascii_lowercase(), r)
         })
         .collect();
     // Its materials' areas (a far twin's class is its near model's of the largest area).
-    let areas = super::rt_measure::twin_areas(&ir);
+    let areas = super::rt_measure::twin_areas(ir);
     let mut twins = TWINS.write().unwrap_or_else(|e| e.into_inner());
     let Some(twins) = twins.as_mut() else { return };
     twins.areas.entry(stem.clone()).or_insert(areas);

@@ -403,6 +403,9 @@ pub struct ModelIr {
     /// By record of a disc model: its source's palette hash (texture::source_palette_hash), for its name. Empty for a
     /// model never on the disc (a mod's glTF).
     pub record_palettes: Vec<u64>,
+    /// By record of a disc model: what a surface's signature knows its image by (texture::surface_hash). Empty for a model
+    /// never on the disc.
+    pub record_hashes: Vec<u64>,
     /// What the surfaces' section knows the model by (pbr_pack.rs model_key); 0 for a model never on the disc.
     pub surfaces: u64,
     /// `light_stops`, once known: set by the cook of a model the surfaces' tables know.
@@ -1345,6 +1348,7 @@ fn read_textures(b: &[u8], ir: &mut ModelIr, stats: &mut Stats) -> Result<()> {
                 if swapped {
                     super::texture::swap_normal_map(&mut bytes);
                 }
+                ir.record_hashes.push(formats::timg_surface_hash(b, h, &bytes)?);
                 ir.records.push(bytes);
                 ir.record_palettes.push(formats::timg_palette_hash(b, h)?);
                 cooked.insert(key, ir.records.len() - 1);

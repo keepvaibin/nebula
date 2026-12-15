@@ -606,7 +606,14 @@ pub fn write_cooked_pak(
 ) -> Result<u64> {
     let _cook = COOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let files = pak_files(system.fst())?;
-    programs::prepare_written_files(&files, read)?;
+    // Of the whole: the models' first reading about a twelfth, the files, the skies about a third.
+    let of_files: u64 = files.iter().map(|f| f.length).sum();
+    let first = of_files / 8;
+    let total = first + of_files + of_files / 2;
+    if !progress(0, total) {
+        bail!("the import was cancelled");
+    }
+    programs::prepare_written_files(&files, read, &mut |share| progress((share * first as f64) as u64, total))?;
     // This cook's list, from none: each file's is merged into it as the file is written.
     stats.pipelines = pipeline_list::Pipelines::default();
     // Every named texture's row, for NebulaData/TextureNames.tsv; collecting ends with this cook, however it ends.
@@ -622,17 +629,11 @@ pub fn write_cooked_pak(
     *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(census_invariants::shipped()?));
     stats.gathered = pbr_pack::Gathered::default();
     *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
-    // The skies take about a third of the time.
-    let of_files: u64 = files.iter().map(|f| f.length).sum();
-    let total = of_files + of_files / 2;
     let mut pak = store::create(output).with_context(|| format!("{} cannot be created", output.display()))?;
     pak.write_all(&[0u8; store::HEADER as usize])?;
     let mut at = store::HEADER.div_ceil(ALIGN) * ALIGN;
     let mut placed = Vec::with_capacity(files.len());
-    let mut done = 0u64;
-    if !progress(0, total) {
-        bail!("the import was cancelled");
-    }
+    let mut done = first;
     // AW files have no header: the audio archive's wave systems say where their waves lie.
     let mut waves = std::collections::BTreeMap::new();
     for file in files.iter().filter(|f| f.path.ends_with("AudioRes/SMR.szs")) {
@@ -760,7 +761,7 @@ pub fn write_cooked_pak(
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
     placed.extend(fluid_pack::embed::place_fluid_paks(&mut pak, &mut at, &files, read, stats)?);
-    let mut tell = |share: f64| progress(of_files + (share.clamp(0.0, 1.0) * (total - of_files) as f64) as u64, total);
+    let mut tell = |share: f64| progress(first + of_files + (share.clamp(0.0, 1.0) * (total - first - of_files) as f64) as u64, total);
     placed.extend(place_surfaces(&mut pak, &mut at, &mut tell, stats)?);
     if !progress(total, total) {
         bail!("the import was cancelled");

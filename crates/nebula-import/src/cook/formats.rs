@@ -50,6 +50,11 @@ pub fn timg_palette_hash(bytes: &[u8], header: usize) -> Result<u64> {
     Ok(texture::source_palette_hash(&timg_image(bytes, header)?))
 }
 
+/// What a surface's signature knows the ResTIMG at `header` by (texture::surface_hash), with its record.
+pub fn timg_surface_hash(bytes: &[u8], header: usize, record: &[u8]) -> Result<u64> {
+    texture::surface_hash(&timg_image(bytes, header)?, record)
+}
+
 fn timg_image(bytes: &[u8], header: usize) -> Result<Image<'_>> {
     let code = bytes[header];
     let format = Format::from_code(code as u32).with_context(|| format!("texture format {code:#x}"))?;

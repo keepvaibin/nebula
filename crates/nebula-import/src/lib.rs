@@ -901,8 +901,8 @@ impl Partition {
     }
 
     /// Writes the content folder the native game runs from: game.pak. `output`
-    /// must not exist; it is removed again when the import fails.
-    pub fn write_content(&mut self, output: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<u64> {
+    /// must not exist; it is removed again when the import fails. Its size, and what the cook has to say of itself.
+    pub fn write_content(&mut self, output: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(u64, cook::Stats)> {
         if output.exists() {
             bail!("{} already exists", output.display());
         }
@@ -914,10 +914,8 @@ impl Partition {
         result
     }
 
-    fn write_content_to(&mut self, output: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<u64> {
-        let pak = output.join("game.pak");
-        let (size, _) = self.write_cooked_pak(&pak, progress)?;
-        Ok(size)
+    fn write_content_to(&mut self, output: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(u64, cook::Stats)> {
+        self.write_cooked_pak(&output.join("game.pak"), progress)
     }
 
     /// Writes the cooked game.pak (cook/mod.rs) at `output`: the files of the partition cooked, after its system

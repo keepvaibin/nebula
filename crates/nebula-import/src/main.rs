@@ -88,8 +88,9 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             }
             cook::rt_measure::set_reports(Some(reports));
             let mut partition = Partition::open(Path::new(input))?;
-            let size = partition.write_content(Path::new(output), &mut |_, _| true)?;
+            let (size, stats) = partition.write_content(Path::new(output), &mut |_, _| true)?;
             cook::rt_measure::set_reports(None);
+            say_left_out(&stats);
             println!("rt-census: game.pak {size} bytes; census in {}", Path::new(census).display());
             Ok(ExitCode::SUCCESS)
         }
@@ -103,13 +104,14 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             let mut partition = Partition::open(Path::new(input))?;
             println!("STEP 2/2 Packing the game files");
             let mut reported = 0u64;
-            let size = partition.write_content(Path::new(output), &mut |done, total| {
+            let (size, stats) = partition.write_content(Path::new(output), &mut |done, total| {
                 if done == 0 || done == total || done - reported >= PROGRESS_STEP {
                     println!("PROGRESS {done} {total}");
                     reported = done;
                 }
                 true
             })?;
+            say_left_out(&stats);
             println!("game.pak: {size} bytes");
             Ok(ExitCode::SUCCESS)
         }
@@ -159,6 +161,14 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         _ => bail!("these are not a command it knows: nebula-import --help lists each"),
+    }
+}
+
+/// Says when a store has no surfaces' section (cook::Stats::surfaces): the enhanced and the traced picture then go without
+/// its skies, its baked light and its records. A disc of another region has none; the American one always does.
+fn say_left_out(stats: &cook::Stats) {
+    if let Some(why) = &stats.surfaces {
+        println!("LEFT OUT the surfaces' section: {why}");
     }
 }
 

@@ -274,24 +274,21 @@ pub struct Picture {
     pub texels: Vec<[u8; 4]>,
     /// Its mean (0 to 1, as stored).
     pub mean: [f64; 4],
-    /// What it holds: its size and texels, whatever file or name it came from.
+    /// What it holds: its size and texels, whatever file or name it came from, and whatever form a device's GPU samples it
+    /// in (texture::surface_hash).
     pub hash: u64,
 }
 
 impl Picture {
     pub fn new(width: usize, height: usize, texels: Vec<[u8; 4]>) -> Picture {
         let mut sum = [0.0f64; 4];
-        let mut bytes = Vec::with_capacity(8 + texels.len() * 4);
-        bytes.extend((width as u32).to_le_bytes());
-        bytes.extend((height as u32).to_le_bytes());
         for t in &texels {
-            bytes.extend(t);
             for (s, &v) in sum.iter_mut().zip(t) {
                 *s += f64::from(v) / 255.0;
             }
         }
         let n = texels.len().max(1) as f64;
-        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::xxh64(&bytes), texels }
+        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::texels_hash(width as u32, height as u32, &texels), texels }
     }
     /// The texel at a coordinate, wrapped as the texture is (0 clamp, 1 repeat, 2 mirror).
     pub fn at(&self, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
@@ -329,7 +326,11 @@ impl Laid<'_> {
         let pictures = ir
             .textures
             .iter()
-            .map(|t| ir.records.get(t.record).and_then(|r| texture::record_level0(r)).map(|(w, h, texels)| Picture::new(w as usize, h as usize, texels)))
+            .map(|t| {
+                let (w, h, texels) = texture::record_level0(ir.records.get(t.record)?)?;
+                let own = Picture::new(w as usize, h as usize, texels);
+                Some(Picture { hash: ir.record_hashes.get(t.record).copied().unwrap_or(own.hash), ..own })
+            })
             .collect();
         let meshes = ir.shapes.iter().map(|s| super::model_write::flatten(&ir.arrays, s, None)).collect::<anyhow::Result<Vec<_>>>()?;
         let joints = debake::rest_joints(ir);

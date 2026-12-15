@@ -4,6 +4,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/render_api.h"
+#include "galaxy/ui/settings_tabs.h"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +32,9 @@ constexpr std::array<std::string_view, static_cast<std::size_t>(SettingsWindow::
 constexpr std::array<std::string_view, static_cast<std::size_t>(SettingsScreen::Count)> kScreens = {
     "none", "mod_offer", "mod_install", "import_result", "mod_crash", "mod_common", "consent", "mod_log", "mod_page",
     "importing", "save_ask", "save_writing"};
-constexpr std::array<std::string_view, 8> kPages = {"display", "graphics", "controls", "audio", "general", "mods", "system", "advanced"};
+constexpr std::array<std::string_view, kSettingsTabCount> kPages = {"display", "graphics", "controls", "audio", "general", "mods", "system", "advanced",
+                                                                    "accessibility"};
+static_assert(kPages[kSettingsTabMods] == "mods" && kPages[kSettingsTabAdvanced] == "advanced" && kPages[kSettingsTabAccessibility] == "accessibility");
 
 bool digit(char c) { return c >= '0' && c <= '9'; }
 

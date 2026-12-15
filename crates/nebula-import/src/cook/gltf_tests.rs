@@ -1151,6 +1151,8 @@ fn a_lit_material_is_drawn_by_the_pbr_template() {
 fn dump_the_pbr_template() {
     use super::super::programs::{finish_text, forms_of, generate, Registers};
     let Ok(dir) = std::env::var("NEBULA_PBR_DUMP") else { return };
+    // The template takes what the cook notes (refuse::reading).
+    let _reading = crate::cook::refuse::reading();
     let dir = std::path::PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut black = lit_document();
