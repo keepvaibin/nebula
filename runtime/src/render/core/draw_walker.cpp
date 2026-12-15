@@ -1436,6 +1436,10 @@ bool RenderCore::item_culled(const NebulaFrameItem& item, const NebulaFramePass&
 // orthographic view, the eye inside its bound) is drawn at every level but the last.
 unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                               const core::GpuMesh* mesh, const WalkView& view) const noexcept {
+    // A solid the game fades: its own share, whatever the detail level.
+    if ((item.flags & NEBULA_ITEM_FADE) != 0u) {
+        return core::game_fade(item.flags);
+    }
     if (!(detail_eased_ > 0.0f)) {
         return kFadeSteps;
     }
@@ -1467,11 +1471,11 @@ unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass
 // The pipeline a fading draw takes: the game's with its stencil a test of the stipple's steps (core::stencil_state). It is
 // registered once and made as any pipeline is (Pipelines::get: null until made).
 gpu::Pipeline* RenderCore::fade_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux,
-                                         bool above) {
-    auto [it, added] = fade_ids_.try_emplace(id << 1u | (above ? 1u : 0u), NEBULA_NONE32);
+                                         bool parked) {
+    auto [it, added] = fade_ids_.try_emplace(id << 1u | (parked ? 1u : 0u), NEBULA_NONE32);
     if (added) {
         NebulaPipelineDesc desc = entry.desc;
-        desc.state = (desc.state & ~core::kStateRendererBits) | (above ? core::kStateFadeAbove : core::kStateFadeBelow);
+        desc.state = (desc.state & ~core::kStateRendererBits) | (parked ? core::kStateFadeParked : core::kStateFadeBelow);
         it->second = registries_.pipeline_register(desc, entry.inputs.data());
     }
     if (it->second >= registries_.pipeline_count()) {
@@ -1480,62 +1484,67 @@ gpu::Pipeline* RenderCore::fade_pipeline(std::uint32_t id, const core::PipelineE
     return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
 }
 
-void RenderCore::ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool both) {
-    const std::uint8_t want = both ? 3u : 1u;
+void RenderCore::ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool parked) {
+    const std::uint8_t want = parked ? 3u : 1u;
     if (id < fade_asked_.size() && (fade_asked_[id] & want) == want) {
         return;
     }
     if (id >= fade_asked_.size()) {
         fade_asked_.resize(std::size_t{id} + 1u, 0u);
     }
-    for (unsigned side = 0; side < (both ? 2u : 1u); ++side) {
-        auto [it, added] = fade_ids_.try_emplace(id << 1u | side, NEBULA_NONE32);
+    for (unsigned form = 0; form < (parked ? 2u : 1u); ++form) {
+        auto [it, added] = fade_ids_.try_emplace(id << 1u | form, NEBULA_NONE32);
         if (added) {
             NebulaPipelineDesc desc = entry.desc;
-            desc.state = (desc.state & ~core::kStateRendererBits) | (side != 0u ? core::kStateFadeAbove : core::kStateFadeBelow);
+            desc.state = (desc.state & ~core::kStateRendererBits) | (form != 0u ? core::kStateFadeParked : core::kStateFadeBelow);
             it->second = registries_.pipeline_register(desc, entry.inputs.data());
         }
     }
-    for (unsigned b = 0; b < 5u; ++b) {
-        std::uint32_t& pattern = pattern_ids_[b];
-        if (pattern == NEBULA_NONE32) {
-            NebulaPipelineDesc desc{};
-            desc.vertex = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_FADE_PATTERN) << 1u;
-            desc.pixel = desc.vertex;
-            desc.state = core::kStatePatternWrite | (b < 4u ? b << core::kStatePatternShift : core::kStateFadeBelow);
-            pattern = registries_.pipeline_register(desc, nullptr);
-        }
+    for (unsigned form = 0; form < kPatternForms; ++form) {
+        (void)pattern_id(form);
     }
     fade_asked_[id] |= want;
 }
 
+// The pattern's own pipelines: 0 to 3 the writes of a step bit each, 4 the erase, 5 the erase beside the parked mark.
+std::uint32_t RenderCore::pattern_id(unsigned form) {
+    std::uint32_t& id = pattern_ids_[form];
+    if (id == NEBULA_NONE32) {
+        NebulaPipelineDesc desc{};
+        desc.vertex = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_FADE_PATTERN) << 1u;
+        desc.pixel = desc.vertex;
+        desc.state = form < 4u    ? core::kStatePatternWrite | form << core::kStatePatternShift
+                     : form == 4u ? core::kStatePatternErase
+                                  : core::kStatePatternEraseParked;
+        id = registries_.pipeline_register(desc, nullptr);
+    }
+    return id;
+}
+
+// The pattern's pipelines in the pass form `aux`, each one not made yet asked of the workers; false until all are made.
+bool RenderCore::pattern_made(std::uint8_t aux, std::array<gpu::Pipeline*, kPatternForms>& made) {
+    bool all = true;
+    for (unsigned form = 0; form < kPatternForms; ++form) {
+        const std::uint32_t id = pattern_id(form);
+        // One registered this list: the next takes it.
+        made[form] = id < registries_.pipeline_count() ? pipelines_.get(id, registries_.pipeline(id), renderer_.scene_variant(), aux) : nullptr;
+        all = all && made[form] != nullptr;
+    }
+    return all;
+}
+
 // The pattern's four writes (one bit of the steps each: the pixels whose step has it) and its erase (the steps set to 0 again,
-// every pixel), each a triangle over the whole target that writes only the stencil's high bits. All five pipelines are made
+// every pixel), each a triangle over the whole target that writes only the stencil's high bits. All its pipelines are made
 // before any is drawn, so steps written are always erased again: outside a pass's fading draws the high bits are 0.
 template <class Draws>
-bool RenderCore::fade_pattern(Draws& encoder, bool erase, std::uint8_t aux) {
-    gpu::Pipeline* made[5]{};
-    for (unsigned b = 0; b < 5u; ++b) {
-        std::uint32_t& id = pattern_ids_[b];
-        const std::uint32_t state = core::kStatePatternWrite | (b < 4u ? b << core::kStatePatternShift : core::kStateFadeBelow);
-        if (id == NEBULA_NONE32) {
-            NebulaPipelineDesc desc{};
-            desc.vertex = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_FADE_PATTERN) << 1u;
-            desc.pixel = desc.vertex;
-            desc.state = state;
-            id = registries_.pipeline_register(desc, nullptr);
-        }
-        if (id >= registries_.pipeline_count()) {
-            return false;  // registered this list: the next takes it
-        }
-        made[b] = pipelines_.get(id, registries_.pipeline(id), renderer_.scene_variant(), aux);
-        if (made[b] == nullptr) {
-            return false;
-        }
+bool RenderCore::fade_pattern(Draws& encoder, bool erase, bool parked, std::uint8_t aux) {
+    std::array<gpu::Pipeline*, kPatternForms> made{};
+    if (!pattern_made(aux, made)) {
+        return false;
     }
     const FrameMap& map = renderer_.frame_map();
     const gpu::ViewportRect whole{0.0f, 0.0f, static_cast<float>(map.width), static_cast<float>(map.height), 0.0f, 1.0f};
-    const unsigned first = erase ? 4u : 0u, last = erase ? 5u : 4u;
+    const unsigned first = erase ? (parked ? 5u : 4u) : 0u, last = erase ? first + 1u : core::pattern_writes(parked);
     for (unsigned b = first; b < last; ++b) {
         if (count_draws_) [[unlikely]] {
             ++draw_counts_.fade_patterns;
@@ -1545,7 +1554,7 @@ bool RenderCore::fade_pattern(Draws& encoder, bool erase, std::uint8_t aux) {
         encoder.set_stencil_reference(erase ? 0u : core::kPatternReference);
         gpu::DrawRoot root;
         // The bit, and the frame's shift of the blue-noise tile (core::fade_shift): every write of a pass the same.
-        root.flags = erase ? 1u << 10u : b << 8u | core::fade_shift(frame_index_) << 12u;
+        root.flags = erase ? 1u << 10u : core::pattern_step_bit(b, parked) << 8u | core::fade_shift(frame_index_) << 12u;
         encoder.set_root(root);
         encoder.set_scissor(gpu::rect(0, 0, static_cast<std::int32_t>(map.width), static_cast<std::int32_t>(map.height)));
         encoder.set_viewport(whole);
@@ -2045,7 +2054,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     const bool one_pass = renderer_.motion_pass_only();
     const bool collect_ao = collect_ao_objects_ && scene_layer;
     bool pattern_live = false;    // G10.15: the stipple's steps stand in the stencil (fade_pattern)
+    bool pattern_parked = false;  // ... as half steps, beside the traced fill's parked mark (kStateFadeParked)
     std::uint8_t pattern_aux = 0u;  // the pass form they were written in, the erase's at the walk's end
+    // The player's draws: his fading forms are asked for at his first whole draw, so they stand before the camera nears him.
+    const bool player_here = scene_picture && rt_zeroes_in(pass);
     // The planner's order of the pass's items (frame_plan.h): the list's, or a sort run's at this picture's camera. The sky
     // picture draws a copy of a scene pass in the target layer (rt_sky_capture): the list's pass is the one it names.
     const auto pass_index = rt_sky_walk_ ? rt_sky_pass_ : static_cast<std::uint32_t>(&pass - list.passes);
@@ -2115,6 +2127,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             // Water or glass whose colour the tracer gave (rt_clear.hlsl) is left out; at the first, that colour is drawn
             // over the scene (the pass is walked with its draws made at once: walk_draw_pass).
             if (scene_picture && !rt_water_vis_walk_ && rt_hides_clear(i)) {
+                if (pattern_live && rt_clear_over_in(pass)) {  // what is held is drawn there, with steps of its own
+                    pattern_live = !fade_pattern(encoder, true, pattern_parked, pattern_aux);
+                }
                 rt_clear_over_at(i);
                 ++i;
                 continue;
@@ -2124,6 +2139,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 rt_count_overlay(i);
             }
             if (scene_picture && !rt_water_vis_walk_ && rt_lays_clear(i)) {
+                if (pattern_live && rt_clear_over_in(pass)) {
+                    pattern_live = !fade_pattern(encoder, true, pattern_parked, pattern_aux);
+                }
                 rt_clear_over_at(i);
             }
             // The tracer's sky picture: the sky's items alone (rt_sky_capture).
@@ -2207,24 +2225,34 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             // G10.15: far scenery at its share of the eased detail level (far_fade): whole, through its pipeline's fading
             // form on the stipple's steps, or left out. A fading form not made yet: drawn whole from half its share, else
             // left out (a recorded pass is not held then: a later picture walks it).
-            const bool far_item = (item.flags & NEBULA_ITEM_FAR) != 0u;
+            const bool far_item = (item.flags & (NEBULA_ITEM_FAR | NEBULA_ITEM_FADE)) != 0u;
             unsigned fade = kFadeSteps;
             bool fade_unmade = false;  // drawn whole or left out because a fading form is not made yet
+            if (player_here && !rt_zero_walk_ && !state_stencil(state) && rt_zeroes_stencil(i)) {
+                ask_fade_forms(item.pipeline, entry, true);
+                std::array<gpu::Pipeline*, kPatternForms> made{};
+                (void)fade_pipeline(item.pipeline, entry, target_variant, aux, rt_stencil_parked_);
+                (void)pattern_made(aux, made);
+            }
             if (far_item) {
                 if (!state_stencil(state)) {
-                    ask_fade_forms(item.pipeline, entry, false);
+                    ask_fade_forms(item.pipeline, entry, rt_stencil_parked_);
                 }
                 fade = far_fade(item, pass, state, mesh, view);
-                if (rt_water_vis_walk_ && fade != 0u) {
-                    fade = kFadeSteps;  // the first interface's depth has no stencil for the stipple: whole where seen
+                if ((rt_water_vis_walk_ || rt_zero_walk_) && fade != 0u) {
+                    // Whole where seen: the first interface's depth has no stencil for the stipple, and the fill's mark goes
+                    // wherever the player stands, or the ground between his pixels would be darkened.
+                    fade = kFadeSteps;
                 }
                 if (fade != 0u && fade != kFadeSteps) {
                     // A draw of the game's stencil has no fading form (its stencil is its own): whole or left out.
+                    const bool parked = rt_stencil_parked_;  // the top step bit holds the fill's mark: eighths under it
                     gpu::Pipeline* const fading =
-                        state_stencil(state) ? nullptr : fade_pipeline(item.pipeline, entry, target_variant, aux);
-                    if (rt_stencil_parked_) {
-                        fade = fade * 2u >= kFadeSteps ? kFadeSteps : 0u;  // the steps' bits hold the fill's mark
-                    } else if (fading == nullptr || (!pattern_live && !fade_pattern(encoder, false, aux))) {
+                        state_stencil(state) ? nullptr : fade_pipeline(item.pipeline, entry, target_variant, aux, parked);
+                    if (pattern_live && pattern_parked != parked) {
+                        pattern_live = !fade_pattern(encoder, true, pattern_parked, aux);
+                    }
+                    if (fading == nullptr || (!pattern_live && !fade_pattern(encoder, false, parked, aux))) {
                         if (!state_stencil(state)) {
                             if (count_draws_) [[unlikely]] {
                                 ++draw_counts_.fade_unmade;
@@ -2237,6 +2265,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                         fade_unmade = true;
                     } else {
                         pattern_live = true;
+                        pattern_parked = parked;
                         pattern_aux = aux;
                         pipeline = fading;
                     }
@@ -2258,7 +2287,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             if (pattern_live && state_stencil(state)) {
                 // The game's counts are the low bits, its saturating steps the whole value's: the steps go first.
-                pattern_live = !fade_pattern(encoder, true, aux);
+                pattern_live = !fade_pattern(encoder, true, pattern_parked, aux);
             }
             // G10.15 (e): a curved mesh's refined triangles, whole at every detail level (detail_governor.h
             // kDetailRefinePixels, detail_keeps_shape): a level that drew its plain facets would draw what the tracer's
@@ -2331,7 +2360,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             renderer_.note_scene_draw(state);
             encoder.set_pipeline(pipeline);
             if (fade != kFadeSteps) {
-                encoder.set_stencil_reference(core::fade_reference(fade));
+                encoder.set_stencil_reference(pattern_parked ? core::parked_fade_reference(fade) : core::fade_reference(fade));
             } else if (fill_parked || rt_zero_walk_) {
                 encoder.set_stencil_reference(core::kParkStencilBit);  // the game's tests read it 0 (kGameStencilMask)
             }
@@ -2494,7 +2523,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         }
     }
     if (pattern_live) {
-        (void)fade_pattern(encoder, true, pattern_aux);
+        (void)fade_pattern(encoder, true, pattern_parked, pattern_aux);
     }
 }
 

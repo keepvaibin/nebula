@@ -26,6 +26,23 @@ int main() {
     expect(LookChoices::blackHoleReadsFrame(LookChoices::cEnhanced), "the enhanced look warps a copy of the frame about a black hole");
     expect(!LookChoices::blackHoleReadsFrame(LookChoices::cTraced), "the traced look bends its rays about the core and asks for no copy");
 
+    // First person's fade (MarioActor::calc1stPersonView): a blended body is no surface of the traced picture, which showed a
+    // black cut-out of him; there he is a solid on a share of the pixels, and its steps are never all or none between.
+    expect(!LookChoices::fadesPlayerSolid(LookChoices::cOriginal) && !LookChoices::fadesPlayerSolid(LookChoices::cEnhanced) &&
+               LookChoices::fadesPlayerSolid(LookChoices::cTraced),
+           "the traced look alone fades the player as a solid");
+    expect(LookChoices::fadeSteps(0) == 0 && LookChoices::fadeSteps(1) == 1 && LookChoices::fadeSteps(128) == 8 && LookChoices::fadeSteps(254) == 15 &&
+               LookChoices::fadeSteps(255) == NEBULA_ITEM_FADE_STEPS,
+           "his opacity in the fade's steps: whole at 255 alone, some of him over 0");
+    bool rises = true;
+    for (u32 a = 1; a < 256; a++) {
+        rises = rises && LookChoices::fadeSteps(static_cast< u8 >(a)) >= LookChoices::fadeSteps(static_cast< u8 >(a - 1));
+    }
+    expect(rises, "the steps rise with his opacity");
+    expect(LookChoices::fadeFlags(NEBULA_ITEM_FADE_STEPS) == 0u && LookChoices::fadeFlags(5) == (NEBULA_ITEM_FADE | 5u << NEBULA_ITEM_FAR_NEAR_SHIFT) &&
+               (LookChoices::fadeFlags(15) & (NEBULA_ITEM_FAR | NEBULA_ITEM_CATEGORY_MASK)) == 0u,
+           "a whole draw carries no fade; a faded one its steps, and neither far nor another category");
+
     // The player behind a surface (Game/Render/SilhouetteRim.hpp, W4d). The original look marks the stencil as the console
     // did (depth GEQUAL, no colour, the stencil counted up) for the fill's half black; the others draw a rim of light
     // strictly behind the depth, added by its share, and mark nothing, so the fill lays no box over his outline.

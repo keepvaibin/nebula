@@ -227,6 +227,10 @@ public:
     // The draw's pipeline state in place of the material's.
     void setState(u32 state);
     u32 getState() const;
+    // A solid drawn on `steps` of NEBULA_ITEM_FADE_STEPS of its pixels (LookChoices::fadeSteps), all of them whole.
+    void setFade(u8 steps) {
+        mFade = steps;
+    }
     // Flat colour in place of the material (NEBULA_SHADER_FLAT_COLOR).
     void setFlatColor(f32 r, f32 g, f32 b, f32 a);
     // A site shader of the mesh's own vertices in place of the material, its two rows of constants (`pColor` first):
@@ -301,4 +305,5 @@ private:
     u32 mFlatShader;    // NEBULA_SHADER_FLAT_COLOR, or setSiteShader's
     s32 mForm;
     bool mFormLit;
+    u8 mFade;
 };

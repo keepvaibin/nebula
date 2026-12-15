@@ -223,6 +223,10 @@ enum {
     NEBULA_ITEM_PATTERN = 1u << 12,    /* ring vertices drawn by a registered index list of quads, strips or fans
                                           (FRAME-MODEL 2.12): `first` its mesh id, `count` indices from its start, counted
                                           from the item's first vertex; with NEBULA_ITEM_RING, never NEBULA_ITEM_INDEXED */
+    NEBULA_ITEM_FADE = 1u << 28,       /* a solid draw the game fades in place of blending it (the player as the camera nears his
+                                          head, traced: Game/Render/LookChoices.hpp): bits NEBULA_ITEM_FAR_NEAR_SHIFT and up
+                                          are its whole share, in steps of 1 / NEBULA_ITEM_FADE_STEPS, whatever the detail
+                                          level. Never with NEBULA_ITEM_FAR */
     NEBULA_ITEM_CATEGORY_SHIFT = 16,   /* bits 16-23: the item's category, NEBULA_CATEGORY_* */
     NEBULA_ITEM_CATEGORY_MASK = 0xFFu << 16,
 };
@@ -445,6 +449,7 @@ typedef enum NebulaPassKind {
    fade never switches it between two pictures (G10.15). */
 #define NEBULA_ITEM_FAR_NEAR_SHIFT 24u
 #define NEBULA_ITEM_FAR_NEAR_STEPS 12u
+#define NEBULA_ITEM_FADE_STEPS 16u
 
 /* draw.native (services/draw.md): what a native call is given, valid only during it (one struct with the mods'). */
 typedef LumaDrawNativeFrame NebulaFrame;

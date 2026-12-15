@@ -2649,6 +2649,12 @@ void test_fade_stencil() {
         every_step = every_step && (steps[p] >> kFadeStencilShift) == fade_step(p % kFadeTile, p / kFadeTile, shift) &&
                      (steps[p] & kGameStencilMask) == 0u;
     }
+    // A solid the game fades itself (the traced player in first person) takes its own steps; every other draw is whole here.
+    bool own_steps = galaxy::render::core::game_fade(0u) == kFadeSteps && galaxy::render::core::game_fade(NEBULA_ITEM_FAR) == kFadeSteps;
+    for (unsigned f = 0u; f < kFadeSteps; ++f) {
+        own_steps = own_steps && galaxy::render::core::game_fade(NEBULA_ITEM_FADE | f << NEBULA_ITEM_FAR_NEAR_SHIFT | NEBULA_ITEM_CATEGORY_MASK) == f;
+    }
+    check(own_steps, "a solid the game fades is drawn at its own steps, whatever the detail level");
     const StencilState below = stencil_state(kStateFadeBelow), above = stencil_state(kStateFadeAbove);
     const auto passes = [](const StencilState& s, unsigned reference, unsigned value) {
         const unsigned r = reference & s.compare_mask, v = value & s.compare_mask;
@@ -2716,7 +2722,38 @@ void test_fade_stencil() {
     check(cleared.first && cleared.second == 0x01u && clear.write_mask == kParkStencilBit,
           "traced fill: the player's visible draws clear the bit alone");
     check((stencil_state(kStateFadeBelow).compare_mask & kParkStencilBit) != 0u,
-          "traced fill: the bit is a step bit (the walker draws no fading form while it is parked)");
+          "traced fill: the bit is a step bit (a draw fades beside it by the parked form alone)");
+    // A draw that fades while the mark is parked (the traced player, drawn after the game's fill): the steps by halves in
+    // the three bits under it, so it fades in eighths, and the mark and the game's bits are as they were at every point.
+    const StencilState beside = stencil_state(kStateFadeParked), erase_beside = stencil_state(kStatePatternEraseParked);
+    bool kept = true, alike = true, eighths = true, spread = true;
+    unsigned last = 0u;
+    for (unsigned f = 1u; f < kFadeSteps; ++f) {
+        unsigned count = 0u;
+        for (unsigned p = 0; p < kPixels; ++p) {
+            bool seen[2]{};
+            for (const unsigned mark : {0u, kParkStencilBit}) {
+                unsigned value = mark | 0x05u;
+                for (unsigned b = 0; b < pattern_writes(true); ++b) {
+                    const unsigned mask = stencil_state(kStatePatternWrite | b << kStatePatternShift).write_mask;
+                    if (((fade_step(p % kFadeTile, p / kFadeTile, shift) >> pattern_step_bit(b, true)) & 1u) != 0u) {
+                        value = (value & ~mask) | (kPatternReference & mask);
+                    }
+                }
+                kept = kept && (value & (kParkStencilBit | kGameStencilMask)) == (mark | 0x05u);
+                seen[mark != 0u ? 1u : 0u] = passes(beside, parked_fade_reference(f), value);
+                kept = kept && (value & ~static_cast<unsigned>(erase_beside.write_mask)) == (mark | 0x05u);
+            }
+            alike = alike && seen[0] == seen[1];
+            count += seen[0] ? 1u : 0u;
+        }
+        eighths = eighths && count != 0u && count < kPixels && count % (kPixels / 8u) == 0u;
+        spread = spread && count >= last && (f % 2u != 0u || count == f * kPixels / kFadeSteps);
+        last = count;
+    }
+    check(kept && beside.write_mask == 0u, "fade beside the fill's mark: its writes and its erase leave the mark and the game's bits");
+    check(alike, "fade beside the fill's mark: the same pixels where the mark stands and where it does not");
+    check(eighths && spread, "fade beside the fill's mark: an eighth more each two steps, never none, never whole");
 }
 
 }  // namespace

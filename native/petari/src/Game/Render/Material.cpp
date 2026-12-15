@@ -1,6 +1,7 @@
 #include "Game/Render/Material.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Render/LookChoices.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/GameTexture.hpp"
@@ -341,6 +342,7 @@ void MaterialDraw::clear() {
     mFlat = false;
     mFlatShader = NEBULA_SHADER_FLAT_COLOR;
     mForm = -1;
+    mFade = NEBULA_ITEM_FADE_STEPS;
     mOverride[0] = mOverride[1] = mOverride[2] = mOverride[3] = 0.0f;
 }
 
@@ -918,7 +920,8 @@ void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0) | farFlags(pModel);
+    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0) |
+                  (mFade < NEBULA_ITEM_FADE_STEPS ? LookChoices::fadeFlags(mFade) : farFlags(pModel));
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }
