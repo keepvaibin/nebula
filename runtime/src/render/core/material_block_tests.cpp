@@ -528,8 +528,30 @@ void made_levels_follow_the_look() {
 #endif
 }
 
+// The console's negative level bias (its sharpening for 480 lines) is the Original look's alone: Enhanced and Ray Traced
+// take none below 0, so no map is read finer than the pixel's footprint and shimmers as the camera moves. Every sampler
+// the walker builds, and the tracer's own reads (rt_glue.cpp rt_map_bias), take the game's bias through game_lod_bias.
+void the_consoles_sharpening_is_the_originals_alone() {
+    check(game_lod_bias(-1.5f, false) == -1.5f && game_lod_bias(0.75f, false) == 0.75f, "Original keeps the game's bias");
+    check(game_lod_bias(-1.5f, true) == 0.0f && game_lod_bias(-0.01f, true) == 0.0f, "Enhanced and Ray Traced take none below 0");
+    check(game_lod_bias(0.75f, true) == 0.75f && game_lod_bias(0.0f, true) == 0.0f, "a bias of 0 or more is the game's in every look");
+#ifdef GALAXY_DRAW_WALKER_CPP
+    std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    check(!text.empty(), "draw_walker.cpp is read");
+    std::size_t biased = 0, at = 0;
+    while ((at = text.find("mode.lod_bias = game_lod_bias(t.lod_bias, native_look);", at)) != std::string::npos) {
+        ++biased;
+        ++at;
+    }
+    check(biased == 3u && text.find("mode.lod_bias = t.lod_bias;") == std::string::npos,
+          "the walker's three sampler builders take the game's bias through game_lod_bias, none as it is");
+#endif
+}
+
 int main() {
     made_levels_follow_the_look();
+    the_consoles_sharpening_is_the_originals_alone();
     block_equals_fill_and_edits();
     mix_equals_todays();
     versions_and_forgetting();

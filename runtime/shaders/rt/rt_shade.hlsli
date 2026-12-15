@@ -703,11 +703,21 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     }
     return p;
 }
-// A ray's hit: `steps` the cone's footprint on the mesh's coordinate, one read a map.
-RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
+// A ray's hit: `steps` the cone's footprint on the mesh's coordinate, up to `taps` reads a map along its longer axis.
+RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps, uint taps) {
     const float4 own_steps = steps;
     const float2 uv = rt_moved(at, face.uv, steps);
-    return rt_paint_at(at, m, face, uv, steps, own_steps, 1u);
+    return rt_paint_at(at, m, face, uv, steps, own_steps, taps);
+}
+// A secondary hit's reads a map: a narrow cone (a mirror's, a polished face's: at most kRtSharpCone pixels' angles) up
+// to kRtSharpTaps along the footprint's longer axis, so a grazing hit seen in a mirror (the floor across a lake, a path
+// in a window) is read at its shorter axis's level and stays sharp without its texels crawling, as the eye's own hits
+// are (rt_surface.hlsl kSurfaceTaps); a wide cone's footprint is coarse in both axes, one read. A footprint within a
+// texel is one read whatever the taps (rt_map).
+static const float kRtSharpCone = 16.0f;
+static const uint kRtSharpTaps = 4u;
+uint rt_hit_taps(float cone) {
+    return cone <= kRtSharpCone * abs(g_ray.x) ? kRtSharpTaps : 1u;
 }
 
 // ---- What a hit knows.
@@ -799,7 +809,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.emission = m.s.emission * pbr_srgb_decode(saturate(m.light.gain + m.light.base));
     if (w0.z < kMeshNone) {
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, m.grey, h);
-        const RtPaint p = rt_paint(at, m, f, rt_footprint(f, direction, rt_cone_width(origin, far_, cone)));
+        const RtPaint p = rt_paint(at, m, f, rt_footprint(f, direction, rt_cone_width(origin, far_, cone)), rt_hit_taps(cone));
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
         h.base = rt_enc(p.colour);

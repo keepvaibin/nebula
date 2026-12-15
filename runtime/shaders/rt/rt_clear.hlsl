@@ -106,6 +106,12 @@ uint clear_mode(uint at, bool water, bool foam, float ior) {
 }
 // How far over a face a mirror ray turned under it is lifted (the sine of its angle to the face).
 static const float kMirrorLift = 0.02f;
+// The mirror ray's cone (Akenine-Moller et al. 2021, "Improved Shader and Texture Level of Detail Using Ray Cones"): the
+// pixel's own spread, twice the turn of the surface's normal to its neighbours (a mirrored direction turns twice as far
+// as the normal), at most kMirrorConeTurns pixels' angles, and half the surface's filtered roughness (rt_reflect.hlsl).
+// With the pixel's spread alone a wave's mirror read the sky's and the shore's maps at their finest level where the
+// waves turn it by many pixels' worth: the far sea's reflections sparkled and crawled as the waves moved.
+static const float kMirrorConeTurns = 8.0f;
 // Ice: the least share of its frost body (light scattered by the ice's own crystals and bubbles) over the view
 // through, where its record gives less. Clear, with none, Freezeflame's ice read a sheet of window glass.
 static const float kIceFrost = 0.06f;
@@ -184,6 +190,27 @@ float waterline_seen(int2 pixel, float surface_z) {
         }
     }
     return fall > 1e-4f ? depth / fall : 1.0e4f;
+}
+
+// The turn of the waves' shading normal from the pixel to its neighbours of the same item: the larger of the two axes'
+// smaller turns (rt_transmit.hlsl normals_turn), the cone's curvature term.
+float mirror_normals_turn(int2 px, uint item, float3 smooth_) {
+    uint w_, h_;
+    g_out.GetDimensions(w_, h_);
+    const int2 last = int2(w_ - 1u, h_ - 1u);
+    float turn = 0.0f;
+    [unroll] for (uint axis = 0u; axis < 2u; ++axis) {
+        const int2 step_ = axis == 0u ? int2(1, 0) : int2(0, 1);
+        float least = 2.0f;
+        [unroll] for (int side = -1; side <= 1; side += 2) {
+            const int2 q = clamp(px + step_ * side, int2(0, 0), last);
+            if (any(q != px) && g_item_map.Load(int3(q, 0)).x == item) {
+                least = min(least, length(rt_unoct(g_normals.Load(int3(q, 0)).rg) - smooth_));
+            }
+        }
+        turn = max(turn, least < 2.0f ? least : 0.0f);
+    }
+    return turn;
 }
 
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
@@ -293,9 +320,11 @@ void clear_pixel(uint3 id, bool lone) {
     paths.refract_estimate = luminance(t);
     const PathDecision cut = decide_paths(paths);
     const bool mirror_traced = !(water || foam) || cut.trace_reflection || !cut.trace_refraction;
+    const float mirror_cone = abs(g_ray.x) + min(2.0f * mirror_normals_turn(int2(id.xy), item, s.smooth_), kMirrorConeTurns * abs(g_ray.x)) +
+                              0.5f * g_material.Load(here).r;
     RtLook l = (RtLook)0;
     if (mirror_traced) {
-        l = rt_look(mirror_from, dir, kMirrorReach, abs(g_ray.x), kClearFaces, true);
+        l = rt_look(mirror_from, dir, kMirrorReach, mirror_cone, kClearFaces, true);
     }
     g_look_under = false;
     g_look_shells = false;
@@ -310,7 +339,7 @@ void clear_pixel(uint3 id, bool lone) {
     if (mirror_traced && !under_look) {
         // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
-        r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, abs(g_ray.x), r);
+        r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;

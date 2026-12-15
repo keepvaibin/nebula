@@ -1071,7 +1071,8 @@ constexpr std::uint32_t kRtMapIndex = (1u << 20u) - 1u;
 // offsets one, and the fall's streaks ran straight and fine where the game's are scattered into broad blotches.
 constexpr float kRtFirstLevelBias = -15.0f;
 // The level bias the raster's sampler adds to map `texture` of the draw's table (make_sampler_key): the material's own
-// LOD bias, and for levels drawn by hand `lines` (the frame's lines over the game's); kRtFirstLevelBias where it reads
+// LOD bias, none below 0 (material_block.h game_lod_bias: the console's sharpening for its 480 lines shimmers at a modern
+// resolution), and for levels drawn by hand `lines` (the frame's lines over the game's); kRtFirstLevelBias where it reads
 // its first level only; 0 where the table does not list it (rt_frame.hlsli rt_map_bias, item word 27).
 float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines) {
     if (texture == kRtNoMap) {
@@ -1085,7 +1086,7 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
         if (table.list[n].mip_filter == 0u || (std::isfinite(table.list[n].max_lod) && table.list[n].max_lod <= 0.0f)) {
             return kRtFirstLevelBias;
         }
-        float bias = std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f;
+        float bias = game_lod_bias(std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f, true);
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
             bias += std::isfinite(lines) ? lines : 0.0f;
         }

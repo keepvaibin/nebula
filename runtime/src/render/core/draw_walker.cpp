@@ -1182,7 +1182,7 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             mode.mag_linear = t.mag_linear != 0u;
             mode.mip = t.mip_filter;
             mode.anisotropy = t.anisotropy;
-            mode.lod_bias = t.lod_bias;
+            mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
             // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
@@ -1261,7 +1261,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
             mode.mag_linear = t.mag_linear != 0u;
             mode.mip = t.mip_filter;
             mode.anisotropy = t.anisotropy;
-            mode.lod_bias = t.lod_bias;
+            mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
             if (keeps_first_level(handle.generated_mips, native_look)) {
@@ -1316,7 +1316,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 mode.mag_linear = t.mag_linear != 0u;
                 mode.mip = t.mip_filter;
                 mode.anisotropy = t.anisotropy;
-                mode.lod_bias = t.lod_bias;
+                mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
                 mode.min_lod = t.min_lod;
                 mode.max_lod = t.max_lod;
                 const TextureHandle& handle = handles[i];
