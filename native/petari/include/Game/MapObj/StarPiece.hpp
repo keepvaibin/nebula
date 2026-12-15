@@ -132,6 +132,8 @@ public:
     u32 mPhase;
     s32 mSparklePeriod;
     s32 mSparkleStart;
+    // E2E P1-10: degrees a step this piece spins (StarPiecePhase::spinSpeed).
+    f32 mSpinSpeed;
     u32 mPhasePlacement;
     u32 mPhaseIndex;
     bool mPhaseKeySet;

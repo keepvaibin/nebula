@@ -758,6 +758,24 @@ bool the_emitters_are_finished_binned_and_linked() {
     ok &= expect(std::fabs(luma(low_sun) - 1.0f) < 1e-4f && low_sun[0] > 1.05f && low_sun[0] < 1.1f && low_sun[2] > 0.78f &&
                      low_sun[2] < 0.85f, "a low sun is warmer at the same brightness");
     {
+        // A stage lit by a wide body where the game names no key: Battlerock's planet (201 127 27.4 lux) amber at a
+        // luminance of 1, its blue held to a quarter of its red; a grey body grey; a light of nothing or no number white.
+        float amber[3]{}, grey[3]{}, nothing[3]{}, no_number[3]{};
+        rt_body_tint(201.0f, 127.0f, 27.4f, amber);
+        rt_body_tint(50.0f, 50.0f, 50.0f, grey);
+        rt_body_tint(0.0f, 0.0f, 0.0f, nothing);
+        rt_body_tint(NAN, 1.0f, 1.0f, no_number);
+        ok &= expect(std::fabs(luma(amber) - 1.0f) < 1e-4f && amber[0] > 1.3f && amber[2] < 0.4f &&
+                         amber[0] / amber[2] <= 4.0f + 1e-3f && amber[0] / amber[2] > 3.9f,
+                     "a planet's amber, its saturation held to four to one");
+        ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-5f && std::fabs(grey[2] - 1.0f) < 1e-5f, "a grey body lights white");
+        ok &= expect(nothing[0] == 1.0f && nothing[2] == 1.0f && no_number[0] == 1.0f && no_number[1] == 1.0f, "nothing or no number: white");
+        float pure[3]{};
+        rt_body_tint(0.0f, 0.0f, 400.0f, pure);
+        ok &= expect(std::fabs(luma(pure) - 1.0f) < 1e-4f && pure[2] / std::max(pure[0], 1e-6f) <= 4.0f + 1e-3f,
+                     "a pure blue body taken back to four to one");
+    }
+    {
         // Dusty Dune's painted sun 18.7 degrees up, Buoy Base's 2 degrees, over a ground whose up is y.
         const float up[3] = {0.0f, 1.0f, 0.0f};
         const float s187 = std::sin(18.7f / 57.29578f), c187 = std::cos(18.7f / 57.29578f);
@@ -2007,10 +2025,14 @@ bool the_signals_go_raw_only_with_the_guides() {
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     walk.want(1u, triangle_mesh(0x10000u));
     walk.want(2u, triangle_mesh(0x20000u));
-    const auto flags = [&](bool guides) -> std::uint32_t {
+    const auto flags = [&](bool guides, bool sun = true, bool both_ways = false) -> std::uint32_t {
         ++world.frame_index;
         RtFrameInput in = world.input();
         in.guides = guides;
+        in.sun_both_ways = both_ways;
+        if (!sun) {
+            in.sun[0] = in.sun[1] = in.sun[2] = 0.0f;
+        }
         const RtAllocate inner = in.allocate;
         RtFrameConstants* constants = nullptr;
         in.allocate = [&](std::size_t bytes, std::size_t alignment) {
@@ -2027,6 +2049,10 @@ bool the_signals_go_raw_only_with_the_guides() {
     ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: the built-in filters run");
     ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: the signals go raw");
     ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: filtered again");
+    // The sun both ways (rt_frame.hlsli rt_sun_about): the frame says so only of a sun it traces.
+    ok &= expect((flags(false) & kRtSunBothWays) == 0u, "one sun: one way");
+    ok &= expect((flags(false, true, true) & (kRtSunBothWays | kRtSunTraced)) == (kRtSunBothWays | kRtSunTraced), "two across from each other: both");
+    ok &= expect((flags(false, false, true) & kRtSunBothWays) == 0u, "none traced: neither");
     walk.stop();
     return ok;
 }

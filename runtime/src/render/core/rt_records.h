@@ -28,14 +28,15 @@ public:
     // A material's record and its maps by the material's own map numbers; `images`: what each of those shows
     // (NebulaTexture.image_id, 0 none). No record: the pak has none for it, or its colour's map is not one of them.
     [[nodiscard]] RtRecordUse use_of(std::uint64_t model, std::uint32_t material, std::span<const std::uint64_t> images) const noexcept;
-    // The stage's sun by rt_stage_hash, in the stage's world; one with no body (pbr::kNoSun) is a stage with no disc.
-    // Nothing: the pak does not know the stage.
-    [[nodiscard]] std::optional<pbr::StageLight::Sun> sun(std::uint32_t stage) const noexcept;
+    // The stage's key light by rt_stage_hash, in the stage's world (StageLight::key): its sun, else its brightest wide
+    // body (Battlerock's planet, Melty Molten's sun of lava); one with no body (pbr::kNoSun) is a room, lit through its
+    // portals alone. Nothing: the pak does not know the stage.
+    [[nodiscard]] std::optional<pbr::StageLight::Sun> key(std::uint32_t stage) const noexcept;
 
 private:
     std::vector<pbr::SurfaceRecord> bytes_;  // the section, on sixteen bytes
     std::optional<pbr::PbrPak> pak_;
-    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> suns_;
+    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> keys_;
 };
 
 // The pak's (rt/rt_stage.h set_rt_surfaces): written once before the renderer starts, read only after.

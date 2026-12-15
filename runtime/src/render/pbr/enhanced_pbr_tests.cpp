@@ -174,6 +174,52 @@ std::vector<float3> suns_of(const EnhancedView& v, const PbrFrame& f, const Post
     return out;
 }
 
+// The light a stage is lit by from outside: its sun; with none, its brightest wide body (Battlerock's planet, Melty
+// Molten's upper sun of lava over its lower); a room none. The disc stays the sun's alone.
+void the_key_light() {
+    Stage stage;
+    expect(key_of(stage.record) == 0u && stage.light->key().body == 0u && stage.light->key().kind == CelestialKind::Sun,
+           "a stage with a sun is lit by it");
+    Celestial molten = stage.record;
+    molten.body[0] = {normalize(float3(0.0021f, 0.9999f, -0.0109f)), 1.265f, {262.0f, 82.6f, 162.0f}, CelestialKind::LavaSun, 0u, {}};
+    molten.body[1] = {normalize(float3(-0.0164f, -0.9998f, 0.0099f)), 1.553f, {303.0f, 47.7f, 1.13f}, CelestialKind::LavaSun, 1u, {}};
+    StageSky none = stage.sky;
+    none.sun = kNoSun;
+    std::string why;
+    const std::optional<StageLight> lit = StageLight::resolve(molten, none, why);
+    expect(lit.has_value(), "a stage of two suns of lava: " + why);
+    if (lit) {
+        const StageLight::Sun& key = lit->key();
+        expect(key.body == 0u && key.kind == CelestialKind::LavaSun, "the brighter of the two, overhead");
+        expect(key.toward.y > 0.99f && key.angular_radius == 1.265f && key.illuminance.x == 262.0f, "with its way, its size and its light");
+        expect(lit->sun().body == kNoSun && lit->sun().illuminance.x == 0.0f, "and no disc");
+        expect(key.both_ways && opposite_of(molten, 0u) == 1u, "the other stands across from it: each surface by the one it faces");
+    }
+    Celestial beside = molten;
+    beside.body[1].toward = normalize(float3(0.3f, -0.95f, 0.0f));
+    expect(opposite_of(beside, 0u) == kNoSun, "planted: a second one 17 degrees off the line is not across from it");
+    beside = molten;
+    beside.body[1].illuminance = {0.0f, 0.0f, 0.0f};
+    expect(opposite_of(beside, 0u) == kNoSun, "planted: nor is one with no light");
+    expect(!stage.light->key().both_ways, "a sun has no other");
+    std::swap(molten.body[0].illuminance, molten.body[1].illuminance);
+    expect(key_of(molten) == 1u, "planted: the lower one brighter, it is the one");
+    Celestial planet = molten;
+    planet.body_count = 1;
+    planet.body[0] = {normalize(float3(0.4926f, 0.7256f, 0.4805f)), 1.016f, {201.0f, 127.0f, 27.4f}, CelestialKind::PlanetShine, 0u, {}};
+    expect(key_of(planet) == 0u, "Battlerock: its planet");
+    planet.body[0].illuminance = {NAN, NAN, NAN};
+    expect(key_of(planet) == kNoSun, "planted: a light that is no number lights nothing");
+    Celestial room = stage.record;
+    room.body_count = 0;
+    room.flags = kCelestialInterior;
+    expect(key_of(room) == kNoSun, "a room has none");
+    Celestial moon = stage.record;
+    moon.body[0].kind = CelestialKind::Moon;
+    moon.body[0].illuminance = {0.5f, 0.5f, 0.6f};
+    expect(key_of(moon) == 0u, "a moon is a sun, however dim beside a planet");
+}
+
 void the_suns_shadow() {
     float dark = 1.0f, open = 0.0f;
     const float still = shimmer({}, dark, open);
@@ -1019,6 +1065,7 @@ int main(int argc, char** argv) {
     const std::string folder = argc > 1 ? argv[1] : ".";
     the_exact_hit();
     the_baked_light(folder);
+    the_key_light();
     the_suns_shadow();
     the_lamps_maps();
     the_occlusion();

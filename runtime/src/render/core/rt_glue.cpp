@@ -81,6 +81,20 @@ void rt_want_micromap(core::RtWalk& rt, std::uint64_t key, std::uint32_t id, boo
     rt.want_micromap(key, choice);
 }
 
+// Whether mesh `id`'s cooked cutout states (GpuMesh::cutout_states) stand for its maps as drawn: always with no pack on,
+// never while the packs' index is being built, else unless a pack replaces a map of its model (rt_want_micromap's rule:
+// the states were made from the model's own maps, and a replaced map's alpha cuts elsewhere).
+bool rt_states_stand(std::uint32_t id, const TextureStore& textures, std::uint64_t pack_key) {
+    if (pack_key == 0u) {
+        return true;
+    }
+    rt::CookedMicromapSource source;
+    if (pack_key == TextureStore::kPackPending || !rt::cooked_micromaps().find(id, source) || source.maps == nullptr) {
+        return false;
+    }
+    return std::none_of(source.maps->begin(), source.maps->end(), [&textures](std::uint64_t map) { return textures.texture_pack_replaces(map); });
+}
+
 // A developer's view of the composite (core::RtFrameInput::view): --diagnostics rt-view-* (launch_args.h).
 std::uint32_t rt_view() {
     return static_cast<std::uint32_t>((::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseView) >> ::galaxy::kRtDiagnoseViewShift);
@@ -1064,16 +1078,20 @@ std::string rt_environment_missing_why(core::Registries& registries, const Nebul
 // channel with its type in bits 24-31, three spare.
 constexpr std::uint32_t kRtFogWords = 8u;
 constexpr std::uint32_t kRtMapIndex = (1u << 20u) - 1u;
-// The bias of a map whose sampler reads its first level only (its level filter 0, or its levels' most 0: the raster's
-// sampler takes no other, texture_pack_tests "a sampler reading the first level only"): any footprint's level less
-// 15, which the tracer's reads floor at the first (rt_common.hlsli kRtFirstLevelBias). Reverse's and Honeyhive's falls
-// read their warp map and their Fall map so: at the footprint's level the warp map's noise was filtered flat, its
-// offsets one, and the fall's streaks ran straight and fine where the game's are scattered into broad blotches.
+// The bias of a warped draw's map whose sampler reads its first level only (its level filter 0, or its levels' most
+// 0): any footprint's level less 15, which the tracer's reads floor at the first (rt_common.hlsli rt_map_bias).
+// Reverse's and Honeyhive's falls read their warp map and their Fall map so: at the footprint's level the warp map's
+// noise was filtered flat, its offsets one, and the fall's streaks ran straight and fine where the game's are scattered
+// into broad blotches. A warped coordinate has no footprint of the mesh's to read a level by.
 constexpr float kRtFirstLevelBias = -15.0f;
-// The level bias the raster's sampler adds to map `texture` of the draw's table (make_sampler_key): the material's own
-// LOD bias, and for levels drawn by hand `lines` (the frame's lines over the game's); kRtFirstLevelBias where it reads
-// its first level only; 0 where the table does not list it (rt_frame.hlsli rt_map_bias, item word 27).
-float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines) {
+// The level bias the tracer reads map `texture` of the draw's table at, on the footprint of its ray cone over the
+// cook's levels (texture.rs add_generated_levels: an image of one level has its lower ones made in linear light, a
+// Kaiser filter): the material's own LOD bias and for levels drawn by hand `lines` (the frame's lines over the game's)
+// as the raster's sampler adds them (make_sampler_key), never under 0. A Wii bias under 0 picks a finer level than the
+// footprint holds, and a sampler that reads the first level only kept every distance at the first: both alias as the
+// camera moves (Good Egg's rock and grass shimmered, E2E P1-7). kRtFirstLevelBias for a `warped` draw's map that reads
+// its first level only; 0 where the table does not list it (rt_common.hlsli rt_map_bias, item word 27).
+float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines, bool warped) {
     if (texture == kRtNoMap) {
         return 0.0f;
     }
@@ -1082,14 +1100,15 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
         if (table.list_pairs[std::size_t{n} * 2u] != texture) {
             continue;
         }
-        if (table.list[n].mip_filter == 0u || (std::isfinite(table.list[n].max_lod) && table.list[n].max_lod <= 0.0f)) {
-            return kRtFirstLevelBias;
+        const bool first_only = table.list[n].mip_filter == 0u || (std::isfinite(table.list[n].max_lod) && table.list[n].max_lod <= 0.0f);
+        if (first_only) {
+            return warped ? kRtFirstLevelBias : 0.0f;
         }
         float bias = std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f;
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
             bias += std::isfinite(lines) ? lines : 0.0f;
         }
-        return std::clamp(bias, -15.0f, 15.0f);
+        return std::clamp(bias, 0.0f, 15.0f);
     }
     return 0.0f;
 }
@@ -2064,6 +2083,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u,
                          counts ? counted[52] : 0u, counts ? counted[62] : 0u);
+            // E2E P1-4: what the cook's cutout states answered (counter 63) and what still read the alpha map (21).
+            std::fprintf(stderr, "[rt] frame %llu: cutouts: %u of %u items carry the cook's states; hits answered by the states %u, by the map %u\n",
+                         static_cast<unsigned long long>(frame_index_), rt_->frame_cutout_states, rt_->frame_cutouts,
+                         counts ? counted[63] : 0u, counts ? counted[21] : 0u);
         }
         // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed): this frame's
         // guides where the graph made them; none, and it evaluates as DLSS alone.
@@ -3529,6 +3552,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_set_ambient.assign(list.light_set_count, NEBULA_NONE32);
     rt_->frame_set_ambients.clear();
     rt_->frame_own_named = 0u;
+    rt_->frame_cutout_states = 0u;
     rt_->frame_far_glow = false;
     // Matter Splatter's clip areas (ClipArea, ClipAreaDrop: the paint that shows the hidden platforms): the game draws
     // each volume as its unit model (a sphere 100 units across, a box) under its world matrix into the stencil, and
@@ -4662,8 +4686,20 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[1] |= clipped ? kRtItemClipped : 0u;
             words[8] = cut.map;  // its colour and alpha; kRtNoMap: no map read
             {
-                const float map_bias = rt_map_bias(registries_, item, cut.map, walk_.mip_lines);
+                const float map_bias = rt_map_bias(registries_, item, cut.map, walk_.mip_lines, look.warp_coord != 0u);
                 std::memcpy(&words[27], &map_bias, sizeof(float));
+            }
+            // Its cutout states (word 28, their first byte from 1; 0 none): the cook's micromap of the form drawn, read by a
+            // ray before the alpha map (rt_common.hlsli cutout_there; E2E P1-4: Metal's structures take no micromap, so
+            // every hit on a leaf read its map). None for a draw that shows another model's material: the states are of
+            // the mesh's own.
+            {
+                const gpu::Address states = curved ? mesh.refined_cutout_states : mesh.cutout_states;
+                words[28] = cut.cutout && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
+                                    rt_states_stand(item.mesh, texture_store_, rt_->micromap_pack_key)
+                                ? offset(states) + 1u
+                                : 0u;
+                rt_->frame_cutout_states += words[28] != 0u ? 1u : 0u;
             }
             std::memcpy(&words[9], &cut.from, sizeof(float));
             // The matrix stream's first byte from 1 (a skinned draw's own matrix per vertex); 0: the one row places
@@ -5176,7 +5212,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     // Each map's sampler as the raster takes it: the bias it adds, its levels' least and most, its
                     // level filter (0 the first level only, 1 the nearest, 2 between) and its minifying filter.
                     for (std::uint32_t n = 0; n < table.count && n < table.list.size() && std::size_t{n} * 2u + 1u < table.list_pairs.size(); ++n) {
-                        const float b = rt_map_bias(registries_, item, table.list_pairs[std::size_t{n} * 2u], walk_.mip_lines);
+                        const float b = rt_map_bias(registries_, item, table.list_pairs[std::size_t{n} * 2u], walk_.mip_lines, look.warp_coord != 0u);
                         const NebulaFrameTexture& t = table.list[n];
                         char one[96];
                         std::snprintf(one, sizeof(one), " %u:%+.2f lod %.2f..%.2f mip %u min %u", n, static_cast<double>(b),
@@ -5744,10 +5780,14 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         painted = true;
         source = "the sun its sky shows";
     }
-    // The stage's own sun (the pak's record of it, rt_records.h): one way in the stage's world, fixed for as long as the
-    // stage is played, the one its sky shows; none where its sky shows no disc. The choice above is for a stage the pak
-    // has no record of (a mod's).
-    const std::optional<pbr::StageLight::Sun> placed = core::rt_surfaces().sun(stage_hash);
+    // The stage's own key light (the pak's record of it, rt_records.h): one way in the stage's world, fixed for as long as
+    // the stage is played. Its sun, the one its sky shows; where its sky shows no disc, the brightest body that fills a
+    // part of it (pbr::key_of), wide and soft: Battlerock's lit planet, Melty Molten's sun of lava overhead, both once
+    // left with no traced light at all (E2E P0-6). None in a room alone. The choice above is for a stage the pak has no
+    // record of (a mod's).
+    const std::optional<pbr::StageLight::Sun> placed = core::rt_surfaces().key(stage_hash);
+    in.sun_both_ways = placed && placed->both_ways;
+    const bool placed_wide = placed && placed->body != pbr::kNoSun && !pbr::is_sun(placed->kind);
     if (placed) {
         const pbr::float3 turn[3] = {{view_now[0], view_now[1], view_now[2]}, {view_now[4], view_now[5], view_now[6]}, {view_now[8], view_now[9], view_now[10]}};
         const pbr::float3 way = pbr::StageLight::to_eye(turn, placed->toward);
@@ -5755,7 +5795,9 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         toward[1] = way.y;
         toward[2] = way.z;
         found = placed->body != pbr::kNoSun;
-        source = "the stage's own sun";
+        source = placed->both_ways ? "the stage's two bodies across from each other (each surface's own side's)"
+                 : placed_wide      ? "the stage's brightest body (it has no sun)"
+                                    : "the stage's own sun";
     }
     const float length = found ? vector_length(toward) : 0.0f;
     float sun_level = 1.0f;  // core::rt_seen_sun_level, on the sun's light below
@@ -5819,8 +5861,14 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         }
         stage_named = key_sum > 0.02f;
     }
+    // Where the game names no key, a wide body lights in its own colour (its record's light, at the even share's
+    // luminance): Battlerock's planet amber, a galaxy's core as its sky paints it. A sun keeps the even white.
+    float body_tint[3] = {1.0f, 1.0f, 1.0f};
+    if (placed_wide && !stage_named) {
+        core::rt_body_tint(placed->illuminance.x, placed->illuminance.y, placed->illuminance.z, body_tint);
+    }
     for (int c = 0; c < 3; ++c) {
-        in.sun_light[c] = (stage_named ? rt_key_share(ambient_light[c], key_light[c]) : kRtSunShare) * stage.sun_gain * sun_level;
+        in.sun_light[c] = (stage_named ? rt_key_share(ambient_light[c], key_light[c]) : kRtSunShare * body_tint[c]) * stage.sun_gain * sun_level;
         in.sky_light[c] = (stage_named ? ambient_light[c] : 1.0f - kRtSunShare) * stage.ambient_gain;
         in.sun_curve[0][c] = stage_named ? std::min(ambient_light[c], 1.0f) : 0.0f;
         in.sun_curve[1][c] = stage_named ? key_light[c] : 0.0f;

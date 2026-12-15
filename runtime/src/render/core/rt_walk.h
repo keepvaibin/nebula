@@ -475,8 +475,9 @@ bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index,
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
-inline constexpr std::size_t kRtItemWords = 28u;
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29-31 spare: a
+// row of whole 16-byte steps).
+inline constexpr std::size_t kRtItemWords = 32u;
 
 // Fur (FurCtrl::drawFur): a fur's shells are drawn as its model's object (the item's slot), each layer a part past the
 // model's own meshes' numbers, kRtFurPartFirst + shape x kRtFurPartStep + layer; the model's own draw of that shape is
@@ -559,7 +560,8 @@ static_assert(sizeof(RtPassConstants) == 64u);
 // filters copy them through (rt_sun_time.hlsl, rt_sun_blur.hlsl, rt_lights_space.hlsl, rt_lights_time.hlsl,
 // rt_near_time.hlsl, rt_reflect.hlsl, rt_reflect_space.hlsl, rt_reflect_time.hlsl), so nothing is filtered twice.
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u,
-                                 kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u;
+                                 kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u,
+                                 kRtSunBothWays = 1u << 23u;  // 22: rt_tone.hlsli kRtSceneLinear
 // How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
@@ -812,6 +814,7 @@ struct RtFrameInput {
     float ray[4]{}, depth_terms[4]{}, viewport[4]{};
     float ray_before[4]{};
     float sun[4]{};                        // xyz 0: no sun traced
+    bool sun_both_ways = false;            // its like stands across from it (rt_frame.hlsli rt_sun_about)
     float sun_light[4]{}, sky_light[4]{};  // light units: the sun's on a face square to it, the lighting sky's mean
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
@@ -1265,7 +1268,8 @@ public:
     std::vector<ModelResource> model_resource;
     std::uint32_t frame_own_light[3]{};  // lit draws with their own light (item word 22), of those a brighter ambient; lit with one
     float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
-    std::uint32_t frame_own_named = 0u;  // draws whose ambient the game names (the list's pair), not their material's
+    std::uint32_t frame_own_named = 0u;
+    std::uint32_t frame_cutout_states = 0u;  // cutout items that carry the cook's states (item word 28)  // draws whose ambient the game names (the list's pair), not their material's
     bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
     // This frame's clip areas (Matter Splatter's paint, FallOutFieldDraw): the game fills over the clipped map parts
     // where its volumes say; 16 words a volume (rows from the eye's space to the unit shape's, then the shape).

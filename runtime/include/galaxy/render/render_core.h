@@ -468,6 +468,7 @@ private:
     void rt_count_overlay_pass(const NebulaFramePass&, unsigned) noexcept {}
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass&) const noexcept { return false; }
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
         return nullptr;
     }
@@ -564,18 +565,17 @@ private:
     // 0 none), by its bound's span on the picture shown.
     [[nodiscard]] unsigned far_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                     const core::GpuMesh* mesh, const WalkView& view) const noexcept;
-    // A game pipeline's fading form (core/fade_stencil.h: kStateFadeBelow, or kStateFadeAbove for a cross-fade's other
-    // side), registered on first asking; null until made.
+    // A game pipeline's fading form (core/fade_stencil.h: kStateFadeBelow, or kStateFadeParked beside the traced fill's
+    // parked mark), registered on first asking; null until made.
     [[nodiscard]] gpu::Pipeline* fade_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux,
-                                               bool above = false);
-    // Registers the fading forms a far item (`both` false: the one side) or a curved mesh (both sides) of pipeline `id`
-    // can need, and the pattern's, the first time one is drawn at any share: the background workers make them before
-    // its first fade.
-    void ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool both);
-    // The dither's steps written into the stencil's high bits over the whole target (erase: set to 0 again), in the pass
-    // form `aux` of the draw that asks (no pass change).
+                                               bool parked);
+    // Registers the fading forms a draw of pipeline `id` can need (`parked`: the parked mark's too), and the pattern's, the
+    // first time one is drawn at any share: the background workers make them before its first fade.
+    void ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool parked);
+    // The stipple's steps written into the stencil's high bits over the whole target (erase: set to 0 again), in the pass
+    // form `aux` of the draw that asks (no pass change). `parked`: half the steps, beside the traced fill's parked mark.
     template <class Draws>
-    bool fade_pattern(Draws& encoder, bool erase, std::uint8_t aux);
+    bool fade_pattern(Draws& encoder, bool erase, bool parked, std::uint8_t aux);
     [[nodiscard]] unsigned recording_workers(const NebulaFramePass& pass) const;
     void submit_recorded(const gpu::DrawRecorder& record, unsigned workers);
     gpu::DrawRecorder draw_record_;
@@ -1095,8 +1095,13 @@ private:
                         bool unmade);
     void count_fade_pops();
     std::unordered_map<std::uint32_t, std::uint32_t> fade_ids_;
-    std::vector<std::uint8_t> fade_asked_;  // by game pipeline id: bit 0 the one side asked for, bit 1 both
-    std::array<std::uint32_t, 5> pattern_ids_{NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32};
+    std::vector<std::uint8_t> fade_asked_;  // by game pipeline id: bit 0 the form asked for, bit 1 the parked mark's too
+    // The pattern's four writes, its erase and the erase that leaves the parked mark (fade_stencil.h).
+    static constexpr unsigned kPatternForms = 6u;
+    std::array<std::uint32_t, kPatternForms> pattern_ids_{NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32,
+                                                          NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32};
+    [[nodiscard]] std::uint32_t pattern_id(unsigned form);
+    bool pattern_made(std::uint8_t aux, std::array<gpu::Pipeline*, kPatternForms>& made);
     // RenderConfig::enhanced_lighting, sampled at each frame start; the last draw's eligibility and
     // material word (enhanced_lighting.h), kept until its keys or eligibility change.
     bool enhanced_lighting_ = false;

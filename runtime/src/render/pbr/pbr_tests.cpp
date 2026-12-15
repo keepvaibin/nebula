@@ -499,7 +499,7 @@ void the_fur(const std::string& folder) {
     std::ifstream in(folder + "/../../../shaders/rt/rt_apply.hlsl", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     expect(text.find("#include \"rt_fur.hlsli\"") != std::string::npos && text.find("& kLookFur) != 0u") != std::string::npos &&
-              text.find("furred ? rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, g_sun.xyz, eye_way)") != std::string::npos,
+              text.find("furred ? rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way)") != std::string::npos,
           "fur: rt_apply.hlsl lights a furred skin as strands");
     std::printf("fur: cover %.3f straight above, %.4f at the edge; the sun's share %.3f head on, %.3f grazing, %.3f on the dark side; the lobe %.5f of %.4f; a backlit rim's highlight %.4f\n",
                 straight, edge, head_on, grazing, dark, area, u::kFurLobeArea, rim);

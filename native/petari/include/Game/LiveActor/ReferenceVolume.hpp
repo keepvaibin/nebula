@@ -6,9 +6,10 @@
 #include <nebula_view_policy.h>
 
 /// @brief The size of the one view volume the game's rules ask "is it seen" of (G5, FRAME-MODEL 2.18): as wide as the
-/// widest picture offered and as tall as the tallest, each as CameraContext::getRenderFovy draws it (from 16:9 up the view
-/// keeps its height and widens, below it keeps 16:9's width and grows taller). Its numbers are the offered shapes, one
-/// place (nebula_game_api.h), never the window's: a screen added later widens no rule unless that range does.
+/// widest picture offered and as tall as the tallest, each as CameraContext::getRenderFovy draws it (nebula_view::viewFit:
+/// from 16:9 to about 25.9:9 the view keeps its height and widens; below 16:9 it keeps 16:9's width and grows taller; above
+/// 25.9:9 it keeps that shape's width and grows shorter). Its numbers are the offered shapes, one place
+/// (nebula_game_api.h), never the window's: a screen added later widens no rule unless that range does.
 namespace ReferenceVolume {
     const f32 cWidestAspect = static_cast< f32 >(NEBULA_DISPLAY_WIDEST_ASPECT);
     const f32 cNarrowestAspect = static_cast< f32 >(NEBULA_DISPLAY_NARROWEST_ASPECT);
@@ -21,10 +22,9 @@ namespace ReferenceVolume {
     // The tangents of the half angles of the picture of `aspect` (width / height) drawn with the camera's vertical field
     // of view `fovyDegrees`.
     inline void pictureTangents(f32 fovyDegrees, f32 aspect, f32* pAcross, f32* pUp) {
-        const f32 up = tanf(fovyDegrees * (3.14159265358979f / 360.0f));
-        const f32 tall = up * static_cast< f32 >(nebula_view::verticalFit(aspect));
-        *pAcross = aspect * tall;
-        *pUp = tall;
+        const f32 up = tanf(fovyDegrees * (3.14159265358979f / 360.0f)) * static_cast< f32 >(nebula_view::viewFit(aspect));
+        *pAcross = aspect * up;
+        *pUp = up;
     }
 
     // The reference volume's: the widest picture's across (it grows with the aspect) and the tallest's up (it grows as

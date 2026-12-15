@@ -154,7 +154,7 @@ float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, ino
         const float3 sun = rt_sun_light() * v;
         const float3 d = ref_light(h.at, rt_off(h.at, h.ng), h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
         const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
-        const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
+        const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, rt_sun_about(h.ns), g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
         const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
         ref_put(result, cont, in_cont, weight * (lobes.diffuse * (rt_sun_facing(facing) * own.sun * v + d) + highlight + m.emit));
         const bool eye_seen = !lighting;
@@ -163,7 +163,7 @@ float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, ino
             eye.coef = weight * lobes.diffuse;
             eye.scale = min(own.sky, 1.0f);
             eye.more = rt_item_sky(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f);
-            eye.floor_ = rt_ambient_floor(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f, dot(h.ns, g_sun.xyz), rt_sun_traced());
+            eye.floor_ = rt_ambient_floor(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f, dot(h.ns, rt_sun_about(h.ns)), rt_sun_traced());
         }
         // The next direction, by the lobes' albedos.
         const float pd = rt_lum(lobes.diffuse), ps = rt_lum(lobes.mirror);

@@ -60,11 +60,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                           (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 44u) & 255u) == kClassWater;
     // A sheet drawn from both sides (a leaf) is lit from either; its ray leaves from the side the sun is on. So is
     // water: its body takes the sun in whichever way its surface faces (the far side of a sphere of water lets it in).
-    const float turned = dot(on_water ? s.normal : s.smooth_, g_sun.xyz);
+    const float3 sun_way = rt_sun_about(on_water ? s.normal : s.smooth_);
+    const float turned = dot(on_water ? s.normal : s.smooth_, sun_way);
     const float through = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;
     const float facing = thin || through > 0.0f || on_water ? abs(turned) : turned;
     if (facing > 0.0f) {
-        const float3 toward = within(g_sun.xyz, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun));
+        const float3 toward = within(sun_way, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun));
         // From a place within the pixel: where the eye's ray through that place meets the surface's own plane, no
         // farther than the pixel's width at this distance, and on the pixel's own triangle (rt_on_triangle): half as far
         // where the whole way leaves it, none where that does too. Off a strip narrower than a pixel the ray started in
@@ -127,7 +128,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         // Ultra: a second ray to another point of the sun's disc, the two averaged (half the noise in a penumbra before
         // the filters), its blended things' tint its own; the distance the nearer caster's.
         if (rt_part_ultra(kPartSun)) {
-            const float3 toward2 = within(g_sun.xyz, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun | kSampleSecond));
+            const float3 toward2 = within(sun_way, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun | kSampleSecond));
             uint met2;
             g_ray_own_slot = own_item != 0u && (g_items.Load(own_at + 4u) & kItemSetCharacter) != 0u ? g_items.Load(own_at) : 0xFFFFFFFFu;
             g_ray_own_reach = kCharacterSkin;

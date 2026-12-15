@@ -46,7 +46,7 @@ namespace {
     const f32 cPointerRadius = 28.0f;
     const u16 cSensorGroupSize = 16;
     const f32 cGiftBtkFrame = 5.0f;
-    const f32 cSpinSpeed = 15.0f;
+    constexpr f32 cSpinSpeed = 15.0f;
     const f32 cScaleMin = 0.1f;
     const f32 cScaleMax = 2.0f;
     const f32 cScaleRange = 1.9f;
@@ -118,7 +118,8 @@ namespace {
 
     // F4, checked as the game builds: a group of 32 pieces from one placement no longer moves as one. Over 600 steps no
     // more than 8 of them sparkle on the same step (all 32 did), their first counts and periods spread, and their spins
-    // start apart; another placement or another scene gives other phases.
+    // start apart and run at their own speeds, 50% to 70% of the console's (E2E P1-10); another placement or another
+    // scene gives other phases.
     constexpr s32 cSpreadPieces = 32;
     constexpr s32 cSpreadSteps = 600;
     constexpr s32 cSpreadMostTogether = 8;
@@ -127,11 +128,19 @@ namespace {
         s32 starts[cSpreadPieces] = {};
         s32 periods[cSpreadPieces] = {};
         u32 spins[cSpreadPieces] = {};
+        u32 speeds[cSpreadPieces] = {};
         for (s32 i = 0; i < cSpreadPieces; i++) {
             const u32 phase = StarPiecePhase::of(scene, placement, static_cast< u32 >(i));
             periods[i] = StarPiecePhase::sparklePeriod(phase);
             starts[i] = StarPiecePhase::sparkleStart(phase) % periods[i];
             spins[i] = StarPiecePhase::spinTurn(phase);
+            speeds[i] = StarPiecePhase::spinShare(phase);
+            // E2E P1-10: 50% to 70% of the console's spin, never faster.
+            const f32 speed = StarPiecePhase::spinSpeed(phase, cSpinSpeed);
+            if (speeds[i] < StarPiecePhase::cSpinShareLeast || speeds[i] > StarPiecePhase::cSpinShareMost || speed < 0.5f * cSpinSpeed ||
+                speed > 0.7f * cSpinSpeed) {
+                return false;
+            }
             if (periods[i] < StarPiecePhase::cSparklePeriod - StarPiecePhase::cSparkleSpread ||
                 periods[i] > StarPiecePhase::cSparklePeriod + StarPiecePhase::cSparkleSpread || StarPiecePhase::sparkleStart(phase) > 89) {
                 return false;
@@ -140,20 +149,30 @@ namespace {
         s32 distinctStarts = 0;
         s32 distinctPeriods = 0;
         s32 distinctSpins = 0;
+        s32 distinctSpeeds = 0;
+        u32 slowest = 0xffffffffu;
+        u32 fastest = 0;
         for (s32 i = 0; i < cSpreadPieces; i++) {
             bool newStart = true;
             bool newPeriod = true;
             bool newSpin = true;
+            bool newSpeed = true;
             for (s32 j = 0; j < i; j++) {
                 newStart = newStart && starts[j] != starts[i];
                 newPeriod = newPeriod && periods[j] != periods[i];
                 newSpin = newSpin && spins[j] != spins[i];
+                newSpeed = newSpeed && speeds[j] != speeds[i];
             }
             distinctStarts += newStart ? 1 : 0;
             distinctPeriods += newPeriod ? 1 : 0;
             distinctSpins += newSpin ? 1 : 0;
+            distinctSpeeds += newSpeed ? 1 : 0;
+            slowest = speeds[i] < slowest ? speeds[i] : slowest;
+            fastest = speeds[i] > fastest ? speeds[i] : fastest;
         }
-        if (distinctStarts < cSpreadPieces / 2 || distinctPeriods < cSpreadPieces / 4 || distinctSpins < cSpreadPieces - 2) {
+        // The speeds spread too: most pieces their own, and across at least half the 50%..70% range.
+        if (distinctStarts < cSpreadPieces / 2 || distinctPeriods < cSpreadPieces / 4 || distinctSpins < cSpreadPieces - 2 ||
+            distinctSpeeds < cSpreadPieces - 4 || fastest - slowest < (StarPiecePhase::cSpinShareMost - StarPiecePhase::cSpinShareLeast) / 2) {
             return false;
         }
         for (s32 step = 0; step < cSpreadSteps; step++) {
@@ -193,7 +212,8 @@ namespace NrvStarPiece {
 
 StarPiece::StarPiece(const char* pName)
     : LiveActor(pName), mFront(0, 0, 1), mTurnRate(cTurnRateStart), mChaseRate(), mThrowStart(0, 0, 0), mThrowEnd(0, 0, 0), mDelegator(nullptr), mTargetSensor(),
-      mGettableEffectStep(-1), mGettableDelayCounter(-1), mPhase(0), mSparklePeriod(cGettableEffectPeriod), mSparkleStart(0), mPhasePlacement(0),
+      mGettableEffectStep(-1), mGettableDelayCounter(-1), mPhase(0), mSparklePeriod(cGettableEffectPeriod), mSparkleStart(0),
+      mSpinSpeed(StarPiecePhase::spinSpeed(0, cSpinSpeed)), mPhasePlacement(0),
       mPhaseIndex(0), mPhaseKeySet(false), mFallKillTimer(), mColor(NebulaColor8{0, 0, 0, 255}), mGroupType(groupType_noGroup), mHostInfo(nullptr),
       mReceiverInfo(nullptr), mNumGift(1) {
     lumacore::setClass(this, lumacore::kClassId< StarPiece >);
@@ -261,6 +281,7 @@ void StarPiece::init(const TableIter& rIter) {
     mPhase = StarPiecePhase::of(StarPiecePhase::ofText(MR::getCurrentStageName()), mPhasePlacement, mPhaseIndex);
     mSparklePeriod = StarPiecePhase::sparklePeriod(mPhase);
     mSparkleStart = StarPiecePhase::sparkleStart(mPhase) % mSparklePeriod;
+    mSpinSpeed = StarPiecePhase::spinSpeed(mPhase, cSpinSpeed);
     mRotation.y = MR::repeat(mRotation.y + static_cast< f32 >(StarPiecePhase::spinTurn(mPhase)) * (360.0f / 65536.0f), 0.0f, 360.0f);
 
     if (colorIndex >= 0 && colorIndex < getNumColor()) {
@@ -1262,7 +1283,8 @@ bool StarPiece::tryHitBinded() {
 }
 
 void StarPiece::spin() {
-    mRotation.y += cSpinSpeed;
+    // E2E P1-10: its own speed, 50% to 70% of the console's 15 degrees a step.
+    mRotation.y += mSpinSpeed;
     MR::repeatDegree(&mRotation.y);
 }
 

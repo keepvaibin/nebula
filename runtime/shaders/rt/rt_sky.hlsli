@@ -2,7 +2,8 @@
 // The stage's sky and sun as the tracer reads them, every number from the stage's one celestial record
 // (galaxy/render/pbr/celestial.h): its first body's `toward`, turned into the eye's space by the host once a frame, is
 // g_sun.xyz, and the shadow rays, the diffuse light, the highlights, the flare and the disc on the screen all take it
-// from here. Nothing in this file knows a camera, a player or an area, and nothing can give a stage a second sun.
+// from here. Nothing in this file knows a camera, a player or an area, and nothing can give a stage a second sun: a stage
+// between two wide ones across from each other lights each surface by the one it faces (rt_frame.hlsli rt_sun_about).
 //
 // The picture is the sky about the eye on six faces side by side: the stage's HDR cube, its moons and planets, and its
 // stars (pbr/celestial_sky.hlsl and pbr/sky_stars.hlsl draw it), linear light, 1 = 100 cd/m2. Its own sun is not in it:

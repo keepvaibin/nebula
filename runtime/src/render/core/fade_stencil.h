@@ -16,6 +16,7 @@
 
 #include "galaxy/render/detail_governor.h"
 
+#include <nebula_frame_list.h>
 #include <nebula_model.h>
 
 #include <cstdint>
@@ -29,6 +30,10 @@ inline constexpr unsigned kStatePatternShift = 30u;
 // With kStatePatternWrite: the steps' erase, all four bits set to 0 (the draw's reference) at every pixel.
 inline constexpr std::uint32_t kStatePatternErase = kStatePatternWrite | kStateFadeBelow;
 inline constexpr std::uint32_t kStateRendererBits = 0x1Fu << 27u;
+// The same two while the traced fill's mark is parked in the top step bit (kParkStencilBit, below): the three step bits
+// under it hold half the pixel's step (0 to 7), tested and erased alone, so a draw fades in eighths and the mark stands.
+inline constexpr std::uint32_t kStateFadeParked = kStateFadeBelow | 1u << kStatePatternShift;
+inline constexpr std::uint32_t kStatePatternEraseParked = kStatePatternErase | 1u << kStatePatternShift;
 
 // The game's fill while tracing (RenderCore::rt_fill_pipeline): both fade bits together, which no fading form sets, bits
 // 30-31 naming the form. The fill (SceneFunction's SilhouetteAndFillShadow: half black where the volumes and marks
@@ -38,7 +43,7 @@ inline constexpr std::uint32_t kStateRendererBits = 0x1Fu << 27u;
 // clearing it; the player's visible draws clear it first where they pass the depth (the game draws him after its
 // fill). Held whole, the volumes' and marks' counts stood in the game's bits past the fill: the stencil tests after
 // it (a lamp beam's colour) lit Toad's drop shadow orange on the Ocean Ring dock (RTQA-010). The bit is a step bit:
-// while it is parked the walker draws no fading form (RenderCore::rt_stencil_parked_).
+// while it is parked the walker's fading forms leave it (kStateFadeParked; RenderCore::rt_stencil_parked_).
 inline constexpr std::uint32_t kStateParkBoth = kStateFadeBelow | kStateFadeAbove;
 inline constexpr std::uint32_t kStateFillPark = kStateParkBoth;                             // the bit set, no colour
 inline constexpr std::uint32_t kStateFillHeld = kStateParkBoth | 1u << kStatePatternShift;   // the colour where it stands
@@ -47,8 +52,16 @@ inline constexpr std::uint32_t kParkStencilBit = 0x80u;  // the forms' reference
 
 inline constexpr std::uint32_t kGameStencilMask = 0x0Fu;
 inline constexpr std::uint32_t kFadeStencilMask = 0xF0u;
+inline constexpr std::uint32_t kParkedFadeMask = kFadeStencilMask & ~kParkStencilBit;
 inline constexpr unsigned kFadeStencilShift = 4u;
 static_assert(kFadeSteps == 16u, "four bits of steps");
+
+// The step of a solid the game itself fades (NEBULA_ITEM_FADE: the traced player as the camera nears his head), in the
+// stipple's own steps: 0 drawn nowhere, kFadeSteps (a draw without the flag) whole.
+static_assert(kFadeSteps == NEBULA_ITEM_FADE_STEPS, "the game's fade is in the stipple's steps");
+[[nodiscard]] constexpr unsigned game_fade(std::uint32_t item_flags) noexcept {
+    return (item_flags & NEBULA_ITEM_FADE) != 0u ? (item_flags >> NEBULA_ITEM_FAR_NEAR_SHIFT) & 0xFu : kFadeSteps;
+}
 
 // The stipple: spatiotemporal blue noise. kFadeNoise is the ranks (0 to 255, row by row) of a 16x16 void-and-cluster tile
 // (Ulichney 1993: toroidal Gaussian of sigma 1.9, from a seeded tenth): every threshold of it spreads its pixels evenly,
@@ -132,7 +145,8 @@ struct StencilState {
         s.enabled = true;
         s.front = s.back = {StencilCompare::Always, StencilOp::Replace};
         s.compare_mask = 0u;
-        s.write_mask = (state & kStateFadeBelow) != 0u
+        s.write_mask = (state & kStatePatternEraseParked) == kStatePatternEraseParked ? static_cast<std::uint8_t>(kParkedFadeMask)
+                       : (state & kStateFadeBelow) != 0u
                            ? static_cast<std::uint8_t>(kFadeStencilMask)
                            : static_cast<std::uint8_t>(1u << (kFadeStencilShift + ((state >> kStatePatternShift) & 3u)));
         s.draw_reference = true;
@@ -143,7 +157,7 @@ struct StencilState {
         s.enabled = true;
         const StencilCompare compare = (state & kStateFadeBelow) != 0u ? StencilCompare::Greater : StencilCompare::LessEqual;
         s.front = s.back = {compare, StencilOp::Keep};
-        s.compare_mask = static_cast<std::uint8_t>(kFadeStencilMask);
+        s.compare_mask = static_cast<std::uint8_t>((state & kStateFadeParked) == kStateFadeParked ? kParkedFadeMask : kFadeStencilMask);
         s.write_mask = 0u;
         s.draw_reference = true;
         return s;
@@ -179,5 +193,17 @@ struct StencilState {
     return (fade & 15u) << kFadeStencilShift;
 }
 inline constexpr std::uint32_t kPatternReference = 0xFFu;
+// The parked form's (kStateFadeParked): the fade in eighths, never none and never whole, against half the pixel's step.
+[[nodiscard]] constexpr std::uint32_t parked_fade_reference(unsigned fade) noexcept {
+    const unsigned eighths = (fade + 1u) / 2u;
+    return (eighths > 7u ? 7u : eighths) << kFadeStencilShift;
+}
+// The writes of the pattern: four, a step bit each; parked three, the step's bits 1 to 3 in the stencil's 4 to 6.
+[[nodiscard]] constexpr unsigned pattern_writes(bool parked) noexcept {
+    return parked ? 3u : 4u;
+}
+[[nodiscard]] constexpr unsigned pattern_step_bit(unsigned write, bool parked) noexcept {
+    return write + (parked ? 1u : 0u);
+}
 
 }  // namespace galaxy::render::core

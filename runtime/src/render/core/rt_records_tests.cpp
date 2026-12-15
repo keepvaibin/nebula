@@ -81,19 +81,21 @@ void the_pak(const std::string& bytes) {
     }
     expect(with_map != 0u, "the golden section has a surface with a map");
     for (const pbr::PakStage& stage : pak->stages()) {
-        const std::optional<pbr::StageLight::Sun> sun = held.sun(rt_stage_hash(stage.name));
-        const std::uint32_t body = pbr::sun_of(stage.celestial);
-        expect(sun.has_value() && sun->body == body, "a stage's one sun");
-        if (sun && body != pbr::kNoSun) {
-            const pbr::float3 way = stage.celestial.body[body].toward;
-            expect(sun->toward.x == way.x && sun->toward.y == way.y && sun->toward.z == way.z, "the way its record has it");
+        const std::optional<pbr::StageLight::Sun> key = held.key(rt_stage_hash(stage.name));
+        const std::uint32_t body = pbr::key_of(stage.celestial);
+        expect(key.has_value() && key->body == body, "a stage's one key light");
+        expect(stage.celestial.interior() || body != pbr::kNoSun, "every stage but a room has one");
+        if (key && body != pbr::kNoSun) {
+            const pbr::CelestialBody& b = stage.celestial.body[body];
+            expect(key->toward.x == b.toward.x && key->toward.y == b.toward.y && key->toward.z == b.toward.z, "the way its record has it");
+            expect(key->angular_radius == b.angular_radius && key->kind == b.kind, "and its size and kind");
         }
     }
-    expect(!held.sun(rt_stage_hash("NoSuchStage")).has_value() && !held.sun(0u).has_value(), "no stage, no sun");
+    expect(!held.key(rt_stage_hash("NoSuchStage")).has_value() && !held.key(0u).has_value(), "no stage, no key");
     std::string damaged = bytes;
     damaged[damaged.size() / 2u] = static_cast<char>(damaged[damaged.size() / 2u] ^ 1);
     expect(!held.open(damaged, why) && held.record_count() == 0u && !why.empty(), "planted: one bit wrong, nothing is held");
-    expect(!held.open({}, why) && !held.sun(rt_stage_hash(pak->stages()[0].name)).has_value(), "a pak with none");
+    expect(!held.open({}, why) && !held.key(rt_stage_hash(pak->stages()[0].name)).has_value(), "a pak with none");
 }
 
 void the_live_colour() {

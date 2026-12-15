@@ -88,7 +88,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
     const float3 i = (g_pass.w & 4u) != 0u ? rt_indirect_held(g_indirect.Load(here).rgb) : g_sky_light.rgb;
     const float3 v = (g_more.z & 1u) != 0u && (g_pass.w & 16u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i);
-    const float3 sun = shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * g_sun_light.rgb * v;
+    const float3 sun = shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * g_sun_light.rgb * v;
     float4 r = (g_pass.w & 8u) != 0u ? g_reflect.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     float3 spec;
     if (r.a > 0.0f) {
@@ -105,7 +105,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             own = rt_item_light(g_at.x + (item - 1u) * kItemBytes);
         }
         const float3 i_seen = rt_ambient_floor(own, rt_item_sky(own, i, g_sky_light.rgb, 1.0f), g_sky_light.rgb, 1.0f,
-                                               dot(n, g_sun.xyz), (g_more.z & 1u) != 0u);
+                                               dot(n, rt_sun_about(n)), (g_more.z & 1u) != 0u);
         spec = lobes.mirror * i_seen + highlight_near(pixel, guide, width, height);
     }
     const float keep = (1.0f - m.metal) * (1.0f - dot(lobes.mirror, float3(0.2126f, 0.7152f, 0.0722f)));

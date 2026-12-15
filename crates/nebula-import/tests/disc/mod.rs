@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use nebula_import::cook::{self, archive, native_data, table};
+use nebula_import::cook::{self, archive, native_data, omm_bake, table};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -19,6 +19,8 @@ pub struct Disc {
     pub models: Vec<DiscModel>,
     /// Galaxy name to the stems its zones place.
     pub galaxies: BTreeMap<String, Vec<String>>,
+    /// What each archive's texture-pattern clips swap (omm_bake::swaps_of), by the archive's path.
+    pub swaps: HashMap<String, Option<omm_bake::Swaps>>,
 }
 
 /// The disc image: NEBULA_DISC_ISO, else the default path. None (with the reason printed) when it is absent.
@@ -55,6 +57,7 @@ pub fn load(path: &std::path::Path) -> anyhow::Result<Disc> {
     let mut arc_models: HashMap<String, Vec<String>> = HashMap::new();
     let mut galaxy_zones: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut zone_names: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut swaps = HashMap::new();
     partition.read_files(|system, read| {
         let files = cook::pak_files(system.fst())?;
         for f in &files {
@@ -71,6 +74,7 @@ pub fn load(path: &std::path::Path) -> anyhow::Result<Disc> {
             let file_stem = stem_of(&f.path);
             if archive::is_archive(&bytes) {
                 let Ok(members) = archive::members(&bytes) else { continue };
+                swaps.insert(f.path.clone(), omm_bake::swaps_of(&members, None));
                 for m in members {
                     let mut mb = m.bytes;
                     if archive::is_compressed(&mb) {
@@ -129,5 +133,5 @@ pub fn load(path: &std::path::Path) -> anyhow::Result<Disc> {
         stems.sort();
         galaxies.insert(g.clone(), stems);
     }
-    Ok(Disc { models, galaxies })
+    Ok(Disc { models, galaxies, swaps })
 }

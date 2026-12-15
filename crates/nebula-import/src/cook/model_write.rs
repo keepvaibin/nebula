@@ -351,7 +351,7 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, refined: Option<&pn_aen::ShapeRefi
         for v in &r.added {
             out.positions.push(v.position);
             out.normals.push(v.normal);
-            out.tangents.push([[0.0; 3]; 2]);
+            out.tangents.push(v.frame);
             out.colors.push(v.color0);
             out.colors1.push(v.color1);
             out.push_coords(&v.uv);

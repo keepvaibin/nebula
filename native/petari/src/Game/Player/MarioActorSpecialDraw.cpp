@@ -177,6 +177,7 @@ void MarioActor::calc1stPersonView() {
     } else {
         mFpViewHidden = false;
         updateAlphaList(compareVal);
+        mLightTint.fade = LookChoices::fadeSteps(compareVal);
     }
 }
 

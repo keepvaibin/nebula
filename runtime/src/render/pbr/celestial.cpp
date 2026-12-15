@@ -80,6 +80,49 @@ std::uint32_t sun_of(const Celestial& stage) {
     return kNoSun;
 }
 
+namespace {
+bool fills_the_sky(CelestialKind kind) {
+    return kind == CelestialKind::PlanetShine || kind == CelestialKind::LavaSun || kind == CelestialKind::GalaxyCore;
+}
+// Rec.709's luminance.
+float light_of(const CelestialBody& b) { return 0.2126f * b.illuminance.x + 0.7152f * b.illuminance.y + 0.0722f * b.illuminance.z; }
+}  // namespace
+
+std::uint32_t opposite_of(const Celestial& stage, std::uint32_t key) {
+    constexpr float kAcross = -0.9961947f;  // cos 175 degrees
+    const std::uint32_t bodies = std::min(stage.body_count, Celestial::kBodies);
+    if (key >= bodies || !fills_the_sky(stage.body[key].kind)) {
+        return kNoSun;
+    }
+    for (std::uint32_t k = 0; k < bodies; ++k) {
+        const CelestialBody& b = stage.body[k];
+        if (k != key && fills_the_sky(b.kind) && light_of(b) > 0.0f && dot(b.toward, stage.body[key].toward) < kAcross) {
+            return k;
+        }
+    }
+    return kNoSun;
+}
+
+std::uint32_t key_of(const Celestial& stage) {
+    if (const std::uint32_t sun = sun_of(stage); sun != kNoSun) {
+        return sun;
+    }
+    std::uint32_t found = kNoSun;
+    float most = 0.0f;
+    for (std::uint32_t k = 0; k < std::min(stage.body_count, Celestial::kBodies); ++k) {
+        const CelestialBody& b = stage.body[k];
+        if (!fills_the_sky(b.kind)) {
+            continue;
+        }
+        const float light = light_of(b);  // the first of two alike
+        if (std::isfinite(light) && light > most) {
+            most = light;
+            found = k;
+        }
+    }
+    return found;
+}
+
 std::optional<StageLight> StageLight::resolve(const Celestial& stage, const StageSky& sky, std::string& why) {
     if (const char* what = celestial_fault(stage, stage.sky_radiance == kNoSky ? 0 : stage.sky_radiance + 1)) {
         why = what;
@@ -92,7 +135,11 @@ std::optional<StageLight> StageLight::resolve(const Celestial& stage, const Stag
     StageLight out;
     if (sky.sun != kNoSun) {
         const CelestialBody& body = stage.body[sky.sun];
-        out.sun_ = {body.toward, body.angular_radius, body.illuminance, sky.sun};
+        out.sun_ = {body.toward, body.angular_radius, body.illuminance, sky.sun, body.kind};
+    }
+    if (const std::uint32_t key = key_of(stage); key != kNoSun) {
+        const CelestialBody& body = stage.body[key];
+        out.key_ = {body.toward, body.angular_radius, body.illuminance, key, body.kind, opposite_of(stage, key) != kNoSun};
     }
     out.air_low_ = sky.air_low;
     out.air_high_ = sky.air_high;

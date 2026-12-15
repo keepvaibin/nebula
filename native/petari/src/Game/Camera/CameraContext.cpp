@@ -40,9 +40,10 @@ f32 CameraContext::getAspect() const {
     return MR::getScreenAspect();
 }
 
-// The vertical field of view the picture is drawn with (DisplayShape::drawnFovy): the camera's on a picture 16:9 or wider
-// (the view widens), and on a narrower one widened by the display's vertical fit, so the view keeps 16:9's width and grows
-// taller by the same number the layouts' canvas does: a 3D place and the 2D over it agree on every shape. What projects
+// The vertical field of view the picture is drawn with (DisplayShape::drawnFovy): the camera's from 16:9 to about 25.9:9
+// (the view widens); on a narrower picture widened by the display's vertical fit, so the view keeps 16:9's width and grows
+// taller by the same number the layouts' canvas does and a 3D place and the 2D over it agree; on a wider one narrowed, so the
+// view keeps that shape's width, 100 degrees at the camera's 45 (E2E P1-11: first person stretched at 32:9). What projects
 // as the picture does (particles, clipping, blur, the pointer) uses it; the cameras' own framing keeps mFovy.
 f32 CameraContext::getRenderFovy() const {
     return DisplayShape::drawnFovy(mFovy, MR::getDisplay());

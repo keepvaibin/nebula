@@ -65,13 +65,15 @@ namespace DisplayShape {
         *pY = cScreenLines * 0.5f - canvasY / rDisplay.vertical_fit;
     }
 
-    // The vertical field of view the picture is drawn with: the camera's own, widened by the vertical fit on a picture
-    // narrower than 16:9 so the view keeps 16:9's width and grows taller as the canvas does.
+    // The vertical field of view the picture is drawn with (nebula_view::viewFit): the camera's own; widened on a picture
+    // narrower than 16:9 so the view keeps 16:9's width and grows taller as the canvas does; narrowed past about 25.9:9 so
+    // the view keeps that shape's width.
     inline f32 drawnFovy(f32 fovyDegrees, const NebulaDisplay& rDisplay) {
-        if (!(rDisplay.vertical_fit > 1.0f)) {
+        const f64 fit = nebula_view::viewFit(rDisplay.content_aspect);
+        if (fit == 1.0) {
             return fovyDegrees;
         }
-        const f64 halfTan = tan(fovyDegrees * (3.14159265358979 / 360.0)) * rDisplay.vertical_fit;
+        const f64 halfTan = tan(fovyDegrees * (3.14159265358979 / 360.0)) * fit;
         return static_cast< f32 >(atan(halfTan) * (360.0 / 3.14159265358979));
     }
 

@@ -153,6 +153,29 @@ void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noex
     to_unit_luma(out);
 }
 
+void rt_body_tint(float red, float green, float blue, float out[3]) noexcept {
+    constexpr float kRatio = 4.0f;
+    float hue[3] = {red, green, blue};
+    float luminance = 0.0f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        hue[c] = std::isfinite(hue[c]) ? std::max(hue[c], 0.0f) : -1.0f;
+    }
+    luminance = 0.2126f * hue[0] + 0.7152f * hue[1] + 0.0722f * hue[2];
+    if (hue[0] < 0.0f || hue[1] < 0.0f || hue[2] < 0.0f || !(luminance > 1e-6f) || !std::isfinite(luminance)) {
+        out[0] = out[1] = out[2] = 1.0f;
+        return;
+    }
+    to_unit_luma(hue);
+    const float high = std::max(hue[0], std::max(hue[1], hue[2]));
+    const float low = std::min(hue[0], std::min(hue[1], hue[2]));
+    const float span = (high - 1.0f) - kRatio * (low - 1.0f);
+    const float share = span > 1e-6f ? std::min(1.0f, (kRatio - 1.0f) / span) : 1.0f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = 1.0f + (hue[c] - 1.0f) * std::clamp(share, 0.0f, 1.0f);
+    }
+    to_unit_luma(out);
+}
+
 std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::size_t count) {
     std::vector<float> out(count, 0.0f);
     if (count == 0u || at == nullptr || radius == nullptr) {

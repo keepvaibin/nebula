@@ -248,11 +248,11 @@ float water_entry(float mu) {
 // over the index, the normal part what makes it unit (a low sun stands high in the water: 40 degrees up in air, 63
 // under). Zero where the sun is under the surface's horizon.
 float3 water_sun(float3 up) {
-    const float mu = dot(g_sun.xyz, up);
+    const float mu = dot(rt_sun_about(up), up);
     if (mu <= 0.0f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const float3 across = (g_sun.xyz - up * mu) / kWaterIndex;
+    const float3 across = (rt_sun_about(up) - up * mu) / kWaterIndex;
     return across + up * sqrt(saturate(1.0f - dot(across, across)));
 }
 
@@ -302,7 +302,7 @@ float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float
     if (rt_part(kPartSun) >= 3u) {
         v *= rt_water_absorb(to_surface);
     }
-    const float mu = dot(g_sun.xyz, up);
+    const float mu = dot(rt_sun_about(up), up);
     return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), calm);
 }
 float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
@@ -315,7 +315,7 @@ float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
     if (dot(leaned, leaned) > 1e-6f) {
         k.l.h.ns = normalize(leaned);
     }
-    const float mu = saturate(dot(g_sun.xyz, up));
+    const float mu = saturate(dot(rt_sun_about(up), up));
     const float3 down = g_sun_light.rgb * sun_v * (mu * water_entry(mu)) * rt_water_absorb(way);  // the sun's light on the floor
     return k.l.h.base * down * (0.5f * saturate(1.0f - rise) / 3.14159265f);
 }
@@ -346,11 +346,11 @@ WaterMedium water_medium() {
 // Toward the sun from under a surface of normal `n` (toward the air) and index `ior`: its direction refracted into the
 // water (Snell); none where the sun is below the surface's horizon.
 float3 water_sun_toward(float3 n, float ior) {
-    const float mu = dot(g_sun.xyz, n);
+    const float mu = dot(rt_sun_about(n), n);
     if (mu <= 0.0f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const float3 across = (g_sun.xyz - n * mu) / ior;
+    const float3 across = (rt_sun_about(n) - n * mu) / ior;
     return across + n * sqrt(saturate(1.0f - dot(across, across)));
 }
 // What `way` units of the water let through of a picture seen through it: Beer-Lambert over its absorption and its
@@ -484,8 +484,8 @@ static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
 static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;
-    const float wrap = kGemWrap + (1.0f - kGemWrap) * saturate(dot(n, g_sun.xyz));
-    const float forward = kGemForward * pow(saturate(dot(look, g_sun.xyz)), 3.0f);
+    const float wrap = kGemWrap + (1.0f - kGemWrap) * saturate(dot(n, rt_sun_about(n)));
+    const float forward = kGemForward * pow(saturate(dot(look, rt_sun_about(look))), 3.0f);
     return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + max(max(g_sky_light.rgb, 0.0f), rt_sky_mean());
 }
 // The share of its waves' turn water gives what lies under it (the turn its rippled face gives past its facet's). Whole,
@@ -1168,7 +1168,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     const ShadeMaterial m_in = shade_material(float3(0.0f, 0.0f, 0.0f), max(h.roughness, kPaneGlint), 0.0f, c_ior,
                                                               float3(0.0f, 0.0f, 0.0f), 0u);
                     const ShadeLobes lobes_in = shade_lobes(m_in, max(dot(h.ns, -dir), kShadeNvLeast));
-                    inner_glint += factor * shade_highlight(m_in, lobes_in, h.ns, -dir, g_sun.xyz, g_sun.w) * max(g_sun_light.rgb, 0.0f) *
+                    inner_glint += factor * shade_highlight(m_in, lobes_in, h.ns, -dir, rt_sun_about(h.ns), g_sun.w) * max(g_sun_light.rgb, 0.0f) *
                                    sun_v * (2.0f / (1.0f + far_f));
                 }
                 factor *= pow(face, 1.0f / transmit_cos_inside(c_ior, c2)) * (1.0f - far_f) / (1.0f + far_f);
@@ -1272,7 +1272,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     bed_sun_way(last.l.h, n, toward, bed_depth, sun_from, sun_reach);
                 } else {
                     o = transmit_light(last.l.h, true);
-                    toward = g_sun.xyz;
+                    toward = rt_sun_about(last.l.h.ns);
                     sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
                 }
@@ -1348,7 +1348,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at)));
             const float3 clear_way = seen * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v);
             const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
-            const float3 white = foam_light(n, g_sun.xyz, sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
+            const float3 white = foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
             t = lerp(clear_way, white, opacity);
             foam_passed = 0.0f;
             fall_sum += t;
@@ -1362,7 +1362,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
                 const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at)));
                 const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
-                const float3 white = foam_light(n, g_sun.xyz, sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
+                const float3 white = foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
                 t = lerp(t * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v), white, opacity);
             }
         } else if (water_body) {

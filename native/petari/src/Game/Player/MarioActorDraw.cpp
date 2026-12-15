@@ -426,6 +426,7 @@ void MarioActor::calcViewAndEntry() {
     if (mMario->isStatusActive(MarioStatus_FpView)) {
         calc1stPersonView();
     } else {
+        mLightTint.fade = NEBULA_ITEM_FADE_STEPS;
         calcFogLighting();
     }
 
@@ -535,7 +536,7 @@ void MarioActor::drawMarioModel() const {
                 return;
             }
 
-            model->setDynamicList(&mAlphaTint);
+            model->setDynamicList(LookChoices::fadesPlayerSolid(NebulaHost::option(NEBULA_OPTION_LOOK)) ? &mLightTint : &mAlphaTint);
 
             MR::showJoint(model, "HandR0");
             MR::showJoint(model, "HandL0");
@@ -822,7 +823,7 @@ void MarioActor::drawIndirectModel() const {
                 return;
             }
 
-            model->setDynamicList(&mAlphaTint);
+            model->setDynamicList(LookChoices::fadesPlayerSolid(NebulaHost::option(NEBULA_OPTION_LOOK)) ? &mLightTint : &mAlphaTint);
         } else {
             model->setDynamicList(&mLightTint);
         }

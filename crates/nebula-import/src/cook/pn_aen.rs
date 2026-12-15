@@ -9,12 +9,20 @@
 //!  - **Per-edge decisions (I-5).** An edge is decided once, from its own data in canonical order (lower place first),
 //!    and every face holding it reads that decision:
 //!     - smooth (two faces whose corner normals agree within 2° at both ends; faces within 62°; both ends' averaged
-//!       normals within 35° of both faces): a PN cubic from the averaged (AEN) normals;
+//!       normals within 35° of both faces): a PN cubic from the averaged (AEN) normals, each end leaning only as far as
+//!       the surface there turns (below);
 //!     - a feature (an open boundary, split normals, three or more faces): along its crease curve where each end sits on
 //!       a gentle, evenly sampled crease backed by a curved surface (today's crease tests: turn 0.5° to 62°, lengths
 //!       within 2.5×, a smoothed normal of the surface in the crease's plane within 10° of the circle's), the end straight
 //!       otherwise (a corner or a dart end);
 //!     - straight where any face holding it cannot be refined (no normals, a tangent frame, a matrix the model lacks).
+//!  - **A lean needs a surface that turns.** A normal averaged equally over a plank's long flat top and the narrow border
+//!    that rounds its end leans by half their turn, and a cubic across the whole length of the plank takes that for the
+//!    curve of one large arc: the plank arches. So an end's lean toward the edge is measured against the lean of its
+//!    faces' own normal weighted by their areas, which a round surface's even faces give as well and a plank's border
+//!    does not. Faces whose lengths are within 2.5× of each other (the crease's own limit) keep the whole lean, past 4×
+//!    none is left, and between the two it goes evenly. An end on a crease has faces on one side alone, so the lean its
+//!    far end kept speaks for it too.
 //!  - **Levels.** An edge's bow is the cubic's largest distance from its chord over 16 points; its level the least L with
 //!    bow / 4^L ≤ τ, capped at L_max = 5 (32 segments). An edge whose bow is within τ is straight.
 //!  - **Fold guard.** A refined face whose patch normal turns more than 60° from its shading normal anywhere it is
@@ -39,6 +47,10 @@ pub const MOST_LEVELS: u32 = 5;
 pub const BOW_SAMPLES: u32 = 16;
 /// N_s · N_g at or below this folds.
 pub const FOLD_DOT: f64 = 0.5;
+/// The area-weighted lean over the normal's own, for faces 2.5 and 4 times as long as their neighbours (each 2 / (1 + r)):
+/// from the first up a lean is kept whole, from the second down none of it.
+pub const LEAN_WHOLE: f64 = 2.0 / 3.5;
+pub const LEAN_NONE: f64 = 2.0 / 5.0;
 
 type D3 = [f64; 3];
 /// A 3x4 row-major affine matrix (the game's Mtx).
@@ -95,6 +107,24 @@ fn apply(m: &M34, p: D3) -> D3 {
     ]
 }
 /// A normal through m: the inverse transpose of its linear part, renormalised.
+/// A direction of a surface (a tangent) moved by `m`'s turn and scale, unit.
+fn apply_direction(m: &M34, v: D3) -> D3 {
+    normalized([
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ])
+}
+
+/// A vertex's two tangent directions (its NBT's second and third vectors, in their order) made square to its normal
+/// and to each other, the first kept nearest its own way and the pair's handedness kept: Gram-Schmidt. Zero where the
+/// vertex has none, or one lies along the normal.
+fn square_frame(n: D3, frame: [D3; 2]) -> [D3; 2] {
+    let first = normalized(sub(frame[0], mul(n, dot(n, frame[0]))));
+    let second = normalized(sub(sub(frame[1], mul(n, dot(n, frame[1]))), mul(first, dot(first, frame[1]))));
+    if first == [0.0; 3] || second == [0.0; 3] { [[0.0; 3]; 2] } else { [first, second] }
+}
+
 fn apply_normal(inverse: &M34, n: D3) -> D3 {
     normalized([
         inverse[0][0] * n[0] + inverse[1][0] * n[1] + inverse[2][0] * n[2],
@@ -380,6 +410,10 @@ pub enum RefIndex {
 pub struct AddedVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    /// Its tangent and binormal in its group's NBT order (model_write::corner_normal's second and third), square to its
+    /// normal: its corners' mixed by the same weights as its coordinates, moved as its normal is, then squared. Zero
+    /// where its group carries no NBT.
+    pub frame: [[f32; 3]; 2],
     pub uv: Vec<[f32; 2]>,
     pub color0: u32,
     pub color1: u32,
@@ -427,6 +461,8 @@ pub struct RefineStats {
     pub folded_faces: u64,
     pub demoted_edges: u64,
     pub most_bow: f64,
+    /// Smooth edges whose ends' normals lean further than the surface there turns (a plank's rounded end).
+    pub leans_cut: u64,
     pub capped_edges: u64,
     /// CS-01: edges whose faces' emitted segments disagree (a crack or T-junction).
     pub cs01: u64,
@@ -477,11 +513,13 @@ pub struct Options {
     pub weld: Weld,
     pub tolerance: Tolerance,
     pub fold_guard: bool,
+    /// Off (a planted fault): every smooth edge takes its normals' whole lean, and a plank with rounded ends arches.
+    pub lean_needs_turn: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { weld: Weld::BindSpace, tolerance: Tolerance::Model, fold_guard: true }
+        Options { weld: Weld::BindSpace, tolerance: Tolerance::Model, fold_guard: true, lean_needs_turn: true }
     }
 }
 
@@ -492,6 +530,8 @@ struct Face {
     place: [u32; 3],
     pos: [D3; 3],
     nrm: [D3; 3],
+    /// Each corner's tangent and binormal (NBT groups), in the same space as `nrm`; zero where its group has none.
+    frame: [[D3; 2]; 3],
     weights: [Weights; 3],
     dm: [u32; 3],
     /// Unit facet normal oriented to agree with the corner normals (zero when degenerate).
@@ -520,6 +560,8 @@ struct Edge {
     bow: f64,
     /// AEN normals at a and b (smooth edges).
     aen: Option<(D3, D3)>,
+    /// The share of each end's lean its surface bears out (1: all of it).
+    lean: [f64; 2],
     crease: bool,
     tau: f64,
 }
@@ -554,6 +596,11 @@ fn bow_of(p0: D3, p1: D3, p2: D3, p3: D3) -> f64 {
         most = most.max(length(sub(r, mul(dir, along))));
     }
     most
+}
+
+/// The share of a lean (a sine toward the chord) that `turns`, the lean its faces' areas give, bears out.
+fn lean_share(lean: f64, turns: f64) -> f64 {
+    if lean == 0.0 { 1.0 } else { ((turns / lean - LEAN_NONE) / (LEAN_WHOLE - LEAN_NONE)).clamp(0.0, 1.0) }
 }
 
 fn level_of(bow: f64, tau: f64) -> u32 {
@@ -674,7 +721,9 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
         let tables = group_tables(shape);
         for (gi, group) in shape.groups.iter().enumerate() {
             let attr = group.attributes;
-            let can_refine_group = normals_present && attr & ATTR_NORMAL != 0 && attr & ATTR_NBT == 0;
+            // A group with an NBT is refined as one with normals alone: its tangent and binormal follow its new points
+            // (AddedVertex::frame). Pipes, planets and the bumped ground of Good Egg and Beach Bowl were left flat.
+            let can_refine_group = normals_present && attr & ATTR_NORMAL != 0;
             for tri in group.indices.chunks_exact(3) {
                 let mut f = Face {
                     shape: si as u32,
@@ -683,6 +732,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     place: [0; 3],
                     pos: [[0.0; 3]; 3],
                     nrm: [[0.0; 3]; 3],
+                    frame: [[[0.0; 3]; 2]; 3],
                     weights: [Vec::new(), Vec::new(), Vec::new()],
                     dm: [0; 3],
                     facet: [0.0; 3],
@@ -693,11 +743,14 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                 for k in 0..3 {
                     let Some(c) = group.corners.get(tri[k] as usize) else { bail!("a triangle names corner {} of {}", tri[k], group.corners.len()) };
                     let raw = widen(a.positions.get(c.position as usize).copied().unwrap_or([0.0; 3]));
-                    let n = if attr & ATTR_NORMAL != 0 && attr & ATTR_NBT == 0 { widen(a.normals.get(c.normal as usize).copied().unwrap_or([0.0; 3])) } else { [0.0; 3] };
+                    let full = super::model_write::corner_normal(a, attr, c);
+                    let n = widen(full[0]);
+                    let raw_frame = if attr & ATTR_NBT != 0 { [widen(full[1]), widen(full[2])] } else { [[0.0; 3]; 2] };
                     let dm = resolved_matrix(&tables[gi], attr, c);
                     f.dm[k] = dm;
                     let (p, nb, w) = match ir.draw_matrices.get(dm as usize) {
                         Some(&(0, j)) if (j as usize) < binds.world.len() => {
+                            f.frame[k] = raw_frame.map(|v| apply_direction(&binds.world[j as usize], v));
                             (apply(&binds.world[j as usize], raw), apply_normal(&binds.inverse[j as usize], n), vec![(j, 1.0)])
                         }
                         Some(&(0, _)) => {
@@ -739,6 +792,9 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     f.place[k] = id;
                     f.pos[k] = p;
                     f.nrm[k] = nb;
+                    if !matches!(ir.draw_matrices.get(dm as usize), Some(&(0, j)) if (j as usize) < binds.world.len()) {
+                        f.frame[k] = raw_frame.map(normalized);  // in the space its normal stays in
+                    }
                     f.weights[k] = w;
                     if nb == [0.0; 3] {
                         f.refinable = false;
@@ -805,7 +861,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
             let next = edges.len() as u32;
             let e = *edge_of.entry(key).or_insert(next);
             if e == next {
-                edges.push(Edge { a: key.0, b: key.1, faces: Vec::new(), class: EdgeClass::Locked, curve: Curve::Straight, level: 0, bow: 0.0, aen: None, crease: false, tau: f.tau });
+                edges.push(Edge { a: key.0, b: key.1, faces: Vec::new(), class: EdgeClass::Locked, curve: Curve::Straight, level: 0, bow: 0.0, aen: None, lean: [1.0; 2], crease: false, tau: f.tau });
             }
             edges[e as usize].faces.push((fi as u32, k as u8));
         }
@@ -943,6 +999,29 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
         let toward = |p: D3| if dot(t, sub(p, pq)) >= 0.0 { t } else { mul(t, -1.0) };
         crease_tangent[q] = Some([(n0, toward(pa)), (n1, toward(pb))]);
     }
+    // How much of each smooth edge's lean its surface bears out.
+    if options.lean_needs_turn {
+        for e in edges.iter_mut().filter(|e| e.class == EdgeClass::Smooth) {
+            let (na, nb) = e.aen.unwrap();
+            let chord = normalized(sub(place_pos[e.b as usize], place_pos[e.a as usize]));
+            let ends = [(e.a, na, mul(chord, -1.0)), (e.b, nb, chord)];  // each end's way out of the edge
+            let lean = ends.map(|(_, n, out)| dot(n, out));
+            let turns = ends.map(|(q, n, out)| {
+                let mut sum = [0.0; 3];
+                for f in faces_at[q as usize].iter().map(|&fi| &faces[fi as usize]) {
+                    if dot(normal_at(f, q), n) >= agree {
+                        sum = add(sum, mul(f.facet, length(cross(sub(f.pos[1], f.pos[0]), sub(f.pos[2], f.pos[0])))));
+                    }
+                }
+                dot(normalized(sum), out)
+            });
+            let own = [0, 1].map(|k| lean_share(lean[k], turns[k]));
+            e.lean = [0, 1].map(|k| {
+                let on_crease = !feature_ends[ends[k].0 as usize].is_empty();
+                if on_crease { own[k].max(lean_share(lean[k], lean[1 - k] * own[1 - k])) } else { own[k] }
+            });
+        }
+    }
     // Each edge's curve, bow and level.
     for e in edges.iter_mut() {
         let (pa, pb) = (place_pos[e.a as usize], place_pos[e.b as usize]);
@@ -951,8 +1030,8 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
         let control = match e.class {
             EdgeClass::Smooth => {
                 let (na, nb) = e.aen.unwrap();
-                let wab = dot(chord, na);
-                let wba = dot(mul(chord, -1.0), nb);
+                let wab = dot(chord, na) * e.lean[0];
+                let wba = dot(mul(chord, -1.0), nb) * e.lean[1];
                 Some((mul(sub(add(mul(pa, 2.0), pb), mul(na, wab)), 1.0 / 3.0), mul(sub(add(mul(pb, 2.0), pa), mul(nb, wba)), 1.0 / 3.0)))
             }
             EdgeClass::Boundary | EdgeClass::Feature | EdgeClass::NonManifold => {
@@ -1085,6 +1164,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
     let mut by_class: HashMap<EdgeClass, u64> = HashMap::new();
     for e in &edges {
         *by_class.entry(e.class).or_insert(0) += 1;
+        out.stats.leans_cut += u64::from(e.lean != [1.0; 2]);
         if e.level > 0 {
             if e.crease {
                 out.stats.bent_crease += 1;
@@ -1221,7 +1301,8 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     point = Pt::Inner(fi as u32, w[1], w[2]);
                     uvw = bary;
                 }
-                let (position, normal_out, matrix) = place_vertex(pos, normal, &weights, &dms, &binds, ir, out, &mut envelope_of, &mut dm_of)?;
+                let mixed = [0, 1].map(|s: usize| (0..3).fold([0.0; 3], |sum, k| add(sum, mul(f.frame[k][s], uvw[k]))));
+                let (position, normal_out, frame, matrix) = place_vertex(pos, normal, mixed, &weights, &dms, &binds, ir, out, &mut envelope_of, &mut dm_of)?;
                 if let Pt::Edge(id) = point {
                     let geometry = (bits3(widen(position)), on_edge.and_then(|k| (edges[face_edges[fi][k] as usize].class == EdgeClass::Smooth).then(|| bits3(widen(normal_out)))), matrix);
                     match emitted.get(&id) {
@@ -1245,10 +1326,11 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                     .collect();
                 let color0 = mix_colour(&[cattr[0].color0, cattr[1].color0, cattr[2].color0], &uvw);
                 let color1 = mix_colour(&[cattr[0].color1, cattr[1].color1, cattr[2].color1], &uvw);
-                let added = AddedVertex { position, normal: normal_out, uv, color0, color1, matrix };
-                let mut key: Vec<u32> = Vec::with_capacity(9 + added.uv.len() * 2);
+                let added = AddedVertex { position, normal: normal_out, frame, uv, color0, color1, matrix };
+                let mut key: Vec<u32> = Vec::with_capacity(15 + added.uv.len() * 2);
                 key.extend(added.position.iter().map(|v| v.to_bits()));
                 key.extend(added.normal.iter().map(|v| v.to_bits()));
+                key.extend(added.frame.iter().flatten().map(|v| v.to_bits()));
                 for t in &added.uv {
                     key.push(t[0].to_bits());
                     key.push(t[1].to_bits());
@@ -1575,6 +1657,7 @@ fn seg_key(a: Pt, b: Pt) -> (u64, u64) {
 fn place_vertex(
     pos: D3,
     normal: D3,
+    frame: [D3; 2],
     weights: &Weights,
     dms: &[u32],
     binds: &BindSpace,
@@ -1582,7 +1665,9 @@ fn place_vertex(
     out: &mut ModelRefine,
     envelope_of: &mut HashMap<Vec<(u32, u32)>, u32>,
     dm_of: &mut HashMap<(u8, u32), u32>,
-) -> Result<([f32; 3], [f32; 3], u32)> {
+) -> Result<([f32; 3], [f32; 3], [[f32; 3]; 2], u32)> {
+    // Its tangent and binormal moved as its normal is, then squared to the normal it ends with.
+    let squared = |n: D3, frame: [D3; 2]| square_frame(n, frame).map(narrow);
     if dms.iter().all(|&d| d == dms[0]) {
         let d = dms[0];
         match ir.draw_matrices.get(d as usize) {
@@ -1590,10 +1675,10 @@ fn place_vertex(
                 let j = j as usize;
                 let local = apply(&binds.inverse[j], pos);
                 let n = apply_normal(&binds.world[j], normal);
-                return Ok((narrow(local), narrow(n), d));
+                return Ok((narrow(local), narrow(n), squared(n, frame.map(|v| apply_direction(&binds.inverse[j], v))), d));
             }
-            Some(_) => return Ok((narrow(pos), narrow(normalized(normal)), d)),
-            None if ir.draw_matrices.is_empty() => return Ok((narrow(pos), narrow(normalized(normal)), d)),
+            Some(_) => return Ok((narrow(pos), narrow(normalized(normal)), squared(normalized(normal), frame), d)),
+            None if ir.draw_matrices.is_empty() => return Ok((narrow(pos), narrow(normalized(normal)), squared(normalized(normal), frame), d)),
             None => bail!("a refined vertex of draw matrix {d} the model lacks"),
         }
     }
@@ -1605,7 +1690,7 @@ fn place_vertex(
         if let Some(&d) = dm_of.get(&(0, j)) {
             let local = apply(&binds.inverse[j as usize], pos);
             let n = apply_normal(&binds.world[j as usize], normal);
-            return Ok((narrow(local), narrow(n), d));
+            return Ok((narrow(local), narrow(n), squared(n, frame.map(|v| apply_direction(&binds.inverse[j as usize], v))), d));
         }
     }
     let key: Vec<(u32, u32)> = envelope.iter().map(|&(j, w)| (j, w.to_bits())).collect();
@@ -1640,7 +1725,7 @@ fn place_vertex(
             d
         }
     };
-    Ok((narrow(pos), narrow(normalized(normal)), d))
+    Ok((narrow(pos), narrow(normalized(normal)), squared(normalized(normal), frame), d))
 }
 
 /// A face's cubic patch (PN, Vlachos 2001) and its quadratic normal field.
@@ -1961,6 +2046,59 @@ mod tests {
         ir
     }
 
+    /// A plank 800 long and 100 wide, its top flat, a border 12 wide at 30 degrees round it and sides under that; each
+    /// corner's normal is its facets' plain mean, as a model's author has it.
+    fn plank() -> ModelIr {
+        let ring = |x: f32, y: f32, z: f32| [[-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]];
+        let positions: Vec<[f32; 3]> = [ring(400.0, 50.0, 0.0), ring(412.0, 62.0, -7.0), ring(412.0, 62.0, -40.0)].concat();
+        let mut quads = vec![[0u32, 1, 2, 3]];
+        for low in [0u32, 4] {
+            quads.extend((0..4).map(|k| [low + k, low + 4 + k, low + 4 + (k + 1) % 4, low + (k + 1) % 4]));
+        }
+        let at = |i: u32| widen(positions[i as usize]);
+        let mut normals = vec![[0.0; 3]; positions.len()];
+        for q in &quads {
+            let n = normalized(cross(sub(at(q[1]), at(q[0])), sub(at(q[3]), at(q[0]))));
+            q.iter().for_each(|&i| normals[i as usize] = add(normals[i as usize], n));
+        }
+        let mut ir = ModelIr::default();
+        ir.arrays.normals = normals.into_iter().map(|n| narrow(normalized(n))).collect();
+        let mut g = GroupIr { attributes: ATTR_NORMAL, ..GroupIr::default() };
+        for i in quads.iter().flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]]) {
+            g.indices.push(g.corners.len() as u32);
+            g.corners.push(Corner { position: i, normal: i, ..Corner::default() });
+        }
+        ir.arrays.positions = positions;
+        ir.shapes.push(ShapeIr { groups: vec![g], ..ShapeIr::default() });
+        ir
+    }
+
+    /// Good Egg's rail: a plank whose ends are rounded by a narrow border stays flat. Its top corners' normals lean
+    /// outward, and the planted whole lean arches it. A round surface's evenly sized faces bear their normals out: the
+    /// sphere is refined the same with the rule and without it.
+    #[test]
+    fn a_plank_with_rounded_ends_stays_flat_and_a_sphere_stays_round() {
+        let top = |r: &ModelRefine| r.shapes[0].iter().flat_map(|s| &s.added).map(|a| a.position[2]).fold(f32::MIN, f32::max);
+        let ir = plank();
+        let r = refine_model(&ir).unwrap();
+        assert!(top(&r) <= 0.0, "the plank's top rises by {}", top(&r));
+        assert!(r.stats.leans_cut > 0 && watertight_violations(&ir, &r) == (0, 0), "{:?}", r.stats);
+        let whole = Options { lean_needs_turn: false, ..Options::default() };
+        let planted = refine_model_with(&ir, whole).unwrap();
+        assert!(top(&planted) > 20.0, "the whole lean must arch it: {}", top(&planted));
+        for steps in 0..4 {
+            let sphere = two_group_sphere(1000.0, steps, 0.93);
+            let (r, all) = (refine_model(&sphere).unwrap(), refine_model_with(&sphere, whole).unwrap());
+            assert!(r.stats.leans_cut == 0 && r.stats == all.stats, "{steps}: {:?}\n{:?}", r.stats, all.stats);
+        }
+        for (r, l) in [(1.0, 1.0), (2.4, 1.0), (4.1, 0.0)] {
+            assert_eq!(lean_share(0.3, 0.3 * 2.0 / (1.0 + r)), l, "faces {r} times as long");
+        }
+        assert!(lean_share(0.3, -0.3) == 0.0 && lean_share(0.0, 0.2) == 1.0);
+        let half = lean_share(0.3, 0.3 * (LEAN_WHOLE + LEAN_NONE) / 2.0);
+        assert!((half - 0.5).abs() < 1e-9, "{half}");
+    }
+
     /// G-05: one tolerance a model keeps a sphere whose small cap is its own group watertight; the planted per-group
     /// tolerance (the cap's own extent setting its edges' levels, curves.rs's rule) cracks it along the cap's rim, and
     /// both the by-construction count (CS-01) and the geometric boundary check see it.
@@ -2001,6 +2139,50 @@ mod tests {
         assert_eq!((r.stats.places, r.stats.cs08), (6, 0), "six places in bind space");
         let planted = refine_model_with(&ir, Options { weld: Weld::RawPositions, ..Options::default() }).unwrap();
         assert!(planted.stats.cs08 > 0 && planted.stats.places == 3, "{:?}", planted.stats);
+    }
+
+    /// A group with an NBT (a tangent frame for its bump or normal map) curves as one with normals alone, and every point
+    /// the refinement adds carries a tangent and binormal square to its normal and to each other, of its corners'
+    /// handedness, near its corners' own where it stands near them (E2E P1-5: such groups were left flat).
+    #[test]
+    fn a_group_with_a_tangent_frame_curves_and_its_frame_follows() {
+        let mut ir = two_group_sphere(1000.0, 2, 2.0);
+        let v = ir.arrays.normals.clone();
+        let frame_of = |n: [f32; 3]| -> [f32; 9] {
+            let n64 = widen(n);
+            let t = normalized(cross([0.0, 1.0, 0.0], n64));
+            let t = if t == [0.0; 3] { [1.0, 0.0, 0.0] } else { t };
+            let b = cross(n64, t);
+            [n[0], n[1], n[2], b[0] as f32, b[1] as f32, b[2] as f32, t[0] as f32, t[1] as f32, t[2] as f32]
+        };
+        ir.arrays.nbt = v.iter().map(|&n| frame_of(n)).collect();
+        for g in &mut ir.shapes[0].groups {
+            g.attributes = ATTR_NORMAL | ATTR_NBT;
+        }
+        let r = refine_model(&ir).unwrap();
+        assert!(r.stats.refined_triangles > r.stats.plain_triangles, "the NBT sphere bends: {:?}", r.stats);
+        assert_eq!((r.stats.cs01, r.stats.cs05, r.stats.cs08), (0, 0, 0));
+        assert_eq!(watertight_violations(&ir, &r), (0, 0));
+        let shape = r.shapes[0].as_ref().unwrap();
+        assert!(!shape.added.is_empty());
+        for a in &shape.added {
+            let (n, [s1, s2]) = (widen(a.normal), a.frame.map(widen));
+            assert!((length(s1) - 1.0).abs() < 1e-5 && (length(s2) - 1.0).abs() < 1e-5, "{a:?}");
+            assert!(dot(n, s1).abs() < 1e-5 && dot(n, s2).abs() < 1e-5 && dot(s1, s2).abs() < 1e-5, "square: {a:?}");
+            // The corners' frames are [n, b, t] with b = n x t: dot(n x b, t) is -1 for each, and so for every point.
+            assert!(dot(cross(n, s1), s2) < -0.99, "handedness: {a:?}");
+            // On the sphere the frame the corners would have at the point, within the angle of a face; away from the
+            // poles, where the test's own field (about the y axis) turns faster than a face is wide.
+            let want = frame_of(narrow(normalized(widen(a.position))));
+            assert!(n[1].abs() > 0.9 || dot(s1, [want[3] as f64, want[4] as f64, want[5] as f64]) > 0.95, "near its corners' own: {a:?}");
+        }
+        // A group without one: its points carry none.
+        let plain = refine_model(&two_group_sphere(1000.0, 2, 2.0)).unwrap();
+        assert!(plain.shapes[0].as_ref().unwrap().added.iter().all(|a| a.frame == [[0.0; 3]; 2]));
+        // The mesh the cook writes takes the frames: tangents for the added points, not zeros.
+        let mesh = super::super::model_write::flatten(&ir.arrays, &ir.shapes[0], Some(shape)).unwrap();
+        let first = mesh.base_vertices as usize;
+        assert!(mesh.tangents[first..].iter().all(|t| t[0] != [0.0; 3] && t[1] != [0.0; 3]));
     }
 
     /// G-09 at the refiner: the same model twice gives the same refinement, vertex for vertex.

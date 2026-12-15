@@ -85,7 +85,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float count = (g_pass.z & 1u) != 0u ? 0.0f : v_mean.a;
     const bool lit = (item_flags & kItemLit) != 0u;  // the sun's mask (rt_sun_mask)
     const bool thin = rt_item_leaf(item_flags);  // lit from both sides: a leaf alone (rt_frame.hlsli)
-    const float turned = dot(s.smooth_, g_sun.xyz);
+    const float turned = dot(s.smooth_, rt_sun_about(s.smooth_));
     const float facing = thin ? abs(turned) : turned;
     if (count >= g_pass_value[0].y) {
         // Converged: the means stay.
@@ -160,7 +160,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 g_ray_own_slot = (item_flags & kItemSetCharacter) != 0u ? g_items.Load(at) : 0xFFFFFFFFu;
                 g_ray_own_reach = kCharacterSkin;
                 uint met;
-                const float occluder = occluder_at_but(from, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, rt_sun_mask(lit),
+                const float occluder = occluder_at_but(from, rt_within(rt_sun_about(s.smooth_), g_sun.w, rt_random2(seed)), kRtFarAway, rt_sun_mask(lit),
                                                        true, (item - 1u) | (clump ? kOwnWhole : 0u), met);
                 g_ray_own_slot = 0xFFFFFFFFu;
                 v = occluder >= 0.0f ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);

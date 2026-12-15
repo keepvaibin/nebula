@@ -231,7 +231,7 @@ bool rt_room_point(RtSurface s, float3 n) {
     if (!rt_sun_traced()) {
         return true;
     }
-    const float3 way[3] = {n, dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : n, g_sun.xyz};
+    const float3 way[3] = {n, dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : n, rt_sun_about(n)};
     [unroll] for (uint k = 0u; k < 3u; ++k) {
         uint met;
         if (!blocked(rt_ray_origin(s, way[k]) + way[k] * kRoomProbe, way[k], kIndirectReach - kRoomProbe, kMaskSolid | kMaskCutout,
@@ -704,11 +704,14 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     }
     return p;
 }
-// A ray's hit: `steps` the cone's footprint on the mesh's coordinate, one read a map.
+// A ray's hit: `steps` the cone's footprint on the mesh's coordinate (rt_footprint over rt_cone_width), up to
+// kRtHitTaps reads a map along its longer axis. With one read a map, a grazing floor seen in a mirror or by an
+// indirect ray read every map at the level of its longer side or aliased along it (E2E P1-7).
+static const uint kRtHitTaps = 4u;
 RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
     const float4 own_steps = steps;
     const float2 uv = rt_moved(at, face.uv, steps);
-    return rt_paint_at(at, m, face, uv, steps, own_steps, 1u);
+    return rt_paint_at(at, m, face, uv, steps, own_steps, kRtHitTaps);
 }
 
 // ---- What a hit knows.
@@ -970,8 +973,9 @@ float3 rt_off(float3 at, float3 ng) {
 // side seen, from the round surface the facet stands for (RtHit::lift); a crown's, a cloud's, a sheet's passes its own item
 // (`self`; none else), the far side lit through it (rt_hit_facing).
 void rt_hit_sun_way(RtHit h, out float3 from, out uint self) {
-    const bool front = dot(h.ng, g_sun.xyz) >= 0.0f;
-    from = rt_start(front ? h.at + h.ng * h.lift : h.at, h.ng, g_sun.xyz);
+    const float3 sun = rt_sun_about(h.ns);
+    const bool front = dot(h.ng, sun) >= 0.0f;
+    from = rt_start(front ? h.at + h.ng * h.lift : h.at, h.ng, sun);
     self = h.through > 0.0f ? h.slot : 0xFFFFFFFFu;
 }
 // What the blended things let through of a sun ray from `from` that the solid ones let through by `v`, at High as the
@@ -988,7 +992,7 @@ float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
-    const float3 toward = disc ? rt_within(g_sun.xyz, g_sun.w, u) : g_sun.xyz;
+    const float3 toward = disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
     float3 from;
     uint self;
     rt_hit_sun_way(h, from, self);
@@ -996,7 +1000,7 @@ float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
 }
 
 float rt_hit_facing(RtHit h) {
-    const float turned = dot(h.ns, g_sun.xyz);
+    const float turned = dot(h.ns, rt_sun_about(h.ns));
     if (turned < 0.0f && h.through > 0.0f) {
         return -h.through * turned;  // the far side of a crown, a cloud, a card by its share
     }
@@ -1349,7 +1353,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
             v = rt_hit_sun(h, false, float2(0.0f, 0.0f));
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
-        sent = rt_hit_lit(h, lighting, rt_sun_toward(), rt_sun_light() * v, d, o);
+        sent = rt_hit_lit(h, lighting, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
 }

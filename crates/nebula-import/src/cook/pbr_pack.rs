@@ -27,7 +27,7 @@ use super::debake_map::{clean_model, vertex_stops, Art, Laid};
 use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, Family, SurfaceRecord, Transport, ART_MOST, NO_TEXTURE};
 use super::model_ir::{self, ModelIr};
 use super::programs::Written;
-use super::sky_hdr::{Drawn, Sky, SIDE_MOST, STAR_CELLS};
+use super::sky_hdr::{Drawn, Sky, SIDE_MOST, SKY_SUN_SIDE, STAR_CELLS};
 use super::texture::xxh64;
 use super::Stats;
 use anyhow::{bail, ensure, Context, Result};
@@ -692,6 +692,9 @@ pub struct Report {
     pub fits: Vec<(String, u32, Fit)>,
     /// Each sky: its name, the side its art asks for, its own stars and the faint ones.
     pub skies: Vec<(String, usize, usize, usize)>,
+    /// Each stage whose sun the cook placed in its sky (celestial.rs `Toward::Sky`, `Toward::SkyMean`): its name, that
+    /// sun's way in the stage, and its measure (how many times the sky about it the brightest part is; how far the mean leans).
+    pub sky_suns: Vec<(String, V3, f64)>,
 }
 
 /// What the section is made from, gathered a file at a time in the order of the disc: by the import as it cooks each
@@ -902,7 +905,7 @@ fn skies(
         lights.insert(s.name.clone(), Outside::of(s, sky, &bodies));
         Ok(())
     };
-    let mut rows: BTreeMap<&str, StageRow> = BTreeMap::new();
+    let mut rows: BTreeMap<String, StageRow> = BTreeMap::new();
     for (called, key) in names {
         let parts: Vec<(&str, &Laid)> = key.0.iter().map(|m| Ok((m.as_str(), model(m)?))).collect::<Result<_>>()?;
         let drawn = Drawn::new(&parts);
@@ -914,17 +917,32 @@ fn skies(
         let number = pack.skies.len() as u32;
         let levels = sky.levels();
         let small = SmallSky::of(&levels);
+        let finder = levels.iter().find(|l| l.side <= SKY_SUN_SIDE);
         for s in under {
+            // Over the stage's horizon, turned as its sky: its suns light from above its ground's plane.
+            let turn = celestial::turn_rows(s.turn);
+            let up = turn[1];  // the stage's up in the sky model's space: its y is this row's dot with a way of the model
+            let find = |t: celestial::Toward| match t {
+                celestial::Toward::Sky => finder.and_then(|l| l.brightest_open(up, celestial::SKY_SUN_RISE_LEAST)),
+                _ => finder.and_then(|l| l.mean_way_open(up, celestial::SKY_SUN_RISE_LEAST)),
+            };
+            let placed = s.placed(&find).map_err(anyhow::Error::msg)?;
+            for (b, was) in placed.bodies.iter().zip(&s.bodies) {
+                if let (true, celestial::Toward::At(way)) = (was.toward.in_the_sky(), b.toward) {
+                    report.sky_suns.push((s.name.clone(), way, find(was.toward).map_or(0.0, |f| f.1)));
+                }
+            }
+            let s = &placed;
             light(s, Some(&small))?;
             let record = celestial::record(s, Some(number), &bodies).map_err(anyhow::Error::msg)?;
-            rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&levels), &record), celestial: Box::new(record) });
+            rows.insert(s.name.clone(), StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&levels), &record), celestial: Box::new(record) });
         }
         take(pack.add_sky(&called, &levels))?;
     }
     for s in tables.celestial.iter().filter(|s| s.sky.is_empty()) {
         light(s, None)?;
         let record = celestial::record(s, None, &bodies).map_err(anyhow::Error::msg)?;
-        rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
+        rows.insert(s.name.clone(), StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
     }
     pack.stages = rows.into_values().collect();
     Ok(lights)

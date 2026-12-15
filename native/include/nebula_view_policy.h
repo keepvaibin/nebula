@@ -52,6 +52,19 @@ namespace nebula_view {
         return aspect < cDesignAspect ? cDesignAspect / aspect : 1.0;
     }
 
+    /* The widest shape whose picture still widens (about 25.9:9): there the camera's own 45 degrees spans 100 degrees
+       across, tan(50) / tan(22.5). 32:9 stretched toward its edges at the 111.6 degrees it spanned (E2E P1-11). */
+    constexpr double cWidestKeptAspect = 2.8771477;
+
+    /* How tall the 3D view of a picture of `aspect` is against 16:9's, the one rule the drawn field of view
+       (DisplayShape::drawnFovy) and the rules' view volume (ReferenceVolume) share: verticalFit up to cWidestKeptAspect; a
+       wider picture keeps that shape's width and loses height. Another field of view keeps its own width at that shape, so a
+       zoom still zooms. The canvas keeps its height there (verticalFit), so past that shape the 3D is larger than at 16:9
+       under the 2D, by 1 / viewFit about the picture's centre. */
+    inline double viewFit(double aspect) {
+        return aspect > cWidestKeptAspect ? cWidestKeptAspect / aspect : verticalFit(aspect);
+    }
+
     /* The game's screen width (MR::getScreenWidth) for a picture of `aspect`: 832 units at 16:9 and in proportion to the
        aspect on every other shape, an even number, so a screen unit is as wide on every picture (456 lines tall). The host's
        galaxy::make_display_aspect gives the same number. */

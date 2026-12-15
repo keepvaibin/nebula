@@ -47,6 +47,14 @@ pub enum Toward {
     At(V3),
     /// The middle of the painted body's own mesh, turned with the sky: the cook reads it.
     Mesh,
+    /// The brightest part of the stage's own sky, its painted bodies left out, turned with the sky: the cook finds it in
+    /// the cube it draws (sky_hdr.rs `Sky::brightest_open`). For a sun the sky's art paints as a glow and not as a mesh
+    /// of its own: where the player looks up and sees the light come from.
+    Sky,
+    /// The light-weighted mean way of the stage's own sky over its horizon, its painted bodies left out, turned with the
+    /// sky (sky_hdr.rs `Sky::mean_way_open`): for a sky that paints no glow (a sea of clouds lit from above, an aurora),
+    /// where most of the light it gives comes from.
+    SkyMean,
 }
 
 /// A body painted in a sky model.
@@ -179,6 +187,8 @@ pub fn parse(text: &str) -> Result<Vec<Stage>, TableError> {
         }
         let toward = match c.text("toward") {
             "mesh" => Toward::Mesh,
+            "sky" => Toward::Sky,
+            "sky-mean" => Toward::SkyMean,
             _ => {
                 let v = c.numbers::<3>("toward")?.map(wide).ok_or_else(|| c.fault("toward what?"))?;
                 let long = dot(v, v).sqrt();
@@ -215,6 +225,9 @@ pub fn parse(text: &str) -> Result<Vec<Stage>, TableError> {
         }
         if toward == Toward::Mesh && painted.is_none() {
             return Err(c.fault("no painted body to take the place from"));
+        }
+        if matches!(toward, Toward::Sky | Toward::SkyMean) && (stage.sky.is_empty() || painted.is_some() || !kind.is_sun()) {
+            return Err(c.fault("a place in the sky is a sun's, of a stage with a sky, and painted by no mesh of its own"));
         }
         stage.bodies.push(Body { kind, toward, radius, light, painted, line: c.line });
     }
@@ -288,16 +301,62 @@ pub const DISC_MOST: f64 = 0.5;
 /// disc it is (0 where the renderer draws the body itself).
 pub fn place_of(stage: &Stage, body: &Body, skies: &SkyBodies) -> Result<(V3, f64, u32), String> {
     let Some(painted) = &body.painted else {
-        let Toward::At(toward) = body.toward else { return Err(format!("{}: a body of no mesh and no place", stage.name)) };
-        return Ok((toward, 0.0, u32::MAX));
+        return match body.toward {
+            Toward::At(toward) => Ok((toward, 0.0, u32::MAX)),
+            Toward::Sky | Toward::SkyMean => Err(format!("{}: its {:?} stands where its sky's light is, which no cooked sky gave", stage.name, body.kind)),
+            Toward::Mesh => Err(format!("{}: a body of no mesh and no place", stage.name)),
+        };
     };
     let seen = skies.get(painted).ok_or_else(|| format!("{}: {}/{} is not in the sky's model", stage.name, painted.model, painted.material))?;
     let disc = turned(&turn_rows(stage.turn), seen.toward);
     let toward = match body.toward {
         Toward::At(v) => v,
-        Toward::Mesh => disc,
+        Toward::Mesh | Toward::Sky | Toward::SkyMean => disc,
     };
     Ok((toward, degrees_between(toward, disc), seen.material as u32))
+}
+
+/// The least a sky's brightest part stands over the ring of sky at its height for a sun to be placed on it (sky_hdr.rs
+/// `Sky::brightest_open`): under it the sky shows no glow of its own to place a sun by, and the table gives the place in
+/// numbers or by the sky's mean instead. On the disc Gusty Garden's sun glow stands 2.0 times over its ring and
+/// Honeyhive's haze along its horizon 1.5 times.
+pub const SKY_SUN_LEAST: f64 = 1.75;
+
+/// The least height a sun placed on its sky stands at over the stage's horizon (its y): sin 5 degrees. A cloud sky's
+/// brightest part lies under its horizon, in the clouds the stage stands over, and lit nothing from there.
+pub const SKY_SUN_RISE_LEAST: f64 = 0.0871557;
+
+impl Toward {
+    /// A place the cook finds in the stage's sky.
+    pub fn in_the_sky(self) -> bool {
+        matches!(self, Toward::Sky | Toward::SkyMean)
+    }
+}
+
+impl Stage {
+    /// The stage with its suns placed where its sky's light is (`Toward::Sky`, `Toward::SkyMean`): `find` gives, for
+    /// either, the way in the sky model's own space and its measure (sky_hdr.rs `Sky::brightest_open`: how many times
+    /// the sky about it the brightest part is; `Sky::mean_way_open`: how far the mean leans, 0 to 1), None where the stage
+    /// has no sky or the sky gives none.
+    pub fn placed(&self, find: &dyn Fn(Toward) -> Option<(V3, f64)>) -> Result<Stage, String> {
+        let mut out = self.clone();
+        for b in out.bodies.iter_mut().filter(|b| b.toward.in_the_sky()) {
+            let Some((toward, measure)) = find(b.toward) else {
+                return Err(format!("{}: its {:?} stands where its sky's light is, and it has no sky that gives one", self.name, b.kind));
+            };
+            if dot(toward, toward) < 0.5 || !measure.is_finite() {
+                return Err(format!("{}: its sky gives no way to place its {:?} by", self.name, b.kind));
+            }
+            if b.toward == Toward::Sky && measure < SKY_SUN_LEAST {
+                return Err(format!(
+                    "{}: its sky's brightest part stands {measure:.2} times over the sky about it, under {SKY_SUN_LEAST}: no light of its own to place a sun by; give it in numbers or by its sky's mean",
+                    self.name
+                ));
+            }
+            b.toward = Toward::At(unit(turned(&turn_rows(self.turn), toward)));
+        }
+        Ok(out)
+    }
 }
 
 /// What is wrong with the stages' records against the game's own stages and skies (C-14): a stage with none, a record
@@ -314,7 +373,7 @@ pub fn faults(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> V
         if suns > 1 {
             out.push(format!("{}: {suns} suns, and a stage has one", s.name));
         }
-        for b in &s.bodies {
+        for b in s.bodies.iter().filter(|b| !b.toward.in_the_sky()) {
             match place_of(s, b, skies) {
                 Ok((_, off, _)) if off > DISC_MOST => out.push(format!("{}: its {:?} points {off:.2} degrees off the disc the sky paints", s.name, b.kind)),
                 Ok(_) => {}
@@ -445,6 +504,35 @@ pub fn sun_of(record: &[u8; STAGE_BYTES]) -> u32 {
     (0..w(COUNTS).min(BODIES_MOST as u32)).find(|&k| is_sun(w(k as usize * 48 + 28))).unwrap_or(u32::MAX)
 }
 
+/// The body a record's stage is lit by from outside (celestial.cpp `key_of`, rule for rule): its sun, else the brightest
+/// of its wide bodies (a lit planet, a lava sun, a galaxy's core) by the luminance of its light, the first of two alike;
+/// with its way in the stage and its kind. None: a room.
+pub fn key_of(record: &[u8; STAGE_BYTES]) -> Option<(u32, [f32; 3], Kind)> {
+    let w = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().expect("four bytes"));
+    let f = |at: usize| f32::from_bits(w(at));
+    let count = w(COUNTS).min(BODIES_MOST as u32);
+    let wide = |kind: u32| [Kind::PlanetShine, Kind::LavaSun, Kind::GalaxyCore].iter().any(|k| *k as u32 == kind);
+    let key = match sun_of(record) {
+        u32::MAX => {
+            let mut found = None;
+            let mut most = 0.0f32;
+            for k in (0..count).filter(|&k| wide(w(k as usize * 48 + 28))) {
+                let at = k as usize * 48 + 16;
+                let light = 0.2126 * f(at) + 0.7152 * f(at + 4) + 0.0722 * f(at + 8);
+                if light.is_finite() && light > most {
+                    most = light;
+                    found = Some(k);
+                }
+            }
+            found?
+        }
+        sun => sun,
+    };
+    let at = key as usize * 48;
+    let kind = KINDS.iter().map(|k| k.1).find(|k| *k as u32 == w(at + 28))?;
+    Some((key, [f(at), f(at + 4), f(at + 8)], kind))
+}
+
 /// The bytes of a stage's `Celestial`.
 pub const STAGE_BYTES: usize = BODIES_MOST * 48 + PORTALS_MOST * 32 + PHASES_MOST * 32 + 48 + 16 + 16;
 
@@ -498,6 +586,72 @@ mod tests {
         let mesh = read("One\tstage\t\t\t\torbit\t30 0 0\t60 120\nOne\tsun\tmesh\t1\t314 300 280\torbit/Sun\n").unwrap();
         let (toward, off, material) = place_of(&mesh[0], &mesh[0].bodies[0], &sky([0.0, 0.0, -1.0])).unwrap();
         assert!((toward[1] - 0.5).abs() < 1e-9 && off == 0.0 && material == 3);
+    }
+
+    #[test]
+    fn a_sun_in_the_sky_stands_where_the_sky_glows_turned_with_it() {
+        let rows = "One\tstage\t\t\t\torbit\t0 90 0\t60 120\nOne\tsky-sun\tsky\t1\t314 300 280\nOne\tplanet-shine\t0 -1 0\t60\t20 20 30\n";
+        let stages = read(rows).unwrap();
+        let game = BTreeSet::from(["One".to_string()]);
+        assert_eq!(faults(&stages, &game, &SkyBodies::new()), Vec::<String>::new(), "a place the cook finds is no fault before it");
+        assert!(record(&stages[0], Some(0), &SkyBodies::new()).unwrap_err().contains("which no cooked sky gave"), "no record before the cook places it");
+        // The sky's glow on its model's +z; the sky turned 90 degrees about y puts it on the stage's +x.
+        let glow = |_: Toward| Some(([0.0, 0.0, 1.0], 12.0));
+        let placed = stages[0].placed(&glow).unwrap();
+        let Toward::At(way) = placed.bodies[0].toward else { panic!("not placed") };
+        assert!((way[0] - 1.0).abs() < 1e-9 && way[1].abs() < 1e-9 && way[2].abs() < 1e-9, "{way:?}");
+        assert_eq!(placed.bodies[1], stages[0].bodies[1], "the planet stays where the table has it");
+        assert_eq!(record(&placed, Some(0), &SkyBodies::new()).unwrap().len(), STAGE_BYTES);
+        // A sky that shows no light of its own, or none at all, places nothing.
+        assert!(stages[0].placed(&|_| Some(([0.0, 0.0, 1.0], 1.4))).unwrap_err().contains("give it in numbers"));
+        assert!(stages[0].placed(&|_| None).unwrap_err().contains("no sky"));
+        assert!(stages[0].placed(&|_| Some(([0.0, 0.0, 1.0], f64::NAN))).is_err(), "planted: a measure that is no number");
+        // By the sky's mean, however little it leans: a sea of clouds lights from above.
+        let mean = read(&rows.replace("sky-sun\tsky\t", "sky-sun\tsky-mean\t")).unwrap();
+        assert_eq!(mean[0].bodies[0].toward, Toward::SkyMean);
+        let asked = std::cell::Cell::new(None);
+        let up = mean[0].placed(&|t| {
+            asked.set(Some(t));
+            Some(([0.0, 1.0, 0.0], 0.5))
+        });
+        let Toward::At(way) = up.unwrap().bodies[0].toward else { panic!("not placed") };
+        assert!(asked.get() == Some(Toward::SkyMean) && (way[1] - 1.0).abs() < 1e-9, "{way:?}");
+        // Only a sun's place is the sky's, of a stage with a sky and no mesh of its own.
+        let bare = "One\tstage\t\t\t\t\t\t60 120\n";
+        assert!(read(&format!("{bare}One\tsky-sun\tsky\t1\t1 1 1\n")).unwrap_err().what.contains("place in the sky"));
+        let orbit = "One\tstage\t\t\t\torbit\t\t60 120\n";
+        assert!(read(&format!("{orbit}One\tplanet-shine\tsky\t60\t1 1 1\n")).unwrap_err().what.contains("place in the sky"));
+        assert!(read(&format!("{orbit}One\tsun\tsky\t1\t1 1 1\torbit/Sun\n")).unwrap_err().what.contains("place in the sky"));
+    }
+
+    #[test]
+    fn a_stage_without_a_sun_is_lit_by_its_brightest_wide_body() {
+        let molten = read("Hell\tstage\t\t\t\t\t\t70 160\nHell\tlava-sun\t0 1 0\t72.5\t262 82.6 162\nHell\tlava-sun\t0 -1 0\t89\t303 47.7 1.13\n").unwrap();
+        let record = record(&molten[0], None, &SkyBodies::new()).unwrap();
+        assert_eq!(sun_of(&record), u32::MAX, "no disc");
+        let (body, way, kind) = key_of(&record).unwrap();
+        assert!(body == 0 && way == [0.0, 1.0, 0.0] && kind == Kind::LavaSun, "the brighter, overhead");
+        let lower = read("Hell\tstage\t\t\t\t\t\t70 160\nHell\tlava-sun\t0 1 0\t72.5\t26 8 16\nHell\tlava-sun\t0 -1 0\t89\t303 47.7 1.13\n").unwrap();
+        assert_eq!(key_of(&super::record(&lower[0], None, &SkyBodies::new()).unwrap()).unwrap().0, 1, "planted: the lower one brighter");
+        let lit = read("Sky\tstage\t\t\t\t\t\t70 160\nSky\tplanet-shine\t0 -1 0\t60\t900 900 900\nSky\tmoon\t0 1 0\t1\t1 1 1\n").unwrap();
+        assert_eq!(key_of(&super::record(&lit[0], None, &SkyBodies::new()).unwrap()).unwrap().2, Kind::Moon, "a sun, however dim, is the key");
+        let room = read("Room\tinterior\t\t\t\t\t\t60 120\nRoom\tportal\t1 0 0\t20\t90 100 120\n").unwrap();
+        assert!(key_of(&super::record(&room[0], None, &SkyBodies::new()).unwrap()).is_none(), "a room has none");
+    }
+
+    #[test]
+    fn the_shipped_table_places_no_sun_on_the_planet_light() {
+        // The game's planet light stands at 700000 700000 700000 for every stage: no sun is put there by a guess.
+        let even = 1.0 / 3.0f64.sqrt();
+        for s in shipped().unwrap() {
+            for b in &s.bodies {
+                if let Toward::At(v) = b.toward {
+                    assert!(!(0..3).all(|k| (v[k] - even).abs() < 0.001), "{}: its {:?} stands on the planet light", s.name, b.kind);
+                }
+            }
+            // Every stage but a room is lit from outside, and has one key: a sun, else a wide body.
+            assert!(s.interior || s.bodies.iter().any(|b| b.kind.is_sun() || matches!(b.kind, Kind::PlanetShine | Kind::LavaSun | Kind::GalaxyCore)), "{}", s.name);
+        }
     }
 
     #[test]

@@ -63,53 +63,53 @@ OceanFloaterLandGalaxy	sky-sun	0 0.208 0.9781	1	314 285 240					the bearing of t
 PhantomGalaxy	stage				phantomsky	-123 76 -158	25 90		night
 PhantomGalaxy	moon	0.9865 0.1391 0.086	1.5	110 125 150					where the game places its light, behind the mansion
 TeresaMario2DGalaxy	stage				phantomsky		25 90		night
-TeresaMario2DGalaxy	moon	0.5774 0.5774 0.5774	1.5	110 125 150
+TeresaMario2DGalaxy	moon	sky	1.5	110 125 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 SkullSharkGalaxy	stage				phantomsky		25 90		night, over a ball of sea
-SkullSharkGalaxy	moon	0.5774 0.5774 0.5774	1.5	110 125 150
+SkullSharkGalaxy	moon	sky	1.5	110 125 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 PeachCastleGardenGalaxy	stage				galaxysky	0 37 135	25 90		the castle at night
-PeachCastleGardenGalaxy	moon	0.5774 0.5774 0.5774	1.5	120 130 150
+PeachCastleGardenGalaxy	moon	sky	1.5	120 130 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 PeachCastleFinalGalaxy	stage				galaxysky	0 37 135	25 90		the castle at night
-PeachCastleFinalGalaxy	moon	0.5774 0.5774 0.5774	1.5	120 130 150
+PeachCastleFinalGalaxy	moon	sky	1.5	120 130 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 TearDropGalaxy	stage				galaxysky sphereair		50 120
-TearDropGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
+TearDropGalaxy	sky-sun	sky	1	314 305 290					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs3Galaxy	stage				galaxysky		35 110
-KoopaBattleVs3Galaxy	sky-sun	0.5774 0.5774 0.5774	1	250 235 215
+KoopaBattleVs3Galaxy	sky-sun	sky	1	250 235 215					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs2Galaxy	stage				koopavs2sky	0 90 0	30 100		lit for the most part by what stands in it
-KoopaBattleVs2Galaxy	sky-sun	0.5774 0.5774 0.5774	1	140 135 150
+KoopaBattleVs2Galaxy	sky-sun	sky	1	140 135 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs1Galaxy	stage				koopavs1sky		35 110
-KoopaBattleVs1Galaxy	sky-sun	0.5774 0.5774 0.5774	1	250 225 205
+KoopaBattleVs1Galaxy	sky-sun	sky	1	250 225 205					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs1Galaxy	planet-shine	0.0051 -1 0.0036	89	31.6 2.61 4.33	koopavs1sky/GreenPlanetMat_v
 CosmosGardenGalaxy	stage				greenplanetorbitsky		70 150		gardens over a pale green planet
-CosmosGardenGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 300 275
+CosmosGardenGalaxy	sky-sun	sky	1	314 300 275					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 CosmosGardenGalaxy	planet-shine	0.005 -1 0.0035	89	126 154 138	greenplanetorbitsky/GreenPlanetMat_v
 IceVolcanoGalaxy	stage				aurorasky		50 130		ice under an aurora, over an ice planet
-IceVolcanoGalaxy	sky-sun	0.5774 0.5774 0.5774	1	290 300 314
+IceVolcanoGalaxy	sky-sun	sky-mean	1	290 300 314					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 IceVolcanoGalaxy	planet-shine	-0.0429 -0.9991 0.0073	75.2	21.7 51.8 73.1	aurorasky/GreenPlanetMat_v
 SnowCapsuleGalaxy	stage				aurorasky		50 130		ice under an aurora, over an ice planet
-SnowCapsuleGalaxy	sky-sun	0.5774 0.5774 0.5774	1	290 300 314
+SnowCapsuleGalaxy	sky-sun	sky-mean	1	290 300 314					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 SnowCapsuleGalaxy	planet-shine	-0.0429 -0.9991 0.0073	75.2	21.7 51.8 73.1	aurorasky/GreenPlanetMat_v
 HoneyBeeKingdomGalaxy	stage				halfgalaxysky		80 160		day above, night below
-HoneyBeeKingdomGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 300 275
+HoneyBeeKingdomGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its day half is brightest in a haze along the horizon all the way round, no glow of a sun, and every key the game names for it follows the camera
 ReverseKingdomGalaxy	stage				halfgalaxysky		80 160		autumn: the same sky, a warmer sun
-ReverseKingdomGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 280 225
+ReverseKingdomGalaxy	sky-sun	sky-mean	1	314 280 225					where its sky's light comes from in the mean, over its horizon: its day half is brightest in a haze along the horizon all the way round, no glow of a sun, and every key the game names for it follows the camera
 HoneyBeeExGalaxy	stage				cloudsky		80 160		above the clouds
-HoneyBeeExGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 300 275
+HoneyBeeExGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 BeltConveyerExGalaxy	stage				cloudsky		80 160		above the clouds
-BeltConveyerExGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 300 275
+BeltConveyerExGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 TamakoroExLv1Galaxy	stage				cloudsky		80 160		above the clouds
-TamakoroExLv1Galaxy	sky-sun	0.5774 0.5774 0.5774	1	314 300 275
+TamakoroExLv1Galaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 TamakoroExLv2Galaxy	stage				cloudsky		80 160		above the clouds
-TamakoroExLv2Galaxy	sky-sun	0.5774 0.5774 0.5774	1	314 300 275
+TamakoroExLv2Galaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 CubeBubbleExLv1Galaxy	stage				twilightair	90 0 0	40 120		dusk; the sky lies as the game turns it
 CubeBubbleExLv1Galaxy	sky-sun	0.6963 0.1741 0.6963	1.2	260 150 80
 FlipPanelExGalaxy	stage				famicommariosky	30 12 36	50 120		a picture of an old game for a sky, as the game turns it
-FlipPanelExGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
+FlipPanelExGalaxy	sky-sun	sky	1	314 305 290					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 FishTunnelGalaxy	stage				astrodomeskya		35 110		tunnels of water under the stars
-FishTunnelGalaxy	sky-sun	0.5774 0.5774 0.5774	1	170 175 185
+FishTunnelGalaxy	sky-sun	sky	1	170 175 185					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 FileSelect	stage						50 120		one light for the six planets
-FileSelect	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
+FileSelect	sky-sun	0.5119 0.6826 0.5215	1	314 305 290					the game's key for the six planets, where it stands from the menu's camera (its light data: 75000 100000 76400 in the eye's space, the camera on +z)
 EpilogueDemoStage	stage						40 120		the ending's stage
-EpilogueDemoStage	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
+EpilogueDemoStage	sky-sun	-0.2381 0.1713 0.956	1	314 305 290					the game's key of the ending, which stays in the world (its light data: -24902 17920 100000)
 EpilogueDemoStage	phase			0.55 0.45 0.38	1		25 90	0.6	the story is read: evening
 FactoryGalaxy	interior				childroomsky	8 0 0	45 120		a child's room about the toys
 FactoryGalaxy	portal	0 -0.0249 -0.9997	10	105 112 120					the window in the -z wall, as the room's picture has it

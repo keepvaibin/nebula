@@ -175,6 +175,10 @@ void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_flo
 // back between them), at most `most` of its saturation, and its brightest channel never over `ratio` times its
 // dimmest (a clear sky's light is some 10,000 to 15,000 K: about twice as blue as red). A dome with no colour: grey.
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept;
+// A wide body's own colour (its record's light, lux) at a luminance of 1, as a stage with no sun is lit by it where the
+// game names no key: its saturation taken back toward white until its brightest channel is at most four times its
+// dimmest (a lit planet's amber, never a pure primary). A light of nothing or no number: white.
+void rt_body_tint(float red, float green, float blue, float out[3]) noexcept;
 
 // An emitter's strength at a screen tile's middle ray (RtEmitterList::bin ranks a busy tile's emitters by it): its
 // luminance by its falloff there, r^2 / (d^2 + r^2), as far from the eye as it is (depth, at least 1), 0 past its reach;

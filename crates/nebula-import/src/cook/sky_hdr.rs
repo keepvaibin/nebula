@@ -14,6 +14,13 @@ use super::art_split::{self, Cover};
 pub const STAR_CELLS: usize = 64;
 /// How far past its edges a cell lists stars, radians: the widest spot one is drawn with.
 const STAR_REACH: f64 = 0.012;
+/// How far from a sky's brightest texel its glow is weighed for its middle, degrees (`Sky::brightest_open`).
+pub const SKY_SUN_SPREAD: f64 = 12.0;
+/// How far above and below a sky's brightest part its ring of sky at the same height reaches, degrees.
+pub const SKY_SUN_RING: f64 = 3.0;
+/// The side a sky's brightest part is found at: each texel the mean of the finer ones under it, so that no one bright
+/// texel of the art stands for a glow.
+pub const SKY_SUN_SIDE: usize = 256;
 
 /// A star: its place in the sky's own space and its light, the art's white over one steradian as 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -489,6 +496,74 @@ impl Sky {
         (d, luma(wide(self.light[n])) / mean.max(1e-9))
     }
 
+    /// Where the sky's own light comes from: the middle of its brightest open part (no painted body the record shines for
+    /// in it) at least `least` (a sine) over the horizon square to `up`, the light-weighted way of the texels within
+    /// `SKY_SUN_SPREAD` degrees of its brightest that hold at least half of that; and how far it stands out of the sky
+    /// about it: its brightest over the mean of the ring of open sky at its height, the glow itself left out. A glow the
+    /// art paints for a sun stands out of its ring; a day sky's haze along its horizon, as bright all the way round, does
+    /// not (Honeyhive's half-day sky brightest at 8 degrees in every bearing), nor does the rim of a brighter part under
+    /// the horizon (it measures 0). All in the model's space. None: the sky is all bodies, or dark, over the horizon.
+    pub fn brightest_open(&self, up: V3, least: f64) -> Option<(V3, f64)> {
+        let half = 0.5 / self.side as f64;
+        let at = |n: usize| {
+            let on = n % (self.side * self.side);
+            direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half)
+        };
+        let light = |n: usize| luma(wide(self.light[n]));
+        let open = || (0..self.light.len()).filter(|&n| !self.own[n]);
+        let peak = open().filter(|&n| dot(at(n), up) >= least).max_by(|&a, &b| light(a).total_cmp(&light(b)))?;
+        let most = light(peak);
+        if !(most > 0.0) {
+            return None;
+        }
+        let near = SKY_SUN_SPREAD.to_radians().cos();
+        let middle = at(peak);
+        if open().any(|n| dot(at(n), up) < least && dot(at(n), middle) >= near && light(n) > most) {
+            return Some((middle, 0.0));
+        }
+        let height = dot(middle, up).clamp(-1.0, 1.0).asin();
+        let (mut sum, mut over) = (0.0, 0.0);
+        for n in open() {
+            let d = at(n);
+            if (dot(d, up).clamp(-1.0, 1.0).asin() - height).abs() <= SKY_SUN_RING.to_radians() && dot(d, middle) < near {
+                sum += light(n) * self.angle(n);
+                over += self.angle(n);
+            }
+        }
+        let ring = if over > 0.0 { sum / over } else { 0.0 };
+        let mut way = [0.0; 3];
+        for n in open() {
+            let d = at(n);
+            if light(n) >= 0.5 * most && dot(d, middle) >= near && dot(d, up) >= least {
+                (0..3).for_each(|k| way[k] += d[k] * light(n) * self.angle(n));
+            }
+        }
+        // A glow alone at its height (the ring all dark) stands out as far as a measure can say.
+        Some((unit(way), if ring > 0.0 { most / ring } else { f64::MAX }))
+    }
+
+    /// The light-weighted mean way of the open sky (no painted body the record shines for) at least `least` (a sine) over
+    /// the horizon square to `up`, in the model's space, and how far it leans (its length over the light's sum, 0 to 1:
+    /// an even dome over its horizon leans a half, along `up`). None: nothing open there gives light.
+    pub fn mean_way_open(&self, up: V3, least: f64) -> Option<(V3, f64)> {
+        let half = 0.5 / self.side as f64;
+        let (mut way, mut sum) = ([0.0; 3], 0.0);
+        for n in (0..self.light.len()).filter(|&n| !self.own[n]) {
+            let on = n % (self.side * self.side);
+            let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
+            if dot(d, up) < least {
+                continue;
+            }
+            let w = luma(wide(self.light[n])) * self.angle(n);
+            if w > 0.0 {
+                (0..3).for_each(|k| way[k] += d[k] * w);
+                sum += w;
+            }
+        }
+        let long = dot(way, way).sqrt();
+        (sum > 0.0 && long > 0.0).then(|| (unit(way), long / sum))
+    }
+
     /// The cells' first star and count, and the stars in the cells' order (a star near an edge is in both cells).
     pub fn cells(&self) -> (Vec<[u32; 2]>, Vec<Star>) {
         let mut lists: Vec<Vec<usize>> = vec![Vec::new(); 6 * STAR_CELLS * STAR_CELLS];
@@ -734,6 +809,64 @@ mod tests {
         let (a, b) = (sky.whole(), sky.halved().whole());
         // To one step of a texel's 32 bits.
         assert!((0..3).all(|k| (a[k] / b[k] - 1.0).abs() < 1e-7), "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn a_skys_own_light_is_found_where_it_glows_and_not_on_a_body() {
+        let mut sky = dark(64);
+        let glow = unit([0.3, 0.8, -0.5]);
+        let planet = unit([0.0, -1.0, 0.1]);
+        let up = [0.0, 1.0, 0.0];
+        for n in 0..sky.light.len() {
+            let on = n % (64 * 64);
+            let d = direction(n / (64 * 64), (on % 64) as f64 / 64.0 + 0.5 / 64.0, (on / 64) as f64 / 64.0 + 0.5 / 64.0);
+            // A soft glow 6 degrees wide, and a painted planet brighter still that the record shines for.
+            let off = dot(d, glow).clamp(-1.0, 1.0).acos().to_degrees();
+            let shine = (4.0 * (-(off / 6.0).powi(2)).exp()) as f32;
+            sky.light[n] = [0.01 + shine, 0.012 + shine, 0.02 + shine];
+            if dot(d, planet) > 0.9 {
+                sky.light[n] = [9.0; 3];
+                sky.own[n] = true;
+            }
+        }
+        let (way, stands) = sky.brightest_open(up, -1.0).unwrap();
+        assert!(dot(way, glow) > 0.9995, "{way:?}");
+        assert!(stands > 50.0, "{stands}");
+        // Planted: the planet left unmarked, its texels are the brightest and the sun stands in it.
+        let mut bare = Sky { side: 64, light: sky.light.clone(), own: vec![false; sky.own.len()], stars: Vec::new() };
+        assert!(dot(bare.brightest_open(up, -1.0).unwrap().0, planet) > 0.9);
+        // Over a horizon the glow is under, the brightest is found over it, and never under.
+        bare.own = sky.own.clone();
+        let (over, _) = sky.brightest_open(up, 0.9).unwrap();
+        assert!(over[1] > 0.9, "{over:?}");
+        assert!(sky.brightest_open(up, 1.5).is_none(), "nothing to look through");
+        // A haze along the horizon, brightest at 8 degrees all the way round: no glow of its own however bright.
+        let mut haze = dark(64);
+        for n in 0..haze.light.len() {
+            let on = n % (64 * 64);
+            let d = direction(n / (64 * 64), (on % 64) as f64 / 64.0 + 0.5 / 64.0, (on / 64) as f64 / 64.0 + 0.5 / 64.0);
+            let height = d[1].clamp(-1.0, 1.0).asin().to_degrees();
+            haze.light[n] = [(0.05 + 2.0 * (-((height - 8.0) / 6.0).powi(2)).exp()) as f32; 3];
+        }
+        let (band, measure) = haze.brightest_open(up, 0.087).unwrap();
+        assert!(measure < 1.2 && band[1] < 0.3, "{band:?} {measure}");
+        // The same haze brighter still under the horizon: its rim over it measures 0.
+        let mut low = dark(64);
+        for n in 0..low.light.len() {
+            let on = n % (64 * 64);
+            let d = direction(n / (64 * 64), (on % 64) as f64 / 64.0 + 0.5 / 64.0, (on / 64) as f64 / 64.0 + 0.5 / 64.0);
+            low.light[n] = [(0.05 + 2.0 * (1.0 - d[1]).max(0.0)) as f32; 3];
+        }
+        assert_eq!(low.brightest_open(up, 0.1).unwrap().1, 0.0);
+        // The mean way over the horizon leans to the glow; an even dome's stands straight up and leans a half.
+        let (lean, _) = sky.mean_way_open(up, 0.0).unwrap();
+        assert!(dot(lean, glow) > dot(up, glow), "{lean:?}");
+        let (straight, half) = dark(64).mean_way_open(up, 0.0).unwrap();
+        assert!(straight[1] > 0.9999 && (half - 0.5).abs() < 0.01, "{straight:?} {half}");
+        assert!(dark(8).mean_way_open(up, 1.5).is_none());
+        let mut bodies = dark(8);
+        bodies.own.fill(true);
+        assert!(bodies.brightest_open(up, -1.0).is_none(), "a sky that is all bodies has no light of its own");
     }
 
     #[test]

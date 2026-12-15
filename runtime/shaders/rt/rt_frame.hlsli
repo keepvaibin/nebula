@@ -16,7 +16,7 @@ cbuffer FrameConstants : register(b0) {
                         // glass, metal and gloss show of the scene), bit 6 the actors' point lights are emitters (the
                         // light set's own lamp is put out), bit 7 the emitters alone (--diagnostics rt-added: no sun, no
                         // sky), bit 12 the camera under water (the game's report: water is seen from inside), bit 13 the
-                        // landing cue under the player (rt_apply.hlsl). Bits 1, 2, 4, 9 and 14 are retired (the set's
+                        // landing cue under the player (rt_apply.hlsl), bit 22 the scene's target in linear light (rt_tone.hlsli), bit 23 the sun both ways (rt_sun_about). Bits 1, 2, 4, 9 and 14 are retired (the set's
                         // lamp, the drops, the second layer: g_pass.x; the motion and sky views of the old light pass's
                         // compose, NEBULA_RT_VIEW now). w: ray tracing's parts as the
                         // player set them (rt_part), bit 12 the reference preset.
@@ -83,6 +83,16 @@ float3 rt_lin(float3 c) {
     return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
 }
 
+// The way toward the sun that lights a surface turned to `n`. One sun: its way, for every surface. A stage between two
+// suns that stand across from each other (bit 23: Melty Molten's lava, over it and under it, each wide enough to fill its
+// half of the sky; pbr::StageLight::Sun::both_ways): the one of the two on the surface's own side, the other being behind
+// it. Both ways are the stage's, fixed in the world; a face turning past their horizon takes none of either, so the
+// light has no edge there. The air and the rays with no surface take g_sun.xyz itself.
+static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
+float3 rt_sun_about(float3 n) {
+    return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
+}
+
 float3 rt_sun_facing(float facing) {
     facing = saturate(facing);
     const float3 sun = max(g_sun_light.rgb, 0.0f);
@@ -126,11 +136,12 @@ cbuffer PassConstants : register(b1) {
     float4 g_pass_value[3];  // free for the pass
 };
 
-// The item table (rt_walk.cpp rt_tables: twenty-eight uints an item, kItemBytes; word 27 its colour map's level bias (a
+// The item table (rt_walk.cpp rt_tables: thirty-two uints an item, kItemBytes; word 28 its cutout states (rt_common.hlsli
+// cutout_state); word 27 its colour map's level bias (a
 // float: rt_map_bias); word 26 its fog (rt_fogged); word 22 its own light (rt_item_light); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
-static const uint kItemBytes = 112u;  // rt_walk.h kRtItemWords
+static const uint kItemBytes = 128u;  // rt_walk.h kRtItemWords
 // Item word 15 bit 28 (rt_record.h kRtLookShowsItself): a painted material whose light is painted in, not de-baked.
 static const uint kLookShowsItself = 1u << 28u;
 // Item word 15 bit 29 (rt_record.h kRtLookHotHue): lit as a surface, and showing itself where its art is hot (rt_hot_hue).

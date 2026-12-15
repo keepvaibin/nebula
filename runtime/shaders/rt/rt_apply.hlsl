@@ -330,7 +330,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
-    const float turned = dot(smooth_, g_sun.xyz);
+    const float turned = dot(smooth_, rt_sun_about(smooth_));
     // A face turned from the sun takes none of it, but for a leaf: a sheet drawn from both sides (a leaf card, a petal)
     // or a crown of leaves (its item's far-side share, word 14 bits 26-31) passes part of the sun through to the side
     // the eye sees (rt_sun.hlsl traces V from that side), tinted by the leaf it passes: a backlit bush is a darker,
@@ -416,7 +416,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 lit = colour * (light * cue + lamps);
     float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
     if (furred && sun_traced) {
-        shaded += rt_own_sun(own, rt_sun_facing(1.0f) * own.sun) * v * (rt_fur_shine(smooth_, g_sun.xyz, eye_way) * cue);
+        shaded += rt_own_sun(own, rt_sun_facing(1.0f) * own.sun) * v * (rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way) * cue);
     }
     // A glowing body's own light (item word 14: bits 0-23 the cooked emission, bit 25 a glowing body; word 1 bit 5 an
     // area glow), decoded as a ray's hit decodes it (rt_shade.hlsli rt_hit_material): the cooked colour by the art's map
