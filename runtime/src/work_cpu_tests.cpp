@@ -18,11 +18,22 @@ bool expect(bool ok, const char* what) {
     return ok;
 }
 
-// Spins this thread for `ms` milliseconds of the clock (a thread that is not descheduled gets as much processor time).
+// Spins this thread until its own processor clock has run `ms` milliseconds: a thread descheduled on a busy machine spins longer
+// by the clock on the wall, not less by its processor time, so the work the marks measure is the same under any load. Called only
+// where process_cpu_known() holds.
 void spin(int ms) {
     volatile std::uint64_t sink = 0;
-    const std::int64_t until = galaxy::qpc_now() + galaxy::qpc_frequency() / 1000 * ms;
-    while (galaxy::qpc_now() < until) sink = sink + 1;
+    const std::int64_t want_ns = static_cast<std::int64_t>(ms) * 1000000;
+    const galaxy::ProcessCpuStamp from = galaxy::process_cpu_stamp();
+    std::uint64_t first = 0;
+    if (!from.known || !galaxy::thread_cpu_units(first)) return;
+    for (;;) {
+        for (int i = 0; i < 4096; ++i) sink = sink + 1;
+        std::uint64_t now = 0;
+        if (!galaxy::thread_cpu_units(now)) return;
+        const std::int64_t spent = galaxy::cpu_units_to_ns(now - first, from, galaxy::process_cpu_stamp());
+        if (spent < 0 || spent >= want_ns) return;
+    }
 }
 
 }  // namespace
@@ -100,8 +111,8 @@ int main() {
             const double game_ms = static_cast<double>(galaxy::cpu_units_to_ns(g->units, before, after)) / 1e6;
             const double render_ms = static_cast<double>(galaxy::cpu_units_to_ns(r->units, before, after)) / 1e6;
             std::printf("game %.2f ms (60 + 40 worked), render %.2f ms (30 worked)\n", game_ms, render_ms);
-            // A thread descheduled for a moment gets less processor time than the clock gave it, never more: the totals are the
-            // work (60 + 40 and 30 ms) and not the 100 ms asleep or the 20 and 50 ms outside the marks.
+            // Each spin is its processor time, so the totals are the work (60 + 40 and 30 ms) and not the 100 ms asleep or the 20 and
+            // 50 ms outside the marks, however busy the machine.
             ok &= expect(game_ms >= 80.0 && game_ms <= 115.0, "game: its 60 + 40 ms of work, not its sleep or the spin outside the marks");
             ok &= expect(render_ms >= 22.0 && render_ms <= 38.0, "render: its 30 ms of work, not the 50 ms outside the marks");
         }
