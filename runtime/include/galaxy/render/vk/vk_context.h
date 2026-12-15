@@ -235,6 +235,8 @@ public:
     // Swapchain maintenance 1, enabled with its surface extension on the instance: a swap chain made with a list of present
     // modes takes any of them per present (VkSwapchainPresentModeInfoEXT).
     [[nodiscard]] bool present_mode_switching() const noexcept { return present_mode_switching_; }
+    // VK_AMD_anti_lag with its feature, enabled (render/vendor_latency.h: AMD Anti-Lag 2).
+    [[nodiscard]] bool anti_lag() const noexcept { return anti_lag_; }
     // The surface extension of swapchain maintenance 1 was enabled on the instance (the capability query of a mode's compatible
     // modes needs it).
     [[nodiscard]] bool surface_maintenance() const noexcept { return surface_maintenance_; }
@@ -422,6 +424,7 @@ private:
     bool surface_capabilities2_ = false;    // VK_KHR_get_surface_capabilities2 on the instance
     bool pipeline_libraries_ = false;       // VK_EXT_graphics_pipeline_library, enabled, fast linking
     bool present_mode_switching_ = false;   // swapchain maintenance 1, enabled
+    bool anti_lag_ = false;                 // VK_AMD_anti_lag, enabled
     bool surface_maintenance_ = false;      // the instance has the surface extension of that kind (decided in initialize)
     bool surface_maintenance_khr_ = false;  // ... in its KHR form (else EXT)
     bool swapchain_colorspace_ = false;     // VK_EXT_swapchain_colorspace, enabled on the instance

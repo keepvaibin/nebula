@@ -506,6 +506,8 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/xess_library.cpp
     runtime/src/render/xess_upscaler.cpp
     runtime/src/render/streamline_bridge.cpp
+    runtime/src/render/vendor_latency.cpp
+    runtime/src/render/vendor_latency_d3d12.cpp
     runtime/src/render/fsr_frame_generation.cpp
     runtime/src/render/frame_interpolation.cpp
     runtime/src/render/display_modes.cpp
@@ -767,6 +769,8 @@ target_compile_definitions(galaxy_benchmark_menu_tests PRIVATE
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
 galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphics_page_tests.cpp
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)
+# AMD's and Intel's low latency through the one pacer (galaxy/render/vendor_latency.h), on a stand-in vendor.
+galaxy_test(galaxy_vendor_latency_tests SOURCES ${rt}/render/vendor_latency_tests.cpp LIBS galaxy_render)
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
 # The DLSS and XeSS downloader over a zip served from memory.
@@ -923,6 +927,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/benchmark_compare.cpp
         runtime/src/render/frame_interpolation.cpp
         runtime/src/render/streamline_bridge.cpp
+        runtime/src/render/vendor_latency.cpp
         runtime/src/frame_telemetry.cpp
         runtime/src/perf_hint.cpp
         runtime/src/pacing.cpp
@@ -950,6 +955,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/vk/temporal_upscaler_vk.cpp
         runtime/src/render/vk/sgsr2_vk.cpp
         runtime/src/render/vk/streamline_vk.cpp
+        runtime/src/render/vk/vendor_latency_vk.cpp
         runtime/src/render/vk/ffx_vk_forward.cpp
         runtime/src/render/vk/fsr_frame_generation_vk.cpp
         runtime/src/render/xess_library.cpp
@@ -1081,6 +1087,7 @@ if(NEBULA_D3D11)
         runtime/src/benchmark_compare.cpp
         runtime/src/render/frame_interpolation.cpp
         runtime/src/render/streamline_bridge.cpp
+        runtime/src/render/vendor_latency.cpp
         runtime/src/render/xess_library.cpp
         runtime/src/frame_telemetry.cpp
         runtime/src/perf_hint.cpp

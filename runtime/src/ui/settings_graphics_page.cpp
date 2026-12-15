@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/ui/settings_graphics_page.h"
+#include "galaxy/math/latency_policy.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -330,16 +331,23 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             ? std::string("FRAMES ARE LATE. LOWER THE TARGET FRAME RATE OR TURN ON DYNAMIC RESOLUTION")
                             : std::string("FRAMES ARE LATE. LOWER THE TARGET FRAME RATE")});
     }
-    // Reflex keeps the game's pictures from queueing before the graphics card. NVIDIA's frame generation needs it on.
+    // Low latency keeps the game's pictures from queueing before the graphics card: NVIDIA Reflex (Off, On, On and Boost;
+    // NVIDIA's frame generation needs it on), AMD Anti-Lag 2 or Intel XeLL (Off and On: neither has Boost, and a Boost
+    // chosen on another card runs as On), each on its own vendor's card (render/vendor_latency.h).
     if (state.can.reflex.runs) {
         static constexpr const char* kReflex[] = {"OFF", "ON", "ON AND BOOST"};
         const bool held = reflex_held_on(render, state.can);
-        SettingsRow row{"REFLEX", held ? "ON (FRAME GENERATION)" : kReflex[static_cast<std::size_t>(render.chosen.reflex)], nullptr,
-                        "REDUCES INPUT LAG. BOOST ALSO KEEPS THE GRAPHICS CARD'S CLOCK SPEED UP"};
+        const auto vendor = static_cast<galaxy::math::LatencyVendor>(state.can.latency_vendor);
+        const bool reflex = vendor != galaxy::math::LatencyVendor::AntiLag2 && vendor != galaxy::math::LatencyVendor::XeLL;
+        const unsigned modes = reflex ? 3u : 2u;
+        const unsigned shown = std::min(static_cast<unsigned>(render.chosen.reflex), modes - 1u);
+        SettingsRow row{reflex ? "REFLEX" : vendor == galaxy::math::LatencyVendor::AntiLag2 ? "ANTI-LAG" : "XELL",
+                        held ? "ON (FRAME GENERATION)" : kReflex[shown], nullptr,
+                        reflex ? "REDUCES INPUT LAG. BOOST ALSO KEEPS THE GRAPHICS CARD'S CLOCK SPEED UP" : "REDUCES INPUT LAG."};
         if (!held) {
-            row.change = [](RenderConfig& draft, int delta) {
-                draft.chosen.reflex =
-                    static_cast<ReflexMode>(settings_step(static_cast<unsigned>(draft.chosen.reflex), 3u, delta));
+            row.change = [modes](RenderConfig& draft, int delta) {
+                const unsigned now = std::min(static_cast<unsigned>(draft.chosen.reflex), modes - 1u);
+                draft.chosen.reflex = static_cast<ReflexMode>(settings_step(now, modes, delta));
             };
         }
         rows.push_back(std::move(row));

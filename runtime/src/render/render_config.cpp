@@ -437,6 +437,7 @@ static void clamp_feature_caps(RenderFeatureCaps& caps) {
     sanitize_feature_status(caps.taa);
     sanitize_feature_status(caps.streamline);
     sanitize_feature_status(caps.reflex);
+    sanitize_feature_status(caps.low_latency);
     sanitize_feature_status(caps.dlss_super_resolution);
     sanitize_feature_status(caps.dlss_frame_generation);
 

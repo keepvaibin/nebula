@@ -6,6 +6,7 @@
 // it reports it needs, and the swap chain's calls go through its proxies once it has the device.
 
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/vendor_latency.h"
 #include "galaxy/render/vk/temporal_upscaler_vk.h"
 
 #include <volk.h>
@@ -86,12 +87,19 @@ void tag_hudless(VkCommandBuffer commands, const TemporalImage* picture) noexcep
 
 #else
 
-// No Streamline here: frame generation runs while AMD's swap chain does.
-inline void open_frame(bool amd_generation) noexcept { set_frame_generation_running(amd_generation); }
-inline void mark_submit_start() noexcept {}
-inline void mark_submit_end() noexcept {}
-inline void mark_present_start() noexcept {}
-inline void mark_present_end() noexcept {}
+// No Streamline here: frame generation runs while AMD's swap chain does, and AMD's Anti-Lag 2 paces where it drives
+// the adapter (render/vendor_latency.h).
+inline void open_frame(bool amd_generation) noexcept {
+    set_frame_generation_running(amd_generation);
+    (void)vendor_latency::sleep(amd_generation);
+}
+inline void mark_submit_start() noexcept {
+    (void)vendor_latency::stage(galaxy::math::LatencyStage::SimulationEnd);
+    (void)vendor_latency::stage(galaxy::math::LatencyStage::RenderSubmitStart);
+}
+inline void mark_submit_end() noexcept { (void)vendor_latency::stage(galaxy::math::LatencyStage::RenderSubmitEnd); }
+inline void mark_present_start() noexcept { (void)vendor_latency::stage(galaxy::math::LatencyStage::PresentStart); }
+inline void mark_present_end() noexcept { (void)vendor_latency::stage(galaxy::math::LatencyStage::PresentEnd); }
 [[nodiscard]] inline bool generation_vsync() noexcept { return true; }
 inline void generation_off() noexcept {}
 inline void set_generation(unsigned, bool, float) noexcept {}

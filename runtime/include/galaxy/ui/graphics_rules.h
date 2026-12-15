@@ -29,6 +29,9 @@ struct Capabilities {
     Offer fsr_frames;
     Offer reflex;
     Offer present_fast;
+    // Whose low latency the REFLEX row drives when it is not Reflex: galaxy::math::LatencyVendor's AntiLag2 or XeLL (Off
+    // and On alone: neither has Boost); 0 (None) or Reflex: NVIDIA's.
+    std::uint8_t latency_vendor = 0;
 };
 
 inline constexpr unsigned kEngineFsr1 = 1u, kEngineFsr3 = 2u, kEngineDlss = 3u, kEngineXess = 4u, kEngineSgsr2 = 5u,

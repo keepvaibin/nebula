@@ -7,6 +7,7 @@
 #include "galaxy/input/input_sample_hook.h"
 #include "galaxy/math/latency_policy.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
+#include "galaxy/render/vendor_latency.h"
 #include "galaxy/render_api.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/windows_paths.h"
@@ -386,6 +387,10 @@ unsigned frame_index() noexcept { return g_generation.frame_index(); }
 
 void marker(Marker m) noexcept {
     const std::lock_guard<std::mutex> lock(g_latency_lock);
+    // AMD's or Intel's low latency drives this adapter (Reflex is NVIDIA's alone): its pacer marks the frame.
+    if (!g_latency.bound() && galaxy::render::vendor_latency::marker(static_cast<unsigned>(m))) {
+        return;
+    }
     if (!g_latency.bound() || !g_latency.open()) {
         g_generation.marker(m);  // no pacer, or a frame it did not open: as before (the frame index moves on at the end)
         return;
@@ -409,6 +414,9 @@ bool latency_ready() noexcept {
 void reflex_sleep() noexcept {
     const std::lock_guard<std::mutex> lock(g_latency_lock);
     if (!g_latency.bound()) {
+        if (galaxy::render::vendor_latency::sleep(frame_generation_running())) {
+            return;  // AMD's or Intel's low latency slept and marked the start
+        }
         g_generation.sleep();
         return;
     }
@@ -824,8 +832,9 @@ bool startup(const std::wstring&, bool) noexcept { return false; }
 bool frame_generation_supported() noexcept { return false; }
 unsigned frame_generation_max() noexcept { return 0u; }
 unsigned frame_index() noexcept { return 0u; }
-void marker(Marker) noexcept {}
-void reflex_sleep() noexcept {}
+// Without Streamline: AMD's or Intel's low latency where it drives the adapter (vendor_latency.h), else nothing.
+void marker(Marker m) noexcept { (void)galaxy::render::vendor_latency::marker(static_cast<unsigned>(m)); }
+void reflex_sleep() noexcept { (void)galaxy::render::vendor_latency::sleep(frame_generation_running()); }
 bool latency_ready() noexcept { return false; }
 #endif
 bool tag_frame_generation(const FrameGenerationInputs&) noexcept { return false; }

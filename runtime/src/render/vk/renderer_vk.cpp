@@ -13,6 +13,8 @@
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
+#include "galaxy/render/vendor_latency.h"
+#include "galaxy/input/input_sample_hook.h"
 #include "galaxy/render/vk/present_refresh.h"
 #include "galaxy/render/vk/swapchain_extent.h"
 #if defined(_WIN32)
@@ -557,6 +559,13 @@ void RendererVk::report_adapter() {
     caps.reflex = make_render_feature_status(bridge, reflex_ready, reflex_ready, reflex_ready,
                                              reflex_ready ? "NVIDIA Reflex is running (Off, On or On + Boost)"
                                                           : "NVIDIA Reflex needs Streamline's Reflex and PCL on an NVIDIA GPU");
+    // Without Reflex, the adapter's own vendor's low latency: AMD Anti-Lag 2 through VK_AMD_anti_lag (render/vendor_latency.h).
+    const bool vendor_ready = !reflex_ready && vendor_latency::attach_vulkan(context.device(), properties.vendorID, context.anti_lag());
+    if (vendor_ready) {
+        galaxy::input::install_input_sampled(&vendor_latency::input_sampled);
+    }
+    caps.low_latency = make_render_feature_status(true, vendor_ready, vendor_ready, vendor_ready, vendor_latency::status_text(reflex_ready));
+    caps.low_latency_vendor = static_cast<std::uint8_t>(vendor_latency::vendor());
     caps.dlss_super_resolution = make_render_feature_status(
         bridge, dlss_ready, dlss_ready, dlss_ready,
         dlss_ready ? "DLSS super resolution is available" : "DLSS needs Streamline and an NVIDIA RTX GPU");
@@ -1983,6 +1992,10 @@ void RendererVk::shutdown() {
             sky_post_->stop();
             sky_post_.reset();
         }
+        if (vendor_latency::vendor() == galaxy::math::LatencyVendor::AntiLag2) {
+            galaxy::input::install_input_sampled(nullptr);
+        }
+        vendor_latency::detach_vulkan();  // before the device goes
         for (SceneSet* set : {&scene_set_, &wide_scene_, &alt_scene_, &layer2d_set_}) destroy_scene_set(*set);
         retire(std::move(layer2d_base_));
         for (VkPipeline& pipeline : layer2d_merge_pipelines_) {

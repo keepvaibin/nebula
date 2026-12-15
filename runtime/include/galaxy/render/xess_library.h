@@ -14,6 +14,8 @@ namespace galaxy::render::xess_library {
 // libxess.dll, once its signature is checked; null when it is absent or unsigned.
 [[nodiscard]] HMODULE module() noexcept;
 [[nodiscard]] inline bool available() noexcept { return module() != nullptr; }
+// libxell.dll (Intel XeLL low latency, render/vendor_latency.h), the same way.
+[[nodiscard]] HMODULE xell_module() noexcept;
 
 template <typename Function>
 [[nodiscard]] Function* get(const char* name) noexcept {
