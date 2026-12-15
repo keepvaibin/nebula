@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn glob_agrees_with_the_recursive_form() {
         let _scope = scope(MOD_FILE);
-        let alphabet = [b'a', b'b', b'*', b'?'];
+        let alphabet = *b"ab*?";
         let mut patterns = vec![Vec::new()];
         for _ in 0..5 {
             let longer: Vec<Vec<u8>> = patterns.iter().flat_map(|p| alphabet.iter().map(move |c| [p.as_slice(), &[*c]].concat())).collect();

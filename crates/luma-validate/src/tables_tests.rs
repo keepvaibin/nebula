@@ -8,11 +8,14 @@ fn faults(kind: Kind, text: &str) -> Vec<(u16, u32, Option<u32>, &'static str)> 
 const MATERIALS_HEAD: &str = "signature\tonly\tsubstance\tset\n";
 const SKY_HEAD: &str = "stage\trow\ttoward\tradius\tlight\tof\texposure\tsky\n";
 
+// A table, its text, and the fault it must give: code, line, column, rule.
+type FaultCase = (Kind, String, (u16, u32, Option<u32>, &'static str));
+
 #[test]
 fn each_fault_of_a_table_is_said_at_its_line_and_column() {
     let m = |row: &str| format!("# a note\n{MATERIALS_HEAD}{row}\n");
     let sky = |rows: &str| format!("{SKY_HEAD}A\tstage\t\t\t\tsky1\t50 120\n{rows}\n");
-    let cases: [(Kind, String, (u16, u32, Option<u32>, &str)); 41] = [
+    let cases: [FaultCase; 41] = [
         (Kind::Materials, "# only a note\n".into(), (311, 1, None, "Rt.NoHeader")),
         (Kind::Materials, "only\tsparkle\n".into(), (311, 1, Some(6), "Rt.Column")),
         (Kind::Materials, "only\tsubstance\tonly\n".into(), (311, 1, Some(16), "Rt.ColumnTwice")),
@@ -146,7 +149,7 @@ fn a_table_read_gives_itself_again() {
         let again = read(kind, &first.plain()).unwrap();
         let cells = |r: &Read| r.rows.iter().map(|row| (row.line, r.columns.iter().map(|c| row.text(c).to_string()).collect::<Vec<_>>())).collect::<Vec<_>>();
         assert_eq!(cells(&first), cells(&again), "{text:?}");
-        assert!(first.rows.len() >= 1 && first.columns == again.columns);
+        assert!(!first.rows.is_empty() && first.columns == again.columns);
     }
 }
 

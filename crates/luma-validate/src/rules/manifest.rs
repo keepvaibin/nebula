@@ -360,6 +360,9 @@ impl M<'_, '_, '_> {
     }
 }
 
+/// A link group table's path in the game's case and its rows' keys (Facts::group_rows).
+pub(crate) type GroupRows = (String, std::rc::Rc<std::collections::HashSet<String>>);
+
 /// What the other blocks need from the manifest, read once here.
 #[derive(Default, Debug)]
 pub(crate) struct Facts {
@@ -393,7 +396,7 @@ pub(crate) struct Facts {
     pub layer_sets: std::collections::BTreeMap<String, Option<Vec<crate::LayerSet>>>,
     /// A link group table's path in the game's case and its rows' keys, once read (by the path in lowercase): a group
     /// has 17 tables and every row added to one asks them all. None: the game has no such file.
-    pub group_rows: std::collections::HashMap<String, Option<(String, std::rc::Rc<std::collections::HashSet<String>>)>>,
+    pub group_rows: std::collections::HashMap<String, Option<GroupRows>>,
 }
 
 #[derive(Debug, Clone)]

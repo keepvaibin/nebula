@@ -769,7 +769,7 @@ pub fn env_coordinate(m: &MaterialIr, env_map: u8) -> [u8; 2] {
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
     let Some(stage) = m.stages[..count].iter().find(|s| s.map == env_map) else { return [0, 0] };
     let Some(c) = m.coords.get(usize::from(stage.coord)) else { return [0, 0] };
-    if c.source != 1 || c.kind == 10 || (2..=9).contains(&c.kind) || stage.coord >= 0xFF {
+    if c.source != 1 || c.kind == 10 || (2..=9).contains(&c.kind) || stage.coord == 0xFF {
         return [0, 0];
     }
     let mode = if c.matrix != NONE {
@@ -795,7 +795,7 @@ pub fn base_coordinate(m: &MaterialIr) -> u8 {
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
     let Some(stage) = m.stages[..count].iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)) else { return 0 };
     let Some(c) = m.coords.get(usize::from(stage.coord)) else { return 0 };
-    if c.source != 4 || c.kind != 1 || c.matrix == NONE || stage.coord >= 0xFF {
+    if c.source != 4 || c.kind != 1 || c.matrix == NONE || stage.coord == 0xFF {
         return 0;
     }
     stage.coord + 1

@@ -61,10 +61,10 @@ pub(crate) fn mod_planets(ctx: &mut Ctx, parsed: &[(String, String, Value)]) -> 
             added.extend(name.map(str::to_lowercase));
         };
         for list in ["add", "rows"] {
-            root.get(list).map(|l| l.items()).unwrap_or_default().into_iter().for_each(&mut add);
+            root.get(list).map(|l| l.items()).unwrap_or_default().iter().for_each(&mut add);
         }
         for list in ["set", "select"] {
-            root.get(list).map(|l| l.items()).unwrap_or_default().into_iter().filter_map(|e| e.get("values")).for_each(&mut add);
+            root.get(list).map(|l| l.items()).unwrap_or_default().iter().filter_map(|e| e.get("values")).for_each(&mut add);
         }
     }
     let mut whole = None;
