@@ -104,7 +104,9 @@ def runs() -> list:
         steps += [{"at": frame + 30, "end": True}]
         out.append((f"title-{shape}", _test(f"title-{shape}", f"the title and the settings pages, {shape}", None, SHAPES[shape], TRACED, steps)))
     for shape, window in SHAPES.items():
-        steps = [{"at": 240, "picture": "early"}, {"at": 420, "picture": "files"}, {"at": 600, "picture": "files2"}, {"at": 640, "end": True}]
+        # The stage opens on its title page: one press shows the files.
+        steps = [{"at": 240, "picture": "early"}, {"at": 300, "key": "enter"}, {"at": 480, "picture": "files"},
+                 {"at": 600, "picture": "files2"}, {"at": 640, "end": True}]
         out.append((f"file-select-{shape}", _test(f"file-select-{shape}", f"the file select at {shape}, ray traced",
                                                    {"name": "FileSelect", "scenario": 1, "ready": "loaded"}, window, TRACED, steps, save={"spin": True})))
     out.append(("mario-traced", mario_views("traced", TRACED)))
@@ -112,12 +114,14 @@ def runs() -> list:
     for sequence in scenes.SEQUENCES:
         test = scenes.sequence_test(sequence, scenes.TRACED, TRACED)
         test["name"] = f"seq-{sequence.key}"
+        if sequence.key.startswith("first-person"):
+            test["window"] = list(WIDE)     # gate 13 is judged on 4K pictures, not the sequences' small window
         out.append((test["name"], test))
     for shape in ("21x9", "32x9"):
         sequence = scenes.BY_SEQUENCE["first-person-egg"]
         test = scenes.sequence_test(sequence, scenes.TRACED, TRACED)
         test["name"] = f"seq-first-person-egg-{shape}"
-        test["window"] = list((SHAPES[shape][0] // 2, SHAPES[shape][1] // 2))
+        test["window"] = list(SHAPES[shape])
         out.append((test["name"], test))
     return out
 
