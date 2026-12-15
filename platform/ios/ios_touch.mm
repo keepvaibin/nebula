@@ -363,12 +363,15 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     const CGFloat width = self.bounds.size.width;
     const CGFloat height = self.bounds.size.height;
     if (corner && width > 0 && height > 0) {
-        // 8 canvas units clear of the game's own buttons.
+        // 8 canvas units clear of the game's own buttons. A unit of the layouts' square canvas (MR::getLayoutCanvasWidth):
+        // narrower than 16:9 the canvas is 16:9's 810.67 units across the screen's width (it grows taller), from 16:9 up
+        // it is 456 down the screen's height (it grows wider).
         const CGFloat aspect = width / height;
-        const CGFloat unit = aspect < 4.0 / 3.0 ? width / 608.0 : height / 456.0;
+        const CGFloat unit = aspect < 16.0 / 9.0 ? width / (608.0 * 4.0 / 3.0) : height / 456.0;
         const CGFloat gap = 8.0 * unit;
-        // The file card spans a screen narrower than 16:9 at the top: HOME goes under its foot.
-        if (home.x - home.radius < width / 2.0 + 286.0 * unit) {
+        // The file card (FileInfo: 286 of the layout's authored units either side, each 4/3 of a canvas unit across, its
+        // foot 110 under the canvas's top) spans a screen narrower than 16:9 at the top: HOME goes under its foot.
+        if (home.x - home.radius < width / 2.0 + 286.0 * (4.0 / 3.0) * unit) {
             home.y = std::max(home.y, 110.0 * unit + gap + home.radius);
         }
         // The save select's Quit and Settings hold the top corners: HOME goes under them.
