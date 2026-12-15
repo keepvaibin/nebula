@@ -368,8 +368,9 @@ pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option
         ir.surfaces = pbr_pack::model_key(&census_invariants::stem(name), hash);
         // A material table draws on others' meshes, by its draws' own words.
         if let Some(tables) = surface_tables().filter(|_| source != model_ir::Source::Table) {
-            if let Some(stops) = stats.gathered.model(name, hash, &ir, &tables, &programs::written_or_unknown()) {
+            if let Some((stops, wraps)) = stats.gathered.model(name, hash, &ir, &tables, &programs::written_or_unknown()) {
                 ir.stops = stops.into();
+                ir.wraps = wraps;
             }
         }
         Some(model_write::write(&ir, stem, &programs::written_or_unknown(), &mut stats.pipelines).with_context(|| format!("{name}: native model"))?)

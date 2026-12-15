@@ -324,6 +324,25 @@ fn the_discs_section_is_one_form() {
     assert!(again.to_bytes() == bytes, "cooked twice, one form");
 }
 
+/// Every split surface's colour as the disc has it at full light and as the cook keeps it, with its row (albedo.tsv).
+#[test]
+#[ignore = "needs a disc: PBR_DISC, PBR_OUT"]
+fn write_the_albedos() {
+    use nebula_import::cook::census_invariants::{corpus, shipped};
+    let out = std::path::PathBuf::from(std::env::var("PBR_OUT").unwrap());
+    let tables = shipped().unwrap();
+    let disc = corpus(std::env::var("PBR_DISC").unwrap().as_ref(), &tables).unwrap();
+    let mut text = String::from("model\tmaterial\tsignature\tsubstance\tpainted r\tg\tb\talbedo r\tg\tb\tlive\tvaries\tset albedo\treason\n");
+    for f in &disc.surfaces {
+        let Some((row, _)) = tables.of(f) else { continue };
+        let v = |c: [f64; 3]| format!("{:.4}\t{:.4}\t{:.4}", c[0], c[1], c[2]);
+        let set = row.set.albedo.map_or(String::new(), |a| format!("{:.3},{:.3},{:.3}", a[0], a[1], a[2]));
+        text += &format!("{}\t{}\t{:016x}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", f.model, f.material, f.signature, row.substance,
+                         v(f.painted), v(f.albedo), u8::from(f.live), u8::from(f.varies), set, row.reason);
+    }
+    std::fs::write(out.join("albedo.tsv"), text).unwrap();
+}
+
 /// PBR_DISC, PBR_OUT: the fifteen rules over the whole disc. Prints each rule's counts and writes what it lists
 /// (census.txt); fails as the cook does.
 #[test]

@@ -25,7 +25,7 @@ signature	only	substance	set	state	reason	seen on
 00aed36aa4d99cdd		cake		verified		birthdaycakeplanetlow/sponge01Low_v +2
 00b0386d04e992fc		ember	emission=270	verified		lavaprominencetriplebloom/ProminenceMat_v
 00c1c6d0bfe14a05		gold		verified		otakingbathplanetlow/OtaKingLow_c_v
-00cd4a37eb14d7fe		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	waterbazookabreak/WaterBazooka1_v +25
+00cd4a37eb14d7fe		painted-metal		verified		waterbazookabreak/WaterBazooka1_v +25
 00d3b07acc463b8b		rock		verified		oceanringplanet/Rock_v
 00f3571329dfd467		rock		verified		lavajshapeplanet/JkonkHighLIghtLine_v +2
 00fc1b7c333168a5		wood		verified		koopastatuebreak/kz_hikidashi_v +3
@@ -128,7 +128,7 @@ signature	only	substance	set	state	reason	seen on
 07a270617bb376ba		not-drawn		verified		koopaplanetshadow/KoopaShadow_v_x
 07c5b08626e2445d		painted-metal		verified		koopajrship/lambert2_v +4
 07ccfe925092ee3a		ice		verified		basabasaice/IceBasaBasaBodyMat_v
-07f5c6a8de5ae2e3		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	cannonfortressplanet/saku01_v
+07f5c6a8de5ae2e3		painted-metal		verified		cannonfortressplanet/saku01_v
 080387175d9dab66		eye		verified		karon/KaronEyeMat_v
 08163a332e6a4e23		sky		verified		rockplanetorbitsky/UniMat_v
 0828a16594fa8e92		painted-metal		verified		desertlandupswitch/model:lambert6_v
@@ -328,13 +328,14 @@ signature	only	substance	set	state	reason	seen on
 17225f3edc37c48f		plastic		verified		mechakoopapartscaterpillar/lambert37_v +1
 17339e62d26a8b08		brick		verified		diskflowerplanet/RengaMat_v
 17345f8a5b1c2d0b		steel		verified		lavabegomancubeplanet/Antenna
-175a1b1e85396661		rock		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	miniskullsharkgalaxy/SmallVolcano1_v
+175a1b1e85396661		rock		verified		miniskullsharkgalaxy/SmallVolcano1_v
 178d91bd3691e933		air		verified		twilightair/SkyMat_v
 17b93d729b66bc55		painted-metal		verified		jumpbeamerhead/blinn2_v
 17d907b1d57dee1a		steel		verified		darknessroomdoora/tetu_m_v +30
 180215c1003cac0a		earth		verified		beewallclimbplanetalow/soil03_v +2
 180a2486c4c37ec9		rock		verified		miniphantomgalaxy/GroudSide1_v
-180baf9a91ff6acd		skin		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	demomario/Face +1
+180baf9a91ff6acd		skin		verified		demomario/Face(2)
+180baf9a91ff6acd	demomario/Face	skin		verified	C-08: two triangles at the back of the open mouth, black on the disc; the face is Face(2)
 184f11147e43f299		not-drawn		verified		teresamansionlightalightvolume/lambert4 +2
 184f11147e43f299	breakablefixation/CoreMat	panel	emission=45	verified	one plain colour on many models; on this one it is panel
 184f11147e43f299	hatchwaterplanet/owan_inside_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
@@ -353,7 +354,7 @@ signature	only	substance	set	state	reason	seen on
 18979b5ada2cd6ed		steel		verified		tripodbossfoot/FixIronSilver +5
 18b19f3c5cd793e3		glow-card	emission=45	verified		astrocore/NovaMat_v_x
 18b58fbdc4e810e0		water		verified		waterbullet/WaterBullet01_Mat
-18d8d6893174cdf2		painted-metal	albedo=0.6,0.25,0.04	verified	C-08: the game sets its colour as it runs; the disc's own is black; its orange was in its painted reflection	minibattleshipgalaxy/lambert1
+18d8d6893174cdf2		painted-metal	albedo=0.6,0.25,0.04	verified	the game sets its colour as it runs; the disc's own is black; its orange was in its painted reflection	minibattleshipgalaxy/lambert1
 18e6b7a8899ee5b9		gem		verified		crystalswitch/lambert2
 18eaca0e9c29a739		earth		verified		snowcapsuleplanet/lambert2_v
 19154b4fd05b4ce9		felt		verified		deviltail/lambert11_v
@@ -440,7 +441,7 @@ signature	only	substance	set	state	reason	seen on
 20618da4e560f4a0		brick		verified		twinfalllakeplanetlow/lambert2_v
 2067551c108c78b9		gem		verified		crystalcagem/IndTex(2)
 207c659842f8aee6		not-drawn		verified		breakablefixation/gaeasu_v
-209fc8dc0216adf1		grass		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	dinopackunbattlelv2planetlow/FurGreen_v +1
+209fc8dc0216adf1		grass		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	dinopackunbattlelv2planetlow/FurGreen_v +1
 20c950426d1ad907		wood		verified		phantomshipa/wood_komono_parts_mat_v +2
 20ce2b3d3b75ecfa		sand		verified		sandstreamhightowerplanet/SafetySand_v +5
 20d6c7e85566ad2a		skin		verified		koopajr/Body_Mat_v +2
@@ -543,7 +544,7 @@ signature	only	substance	set	state	reason	seen on
 2897e8ce4c592619		glass-pane		verified		lavabegomanplanetlow/WindowMat +1
 289b97f47f2e50d0		wood		verified		koopashipe/main_body_wood_mat_v +1
 28a0f719d3277651		ember	emission=740	verified		firebubble/lambert16
-28a3a19b17d33ddb		chitin		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	submarinevolcanobigcolumnbreak/BigCalamOp_defaultMat1_v +15
+28a3a19b17d33ddb		chitin		verified	C-08: the stump's hidden end is black on the disc	submarinevolcanobigcolumnbreak/BigCalamOp_defaultMat1_v +15
 28b761601c06c3ab		skin-smooth		verified		otaking/Body1_v
 28c4141c7a7e0b1b		skin-smooth		verified		greencaterpillarbigface/GreenCaterpillarBigMouth_v +1
 28ccc64ab41460d3		painted-metal		verified		ringbeamerrushplanet/a_normalyellow_v
@@ -853,7 +854,7 @@ signature	only	substance	set	state	reason	seen on
 3e93df392c9b0b66		wood		verified		cocoonstepa/lambert2_v +1
 3e9428751c7818d3		iron		verified		relayplaneth/plate6_v
 3eb9cd34bd0c18fe		painted-metal		verified		minioceanfloaterlandgalaxy/redtekkotu_v
-3ed0449402225f13		wood		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	miniphantomgalaxy/soto_015_v +1
+3ed0449402225f13		wood		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	miniphantomgalaxy/soto_015_v +1
 3ed96b9ba145fff5		brick		verified		reversekingdomplanet/stoneslat00_v
 3ef972bdac5371b1		skin-smooth		verified		packunpetit/PackunPetitMat2_v +1
 3f0338f15a03423b		grass		verified		minieggstargalaxy/EggGreenMat_v
@@ -875,7 +876,7 @@ signature	only	substance	set	state	reason	seen on
 408abcd59b2f64a2		ice	through=0.6,0.85,0.95	verified	clear ice: the copy of the frame it bent is out	icecube/lambert2(2)
 40aad635f0ddc526		earth		verified		fileselectdataplanet/BaseMat_v
 40dc7fc007cacf82		rubber		verified		mechakoopapartsbodylow/Belt_v
-40e17d369f648175		skin		verified		luigiface/Face_v +7
+40e17d369f648175		skin	albedo=0.8,0.36,0.26	verified	the game gives this part the body's own face material; its own is grey, so it has the body's colour here	luigiface/Face_v +7
 40fdf2c4b3017fcd		leather		verified		kinopiogoodsrucksack/lambert24_v
 41027ea375be9f45		painted-metal		verified		questionboxplanetalow/QBPaLow_b_v
 4119e560e509e317		leaf		verified		diskgardenplanet/LeafMat_v
@@ -970,7 +971,7 @@ signature	only	substance	set	state	reason	seen on
 47190cafd7a0543d		rubber		verified		trampolinesquare/lambert6_v
 471b63176a069931		iron		verified		tripodbossleg2a/Wire
 472174b9af2d453b		leaf		verified		honeyqueenplanetlow/plantgras_v
-47268e248758b2ea		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	cannonfortressplanet/hasira_v
+47268e248758b2ea		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/hasira_v
 473f1ddd2ff3f354		marble		verified	C-11: a floor or a wall of polished stone	otakingbath/UraMat2_v
 475f16134c1d32f5		eye		verified		butler/Eye1_v
 477227da4e424f6a		wood		verified		icewaterupdownplanet/fabr071c01_v
@@ -1223,7 +1224,7 @@ signature	only	substance	set	state	reason	seen on
 59747d64880d0688		earth		verified		homeplanet/lambert32_v +1
 5978a90e4af6906e		steel		verified		tripodbossleg1a/IronEdge2 +1
 59bcbfdd60d5ff9c		eye		verified		penguinlow/Penguin_EyeM_Mat_v +1
-59c30b4e9f6a51dd		rock		verified	C-08: the game sets its colour as it runs; the disc's own is black	koopabattlemapplanetvs3lv2/SoilMat_v
+59c30b4e9f6a51dd		rock		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of; the game's colour for it follows	koopabattlemapplanetvs3lv2/SoilMat_v
 59d94ea4d662bb92		steel		verified		lavabegomancubeplanetlow/Antenna
 59dbf7bb133680a8		sky		verified		cometnearorbitsky/EarthFar_v +1
 59df1554e131e214		gold		verified		astrodomebedroom/gold_v
@@ -1308,7 +1309,7 @@ signature	only	substance	set	state	reason	seen on
 5f07cbc34980fb3e		rock		verified		floaterotakingplanet/start3_v +1
 5f14fa85c72771c8		wood		verified		deathpromenade2dplanet/lambert14_v
 5f15ccfef14a0798		eye		verified		honeyqueen/Eye_v +2
-5f325113f768bfd3		rock		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	miniskullsharkgalaxy/CutStoneB_v
+5f325113f768bfd3		rock		verified		miniskullsharkgalaxy/CutStoneB_v
 5f3a4b1bd5bd0328		steel		verified		tripodbossbodya/IronEdge_v
 5f3c2944b66fab46		rock		verified		peanutplanet/GroundMat01_v +1
 5f60268a11b541f7		paint-matte		verified		begomanroomplanet/___e___A__2_ +1
@@ -1559,7 +1560,7 @@ signature	only	substance	set	state	reason	seen on
 701b1584117aae3a		brass		verified		bell/lambert7_v +1
 7039eaffb8bd16b7		painted-metal		verified		ballbeamer/Body2_v +1
 704d68c43d1edead		bone		verified		tetukuri/Tooth
-7054e88fd07a5df0		bone		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	skeletalfishbossheada/Mouth_v +1
+7054e88fd07a5df0		bone		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	skeletalfishbossheada/Mouth_v +1
 7060f9fdafd41e3f		glass-pane		verified		electricbazooka/WaterBazooka0_v +1
 7069815de3733e82		painted-metal		verified		waterroadcaveplanetlow/WaterRoadCaveStepA:PhantomCaveStepA_00_v +1
 7085e4f2359d01b8		iron		verified		breakablecagel/tethu_v
@@ -1649,7 +1650,7 @@ signature	only	substance	set	state	reason	seen on
 75fade21e1cca4c7		skin		verified		peach/eyeLid_v
 7619ccbadc6112b6		marble		verified	C-11: a floor or a wall of polished stone	astrobasec/FloorMoyou_v +1
 762923be2024fd35		painted-metal		verified		nutshipfleetplanet/greenfloor_v
-76352b307895c618		wood		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	astroroomlibrary/FloorMat_v +1
+76352b307895c618		wood		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	astroroomlibrary/FloorMat_v +1
 765279512c9a1bf6		jelly		verified		jellyfish/JellyFish2_v
 7659b7d73bd7bfc3		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/bottom_v(2) +3
 768ed8bf3954eed5		painted-metal		verified		planetrocket/lambert3_v +3
@@ -1997,7 +1998,7 @@ signature	only	substance	set	state	reason	seen on
 8f6c852052e45032		wood		verified		teresaracepartsb/lambert6_v
 8f73ed10a57076d9		eye		verified		firebubble/lambert17
 8f7c58a9e2c4bd23		skin-smooth		verified		dinopackun2/Body_Mat_v
-8fbda9c1ed4d001c		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	cannonstormgcaptureplanet/houdaiC_v
+8fbda9c1ed4d001c		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonstormgcaptureplanet/houdaiC_v
 8fd12bdaf45fcb43		tile		verified		astrobasea/yellowtile_v
 8fe5a5b7db7f8cca		not-drawn		verified		demoletter/MoonBloomMat_v_x
 900a046e4571fe5c		glow-card	emission=45	verified		opdsight/lambert2
@@ -2184,7 +2185,7 @@ signature	only	substance	set	state	reason	seen on
 9c4a6b2765aa75d6		tile		verified		sandstreamhightowerplanet/lambert9_v
 9c7a5f51a3bf7972		glass-pane		verified		stardustrollingstepa/lambert12_v
 9c80cd5162340940		paint-matte		verified		koopavs2parts2drailguidea/CornerMat_v
-9c8301f74d891b85		skin		verified		marioface/Face_v +7
+9c8301f74d891b85		skin	albedo=0.8,0.34,0.22	verified	the game gives this part the body's own face material; its own is grey, so it has the body's colour here	marioface/Face_v +7
 9c883aac1f9b512b		brick		verified		broadbeancrowdplanetlow/Block_low_v +5
 9c883aac1f9b512b	puffballplanetclow/isekiwall_v	brick		verified	C-05: one side is painted darker than the four stops a gain may lift
 9ca28b11a46da929		fur		verified		kuribomini/KuriboMiniMat_v
@@ -2371,7 +2372,7 @@ a9f07ea1790e02e2		wood		verified		onimasuzoneobstaclepartsa/lambert7_v
 aa2855cbf9317e55		painted-metal		verified		koopajrkillershipa/k_komono00_v +2
 aa4b83cbb7f8c9ab		wood		verified		spacedustwooda/WoodMat_v
 aa5701ea43bf51d2		gold		verified		coinblock/FireBarCore_Mat_v
-aa668572a70761bb		paint-matte		verified	C-08: the game sets its colour as it runs; the disc's own is black	koopabattlemapplanetvs3lv2/OtherMat_v
+aa668572a70761bb		paint-matte		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of; the game's colour for it follows	koopabattlemapplanetvs3lv2/OtherMat_v
 aa799501c9eb2aa8		skin-smooth		verified		greencaterpillarbigfacelow/GreenCaterpillarFace_v
 aa7ef92e7a61d998		ember	emission=270	verified		koopavs3cylinderinsideplanet/firetekkotu_v +1
 aac4e803c3917172		slime		verified		takoheiink/MoguStone_Mat_v
@@ -2382,13 +2383,13 @@ ab2fed214b042552		sand		verified		cocotwina/lambert27_v +1
 ab30808389b0bf1b		lacquer		verified		sandstreamplanet/hidari_v +1
 ab3ecc138d74fd92		grass		verified		reversekingdomplanet/gras02_v_x
 ab5784127aedce2a		hair		verified		peachmiddle/PeachHairMat_v
-ab58b5e87d16a2da		rock		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	miniskullsharkgalaxy/GroundMapParts_SandA_v +2
+ab58b5e87d16a2da		rock		verified		miniskullsharkgalaxy/GroundMapParts_SandA_v +2
 ab6677c05978bd4d		bone		verified		rushairfish/Tooth
 aba047b318f4a88f		bone		verified		sunakazekun/lambert8_v +2
 ababa868ba383fde		painted-metal		verified		cannonfortressplanet/FrameMat_v
 abd1544a6aa64f5f		bone		verified		boneluigi/BoneMarioBody_v +1
-abd8c7e01a3a5f7e		rock		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	dinopackunbattlelv2planetlow/lambert3_v +1
-abd8c7e01a3a5f7e	dinopackunbattlelv2planetlow/lambert3_v	rock		verified	C-08 C-05: painted nearly black on the disc; it keeps its substance's darkest
+abd8c7e01a3a5f7e		rock		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	dinopackunbattlelv2planetlow/lambert3_v +1
+abd8c7e01a3a5f7e	dinopackunbattlelv2planetlow/lambert3_v	rock		verified	C-08 C-05: painted into near darkness on the disc; its colour is what the shade is taken out of
 abec4dd8ee9f1692		rock		verified		peanutplanetlow/GroundMat01_v +1
 abf715167412308b		steel	f0=art	verified		lavabegomanplanetlow/FloorMat +1
 abf7c2d6311a3b9f		painted-metal		verified		planetrocket/lambert3_v(3)
@@ -2889,7 +2890,7 @@ d002e8cb13f744a7		wood		verified		foresthomepartstreetower/woodplate_v
 d013081766b878bc		glass-pane		verified		astrobasea/glass_v_x +1
 d023c3fb167d6bea		rock		verified		minioceanringgalaxy/RockE_v +1
 d062c6d1967c7830		plastic		verified		birthdaycakeplanet/candle00_v
-d070d4478b4d24e3		rock		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	asteroidblockplanet/side1_v
+d070d4478b4d24e3		rock		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	asteroidblockplanet/side1_v
 d078c19b30888cf1		eye		verified		koopa/EyeBallL_v
 d088aef408ab85c3		sand		verified		minisandclockgalaxy/JumboSand_v
 d08e20603d1140c7		paint-matte		verified		homeplanet/lambert4_v +6
@@ -3054,7 +3055,7 @@ d862f437c6814acb		gold		verified		rosettalow/RosettaCrownMat_v +1
 d89fd8b996261d8a		cream		verified		choconveyorplanetc/orange00_v
 d8c790bffab863f1		rock		verified		poltarock/BlackMat_v
 d8e30aaff6999c5b		sand		verified		minisandclockgalaxy/DeathSand_v
-d8ec714b1d8809c8		chitin		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	kotebug/lambert27_v +3
+d8ec714b1d8809c8		chitin		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	kotebug/lambert27_v +3
 d8ef2fddaf02f1bb		sand		verified		oceanringplanetlowinwater/SandDryA_v
 d9014fc555a11138		paint-matte		verified		astrodomeobservatory/WallMat_v
 d9056cefe7acdaa5		ghost		verified		teresa/body_m_v
@@ -3233,8 +3234,8 @@ e4618b027f4c2368		sand		verified		submarinevolcanoplanet/SandA_v
 e4618b027f4c2368	submarinevolcanoplanet/SandA_v	sand		verified	C-05: one side is painted darker than the four stops a gain may lift
 e465de1ce102c189		chitin		verified		spideritemshell/lambert5_v +1
 e492d4224e67c5eb		painted-metal		verified		reversegravitytowerplanetlow/lambert2_v
-e4991a90e2b1c58f		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	questionboxmovestepa/Red00_v
-e4bf2130cb4da73b		lacquer		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	elementblockfire/ElementBlockMat +3
+e4991a90e2b1c58f		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	questionboxmovestepa/Red00_v
+e4bf2130cb4da73b		lacquer		verified		elementblockfire/ElementBlockMat +3
 e4c5dc275c64d08d		rock		verified		deathsandenvironmentrock/RockAMat_v
 e4d82f76fdff93d4		fruit-skin		verified		broadbeancrowdplanet/BeanFace_v +3
 e4d82f76fdff93d4	broadbeanplanetc/BeanFace_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -3335,7 +3336,7 @@ e9b378badb144bee	koopaball/Eye	eye		verified	one plain colour on many models; on
 e9b378badb144bee	miniaturegalaxyunknown/RockMat_v	rock	albedo=0.1,0.08,0.09	verified	its only map was a painted reflection; one plain colour on many models; on this one it is rock
 e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	gem		verified	one plain colour on many models; on this one it is gem
 e9c6da14e261eccc		lacquer		verified		ballopener/lambert8_v +1
-ea0b1a26268b5d16		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	cannonfortressplanet/wall05_v
+ea0b1a26268b5d16		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/wall05_v
 ea1811407240d9f1		gold		verified		rosetta/RosettaCrownMat_v +2
 ea1e7cd1ab8f3e3f		painted-metal		verified		breakabletrash/frame_v +1
 ea24d819d7eac4f6		rock		verified		gravestonealow/Rock02_v
@@ -3361,8 +3362,8 @@ ebf50a22975e5b99		painted-metal		verified		hatchwaterplanetlow/redmetalLod_v +1
 ec05eecc5a092de6		lava	emission=300	verified		astrocore/CoreMat
 ec392b90e68ff5fb		painted-metal		verified		minibattleshipgalaxy/partsO_v
 ec3a0da1a902d915		plastic		verified		oceanringplanetlowinwater/WhiteA_v
-ec52f9e3504e648e		grass		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	foresthomeplanet/moss_v +1
-ec52f9e3504e648e	reversekingdomplanet/moss_v	grass		verified	C-08 C-05: painted nearly black on the disc; it keeps its substance's darkest
+ec52f9e3504e648e		grass		verified		foresthomeplanet/moss_v +1
+ec52f9e3504e648e	reversekingdomplanet/moss_v	grass		verified	C-08 C-05: painted into near darkness on the disc; its colour is what the shade is taken out of
 ec5cff03a4dea130		painted-metal		verified		purplecoin/lambert3_v
 ec5cff03a4dea130	coin/lambert3_v	gold		verified	one plain colour on many models; on this one it is gold
 ec5f698e37186a98		brick		verified		gravestoneb/lambert21_v +3
@@ -3427,7 +3428,7 @@ ed034c4b6c2ba10b		earth		verified		astrochildroom/SoilMat_v
 ed19814b64f4b7f5		painted-metal		verified		minikoopajrshiplv1galaxy/KoopaJrShip0201:k_tetu00_v +8
 ed2608b89919c41f		painted-metal		verified		firepressure/FirePressure2_v
 ed38d73b2ef748cc		lava-crust	emission=75	verified		lavameteoplanetlow/wall_m_v
-ed3cdd6fbdce92b6		painted-metal		verified	C-08: painted nearly black on the disc; it keeps its substance's darkest	bombheilauncher/Edge_v +1
+ed3cdd6fbdce92b6		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	bombheilauncher/Edge_v +1
 ed4c53ebaf8a0a1f		grass		verified		asteroidd/green00_v +1
 ed558ef1c41ec124		earth		verified		diskgardenplanet/SoilMat_v +1
 ed60b8708c410a25		painted-metal		verified		caretaker/BodyMat2_v +1

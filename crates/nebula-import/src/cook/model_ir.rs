@@ -410,6 +410,9 @@ pub struct ModelIr {
     pub surfaces: u64,
     /// `light_stops`, once known: set by the cook of a model the surfaces' tables know.
     pub stops: std::sync::OnceLock<Vec<Vec<f64>>>,
+    /// How far light comes round each material's bends inside it (pbr_pack.rs `wraps_of`): NEBULA_MATL_WRAP_SHIFT's three
+    /// bytes. Empty for a model the surfaces' tables do not know.
+    pub wraps: Vec<u32>,
     /// A glTF model's materials as glTF says them, one per material (material n's at n); none for a game model. The
     /// cook's lit form takes its part of them into each material's `pbr` (PbrShading); the block holds no table of them.
     pub pbr: Vec<PbrMaterial>,

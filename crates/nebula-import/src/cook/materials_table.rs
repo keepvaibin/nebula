@@ -214,13 +214,23 @@ impl ArtColour {
         self.at([1.0; 3], [1.0; 3]).map(|v| v as f32)
     }
 
-    /// The colour, linear, where the map is `texel` and the vertex colour `vertex`, both encoded.
+    /// The colour, linear, where the map is `texel` and the vertex colour `vertex`, both encoded: past white it comes down
+    /// whole, its hue kept (surface_closure.hlsli pbr_art).
     pub fn at(&self, texel: [f64; 3], vertex: [f64; 3]) -> [f64; 3] {
+        let c = self.mixed(texel, vertex).map(|v| v.max(0.0));
+        let most = c[0].max(c[1]).max(c[2]).max(1.0);
+        c.map(|v| super::debake::srgb_to_linear(v / most))
+    }
+
+    /// The same as light: each channel stops at white by itself, as the console's does (surface_closure.hlsli
+    /// pbr_art_light).
+    pub fn light_at(&self, texel: [f64; 3], vertex: [f64; 3]) -> [f64; 3] {
+        self.mixed(texel, vertex).map(|v| super::debake::srgb_to_linear(v.clamp(0.0, 1.0)))
+    }
+
+    fn mixed(&self, texel: [f64; 3], vertex: [f64; 3]) -> [f64; 3] {
         let on = |flag: bool, k: usize| if flag { vertex[k] } else { 1.0 };
-        [0, 1, 2].map(|k| {
-            let v = f64::from(self.gain[k]) * texel[k] * on(self.vertex_on_map, k) + f64::from(self.base[k]) * on(self.vertex_on_base, k);
-            super::debake::srgb_to_linear(v.clamp(0.0, 1.0))
-        })
+        [0, 1, 2].map(|k| f64::from(self.gain[k]) * texel[k] * on(self.vertex_on_map, k) + f64::from(self.base[k]) * on(self.vertex_on_base, k))
     }
 }
 

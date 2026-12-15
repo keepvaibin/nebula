@@ -107,9 +107,9 @@ FlipPanelExGalaxy	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
 FishTunnelGalaxy	stage				astrodomeskya		35 110		tunnels of water under the stars
 FishTunnelGalaxy	sky-sun	0.5774 0.5774 0.5774	1	170 175 185
 FileSelect	stage						50 120		one light for the six planets
-FileSelect	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
+FileSelect	sky-sun	0.5119 0.6826 0.5215	1	314 305 290					the game's key for the six planets, where it stands from the menu's camera (its light data: 75000 100000 76400 in the eye's space, the camera on +z)
 EpilogueDemoStage	stage						40 120		the ending's stage
-EpilogueDemoStage	sky-sun	0.5774 0.5774 0.5774	1	314 305 290
+EpilogueDemoStage	sky-sun	-0.2381 0.1713 0.956	1	314 305 290					the game's key of the ending, which stays in the world (its light data: -24902 17920 100000)
 EpilogueDemoStage	phase			0.55 0.45 0.38	1		25 90	0.6	the story is read: evening
 FactoryGalaxy	interior				childroomsky	8 0 0	45 120		a child's room about the toys
 FactoryGalaxy	portal	0 -0.0249 -0.9997	10	105 112 120					the window in the -z wall, as the room's picture has it
