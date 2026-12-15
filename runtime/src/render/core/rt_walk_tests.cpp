@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -1094,6 +1095,8 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         return 0xFFFFFFFFu;
     };
+    float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
+    water::Vec3 eye{100.0f, 400.0f, 1500.0f};
     const auto water_frame = [&](bool drawn) {
         ++world.frame_index;
         RtFrameInput in = world.input();
@@ -1112,10 +1115,13 @@ bool the_water_rings_are_traced_under_their_draw() {
         in.instances = instances;
         in.water = true;
         // A camera turned a quarter about y and moved: the rows' places and normals go through it.
-        const float view[3][4] = {{0.0f, 0.0f, 1.0f, 10.0f}, {0.0f, 1.0f, 0.0f, -20.0f}, {-1.0f, 0.0f, 0.0f, 30.0f}};
+        float view[3][4] = {{0.0f, 0.0f, 1.0f, 10.0f}, {0.0f, 1.0f, 0.0f, -20.0f}, {-1.0f, 0.0f, 0.0f, 30.0f}};
+        for (auto& row : view) {
+            row[3] += row[0] * anchor[0] + row[1] * anchor[1] + row[2] * anchor[2];  // the same eye, from the tracer's world
+        }
         std::memcpy(in.eye_from_world, view, sizeof(view));
+        std::memcpy(in.wave_origin, anchor, sizeof(anchor));
         rt::RtWaterView& v = in.water_view;
-        const water::Vec3 eye{100.0f, 400.0f, 1500.0f};
         const float f = 1.0f / std::tan(0.5f), a = 16.0f / 9.0f, z_near = 10.0f, z_far = 60000.0f;
         const std::array<float, 16> p{f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, z_far / (z_near - z_far), z_near * z_far / (z_near - z_far), 0, 0, -1, 0};
         for (int r = 0; r < 4; ++r) {
@@ -1205,6 +1211,46 @@ bool the_water_rings_are_traced_under_their_draw() {
             std::memcpy(&rows_at, sent.data() + table_at + 8u, 4u);
         }
         ok &= expect(!sent.empty() && rows_at == table_at + rings[2], "the table is sent after the items, its rows named from the buffer's start");
+    }
+    // Far from the stage's origin the tracer's world stands off the stage's: the rings stand off with it, so the eye sees
+    // the sea and its surface where it saw them.
+    {
+        using Places = std::vector<std::array<float, 4>>;
+        const std::vector<std::uint32_t> rows(walk.water_table().begin(), walk.water_table().end());
+        const Places at(walk.scene().translations().begin(), walk.scene().translations().end());
+        anchor[0] = 15360.0f, anchor[2] = -30720.0f;
+        const RtFrameReport off = water_frame(true);
+        const std::span<const std::uint32_t> rows_off = walk.water_table();
+        const std::span<const std::array<float, 4>> at_off = walk.scene().translations();
+        bool moved = off.water_placed != 0u && at_off.size() == at.size() && !at.empty(), same = rows_off.size() == rows.size() && rows.size() > 2u;
+        for (std::size_t n = 0; moved && n < at.size(); ++n) {
+            for (unsigned c = 0; c < 3u; ++c) {
+                moved = moved && std::fabs(at_off[n][c] - (at[n][c] - anchor[c])) < 0.01f;
+            }
+        }
+        for (std::size_t n = 2u + 2u * std::size_t{rows[1]}; same && n < rows.size(); ++n) {
+            same = std::fabs(std::bit_cast<float>(rows_off[n]) - std::bit_cast<float>(rows[n])) < 0.01f;
+        }
+        ok &= expect(moved, "the tracer's world off the stage's: every ring off by as much");
+        ok &= expect(same, "and its body's surface where the eye saw it");
+        anchor[0] = anchor[2] = 0.0f;
+    }
+    // A ring's structure is built again in the frame a slot of it comes into use, refitted in every other: the eye goes
+    // a little way over the bowl, so the rings step to their next places and their triangles come and go.
+    {
+        (void)water_frame(true);
+        (void)water_frame(true);
+        const std::uint32_t still = rt::fake::log().builds;
+        (void)water_frame(true);
+        (void)water_frame(true);
+        ok &= expect(rt::fake::log().builds == still, "the eye still: no ring is built again");
+        eye.x = 140.0f;
+        (void)water_frame(true);
+        const std::uint32_t there = rt::fake::log().builds;
+        ok &= expect(there > still, "the eye moved: the rings with a triangle new to them are built again at once");
+        (void)water_frame(true);
+        ok &= expect(rt::fake::log().builds == there && rt::fake::log().faults == 0u, "and refitted from there");
+        eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);
     ok &= expect(walk.water_table().empty(), "no ring placed: no table");
@@ -2773,9 +2819,14 @@ bool a_record_reads_back_whole() {
     flagged[kRtmtWaveScaleAt] = 115u;
     rt_look_of_record(flagged, twin);
     ok &= expect((twin.index >> 20u & 255u) == 115u, "water's wave scale");
+    ok &= expect(rt_look_body_water(twin), "a water sheet is a body's surface: the traced rings take its place");
+    flagged[kRtmtWaveScaleAt] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!rt_look_body_water(twin), "a water model's wall (wave scale 0) is none: it stays beside the rings");
+    flagged[kRtmtWaveScaleAt] = 115u;
     flagged[0] = kRtmtGlass;
     rt_look_of_record(flagged, twin);
-    ok &= expect((twin.index >> 20u & 255u) == 0u, "glass has no waves");
+    ok &= expect((twin.index >> 20u & 255u) == 0u && !rt_look_body_water(twin), "glass has no waves");
     return ok;
 }
 

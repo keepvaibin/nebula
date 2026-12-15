@@ -634,6 +634,7 @@ void RtWalk::stop() noexcept {
     scene_.clear();
     micromaps_.clear();
     water_scene_.clear(water_device_);
+    ring_built_slots_.clear();
     water_device_.release_all();
     water_programs_ = false;
     water_changes_ = 0u;
@@ -1261,6 +1262,7 @@ void RtWalk::refit_water(RtFrameReport& report) {
     // forgotten by the geometry after kFramesToForget frames.
     water_rings_.clear();
     std::vector<std::uint32_t> read_back;
+    std::vector<std::pair<std::uint64_t, const std::vector<std::uint64_t>*>> slots;  // a ring's key and the slots it uses
     for (const water::WaterGpuPass::TracedRing& t : water_scene_.pass().traced()) {
         const std::optional<water::FluidBodyKind> kind = water_scene_.body_kind(t.body);
         const std::uint32_t vertices = water_device_.buffer_of(t.vertices);
@@ -1296,11 +1298,25 @@ void RtWalk::refit_water(RtFrameReport& report) {
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
-        geometry_.move_refitted(ring.key, input);
+        bool anew = false;
+        if (t.used != nullptr) {
+            const std::vector<std::uint64_t>& built = ring_built_slots_[ring.key];
+            anew = built.size() != t.used->size();
+            for (std::size_t w = 0; w < t.used->size() && !anew; ++w) {
+                anew = ((*t.used)[w] & ~built[w]) != 0u;
+            }
+            slots.emplace_back(ring.key, t.used);
+        }
+        geometry_.move_refitted(ring.key, input, anew);
         water_rings_.push_back(ring);
     }
     if (!water_rings_.empty()) {
         geometry_.refit();
+        for (const auto& [key, used] : slots) {
+            if (geometry_.built_now(key)) {
+                ring_built_slots_[key] = *used;
+            }
+        }
         // Back in the use the async work writes them in (the frame after next, this buffer's parity again).
         for (const std::uint32_t buffer : read_back) {
             backend_.buffer_for(buffer, false);
@@ -1336,7 +1352,9 @@ RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     return items;
 }
 
-void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[3][4], RtFrameReport& report) {
+void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report) {
+    // The water's bodies lie in the stage's world; in.eye_from_world sees the tracer's, which stands off it by
+    // in.wave_origin once the eye is far from the stage's origin (rt_glue.cpp kRtSharcAnchorStep).
     rings_placed_ = false;
     ring_bodies_placed_.fill(false);
     water_table_.clear();
@@ -1351,7 +1369,8 @@ void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[
             ++report.waiting;  // its first build still to come
             continue;
         }
-        scene_.place_in_view_at(ring.translation, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
+        const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
+        scene_.place_in_view_at(place, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
         bodies.push_back(ring.body);
         ++report.water_placed;
         rings_placed_ = true;
@@ -1377,10 +1396,11 @@ void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[
         water_table_[2u + 2u * n] = static_cast<std::uint32_t>(water_table_.size() * 4u);
         water_table_[3u + 2u * n] = static_cast<std::uint32_t>(rows.size());
         for (const rt::RtWaterRow& row : rows) {
-            const float place[3] = {row.place.x, row.place.y, row.place.z}, normal[3] = {row.normal.x, row.normal.y, row.normal.z};
+            const float place[3] = {row.place.x - in.wave_origin[0], row.place.y - in.wave_origin[1], row.place.z - in.wave_origin[2]};
+            const float normal[3] = {row.normal.x, row.normal.y, row.normal.z};
             float words[8]{};
             for (unsigned r = 0; r < 3u; ++r) {
-                const float* const m = eye_from_world[r];
+                const float* const m = in.eye_from_world[r];
                 words[r] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
                 words[4u + r] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
             }
@@ -1500,6 +1520,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const std::uint64_t change = rt::rt_fluid_stage(stage);
         if (water_scene_.loaded()) {
             water_scene_.clear(water_device_);
+            ring_built_slots_.clear();
         }
         if (std::vector<std::byte> pak; rt::rt_fluid_pak_ready(change, pak)) {
             water_changes_ = change;
@@ -1581,7 +1602,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     // The water's displaced rings (refit_water) under their bodies' water items.
-    place_water(water_items, in.eye_from_world, report);
+    place_water(water_items, in, report);
     // The particles' quads (pose_particles), in the tracer's world as a posed skin's vertices are: placed by the camera's
     // view, under their own mask bit (met by no ray that does not ask for them), a card a ray can pass.
     if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {

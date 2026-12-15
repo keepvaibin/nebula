@@ -99,7 +99,8 @@ pub const HIT2_ENV_BY_VERTEX: u8 = 1 << 6;
 pub const HIT2_HOT_HUE: u8 = 1 << 7;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
-/// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
+/// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a wall of a water
+/// model, no body's surface (the cup under Beach Bowl's sea): the tracer keeps it beside its water rings. Every
 /// record carries it, 255 (1.0) where no water row says otherwise; only a water class reads it. Within 1/255 of the table's
 /// value, which is 0 to 1.
 pub const HIT_WAVE_SCALE_AT: usize = 102;
@@ -1409,6 +1410,12 @@ mod tests {
         assert_eq!(record_of("floaterlandplanetwater", "CxSeaMat_v_x")[HIT_WAVE_SCALE_AT], 255, "the open sea");
         assert_eq!(record_of("heavenlybeachplanetwater", "CxSeaMat")[HIT_WAVE_SCALE_AT], 115, "Beach Bowl's lagoon, 0.45");
         assert_eq!(record_of("teresaroomplanet", "WaterFace")[HIT_WAVE_SCALE_AT], 255, "an empty cell is 1.0");
+        for stem in ["heavenlybeachplanetwater", "floaterlandplanetwater"] {
+            for name in ["GxCupMat", "BxCupMatBackFace"] {
+                let cup = record_of(stem, name);
+                assert_eq!((cup[0], cup[HIT_WAVE_SCALE_AT]), (Class::Water as u8, 0), "{stem} {name}: the cup is a wall, no body's surface");
+            }
+        }
         assert_eq!(record_of("testmodel", "Rock_v")[HIT_WAVE_SCALE_AT], 255, "no water row: 1.0");
         assert_eq!([0.0, 1.0, 0.5, -1.0, 2.0].map(wave_scale_byte), [0, 255, 128, 0, 255]);
         // The neighbours of the byte are the record's: environment map before it, the sun's share after.

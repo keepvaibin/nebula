@@ -1560,7 +1560,7 @@ pub struct WaterRow {
     /// FallBackFaceMat). Empty or 0: not.
     pub twin_backface: bool,
     /// `wave_scale`, 0 to 1: 1 the open sea's waves (OceanBowl, OceanSphere and the sea materials), 0.25 to 0.45 a calm
-    /// spring, pool or fountain. Empty: 1.
+    /// spring, pool or fountain, 0 a wall of a water model (no body's surface). Empty: 1.
     pub wave_scale: f32,
 }
 
@@ -3090,7 +3090,7 @@ lake	Body	painted				0.24 0.51 0.68
     }
 
     /// The shipped table: every back-face twin of a coplanar pair has the flag and no front sheet has, a calm body's
-    /// scale is the spec's 0.25 to 0.45, and the cook reads them into the reading.
+    /// scale is the spec's 0.25 to 0.45 and a cup's wall 0, and the cook reads them into the reading.
     #[test]
     fn the_shipped_water_table_marks_each_back_face_twin_and_no_front() {
         let table = WaterTable::shipped();
@@ -3137,7 +3137,11 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(finished("honeyqueenplanet", "WaterMat_v_x").wave_scale, 0.35);
         assert_eq!(finished("teresaroomplanet", "WaterFace").wave_scale, 1.0, "an empty cell is 1");
         assert_eq!(finished("notwater", "Rock_v").wave_scale, 1.0);
-        for row in table.0.iter().filter(|r| r.wave_scale < 1.0) {
+        // 0 is a wall of a water's model, no body's surface (fluid.tsv solid): the two sea cups and their twins alone.
+        let walls: Vec<(&str, &str)> = table.0.iter().filter(|r| r.wave_scale == 0.0).map(|r| (r.model.as_str(), r.material.as_str())).collect();
+        assert_eq!(walls.len(), 4, "{walls:?}");
+        assert!(walls.iter().all(|(_, material)| ["GxCupMat", "BxCupMatBackFace"].contains(material)), "{walls:?}");
+        for row in table.0.iter().filter(|r| r.wave_scale > 0.0 && r.wave_scale < 1.0) {
             assert!((0.25..=0.45).contains(&row.wave_scale), "{} {}: {}", row.model, row.material, row.wave_scale);
         }
         assert!(finished("pukupukugambolplanet", "water_insied").twin_backface && !finished("pukupukugambolplanet", "water_up_v_x").twin_backface);

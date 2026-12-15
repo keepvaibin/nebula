@@ -10,7 +10,9 @@
 # layers over ice and glass, not water pairs: they are not here.
 # wave_scale: 0 to 1, how much of the open sea's waves the body has; empty is 1. 1 for the open sea (the sea, ocean and
 # beach materials), 0.25 to 0.45 for a calm spring, pool or fountain. Each value under 1 is said in the comment line
-# above its rows. A back-face twin has its front sheet's value.
+# above its rows. A back-face twin has its front sheet's value. 0 is no water body's surface but a wall of the water's
+# model (GxCupMat, the solid cup under the sea: fluid.tsv solid): its art waves as the stage does, and it stays where the
+# stage's traced water takes the place of its models' water sheets.
 model	material	twin_backface	wave_scale
 # 0.25: astrobasea is the Comet Observatory's base (spec 3.7: its pools are calm); SpringMat is a spring, a still pool.
 astrobasea	SpringMat_v_x		0.25
@@ -20,11 +22,12 @@ bumpappearplanet	water1_v
 cocotwinalow	water_low_v
 cocotwinblow	water_v
 floaterlandplanetlow	water_upside_v
-# 1.0: open sea, the Sea materials (CxSeaMat, GxCupMat); FxSeaMatBuckFace and BxCupMatBackFace are their coplanar twins.
+# 1.0: open sea, the Sea material (CxSeaMat), with its coplanar twin FxSeaMatBuckFace; the cup (GxCupMat, its twin
+# BxCupMatBackFace) is a wall: 0.
 floaterlandplanetwater	CxSeaMat_v_x		1.0
 floaterlandplanetwater	FxSeaMatBuckFace_v	1	1.0
-floaterlandplanetwater	GxCupMat		1.0
-floaterlandplanetwater	BxCupMatBackFace	1	1.0
+floaterlandplanetwater	GxCupMat		0
+floaterlandplanetwater	BxCupMatBackFace	1	0
 flowerplanet	Water
 flowerroadplanet	WaterMat_v_x
 forestbossplanet	WaterMat_v_x
@@ -36,12 +39,12 @@ foresthomeplanetindirect	FallBackFaceMat_v	1
 ghostshipcaveplanet	WaterBack_v	1
 ghostshipcaveplanet	WaterFace_v_x
 # 0.45: Beach Bowl's water is a lagoon inside its reef, the piers and penguins mirrored whole on it (the look-dev
-# reference): CxSeaMat and GxCupMat (the shallows along the shores), with their twins FxSeaMatBuckFace and
-# BxCupMatBackFace.
+# reference): CxSeaMat with its twin FxSeaMatBuckFace. The cup under it (GxCupMat and its twin BxCupMatBackFace) is a
+# wall: 0, the stage's own 0.45 (rt_stages.tsv).
 heavenlybeachplanetwater	CxSeaMat		0.45
-heavenlybeachplanetwater	GxCupMat		0.45
+heavenlybeachplanetwater	GxCupMat		0
 heavenlybeachplanetwater	FxSeaMatBuckFace	1	0.45
-heavenlybeachplanetwater	BxCupMatBackFace	1	0.45
+heavenlybeachplanetwater	BxCupMatBackFace	1	0
 # The cup's waterfall: AxCupFallMatBackFace is the back-face twin of its sheet HxCupFallMat (the lone sheet stays).
 heavenlybeachplanetwater	AxCupFallMatBackFace_v_x	1
 heavensdoormysteriousplanet	WaterMat_v_x
