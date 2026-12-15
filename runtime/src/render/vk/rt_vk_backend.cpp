@@ -4,6 +4,7 @@
 
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/vk/vk_context.h"
@@ -1634,7 +1635,7 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
                               VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
         return 0u;
     }
-    return ticks[1] > ticks[0] ? ticks[1] - ticks[0] : 0u;
+    return timestamp_ticks(ticks[0], ticks[1], vk::Context::get().timestamp_valid_bits()).value_or(0u);
 }
 
 bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {

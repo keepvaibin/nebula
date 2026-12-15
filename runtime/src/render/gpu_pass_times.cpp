@@ -19,12 +19,14 @@ const char* const kGpuPassLogNames[kGpuPassCount] = {
     "scene", "resolve", "frame-read", "display-copy", "bloom", "scene-aa", "scene-ao", "upscale", "present", "camera",
     "ao-distance", "ao-occlusion", "ao-denoise", "ao-upsample", "ao-apply", "uploads", "poses"};
 
-GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick) noexcept {
+GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick,
+                      unsigned valid_bits) noexcept {
     GpuPassMs ms{};
     for (unsigned i = 0u; i < interval_count; ++i) {
         const auto pass = static_cast<std::size_t>(marks[i]);
-        if (pass < kGpuPassCount && ticks[i + 1u] >= ticks[i]) {
-            ms[pass] += static_cast<double>(ticks[i + 1u] - ticks[i]) * ms_per_tick;
+        if (const auto interval = timestamp_ticks(ticks[i], ticks[i + 1u], valid_bits);
+            pass < kGpuPassCount && interval) {
+            ms[pass] += static_cast<double>(*interval) * ms_per_tick;
         }
     }
     return ms;

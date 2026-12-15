@@ -148,6 +148,8 @@ public:
     [[nodiscard]] VkQueue generation_present_queue() const noexcept { return generation_present_queue_; }
     [[nodiscard]] VkQueue generation_acquire_queue() const noexcept { return generation_acquire_queue_; }
     [[nodiscard]] std::uint32_t queue_family() const noexcept { return queue_family_; }
+    // The graphics family's timestamp bits (timestampValidBits): what a timestamp's interval is masked to.
+    [[nodiscard]] std::uint32_t timestamp_valid_bits() const noexcept { return timestamp_valid_bits_; }
     // The tracer's async compute queue (rt_backend.h use_async_queue): a second queue of the graphics family where it has
     // one to spare (null otherwise: the tracer's async steps run on the graphics queue). The next graphics submission
     // waits for `timeline` to reach `value` (before the compute and ray tracing stages that read the async work) when
@@ -390,6 +392,7 @@ private:
     PFN_vkWaitSemaphores timeline_wait_ = nullptr;
     std::atomic<std::uint64_t> transfer_submitted_{0};
     std::uint32_t queue_family_ = 0;
+    std::uint32_t timestamp_valid_bits_ = 64;
     VmaAllocator_T* allocator_ = nullptr;
     VkPhysicalDeviceProperties properties_{};
     std::string device_name_;

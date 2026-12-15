@@ -2268,8 +2268,10 @@ void RendererVk::begin_frame() {
         if (records != nullptr && read) {
             write_frame_record(records, ticks);
         }
-        if (read && ticks[1] >= ticks[0]) {
-            const double gpu_ms = static_cast<double>(ticks[1] - ticks[0]) * timestamp_period_ns_ / 1'000'000.0;
+        const auto interval = read ? timestamp_ticks(ticks[0], ticks[1], vk::Context::get().timestamp_valid_bits())
+                                   : std::optional<std::uint64_t>{};
+        if (interval) {
+            const double gpu_ms = static_cast<double>(*interval) * timestamp_period_ns_ / 1'000'000.0;
             frame_gpu_.add(gpu_ms, frame_scene_drawn_[frame_slot_], frame_generated_[frame_slot_]);
             stats_.gpu_ms += gpu_ms;
             ++stats_.gpu_samples;
@@ -3591,16 +3593,19 @@ void RendererVk::read_gpu_passes() {
     if (marks > 1u && vkGetQueryPoolResults(device, pass_queries_, frame_slot_ * kGpuPassSlots, marks,
                                             marks * sizeof(std::uint64_t), ticks.data(), sizeof(std::uint64_t),
                                             VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-        pass_times_.add_frame(gpu_pass_ms(ticks.data(), pass_marks_[frame_slot_].data(), marks - 1u, ms_per_tick),
-                              frame_scene_drawn_[frame_slot_] && !frame_generated_[frame_slot_]);
+        const unsigned valid_bits = vk::Context::get().timestamp_valid_bits();
+        pass_times_.add_frame(
+            gpu_pass_ms(ticks.data(), pass_marks_[frame_slot_].data(), marks - 1u, ms_per_tick, valid_bits),
+            frame_scene_drawn_[frame_slot_] && !frame_generated_[frame_slot_]);
         if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
             // Each interval, by the name of the mark that began it (the same names add up, whichever literal holds them).
             for (unsigned i = 0; i + 1u < marks; ++i) {
-                if (ticks[i + 1u] < ticks[i] || pass_marks_[frame_slot_][i] == GpuPass::Count) {
+                const auto interval = timestamp_ticks(ticks[i], ticks[i + 1u], valid_bits);
+                if (!interval || pass_marks_[frame_slot_][i] == GpuPass::Count) {
                     continue;
                 }
                 const char* const name = pass_labels_[frame_slot_][i];
-                const double ms = static_cast<double>(ticks[i + 1u] - ticks[i]) * ms_per_tick;
+                const double ms = static_cast<double>(*interval) * ms_per_tick;
                 auto it = std::find_if(pass_split_.begin(), pass_split_.end(),
                                        [name](const PassSplit& s) { return std::strcmp(s.name, name) == 0; });
                 if (it == pass_split_.end()) {

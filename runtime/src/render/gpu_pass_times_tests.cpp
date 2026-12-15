@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 
 using namespace galaxy::render;
@@ -50,6 +51,23 @@ void test_billing() {
     for (double v : ms2) sum += v;
     check(near(sum, 4.0), "a mark of Count bills nothing");
     check(gpu_pass_ms(back, marks2, 0u, 1.0) == GpuPassMs{}, "no intervals, no time");
+}
+
+void test_timestamp_wrap() {
+    // A 36-bit counter (Vulkan's least timestampValidBits) that wraps between two marks: the interval is whole.
+    constexpr std::uint64_t top = (std::uint64_t{1} << 36u) - 1u;
+    check(timestamp_ticks(top - 9u, 20u, 36u) == std::optional<std::uint64_t>{30u},
+          "an interval across the wrap is whole");
+    check(timestamp_ticks(5u, 5u, 36u) == std::optional<std::uint64_t>{0u}, "two marks at once: no ticks");
+    check(!timestamp_ticks(100u, 90u, 36u).has_value(), "a counter that goes back gives no interval");
+    check(!timestamp_ticks(100u, 90u).has_value() && timestamp_ticks(90u, 100u) == std::optional<std::uint64_t>{10u},
+          "a 64-bit counter: forward is the difference, backward none");
+    // A frame's passes across the wrap, billed as the plain counter would have billed them.
+    const std::uint64_t ticks[] = {top - 3u, 6u, 16u};
+    const GpuPass marks[] = {GpuPass::Scene, GpuPass::Present};
+    const GpuPassMs ms = gpu_pass_ms(ticks, marks, 2u, 1.0, 36u);
+    check(near(ms[static_cast<std::size_t>(GpuPass::Scene)], 10.0) && near(ms[static_cast<std::size_t>(GpuPass::Present)], 10.0),
+          "the passes of a frame across the counter's wrap keep their time");
 }
 
 void test_names() {
@@ -156,6 +174,7 @@ void test_frame_time() {
 
 int main() {
     test_billing();
+    test_timestamp_wrap();
     test_names();
     test_averages();
     test_window();

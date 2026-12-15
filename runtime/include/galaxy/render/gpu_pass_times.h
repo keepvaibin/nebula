@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -33,11 +34,25 @@ extern const char* const kGpuPassLogNames[kGpuPassCount];
 
 using GpuPassMs = std::array<double, kGpuPassCount>;
 
+// The ticks from one GPU timestamp to a later one, where the counter holds `valid_bits` bits (Vulkan's
+// timestampValidBits, 36 to 64 with the bits above zero; 64 on Direct3D and Metal): an interval across the counter's
+// wrap is whole. None for one that goes backwards (a reset), which reads as more than half of the counter.
+[[nodiscard]] constexpr std::optional<std::uint64_t> timestamp_ticks(std::uint64_t first, std::uint64_t last,
+                                                                     unsigned valid_bits = 64u) noexcept {
+    const std::uint64_t mask = valid_bits >= 64u ? ~std::uint64_t{0} : (std::uint64_t{1} << valid_bits) - 1u;
+    const std::uint64_t ticks = (last - first) & mask;
+    if (ticks > mask / 2u) {
+        return std::nullopt;
+    }
+    return ticks;
+}
+
 // One frame's time by pass from its marks: interval i, from ticks[i] to ticks[i + 1], is the work that fills it, so it
 // goes to marks[i], the pass that began at its first timestamp (a scope's end marks the outer pass, so work after it is
-// the outer pass's). `ticks` holds interval_count + 1 timestamps; an interval that goes backwards is skipped, and a
-// mark of Count bills nothing.
-GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick) noexcept;
+// the outer pass's). `ticks` holds interval_count + 1 timestamps of a counter of `valid_bits` bits (timestamp_ticks);
+// an interval that goes backwards is skipped, and a mark of Count bills nothing.
+GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick,
+                      unsigned valid_bits = 64u) noexcept;
 
 // The frame's twelve buckets (audit 05 section 13.10): what the raster's passes above, the tracer's passes
 // (core/rt_walk.h kRtNodes) and the frame graph's (rt/rt_frame_graph.h) are added up into, so that one table covers the

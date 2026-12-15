@@ -797,6 +797,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
                 if ((props[i].queueFlags & wanted_flags) == wanted_flags && presents == VK_TRUE) {
                     physical_ = candidate;
                     queue_family_ = i;
+                    timestamp_valid_bits_ = props[i].timestampValidBits;
                 }
             }
         }
