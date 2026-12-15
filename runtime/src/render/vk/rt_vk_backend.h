@@ -111,6 +111,72 @@ union Descriptor {
     return set;
 }
 
+// A pass's set from its binds: every slot empty, then each slot the pass binds at its place. The device's side comes
+// through three lookups, so a test can give its own: `image(index, view, layout)` an image of the tracer's (false: none
+// made), `own(buffer, info)` a buffer of the tracer's, whole (false: none), `resolve(view)` a range of the renderer's
+// buffers; `counters` the counters' buffer (u8). An image a pass writes is in the general layout; one it reads as it lies.
+template <class Image, class Own, class Resolve>
+void fill(std::array<Descriptor, kSlotCount>& set, const PassBinds& binds, Image&& image, Own&& own, Resolve&& resolve,
+          const VkDescriptorBufferInfo& counters) {
+    static constexpr std::array<Descriptor, kSlotCount> kEmptySet = empty_set();
+    set = kEmptySet;
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkDescriptorBufferInfo info{};
+    if (binds.scene.handle != 0u) {
+        set[kSlotScene].scene = reinterpret_cast<VkAccelerationStructureKHR>(binds.scene.handle);
+    }
+    for (std::uint32_t i = 0; i < kPassBuffers; ++i) {
+        if (binds.buffers[i].at != 0u) {
+            set[kSlotBuffers + i].buffer = resolve(binds.buffers[i]);
+        }
+    }
+    for (std::uint32_t i = 0; i < kPassTextures; ++i) {
+        if (binds.textures[i].texture != nullptr) {
+            set[kSlotTextures + i].image = {VK_NULL_HANDLE, static_cast<VkImageView>(binds.textures[i].texture),
+                                            static_cast<VkImageLayout>(binds.textures[i].format)};
+        }
+    }
+    for (std::uint32_t i = 0; i < kPassReads; ++i) {
+        if (image(binds.reads[i], view, layout)) {
+            set[kSlotReads + i].image = {VK_NULL_HANDLE, view, layout};  // the general layout, or read-only once drawn from
+        }
+    }
+    // u7 is the renderer's image where the pass names one (as on Direct3D 12, it takes writes[7]'s place).
+    for (std::uint32_t i = 0; i < kPassWrites; ++i) {
+        if ((i + 1u < kPassWrites || binds.write_texture.texture == nullptr) && image(binds.writes[i], view, layout)) {
+            set[kSlotWrites + i].image = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+        }
+    }
+    if (binds.write_texture.texture != nullptr) {
+        set[kSlotWrites + kPassWrites - 1u].image = {VK_NULL_HANDLE, static_cast<VkImageView>(binds.write_texture.texture),
+                                                     VK_IMAGE_LAYOUT_GENERAL};
+    }
+    if (binds.counters) {
+        set[kSlotCounters].buffer = counters;
+    }
+    if (own(binds.write_buffer, info)) {
+        set[kSlotWriteBuffer].buffer = info;
+    }
+    if (binds.constants.at != 0u) {
+        set[kSlotConstants].buffer = resolve(binds.constants);
+    }
+    if (binds.pass_constants.at != 0u) {
+        set[kSlotPassConstants].buffer = resolve(binds.pass_constants);
+    }
+    for (std::uint32_t i = 0; i < kPassMeshBuffers; ++i) {
+        if (binds.mesh[i].at != 0u) {
+            set[kSlotMesh + i].buffer = resolve(binds.mesh[i]);
+        }
+    }
+    const std::uint32_t sharc[4] = {binds.sharc_hash_read, binds.sharc_data_read, binds.sharc_hash_write, binds.sharc_data_write};
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        if (own(sharc[i], info)) {
+            set[kSlotSharc + i].buffer = info;
+        }
+    }
+}
+
 // The template's entries: slot i at i descriptors into the block dispatch fills.
 [[nodiscard]] inline std::array<VkDescriptorUpdateTemplateEntry, kSlotCount> template_entries() noexcept {
     std::array<VkDescriptorUpdateTemplateEntry, kSlotCount> entries{};
