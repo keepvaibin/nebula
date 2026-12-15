@@ -47,12 +47,16 @@ def with_code(luma_test, folder, work, library_of):
     return copy
 
 
-def needs_the_game(raw):
-    """Why a test cannot be walked without the game ("" when it can): what it walks to comes from a mod that runs."""
+def needs_the_game(raw, importer):
+    """Why a test cannot be walked here ("" when it can): what it walks to comes from a mod that runs, or from an import
+    that is taken, which the importer's library decides (without `importer` every import is refused)."""
     if any("call" in s for s in raw["steps"]):
         return "its steps call the game"
     if any(s.get("wait", {}).get("row") == "S.CODE_TIME" for s in raw["steps"] if isinstance(s.get("wait"), dict)):
         return "the row it waits for is the time a running mod's code takes"
+    if not importer and any(m.get("install") == "import" for m in raw.get("mods", []) if isinstance(m, dict)) and \
+            any(s["wait"].get("screen") == "consent" for s in raw["steps"] if isinstance(s.get("wait"), dict)):
+        return "its question follows an import that is taken, and no --importer is given"
     return ""
 
 
@@ -134,7 +138,7 @@ def main():
         name = file.parent.relative_to(args.tests).as_posix()
         if args.only not in name:
             continue
-        needs = needs_the_game(raw)
+        needs = needs_the_game(raw, args.importer)
         if needs:
             print("game %s: %s" % (name, needs), flush=True)
             game += 1

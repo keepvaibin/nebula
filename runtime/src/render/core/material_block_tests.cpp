@@ -516,7 +516,14 @@ void made_levels_follow_the_look() {
         ++sites;
         ++at;
     }
-    check(sites == 2u, "both sampler builders ask keeps_first_level with the look");
+    std::size_t calls = 0;
+    at = 0;
+    while ((at = text.find("keeps_first_level(", at)) != std::string::npos) {
+        ++calls;
+        ++at;
+    }
+    // The raster's two sampler builders and the tracer's list pairs where the draws bind tables of their own.
+    check(sites >= 3u && sites == calls, "every sampler builder asks keeps_first_level with the look");
     check(text.find("if (handle.generated_mips) {") == std::string::npos, "no sampler keeps to the first level for every look");
     std::size_t looks = 0;
     at = 0;

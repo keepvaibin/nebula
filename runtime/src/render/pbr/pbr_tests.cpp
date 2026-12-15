@@ -592,12 +592,15 @@ void the_bubble_film(const std::string& folder) {
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
     const std::string enhanced = code_of(text, "float4 bubble_enhanced(NativeVaryings i, float env) {");
-    const std::string original = code_of(text, "    float3 c = saturate(rainbow.rgb");
-    expect(pixel.find("[branch]if((view_flags&2u)!=0u){returnbubble_enhanced(i,env);}float3c=saturate(rainbow.rgb") != std::string::npos,
+    const std::string original = code_of(text, "        const float3 c = saturate(lerp(saturate(rainbow.rgb");
+    expect(pixel.find("[branch]if((view_flags&2u)!=0u){result=bubble_enhanced(i,env);}else{constfloat3c=saturate(lerp(saturate(rainbow.rgb") !=
+               std::string::npos,
            "the enhanced look draws the bubble's film, the original its painted rainbow");
     expect(enhanced.find("constfloat3film=bubble_film(place,c,dot(n,up_eye),0.0);") != std::string::npos && enhanced.find("bubble_over(film,light)") != std::string::npos,
            "the enhanced bubble is the film's light over the scene");
-    expect(fnv1a(original) == 0x2a8066b46c0616a0ull, "the original look's bubble colour is the code it shipped with");
+    // One exit for fxc /WX (no value left unset on a path): the shipped sum, over colour and alpha written as one
+    // expression each, the same arithmetic in the same order.
+    expect(fnv1a(original) == 0x60323d44515ea886ull, "the original look's bubble colour is the code it shipped with");
     printf("bubble: Airy's sum against every reflection %.2e off; the mean against the slab's %.2e; %d leads across the bands, chroma %.2f (worn %.2f)\n",
            worst_series, worst_mean, leads, most_chroma, film_chroma);
 }
