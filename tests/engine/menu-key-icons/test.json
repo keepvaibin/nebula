@@ -23,10 +23,10 @@
       "picture": "menu",
       "like": "refs/d3d12/menu.png",
       "box": [
-        60,
-        630,
-        1160,
-        38
+        50,
+        626,
+        1180,
+        60
       ],
       "within": {
         "rmse": 0.5
