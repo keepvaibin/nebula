@@ -254,7 +254,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
         });
         ctx.m.set_sum(i, sum, &came_to);
         match came_to {
-            Unpacked::Done { size, crc_ok, .. } => {
+            Ok(Unpacked::Done { size, crc_ok, .. }) => {
                 if size != item.size {
                     ctx.add(106, &file, None, None, vec![
                         ("entry", t(item.name.clone())), ("why", p("Unpack.SizeDiffers")), ("found", t(size.to_string())), ("expected", t(item.size.to_string())),
@@ -265,7 +265,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
                     ctx.m.hold(i, data);
                 }
             }
-            Unpacked::OverLimit => ctx.add(106, &file, None, None, vec![
+            Ok(Unpacked::OverLimit) => ctx.add(106, &file, None, None, vec![
                 ("entry", t(item.name.clone())), ("why", p("Unpack.Larger")), ("expected", t(item.size.to_string())),
             ]),
             _ => ctx.add(106, &file, None, None, vec![("entry", t(item.name.clone())), ("why", p("Unpack.Broken"))]),

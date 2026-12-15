@@ -1,7 +1,7 @@
 //! One view of a mod's entries, from a `.luma` (file or bytes) or a folder laid out the same way.
 
 use crate::budget::{self, Over, Resource};
-use crate::zip::{self, Bytes, EntryKind, FileBytes, Unpacked};
+use crate::zip::{self, Bytes, EntryKind, FileBytes, Halted, Unpacked};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Read;
@@ -86,11 +86,11 @@ fn written_at(meta: &std::fs::Metadata) -> Option<u128> {
 
 /// An entry's sum: its data as far as it was read, and how the reading ended. A damaged entry has one too, so the
 /// report that names it stands as long as it is the same damaged entry.
-fn end_sum(mut sum: Sha256, came_to: &Unpacked) -> [u8; 32] {
+fn end_sum(mut sum: Sha256, came_to: &Result<Unpacked, Halted>) -> [u8; 32] {
     let end: u8 = match came_to {
-        Unpacked::Done { crc_ok: true, .. } => 0,
-        Unpacked::Done { .. } => 1,
-        Unpacked::OverLimit => 2,
+        Ok(Unpacked::Done { crc_ok: true, .. }) => 0,
+        Ok(Unpacked::Done { .. }) => 1,
+        Ok(Unpacked::OverLimit) => 2,
         _ => 3,
     };
     sum.update([end]);
@@ -238,7 +238,7 @@ impl<'a> Mod<'a> {
                 let size = self.items[index].size;
                 // Past its limit it is refused by its stated size (L105), never read.
                 let most = super::rules::container::most_of(&self.items[index].name);
-                let came_to = if size > most { Unpacked::OverLimit } else { zip::unpack_each(bytes.as_mut(), &entries[index], size, &mut take) };
+                let came_to = if size > most { Ok(Unpacked::OverLimit) } else { zip::unpack_each(bytes.as_mut(), &entries[index], size, &mut take) };
                 Some(end_sum(sum, &came_to))
             }
             Backing::Folder(_) => match self.each(index, &mut take) {
@@ -249,7 +249,7 @@ impl<'a> Mod<'a> {
     }
 
     /// Notes an entry's data sum, taken while its data was read for its checksum, and how that reading ended.
-    pub fn set_sum(&mut self, index: usize, sum: Sha256, came_to: &Unpacked) {
+    pub fn set_sum(&mut self, index: usize, sum: Sha256, came_to: &Result<Unpacked, Halted>) {
         self.sums[index] = Some(end_sum(sum, came_to));
     }
 
@@ -262,9 +262,9 @@ impl<'a> Mod<'a> {
         let stated = self.items[index].size;
         match &mut self.backing {
             Backing::Zip { bytes, entries } => match zip::unpack_each(bytes.as_mut(), &entries[index], stated, each) {
-                Unpacked::Done { size, crc_ok: true, .. } if size == stated => Ok(()),
-                Unpacked::Stopped => Ok(()),
-                Unpacked::OverLimit => Err(ReadError::OverLimit),
+                Ok(Unpacked::Done { size, crc_ok: true, .. }) if size == stated => Ok(()),
+                Err(Halted::Stopped) => Ok(()),
+                Ok(Unpacked::OverLimit) => Err(ReadError::OverLimit),
                 _ => Err(ReadError::Broken),
             },
             Backing::Folder(root) => {
@@ -302,11 +302,11 @@ impl<'a> Mod<'a> {
         self.charge(index, size)?;
         let item = &self.items[index];
         let data = match &mut self.backing {
-            Backing::Zip { bytes, entries } => match zip::unpack(bytes.as_mut(), &entries[index], true, size) {
-                Unpacked::Done { bytes: Some(data), .. } => data,
+            Backing::Zip { bytes, entries } => match zip::unpack_kept(bytes.as_mut(), &entries[index], size) {
+                Ok(Unpacked::Done { bytes: Some(data), .. }) => data,
                 // More than it states: the container said so (L106).
-                Unpacked::OverLimit => return Err(ReadError::Broken),
-                Unpacked::NoRoom => return Err(self.no_room(index, size)),
+                Ok(Unpacked::OverLimit) => return Err(ReadError::Broken),
+                Err(Halted::NoRoom) => return Err(self.no_room(index, size)),
                 _ => return Err(ReadError::Broken),
             },
             Backing::Folder(root) => {
