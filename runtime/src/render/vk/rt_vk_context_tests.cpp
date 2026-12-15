@@ -68,7 +68,8 @@ bool the_ring_buffers_have_the_address(vk::Context& context) {
     if (ok && context.rt_caps().enabled) {
         const vk::Context::BufferOffset at = context.resolve(memory.gpu);
         ok &= expect(at.buffer != VK_NULL_HANDLE, "the ring's address names its buffer");
-        VkBufferDeviceAddressInfo info{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        VkBufferDeviceAddressInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
         info.buffer = at.buffer;
         // A buffer made without VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, or from a memory block the allocator made
         // without the address flag, gives no address (and the validation layer calls it an error).
@@ -95,7 +96,8 @@ bool start_makes_nothing_while_the_setting_is_off(vk::Context& context) {
 // A set layout of one image array: what the renderer gives start() (the real one is its image array's).
 VkDescriptorSetLayout stand_in_images_layout(VkDevice device) {
     const VkDescriptorSetLayoutBinding binding{0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkDescriptorSetLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     info.bindingCount = 1u;
     info.pBindings = &binding;
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
