@@ -14,7 +14,9 @@
 //   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance);
 //   a painted material whose light is painted into its art, and every draw of the sky's dome, shows itself in the
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
-//   title screen's far Earth.
+//   title screen's far Earth;
+//   a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, E2E P1-4);
+//   a map is read at its footprint's level, a secondary hit's with several reads (rt_map_bias, kRtHitTaps, E2E P1-7).
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
@@ -292,6 +294,41 @@ bool a_painted_light_shows_itself() {
     return ok;
 }
 
+// E2E P0-6: a stage between two wide suns across from each other (Melty Molten's lava) lights every surface by the one it
+// faces (rt_frame.hlsli rt_sun_about): by one alone, the ground Mario starts on there had its back to it and took none.
+// No surface's shading reads g_sun.xyz itself; the air alone does, and the filter's width, the same either way.
+bool every_surface_takes_the_sun_it_faces() {
+    const std::string frame = shader("rt_frame.hlsli");
+    std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::ostringstream walk_text;
+    walk_text << walk_in.rdbuf();
+    const std::string walk = walk_text.str();
+    bool ok = expect(holds(frame, "static const uint kSunBothWays = 1u << 23u;") && holds(walk, "kRtSunBothWays = 1u << 23u;"), "one bit on both sides");
+    // The frame word's (g_more.z) named bits are each their own, over the files that name them: on bit 22 the flag was
+    // rt_tone.hlsli's kRtSceneLinear too, and Melty Molten's picture went to the target without its display curve.
+    const std::string named = frame + shader("rt_tone.hlsli") + shader("rt_common.hlsli") + walk;
+    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneRaw", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue"};
+    std::set<unsigned long> bits;
+    for (const std::string_view name : names) {
+        const std::string head = std::string(name) + " = 1u << ";
+        const std::size_t at = named.find(head);
+        ok &= expect(at != std::string::npos, (std::string(name) + " is a bit").c_str());
+        if (at != std::string::npos) {
+            const unsigned long bit = std::strtoul(named.c_str() + at + head.size(), nullptr, 10);
+            ok &= expect(bits.insert(bit).second && (bit < 16u || bit > 18u), (std::string(name) + ": a bit of its own, not the view's 16 to 18").c_str());
+        }
+    }
+    ok &= expect(holds(body(frame, "float3 rt_sun_about(float3 n)"),
+                       "return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;"),
+                 "the one on the surface's side; with one sun, that one");
+    for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_clear.hlsl", "rt_reflect_out.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
+                             "rt_shade.hlsli", "rt_surface.hlsl", "rt_transmit.hlsl"}) {
+        const std::string text = shader(file);
+        ok &= expect(holds(text, "rt_sun_about(") && !holds(text, "g_sun.xyz"), (std::string(file) + ": its surfaces by the sun they face").c_str());
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -305,6 +342,7 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
     ok &= a_painted_light_shows_itself();
+    ok &= every_surface_takes_the_sun_it_faces();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

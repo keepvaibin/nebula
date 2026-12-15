@@ -5736,10 +5736,14 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         painted = true;
         source = "the sun its sky shows";
     }
-    // The stage's own sun (the pak's record of it, rt_records.h): one way in the stage's world, fixed for as long as the
-    // stage is played, the one its sky shows; none where its sky shows no disc. The choice above is for a stage the pak
-    // has no record of (a mod's).
-    const std::optional<pbr::StageLight::Sun> placed = core::rt_surfaces().sun(stage_hash);
+    // The stage's own key light (the pak's record of it, rt_records.h): one way in the stage's world, fixed for as long as
+    // the stage is played. Its sun, the one its sky shows; where its sky shows no disc, the brightest body that fills a
+    // part of it (pbr::key_of), wide and soft: Battlerock's lit planet, Melty Molten's sun of lava overhead, both once
+    // left with no traced light at all (E2E P0-6). None in a room alone. The choice above is for a stage the pak has no
+    // record of (a mod's).
+    const std::optional<pbr::StageLight::Sun> placed = core::rt_surfaces().key(stage_hash);
+    in.sun_both_ways = placed && placed->both_ways;
+    const bool placed_wide = placed && placed->body != pbr::kNoSun && !pbr::is_sun(placed->kind);
     if (placed) {
         const pbr::float3 turn[3] = {{view_now[0], view_now[1], view_now[2]}, {view_now[4], view_now[5], view_now[6]}, {view_now[8], view_now[9], view_now[10]}};
         const pbr::float3 way = pbr::StageLight::to_eye(turn, placed->toward);
@@ -5747,7 +5751,9 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         toward[1] = way.y;
         toward[2] = way.z;
         found = placed->body != pbr::kNoSun;
-        source = "the stage's own sun";
+        source = placed->both_ways ? "the stage's two bodies across from each other (each surface's own side's)"
+                 : placed_wide      ? "the stage's brightest body (it has no sun)"
+                                    : "the stage's own sun";
     }
     const float length = found ? vector_length(toward) : 0.0f;
     float sun_level = 1.0f;  // core::rt_seen_sun_level, on the sun's light below
@@ -5811,8 +5817,14 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         }
         stage_named = key_sum > 0.02f;
     }
+    // Where the game names no key, a wide body lights in its own colour (its record's light, at the even share's
+    // luminance): Battlerock's planet amber, a galaxy's core as its sky paints it. A sun keeps the even white.
+    float body_tint[3] = {1.0f, 1.0f, 1.0f};
+    if (placed_wide && !stage_named) {
+        core::rt_body_tint(placed->illuminance.x, placed->illuminance.y, placed->illuminance.z, body_tint);
+    }
     for (int c = 0; c < 3; ++c) {
-        in.sun_light[c] = (stage_named ? rt_key_share(ambient_light[c], key_light[c]) : kRtSunShare) * stage.sun_gain * sun_level;
+        in.sun_light[c] = (stage_named ? rt_key_share(ambient_light[c], key_light[c]) : kRtSunShare * body_tint[c]) * stage.sun_gain * sun_level;
         in.sky_light[c] = (stage_named ? ambient_light[c] : 1.0f - kRtSunShare) * stage.ambient_gain;
         in.sun_curve[0][c] = stage_named ? std::min(ambient_light[c], 1.0f) : 0.0f;
         in.sun_curve[1][c] = stage_named ? key_light[c] : 0.0f;

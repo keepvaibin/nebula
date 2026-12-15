@@ -16,7 +16,7 @@ cbuffer FrameConstants : register(b0) {
                         // glass, metal and gloss show of the scene), bit 6 the actors' point lights are emitters (the
                         // light set's own lamp is put out), bit 7 the emitters alone (--diagnostics rt-added: no sun, no
                         // sky), bit 12 the camera under water (the game's report: water is seen from inside), bit 13 the
-                        // landing cue under the player (rt_apply.hlsl). Bits 1, 2, 4, 9 and 14 are retired (the set's
+                        // landing cue under the player (rt_apply.hlsl), bit 22 the scene's target in linear light (rt_tone.hlsli), bit 23 the sun both ways (rt_sun_about). Bits 1, 2, 4, 9 and 14 are retired (the set's
                         // lamp, the drops, the second layer: g_pass.x; the motion and sky views of the old light pass's
                         // compose, NEBULA_RT_VIEW now). w: ray tracing's parts as the
                         // player set them (rt_part), bit 12 the reference preset.
@@ -81,6 +81,16 @@ cbuffer FrameConstants : register(b0) {
 float3 rt_lin(float3 c) {
     c = max(c, 0.0f);
     return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
+}
+
+// The way toward the sun that lights a surface turned to `n`. One sun: its way, for every surface. A stage between two
+// suns that stand across from each other (bit 23: Melty Molten's lava, over it and under it, each wide enough to fill its
+// half of the sky; pbr::StageLight::Sun::both_ways): the one of the two on the surface's own side, the other being behind
+// it. Both ways are the stage's, fixed in the world; a face turning past their horizon takes none of either, so the
+// light has no edge there. The air and the rays with no surface take g_sun.xyz itself.
+static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
+float3 rt_sun_about(float3 n) {
+    return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
 }
 
 float3 rt_sun_facing(float facing) {

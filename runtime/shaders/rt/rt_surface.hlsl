@@ -186,10 +186,11 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             const float gram = g00 * g11 - g01 * g01;
             const float over = gram > 1e-24f * max(g00 * g11, 1e-30f) ? 1.0f / max(gram, 1e-38f) : 0.0f;
             const float3 up_u = (f.along_u * g11 - f.along_v * g01) * over, up_v = (f.along_v * g00 - f.along_u * g01) * over;
-            float4 ways = float4(dot(view, up_u), dot(view, up_v), dot(g_sun.xyz, up_u), dot(g_sun.xyz, up_v));
+            const float3 sun_way = rt_sun_about(f.ns);
+            float4 ways = float4(dot(view, up_u), dot(view, up_v), dot(sun_way, up_u), dot(sun_way, up_v));
             rt_moved(at, f.uv, ways);
             const PbrHeight raised = pbr_height(m.height, m.maps.x, pbr_texture_index(m.maps.z) == kPbrNoTexture, uv, steps, hit.dpdx, hit.dpdy,
-                                                ways.xy, ways.zw, facet, f.ns, view, g_sun.xyz, away, abs(g_ray.x));
+                                                ways.xy, ways.zw, facet, f.ns, view, sun_way, away, abs(g_ray.x));
             uv = raised.uv;
             f.ns = raised.normal;
             relief_shade = raised.shade;

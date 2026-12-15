@@ -13,7 +13,7 @@ namespace galaxy::render::core {
 
 bool RtSurfaces::open(std::string_view bytes, std::string& why) {
     pak_.reset();
-    suns_.clear();
+    keys_.clear();
     bytes_.clear();
     if (bytes.empty()) {
         why = "the pak has none";
@@ -25,7 +25,7 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
     if (!pak) {
         return false;
     }
-    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> suns;
+    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> keys;
     for (const pbr::PakStage& stage : pak->stages()) {
         const std::string_view name(stage.name, std::find(std::begin(stage.name), std::end(stage.name), '\0') - std::begin(stage.name));
         const std::optional<pbr::StageLight> light = pbr::StageLight::resolve(stage.celestial, stage.sky, why);
@@ -33,9 +33,9 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
             why = std::string(name) + ": " + why;
             return false;
         }
-        suns.emplace(rt_stage_hash(name), light->sun());
+        keys.emplace(rt_stage_hash(name), light->key());
     }
-    suns_ = std::move(suns);
+    keys_ = std::move(keys);
     pak_ = std::move(pak);
     return true;
 }
@@ -64,9 +64,9 @@ RtRecordUse RtSurfaces::use_of(std::uint64_t model, std::uint32_t material, std:
     return use;
 }
 
-std::optional<pbr::StageLight::Sun> RtSurfaces::sun(std::uint32_t stage) const noexcept {
-    const auto it = suns_.find(stage);
-    return stage != 0u && it != suns_.end() ? std::optional(it->second) : std::nullopt;
+std::optional<pbr::StageLight::Sun> RtSurfaces::key(std::uint32_t stage) const noexcept {
+    const auto it = keys_.find(stage);
+    return stage != 0u && it != keys_.end() ? std::optional(it->second) : std::nullopt;
 }
 
 namespace {

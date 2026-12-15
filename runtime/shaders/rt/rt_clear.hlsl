@@ -121,7 +121,7 @@ float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) 
     if ((g_items.Load(at + 4u) & kItemLit) == 0u) {
         return float3(1.0f, 1.0f, 1.0f);
     }
-    const float wrapped = (dot(n, g_sun.xyz) + kGlazeWrap) / (1.0f + kGlazeWrap);
+    const float wrapped = (dot(n, rt_sun_about(n)) + kGlazeWrap) / (1.0f + kGlazeWrap);
     return (sun_traced ? rt_sun_facing(saturate(wrapped)) * lerp(kGlazeShade.xxx, 1.0f.xxx, v) : float3(0.0f, 0.0f, 0.0f)) + sky;
 }
 
@@ -368,7 +368,7 @@ void clear_pixel(uint3 id, bool lone) {
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
                            : water || foam ? water_f : silvered_f;
-    const float3 glint = (shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
+    const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
                          (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f));
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)

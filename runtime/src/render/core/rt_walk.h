@@ -559,7 +559,8 @@ static_assert(sizeof(RtPassConstants) == 64u);
 // filters copy them through (rt_sun_time.hlsl, rt_sun_blur.hlsl, rt_lights_space.hlsl, rt_lights_time.hlsl,
 // rt_near_time.hlsl, rt_reflect.hlsl, rt_reflect_space.hlsl, rt_reflect_time.hlsl), so nothing is filtered twice.
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u,
-                                 kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u;
+                                 kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u,
+                                 kRtSunBothWays = 1u << 23u;  // 22: rt_tone.hlsli kRtSceneLinear
 // How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
@@ -812,6 +813,7 @@ struct RtFrameInput {
     float ray[4]{}, depth_terms[4]{}, viewport[4]{};
     float ray_before[4]{};
     float sun[4]{};                        // xyz 0: no sun traced
+    bool sun_both_ways = false;            // its like stands across from it (rt_frame.hlsli rt_sun_about)
     float sun_light[4]{}, sky_light[4]{};  // light units: the sun's on a face square to it, the lighting sky's mean
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};

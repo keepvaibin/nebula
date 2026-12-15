@@ -101,6 +101,13 @@ constexpr bool is_sun(CelestialKind kind) {
 // Which body is the stage's sun; kNoSun: none has a disc.
 inline constexpr std::uint32_t kNoSun = 0xFFFFFFFFu;
 std::uint32_t sun_of(const Celestial& stage);
+// The body a stage's light comes from: its sun, else the brightest of the bodies that fill a part of its sky (a lit
+// planet, a lava sun, a galaxy's core) by the luminance of its light, as Battlerock has its planet and Melty Molten its
+// suns of lava; kNoSun: none (a room).
+std::uint32_t key_of(const Celestial& stage);
+// The wide body across the sky from wide body `key` (its way within 5 degrees of the other's, reversed): a stage between
+// two such is lit from both sides, each surface by the one it faces (Melty Molten's lava suns); kNoSun: none.
+std::uint32_t opposite_of(const Celestial& stage, std::uint32_t key);
 // What is wrong with a record read from a pak of so many skies; null: nothing (celestial.rs `check`, rule for rule).
 const char* celestial_fault(const Celestial& stage, std::uint32_t skies);
 
@@ -142,12 +149,17 @@ public:
         float angular_radius = 0.0f;
         float3 illuminance;           // lux; 0: the stage has no disc
         std::uint32_t body = kNoSun;
+        CelestialKind kind = CelestialKind::Sun;
+        bool both_ways = false;       // key() alone: a wide body whose like stands across from it (opposite_of)
     };
 
     // Takes a checked record (PbrPak::stage). Nothing, with why: the record breaks the rule of one sun.
     static std::optional<StageLight> resolve(const Celestial& stage, const StageSky& sky, std::string& why);
 
     const Sun& sun() const { return sun_; }
+    // The light the stage is lit by from outside (key_of): its sun where it has one, else its brightest wide body, with
+    // that body's way, size and light. The disc, the flare and the sun's maps read sun(); a traced key light reads this.
+    const Sun& key() const { return key_; }
     // A way of the stage's in the camera's space: the view's turn alone. The sun a pass reads is this one's.
     static float3 to_eye(const float3 (&view)[3], float3 in_stage) {
         return {dot(view[0], in_stage), dot(view[1], in_stage), dot(view[2], in_stage)};
@@ -159,6 +171,7 @@ public:
 
 private:
     Sun sun_;
+    Sun key_;
     float3 air_low_, air_high_;
     float air_density_ = 1.0f;
 };
