@@ -231,6 +231,7 @@ void GameSystem::drawFrame() {
     } else if (paths == 2) {
         Frame::setPaths(RenderPath::defaultNew() | newGroups);
     }
+    Frame::worldSteps(luma::time::worldSteps());
     draw();
     GameFrame::end();
 }
@@ -371,7 +372,7 @@ void GameSystem::updateSceneController() {
             mSystemWipeHolder->movement();
         }
 
-        luma::time::beginStep();  // the world step counted, the mods' step handlers
+        luma::time::beginStep(mSceneController->isFirstUpdateSceneNerveNormal());  // the world step counted, the mods' step handlers
         mSceneController->updateScene();
     }
     else if (isSkipPrompt && !isSettingsMenu && mSystemWipeHolder != nullptr) {

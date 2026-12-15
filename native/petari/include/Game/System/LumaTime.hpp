@@ -21,8 +21,11 @@ namespace luma {
         // real time (not a hold, not the game's own hold): its presses are carried to the next step (J22-3). One load.
         bool isStepWithheld();
         // GameSystem::updateSceneController, right before the scene's update: counts the world step and runs the mods'
-        // step handlers.
-        void beginStep();
+        // step handlers. `isSceneStart`: the scene's first step.
+        void beginStep(bool isSceneStart);
+        // The steps the scene's world has moved since the scene's first: beginStep's, less those its pause menu or the
+        // galaxy map held (the frame list's world_steps).
+        u32 worldSteps();
         // The rate the game's sound follows now, in thousandths (1000 real time; 0 the world's sound held). Any thread
         // (the sound engine's tick reads it on the audio clock's thread).
         u32 soundRate();

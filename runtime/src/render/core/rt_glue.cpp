@@ -1422,6 +1422,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         if (list.sky_up_known != 0u) {
             std::memcpy(in.up, list.sky_up, sizeof(list.sky_up));
         }
+        in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
+                                                  list.world_steps, walk_.time.t);
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
         const std::uint32_t key_set = rt_scene_items(pass, in);
         // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).

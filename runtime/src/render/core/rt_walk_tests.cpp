@@ -1781,6 +1781,20 @@ bool the_strongest_lamps_are_kept() {
     return ok;
 }
 
+// The traced water's time: it went nowhere, set by nothing, until a live run's judge told it (W5b).
+bool the_water_goes_by_the_stages_time() {
+    bool ok = true;
+    const auto close = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    ok &= expect(close(rt_stage_seconds(59u, 60u, 1.0f), 1.0f), "sixty steps: one second");
+    ok &= expect(close(rt_stage_seconds(60u, 61u, 0.25f), 1.0f + 0.25f / 60.0f), "a picture between two steps: its share of the step");
+    ok &= expect(close(rt_stage_seconds(60u, 64u, 0.5f), 62.0f / 60.0f), "four steps in a frame: all of them gone through");
+    ok &= expect(rt_stage_seconds(60u, 60u, 0.0f) == rt_stage_seconds(60u, 60u, 1.0f), "a held world: the water stands");
+    ok &= expect(close(rt_stage_seconds(9000u, 0u, 0.3f), 0.0f) && close(rt_stage_seconds(9000u, 6u, 0.3f), 0.1f), "a new stage: from its own start");
+    ok &= expect(close(rt_stage_seconds(3600u * 60u - 1u, 3600u * 60u, 1.0f), 0.0f), "an hour: round again");
+    ok &= expect(std::fmod(3600.0f, water::kFallFlowPeriod) == 0.0f, "and the falls' periods end there");
+    return ok;
+}
+
 // The histories' length factor from the real time between frames (C2): the frame rate over 60, 0.5 to 4, from a mean
 // that a pause or a hitch does not move.
 bool the_histories_hold_their_seconds_at_any_rate() {
@@ -3229,6 +3243,7 @@ int main() {
     ok &= the_reference_traces_every_sample();
     ok &= a_still_view_is_held_anywhere();
     ok &= the_frame_before_is_found_from_this_frames_eye();
+    ok &= the_water_goes_by_the_stages_time();
     ok &= the_histories_hold_their_seconds_at_any_rate();
     ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_cache_traces_1440ps_paths_at_4k();

@@ -822,7 +822,7 @@ struct RtFrameInput {
     float before_from_eye[3][4]{{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
     float eye_from_world[3][4]{};          // the camera's view: a skinned instance's transform (its vertices are the world's)
     float history_scale = 1.0f;
-    float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
+    float stage_seconds = 0.0f;            // the stage's time, wrapped at an hour (rt_stage_seconds; g_stage.z)
     std::uint32_t parts = kRtPartsHigh;
     bool cut = false;                      // the camera cut or the stage changed: no history
     bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
@@ -906,6 +906,12 @@ struct RtFrameInput {
 inline constexpr float kRtIntervalLongest = 0.25f;
 [[nodiscard]] float rt_frame_interval_mean(float mean, float interval) noexcept;
 [[nodiscard]] float rt_history_scale_of(float mean_interval) noexcept;
+
+// The traced water's time (RtFrameInput::stage_seconds, g_stage.z: the falls' flow, the sea's waves, the caustics) for a
+// picture at `t` between two lists (1: the later), from the steps the stage's world had moved at each (NebulaFrameList
+// world_steps): it goes on evenly at any frame rate, stands while the world is held, and starts again with a stage.
+// Wrapped at an hour, a whole count of the falls' periods, where a float still holds a step.
+[[nodiscard]] float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t) noexcept;
 
 // The camera's move between two frames' views (each the eye from the world): this frame's eye space from the frame
 // before's (eye_from_before, a point the frame before saw carried into this frame) and its inverse, the frame before's

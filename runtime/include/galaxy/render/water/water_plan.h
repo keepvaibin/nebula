@@ -106,8 +106,8 @@ inline constexpr float kFallRoughnessAerated = 0.5f;
 inline constexpr float kFallOpacityLip = 0.2f;
 inline constexpr float kFallOpacityAerated = 0.9f;
 inline constexpr float kFallAerationLength = 400.0f;   // fluid_pack.rs FALL_AERATION_LENGTH
-inline constexpr float kFallFlowPeriod = 1.5f;         // seconds a flow phase
-inline constexpr float kFallFlowSpeed = 450.0f;        // units/s down a fall's sheet
+inline constexpr float kFallFlowPeriod = 1.0f;         // seconds a flow phase
+inline constexpr float kFallFlowSpeed = 1800.0f;       // units/s down a fall's sheet
 // The calibrated water (rt_common.hlsli kWaterAbsorb, kWaterScatterWay, kWaterBody): its absorption's colour ratios to
 // green, its particles' way in clear ways, and what it sends back where deep.
 inline constexpr Vec3 kClearAbsorbRatio{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f};

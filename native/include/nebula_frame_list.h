@@ -569,7 +569,9 @@ typedef struct NebulaFrameList {
     /* Set by the renderer when it no longer reads this list: written with nebula_frame_list_release, read with
        nebula_frame_list_released (the game's other writes come before submit_frame). */
     volatile uint32_t released;
-    uint32_t reserved;
+    /* The steps the stage's world has moved since the stage began (luma::time::worldSteps): none while the pause menu, the
+       settings, a warning or a mod holds it. What the renderer moves by itself, the traced water, goes by it. */
+    uint32_t world_steps;
     const NebulaCall* native_calls; /* NEBULA_PASS_NATIVE's calls */
     uint32_t native_call_count;
     uint32_t reserved_native;

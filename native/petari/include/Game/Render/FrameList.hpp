@@ -332,4 +332,6 @@ namespace Frame {
     // draw.native: `fn(pUser, frame)` called by the host at draw point `point`.
     void native(u32 point, void (*fn)(void*, const NebulaFrame*), void* pUser);
     void cameraCut(u32 cuts);
+    // The list's world_steps (nebula_frame_list.h), before its end.
+    void worldSteps(u32 steps);
 }  // namespace Frame

@@ -1663,7 +1663,7 @@ void test_shader_guard() {
                                    {"rt/rt_clear.hlsl", {}},           {"rt/rt_clear_time.hlsl", {}},
                                    {"rt/rt_waves.hlsli", {}},          {"water/water_optics.hlsli", {}},
                                    {"water/water_meniscus.hlsli", {}}, {"water/water_enhanced.hlsl", {}},
-                                   {"water/water_froxels.hlsl", {}}};
+                                   {"water/water_froxels.hlsl", {}},   {"rt/rt_surface.hlsl", {}}};
     for (Source& s : sources) {
         s.code = strip_comments(shader_source(s.path));
     }
@@ -1734,12 +1734,21 @@ void test_shader_guard() {
     check(c.find("meniscus_fresnel(") != std::string::npos && c.find("decide_paths(") != std::string::npos &&
               c.find("fall_roughness(aeration)") != std::string::npos,
           "shader guard: rt_clear's meniscus, R1 and the fall's roughness by aeration");
-    const std::string flow = squash(function_body(code("rt/rt_waves.hlsli"), "float3 fall_field("));
+    const std::string flow = squash(function_body(code("rt/rt_waves.hlsli"), "float2 fall_flow_slope("));
     check(flow.find("flow_phases(float2(0.0f,kFallFlowSpeed),g_stage.z,kFallFlowPeriod)") != std::string::npos,
           "shader guard: the falls' face advected by the two-phase flow at the stage's time");
     check(flow.find("q-f.offset0") != std::string::npos && flow.find("q-f.offset1") != std::string::npos &&
               flow.find("f.weight0") != std::string::npos && flow.find("kFallSpeed") == std::string::npos,
           "shader guard: both flow phases read and weighted (no time drift)");
+    // The ribs and the filaments lie in their fall's own frame, the same for every pixel of it: laid by the pixel's own
+    // normal from the world's origin, a bend of the sheet packed them into lines that stood still in the picture.
+    const std::string field = squash(function_body(code("rt/rt_waves.hlsli"), "float3 fall_field("));
+    check(field.find("constFallPlacef=fall_place(at);") != std::string::npos && field.find("fall_flow_slope(f.at.xz,") != std::string::npos &&
+              field.find("fall_flow_slope(f.at.yz+") != std::string::npos && field.find("cross(") == std::string::npos,
+          "shader guard: the falls' ribs lie in their fall's own frame");
+    const std::string surface_pass = squash(code("rt/rt_surface.hlsl"));
+    check(surface_pass.find("#defineNEBULA_RT_FALLS1") != std::string::npos && surface_pass.find("fall_field(at_world,n_world,pixel,variance)") != std::string::npos,
+          "shader guard: the surface pass reads the stage's falls");
     // The falls' list is an image of the passes' SRV table (t5-t20 are texture views: a buffer there is the wrong
     // descriptor on Vulkan and a mismatched null view on Direct3D 12), at t8 where rt_walk binds it (patch w2-02).
     const std::string waves = squash(code("rt/rt_waves.hlsli"));
@@ -1750,7 +1759,10 @@ void test_shader_guard() {
     check(waves.find("max(length(sheet-across_unit*dot(sheet,across_unit))-c.w,0.0f)") != std::string::npos,
           "shader guard: a point within a sheet's bow is on it");
     const std::string at = squash(function_body(code("rt/rt_waves.hlsli"), "float fall_aeration_at("));
-    check(at.find("if(count==0u||width<3u){returnfall_aeration(kFallAerationLength,kFallAerationLength);}") != std::string::npos,
+    const std::string place = squash(function_body(code("rt/rt_waves.hlsli"), "FallPlace fall_place("));
+    check(place.find("if(count==0u||width<3u){") != std::string::npos && place.find("f.aeration_length=0.0f;returnf;}") != std::string::npos &&
+              at.find("known=f.aeration_length>0.0f;") != std::string::npos &&
+              at.find(":fall_aeration(kFallAerationLength,kFallAerationLength);") != std::string::npos,
           "shader guard: with no falls bound a fall takes its mean aeration, one aeration length down");
     const std::string e = squash(code("water/water_enhanced.hlsl"));
     for (const char* need : {"clear_medium(", "water_light(", "meniscus_fresnel(", "decide_paths(", "bed_with_caustics(",

@@ -226,6 +226,7 @@ int main() {
     expect(Frame::camera(cView, 1) != Frame::camera(cView, 2), "another role is another camera");
     expect(Frame::camera(cOtherView, 1) != Frame::camera(cView, 1), "another view is another camera");
     Frame::cameraCut(7);
+    Frame::worldSteps(41);
     Frame::show();
     Frame::end();
 
@@ -250,6 +251,7 @@ int main() {
     expect(cat0 == 2 && cat1 == 2 && cat2 == 3, "each item's category by its run");
     expect(pFirst->camera_count == 3, "three cameras");
     expect(pFirst->camera_epoch == 7, "the cuts so far on the list");
+    expect(pFirst->world_steps == 41, "the world's steps on the list");
 
     // Frame memory: aligned as asked; a block past a page gets one of its own.
     Frame::begin();

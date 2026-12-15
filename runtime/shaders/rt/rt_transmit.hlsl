@@ -32,7 +32,7 @@
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
 // bit 0 the opaque layer's I is there to read (t16), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
-#define NEBULA_RT_FALLS 1  // the stage's falls at t19 (rt_waves.hlsli fall_aeration_at)
+#define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #if !RT_TRANSMIT_REFERENCE && RT_TRANSMIT_PIXELS != 2
 // The walk's looks read the shape of what they meet; the hit a walk shades is read whole by one
 // read (rt_look_read's, transmit_pixel's): one copy of the material program in the pass (RTQA-051). The reference's
@@ -1348,7 +1348,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // view through: rt_clear.hlsl lays only the surface's Fresnel mirror over it, none over the white water.
             const WaterMedium medium = water_medium();
             const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
-            const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at)));
+            const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at), rt_world_dir(s.normal)));
             const float3 clear_way = seen * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v);
             const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
             const float3 white = foam_light(n, g_sun.xyz, sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
@@ -1363,7 +1363,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 // white water by its aeration down from its lip, as a fall's sheet's (above).
                 const WaterMedium medium = water_medium();
                 const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
-                const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at)));
+                const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at), rt_world_dir(s.normal)));
                 const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
                 const float3 white = foam_light(n, g_sun.xyz, sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
                 t = lerp(t * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v), white, opacity);

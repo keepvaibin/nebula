@@ -609,6 +609,7 @@ namespace {
         u32 mGeneration;
         u32 mPart;
         u32 mCuts;
+        u32 mWorldSteps = 0;
         u32 mSceneCamera = NEBULA_NONE32;
         u32 mSceneView = NEBULA_NONE32;
         u32 mSceneBegin = NEBULA_NONE32;  // the list's SCENE_BEGIN pass
@@ -1271,6 +1272,7 @@ namespace Frame {
         rTo.mGeneration = rFrom.mGeneration;
         rTo.mPart = rFrom.mPart;
         rTo.mCuts = rFrom.mCuts;
+        rTo.mWorldSteps = rFrom.mWorldSteps;
         rTo.mOpenDraw = -1;
         rTo.mSeam = true;
     }
@@ -1804,6 +1806,7 @@ namespace Frame {
         rList.ring_vertex_bytes = pStore->mRingBytes;
         rList.ring_index_count = pStore->mRingIndices.mCount;
         rList.camera_epoch = R.mCuts;
+        rList.world_steps = R.mWorldSteps;
         // The step's screen effects go with its list; the next step's draw code writes its own.
         rList.screen_lens = ScreenLens::record();
         ScreenLens::clear(ScreenLens::record());
@@ -2985,6 +2988,8 @@ namespace Frame {
         // which the list is handed over with (G3.6). A cut comes from the game thread (the camera's step, a mod's view).
         sMainRecorder.mCuts = cuts;
     }
+
+    void worldSteps(u32 steps) { sMainRecorder.mWorldSteps = steps; }
 
 }  // namespace Frame
 

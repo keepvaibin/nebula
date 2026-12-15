@@ -13,6 +13,7 @@
 // height map puts the look where it has one (pbr/surface_height.hlsli). Nothing here runs a program of the game's, and
 // nothing branches on which material it is. The opaque layer's surfaces take the frame's decals (the game's footprints:
 // pbr/surface_decal_core.hlsli, g_stage.xy) here, before any pass lights them.
+#define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #include "rt_shade.hlsli"
 #include "../pbr/exact_hit.hlsli"
 #include "../pbr/surface_height.hlsli"
@@ -90,7 +91,7 @@ float3 water_normal(float3 place, float3 smooth_, float calm_body, bool falls, o
         const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : rt_eye_dir(float3(0.0f, 1.0f, 0.0f));
         const float3 way = smooth_ * dot(up, smooth_) - up;
         const float along = length(way);
-        gradient = fall_field(at_world, n_world, rt_world_dir(way / max(along, 0.05f)), pixel, variance);
+        gradient = fall_field(at_world, n_world, pixel, variance);
         kept = smoothstep(0.2f, 0.5f, along);
     } else {
         // Its bed under it; sand standing over the point (a sheet that runs on under the shore's edge) is the shore.
@@ -212,7 +213,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         if (class_ == kClassWater || falls) {
             float variance;
             shading = water_normal(place, f.ns, sea_calm(w3.w), falls, variance);
-            const float own = falls ? lerp(kFallGloss, kFoamRough, rt_fall_white(rt_enc(paint.colour))) : 0.0f;
+            const float own = falls ? fall_roughness(fall_aeration_at(rt_wave_world(place), rt_world_dir(f.ns))) : 0.0f;
             rough = sqrt(sqrt(saturate(own * own * own * own + variance)));
         }
         // The decals pressed into the opaque ground: its colour, its roughness and its normal, before any light.
