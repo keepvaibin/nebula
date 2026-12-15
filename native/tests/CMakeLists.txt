@@ -325,6 +325,12 @@ add_test(NAME native_sdk_headers_check
 add_test(NAME native_sdk_headers_self_test
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_sdk_headers.py" --self-test
             --cc "${CMAKE_C_COMPILER}")
+# Every function Nebula's own game headers declare is named by some code (native/tools/unused_helpers.py): no helper or
+# declaration outlives its last caller. The check's own planted faults refused.
+add_test(NAME native_unused_helpers_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../tools/unused_helpers.py" --tree "${CMAKE_CURRENT_LIST_DIR}/../..")
+add_test(NAME native_unused_helpers_self_test
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../tools/unused_helpers.py" --self-test)
 
 # Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py). Not in a sanitizer
 # build, whose modules import the sanitizer's runtime by design and never ship; the release build runs the check.
