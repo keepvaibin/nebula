@@ -110,14 +110,15 @@ extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_
     }
     for (DWORD i = 0; i <= line_chars; ++i) command[i] = line[i];
 
-    STARTUPINFOW startup;
-    GetStartupInfoW(&startup);
-    startup.cb = sizeof(startup);
-    startup.lpReserved = nullptr;
+    STARTUPINFOEXW startup;
+    GetStartupInfoW(&startup.StartupInfo);
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.lpReserved = nullptr;
+    startup.lpAttributeList = nullptr;
 
     // A nested job: Windows 8 and later accept it inside a caller's job (the test driver's, a launcher's). Without it
     // the child would outlive this process when that one is killed: no start.
-    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     SecureZeroMemory(&limits, sizeof(limits));
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
@@ -128,17 +129,26 @@ extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_
         SetLastError(error != 0u ? error : ERROR_GEN_FAILURE);
         return FALSE;
     }
+    // The child is made in the job: made first and put in it after, it stands outside for a moment, and this process ended
+    // then would leave it suspended for ever. A system that has no such start (before Windows 10) makes it the other way.
+    constexpr DWORD_PTR kJobList = 0x0002000Du;  // PROC_THREAD_ATTRIBUTE_JOB_LIST
+    alignas(16) unsigned char room[256];
+    SIZE_T room_bytes = sizeof(room);
+    const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room);
+    const BOOL listed = InitializeProcThreadAttributeList(list, 1u, 0u, &room_bytes);
+    if (listed && UpdateProcThreadAttribute(list, 0u, kJobList, &job, sizeof(job), nullptr, nullptr)) startup.lpAttributeList = list;
     PROCESS_INFORMATION process;
-    const BOOL started = CreateProcessW(path, command, nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &startup,
-                                       &process);
+    const BOOL started = CreateProcessW(path, command, nullptr, nullptr, TRUE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+                                       nullptr, nullptr, &startup.StartupInfo, &process);
     const DWORD start_error = GetLastError();
+    if (listed) DeleteProcThreadAttributeList(list);
     HeapFree(heap, 0, command);
     if (!started) {
         CloseHandle(job);
         SetLastError(start_error);
         return FALSE;
     }
-    // Suspended until it is in the job, so it never runs outside it.
+    // Suspended until it is known to be in the job (asked again, it stays in it), so it never runs outside it.
     if (!call.assign(job, process.hProcess)) return lose_child(process, job, GetLastError());
     gChild = process.hProcess;
     SetConsoleCtrlHandler(on_console_event, TRUE);

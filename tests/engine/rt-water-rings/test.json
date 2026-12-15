@@ -1,0 +1,48 @@
+{
+  "harness": 1,
+  "name": "rt-water-rings",
+  "about": "Beach Bowl with the Ray Traced look, the camera held close above the sea, where water drawn by instances fills the mirror rays: such water's triangle number is a ring's, past the end of the drawn mesh, and every walk that hands it on has to say so (rt_hit_triangle). Read as a mesh triangle, it reset an RTX 5090 about 80 frames after this cut, every time. The harness fails a run whose card was reset unasked.",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_LOOK=ray_traced"
+  ],
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 300,
+      "camera": {
+        "eye": [2600, 700, -1200],
+        "at": [200, 600, -2700],
+        "fov_y": 45
+      }
+    },
+    {
+      "at": 420,
+      "picture": "water"
+    },
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] .*: not started \\("
+    },
+    {
+      "fact": "camera.pos",
+      "near": [2600, 700, -1200],
+      "within": 1
+    }
+  ]
+}

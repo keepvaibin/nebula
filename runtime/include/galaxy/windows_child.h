@@ -43,20 +43,51 @@ inline std::atomic<void (*)(const char* text)>& child_note() noexcept {
 
 enum class ChildStart { NotStarted, Tied, Untied };
 
-// CreateProcessW(program, command, ..., flags) for such a program: made suspended, put in the job, then run. Untied:
-// it runs, but the system refused to put it in the job (the error is said once a session through child_note), so it
-// may outlive the game. NotStarted: `process` is empty and GetLastError holds why.
-[[nodiscard]] inline ChildStart start_child(const wchar_t* program, std::wstring& command, DWORD flags,
-                                            PROCESS_INFORMATION& process) noexcept {
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    process = {};
-    if (!CreateProcessW(program, command.data(), nullptr, nullptr, FALSE, flags | CREATE_SUSPENDED, nullptr, nullptr,
-                        &startup, &process)) {
-        process = {};
-        return ChildStart::NotStarted;
+// CreateProcessW for start_child. `job`: the new process is in it from its first moment (null: it is in none yet).
+// `output`, an inheritable handle: its standard output and error, the one handle it inherits (null: it inherits none).
+[[nodiscard]] inline bool create_child(const wchar_t* program, std::wstring& command, DWORD flags, HANDLE job, HANDLE output,
+                                       PROCESS_INFORMATION& process) noexcept {
+    constexpr DWORD_PTR kJobList = 0x0002000Du;  // PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10)
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    if (output != nullptr) {
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdOutput = output;
+        startup.StartupInfo.hStdError = output;
     }
+    // A list of one or two attributes, about 70 bytes; a system that wanted more would refuse it, which is an error here.
+    alignas(16) unsigned char room[256];
+    SIZE_T bytes = sizeof(room);
+    const DWORD attributes = (job != nullptr ? 1u : 0u) + (output != nullptr ? 1u : 0u);
+    const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room);
+    if (attributes != 0u) {
+        if (!InitializeProcThreadAttributeList(list, attributes, 0u, &bytes)) return false;
+        startup.lpAttributeList = list;
+    }
+    BOOL made = (job == nullptr || UpdateProcThreadAttribute(list, 0u, kJobList, &job, sizeof(job), nullptr, nullptr)) &&
+                (output == nullptr || UpdateProcThreadAttribute(list, 0u, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &output,
+                                                                sizeof(output), nullptr, nullptr));
+    made = made && CreateProcessW(program, command.data(), nullptr, nullptr, output != nullptr,
+                                  flags | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &process);
+    const DWORD why = made ? 0u : GetLastError();
+    if (attributes != 0u) DeleteProcThreadAttributeList(list);
+    if (made) return true;
+    process = {};
+    SetLastError(why);
+    return false;
+}
+
+// CreateProcessW(program, command, ..., flags) for such a program, made in the job. A program made first and put in the job
+// after stands outside it for a moment: a game that ended then left it there, suspended for ever, its file locked. Only where
+// the system refuses to make it in the job is it made that way. Untied: it runs, but the system refused to put it in the job
+// (the error is said once a session through child_note), so it may outlive the game. NotStarted: `process` is empty and
+// GetLastError holds why. `output`: create_child.
+[[nodiscard]] inline ChildStart start_child(const wchar_t* program, std::wstring& command, DWORD flags,
+                                            PROCESS_INFORMATION& process, HANDLE output = nullptr) noexcept {
+    process = {};
     const HANDLE job = children_job();
+    if (job != nullptr && create_child(program, command, flags, job, output, process)) return ChildStart::Tied;
+    if (!create_child(program, command, flags | CREATE_SUSPENDED, nullptr, output, process)) return ChildStart::NotStarted;
     const bool tied = job != nullptr && AssignProcessToJobObject(job, process.hProcess) != FALSE;
     const DWORD why = tied ? 0u : (job == nullptr ? ERROR_INVALID_HANDLE : GetLastError());
     if (ResumeThread(process.hThread) == static_cast<DWORD>(-1)) {

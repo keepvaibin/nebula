@@ -512,12 +512,15 @@ int ProcessRunner::RunCommandLine(const wstring& file, const wstring& commandLin
     // Only the pipe and NUL are inherited.
     HANDLE inherited[2] = {writePipe, nul};
     SIZE_T attributeSize = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &attributeSize);
     std::vector<uint8_t> attributes(attributeSize);
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
-    InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributeSize);
+    InitializeProcThreadAttributeList(startup.lpAttributeList, 2, 0, &attributeSize);
     UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
                               nul != INVALID_HANDLE_VALUE ? sizeof(inherited) : sizeof(HANDLE), nullptr, nullptr);
+    // The program is made in the job: put there after, Setup ended in between would leave it suspended for ever. A system
+    // that has no such start (before Windows 10) leaves this out, and the assignment below does it.
+    UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_, sizeof(job_), nullptr, nullptr);
 
     wstring line = L"\"" + file + L"\"" + (commandLine.empty() ? L"" : L" " + commandLine);
     std::vector<wchar_t> mutableLine(line.begin(), line.end());

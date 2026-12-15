@@ -58,6 +58,12 @@ public:
         return made;
     }
 
+    // The pipeline of `id` if it is made already, else null: nothing is asked for, noted or waited for.
+    [[nodiscard]] gpu::Pipeline* made(std::uint64_t id, unsigned variant, unsigned aux) const noexcept {
+        const Page* page = page_of(id);
+        return page != nullptr ? page->rows[id & kPageMask][key_of(variant, aux)].load(std::memory_order_acquire) : nullptr;
+    }
+
     // An entry to prepare: its id and a copy its jobs share.
     struct Prepared {
         std::uint32_t id = 0u;
@@ -69,7 +75,7 @@ public:
     // the queue's lock is taken, and the queue takes them all at once.
     // The visibility forms (program_table.h aux 5 and 6, the motion pass's while the tracer reads the raster's visibility
     // buffer) are prepared with the motion forms, and the motion forms with them where the scene has no temporal upscaler
-    // (the motion pass then drawn for the tracer). Set by the walk (RenderCore::follow_vis_forms) before it queues again.
+    // (the motion pass then drawn for the tracer). Set before the frame's pipelines are queued (RenderCore::follow_vis_forms).
     void set_vis_forms(bool on) noexcept { vis_forms_.store(on, std::memory_order_relaxed); }
     [[nodiscard]] bool vis_forms() const noexcept { return vis_forms_.load(std::memory_order_relaxed); }
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,

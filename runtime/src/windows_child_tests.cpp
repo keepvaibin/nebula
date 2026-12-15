@@ -2,10 +2,11 @@
 // A program started with start_child ends with the program that started it, however that one ends (it exits, it
 // crashes, it is killed from outside), whether that one runs in no job, in a job that lets its children break away
 // silently, or in a job that does not (nested). A child started with plain CreateProcessW outlives it: the check can
-// fail.
+// fail. Nor does one that ends while it starts its child, at any moment of that, leave the child behind.
 #include "galaxy/windows_child.h"
 #include "galaxy/windows_paths.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
@@ -60,6 +61,75 @@ int run_parent(const wchar_t* how, const wchar_t* file) {
     // "exit" and "plain": as the game's own end does it (finish_and_exit).
     TerminateProcess(GetCurrentProcess(), 0u);
     return 0;
+}
+
+// "hurry <microseconds>": ends that long after a second thread began to start a child, as a game closed while its renderer
+// check starts (renderer_check_win32.cpp).
+int run_hurry(const wchar_t* microseconds) {
+    static std::atomic<bool> began{false};
+    const HANDLE starter = CreateThread(
+        nullptr, 0u,
+        [](void*) -> DWORD {
+            const std::wstring self = galaxy::windows::executable_path();
+            std::wstring command = L"\"" + self + L"\" child";
+            PROCESS_INFORMATION process{};
+            began.store(true);
+            (void)galaxy::windows::start_child(self.c_str(), command, CREATE_NO_WINDOW, process);
+            return 0u;
+        },
+        nullptr, 0u, nullptr);
+    if (starter == nullptr) return 3;
+    LARGE_INTEGER frequency{}, from{}, now{};
+    QueryPerformanceFrequency(&frequency);
+    while (!began.load()) YieldProcessor();
+    QueryPerformanceCounter(&from);
+    const LONGLONG wait = _wtoi64(microseconds) * frequency.QuadPart / 1000000;
+    do {
+        YieldProcessor();
+        QueryPerformanceCounter(&now);
+    } while (now.QuadPart - from.QuadPart < wait);
+    TerminateProcess(GetCurrentProcess(), 0u);
+    return 0;
+}
+
+// Parents that end 0 to 12 ms into the start of a child, each in a job of its own that only counts: once the parent ended,
+// the job empties. Counts the children left.
+bool run_hurried() {
+    const std::wstring self = galaxy::windows::executable_path();
+    constexpr unsigned kParents = 60u;
+    unsigned left = 0u;
+    unsigned failed = 0u;
+    for (unsigned i = 0u; i < kParents; ++i) {
+        const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        std::wstring command = L"\"" + self + L"\" hurry " + std::to_wstring(i * 200u);
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION parent{};
+        if (job == nullptr || !CreateProcessW(self.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                              nullptr, nullptr, &startup, &parent)) {
+            ++failed;
+            if (job != nullptr) CloseHandle(job);
+            continue;
+        }
+        if (!AssignProcessToJobObject(job, parent.hProcess)) ++failed;
+        ResumeThread(parent.hThread);
+        WaitForSingleObject(parent.hProcess, kEventWaitMs);
+        CloseHandle(parent.hThread);
+        CloseHandle(parent.hProcess);
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION counts{};
+        for (unsigned waited = 0u; waited < 300u; ++waited) {  // a child being ended is gone in a moment
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &counts, sizeof(counts), nullptr) ||
+                counts.ActiveProcesses == 0u) {
+                break;
+            }
+            Sleep(10u);
+        }
+        left += counts.ActiveProcesses;
+        TerminateJobObject(job, 1u);
+        CloseHandle(job);
+    }
+    std::printf("%u parents ended while they started a child: %u children left behind, %u parents did not run\n", kParents, left, failed);
+    return left == 0u && failed == 0u;
 }
 
 enum class Outer { None, SilentBreakaway, Nested };
@@ -180,6 +250,9 @@ int wmain(int argc, wchar_t** argv) {
     if (argc >= 4 && std::wcscmp(argv[1], L"parent") == 0) {
         return run_parent(argv[2], argv[3]);
     }
+    if (argc >= 3 && std::wcscmp(argv[1], L"hurry") == 0) {
+        return run_hurry(argv[2]);
+    }
     const Case cases[] = {
         {L"exit", Outer::None, true},
         {L"crash", Outer::None, true},
@@ -198,6 +271,7 @@ int wmain(int argc, wchar_t** argv) {
     for (const Case& test : cases) {
         passed &= run_case(test, ++number);
     }
+    passed &= run_hurried();
     std::printf(passed ? "windows child tests passed\n" : "windows child tests FAILED\n");
     return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }

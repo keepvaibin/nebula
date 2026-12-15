@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "ending-movie",
-  "about": "The ending stage (EpilogueDemoStage) and its first movie (EpilogueA, the one after Bowser's last battle) started as the story starts it (MR::startMovieEpilogueA): the movie player plays it from the disc, its frames advance and the renderer decodes and shows them, no crash (the old movie.sh, N-1017).",
+  "about": "The ending stage (EpilogueDemoStage) and its first movie (EpilogueA, the one after Bowser's last battle) started as the story starts it (MR::startMovieEpilogueA): the movie player plays it from the disc, its frames advance and the renderer decodes and shows them (the bright sky at frame 300 in the picture itself, not only the counts: a black screen kept the counts of the sound), no crash (the old movie.sh, N-1017).",
   "save": {
     "spin": true
   },
@@ -16,6 +16,10 @@
       "call": "MR::startMovieEpilogueA",
       "signature": "void()",
       "args": []
+    },
+    {
+      "at": 300,
+      "picture": "movie"
     },
     {
       "at": 600,
@@ -58,6 +62,21 @@
     },
     {
       "log": "\\[movie\\] cooked decoded=[1-9][0-9]* shown=[1-9]"
+    },
+    {
+      "picture": "movie",
+      "box": [
+        560,
+        280,
+        160,
+        160
+      ],
+      "mean_rgb": [
+        232,
+        232,
+        232
+      ],
+      "within": 60
     }
   ]
 }

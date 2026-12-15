@@ -1986,7 +1986,8 @@ std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
         return kNoHeap;
     }
     VmaAllocationCreateInfo create{};
-    create.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    // Asked for by its flags: VMA's AUTO usages are refused for memory with no image or buffer named.
+    create.usage = VMA_MEMORY_USAGE_UNKNOWN;
     create.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     create.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     State::Heap heap;

@@ -1,0 +1,71 @@
+{
+  "harness": 1,
+  "name": "msaa-change-in-play",
+  "about": "MSAA changed by the player in Nebula Settings while the game runs at its own speed, as many pictures as the card makes (Graphics, MSAA, one step and back, each applied with Enter). Every pipeline is made again for another sample count. The first scene after the change waits for the forms its draws need, as a load's does: before it did, a thousand draws and more were left out of the first pictures on a cold driver cache, so parts of the stage were missing. The harness fails a run that lost a draw.",
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "systems": [
+    "windows",
+    "linux"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 800,
+      "settings": "graphics"
+    },
+    {
+      "at": 830,
+      "row": "MSAA"
+    },
+    {
+      "at": 860,
+      "key": "right"
+    },
+    {
+      "at": 890,
+      "key": "enter"
+    },
+    {
+      "at": 960,
+      "key": "left"
+    },
+    {
+      "at": 990,
+      "key": "enter"
+    },
+    {
+      "at": 1080,
+      "picture": "after"
+    },
+    {
+      "at": 1100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[settings\\] MSAA: ",
+      "times": 2
+    },
+    {
+      "log": "\\[pipelines\\] the scene's settings changed \\([0-9a-f]+ -> [0-9a-f]+\\): every pipeline is queued again"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 // the gpu:: functions gpu_types.h declares for every back end.
 #include "galaxy/render/d3d11/d3d11_context.h"
 
+#include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_common.h"
@@ -455,6 +456,9 @@ unsigned Context::report_messages() noexcept {
 
 std::uint64_t Context::signal() {
     const std::uint64_t value = ++submitted_;
+    // The fence's signal hands the frame over: the runtime holds the thread there until its own thread has taken the commands
+    // (0.09 ms of a 0.8 ms frame on an RTX 5090); the flush after it finds nothing left.
+    const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
     if (fence_ != nullptr) {
         ComPtr<ID3D11DeviceContext4> context4;
         if (SUCCEEDED(immediate_.As(&context4))) {

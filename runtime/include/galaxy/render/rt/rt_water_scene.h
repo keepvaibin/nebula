@@ -86,6 +86,15 @@ struct RtFallAtlas {
 // the frustum's two depth planes is near: the bodies' culling is the same.
 [[nodiscard]] std::array<float, 16> rt_water_clip(const float (&projection)[4][4], std::span<const float, 12> view) noexcept;
 
+// A body's still surface for the tracer's hits on its traced rings (rt_common.hlsli rt_ring_normal), in the world: one row
+// for a flat body (its normal) or a round one (no normal: its place is the centre), a channel's rail in order for the
+// rest, at most kRtWaterRowsMost. A ring's hit cannot read its own triangle (the rings' vertices are bound to no pass).
+struct RtWaterRow {
+    water::Vec3 place, normal;
+};
+inline constexpr std::uint32_t kRtWaterRowsMost = 64u;
+[[nodiscard]] std::vector<RtWaterRow> rt_water_rows(const water::FluidBodyDesc& body, const water::ChannelDesc& channel);
+
 class RtWaterScene {
 public:
     RtWaterScene() = default;
@@ -115,6 +124,10 @@ public:
     [[nodiscard]] std::optional<water::FluidBodyKind> body_kind(std::uint32_t body) const noexcept {
         return body < descs_.size() ? std::optional<water::FluidBodyKind>(descs_[body].kind) : std::nullopt;
     }
+    // A body's still surface (rt_water_rows; none past the stage's bodies).
+    [[nodiscard]] std::span<const RtWaterRow> body_rows(std::uint32_t body) const noexcept {
+        return body < bodies_.size() ? std::span<const RtWaterRow>(bodies_[body].rows) : std::span<const RtWaterRow>{};
+    }
     // The shoreline a clipmap body's surface ends at (Boundary::shore; null where its stage gives it no bed).
     [[nodiscard]] const water::Boundary* boundary(std::uint32_t body) const noexcept {
         return body < bodies_.size() && bodies_[body].clipmap ? &bodies_[body].boundary : nullptr;
@@ -134,6 +147,7 @@ private:
         water::SurfaceMesh surface;
         std::uint32_t sphere_n = 0u;
         water::ChannelDesc channel;
+        std::vector<RtWaterRow> rows;  // rt_water_rows
         water::Vec3 channel_eye{};
         bool channel_built = false;
     };

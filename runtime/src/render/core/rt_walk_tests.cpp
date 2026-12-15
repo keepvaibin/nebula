@@ -57,12 +57,25 @@ public:
             blocks_.emplace_back(bytes + alignment, std::uint8_t{0});
             const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(blocks_.back().data());
             const std::uintptr_t at = (base + alignment - 1u) & ~(std::uintptr_t{alignment} - 1u);
+            given_.emplace_back(reinterpret_cast<const std::uint8_t*>(at), bytes);
             return RtUpload{reinterpret_cast<void*>(at), static_cast<gpu::Address>(at)};
         };
     }
 
+    // The bytes of the last allocation `fits` takes; empty where none does.
+    template <typename Fits>
+    std::span<const std::uint8_t> last(Fits fits) const {
+        for (auto given = given_.rbegin(); given != given_.rend(); ++given) {
+            if (fits(*given)) {
+                return *given;
+            }
+        }
+        return {};
+    }
+
 private:
     std::deque<std::vector<std::uint8_t>> blocks_;
+    std::vector<std::span<const std::uint8_t>> given_;
 };
 
 rt::TriangleInput triangle_mesh(std::uint64_t at) {
@@ -1098,6 +1111,9 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         in.instances = instances;
         in.water = true;
+        // A camera turned a quarter about y and moved: the rows' places and normals go through it.
+        const float view[3][4] = {{0.0f, 0.0f, 1.0f, 10.0f}, {0.0f, 1.0f, 0.0f, -20.0f}, {-1.0f, 0.0f, 0.0f, 30.0f}};
+        std::memcpy(in.eye_from_world, view, sizeof(view));
         rt::RtWaterView& v = in.water_view;
         const water::Vec3 eye{100.0f, 400.0f, 1500.0f};
         const float f = 1.0f / std::tan(0.5f), a = 16.0f / 9.0f, z_near = 10.0f, z_far = 60000.0f;
@@ -1146,7 +1162,52 @@ bool the_water_rings_are_traced_under_their_draw() {
                  "the bowl's and the channel's seas are marked ringed on the uploaded table, no other item");
     ok &= expect((uploaded_flags(sea.id) & ~kRtItemRinged) == table[std::size_t{sea.id} * kRtItemWords + 1u] && (table[std::size_t{sea.id} * kRtItemWords + 1u] & kRtItemRinged) == 0u,
                  "the mark leaves the item's other flags and light set, and the frame's own table, as they were");
+    // What a hit on a ring reads (rt_common.hlsli rt_hit_triangle): the table names the rings' instances as placed, one
+    // after another, and each ring's body's still surface: the bowl's one normal, the channel's rail.
+    {
+        const std::span<const std::uint32_t> rings = walk.water_table();
+        const std::span<const rt::PlacedInstance> placed = walk.scene().placed();
+        ok &= expect(rings.size() > 2u && rings[1] == last.water_placed && rings[0] + rings[1] <= placed.size(),
+                     "the table counts the placed rings");
+        bool rings_only = rings.size() > 2u, rows_inside = rings.size() > 2u, unit = true;
+        std::uint32_t flat = 0u, rails = 0u;
+        for (std::uint32_t n = 0; rings_only && n < placed.size(); ++n) {
+            rings_only = (placed[n].from == rt::kPlaceFromViewAt) == (n - rings[0] < rings[1]);
+        }
+        for (std::uint32_t n = 0; rows_inside && n < rings[1]; ++n) {
+            const std::uint32_t at = rings[2u + 2u * n] / 4u, rows = rings[3u + 2u * n];
+            rows_inside = rings[2u + 2u * n] % 4u == 0u && at >= 2u + 2u * rings[1] && rows != 0u && at + std::size_t{rows} * 8u <= rings.size();
+            (rows == 1u ? flat : rails) += 1u;
+            for (std::uint32_t r = 0; rows_inside && r < rows; ++r) {
+                float n3[3];
+                std::memcpy(n3, rings.data() + at + r * 8u + 4u, sizeof(n3));
+                unit &= std::fabs(n3[0] * n3[0] + n3[1] * n3[1] + n3[2] * n3[2] - 1.0f) < 1e-3f;
+            }
+        }
+        ok &= expect(rings_only, "the instances the table names are the rings, every one and no other");
+        ok &= expect(rows_inside && unit, "each ring's rows lie in the table, each with a unit normal");
+        ok &= expect(flat != 0u && rails != 0u, "the bowl's rings have one row, the channel's its rail");
+        // As sent: the frame's constants name the table's place in the items' buffer, and a ring's rows are named from
+        // the buffer's start, where the shader reads them.
+        std::uint32_t table_at = 0u;
+        (void)world.arena.last([&](std::span<const std::uint8_t> b) {
+            if (b.size() != kRtFrameConstantBytes) {
+                return false;
+            }
+            std::memcpy(&table_at, b.data() + offsetof(RtFrameConstants, sky_faces) + 8u, 4u);
+            return table_at != 0u;
+        });
+        const auto sent = world.arena.last([&](std::span<const std::uint8_t> b) {
+            return table_at != 0u && b.size() >= table_at + rings.size() * 4u && std::memcmp(b.data() + table_at, rings.data(), 8u) == 0;
+        });
+        std::uint32_t rows_at = 0u;
+        if (!sent.empty()) {
+            std::memcpy(&rows_at, sent.data() + table_at + 8u, 4u);
+        }
+        ok &= expect(!sent.empty() && rows_at == table_at + rings[2], "the table is sent after the items, its rows named from the buffer's start");
+    }
     const RtFrameReport undrawn = water_frame(false);
+    ok &= expect(walk.water_table().empty(), "no ring placed: no table");
     ok &= expect(undrawn.water_rings != 0u && undrawn.water_placed == 0u && undrawn.water_hidden == 0u,
                  "no draw of the seas this frame: their rings are refitted but placed under no item");
     ok &= expect(uploaded_flags(sea.id) != 0xFFFFFFFFu && !ringed(sea.id) && !ringed(channel.id),
@@ -3284,8 +3345,8 @@ bool every_timed_pass_has_a_bucket() {
     for (const RtNode& node : kRtNodes) {
         ok &= expect(frame_bucket(node.name) != FrameBucket::Count, (std::string("a bucket for the walk's ") + node.name).c_str());
     }
-    ok &= expect(frame_bucket("builds") == FrameBucket::AsyncSimulation, "a bucket for the structures' builds");
-    ok &= expect(frame_bucket("water async") == FrameBucket::AsyncSimulation, "a bucket for the water's async submission");
+    ok &= expect(frame_bucket(kRtBuildsName) == FrameBucket::AsyncSimulation, "a bucket for the structures' builds");
+    ok &= expect(frame_bucket(kRtQueueNames[1]) == FrameBucket::AsyncSimulation, "a bucket for the water's async submission");
     return ok;
 }
 

@@ -123,6 +123,7 @@ int main() {
         using namespace NebulaSettingsPalette;
         const u32 row = blend(cFrameFill, cWindowArt);
         const u32 fixedRow = blend(cFrameFixed, cWindowArt);
+        const u32 offPlate = blend((cButtonArt & 0xFFFFFF00) | static_cast< u32 >(cOffPlate * 255.0f), cWindowArt);
         struct Pair {
             const char* mName;
             u32 mText;
@@ -147,7 +148,7 @@ int main() {
             {"a row button's word", cButtonText, cRowButtonFill, 4.5},
             {"a row button's word, lit", cButtonText, cRowButtonLit, 4.5},
             {"an unavailable row button's word", cButtonOffText, cRowButtonOff, 4.5},
-            {"an unavailable button's word", cButtonOffText, cButtonArt, 4.5},
+            {"an unavailable button's word", cButtonOffText, offPlate, 4.5},
             {"a changed row's mark", cChanged, row, 3.0},
             {"a changed fixed row's mark", cChanged, fixedRow, 3.0},
             {"the scroll bar's thumb", cThumb, cWindowArt, 3.0},

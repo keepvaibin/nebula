@@ -205,7 +205,7 @@ endif()
 galaxy_test(galaxy_rt_particles_tests SOURCES "${galaxy_rt_render_dir}/core/rt_particles_tests.cpp")
 target_include_directories(galaxy_rt_particles_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
 galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_tests.cpp" "${galaxy_rt_render_dir}/core/rt_walk.cpp"
-    "${galaxy_rt_render_dir}/affine.cpp" "${galaxy_rt_render_dir}/frame_interpolation.cpp"
+    "${galaxy_rt_render_dir}/gpu_pass_times.cpp" "${galaxy_rt_render_dir}/affine.cpp" "${galaxy_rt_render_dir}/frame_interpolation.cpp"
     "${galaxy_rt_render_dir}/core/rt_emitters.cpp" "${galaxy_rt_render_dir}/core/rt_stages.cpp"
     "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_omm_upload.cpp" "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp"
     "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp" "${galaxy_rt_dir}/rt_program.cpp" "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp"

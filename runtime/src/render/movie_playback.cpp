@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 #if defined(NEBULA_AV1)
 #include <dav1d/dav1d.h>
@@ -991,11 +992,16 @@ public:
 
     // Render thread, never waiting (the movie's place is its sound's, which goes on): frame `frame` (wrapped) when it is
     // decoded, else the newest decoded frame before it; false when neither is (the last frame taken shows on). A frame
-    // the decoder has not reached, or one far from its place, starts it there.
+    // the decoder has not reached, or one far from its place, starts it there; what it decoded before that jump still shows
+    // when nothing newer does, so a decoder slower than the movie shows late pictures and not none.
     bool take(std::int32_t frame, MovieFrame& out) {
         std::lock_guard<std::mutex> lock(mutex_);
         // Frames before this one are passed over; the newest of them that decoded shows if this one has not.
         Entry earlier;
+        Entry overtaken = std::exchange(overtaken_, Entry{});
+        if (!before(overtaken.frame, frame)) {
+            overtaken = Entry{};
+        }
         while (!ready_.empty() && ready_.front().frame != frame && distance(ready_.front().frame, frame) <= kCookedReach) {
             if (ready_.front().picture.staging) {
                 earlier = std::move(ready_.front());
@@ -1011,6 +1017,11 @@ public:
         } else {
             // Queued frames after this one, or this one far from the decoder's place: start again at it.
             if (!stop_ && !broken_ && (!ready_.empty() || distance(place(), frame) > kCookedReach)) {
+                for (Entry& passed : ready_) {
+                    if (passed.picture.staging && before(passed.frame, frame)) {
+                        overtaken = std::move(passed);
+                    }
+                }
                 ready_.clear();
                 next_ = frame;
                 ++generation_;
@@ -1018,7 +1029,7 @@ public:
                 wake_.notify_all();
             }
             ++late_;
-            entry = std::move(earlier);
+            entry = std::move(earlier.picture.staging ? earlier : overtaken);
         }
         if (!entry.picture.staging) {
             return false;  // nothing decoded yet, or its data did not decode
@@ -1048,6 +1059,10 @@ private:
     [[nodiscard]] std::int32_t distance(std::int32_t from, std::int32_t to) const noexcept {
         const auto count = static_cast<std::int32_t>(index_.frames);
         return (to - from + count) % count;
+    }
+    // Whether `from` comes before `to`, or is it: the shorter way round the movie is forward.
+    [[nodiscard]] bool before(std::int32_t from, std::int32_t to) const noexcept {
+        return from >= 0 && distance(from, to) <= static_cast<std::int32_t>(index_.frames) / 2;
     }
     // The first frame the decoder will hand over next (mutex_ held, ready_ empty).
     [[nodiscard]] std::int32_t place() const noexcept {
@@ -1084,6 +1099,9 @@ private:
         std::array<std::uint32_t, 3> pitches{};
         const std::uint64_t bytes = movie_plane_layout(width, height, offsets, pitches, index_.hdr10 ? 2u : 1u);
         const std::uint32_t chroma_rows = (height + 1u) / 2u;
+        // A JPEG frame decodes here and is copied over whole: its last pass (smooth_blocks) reads the planes back, and upload
+        // memory is write-combined on most devices, where 640x368 took 18 ms to read and the movie fell behind for good.
+        std::vector<std::uint8_t> planes;
 #if defined(NEBULA_AV1)
         std::unique_ptr<Av1Frames> av1;
         if (index_.codec == CookedMovieCodec::Av1) {
@@ -1133,13 +1151,16 @@ private:
 #endif
             {
                 const NebulaMovieFrame entry = index_.frame(static_cast<std::uint32_t>(frame));
+                planes.resize(static_cast<std::size_t>(bytes));
+                std::uint8_t* const own = planes.data();
                 result = galaxy::movie::decode_video(
                     {data_ + entry.at, entry.video},
                     static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height),
-                    {base + offsets[0], static_cast<std::size_t>(pitches[0]) * height},
-                    {base + offsets[1], static_cast<std::size_t>(pitches[1]) * chroma_rows},
-                    {base + offsets[2], static_cast<std::size_t>(pitches[2]) * chroma_rows},
+                    {own + offsets[0], static_cast<std::size_t>(pitches[0]) * height},
+                    {own + offsets[1], static_cast<std::size_t>(pitches[1]) * chroma_rows},
+                    {own + offsets[2], static_cast<std::size_t>(pitches[2]) * chroma_rows},
                     galaxy::movie::VideoKernel::Automatic, pitches);
+                if (result == 0) std::memcpy(base, own, planes.size());
             }
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             Entry entry{};
@@ -1156,7 +1177,6 @@ private:
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 decoding_ = -1;
-                if (generation != generation_) continue;  // a jump came meanwhile: this frame is from before it
                 if (result == 0) {
                     ++decoded_;
                     decode_ms_ += ms;
@@ -1165,6 +1185,11 @@ private:
                         std::cerr << "[movie] " << name_ << " frame " << frame << ": the decoder refused it (" << result << ")\n";
                     }
                     ++failed_;
+                }
+                if (generation != generation_) {
+                    // A jump came meanwhile: this frame is from before it, and shows only until a newer one is there (take).
+                    if (result == 0 && before(frame, next_)) overtaken_ = std::move(entry);
+                    continue;
                 }
                 ready_.push_back(std::move(entry));
             }
@@ -1243,10 +1268,11 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_;          // the decoder: room in ready_, a jump, or stop
     std::deque<Entry> ready_;               // consecutive frames from the next one the render thread takes
+    Entry overtaken_;                       // the newest frame decoded that a jump forward had already passed
     std::int32_t next_ = 0;                 // the frame the decoder takes next
     std::int32_t decoding_ = -1;            // the frame being decoded, of decoding_generation_
     std::uint64_t decoding_generation_ = 0;
-    std::uint64_t generation_ = 0;          // counts jumps; a frame decoded before the last is dropped
+    std::uint64_t generation_ = 0;          // counts jumps; a frame decoded before the last is no longer queued
     bool stop_ = false;
     bool broken_ = false;  // the decoder thread has ended
     std::uint64_t decoded_ = 0;

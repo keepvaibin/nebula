@@ -533,11 +533,10 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     // one clock, so the benchmark's async_overlap is what the GPU ran side by side. A frame without async work tells
     // its graphics span alone (the overlap's async time 0 for it).
     if (rt::QueueTimes times; ::galaxy::bench::tracer_timed() && backend_.queue_times(frame_slot, graphics_queue, times)) {
-        const char* const names[2] = {"tracer", "water async"};
         const double begin[2] = {times.graphics_begin_ms, times.async_begin_ms};
         const double end[2] = {times.graphics_end_ms, times.async_end_ms};
         const bool compute[2] = {false, true};
-        ::galaxy::bench::note_queue_spans(names, begin, end, compute, times.async ? 2u : 1u);
+        ::galaxy::bench::note_queue_spans(kRtQueueNames, begin, end, compute, times.async ? 2u : 1u);
         ++queue_spans_told_;
     }
     if (pass_times_.width != width || pass_times_.height != height || pass_times_.parts != parts) {
@@ -570,7 +569,7 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
             }
         }
         if (const std::uint64_t builds = backend_.timed_ticks(rt::kTimedBuilds, frame_slot); builds != 0u) {
-            names[count] = "builds";
+            names[count] = kRtBuildsName;
             ms[count++] = static_cast<double>(builds) * ms_per_tick;
             whole += static_cast<double>(builds) * ms_per_tick;
         }
@@ -849,6 +848,10 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                 }
                 // What the frame's transient images take shared, and what they took committed one by one.
                 ::galaxy::bench::note_transient_heap(alias_plan_.heap_bytes, alias_plan_.committed_bytes);
+            } else if (!heap_refused_told_) {
+                heap_refused_told_ = true;
+                std::fprintf(stderr, "[rt] the device gave no shared memory for the frame's images (%.1f MB): each takes its own (%.1f MB)\n",
+                             static_cast<double>(packed.heap_bytes) / 1048576.0, static_cast<double>(packed.committed_bytes) / 1048576.0);
             }
         }
         alias_lives_ = lives;  // (retire_heap cleared it)
@@ -1284,6 +1287,7 @@ void RtWalk::refit_water(RtFrameReport& report) {
         read_back.push_back(vertices);
         WaterRing ring;
         ring.key = kRtWaterRingKey | std::uint64_t{t.body} << 8u | t.ring;
+        ring.body = t.body;
         // A code-drawn sea's kind is its own draw's (OceanBowl, OceanRing, OceanSphere, WaterRoad); any other body's water
         // is a model's water material.
         const bool site_kind = *kind == water::FluidBodyKind::Bowl || *kind == water::FluidBodyKind::Ring ||
@@ -1332,9 +1336,12 @@ RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     return items;
 }
 
-void RtWalk::place_water(const WaterItems& items, RtFrameReport& report) {
+void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[3][4], RtFrameReport& report) {
     rings_placed_ = false;
     ring_bodies_placed_.fill(false);
+    water_table_.clear();
+    const auto first = static_cast<std::uint32_t>(scene_.placed().size());  // the rings follow one another from here
+    std::vector<std::uint32_t> bodies;                                      // each placed ring's body
     for (const WaterRing& ring : water_rings_) {
         const std::uint64_t name = geometry_.name(ring.key);
         if (!items.found[ring.water_body]) {
@@ -1345,9 +1352,42 @@ void RtWalk::place_water(const WaterItems& items, RtFrameReport& report) {
             continue;
         }
         scene_.place_in_view_at(ring.translation, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
+        bodies.push_back(ring.body);
         ++report.water_placed;
         rings_placed_ = true;
         ring_bodies_placed_[ring.water_body] = true;
+    }
+    if (bodies.empty()) {
+        return;
+    }
+    // What a hit on one reads (rt_common.hlsli rt_hit_triangle, rt_ring_normal): its triangles are its own, never the
+    // item's mesh's.
+    const auto count = static_cast<std::uint32_t>(bodies.size());
+    water_table_.assign(2u + 2u * std::size_t{count}, 0u);
+    water_table_[0] = first;
+    water_table_[1] = count;
+    for (std::uint32_t n = 0; n < count; ++n) {
+        const auto same = static_cast<std::uint32_t>(std::find(bodies.begin(), bodies.begin() + n, bodies[n]) - bodies.begin());
+        if (same != n) {  // a clipmap's rings are one body's
+            water_table_[2u + 2u * n] = water_table_[2u + 2u * same];
+            water_table_[3u + 2u * n] = water_table_[3u + 2u * same];
+            continue;
+        }
+        const std::span<const rt::RtWaterRow> rows = water_scene_.body_rows(bodies[n]);
+        water_table_[2u + 2u * n] = static_cast<std::uint32_t>(water_table_.size() * 4u);
+        water_table_[3u + 2u * n] = static_cast<std::uint32_t>(rows.size());
+        for (const rt::RtWaterRow& row : rows) {
+            const float place[3] = {row.place.x, row.place.y, row.place.z}, normal[3] = {row.normal.x, row.normal.y, row.normal.z};
+            float words[8]{};
+            for (unsigned r = 0; r < 3u; ++r) {
+                const float* const m = eye_from_world[r];
+                words[r] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
+                words[4u + r] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
+            }
+            for (const float w : words) {
+                water_table_.push_back(std::bit_cast<std::uint32_t>(w));
+            }
+        }
     }
 }
 
@@ -1541,7 +1581,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     // The water's displaced rings (refit_water) under their bodies' water items.
-    place_water(water_items, report);
+    place_water(water_items, in.eye_from_world, report);
     // The particles' quads (pose_particles), in the tracer's world as a posed skin's vertices are: placed by the camera's
     // view, under their own mask bit (met by no ray that does not ask for them), a card a ray can pass.
     if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {
@@ -1636,7 +1676,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool history = history_ && !in.cut && !in.no_history && last_frame_ + 1u == in.frame_index;
 
     // The item table (t1) and the light sets (t2).
-    const std::size_t item_bytes = std::max<std::size_t>(in.items.size_bytes(), 256u);
+    // The water rings' table (place_water) after the items and their blocks.
+    const std::size_t water_table_at = (in.items.size_bytes() + 15u) & ~std::size_t{15u};
+    const std::size_t item_bytes = std::max<std::size_t>(water_table_at + water_table_.size() * 4u, 256u);
     const std::size_t set_bytes = std::max<std::size_t>(in.sets.size_bytes(), 16u);
     const RtUpload items = in.allocate(item_bytes, 256u);
     const RtUpload sets = in.allocate(set_bytes, 256u);
@@ -1655,6 +1697,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (ring_bodies_placed_[water_body] && id < count) {
                 words[std::size_t{id} * kRtItemWords + 1u] |= kRtItemRinged;
             }
+        }
+    }
+    if (!water_table_.empty()) {
+        auto* const table = static_cast<std::byte*>(items.cpu) + water_table_at;
+        std::memcpy(table, water_table_.data(), water_table_.size() * 4u);
+        for (std::uint32_t n = 0; n < water_table_[1]; ++n) {
+            const auto rows_at = static_cast<std::uint32_t>(water_table_at) + water_table_[2u + 2u * n];
+            std::memcpy(table + (2u + 2u * std::size_t{n}) * 4u, &rows_at, 4u);
         }
     }
     std::memset(sets.cpu, 0, set_bytes);
@@ -1837,6 +1887,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sun_light, in.sun_light, sizeof(fc.sun_light));
     std::memcpy(fc.sky_light, in.sky_light, sizeof(fc.sky_light));
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
+    fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
     fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm_from
     fc.water[1] = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : 1.0f;  // rt_common.hlsli rt_water_hue

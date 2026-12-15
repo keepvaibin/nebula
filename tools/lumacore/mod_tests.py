@@ -723,13 +723,14 @@ def built_in(program):
 # the release from its project line), the SDK's luma.h (lumalink-core's own-target test reads LUMA_API from it),
 # Nebula's workspace files, the two crates, the text table luma-validate's build script reads, and what nebula-import
 # compiles in (include!, include_bytes and include_str: the placeholder, the shader headers and program table, the
-# store version and its minor). A build that reads any other tree path fails (check_nebula_inputs; a file missing
+# surface, sky and display sources it checks its tables against, the store version and its minor). A build that reads any other tree path fails (check_nebula_inputs; a file missing
 # from the copy fails the compile, which names it).
 NEBULA_INPUTS = ("CMakeLists.txt", "Cargo.toml", "Cargo.lock", "crates/nebula-import", "crates/luma-validate",
                  "localization/NebulaText.tsv", "native/include/luma.h",
                  "data/placeholder", "runtime/include/galaxy/store_version.inc",
                  "runtime/include/galaxy/store_minor.inc", "runtime/src/render/materials",
-                 "runtime/src/render/programs/table.tsv")
+                 "runtime/src/render/programs/table.tsv", "runtime/src/render/pbr", "runtime/include/galaxy/render/pbr",
+                 "runtime/shaders/pbr", "runtime/shaders/rt/shade_dfg.hlsli")
 
 
 def sync_by_content(tree, folder, paths=NEBULA_INPUTS):

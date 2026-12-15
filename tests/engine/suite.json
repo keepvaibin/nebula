@@ -43,11 +43,18 @@
     "stream-cold-store",
     "title-reset-benchmark",
     "title-pointer",
+    "play-hud-margin",
+    "play-pointer-clear",
     "ten-bit-output",
     "file-select",
     "ending-movie",
     "fsr-generation-resize",
     "upscaler-switch-no-drain",
-    "msaa-scene"
+    "msaa-scene",
+    "msaa-change-in-play",
+    "look-change-in-play",
+    "rt-arrival",
+    "rt-water-rings",
+    "hdr-arrival"
   ]
 }

@@ -1,0 +1,43 @@
+{
+  "harness": 1,
+  "name": "play-hud-margin",
+  "about": "The corner counters in play with the HUD margin at 10%: the Star Bits' icon is 72 pixels in from its place on a 1280x720 picture, below the coins, as every corner display is. Its counter takes its place from a pane of the layout; a fit rule on that pane too moved it twice, onto the coins.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_HUD_MARGIN=10"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 380,
+      "picture": "counters"
+    },
+    {
+      "at": 390,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "picture": "counters",
+      "box": [
+        1025,
+        550,
+        20,
+        20
+      ],
+      "mean_rgb": [
+        203,
+        107,
+        227
+      ],
+      "within": 25
+    }
+  ]
+}

@@ -486,9 +486,10 @@ inline std::string check_frame_stats(const FrameStats& stats, std::vector<double
     };
     double sum = 0.0;
     for (const double ms : frame_ms) sum += ms;
-    // The k longest, found by selection: the frame rate over them.
+    // The k longest, whole frames within the share and at least one (benchmark_stats.h), found by selection: the frame
+    // rate over them.
     const auto low = [&](double share) {
-        const std::size_t k = std::clamp<std::size_t>(static_cast<std::size_t>(std::ceil(static_cast<double>(n) * share - 1e-9)), 1u, n);
+        const std::size_t k = std::clamp<std::size_t>(static_cast<std::size_t>(std::floor(static_cast<double>(n) * share + 1e-9)), 1u, n);
         std::nth_element(frame_ms.begin(), frame_ms.begin() + static_cast<std::ptrdiff_t>(k - 1u), frame_ms.end(), std::greater<>());
         double slow = 0.0;
         for (std::size_t i = 0; i < k; ++i) slow += frame_ms[i];

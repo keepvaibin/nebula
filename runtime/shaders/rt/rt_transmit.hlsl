@@ -444,7 +444,7 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
         return false;
     }
-    triangle_ = query.CommittedPrimitiveIndex();
+    triangle_ = rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex());
     where_ = query.CommittedTriangleBarycentrics();
     far_ = query.CommittedRayT();
     return true;

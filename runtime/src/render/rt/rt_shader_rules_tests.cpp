@@ -18,21 +18,28 @@
 //   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
 //   transmit_kind): each pixel is written by one of transmit, transmit_under and transmit_glass, the loop runs for the
 //   traced alone, and the glass build's class is a constant (its water and falls paths left out of it);
-//   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met).
+//   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met);
 //   a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, E2E P1-4);
-//   a map is read at its footprint's level, a secondary hit's with several reads (rt_map_bias, kRtHitTaps, E2E P1-7).
+//   a map is read at its footprint's level, a secondary hit's with several reads (rt_map_bias, kRtHitTaps, E2E P1-7);
+//   a hit on a traced ring of water never reads the drawn mesh by the ring's own triangle number, which is past that
+//     mesh's end (rt_common.hlsli rt_hit_triangle): on Direct3D 12 that read hung the card;
+//   a ray whose start is not a plain number is traced only where its end lies past it (every .hlsl and .hlsli of rt and
+//     water): Direct3D 12 and Vulkan both leave a ray that starts past its end undefined.
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace {
 
@@ -298,6 +305,93 @@ bool a_painted_light_shows_itself() {
     return ok;
 }
 
+// The water's rings (rt_common.hlsli rt_hit_triangle): each walk that can meet water and hands its triangle on gives the
+// ring's number for a hit on a ring, and whatever reads a hit's triangle asks whether it is one before the item's mesh.
+bool a_ring_is_never_read_as_the_drawn_mesh() {
+    const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl");
+    bool ok = expect(!common.empty() && !shade.empty() && !transmit.empty(), "the walks are read");
+    const std::string named = body(common, "uint rt_hit_triangle(uint instance");
+    ok &= expect(holds(named, "return ring < rings.y ? kRingHit | ring : primitive;") && holds(named, "if (table == 0u)"),
+                 "an instance among the rings is a ring's hit, any other keeps its triangle, and no table is no ring");
+    ok &= expect(constant(common, "kRingHit") == 2147483648.0, "a ring's hit is no triangle number");
+    ok &= expect(holds(body(shade, "bool rt_water_nearest("), "triangle_ = found ? rt_hit_triangle(instance, triangle_) : 0u;"),
+                 "the nearest water names its ring");
+    const std::string met = body(shade, "RtShellsMet rt_look_shells_met(");
+    ok &= expect(holds(met, "w_instance = query.CandidateInstanceIndex();") &&
+                     holds(met, "if (s.water) {\n        s.w_triangle = rt_hit_triangle(w_instance, s.w_triangle);"),
+                 "the water a look's one walk finds names its ring");
+    ok &= expect(holds(body(common, "float3 let_through_from("), "caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle)"),
+                 "the water a light passes names its ring");
+    ok &= expect(holds(body(transmit, "bool own_face("), "triangle_ = rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex());"),
+                 "a body's own face names its ring");
+    for (const char* reader : {"void rt_hit_read(", "void rt_hit_read_shape("}) {
+        const std::string text = body(shade, reader);
+        const std::size_t asked = text.find("if (rt_ring_hit(triangle_)) {"), mesh = text.find("} else if (w0.z < kMeshNone) {");
+        ok &= expect(asked != std::string::npos && mesh != std::string::npos && asked < mesh && text.find("rt_hit_face(") > mesh,
+                     "a hit's reader asks for a ring first");
+    }
+    const std::string caustic = body(common, "float caustic_there(");
+    const std::size_t asked = caustic.find("if (ring) {");
+    ok &= expect(asked != std::string::npos && asked < caustic.find("triangle_corners("), "the caustic asks for a ring before the mesh's corners");
+    return ok;
+}
+
+// The value `<ray>.<field> = <value>;` gives, from `at` on; empty where there is none.
+std::string assigned(const std::string& text, const std::string& field, std::size_t& at) {
+    const std::string marker = field + " = ";
+    at = text.find(marker, at);
+    if (at == std::string::npos) {
+        return {};
+    }
+    at += marker.size();
+    return text.substr(at, text.find(';', at) - at);
+}
+
+// The rays of `text` whose start is a variable and whose function does not first leave where the end is not past it.
+std::vector<std::string> unchecked_rays(const std::string& text, std::size_t& checked) {
+    std::vector<std::string> out;
+    for (std::size_t at = 0;;) {
+        const std::string from = assigned(text, ".TMin", at);
+        if (at == std::string::npos) {
+            return out;
+        }
+        if (!from.empty() && std::isdigit(static_cast<unsigned char>(from[0])) != 0) {
+            continue;
+        }
+        std::size_t end_at = at;
+        const std::string to = assigned(text, ".TMax", end_at);
+        const std::size_t function = text.rfind("\n}", at);
+        const std::string before = text.substr(function == std::string::npos ? 0u : function, at - (function == std::string::npos ? 0u : function));
+        if (before.find("if (!(" + to + " > " + from + "))") == std::string::npos) {
+            out.push_back(from + " to " + to);
+        } else {
+            ++checked;
+        }
+    }
+}
+
+bool no_ray_starts_past_its_end() {
+    bool ok = true;
+    std::size_t checked = 0;
+    for (const char* folder : {"/runtime/shaders/rt", "/runtime/shaders/water"}) {
+        for (const auto& entry : std::filesystem::directory_iterator(g_root + folder)) {
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::ostringstream read;
+            read << in.rdbuf();
+            std::string text = read.str();
+            std::erase(text, '\r');
+            for (const std::string& ray : unchecked_rays(text, checked)) {
+                const std::string message = entry.path().filename().string() + ": a ray from " + ray + " is traced without a check that it ends past its start";
+                ok &= expect(false, message.c_str());
+            }
+        }
+    }
+    ok &= expect(checked >= 2u, "the rays that start at a variable are found");
+    std::size_t none = 0;
+    ok &= expect(unchecked_rays("float f() {\n    ray.TMin = near_;\n    ray.TMax = far_;\n}\n", none).size() == 1u, "an unchecked ray is named");
+    return ok;
+}
+
 // The clear layer's refraction (rt_transmit.hlsl): which build writes a pixel is told apart (transmit_kind) before the
 // loop that traces it. Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame
 // over Sand Clock on Apple's M6 at 2560x1440. A twin of transmit_kind over every class, the eye above and under water:
@@ -518,6 +612,8 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
     ok &= a_painted_light_shows_itself();
+    ok &= a_ring_is_never_read_as_the_drawn_mesh();
+    ok &= no_ray_starts_past_its_end();
     ok &= transmit_tells_its_pixels_apart_first();
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();

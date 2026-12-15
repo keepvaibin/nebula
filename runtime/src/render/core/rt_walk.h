@@ -334,6 +334,10 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::None, RtGrid::Pixels, 0u, 0u, true},
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
+// What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
+// name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
+inline constexpr const char* kRtBuildsName = "builds";
+inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // the graphics queue's, the compute queue's
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
 // none): I where the sky and bounce light did not run, the lamps' highlights on a frame without lamps, R where the
 // reflections did not run, the specular picture where its pass was refused, the clear layer's colour on a frame
@@ -528,7 +532,8 @@ struct RtFrameConstants {
     float before[3][4];
     std::uint32_t kept[4];  // z 1: the frame before's images are this frame's history; w the histories' factor (float bits)
     std::uint32_t clip[4];
-    float sun_light[4], sky_light[4], sky_faces[4];
+    float sun_light[4], sky_light[4];
+    float sky_faces[4];  // x 1: the sky picture is drawn; z the water rings' table's first byte (a uint's bits, 0 none)
     float world_from_eye[3][4];
     float sharc_anchor[4];
     std::uint32_t sharc[4];
@@ -1067,6 +1072,8 @@ public:
     [[nodiscard]] const rt::RtWaterScene& water() const noexcept { return water_scene_; }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
+    // The placed water rings' table (water_table_), as the last frame made it.
+    [[nodiscard]] std::span<const std::uint32_t> water_table() const noexcept { return water_table_; }
     [[nodiscard]] std::uint32_t skin_buffer() const noexcept { return skin_buffer_; }
     [[nodiscard]] std::uint32_t posed_buffer() const noexcept { return posed_buffer_; }
     [[nodiscard]] const rt::PoseSchedule& pose_schedule() const noexcept { return pose_schedule_; }
@@ -1388,6 +1395,7 @@ private:
     // draws whose item they take (RtInstanceIn::water_body), and their translation in the world.
     struct WaterRing {
         std::uint64_t key = 0u;
+        std::uint32_t body = 0u;  // the stage's
         std::uint8_t water_body = kRtWaterBodyNone;
         float translation[3]{};
     };
@@ -1400,7 +1408,6 @@ private:
     };
     void refit_water(RtFrameReport& report);
     [[nodiscard]] WaterItems find_water_items(const RtFrameInput& in) const;
-    void place_water(const WaterItems& items, RtFrameReport& report);
     // This frame's: the water draws the rings take (their item and water-body value), the values with a ring in the
     // scene, and whether any ring stands there (the clear layer's visibility then meets them: g_pass.y of
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
@@ -1408,6 +1415,11 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
     std::array<bool, 256> ring_bodies_placed_{};
     bool rings_placed_ = false;
+    void place_water(const WaterItems& items, const float (&eye_from_world)[3][4], RtFrameReport& report);
+    // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance
+    // the first is and how many there are, two words a ring, then their bodies' rows in the eye's space. A row's byte in
+    // it is the table's own; the upload adds where the table lies. Empty with no ring.
+    std::vector<std::uint32_t> water_table_;
     rt::TextureView falls_now_{};             // this frame's t8 of the clear layer: the water's falls, else in.falls
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
@@ -1429,6 +1441,7 @@ private:
     std::vector<AliasAt> alias_at_;
     std::vector<RtImageLife> alias_lives_;
     rt::TransientHeapPlan alias_plan_;
+    bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_heaps_;  // frame, heap
     std::uint32_t parity_ = 0u;
     bool history_ = false;

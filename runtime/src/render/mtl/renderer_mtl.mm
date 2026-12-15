@@ -808,7 +808,10 @@ void RendererMtl::begin_frame_in_pool() {
             throw std::runtime_error("a command buffer failed: " + what);
         }
     }
-    context.collect();
+    {
+        const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::ResourceFree);
+        context.collect();
+    }
     // What this slot gave up goes first: its fence has passed, and what follows (the idle targets, the swept slots, the
     // sampler reset) retires to it again.
     retire_ring_.release(frame_slot_);
@@ -960,7 +963,10 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
             // itself (I-012, Apple's half: a present at a requested time); a timed present of it is refused (Core
             // Animation raises CAMetalDrawableInvalidOperation, "-presentAtTime should not be called when using
             // CAMetalDisplayLink"). The layer's own goes up as soon as the frame's commands are scheduled.
-            [commands_of(frame.lists.back()) presentDrawable:(__bridge id<CAMetalDrawable>)drawable_];
+            {
+                const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+                [commands_of(frame.lists.back()) presentDrawable:(__bridge id<CAMetalDrawable>)drawable_];
+            }
             galaxy::pacing::presented(pacing_id);
             // The rate the display links ask (P-034): the display's fastest only while in-between pictures fill it.
             if (const int fills = interpolation_mode() ? 1 : 0; fills != display_fills_) {

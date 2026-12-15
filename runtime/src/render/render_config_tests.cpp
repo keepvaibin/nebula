@@ -1,4 +1,5 @@
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/renderer_common.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/resolution_fit.h"
 #include "galaxy/render/dynamic_resolution.h"
@@ -288,6 +289,56 @@ bool old_files() {
 
 int main() {
     bool passed = old_files();
+
+    {
+        // The scene target kinds made ready before play: each one a frame of those settings draws to, by samples, the wide
+        // scene and HDR output, where the whole scene is in the wide format in every look (a set without it left every
+        // object out of its first pictures).
+        using galaxy::render::kSceneVariantHdr;
+        using galaxy::render::kSceneVariantTarget;
+        for (const unsigned samples : {0u, 1u, 2u, 3u}) {
+            for (const bool wide : {false, true}) {
+                for (const bool hdr : {false, true}) {
+                    const std::vector<unsigned> made = galaxy::render::prepared_scene_variants(samples, wide, hdr);
+                    const auto has = [&made](unsigned kind) { return std::ranges::count(made, kind) == 1; };
+                    const bool ok = has(samples) && has(0u) && has(kSceneVariantTarget) &&
+                                    has(samples | kSceneVariantHdr) == (wide || hdr) &&
+                                    (samples == 0u || has(kSceneVariantHdr) == hdr);
+                    if (!ok) {
+                        passed = expect(false, (std::string("the scene's kinds at ") + std::to_string(1u << samples) + " samples" +
+                                                (wide ? ", wide" : "") + (hdr ? ", HDR" : "")).c_str());
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        // A setting changed in play: draws wait until the game's lists have been drawn with no pipeline missing, however many
+        // pictures a list is drawn in. The game takes the setting a list or more after the renderer, and misses again then.
+        galaxy::render::PipelineSettle settle;
+        constexpr unsigned kQuiet = galaxy::render::PipelineSettle::kQuietLists;
+        settle.drew(1u, 5u);
+        bool ok = !settle.waits();  // nothing changed yet
+        settle.begin();
+        std::uint64_t list = 2u, misses = 85u;  // the first picture after the change misses 80
+        settle.drew(list, misses);
+        ok = ok && settle.waits();
+        for (int picture = 0; picture < 50; ++picture) {
+            settle.drew(list, misses);  // the same list again and again at a high rate
+        }
+        ok = ok && settle.waits();
+        settle.drew(++list, misses += 46u);  // the game's own lists have the setting now
+        for (unsigned quiet = 1u; quiet < kQuiet; ++quiet) {
+            settle.drew(++list, misses);
+            ok = ok && settle.waits();
+        }
+        settle.drew(++list, misses);
+        ok = ok && !settle.waits();
+        settle.drew(++list, misses + 1u);  // a miss in play long after the change is no reason to wait
+        ok = ok && !settle.waits();
+        passed &= expect(ok, "draws wait for their pipelines until the lists after a changed setting miss none");
+    }
 
     {
         using galaxy::render::aspect_window_sizes;

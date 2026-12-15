@@ -10,6 +10,7 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/windows_child.h"
 #include "galaxy/windows_paths.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -214,13 +215,15 @@ void check_vulkan(std::vector<Card>& cards) {
         enabled.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         enabled.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
     }
-    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "Nebula";
     app.pEngineName = "Nebula";
     app.apiVersion = loader_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3
                      : loader_version >= VK_API_VERSION_1_1 ? loader_version
                                                             : VK_API_VERSION_1_0;
-    VkInstanceCreateInfo create{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    VkInstanceCreateInfo create{};
+    create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create.pApplicationInfo = &app;
     create.enabledExtensionCount = static_cast<std::uint32_t>(enabled.size());
     create.ppEnabledExtensionNames = enabled.data();
@@ -258,8 +261,11 @@ void check_vulkan(std::vector<Card>& cards) {
         properties_of(device, &properties);
         if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
         // Its LUID: the core query serves a device of Vulkan 1.1 on a 1.1 instance, the extension's any device.
-        VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
-        VkPhysicalDeviceProperties2 extended{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+        VkPhysicalDeviceIDProperties id{};
+        id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+        VkPhysicalDeviceProperties2 extended{};
+        extended.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        extended.pNext = &id;
         if (core_properties2 != nullptr && properties.apiVersion >= VK_API_VERSION_1_1) {
             core_properties2(device, &extended);
         } else if (khr_properties2 != nullptr) {
@@ -308,43 +314,20 @@ std::string run_check_process(unsigned limit_ms) {
     if (!CreatePipe(&read, &write, &inherited, 1u << 16u)) return {};
     SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0u);
 
-    // Only the pipe's end is inherited.
-    STARTUPINFOEXW startup{};
-    startup.StartupInfo.cb = sizeof(startup);
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdOutput = write;
-    startup.StartupInfo.hStdError = write;
-    SIZE_T bytes = 0u;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
-    std::vector<unsigned char> attributes(bytes);
-    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
-    const bool listed = InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &bytes) &&
-                        UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &write,
-                                                  sizeof(write), nullptr, nullptr);
     std::wstring command = L"\"" + self + L"\" " + std::wstring(kRendererCheckSwitch, kRendererCheckSwitch + std::strlen(kRendererCheckSwitch));
     if (diagnosing(kDiagnoseNoDxgi14)) {
         command += L" " + std::wstring(kRendererCheckNoDxgi14, kRendererCheckNoDxgi14 + std::strlen(kRendererCheckNoDxgi14));
     }
     PROCESS_INFORMATION process{};
-    const bool started = listed && CreateProcessW(self.c_str(), command.data(), nullptr, nullptr, TRUE,
-                                                  CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
-                                                  nullptr, &startup.StartupInfo, &process);
-    if (listed) DeleteProcThreadAttributeList(startup.lpAttributeList);
+    // Only the pipe's end is inherited, and it ends with this process however this one ends (windows_child.h).
+    const bool started = windows::start_child(self.c_str(), command, CREATE_NO_WINDOW, process, write) != windows::ChildStart::NotStarted;
+    const DWORD why = started ? 0u : GetLastError();
     CloseHandle(write);
     if (!started) {
-        std::cout << "[renderer] the check did not start (" << GetLastError() << ")\n";
+        std::cout << "[renderer] the check did not start (" << why << ")\n";
         CloseHandle(read);
         return {};
     }
-    // It ends with this process: in a job that closes with this one's handle.
-    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job != nullptr) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-        AssignProcessToJobObject(job, process.hProcess);
-    }
-    ResumeThread(process.hThread);
     CloseHandle(process.hThread);
     const ULONGLONG began = GetTickCount64();
     const bool ended = WaitForSingleObject(process.hProcess, limit_ms) == WAIT_OBJECT_0;
@@ -363,7 +346,6 @@ std::string run_check_process(unsigned limit_ms) {
     }
     CloseHandle(read);
     CloseHandle(process.hProcess);
-    if (job != nullptr) CloseHandle(job);
     return text;
 }
 

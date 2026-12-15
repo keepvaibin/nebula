@@ -2201,10 +2201,20 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                                          : pipelines_.get(item.pipeline, entry, target_variant, aux);
             }
             if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !fill) {
-                // Its visibility form not made yet (the tracer's first frames, while its start is hidden): its motion form,
-                // the word left as cleared there (no item: the tracer keeps the frame's own light on those pixels).
-                aux = static_cast<std::uint8_t>(aux == 5u ? 1u : 4u);
-                pipeline = pipelines_.get(item.pipeline, entry, target_variant, aux);
+                // Its visibility form not made yet (ray tracing just turned on in play): its motion form, the word left as
+                // cleared there (no item: the tracer keeps the frame's own light on those pixels). Without a temporal
+                // upscaler the motion forms were never made: the colour alone, which is made for every scene. Neither is
+                // asked for: the visibility form is on its way.
+                const auto motion_form = static_cast<std::uint8_t>(aux == 5u ? 1u : 4u);
+                pipeline = pipelines_.made(item.pipeline, target_variant, motion_form);
+                if (pipeline != nullptr) {
+                    aux = motion_form;
+                } else if (!one_pass && (pipeline = pipelines_.made(item.pipeline, target_variant, 0u)) != nullptr) {
+                    aux = 0u;
+                }
+                if constexpr (Draws::kReplay) {
+                    encoder.lacks();  // a later picture of the list may have the visibility form: it walks the pass
+                }
             }
             // The fill by one of its parked forms takes the parked bit as its stencil reference. Before its forms are
             // made (its first frames) it is the game's own pipeline, which holds its own reference: Vulkan refuses a
@@ -2582,6 +2592,7 @@ float program_mip_bias(R& renderer) {
 }  // namespace
 
 void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
+    pipelines_settle_list_ = walk_.now->serial;
     const NebulaFrameList& list = *walk_.now->list;
     const bool wide = wide_scene_;
     // The scene is drawn in dynamic resolution's rectangle from here (its clear may have opened it already).
@@ -2612,7 +2623,6 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
     }
     motion_scene_ = renderer_.begin_motion_scene();
     traced_picture_ = motion_scene_ && renderer_.vis_scene();
-    follow_vis_forms();
     // F5: the temporal histories start over on a shot's first picture alone (core/temporal_continuity.h), not on each
     // picture of its list (four at 240 Hz).
     walk_resets_ = continuity_.picture(walk_.now->list->game_frame, walk_.time.t, walk_.now->cut || walk_.time.reset,
@@ -2701,13 +2711,17 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
 }
 
 void RenderCore::follow_vis_forms() {
-    // On from the first scene that draws the visibility buffer, off once the tracer stops: a scene between (a cut scene
-    // without the camera's pass) keeps them, so the whole set is not queued again each time.
-    const bool want = renderer_.vis_scene() || (rt::rt_active() && pipelines_.vis_forms());
+    // On while the player wants ray tracing on a device that traces, off with the setting. Asked for here, before the
+    // frame's pipelines are queued, they are made beside the tracer's own passes, and the start's set that a load waits
+    // for holds them. Asked for by the first scene that drew the visibility buffer, as they once were, they came after
+    // that scene: on a cold driver cache its first pictures lacked hundreds of draws.
+    const bool want = rt::rt_will_trace() && renderer_.draws_vis();
     if (want != pipelines_.vis_forms()) {
         pipelines_.set_vis_forms(want);
-        pipelines_queued_.store(0u, std::memory_order_relaxed);  // every pipeline queued again with them (or without)
-        std::fprintf(stderr, "[pipelines] the visibility forms %s: every pipeline is queued again\n", want ? "on" : "off");
+        if (pipelines_queued_.exchange(0u, std::memory_order_relaxed) != 0u) {  // all queued again with them (or without)
+            std::fprintf(stderr, "[pipelines] the visibility forms %s: every pipeline is queued again\n", want ? "on" : "off");
+            pipelines_settle_.begin();
+        }
     }
 }
 

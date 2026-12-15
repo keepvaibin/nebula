@@ -2711,7 +2711,7 @@ void test_rt_device() {
     };
     static int frame_commands, descriptors, graphics_queue;
     const auto frame_of = [&](std::uint64_t index) {
-        return rt::RtWaterFrame{&frame_commands, static_cast<unsigned>(index % 2u), &descriptors, &graphics_queue, index, allocate};
+        return rt::RtWaterFrame{&frame_commands, static_cast<unsigned>(index % 2u), &descriptors, &graphics_queue, index, allocate, {}};
     };
     const auto begin = [&](std::uint64_t index) {
         backend.frame(static_cast<unsigned>(index % 2u));
@@ -2963,7 +2963,7 @@ void test_rt_scene() {
         used = 0;
         backend.frame(static_cast<unsigned>(index % 2u));
         backend.begin(&frame_commands, static_cast<unsigned>(index % 2u), &descriptors);
-        dev.begin_frame(rt::RtWaterFrame{&frame_commands, static_cast<unsigned>(index % 2u), &descriptors, &graphics_queue, index, allocate});
+        dev.begin_frame(rt::RtWaterFrame{&frame_commands, static_cast<unsigned>(index % 2u), &descriptors, &graphics_queue, index, allocate, {}});
     };
     const auto end = [&] {
         dev.end_frame();
@@ -3099,6 +3099,38 @@ void test_rt_scene() {
     const rt::RtFallAtlas atlas = rt::rt_fall_atlas(fall);
     check(atlas.across == 50u && atlas.along == rt::kRtFallAtlasMost && atlas.plunge == 50u,
           "rt scene: a fall's atlas is a texel per 8 units across, held within 1024 down a tall drop");
+    // A body's still surface for the tracer's hits on its rings (rt_water_rows).
+    {
+        FluidBodyDesc flat, round, ring;
+        flat.kind = FluidBodyKind::Bowl;
+        flat.up = {0.0f, 0.0f, 2.0f};
+        round.kind = FluidBodyKind::Sphere;
+        round.origin = {10.0f, 20.0f, 30.0f};
+        ring.kind = FluidBodyKind::Ring;
+        // A closed rail about the z axis, its water facing out from that axis.
+        ChannelDesc rail;
+        rail.closed = true;
+        const float r = 1000.0f, c = r * 0.5523f;
+        const Vec3 at[4] = {{r, 0.0f, 0.0f}, {0.0f, r, 0.0f}, {-r, 0.0f, 0.0f}, {0.0f, -r, 0.0f}};
+        const Vec3 reach[4] = {{0.0f, c, 0.0f}, {-c, 0.0f, 0.0f}, {0.0f, -c, 0.0f}, {c, 0.0f, 0.0f}};
+        for (int i = 0; i < 4; ++i) {
+            rail.points.push_back({at[i], at[i] - reach[i], at[i] + reach[i], 600.0f, normalize(at[i])});
+        }
+        const std::vector<rt::RtWaterRow> flat_rows = rt::rt_water_rows(flat, {}), round_rows = rt::rt_water_rows(round, {});
+        const std::vector<rt::RtWaterRow> rail_rows = rt::rt_water_rows(ring, rail);
+        check(flat_rows.size() == 1u && std::fabs(flat_rows[0].normal.z - 1.0f) < 1e-6f, "rt scene: a flat body's surface is its one normal, unit");
+        check(round_rows.size() == 1u && length(round_rows[0].normal) == 0.0f && length(round_rows[0].place - round.origin) == 0.0f,
+              "rt scene: a round body's surface is its centre, no normal");
+        bool out = rail_rows.size() == 33u;
+        for (const rt::RtWaterRow& row : rail_rows) {
+            out &= dot(row.normal, normalize(row.place)) > 0.999f && std::fabs(length(row.normal) - 1.0f) < 1e-4f;
+        }
+        check(out && length(rail_rows.front().place - rail_rows.back().place) < 0.1f,
+              "rt scene: a channel's surface is its rail, eight stretches a part, its normals the sweep's, closed on itself");
+        rail.points.resize(40u, rail.points[0]);
+        check(rt::rt_water_rows(ring, rail).size() == rt::kRtWaterRowsMost && rt::rt_water_rows(ring, {}).size() == 1u,
+              "rt scene: a long rail is held to its most rows; a channel with no rail is taken as flat");
+    }
     backend.stop();
 
     // The host's hand-over (rt_fluid_stage.h): the pak reader and the stage played. The render thread sees a change by
@@ -3276,7 +3308,7 @@ void test_sea_waves() {
     used = 0;
     backend.frame(1u);
     backend.begin(&commands, 1u, &descriptors);
-    dev.begin_frame(rt::RtWaterFrame{&commands, 1u, &descriptors, &graphics_queue, 1u, allocate});
+    dev.begin_frame(rt::RtWaterFrame{&commands, 1u, &descriptors, &graphics_queue, 1u, allocate, {}});
     (void)scene.record(dev, view);
     dev.end_frame();
     backend.end();

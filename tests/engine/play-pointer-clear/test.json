@@ -1,0 +1,35 @@
+{
+  "harness": 1,
+  "name": "play-pointer-clear",
+  "about": "The star pointer in play with CLEAR POINTER on (access.clear_pointer): in EggStarGalaxy the remote points at the screen and the pointer's mark (AssistMarks: an icon of shapes made without a font) is drawn in the star's place. Such a glyph has no sheet; the writer bound the sheet it does not have and the game stopped on a bad memory access at the first pointer it drew (CharWriter::LoadTexture). The menus draw the hand and not the mark, so this is played in a stage: star pointer mode 25 is the one of play.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_CLEAR_POINTER=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 200,
+      "pointer": [
+        0.62,
+        0.45
+      ],
+      "frames": 200
+    },
+    {
+      "at": 420,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "star pointer mode 25"
+    }
+  ]
+}

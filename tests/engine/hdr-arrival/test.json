@@ -1,0 +1,39 @@
+{
+  "harness": 1,
+  "name": "hdr-arrival",
+  "about": "Good Egg Galaxy's arrival in the Original look with HDR on, at the game's own speed and as many pictures as the card makes: no draw of play waits for its pipeline (the harness's own check of lost draws). HDR output draws every look's scene in the wide colour format, whose pipelines only the looks with a wide scene prepared: each object was missing in its first pictures. A display without HDR shows the SDR picture, and the test asks the same of it.",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_HDR=1",
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "time": "real",
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 860,
+      "picture": "play"
+    },
+    {
+      "at": 1000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "no_log": "missed by a draw in play: .*variant 4 aux 0, .*record [0-9a-f]{38}0[0-7]"
+    }
+  ]
+}

@@ -168,6 +168,10 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
         if (get_render_config().ten_bit_output) {
             std::cerr << "[output] 10-bit SDR not offered on Direct3D 11: 8-bit\n";
         }
+        // Nor ray tracing: the look that asks for it is drawn without the tracer.
+        if (get_render_config().ray_tracing_enabled) {
+            std::cerr << "[rt] Direct3D 11: not started (this renderer does not trace); the scene is drawn without it\n";
+        }
     } catch (const std::exception& error) {
         std::cerr << "[Renderer] Direct3D 11 initialize failed: " << error.what() << '\n';
         init_error_ = error.what();
