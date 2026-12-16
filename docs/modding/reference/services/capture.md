@@ -7,7 +7,7 @@ contentType: reference
 
 ## About the capture services
 
-`audio.microphone` gives your mod a microphone's samples, and `capture.camera` gives it a camera's pictures. Each needs its permission, and the operating system may also ask the player. On platforms with no capture backend, the calls answer `LUMA_E_ABSENT`.
+`audio.microphone` gives your mod a microphone's samples, and `capture.camera` gives it a camera's pictures. Each needs its permission, and the operating system may also ask the player. On a build with no capture backend for its system, the calls answer `LUMA_E_ABSENT`, and the player is not asked for the permission: see [Permissions](../../concepts/permissions.md).
 
 The player grants each permission on the consent screen. The device opens on a thread of its own, so no call waits for it, and what it hears or sees arrives as events at the start of a frame. When your mod stops, its devices close the same frame. The game's own picture and mix need no permission: they come from `draw` and the audio tap.
 

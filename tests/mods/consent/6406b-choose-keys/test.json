@@ -1,0 +1,74 @@
+{
+  "harness": 1,
+  "name": "6406b-choose-keys",
+  "about": "CHOOSE pressed with the keys: the focus goes to the first permission, so Space again does not press NOT NOW (it took CHOOSE's place); Right turns the internet to not allowed, DONE: code yes, net.internet no, system.clipboard yes",
+  "proves": [
+    "consent.choose"
+  ],
+  "mods": [
+    {
+      "path": "../mods/jc-choose",
+      "code": "ask",
+      "loads": false
+    }
+  ],
+  "steps": [
+    {
+      "menu": "mods"
+    },
+    {
+      "wait": {
+        "screen": "consent"
+      }
+    },
+    {
+      "after": {
+        "fact": "consent.shown.jc-choose",
+        "exists": true
+      },
+      "key": "left"
+    },
+    {
+      "at": 40,
+      "key": "space"
+    },
+    {
+      "wait": {
+        "button": "S.DONE"
+      }
+    },
+    {
+      "at": 50,
+      "key": "space"
+    },
+    {
+      "at": 60,
+      "key": "right"
+    },
+    {
+      "press": "S.DONE"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "at": 660,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "consent.answer.jc-choose",
+      "has": {
+        "code": "yes",
+        "permissions": {
+          "net.internet": "no",
+          "system.clipboard": "yes"
+        }
+      },
+      "when": "any"
+    }
+  ]
+}

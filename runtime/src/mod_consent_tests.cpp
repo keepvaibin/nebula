@@ -411,9 +411,55 @@ bool shipped() {
     return ok;
 }
 
+// A permission no service here can serve (set_absent_permissions: the microphone and the camera on a system without a
+// capture backend, M-012): never asked, given unless the player declined it before, no answer stored for it; a build
+// that serves it asks.
+bool absent() {
+    bool ok = true;
+    const auto parsed = galaxy::luma::parse_manifest(
+        manifest(R"([{"name":"audio.microphone","why":"Hears you."},{"name":"system.clipboard","why":"Copies your time."}])"));
+    ok &= expect(parsed.has_value() && parsed->permissions.size() == 2u, "absent: the manifest's permissions are read");
+    if (!parsed) return false;
+    galaxy::mods::ModInfo mod;
+    mod.id = "asker";
+    mod.enabled = true;
+    mod.luma = std::make_shared<const galaxy::luma::Manifest>(*parsed);
+    mod.code_token = "0123456789abcdef";
+    galaxy::mods::record_code_answer(mod, true);
+    ok &= expect(!galaxy::mods::permission_absent("audio.microphone"), "none absent by default");
+    galaxy::mods::set_absent_permissions({"audio.microphone", "capture.camera"});
+    ok &= expect(galaxy::mods::permission_absent("audio.microphone") && galaxy::mods::permission_absent("capture.camera") &&
+                     !galaxy::mods::permission_absent("system.clipboard") && !galaxy::mods::permission_absent("audio"),
+                 "absent: only the names set, whole");
+    galaxy::mods::ModConsent facts = galaxy::mods::consent_facts(mod);
+    ok &= expect(facts.permissions.size() == 2u && facts.permissions[0].absent && !facts.permissions[1].absent,
+                 "absent: the facts mark the microphone, not the clipboard");
+    ok &= expect(galaxy::mods::consent_needed(mod), "absent: the clipboard not answered is still asked");
+    ok &= expect(galaxy::mods::record_answer(mod, "system.clipboard", true), "absent: the clipboard answered");
+    ok &= expect(!galaxy::mods::consent_needed(mod), "absent: only the absent one unanswered: nothing asked");
+    ok &= expect(galaxy::mods::granted_permissions(mod) == std::vector<std::string>{"audio.microphone", "system.clipboard"},
+                 "absent: given without a question, in the manifest's order");
+    ok &= expect(mod.permission_answers.count("audio.microphone") == 0u, "absent: no answer stored for it");
+    ok &= expect(galaxy::mods::declined_permissions(mod).empty(), "absent: not declined");
+    // Declined before, on a build that served it: the player's answer stands.
+    ok &= expect(galaxy::mods::record_answer(mod, "audio.microphone", false), "absent: a stored no");
+    ok &= expect(galaxy::mods::granted_permissions(mod) == std::vector<std::string>{"system.clipboard"} &&
+                     galaxy::mods::declined_permissions(mod) == std::vector<std::string>{"audio.microphone"} &&
+                     !galaxy::mods::consent_needed(mod),
+                 "absent: declined before stays declined, and is not asked");
+    // A build that serves it asks.
+    mod.permission_answers.erase("audio.microphone");
+    galaxy::mods::set_absent_permissions({});
+    facts = galaxy::mods::consent_facts(mod);
+    ok &= expect(!facts.permissions[0].absent && galaxy::mods::consent_needed(mod) &&
+                     galaxy::mods::granted_permissions(mod) == std::vector<std::string>{"system.clipboard"},
+                 "served again: asked, and not given before the answer");
+    return ok;
+}
+
 int main() {
     // Every test runs, whichever fail.
-    const bool results[] = {digest(), facts(), store(), old_answers(), shipped()};
+    const bool results[] = {digest(), facts(), absent(), store(), old_answers(), shipped()};
     bool ok = true;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mod consent tests passed" : "mod consent tests FAILED") << '\n';

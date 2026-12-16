@@ -2628,10 +2628,13 @@ bool s_mod_log_facts = false; // its rows were written as harness facts since it
 // The consent question: a page of rows shown instead of the lists while a mod on waits for an
 // answer (first_code_to_allow_locked), so the menu's own rows, scrolling and input drive it. `choosing`: permission by
 // permission (Choose), `chosen` the answers so far by name; `focus`: put the focus on Not now when it next builds
-// (consent.md 2.2 item 5); `facts_for`: the mod whose question was written as a harness fact. Under s_mods_mutex.
+// (consent.md 2.2 item 5); `choose_focus`: put it on the first permission to turn once Choose was pressed, never on the
+// button that took Choose's place (Not now); `facts_for`: the mod whose question was written as a harness fact. Under
+// s_mods_mutex.
 bool s_consent_open = false;
 bool s_consent_choosing = false;
 bool s_consent_focus = false;
+bool s_consent_choose_focus = false;
 std::map<std::string, bool> s_consent_chosen;
 std::string s_consent_facts_for;
 // The question after a crash that named a mod (when-a-mod-fails.md, "The next start after a crash"): keep it off, turn it on again or
@@ -2979,6 +2982,7 @@ std::string consent_choice_key(std::string_view mod, std::string_view permission
 void open_consent_locked() {
     if (!s_consent_open) {
         s_consent_choosing = false;
+        s_consent_choose_focus = false;
         s_consent_chosen.clear();
         s_consent_facts_for.clear();
         s_consent_focus = true;
@@ -2987,6 +2991,8 @@ void open_consent_locked() {
     s_mod_options.clear();
     s_mod_log_open = false;
 }
+
+void select_mods_row(const RenderConfig& render, const std::string& key);
 
 enum class ConsentAnswer { Allow, Chosen, NotNow };
 
@@ -2997,9 +3003,11 @@ enum class ConsentAnswer { Allow, Chosen, NotNow };
 void answer_consent(ConsentAnswer answer) {
     std::vector<std::pair<std::string, std::string>> facts_out;
     bool go_on = false;
+    std::string answered;  // the mod the focus goes back to on the lists when no question follows
     {
         const std::lock_guard<std::mutex> lock(s_mods_mutex);
         const std::vector<galaxy::mods::ModInfo*> group = consent_group_locked();
+        if (!group.empty()) answered = group.front()->id;
         for (galaxy::mods::ModInfo* const mod : group) {
             const galaxy::mods::ModConsent facts = galaxy::mods::consent_facts(*mod);
             const bool yes = answer != ConsentAnswer::NotNow;
@@ -3008,7 +3016,9 @@ void answer_consent(ConsentAnswer answer) {
             bool first = true;
             for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
                 std::string said = "not asked";
-                if (yes) {
+                if (yes && permission.absent) {
+                    said = "absent";  // never asked, nothing stored (mod_consent.h set_absent_permissions)
+                } else if (yes) {
                     const auto chosen = s_consent_chosen.find(consent_choice_key(mod->id, permission.name));
                     const bool granted = answer == ConsentAnswer::Allow || permission.required ||
                                          chosen == s_consent_chosen.end() || chosen->second;
@@ -3030,12 +3040,16 @@ void answer_consent(ConsentAnswer answer) {
         s_consent_facts_for.clear();
         if (first_code_to_allow_locked() != nullptr) {
             s_consent_focus = true;
+            answered.clear();
         } else {
             s_consent_open = false;
             go_on = std::exchange(s_apply_after_consent, false);
         }
     }
     for (const auto& [key, json] : facts_out) galaxy::modlog::fact(key, json);
+    // Back on the lists, the focus is on the mod answered, as after the crash question: the question's row and button
+    // were kept otherwise, which put it on a button of the page (IMPORT FOLDER) that the next press opened.
+    if (!answered.empty()) select_mods_row(s_settings_draft, "mod:" + answered);
     if (go_on) apply_native_settings_draft();
 }
 
@@ -3104,7 +3118,6 @@ galaxy::mods::ModInfo* crashed_mod_locked() {
 
 void ask_mod_remove();
 void reset_open_pack();
-void select_mods_row(const RenderConfig& render, const std::string& key);
 
 enum class CrashAnswer { KeepOff, TurnOn, Remove, Closed };
 
@@ -4069,6 +4082,7 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
         if (code) line(galaxy::modlog::row_words("Consent.PackAsk", lead.id, {}));
     }
     bool optional = false;
+    std::size_t first_choice = static_cast<std::size_t>(-1);  // the first row Choose turns, once choosing
     std::string shown_for;
     std::vector<std::pair<std::string, std::string>> shown;
     for (const galaxy::mods::ModInfo* const member : group) {
@@ -4085,9 +4099,11 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
         }
         std::string fact_rows;
         for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
-            optional = optional || !permission.required;
-            const bool fresh = permission.changed || (permission.answer == galaxy::mods::Answer::NotAsked &&
-                                                      facts.code_answer == galaxy::mods::Answer::Granted);
+            // One this build cannot serve (mod_consent.h set_absent_permissions) is shown, not asked: no choice, never new.
+            optional = optional || (!permission.required && !permission.absent);
+            const bool fresh = !permission.absent &&
+                               (permission.changed || (permission.answer == galaxy::mods::Answer::NotAsked &&
+                                                       facts.code_answer == galaxy::mods::Answer::Granted));
             std::string label = words(permission.row.c_str());
             if (label.empty()) label = permission.name;
             // The aside as the language writes one (full-width brackets in Japanese and Chinese; F-C27-3).
@@ -4098,12 +4114,15 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             if (!permission.why.empty()) {
                 help += ' ' + words("Consent.Why") + " \u201C" + mods_ui_text(permission.why, 200u) + "\u201D";
             }
+            if (permission.absent) help += ' ' + words("Consent.AbsentText");
             const std::string key = consent_choice_key(id, permission.name);
             const auto chosen = s_consent_chosen.find(key);
             const bool allowed = chosen == s_consent_chosen.end() || chosen->second;
             std::string value;
             std::function<void(RenderConfig&, int)> change;
-            if (permission.required) {
+            if (permission.absent) {
+                value = words("Consent.Absent");
+            } else if (permission.required) {
                 value = words("Consent.Required");
             } else if (s_consent_choosing) {
                 value = words(allowed ? "Consent.Allowed" : "Consent.Denied");
@@ -4116,6 +4135,7 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             } else {
                 value = words("Consent.Optional");
             }
+            if (change && first_choice == static_cast<std::size_t>(-1)) first_choice = rows.size();
             SettingsRow row{label, value, std::move(change), help};
             row.names = 1u | 2u | 4u;
             rows.push_back(std::move(row));
@@ -4131,8 +4151,9 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
             galaxy::modlog::append_json_text(fact_rows, permission.why);
             fact_rows += ",\"roots\":";
             galaxy::modlog::append_json_text(fact_rows, permission.roots);
+            // "absent" only when it is: a row the player is asked about reads as before (the tests match a row whole).
             fact_rows += std::string(",\"required\":") + (permission.required ? "true" : "false") +
-                         ",\"new\":" + (fresh ? "true" : "false") + '}';
+                         ",\"new\":" + (fresh ? "true" : "false") + (permission.absent ? ",\"absent\":true" : "") + '}';
         }
         std::string json = std::string("{\"code\":") + (facts.code ? "true" : "false") +
                            ",\"code_changed\":" + (facts.code_changed ? "true" : "false") + ",\"rows\":[" + fact_rows + "]";
@@ -4164,6 +4185,7 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
                                             // Choose: the permissions turn one by one; Done records them.
                                             const std::lock_guard<std::mutex> lock(s_mods_mutex);
                                             s_consent_choosing = true;
+                                            s_consent_choose_focus = true;
                                             return;
                                         }
                                         answer_consent(answers[pressed]);
@@ -4175,6 +4197,14 @@ std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>&
         s_consent_focus = false;
         s_native_settings_row.store(static_cast<unsigned>(rows.size() - 1u), std::memory_order_relaxed);
         select_settings_button(static_cast<unsigned>(buttons.size() - 1u));
+    }
+    // Choose pressed: the buttons became DONE and NOT NOW, and the one selected kept its place, NOT NOW, so a second
+    // press of the same button turned the mod off. The focus goes to the first permission to turn instead.
+    if (s_consent_choose_focus && s_consent_choosing) {
+        s_consent_choose_focus = false;
+        if (first_choice != static_cast<std::size_t>(-1)) {
+            s_native_settings_row.store(static_cast<unsigned>(first_choice), std::memory_order_relaxed);
+        }
     }
     if (s_consent_facts_for != shown_for) {
         s_consent_facts_for = shown_for;
@@ -4392,6 +4422,16 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
         rows.push_back(std::move(code));
         std::string declined;
         for (const galaxy::mods::PermissionFacts& permission : consent.permissions) {
+            // One this build cannot serve, never asked: said, with nothing to turn (mod_consent.h set_absent_permissions).
+            if (permission.absent && permission.answer == galaxy::mods::Answer::NotAsked) {
+                std::string name = galaxy::modlog::row_words(permission.row.c_str(), id, {});
+                if (name.empty()) name = permission.name;
+                SettingsRow absent{name, galaxy::modlog::row_words("Consent.Absent", id, {}), nullptr,
+                                   galaxy::modlog::row_words("Consent.AbsentText", id, {})};
+                absent.names = 1u | 2u | 4u;
+                rows.push_back(std::move(absent));
+                continue;
+            }
             if (permission.answer == galaxy::mods::Answer::NotAsked) continue;
             const bool granted = permission.answer == galaxy::mods::Answer::Granted;
             std::string name = galaxy::modlog::row_words(permission.row.c_str(), id, {});
@@ -7397,7 +7437,11 @@ void open_native_settings(unsigned page) {
     if (!ui::settings_tab_shown(page % kNativeSettingsTabCount, advanced_shown(), ::galaxy::mod_support())) page = 0u;
     s_native_settings_tab.store(page % kNativeSettingsTabCount, std::memory_order_relaxed);
     s_native_settings_row.store(0u, std::memory_order_relaxed);
+    s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
     set_native_settings_visible(true);
+    // Past the page's headings, as when the menu opens: a page opened over the open menu (benchmark results, the
+    // language's General, a harness step) kept row 0, a heading on Display and Accessibility, and no row showed the focus.
+    settle_native_settings_row();
 }
 
 bool choose_native_settings_row(const std::string& label) {

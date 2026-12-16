@@ -30,6 +30,8 @@ Mod code is native code. It runs in the game's process and can do anything on th
 | `system.clipboard` | Clipboard | Reads what the player copies, text and pictures, and replaces it. |
 | `system.links` | Web pages | Opens web pages in the player's browser. |
 
+A build of Nebula with no microphone or camera backend for its system never asks for `audio.microphone` or `capture.camera`, since no answer could make them work there. The mod gets them without a question, unless the player said no to them before, and their calls answer `LUMA_E_ABSENT`, as on a computer without a microphone. The mod's page says **Not available here**. No answer is kept, so a build that has the device asks.
+
 ## Declaring a permission
 
 List each permission in the `permissions` array of `luma.json`. Every entry has a `name` and a `why`. A `net.internet` entry also lists its `hosts`.
