@@ -7437,7 +7437,11 @@ void open_native_settings(unsigned page) {
     if (!ui::settings_tab_shown(page % kNativeSettingsTabCount, advanced_shown(), ::galaxy::mod_support())) page = 0u;
     s_native_settings_tab.store(page % kNativeSettingsTabCount, std::memory_order_relaxed);
     s_native_settings_row.store(0u, std::memory_order_relaxed);
+    s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
     set_native_settings_visible(true);
+    // Past the page's headings, as when the menu opens: a page opened over the open menu (benchmark results, the
+    // language's General, a harness step) kept row 0, a heading on Display and Accessibility, and no row showed the focus.
+    settle_native_settings_row();
 }
 
 bool choose_native_settings_row(const std::string& label) {
