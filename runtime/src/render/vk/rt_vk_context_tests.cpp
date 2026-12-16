@@ -5,7 +5,9 @@
 // address flag; the tracer's start() makes nothing while the setting is off; and with the setting on the build holds
 // every shader of the table and the driver makes every pass, the reference's and the water programs too, none refused
 // (a refusal, or a build without the tracer's SPIR-V, fails the test). This needs a Vulkan device (a machine without
-// one prints SKIPPED and passes).
+// one prints SKIPPED and passes). Before the device: the passes' set (rt_vk_backend.h) puts each slot at the binding its
+// register shifts to, its update template reads each slot where a dispatch writes it, an empty one null, and a pass's
+// binds land each at its own slot.
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
@@ -14,12 +16,15 @@
 #include "galaxy/render/rt/rt_water_device.h"
 #include "galaxy/render/vk/vk_context.h"
 
+#include "rt_vk_backend.h"
+
 #include <vk_mem_alloc.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <type_traits>
 
 namespace {
 
@@ -186,6 +191,188 @@ bool start_with_the_setting_on(vk::Context& context) {
     return ok;
 }
 
+// The passes' set, with no device: each slot at its register's binding (t at its number, u at 200 + it, b at 300 + it,
+// as compile_rt_shaders.py shifts them), each binding once, the template's entry i at slot i of the block a dispatch
+// fills, and every slot left empty a null descriptor of its type.
+bool the_pass_set_follows_the_registers() {
+    namespace pass = galaxy::render::rt::vk_pass;
+    using namespace galaxy::render::rt;
+    const auto table = pass::slots();
+    bool ok = true;
+    const auto at = [&](std::uint32_t slot, std::uint32_t binding, VkDescriptorType type) {
+        return table[slot].binding == binding && table[slot].type == type;
+    };
+    ok &= expect(at(pass::kSlotScene, 0u, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR), "the scene is t0");
+    for (std::uint32_t i = 0; i < kPassBuffers; ++i) {
+        ok &= expect(at(pass::kSlotBuffers + i, 1u + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the pass's buffers are t1 up");
+    }
+    for (std::uint32_t i = 0; i < kPassTextures; ++i) {
+        ok &= expect(at(pass::kSlotTextures + i, 5u + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE), "its textures are t5 up");
+    }
+    for (std::uint32_t i = 0; i < kPassReads; ++i) {
+        ok &= expect(at(pass::kSlotReads + i, 9u + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE), "the images it reads are t9 up");
+    }
+    for (std::uint32_t i = 0; i < kPassWrites; ++i) {
+        ok &= expect(at(pass::kSlotWrites + i, 200u + i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE), "the images it writes are u0 up");
+    }
+    ok &= expect(at(pass::kSlotCounters, 208u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the counters are u8");
+    ok &= expect(at(pass::kSlotWriteBuffer, 209u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the written buffer is u9");
+    ok &= expect(at(pass::kSlotConstants, 300u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER), "the frame's constants are b0");
+    ok &= expect(at(pass::kSlotPassConstants, 301u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER), "the pass's constants are b1");
+    for (std::uint32_t i = 0; i < kPassMeshBuffers; ++i) {
+        ok &= expect(at(pass::kSlotMesh + i, 21u + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the mesh memory is t21 up");
+    }
+    const std::uint32_t sharc[4] = {30u, 31u, 210u, 211u};
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        ok &= expect(at(pass::kSlotSharc + i, sharc[i], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the SHaRC cache is t30, t31, u10, u11");
+    }
+    std::uint32_t repeated = 0u;
+    for (std::uint32_t i = 0; i < pass::kSlotCount; ++i) {
+        for (std::uint32_t j = i + 1u; j < pass::kSlotCount; ++j) {
+            repeated += table[i].binding == table[j].binding ? 1u : 0u;
+        }
+        repeated += table[i].binding == pass::kSamplerBinding ? 1u : 0u;
+    }
+    ok &= expect(repeated == 0u, "each binding once, none the fixed sampler's s0");
+    ok &= expect(pass::count_of(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) == 1u &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) == kPassBuffers + 2u + kPassMeshBuffers + 4u &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) == kPassWrites &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) == 2u,
+                 "the pools count each type as the set holds it");
+    const auto entries = pass::template_entries();
+    bool entries_match = true;
+    for (std::uint32_t i = 0; i < pass::kSlotCount; ++i) {
+        entries_match = entries_match && entries[i].dstBinding == table[i].binding && entries[i].descriptorType == table[i].type &&
+                        entries[i].dstArrayElement == 0u && entries[i].descriptorCount == 1u &&
+                        entries[i].offset == std::size_t{i} * sizeof(pass::Descriptor) && entries[i].stride == sizeof(pass::Descriptor);
+    }
+    ok &= expect(entries_match, "the template reads slot i's descriptor, of its binding and type, at slot i of the block");
+    const auto empty = pass::empty_set();
+    bool all_empty = true;
+    for (std::uint32_t i = 0; i < pass::kSlotCount; ++i) {
+        switch (table[i].type) {
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: all_empty = all_empty && empty[i].scene == VK_NULL_HANDLE; break;
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+            all_empty = all_empty && empty[i].image.imageView == VK_NULL_HANDLE && empty[i].image.sampler == VK_NULL_HANDLE &&
+                        empty[i].image.imageLayout == VK_IMAGE_LAYOUT_UNDEFINED;
+            break;
+        default:
+            all_empty = all_empty && empty[i].buffer.buffer == VK_NULL_HANDLE && empty[i].buffer.offset == 0u &&
+                        empty[i].buffer.range == VK_WHOLE_SIZE;
+            break;
+        }
+    }
+    ok &= expect(all_empty, "a slot the pass leaves empty is a null descriptor of its type");
+    return ok;
+}
+
+// A handle of a test's own (no device): what each lookup gives back, told apart by its number.
+template <class Handle>
+Handle handle(std::uint64_t value) {
+    if constexpr (std::is_pointer_v<Handle>) {
+        return reinterpret_cast<Handle>(static_cast<std::uintptr_t>(value));
+    } else {
+        return static_cast<Handle>(value);
+    }
+}
+
+// A pass's set from its binds (vk_pass::fill), with no device: each bind at its own slot (a read image at the reads', the
+// renderer's image in u7's place over the pass's own eighth write, the cache's buffers each at its register), a read
+// image the tracer has not made yet and every slot the pass leaves alone a null of its type.
+bool a_pass_set_puts_each_bind_in_its_slot() {
+    namespace pass = galaxy::render::rt::vk_pass;
+    using namespace galaxy::render::rt;
+    PassBinds binds;
+    binds.scene.handle = 0xA0u;
+    binds.buffers[1] = {0x1100u, 16u};
+    binds.textures[2] = {handle<void*>(0x2200u), static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)};
+    binds.reads[0] = 3u;
+    binds.reads[5] = 99u;  // no image made with that number
+    binds.reads[11] = 4u;
+    binds.writes[0] = 5u;
+    binds.writes[7] = 6u;  // the renderer's image takes its place
+    binds.write_texture = {handle<void*>(0x2700u), 0u};
+    binds.constants = {0x7000u, 256u};
+    binds.pass_constants = {0x7100u, 256u};
+    binds.mesh[0] = {0x8000u, 64u};
+    binds.mesh[kPassMeshBuffers - 1u] = {0x8800u, 32u};
+    binds.counters = true;
+    binds.write_buffer = 1u;
+    binds.sharc_hash_read = 2u;
+    binds.sharc_data_write = 3u;
+    std::array<pass::Descriptor, pass::kSlotCount> set;
+    pass::fill(
+        set, binds,
+        [](std::uint32_t image, VkImageView& view, VkImageLayout& layout) {
+            if (image < 3u || image > 6u) {
+                return false;
+            }
+            view = handle<VkImageView>(0x3000u + image);
+            layout = image == 3u ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+            return true;
+        },
+        [](std::uint32_t buffer, VkDescriptorBufferInfo& info) {
+            if (buffer < 1u || buffer > 3u) {
+                return false;
+            }
+            info = {handle<VkBuffer>(0x4000u + buffer), 64u * buffer, 1024u};
+            return true;
+        },
+        [](const BufferView& view) -> VkDescriptorBufferInfo { return {handle<VkBuffer>(0x5000u), view.at, view.bytes}; },
+        VkDescriptorBufferInfo{handle<VkBuffer>(0x6000u), 0u, 4096u});
+    std::array<bool, pass::kSlotCount> bound{};
+    bool ok = true;
+    const auto image_at = [&](std::uint32_t slot, std::uint64_t view, VkImageLayout layout, const char* message) {
+        bound[slot] = true;
+        ok &= expect(set[slot].image.imageView == handle<VkImageView>(view) && set[slot].image.imageLayout == layout &&
+                         set[slot].image.sampler == VK_NULL_HANDLE,
+                     message);
+    };
+    const auto buffer_at = [&](std::uint32_t slot, std::uint64_t buffer, VkDeviceSize offset, VkDeviceSize range, const char* message) {
+        bound[slot] = true;
+        ok &= expect(set[slot].buffer.buffer == handle<VkBuffer>(buffer) && set[slot].buffer.offset == offset &&
+                         set[slot].buffer.range == range,
+                     message);
+    };
+    bound[pass::kSlotScene] = true;
+    ok &= expect(set[pass::kSlotScene].scene == handle<VkAccelerationStructureKHR>(0xA0u), "the scene at t0");
+    buffer_at(pass::kSlotBuffers + 1u, 0x5000u, 0x1100u, 16u, "the pass's second buffer at t2, its range resolved");
+    image_at(pass::kSlotTextures + 2u, 0x2200u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "its third texture at t7, in its own layout");
+    image_at(pass::kSlotReads + 0u, 0x3003u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "the first read image at t9, as it lies");
+    image_at(pass::kSlotReads + 11u, 0x3004u, VK_IMAGE_LAYOUT_GENERAL, "the last read image at t20");
+    image_at(pass::kSlotWrites + 0u, 0x3005u, VK_IMAGE_LAYOUT_GENERAL, "the first written image at u0, general");
+    image_at(pass::kSlotWrites + kPassWrites - 1u, 0x2700u, VK_IMAGE_LAYOUT_GENERAL, "the renderer's image at u7 over the pass's own");
+    buffer_at(pass::kSlotCounters, 0x6000u, 0u, 4096u, "the counters at u8");
+    buffer_at(pass::kSlotWriteBuffer, 0x4001u, 64u, 1024u, "the written buffer at u9, whole");
+    buffer_at(pass::kSlotConstants, 0x5000u, 0x7000u, 256u, "the frame's constants at b0");
+    buffer_at(pass::kSlotPassConstants, 0x5000u, 0x7100u, 256u, "the pass's constants at b1");
+    buffer_at(pass::kSlotMesh + 0u, 0x5000u, 0x8000u, 64u, "the first mesh arena at t21");
+    buffer_at(pass::kSlotMesh + kPassMeshBuffers - 1u, 0x5000u, 0x8800u, 32u, "the rows at t29");
+    buffer_at(pass::kSlotSharc + 0u, 0x4002u, 128u, 1024u, "the cache's hash read at t30");
+    buffer_at(pass::kSlotSharc + 3u, 0x4003u, 192u, 1024u, "the cache's data write at u11");
+    const auto table = pass::slots();
+    std::uint32_t stray = 0u;
+    for (std::uint32_t slot = 0; slot < pass::kSlotCount; ++slot) {
+        if (bound[slot]) {
+            continue;
+        }
+        switch (table[slot].type) {
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: stray += set[slot].scene != VK_NULL_HANDLE ? 1u : 0u; break;
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+            stray += set[slot].image.imageView != VK_NULL_HANDLE || set[slot].image.imageLayout != VK_IMAGE_LAYOUT_UNDEFINED ? 1u : 0u;
+            break;
+        default:
+            stray += set[slot].buffer.buffer != VK_NULL_HANDLE || set[slot].buffer.range != VK_WHOLE_SIZE ? 1u : 0u;
+            break;
+        }
+    }
+    ok &= expect(stray == 0u, "every other slot null (a read image not made, an unused cache buffer, the eighth write given up)");
+    return ok;
+}
+
 // The swap chain's present mode (vk::choose_present_mode): with VSync off IMMEDIATE before MAILBOX, as Direct3D 12's
 // tearing present, MAILBOX where the surface has no IMMEDIATE, FIFO where it has neither; with VSync on FIFO. Needs no
 // device: run on every machine.
@@ -208,7 +395,7 @@ bool vsync_off_presents_at_once() {
 }  // namespace
 
 int main() {
-    if (!vsync_off_presents_at_once()) {
+    if (!vsync_off_presents_at_once() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot()) {
         return 1;
     }
     vk::Context& context = vk::Context::get();

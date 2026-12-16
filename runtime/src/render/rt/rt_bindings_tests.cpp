@@ -227,7 +227,8 @@ bool the_sharc_slots_agree() {
     ok &= expect(kSharcHashReadRegister == 30u && kSharcDataReadRegister == 31u && kSharcHashWriteRegister == 10u &&
                      kSharcDataWriteRegister == 11u,
                  "the cache is t30, t31, u10, u11 (spec 2.2)");
-    const std::string files[] = {read(NEBULA_RT_BACKEND_D3D12), read(NEBULA_RT_BACKEND_VK), read(NEBULA_RT_BACKEND_MTL),
+    // Vulkan's source and its pass slots' table (the set layout and the update template are made from it).
+    const std::string files[] = {read(NEBULA_RT_BACKEND_D3D12), read(NEBULA_RT_BACKEND_VK) + read(NEBULA_RT_BACKEND_VK_SLOTS), read(NEBULA_RT_BACKEND_MTL),
                                  read(NEBULA_RT_BACKEND_FAKE)};
     const char* const file_names[] = {"Direct3D 12", "Vulkan", "Metal", "the stand-in"};
     for (const Slot& slot : slots) {

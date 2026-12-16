@@ -10,6 +10,7 @@
 #include "galaxy/render/vk/vk_context.h"
 
 #include "barriers_vk.h"
+#include "rt_vk_backend.h"
 
 #include <vk_mem_alloc.h>
 
@@ -154,7 +155,9 @@ struct Backend::State {
         async_open = false;
     }
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
-    std::vector<VkDescriptorSetLayoutBinding> slots;  // the set's bindings a pass writes (every one but the fixed sampler)
+    // Fills a pass's set in one call from a block of vk_pass::kSlotCount descriptors (rt_vk_backend.h), each slot in
+    // the layout's order.
+    VkDescriptorUpdateTemplate set_template = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;  // over the passes' set and the renderer's image set (use_images_layout)
     VkSampler sampler = VK_NULL_HANDLE;        // s0
     VkDescriptorSet texture_set = VK_NULL_HANDLE;  // the renderer's textures, set 1
@@ -273,14 +276,6 @@ struct Backend::State {
 
 namespace {
 
-constexpr std::uint32_t kMeshBinding = 1u + kPassBuffers + kPassTextures + kPassReads;
-constexpr std::uint32_t kSamplerBinding = 100u;  // s0 (the shaders' samplers are shifted by 100)
-constexpr std::uint32_t kImageBinding = 200u, kCountersBinding = 200u + kPassWrites, kWriteBufferBinding = kCountersBinding + 1u,
-                        kConstantsBinding = 300u, kPassConstantsBinding = 301u;
-// The SHaRC cache (rt_bindings.hlsli): t30 and t31 keep their numbers, u10 and u11 sit at 200 + 10 and 200 + 11.
-constexpr std::uint32_t kSharcBindings[4] = {kSharcHashReadRegister, kSharcDataReadRegister, 200u + kSharcHashWriteRegister,
-                                             200u + kSharcDataWriteRegister};
-static_assert(kSharcBindings[2] > kWriteBufferBinding && kSharcBindings[3] < kConstantsBinding, "u10 and u11 follow u9 below b0's 300");
 constexpr VkDeviceSize kCountersBytes = VkDeviceSize{kCounterWords} * 4u;  // the occluder bins after the counters
 
 constexpr VkFormat format_of(ImageFormat format) noexcept {
@@ -385,12 +380,14 @@ VkDescriptorSet Backend::State::allocate_set() {
     std::size_t& at = pool_at[frame_slot];
     for (unsigned tries = 0; tries < 64u; ++tries, ++at) {
         if (at == slot_pools.size()) {
+            // Each type as many times as a pass's set holds it (rt_vk_backend.h), and the fixed sampler.
+            using vk_pass::count_of;
             const VkDescriptorPoolSize sizes[] = {
-                {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kSets},
-                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSets * (kPassBuffers + 2u + kPassMeshBuffers + 4u)},
-                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSets * (kPassTextures + kPassReads)},
-                {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSets * kPassWrites},
-                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSets * 2u},
+                {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kSets * count_of(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)},
+                {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSets * count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)},
+                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSets * count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)},
+                {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSets * count_of(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)},
+                {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSets * count_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)},
                 {VK_DESCRIPTOR_TYPE_SAMPLER, kSets},
             };
             VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -416,22 +413,12 @@ VkDescriptorSet Backend::State::allocate_set() {
 }
 
 bool Backend::State::make_passes() {
-    VkDescriptorSetLayoutBinding bindings[1u + kPassBuffers + kPassTextures + kPassReads + kPassWrites + 5u + kPassMeshBuffers + 4u]{};
+    // The pass slots in their order (rt_vk_backend.h), then the fixed sampler.
+    VkDescriptorSetLayoutBinding bindings[vk_pass::kSlotCount + 1u]{};
     std::uint32_t count = 0u;
-    bindings[count++] = {0u, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    for (std::uint32_t i = 0; i < kPassBuffers; ++i) {
-        bindings[count++] = {1u + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    for (const vk_pass::Slot& slot : vk_pass::slots()) {
+        bindings[count++] = {slot.binding, slot.type, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     }
-    for (std::uint32_t i = 0; i < kPassTextures + kPassReads; ++i) {
-        bindings[count++] = {1u + kPassBuffers + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    }
-    for (std::uint32_t i = 0; i < kPassWrites; ++i) {
-        bindings[count++] = {kImageBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    }
-    bindings[count++] = {kCountersBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[count++] = {kWriteBufferBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[count++] = {kConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    bindings[count++] = {kPassConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     // s0: one sampler for the renderer's textures (linear, repeating), fixed in the layout.
     VkSamplerCreateInfo sampler_info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sampler_info.magFilter = sampler_info.minFilter = VK_FILTER_LINEAR;
@@ -441,13 +428,7 @@ bool Backend::State::make_passes() {
     if (vkCreateSampler(device, &sampler_info, nullptr, &sampler) != VK_SUCCESS) {
         return false;
     }
-    bindings[count++] = {kSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, &sampler};
-    for (std::uint32_t i = 0; i < kPassMeshBuffers; ++i) {  // t21 up: the mesh memory
-        bindings[count++] = {kMeshBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    }
-    for (const std::uint32_t binding : kSharcBindings) {  // t30, t31, u10, u11: the SHaRC cache
-        bindings[count++] = {binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    }
+    bindings[count++] = {vk_pass::kSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, &sampler};
     VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     set_info.bindingCount = count;
     set_info.pBindings = bindings;
@@ -468,11 +449,17 @@ bool Backend::State::make_passes() {
     if (vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set_layout) != VK_SUCCESS) {
         return false;
     }
-    slots.clear();
-    for (std::uint32_t i = 0; i < count; ++i) {
-        if (bindings[i].descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER) {
-            slots.push_back(bindings[i]);
-        }
+    // Every slot of a pass's set in one call (dispatch), in place of a write per slot built and checked on each one.
+    const std::array<VkDescriptorUpdateTemplateEntry, vk_pass::kSlotCount> entries = vk_pass::template_entries();
+    VkDescriptorUpdateTemplateCreateInfo template_info{VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO};
+    template_info.descriptorUpdateEntryCount = static_cast<std::uint32_t>(entries.size());
+    template_info.pDescriptorUpdateEntries = entries.data();
+    template_info.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
+    template_info.descriptorSetLayout = set_layout;
+    if (vkCreateDescriptorUpdateTemplate == nullptr ||
+        vkCreateDescriptorUpdateTemplate(device, &template_info, nullptr, &set_template) != VK_SUCCESS) {
+        set_template = VK_NULL_HANDLE;
+        return false;
     }
     // The pipeline layout waits for the renderer's image set's layout (begin's `descriptors`): the passes' set is
     // set 0, the renderer's textures set 1.
@@ -772,7 +759,8 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
     // The pass's buffers, the counters and the written buffer, the mesh arenas and rows, and the SHaRC cache's four
     // (kSharcBindings; the pool counts them alike): without the four a device short of them passed the check and failed
     // at the first set (C10).
-    constexpr std::uint32_t kStorageBuffers = kPassBuffers + 2u + kPassMeshBuffers + 4u;
+    constexpr std::uint32_t kStorageBuffers = vk_pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    static_assert(kStorageBuffers == kPassBuffers + 2u + kPassMeshBuffers + 4u, "every storage buffer slot counted");
     // Work groups: rt_omm.hlsl [numthreads(256, 1, 1)] and rt_sun_tiles.hlsl [numthreads(16, 16, 1)] are above the
     // minimum every Vulkan device must take (128 invocations, 128 across); a change there changes these.
     if (device_limits.maxComputeWorkGroupInvocations < 256u || device_limits.maxComputeWorkGroupSize[0] < 256u ||
@@ -884,6 +872,9 @@ void Backend::stop() noexcept {
     }
     if (state_->sampler != VK_NULL_HANDLE) {
         vkDestroySampler(state_->device, state_->sampler, nullptr);
+    }
+    if (state_->set_template != VK_NULL_HANDLE) {
+        vkDestroyDescriptorUpdateTemplate(state_->device, state_->set_template, nullptr);
     }
     if (state_->set_layout != VK_NULL_HANDLE) {
         vkDestroyDescriptorSetLayout(state_->device, state_->set_layout, nullptr);
@@ -1424,120 +1415,36 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     if (set == VK_NULL_HANDLE) {
         return false;  // the device has no pool left for it: the pass is left out this frame
     }
-    constexpr unsigned kMost = 5u + kPassBuffers + kPassTextures + kPassReads + kPassWrites + kPassMeshBuffers + 4u;
-    VkWriteDescriptorSet writes[kMost]{};
-    VkDescriptorBufferInfo buffers[kPassBuffers + 4u + kPassMeshBuffers + 4u]{};
-    VkDescriptorImageInfo views[kPassTextures + kPassReads + kPassWrites]{};
-    std::uint32_t write_count = 0u, buffer_count = 0u, view_count = 0u;
-    const auto next = [&](std::uint32_t binding, VkDescriptorType type) -> VkWriteDescriptorSet& {
-        VkWriteDescriptorSet& write = writes[write_count++];
-        write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = set;
-        write.dstBinding = binding;
-        write.descriptorCount = 1u;
-        write.descriptorType = type;
-        return write;
-    };
-    const auto buffer_at = [&](const BufferView& view) -> const VkDescriptorBufferInfo* {
-        const vk::Context::BufferOffset at = vk::Context::get().resolve(view.at);
-        buffers[buffer_count] = {at.buffer, at.offset, view.bytes};
-        return &buffers[buffer_count++];
-    };
-    const auto handle = reinterpret_cast<VkAccelerationStructureKHR>(binds.scene.handle);
-    VkWriteDescriptorSetAccelerationStructureKHR scene{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
-    scene.accelerationStructureCount = 1u;
-    scene.pAccelerationStructures = &handle;
-    if (binds.scene.handle != 0u) {
-        next(0u, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).pNext = &scene;
-    }
-    for (std::uint32_t i = 0; i < kPassBuffers; ++i) {
-        if (binds.buffers[i].at != 0u) {
-            next(1u + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = buffer_at(binds.buffers[i]);
-        }
-    }
-    for (std::uint32_t i = 0; i < kPassTextures; ++i) {
-        if (binds.textures[i].texture != nullptr) {
-            views[view_count] = {VK_NULL_HANDLE, static_cast<VkImageView>(binds.textures[i].texture),
-                                 static_cast<VkImageLayout>(binds.textures[i].format)};
-            next(1u + kPassBuffers + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &views[view_count++];
-        }
-    }
-    for (std::uint32_t i = 0; i < kPassReads; ++i) {
-        if (const vk::Texture* image = image_of(binds.reads[i])) {
-            // As it lies: the general layout, or read-only once the draws sampled it (image_to_sample).
-            views[view_count] = {VK_NULL_HANDLE, image->view, image->layout};
-            next(1u + kPassBuffers + kPassTextures + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo = &views[view_count++];
-        }
-    }
-    // u7 is the renderer's image where the pass names one (as on Direct3D 12, it takes writes[7]'s place).
-    for (std::uint32_t i = 0; i < kPassWrites; ++i) {
-        const vk::Texture* image = image_of(binds.writes[i]);
-        if (image != nullptr && (i + 1u < kPassWrites || binds.write_texture.texture == nullptr)) {
-            views[view_count] = {VK_NULL_HANDLE, image->view, VK_IMAGE_LAYOUT_GENERAL};
-            next(kImageBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &views[view_count++];
-        }
-    }
-    if (binds.write_texture.texture != nullptr) {
-        views[view_count] = {VK_NULL_HANDLE, static_cast<VkImageView>(binds.write_texture.texture), VK_IMAGE_LAYOUT_GENERAL};
-        next(kImageBinding + kPassWrites - 1u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &views[view_count++];
-    }
-    if (binds.counters) {
-        buffers[buffer_count] = {s.counters, 0u, kCountersBytes};
-        next(kCountersBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &buffers[buffer_count++];
-    }
-    if (binds.write_buffer < s.buffers.size() && s.buffers[binds.write_buffer].buffer != VK_NULL_HANDLE) {
-        const State::OwnBuffer& own = s.buffers[binds.write_buffer];
-        buffers[buffer_count] = {own.buffer, own.offset, own.bytes};
-        next(kWriteBufferBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &buffers[buffer_count++];
-    }
-    if (binds.constants.at != 0u) {
-        next(kConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = buffer_at(binds.constants);
-    }
-    if (binds.pass_constants.at != 0u) {
-        next(kPassConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = buffer_at(binds.pass_constants);
-    }
-    for (std::uint32_t i = 0; i < kPassMeshBuffers; ++i) {
-        if (binds.mesh[i].at != 0u) {
-            next(kMeshBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = buffer_at(binds.mesh[i]);
-        }
-    }
-    const std::uint32_t sharc[4] = {binds.sharc_hash_read, binds.sharc_data_read, binds.sharc_hash_write, binds.sharc_data_write};
-    for (unsigned i = 0; i < 4u; ++i) {
-        if (sharc[i] < s.buffers.size() && s.buffers[sharc[i]].buffer != VK_NULL_HANDLE) {
-            const State::OwnBuffer& own = s.buffers[sharc[i]];
-            buffers[buffer_count] = {own.buffer, own.offset, own.bytes};
-            next(kSharcBindings[i], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &buffers[buffer_count++];
-        }
-    }
-    // Every slot the pass leaves empty gets a null descriptor (the device has them: rt_caps.h empty_slots), as Direct3D
-    // 12's null views: it reads zero. Left alone it would hold what an earlier set in the reset pool left there, a buffer
-    // or image freed since among it.
-    static constexpr VkDescriptorBufferInfo kNullBufferInfo{VK_NULL_HANDLE, 0u, VK_WHOLE_SIZE};
-    static constexpr VkDescriptorImageInfo kNullImageInfo{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-    const VkAccelerationStructureKHR no_scene = VK_NULL_HANDLE;
-    VkWriteDescriptorSetAccelerationStructureKHR empty_scene{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
-    empty_scene.accelerationStructureCount = 1u;
-    empty_scene.pAccelerationStructures = &no_scene;
-    static_assert(kMost == 1u + kPassBuffers + kPassTextures + kPassReads + kPassWrites + 4u + kPassMeshBuffers + 4u,
-                  "a write for every binding of the layout but the fixed sampler");
-    const std::uint32_t given = write_count;
-    for (const VkDescriptorSetLayoutBinding& slot : s.slots) {
-        bool written = false;
-        for (std::uint32_t i = 0; i < given && !written; ++i) {
-            written = writes[i].dstBinding == slot.binding;
-        }
-        if (written) {
-            continue;
-        }
-        VkWriteDescriptorSet& empty = next(slot.binding, slot.descriptorType);
-        switch (slot.descriptorType) {
-            case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: empty.pNext = &empty_scene; break;
-            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: empty.pImageInfo = &kNullImageInfo; break;
-            default: empty.pBufferInfo = &kNullBufferInfo; break;
-        }
-    }
-    vkUpdateDescriptorSets(s.device, write_count, writes, 0u, nullptr);
+    // Every slot starts empty: a null descriptor of its type (the device has them: rt_caps.h empty_slots), as Direct3D
+    // 12's null views, which read zero. Left alone a slot would hold what an earlier set in the reset pool left there, a
+    // buffer or image freed since among it. Then each slot the pass binds, at its place (rt_vk_backend.h fill), and the
+    // whole set in one call through the template.
+    std::array<vk_pass::Descriptor, vk_pass::kSlotCount> descriptors;
+    vk_pass::fill(
+        descriptors, binds,
+        [&](std::uint32_t image, VkImageView& view, VkImageLayout& layout) {
+            const vk::Texture* const texture = image_of(image);
+            if (texture == nullptr) {
+                return false;
+            }
+            view = texture->view;
+            layout = texture->layout;
+            return true;
+        },
+        [&](std::uint32_t buffer, VkDescriptorBufferInfo& info) {
+            if (buffer >= s.buffers.size() || s.buffers[buffer].buffer == VK_NULL_HANDLE) {
+                return false;
+            }
+            const State::OwnBuffer& own = s.buffers[buffer];
+            info = {own.buffer, own.offset, own.bytes};
+            return true;
+        },
+        [](const BufferView& view) -> VkDescriptorBufferInfo {
+            const vk::Context::BufferOffset at = vk::Context::get().resolve(view.at);
+            return {at.buffer, at.offset, view.bytes};
+        },
+        VkDescriptorBufferInfo{s.counters, 0u, kCountersBytes});
+    vkUpdateDescriptorSetWithTemplate(s.device, set, s.set_template, descriptors.data());
     // What an earlier pass wrote that this one reads or writes, or read that it writes (the counters' atomics too), and
     // a copy of an image it writes or of the counters it adds to: made available and visible before it (V18). Passes that share nothing overlap; what
     // the draws, copies and builds take from a pass waits in image_to_sample, image_to_copy, buffer_for, build_micromap,
