@@ -5,7 +5,8 @@
 // saw over five by five pixels of the same object (their mean give or take 1.25 of their spread: rt_sun_time.hlsl's
 // rule, so a caster that moves leaves no trail). The near light (the light the blocked rays met, rgb) the same way,
 // by the same taps and frames, each channel held by its own spread. rt_indirect_up.hlsl averages both over three by
-// three pixels.
+// three pixels. A pixel Medium's and Low's checkerboard left out (rt_near.hlsl: a -1) takes the mean of the traced
+// pixels of its surface over those five by five as its own this frame (none: open, and its history as it was).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
@@ -38,9 +39,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     const int2 pixel = int2(id.xy);
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const float4 raw_both = g_raw.Load(int3(pixel, 0));
-    const float raw = raw_both.a;
-    const float3 raw_light = raw_both.rgb;
-    if (guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
+    const bool left_out = raw_both.a < 0.0f;  // the checkerboard's (rt_near.hlsl)
+    float raw = raw_both.a;
+    float3 raw_light = raw_both.rgb;
+    if (left_out && guide.a == 0.0f) {
+        raw = 1.0f;  // no surface: open, as rt_near.hlsl writes it
+    }
+    if (guide.a == 0.0f || ((g_more.z & 2048u) != 0u && !left_out)) {  // raw signals: copied through
         g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
         g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
         return;
@@ -51,8 +56,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         for (int x = -2; x <= 2; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            if (rt_same_surface_now(guide, near)) {
-                const float4 both = g_raw.Load(int3(at, 0));
+            const float4 both = g_raw.Load(int3(at, 0));
+            if (both.a >= 0.0f && rt_same_surface_now(guide, near)) {
                 const float value = both.a;
                 first += value;
                 square += value * value;
@@ -64,11 +69,21 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float mean = first / max(taps, 1.0f);
     const float spread = sqrt(max(square / max(taps, 1.0f) - mean * mean, 0.0f));
-    const float low = min(raw, mean - 1.25f * spread - 0.02f), high = max(raw, mean + 1.25f * spread + 0.02f);
     const float3 light_mean = light_first / max(taps, 1.0f);
+    const bool lone = left_out && taps == 0.0f;  // no traced pixel of its surface about it: its history alone, unheld
+    if (left_out) {
+        raw = taps > 0.0f ? mean : 1.0f;
+        raw_light = light_mean;
+        if ((g_more.z & 2048u) != 0u) {  // raw signals: the fill alone, copied through
+            g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
+            g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
+            return;
+        }
+    }
+    const float low = lone ? 0.0f : min(raw, mean - 1.25f * spread - 0.02f), high = lone ? 1.0f : max(raw, mean + 1.25f * spread + 0.02f);
     const float3 light_spread = sqrt(max(light_square / max(taps, 1.0f) - light_mean * light_mean, 0.0f));
-    const float3 light_low = min(raw_light, max(light_mean - 1.25f * light_spread, 0.0f));
-    const float3 light_high = max(raw_light, light_mean + 1.25f * light_spread);
+    const float3 light_low = lone ? float3(0.0f, 0.0f, 0.0f) : min(raw_light, max(light_mean - 1.25f * light_spread, 0.0f));
+    const float3 light_high = lone ? float3(65504.0f, 65504.0f, 65504.0f) : max(raw_light, light_mean + 1.25f * light_spread);
     float sum = 0.0f, frames = 0.0f, weight = 0.0f;
     float3 light_sum = float3(0.0f, 0.0f, 0.0f);
     if (rt_history() && g_pass.w != 0u) {

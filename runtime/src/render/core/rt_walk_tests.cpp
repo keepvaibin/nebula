@@ -1469,20 +1469,30 @@ bool the_clear_layer_is_checkered_below_high() {
     return ok;
 }
 
-// The cache's update paths a frame (rt_sharc_stride): 1440p's count at 4K, the stride 4 up to twice 1440p's pixels.
+// The cache's update paths a frame (rt_sharc_stride) by the presets: Ultra one pixel in 16, High and Medium one in 36,
+// Low one in 64; High's 4K 1440p's 230,400 paths as before. And the near rays' checkerboard below High.
 bool the_cache_traces_1440ps_paths_at_4k() {
     bool ok = true;
-    const auto paths = [](std::uint64_t width, std::uint64_t height) {
-        const std::uint64_t stride = rt_sharc_stride(width * height);
+    const auto paths = [](std::uint64_t width, std::uint64_t height, std::uint32_t parts) {
+        const std::uint64_t stride = rt_sharc_stride(parts);
         return ((width + stride - 1u) / stride) * ((height + stride - 1u) / stride);
     };
-    ok &= expect(rt_sharc_stride(2560u * 1440u) == 4u && rt_sharc_stride(3440u * 1440u) == 4u && rt_sharc_stride(1920u * 1080u) == 4u,
-                 "1080p, 1440p and an ultrawide 1440p keep the stride of 4");
-    ok &= expect(rt_sharc_stride(3840u * 2160u) == 6u && rt_sharc_stride(3840u * 2130u) == 6u && rt_sharc_stride(kRtSharcWideFrom) == 6u &&
-                     rt_sharc_stride(kRtSharcWideFrom - 1u) == 4u,
-                 "4K (and a 4K window short of its title bar) takes the stride of 6, from twice 1440p's pixels");
-    ok &= expect(paths(3840u, 2160u) == paths(2560u, 1440u) && paths(2560u, 1440u) == 230400u,
-                 "4K traces 1440p's 230,400 cache paths a frame");
+    ok &= expect(rt_sharc_stride(kRtPartsUltra) == 4u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 6u &&
+                     rt_sharc_stride(kRtPartsLow) == 8u,
+                 "Ultra 1 in 16, High and Medium 1 in 36, Low 1 in 64");
+    ok &= expect(rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 8u, "no traced bounce: the cache at Low's rate");
+    unsigned levels[kRtPartCount] = {3u, 3u, 4u, 3u, 3u, 3u};
+    ok &= expect(rt_sharc_stride(rt_parts_of_levels(levels)) == 4u, "the bounce's own Ultra sets Ultra's rate");
+    ok &= expect(paths(3840u, 2160u, kRtPartsHigh) == 230400u, "High's 4K traces 1440p's 230,400 cache paths a frame, as before");
+    ok &= expect(paths(3840u, 2160u, kRtPartsUltra) == 960u * 540u && paths(3840u, 2160u, kRtPartsLow) == 480u * 270u,
+                 "Ultra's 4K a path in 16 pixels, Low's in 64");
+    // The near rays: half the pixels a frame at Medium and Low, alternating; every pixel at High and Ultra.
+    ok &= expect(rt_near_checker_phase(kRtPartsMedium, 6u) == 1u && rt_near_checker_phase(kRtPartsMedium, 7u) == 2u &&
+                     rt_near_checker_phase(kRtPartsLow, 7u) == 2u,
+                 "Medium and Low trace the near field's checkerboard, its phase by the frame's parity");
+    ok &= expect(rt_near_checker_phase(kRtPartsHigh, 7u) == 0u && rt_near_checker_phase(kRtPartsUltra, 6u) == 0u &&
+                     rt_near_checker_phase(rt_parts_without(kRtPartsHigh, 2u), 6u) == 0u,
+                 "High and Ultra (and no traced bounce) trace every pixel");
     return ok;
 }
 

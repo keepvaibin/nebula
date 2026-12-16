@@ -38,6 +38,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
+    if ((g_more.z & 2048u) != 0u) {
+        // Raw signals for an outside denoiser: the centre alone, written before the taps' set-up (the pass then costs a
+        // copy, not 24 skipped taps a pixel).
+        g_out[id.xy] = rt_finite(g_pass.z != 0u ? float4(centre.r, centre.b, centre.a, 1.0f) : float4(centre.r, frames, centre.b, centre.a));
+        return;
+    }
     static const float kTap[3] = {6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
     const int step_ = int(g_pass.y);
     const float3 normal = rt_unpack_normal(guide.a);
@@ -59,7 +65,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float weight = kTap[0] * kTap[0];
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            if ((x == 0 && y == 0) || (g_more.z & 2048u) != 0u) {  // raw signals: the centre tap alone
+            if (x == 0 && y == 0) {
                 continue;
             }
             const int2 at = pixel + int2(x, y) * step_;

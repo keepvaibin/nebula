@@ -4700,10 +4700,18 @@ void RendererD3D12::wait_for_fence_value(std::uint64_t fence_value) {
     }
 }
 
+namespace {
+
+// The temporal upscaler that runs here for the configured one (render_config.h temporal_upscaler_run): DLSS or XeSS that
+// cannot run on this device with what is installed gives way to FSR 3.1 at the same render scale; 0 none.
+unsigned temporal_upscaler_here(unsigned upscaler) {
+    return temporal_upscaler_run(upscaler, fsr3_available(), streamline::dlss_supported(), xess_library::available());
+}
+
+}  // namespace
+
 bool RendererD3D12::temporal_mode() const {
-    const unsigned upscaler = get_render_config().upscaler;
-    return (upscaler == 2u && fsr3_available()) || (upscaler == 3u && streamline::dlss_supported()) ||
-           (upscaler == 4u && xess_library::available());
+    return temporal_upscaler_here(get_render_config().upscaler) != 0u;
 }
 
 void RendererD3D12::trim_idle_effect_targets() {
@@ -5089,6 +5097,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
+        note_temporal_upscaler_running(0u);
         return;
     }
     const unsigned rw = render_map.width;
@@ -5096,7 +5105,8 @@ void RendererD3D12::prepare_temporal_upscaler() {
     const unsigned ow = output_map.width;
     const unsigned oh = output_map.height;
     const RenderConfig cfg = get_render_config();
-    const unsigned kind = cfg.upscaler;
+    // What runs: the chosen one, or FSR 3.1 at the same render size where the chosen DLSS or XeSS cannot run here.
+    const unsigned kind = temporal_upscaler_here(cfg.upscaler);
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
@@ -5123,6 +5133,13 @@ void RendererD3D12::prepare_temporal_upscaler() {
     }
     retire_upscaler();
     drop_pending_upscaler();
+    if (kind != cfg.upscaler) {
+        std::cout << "[upscaler] " << temporal_upscaler_name(cfg.upscaler)
+                  << " was chosen and cannot run here (its files are not installed, or not for this graphics card): "
+                  << temporal_upscaler_name(kind) << " runs instead at the same render size, " << rw << "x" << rh << " -> " << ow
+                  << "x" << oh << "\n";
+    }
+    note_temporal_upscaler_running(kind);
     temporal_kind_ = kind;
     temporal_quality_ = quality;
     temporal_rr_ = rr;

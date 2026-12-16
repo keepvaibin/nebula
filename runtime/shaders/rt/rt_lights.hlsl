@@ -43,8 +43,8 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights_spec : register(u2);
 // The candidates a reservoir carries at most, at 60 frames a second (times rt_history_scale).
 static const float kMostLightM = 20.0f;
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+// One pixel's lamps (main).
+void lights_at(uint3 id) {
     uint width, height;
     g_lights.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
@@ -335,4 +335,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     g_lights[id.xy] = rt_finite(float4(added.r, 0.0f, added.g, added.b));
+}
+
+// Low's checkerboard (R-2, lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the board's
+// two colours (one traced, one that carries its reservoir from the frame before), on a grid half the width (the walk's
+// dispatch), so every wave traces whole; a thread a pixel left half of each wave's lanes waiting on the others' rays.
+// Every other level, and the second layer, a thread a pixel. (One call of lights_at either way: the pass's code once.)
+[numthreads(8, 8, 1)]
+void main(uint3 thread : SV_DispatchThreadID) {
+    const bool pairs = rt_part(kPartLights) == 1u && !rt_second_layer();
+    [loop] for (uint k = 0u; k < (pairs ? 2u : 1u); ++k) {
+        lights_at(pairs ? uint3(thread.x * 2u + k, thread.y, thread.z) : thread);
+    }
 }
