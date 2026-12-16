@@ -17,9 +17,17 @@ class VisualAudit(unittest.TestCase):
 
     def test_every_gate_has_a_run(self):
         names = [n for n, _ in w7_visual_audit.runs()]
-        self.assertEqual(sum(n.startswith("scene-") for n in names), 16)
+        traced = [n for n in names if n.startswith("scene-") and not n.endswith("-original")]
+        self.assertEqual(len(traced), 16)
+        for n in traced:
+            self.assertIn(f"{n}-original", names)
+        tests = dict(w7_visual_audit.runs())
         for shape in ("4x3", "3x2", "16x10", "16x9", "21x9", "32x9"):
             self.assertIn(f"file-select-{shape}", names)
+            steps = tests[f"file-select-{shape}"]["steps"]
+            press = min(s["at"] for s in steps if s.get("key") == "enter")
+            files = next(s["at"] for s in steps if s.get("picture") == "files")
+            self.assertLess(press, files, "the file select's pictures are taken after the press past its title page")
         for n in ("mario-traced", "mario-original", "seq-twinkle", "seq-fall", "seq-first-person-egg-21x9", "seq-first-person-egg-32x9"):
             self.assertIn(n, names)
 
