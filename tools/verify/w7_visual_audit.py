@@ -12,6 +12,7 @@ tools/verify/v2_judges that can be made from them, and crops for a person to loo
 `capture` takes no lock: run it under orchestrator.py run-with-lock --resources gpu. The runs (RUNS):
     scene-NN-*      the 16 scenes of scenes.py, ray traced (DLSS Quality, Ray Reconstruction), their still, moving, cut and
                     held pictures (gates 3-11 and 15)
+    scene-NN-*-original  the same held world in the Original look, for the checks that compare with the game's drawing
     title, settings the title screen, and Nebula's own pages over it (gate 1, the disc's fonts; gate 16)
     file-select-*   the file select in six shapes of window, ray traced (gates 15 and 16)
     mario-*         Mario near, from four sides, ray traced and in the Original look (gate 15)
@@ -73,11 +74,12 @@ def _test(name, about, stage, window, settings, steps, player=None, save=None, d
 
 
 def mario_views(look: str, settings) -> dict:
-    """Mario on the shore from four sides, 260 units off and a little above, looking at his chest."""
-    at = (MARIO_AT[0], MARIO_AT[1] + 90.0, MARIO_AT[2])
+    """Mario on the shore from four sides, 260 units off and a little above, looking at his chest. He lands below the
+    place he is put at (the sand there is near y -810, read from where his cap showed when aimed at y -610)."""
+    at = (MARIO_AT[0], MARIO_AT[1] - 30.0, MARIO_AT[2])
     steps = []
     for i, (dx, dz) in enumerate(((1, 0), (0, 1), (-1, 0), (0, -1))):
-        eye = (at[0] + 260.0 * dx, at[1] + 60.0, at[2] + 260.0 * dz)
+        eye = (at[0] + 260.0 * dx, at[1] + 40.0, at[2] + 260.0 * dz)
         frame = 300 + 60 * i
         steps += [{"at": frame, "camera": {"eye": list(eye), "at": list(at), "up": [0.0, 1.0, 0.0], "fov_y": 30.0}},
                   {"at": frame + 40, "picture": f"side{i}"}]
@@ -94,6 +96,13 @@ def runs() -> list:
         test = scenes.scene_test(scene, scenes.TRACED, TRACED, WIDE)
         test["name"] = f"scene-{scene.number:02}-{scene.key}"
         out.append((test["name"], test))
+    # The same held world in the Original look: what the checks that compare with the game's own drawing need.
+    for scene in scenes.SCENES:
+        steps = scenes._camera_steps(scene.camera) + [{"at": scenes.HOLD, "freeze": True}, {"at": scenes.HELD, "picture": "held"},
+                                                      {"at": scenes.END, "end": True}]
+        name = f"scene-{scene.number:02}-{scene.key}-original"
+        out.append((name, _test(name, f"{scene.title}, the held world in the Original look", {"name": scene.stage, "scenario": scene.scenario},
+                                WIDE, ORIGINAL, steps, player=dict(scene.player) if scene.player else None)))
     # The title, then Nebula's own pages over it: the disc's fonts in every text (gate 1), the pages at 16:9 and 4:3.
     for shape in ("16x9", "4x3"):
         steps = [{"at": 300, "picture": "title"}, {"at": 420, "picture": "title2"}]
@@ -191,7 +200,9 @@ def judge(out: pathlib.Path) -> int:
         name = f"scene-{scene.number:02}-{scene.key}"
         folder = shots / name
         log = (folder / "run.log").read_text(encoding="utf-8", errors="replace") if (folder / "run.log").is_file() else ""
-        s = scenes.Shots(lambda n, f=folder: (f / f"{n}.png") if (f / f"{n}.png").is_file() else None, log)
+        original = shots / f"{name}-original" / "held.png"
+        s = scenes.Shots(lambda n, f=folder: (f / f"{n}.png") if (f / f"{n}.png").is_file() else None, log,
+                         original=original if original.is_file() else None)
         for f in scenes.judge_scene(scene, scenes.TRACED, s):
             rows.append(_finding_row(GATE_OF_SCENE.get(scene.key, "?"), name, f))
     for sequence in scenes.SEQUENCES:
