@@ -964,16 +964,11 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
         s.centre = centre;
         s.corners = kNoWaterHandle;
         s.slots = 0u;
-        s.used.clear();
         if (slots != nullptr && !slots->corners.empty()) {
             s.corners = device.make_filled_buffer(
                 std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(slots->corners.data()), slots->corners.size() * sizeof(std::uint32_t)),
                 "Nebula Water Ring Slots");
             s.slots = static_cast<std::uint32_t>(slots->corners.size() / 3u);
-            s.used.assign((s.slots + 63u) / 64u, 0u);
-            for (std::uint32_t slot = 0; slot < s.slots; ++slot) {
-                s.used[slot / 64u] |= std::uint64_t{slots->corners[std::size_t{slot} * 3u] != kBlasNoVertex} << (slot % 64u);
-            }
         }
         // A surface's triangles, for its structure (refitted straight from its displaced vertices: traced()).
         if (surface_indices != nullptr && !surface_indices->empty()) {
@@ -1094,7 +1089,6 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
             t.vertices = s.blas[plan.buffer];
             t.stride = 12u;
             t.vertex_count = s.slots * 3u;
-            t.used = &s.used;
             for (const TlasInstanceSnap& snap : plan.instances) {
                 if (snap.body == u.body && snap.ring == u.ring) {
                     t.translation = snap.world_translation;

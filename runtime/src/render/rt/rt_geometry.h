@@ -84,12 +84,8 @@ public:
     // `rebuild`: its triangles are not last frame's moved (a mesh made anew each frame): built, never refitted.
     void move(std::uint64_t key, const TriangleInput& input, bool rebuild = false);
     // A moving mesh whose triangles stay the same ones (a traced water ring's, water_gpu_pass.h): as move(), but only ever
-    // refitted after its first build, never rebuilt by the cycle. `anew`: a triangle that was a point at its last build is
-    // one now; it is built again in this frame, outside the cycle's count (a refit may leave such a triangle out: Mesa's
-    // Vulkan driver for Intel Arc does, and the sea had holes where its rings had grown).
-    void move_refitted(std::uint64_t key, const TriangleInput& input, bool anew = false);
-    // Whether the mesh's structure was built, not refitted, in this frame.
-    [[nodiscard]] bool built_now(std::uint64_t key) const noexcept;
+    // refitted after its first build, never rebuilt by the cycle.
+    void move_refitted(std::uint64_t key, const TriangleInput& input);
     // A mesh whose triangles are others each frame (the particles', rt_pose_pass.h ParticleQuads): as move(), but built
     // anew every frame, outside the moving meshes' cycle and its count a frame. A refit keeps the tree of the triangles it
     // was built from: over particles that come and go, their numbers shifting, its boxes soon span the whole effect.
@@ -158,8 +154,6 @@ private:
         bool moved = false;                    // Moving: named this frame, to refit
         bool refit_only = false;               // Moving: never rebuilt after its first build (move_refitted)
         bool remade = false;                   // Moving: built anew every frame (move_remade)
-        bool anew = false;                     // Moving: built anew in this frame (move_refitted)
-        std::uint64_t built_frame = ~0ull;     // the frame of its last build
         bool queued = false;
         mutable std::uint64_t used_frame = 0u;  // Static: the last frame it was built or named in (the ceiling's order)
         MicromapInput omm{};                    // Static: a micromap's input, waiting or under its structure

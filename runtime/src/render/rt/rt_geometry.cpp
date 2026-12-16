@@ -329,25 +329,18 @@ void Geometry::move(std::uint64_t key, const TriangleInput& input, bool rebuild)
     entry.moved = true;
     entry.refit_only = false;  // move_refitted sets it again
     entry.remade = false;      // move_remade sets it again
-    entry.anew = false;        // move_refitted sets it again
     entry.named_frame = frame_index_;
     if (rebuild) {
         entry.refits = kRefitsToRebuild;
     }
 }
 
-void Geometry::move_refitted(std::uint64_t key, const TriangleInput& input, bool anew) {
+void Geometry::move_refitted(std::uint64_t key, const TriangleInput& input) {
     move(key, input);
     const auto found = entries_.find(key);
     if (found != entries_.end() && found->second.kind == BuildKind::Moving) {
         found->second.refit_only = true;
-        found->second.anew = anew;
     }
-}
-
-bool Geometry::built_now(std::uint64_t key) const noexcept {
-    const auto found = entries_.find(key);
-    return found != entries_.end() && found->second.structure && found->second.built_frame == frame_index_;
 }
 
 void Geometry::move_remade(std::uint64_t key, const TriangleInput& input) {
@@ -442,7 +435,6 @@ bool Geometry::build(Entry& entry, bool refit) {
     backend_.build(entry.input, entry.kind, entry.structure, scratch, refit);
     built_since_barrier_ = true;
     if (!refit) {
-        entry.built_frame = frame_index_;
         entry.sizes = sizes;
     }
     entry.state = State::Built;
@@ -664,9 +656,8 @@ void Geometry::refit() {
             ++stats_.moving_waiting;
             continue;
         }
-        const bool remade = entry.remade || entry.anew;
-        bool refit = !first && !remade && (entry.refit_only || entry.refits + 1u < kRefitsToRebuild);
-        const bool held_back = !first && !refit && !remade && rebuilt >= kMostRebuildsPerFrame;
+        bool refit = !first && !entry.remade && (entry.refit_only || entry.refits + 1u < kRefitsToRebuild);
+        const bool held_back = !first && !refit && !entry.remade && rebuilt >= kMostRebuildsPerFrame;
         if (held_back) {
             refit = true;  // due, past the frame's rebuilds: refitted now, rebuilt in a coming frame
         }
@@ -677,7 +668,7 @@ void Geometry::refit() {
                 stats_.refit_triangles += entry.input.triangles();
                 continue;  // its refits stay where they were: still due
             }
-            rebuilt += !first && !refit && !remade ? 1u : 0u;
+            rebuilt += !first && !refit && !entry.remade ? 1u : 0u;
             if (first) {
                 first_built = true;
                 budget_used_ += entry.input.triangles();

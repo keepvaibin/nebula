@@ -634,7 +634,6 @@ void RtWalk::stop() noexcept {
     scene_.clear();
     micromaps_.clear();
     water_scene_.clear(water_device_);
-    ring_built_slots_.clear();
     water_device_.release_all();
     water_programs_ = false;
     water_changes_ = 0u;
@@ -1262,7 +1261,6 @@ void RtWalk::refit_water(RtFrameReport& report) {
     // forgotten by the geometry after kFramesToForget frames.
     water_rings_.clear();
     std::vector<std::uint32_t> read_back;
-    std::vector<std::pair<std::uint64_t, const std::vector<std::uint64_t>*>> slots;  // a ring's key and the slots it uses
     for (const water::WaterGpuPass::TracedRing& t : water_scene_.pass().traced()) {
         const std::optional<water::FluidBodyKind> kind = water_scene_.body_kind(t.body);
         const std::uint32_t vertices = water_device_.buffer_of(t.vertices);
@@ -1298,25 +1296,11 @@ void RtWalk::refit_water(RtFrameReport& report) {
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
-        bool anew = false;
-        if (t.used != nullptr) {
-            const std::vector<std::uint64_t>& built = ring_built_slots_[ring.key];
-            anew = built.size() != t.used->size();
-            for (std::size_t w = 0; w < t.used->size() && !anew; ++w) {
-                anew = ((*t.used)[w] & ~built[w]) != 0u;
-            }
-            slots.emplace_back(ring.key, t.used);
-        }
-        geometry_.move_refitted(ring.key, input, anew);
+        geometry_.move_refitted(ring.key, input);
         water_rings_.push_back(ring);
     }
     if (!water_rings_.empty()) {
         geometry_.refit();
-        for (const auto& [key, used] : slots) {
-            if (geometry_.built_now(key)) {
-                ring_built_slots_[key] = *used;
-            }
-        }
         // Back in the use the async work writes them in (the frame after next, this buffer's parity again).
         for (const std::uint32_t buffer : read_back) {
             backend_.buffer_for(buffer, false);
@@ -1520,7 +1504,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const std::uint64_t change = rt::rt_fluid_stage(stage);
         if (water_scene_.loaded()) {
             water_scene_.clear(water_device_);
-            ring_built_slots_.clear();
         }
         if (std::vector<std::byte> pak; rt::rt_fluid_pak_ready(change, pak)) {
             water_changes_ = change;

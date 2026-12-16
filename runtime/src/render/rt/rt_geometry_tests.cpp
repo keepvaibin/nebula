@@ -850,26 +850,6 @@ bool particle_quads_hold_every_particle() {
     }
     ok &= expect(log.builds == builds + 1u && log.refits == refits + 59u && log.faults == 0u,
                  "a mesh of the same triangles is built once and refitted every frame after");
-    // Where a triangle that was a point at the last build is one now, the mesh is built again in that frame, however many
-    // such meshes there are, and refitted again after it.
-    const std::uint32_t grown = Geometry::kMostRebuildsPerFrame + 2u;
-    const auto rings = [&](bool anew) {
-        ++run.frame;
-        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
-        for (std::uint32_t k = 0; k < grown; ++k) {
-            run.geometry.move_refitted(80u + k, quads.input(0x100000u + k * 0x1000u, 0x900000u), anew);
-        }
-        run.geometry.refit();
-    };
-    rings(false);
-    const std::uint32_t first = log.builds;
-    rings(false);
-    ok &= expect(log.builds == first && !run.geometry.built_now(80u), "no triangle new to the structure: refitted");
-    rings(true);
-    ok &= expect(log.builds == first + grown && run.geometry.built_now(80u) && run.geometry.built_now(80u + grown - 1u),
-                 "a triangle new to each structure: every one built in that frame");
-    rings(false);
-    ok &= expect(log.builds == first + grown && !run.geometry.built_now(80u) && log.faults == 0u, "and refitted from the next");
     return ok;
 }
 

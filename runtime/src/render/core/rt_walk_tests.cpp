@@ -1235,8 +1235,8 @@ bool the_water_rings_are_traced_under_their_draw() {
         ok &= expect(same, "and its body's surface where the eye saw it");
         anchor[0] = anchor[2] = 0.0f;
     }
-    // A ring's structure is built again in the frame a slot of it comes into use, refitted in every other: the eye goes
-    // a little way over the bowl, so the rings step to their next places and their triangles come and go.
+    // A ring's structure is built once and only refitted from there, though the eye goes over the bowl and the rings step
+    // to their next places: none of its slots was a point at the build (water_compute.h blas_slot_corners).
     {
         (void)water_frame(true);
         (void)water_frame(true);
@@ -1246,10 +1246,8 @@ bool the_water_rings_are_traced_under_their_draw() {
         ok &= expect(rt::fake::log().builds == still, "the eye still: no ring is built again");
         eye.x = 140.0f;
         (void)water_frame(true);
-        const std::uint32_t there = rt::fake::log().builds;
-        ok &= expect(there > still, "the eye moved: the rings with a triangle new to them are built again at once");
         (void)water_frame(true);
-        ok &= expect(rt::fake::log().builds == there && rt::fake::log().faults == 0u, "and refitted from there");
+        ok &= expect(rt::fake::log().builds == still && rt::fake::log().faults == 0u, "the eye moved: nor there");
         eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);

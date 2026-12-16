@@ -1400,9 +1400,6 @@ private:
         float translation[3]{};
     };
     std::vector<WaterRing> water_rings_;
-    // By a ring's key, its slots that held a triangle when its structure was last built (water_gpu_pass.h
-    // TracedRing::used): a slot that has come into use since asks for a build, not a refit.
-    std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> ring_built_slots_;
     // The water draws' items by water-body value (find_water_items): which values have rings this frame, the first
     // draw's item of each, and which values' draws no ray meets (their rings stand in for them).
     struct WaterItems {

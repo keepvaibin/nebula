@@ -549,9 +549,6 @@ public:
         WaterHandle indices = kNoWaterHandle;
         std::uint32_t index_count = 0u;
         Vec3 translation{};
-        // A ring's slots that hold a triangle, a bit a slot (the others are points: gather_blas); null for a surface. The
-        // pass's own, until its next record.
-        const std::vector<std::uint64_t>* used = nullptr;
     };
     [[nodiscard]] const std::vector<TracedRing>& traced() const noexcept { return traced_; }
     [[nodiscard]] const WaterGpuStats& stats() const noexcept { return stats_; }
@@ -571,7 +568,6 @@ private:
         std::uint32_t vertex_count = 0u;
         WaterHandle corners = kNoWaterHandle;
         std::uint32_t slots = 0u;
-        std::vector<std::uint64_t> used;  // TracedRing::used
         std::array<WaterHandle, 2> displaced{kNoWaterHandle, kNoWaterHandle};
         std::array<WaterHandle, 2> blas{kNoWaterHandle, kNoWaterHandle};
         WaterHandle indices = kNoWaterHandle;  // a surface's triangles (its structure's index list)
