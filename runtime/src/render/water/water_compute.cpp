@@ -239,6 +239,24 @@ Vec2 blas_slot_rest(const RingBlasLayout& layout, std::uint32_t slot) noexcept {
     return {(static_cast<float>(at % kBlasCellsAcross) - half + 0.5f) * q, (static_cast<float>(at / kBlasCellsAcross) - half + 0.5f) * q};
 }
 
+std::array<Vec3, 3> blas_slot_corners(const RingBlasLayout& layout, std::uint32_t slot, const std::array<Vec3, 3>* placed, Vec3 side,
+                                      Vec3 front) noexcept {
+    const std::uint32_t level = slot / (kBlasSlotsPerCell * kBlasCellsAcross * kBlasCellsAcross);
+    const float speck = ring_quad(layout.ring) * static_cast<float>(1u << level) * kBlasSpeck;
+    Vec3 at;
+    if (placed != nullptr) {
+        const std::array<Vec3, 3>& p = *placed;
+        if (length(cross(p[1] - p[0], p[2] - p[0])) >= speck * speck) {
+            return p;
+        }
+        at = p[0];
+    } else {
+        const Vec2 rest = blas_slot_rest(layout, slot);
+        at = side * rest.x + front * rest.y;
+    }
+    return {at, at + side * speck, at + front * speck};
+}
+
 TlasInstanceSnap ring_instance(const FluidBodyDesc& body, std::uint32_t body_index, std::uint32_t ring, Vec2 eye) noexcept {
     TlasInstanceSnap s;
     s.body = body_index;

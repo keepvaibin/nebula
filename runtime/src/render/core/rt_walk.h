@@ -1415,7 +1415,7 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
     std::array<bool, 256> ring_bodies_placed_{};
     bool rings_placed_ = false;
-    void place_water(const WaterItems& items, const float (&eye_from_world)[3][4], RtFrameReport& report);
+    void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);
     // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance
     // the first is and how many there are, two words a ring, then their bodies' rows in the eye's space. A row's byte in
     // it is the table's own; the upload adds where the table lies. Empty with no ring.

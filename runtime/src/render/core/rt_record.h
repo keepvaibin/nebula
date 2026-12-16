@@ -208,7 +208,8 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
         const long kind = std::lround((ior - 1.0f) * 100.0f);
         look.index = kind >= 1 && kind <= 7 ? static_cast<std::uint32_t>(kind) << 12u : 0u;
     }
-    // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's).
+    // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's; a wall's,
+    // rt_look_body_water).
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;
     look.index |= klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) == 0u ? kRtLookShowsItself : 0u;
@@ -256,6 +257,12 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
         look.glow[c] = number(kRtmtGlowAt + 4u * c);
     }
     look.glow_source = record[kRtmtGlowSourceAt];
+}
+
+// Whether a material is a water body's surface, whose place the stage's traced water takes (rt_walk.h
+// kRtWaterBodyModel): a water, and not a wall of its model (rt_water.tsv wave_scale 0: Beach Bowl's cup).
+[[nodiscard]] inline bool rt_look_body_water(const RtLook& look) noexcept {
+    return (look.look & 255u) == kRtmtWater && (look.index >> 20u & 255u) != 0u;
 }
 
 // A row's colour from its value words in the program head's encoding (rt_measure.rs program head words 5-18; the

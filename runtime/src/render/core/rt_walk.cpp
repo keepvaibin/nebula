@@ -1336,7 +1336,9 @@ RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     return items;
 }
 
-void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[3][4], RtFrameReport& report) {
+void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report) {
+    // The water's bodies lie in the stage's world; in.eye_from_world sees the tracer's, which stands off it by
+    // in.wave_origin once the eye is far from the stage's origin (rt_glue.cpp kRtSharcAnchorStep).
     rings_placed_ = false;
     ring_bodies_placed_.fill(false);
     water_table_.clear();
@@ -1351,7 +1353,8 @@ void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[
             ++report.waiting;  // its first build still to come
             continue;
         }
-        scene_.place_in_view_at(ring.translation, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
+        const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
+        scene_.place_in_view_at(place, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
         bodies.push_back(ring.body);
         ++report.water_placed;
         rings_placed_ = true;
@@ -1377,10 +1380,11 @@ void RtWalk::place_water(const WaterItems& items, const float (&eye_from_world)[
         water_table_[2u + 2u * n] = static_cast<std::uint32_t>(water_table_.size() * 4u);
         water_table_[3u + 2u * n] = static_cast<std::uint32_t>(rows.size());
         for (const rt::RtWaterRow& row : rows) {
-            const float place[3] = {row.place.x, row.place.y, row.place.z}, normal[3] = {row.normal.x, row.normal.y, row.normal.z};
+            const float place[3] = {row.place.x - in.wave_origin[0], row.place.y - in.wave_origin[1], row.place.z - in.wave_origin[2]};
+            const float normal[3] = {row.normal.x, row.normal.y, row.normal.z};
             float words[8]{};
             for (unsigned r = 0; r < 3u; ++r) {
-                const float* const m = eye_from_world[r];
+                const float* const m = in.eye_from_world[r];
                 words[r] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
                 words[4u + r] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
             }
@@ -1581,7 +1585,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     // The water's displaced rings (refit_water) under their bodies' water items.
-    place_water(water_items, in.eye_from_world, report);
+    place_water(water_items, in, report);
     // The particles' quads (pose_particles), in the tracer's world as a posed skin's vertices are: placed by the camera's
     // view, under their own mask bit (met by no ray that does not ask for them), a card a ray can pass.
     if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {

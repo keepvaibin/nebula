@@ -1483,9 +1483,57 @@ void test_ring_blas_slots() {
                (va == kBlasNoVertex || (a[2].vertices[va].local.x == b[2].vertices[vb].local.x && a[2].vertices[va].local.y == b[2].vertices[vb].local.y));
     }
     check(same, "O8: an open ring's slot corners are the same ring-local points at every snap");
-    // A degenerate slot rests at its cell's centre, inside the cell.
+    // An unused slot rests at its cell's centre, inside the cell.
     const Vec2 rest = blas_slot_rest(l2, (33u * kBlasCellsAcross + 40u) * kBlasSlotsPerCell + 7u);
-    check(rest.x == (40.0f - 32.0f + 0.5f) * ring_quad(2) && rest.y == (33.0f - 32.0f + 0.5f) * ring_quad(2), "O8: a degenerate slot rests at its cell's centre");
+    check(rest.x == (40.0f - 32.0f + 0.5f) * ring_quad(2) && rest.y == (33.0f - 32.0f + 0.5f) * ring_quad(2), "O8: an unused slot rests at its cell's centre");
+    // No slot is ever a point, wherever the eye stands: the morph folds the triangles of a ring's outer quads up, and a
+    // refit may never open again one that was folded when its structure was built (blas_slot_corners).
+    {
+        const Boundary bowl = beach_bowl();
+        std::uint32_t folded = 0;
+        std::uint32_t opened = 0;   // folded for one eye, open for another: what a structure must be able to follow
+        std::uint32_t points = 0;
+        std::uint32_t moved = 0;    // an open triangle not written as it is
+        float widest = 0.0f;        // the widest speck, in quads of its cell
+        for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+            const RingBlasLayout layout = ring_blas_layout(bowl, r);
+            const float quad = ring_quad(r);
+            std::vector<bool> was;
+            for (const float step : {0.02f, 1.98f}) {   // the two ends of one snap: the same mesh, another morph
+                const Vec2 eye{step * quad, step * quad};
+                const auto rings = build_clipmap(bowl, eye);
+                const RingBlasSlots slots = ring_blas_slots(rings[r], layout);
+                std::vector<bool> now(layout.triangles());
+                for (std::uint32_t slot = 0; slot < layout.triangles(); ++slot) {
+                    std::array<Vec3, 3> placed{};
+                    const bool used = slots.corners[std::size_t{slot} * 3u] != kBlasNoVertex;
+                    for (std::uint32_t k = 0; used && k < 3u; ++k) {
+                        const ClipVertex& v = rings[r].vertices[slots.corners[std::size_t{slot} * 3u + k]];
+                        const Vec2 p = morphed_position(rings[r], v, morph_factor(rings[r], v, eye));
+                        placed[k] = {p.x - rings[r].centre.x, 0.0f, p.y - rings[r].centre.y};
+                    }
+                    const std::array<Vec3, 3> out = blas_slot_corners(layout, slot, used ? &placed : nullptr, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
+                    const bool is_open = used && length(cross(placed[1] - placed[0], placed[2] - placed[0])) > 1.0e-6f * quad * quad;
+                    const float cell = quad * static_cast<float>(1u << (slot / (kBlasSlotsPerCell * kBlasCellsAcross * kBlasCellsAcross)));
+                    now[slot] = is_open;
+                    folded += used && !is_open ? 1u : 0u;
+                    opened += is_open && !was.empty() && !was[slot] ? 1u : 0u;
+                    points += length(cross(out[1] - out[0], out[2] - out[0])) > 0.0f ? 0u : 1u;
+                    if (is_open) {
+                        moved += length(out[0] - placed[0]) + length(out[1] - placed[1]) + length(out[2] - placed[2]) != 0.0f ? 1u : 0u;
+                    } else {
+                        widest = std::max({widest, length(out[1] - out[0]) / cell, length(out[2] - out[0]) / cell});
+                    }
+                }
+                was = std::move(now);
+            }
+        }
+        std::printf("  ring BLAS: %u folded triangles over the rings, %u open for another eye of the same snap\n", folded, opened);
+        check(folded > 0u && opened > 0u, "O8: the morph folds triangles up and opens them");
+        check(points == 0u, "O8: no slot is ever a point");
+        check(moved == 0u, "O8: an open triangle's corners are its own");
+        check(widest < 2.0f * kBlasSpeck, "O8: a closed slot is a speck");
+    }
     // The planted fault: a cell with one slot too few overflows on Beach Bowl's rim.
     {
         const Boundary bowl = beach_bowl();

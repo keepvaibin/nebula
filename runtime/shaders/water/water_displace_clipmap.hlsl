@@ -235,8 +235,11 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
 // gather_blas: the ring BLAS's slot corners (O8; water_compute.h ring_blas_slots, kBlasSlotsPerCell), one thread a slot.
 // The ring BLAS is a non-indexed triangle list of a fixed slot count, built once at stage load and only ever refitted:
 // each slot takes its three displaced vertices, made relative to the ring's TLAS instance (the body's origin plus the
-// snap: water_compute.cpp ring_instance), or, unused, a degenerate triangle at its cell's centre on the rest plane.
-// Bindings: b1 the gather's constants; t5 the slot map (3 vertex indices a slot, kBlasNoVertex: degenerate); t6 the
+// snap: water_compute.cpp ring_instance). No slot is ever a point: an unused one, at its cell's centre on the rest
+// plane, and one whose triangle the morph has folded up, at its first corner, hold a triangle kBlasSpeck quads across,
+// far under a pixel. A refit may leave out a triangle that was a point when its structure was built (Mesa's driver for
+// Intel Arc does), and the sea then has a hole where the triangle opens.
+// Bindings: b1 the gather's constants; t5 the slot map (3 vertex indices a slot, kBlasNoVertex: unused); t6 the
 // displaced vertices displace_clipmap wrote; u1 the BLAS's vertex stream (float3 a corner, 12 bytes).
 struct GatherConstants {
     float3 instance;      // the ring's TLAS translation, world
@@ -253,16 +256,17 @@ RWByteAddressBuffer g_blas_vertices : register(u1);
 static const uint kBlasSlotsPerCell = 8u;
 static const uint kBlasCellsAcross = 64u;
 static const uint kBlasNoVertex = 0xFFFFFFFFu;
+static const float kBlasSpeck = 1.0e-4f;  // water_compute.h
 
-// water_compute.cpp blas_slot_rest: the slot's cell centre, ring-local.
-float2 blas_slot_rest(uint slot) {
+// water_compute.cpp blas_slot_rest: the slot's cell centre, ring-local (xy), and its cell's quad (z).
+float3 blas_slot_rest(uint slot) {
     const uint cell = slot / kBlasSlotsPerCell;
     const uint per_level = kBlasCellsAcross * kBlasCellsAcross;
     const uint level = cell / per_level;
     const uint at = cell % per_level;
     const float q = g_gather.quad * float(1u << level);
     const float half_ = float(kBlasCellsAcross / 2u);
-    return float2((float(at % kBlasCellsAcross) - half_ + 0.5f) * q, (float(at / kBlasCellsAcross) - half_ + 0.5f) * q);
+    return float3((float(at % kBlasCellsAcross) - half_ + 0.5f) * q, (float(at / kBlasCellsAcross) - half_ + 0.5f) * q, q);
 }
 
 [numthreads(64, 1, 1)]
@@ -273,17 +277,21 @@ void gather_blas(uint3 id : SV_DispatchThreadID) {
     const uint a = g_slot_corners[id.x * 3u];
     const uint b = g_slot_corners[id.x * 3u + 1u];
     const uint c = g_slot_corners[id.x * 3u + 2u];
+    const float3 rest = blas_slot_rest(id.x);
+    const float speck = rest.z * kBlasSpeck;
     float3 corner[3];
+    bool open = false;
     if (a == kBlasNoVertex || b == kBlasNoVertex || c == kBlasNoVertex) {
-        const float2 rest = blas_slot_rest(id.x);
-        const float3 p = g_gather.side * rest.x + g_gather.front * rest.y;
-        corner[0] = p;
-        corner[1] = p;
-        corner[2] = p;
+        corner[0] = g_gather.side * rest.x + g_gather.front * rest.y;
     } else {
         corner[0] = g_displaced[a].position - g_gather.instance;
         corner[1] = g_displaced[b].position - g_gather.instance;
         corner[2] = g_displaced[c].position - g_gather.instance;
+        open = length(cross(corner[1] - corner[0], corner[2] - corner[0])) >= speck * speck;
+    }
+    if (!open) {
+        corner[1] = corner[0] + g_gather.side * speck;
+        corner[2] = corner[0] + g_gather.front * speck;
     }
     [unroll]
     for (uint k = 0u; k < 3u; ++k) {

@@ -5340,8 +5340,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // camera under the sea, a glass shell's far wall): both faces, their back-face twins left out (RtLook::twin).
             instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
             // A model's water (not falling water: no ring body is a fall) gives a pool's or an area's traced rings their
-            // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body).
-            instance.water_body = second && look_class == kRtClassWater ? core::kRtWaterBodyModel : core::kRtWaterBodyNone;
+            // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body). A wall of the water's model is no
+            // body's surface: it stays (Beach Bowl's cup, whose gaps the curtain round it was drawn over).
+            instance.water_body = second && core::rt_look_body_water(look) ? core::kRtWaterBodyModel : core::kRtWaterBodyNone;
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow

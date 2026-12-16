@@ -19,7 +19,7 @@
 // refitted. The analytic clip (build_clipmap) gives a ring a different mesh wherever its square meets the body's wall,
 // so the BLAS is not that mesh's index buffer: it is a non-indexed triangle list of a fixed number of slots, eight a
 // grid cell of the ring's square (and of each far-apron square), each slot holding one of the clipped mesh's triangles
-// in its cell or, unused, a degenerate triangle at its cell's centre (zero area: never hit). The gather pass
+// in its cell or, unused, a speck at its cell's centre (blas_slot_corners: never a point). The gather pass
 // (water_displace_clipmap.hlsl gather_blas) writes the slots' corners from the displaced vertices each frame; the slot
 // map (ring_blas_slots) changes only when the ring snaps, and only in the cells the wall crosses. The clipmap's snap
 // (water_geometry.h ring_centre) is the ring's TLAS instance translation, so the vertices stay on a world-fixed lattice
@@ -166,7 +166,7 @@ inline constexpr std::uint32_t kCausticsSize = 1024;
 [[nodiscard]] TlasInstanceSnap ring_instance(const FluidBodyDesc& body, std::uint32_t body_index, std::uint32_t ring, Vec2 eye) noexcept;
 
 // The ring BLAS's fixed layout (O8): eight slots a grid cell; a ring's own 64 x 64 cells, and for the last ring of a
-// bounded body each far-apron square's 64 x 64 (their holes' slots stay degenerate). The slot count bounds the clipped
+// bounded body each far-apron square's 64 x 64 (their holes' slots stay unused). The slot count bounds the clipped
 // triangles of any one cell for every body the game has (the tests sweep the eye over each kind of boundary and count).
 inline constexpr std::uint32_t kBlasSlotsPerCell = 8;
 inline constexpr std::uint32_t kBlasCellsAcross = kClipmapQuads;
@@ -185,7 +185,7 @@ struct RingBlasLayout {
 // water nearest the eye; the raster and the BLAS both take this eye).
 [[nodiscard]] Vec2 clipmap_eye(const Boundary& boundary, Vec2 eye) noexcept;
 
-// A ring's slot map: for each slot its three ring vertices (kBlasNoVertex: degenerate).
+// A ring's slot map: for each slot its three ring vertices (kBlasNoVertex: unused).
 struct RingBlasSlots {
     std::vector<std::uint32_t> corners;   // 3 a slot, layout.triangles() slots
     std::uint32_t used = 0;               // slots holding a triangle
@@ -194,8 +194,16 @@ struct RingBlasSlots {
     std::uint32_t most_in_a_cell = 0;     // the fullest cell's triangles
 };
 [[nodiscard]] RingBlasSlots ring_blas_slots(const ClipmapRing& ring, const RingBlasLayout& layout);
-// A slot's cell centre, ring-local: where its degenerate triangle sits.
+// A slot's cell centre, ring-local: where its speck sits while it is unused.
 [[nodiscard]] Vec2 blas_slot_rest(const RingBlasLayout& layout, std::uint32_t slot) noexcept;
+// A slot's corners as the gather writes them (gather_blas is this function): `placed`, its triangle's displaced corners
+// off the ring's instance; null: unused. No slot is ever a point: an unused one, at its cell's centre on the rest plane,
+// and one whose triangle the morph has folded up, at its first corner, hold a triangle kBlasSpeck of their cell's quad
+// across, far under a pixel. A refit may leave out a triangle that was a point when its structure was built (Mesa's
+// driver for Intel Arc does), and the sea then has a hole where the triangle opens.
+inline constexpr float kBlasSpeck = 1.0e-4f;
+[[nodiscard]] std::array<Vec3, 3> blas_slot_corners(const RingBlasLayout& layout, std::uint32_t slot, const std::array<Vec3, 3>* placed,
+                                                    Vec3 side, Vec3 front) noexcept;
 
 // What the planner is given.
 struct WaterComputeBody {
