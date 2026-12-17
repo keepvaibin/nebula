@@ -2340,7 +2340,120 @@ bool stack_fingerprints() {
     return ok;
 }
 
+// D-34: a file that begins as a stream of a compression the archive library was built without had it start that compression's own program
+// (bzip2 -d and the like), found beside the game, in the current folder or on PATH. This program stands in for all six: started under one
+// of their names it leaves a mark. The mark must never be there, whatever asks about the file.
+constexpr const char* kStandInMark = "NEBULA_TEST_STAND_IN_MARK";
+constexpr std::pair<const char*, std::string_view> kStreams[] = {
+    {"bzip2", "BZh91AY&SY"},
+    {"lrzip", {"LRZI\0\6", 6u}},
+    {"lzop", {"\x89LZO\0\r\n\x1a\n", 9u}},
+    {"grzip", {"GRZipII\0\2\4:)", 12u}},
+    {"lz4", {"\x04\x22\x4d\x18\x64\x40\xa7", 7u}},
+    {"zstd", "\x28\xb5\x2f\xfd"},
+};
+
+std::string environment(const char* name) {
+#if defined(_WIN32)
+    char* value = nullptr;
+    std::size_t size = 0;
+    const std::string text = _dupenv_s(&value, &size, name) == 0 && value != nullptr ? value : "";
+    std::free(value);
+    return text;
+#else
+    const char* const value = std::getenv(name);
+    return value != nullptr ? value : "";
+#endif
+}
+
+void set_environment(const char* name, const std::string& value) {
+#if defined(_WIN32)
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
+// What a stand-in does: the mark, and the stream's end.
+bool stand_in(const char* self) {
+    const std::string name = fs::path(self).stem().string();
+    const std::string mark = environment(kStandInMark);
+    for (const auto& [program, magic] : kStreams) {
+        if (mark.empty() || name != program) continue;
+        std::ofstream(mark, std::ios::app) << name << "\n";
+        return true;
+    }
+    return false;
+}
+
+bool no_program_is_started(const char* self) {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_no_program");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "programs");
+    fs::create_directories(root / "mods");
+#if defined(_WIN32)
+    const char* const ending = ".exe";
+    const char* const between = ";";
+#else
+    const char* const ending = "";
+    const char* const between = ":";
+#endif
+    for (const auto& [program, magic] : kStreams) {
+        ok &= expect(fs::copy_file(fs::absolute(self), root / "programs" / (std::string(program) + ending), ec), "a stand-in placed");
+    }
+    const fs::path mark = root / "started.txt";
+    const std::string path = environment("PATH");
+    set_environment(kStandInMark, mark.string());
+    set_environment("PATH", (root / "programs").string() + between + path);
+    // The stand-ins are found by name and leave their mark: without this, no mark below would prove nothing.
+    (void)std::system("bzip2 -d");
+    ok &= expect(fs::exists(mark), "the stand-ins can be started by name");
+    fs::remove(mark, ec);
+    for (const auto& [program, magic] : kStreams) {
+        for (const char* end : {".zip", ".luma"}) {
+            const fs::path file = root / (std::string("holiday-") + program + end);
+            write(file, std::string(magic) + std::string(8192u, 'x'));
+            const std::string what = std::string(program) + end;
+            ok &= expect(!galaxy::mods::is_mod_archive(file), (what + ": not an archive").c_str());
+            (void)galaxy::mods::peek_import(file, root / "mods");
+            ok &= expect(!galaxy::mods::import_mod(file, root / "mods").ok, (what + ": not imported").c_str());
+            ok &= expect(!fs::exists(mark), (what + ": no program was started").c_str());
+            fs::remove(mark, ec);
+        }
+    }
+    set_environment("PATH", path);
+    // What the manual and the file dialog name is still read: a tar, plain and in the two compressions built in.
+    const auto tar = [&](const char* name, int (*filter)(archive*)) {
+        archive* w = archive_write_new();
+        archive_write_set_format_pax_restricted(w);
+        const bool can = filter(w) == ARCHIVE_OK;
+        archive_write_open_filename(w, (root / name).string().c_str());
+        archive_entry* e = archive_entry_new();
+        archive_entry_set_pathname(e, "riivolution/a.xml");
+        const std::string text = "<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>";
+        archive_entry_set_size(e, static_cast<la_int64_t>(text.size()));
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_perm(e, 0644);
+        archive_write_header(w, e);
+        archive_write_data(w, text.data(), text.size());
+        archive_entry_free(e);
+        archive_write_close(w);
+        archive_write_free(w);
+        ok &= expect(can && galaxy::mods::is_mod_archive(root / name), name);
+    };
+    tar("plain.tar", archive_write_add_filter_none);
+    tar("packed.tar.gz", archive_write_add_filter_gzip);
+    tar("packed.tar.xz", archive_write_add_filter_xz);
+    const galaxy::mods::ImportResult imported = galaxy::mods::import_mod(root / "packed.tar.gz", root / "mods");
+    ok &= expect(imported.ok && imported.files == 1u, ("a tar.gz imported: " + imported.message).c_str());
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 int main(int argc, char** argv) {
+    if (stand_in(argv[0])) return 0;
     if (argc != 2) {
         std::cout << "mods tests FAILED: give the hostile files' folder (tests/hostile)\n";
         return 1;
@@ -2348,7 +2461,7 @@ int main(int argc, char** argv) {
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
-    const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
+    const bool results[] = {texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),

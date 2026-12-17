@@ -8,6 +8,7 @@
 set(NEBULA_ARCHIVE_SOURCES "${CMAKE_SOURCE_DIR}/third_party/archive" CACHE PATH
     "zlib, xz and libarchive sources for the mods importer")
 set(NEBULA_ARCHIVE_PREFIX "${CMAKE_BINARY_DIR}/archive-deps")
+set(nebula_archive_built)     # the libraries built so far: a later one is built on them
 set(nebula_archive_android_include "${CMAKE_CURRENT_LIST_DIR}/android")
 
 function(nebula_archive_dep name source)
@@ -28,10 +29,26 @@ function(nebula_archive_dep name source)
     if(CMAKE_OSX_DEPLOYMENT_TARGET)
         list(APPEND toolchain "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
     endif()
-    # The stamp names the source, the compiler, the toolchain (the Android API level, the Mac's target) and the
-    # options: a change in any builds the library again.
+    # The stamp names the source, by its path and by the content of every file of it, the compiler, the toolchain (the Android API level,
+    # the Mac's target) and the options: a change in any builds the library again. A kept build folder would otherwise go on linking the
+    # library it built before an update of third_party (D-46). The libraries a library is built on are named by their stamps.
     string(REPLACE ";" " " options "${toolchain};${ARGN}")
-    set(built "${source}\n${CMAKE_C_COMPILER}\n${options}\n")
+    file(GLOB_RECURSE files LIST_DIRECTORIES false RELATIVE "${source}" "${source}/*")
+    list(SORT files)
+    set(content "")
+    foreach(file IN LISTS files)
+        file(SHA256 "${source}/${file}" hash)
+        string(APPEND content "${file} ${hash}\n")
+        # A build looks at them too: an edited one configures again, and the library is built again.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}/${file}")
+    endforeach()
+    foreach(before IN LISTS nebula_archive_built)
+        file(SHA256 "${NEBULA_ARCHIVE_PREFIX}/${before}.built" hash)
+        string(APPEND content "${before} ${hash}\n")
+    endforeach()
+    string(SHA256 content "${content}")
+    set(nebula_archive_built ${nebula_archive_built} ${name} PARENT_SCOPE)
+    set(built "${source}\n${content}\n${CMAKE_C_COMPILER} ${CMAKE_C_COMPILER_VERSION}\n${options}\n")
     if(EXISTS "${stamp}")
         file(READ "${stamp}" was)
         if(was STREQUAL built)

@@ -26,6 +26,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <system_error>
@@ -443,25 +444,47 @@ struct Writer {
     [[nodiscard]] bool cancelled() const { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
 };
 
+struct ArchiveClose {
+    void operator()(archive* a) const { archive_read_free(a); }
+};
+using ArchiveReader = std::unique_ptr<archive, ArchiveClose>;
+
+// A reader on a file from a stranger: the formats the manual names (zip, 7z, rar, tar) and, for a tar, the two compressions built into
+// this program. Every other format and filter stays off: for those it was built without (bzip2, zstd, lz4, lzop, lrzip, grzip) libarchive
+// starts a program of that name, found beside the game, in the current folder or on PATH, on the file's bytes (D-34). A call that does not
+// answer ARCHIVE_OK is one that would (ARCHIVE_WARN, "using external program"): nothing is opened then. Null when the file does not open;
+// `error` gets libarchive's words.
+ArchiveReader open_archive(const fs::path& source, std::size_t block, std::string* error = nullptr) {
+    ArchiveReader reader(archive_read_new());
+    if (reader == nullptr) return nullptr;
+    archive* const a = reader.get();
+    bool ok = true;
+    for (int (*const support)(archive*) : {archive_read_support_filter_gzip, archive_read_support_filter_xz,
+                                           archive_read_support_format_zip, archive_read_support_format_7zip,
+                                           archive_read_support_format_rar, archive_read_support_format_rar5,
+                                           archive_read_support_format_tar}) {
+        ok = ok && support(a) == ARCHIVE_OK;
+    }
+#if defined(_WIN32)
+    ok = ok && archive_read_open_filename_w(a, source.c_str(), block) == ARCHIVE_OK;
+#else
+    ok = ok && archive_read_open_filename(a, source.c_str(), block) == ARCHIVE_OK;
+#endif
+    if (ok) return reader;
+    if (error != nullptr && archive_error_string(a) != nullptr) *error = archive_error_string(a);
+    return nullptr;
+}
+
 // One archive into `writer.staging`; false with `message` on a failure. An entry whose name would leave the folder, names a
 // device or is a link is never written; it is counted in result.skipped.
 bool extract_archive(const fs::path& source, Writer& writer, ImportResult& result) {
-    archive* reader = archive_read_new();
-    archive_read_support_filter_all(reader);
-    archive_read_support_format_all(reader);
-    struct Close {
-        archive* a;
-        ~Close() { archive_read_free(a); }
-    } close{reader};
-#if defined(_WIN32)
-    const int opened = archive_read_open_filename_w(reader, source.c_str(), 1u << 20);
-#else
-    const int opened = archive_read_open_filename(reader, source.c_str(), 1u << 20);
-#endif
-    if (opened != ARCHIVE_OK) {
-        result.message = std::string("CANNOT OPEN THE ARCHIVE: ") + (archive_error_string(reader) ? archive_error_string(reader) : "");
+    std::string refused;
+    const ArchiveReader opened = open_archive(source, 1u << 20, &refused);
+    if (opened == nullptr) {
+        result.message = "CANNOT OPEN THE ARCHIVE: " + refused;
         return false;
     }
+    archive* const reader = opened.get();
     std::error_code error;
     writer.state.total = fs::file_size(source, error);
     const std::uint64_t room = import_room(writer.staging);
@@ -774,20 +797,10 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
 bool is_mod_archive(const fs::path& path) {
     std::error_code error;
     if (!fs::is_regular_file(path, error)) return false;
-    archive* reader = archive_read_new();
-    archive_read_support_filter_all(reader);
-    archive_read_support_format_all(reader);
-#if defined(_WIN32)
-    bool ok = archive_read_open_filename_w(reader, path.c_str(), 1u << 16) == ARCHIVE_OK;
-#else
-    bool ok = archive_read_open_filename(reader, path.c_str(), 1u << 16) == ARCHIVE_OK;
-#endif
+    const ArchiveReader reader = open_archive(path, 1u << 16);
     archive_entry* entry = nullptr;
-    // A plain file opens as libarchive's "raw" or "empty" format: an archive gives a header of a known format.
-    ok = ok && archive_read_next_header(reader, &entry) == ARCHIVE_OK && archive_format(reader) != ARCHIVE_FORMAT_RAW &&
-         archive_format(reader) != ARCHIVE_FORMAT_EMPTY;
-    archive_read_free(reader);
-    return ok;
+    // An archive gives a header of one of the formats open_archive reads; a plain file gives none.
+    return reader != nullptr && archive_read_next_header(reader.get(), &entry) == ARCHIVE_OK;
 }
 
 ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
@@ -1032,19 +1045,9 @@ ImportPeek peek_import(const fs::path& source, const fs::path& mods_folder) {
     if (fs::is_directory(source, error)) {
         manifest = galaxy::luma::read_manifest(source);
     } else {
-        archive* reader = archive_read_new();
-        archive_read_support_filter_all(reader);
-        archive_read_support_format_all(reader);
-        struct Close {
-            archive* a;
-            ~Close() { archive_read_free(a); }
-        } close{reader};
-#if defined(_WIN32)
-        const int opened = archive_read_open_filename_w(reader, source.c_str(), 1u << 16);
-#else
-        const int opened = archive_read_open_filename(reader, source.c_str(), 1u << 16);
-#endif
-        if (opened != ARCHIVE_OK) return peek;
+        const ArchiveReader opened = open_archive(source, 1u << 16);
+        if (opened == nullptr) return peek;
+        archive* const reader = opened.get();
         archive_entry* entry = nullptr;
         for (std::uint64_t entries = 0; entries < kImportEntryLimit && archive_read_next_header(reader, &entry) == ARCHIVE_OK;
              ++entries) {
