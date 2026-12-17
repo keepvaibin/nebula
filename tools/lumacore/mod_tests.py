@@ -940,6 +940,8 @@ def main():
     parser.add_argument("--warm", action="store_true", help="on a device: the runs start with the pipeline library an earlier one left "
                         "in --work, as a player's second start does (each test is 16 s shorter on the tablet); a test of the first start never "
                         "does. The gate's own runs are cold")
+    parser.add_argument("--build-for", metavar="PLATFORM", help="with --build-only: the mods built for another computer (linux-x64), whose "
+                        "own luma_test.py then plays the tests of <work>/tree: that computer needs no LumaLink")
     parser.add_argument("--lock", help="held for the whole run; refused while it exists (default: <work>/run.lock)")
     parser.add_argument("--pak", help="the game.pak (default: the bin folder's pak.path)")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="mods built at once")
@@ -966,7 +968,9 @@ def main():
                                          "build_apk.ps1's test-bin-<ABI> (the test app prepared on it)")
     parser.add_argument("--device-lock", help="the device's lock, taken by each runner (none: the caller holds it)")
     args = parser.parse_args()
-    args.target = HOST_PLATFORM
+    if args.build_for and not args.build_only:
+        raise SystemExit("mod_tests: --build-for goes with --build-only: this computer cannot play %s" % args.build_for)
+    args.target = args.build_for or HOST_PLATFORM
     # A run of everything, or of the quick set, proves a whole tree: nothing is taken on a file's size and time.
     args.check_all = args.check_all or not args.only
     args.by_name = set(args.only)

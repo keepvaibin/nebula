@@ -14,6 +14,7 @@ import os
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -244,6 +245,11 @@ def cases(root):
         finally:
             os.environ.clear()
             os.environ.update(before)
+
+        # Mods built for another computer are not played on this one.
+        told = subprocess.run([sys.executable, "-X", "utf8", "-I", str(pathlib.Path(mod_tests.__file__)), "--renderer", "vulkan", "--bin", str(root),
+                               "--work", str(root / "other"), "--build-for", "linux-x64"], capture_output=True, text=True)
+        check(told.returncode != 0 and "--build-only" in told.stderr, "--build-for without --build-only is refused: %s" % told.stderr.strip()[-120:])
 
         # --list: a mod with nothing to build (a texture) is an input of the test that names it, and of no other.
         write(s / "mods" / "data" / "luma.json", '{"luma": 1, "id": "data"}')
