@@ -72,9 +72,8 @@ data class Install(
 }
 
 object Storage {
-    /** game.pak of the North American release (crates/nebula-import), and room to spare beside it. */
-    const val GAME_BYTES = 3_913_558_602L
-    const val MARGIN_BYTES = 256L * 1024 * 1024
+    /** The free room a setup needs, as the importer says it (crates/nebula-import ROOM_NEEDED). */
+    val roomNeeded: Long by lazy { Importer.roomNeeded() }
 
     fun freeBytes(context: Context): Long = StatFs(GameFiles.data(context).path).availableBytes
 

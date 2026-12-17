@@ -24,6 +24,7 @@
 
 // crates/nebula-import/src/c_api.rs.
 extern "C" {
+std::uint64_t nebula_import_room_needed();
 char* nebula_import_identify(const char* input);
 char* nebula_import_build(const char* input, const char* output, bool (*progress)(std::uint64_t, std::uint64_t, void*),
                           void* context);
@@ -51,20 +52,27 @@ NSString* said(std::string_view english) {
 }
 
 // The game's data, its own size and some to spare: an empty string when the drive has room for it, else the words.
-// `replaced`: the bytes of an earlier game.pak the new one takes the place of.
-std::string room_for_the_game(const std::filesystem::path& folder, double replaced) {
-    constexpr double kNeeded = 4.4e9;  // game.pak is 4.02 GB (the North American disc's; the others' are close)
+// An earlier game.pak the new one takes the place of is removed first where there is room for one only: the game cannot use it, or
+// setup would not be open.
+std::string room_for_the_game(const std::filesystem::path& folder, const std::filesystem::path& earlier) {
+    const double needed = static_cast<double>(nebula_import_room_needed());
     @autoreleasepool {
         NSURL* const url = [NSURL fileURLWithPath:@(folder.c_str()) isDirectory:YES];
         NSNumber* free = nil;
         if (![url getResourceValue:&free forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil] || free == nil) {
             return {};  // not known: the import itself says if it runs out
         }
-        if (free.doubleValue + replaced >= kNeeded) {
+        if (free.doubleValue >= needed) {
+            return {};
+        }
+        std::error_code error;
+        const std::uintmax_t size = std::filesystem::file_size(earlier, error);
+        if (!error && free.doubleValue + static_cast<double>(size) >= needed && std::filesystem::remove(earlier, error)) {
+            std::fprintf(stderr, "[setup] the earlier game.pak was removed first: there is room for one\n");
             return {};
         }
         std::string words(galaxy::host_text("Nebula needs {0} GB free on this Mac to set up the game; {1} GB is free."));
-        const double amounts[] = {kNeeded / 1e9, free.doubleValue / 1e9};
+        const double amounts[] = {needed / 1e9, free.doubleValue / 1e9};
         for (int i = 0; i < 2; ++i) {
             char token[4] = {'{', static_cast<char>('0' + i), '}', '\0'};
             char amount[32];
@@ -240,8 +248,7 @@ std::string room_for_the_game(const std::filesystem::path& folder, double replac
             const std::filesystem::path partial = place.string() + ".partial";
             std::filesystem::remove(partial, error);
             std::filesystem::remove(place.parent_path() / ("." + partial.filename().string() + ".importing"), error);
-            const std::uintmax_t earlier = std::filesystem::file_size(place, error);
-            failure = room_for_the_game(place.parent_path(), error ? 0.0 : static_cast<double>(earlier));
+            failure = room_for_the_game(place.parent_path(), place);
         }
         if (supported && failure.empty()) {
             std::error_code error;

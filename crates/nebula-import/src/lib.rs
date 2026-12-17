@@ -928,6 +928,9 @@ impl Partition {
         destination::Destination::claim(output, cooked_size(self.file_bytes()))?.write(|temporary| {
             let mut stats = cook::Stats::default();
             let size = self.read_files(|system, read| cook::write_cooked_pak(system, read, temporary, progress, &mut stats))?;
+            if size > COOKED_GAME {
+                println!("NOTE the game's data is {size} bytes, more than the {COOKED_GAME} the room for it is asked by (COOKED_GAME)");
+            }
             Ok((size, stats))
         })
     }
@@ -968,10 +971,18 @@ impl Partition {
     }
 }
 
-/// The most a cooked pak takes for `files` bytes of a disc's: its textures and compressed files are stored expanded (a
-/// release's 3.3 GB make 4.0 GB), and its own tables.
+/// The largest game.pak a release makes, in bytes: the four differ by some 15 MB. Measured again when store::VERSION changes
+/// (cook/store.rs), by the disc tests and by every import that is larger (write_cooked_pak says so).
+pub const COOKED_GAME: u64 = 5_260_000_000;
+
+/// The free room an import is asked to have, in bytes: every shell asks this one number (c_api.rs, jni.rs) before it starts, and
+/// the importer itself before it writes.
+pub const ROOM_NEEDED: u64 = COOKED_GAME + (256 << 20);
+
+/// The room asked for a disc whose files are `files` bytes: ROOM_NEEDED for a release, whose surfaces, skies and baked light come to
+/// its files; a small disc (a test's) in proportion.
 fn cooked_size(files: u64) -> u64 {
-    files.saturating_add(files / 4).saturating_add(64 << 20)
+    files.saturating_mul(2).saturating_add(64 << 20).min(ROOM_NEEDED.max(files.saturating_add(files / 4)))
 }
 
 /// Marks `file` sparse (FSCTL_SET_SPARSE), so ranges never written take no space on the drive.

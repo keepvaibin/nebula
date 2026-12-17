@@ -15,7 +15,7 @@ use crate::store_view::{table_view, PakStore};
 use anyhow::{bail, Context, Result};
 use luma_validate::{Store, Table};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -355,8 +355,7 @@ pub fn apply_patches(plan: &PlanPatches, base: Option<&Path>, pak: &mut File, te
         };
         // Each patch on what the ones before it left: one that cannot apply is named and left out, the rest apply.
         for p in list {
-            let applied = fs::read(&p.source)
-                .with_context(|| format!("{} cannot be read", p.source.display()))
+            let applied = super::budget::read(&p.source)
                 .and_then(|source| super::layout_patch::patch(&layout, &source));
             match applied {
                 Ok(next) => layout = next,
@@ -500,6 +499,7 @@ pub fn layout_patch_finding(store: &PakStore, path: &str, source: &[u8]) -> Resu
 mod tests {
     use super::super::overlay::cook_plan;
     use super::*;
+    use std::fs;
 
     const SHADOW: &str = "ObjectData/Things/Shadow.bcsv";
     const SCENARIO: &str = "StageData/TestGalaxy/TestGalaxyScenario.arc/ScenarioData.bcsv";

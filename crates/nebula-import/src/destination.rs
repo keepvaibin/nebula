@@ -33,6 +33,7 @@ impl<'a> Destination<'a> {
     pub(crate) fn write<T>(&self, write: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         let written = write(&self.temporary).and_then(|value| {
             fs::rename(&self.temporary, self.output).with_context(|| format!("{} cannot be replaced", self.output.display()))?;
+            flush_folder_of(self.output);
             Ok(value)
         });
         if written.is_err() {
@@ -40,6 +41,17 @@ impl<'a> Destination<'a> {
         }
         written
     }
+}
+
+/// Flushes the folder that `file` was put in by a rename: without it a machine that loses power can come back without the new name,
+/// though the file was flushed. Windows has the rename in its journal and no such call. A drive that cannot keeps the file as it is.
+pub(crate) fn flush_folder_of(file: &Path) {
+    #[cfg(unix)]
+    if let Ok(folder) = File::open(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))) {
+        let _ = folder.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// Refuses an import of `needed` bytes with `free` left; a drive that does not say has its writes say it.
@@ -199,6 +211,17 @@ mod tests {
         let mut names: Vec<String> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
+    }
+
+    /// C-01: the room stated is the room the importer holds the drive to, and a release fits in it.
+    #[test]
+    fn the_room_stated_is_the_room_asked_for() {
+        // The North American disc's files (disc_tests.rs reads them) and half as many again are asked the stated room.
+        assert_eq!(crate::cooked_size(3_300_000_000), crate::ROOM_NEEDED);
+        assert!(crate::ROOM_NEEDED > crate::COOKED_GAME && crate::cooked_size(9_000_000_000) > 9_000_000_000);
+        let here = Path::new(".");
+        assert!(enough_room(here, Some(crate::ROOM_NEEDED + (1 << 20)), crate::ROOM_NEEDED).is_ok());
+        assert!(enough_room(here, Some(crate::ROOM_NEEDED - (64 << 20)), crate::ROOM_NEEDED).is_err());
     }
 
     #[test]

@@ -103,7 +103,7 @@
       "item_2": "Sideloadly: connect the device, drop Nebula.ipa on its window, enter your Apple ID and click Start. Repeat within 7 days.",
       "item_3": "Xcode with a free Apple ID: add the Apple ID in Settings > Accounts, turn on Developer Mode on the device, build with your Personal Team's identity and a profile for dev.nebula.galaxy (build_ios.sh -c and -e), install with xcrun devicectl device install app, then trust your certificate in Settings > General > VPN & Device Management.",
       "subheading_5": "First start",
-      "paragraph_7": "Nebula asks for your disc image once and prepares the game. This takes about a minute and needs about 4.4 GB free. Tap Choose disc image and pick it in Files, or put it in Files › On My iPhone › Nebula and open Nebula.",
+      "paragraph_7": "Nebula asks for your disc image once and prepares the game. This takes about a minute and needs about 5.6 GB free. Tap Choose disc image and pick it in Files, or put it in Files › On My iPhone › Nebula and open Nebula.",
       "subheading_6": "Mods",
       "paragraph_8": "Mods packed as .luma files that change game content work. Mod code cannot run on iOS, so a mod with code is off, with the reason on the Mods page. Loose mod files need converting to a .luma file on a computer first."
     },

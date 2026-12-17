@@ -109,7 +109,7 @@ class ImportService : Service() {
             folder.mkdirs()
             // The new game is built beside the one in place (GameSwap): a failure, Cancel or a full device keeps it.
             GameSwap.sweep(folder)
-            when (GameSwap.room(Storage.freeBytes(this), GameSwap.reclaimable(folder), Storage.GAME_BYTES + Storage.MARGIN_BYTES)) {
+            when (GameSwap.room(Storage.freeBytes(this), GameSwap.reclaimable(folder), Storage.roomNeeded)) {
                 GameSwap.Room.BESIDE -> Unit
                 GameSwap.Room.REPLACE_FIRST -> GameSwap.removeInPlace(folder)
                 GameSwap.Room.NONE -> throw IllegalStateException(getString(R.string.StorageLow))

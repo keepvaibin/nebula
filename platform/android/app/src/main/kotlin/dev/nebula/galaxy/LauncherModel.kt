@@ -482,11 +482,11 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         get() = freeBytes + Storage.reclaimableBytes(app)
 
     val enoughSpace: Boolean
-        get() = roomBytes >= Storage.GAME_BYTES + Storage.MARGIN_BYTES
+        get() = roomBytes >= Storage.roomNeeded
 
     /** Room for one game only: setup removes the game in place before it builds the new one (said on the screen). */
     val replacesFirst: Boolean
-        get() = GameSwap.room(freeBytes, Storage.reclaimableBytes(app), Storage.GAME_BYTES + Storage.MARGIN_BYTES) ==
+        get() = GameSwap.room(freeBytes, Storage.reclaimableBytes(app), Storage.roomNeeded) ==
             GameSwap.Room.REPLACE_FIRST
 
     fun startImport() {

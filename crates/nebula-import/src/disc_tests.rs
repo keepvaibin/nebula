@@ -392,6 +392,7 @@ fn a_dumped_disc_opens() {
 fn the_american_discs_blocks_are_petaris() {
     let path = std::env::var("NEBULA_DISC_ISO").expect("NEBULA_DISC_ISO names the American disc");
     let mut partition = Partition::open(Path::new(&path)).unwrap();
+    assert_eq!(cooked_size(partition.file_bytes()), ROOM_NEEDED, "{} bytes of files", partition.file_bytes());
     partition
         .read_files(|system, _| {
             let found = cook::dol::blocks(cook::system_dol(system)?)?;

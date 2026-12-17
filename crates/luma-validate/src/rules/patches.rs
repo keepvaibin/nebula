@@ -620,6 +620,7 @@ fn one(pc: &mut P, root: &Value, target: &str) {
         if !add.is_array() {
             pc.bad(add, "/add", "Patch.NotArray", "add");
         }
+        let mut added = std::collections::HashSet::new();
         for (i, row) in add.items().iter().enumerate() {
             let rp = format!("/add/{i}");
             if !row.is_object() {
@@ -641,7 +642,8 @@ fn one(pc: &mut P, root: &Value, target: &str) {
                 continue;
             }
             let Some(id) = row_id(row) else { continue };
-            if rows.is_some_and(|rows| rows.contains(&id)) {
+            // The game's row, or one of this patch.
+            if !added.insert(id.clone()) || rows.is_some_and(|rows| rows.contains(&id)) {
                 pc.at(402, row, &rp, vec![("why", p("Patch.RowExists")), ("row", t(id.replace(SEP, ", ")))]);
             } else {
                 link_add(pc, row, &rp, target, &id);

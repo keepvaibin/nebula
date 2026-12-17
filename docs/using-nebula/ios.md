@@ -84,7 +84,7 @@ A free Personal Team's profiles last 7 days, as with the other tools.
 
 ## Setting up the game
 
-The first start asks for your Super Mario Galaxy disc image. Nebula reads it and prepares the game from it, once. This takes about a minute and needs about 4.4 GB free.
+The first start asks for your Super Mario Galaxy disc image. Nebula reads it and prepares the game from it, once. This takes about a minute and needs about 5.6 GB free.
 
 You can give Nebula the disc image in either of two ways:
 

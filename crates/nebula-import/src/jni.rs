@@ -105,6 +105,12 @@ pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_storeVersion(_: *m
     crate::cook::store::VERSION as jint
 }
 
+/// The free room an import needs, in bytes (ROOM_NEEDED).
+#[no_mangle]
+pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_roomNeeded(_: *mut JNIEnv, _: jclass) -> jlong {
+    crate::ROOM_NEEDED as jlong
+}
+
 /// What the image is, in InputIdentity::to_json's form; on a failure, supported false and the reason.
 #[no_mangle]
 pub unsafe extern "system" fn Java_dev_nebula_galaxy_Importer_identify(env: *mut JNIEnv, _: jclass, fd: jint) -> jstring {

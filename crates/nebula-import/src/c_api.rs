@@ -57,6 +57,12 @@ pub extern "C" fn nebula_import_store_version() -> u32 {
     crate::cook::store::VERSION
 }
 
+/// The free room an import needs, in bytes (ROOM_NEEDED): what a setup asks of the drive before it starts.
+#[no_mangle]
+pub extern "C" fn nebula_import_room_needed() -> u64 {
+    crate::ROOM_NEEDED
+}
+
 /// The game of a disc image or an extracted folder, as the command line's `identify` prints it (JSON: format, gameId,
 /// title, revision, mainDolSha1, languages, supported, message); on a failure `{"supported":false,"message":…}`.
 /// The text is the caller's to give back to nebula_import_free.
@@ -121,7 +127,13 @@ mod tests {
     /// which does), or it is one of those that only give back a number or a text.
     #[test]
     fn every_exported_function_is_guarded() {
-        let plain = ["nebula_import_store_version", "nebula_import_free", "Java_dev_nebula_galaxy_Importer_storeVersion"];
+        let plain = [
+            "nebula_import_store_version",
+            "nebula_import_room_needed",
+            "nebula_import_free",
+            "Java_dev_nebula_galaxy_Importer_storeVersion",
+            "Java_dev_nebula_galaxy_Importer_roomNeeded",
+        ];
         let mut seen = 0;
         for source in [include_str!("c_api.rs"), include_str!("jni.rs")] {
             for function in source.split("#[no_mangle]").skip(1) {

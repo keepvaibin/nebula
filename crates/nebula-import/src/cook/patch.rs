@@ -12,7 +12,7 @@ use super::table_keys::{rule_for, Key};
 use anyhow::{Context, Result};
 use luma_validate::{Arg, ColumnType, Finding, Level};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// One mod's patch of the table.
 pub struct ModPatch<'a> {
@@ -323,6 +323,7 @@ impl Applier<'_> {
                 self.write(at, &cells, values, p.mod_id);
             }
         }
+        let mut added: HashSet<String> = HashSet::new();
         for row in list(root, "add")? {
             let fields = object(row, || shape("Patch.RowShape", ""))?;
             let mut cells = self.new_row();
@@ -338,6 +339,9 @@ impl Applier<'_> {
             let id = self.key_text(&cells);
             // Table-keys 13: the key is new to the zone's other layers, or a higher mod's row there stays.
             let in_group = |there: &String| refuse(402, vec![("why", Arg::Phrase("Patch.KeyInGroup")), ("row", text(id.replace('\u{1f}', ", "))), ("where", text(there.clone()))]);
+            if !added.insert(id.clone()) {
+                return Err(refuse(402, vec![("why", Arg::Phrase("Patch.RowExists")), ("row", text(id.replace('\u{1f}', ", ")))]));
+            }
             if let Some(there) = self.group.game.get(&id) {
                 return Err(in_group(there));
             }
@@ -952,6 +956,15 @@ mod tests {
         assert!(apply(OBJINFO, &mut t, &[ModPatch { mod_id: "g", file: "pg", patch: &good }]).is_err());
     }
 
+    #[test]
+    fn a_key_added_twice_by_one_patch_is_refused() {
+        let mut t = objinfo();
+        let patch = json!({"patch": 1, "key": ["l_id"], "add": [{"l_id": 50, "name": "A"}, {"l_id": 50, "name": "B"}]});
+        let facts = apply(OBJINFO, &mut t, &[ModPatch { mod_id: "a", file: "a.json", patch: &patch }]).unwrap();
+        let [Fact::Failed { why, .. }] = &facts[..] else { panic!("{facts:?}") };
+        assert!(why.contains("50") && t.rows.len() == objinfo().rows.len(), "{why}");
+    }
+
     /// Random patches over few keys (repeated rows of the game's, keys written by a set, rows removed and added again) give the same table and
     /// facts as the reading that looked through every row for each key did: the number is that reading's.
     #[test]
@@ -973,6 +986,9 @@ mod tests {
                     let mut lists: Vec<Vec<Value>> = vec![vec![], vec![], vec![]];
                     for _ in 0..next(14) {
                         let (kind, id, to, speed) = (next(3), next(12), next(12), next(100));
+                        if kind == 2 && lists[2].iter().any(|row| row["l_id"] == json!(id)) {
+                            continue;
+                        }
                         lists[kind as usize].push(match kind {
                             0 => json!({"l_id": id}),
                             1 if speed < 30 => json!({"where": {"l_id": id}, "values": {"l_id": to}}),
@@ -991,7 +1007,7 @@ mod tests {
                 sum = (sum ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
             }
         }
-        assert_eq!(format!("{sum:016x}"), "5fe3b4be6f027f01");
+        assert_eq!(format!("{sum:016x}"), "f8a15a4f9f9ee0ca");
     }
 
     /// C-49: 16,000 rows added, set and removed; a search of every row for each took minutes here.

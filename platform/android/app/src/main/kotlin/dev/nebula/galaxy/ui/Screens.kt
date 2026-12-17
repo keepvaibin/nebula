@@ -438,7 +438,7 @@ private fun DiscScreen(model: LauncherModel, onChoose: () -> Unit) {
                     Text(stringResource(R.string.Storage), style = MaterialTheme.typography.titleMedium)
                     Gap(4.dp)
                     Text(
-                        stringResource(R.string.StorageLine, formatBytes(Storage.GAME_BYTES), formatBytes(model.roomBytes)),
+                        stringResource(R.string.StorageLine, formatBytes(Storage.roomNeeded), formatBytes(model.roomBytes)),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (enough) Night.TextDim else Night.Error,
                     )

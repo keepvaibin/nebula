@@ -122,7 +122,19 @@ fn crc16(bytes: &[u8]) -> u16 {
 }
 
 
+/// `b` after an ID3v2 tag some tagging programs put before the stream.
+fn after_id3(b: &[u8]) -> &[u8] {
+    match b {
+        [b'I', b'D', b'3', _, _, flags, s0, s1, s2, s3, ..] if [s0, s1, s2, s3].iter().all(|s| **s < 0x80) => {
+            let size = [s0, s1, s2, s3].iter().fold(0usize, |n, s| n << 7 | usize::from(**s));
+            b.get(10 + size + if flags & 0x10 != 0 { 10 } else { 0 }..).unwrap_or(&[])
+        }
+        _ => b,
+    }
+}
+
 pub fn decode(b: &[u8]) -> Result<Flac, FlacError> {
+    let b = after_id3(b);
     if b.get(..4) != Some(b"fLaC") {
         return Err(FlacError::NotFlac);
     }
@@ -172,7 +184,9 @@ pub fn decode(b: &[u8]) -> Result<Flac, FlacError> {
     }
     let mut samples: Vec<i32> = Vec::with_capacity((total as usize).saturating_mul(channels).min(1 << 24));
     let mut r = Bits { b, at: at * 8 };
-    while r.byte() + 2 <= b.len() {
+    // What follows the last frame is no sound: a tag, or padding. The header's count says which is the last, else the tag's name.
+    let tag = |at: usize| [&b"TAG"[..], b"APETAGEX", b"ID3"].iter().any(|name| b[at..].starts_with(name));
+    while r.byte() + 2 <= b.len() && (total == 0 || ((samples.len() / channels) as u64) < total) && !(total == 0 && tag(r.byte())) {
         let start = r.byte();
         let before = samples.len();
         frame(&mut r, b, start, channels, bits, &mut samples)?;
@@ -559,6 +573,12 @@ mod tests {
         let good = file(&left, &left, false);
         assert_eq!(decode(b"RIFF....").err(), Some(FlacError::NotFlac));
         assert_eq!(decode(&good[..good.len() - 3]).err(), Some(FlacError::Cut));
+        // Tags before and after the stream, and padding, are no damage.
+        let sound = decode(&good).unwrap().samples;
+        let tagged = [&b"ID3\x04\0\0\0\0\x01\x02"[..], &[7u8; 130], &good, b"TAG", &[0u8; 125]].concat();
+        assert_eq!(decode(&tagged).unwrap().samples, sound);
+        assert_eq!(decode(&[&good[..], &[0u8; 64]].concat()).unwrap().samples, sound);
+        assert_eq!(decode(b"ID3\x04\0\0\x7f\x7f\x7f\x7f").err(), Some(FlacError::NotFlac));
         let mut bad = good.clone();
         let n = bad.len();
         bad[n - 5] ^= 0x10;

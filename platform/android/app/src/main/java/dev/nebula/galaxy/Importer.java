@@ -17,6 +17,9 @@ final class Importer {
     /** The store version this importer writes and the game reads; a game.pak of another needs setting up again. */
     static native int storeVersion();
 
+    /** The free room, in bytes, that {@link #build} needs; the importer's own number. */
+    static native long roomNeeded();
+
     /** {"supported", "gameId", "title", "format", "message"} for the image open on {@code fd}. */
     static native String identify(int fd);
 
