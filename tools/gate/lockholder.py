@@ -6,8 +6,12 @@ the start of process N, in whole seconds since 1970 (written by this module's `n
 A holder is gone when its process is not running, or when it runs but started at another time than `since` says (the number was used
 again). A line with no `pid` is a lock taken by hand: it is never gone.
 """
+import ctypes
 import os
+import pathlib
 import re
+import shutil
+import time
 
 HOLDER = re.compile(r"(?:\bsince (\d+) )?\bpid (\d+)\b")
 
@@ -21,11 +25,70 @@ def parse(text):
     return int(pid), (int(since) if since else None)
 
 
+def read_shared(path):
+    """The bytes of a lock's file, read so that its owner can delete or rename it meanwhile. Windows refuses that to a file opened in the
+    usual way: a waiter that read the line of a lock made its owner leave the lock standing, or end with an error at its own queue file."""
+    if os.name != "nt":
+        return pathlib.Path(path).read_bytes()
+    import msvcrt
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = ctypes.c_void_p
+    k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                                ctypes.c_void_p]
+    GENERIC_READ, SHARE_READ_WRITE_DELETE, OPEN_EXISTING = 0x80000000, 7, 3
+    handle = k32.CreateFileW(str(path), GENERIC_READ, SHARE_READ_WRITE_DELETE, None, OPEN_EXISTING, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    with open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb") as f:
+        return f.read()
+
+
+def line(lock):
+    """The holder line of a lock folder; `unknown` when it has none (it is being taken or freed, or was taken by hand without one)."""
+    try:
+        return read_shared(pathlib.Path(lock) / "holder.txt").decode("utf-8", "replace").strip()
+    except OSError:
+        return "unknown"
+
+
+def again(act, seconds=10.0):
+    """Does `act` until Windows lets it: another program may have the file open for a moment. True when it was done."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            act()
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.02)
+
+
+def drop(path):
+    """Deletes one file of a lock."""
+    again(lambda: os.unlink(path))
+
+
+def remove(lock, text):
+    """Takes away the lock folder whose holder line is `text`, whole and at once: it is renamed, read again, then deleted. False when the lock
+    is another's by now (it gets its lock back), so that of two who find one dead holder only one takes the lock over."""
+    lock = pathlib.Path(lock)
+    away = lock.with_name("%s.gone-%d-%d" % (lock.name, os.getpid(), time.time_ns()))
+    if line(lock) != text or not again(lambda: os.rename(lock, away)):
+        return False
+    if line(away) != text:
+        again(lambda: os.rename(away, lock))
+        return False
+    shutil.rmtree(away, ignore_errors=True)
+    return True
+
+
 def process_started(pid):
     """When process `pid` started, in whole seconds since 1970; None when it cannot be read (not Windows, no such process, no right)."""
     if os.name != "nt":
         return None
-    import ctypes
     from ctypes import wintypes as wt
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.OpenProcess.restype = wt.HANDLE

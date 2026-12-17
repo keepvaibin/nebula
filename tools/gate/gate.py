@@ -1834,7 +1834,7 @@ def measure_phase(g):
         holder = "gate measure phase %s %s" % (getattr(g, "commit", "?"), lockholder.named())
         try:
             if path.is_dir() and measure_wait.holder_of(path) is None:
-                shutil.rmtree(path, ignore_errors=True)      # its holder has ended
+                lockholder.remove(path, lockholder.line(path))      # its holder has ended
             path.mkdir()
             (path / "holder.txt").write_text(holder + "\n", encoding="utf-8")
             lock = path
@@ -2958,8 +2958,7 @@ def process_alive(pid):
 def lock_holder(lock):
     """(text, pid) of a held lock folder: its holder.txt, and the process id it names (`pid N` anywhere in it, tools/gate/lockholder.py),
     None when none."""
-    holder = pathlib.Path(lock) / "holder.txt"
-    text = holder.read_text(encoding="utf-8", errors="replace").strip() if holder.exists() else "unknown"
+    text = lockholder.line(lock)
     return text, lockholder.parse(text)[0]
 
 
@@ -3035,7 +3034,7 @@ def queue_order(lock, alive):
             continue
         rank, stamp, pid = (int(x) for x in parts)
         if not alive(pid):
-            f.unlink(missing_ok=True)
+            lockholder.drop(f)
             continue
         entries.append((rank, stamp, pid, f))
     return sorted(entries)
@@ -3069,6 +3068,9 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
             # A newcomer takes a free lock only when nobody waits (one freed between two polls is not its to
             # take); a waiter takes it when it heads the queue.
             order = queue_order(lock, alive)
+            if mine is not None and not any(entry[3] == mine for entry in order):
+                mine.write_text(holder + "\n", encoding="utf-8")        # its place was taken away: it takes it again
+                continue
             first = not order if mine is None else order[0][3] == mine
             if first:
                 try:
@@ -3081,7 +3083,7 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
                               flush=True)
                         board_line(board, "%s NOTICE: the gate lock held by a process that has ended (%s) is taken over."
                                    % (who, text))
-                        shutil.rmtree(lock, ignore_errors=True)
+                        lockholder.remove(lock, text)
                         continue
                 else:
                     (lock / "holder.txt").write_text("%s %s\n" % (holder, datetime.datetime.now().strftime(
@@ -3104,14 +3106,14 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
             sleep(poll)
     finally:
         if mine is not None:
-            mine.unlink(missing_ok=True)
+            lockholder.drop(mine)
 
 
 def free_gate_lock(path, holder, board, who, summary):
     """Frees the gate lock when this run holds it (its holder line is this run's), with the run's summary."""
     text, _ = lock_holder(path)
     if text.startswith(holder):
-        shutil.rmtree(path, ignore_errors=True)
+        lockholder.remove(path, text)
         board_line(board, "%s FREE: gate.lock freed by gate.py: %s; %s." % (who, holder, summary))
 
 
@@ -3140,12 +3142,11 @@ def take_device_lock(path, who, alive=process_alive, started=lockholder.process_
         try:
             lock.mkdir()
         except FileExistsError:
-            holder = lock / "holder.txt"
-            text = holder.read_text(encoding="utf-8", errors="replace").strip() if holder.exists() else "unknown"
+            text = lockholder.line(lock)
             old = lockholder.gone(text, alive, started)
             if old is not None and old != os.getpid():
                 print("gate.py: the device lock %s was held by pid %d, which has ended: taken over (%s)" % (lock, old, text), flush=True)
-                shutil.rmtree(lock, ignore_errors=True)
+                lockholder.remove(lock, text)
                 continue
             return text
         (lock / "holder.txt").write_text("%s %s %s\n" % (who, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), lockholder.named()),
@@ -4184,7 +4185,7 @@ def tablet_part(g, stops, device=None, pc_tail=True):
             g.check("tablet/remove", device_step(g, "remove"))
         else:
             g.owe("tablet/remove", "the tablet left adb: the test app may still be on it")
-        shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+        lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
     if gone is not None:
         owe_rest(gone + " during its part")
         return
@@ -4460,7 +4461,7 @@ def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
             try:
                 problem = tablet_data(g, probes, device)
             finally:
-                shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+                lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
             if problem:
                 return fail("machine/tablet", problem)
         else:
@@ -5602,7 +5603,7 @@ class TabletTrack:
                 self.removed.append(device_step(g, "remove")(g.work / "tablet-remove-mods.log")[:2])
             else:
                 self.removed.append(None)
-            shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+            lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
         return gone
 
     def problem(self):
@@ -5637,7 +5638,7 @@ class TabletTrack:
                 self.removed.append(device_step(g, "remove")(g.work / ("tablet-remove-piece%d.log" % (i + 1)))[:2])
             else:
                 self.removed.append(None)
-            shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+            lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
         return gone
 
     @staticmethod

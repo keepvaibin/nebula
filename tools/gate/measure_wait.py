@@ -45,7 +45,7 @@ def process_alive(pid):
         k32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = k32.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
-            return False
+            return ctypes.get_last_error() == 5     # refused: it runs, as another user (gate.py's process_alive)
         code = ctypes.c_uint32(0)
         ok = k32.GetExitCodeProcess(handle, ctypes.byref(code))
         k32.CloseHandle(handle)
