@@ -11,7 +11,7 @@ ones a run needs. ROOT is kept between builds and belongs to one tree.
 
 release  the gate's settings (tools/gate/build_windows.ps1).
 dev      the same without optimization across source files in the programs (NEBULA_HOST_IPO=OFF): a link takes one or two
-         seconds in place of 20 to 27. Its speed is not the release's. The result says `local_only`, and a release never
+         seconds in place of 20 to 27. The importer is compiled in parts kept between builds (CARGO_INCREMENTAL). Its speed is not the release's. The result says `local_only`, and a release never
          takes such a build.
 
 RESULT.json is `nebula-build/1` (orchestrator INTERFACE.md section 7). `state`: `built`; `failed`, a fault of the source (a
@@ -332,11 +332,12 @@ def build_half(tree, root, logs):
     return out
 
 
-def build_importer(tree, root, env, logs):
+def build_importer(tree, root, env, logs, profile):
     log = logs / "cargo.log"
+    env = dict(env, CARGO_TARGET_DIR=(root / "cargo").as_posix(), CARGO_INCREMENTAL="1" if profile == "dev" else "0")
     with open(log, "w", encoding="utf-8") as f:
         done = subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "nebula-import", "--bin", "nebula-import", "--lib"],
-                              cwd=tree.folder, env=dict(env, CARGO_TARGET_DIR=(root / "cargo").as_posix()), stdout=f, stderr=subprocess.STDOUT)
+                              cwd=tree.folder, env=env, stdout=f, stderr=subprocess.STDOUT)
     if done.returncode != 0:
         raise judge("nebula-import", done.returncode, log.read_text(encoding="utf-8", errors="replace"), log)
     return root / "cargo/release/nebula-import.exe"
@@ -451,6 +452,7 @@ def settings_of(args, tree):
     if args.profile == "dev":
         msvc["NEBULA_HOST_IPO"] = "OFF"
         why.append("the programs are not optimized across source files (NEBULA_HOST_IPO=OFF)")
+        why.append("the importer is compiled incrementally (CARGO_INCREMENTAL=1)")
     if args.deps:
         for folder in sorted(pathlib.Path(args.deps).glob("*-src")):
             msvc.setdefault("FETCHCONTENT_SOURCE_DIR_" + folder.name[:-4].upper(), folder.resolve().as_posix())
@@ -556,7 +558,7 @@ def run(args, result):
         if "luma-test" in outputs:
             others.append(pool.submit(build_half, tree, root, logs))
         if "nebula-import" in outputs:
-            others.append(pool.submit(build_importer, tree, root, env, logs))
+            others.append(pool.submit(build_importer, tree, root, env, logs, args.profile))
         # Every step ends before any fault is told, and a fault of the source is told before one of the machine.
         faults = [f for f in (t.exception() for t in tasks + others) if f is not None]
     for kind in (Failed, Env):
