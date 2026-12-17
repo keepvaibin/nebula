@@ -168,6 +168,15 @@ class HiddenInputs(unittest.TestCase):
         self.assertEqual(self.audit(["make.py"]), {"helper.py", "deeper.py", "rows.tsv"})
 
 
+
+class Selection(unittest.TestCase):
+    def test_a_build_that_reads_nothing_of_the_tree_is_refused(self):
+        import selection_audit
+        with self.assertRaises(SystemExit):
+            selection_audit.enough("a build", 0, 12000)
+        selection_audit.enough("a build", 2500, 12000)
+
+
 if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):
         suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])

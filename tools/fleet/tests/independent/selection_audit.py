@@ -64,6 +64,14 @@ def selector(tree):
     return checks
 
 
+def enough(name, read, files):
+    """Refuses a build that seems to read next to nothing of the tree: its paths were not matched (another --source, a path in another form), and
+    "nothing is missed" would be said of nothing."""
+    if read * 100 < files:
+        raise SystemExit("selection_audit: %s reads %d of %d files: its source tree is not the one named (--source FOLDER=PATH, the same FOLDER as --build)" % (
+            name, read, files))
+
+
 def audit(tree, builds):
     """[{path, needs, missed, groups, outputs, tests}] for every tracked file a build or a unit test reads, and the count of the others
     that a landing would build for."""
@@ -90,6 +98,8 @@ def audit(tree, builds):
                 started[g.key(word)].add(name)
         graphs.append((g, low, started))
     rows, idle = [], []
+    for g, _, _ in graphs:
+        enough(g.build, sum(bool(g.reached(path)) for path in files), len(files))
     for path in files:
         outs, tests = set(), set()
         for g, low, started in graphs:
@@ -120,6 +130,9 @@ def main():
     p.add_argument("--json")
     a = p.parse_args()
     sources = dict(s.split("=", 1) for s in a.source)
+    unused = sorted(set(sources) - set(a.build))
+    if unused:
+        raise SystemExit("selection_audit: --source names no --build: %s" % ", ".join(unused))
     rows, idle = audit(a.tree, [(b, sources.get(b, a.tree)) for b in a.build])
     missed = [r for r in rows if r["missed"]]
     print("%d files are read by the build or a unit test; %d of them can change in a landing that does not run what reads them" % (len(rows), len(missed)))
