@@ -56,7 +56,7 @@ class Chosen(unittest.TestCase):
     def test_a_run_of_every_suite_plays_them_once(self):
         for mods, selected, want in (("full", None, False), ("short", None, True), ("off", None, True), ("full", {gate.PAGES_CHECK}, True)):
             seen = []
-            g = argparse.Namespace(dry=False, mods=mods, args=argparse.Namespace(changed=None),
+            g = argparse.Namespace(dry=False, mods=mods, level="main", args=argparse.Namespace(changed=None),
                                    wanted=lambda name, needs=(), selected=selected: selected is None or name in selected,
                                    check=lambda name, fn, needs=(): seen.append(name))
             gate.pages_lane(g)()

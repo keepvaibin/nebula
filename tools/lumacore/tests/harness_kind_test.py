@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     for verdict, kind in WANT.items():
         run = tmp / "report" / verdict
         with redirect_stdout(io.StringIO()):
-            luma_test.report(run, "t", "proves", "d3d12", verdict, "why it ended", [], args, {})
+            luma_test.report(run, "t", "proves", "d3d12", verdict, "why it ended", [{"check": "its end", "result": "pass" if kind == "pass" else "fail"}], args, {})
         result = json.loads((run / "result.json").read_text(encoding="utf-8"))
         check(result.get("kind") == kind, "result.json of %s says kind %s: %s" % (verdict, kind, result.get("kind")))
         read = kinds.read_result(run / "result.json", lambda v: "unused")
@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         return {"code": 0, "seconds": 1.0, "frozen": {}, "mods": [], "exe": "x", "starts": 1, "unwatched": None}
 
     def fake_evaluate(test, renderer, run_folder, ran):
-        return "pass", "", [], []
+        return "pass", "", [{"check": "its end", "result": "pass"}], []
 
     def fake_read_test(folder, types=None):
         if pathlib.Path(folder).name == "unreadable":
@@ -216,7 +216,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         n = test["name"]
         if n == "always" or (n == "once" and plays[n] == 1):
             return "output-missing", "the game ended, and 60 s later this was still not there: after", [], []
-        return "pass", "", [], []
+        return "pass", "", [{"check": "its end", "result": "pass"}], []
 
     luma_test.run_one, luma_test.evaluate = fake_run_one7, fake_evaluate7
     try:

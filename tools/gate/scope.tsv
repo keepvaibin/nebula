@@ -38,7 +38,8 @@
 # mod suite on three renderers, the two-mod tests and the tablet's quick set at the main level, every mod test on the tablet
 # and on the sanitizer build in the long run; `short` the quick mod set and LumaLink's check; `off` none. `gate.py --mods
 # short|full|off` overrides it for one run, and `gate.py --main --mods full --only "mods/*,lumalink"` runs just those on demand.
-# A landing names its own checks (--only) and runs no mod suite. What stays whatever it says:
+# A landing plays no whole mod suite: the groups `mods`, `modui` and `lumalink` of its changed files play what those files reach, whatever the
+# switch says (owner's order of 2026-12-16: a change of the mod engine, of a mod test or of the runner is verified by mod tests). What stays:
 # the build makes both game modules (with and without the mod surface), and the test driver is itself a mod
 # (tools/test_driver/luma_test/luma_test.c): every tour and replay loads it, so the mod engine's loading, hooks and calls
 # by name are tested by them; a test driver that does not load is a FAIL.
@@ -99,12 +100,40 @@ tests/measure/**	repo
 tests/pace/**	repo
 # The Mods pages (M-178): what draws them, what they are worked by and the tests themselves play mods/pages. tools/gate/tests/pages_test.py
 # refuses a table in which one of these files does not.
-tests/mods/**	repo,modui
+tests/mods/**	repo,mods,modui
 native/petari/src/Game/Screen/NebulaModPanels.cpp	modui
 native/petari/src/Game/Screen/NebulaSettingsMenu.cpp	modui
 runtime/src/ui/**	modui
 runtime/include/galaxy/ui/**	modui
-tools/lumacore/mod_tests.py	modui
+tools/lumacore/mod_tests.py	mods,modui
+# The mod engine, what makes it and what plays its tests: the same list as ENGINE in mod_tests.py (tools/gate/tests/mods_scope_test.py compares them).
+native/include/**	mods
+native/host/luma_guard*	mods
+native/petari/src/Game/System/Luma*	mods
+native/petari/include/Game/**Luma*	mods
+native/petari/include/Game/System/generated/lumacore*	mods
+runtime/include/galaxy/luma*	mods
+runtime/include/galaxy/mod*	mods
+runtime/include/galaxy/**/mod_*	mods
+runtime/src/luma*	mods
+runtime/src/mod*	mods
+runtime/src/**/mod_*	mods
+runtime/src/game_module.cpp	mods
+runtime/include/galaxy/host_extension.h	mods
+platform/**/luma_system*	mods
+platform/**/mod_import*	mods
+crates/luma-validate/**	mods
+tools/lumacore/mod_prepare.py	mods
+tools/lumacore/harness_self.py	mods
+tools/lumacore/luma_test.py	mods
+tools/lumacore/luma_test_android.py	mods
+tools/lumacore/gen_types.py	mods
+tools/lumacore/instrument.py	mods
+tools/lumacore/needs.json	mods
+tools/lumacore/guarantees.json	mods
+tools/test_driver/extension/**	mods
+tools/test_driver/luma_test/**	mods
+tools/lumacore/lumalink.commit	mods,lumalink
 # The table of Nebula's own text in every language (mend M-038): compiled into the game, the Windows and Android apps and the
 # validator's messages (the Rust tests). `regions`: the other discs' tours in a step's landing too. It waits for GitHub.
 localization/NebulaText.tsv	repo,build,unit,start,import,pictures,regions,android,github-first

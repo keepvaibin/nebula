@@ -68,6 +68,12 @@ GROUPS = {
                 "pictures/declared"]),
     "modui": ("the tests of Nebula's menu on the Mods pages, and every mod test whose own folder changed, on Direct3D 12",
               ["mods/pages"]),
+    # A landing plays here the mod tests its files reach, and the quick set when one is the mod engine's or the runner's (gate.py mod_changes).
+    "mods": ("the mod tests that the changed files reach, and the quick set of every suite for a file of the mod engine or of the runner, "
+             "on the three renderers",
+             ["mods/d3d12", "mods/vulkan", "mods/d3d11"]),
+    "lumalink": ("LumaLink's own check, for another pinned commit of it",
+                 ["lumalink"]),
     "android": ("the Android build and its unit tests",
                 ["build/android"]),
     "tablet12": ("the tablet's 12 stops with pictures and replays (owed when the tablet does not answer)",

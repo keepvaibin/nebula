@@ -128,6 +128,8 @@ def against_itself(result, verdict, renderer=None, test=None):
         failed = [c for c in checks if not isinstance(c, dict) or c.get("result") != "pass"] if isinstance(checks, list) else [checks]
         if failed:
             return "%d of its checks did not pass" % len(failed)
+        if not checks:
+            return "it made no check"
     for key, want in (("renderer", renderer), ("test", test)):
         if want is not None and result.get(key) not in (None, want):
             return "its %s is %s, not %s" % (key, first_line(result[key], 60), want)

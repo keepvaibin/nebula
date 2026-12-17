@@ -74,11 +74,11 @@ class Rows(unittest.TestCase):
             (("tests/replays/stage.txt",), ["repo", "build", "engine3", "tour3", "pictures", "tablet12"]),
             # The list of the unit-test programs: the unit tests and the build, no game group, not full (no Android build).
             (("cmake/unit_tests.cmake",), ["repo", "build", "unit", "github-first"]),
-            (("tests/mods/anim/test.json",), ["repo", "modui"]),
-            (("tools/test_driver/luma_test/luma_test.c",), ["repo", "tools", "build", "unit", "start", "engine3", "tour3", "pictures", "android", "tablet12", "github"]),
-            (("tools/lumacore/luma_test.py",), ["repo", "tools", "engine3", "tour3", "pictures", "tablet12"]),
+            (("tests/mods/anim/test.json",), ["repo", "mods", "modui"]),
+            (("tools/test_driver/luma_test/luma_test.c",), ["repo", "tools", "build", "unit", "start", "engine3", "tour3", "pictures", "mods", "android", "tablet12", "github"]),
+            (("tools/lumacore/luma_test.py",), ["repo", "tools", "engine3", "tour3", "pictures", "mods", "tablet12"]),
             # The tablet's own runner: the Android build and the tablet's part, no PC tour and no GitHub part (it is no game code).
-            (("tools/lumacore/luma_test_android.py",), ["repo", "tools", "android", "tablet12"]),
+            (("tools/lumacore/luma_test_android.py",), ["repo", "tools", "mods", "android", "tablet12"]),
         ]
         for paths, want in cases:
             p = plan(*paths)
@@ -408,7 +408,7 @@ class Groups(unittest.TestCase):
 
     def test_the_tablets_runner_runs_the_tablets_part_with_what_it_needs(self):
         groups = plan("tools/lumacore/luma_test_android.py").groups
-        self.assertEqual(groups, ["repo", "tools", "android", "tablet12"])
+        self.assertEqual(groups, ["repo", "tools", "mods", "android", "tablet12"])
         chosen = scope.select(self.needs, groups)
         self.assertTrue({"build/android", "tablet/prepare", "tour/tablet", "tablet/remove", "tour/tablet-pc", "build/windows",
                          "data/RMGE01"} <= chosen, "the tablet's part with the builds and data it needs: %s" % sorted(chosen))

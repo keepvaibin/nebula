@@ -64,7 +64,8 @@ land BRANCH [BRANCH ...] | land --queue: the landing queue (tools/gate/landing.p
          depth too. `stress` asked so counts a stress result as a fail. A name of the table whose part is not on main yet is refused
          with "--also NAME: this check is not built yet"; a name that is none of them is unknown; either refuses the landing before
          anything runs (exit 2).
---mods off|short|full: the mod suites and LumaLink's check; off in tools/gate/scope.tsv (they run in no landing and no nightly).
+--mods off|short|full: the mod suites and LumaLink's check; the default is the mods line of
+         tools/gate/scope.tsv. A landing's changed files decide which mod tests it plays, whatever this says.
 data list | adopt | path DISC | make DISC | clean: the game data by key (tools/gate/gamedata.py).
 --serial: the parts that start the game one after another; by default they run side by side (section 7).
 
@@ -842,6 +843,13 @@ class Gate:
             print(line)
         return passed
 
+    def word(self, counts):
+        """The verdict as the run's files say it. `passed` says whether what ran is in order; the word `pass` is the whole level's alone, so a run
+        of chosen checks and one that owes a part have words of their own: neither is evidence for a release (A4-05)."""
+        if self.verdict != "pass":
+            return self.verdict
+        return "pass-in-part" if self.args.only else "pass-and-owes" if counts["owed"] else "pass"
+
     def _save(self):
         """The verdict, the exit code, the KIND lines and the run's files (result.json, verdict.json, the text) from the rows as
         they are now. Returns (the result as written, its path, the head line, the set-aside line, the new-pictures line)."""
@@ -855,7 +863,7 @@ class Gate:
         out = {"gate": 2, "mode": self.level, "commit": self.commit, "dirty": self.dirty, "run": self.name,
                "only": self.args.only or None,
                "started": datetime.datetime.fromtimestamp(self.started).isoformat(timespec="seconds"),
-               "seconds": seconds, "passed": passed, "verdict": self.verdict, "counts": counts, "checks": self.results}
+               "seconds": seconds, "passed": passed, "verdict": self.word(counts), "counts": counts, "checks": self.results}
         if self.machine_notes:
             out["machine"] = list(self.machine_notes)
         if self.github:
@@ -871,7 +879,7 @@ class Gate:
         self.write_verdict()
         head = "gate %s %s%s%s: %s (%d checks: %s; %.0f s)" % (
             self.level, self.commit, " (uncommitted changes)" if self.dirty else "",
-            " only " + self.args.only if self.args.only else "", self.verdict.upper(), len(self.results),
+            " only " + self.args.only if self.args.only else "", out["verdict"].upper(), len(self.results),
             ", ".join("%d %s" % (n, s if s != "fail" else "failed") for s, n in counts.items() if n), seconds)
         aside_line = ["set aside (still run, do not count): " + ", ".join(aside)] if aside else []
         new_line = [self.new_pictures_line()] if self.new_pictures else []
@@ -1243,8 +1251,8 @@ def unit_tests(g):
 
 
 # The fewest cases a whole check may have: fewer is a configure or a selection that lost them, whatever the rest says. Raise a number with
-# the tests; one that is lowered is seen in review. (2026-12-12: 175; the mod tests 632 on the tablet and 663 on the PC.)
-LEAST = {"unit/windows": 175, "mods": 600}
+# the tests; one that is lowered is seen in review. (2026-12-12: 175 and 68; the mod tests 632 on the tablet and 663 on the PC.)
+LEAST = {"unit/windows": 175, "unit/game": 68, "mods": 600}
 
 
 def counted(code, summary, text, least=1):
@@ -1271,7 +1279,8 @@ def game_tests(g, root=None):
                     "-Dir", pathlib.Path(root or g.args.build_root) / "game"], log)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         summary = next((l.strip() for l in text.splitlines() if "tests passed" in l), last_line(text))
-        return counted(code, summary, text)
+        # A sanitizer build leaves some of them out (native/tests/CMakeLists.txt, NEBULA_SANITIZE): only that it ran any is asked of it.
+        return counted(code, summary, text, LEAST["unit/game"] if root is None else 1)
     return fn
 
 
@@ -2447,7 +2456,7 @@ QUARANTINE_FILE = "quarantine.tsv"   # in the gate's work folder: the passes of 
 
 # The options of a run that decide what a check of it plays or how it is judged: a pass is kept only between runs that agree on them.
 REUSE_OPTIONS = ("mode", "also", "mods", "tablet", "serial", "tablet_short", "leave_regions", "pak", "paks", "build_root", "pace_fault",
-                 "live_row")
+                 "live_row", "changed")
 
 
 def reuse_wanted(args):
@@ -3315,6 +3324,23 @@ def mods_on(g):
     return getattr(g, "mods", "off") != "off" and MOD_TESTS.exists()
 
 
+MOD_CHANGES_LONGEST = 20000       # characters of --changed arguments: Windows takes 32,767 in one command
+
+
+def mod_changes(g):
+    """What a landing tells the mod runner: its changed files that the scope's table gives the group `mods`. [] for a run that is no landing;
+    None where the whole suite is the only safe choice: the files cannot be told, or are too many for one command."""
+    if g.level != LAND_LEVEL:
+        return []
+    changed = getattr(g.args, "changed", None)
+    if not changed:
+        return None
+    table = scope.read_table()
+    paths = [p.replace("\\", "/") for p in changed]
+    paths = [p for p in paths if "mods" in scope.plan_for([p], table).why.get(p, ())]
+    return paths if paths and sum(len(p) + 13 for p in paths) < MOD_CHANGES_LONGEST else None
+
+
 def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), device=None, quick=None):
     """The mod tests on one renderer, through the mods' own entry point (it builds the test mods with LumaLink, then
     runs them side by side, --mod-parallel at a time, each game in its own folder): every suite of tests/mods and of
@@ -3350,10 +3376,17 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
                 g.main_sources[check] = lambda test: mod_on_main(g, renderer, label, test)
         if device:
             cmd += ["--device", device]
+        short = (g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick
+        changed = mod_changes(g) if not only and quick is None else []
         if only:
             for name in only:
                 cmd += ["--only", name]
-        elif (g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick:
+        elif changed is None:
+            short = False
+        elif changed:
+            for path in changed:
+                cmd += ["--changed", path]
+        elif short:
             cmd += ["--set", "quick"]
         # The suite holds no place while it builds its mods and waits: each of its games takes its own (the run of 12-11 held two for a
         # whole lane, and the Vulkan lane's first game started at minute 96).
@@ -3372,7 +3405,7 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
             return False, "", cases
         if getattr(g, "history", None) is not None and not device:
             g.history.add(check, {t: (s, seen[t] == "pass") for t, s in mod_seconds(log).items() if t in seen})
-        whole = not only and not ((g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick)
+        whole = not only and not short
         if not seen:
             cases.problem = "ran no case"
         elif code == 0 and mod_rows_fault(log, renderer, LEAST["mods"] if whole else 1):
@@ -4634,7 +4667,7 @@ def cpu_lane(g, discs_proved, with_self=True):
         LANE.below_normal = True
         try:
             g.check("rust", rust_tests(g))
-            if mods_on(g):
+            if mods_on(g) or (getattr(g.args, "scope", "") and MOD_TESTS.exists()):
                 g.check("lumalink", lumalink_tests(g), ("build/windows",))
             # The cooked collision against each disc's (P-169).
             discs = disc_images(g.args.discs)
@@ -4865,7 +4898,7 @@ def pages_check(g):
 
 def pages_lane(g):
     def lane():
-        if not g.dry and g.mods == "full" and mods_on(g) and g.wanted("mods/%s" % PAGES_RENDERER):
+        if not g.dry and g.mods == "full" and mods_on(g) and g.level != LAND_LEVEL and g.wanted("mods/%s" % PAGES_RENDERER):
             return
         g.check(PAGES_CHECK, pages_check(g), DATA)
     return lane
@@ -5993,7 +6026,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
                     if r not in region_renderers:
                         tour_lane(g, tours["sibling-%s" % disc], "tour-%s" % disc, r, DATA + ("data/%s" % disc,), partial=True)()
             lanes.append(region_lane)
-        if mods_on(g):
+        if mods_on(g) or (getattr(args, "scope", "") and MOD_TESTS.exists()):      # a landing's groups ask for them, whatever the switch says
             lanes += [mods_lane(g, r) for r in renderers]
         # The switch `mods = off` leaves every mod check out of a whole run; a landing (--scope) that changes the menu plays the menu's tests all the same.
         if level in ("main", "final", LAND_LEVEL) and MOD_TESTS.exists() and (g.mods != "off" or getattr(args, "scope", "")):
