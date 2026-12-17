@@ -233,6 +233,24 @@ def cases(root):
         check(len(rows) == 1 and rows[0][2] == "not-run" and not units, "a test asked for by name that does not run here is no pass: %s" % rows)
         asked.by_name = set()
         check(mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})[0] == [], "and in a set it is left out as before")
+
+        # An earlier run's result never answers for this one.
+        test.write_text(json.dumps({"harness": 1, "name": "declared"}), encoding="utf-8")
+        old = root / "runs" / "runs" / "s" / "declared" / "d3d12" / "result.json"
+        write(old, json.dumps({"verdict": "pass"}))
+        units = mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})[1]
+        check(len(units) == 1 and not old.exists(), "a run filed under the test's own name is emptied first")
+        write(old, json.dumps({"verdict": "pass"}))
+        real_rmtree, shutil.rmtree = shutil.rmtree, lambda *a, **k: None
+        try:
+            rows, units, judged = mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})
+        finally:
+            shutil.rmtree = real_rmtree
+        check([r[2] for r in rows] == ["not-run"] and not units and not judged, "and when it cannot be, the test is not run: %s" % rows)
+        unit = {"run_root": root / "runs", "suite": tree / "tests/mods/s", "tests": ["t-a"]}
+        for code, verdict, agrees in ((0, "pass", True), (1, "fail", True), (3, "pass", False), (0, "fail", False)):
+            write(old, json.dumps({"verdict": verdict}))
+            check((not mod_tests.died_after(asked, [dict(unit, code=code)])) == agrees, "a runner's exit code %d beside a %s" % (code, verdict))
     finally:
         for n, v in real.items():
             setattr(mod_tests, n, v)

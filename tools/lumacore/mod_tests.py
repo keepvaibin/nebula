@@ -466,7 +466,7 @@ def run_units(args, units, work):
     with concurrent.futures.ThreadPoolExecutor(max(1, args.parallel)) as pool:
         running = {pool.submit(play_unit, args, u, work): u for u in sorted(units, key=order)}
         for done in concurrent.futures.as_completed(running):
-            logs[id(running[done])] = done.result()[1]
+            running[done]["code"], logs[id(running[done])] = done.result()
     for unit in units:
         if unit["tag"]:
             continue
@@ -600,6 +600,38 @@ def sanitizer_finds(test: dict, bin_folder):
     return "the sanitizer build's %s stops its planted fault first" % ", ".join(found) if found else ""
 
 
+def emptied(folder, names):
+    """Removes the run folders `names` of `folder`; returns what of them is still there (a file another program holds open)."""
+    left = []
+    for name in sorted(n for n in names if isinstance(n, str) and n):
+        path = folder / name
+        for wait in (0.2, 0.5, 1.0, None):
+            shutil.rmtree(path, ignore_errors=True)
+            if not path.exists() or wait is None:
+                break
+            time.sleep(wait)
+        if path.exists():
+            left.append(next((p for p in path.rglob("*") if p.is_file()), path))
+    return left
+
+
+def died_after(args, units):
+    """{(suite, test): why} for the tests of a runner whose exit code does not agree with the results it left: 0 is every test passed and
+    1 is one that did not (luma_test.py). With every result a pass and another code the runner ended badly after writing them, so what it
+    does after a result (the next test, its locks, the device) is not known to have been done."""
+    found = {}
+    for unit in units:
+        code = unit.get("code")
+        results = [read_result(unit["run_root"], unit["suite"], name, args.renderer)[0] for name in unit["tests"]]
+        if code is None or None in results:
+            continue        # not started by run_units, or judged as no-result already
+        if (code == 0) != all(result.get("verdict") == "pass" for result in results):
+            for name in unit["tests"]:
+                found.setdefault((unit["suite"], name), "the runner ended with %d, which does not agree with its results (%s)" % (
+                    code, ", ".join(str(result.get("verdict")) for result in results)))
+    return found
+
+
 def plan_origin(args, prefix, copy, run_root, build_failed):
     """What one origin's suites run: (rows already known, units, the tests to judge). A test the selection takes
     brings the tests it continues from. Each test's run folder is emptied first."""
@@ -648,12 +680,15 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
                 twice.append(name)
         if not to_run:
             continue
-        for name in to_run:
-            shutil.rmtree(run_root / "runs" / suite.name / name, ignore_errors=True)
         second = run_root / "second"
-        for name in twice:
-            shutil.rmtree(second / "runs" / suite.name / name, ignore_errors=True)
         for index, chain in enumerate(chains(to_run, tests)):
+            kept = [left for name in chain for root in ((run_root, second) if any(n in twice for n in chain) else (run_root,))
+                    for left in emptied(root / "runs" / suite.name, {name, tests[name].get("name", name)})]
+            if kept:
+                # An earlier run's result would be read as this run's.
+                rows += [(label, name, "not-run", "an earlier run's folder could not be removed: %s" % kept[0]) for name in chain]
+                to_run = [name for name in to_run if name not in chain]
+                continue
             # What is judged of it after its first play (--play-again); a test played twice side by side is judged once both have ended.
             own = [(label, suite, name, once[name], False) for name in chain if name not in twice]
             units.append({"origin": prefix.replace("/", "-"), "prefix": prefix, "suite": suite, "tests": chain, "run_root": run_root,
@@ -665,8 +700,9 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
     return rows, units, judged
 
 
-def judge(args, judged, run_root, logs_by_suite):
-    """The rows of the tests run: the runner's verdict, or for a harness test its expected.json's (harness_self)."""
+def judge(args, judged, run_root, logs_by_suite, died=None):
+    """The rows of the tests run: the runner's verdict, or for a harness test its expected.json's (harness_self). A test in `died`
+    (died_after) is never a pass."""
     rows = []
     second = run_root / "second"
     for label, suite, name, expected, twice in judged:
@@ -676,6 +712,10 @@ def judge(args, judged, run_root, logs_by_suite):
                 "the runner left no result.json (log: %s)" % logs_by_suite.get(suite, "?"))
             rows.append((label, name, "no-result", why))
             continue
+        ended = (died or {}).get((suite, name))
+        if ended and (expected is not None or result["verdict"] == "pass"):
+            rows.append((label, name, "no-result", ended))
+            continue
         if expected is None:
             rows.append((label, name, result["verdict"], result.get("reason", "")))
             continue
@@ -684,6 +724,8 @@ def judge(args, judged, run_root, logs_by_suite):
             twin = expected["twice_same_facts"]
             ignored = set(twin.get("except", [])) if isinstance(twin, dict) else set()
             again, folder2 = read_result(second, suite, name, args.renderer)
+            if again is not None:
+                problems += ["the second run: %s" % p for p in harness_self.judge(expected, again, folder2, suite / name)]
             if again is None or facts_lines(folder2) is None:
                 problems.append("the second run left no facts")
             elif facts_lines(folder, ignored) != facts_lines(folder2, ignored):
@@ -706,7 +748,7 @@ def run_origin(args, prefix, copy, run_root, work, build_failed):
     rows, units, judged = plan_origin(args, prefix, copy, run_root, build_failed)
     logs = run_units(args, units, work)
     by_suite = {u["suite"]: logs.get(id(u)) for u in units}
-    return rows + judge(args, judged, run_root, by_suite)
+    return rows + judge(args, judged, run_root, by_suite, died_after(args, units))
 
 
 QUICK = TESTS / "quick.json"
@@ -1027,8 +1069,9 @@ def run_all(args, lumalink, work, ll_tree):
     units = [u for _, _, origin_units, _ in planned for u in origin_units]
     logs = run_units(args, units, work)
     by_suite = {u["suite"]: logs.get(id(u)) for u in units}
+    died = died_after(args, units)
     for run_root, known, _, judged in planned:
-        rows += known + judge(args, judged, run_root, by_suite)
+        rows += known + judge(args, judged, run_root, by_suite, died)
     for suite, name, verdict, reason in rows:
         print("%-40s %-7s %-14s %s" % ("%s/%s" % (suite, name), args.renderer, verdict, reason))
     passed = sum(1 for r in rows if r[2] == "pass")
