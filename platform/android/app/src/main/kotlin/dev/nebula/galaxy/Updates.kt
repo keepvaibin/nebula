@@ -187,7 +187,7 @@ object Updates {
     // A text field of the listing or the cache: "" when absent or JSON null (optString would give "null").
     private fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name)
 
-    fun isBeta(version: String?): Boolean = version != null && version.contains("-beta.", ignoreCase = true)
+    fun isBeta(version: String?): Boolean = version != null && version.contains('-')
 
     /** Updater.CompareVersions: major.minor.patch, a release after its pre-releases, then the pre-release's number. */
     fun compareVersions(a: String?, b: String?): Int {

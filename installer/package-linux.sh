@@ -117,6 +117,8 @@ for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do cp "$repo/$f" "$files/"; d
 # a game of another form again (an update), as the game cannot read it.
 tr -d ' \r\n' < "$repo/runtime/include/galaxy/store_version.inc" > "$files/STORE_VERSION"
 printf '\n' >> "$files/STORE_VERSION"
+# What install.sh, nebula-launch and AppRun share.
+cp "$here/linux/nebula-game.sh" "$files/nebula-game.sh"
 
 support=$pkg/support
 mkdir -p "$support"

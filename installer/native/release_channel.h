@@ -48,6 +48,9 @@ inline int CompareReleaseVersions(const std::wstring& a, const std::wstring& b) 
     return 0;
 }
 
+// Any label after the numbers is a pre-release (-beta.N, and an -rc.N or -alpha.N a release may have one day).
+inline bool IsPreRelease(const std::wstring& version) { return version.find(L'-') != std::wstring::npos; }
+
 constexpr bool TakesRelease(bool installedBeta, bool releaseBeta) { return installedBeta || !releaseBeta; }
 
 constexpr const wchar_t* SetupAssetName(bool releaseBeta) { return releaseBeta ? L"Nebula-Beta-Setup.exe" : L"Nebula-Setup.exe"; }

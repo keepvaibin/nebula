@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 TREE = pathlib.Path(__file__).resolve().parents[3]
+SHARED = (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
 SCRIPT = (TREE / "installer" / "linux" / "AppRun").read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
@@ -39,13 +40,14 @@ def store(form, word):
 
 
 class Image:
-    def __init__(self, root, text, move_fails=False):
+    def __init__(self, root, text, move_fails=False, shared=SHARED):
         self.app, self.home, self.tools = root / "app", root / "share", root / "tools"
         self.data = self.home / "Nebula"
         self.seen = root / "seen.log"
         say = 'printf \'%%s %%s\\n\' %s "${LD_LIBRARY_PATH-none}" >> "' + self.seen.as_posix() + '"\n'
         script(self.app / "AppRun", text)
         script(self.app / "nebula", "#!/bin/sh\n" + say % "game")
+        script(self.app / "nebula-game.sh", shared)
         script(self.app / "nebula-import", "#!/bin/sh\n" + say % "import" + 'mkdir -p "$4" && cp "' +
                (root / "new.pak").as_posix() + '" "$4/game.pak"\n')
         (root / "new.pak").write_bytes(store(61, b"new"))
@@ -80,22 +82,22 @@ class Image:
         return [line.split(" ", 1)[1] for line in lines if line.startswith(who + " ")]
 
 
-def cases(text):
-    """The cases that do not hold for the script `text`."""
+def cases(text, shared=SHARED):
+    """The cases that do not hold for the script `text` and its shared part."""
     wrong = []
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
-        i = Image(tmp / "a", text, move_fails=True)
+        i = Image(tmp / "a", text, move_fails=True, shared=shared)
         i.game("content", 60, b"old")
         code = i.run()
         if code != 1 or i.word() != b"old" or i.saw("game"):
             wrong.append("one_move_fails: exit %s, the game there is %r" % (code, i.word()))
-        i = Image(tmp / "b", text)
+        i = Image(tmp / "b", text, shared=shared)
         i.game("content.old", 61, b"old")
         code = i.run()
         if code != 0 or i.word() != b"old" or i.saw("import") or not i.saw("game"):
             wrong.append("ended_between: exit %s, the game there is %r, %d imports" % (code, i.word(), len(i.saw("import"))))
-        i = Image(tmp / "c", text)
+        i = Image(tmp / "c", text, shared=shared)
         i.game("content", 60, b"old")
         code = i.run()
         if code != 0 or i.word() != b"new" or (i.data / "content.old").exists():
@@ -107,21 +109,22 @@ def cases(text):
     return wrong
 
 
-def planted(old, new):
-    if SCRIPT.count(old) != 1:
-        sys.exit("linux_apprun_moves_test.py: FAILED: the planted fault's place is not in AppRun: %r" % old)
-    return SCRIPT.replace(old, new)
+def planted(old, new, shared=True):
+    """(AppRun, its shared part) with one fault planted."""
+    if (SHARED if shared else SCRIPT).count(old) != 1:
+        sys.exit("linux_apprun_moves_test.py: FAILED: the planted fault's place is not in the script: %r" % old)
+    return (SCRIPT, SHARED.replace(old, new)) if shared else (SCRIPT.replace(old, new), SHARED)
 
 
 FAULTS = (
-    ("the old game removed before the move", planted('mv "$data/content" "$data/content.old" || stop', 'rm -rf "$data/content" || stop'), "one_move_fails"),
-    ("content.old never put back", planted('mv "$data/content.old" "$data/content" || stop', "true || stop"), "ended_between"),
-    ("the libraries given to every program", planted("libraries=$appdir", "export LD_LIBRARY_PATH=$appdir; libraries=$appdir"), "the_image's_libraries"),
+    ("the old game removed before the move", planted('mv "$1/content" "$1/content.old" || return', 'rm -rf "$1/content" || return'), "one_move_fails"),
+    ("content.old never put back", planted('    mv "$1/content.old" "$1/content"\n}', "    true\n}"), "ended_between"),
+    ("the libraries given to every program", planted("libraries=$appdir", "export LD_LIBRARY_PATH=$appdir; libraries=$appdir", shared=False), "the_image's_libraries"),
 )
 
 failures = cases(SCRIPT)
 for what, text, name in FAULTS:
-    if not any(line.startswith(name) for line in cases(text)):
+    if not any(line.startswith(name) for line in cases(*text)):
         failures.append("not refused: %s" % what)
 if failures:
     print("linux_apprun_moves_test.py: FAILED:\n  " + "\n  ".join(failures))

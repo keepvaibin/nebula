@@ -31,6 +31,8 @@ int main() {
           "the beta is above 1.0.2, numbers compare as numbers");
     check(TakesRelease(true, false) && !TakesRelease(false, true),
           "a beta install takes 2.0.0; a 1.0.2 install takes no beta");
+    check(IsPreRelease(L"2.1.0-beta.1") && IsPreRelease(L"2.1.0-rc.1") && IsPreRelease(L"2.1.0-alpha.1") && !IsPreRelease(L"2.1.0"),
+          "any label after the numbers is a pre-release");
     if (!passed) return 1;
     std::printf("release channel tests passed\n");
     return 0;

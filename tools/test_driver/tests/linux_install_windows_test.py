@@ -56,6 +56,7 @@ def plant_package(top):
     write_script(top / "install.sh", (LINUX / "install.sh").read_text(encoding="utf-8"))
     (top / "README.txt").write_text("START HERE\n", encoding="utf-8")
     write_script(top / "files" / "nebula", '#!/bin/sh\necho "game: $*"\n')
+    write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
                  '#!/bin/sh\n[ "$1" = import ] || exit 9\n'
                  'echo "STEP 1/2 Validating the game"\n'

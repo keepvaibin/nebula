@@ -201,6 +201,8 @@ int main(int argc, char** argv) {
               compare_versions("", "0.0.0") < 0,
           "versions: numbers, a release after its betas, beta numbers");
     check(is_beta("2.1.0-beta.3") && is_beta("2.1.0-BETA.3") && !is_beta("2.1.0"), "beta channel by its -beta. label");
+    check(is_beta("2.1.0-rc.1") && is_beta("2.1.0-alpha.1") && !takes("2.0.0", "2.1.0-rc.1") && takes("2.1.0-beta.1", "2.1.0-rc.1"),
+          "any label after the numbers is a pre-release, which a release install is not offered");
     // The 2.0.0 beta (tag v2.0.0-beta.1): a compare of the three numbers alone would call it 2.0.0.
     check(compare_versions("2.0.0", "2.0.0-beta.1") > 0 && compare_versions("2.0.0-beta.1", "2.0.0") < 0 &&
               compare_versions("2.0.0-beta.2", "2.0.0-beta.1") > 0 && compare_versions("2.0.0-beta.1", "1.0.2") > 0 &&
@@ -469,6 +471,18 @@ int main(int argc, char** argv) {
     check(release && start_install(*release) && wait_install() == InstallState::Restart && g_transport.served == kPackage.size() &&
               read_file(g_installed_package) == kPackage,
           "the next try goes on from it");
+    // The server's file ends short of the signed size: a try brings what there is and the next one is told that there is no more.
+    g_installed_package.clear();
+    std::filesystem::remove_all(data / "update-staging", gone);
+    g_transport.package = std::string(kPackage.substr(0, kPackage.size() - 1u));
+    g_transport.breaks_after = kPackage.size();
+    g_transport.served = 0;
+    g_transport.downloads = 0;
+    check(release && start_install(*release) && wait_install() == InstallState::Failed && g_installed_package.empty() &&
+              install_progress().error.find("does not match") != std::string::npos && g_transport.served == 2u * g_transport.package.size(),
+          "a server's file that is shorter than the signed one is a wrong file, after two whole downloads (" +
+              std::to_string(g_transport.downloads) + " tries)");
+    g_transport.package = std::string(kPackage);
     g_transport.breaks_after = SIZE_MAX;
     g_installed_package.clear();
     std::filesystem::remove_all(data / "update-staging", gone);
@@ -494,6 +508,46 @@ int main(int argc, char** argv) {
     detail::reset_for_tests();
     detail::set_release_key_for_tests({});
     check(!verify_signature(kSignedText, kSignedTextSignature), "the release key does not take the test key's signature");
+
+    // The copy of the player's files before an update (Nebula Setup makes the same one on Windows).
+    {
+        namespace fs = std::filesystem;
+        const fs::path root = data / "player";
+        const auto write = [](const fs::path& file, std::string_view text) {
+            std::error_code made;
+            fs::create_directories(file.parent_path(), made);
+            std::ofstream(file, std::ios::binary) << text;
+        };
+        std::error_code missing;
+        write(root / "saves" / "GameData.bin", "a save");
+        write(root / "settings" / "config.ini", "look=original");
+        write(root / "stats.ini", "time=1");
+        write(root / "content" / "game.pak", "the game");
+        write(root / "mods" / "one" / "options.json", "{}");
+        write(root / "mods" / "one" / "big.bin", std::string((1u << 20u) + 1u, 'x'));
+        detail::keep_player_data(root, "2.0.0");
+        const fs::path aside = root / "update-backup" / "2.0.0";
+        check(read_file(aside / "saves" / "GameData.bin") == "a save" && read_file(aside / "settings" / "config.ini") == "look=original" &&
+                  read_file(aside / "stats.ini") == "time=1" && read_file(aside / "mods" / "one" / "options.json") == "{}",
+              "the saves, the settings and the mods' small files are copied under the running version's name");
+        check(!fs::exists(aside / "content", missing) && !fs::exists(aside / "mods" / "one" / "big.bin", missing) &&
+                  !fs::exists(root / "update-backup" / "2.0.0.partial", missing),
+              "the prepared game and large files are not, and no half copy is left");
+        write(root / "saves" / "GameData.bin", "a later save");
+        detail::keep_player_data(root, "2.0.0");
+        check(read_file(aside / "saves" / "GameData.bin") == "a save", "a second try of the update keeps the first copy");
+        fs::last_write_time(aside, fs::last_write_time(aside, missing) - std::chrono::hours(48), missing);
+        detail::keep_player_data(root, "2.1.0");
+        fs::last_write_time(root / "update-backup" / "2.1.0", fs::last_write_time(aside, missing) + std::chrono::hours(24), missing);
+        detail::keep_player_data(root, "2.2.0");
+        check(!fs::exists(aside, missing) && fs::exists(root / "update-backup" / "2.1.0", missing) &&
+                  read_file(root / "update-backup" / "2.2.0" / "saves" / "GameData.bin") == "a later save",
+              "the two newest copies stay");
+        detail::keep_player_data(root, "../out");
+        check(!fs::exists(root / "out", missing), "a version is never a path");
+        detail::keep_player_data(data / "nothing-here", "2.0.0");
+        check(!fs::exists(data / "nothing-here", missing), "no data folder, no copy");
+    }
 
     // P-125: install.sh's folder updated in place by the game (the Linux update outside an AppImage).
     {

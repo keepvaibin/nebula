@@ -245,21 +245,18 @@ fi
 
 previous=
 [ -f "$root/current.json" ] && previous=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/current.json")
+# One program at a time prepares, replaces or updates the game here, and a replacement that ended half way is mended first (nebula-game.sh).
+[ -f "$here/files/nebula-game.sh" ] || fail "this is not the whole download: files/nebula-game.sh is missing. Unpack the archive again and run install.sh from the folder it made."
+. "$here/files/nebula-game.sh"
+game_lock "$root" || fail "Nebula is being installed in $root already, or its game files are being prepared there. Run install.sh again when that is done."
+game_put_back "$root" || fail "the prepared game in $root/content.old could not be put back in $root/content"
 have_game=0
 [ -f "$root/content/game.pak" ] && have_game=1
-# A game prepared by an older version, of another form than this one's importer writes (files/STORE_VERSION; bytes 8 to
-# 11 of game.pak, galaxy/asset_store.h): prepared again, from the disc image it was made from (game-source.txt) when that
-# is where it was, as the game cannot read it.
-if [ "$have_game" = 1 ] && [ -f "$here/files/STORE_VERSION" ] &&
-    [ "$(od -An -tu4 -j8 -N4 "$root/content/game.pak" 2>/dev/null | tr -d ' \n')" != "$(tr -d ' \r\n' < "$here/files/STORE_VERSION")" ]; then
+# A game prepared by an older version, of another form than this one's importer writes: prepared again, from the disc image it was made
+# from when that is where it was, as the game cannot read it.
+if game_stale "$root" "$here/files"; then
     have_game=0
-    if [ -z "$disc" ] && [ -f "$root/game-source.txt" ]; then
-        remembered=$(sed -n 1p "$root/game-source.txt")
-        size=$(sed -n 2p "$root/game-source.txt")
-        if [ -d "$remembered" ] && [ "$size" = folder ]; then disc=$remembered
-        elif [ -f "$remembered" ] && [ "$(wc -c < "$remembered" | tr -d ' ')" = "$size" ]; then disc=$remembered
-        fi
-    fi
+    [ -n "$disc" ] || disc=$(game_source "$root")
     say "This version of Nebula reads the game files in a newer form: they are prepared again from your disc image."
 fi
 if [ -z "$disc" ] && [ "$have_game" = 0 ]; then
@@ -274,13 +271,18 @@ if [ -n "$disc" ]; then
     disc=$(cd "$(dirname "$disc")" && pwd)/$(basename "$disc")
 fi
 
+# The saves and settings of the version that was there are copied aside, as the update in the game does.
+saved=$root
+[ -z "$portable" ] || saved=$root/data
+[ -z "$previous" ] || [ "$previous" = "$version" ] || game_keep_player_data "$saved" "$previous"
+
 # The program: versions/<version>, the running one named by current.json.
 target=$root/versions/$version
 rm -rf "$target.new"
 mkdir -p "$target.new"
 cp -R "$here/files/." "$target.new/" || fail "the files could not be copied to $target"
 rm -rf "$target"
-mv "$target.new" "$target"
+mv "$target.new" "$target" || fail "the files could not be copied to $target"
 chmod 755 "$target/nebula" "$target/nebula-import"
 if [ -n "$portable" ]; then
     printf 'Portable Nebula. Saves and settings are in the data folder.\n' > "$root/portable.txt"
@@ -292,7 +294,7 @@ if [ -n "$disc" ]; then
     announce "Reading the disc image and preparing the game. This takes a few minutes. Nebula tells you when it is done."
     # Into content.new (the importer makes it and refuses one that is there), then in place of the game before, whole: a
     # failed import leaves the game that was there.
-    rm -rf "$root/content.new" "$root/content.old"
+    rm -rf "$root/content.new"
     status=0
     run_import "$disc" "$root/content.new" || status=$?
     if [ "$status" = 2 ] && [ "$windows" = 1 ]; then
@@ -307,28 +309,25 @@ if [ -n "$disc" ]; then
         fail "the disc image could not be read (is it Super Mario Galaxy?)"
     fi
     rm -f "$root/import.log"
-    if [ -d "$root/content" ]; then
-        mv "$root/content" "$root/content.old" || { rm -rf "$root/content.new"; fail "the game in $root/content cannot be replaced"; }
-    fi
-    if ! mv "$root/content.new" "$root/content"; then
-        [ ! -d "$root/content.old" ] || mv "$root/content.old" "$root/content" || true
-        fail "the prepared game could not be put in $root/content"
-    fi
-    rm -rf "$root/content.old"
+    game_place "$root" || { rm -rf "$root/content.new"; fail "the prepared game could not be put in $root/content"; }
     # The disc image the game was prepared from, with its size: an update whose game is of another form prepares it
     # again from it without a question (nebula-launch, the next install.sh).
-    if [ -d "$disc" ]; then size=folder; else size=$(wc -c < "$disc" | tr -d ' '); fi
-    printf '%s\n%s\n' "$disc" "$size" > "$root/game-source.txt" 2>/dev/null || true
+    game_remember "$root" "$disc"
 fi
 [ -f "$root/content/game.pak" ] || fail "there is no game in $root/content"
 
+# The files are on the disk before current.json names them, and it is replaced whole.
+sync
+current=$root/current.json.new
 if [ -n "$previous" ] && [ "$previous" != "$version" ]; then
-    printf '{\n  "version": "%s",\n  "previous": "%s"\n}\n' "$version" "$previous" > "$root/current.json"
+    printf '{\n  "version": "%s",\n  "previous": "%s"\n}\n' "$version" "$previous" > "$current"
 else
-    printf '{\n  "version": "%s",\n  "previous": null\n}\n' "$version" > "$root/current.json"
+    printf '{\n  "version": "%s",\n  "previous": null\n}\n' "$version" > "$current"
 fi
-cp "$support/nebula-launch" "$support/uninstall.sh" "$root/"
-chmod 755 "$root/nebula-launch" "$root/uninstall.sh"
+for script in nebula-launch uninstall.sh; do  # one that runs is read on while it is replaced: never written over
+    cp "$support/$script" "$root/$script.new" && chmod 755 "$root/$script.new" && mv -f "$root/$script.new" "$root/$script" || fail "$root/$script could not be replaced"
+done
+mv -f "$current" "$root/current.json" || fail "$root/current.json could not be written"
 
 if [ -z "$portable" ]; then
     # The menu entry, the icon, .luma files and nebula:// links opening in Nebula, and nebula-launch on PATH.
@@ -361,10 +360,11 @@ if [ -z "$portable" ]; then
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q "$share/icons/hicolor" >/dev/null 2>&1 || true
 fi
 
-# Older versions go once the new one is in place.
+# Once the new one is in place, only the version that was there stays beside it (nebula-launch --rollback).
 for old in "$root"/versions/*; do
-    [ -d "$old" ] && [ "$old" != "$target" ] && rm -rf "$old"
+    [ -d "$old" ] && [ "$old" != "$target" ] && [ "$old" != "$root/versions/$previous" ] && rm -rf "$old"
 done
+game_unlock
 
 say ""
 if [ -n "$portable" ]; then

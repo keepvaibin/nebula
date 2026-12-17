@@ -67,6 +67,7 @@ def form_of(path):
 def plant_install(root, disc, form=60, store_version=61):
     version = root / "versions" / "2.1.0"
     write_script(version / "nebula", '#!/bin/sh\necho "game: $*"\n')
+    write_script(version / "nebula-game.sh", (LINUX / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(version / "nebula-import", IMPORTER % (root / "imports.log").as_posix())
     if store_version is not None:
         (version / "STORE_VERSION").write_text("%d\n" % store_version, encoding="utf-8")
@@ -158,6 +159,7 @@ with tempfile.TemporaryDirectory(prefix="linux-store-form-") as folder:
     top = tmp / "e" / "Nebula-2.1.0-linux-x64"
     write_script(top / "install.sh", (LINUX / "install.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula", '#!/bin/sh\necho "game: $*"\n')
+    write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import", IMPORTER % (tmp / "e" / "imports.log").as_posix())
     (top / "files" / "STORE_VERSION").write_text("61\n", encoding="utf-8")
     write_script(top / "support" / "nebula-launch", (LINUX / "nebula-launch").read_text(encoding="utf-8"))

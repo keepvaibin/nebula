@@ -81,6 +81,8 @@ The unpacked folder holds `install.sh`, `README.txt` and two folders: `files` (t
 
 If you start `install.sh` from a file manager instead of a terminal, it asks and answers in windows when `zenity` or `kdialog` is installed: whether to install for your user or as a portable folder (a folder named `Nebula` in the folder you choose), and your disc image. With `zenity`, a window shows how far preparing the game is; closing that window stops it, and nothing is installed. When it has nowhere to say something, it writes `nebula-message.txt` beside `install.sh` (or in your home folder). `nebula-launch` does the same when Nebula is not installed yet or the game stops with an error; the game's log is `~/.local/share/Nebula/logs/game.log`.
 
+An update keeps the version that was there before, and first copies your saves, settings and the mods' small files to `update-backup/<that version>` in the data folder. `nebula-launch --rollback` goes back to that version, and the same command again goes forward. While the game files are being prepared or an update is being installed, a second start says so and ends.
+
 ### Installer options
 
 To list the options, run `./install.sh --help`.

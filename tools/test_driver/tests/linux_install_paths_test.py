@@ -47,6 +47,7 @@ def write_script(path, text):
 def plant_package(top):
     write_script(top / "install.sh", (LINUX / "install.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula", '#!/bin/sh\nfor a in "$@"; do printf "arg:%s\\n" "$a"; done\n')
+    write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
                  '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -f "$2" ] || [ -d "$2" ] || exit 8\n'
                  'mkdir -p "$4" && printf pak > "$4/game.pak"\n')

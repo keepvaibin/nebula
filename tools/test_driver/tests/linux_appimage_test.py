@@ -64,6 +64,7 @@ def plant(appdir, exit_code=0, store_version=None):
     STORE_VERSION when `store_version` is given. The importer's calls go to <appdir>/imports.log."""
     write_script(appdir / "AppRun", SCRIPT.read_text(encoding="utf-8"))
     write_script(appdir / "nebula", '#!/bin/sh\necho "out: $*"\necho "err: the log line" >&2\nexit %d\n' % exit_code)
+    write_script(appdir / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(appdir / "nebula-import",
                  '#!/bin/sh\nprintf \'%%s\\n\' "$*" >> "%s"\n'
                  'case $2 in *bad.iso) echo "not a Super Mario Galaxy disc" >&2; mkdir -p "$4"; exit 1 ;; esac\n'

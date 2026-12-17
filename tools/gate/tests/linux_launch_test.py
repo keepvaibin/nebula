@@ -50,6 +50,7 @@ def plant(root, portable=False, exit_code=0):
     (root / "content" / "game.pak").write_bytes(b"pak")
     (root / "current.json").write_text('{\n  "version": "2.0.0-beta.1",\n  "previous": null\n}\n', encoding="utf-8")
     write_script(root / "nebula-launch", SCRIPT.read_text(encoding="utf-8"))
+    write_script(root / "versions" / "2.0.0-beta.1" / "nebula-game.sh", (SCRIPT.parent / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(root / "versions" / "2.0.0-beta.1" / "nebula",
                  '#!/bin/sh\necho "out: $*"\necho "err: the log line" >&2\nexit %d\n' % exit_code)
     if portable:

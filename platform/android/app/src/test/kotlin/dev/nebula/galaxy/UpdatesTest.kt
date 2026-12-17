@@ -33,6 +33,7 @@ class UpdatesTest {
     @Test
     fun channels() {
         assertTrue(Updates.isBeta("2.1.0-beta.3"))
+        assertTrue("any label is a pre-release", Updates.isBeta("2.1.0-rc.1") && Updates.isBeta("2.1.0-alpha.1") && !Updates.takes("2.0.0", "2.1.0-rc.1"))
         assertFalse(Updates.isBeta("2.1.0"))
         assertFalse(Updates.isBeta(null))
         assertEquals("Nebula-Beta-Android.apk", Updates.assetName("2.1.0-beta.3"))

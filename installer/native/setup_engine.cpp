@@ -76,7 +76,7 @@ size_t ExtractTree(const wstring& prefix, const wstring& folder, const CancelTok
 // The order is release_channel.h's, which the unit tests run.
 int CompareVersions(const wstring& a, const wstring& b) { return CompareReleaseVersions(a, b); }
 
-bool IsBetaVersion(const wstring& version) { return IFind(version, L"-beta.") != wstring::npos; }
+bool IsBetaVersion(const wstring& version) { return IsPreRelease(version); }
 
 InstallMode ForPackage(const std::optional<wstring>& installedVersion, const wstring& packageVersion) {
     if (!installedVersion) return InstallMode::Install;

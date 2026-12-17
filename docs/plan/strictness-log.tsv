@@ -429,3 +429,5 @@ date	file	what changed	why	allowed by	id	removed by
 2026-12-17	tools/lumacore/tests/harness_clock_test.py	the stand-in runs name their card and take pictures of the window's size; pictures cut at 7 places	the judge asks for both; no case changed	the assignment of 2026-12-17, group S0	D-38	-
 2026-12-17	tools/lumacore/tests/harness_constants_watch_test.py	the stand-in runs name their card	the judge asks for it; no case changed	the assignment of 2026-12-17, group S0	D-38	-
 2026-12-17	tools/release_guard.py	the newest Check run that is not cancelled decides, and each job of github_jobs.tsv must have run	stricter: a candidate's short run, or an old green one, released a commit	the assignment of 2026-12-17, group S0	D-08	-
+2026-12-17	tools/gate/tests/linux_apprun_moves_test.py	the planted install folders hold nebula-game.sh, the scripts' shared part; the planted faults are in it	the scripts need the file; no case changed	the assignment of 2026-12-17	D-41	-
+2026-12-17	tools/gate/tests/linux_install_test.py	another file is taken away for the failure with no word of its own	the copy it took away before says its own words now	the assignment of 2026-12-17	D-41	-

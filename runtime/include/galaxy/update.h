@@ -103,7 +103,7 @@ bool start_setup_update();
 
 // The rules, shared with the platform files and the tests.
 [[nodiscard]] int compare_versions(std::string_view a, std::string_view b) noexcept;
-[[nodiscard]] bool is_beta(std::string_view version) noexcept;
+[[nodiscard]] bool is_beta(std::string_view version) noexcept;  // any label after the numbers is a pre-release
 // The newest release in a GitHub release listing newer than `installed` that it takes (takes), with its package (a
 // release's `release_asset`, a beta's `beta_asset`), the package's manifest and the manifest's signature served over
 // HTTPS (HTTP to 127.0.0.1 only). is_list false: the answer is no release list (a rate limit's message, a captive

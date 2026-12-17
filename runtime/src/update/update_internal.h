@@ -113,6 +113,13 @@ Manifest parse_manifest(std::string_view text);
 // same asset name (a manifest of another platform's or channel's package, or one without a name, is refused).
 bool manifest_takes(const Manifest& manifest, std::string_view version, std::string_view installed, std::string_view asset);
 
+// Before an update outside Windows: the saves, the settings and the mods' small files copied to <data>/update-backup/<version>, the version
+// that runs now, whole or not at all; the two newest copies stay. A copy that fails is said in the log and stops nothing.
+void keep_player_data(const std::filesystem::path& data, std::string_view version);
+// A file or folder, and a folder with all in it, on the disk (fsync). False when one could not be.
+bool flush_path(const std::filesystem::path& path) noexcept;
+bool flush_tree(const std::filesystem::path& folder);
+
 // A folder install in the layout installer/linux/install.sh makes (P-125): the program in `<root>/versions/<version>`,
 // the version to start named by `<root>/current.json`, started by `<root>/nebula-launch`. The root of `program` (the
 // running program's folder), or empty when it is not one.

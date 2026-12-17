@@ -24,6 +24,12 @@
 #include <thread>
 #include <variant>
 
+#if !defined(_WIN32)
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace galaxy::update {
 
 namespace {
@@ -311,17 +317,7 @@ int compare_versions(std::string_view a, std::string_view b) noexcept {
     return 0;
 }
 
-bool is_beta(std::string_view version) noexcept {
-    for (std::size_t i = 0; i + 6u <= version.size(); ++i) {
-        bool match = true;
-        for (std::size_t j = 0; j < 6u && match; ++j) {
-            const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(version[i + j])));
-            match = c == "-beta."[j];
-        }
-        if (match) return true;
-    }
-    return false;
-}
+bool is_beta(std::string_view version) noexcept { return version.find('-') != std::string_view::npos; }
 
 bool takes(std::string_view installed, std::string_view version) noexcept {
     return is_beta(installed) || !is_beta(version);
@@ -969,7 +965,8 @@ bool file_sha256(const std::filesystem::path& path, std::string& hex, std::uint6
     return true;
 }
 
-void install(Release release, std::string installed, std::string asset, detail::Transport* transport, std::filesystem::path staging) {
+void install(Release release, std::string installed, std::string asset, detail::Transport* transport, std::filesystem::path data) {
+    const std::filesystem::path staging = data / "update-staging";
     Service& s = service();
     const auto canceled = [&] { return s.cancel.load(std::memory_order_relaxed); };
     // The signed manifest first: what it names is the only package this install takes.
@@ -1026,13 +1023,18 @@ void install(Release release, std::string installed, std::string asset, detail::
             return;
         }
         const std::uint64_t have = length();
-        if (status == -2 || have >= size) {
+        // 416: the server's file ends where ours does, short of the signed size. It is not the signed file, as one with a wrong hash is not.
+        if (status == -2 || status == 416 || have >= size) {
             set_progress(InstallState::Verifying, size, size);
             std::string hex;
             std::uint64_t got = 0;
-            if (status != -2 && file_sha256(package, hex, got) && got == size && hex == sha) {
+            if (status != -2 && have >= size && file_sha256(package, hex, got) && got == size && hex == sha) {
                 set_progress(InstallState::Installing, size, size);
                 std::string why;
+#if !defined(_WIN32)
+                // Nebula Setup does this on Windows, in the same form and the same place.
+                detail::keep_player_data(data, installed);
+#endif
                 if (!detail::platform_install(package, why)) {
                     std::filesystem::remove(package, error);
                     set_progress(InstallState::Failed, size, size, why);
@@ -1051,11 +1053,10 @@ void install(Release release, std::string installed, std::string asset, detail::
             continue;
         }
         // Short of the signed length: the line, the server or the disk.
-        if (status >= 400 && status < 500 && status != 408 && status != 416 && status != 429) {
+        if (status >= 400 && status < 500 && status != 408 && status != 429) {
             set_progress(InstallState::Failed, have, size, "the server answered " + std::to_string(status));
             return;
         }
-        if (status == 416) std::filesystem::remove(package, error);  // the server has no such rest: from the start
         if (detail::free_space(staging) < 1024u * 1024u) {
             set_progress(InstallState::Failed, have, size, "the disk is full");
             return;
@@ -1089,8 +1090,7 @@ bool start_install(const Release& release) {
     s.cancel.store(false, std::memory_order_relaxed);
     s.progress = {InstallState::Downloading, 0, release.package_bytes, {}};
     // The release's own package: a beta install updating to its final release takes the release's.
-    s.installer = std::thread(install, release, s.installed, detail::platform_asset(is_beta(release.version)), &transport_of(s),
-                              data / "update-staging");
+    s.installer = std::thread(install, release, s.installed, detail::platform_asset(is_beta(release.version)), &transport_of(s), data);
     return true;
 }
 
@@ -1117,6 +1117,102 @@ bool manifest_takes(const Manifest& manifest, std::string_view version, std::str
     return !manifest.version.empty() && manifest.version == version && compare_versions(manifest.version, installed) > 0 &&
            manifest.sha256.size() == 64u && manifest.size != 0u && manifest.size <= kMaxPackageBytes && !asset.empty() &&
            manifest.asset == asset;
+}
+
+bool flush_path(const std::filesystem::path& path) noexcept {
+#if defined(_WIN32)
+    (void)path;  // no install of Windows comes this way: Nebula Setup writes its files through (installer/native)
+    return true;
+#else
+    const int file = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) return false;
+    // A file system that has no flush of a folder says EINVAL: its renames are then as safe as it makes them.
+    const bool flushed = ::fsync(file) == 0 || errno == EINVAL;
+    ::close(file);
+    return flushed;
+#endif
+}
+
+bool flush_tree(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    std::error_code failure;
+    bool whole = true;
+    for (fs::recursive_directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure)) {
+        if (at->is_symlink(failure)) continue;  // its name is in its folder, and its target is a file of this tree
+        whole = flush_path(at->path()) && whole;
+    }
+    return whole && !failure && flush_path(folder);
+}
+
+// As installer/native/setup_engine.cpp snapshot::Take keeps them: the folder's name, what is in it and how many are kept.
+void keep_player_data(const std::filesystem::path& data, std::string_view version) {
+    namespace fs = std::filesystem;
+    constexpr std::uintmax_t kSmallFile = 1u << 20u, kModsBudget = 64u << 20u;
+    constexpr std::size_t kKeptCopies = 2u;
+    std::string name(version);
+    for (char& c : name) {
+        if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < 32u) c = '_';
+    }
+    if (name.empty() || name.front() == '.' || data.empty()) return;
+    const fs::path folder = data / "update-backup", target = folder / name, partial = folder / (name + ".partial");
+    std::error_code failure;
+    if (!fs::is_directory(data, failure) || fs::exists(target, failure)) return;  // an update from this version was tried before: the first copy is the older play
+    const auto give_up = [&](const std::string& why) {
+        std::fprintf(stderr, "[update] the saves and settings could not be copied aside (the update goes on; it does not touch them): %s\n", why.c_str());
+        fs::remove_all(partial, failure);
+    };
+    try {
+        fs::remove_all(partial);
+        fs::create_directories(partial);
+        std::size_t copied = 0u;
+        for (const char* part : {"saves", "settings", "nand"}) {
+            if (!fs::is_directory(data / part)) continue;
+            fs::copy(data / part, partial / part, fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+            ++copied;
+        }
+        for (const fs::directory_entry& entry : fs::directory_iterator(data)) {
+            if (entry.is_symlink() || !entry.is_regular_file() || entry.file_size() > kSmallFile) continue;
+            fs::copy_file(entry.path(), partial / entry.path().filename());
+            ++copied;
+        }
+        std::uintmax_t left = kModsBudget;
+        std::size_t skipped = 0u;
+        if (fs::is_directory(data / "mods")) {
+            for (const fs::directory_entry& entry : fs::recursive_directory_iterator(data / "mods")) {
+                if (entry.is_symlink() || !entry.is_regular_file()) continue;
+                const std::uintmax_t size = entry.file_size();
+                if (size > kSmallFile || size > left) {
+                    ++skipped;
+                    continue;
+                }
+                left -= size;
+                const fs::path to = partial / fs::relative(entry.path(), data);
+                fs::create_directories(to.parent_path());
+                fs::copy_file(entry.path(), to);
+                ++copied;
+            }
+        }
+        if (copied == 0u) {
+            fs::remove_all(partial);
+            return;
+        }
+        if (!flush_tree(partial)) {
+            give_up("the disk did not take them");
+            return;
+        }
+        fs::rename(partial, target);
+        (void)flush_path(folder);
+        std::fprintf(stderr, "[update] the saves, settings and small mod files of %s are copied to %s (%zu larger files were left out)\n", name.c_str(),
+                     galaxy::path_text(target).c_str(), skipped);
+        std::vector<std::pair<fs::file_time_type, fs::path>> older;
+        for (const fs::directory_entry& entry : fs::directory_iterator(folder)) {
+            if (entry.is_directory() && entry.path().extension() != ".partial" && entry.path() != target) older.emplace_back(entry.last_write_time(), entry.path());
+        }
+        std::sort(older.begin(), older.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (std::size_t n = kKeptCopies - 1u; n < older.size(); ++n) fs::remove_all(older[n].second, failure);
+    } catch (const std::exception& error) {
+        give_up(error.what());
+    }
 }
 
 std::filesystem::path versioned_root(const std::filesystem::path& program) {
@@ -1169,8 +1265,15 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
     for (const char* program : {"nebula", "nebula-import"}) {
         if (fs::is_regular_file(fresh / program, failure)) fs::permissions(fresh / program, kRunnable, failure);
     }
+    // On the disk before current.json names it: a power cut after the switch finds every file whole.
+    if (!flush_tree(fresh)) {
+        fs::remove_all(fresh, failure);
+        error = "could not write the new version to the disk";
+        return false;
+    }
     fs::remove_all(target, failure);
     fs::rename(fresh, target, failure);
+    if (!failure && !flush_path(versions)) failure = std::make_error_code(std::errc::io_error);
     if (failure) {
         fs::remove_all(fresh, failure);
         error = "could not put the new version in place";
@@ -1180,6 +1283,7 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
         const fs::path next = root / (std::string(script) + ".new");
         fs::copy_file(unpacked / "support" / script, next, fs::copy_options::overwrite_existing, failure);
         if (!failure) fs::permissions(next, kRunnable, failure);
+        if (!failure && !flush_path(next)) failure = std::make_error_code(std::errc::io_error);
         if (!failure) fs::rename(next, root / script, failure);
         if (failure) {
             fs::remove(next, failure);

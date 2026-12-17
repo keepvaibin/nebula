@@ -58,7 +58,7 @@ if [ ! -f "$root/portable.txt" ]; then
 fi
 if [ "$all" = 1 ]; then
     rm -rf "$root/content" "$root/saves" "$root/settings" "$root/mods" "$root/data" "$root/portable.txt" \
-        "$root/content.new" "$root/content.old" "$root/game-source.txt" "$root/import.log" "$root/nebula-message.txt"
+        "$root/content.new" "$root/content.old" "$root/.preparing" "$root/update-backup" "$root/game-source.txt" "$root/import.log" "$root/nebula-message.txt"
     [ "$account" = 0 ] || rm -rf "$root"
     say "Nebula and its saves, settings, mods and game files were removed."
 else

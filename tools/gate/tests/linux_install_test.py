@@ -59,6 +59,7 @@ def plant_package(top, support=True):
     (top / "README.txt").write_text("START HERE\n", encoding="utf-8")
     write_script(top / "files" / "nebula", '#!/bin/sh\necho "game: $*"\n')
     # The importer writes the game as the real one does: <output>/game.pak.
+    write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
                  '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak"\n')
     if support:
@@ -251,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
 
     # A command that fails with no word of its own (the importer ends with an error after install began): the trap speaks.
     top, xdg = fresh("k")
-    (top / "support" / "nebula-launch").unlink()  # the copy to the install folder fails with no message of its own
+    (top / "support" / "dev.nebula.galaxy.png").unlink()  # the copy of the icon fails with no message of its own
     done = run(top, "--disc", str(disc), xdg=xdg)
     message = read(top / "nebula-message.txt")
     check(done.returncode != 0 and "was not installed" in message and "stopped with an error" in message,
