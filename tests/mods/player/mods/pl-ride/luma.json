@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "pl-ride",
+  "name": "pl-ride",
+  "summary": "pl-ride (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

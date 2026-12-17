@@ -2,6 +2,7 @@
 #include <nebula_game_api.h>
 #include "Game/Map/HitInfo.hpp"
 #include "Game/MapObj/CollectCounter.hpp"
+#include "Game/Player/MarioAccess.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioAnimator.hpp"
 #include "Game/Player/MarioConst.hpp"
@@ -190,6 +191,12 @@ void MarioActor::beginRush() {
     if (!mRushSensor->isType(ATYPE_POWER_STAR_BIND)) {
         setBlendMtxTimer(getConst().getTable()->mRushInBlendTimer);
     }
+}
+
+// A message to an object that holds him, or may: its code runs for him.
+bool MarioActor::tellRide(HitSensor* pRide, u32 msg) {
+    const MarioAccess::ActingPlayer acting(mExtra ? this : nullptr);
+    return pRide->receiveMessage(msg, getSensor("body"));
 }
 
 void MarioActor::endRush(const RushEndInfo* pInfo) {

@@ -3,6 +3,8 @@
 // the run waits for the run's end, then is made in the order made. Before, a removal at the cursor skipped the last object
 // for the pass, and an add that grew the list left the run's cursor in the freed block.
 #include "Game/NameObj/NameObjCategoryList.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/System/LumaPlayer.hpp"
 
 #include <new>
 #include <stdio.h>
@@ -43,6 +45,30 @@ namespace Frame {
 }  // namespace Frame
 
 namespace {
+    // A mod's extra player, and the object that holds it.
+    u32 sExtras;
+    const NameObj* sHolder;
+    MarioActor* sActing;
+    MarioActor* const cExtra = reinterpret_cast< MarioActor* >(0x40);
+}  // namespace
+namespace luma::player {
+    u32 count() {
+        return sExtras;
+    }
+    MarioActor* heldBy(const NameObj* pObj) {
+        return pObj == sHolder ? cExtra : nullptr;
+    }
+}  // namespace luma::player
+namespace MarioAccess {
+    ActingPlayer::ActingPlayer(MarioActor* pExtra) : mBefore(sActing), mChannelBefore(0) {
+        sActing = pExtra;
+    }
+    ActingPlayer::~ActingPlayer() {
+        sActing = mChannelBefore == 0 ? mBefore : nullptr;
+    }
+}  // namespace MarioAccess
+
+namespace {
     int sFailures;
 
     void expect(bool ok, const char* pWhat) {
@@ -64,6 +90,9 @@ namespace {
 
         void movement() override {
             sRan[sRanCount++] = mId;
+            if (sActing != nullptr) {
+                sRan[sRanCount++] = '+';
+            }
             if (mRemove != nullptr) {
                 sList->remove(mRemove, 0);
             }
@@ -176,6 +205,25 @@ int main() {
         run(0);
         expect(strcmp(sRan, "ab") == 0 && listIs(0, "ab") && listIs(1, ""), "an add then a remove: none");
         expect(x.mListPlace[0] == -1, "the object removed is in no place");
+    }
+
+    // The object that holds an extra player runs for it, and no other does; its change to the list is made as ever.
+    {
+        NameObjCategoryList list(1, &NameObj::movement, 0);
+        sList = &list;
+        Probe a('a'), b('b'), c('c');
+        list.add(&a, 0);
+        list.add(&b, 0);
+        list.add(&c, 0);
+        sHolder = &b;
+        run(0);
+        expect(strcmp(sRan, "abc") == 0, "no extra player stands: no object runs for one");
+        sExtras = 1;
+        b.mRemove = &b;
+        run(0);
+        expect(strcmp(sRan, "ab+c") == 0 && listIs(0, "ac"), "the holder runs for its player");
+        sExtras = 0;
+        sHolder = nullptr;
     }
 
     // Outside a run, adds and removes are made at once.

@@ -27,7 +27,7 @@ bool MarioActor::tryStandardRush() {
                 return false;
             }
 
-            if (target->receiveMessage(ACTMES_IS_RUSH_REQUEST, getSensor("body"))) {
+            if (tellRide(target, ACTMES_IS_RUSH_REQUEST)) {
                 automatic = false;
             }
         }
@@ -287,9 +287,9 @@ bool MarioActor::tryStartRush(bool automatic) {
             mRushSensors[0] = target;
             bool started;
             if (automatic) {
-                started = target->receiveMessage(ACTMES_AUTORUSH_BEGIN, getSensor("body"));
+                started = tellRide(target, ACTMES_AUTORUSH_BEGIN);
             } else {
-                started = target->receiveMessage(ACTMES_RUSH_BEGIN, getSensor("body"));
+                started = tellRide(target, ACTMES_RUSH_BEGIN);
             }
 
             if (!started) {
@@ -342,7 +342,7 @@ bool MarioActor::tryJumpRush() {
 
         mRushSensors[0] = jumpTarget;
 
-        bool out = jumpTarget->receiveMessage(ACTMES_AUTORUSH_BEGIN, getSensor("body"));
+        bool out = tellRide(jumpTarget, ACTMES_AUTORUSH_BEGIN);
 
         if (out != false) {
             resetSensorCount();
@@ -376,16 +376,16 @@ void MarioActor::tryRushInRush() {
         return;
     }
 
-    if (!target->receiveMessage(ACTMES_IS_RUSH_TAKEOVER, getSensor("body"))) {
+    if (!tellRide(target, ACTMES_IS_RUSH_TAKEOVER)) {
         return;
     }
 
     HitSensor* rushSensor = mRushSensor;
-    if (!mRushSensor->receiveMessage(ACTMES_RUSH_CANCEL, getSensor("body"))) {
+    if (!tellRide(mRushSensor, ACTMES_RUSH_CANCEL)) {
         return;
     }
 
-    if (!target->receiveMessage(ACTMES_AUTORUSH_BEGIN, getSensor("body"))) {
+    if (!tellRide(target, ACTMES_AUTORUSH_BEGIN)) {
         if (mInRush) {
             const RushEndInfo rushEndInfo = RushEndInfo(nullptr, RushEndInfo::Mode_Release, Vec3f(0.0f, 0.0f, 0.0f), false, 0);
             endRush(&rushEndInfo);

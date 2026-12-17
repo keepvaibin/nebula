@@ -47,8 +47,6 @@ struct MaterialEffectEntry {
     const char* mName;
     EffectFlagWord mFlag;
     const char* mEffects[7];
-    const char* mCurrent;
-    MultiEmitter* mEmitter;
 };
 
 struct SmokeEffectEntry {
@@ -58,10 +56,7 @@ struct SmokeEffectEntry {
     f32 mRate;
     EffectFlagWord mFlags;
     u16 mInterval;
-    u16 mTimer;
     u32 mHash;
-    MultiEmitter* mEmitter;
-    u8 mMaterial;
     const char* mKeys[7];  // the entry's effect for each floor material, keyed in Mario's keeper (materialKey)
 };
 
@@ -77,17 +72,13 @@ namespace {
 MaterialEffectEntry cMaterialEffectTable[] = {
     {"属性尻ドロップ",
      0x00000000,
-     {"HipDropSmoke", "HipDropWater", "HipDropFlower", "HipDropSand", "HipDropSnow", "MudCircle", "HoneyCircle"},
-     nullptr,
-     nullptr},
-    {"属性ハチ風", 0x03000000, {"Hovering", "HoveringWater", "Hovering", "Hovering", "Hovering", "Hovering", "Hovering"}, nullptr, nullptr},
-    {"属性スピン", 0x00000000, {nullptr, "WaterSpin", "FlowerSpin", "SandSpin", "SnowSpin", "MudCircle", "HoneyCircle"}, nullptr, nullptr},
+     {"HipDropSmoke", "HipDropWater", "HipDropFlower", "HipDropSand", "HipDropSnow", "MudCircle", "HoneyCircle"}},
+    {"属性ハチ風", 0x03000000, {"Hovering", "HoveringWater", "Hovering", "Hovering", "Hovering", "Hovering", "Hovering"}},
+    {"属性スピン", 0x00000000, {nullptr, "WaterSpin", "FlowerSpin", "SandSpin", "SnowSpin", "MudCircle", "HoneyCircle"}},
     {"属性ステージイン",
      0x00000000,
-     {"StageStartGroundSmoke", nullptr, nullptr, "StageStartGroundSand", nullptr, nullptr, nullptr},
-     nullptr,
-     nullptr},
-    {nullptr, 0, {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, nullptr, nullptr}};
+     {"StageStartGroundSmoke", nullptr, nullptr, "StageStartGroundSand", nullptr, nullptr, nullptr}},
+    {nullptr, 0, {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}}};
 
 namespace {
     // The sound when health or air is low.
@@ -202,12 +193,11 @@ void MarioActor::initMaterialEffect() {
             }
         }
 
-        entry->mCurrent = nullptr;
         entryCount++;
-        entry->mEmitter = nullptr;
         entry++;
     }
 
+    mMaterialStates = new MaterialEffectState[entryCount]();
     mMaterialEffects.reset(entryCount);
     for (u32 i = 0; i < entryCount; i++) {
         mMaterialEffects.add(cMaterialEffectTable[i].mName, i);
@@ -317,7 +307,8 @@ MultiEmitter* MarioActor::playMaterialEffect(const char* pName) {
     if (index == MR::NameIndex::cNoValue) {
         return nullptr;
     }
-    MaterialEffectEntry* entry = &cMaterialEffectTable[index];
+    const MaterialEffectEntry* entry = &cMaterialEffectTable[index];
+    MaterialEffectState* state = &mMaterialStates[index];
 
     const s32 materialIndex = getFloorMaterialIndex(entry->mFlag.byte0());
     if (materialIndex == -1) {
@@ -331,21 +322,21 @@ MultiEmitter* MarioActor::playMaterialEffect(const char* pName) {
     }
 
     if (entry->mFlag.byte0() == 1) {
-        const char* current = entry->mCurrent;
+        const char* current = state->mCurrent;
         if (current != nullptr && current == effectName) {
-            return entry->mEmitter;
+            return state->mEmitter;
         }
     }
 
     MultiEmitter* emitter = MR::emitEffect(this, effectName);
 
-    const char* current = entry->mCurrent;
+    const char* current = state->mCurrent;
     if (current != nullptr && current != entry->mEffects[materialOffset]) {
         MR::deleteEffect(this, current);
     }
 
-    entry->mCurrent = entry->mEffects[materialOffset];
-    entry->mEmitter = emitter;
+    state->mCurrent = entry->mEffects[materialOffset];
+    state->mEmitter = emitter;
 
     if (emitter != nullptr) {
         MarioEffect* marioEffect = mMarioEffect;
@@ -366,49 +357,40 @@ void MarioActor::stopMaterialEffect(const char* pName) {
     if (index == MR::NameIndex::cNoValue) {
         return;
     }
-    MaterialEffectEntry* entry = &cMaterialEffectTable[index];
+    MaterialEffectState* state = &mMaterialStates[index];
 
-    if (entry->mCurrent != nullptr) {
-        MR::deleteEffect(this, entry->mCurrent);
-        entry->mCurrent = nullptr;
-        entry->mEmitter = nullptr;
+    if (state->mCurrent != nullptr) {
+        MR::deleteEffect(this, state->mCurrent);
+        state->mCurrent = nullptr;
+        state->mEmitter = nullptr;
     }
 }
 
-SmokeEffectEntry cSmokeTable[] = {{"共通着地普通", 0x08000000, 1.0f, 1.0f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通着地大", 0x03000000, 1.5f, 1.0f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通壁ジャンプ", 0x03000000, 1.0f, 1.0f, 0x00000300, 0, 0, 0, nullptr, 0},
-                                  {"共通砂煙レベル", 0x07000000, 0.65f, 1.0f, 0x00000000, 0, 0, 0, nullptr, 0},
-                                  {"共通壁手擦り", 0x01000000, 0.35f, 1.0f, 0x02010000, 0, 0, 0, nullptr, 0},
-                                  {"共通壁上昇", 0x01000000, 1.0f, 1.0f, 0x00000200, 0, 0, 0, nullptr, 0},
-                                  {"共通スリップ坂", 0x02000000, 0.35f, 1.0f, 0x00010000, 2, 0, 0, nullptr, 0},
-                                  {"共通スリップ空転", 0x00000000, 1.0f, 1.0f, 0x00000000, 0, 0, 0, nullptr, 0},
-                                  {"共通スリップ坂制動", 0x02000000, 0.5f, 1.0f, 0x00000000, 2, 0, 0, nullptr, 0},
-                                  {"共通壁ヒット着地", 0x03000000, 1.0f, 1.0f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通ダメージ着地", 0x03000000, 1.0f, 1.0f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通地上スピン", 0x03000000, 0.9f, 1.0f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通ブレーキ", 0x02000000, 0.65f, 1.0f, 0x00010000, 15, 0, 0, nullptr, 0},
-                                  {"共通ハイジャンプ", 0x02000000, 0.65f, 1.0f, 0x00010000, 6, 0, 0, nullptr, 0},
-                                  {"共通ブラックホール", 0x01000000, 0.65f, 1.0f, 0x03030000, 0, 0, 0, nullptr, 0},
-                                  {"共通引き戻し着地", 0x03000000, 1.2f, 1.0f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通水底接触", 0x01000000, 6.0f, 0.5f, 0x00000400, 0, 0, 0, nullptr, 0},
-                                  {"共通跳躍", 0x08000000, 1.0f, 1.0f, 0x00000C00, 0, 0, 0, nullptr, 0},
-                                  {"共通ひこうき雲", 0x03000000, 0.3f, 0.2f, 0x00010000, 0, 0, 0, nullptr, 0},
-                                  {"共通ひこうきブースト", 0x00000000, 2.0f, 1.0f, 0x00000000, 0, 0, 0, nullptr, 0},
-                                  {nullptr, 0, 0.0f, 0.0f, 0, 0, 0, 0, nullptr, 0}};
+SmokeEffectEntry cSmokeTable[] = {{"共通着地普通", 0x08000000, 1.0f, 1.0f, 0x00000400, 0, 0},
+                                  {"共通着地大", 0x03000000, 1.5f, 1.0f, 0x00000400, 0, 0},
+                                  {"共通壁ジャンプ", 0x03000000, 1.0f, 1.0f, 0x00000300, 0, 0},
+                                  {"共通砂煙レベル", 0x07000000, 0.65f, 1.0f, 0x00000000, 0, 0},
+                                  {"共通壁手擦り", 0x01000000, 0.35f, 1.0f, 0x02010000, 0, 0},
+                                  {"共通壁上昇", 0x01000000, 1.0f, 1.0f, 0x00000200, 0, 0},
+                                  {"共通スリップ坂", 0x02000000, 0.35f, 1.0f, 0x00010000, 2, 0},
+                                  {"共通スリップ空転", 0x00000000, 1.0f, 1.0f, 0x00000000, 0, 0},
+                                  {"共通スリップ坂制動", 0x02000000, 0.5f, 1.0f, 0x00000000, 2, 0},
+                                  {"共通壁ヒット着地", 0x03000000, 1.0f, 1.0f, 0x00000400, 0, 0},
+                                  {"共通ダメージ着地", 0x03000000, 1.0f, 1.0f, 0x00000400, 0, 0},
+                                  {"共通地上スピン", 0x03000000, 0.9f, 1.0f, 0x00000400, 0, 0},
+                                  {"共通ブレーキ", 0x02000000, 0.65f, 1.0f, 0x00010000, 15, 0},
+                                  {"共通ハイジャンプ", 0x02000000, 0.65f, 1.0f, 0x00010000, 6, 0},
+                                  {"共通ブラックホール", 0x01000000, 0.65f, 1.0f, 0x03030000, 0, 0},
+                                  {"共通引き戻し着地", 0x03000000, 1.2f, 1.0f, 0x00000400, 0, 0},
+                                  {"共通水底接触", 0x01000000, 6.0f, 0.5f, 0x00000400, 0, 0},
+                                  {"共通跳躍", 0x08000000, 1.0f, 1.0f, 0x00000C00, 0, 0},
+                                  {"共通ひこうき雲", 0x03000000, 0.3f, 0.2f, 0x00010000, 0, 0},
+                                  {"共通ひこうきブースト", 0x00000000, 2.0f, 1.0f, 0x00000000, 0, 0},
+                                  {nullptr, 0, 0.0f, 0.0f, 0, 0, 0}};
 
 void MarioActor::initCommonEffect() {
     mCommonEffectCount = 0;
-    mSmokeEntryCount = 0;
-
-    // The list holds the table's entries of types 2 and 5: the ones that time out.
-    s32 timedNum = 0;
-    for (const SmokeEffectEntry* pEntry = cSmokeTable; pEntry->mName != nullptr; pEntry++) {
-        if (pEntry->mType.byte0() == 2 || pEntry->mType.byte0() == 5) {
-            timedNum++;
-        }
-    }
-    mSmokeEntries = new SmokeEffectEntry*[timedNum];
+    mSmokeStates = new SmokeEffectState[ARRAY_SIZE(cSmokeTable)]();
 
     SmokeEffectEntry* entry = cSmokeTable;
     while (entry->mName != nullptr) {
@@ -524,23 +506,10 @@ void MarioActor::initCommonEffect() {
             }
         }
 
-        entry->mTimer = 0;
-        switch (entry->mType.byte0()) {
-        case 2:
-        case 5: {
-            mSmokeEntries[mSmokeEntryCount] = entry;
-            mSmokeEntryCount++;
-            break;
-        }
-
-        default:
-            entry->mInterval = 0;
-            break;
-        }
-
+        // Types 2 and 5 are the ones that time out.
+        const u8 type = entry->mType.byte0();
+        mSmokeStates[mCommonEffectCount].mInterval = type == 2 || type == 5 ? entry->mInterval : 0;
         entry->mHash = MR::getHashCode(entry->mName);
-        entry->mEmitter = nullptr;
-        entry->mMaterial = 0;
         entry++;
         mCommonEffectCount++;
     }
@@ -553,7 +522,8 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
 
     const u32 hash = MR::getHashCode(pName);
     for (u32 i = 0; i < mCommonEffectCount; i++) {
-        SmokeEffectEntry* entry = &cSmokeTable[i];
+        const SmokeEffectEntry* entry = &cSmokeTable[i];
+        SmokeEffectState* state = &mSmokeStates[i];
         if (entry->mHash == hash) {
             MultiEmitter* emitter = nullptr;
             MarioEffect* marioEffect;
@@ -572,12 +542,12 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
             case 2:
             case 4:
             case 5:
-                emitter = entry->mEmitter;
+                emitter = state->mEmitter;
                 break;
             case 7:
             case 9:
                 if (materialIndex != 0) {
-                    emitter = entry->mEmitter;
+                    emitter = state->mEmitter;
                 }
 
                 break;
@@ -585,7 +555,7 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
                 break;
             }
 
-            if (emitter != nullptr && materialIndex != entry->mMaterial) {
+            if (emitter != nullptr && materialIndex != state->mMaterial) {
                 emitter->deleteEmitter();
                 emitter = nullptr;
             }
@@ -689,8 +659,8 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
                 }
             }
 
-            if (entry->mInterval != 0) {
-                entry->mTimer = entry->mInterval;
+            if (state->mInterval != 0) {
+                state->mTimer = state->mInterval;
             }
 
             switch (entry->mType.byte0()) {
@@ -698,16 +668,16 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
             case 2:
             case 4:
             case 5:
-                entry->mEmitter = emitter;
-                entry->mMaterial = static_cast< u8 >(materialIndex);
+                state->mEmitter = emitter;
+                state->mMaterial = static_cast< u8 >(materialIndex);
                 break;
             case 7:
             case 9:
                 if (materialIndex != 0) {
-                    entry->mEmitter = emitter;
+                    state->mEmitter = emitter;
                 }
 
-                entry->mMaterial = static_cast< u8 >(materialIndex);
+                state->mMaterial = static_cast< u8 >(materialIndex);
                 break;
             default:
                 break;
@@ -1039,11 +1009,11 @@ void MarioActor::playEffectSRT(const char* pName, f32 scale, const Vec3f& rDir, 
 void MarioActor::stopCommonEffect(const char* pName) {
     const u32 hash = MR::getHashCode(pName);
     for (u32 i = 0; i < mCommonEffectCount; i++) {
-        SmokeEffectEntry* entry = &cSmokeTable[i];
-        if (entry->mHash == hash) {
-            if (entry->mEmitter != nullptr) {
-                entry->mEmitter->deleteEmitter();
-                entry->mEmitter = nullptr;
+        SmokeEffectState* state = &mSmokeStates[i];
+        if (cSmokeTable[i].mHash == hash) {
+            if (state->mEmitter != nullptr) {
+                state->mEmitter->deleteEmitter();
+                state->mEmitter = nullptr;
             }
         }
     }
@@ -1194,17 +1164,14 @@ void MarioActor::updateEffect() {
 
     mEffectFlags.mBeeWind = effectC;
 
-    u32 i = 0;
-    while (i < mSmokeEntryCount) {
-        SmokeEffectEntry* entry = mSmokeEntries[i];
-        if (entry->mTimer != 0) {
-            entry->mTimer--;
-            if (entry->mTimer == 0) {
-                stopEffect(entry->mName);
+    for (u32 i = 0; i < mCommonEffectCount; i++) {
+        SmokeEffectState& rState = mSmokeStates[i];
+        if (rState.mTimer != 0) {
+            rState.mTimer--;
+            if (rState.mTimer == 0) {
+                stopEffect(cSmokeTable[i].mName);
             }
         }
-
-        i++;
     }
 }
 

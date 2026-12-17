@@ -45,7 +45,30 @@ class XanimeResourceTable;
 class XjointTransform;
 struct StateListHolder;
 struct ResTIMG;
-struct SmokeEffectEntry;
+
+// The camera as this player last saw it (updateCameraInfo).
+struct GameCameraSeen {
+    bool modView;    // the last update read a mod's view (the game's own camera from luma::draw::view::gameCamera)
+    bool statedCut;  // the last update saw a cut draw.view said
+    u32 cuts;        // draw.view's cuts seen
+    Vec3f zdir;      // the game's own camera at the last two updates
+    Vec3f prevZdir;
+    Vec3f pos;
+};
+
+// A common effect as this player plays it (MarioEffect.cpp's table holds what is the same for all).
+struct SmokeEffectState {
+    MultiEmitter* mEmitter;
+    u16 mInterval;
+    u16 mTimer;  // frames left of a timed one
+    u8 mMaterial;
+};
+
+// And a material effect.
+struct MaterialEffectState {
+    const char* mCurrent;
+    MultiEmitter* mEmitter;
+};
 class MatrixControl;
 
 // What CameraTargetObj::isCameraStateOn asks the player.
@@ -258,6 +281,9 @@ public:
     void playEffectSRT(const char*, f32, const Vec3f&, const Vec3f&);
     void emitEffectWaterColumn(const Vec3f&, const Vec3f&);
     void endRush(const RushEndInfo*);
+    bool tellRide(HitSensor* pRide, u32 msg);
+    s32 getClingingKarikariNum() const;
+    void removeClingingKarikari();
     void stopSpinTicoEffect(bool);
     void stopEffectForce(const char*);
     void initBlackHoleOut();  // void ?
@@ -853,8 +879,8 @@ public:
         unsigned mBeeWind : 1;
     } mEffectFlags;  // the level effects playing
     u16 mCommonEffectCount;  // the common effects
-    u16 mSmokeEntryCount;  // entries in mSmokeEntries
-    SmokeEffectEntry** mSmokeEntries;  // the smoke effects by material
+    SmokeEffectState* mSmokeStates;  // one for each common effect
+    MaterialEffectState* mMaterialStates;  // one for each material effect
     MR::NameIndex mMaterialEffects;  // a material effect's name to its index in cMaterialEffectTable
     ModelObj* mWaterColumn;  // the water column model
     Vec3f mWaterSurfacePos;  // the water surface effects' point (playEffectRTW)
@@ -912,6 +938,7 @@ public:
     Vec3f mCamDirX;
     Vec3f mCamDirY;
     Vec3f mCamDirZ;
+    GameCameraSeen mCameraSeen;
     Vec3f mPrevCamDirZ;  // last frame's camera z (Mario's front fix)
     const Nerve* mWaitNextNerve;  // the nerve exeWait goes to when mWaitTimer ends
     u16 mWaitTimer;  // frames left of exeWait

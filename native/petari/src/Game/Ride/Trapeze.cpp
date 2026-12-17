@@ -478,6 +478,12 @@ bool Trapeze::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pReceiver)
     }
 
     if (MR::isMsgRushCancel(msg)) {
+        if (mRider != nullptr) {
+            // Taken off by a cutscene or another ride: free to grab again, as after a jump.
+            getSensor("body")->invalidate();
+            getSensor("bind")->validate();
+            MR::endActorCamera(this, mCameraInfo, true, -1);
+        }
         mRider = nullptr;
         mGrabCoord = 0.0f;
         setNerve(GET_NERVE(Trapeze, TrapezeNrvFree));

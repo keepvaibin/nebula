@@ -1,5 +1,6 @@
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/MapObj/BlackHole.hpp"
+#include "Game/Player/MarioAccess.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioAnimator.hpp"
 #include "Game/Player/MarioConst.hpp"
@@ -34,6 +35,7 @@ bool MarioActor::receiveMsgEnemyAttack(u32 msg, HitSensor* pSender, HitSensor* p
         }
 
         if (cylinderHitCheck(pSender, nullptr)) {
+            const MarioAccess::ActingPlayer acting(mExtra ? this : nullptr);
             return MR::sendArbitraryMsg(msg, mRushSensor, pSender);
         }
 
@@ -273,6 +275,7 @@ bool MarioActor::receiveMsgPush(HitSensor* pSender, HitSensor* pReceiver) {
     }
 
     if (mInRush) {
+        const MarioAccess::ActingPlayer acting(mExtra ? this : nullptr);
         return MR::sendMsgPush(mRushSensor, pSender);
     }
 
@@ -341,7 +344,7 @@ bool MarioActor::receiveMsgPush(HitSensor* pSender, HitSensor* pReceiver) {
 bool MarioActor::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pReceiver) {
     if (mInRush) {
         if (msg == ACTMES_INHALE_BLACK_HOLE && mRushSensor->isType(ATYPE_MARIO_LAUNCHER_BIND)) {
-            if (!mRushSensor->receiveMessage(ACTMES_RUSH_CANCEL, getSensor("body")) || mInRush) {
+            if (!tellRide(mRushSensor, ACTMES_RUSH_CANCEL) || mInRush) {
                 RushEndInfo info(nullptr, RushEndInfo::Mode_Release, Vec3f(0.0f), false, 0);
                 endRush(&info);
             }

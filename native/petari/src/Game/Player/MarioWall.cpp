@@ -367,7 +367,7 @@ bool Mario::isEnableStickWall() {
         return false;
     }
 
-    return MR::getKarikariClingNum() == 0;
+    return mActor->getClingingKarikariNum() == 0;
 }
 
 bool MarioWall::start() {
@@ -396,7 +396,7 @@ bool MarioWall::update() {
         return false;
     }
 
-    if (MR::getKarikariClingNum()) {
+    if (mActor->getClingingKarikariNum()) {
         return false;
     }
 

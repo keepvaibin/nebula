@@ -86,7 +86,24 @@ namespace MarioAccess {
     bool isOnWaterSurface();
     void calcWorldPadDir(Vec3f*, f32, f32);
     void preventRush();
+    // The player the running code acts for: an extra player (LumaPlayer.hpp) while an object that holds it runs
+    // (ActingPlayer), else the scene's. Null while there is no player.
     MarioActor* getPlayerActor();
+    MarioActor* getScenePlayerActor();
+    // The extra player acted for; null: the scene's.
+    MarioActor* getActingExtra();
+    // For the scope the game's player functions mean pExtra, its controller in player 1's place; null: the scene's.
+    class ActingPlayer {
+    public:
+        explicit ActingPlayer(MarioActor* pExtra);
+        ~ActingPlayer();
+        ActingPlayer(const ActingPlayer&) = delete;
+        ActingPlayer& operator=(const ActingPlayer&) = delete;
+
+    private:
+        MarioActor* mBefore;
+        s32 mChannelBefore;
+    };
     void validateSensor();
     void incOxygen(u32);
     void scatterStarPiece(u32);

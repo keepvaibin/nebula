@@ -652,7 +652,7 @@ bool Mario::doAbyssDamage() {
 
     stopWalk();
     mActor->damageDropThrowMemoSensor();
-    MR::removeAllClingingKarikari();
+    mActor->removeClingingKarikari();
     mActor->mBlurState = 0;
     changeStatus(mAbyssDamage);
     return true;

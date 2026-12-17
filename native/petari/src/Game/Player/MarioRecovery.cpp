@@ -280,7 +280,9 @@ bool MarioRecovery::update() {
 }
 
 bool MarioRecovery::close() {
-    MR::endGlobalEventCamera("引き戻し", -1, true);
+    if (!mActor->isExtraPlayer()) {
+        MR::endGlobalEventCamera("引き戻し", -1, true);
+    }
     getPlayer()->mMovementStates.onGround = true;
     getPlayer()->mMovementStates.jumping = false;
     Mario* player = getPlayer();

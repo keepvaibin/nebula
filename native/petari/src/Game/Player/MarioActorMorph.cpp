@@ -32,6 +32,17 @@ bool MarioActor::canTakePowerUp(s32 playerMode) const {
     }
 }
 
+// Karikari hold on to the scene's player alone.
+s32 MarioActor::getClingingKarikariNum() const {
+    return mExtra ? 0 : MR::getKarikariClingNum();
+}
+
+void MarioActor::removeClingingKarikari() {
+    if (!mExtra) {
+        MR::removeAllClingingKarikari();
+    }
+}
+
 void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
     if (!mExtra) {
         NebulaMods::fire(NEBULA_MOD_EVENT_POWER_UP, playerMode);
@@ -60,7 +71,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
 
         if (playerMode == 1) {
             mPlayerModeTimer = mConst->getTable()->mMetalHoldTime;
-            MR::startSubBGM("BGM_MUTEKI_A", false);
+            if (!mExtra) {
+                MR::startSubBGM("BGM_MUTEKI_A", false);
+            }
         }
 
         if (playerMode == 9) {
@@ -69,17 +82,23 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
 
         if (playerMode == 3) {
             mPlayerModeTimer = mConst->getTable()->mIceModeTime;
-            MR::startSubBGM("BGM_ICE_A", false);
+            if (!mExtra) {
+                MR::startSubBGM("BGM_ICE_A", false);
+            }
         }
 
         if (playerMode == 2) {
             mPlayerModeTimer = mConst->getTable()->mFireModeTime;
-            MR::startSubBGM("BGM_FIRE_A", false);
+            if (!mExtra) {
+                MR::startSubBGM("BGM_FIRE_A", false);
+            }
         }
 
         if (playerMode == 7) {
             mPlayerModeTimer = 3600;
-            MR::startStageBGM("BGM_FLYING_A", false);
+            if (!mExtra) {
+                MR::startStageBGM("BGM_FLYING_A", false);
+            }
         }
 
         if (playerMode != 0) {
@@ -122,7 +141,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
         MR::startBtp(this, "ColorChange");
         MR::setBtpFrameAndStop(this, 0.0f);
 
-        MR::stopSubBGM(30);
+        if (!mExtra) {
+            MR::stopSubBGM(30);
+        }
         break;
 
     case 4:
@@ -147,7 +168,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
             mMario->closeStatus(nullptr);
         }
 
-        MR::stopSubBGM(30);
+        if (!mExtra) {
+            MR::stopSubBGM(30);
+        }
         break;
 
     case 1:
@@ -155,13 +178,17 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
 
         mBlurState = 0;
 
-        MR::stopSubBGM(30);
+        if (!mExtra) {
+            MR::stopSubBGM(30);
+        }
 
         changeHandMaterial();
         break;
 
     case 7:
-        MR::startCurrentStageBGM();
+        if (!mExtra) {
+            MR::startCurrentStageBGM();
+        }
         break;
     }
 
@@ -190,7 +217,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
 
         playEffect("無敵中");
 
-        MR::startSubBGM("BGM_MUTEKI_A", false);
+        if (!mExtra) {
+            MR::startSubBGM("BGM_MUTEKI_A", false);
+        }
 
         changeHandMaterial();
 
@@ -202,7 +231,7 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
         MR::startBrk(mInvincibleHandL, "InvincibleMarioHandL");
         MR::startBrk(mInvincibleHandR, "InvincibleMarioHandR");
 
-        MR::removeAllClingingKarikari();
+        removeClingingKarikari();
         break;
 
     case 0:
@@ -272,7 +301,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
         break;
 
     case 2:
-        MR::startSubBGM("BGM_FIRE_A", false);
+        if (!mExtra) {
+            MR::startSubBGM("BGM_FIRE_A", false);
+        }
 
         mPlayerModeTimer = mConst->getTable()->mFireModeTime;
         break;
@@ -280,7 +311,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
     case 3:
         playEffect("アイス中");
 
-        MR::startSubBGM("BGM_ICE_A", false);
+        if (!mExtra) {
+            MR::startSubBGM("BGM_ICE_A", false);
+        }
 
         changeHandMaterial();
 
@@ -310,7 +343,9 @@ void MarioActor::setPlayerMode(u16 playerMode, bool withMorph) {
         break;
 
     case 7:
-        MR::startStageBGM("BGM_FLYING_A", false);
+        if (!mExtra) {
+            MR::startStageBGM("BGM_FLYING_A", false);
+        }
         mPlayerModeTimer = 3600;
         break;
     }

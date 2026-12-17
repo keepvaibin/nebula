@@ -28,7 +28,8 @@ public:
     virtual void init(const TableIter& rIter) override;
     virtual void movement() override;
 
-    bool hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f* pNormal);
+    // placeQuad: the collision quad goes to the side hit.
+    bool hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f* pNormal, bool placeQuad = true);
 
     u32 mOutsideAxisCount;
     f32 mInsideDepth;

@@ -2166,7 +2166,9 @@ void MarioSwim::jet() {
     }
 
     if (mJetTimer != 0) {
-        MR::setStageBGMStateBit(4);
+        if (!mActor->isExtraPlayer()) {
+            MR::setStageBGMStateBit(4);
+        }
 
         f32 accFactor = calcRingAcc();
         f32 targetSpeed;

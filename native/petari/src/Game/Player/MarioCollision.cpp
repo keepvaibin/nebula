@@ -141,6 +141,11 @@ void Mario::createAtField(bool force, f32 radius) {
 }
 
 void Mario::doSwimmingHitCheck(const HitInfo* pHit, u32 type) {
+    // A damage surface hit earlier in the same walk may have ended the swim: no state is left to take the hit.
+    if (!isSwimming()) {
+        return;
+    }
+
     const Triangle* triangle = &pHit->mParentTriangle;
 
     if (MR::isThroughPolygon(triangle)) {
@@ -2075,7 +2080,9 @@ void Mario::updateCubeCode() {
     } else {
     }
 
-    MR::tryToUpdatePlayerRestartIdInfo(mPosition);
+    if (!mActor->isExtraPlayer()) {
+        MR::tryToUpdatePlayerRestartIdInfo(mPosition);  // the place and music are the scene's player's
+    }
     AreaObj* pullBack = MR::getAreaObj("PullBackCube", mPosition);
 
     if (pullBack == nullptr) {

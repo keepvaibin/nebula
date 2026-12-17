@@ -54,7 +54,9 @@ typedef struct LumaPlayerService {
        the MarioActor (LumaCore's class_of and is_a, the game's calls and hooks take it; a hook on MarioActor's code
        runs for it too: `this` tells them apart). Its own reads of the controller take init's (none: nothing pressed).
        It is hurt, falls and dies as the game's player does, but its death ends nothing: it comes back at init's place
-       with its life full. It goes when the mod removes it, when the mod goes, or with its scene. A null init or out:
+       with its life full. While it rides, hangs on or is held by one of the game's objects, that object runs for it: what
+       the object asks of the player, and what it reads of controller 1, is this player's. No camera of the object's
+       starts for it, and the restart place and the music stay the game's player's. It goes when the mod removes it, when the mod goes, or with its scene. A null init or out:
        LUMA_E_ARGUMENT, reported; an init smaller than 1.0's: LUMA_E_ARGUMENT, reported (Service.StructSize); an input
        outside the enum, a pad other than 1 for PAD or other than 0 for NONE, a place or turn that is not finite:
        LUMA_E_ARGUMENT, reported; LUMA_PLAYER_MOST_EXTRA standing: LUMA_E_LIMIT, reported; no scene with a player

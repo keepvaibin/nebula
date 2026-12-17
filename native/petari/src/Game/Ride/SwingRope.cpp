@@ -328,6 +328,9 @@ bool SwingRope::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pReceive
     }
 
     if (MR::isMsgRushCancel(msg)) {
+        if (mRider != nullptr) {
+            MR::endActorCamera(this, mCameraInfo, true, -1);
+        }
         mRider = nullptr;
         mGrabCoord = 0.0f;
         mGrabPointNum = 0.0f;

@@ -86,7 +86,8 @@ void Mario::update25Dmode() {
 }
 
 void Mario::updateAxisFromMode(u8 mode) {
-    if (mMovementStates.jumping) {
+    // Modes 4 and 5, gravity along the area's normal: no side of it is up, so the axes stay.
+    if (mMovementStates.jumping || mode >= 4) {
         return;
     }
 

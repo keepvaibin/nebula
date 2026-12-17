@@ -68,6 +68,7 @@ public:
     mutable SiteStateMesh< VertexPT > mPolygonMeshes[4];
     mutable SiteStateMesh< VertexPT > mEdgeMesh;
     u8 mUpdate;  // the capture is due (setUpdateFlag)
+    bool mIsScenePlayer;  // the materials that take the player's shadow take this one's
     bool mSnapDirection;  // the direction snaps instead of blending (the bee's wall stick)
     u8 mViewDone;  // calcView ran: the capture may draw
     u8 mCaptureOn;  // the capture draws (drawShadow)

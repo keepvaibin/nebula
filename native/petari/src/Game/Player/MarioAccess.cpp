@@ -1,4 +1,5 @@
 #include "Game/System/GameRules.hpp"
+#include "Game/System/LumaPlayer.hpp"
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/LiveActor/Binder.hpp"
@@ -22,6 +23,8 @@
 namespace {
     // C2: cos 30 degrees, the turn in one step past which a forced base matrix places the player.
     const f32 cPlacedTurnCos = 0.8660254f;
+
+    MarioActor* sActingExtra = nullptr;  // MarioAccess::ActingPlayer's
 }  // namespace
 
 namespace MarioAccess {
@@ -281,8 +284,10 @@ namespace MarioAccess {
         MR::updateHitSensorsAll(getPlayerActor());
     }
 
+    // The player the object holds is let go: an extra one too when the object's code runs for another reason.
     void endRush(const RushEndInfo* pRushEndInfo) {
-        getPlayerActor()->endRush(pRushEndInfo);
+        MarioActor* const pHeld = getActingExtra() == nullptr ? luma::player::heldBy(pRushEndInfo->mActor) : nullptr;
+        (pHeld != nullptr ? pHeld : getPlayerActor())->endRush(pRushEndInfo);
     }
 
     void incLife(u32 amt) {
@@ -645,8 +650,26 @@ namespace MarioAccess {
 
     // Null while there is no player (MR::getMarioHolder): a script's `MarioActor?` is none then.
     MarioActor* getPlayerActor() {
+        return ::sActingExtra != nullptr ? ::sActingExtra : getScenePlayerActor();
+    }
+
+    MarioActor* getScenePlayerActor() {
         const MarioHolder* pHolder = MR::getMarioHolder();
         return pHolder != nullptr ? pHolder->getMarioActor() : nullptr;
+    }
+
+    MarioActor* getActingExtra() {
+        return ::sActingExtra;
+    }
+
+    ActingPlayer::ActingPlayer(MarioActor* pExtra) : mBefore(::sActingExtra), mChannelBefore(MR::getPlayerChannel()) {
+        ::sActingExtra = pExtra;
+        MR::setPlayerChannel(pExtra != nullptr ? pExtra->mInputChannel : PLAYER_1);
+    }
+
+    ActingPlayer::~ActingPlayer() {
+        ::sActingExtra = mBefore;
+        MR::setPlayerChannel(mChannelBefore);
     }
 
     void validateSensor() {

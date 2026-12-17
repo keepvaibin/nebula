@@ -1,4 +1,6 @@
 #include "Game/NameObj/NameObjCategoryList.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/System/LumaPlayer.hpp"
 
 NameObjCategoryList::NameObjCategoryList(u32 categoryNum, NameObjMethod pMethod, s32 placeSlot)
     : mCategoryInfo(categoryNum), mMethod(pMethod), mMethodConst(nullptr), mPlaceSlot(placeSlot), mRunning(-1), mChanges() {
@@ -29,8 +31,14 @@ void NameObjCategoryList::execute(int idx) {
             MotionSignal::drawObject(pObj->mDrawSlot, pObj->mMotionEpoch);
             (pObj->*mMethodConst)();
         }
-    } else {
+    } else if (luma::player::count() == 0) {
         for (s32 i = 0; i < rArray.size(); i++) {
+            (rArray[i]->*mMethod)();
+        }
+    } else {
+        // An object that holds a mod's extra player runs for that one.
+        for (s32 i = 0; i < rArray.size(); i++) {
+            const MarioAccess::ActingPlayer acting(luma::player::heldBy(rArray[i]));
             (rArray[i]->*mMethod)();
         }
     }

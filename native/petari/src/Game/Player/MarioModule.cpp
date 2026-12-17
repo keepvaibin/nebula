@@ -383,6 +383,9 @@ void MarioModule::stopSound(const char* pSoundName, u32 delay) {
 }
 
 void MarioModule::startCamVib(u32 strength) {
+    if (mActor->isExtraPlayer()) {
+        return;  // the view is the scene's player's
+    }
     switch (strength) {
     case 1:
         MR::shakeCameraWeak();
@@ -486,7 +489,7 @@ bool MarioModule::checkPreLvlZ() const {
 }
 
 bool MarioModule::checkSquat(bool allowWhileRising) {
-    if (MR::getKarikariClingNum() >= 1) {
+    if (mActor->getClingingKarikariNum() >= 1) {
         return false;
     }
     if (mActor->mTakeCount) {

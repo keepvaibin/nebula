@@ -984,10 +984,14 @@ void MarioActor::swapTexture(const char* pMaterialName, u8 texNo) const {
         }
     }
 
-    ModelData* modelData = MR::getModelData(this);
-    u32 materialNo = MR::getMaterialNo(modelData, pMaterialName);
+    // The material of the model he wears, whose own order it is.
+    PlayerModel* const pModel = mModels[mCurrModel];
+    const s32 materialNo = pModel->getModelData()->findMaterial(pMaterialName);
+    if (materialNo < 0) {
+        return;
+    }
 
-    mModels[mCurrModel]->mNextImages[materialNo] = mSwapImages[texNo];
+    pModel->mNextImages[materialNo] = mSwapImages[texNo];
 }
 
 void MarioActor::copyMaterial(Model* pModel, u32 materialNo, s32 packetIndex) {

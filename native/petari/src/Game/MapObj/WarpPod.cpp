@@ -24,7 +24,9 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Player/MarioActor.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/LumaPlayer.hpp"
 
 namespace {
     // By arg 6.
@@ -43,6 +45,15 @@ namespace {
     // Draw numbers a pod's tube owns (a segment for each of cPathPointCount points).
     const u32 cPartsPerPod = 256;
     const f32 cPathTubeRadius = 30.0f;
+
+    // Any player stands by it: the scene's or a mod's extra one.
+    bool isPlayerNear(const Vec3f& rPos) {
+        bool isNear = MR::calcDistanceToPlayer(rPos) < cStandOnDistance;
+        for (u32 i = 0; i < luma::player::count() && !isNear; i++) {
+            isNear = (luma::player::at(i)->mPosition - rPos).length() < cStandOnDistance;
+        }
+        return isNear;
+    }
 
     // After a warp the far pod rests (closed) for a while before it takes the player back.
     void startRest(WarpPod* pPod) {
@@ -113,13 +124,16 @@ void WarpPodMgr::endEventCamera() {
     mCameraPod = nullptr;
 }
 
-void WarpPodMgr::notifyWarpEnd(WarpPod* pWarpPod) {
+// The pod he came out of rests until he has left it; the camera is the scene's player's.
+void WarpPodMgr::notifyWarpEnd(WarpPod* pWarpPod, const MarioActor* pPlayer) {
     if (pWarpPod == nullptr) {
         return;
     }
 
     startRest(getPairPod(pWarpPod));
-    mCameraPod = nullptr;
+    if (!pPlayer->isExtraPlayer()) {
+        mCameraPod = nullptr;
+    }
 }
 
 void WarpPodMgr::draw() const {
@@ -374,7 +388,7 @@ void WarpPod::movement() {
     }
 
     if (mDelay != 0) {
-        if (mDelay == 1 && MR::calcDistanceToPlayer(mPosition) < cStandOnDistance) {
+        if (mDelay == 1 && isPlayerNear(mPosition)) {
             return;
         }
 

@@ -2,6 +2,7 @@
 #include "Game/System/PlayerInput.hpp"
 
 #include "Game/System/PlayerInputs.hpp"
+#include "Game/System/LumaTime.hpp"
 #include "Game/System/NebulaInput.hpp"
 
 namespace {
@@ -15,6 +16,14 @@ InputSwing::InputSwing(const PlayerInput* pPad, u32 hand)
 // A press while a swing is up ends it, so the new one starts a frame later as its own.
 void InputSwing::update() {
     mPresses += mPad->mReadInfo->takeSpinPresses(mHand == INPUT_HAND_MAIN ? 0 : 1);
+    if (luma::time::isStepWithheld()) {
+        // No game step reads this frame (a mod slows time): the swing waits for the next that does, one press with it.
+        mIsTriggerSwing = false;
+        if (mPresses > 1) {
+            mPresses = 1;
+        }
+        return;
+    }
 
     bool isSwing = false;
     bool isStart = false;

@@ -90,6 +90,7 @@ CollisionShadow::CollisionShadow(f32 radius, f32 length) : NameObj("投影シャ
     mCenter.zero();
     mCaptureTex = nullptr;
     mSnapDirection = false;
+    mIsScenePlayer = true;
     mCheckOffset = 0.0f;
     mDrawOffset = 0.0f;
     mPolygons = nullptr;
@@ -349,7 +350,9 @@ void CollisionShadow::initCaptureTex() {
     {
         NebulaArena::CurrentScope restorer(Arenas::scene());
         mCaptureTex = GameTexture::createTarget(0.25f, 0.35f);
-        MR::setMarioShadowTex(mCaptureTex);
+        if (mIsScenePlayer) {
+            MR::setMarioShadowTex(mCaptureTex);
+        }
     }
 
     mCaptureTex->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
@@ -365,7 +368,9 @@ void CollisionShadow::setViewMtx(const Vec3f& rDirection) {
     matrix.setPositionFromLookAt(eye, mUp, mCenter);
     NebulaMtxCopy(matrix, ModelSys::mViewMtx);
     ModelSys::mViewRole = NEBULA_CAMERA_SHADOW;
-    MR::setMarioShadowVec(rDirection);
+    if (mIsScenePlayer) {
+        MR::setMarioShadowVec(rDirection);
+    }
 }
 
 void CollisionShadow::setUpdateFlag() {

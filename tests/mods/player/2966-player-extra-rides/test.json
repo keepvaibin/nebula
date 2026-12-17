@@ -1,0 +1,109 @@
+{
+  "harness": 1,
+  "name": "2966-player-extra-rides",
+  "about": "an extra player takes hold of a Fluff, floats down on it and is let off: the Fluff runs for that player all the way (the game's player functions mean it, at its end too), while the game's player is held by nothing, stays where he stands and keeps the camera",
+  "proves": [
+    "services.player"
+  ],
+  "mods": [
+    "../mods/pl-ride"
+  ],
+  "stage": {
+    "name": "CosmosGardenGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4350
+      ]
+    },
+    {
+      "at": 260,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4351
+      ]
+    },
+    {
+      "at": 275,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4352
+      ]
+    },
+    {
+      "picture": "ride",
+      "at": 330
+    },
+    {
+      "after": {
+        "fact": "mod.pl-ride.ended",
+        "exists": true
+      },
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4353
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.pl-ride.done",
+        "exists": true
+      },
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.pl-ride.fluff",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-ride.extra",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-ride.rides",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-ride.for_extra",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-ride.end_for_extra",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-ride.scene_bound",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-ride.scene_moved",
+      "is": 0
+    },
+    {
+      "fact": "mod.pl-ride.extra_off",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-ride.outside",
+      "is": 1
+    },
+    {
+      "fact": "mod.pl-ride.camera",
+      "is": 1
+    }
+  ]
+}

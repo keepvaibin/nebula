@@ -1,4 +1,6 @@
 #include "Game/System/PlayerInputs.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/Player/MarioActor.hpp"
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
@@ -103,11 +105,12 @@ void PlayerInputReader::read(s32 chan) {
 }
 
 PlayerInputs::PlayerInputs() : mReadDataInfoArray(), mMode(INPUT_MODE_GAME) {
-    mReadDataInfoArray = new PlayerInputReader[NebulaInputPlayers::count()];
+    mReadDataInfoArray = new PlayerInputReader[NebulaInputPlayers::count() + 1];  // the last one never read: mNone's
 
     for (u32 i = 0; i < ARRAY_SIZE(mPad); i++) {
         mPad[i] = new PlayerInput(i, &mReadDataInfoArray[i]);
     }
+    mNone = new PlayerInput(-1, &mReadDataInfoArray[NebulaInputPlayers::count()]);
 }
 
 void PlayerInputs::updateReadDataOnly() {
@@ -170,6 +173,12 @@ namespace {
 
 namespace MR {
     PlayerInput* getPlayerInput(s32 channel) {
+        if (channel == PLAYER_1) {
+            if (const MarioActor* const pExtra = MarioAccess::getActingExtra(); pExtra != nullptr) {
+                PlayerInput* const pPad = ::getPlayerInputs()->getPlayerInput(pExtra->mInputChannel);
+                return pPad != nullptr ? pPad : ::getPlayerInputs()->mNone;
+            }
+        }
         return ::getPlayerInputs()->getPlayerInput(channel);
     }
 

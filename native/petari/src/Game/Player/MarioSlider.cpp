@@ -93,7 +93,7 @@ void Mario::startSlider() {
                 playEffectRT("属性尻ドロップ", mGroundNorm, mPosition);
                 startPadVib("最強");
                 startCamVib(0);
-                MR::removeAllClingingKarikari();
+                mActor->removeClingingKarikari();
             }
         }
 

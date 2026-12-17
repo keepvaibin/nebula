@@ -2,6 +2,7 @@
 
 #include "Game/LiveActor/LiveActor.hpp"
 
+class MarioActor;
 class WarpPod;
 class ActorCameraInfo;
 class PlacementId;
@@ -20,7 +21,7 @@ public:
     WarpPod* getPairPod(const LiveActor*);
     void startEventCamera(const LiveActor*);
     void endEventCamera();
-    void notifyWarpEnd(WarpPod*);
+    void notifyWarpEnd(WarpPod*, const MarioActor* pPlayer);
 
     const LiveActor* mCameraPod;
     LiveActorGroup* mPods;

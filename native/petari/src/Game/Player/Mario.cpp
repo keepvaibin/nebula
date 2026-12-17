@@ -1559,7 +1559,7 @@ void Mario::update() {
         damagePolygonCheck(mCeilPolygon);
     }
 
-    if (MR::getKarikariClingNum() != 0) {
+    if (mActor->getClingingKarikariNum() != 0) {
         mHitStates.karikariClinging = true;
     }
 

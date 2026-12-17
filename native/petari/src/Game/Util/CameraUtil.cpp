@@ -1,4 +1,6 @@
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/Util/DemoUtil.hpp"
 #include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/System/CameraFrame.hpp"
@@ -41,6 +43,15 @@ namespace {
     }
 
 };  // namespace
+
+namespace {
+    // The view is the scene's player's: an object that runs for an extra player starts no camera, but in a demo the whole
+    // scene watches.
+    bool isCameraTaken() {
+        return MarioAccess::getActingExtra() != nullptr && !MR::isDemoActive();
+    }
+
+}  // namespace
 
 namespace MR {
     bool calcScreenPosition(Vec2f* pScreenPos, const Vec3f& rPos) {
@@ -433,6 +444,9 @@ namespace MR {
     }
 
     void endLauncherCamera() {
+        if (isCameraTaken()) {
+            return;
+        }
         endGlobalEventCamera(::sLauncherCameraName, -1, true);
     }
 
@@ -472,6 +486,9 @@ namespace MR {
     }
 
     void endLauncherFlightCamera() {
+        if (isCameraTaken()) {
+            return;
+        }
         endGlobalEventCamera(::sLauncherFlightCameraName, -1, true);
     }
 
@@ -667,10 +684,16 @@ namespace MR {
     }
 
     void setGameCameraTarget(const CameraTargetArg& rCamTarget) {
+        if (isCameraTaken()) {
+            return;
+        }
         rCamTarget.setTarget();
     }
 
     void changeEventCameraTarget(const ActorCameraInfo* /*pInfo*/, const char* /*pEvetName*/, const CameraTargetArg& rCamTarget) {
+        if (isCameraTaken()) {
+            return;
+        }
         rCamTarget.setTarget();
     }
 
@@ -685,6 +708,9 @@ namespace MR {
     }
 
     void startEventCamera(const ActorCameraInfo* pInfo, const char* pName, const CameraTargetArg& rCamTarget, s32 frame) {
+        if (isCameraTaken()) {
+            return;
+        }
         getCameraDirector()->startEvent(pInfo->mZoneID, pName, rCamTarget, frame);
     }
 
@@ -699,6 +725,9 @@ namespace MR {
     }
 
     void startGlobalEventCamera(const char* pName, const CameraTargetArg& rCamTarget, s32 frame) {
+        if (isCameraTaken()) {
+            return;
+        }
         getCameraDirector()->startEvent(0, pName, rCamTarget, frame);
     }
 

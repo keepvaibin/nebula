@@ -1319,7 +1319,7 @@ void Mario::procJump(bool atStart) {
         jumpAcceleration *= 0.25f;
     }
 
-    const s32 clingNum = MR::getKarikariClingNum();
+    const s32 clingNum = mActor->getClingingKarikariNum();
     f32 clingScale = 1.0f;
     if (clingNum != 0) {
         clingScale = (2.0f + static_cast< f32 >(clingNum)) / 2.0f;
@@ -1759,7 +1759,7 @@ void Mario::procHipDrop() {
             startPadVib("最強");
             startCamVib(0);
             mDrawStates.hipDropLand = true;
-            MR::removeAllClingingKarikari();
+            mActor->removeClingingKarikari();
 
             if (mFloorCode == 0x1B || mFloorCode == 0x1C || mFloorCode == 9) {
                 mMovementStates.jumping = false;

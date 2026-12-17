@@ -1,4 +1,5 @@
 #include "Game/AreaObj/CollisionArea.hpp"
+#include "Game/AreaObj/AreaPush.hpp"
 #include "Game/AreaObj/AreaForm.hpp"
 #include "Game/MapObj/DynamicCollisionObj.hpp"
 #include "Game/Util/ActorSensorUtil.hpp"
@@ -83,6 +84,7 @@ void CollisionArea::movement() {
             if (mPolygon != nullptr) {
                 MR::invalidateCollisionParts(mPolygon->mParts);
             }
+            AreaPush::extraPlayers(*this, false);
         } else {
             Vec3f playerPos = *MR::getPlayerCenterPos();
             f32 radius = static_cast< f32 >(mHitRadius);
@@ -98,7 +100,8 @@ void CollisionArea::movement() {
             Vec3f hitPos;
             Vec3f hitNormal;
 
-            if (!hitCheck(playerPos, radius, &hitPos, &hitNormal)) {
+            const bool isHit = hitCheck(playerPos, radius, &hitPos, &hitNormal);
+            if (!isHit) {
                 if (mIsTeresaPass) {
                     mIsTeresaPass = false;
 
@@ -107,28 +110,14 @@ void CollisionArea::movement() {
                     }
                 }
             } else if (!mIsTeresaPass && mPushType == -1) {
-                Vec3f push;
-
-                if (mOutsideAxisCount == 0) {
-                    push = hitNormal;
-                    push.setLength(radius + mInsideDepth);
-                } else {
-                    push = playerPos - hitPos;
-                    push.setLength(radius);
-
-                    Vec3f contact(hitPos + push);
-                    push = contact - playerPos;
-                }
-
-                if (push.dot(hitNormal) > 0) {
-                    MR::pushPlayerFromArea(push);
-                }
+                AreaPush::push(*this, playerPos, radius, hitPos, hitNormal);
             }
+            AreaPush::extraPlayers(*this, !isHit);
         }
     }
 }
 
-bool CollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f* pNormal) {
+bool CollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f* pNormal, bool placeQuad) {
     AreaFormCube* pCube = static_cast< AreaFormCube* >(mForm);
     s32 surface = -1;
     Pos3f matrix;
@@ -308,7 +297,7 @@ bool CollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f
     pPoint->set(axisX * localPoint.x + axisY * localPoint.y + axisZ * localPoint.z + mCenter);
     MR::normalizeOrZero(pNormal);
     // -1 on an edge: no surface.
-    if (mPolygon != nullptr && surface >= 0 && (mSurfaceMask & (1 << surface))) {
+    if (placeQuad && mPolygon != nullptr && surface >= 0 && (mSurfaceMask & (1 << surface))) {
         mPolygon->setSurfaceAndSync(surface);
     }
 

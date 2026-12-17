@@ -74,6 +74,7 @@ void KarikariDirector::electricKillAllClingingKarikari() {
 
 void KarikariDirector::movement() {
     if (mClingNum == 0) {
+        mReleaseKarikari = nullptr;
         mRumbleTime = 1;
         return;
     }
@@ -88,8 +89,10 @@ void KarikariDirector::movement() {
         removeAllClingingKarikari();
         clearScratchInfo();
     } else if (mReleaseKarikari != nullptr) {
-        unregistCling(mReleaseKarikari);
-        mReleaseKarikari->tryPointerRelease(mReleaseVel);
+        // Not when it let go by itself in this step (a bomb).
+        if (unregistCling(mReleaseKarikari)) {
+            mReleaseKarikari->tryPointerRelease(mReleaseVel);
+        }
         clearScratchInfo();
     } else {
         mNoReleaseTime--;
@@ -146,10 +149,9 @@ bool KarikariDirector::registCling(Karikari* pKarikari) {
 }
 
 bool KarikariDirector::unregistCling(Karikari* pKarikari) {
-    mClingNum--;
-
     for (s32 idx = 0; idx < ::hKarikariHoldingMax; idx++) {
         if (mClingingKarikari[idx] == pKarikari) {
+            mClingNum--;
             mClingingKarikari[idx] = nullptr;
             return true;
         }

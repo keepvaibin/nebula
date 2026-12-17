@@ -20,6 +20,10 @@ namespace MR {
         return sPlayerChannel;
     }
 
+    void setPlayerChannel(s32 channel) {
+        sPlayerChannel = channel;
+    }
+
     PlayerChannelScope::PlayerChannelScope(s32 channel) : mBefore(sPlayerChannel) {
         sPlayerChannel = channel;
     }

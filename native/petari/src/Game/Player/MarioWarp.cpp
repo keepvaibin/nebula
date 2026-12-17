@@ -436,7 +436,7 @@ bool MarioWarp::update() {
             mActor->mHiddenByDemo = false;
             changeAnimation("ポッドワープ終了");
             WarpPodMgr* manager = MR::getWarpPodManager();
-            if (manager != nullptr) {
+            if (manager != nullptr && !mActor->isExtraPlayer()) {
                 manager->endEventCamera();
             }
         } else {
@@ -475,27 +475,27 @@ bool MarioWarp::close() {
 
     mActor->mBindOn = 1;
     WarpCubeMgr* cubes = static_cast< WarpCubeMgr* >(MR::getAreaObjManager("WarpCube"));
-    if (cubes != nullptr) {
+    if (cubes != nullptr && !mActor->isExtraPlayer()) {
         cubes->endEventCamera();
     }
 
     if (mKind != 1) {
         WarpPodMgr* pods = MR::getWarpPodManager();
-        if (pods != nullptr) {
+        if (pods != nullptr && !mActor->isExtraPlayer()) {
             pods->endEventCamera();
         }
     } else {
         if (mTimer != 0 || getPlayerMode() == 6) {
             mActor->mHiddenByDemo = false;
             WarpPodMgr* pods = MR::getWarpPodManager();
-            if (pods != nullptr) {
+            if (pods != nullptr && !mActor->isExtraPlayer()) {
                 pods->endEventCamera();
             }
         }
 
         WarpPodMgr* pods = MR::getWarpPodManager();
         if (pods != nullptr) {
-            pods->notifyWarpEnd(static_cast< WarpPod* >(mPod));
+            pods->notifyWarpEnd(static_cast< WarpPod* >(mPod), mActor);
         }
     }
 
@@ -508,7 +508,9 @@ bool MarioWarp::close() {
     }
 
     case 3: {
-        MR::endGlobalEventCamera("引き戻し", -1, true);
+        if (!mActor->isExtraPlayer()) {
+            MR::endGlobalEventCamera("引き戻し", -1, true);
+        }
         if (getPlayerMode() != 1) {
             mActor->mBlurState = 0;
         }

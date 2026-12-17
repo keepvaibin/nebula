@@ -3,13 +3,23 @@
 // LumaCore's `player` service: extra players, each a MarioActor of the game's own beside the
 // scene's player, driven by the second controller or by nothing.
 
+#include <nebula_types.h>
+
 #include <luma_service_provider.h>
+
+class MarioActor;
+class NameObj;
 
 namespace luma {
     namespace player {
         // NebulaArena::destroy, before its memory goes: extra players in [pStart, pEnd) are forgotten (their scene
         // went), and the second controller is the co-star's again. One load while no extra player stands.
         void released(const void* pStart, const void* pEnd);
+        // The extra players standing, in no order (index below count()).
+        u32 count();
+        MarioActor* at(u32 index);
+        // The extra player an object holds (a ride, a launch star, a pipe); null: none.
+        MarioActor* heldBy(const NameObj* pObj);
         // The service's provider, registered by luma::services::provideOwn.
         const LumaServiceProvider* provider();
     }

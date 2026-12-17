@@ -1,4 +1,5 @@
 #include "Game/AreaObj/FollowCollisionArea.hpp"
+#include "Game/AreaObj/AreaPush.hpp"
 #include "Game/AreaObj/CollisionArea.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/MtxUtil.hpp"
@@ -28,6 +29,7 @@ void FollowCollisionArea::movement() {
     if (mTeresaType == -1 && MR::isPlayerTeresaDisappear()) {
         mIsTeresaPass = true;
         mPolygon->invalidate();
+        AreaPush::extraPlayers(*this, false);
     } else {
         Vec3f playerPos(*MR::getPlayerCenterPos());
         f32 radius = static_cast< f32 >(mHitRadius);
@@ -41,31 +43,20 @@ void FollowCollisionArea::movement() {
 
         Vec3f hitPos;
         Vec3f hitNormal;
-        if (!hitCheck(playerPos, radius, &hitPos, &hitNormal)) {
+        const bool isHit = hitCheck(playerPos, radius, &hitPos, &hitNormal);
+        if (!isHit) {
             if (mIsTeresaPass) {
                 mIsTeresaPass = false;
                 mPolygon->validate();
             }
         } else if (!mIsTeresaPass && mPushType == -1) {
-            Vec3f push;
-            if (mOutsideAxisCount == 0) {
-                push = hitNormal;
-                push.setLength(radius + mInsideDepth);
-            } else {
-                push = playerPos - hitPos;
-                push.setLength(radius);
-                Vec3f contact(hitPos + push);
-                push = contact - playerPos;
-            }
-
-            if (push.dot(hitNormal) > 0.0f) {
-                MR::pushPlayerFromArea(push);
-            }
+            AreaPush::push(*this, playerPos, radius, hitPos, hitNormal);
         }
+        AreaPush::extraPlayers(*this, !isHit);
     }
 }
 
-bool FollowCollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f* pNormal) {
+bool FollowCollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint, Vec3f* pNormal, bool placeQuad) {
     s32 surface = -1;
     Pos3f matrix;
     NebulaMtxCopy(mFollowMtx, matrix);
@@ -246,7 +237,9 @@ bool FollowCollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint,
 
     pPoint->set(axisX * localPoint.x + axisY * localPoint.y + axisZ * localPoint.z + mCenter);
     MR::normalizeOrZero(pNormal);
-    mPolygon->setSurfaceAndSync(surface);
+    if (placeQuad) {
+        mPolygon->setSurfaceAndSync(surface);
+    }
 
     return true;
 }

@@ -99,6 +99,7 @@ namespace MR {
     // The controller the getPlayer* reads below take: PLAYER_1, or an extra player's while it moves (-1: none, the
     // reads give nothing pressed).
     s32 getPlayerChannel();
+    void setPlayerChannel(s32 channel);
     // getPlayerChannel is `channel` for the scope (an extra player's control), then what it was.
     class PlayerChannelScope {
     public:

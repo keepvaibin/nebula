@@ -2,6 +2,7 @@
 #include "Game/System/LumaModEnum.hpp"
 
 #include "Game/LiveActor/AllLiveActorGroup.hpp"
+#include "Game/LiveActor/HitSensor.hpp"
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioHolder.hpp"
@@ -29,6 +30,10 @@
 // control reads the controller its channel names (MR::PlayerChannelScope); its deaths and death-area falls bring it back
 // at its home (MarioActor::respawnExtra). It is made in the scene's arena, in the main stage's zone, so it goes with the
 // scene: released() forgets it then.
+//
+// An object that holds an extra player (a ride, a launch star, a pipe) is written for "the player": while its step, its
+// pose or a message from that player runs, the game's player functions and player 1's controller mean the one it holds
+// (MarioAccess::ActingPlayer; NameObjCategoryList::execute and MarioActor::tellRide open it).
 //
 // No cost with no mod: released() is a few loads while no extra player stands or waits.
 
@@ -268,7 +273,7 @@ namespace luma {
                 if (player == nullptr) {
                     return nullptr;
                 }
-                if (MR::isExistSceneObj(SceneObj_MarioHolder) && MarioAccess::getPlayerActor() == player) {
+                if (MR::isExistSceneObj(SceneObj_MarioHolder) && MarioAccess::getScenePlayerActor() == player) {
                     return static_cast< MarioActor* >(player);
                 }
                 for (const Extra& rExtra : sExtras) {
@@ -412,6 +417,30 @@ namespace luma {
                     forget(rExtra, false);
                 }
             }
+        }
+
+        u32 count() { return sLive; }
+
+        MarioActor* at(u32 index) {
+            for (const Extra& rExtra : sExtras) {
+                if (rExtra.mod != nullptr && index-- == 0) {
+                    return rExtra.actor;
+                }
+            }
+            return nullptr;
+        }
+
+        MarioActor* heldBy(const NameObj* pObj) {
+            if (sLive == 0 || pObj == nullptr) {
+                return nullptr;
+            }
+            for (const Extra& rExtra : sExtras) {
+                if (rExtra.mod != nullptr && rExtra.actor->mInRush && rExtra.actor->mRushSensor != nullptr &&
+                    static_cast< const NameObj* >(rExtra.actor->mRushSensor->mHost) == pObj) {
+                    return rExtra.actor;
+                }
+            }
+            return nullptr;
         }
 
         const LumaServiceProvider* provider() { return &cProvider; }

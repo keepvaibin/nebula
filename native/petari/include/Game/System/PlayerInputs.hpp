@@ -71,9 +71,11 @@ public:
     PlayerInput* mPad[2];
     PlayerInputReader* mReadDataInfoArray;
     u32 mMode;
+    PlayerInput* mNone;  // a controller no one holds: an extra player driven by nothing
 };
 
 namespace MR {
+    // A player's controller; PLAYER_1's is the acting extra player's while one is acted for (MarioAccess::ActingPlayer).
     PlayerInput* getPlayerInput(s32);
     void resetPlayerInput();
     void setPlayerInputsModeHome();

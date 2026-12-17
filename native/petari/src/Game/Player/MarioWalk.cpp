@@ -216,7 +216,7 @@ void Mario::decideWalkSpeed() {
         mTargetWalkSpeedIndex = i;
     }
 
-    s32 clingNum = MR::getKarikariClingNum();
+    s32 clingNum = mActor->getClingingKarikariNum();
     if (clingNum != 0) {
         if (clingNum > 5) {
             clingNum = 5;
@@ -461,7 +461,7 @@ void Mario::decideWalkAnimation() {
 
         mBrakeFirstTimer = 0;
 
-        s32 clingNum = MR::getKarikariClingNum();
+        s32 clingNum = mActor->getClingingKarikariNum();
         if (clingNum >= 1) {
             changeAnimationUpper("カリカリ限界");
             stopAnimation("歩行制動ブレーキ", MarioIndexedAnime_WalkBrake);

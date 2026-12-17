@@ -35,7 +35,7 @@ bool Mario::isDisableStayHere() const {
         return true;
     }
 
-    if (MR::getKarikariClingNum() != 0) {
+    if (mActor->getClingingKarikariNum() != 0) {
         return true;
     }
 

@@ -262,8 +262,9 @@ void MarioActor::initMember() {
     mBombTeresaTimer = 0;
     mMudWalkTimer = 0;
     mCommonEffectCount = 0;
-    mSmokeEntryCount = 0;
-    mSmokeEntries = nullptr;
+    mSmokeStates = nullptr;
+    mMaterialStates = nullptr;
+    mCameraSeen = GameCameraSeen();
     mWaterColumn = 0;
     mWaterSurfacePos.zero();
     mWaterSurfaceRot.zero();
