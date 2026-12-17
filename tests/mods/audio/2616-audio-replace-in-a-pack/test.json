@@ -1,0 +1,76 @@
+{
+  "harness": 1,
+  "name": "2616-audio-replace-in-a-pack",
+  "about": "2610-audio-replace, its mods as the members of the modpack some-pack: what they do alone they do in a pack. a mod with no code whose cooked Jump replaces the game's SE_PM_JUMP: the index holds one name (audio.replacing count 1): its Leap names SE_PM_JUMP_XL, which the game lacks, so the cook refuses it (3873; LumaLink c2c55aa on); the player's jump starts the mod's sound in its place, placed, not a level sound (audio.replaced)",
+  "proves": [
+    "services.audio",
+    "sound.replace"
+  ],
+  "mods": [
+    {
+      "path": "../../sound/mods/gs-sfx-swap",
+      "loads": false
+    }
+  ],
+  "pack": "some-pack",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 200,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 400,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "at": 600,
+      "hold": [
+        "A"
+      ],
+      "frames": 10
+    },
+    {
+      "after": {
+        "fact": "audio.replaced",
+        "exists": true
+      },
+      "end": true,
+      "timeout": 1200
+    }
+  ],
+  "expect": [
+    {
+      "fact": "audio.replacing",
+      "has": {
+        "count": 1
+      },
+      "when": "any"
+    },
+    {
+      "fact": "audio.replaced",
+      "has": {
+        "name": "SE_PM_JUMP",
+        "mod": "some-pack+gs-sfx-swap",
+        "level": 0,
+        "placed": 1
+      },
+      "when": "any"
+    },
+    {
+      "fact": "stage.ready",
+      "has": {
+        "name": "EggStarGalaxy"
+      }
+    }
+  ]
+}

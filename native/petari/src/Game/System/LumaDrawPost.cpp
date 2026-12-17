@@ -11,6 +11,7 @@
 #include <luma_modlog.h>
 #include <luma_services.h>
 #include <nebula_format.h>
+#include <nebula_mod_id.h>
 #include <cstring>
 
 // The draw.post service (docs/modding/reference/services/draw.md). Game thread throughout.
@@ -199,7 +200,7 @@ namespace luma {
                     }
                     char key[32];
                     nebula_snprintf(key, sizeof(key), "draw.post.%u", stage);
-                    char mod[80];
+                    char mod[160];
                     luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(pMod));
                     char json[128];
                     nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"program\":%llu}", mod,
@@ -268,7 +269,7 @@ namespace luma {
                     }
                     // The mod's own Luma/<id>/post/<name>.post, as the cook writes it (cook/post_shader.rs).
                     char path[288];
-                    nebula_snprintf(path, sizeof(path), "/Luma/%s/post/%s.post", sKernel->mod_id(pMod), pName);
+                    nebula_snprintf(path, sizeof(path), "/Luma/%s/post/%s.post", nebula_mod_content_id(sKernel->mod_id(pMod)), pName);
                     const s32 entry = GameAssets::find(path);
                     GameAssets::File file;
                     file.mEntry = -1;

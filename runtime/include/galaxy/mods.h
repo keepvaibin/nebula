@@ -15,6 +15,7 @@
 #pragma once
 
 
+#include "galaxy/mod_identity.h"
 #include "galaxy/mod_plugins.h"
 #include "galaxy/luma.h"
 #include "galaxy/texture_categories.h"
@@ -244,6 +245,9 @@ void note_start_done(std::span<const std::string> code_mods);
 // The mods found, with their saved choices (Riivolution defaults when nothing is saved): enabled mods in load order
 // (first wins), then disabled mods by name. An empty `game_id` means the one given to set_mods_folder.
 [[nodiscard]] std::vector<ModInfo> scan_mods(const std::string& game_id = {});
+// The same list for the Mods page's reading beside the running menu: it writes nothing to mods.ini (the start's scan stores
+// answers kept in an older form), since a choice of the player's may be on its way to that file at the same moment.
+[[nodiscard]] std::vector<ModInfo> scan_mods_beside();
 // The settings' lists after a new scan (`fresh`, scan_mods) while the player's draft (`drafted`) is open: the drafted
 // mods still there in the draft's order with its on/off and choices; the new ones on above them in the scan's order (a
 // modpack's members as pack.json lists them, MODQA-031); the new ones off at the end; every mod on before every mod
@@ -273,9 +277,6 @@ void set_dev_mods(std::vector<std::string> ids);
 // The name of a pack's member as the mods list and its settings know it: "<pack-id>+<member-id>" (no mod id holds a
 // "+", and it makes no subfolder where files are named by it).
 [[nodiscard]] std::string pack_member_key(std::string_view pack_id, std::string_view member_id);
-// Whether the mod listed as `key` is the one a mod's needs and imports call `id`: its own id, or a pack's member
-// "<pack-id>+<id>" (a pack that carries LumaKit gives LumaKit; MODQA-037).
-[[nodiscard]] bool key_names_mod(std::string_view key, std::string_view id) noexcept;
 void set_mandatory_mods(std::vector<std::filesystem::path> folders);
 [[nodiscard]] bool mandatory_mod(std::string_view id);
 // Official Dev Mode's saves (dev_session.h): when not empty, the folder the mods' own save folders go under for this

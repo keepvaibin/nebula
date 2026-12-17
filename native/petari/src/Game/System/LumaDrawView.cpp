@@ -271,7 +271,7 @@ namespace luma {
                 void viewFact(const View& rView, bool drawn) {
                     char key[48];
                     nebula_snprintf(key, sizeof(key), "draw.view.%llu", static_cast< unsigned long long >(rView.handle));
-                    char mod[80];
+                    char mod[160];
                     luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rView.mod));
                     char json[200];
                     nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"w\":%u,\"h\":%u,\"drawn\":%u,\"follow\":%u,\"frames\":%u}",

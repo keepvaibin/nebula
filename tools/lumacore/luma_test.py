@@ -162,7 +162,7 @@ MENU_SCREENS = {"leave", "joy_con", "arrange", "keep_display", "restart", "downl
 TEXT_TABLE = pathlib.Path(__file__).resolve().parents[2] / "localization" / "NebulaText.tsv"
 # Revision 6: a mod's own fact is mod.<id>.<key>; the id is luma.md's (3 to 64 of a-z 0-9 - .,
 # no "..", no trailing "."), the key [a-z0-9_]+, split at the last dot.
-MOD_ID = re.compile(r"[a-z0-9.-]{3,64}")
+MOD_ID = re.compile(r"[a-z0-9.-]{3,64}(\+[a-z0-9.-]{3,64})?")  # a modpack's member runs as "<pack id>+<mod id>"
 MOD_KEY = re.compile(r"[a-z0-9_]+")
 # Revision 6: an object by name or by class, the n-th live one.
 OBJECT_REF = re.compile(r"(object:[^\s#]+|class:[^\s#]+)#\d+")
@@ -496,7 +496,7 @@ def read_test(folder, types=None):
     folder = pathlib.Path(folder)
     classes = class_names(types) if types is not None else CLASSES
     t = load_json(folder / "test.json")
-    keys_known(t, "", {"harness", "name", "about", "proves", "mods", "code", "language", "seed", "continue_from",
+    keys_known(t, "", {"harness", "name", "about", "proves", "mods", "pack", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
@@ -679,6 +679,15 @@ def read_test(folder, types=None):
                                            "with {port} in it once" % (path, key))
                 mod["options"] = entry["options"]
             mods.append(mod)
+    # "pack": the mods are the members of one installed modpack of this id, in their order, and run as "<pack>+<id>": what
+    # a mod does alone it does in a pack, so a test of the one is a test of the other with this key and those ids.
+    pack = None
+    if "pack" in t:
+        pack = text(t, "pack", "")
+        if not re.fullmatch(r"[a-z][a-z0-9.-]{2,63}", pack):
+            raise HarnessError("pack: an id of luma-format (lowercase letters, digits, - and ., 3 to 64)")
+        if not mods or any(m["folder"] or m["remove"] or m["copies"] > 1 or m["install"] == "import" for m in mods):
+            raise HarnessError("pack: its mods are placed under their own ids: at least one, no folder, remove, copies or import")
     if bare and mods:
         raise HarnessError("a bare test has no mods")
     language = None
@@ -760,7 +769,7 @@ def read_test(folder, types=None):
     near = read_near(t, steps, renderers, expect)
     if ends != "end" and not any(c["kind"] == "log" and c["pattern"].startswith("crash: ") for c in expect):
         raise HarnessError("a test that ends in a crash expects its crash line: a log expectation starting \"crash: \"")
-    return {"folder": folder, "raw": t, "name": t["name"], "proves": proves, "bare": bare, "mods": mods,
+    return {"folder": folder, "raw": t, "name": t["name"], "proves": proves, "bare": bare, "mods": mods, "pack": pack,
             "language": language, "seed": seed, "renderers": renderers, "limit": limit, "window": window, "window_named": "window" in t,
             "continue_from": continue_from, "saves": saves, "faults": faults, "setup": setup, "steps": steps,
             "expect": expect,
@@ -1764,7 +1773,7 @@ def carry_data(previous, run_folder):
 
 
 def install(settings, mod_folder, code_allowed, order, kept=False, permissions="allow", broken_ok=False, folder=None, options=None,
-            enabled=True, copy=None):
+            enabled=True, copy=None, pack=None):
     """A mod folder holding luma.json (the base's form, as examples/luma-hello) into the run's mods, on, in order.
     kept: the mods an earlier test left (continue_from) stay as they are, with their data; only new ids are added.
     permissions: "allow", "deny" or {name: "allow"|"deny"}: each declared permission's answer, as the consent screen
@@ -1772,7 +1781,9 @@ def install(settings, mod_folder, code_allowed, order, kept=False, permissions="
     broken_ok: a mod the test expects not to load (loads false) may have a luma.json that is not JSON on purpose: it is
     placed as it is, under its folder's name, as the game names a mod whose manifest cannot be read (mod-log 1).
     enabled: None for a kept mod whose switch stays as the test before left it.
-    copy: k for the test's copy k of the mod ("copies"): placed with the id <id>-<k>, its luma.json saying so."""
+    copy: k for the test's copy k of the mod ("copies"): placed with the id <id>-<k>, its luma.json saying so.
+    pack: the id of the modpack it is a member of (the test's "pack"): placed and named as the game's import of a .lumas
+    does (mod_import.cpp), and the id returned is the one it runs under."""
     switch = True if enabled is None else enabled
     try:
         manifest = load_json(mod_folder / "luma.json")
@@ -1815,6 +1826,9 @@ def install(settings, mod_folder, code_allowed, order, kept=False, permissions="
         libraries.append(rel)
     place = folder or mod_id
     target = settings / "mods" / place
+    if pack is not None:
+        place = mod_id = "%s+%s" % (pack, mod_id)
+        target = settings / "mods" / "packs" / pack / "members" / manifest["id"]
     if target.exists():
         if kept:
             if options:
@@ -1963,6 +1977,20 @@ def with_ports(options, ports):
     return {k: given(v) for k, v in options.items()}
 
 
+def mod_place(settings, mod_id):
+    """The folder of an installed mod by the id it runs under: a modpack's member's is in its pack."""
+    pack, plus, member = mod_id.partition("+")
+    return settings / "mods" / "packs" / pack / "members" / member if plus else settings / "mods" / mod_id
+
+
+def write_pack(settings, pack, manifests):
+    """The installed pack's pack.json (docs/modding/reference/pack-json.md) over the members placed."""
+    members = [{"id": m["id"], "version": m.get("version", "1.0.0"), "file": "mods/%s.luma" % m["id"], "required": False}
+               for m in manifests]
+    body = {"format": "1.0", "id": pack, "name": pack, "version": "1.0.0", "mods": members}
+    (settings / "mods" / "packs" / pack / "pack.json").write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+
+
 def place_mods(test, settings, previous, frozen, ports=None):
     """The test's mods into the run's settings, in order, each one's libraries frozen, and the safe start asked or left
     from a crash. Returns the placed mods ((id, mod) pairs) and the game's extra arguments (--import, --safe-start).
@@ -1996,18 +2024,21 @@ def place_mods(test, settings, previous, frozen, ports=None):
                              broken_ok=not m["loads"] and m["enabled"], folder=m["folder"],
                              options=with_ports(m["options"], ports),
                              enabled=m["enabled"] if m["enabled_given"] or previous is None else None,
-                             copy=k if m["copies"] > 1 else None)
+                             copy=k if m["copies"] > 1 else None, pack=test["pack"])
+            placed_at = mod_place(settings, mod_id)
             # A mod with no code (luma.json has no "code": content only) is never started, so the host writes no start
             # or refusal line for it and there is no mod.<id>.loaded fact: its test's own facts show its content.
             placed = dict(m) if m["copies"] > 1 else m
             try:
-                placed["has_code"] = "code" in load_json(settings / "mods" / mod_id / "luma.json")
+                placed["has_code"] = "code" in load_json(placed_at / "luma.json")
             except HarnessError:
                 placed["has_code"] = True
             mod_ids.append((mod_id, placed))
-            for lib in sorted((settings / "mods" / mod_id).rglob("*" + HOST["ending"])):
-                frozen["mods/%s/%s" % (mod_id, lib.relative_to(settings / "mods" / mod_id).as_posix())] = sha256(lib)
+            for lib in sorted(placed_at.rglob("*" + HOST["ending"])):
+                frozen["mods/%s/%s" % (mod_id, lib.relative_to(placed_at).as_posix())] = sha256(lib)
         later += m["copies"] - 1
+    if test["pack"] is not None:
+        write_pack(settings, test["pack"], [load_json(m["path"] / "luma.json") for m in test["mods"]])
     if test["safe_start"] == "asked":
         imports += ["--safe-start", "1"]
     elif test["safe_start"] in ("crash", "crash-code"):

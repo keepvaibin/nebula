@@ -1,0 +1,67 @@
+{
+  "harness": 1,
+  "name": "6715-pack-crash-next",
+  "about": "6702-start-crash-next, its mods as the members of the modpack some-pack: what they do alone they do in a pack. The next start: crash-start is off for it (its code never starts); the Mods tab asks, the focus on KEEP IT OFF; no answer, nothing changes",
+  "proves": [
+    "mods.after_crash.named",
+    "mods.after_crash.question"
+  ],
+  "continue_from": "6714-pack-crash",
+  "mods": [
+    {
+      "path": "../mods/crash-start",
+      "loads": false
+    },
+    {
+      "path": "../../consent/mods/jc-none",
+      "code": "ask",
+      "loads": false
+    }
+  ],
+  "pack": "some-pack",
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "menu": "mods"
+    },
+    {
+      "wait": {
+        "screen": "mod_crash"
+      }
+    },
+    {
+      "wait": {
+        "row": "Mods.CrashedAskOnce"
+      }
+    },
+    {
+      "at": 300,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "mods: the last run crashed in the mod some-pack\\+crash-start: it is off for this start"
+    },
+    {
+      "fact": "mod.some-pack+crash-start.started",
+      "absent": true
+    },
+    {
+      "fact": "crash.shown.some-pack+crash-start",
+      "has": {
+        "twice": false,
+        "enabled": true,
+        "text": "crash-start closed Nebula unexpectedly. It is off for this start.",
+        "focus": "KEEP IT OFF"
+      }
+    },
+    {
+      "fact": "crash.answer.some-pack+crash-start",
+      "absent": true
+    }
+  ]
+}

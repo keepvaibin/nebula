@@ -29,6 +29,7 @@
 #include <luma_services.h>
 #include <nebula_format.h>
 #include <nebula_math.h>
+#include <nebula_mod_id.h>
 #include <nebula_module.h>
 #include <cmath>
 #include <cstdlib>
@@ -290,6 +291,9 @@ namespace luma {
 
                 // The mod's list, read the first time one of its effects is made.
                 const ModGroups* groupsOf(const char* pId, u32 idLength) {
+                    const size_t at = nebula_mod_content_at(pId, idLength);  // a modpack's member: its files are its own id's
+                    pId += at;
+                    idLength -= static_cast< u32 >(at);
                     for (const ModGroups* p = sGroups; p != nullptr; p = p->next) {
                         if (strlen(p->id) == idLength && memcmp(p->id, pId, idLength) == 0) {
                             return p;

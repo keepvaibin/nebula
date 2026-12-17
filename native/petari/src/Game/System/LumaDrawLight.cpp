@@ -167,7 +167,7 @@ namespace luma {
                     char key[48];
                     nebula_snprintf(key, sizeof(key), "draw.light.%s%s%llu", pKind, pKind[0] != 0 ? "." : "",
                                     static_cast< unsigned long long >(rLight.handle));
-                    char mod[80];
+                    char mod[160];
                     luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rLight.mod));
                     char json[320];
                     nebula_snprintf(json, sizeof(json),

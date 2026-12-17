@@ -563,11 +563,13 @@ bool libraries_load_when_needed() {
 
 // A library is given the permissions the player gave the mods that need it, through other libraries too; a mod that
 // needs no library gives nothing, and a mod's own permissions stay its own.
-bool libraries_act_with_their_users_permissions() {
+// `pack`: what the running ids start with, "" for mods of their own and "<pack id>+" for a modpack's members. The needs
+// stay the luma.json ids in both, and so must every answer.
+bool libraries_act_with_their_users_permissions(const std::string& pack) {
     bool ok = true;
-    const auto file = [](const char* id, std::vector<std::string> needs, std::vector<std::string> granted) {
+    const auto file = [&pack](const char* id, std::vector<std::string> needs, std::vector<std::string> granted) {
         galaxy::mods::PluginFile f;
-        f.mod_id = id;
+        f.mod_id = pack + id;
         f.needs = std::move(needs);
         f.granted = std::move(granted);
         return f;
@@ -589,6 +591,51 @@ bool libraries_act_with_their_users_permissions() {
     ok &= expect(has(plugins[1], {"input.inject", "net.local"}), "a library gets its users' permissions, each once");
     ok &= expect(has(plugins[0], {"input.inject", "net.local"}), "and the library it needs gets them through it");
     ok &= expect(has(plugins[2], {"net.local"}) && has(plugins[4], {"save.game"}), "a mod's own permissions stay its own");
+    return ok;
+}
+
+// One mod, two names (mod_identity.h): the questions asked of a running mod's id, alone and as a modpack's member.
+bool a_mod_in_a_pack_is_the_mod() {
+    using galaxy::mods::content_id;
+    using galaxy::mods::key_names_mod;
+    using galaxy::mods::keys_name_mod;
+    bool ok = true;
+    for (const std::string pack : {std::string(), std::string("some-pack+"), std::string(64, 'p') + "+"}) {
+        const std::string running = pack + "kit";
+        ok &= expect(content_id(running) == "kit" && std::string_view(nebula_mod_content_id(running.c_str())) == "kit",
+                     "its files are under its luma.json id");
+        ok &= expect(key_names_mod(running, "kit") && key_names_mod(running, running), "a need and its whole id name it");
+        ok &= expect(!key_names_mod(running, "it") && !key_names_mod(running, "kit2") && !key_names_mod(running, "") &&
+                         !key_names_mod(running, "other+kit") && !key_names_mod(running, "some-pack"),
+                     "a part of an id, another pack's member and the pack itself do not");
+        const std::string started[] = {"first", running};
+        ok &= expect(keys_name_mod(started, "kit") && !keys_name_mod(started, "some-pack") && !keys_name_mod({}, "kit"),
+                     "the mods that started hold the one needed");
+    }
+    ok &= expect(content_id("").empty() && content_id("pack+").empty() && nebula_mod_content_id(nullptr) == nullptr, "no id: none");
+    return ok;
+}
+
+// Files of one name in different folders are different files, for the overlaps and the count the Mods page shows (A-19).
+bool files_of_one_name_are_apart() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_same_names");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "French" / "UsFrench" / "MessageData" / "Message.arc", "a");
+    write(root / "mods" / "Spanish" / "UsSpanish" / "MessageData" / "Message.arc", "b");
+    write(root / "mods" / "Spanish" / "UsFrench" / "SystemData" / "Message.arc", "b");
+    write(root / "mods" / "Other" / "UsFrench" / "messagedata" / "message.arc", "c");
+    write(root / "mods.ini", "[French]\nenabled=1\norder=1\n[Spanish]\nenabled=1\norder=2\n[Other]\nenabled=1\norder=3\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    const std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    const auto of = [&](const char* id) { return std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == id; }); };
+    const auto french = of("French");
+    const auto spanish = of("Spanish");
+    ok &= expect(french != mods.end() && french->overlaps.size() == 1u && french->overlaps[0].other == "Other" && french->overlaps[0].files == 1u,
+                 "the one file both change is the overlap, in any letter case");
+    ok &= expect(spanish != mods.end() && spanish->overlaps.empty(), "another language's file of the same name is not");
+    fs::remove_all(root, ec);
     return ok;
 }
 
@@ -1321,7 +1368,8 @@ bool crash_record_text() {
     bool ok = true;
     for (const Phase phase : {Phase::kStart, Phase::kPlay}) {
         for (const bool code : {false, true}) {
-            for (const char* mod : {"", "a", "some.mod-id_2", "0123456789012345678901234567890123456789012345678901234567890123"}) {
+            for (const char* mod : {"", "a", "some.mod-id_2", "0123456789012345678901234567890123456789012345678901234567890123",
+                                    "some-pack+the.mod-id"}) {
                 const Record record{phase, code, mod};
                 const std::optional<Record> back = mc::parse(mc::format(record));
                 ok &= expect(back && back->phase == phase && back->code_on == code && back->mod == mod, "a record's text reads back");
@@ -1330,6 +1378,7 @@ bool crash_record_text() {
     }
     ok &= expect(mc::format(Record{Phase::kStart, true, "m.one"}) == "nebula crash 1\nphase start\ncode 1\nmod m.one\n",
                  "the record's text as mod_crash.h gives it");
+    const std::string too_long = "nebula crash 1\nphase start\ncode 0\nmod " + std::string(kModMax + 1u, 'q') + "\n";
     static const char kNul[] = "nebula crash 1\nphase start\ncode 0\nmod a\0b\n";  // a NUL in the id
     for (const std::string_view bad : {
              std::string_view(""), std::string_view("\n"), std::string_view("nebula crash 1\n"),
@@ -1348,7 +1397,7 @@ bool crash_record_text() {
              std::string_view("nebula crash 1\nphase start\ncode 0\nmod x\nmod y\n"),
              std::string_view("nebula crash 1\nphase start\ncode 0\nmod x\n\n"),
              std::string_view(" nebula crash 1\nphase start\ncode 0\n"),
-             std::string_view("nebula crash 1\nphase start\ncode 0\nmod 01234567890123456789012345678901234567890123456789012345678901234\n"),
+             std::string_view(too_long),
              std::string_view(kNul, sizeof(kNul) - 1u)}) {
         ok &= expect(!mc::parse(bad), "a text that is not a record is refused");
     }
@@ -1361,7 +1410,7 @@ bool crash_record_text() {
         return seed;
     };
     const std::string seeds[] = {mc::format(Record{Phase::kStart, false, ""}), mc::format(Record{Phase::kPlay, true, "m.one"}),
-                                 mc::format(Record{Phase::kStart, true, std::string(64, 'z')})};
+                                 mc::format(Record{Phase::kStart, true, std::string(kModMax, 'z')})};
     const char alphabet[] = "\n\r\0 abcz019.-_/mod phase start play code nebula crash";
     bool canonical = true;
     for (int round = 0; round < 200000; ++round) {
@@ -1415,13 +1464,18 @@ bool crash_record_files() {
     mc::write("Big");
     ok &= expect(read_text(file) == "nebula crash 1\nphase start\ncode 1\nmod m.one\n", "a named record stays as written");
 
+    // A modpack's member is named whole: the next start finds it in the mods list by that id.
+    mc::arm(file, true);
+    mc::write("some-pack+m.one");
+    ok &= expect(read_text(file) == "nebula crash 1\nphase start\ncode 1\nmod some-pack+m.one\n", "a modpack's member by its whole id");
+
     // Armed again: a new record. Characters an id cannot hold end it; an id longer than any is cut to the longest.
     mc::arm(file, false);
     mc::write("m.two\nmod evil");
     ok &= expect(read_text(file) == "nebula crash 1\nphase start\ncode 0\nmod m.two\n", "a name ends at a character an id cannot hold");
     mc::arm(file, false);
     mc::set_phase(Phase::kPlay);
-    const std::string long_id(100, 'q');
+    const std::string long_id(kModMax + 40u, 'q');
     mc::write(long_id.c_str());
     const std::optional<Record> cut = mc::parse(read_text(file));
     ok &= expect(cut && cut->phase == Phase::kPlay && cut->mod == std::string(kModMax, 'q'), "a long name is cut to the longest id");
@@ -1442,15 +1496,15 @@ bool crash_record_files() {
     // the mods it named before stay listed until a start of theirs is done.
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     write(root / "mods" / ".crash", "nebula crash 1\nphase start\ncode 1\nmod m.one\n");
-    write(root / "mods" / ".crashed_at_start", "m.one\nm.two\nNot An Id\n");
+    write(root / "mods" / ".crashed_at_start", "m.one\nm.two\npack+m.three\nNot An Id\n");
     const galaxy::mods::SafeStart safe = galaxy::mods::take_safe_start(false);
     const galaxy::mods::CrashedMod crashed = galaxy::mods::crashed_mod();
     ok &= expect(safe == galaxy::mods::SafeStart::kNo && !galaxy::mods::code_off_after_crash(),
                  "a crash that named its mod leaves the rest on");
     ok &= expect(crashed.id == "m.one" && crashed.twice, "the mod, at two of its starts running");
-    ok &= expect(!fs::exists(file) && read_text(root / "mods" / ".crashed_at_start") == "m.two\n",
+    ok &= expect(!fs::exists(file) && read_text(root / "mods" / ".crashed_at_start") == "m.two\npack+m.three\n",
                  "the record taken; the mod counted once");
-    const std::string started[] = {"m.two", "m.three"};
+    const std::string started[] = {"m.two", "pack+m.three"};
     galaxy::mods::note_start_done(started);
     ok &= expect(!fs::exists(root / "mods" / ".crashed_at_start"), "a start done clears its mods");
     ok &= expect(galaxy::mods::take_safe_start(true) == galaxy::mods::SafeStart::kNo, "taken once a process");
@@ -2516,7 +2570,7 @@ int main(int argc, char** argv) {
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
-    const bool results[] = {texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
+    const bool results[] = {texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
                             luma_rules(), luma_import(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),

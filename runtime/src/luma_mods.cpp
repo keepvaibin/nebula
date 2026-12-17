@@ -1250,6 +1250,12 @@ struct KitMod {
 std::unordered_map<std::string, KitMod> g_kit_index;
 bool g_kit_index_made = false;
 std::vector<const LumaMod*> g_kit_running;
+
+// Whether this mod's luma.json needs the running mod `own_id` (a library in a modpack too).
+bool kit_needs(const KitMod& entry, const char* own_id) {
+    return std::any_of(entry.needs.begin(), entry.needs.end(), [own_id](const std::string& need) { return galaxy::mods::key_names_mod(own_id, need); });
+}
+
 std::map<const LumaMod*, std::map<std::string, std::vector<unsigned char>>> g_kit_bytes;
 
 void make_kit_index() {
@@ -1297,7 +1303,7 @@ const KitMod* kit_mod_for(const LumaMod* mod, const char* where, std::uint64_t o
         make_kit_index();
         if (const auto it = g_kit_index.find(other_id); it != g_kit_index.end()) {
             const KitMod& entry = it->second;
-            if (other == mod || std::find(entry.needs.begin(), entry.needs.end(), own_id) != entry.needs.end()) {
+            if (other == mod || kit_needs(entry, own_id)) {
                 *of_mod = other;
                 return &entry;
             }
@@ -1462,8 +1468,7 @@ std::int32_t kit_needing(const LumaMod* mod, std::uint64_t* out, std::uint32_t c
             continue;
         }
         const auto it = g_kit_index.find(other_id);
-        if (it != g_kit_index.end() &&
-            std::find(it->second.needs.begin(), it->second.needs.end(), own_id) != it->second.needs.end()) {
+        if (it != g_kit_index.end() && kit_needs(it->second, own_id)) {
             found.emplace_back(kernel->mod_order(other), other);
         }
     }

@@ -13,6 +13,8 @@
     "6710-code-crash",
     "6711-code-crash-after",
     "6712-stop-crash",
-    "6713-stop-crash-next"
+    "6713-stop-crash-next",
+    "6714-pack-crash",
+    "6715-pack-crash-next"
   ]
 }

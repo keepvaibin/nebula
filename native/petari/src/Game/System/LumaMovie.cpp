@@ -22,6 +22,7 @@
 #include <luma_service_provider.h>
 #include <luma_services.h>
 #include <nebula_format.h>
+#include <nebula_mod_id.h>
 #include <nebula_module.h>
 #include <cstring>
 
@@ -307,7 +308,7 @@ namespace luma {
                     return LUMA_E_BUSY;
                 }
                 char path[sizeof(sPath)];
-                const s32 length = nebula_snprintf(path, sizeof(path), "/Luma/%s/%s.nmov", sKernel->mod_id(pMod), pName);
+                const s32 length = nebula_snprintf(path, sizeof(path), "/Luma/%s/%s.nmov", nebula_mod_content_id(sKernel->mod_id(pMod)), pName);
                 if (length < 0 || static_cast< u32 >(length) >= sizeof(path)) {
                     report(pMod, pWhere, 101u, "name");
                     return LUMA_E_ARGUMENT;

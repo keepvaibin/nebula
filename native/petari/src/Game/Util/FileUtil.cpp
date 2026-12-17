@@ -8,6 +8,7 @@
 #include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
+#include <nebula_mod_id.h>
 
 namespace {
     NebulaArena* getHoldingArena() {
@@ -149,7 +150,7 @@ namespace MR {
     bool makeObjectArchiveFileName(FormattedName& rDst, const char* pName) {
         // A mod's model (references.md 4): no game archive name has a ':'.
         if (const char* const pColon = strchr(pName, ':'); pColon != nullptr) {
-            char id[128];
+            char id[NEBULA_MOD_ID_BYTES];
             const u32 length = static_cast< u32 >(pColon - pName);
             if (length == 0 || length >= sizeof(id) || pColon[1] == 0) {
                 rDst.format("%s", pName);
@@ -157,7 +158,7 @@ namespace MR {
             }
             memcpy(id, pName, length);
             id[length] = 0;
-            rDst.format("/Luma/%s/%s", id, pColon + 1);
+            rDst.format("/Luma/%s/%s", nebula_mod_content_id(id), pColon + 1);
             return isFileExist(rDst.c_str(), false);
         }
 

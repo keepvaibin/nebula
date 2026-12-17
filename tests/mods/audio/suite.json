@@ -14,6 +14,8 @@
     "2611-audio-placeholder",
     "2612-bad-pointers",
     "2613-bad-pointers",
-    "2614-audio-game-reuse"
+    "2614-audio-game-reuse",
+    "2615-audio-play-in-a-pack",
+    "2616-audio-replace-in-a-pack"
   ]
 }

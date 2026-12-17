@@ -493,8 +493,8 @@ void list_files(const fs::path& dir, const std::string& prefix, std::set<std::st
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, error);
          !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
         if (!it->is_regular_file(error)) continue;
-        std::string relative = lower(utf8_name(fs::relative(it->path(), dir, error)));
-        std::replace(relative.begin(), relative.end(), '\\', '/');
+        // The whole path, not its last name (A-19): Message.arc of two languages is two files.
+        const std::string relative = lower(generic_path_text(it->path().lexically_relative(dir)));
         out.insert(prefix + "/" + relative);
     }
 }
@@ -554,6 +554,9 @@ void convert_dolphin_textures(const fs::path& textures, const std::string& id) {
                      id.c_str());
         return;
     }
+    // One reading at a time: an import's and the page's own may meet the same new pack.
+    static std::mutex converting;
+    const std::lock_guard<std::mutex> lock(converting);
     if (!galaxy::textures::dolphin_pack_waits(textures, galaxy::textures::names())) return;
     const galaxy::textures::DolphinConversion done = galaxy::textures::convert_dolphin_pack(textures, galaxy::textures::names());
     std::fprintf(stderr, "[mods] %s: Dolphin pack converted: %llu files, %llu textures named, %llu taken, %zu for none of "
@@ -1232,11 +1235,8 @@ std::set<std::string> read_crashed_at_start() {
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        // Only what a mod id can be: a line with anything else is not one.
-        if (line.empty() || line.size() > mod_crash::kModMax) continue;
-        if (std::all_of(line.begin(), line.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_'; })) {
-            ids.insert(line);
-        }
+        // Only what a mod's id can be, as the crash record reads it: a line with anything else is not one.
+        if (mod_crash::names_mod(line)) ids.insert(line);
     }
     return ids;
 }
@@ -1491,11 +1491,17 @@ namespace {
 struct DraftFiles {
     std::string mods_ini;
     const std::set<std::string>* blocked;
+    bool own_list = true;  // false: the files' own list, and nothing is written (scan_mods_beside)
 };
 std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles* draft);
 }  // namespace
 
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) { return scan(requested_game_id, nullptr); }
+
+std::vector<ModInfo> scan_mods_beside() {
+    const DraftFiles files{{}, nullptr, false};
+    return scan({}, &files);
+}
 
 std::vector<ModInfo> scan_mods_as(std::span<const ModInfo> list, const std::set<std::string>& blocked) {
     const DraftFiles draft{mod_settings_text(list), &blocked};
@@ -1503,7 +1509,8 @@ std::vector<ModInfo> scan_mods_as(std::span<const ModInfo> list, const std::set<
 }
 
 namespace {
-std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles* draft) {
+std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles* given) {
+    const DraftFiles* const draft = given != nullptr && given->own_list ? given : nullptr;
     const auto mod_blocked = [draft](const std::string& id) {
         return draft != nullptr ? draft->blocked->contains(id) : galaxy::mods::mod_blocked(id);
     };
@@ -2028,7 +2035,7 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
         mod.changes = std::move(changes);
     }
     settle_mods(mods);
-    if (!renewed.empty() && draft == nullptr) store_renewed(file, renewed);
+    if (!renewed.empty() && given == nullptr) store_renewed(file, renewed);
     return mods;
 }
 }  // namespace
@@ -2818,12 +2825,6 @@ std::string pack_member_key(std::string_view pack_id, std::string_view member_id
     return std::string(pack_id) + "+" + std::string(member_id);
 }
 
-bool key_names_mod(std::string_view key, std::string_view id) noexcept {
-    if (key == id) return true;
-    const std::size_t plus = key.rfind('+');
-    return plus != std::string_view::npos && key.substr(plus + 1u) == id;
-}
-
 void set_mandatory_mods(std::vector<fs::path> folders) {
     s_mandatory_ids.clear();
     for (const fs::path& folder : folders) s_mandatory_ids.push_back(utf8_name(folder));
@@ -2891,9 +2892,9 @@ void grant_libraries_for_users(std::vector<PluginFile>& plugins, const std::set<
     for (bool grew = true; grew;) {
         grew = false;
         for (PluginFile& library : plugins) {
-            if (libraries.count(library.mod_id) == 0u) continue;
+            if (libraries.count(std::string(content_id(library.mod_id))) == 0u) continue;
             for (const PluginFile& user : plugins) {
-                if (&user == &library || std::find(user.needs.begin(), user.needs.end(), library.mod_id) == user.needs.end()) continue;
+                if (&user == &library || std::none_of(user.needs.begin(), user.needs.end(), [&](const std::string& need) { return key_names_mod(library.mod_id, need); })) continue;
                 for (const std::string& permission : user.granted) {
                     if (std::find(library.granted.begin(), library.granted.end(), permission) != library.granted.end()) continue;
                     library.granted.push_back(permission);
@@ -3565,8 +3566,9 @@ std::atomic<bool> g_code_on{false};
 std::atomic<Phase> g_phase{Phase::kStart};
 std::atomic<bool> g_named{false};  // this crash's record names a mod: a later write without one leaves it
 
+// '+' too: a modpack's member runs as "<pack id>+<mod id>" (A-17: without it a record named only the pack, no mod).
 bool id_char(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_';
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '+';
 }
 
 const char* phase_word(Phase phase) {
@@ -3578,6 +3580,10 @@ void put(char* out, std::size_t size, std::size_t* at, const char* word) {
     while (*word != '\0' && *at < size) out[(*at)++] = *word++;
 }
 }  // namespace
+
+bool names_mod(std::string_view id) noexcept {
+    return !id.empty() && id.size() <= kModMax && std::all_of(id.begin(), id.end(), id_char);
+}
 
 std::string format(const Record& record) {
     std::string text = "nebula crash 1\nphase ";
@@ -3611,7 +3617,7 @@ std::optional<Record> parse(std::string_view text) {
     if (count == 4u) {
         const std::string_view mod = lines[3].substr(0, 4);
         const std::string_view id = lines[3].size() > 4u ? lines[3].substr(4) : std::string_view();
-        if (mod != "mod " || id.empty() || id.size() > kModMax || !std::all_of(id.begin(), id.end(), id_char)) return std::nullopt;
+        if (mod != "mod " || !names_mod(id)) return std::nullopt;
         record.mod = std::string(id);
     }
     return record;
@@ -3654,7 +3660,7 @@ void write(const char* mod) noexcept {
     const bool named = mod != nullptr && id_char(*mod);
     if (!named && g_named.load(std::memory_order_acquire)) return;
     if (named) g_named.store(true, std::memory_order_release);
-    char text[160];
+    char text[64 + kModMax];  // the lines before the id are 39 bytes
     std::size_t at = 0;
     put(text, sizeof(text), &at, "nebula crash 1\nphase ");
     put(text, sizeof(text), &at, phase_word(g_phase.load(std::memory_order_relaxed)));

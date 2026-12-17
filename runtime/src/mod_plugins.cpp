@@ -901,7 +901,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
         const std::string name = file.mod_id + " (" + galaxy::path_text(file.path.filename()) + ")";
         std::string missing;
         for (const std::string& need : file.needs) {
-            if (listed(need) && std::find(started.begin(), started.end(), need) == started.end()) {
+            if (listed(need) && !galaxy::mods::keys_name_mod(started, need)) {
                 missing = need;
                 break;
             }
@@ -1209,7 +1209,7 @@ void load_again() {
         forget_not_started(id);
         std::string missing;
         for (const std::string& need : file.needs) {
-            if (std::find(ids.begin(), ids.end(), need) != ids.end() && std::find(started.begin(), started.end(), need) == started.end()) missing = need;
+            if (galaxy::mods::keys_name_mod(ids, need) && !galaxy::mods::keys_name_mod(started, need)) missing = need;
         }
         if (!missing.empty()) {
             not_started(file, name + " not started: it needs " + missing + ", which did not start",

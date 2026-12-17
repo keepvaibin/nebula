@@ -3,7 +3,9 @@
   1. a mod entry "copies": 3 places the mod three times, copy k in the folder <id>-<k> with luma.json's id and name
      <id>-<k>, each in mods.ini in turn (orders 1 to 3), and a mod after the entry takes the next place (4);
   2. each copy is among the mods every run checks as loaded, under its own id;
-  3. copies below 2, and copies with folder, remove or import, are harness errors.
+  3. copies below 2, and copies with folder, remove or import, are harness errors;
+  4. "pack": the mods placed as one modpack's members, each running as <pack>+<id>, in mods.ini so, with the pack's pack.json;
+     a fact of such a mod is a fact key; pack with folder, copies, remove or import is a harness error.
 Exit 0 only when every check holds.
 """
 import json
@@ -74,6 +76,27 @@ def main():
             try:
                 luma_test.read_test(test_folder(root, "bad-" + name, {"mods": [entry]}))
                 check(False, "copies with %s is refused" % name)
+            except luma_test.HarnessError:
+                pass
+
+        # 4: the same mods as a modpack's.
+        packed = root / "packed"
+        (packed / "mods").mkdir(parents=True)
+        t = luma_test.read_test(test_folder(root, "packed-test", {
+            "mods": ["../m", "../n"], "pack": "a-pack", "expect": [{"fact": "mod.a-pack+cp-mod.done", "exists": True}]}))
+        placed, _ = luma_test.place_mods(t, packed, None, {})
+        check([mod_id for mod_id, _ in placed] == ["a-pack+cp-mod", "a-pack+cp-next"], "a pack's members by their ids: %r" % (placed,))
+        manifest_of_pack = json.loads((packed / "mods" / "packs" / "a-pack" / "pack.json").read_text(encoding="utf-8"))
+        check([m["id"] for m in manifest_of_pack["mods"]] == ["cp-mod", "cp-next"], "pack.json names them in order")
+        check(all((packed / "mods" / "packs" / "a-pack" / "members" / m / "luma.json").is_file() for m in ("cp-mod", "cp-next"))
+              and not (packed / "mods" / "cp-mod").exists(), "in the pack's folder and nowhere else")
+        sections = [line for line in (packed / "mods.ini").read_text(encoding="utf-8").splitlines() if line.startswith("[")]
+        check(sections == ["[a-pack+cp-mod]", "[a-pack+cp-next]"], "each with its own settings: %r" % sections)
+        for name, test in (("folder", {"mods": [{"path": "../m", "folder": "x"}]}), ("copies", {"mods": [{"path": "../m", "copies": 2}]}),
+                           ("none", {}), ("id", {"mods": ["../m"], "pack": "A Pack"})):
+            try:
+                luma_test.read_test(test_folder(root, "bad-pack-" + name, dict({"pack": "a-pack"}, **test)))
+                check(False, "a pack with %s is refused" % name)
             except luma_test.HarnessError:
                 pass
 

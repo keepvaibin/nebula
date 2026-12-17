@@ -752,15 +752,16 @@ bool read_stream(const std::uint8_t* bytes, std::uint64_t length, Sound& sound) 
     return true;
 }
 
-// "<path>" (the mod's own) or "<id>:<path>" as the store's Luma/<id>/<path>.nsfx (luma.md 5, sound.md 1).
+// "<path>" (the mod's own) or "<id>:<path>" as the store's Luma/<id>/<path>.nsfx (luma.md 5, sound.md 1). Each id by its
+// content id: a modpack's member reads its own files as it does alone (A-28).
 bool store_path(const char* id, std::string_view given, std::string& path) {
     const std::size_t colon = given.find(':');
     path = "Luma/";
     if (colon != std::string_view::npos && colon != 0u && given.substr(0, colon).find('/') == std::string_view::npos) {
-        path.append(given.substr(0, colon)).append("/");
+        path.append(mods::content_id(given.substr(0, colon))).append("/");
         given = given.substr(colon + 1u);
     } else {
-        path.append(id).append("/");
+        path.append(mods::content_id(id)).append("/");
     }
     if (given.empty()) {
         return false;
@@ -1803,7 +1804,7 @@ void make_replacements() {
         if (!mod.package || !mod.enabled) {
             continue;
         }
-        const std::optional<assets::Entry> folder = store->find("Luma/" + mod.id);
+        const std::optional<assets::Entry> folder = store->find("Luma/" + std::string(mods::content_id(mod.id)));
         if (folder && folder->folder) {
             index_replacements(*store, folder->index, folder->children, mod, 0u);
         }

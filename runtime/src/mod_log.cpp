@@ -322,6 +322,10 @@ std::string row_words(const char* row, std::string_view mod, const std::vector<s
     entry.size = sizeof(entry);
     entry.mod = mod_id.c_str();
     for (const auto& [name, value] : values) {
+        if (name == "mod") {
+            entry.mod = value.c_str();  // the name the player knows it by: {mod} is the entry's mod, whatever its values say
+            continue;
+        }
         if (entry.count == LUMA_MODLOG_ARGS) break;
         entry.names[entry.count] = name.c_str();
         entry.values[entry.count++] = value.c_str();

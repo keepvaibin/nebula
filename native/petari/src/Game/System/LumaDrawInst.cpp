@@ -440,7 +440,7 @@ namespace luma {
                 void instFact(Inst& rInst) {
                     char key[48];
                     nebula_snprintf(key, sizeof(key), "draw.inst.%llu", static_cast< unsigned long long >(rInst.handle));
-                    char mod[80];
+                    char mod[160];
                     luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rInst.mod));
                     u32 hidden = 0;
                     for (u32 mesh = 0; rInst.hidden != nullptr && mesh < rInst.meshCount; mesh++) {
@@ -570,7 +570,7 @@ namespace luma {
                     if (luma::modlog::facts()) {
                         char key[48];
                         nebula_snprintf(key, sizeof(key), "draw.inst.of.%llu", static_cast< unsigned long long >(rInst.handle));
-                        char mod[80];
+                        char mod[160];
                         luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(pMod));
                         char json[160];
                         nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"meshes\":%u}", mod, rInst.meshCount);

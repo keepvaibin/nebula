@@ -418,7 +418,7 @@ namespace luma {
                             rTraced.facts++;
                             char key[56];
                             nebula_snprintf(key, sizeof(key), "draw.native.traced.%llu", static_cast< unsigned long long >(rTraced.handle));
-                            char mod[80];
+                            char mod[160];
                             luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rTraced.mod));
                             char json[140];
                             nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"triangles\":%u}", mod, rTraced.indices / 3u);
@@ -503,7 +503,7 @@ namespace luma {
                         rFn.facts++;
                         char key[40];
                         nebula_snprintf(key, sizeof(key), "draw.native.%u", point);
-                        char mod[80];
+                        char mod[160];
                         luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(rFn.mod));
                         char json[120];
                         nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"point\":%u}", mod, point);

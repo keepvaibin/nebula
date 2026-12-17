@@ -1,0 +1,40 @@
+{
+  "harness": 1,
+  "name": "6714-pack-crash",
+  "about": "6701-start-crash, its mods as the members of the modpack some-pack: what they do alone they do in a pack. crash-start's start overflows its stack: the game crashes naming it; the crash record names it",
+  "proves": [
+    "mods.after_crash.named"
+  ],
+  "ends": "crash",
+  "mods": [
+    {
+      "path": "../mods/crash-start",
+      "loads": false
+    },
+    {
+      "path": "../../consent/mods/jc-none",
+      "code": "ask",
+      "loads": false
+    }
+  ],
+  "pack": "some-pack",
+  "steps": [
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.some-pack+crash-start.entered",
+      "exists": true
+    },
+    {
+      "fact": "mod.some-pack+crash-start.survived",
+      "absent": true
+    },
+    {
+      "log": "crash: guard: the code of the mod some-pack\\+crash-start failed "
+    }
+  ]
+}

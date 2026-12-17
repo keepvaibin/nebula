@@ -2,6 +2,7 @@
   "harness": 1,
   "tests": [
     "2901-kit-data",
-    "2902-kit-data-no-schema"
+    "2902-kit-data-no-schema",
+    "2903-kit-data-in-a-pack"
   ]
 }

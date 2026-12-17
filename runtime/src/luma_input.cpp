@@ -81,7 +81,7 @@ const LumaServiceKernel* mod_kernel() noexcept {
 }
 void (*g_log)(const char*) = nullptr;  // set by providers() before the first mod
 bool g_declared = false;              // game thread: the session's actions are declared (at the mods' start)
-// Game thread, from declare: (mod, a mod it needs) for each started mod, so a library reads the actions of the mods that
+// Game thread, from declare: (mod, the id of a mod it needs, as its luma.json says it) for each started mod, so a library reads the actions of the mods that
 // need it (a kit's move started by its user's action).
 std::vector<std::pair<std::string, std::string>> g_needs;
 
@@ -718,7 +718,7 @@ std::int32_t index_of(const LumaMod* mod, LumaInputAction handle) {
         return index;
     }
     for (const std::pair<std::string, std::string>& need : g_needs) {
-        if (need.first == owner && need.second == id) {
+        if (need.first == owner && galaxy::mods::key_names_mod(id, need.second)) {
             return index;
         }
     }
@@ -783,7 +783,7 @@ std::int32_t input_user_action(const LumaMod* mod, std::uint64_t of, const char*
     if (other_id != nullptr && k->mod_live(other) != 0) {
         allowed = other == mod;
         for (const std::pair<std::string, std::string>& need : g_needs) {
-            if (!allowed && need.first == other_id && need.second == own_id) {
+            if (!allowed && need.first == other_id && galaxy::mods::key_names_mod(own_id, need.second)) {
                 allowed = true;
             }
         }

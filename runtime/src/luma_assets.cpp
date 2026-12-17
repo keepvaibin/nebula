@@ -6,6 +6,7 @@
 // as the disc has it cooked by the game's cooker on a thread of its own, then provided.
 #include "galaxy/luma_assets_service.h"
 #include "galaxy/luma_mod_memory.h"
+#include "galaxy/mod_identity.h"
 
 #include "galaxy/asset_store.h"
 
@@ -140,7 +141,7 @@ std::int32_t begin(const LumaMod* mod, const char* where, const char* text, std:
         if (colon != std::string_view::npos && colon != 0u &&
             given.substr(0, colon).find('/') == std::string_view::npos) {
             path = "Luma/";
-            path.append(given.substr(0, colon)).append("/").append(given.substr(colon + 1u));
+            path.append(galaxy::mods::content_id(given.substr(0, colon))).append("/").append(given.substr(colon + 1u));
         } else {
             path = assets::store_path(given);
         }

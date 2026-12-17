@@ -19,6 +19,7 @@
 #include <luma_modlog.h>
 #include <nebula_format.h>
 #include <nebula_game_api.h>
+#include <nebula_mod_id.h>
 #include <nebula_module.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -161,7 +162,7 @@ namespace luma {
 
 struct LumaMod {
     const LumaModInfo* info;
-    char name[64];   // the mod's id
+    char name[NEBULA_MOD_ID_BYTES];  // the mod's session id (nebula_mod_id.h), never cut
     char file[128];  // its library's file name
     s32 order;
     // Its memory (core->alloc), counted for the Mods screen and freed after its grace. `lock` guards the set.
@@ -241,7 +242,7 @@ namespace luma {
 
         // Take-out requests (reload.md 2): any thread queues a mod's id under sTakeLock; the game thread takes them all
         // at a frame's start. No request, no cost: sTakeCount is 0 and the frame's check is one load. The queue grows.
-        const u32 cIdBytes = 64;  // LumaMod::name's size: an id is at most 63 bytes
+        const u32 cIdBytes = NEBULA_MOD_ID_BYTES;  // LumaMod::name's size
         typedef char TakeId[cIdBytes];
         TakeId* sTakeQueue = nullptr;  // under sTakeLock
         u32 sTakeRoom = 0;
@@ -1415,16 +1416,8 @@ namespace luma {
         // Whether a mod loaded as `pName` is the mod `pId` (`length` bytes) names: its own id, or a modpack's member,
         // loaded as "<pack>+<member>", by its member id (MODQA-037: a pack that carries LumaKit gives LumaKit).
         bool namesMod(const char* pId, u32 length, const char* pName, bool member) {
-            if (!member) {
-                return sameUpTo(pId, length, pName);
-            }
-            const char* pPlus = nullptr;
-            for (const char* p = pName; *p != 0; p++) {
-                if (*p == '+') {
-                    pPlus = p;
-                }
-            }
-            return pPlus != nullptr && sameUpTo(pId, length, pPlus + 1);
+            const char* const pContent = nebula_mod_content_id(pName);
+            return member ? pContent != pName && sameUpTo(pId, length, pContent) : sameUpTo(pId, length, pName);
         }
 
         // A loaded mod by id, started or begun and waiting for its start; null when none is. A mod of that very name
@@ -2359,7 +2352,7 @@ namespace luma {
             length++;
         }
         if (length == 0 || length >= cIdBytes) {
-            nebula_log("LumaCore: a take-out request for %s, which is no mod's id; nothing was queued\n", pId == nullptr ? "no mod" : "an id over 63 bytes");
+            nebula_log("LumaCore: a take-out request for %s, which is no mod's id; nothing was queued\n", pId == nullptr ? "no mod" : "an id over 129 bytes");
             return false;
         }
         lockTakes();
