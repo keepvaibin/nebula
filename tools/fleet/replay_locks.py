@@ -112,7 +112,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("history")
     p.add_argument("--resource", default="gpu")
-    p.add_argument("--startup", type=float, default=35.0)
+    p.add_argument("--startup", type=float, default=5.0)
     p.add_argument("--json", default="")
     args = p.parse_args()
     jobs = read(args.history, args.resource)

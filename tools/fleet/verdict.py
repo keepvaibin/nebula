@@ -16,6 +16,9 @@ and in the mode the case names, with its evidence beside it. Everything else is 
 that sets a failure aside, and no count that is compared with itself. An attempt that never started the game (`env`, `not-run`) is listed
 and set aside: a later one may answer, and nothing it saw is lost.
 
+A runner is one of luma_test, mod_tests, ctest (the case's `tests` names every test its ctest.xml must hold) and command. A case of a game
+names its programs, its files and its adapter. What is judged must be listed in `artifacts`, so that its hash and its age are looked at.
+
 A case's `expect` says what its evidence must show (every part may be left out):
     facts      {name: value}: what `observed` must hold beside the case's mode, renderer and target
     pictures   {"names": [..], "size": [w, h], "border": true when a picture may end in one flat colour}
@@ -38,9 +41,12 @@ import zlib
 
 MANIFEST, RESULT, REQUIRE, VERDICT = "nebula-manifest/1", "nebula-result/1", "nebula-require/1", "nebula-verdict/1"
 NEVER_STARTED = ("env", "not-run")
+HARNESS = ("luma_test", "mod_tests")
+RUNNERS = (*HARNESS, "ctest", "command")        # `command`: a program whose exit code and files are all there is
 HEX40, HEX64 = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
+SPANS = ("request", "grant", "launch", "frame_zero", "first_fact", "end", "released", "verdict")
 FRAMES = ("present", "step", "t_ms", "picture", "camera", "generated")
-EDGE = 8        # rows or columns of one flat colour at an edge that make a picture a clipped one
+EDGE = 2        # rows or columns of one flat colour at an edge that make a picture a clipped one
 
 
 class Bad(Exception):
@@ -82,6 +88,15 @@ def cell_of(case):
     return {"target": case.get("target"), "renderer": case.get("renderer"), **case.get("mode", {}), **case.get("expect", {}).get("facts", {})}
 
 
+def judged_files(case):
+    """The files this tool reads for a case."""
+    expect = case.get("expect", {})
+    out = set(expect.get("pictures", {}).get("names") or ())
+    out |= {"frames.tsv"} if "frames" in expect else set()
+    out |= {"result.json", "run.log", "test.json"} if case.get("runner") in HARNESS else set()
+    return out | ({"ctest.xml"} if case.get("runner") == "ctest" else set())
+
+
 def manifest_faults(m, require):
     """What is wrong with the cases before any run."""
     out = []
@@ -105,6 +120,18 @@ def manifest_faults(m, require):
                 out.append("%s: no %s" % (c.get("id"), field))
         if c.get("target") != "host" and not c.get("renderer"):
             out.append("%s: no renderer" % c.get("id"))
+        if c.get("runner") not in RUNNERS:
+            out.append("%s: this tool reads no runner %s" % (c.get("id"), c.get("runner")))
+        unlisted = sorted(judged_files(c) - set(c.get("artifacts") or []))
+        if unlisted or not c.get("artifacts"):
+            out.append("%s: artifacts does not list %s" % (c.get("id"), ", ".join(unlisted) or "anything"))
+        if c.get("runner") == "ctest" and not c.get("tests"):
+            out.append("%s: it names no test" % c.get("id"))
+        if c.get("runner") in HARNESS:
+            if not c.get("builds"):
+                out.append("%s: it names no program" % c.get("id"))
+            if not c.get("expect", {}).get("facts", {}).get("adapter"):
+                out.append("%s: it names no adapter" % c.get("id"))
         if not isinstance(c.get("runs", 1), int) or c.get("runs", 1) < 1:
             out.append("%s: runs is not a count" % c.get("id"))
         out += ["%s: needs %s, which is no case" % (c.get("id"), n) for n in c.get("needs", []) if n not in ids]
@@ -113,6 +140,8 @@ def manifest_faults(m, require):
                 out.append("%s: %s is not named by its whole SHA-256" % (c.get("id"), name))
     needed = {c.get("id") for c in cases if c.get("required") is True}
     out += ["%s: the release asks for it and it is not a required case" % i for i in require.get("ids", []) if i not in needed]
+    if any(not cell for cell in require.get("cells", [])):
+        out.append("a cell of the release's list asks for nothing")
     for cell in require.get("cells", []):
         if not any(all(cell_of(c).get(k) == v for k, v in cell.items()) for c in cases if c.get("required") is True):
             out.append("no required case of the kind %s" % json.dumps(cell, sort_keys=True))
@@ -318,13 +347,16 @@ def frame_faults(folder, want, mode):
 
 # What the game's own log says -------------------------------------------------------------------------------------------------------
 
-LOG_FACTS = (       # (name in `observed`, line, how to read it)
+LOG_FACTS = (       # (name in `observed`, line, how to read it). What the log does not state was not observed, whatever the result says.
     ("adapter", re.compile(r'^\[gpu\] adapter="([^"]*)"', re.M), str),
     ("internal", re.compile(r"^\[Renderer\] internal resolution \S+ -> (\d+x\d+)", re.M), lambda s: [int(n) for n in s.split("x")]),
     ("aa", re.compile(r"^\[post-process\] aa=(\d+)", re.M), int),
     ("upscaler", re.compile(r"^\[post-process\] .*\bupscaler=(\d+)", re.M), int),
     ("quality", re.compile(r"^\[rt\] parts: preset (\S+)", re.M), str),
+    ("software", re.compile(r"^\[gpu\] adapter=.* software=(\d)", re.M), int),
+    ("renderer", re.compile(r"^\[(?:gpu|rt)\] (?:adapter=.* api=|caps )(d3d12|d3d11|vulkan|metal)\b", re.M), str),
 )
+MUST_STATE = ("adapter", "internal", "aa", "upscaler", "quality")
 LOST = re.compile(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|device was removed", re.I)
 
 
@@ -341,9 +373,23 @@ def log_facts(text):
     return out
 
 
+def test_says(folder):
+    """What the test itself asks of its end, from the test.json the runner leaves beside the result: (a crash, a lost device, an end that may
+    come before the first picture)."""
+    try:
+        t = load(folder / "test.json")
+    except Bad:
+        return False, False, False
+    steps = [s for s in t.get("steps") or [] if isinstance(s, dict)]
+    ends = [s for s in steps if s.get("end")]
+    return (t.get("ends") in ("crash", "crash-at-stop"), any(s.get("lose_device") for s in steps),
+            bool(ends) and all(not s.get("at") for s in ends))
+
+
 def harness_faults(folder, case=None):
     """tools/lumacore/luma_test.py's result.json, read part by part: its own verdict word is the least of it."""
     r = load(folder / "result.json")
+    crashes, loses, early = test_says(folder)
     out = []
     if r.get("verdict") != "pass" or r.get("kind") != "pass":
         out.append("the harness says %s (%s): %s" % (r.get("verdict"), r.get("kind"), str(r.get("reason"))[:200]))
@@ -351,11 +397,11 @@ def harness_faults(folder, case=None):
     if not checks:
         out.append("the harness made no check")
     out += ["check failed: %s" % c.get("check") for c in checks if c.get("result") != "pass"]
-    if r.get("exit") != 0:
+    if type(r.get("exit")) is not int or (r["exit"] != 0) != crashes:
         out.append("the game ended with %s" % r.get("exit"))
     if r.get("retried"):
         out.append("it was played again after a failure")
-    if not r.get("frames"):
+    if not r.get("frames") and not early:
         out.append("the game drew no frame")
     if not r.get("binaries"):
         out.append("the harness names no program")
@@ -363,10 +409,13 @@ def harness_faults(folder, case=None):
         log = (folder / "run.log").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return out + ["run.log is not there"]
-    if LOST.search(log):
+    if LOST.search(log) and not loses:
         out.append("the graphics device was lost")
     if case is None:
         return out
+    for name, value in (r.get("binaries") or {}).items():
+        if case.get("builds", {}).get(name, value) != value:
+            out.append("the harness ran another %s than the candidate's" % name)
     if r.get("test") != case["selector"].split("/")[-1]:
         out.append("it is the test %s" % r.get("test"))
     if r.get("renderer") != case["renderer"]:
@@ -436,13 +485,18 @@ def attempt_faults(folder, r, case, frozen, seal):
         out.append("state %s, raw status %s" % (r.get("state"), r.get("raw_status")))
     if type(r.get("exit")) is not int or r["exit"] != 0:
         out.append("exit %s" % r.get("exit"))
-    out += ["%s is set" % word for word in ("quarantine", "flaky", "retried", "known", "partial") if r.get(word)]
+    out += ["%s is set" % word for word in ("quarantine", "flaky", "retried", "known", "partial", "local_only", "outlived") if r.get(word)]
     if r.get("target") != case["target"]:
         out.append("it ran on %s, not %s" % (r.get("target"), case["target"]))
     expect = case.get("expect", {})
     observed = dict(r.get("observed") or {})
-    if (folder / "run.log").is_file():      # what the log says stands above what the result says of it
-        observed.update(log_facts((folder / "run.log").read_text(encoding="utf-8", errors="replace")))
+    if "run.log" in case.get("artifacts", []) and (folder / "run.log").is_file():
+        log = (folder / "run.log").read_text(encoding="utf-8", errors="replace")
+        observed = {**{k: v for k, v in observed.items() if k not in MUST_STATE}, **log_facts(log)}
+        if observed.get("software") and not expect.get("facts", {}).get("software"):
+            out.append("a program drew the pictures, not a graphics card")
+        if case["runner"] not in HARNESS and LOST.search(log):
+            out.append("the graphics device was lost")
     want = {**case.get("mode", {}), **expect.get("facts", {})}
     if case["target"] != "host":
         want["renderer"] = case["renderer"]
@@ -457,6 +511,10 @@ def attempt_faults(folder, r, case, frozen, seal):
     spans = list((r.get("spans") or {}).values())
     if not all(type(s) in (int, float) and s >= 0 for s in spans):
         out.append("a time in spans is none")
+    else:
+        marks = [r["spans"][n] for n in SPANS if n in r.get("spans", {})]
+        if marks != sorted(marks):
+            out.append("the times in spans run backwards")
     files = r.get("artifacts") or {}
     for name in case.get("artifacts", []):
         path = folder / name
@@ -468,8 +526,10 @@ def attempt_faults(folder, r, case, frozen, seal):
             out.append("%s is not the file the result was made with" % name)
         elif path.stat().st_mtime < frozen["frozen_at"]:
             out.append("%s is older than the list of cases" % name)
-    if case["runner"] in ("luma_test", "mod_tests"):
+    if case["runner"] in HARNESS:
         out += harness_faults(folder, case)
+    if case["runner"] == "ctest":
+        out += ["%s: %s" % t for t in sorted(ctest_faults(folder / "ctest.xml", case["tests"]).items())]
     if "pictures" in expect:
         out += picture_faults(folder, expect["pictures"])
     if "frames" in expect:

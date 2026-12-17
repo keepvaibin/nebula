@@ -22,7 +22,7 @@ import verdict  # noqa: E402
 
 COMMIT, EXE, PAK = "ab" * 20, "cd" * 32, "ef" * 32
 SIZE = (64, 36)
-LOG = ('[gpu] adapter="NVIDIA GeForce RTX 5090" vram-mb=32187\n[post-process] aa=2 smaa-quality=2 upscaler=0 sharpness=0\n'
+LOG = ('[gpu] adapter="NVIDIA GeForce RTX 5090" vram-mb=32187 software=0 vendor=0x10de\n[post-process] aa=2 smaa-quality=2 upscaler=0 sharpness=0\n'
        "[Renderer] internal resolution 1280x720 -> 64x36\n[rt] parts: preset ultra sun ultra\n")
 
 
@@ -54,7 +54,7 @@ def table(rows):
 def game(renderer):
     return {"id": "shore/" + renderer, "target": "pc", "renderer": renderer, "runner": "luma_test", "selector": "rt/shore", "required": True,
             "mode": {"quality": "ultra", "aa": 2, "frame_generation": "off"}, "builds": {"Nebula.exe": EXE, "game.pak": PAK}, "needs": ["unit"],
-            "artifacts": ["run.log", "result.json", "shore.png", "frames.tsv"],
+            "artifacts": ["run.log", "result.json", "test.json", "shore.png", "frames.tsv"],
             "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090", "internal": [64, 36], "pack": "r12"},
                        "pictures": {"names": ["shore.png"], "size": list(SIZE)},
                        "frames": {"count": 241, "max_gap_ms": 8, "rate": 239, "camera_moves": True}}}
@@ -64,7 +64,8 @@ class Release:
     def __init__(self, root):
         self.root = pathlib.Path(root)
         self.manifest = {"schema": verdict.MANIFEST, "candidate": {"commit": COMMIT, "dirty": False},
-                         "cases": [{"id": "unit", "target": "host", "runner": "ctest", "selector": "unit", "required": True, "artifacts": ["ctest.xml"]},
+                         "cases": [{"id": "unit", "target": "host", "runner": "ctest", "selector": "unit", "required": True, "tests": ["a", "b"],
+                          "artifacts": ["ctest.xml"]},
                                    game("d3d12"), game("vulkan")]}
         self.require = {"schema": verdict.REQUIRE, "ids": ["unit", "shore/d3d12"],
                         "cells": [{"renderer": "vulkan", "pack": "r12"}, {"renderer": "d3d12", "quality": "ultra"}]}
@@ -86,10 +87,11 @@ class Release:
             folder.mkdir(parents=True)
             observed = {}
             if case["target"] == "host":
-                (folder / "ctest.xml").write_text('<testsuite><testcase name="a" status="run"/></testsuite>')
+                (folder / "ctest.xml").write_text('<testsuite><testcase name="a" status="run"/><testcase name="b" status="run"/></testsuite>')
             else:
                 (folder / "run.log").write_text(LOG)
                 (folder / "shore.png").write_bytes(png(*SIZE, scene))
+                (folder / "test.json").write_text(json.dumps({"name": "shore", "steps": [{"at": 241, "end": True}]}))
                 (folder / "frames.tsv").write_text(table(frames()))
                 (folder / "result.json").write_text(json.dumps({
                     "test": "shore", "renderer": case["renderer"], "verdict": "pass", "kind": "pass", "reason": "", "exit": 0, "frames": 241,
@@ -161,6 +163,16 @@ BEFORE = {
     "a case with no renderer": (lambda r: r.manifest["cases"][1].pop("renderer"), "shore/d3d12: no renderer"),
     "a case asked no times": (lambda r: r.manifest["cases"][1].update(runs=0), "runs is not a count"),
     "a case asked some times": (lambda r: r.manifest["cases"][1].update(runs="1"), "runs is not a count"),
+    "a runner nobody reads": (lambda r: r.manifest["cases"][1].update(runner="gate"), "reads no runner gate"),
+    "evidence not listed": (lambda r: r.manifest["cases"][1]["artifacts"].remove("shore.png"), "does not list shore.png"),
+    "frames not listed": (lambda r: r.manifest["cases"][1]["artifacts"].remove("frames.tsv"), "does not list frames.tsv"),
+    "the harness's result not listed": (lambda r: r.manifest["cases"][1]["artifacts"].remove("result.json"), "does not list result.json"),
+    "unit tests with no report": (lambda r: r.manifest["cases"][0].update(artifacts=["x"]), "does not list ctest.xml"),
+    "no evidence": (lambda r: r.manifest["cases"].append({"id": "x", "target": "host", "runner": "command", "required": True}), "does not list anything"),
+    "unit tests with no names": (lambda r: r.manifest["cases"][0].pop("tests"), "it names no test"),
+    "a game with no program": (lambda r: r.manifest["cases"][1].pop("builds"), "it names no program"),
+    "a game with no adapter": (lambda r: r.manifest["cases"][1]["expect"]["facts"].pop("adapter"), "it names no adapter"),
+    "a cell that asks for nothing": (lambda r: r.require["cells"].append({}), "asks for nothing"),
     "a need that is no case": (lambda r: r.manifest["cases"][1].update(needs=["gone"]), "which is no case"),
 }
 # After a whole green play.
@@ -222,6 +234,16 @@ AFTER = {
     "a picture with rows missing": (lambda r: r.put(D3D, "shore.png", png(*SIZE, scene, rows=30)), "bytes of pixels for a size"),
     "a picture not packed": (lambda r: r.put(D3D, "shore.png", png(*SIZE, scene, pack=lambda b: b)), "damaged pixels"),
     "rows of pictures of other columns": (lambda r: r.put(D3D, "frames.tsv", table(frames()).replace("t_ms", "time")), "other columns"),
+    "a unit test that failed": (lambda r: r.put("unit", "ctest.xml", '<t><testcase name="a" status="run"/><testcase name="b" status="fail"/></t>'), "b: fail"),
+    "a unit test that is gone": (lambda r: r.put("unit", "ctest.xml", '<t><testcase name="a" status="run"/></t>'), "b: it is not in the report"),
+    "a claim the log does not state": (lambda r: (r.put(D3D, "run.log", LOG.replace("[rt] parts", "[rt] d3d12: not started")),
+                                                  r.change(D3D, observed={"quality": "ultra"})), "quality was not observed"),
+    "a program for a card": (lambda r: r.put(D3D, "run.log", LOG.replace("software=0", "software=1")), "not a graphics card"),
+    "the log of another renderer": (lambda r: r.put(D3D, "run.log", LOG + "[rt] caps vulkan: ray-queries=1\n"), 'renderer is "vulkan"'),
+    "the harness ran another program": (lambda r: r.harness(D3D, binaries={"Nebula.exe": "00" * 32}), "another Nebula.exe than the candidate's"),
+    "a build for this PC only": (lambda r: r.change(D3D, local_only=True), "local_only is set"),
+    "work that was left behind": (lambda r: r.change(D3D, outlived=["x.exe 4"]), "outlived is set"),
+    "times that run backwards": (lambda r: r.change(D3D, spans={"end": 0.5}), "run backwards"),
     "a lost device": (lambda r: r.put(D3D, "run.log", LOG + "[d3d12] DEVICE REMOVED 0x887a0006\n"), "device was lost"),
     "no test controller": (lambda r: r.harness(D3D, checks=[]), "made no check"),
     "a failed check in a pass": (lambda r: r.harness(D3D, checks=[{"check": "c", "result": "fail"}]), "check failed: c"),
@@ -274,6 +296,19 @@ class Judged(unittest.TestCase):
         path.write_text(json.dumps(r))
         code, why, said = self.release.judge()
         self.assertEqual((code, why, said["rows"][1]["set_aside"]), (0, "", [["away", "env"]]))
+
+    def test_what_a_test_asks_of_its_own_end(self):
+        """A crash, a lost card and an end before the first picture are right only where the test itself asks for them."""
+        self.played()
+        steps = [{"at": 241, "end": True}]
+        for test, harness, log, green in (
+                ({"ends": "crash", "steps": steps}, {"exit": 4}, LOG, True), ({"ends": "crash", "steps": steps}, {"exit": 0}, LOG, False),
+                ({"steps": steps}, {"exit": 4}, LOG, False), ({"steps": [{"at": 9, "lose_device": True}, *steps]}, {}, LOG + "DEVICE REMOVED\n", True),
+                ({"steps": [{"after": {"fact": "x"}, "end": True}]}, {"frames": 0}, LOG, True), ({"steps": steps}, {"frames": 0}, LOG, False)):
+            self.release.put(D3D, "test.json", json.dumps(test))
+            self.release.put(D3D, "run.log", log)
+            self.release.harness(D3D, **{"exit": 0, "frames": 241, **harness})
+            self.assertEqual(self.release.judge()[0], 0 if green else 1, (test, harness))
 
     def test_an_earlier_verdict_never_stands_for_this_one(self):
         self.played()

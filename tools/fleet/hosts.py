@@ -57,7 +57,9 @@ def command(host, token, what):
     """The ssh command that runs the shell text `what` there under the run's token."""
     spec = HOSTS[host]
     if spec["shell"] == "powershell":
-        script = "$env:NEBULA_FLEET_TOKEN='%s'\n%s\nexit $LASTEXITCODE" % (token, what)
+        # PowerShell ends with 0 after a program that is not there or a command that failed: each of these is an end with 1 here.
+        script = ("$env:NEBULA_FLEET_TOKEN='%s'\n$ErrorActionPreference='Stop'\ntry {\n%s\n} catch "
+                  "{ [Console]::Error.WriteLine($_); exit 1 }\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }\nexit 0" % (token, what))
         inner = base64.b64encode(("$ProgressPreference='SilentlyContinue'\n" + script).encode("utf-16-le")).decode("ascii")
         return ssh(host, "cmd /d /c \"set NEBULA_FLEET_TOKEN=%s&& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass "
                          "-OutputFormat Text -EncodedCommand %s\"" % (token, inner))

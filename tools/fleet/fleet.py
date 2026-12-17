@@ -9,7 +9,8 @@
 
 The lock is asked for as late as possible: build, copy and stage first, judge after. A run ends with the command's own code, or 75 (the
 machine was not free within --wait), 124 (--limit), 125 (--stall: no output and no change of --progress for that long), 126 (it could not
-be started or recorded), 70 (a lock could not be freed), 71 (a job on another machine could not be shown to have ended: its lock stands).
+be started or recorded), 70 (a lock could not be freed), 71 (a job on another machine could not be shown to have ended: its lock stands),
+72 (the command ended with 0 and left programs running, which were ended).
 
 A batch gives the machine up after every case, so a short job never waits for a whole batch: its first case asks as `long`, the later ones as
 `normal` (tools/fleet/replay_locks.py shows why). CASES.json: a list of {"id", "command": [...], "estimate_s", "limit_s", "stall_s",
@@ -40,7 +41,7 @@ import hosts  # noqa: E402
 import leases  # noqa: E402
 import winproc  # noqa: E402
 
-BUSY, LIMIT, STALL, NO_START, NOT_FREED, LOST, STOPPED = 75, 124, 125, 126, 70, 71, 130
+BUSY, LIMIT, STALL, NO_START, NOT_FREED, LOST, LEFT, STOPPED = 75, 124, 125, 126, 70, 71, 72, 130
 SETTLE = 15.0       # what the run started may take this long to end after it
 # Tools that take the same lock themselves: a lease around one waits for itself until its limit.
 OWN_LOCK = {"gpu": ("gate.py", "run_overhaul_gpu_verify.py", "orchestrator.py", "--gate-lock"),
@@ -183,6 +184,7 @@ def play(args, asked, record, folder, command, env, echo, stopped):
         if ended and outcome == "ended":
             record.facts["outlived"] = ["%s %d" % (n, p) for p, n in ended]
             say("fleet: ended what the run left behind: %s" % ", ".join(record.facts["outlived"]))
+            code = code or LEFT
         job.close()
     stands = False
     if args.on and (outcome != "ended" or own == 255):
@@ -269,12 +271,17 @@ def run(args, places, echo=sys.stdout, judge=leases.why_not_gone):
     return code
 
 
-def identity(case):
-    """What a case is: its command and the content of its inputs. "" when it names no input or one cannot be read: never kept."""
-    if not case.get("inputs"):
+def identity(case, args):
+    """What a case is: its command, the machine and the folder it runs in, the settings it can read and the content of its inputs. "" (never
+    kept) when it names no input, one cannot be read, or its command names a file that is not among them."""
+    folder = pathlib.Path(args.cwd or ".")
+    inputs = {str((folder / name).resolve()) for name in case.get("inputs", [])}
+    named = {str((folder / a).resolve()) for a in case["command"][1:] if a and len(a) < 300 and (folder / a).is_file()}
+    if not inputs or named - inputs:
         return ""
-    h = hashlib.sha256(json.dumps(case["command"]).encode())
-    for name in sorted(case["inputs"]):
+    settings = {k: v for k, v in os.environ.items() if k.upper().startswith(("NEBULA_", "GALAXY_", "LUMA_"))}
+    h = hashlib.sha256(json.dumps([case["command"], sorted(args.resources), args.on, str(folder.resolve()), sorted(settings.items())]).encode())
+    for name in sorted(inputs):
         try:
             with open(name, "rb") as f:
                 h.update(("\0%s\0" % name).encode() + hashlib.file_digest(f, "sha256").digest())
@@ -296,7 +303,7 @@ def batch(args, places, echo=sys.stdout):
                 kept[row["id"]] = row
     out, first = [], True
     for case in cases:
-        who = identity(case)
+        who = identity(case, args)
         if who and kept.get(case["id"], {}).get("identity") == who:
             out.append(dict(kept[case["id"]], kept=True))
         else:
@@ -307,7 +314,7 @@ def batch(args, places, echo=sys.stdout):
             code = run(one, places, echo)
             first = False
             # What a case read while it ran must still be what was named when it began.
-            out.append({"id": case["id"], "exit": code, "identity": who if who == identity(case) else "", "attempt": one.folder, "kept": False})
+            out.append({"id": case["id"], "exit": code, "identity": who if who == identity(case, args) else "", "attempt": one.folder, "kept": False})
             if code == STOPPED:
                 break
         aside = results.with_suffix(".part")

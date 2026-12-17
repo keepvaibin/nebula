@@ -380,7 +380,7 @@ class Crashes(Base):
         out = io.StringIO()
         code = fleet.run(self.args(*PY, "-c", "import subprocess,sys\np=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])\nprint(p.pid)"),
                          self.places, out)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, fleet.LEFT)
         if os.name == "nt":
             self.assertFalse(winproc.alive(int(out.getvalue())))
             self.assertTrue(self.records()[0]["outlived"])
@@ -435,6 +435,18 @@ class Crashes(Base):
             self.assertEqual(sorted(s, key=s.get), sorted(s, key=["asked", "granted", "started", "first_output", "ended", "down", "freed"].index))
 
 
+class PowerShell(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "PowerShell 5.1 is here")
+    def test_what_did_not_run_there_is_no_success(self):
+        import base64
+        for text, want in (("cmd.exe /c exit 0", 0), ("cmd.exe /c exit 7", 7), ("Write-Output fine", 0), ("no-such-program", 1), ("Set-Location Q:/none", 1),
+                           ("Copy-Item Q:/none C:/none", 1), ("Set-Location Q:/none; cmd.exe /c exit 0", 1), ("exit 3", 3), ("throw 'x'", 1)):
+            script = hosts.command("icarus", "t", text)[-1].split("-EncodedCommand ")[1].rstrip('"')
+            self.assertIn("NEBULA_FLEET_TOKEN='t'", base64.b64decode(script).decode("utf-16-le"))
+            got = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", script], capture_output=True).returncode
+            self.assertEqual(got, want, text)
+
+
 class Batch(Base):
     def batch(self, cases):
         (self.root / "cases.json").write_text(json.dumps(cases))
@@ -464,6 +476,25 @@ class Batch(Base):
         self.assertFalse(self.batch(cases)[1]["a"]["kept"])
         self.assertEqual(self.batch([self.case("c")])[0], 0)
         self.nothing_held()
+
+    def test_a_kept_case_is_the_same_run_in_every_part(self):
+        one, two, case = self.root / "one", self.root / "two", {"id": "a", "command": ["x", "t.py"], "inputs": ["t.py"]}
+        for folder in (one, two):
+            folder.mkdir()
+            (folder / "t.py").write_text(folder.name)
+        base = dict(cwd=str(one), resources=["linux"], on=None)
+        who = lambda c=case, **change: fleet.identity(c, types.SimpleNamespace(**{**base, **change}))  # noqa: E731
+        first = who()
+        self.assertTrue(first)
+        self.assertEqual(first, who())
+        (two / "t.py").write_text("one")
+        for change in (dict(resources=["tablet"]), dict(on="linux"), dict(cwd=str(two))):
+            self.assertNotIn(who(**change), ("", first))
+        os.environ["NEBULA_FLEET_TRY"] = "1"
+        self.addCleanup(os.environ.pop, "NEBULA_FLEET_TRY")
+        self.assertNotIn(who(), ("", first))
+        (one / "other.py").write_text("read and not named")
+        self.assertEqual(who({**case, "command": ["x", "t.py", "other.py"]}), "")
 
     def test_the_machine_is_given_up_between_cases(self):
         order = self.root / "order"
