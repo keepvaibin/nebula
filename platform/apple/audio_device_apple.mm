@@ -11,6 +11,7 @@
 #include "apple_host.h"
 #include "galaxy/audio_device.h"
 #include "galaxy/audio_pacing.h"
+#include "galaxy/kept_output.h"
 
 #include <algorithm>
 #include <array>
@@ -217,13 +218,7 @@ public:
         if (!galaxy::apple::audio_answers()) {
             return;  // the system's audio does not answer: start() falls back to no output
         }
-        AudioComponentDescription wanted{};
-        wanted.componentType = kAudioUnitType_Output;
-        wanted.componentSubType = kAudioUnitSubType_DefaultOutput;
-        wanted.componentManufacturer = kAudioUnitManufacturer_Apple;
-        const AudioComponent component = AudioComponentFindNext(nullptr, &wanted);
-        if (component == nullptr || AudioComponentInstanceNew(component, &unit_) != noErr) {
-            unit_ = nullptr;
+        if (!make_unit()) {
             return;
         }
         // The device's own rate: the unit converts from what the game renders, which is that rate at the start. A later
@@ -253,12 +248,12 @@ public:
         if (queue_ != nullptr) {
             dispatch_sync(queue_, ^{});  // a refresh already queued has finished
         }
+        kept_.stop();
         if (unit_ != nullptr) {
             AudioOutputUnitStop(unit_);
             AudioUnitUninitialize(unit_);
             AudioComponentInstanceDispose(unit_);
         }
-        fallback_.reset();
     }
 
     [[nodiscard]] std::uint32_t rate() const override { return rate_; }
@@ -277,28 +272,9 @@ public:
     void start(Render render) override {
         @autoreleasepool {
             render_ = std::move(render);
-            bool started = false;
-            if (unit_ != nullptr) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                AURenderCallbackStruct callback{};
-                callback.inputProc = &AppleAudioDevice::pull;
-                callback.inputProcRefCon = this;
-                started = AudioUnitSetProperty(unit_, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback,
-                                               sizeof(callback)) == noErr &&
-                          open_unit();
-            }
-            if (!started) {
-                std::fprintf(stderr, "[audio] no output: the game's clock pulls its sound instead\n");
-                fallback_ = open_null_audio_device(rate_);
-                fallback_->start(render_);
-                return;
-            }
-            running_ = true;
             queue_ = dispatch_queue_create("nebula.audio.device", DISPATCH_QUEUE_SERIAL);
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                watch_device();
-                note_device();
+            if (!kept_.start(rate_, render_)) {
+                std::fprintf(stderr, "[audio] no output: the game's clock pulls its sound, and the output is tried again\n");
             }
             watching_ = AudioObjectAddPropertyListener(kAudioObjectSystemObject, &kDefaultOutput, &AppleAudioDevice::changed,
                                                        this) == noErr;
@@ -306,41 +282,105 @@ public:
     }
 
     void set_paused(bool paused) override {
-        if (running_ && unit_ != nullptr) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            paused_ = paused;
-            if (paused) {
-                (void)AudioOutputUnitStop(unit_);
-            } else {
-                // The sound comes back rising from silence, not as a step (GainRamp).
-                rise_.store(true, std::memory_order_release);
-                (void)AudioOutputUnitStart(unit_);
-            }
+        // The clock first when it pulls: then the unit, if it is open.
+        kept_.set_paused(paused);
+        std::lock_guard<std::mutex> lock(mutex_);
+        paused_ = paused;
+        if (!open_) {
+            return;
         }
-        if (fallback_ != nullptr) {
-            fallback_->set_paused(paused);
+        if (paused) {
+            (void)AudioOutputUnitStop(unit_);
+        } else {
+            // The sound comes back rising from silence, not as a step (GainRamp).
+            rise_.store(true, std::memory_order_release);
+            (void)AudioOutputUnitStart(unit_);
         }
     }
 
 private:
-    // The unit's input format for the speakers chosen, initialised and (unless paused) started. Under mutex_, the unit
-    // stopped and uninitialised.
-    bool open_unit() {
+    bool make_unit() {
+        AudioComponentDescription wanted{};
+        wanted.componentType = kAudioUnitType_Output;
+        wanted.componentSubType = kAudioUnitSubType_DefaultOutput;
+        wanted.componentManufacturer = kAudioUnitManufacturer_Apple;
+        const AudioComponent component = AudioComponentFindNext(nullptr, &wanted);
+        if (component == nullptr || AudioComponentInstanceNew(component, &unit_) != noErr) {
+            unit_ = nullptr;
+        }
+        return unit_ != nullptr;
+    }
+
+    // KeptOutput's three: the unit's input format for the default output's speakers, initialised and silent; started, with
+    // those speakers as the game's; and the front pair for the clock.
+    bool prepare_unit() {
+        @autoreleasepool {
+            return prepare_unit_in_pool();
+        }
+    }
+
+    bool prepare_unit_in_pool() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (closing_ || !galaxy::apple::audio_answers() || (unit_ == nullptr && !make_unit())) {
+            return false;
+        }
+        close_unit();
+        device_ = default_output();
+        ready_channels_ = speakers_of(device_, ready_speakers_);
+        AURenderCallbackStruct callback{};
+        callback.inputProc = &AppleAudioDevice::pull;
+        callback.inputProcRefCon = this;
         AudioStreamBasicDescription format{};
         format.mSampleRate = rate_;
         format.mFormatID = kAudioFormatLinearPCM;
         format.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
-        format.mChannelsPerFrame = channels_;
+        format.mChannelsPerFrame = ready_channels_;
         format.mBitsPerChannel = 32;
-        format.mBytesPerFrame = 4u * channels_;
+        format.mBytesPerFrame = 4u * ready_channels_;
         format.mFramesPerPacket = 1;
-        format.mBytesPerPacket = 4u * channels_;
-        if (AudioUnitSetProperty(unit_, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof(format)) != noErr ||
-            AudioUnitInitialize(unit_) != noErr) {
+        format.mBytesPerPacket = 4u * ready_channels_;
+        return AudioUnitSetProperty(unit_, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof(callback)) ==
+                   noErr &&
+               AudioUnitSetProperty(unit_, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof(format)) == noErr &&
+               AudioUnitInitialize(unit_) == noErr;
+    }
+
+    bool begin_unit(bool paused) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        speakers_ = ready_speakers_;
+        channels_ = ready_channels_;
+        kinds_.store(galaxy::audio::speaker_kinds(std::span<const Speaker>(speakers_.data(), channels_)), std::memory_order_relaxed);
+        rise_.store(true, std::memory_order_release);
+        paused_ = paused;
+        ramp_.set_rate(rate_);
+        open_ = paused || AudioOutputUnitStart(unit_) == noErr;
+        if (!open_) {
+            (void)AudioUnitUninitialize(unit_);
             return false;
         }
-        rise_.store(true, std::memory_order_release);
-        return paused_ || AudioOutputUnitStart(unit_) == noErr;
+        @autoreleasepool {
+            if (watched_device_ != device_) {
+                unwatch_device();
+                watch_device();
+            }
+            note_device();
+        }
+        return true;
+    }
+
+    void rest() {
+        speakers_[0] = Speaker::Left;
+        speakers_[1] = Speaker::Right;
+        channels_ = 2u;
+    }
+
+    // Under mutex_.
+    void close_unit() {
+        if (unit_ != nullptr) {
+            (void)AudioOutputUnitStop(unit_);
+            (void)AudioUnitUninitialize(unit_);
+        }
+        open_ = false;
     }
 
     static OSStatus pull(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp*, UInt32, UInt32 frames, AudioBufferList* out) {
@@ -372,35 +412,37 @@ private:
 
     void refresh() {
         @autoreleasepool {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (closing_) {
-                return;
-            }
-            const AudioObjectID now = default_output();
-            if (now != device_) {
-                unwatch_device();
-                device_ = now;
-                watch_device();
-            } else if (device_value<UInt32>(device_, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal) == 0u) {
-                std::fprintf(stderr, "[sound] device %s gone; the next default output takes the sound\n", device_name(device_).c_str());
-                return;
-            }
-            // Another channel set (another device, or the device's own configuration changed): the unit is opened again
-            // for it. The same set: nothing stops; only the latency and the log follow.
-            std::array<Speaker, kMostChannels> speakers{};
-            const std::uint32_t channels = speakers_of(device_, speakers);
-            if (channels != channels_ || !std::equal(speakers.begin(), speakers.begin() + channels, speakers_.begin())) {
-                (void)AudioOutputUnitStop(unit_);
-                (void)AudioUnitUninitialize(unit_);
-                speakers_ = speakers;
-                channels_ = channels;
-                kinds_.store(galaxy::audio::speaker_kinds(std::span<const Speaker>(speakers_.data(), channels_)),
-                             std::memory_order_relaxed);
-                if (!open_unit()) {
-                    std::fprintf(stderr, "[sound] the output did not open again for %u channels\n", channels_);
+            bool gone = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (closing_) {
+                    return;
+                }
+                const AudioObjectID now = default_output();
+                if (now != device_ || now != watched_device_) {
+                    unwatch_device();
+                    device_ = now;
+                    watch_device();
+                } else if (device_value<UInt32>(device_, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal) == 0u) {
+                    std::fprintf(stderr, "[sound] device %s gone; the next default output takes the sound\n", device_name(device_).c_str());
+                    return;
+                }
+                // Another channel set (another device, or the device's own configuration changed): the unit is opened again
+                // for it, the clock pulling meanwhile. The same set: nothing stops; only the latency and the log follow.
+                std::array<Speaker, kMostChannels> speakers{};
+                const std::uint32_t channels = speakers_of(device_, speakers);
+                if (open_ && (channels != channels_ || !std::equal(speakers.begin(), speakers.begin() + channels, speakers_.begin()))) {
+                    close_unit();
+                    gone = true;
+                }
+                if (!gone) {
+                    note_device();
                 }
             }
-            note_device();
+            if (gone) {
+                kept_.lost();
+            }
+            kept_.try_now();  // nothing to do for an output that plays
         }
     }
 
@@ -444,7 +486,7 @@ private:
 
     AudioUnit unit_ = nullptr;
     std::uint32_t rate_ = 48000u;
-    bool running_ = false;
+    bool open_ = false;  // the unit is initialised, and started unless paused
     bool watching_ = false;
     std::mutex mutex_;  // the unit's state, the device watched and the speakers, off the render thread
     bool paused_ = false;
@@ -457,13 +499,15 @@ private:
     std::uint32_t noted_latency_ = 0u;
     std::uint32_t noted_channels_ = 0u;
     std::array<Speaker, kMostChannels> speakers_{Speaker::Left, Speaker::Right};
-    std::uint32_t channels_ = 2u;  // changed only while the unit is stopped
+    std::uint32_t channels_ = 2u;  // changed only while nothing renders
+    std::array<Speaker, kMostChannels> ready_speakers_{Speaker::Left, Speaker::Right};  // the prepared unit's
+    std::uint32_t ready_channels_ = 2u;
     std::atomic<std::uint8_t> kinds_{galaxy::audio::kSpeakersFront};
     std::atomic<std::uint32_t> latency_frames_{0u};
     std::atomic<bool> rise_{false};  // the next pull rises from silence (started, resumed, opened again)
     GainRamp ramp_;  // the render thread
-    std::unique_ptr<AudioDevice> fallback_;
     Render render_;
+    KeptOutput kept_{{[this] { return prepare_unit(); }, [this](bool paused) { return begin_unit(paused); }, [this] { rest(); }}};
 };
 
 }  // namespace

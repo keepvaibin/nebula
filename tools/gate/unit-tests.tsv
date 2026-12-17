@@ -71,6 +71,7 @@ unit/windows	galaxy_host_wait_tests
 unit/windows	galaxy_inflate_chunk_tests
 unit/windows	galaxy_input_hotplug_tests
 unit/windows	galaxy_install_migration_tests
+unit/windows	galaxy_kept_output_tests
 unit/windows	galaxy_key_event_tests
 unit/windows	galaxy_key_positions_win32_tests
 unit/windows	galaxy_keyboard_layout_tests

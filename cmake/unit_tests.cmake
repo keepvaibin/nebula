@@ -118,6 +118,8 @@ galaxy_test(galaxy_key_event_tests SOURCES ${rt}/input/key_event_tests.cpp LIBS 
 galaxy_test(galaxy_raw_mouse_tests SOURCES ${rt}/input/raw_mouse_tests.cpp)
 galaxy_test(galaxy_mouse_look_hold_tests SOURCES ${rt}/input/mouse_look_hold_tests.cpp)
 galaxy_test(galaxy_rumble_route_tests SOURCES ${rt}/input/rumble_route_tests.cpp ${rt}/input/rumble_route.cpp)
+# A sound output the system refuses or takes away: the clock pulls meanwhile and it is tried again (kept_output.h).
+galaxy_test(galaxy_kept_output_tests SOURCES ${rt}/kept_output_tests.cpp)
 # The attached controllers read again at once when one comes or goes, else once a second (device_presence.h).
 galaxy_test(galaxy_device_presence_tests SOURCES ${rt}/input/device_presence_tests.cpp)
 # A stick's inner and outer dead zones and response curve, and the trigger threshold's range (stick_shape.h).

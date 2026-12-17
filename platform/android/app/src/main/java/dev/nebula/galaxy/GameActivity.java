@@ -66,6 +66,19 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         }
     });
 
+    // The game's place among the phone's sounds.
+    private final SoundFocus soundFocus = new SoundFocus(this, new SoundFocus.Game() {
+        @Override
+        public void silent(boolean silent) {
+            nativeSoundSilent(silent);
+        }
+
+        @Override
+        public void stop() {
+            nativeSoundStops();
+        }
+    });
+
     // libmain.so (platform/sdl/host_window_sdl.cpp).
     static native void nativeTouchControls(int buttons, float stickX, float stickY);
     static native void nativeTouchSettings(int sizePercent, int opacityPercent, boolean vibration);
@@ -82,6 +95,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native boolean nativeTouchTargetAt(float x, float y);
     static native float nativeCornerButtonsFoot();
     static native void nativeSetVisible(boolean visible);
+    static native void nativeSoundSilent(boolean silent);
+    static native void nativeSoundStops();
     static native void nativeSurfaceWithdrawn();
     static native void nativeSurfaceReturned();
     static native void nativePhoneMotion(float ax, float ay, float az, float gx, float gy, float gz, long timeNs);
@@ -479,6 +494,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         // Focus gained or lost: the display's answer is read again (G2.3.5 point 5 (b)).
         reportPanelRate();
         if (hasFocus) {
+            if (!mBrokenLibraries) {
+                soundFocus.take();
+            }
             // The whole display for the picture; the bars come back with a swipe from the edge.
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 final WindowInsetsController insets = getWindow().getInsetsController();
@@ -507,6 +525,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         super.onStart();
         if (!mBrokenLibraries) {
             nativeSetVisible(true);
+            soundFocus.start();
             listenToPhoneMotion(true);
             padSensors.start();
             gameModeHandler.removeCallbacks(gameModePoll);
@@ -566,6 +585,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             listenToPhoneMotion(false);
             padSensors.stop();
             nativeSetVisible(false);
+            soundFocus.stop();
             reportGameState(false);
         }
         super.onStop();

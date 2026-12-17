@@ -6,6 +6,7 @@
 #include "galaxy/audio_device.h"
 #include "galaxy/audio_dsp.h"
 #include "galaxy/audio_pacing.h"
+#include "galaxy/kept_output.h"
 
 #include <SDL3/SDL.h>
 
@@ -20,7 +21,9 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <mutex>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace galaxy::host {
@@ -77,12 +80,9 @@ public:
 
     void start(Render render) override {
         render_ = std::move(render);
-        if (!open_stream()) {
-            std::fprintf(stderr, "[audio] no output: %s\n", SDL_GetError());
-            channels_ = 2;
-            fallback_ = open_null_audio_device(rate_);
-            fallback_->start(render_);
-            return;
+        const bool plays = kept_.start(rate_, render_);
+        if (!plays) {
+            std::fprintf(stderr, "[audio] no output: %s; the clock pulls the sound and the output is tried again\n", SDL_GetError());
         }
 #if defined(__APPLE__) && TARGET_OS_IPHONE
         g_device = this;
@@ -90,27 +90,54 @@ public:
 #endif
     }
 
-    // The stream at the rate and channel count it had (start, and on iOS a return from the background or a reset of
-    // the system's media services), resumed. False when SDL opens none.
-    bool open_stream() {
-        channels_ = playable_channels(device_channels_.load(std::memory_order_relaxed));
-        const SDL_AudioSpec spec{SDL_AUDIO_F32, channels_, static_cast<int>(rate_)};
-        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SdlAudioDevice::pull, this);
-        if (stream_ == nullptr) {
+    // A stream at the game's rate and the device's channel count, silent until begin_stream (KeptOutput: the start, and again
+    // after SDL had none to give). False when SDL opens none.
+    bool prepare_stream() {
+        close_stream();
+        SDL_AudioSpec device{};
+        int device_frames = 0;
+#if !defined(__APPLE__) || !TARGET_OS_IPHONE
+        if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, &device_frames)) {
+            set_device_channels(device.channels);
+        }
+#endif
+        const SDL_AudioSpec spec{SDL_AUDIO_F32, playable_channels(device_channels_.load(std::memory_order_relaxed)), static_cast<int>(rate_)};
+        SDL_AudioStream* const stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SdlAudioDevice::pull, this);
+        if (stream == nullptr) {
             return false;
         }
         // The piece's buffer, made here for every channel count a device may take: nothing grows on SDL's thread.
-        SDL_AudioSpec device{};
-        int device_frames = 0;
-        if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &device_frames)) {
+        if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &device, &device_frames)) {
             device_frames = 0;
         }
         piece_frames_ = std::max(static_cast<std::uint32_t>(std::max(device_frames, 0)) * kBuffersAPiece, rate_ / 100u);
         out_.assign(static_cast<std::size_t>(piece_frames_) * kMostChannels, 0.0f);
+        const std::lock_guard<std::mutex> lock(stream_mutex_);
+        stream_ = stream;
+        stream_channels_ = spec.channels;
+        return true;
+    }
+
+    bool begin_stream(bool paused) {
+        const std::lock_guard<std::mutex> lock(stream_mutex_);
+        channels_ = stream_channels_;
         ramp_.set_rate(rate_);
         rise_.store(true, std::memory_order_release);
-        SDL_ResumeAudioStreamDevice(stream_);
-        return true;
+        std::fprintf(stderr, "[sound] stream open: %d channels at %u Hz\n", channels_, rate_);
+        return paused || SDL_ResumeAudioStreamDevice(stream_);
+    }
+
+    // True when one was open.
+    bool close_stream() {
+        SDL_AudioStream* stream = nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(stream_mutex_);
+            stream = std::exchange(stream_, nullptr);
+        }
+        if (stream != nullptr) {
+            SDL_DestroyAudioStream(stream);
+        }
+        return stream != nullptr;
     }
 
 #if defined(__APPLE__) && TARGET_OS_IPHONE
@@ -118,18 +145,12 @@ public:
     // dead, so the stream is made again (main thread).
     static void media_services_reset() {
         SdlAudioDevice* const device = g_device;
-        if (device == nullptr || device->fallback_ != nullptr) {
-            return;
+        if (device == nullptr || !device->close_stream()) {
+            return;  // in the background, or with no output yet: the next open is of the new services
         }
-        const bool was_open = device->stream_ != nullptr;
-        if (was_open) {
-            SDL_DestroyAudioStream(device->stream_);
-            device->stream_ = nullptr;
-        }
-        if (!was_open) {
-            return;  // in the background: the return opens it
-        }
-        std::fprintf(stderr, "[sound] media services reset: %s\n", device->open_stream() ? "stream reopened" : "no stream");
+        std::fprintf(stderr, "[sound] media services reset: the stream is opened again\n");
+        device->kept_.lost();
+        device->kept_.try_now();
     }
 #endif
 
@@ -141,12 +162,9 @@ public:
         }
 #endif
         // Ends the callbacks before the buffer they write goes (SDL_DestroyAudioStream unbinds the stream under its
-        // device's lock); the fallback joins its own thread.
-        if (stream_ != nullptr) {
-            SDL_DestroyAudioStream(stream_);
-            stream_ = nullptr;
-        }
-        fallback_.reset();
+        // device's lock); the clock's thread is joined.
+        kept_.stop();
+        (void)close_stream();
     }
 
     [[nodiscard]] std::uint32_t queued_frames() const override {
@@ -162,18 +180,21 @@ public:
 #if defined(__APPLE__) && TARGET_OS_IPHONE
         // The background (set_paused is the background's and the minimise's): the stream goes, SDL closes the queue,
         // and the session is let go so other apps' sound resumes; the return opens it again as it was.
-        if (fallback_ == nullptr) {
-            if (paused && stream_ != nullptr) {
-                SDL_DestroyAudioStream(stream_);
-                stream_ = nullptr;
+        if (paused) {
+            kept_.set_paused(true);
+            if (close_stream()) {
                 std::fprintf(stderr, "[sound] stream closed for background\n");
                 galaxy::ios::release_audio_session();
-            } else if (!paused && stream_ == nullptr) {
-                std::fprintf(stderr, "[sound] stream %s\n", open_stream() ? "reopened" : "could not be reopened");
+                kept_.lost();
             }
-            return;
+        } else {
+            kept_.set_paused(false);
+            kept_.try_now();
         }
-#endif
+#else
+        // The clock first when it pulls: then the stream, if there is one.
+        kept_.set_paused(paused);
+        const std::lock_guard<std::mutex> lock(stream_mutex_);
         if (stream_ != nullptr) {
             // The sound comes back rising from silence, not as a step (GainRamp).
             if (!paused) {
@@ -181,9 +202,7 @@ public:
             }
             (void)(paused ? SDL_PauseAudioStreamDevice(stream_) : SDL_ResumeAudioStreamDevice(stream_));
         }
-        if (fallback_ != nullptr) {
-            fallback_->set_paused(paused);
-        }
+#endif
     }
 
 private:
@@ -239,8 +258,9 @@ private:
     std::uint32_t rate_ = 48000u;
     std::atomic<int> device_channels_{2};  // the device's channel count as SDL reports it (2 to 8)
     int channels_ = 2;                     // the stream's input: what render() writes (the device's thread)
+    std::mutex stream_mutex_;              // the stream and its channel count
     SDL_AudioStream* stream_ = nullptr;
-    std::unique_ptr<AudioDevice> fallback_;
+    int stream_channels_ = 2;
     Render render_;
     std::vector<float> out_;               // piece_frames_ x 8 channels, made at start
     std::uint32_t piece_frames_ = 0u;
@@ -248,6 +268,7 @@ private:
     GainRamp ramp_;                        // the device's thread
     galaxy::audio::NoiseShaper shaper_;    // the device's thread
     std::atomic<bool> rise_{false};        // the next pull rises from silence (started, or a pause ended)
+    KeptOutput kept_{{[this] { return prepare_stream(); }, [this](bool paused) { return begin_stream(paused); }, [this] { channels_ = 2; }}};
 };
 
 }  // namespace
