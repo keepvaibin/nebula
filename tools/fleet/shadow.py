@@ -30,16 +30,20 @@ KINDS = {"code": (".c", ".cc", ".cpp"), "header": (".h", ".hpp", ".inl"), "data"
 OURS = ("runtime/", "native/", "crates/", "platform/", "localization/", "tools/", "tests/", "installer/")
 
 
-def population(build, kept):
-    """{kind: [files]} that some test is built from or reads, of the project's own."""
+def population(build, kept, source="known"):
+    """{kind: [files]} of the project's own. `known`: what some test is built from or reads, as route.py sees it: no file it is blind to can be
+    drawn. `traced`: what unit tests opened under a tracer (reads.tsv). `all`: every tracked file, whatever anybody knows of it."""
     programs = {p for name in build.tests for p in build.read_at_run(name, kept)[2]}
     files = subprocess.run(["git", "-C", build.tree, "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
     held = {p for name in build.tests for p in build.read_at_run(name, kept)[1]}
-    out = {k: [] for k in KINDS}
+    out, traced = {k: [] for k in KINDS}, route.traced()
     for f in files:
         kind = next((k for k, ends in KINDS.items() if f.endswith(ends)), None)
         if kind and f.startswith(OURS) and not f.startswith("tools/fleet/"):
-            if build.made_by([f]) & programs or any(route.touches(f.lower(), p, build.tree) for p in held if kind == "data"):
+            if source != "known":
+                if source == "all" or f.lower() in traced:
+                    out[kind].append(f)
+            elif build.made_by([f]) & programs or any(route.touches(f.lower(), p, build.tree) for p in held if kind == "data"):
                 out[kind].append(f)
     return out
 
@@ -74,6 +78,8 @@ def main():
     p.add_argument("--jobs", type=int, default=10)
     p.add_argument("--out", required=True)
     p.add_argument("--kinds", nargs="+", default=["code", "header", "data"], choices=list(KINDS))
+    p.add_argument("--from", dest="source", choices=["known", "traced", "all"], default="known", help="where the files are drawn from")
+    p.add_argument("--without-traces", action="store_true", help="the narrow choice does not read reads.tsv: what it would miss without it")
     args = p.parse_args()
     folder, out = pathlib.Path(args.build), pathlib.Path(args.out)
     work = out.with_suffix("")
@@ -86,7 +92,7 @@ def main():
         measure_wait.wait()         # no build beside a timed run
         began = time.perf_counter()
         r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(pathlib.Path(route.__file__)), "cycle", "--build", str(folder), "--files", *files, "--jobs", str(args.jobs), "--out",
-                            str(place), "--wide", str(work / "wide.tsv"), *more], capture_output=True, text=True, encoding="utf-8")
+                            str(place), "--wide", str(work / "wide.tsv"), *(["--without-traces"] if args.without_traces else []), *more], capture_output=True, text=True, encoding="utf-8")
         done = json.loads((place / "cycle.json").read_text(encoding="utf-8"))
         return dict(done, wall=round(time.perf_counter() - began, 2), said=r.stdout[-600:])
     first = cycle(["docs/none.md"], "clean", "--full")
@@ -98,7 +104,7 @@ def main():
         print("shadow: red before any fault: %s" % ", ".join(sorted(red)))
     shutil.copyfile(state, clean)
     build = route.Build(folder)
-    rng, files = random.Random(args.seed), population(build, route.load_state(folder).get("held", {}))
+    rng, files = random.Random(args.seed), population(build, route.load_state(folder).get("held", {}), args.source)
     print("shadow: %s files of each kind; the whole set takes %.0f s" % ({k: len(v) for k, v in files.items()}, first["wall"]), flush=True)
     for n in range(args.trials):
         kind = args.kinds[n % len(args.kinds)]

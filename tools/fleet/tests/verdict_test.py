@@ -244,6 +244,7 @@ AFTER = {
     "a build for this PC only": (lambda r: r.change(D3D, local_only=True), "local_only is set"),
     "work that was left behind": (lambda r: r.change(D3D, outlived=["x.exe 4"]), "outlived is set"),
     "times that run backwards": (lambda r: r.change(D3D, spans={"end": 0.5}), "run backwards"),
+    "a warm start": (lambda r: r.harness(D3D, warm=True), "cold start"),
     "a log cut in its middle": (lambda r: r.put(D3D, "run.log", LOG.split("[   83")[0]), "stops before the game's own last line"),
     "a lost device": (lambda r: r.put(D3D, "run.log", LOG + "[d3d12] DEVICE REMOVED 0x887a0006\n"), "device was lost"),
     "no test controller": (lambda r: r.harness(D3D, checks=[]), "made no check"),

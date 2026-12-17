@@ -394,6 +394,8 @@ def harness_faults(folder, case=None):
     out = []
     if r.get("verdict") != "pass" or r.get("kind") != "pass":
         out.append("the harness says %s (%s): %s" % (r.get("verdict"), r.get("kind"), str(r.get("reason"))[:200]))
+    if r.get("warm"):
+        out.append("started with another run's pipeline library: what only a cold start shows was not seen")
     checks = r.get("checks") or []
     if not checks:
         out.append("the harness made no check")

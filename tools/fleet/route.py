@@ -381,8 +381,8 @@ def cycle(args):
     out = pathlib.Path(args.out or pathlib.Path(args.build, "route", time.strftime("%Y%m%d-%H%M%S-") + str(os.getpid())))
     out.mkdir(parents=True, exist_ok=True)
     seen = now_in(build.tree)
-    files = asked(build, args, state)
-    first = plan(build, files, state)
+    files, opened = asked(build, args, state), {} if args.without_traces else None
+    first = plan(build, files, state, opened=opened)
     mark("planned")
     targets = [] if args.full or first["everything"] else first["build"]
     environment = build.environment(state)
@@ -395,7 +395,7 @@ def cycle(args):
     done = {"schema": "nebula-cycle/1", "files": files, "full": args.full, "build_exit": code, "of": len(build.tests), "missed": []}
     if code == 0:
         build = Build(args.build)
-        second = plan(build, files, state)
+        second = plan(build, files, state, opened=opened)
         more = sorted(set(second["build"]) - set(first["build"]))
         if more and targets:
             code = done["build_exit"] = make(more, "ab")
@@ -454,6 +454,7 @@ def main(argv=None):
             s.add_argument("--json", action="store_true")
         else:
             s.add_argument("--full", action="store_true")
+            s.add_argument("--without-traces", action="store_true")
             s.add_argument("--jobs", type=int, default=8)
             s.add_argument("--out")
             s.add_argument("--wide", default=str(WIDE))
