@@ -52,7 +52,7 @@
       "is": 3
     },
     {
-      "log": "lt-noresult-wrap: a hook on CameraLocalUtil::getVecReg.*gave no result, so the game's own function ran",
+      "log": "lt-noresult-wrap: a hook on CameraLocalUtil::getVecReg.*gave no result, so the original function ran\\.",
       "times": 1
     },
     {

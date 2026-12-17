@@ -1,0 +1,50 @@
+{
+  "harness": 1,
+  "name": "1125-replace-from-start",
+  "about": "A mod takes a replace from its own start; the mod after it that lists the same one is refused with L805 naming it, and the game goes on",
+  "proves": [
+    "kernel.hook.replace",
+    "kernel.refusal"
+  ],
+  "mods": [
+    "../mods/lt-rep3",
+    {
+      "path": "../mods/lt-rep1",
+      "loads": false
+    }
+  ],
+  "steps": [
+    {
+      "at": 30,
+      "call": "MR::getPlayerLeft",
+      "signature": "s32()",
+      "args": [],
+      "fact": "left"
+    },
+    {
+      "at": 40,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "left",
+      "is": 300
+    },
+    {
+      "fact": "mod.lt-rep3.hook",
+      "is": 0
+    },
+    {
+      "fact": "mod.lt-rep3.started",
+      "is": 1
+    },
+    {
+      "fact": "mod.lt-rep1.started",
+      "absent": true
+    },
+    {
+      "log": "lt-rep1: .*replaces \"MR::getPlayerLeft\" .*which lt-rep3 replaces already"
+    }
+  ]
+}

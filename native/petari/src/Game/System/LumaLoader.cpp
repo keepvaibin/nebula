@@ -1747,6 +1747,30 @@ namespace luma {
             return nullptr;
         }
 
+        // A listed replace of pMod whose function another mod replaces by now: a mod that began after it hooks from its
+        // own start. Says so in `refuse` (L805, as at begin).
+        bool replacedSince(const LumaMod* pMod, Refuse* pRefuse) {
+            const LumaModInfo* const pInfo = pMod->info;
+            for (u32 i = 0; i < pInfo->import_count; i++) {
+                const LumaImport& rImport = pInfo->imports[i];
+                const Function* pFunction = nullptr;
+                s32 number = -1;
+                if (rImport.kind != LUMA_IMPORT_HOOK || rImport.hook_kind != LUMA_REPLACE || !resolve(rImport, &pFunction, &number)) {
+                    continue;
+                }
+                const void* const pHolder = replacedBy(pFunction);
+                if (pHolder == nullptr || pHolder == pMod) {
+                    continue;
+                }
+                pRefuse->start(805);
+                pRefuse->put("found", 'T', rImport.name);
+                pRefuse->put("sig", 'T', pFunction->signature);
+                pRefuse->put("other", 'T', static_cast<const LumaMod*>(pHolder)->name);
+                return true;
+            }
+            return false;
+        }
+
         // A waiting mod by its info; `take` takes it off the waiting list.
         LumaMod* waitingMod(const LumaModInfo* pInfo, bool take) {
             for (u32 i = 0; i < sWaitingCount; i++) {
@@ -2220,6 +2244,12 @@ namespace luma {
         }
         Refuse refuse = {pRefusal, pMod->hostId, pMod->hostFile};
         const s32 order = pMod->order;
+        // Before its own code: the mods started since its begin may have taken a function it replaces.
+        if (replacedSince(pMod, &refuse)) {
+            pMod->startRefused = true;
+            endBegun(pMod);
+            return false;
+        }
         if (pInfo->start != nullptr) {
             pMod->inStart = true;
             u64 result = 0;
@@ -2246,6 +2276,12 @@ namespace luma {
                 endBegun(pMod);
                 return false;
             }
+            // And its start may have called a mod that takes one.
+            if (replacedSince(pMod, &refuse)) {
+                pMod->startRefused = true;
+                endBegun(pMod);
+                return false;
+            }
         }
         for (u32 i = 0; i < pInfo->import_count; i++) {
             const LumaImport& rImport = pInfo->imports[i];
@@ -2260,7 +2296,7 @@ namespace luma {
             const HookResult result = addHook(pFunction, static_cast<HookKind>(rImport.hook_kind), reinterpret_cast<HookCallback>(rImport.hook),
                                               rImport.user, pMod, order);
             if (result != HookResult_Added) {
-                // Pass 2 took every condition `hook` checks, on this thread, with no other mod between.
+                // Pass 2 and replacedSince took every condition `hook` checks, on this thread, with no mod's code between.
                 NEBULA_PANIC("LumaCore: %s's hook on %s was refused after it was checked (%d)", pMod->name, rImport.name, static_cast<int>(result));
             }
         }
