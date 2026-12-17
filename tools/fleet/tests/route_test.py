@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -171,6 +172,69 @@ class Routed(unittest.TestCase):
         code, done, said = self.cycle("runtime/src/d.cpp")
         self.assertEqual((code, done["passed"]), (1, False))
         self.assertIn("BUILD FAILED", said)
+
+    def test_a_library_that_a_test_loads_by_name_counts(self):
+        self.put("runtime/src/lib.cpp", "")
+        with open(self.build / "build.ninja", "a") as f:
+            f.write("build lib.obj: CXX_COMPILER__t %s\nbuild lib.dll: LINK lib.obj\n" % route.slashes(self.tree / "runtime/src/lib.cpp").replace(":", "$:"))
+        self.assertEqual(self.cycle("runtime/src/lib.cpp", full=True)[0], 0)
+        with open(self.build / "e_tests.exe.cmd", "a") as f:
+            f.write("rem " + str(self.build / "lib.dll") + "\n")
+        names, made = self.chosen("runtime/src/lib.cpp")
+        self.assertEqual((names, "lib.dll" in made["build"]), (["e_tests"], True))
+
+    def test_an_edit_counts_however_it_came_and_went(self):
+        def git(*a):
+            subprocess.run(["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, env=clean)
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+        def ran(*files):
+            done = self.cycle(*(files or ["docs/x.md"]))[1]
+            return done["files"], set(done.get("failed", ()))
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "a")
+        ran()
+        self.assertEqual(ran(), (["docs/x.md"], set()))
+        self.put("runtime/src/d.h", "BROKEN")
+        git("commit", "-q", "-a", "-m", "b")                # edited and committed between two cycles
+        self.assertEqual(ran(), (["docs/x.md", "runtime/src/d.h"], {"d_tests"}))
+        self.assertEqual(ran(), (["docs/x.md"], {"d_tests"}))
+        self.put("runtime/src/e.h", "BROKEN")
+        self.assertEqual(ran("runtime/src/e.h")[1], {"d_tests", "e_tests"})
+        git("checkout", "-q", "--", "runtime/src/e.h")        # taken back
+        self.put("runtime/src/d.h", "")
+        self.assertEqual(ran(), (["docs/x.md", "runtime/src/d.h", "runtime/src/e.h"], set()))
+        self.put("runtime/src/table.tsv", "BROKEN")           # read when it runs, and no program changes
+        git("commit", "-q", "-a", "-m", "c")
+        self.assertEqual(ran()[1], {"c_tests"})
+
+    def test_cases_follow_the_files_they_name(self):
+        cases = [{"id": "shore", "inputs": ["runtime/shaders/**"]}, {"id": "menu", "inputs": ["native/**"]}, {"id": "any"}]
+        pick = lambda f: route.plan(route.Build(self.build), [f], route.load_state(self.build), cases, wide=())["cases"]  # noqa: E731
+        self.assertEqual((pick("runtime/shaders/x.hlsl"), pick("docs/x.md"), pick("CMakeLists.txt")), (["shore", "any"], ["any"], ["shore", "menu", "any"]))
+
+    def test_what_a_test_reads(self):
+        tree, exe = route.slashes(self.tree), route.slashes(self.build / "d_tests.exe.cmd")
+        build = route.Build(self.build)
+        for command, in_tree, want in (([exe], False, (False, [])), ([exe], True, (True, [])), ([], False, (True, [])), ([exe, tree], False, (True, [])),
+                                       ([exe, tree + "/docs"], False, (False, ["docs"])), ([exe, "--data=" + tree + "/docs/x.md"], False, (False, ["docs/x.md"])),
+                                       ([PY, tree + "/tools/look.py"], False, (True, [])), ([exe, "-X", "plain"], False, (False, []))):
+            build.tests["t"] = (command, in_tree)
+            self.assertEqual(build.read_at_run("t", {})[:2], want, command)
+
+    def test_the_groups_for_the_gate_follow_what_ships(self):
+        self.assertNotIn("pictures", self.chosen("docs/x.md")[1]["groups"])
+        with open(self.build / "build.ninja", "a") as f:
+            f.write("build Nebula.exe: LINK %s\n" % route.slashes(self.tree / "docs/x.md").replace(":", "$:"))
+        made = self.chosen("docs/x.md")[1]
+        self.assertTrue(made["shipped"] and set(route.BUILT_GROUPS) <= set(made["groups"]), made)
+        self.assertEqual(self.chosen("CMakeLists.txt")[1]["groups"], ["full"])
+
+    def test_the_first_shadow_run_is_not_blind(self):
+        (self.build / route.SCRATCH).unlink()
+        (self.build / "f_tests.exe.cmd").write_text("@exit /b 1\r\n")
+        self.assertEqual(self.cycle("runtime/src/d.h", full=True)[1]["missed"], ["f_tests"])
 
     def test_a_source_of_the_game_alone_is_compiled(self):
         self.put("native/host/only.cpp", "")

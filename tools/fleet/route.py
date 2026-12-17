@@ -142,7 +142,8 @@ class Build:
         return seen
 
     def held(self, program, kept):
-        """The paths of the tree that a program holds in its bytes. `kept` remembers them by the program's size and time."""
+        """The paths that a program holds in its bytes: of the tree as they stand there, of the build folder with `>` before them. `kept`
+        remembers them by the program's size and time."""
         if not os.path.isfile(program):
             return None
         at = os.stat(program)
@@ -151,44 +152,44 @@ class Build:
         if old and old[0] == mark:
             return old[1]
         data = pathlib.Path(program).read_bytes()
-        root = self.tree.encode()
-        wide = b"".join(bytes([c, 0]) for c in root)
         found = set()
-        for tree, step in ((root, 1), (wide, 2)):
-            back = tree.replace(b"/", b"\\")
-            for spelled in {tree, back}:
+        for root, sign, step in ((r.encode(), sign, step) for r, sign in ((self.tree, ""), (self.folder, ">")) for step in (1, 2)):
+            for spelled in {root, root.replace(b"/", b"\\")}:
+                spelled = spelled if step == 1 else b"".join(bytes([c, 0]) for c in spelled)
                 at = data.find(spelled)
                 while at >= 0:
                     end = at + len(spelled)
                     raw = data[end:end + 600 * step][::step]
-                    found.add(slashes(re.match(rb"[^\x00-\x1f\x7f-\xff\"<>|*?]*", raw)[0].decode("ascii")).strip("/"))
+                    found.add(sign + slashes(re.match(rb"[^\x00-\x1f\x7f-\xff\"<>|*?]*", raw)[0].decode("ascii")).strip("/"))
                     at = data.find(spelled, end)
         kept[program] = [mark, sorted(found)]
         return kept[program][1]
 
     def read_at_run(self, name, kept):
-        """What a test reads of the tree when it runs: (the whole tree?, [files and folders])."""
+        """What a test reads when it runs: (the whole tree?, [files and folders of it], [what the build makes: its programs and the libraries
+        they name])."""
         command, in_tree = self.tests[name]
+        made = [joined(self.folder, w) for w in command if joined(self.folder, w) in self.names]
         if in_tree or not command:
-            return True, []
+            return True, [], made
         paths, tree = [], self.tree.lower() + "/"
         for i, word in enumerate(command):
             for part in re.split(r"(?:^[-/]\w*=?|=|;)(?=[A-Za-z]:[/\\])", word):
                 whole = joined(self.folder, part) if re.match(r"[A-Za-z]:[/\\]|/", part) else ""
                 if whole + "/" == tree:
-                    return True, []
+                    return True, [], made
                 if whole.startswith(tree):
                     if whole.endswith(".py"):
-                        return True, []         # it reads what it likes, by its own place in the tree
+                        return True, [], made         # it reads what it likes, by its own place in the tree
                     paths.append(whole[len(tree):])
-            whole = joined(self.folder, word)
-            if whole.startswith(self.folder.lower() + "/"):
-                held = self.held(self.folder + "/" + slashes(word)[len(self.folder) + 1:], kept)
-                for path in held or ():
-                    if not path:
-                        return True, []
+            for path in self.held(word, kept) or () if joined(self.folder, word).startswith(self.folder.lower() + "/") else ():
+                if path.startswith(">"):
+                    made += [k for k in [joined(self.folder, path[1:])] if k in self.names and k not in made]
+                elif not path:
+                    return True, [], made
+                else:
                     paths.append(path.lower())
-        return False, paths
+        return False, paths, made
 
 
 def touches(changed, path, tree):
@@ -232,6 +233,8 @@ def plan(build, files, state, cases=(), wide=None):
     description = joined(build.folder, "build.ninja")
     groups, shipped, reached_any = set(), False, set()
     known = scope.plan_for(files, table)
+    kept = state.setdefault("held", {})
+    reads = {name: build.read_at_run(name, kept) for name in build.tests}
     for f in files:
         made = build.made_by([f])
         if made:
@@ -239,13 +242,11 @@ def plan(build, files, state, cases=(), wide=None):
         if description in made:
             all_of.append("%s describes the build" % f)
         shipped = shipped or any(SHIPPED.search(build.names.get(m, "")) for m in made)
-        for name, (command, _) in build.tests.items():
-            if any(joined(build.folder, word) in made for word in command):
+        for name, (_, _, programs) in reads.items():
+            if made & set(programs):
                 why[name].add("built from " + f)
         all_of += ["%s: %s" % (f, reason) for pattern, reason in (wide_lines() if wide is None else wide) if scope.path_matches(f, pattern)]
-    kept = state.setdefault("held", {})
-    for name in build.tests:
-        whole, paths = build.read_at_run(name, kept)
+    for name, (whole, paths, _) in reads.items():
         if whole:
             why[name].add("reads the tree")
         for f in files:
@@ -275,7 +276,7 @@ def plan(build, files, state, cases=(), wide=None):
     if shipped and not known.full:
         groups |= set(BUILT_GROUPS)
     chosen = [c["id"] for c in cases if all_of or not c.get("inputs") or any(scope.path_matches(f, g) for f in files for g in c["inputs"])]
-    programs = sorted({build.names[joined(build.folder, w)] for n in why for w in build.tests[n][0] if joined(build.folder, w) in build.names})
+    programs = sorted({build.names[p] for n in why for p in reads[n][2]})
     # A changed source is compiled wherever it is used, though no test links it: the game's own program is not linked by this loop.
     programs = sorted({*programs, *(build.names[o] for f in files for o in build.readers.get(joined(build.tree, f), ())
                                     if f.endswith((".c", ".cpp", ".cc")) and o.endswith(".obj") and o not in build.unknown)})
@@ -288,6 +289,36 @@ def changed_files(tree, base):
         return subprocess.run(["git", "-C", tree, *a], capture_output=True, text=True, encoding="utf-8", check=True).stdout.split("\0")
     names = git("diff", "--name-only", "--no-renames", "-z", base) + git("ls-files", "--others", "--exclude-standard", "-z")
     return [n for n in names if n]
+
+
+def now_in(tree):
+    """(the commit, {changed or new file: hash of its content}) of a tree."""
+    commit = subprocess.run(["git", "-C", tree, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return commit, {f: file_hash(tree, f) for f in (changed_files(tree, "HEAD") if commit else [])}
+
+
+def file_hash(tree, name):
+    try:
+        return verdict.sha(pathlib.Path(tree, name))
+    except OSError:
+        return None
+
+
+def since(tree, seen):
+    """The files that differ from what the last whole cycle of this build folder saw, however they came to: an edit that was committed or taken
+    back since has changed the programs as any other."""
+    if not seen or not seen.get("commit"):
+        return []
+    try:
+        moved = changed_files(tree, seen["commit"])
+    except subprocess.CalledProcessError:
+        return ["CMakeLists.txt"]       # that commit is gone: nobody can say
+    return sorted({f for f in moved if seen["files"].get(f, "") != file_hash(tree, f)} | {f for f, h in seen["files"].items() if h != file_hash(tree, f)})
+
+
+def asked(build, args, state):
+    """The files a call is about: what it names, or what differs from its base; and what moved since the last whole cycle here."""
+    return sorted({*(args.files if args.files is not None else changed_files(build.tree, args.base)), *since(build.tree, state.get("seen"))})
 
 
 def load_state(folder):
@@ -324,7 +355,8 @@ def cycle(args):
     build, state = Build(args.build), load_state(args.build)
     out = pathlib.Path(args.out or pathlib.Path(args.build, "route", time.strftime("%Y%m%d-%H%M%S-") + str(os.getpid())))
     out.mkdir(parents=True, exist_ok=True)
-    files = args.files if args.files is not None else changed_files(build.tree, args.base)
+    seen = now_in(build.tree)
+    files = asked(build, args, state)
     first = plan(build, files, state)
     mark("planned")
     targets = [] if args.full or first["everything"] else first["build"]
@@ -349,7 +381,9 @@ def cycle(args):
         mark("tested")
         done.update(chosen=len(chosen), ran=len(names), failed=bad, everything=second["everything"], groups=second["groups"])
         done["shipped_not_linked"] = bool(second["shipped"] and targets)
-        done["missed"] = sorted(set(bad) - set(chosen)) if args.full else []
+        # Chosen for want of a record or as a control is no finding of the narrow choice.
+        done["missed"] = sorted(n for n in bad if not set(second["tests"].get(n, ())) - {"never ran here", "control"}) if args.full else []
+        state["seen"] = {"commit": seen[0], "files": seen[1]}
         state["held"] = {k: v for k, v in state["held"].items() if os.path.exists(k)}
         verdict.write(pathlib.Path(args.build, SCRATCH), state)
         if done["missed"] and files:
@@ -388,9 +422,9 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.what == "cycle":
         return cycle(args)
-    build = Build(args.build)
+    build, state = Build(args.build), load_state(args.build)
     cases = verdict.load(args.cases)["cases"] if args.cases else []
-    made = plan(build, args.files if args.files is not None else changed_files(build.tree, args.base), load_state(args.build), cases)
+    made = plan(build, asked(build, args, state), state, cases)
     if args.json:
         print(json.dumps(made, indent=1))
         return 0

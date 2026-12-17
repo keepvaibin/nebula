@@ -21,6 +21,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import route  # noqa: E402
+import measure_wait  # noqa: E402
 
 SWAPS = [(re.compile(p), r) for p, r in (
     (r"(?<=[\w\)\]] )<(?= [\w\(])", ">="), (r"(?<=[\w\)\]] )>(?= [\w\(])", "<="), (r"==", "!="), (r"!=", "=="), (r"(?<= )\+(?= \w)", "-"), (r"(?<= )-(?= \w)", "+"),
@@ -31,7 +32,7 @@ OURS = ("runtime/", "native/", "crates/", "platform/", "localization/", "tools/"
 
 def population(build, kept):
     """{kind: [files]} that some test is built from or reads, of the project's own."""
-    programs = {route.joined(build.folder, w) for command, _ in build.tests.values() for w in command}
+    programs = {p for name in build.tests for p in build.read_at_run(name, kept)[2]}
     files = subprocess.run(["git", "-C", build.tree, "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
     held = {p for name in build.tests for p in build.read_at_run(name, kept)[1]}
     out = {k: [] for k in KINDS}
@@ -82,6 +83,7 @@ def main():
     def cycle(files, name, *more):
         place = work / name
         shutil.rmtree(place, ignore_errors=True)
+        measure_wait.wait()         # no build beside a timed run
         began = time.perf_counter()
         r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(pathlib.Path(route.__file__)), "cycle", "--build", str(folder), "--files", *files, "--jobs", str(args.jobs), "--out",
                             str(place), "--wide", str(work / "wide.tsv"), *more], capture_output=True, text=True, encoding="utf-8")
