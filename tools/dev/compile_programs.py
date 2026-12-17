@@ -1,9 +1,12 @@
 """Every program in every output variant, into one file. compile_programs.py dxil|dxbc|spirv OUT.bin [SPIRV_TOOL]
 compile_programs.py record: records the program set at the store version (store_programs.txt, see check_store_programs).
+compile_programs.py includes: checks that no source reads a file its stages' keys leave out (dxc -M, in every variant).
 
 The generated programs are runtime/src/render/programs/ (build_programs.py); table.tsv maps every text's hash to the program
 that compiled the same. The written shaders are `WRITTEN` in NebulaShaderId order, from 1. Compiled stages are kept by
-content in OUT's folder, so a rebuild compiles what changed; NEBULA_PROGRAM_STAGES names another folder for them (one
+content in OUT's folder, keyed by what each source itself includes (shader_cache.Sources), so a rebuild compiles what
+changed; the stages of earlier edits stay beside them up to KEEP_BYTES, so an edit taken back, or a change of branch,
+compiles nothing twice. OUT.d names every file read, for ninja. NEBULA_PROGRAM_STAGES names another folder for them (one
 folder of stages per backend in it), which GitHub's jobs keep between runs with the compiler cache (N-1045). Format:
 core/program_table.cpp."""
 import hashlib
@@ -14,6 +17,9 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shader_cache  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MATERIALS = os.path.join(ROOT, "runtime", "src", "render", "materials")
 PROGRAMS = os.path.join(ROOT, "runtime", "src", "render", "programs")
@@ -21,6 +27,7 @@ STORE = os.path.join(ROOT, "runtime", "include", "galaxy")
 DXC = os.environ.get("GALAXY_DXC", "dxc")
 FXC = os.environ.get("GALAXY_FXC", "fxc")  # dxbc: Direct3D 11, shader model 5.0
 JOBS = int(os.environ.get("JOBS", "24"))
+KEEP_BYTES = 256 << 20  # stages of no program of this tree, kept beside its own (none under NEBULA_PROGRAM_STAGES)
 # spirv for the Metal renderer (the Apple build: its programs are this file turned to MSL, platform/apple/tools/programs_msl):
 # the bound-table form also adds each map's own level bias where Metal's sampler adds none (program.hlsli TABLE_BIAS).
 METAL = os.environ.get("GALAXY_PROGRAMS_METAL") == "1"
@@ -112,16 +119,34 @@ def read(path):
         return f.read().replace("\r\n", "\n")
 
 
-def included_shaders(text, seen):
-    """The .hlsl files a source includes from the materials folder (recursively, each once), as one text: the .hlsli are
-    in every stage's key already."""
-    out = ""
-    for name in re.findall(r'^\s*#\s*include\s+"([^"]+\.hlsl)"', text, re.M):
-        if name not in seen:
-            seen.add(name)
-            inner = read(os.path.join(MATERIALS, name))
-            out += "\0" + name + "\0" + inner + included_shaders(inner, seen)
-    return out
+def source_id(sources, source):
+    """One source's part of its stages' keys: its text, and the name and text of every file it includes."""
+    files, _ = sources.closure(source)
+    digest = hashlib.sha256(read(source).encode())
+    for path in files[1:]:
+        digest.update(b"\0" + os.path.relpath(path, ROOT).replace("\\", "/").encode() + b"\0" + read(path).encode())
+    return digest.hexdigest()
+
+
+def whole(data):
+    """Whether a kept stage is a compiler's whole output: a DXIL or DXBC container of the size it states, or SPIR-V words."""
+    if data[:4] == b"DXBC":
+        return len(data) >= 28 and struct.unpack_from("<I", data, 24)[0] == len(data)
+    return data[:4] == b"\x03\x02\x23\x07" and len(data) % 4 == 0
+
+
+def drop_spare(cache, live, keep_bytes):
+    """Removes the stages no program of this tree has, the oldest first, past `keep_bytes` of them."""
+    spare = []
+    for entry in os.scandir(cache):
+        if entry.name not in live and not entry.name.endswith(".tmp"):
+            at = entry.stat()
+            spare.append((at.st_mtime, at.st_size, entry.path))
+    total = 0
+    for _, size, path in sorted(spare, reverse=True):
+        total += size
+        if total > keep_bytes:
+            os.remove(path)
 
 
 def spirv_tool_id():
@@ -217,6 +242,25 @@ def check_store_programs(record=False):
     return False
 
 
+def check_includes():
+    """compile_programs.py includes: every source in every variant, dxc -M against shader_cache's reading (dxc stands
+    in for fxc and galaxy_native_spirv: the same defines choose the includes)."""
+    units = []
+    names = [os.path.join(MATERIALS, n + ".hlsl") for n in WRITTEN if n != "-"]
+    names += [os.path.join(PROGRAMS, n) for n in sorted(os.listdir(PROGRAMS)) if n.endswith(".hlsl")]
+    for source in names:
+        for variant, (_, defines) in VARIANTS.items():
+            for more in ([], ["NATIVE_WIDE"] + DXBC_TABLE):
+                options = ["-nologo", "-T", "ps_6_0", "-E", "main"]
+                options += ["-D" + (d if "=" in d else d + "=1") for d in defines + more]
+                units.append((os.path.basename(source) + " " + variant, source, options, ""))
+    missed = shader_cache.includes_check(DXC, units, shader_cache.Sources([MATERIALS], [MATERIALS, PROGRAMS]))
+    for line in missed[:40]:
+        print("compile_programs.py:", line)
+    print(f"programs includes: {len(names)} sources, {len(units)} readings, {len(missed)} file(s) a key leaves out")
+    return 1 if missed else 0
+
+
 def main():
     if sys.argv[1:] == ["record"]:
         return 0 if check_store_programs(record=True) else 1
@@ -225,6 +269,8 @@ def main():
         print("compile_programs.py:", problem)
     if sys.argv[1:] == ["check"]:
         return 1 if layout else 0
+    if sys.argv[1:] == ["includes"]:
+        return check_includes()
     if layout or not check_store_programs():
         return 1
     backend, out = sys.argv[1], sys.argv[2]
@@ -234,9 +280,8 @@ def main():
     cache = os.path.join(stages, backend) if stages else out + ".stages"
     os.makedirs(cache, exist_ok=True)
     headers = "".join(read(os.path.join(MATERIALS, n)) for n in sorted(os.listdir(MATERIALS)) if n.endswith(".hlsli"))
-    # A stage's key: the compiler, every .hlsli of the materials folder, the source with the .hlsl it includes, the stage,
-    # entry and defines; the compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id). DXC by its
-    # path and its own version line (a stage folder kept between builds, NEBULA_PROGRAM_STAGES, outlives a compiler); fxc
+    # A stage's key: the compiler, the source with every file it includes (source_id), the stage, entry and defines; the
+    # compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id). DXC by its path and its own version line (a stage folder kept between builds, NEBULA_PROGRAM_STAGES, outlives a compiler); fxc
     # by its path, which names the Windows SDK's version.
     if backend == "dxil":
         version = subprocess.run([DXC, "--version"], capture_output=True, text=True)
@@ -249,21 +294,31 @@ def main():
     rows = {}
     flags = {}
     coords = {}
+    sources = shader_cache.Sources([MATERIALS], [MATERIALS, PROGRAMS])
+    source_ids = {}
+    stamps = {}
 
-    def add(stage, row, source, text, entry, defines, variant, bound_form=True):
-        text = text + included_shaders(text, set())
+    def stamp(source):
+        """The time and size of everything a source reads, so that an edit made while its stages compile is seen."""
+        return [(at.st_mtime_ns, at.st_size) for at in map(os.stat, sources.closure(source)[0])]
+
+    def add(stage, row, source, entry, defines, variant, bound_form=True):
+        if source not in source_ids:
+            stamps[source] = stamp(source)
+            source_ids[source] = source_id(sources, source)
+        text = source_ids[source]
         if backend == "dxbc":
             # Both stages declare the tables (program.hlsli); only a pixel program reads its stored bound form.
             defines = defines + DXBC_TABLE
             if stage == "ps":
                 variant += BOUND_OFFSET
             bound_form = False
-        key = hashlib.sha1(("\0".join([tool_id, headers, text, stage, entry] + defines)).encode()).hexdigest()
+        key = hashlib.sha1(("\0".join([tool_id, text, stage, entry] + defines)).encode()).hexdigest()
         jobs[key] = (source, stage, entry, defines)
         rows.setdefault((stage, row), {})[variant] = key
         if backend == "spirv" and stage == "ps" and bound_form:
             bound = defines + ["NEBULA_BOUND_TABLES"] + (["NEBULA_METAL_TABLE_BIAS"] if METAL else [])
-            bound_key = hashlib.sha1(("\0".join([tool_id, headers, text, stage, entry] + bound)).encode()).hexdigest()
+            bound_key = hashlib.sha1(("\0".join([tool_id, text, stage, entry] + bound)).encode()).hexdigest()
             jobs[bound_key] = (source, stage, entry, bound)
             rows[(stage, row)][variant + BOUND_OFFSET] = bound_key
 
@@ -275,13 +330,13 @@ def main():
         if stage == "vs":
             for name in filter(kept, VERTEX_FORMS):
                 index, defines = VARIANTS[name]
-                add(stage, row, source, text, entry, defines, index)
+                add(stage, row, source, entry, defines, index)
             flags[(stage, row)] = READS_WORLD if "world_" in text else 0
             return
         for name, (index, defines) in VARIANTS.items():
             if (name == "sample" and "discard" not in text) or not kept(name):
                 continue
-            add(stage, row, source, text, entry, defines, index)
+            add(stage, row, source, entry, defines, index)
         flags[(stage, row)] = LIT if "program_lit.hlsli" in text else 0
 
     for number, name in enumerate(WRITTEN, 1):
@@ -299,10 +354,9 @@ def main():
             continue
         add_program("ps", row, source, "native_ps")
         # Lines and points are widened in this form.
-        text = read(source)
         for form in filter(kept, VERTEX_FORMS):
             index, defines = VARIANTS[form]
-            add("vs", row | 1, source, text, "native_vs", defines + ["NATIVE_WIDE"], index)
+            add("vs", row | 1, source, "native_vs", defines + ["NATIVE_WIDE"], index)
         flags[("vs", row | 1)] = 0
 
     table = {}
@@ -315,11 +369,14 @@ def main():
             add_program(stage, int(group[1:], 16), os.path.join(PROGRAMS, group + ".hlsl"), "program_" + stage)
             groups[group] = (stage, int(group[1:], 16))
 
+    refused = [line for source in source_ids for line in sources.refused(source)]
+    if refused:
+        print("\n".join("compile_programs.py: " + line for line in refused[:40]))
+        return 1
+
     def compile_job(item):
         key, (source, stage, entry, defines) = item
         target = os.path.join(cache, key)
-        if os.path.exists(target) and os.path.getsize(target) != 0:
-            return None
         temp = target + ".tmp"
         if backend == "dxil":
             command = [DXC, "-nologo", "-T", stage + "_6_0", "-E", entry, "-O3", "-WX", "-Qstrip_debug", "-Qstrip_reflect",
@@ -337,16 +394,33 @@ def main():
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0 or not os.path.exists(temp):
             return f"{source} {stage} {' '.join(defines)}\n{result.stdout[:800]}{result.stderr[:1500]}"
+        # The key is the text read above: a stage of another text must not be kept under it.
+        if stamp(source) != stamps[source]:
+            return f"{source} was edited while it was compiled: build again"
         os.replace(temp, target)
         return None
 
-    print(f"programs {backend}: {len(jobs)} stages, {JOBS} jobs", flush=True)
+    have = {entry.name for entry in os.scandir(cache) if entry.stat().st_size != 0}
+    missing = [item for item in jobs.items() if item[0] not in have]
+    print(f"programs {backend}: {len(jobs)} stages, {len(missing)} to compile, {JOBS} jobs", flush=True)
     with ThreadPoolExecutor(JOBS) as pool:
-        failed = [r for r in pool.map(compile_job, jobs.items()) if r]
+        failed = [r for r in pool.map(compile_job, missing) if r]
     for f in failed[:40]:
         print("FAILED", f)
     if failed:
         print(len(failed), "of", len(jobs), "failed")
+        return 1
+
+    made = {}
+    for key in jobs:
+        with open(os.path.join(cache, key), "rb") as f:
+            made[key] = f.read()
+    digest_of = {key: hashlib.sha256(data).digest() for key, data in made.items()}
+    damaged = [key for key, data in made.items() if not whole(data)]
+    for key in damaged:
+        os.remove(os.path.join(cache, key))
+    if damaged:
+        print(f"{len(damaged)} kept stages were damaged on the disk and are removed: build again")
         return 1
 
     # A SPIR-V vertex module reads its every input. DXIL keeps its signature as declared; its drivers fetch only what
@@ -356,8 +430,7 @@ def main():
         for key, (source, stage, entry, defines) in sorted(jobs.items()):
             if stage != "vs":
                 continue
-            with open(os.path.join(cache, key), "rb") as f:
-                locations = vertex_unused_inputs(f.read())
+            locations = vertex_unused_inputs(made[key])
             if locations:
                 unread.append(f"{os.path.basename(source)} {' '.join(defines) or 'base'}: input locations {locations}")
         for u in unread[:40]:
@@ -372,8 +445,7 @@ def main():
     for stage, row in groups.values():
         digest = hashlib.sha256()
         for variant, key in sorted(rows[(stage, row)].items()):
-            with open(os.path.join(cache, key), "rb") as f:
-                digest.update(struct.pack("<I", variant) + hashlib.sha256(f.read()).digest())
+            digest.update(struct.pack("<I", variant) + digest_of[key])
         digest = (stage, digest.digest())
         # fxc folds texts dxc keeps apart into the same bytes: the set's dedupe is judged on the other backends.
         if digest in seen and backend != "dxbc":
@@ -399,9 +471,7 @@ def main():
         nonlocal at
         if key in placed:
             return placed[key]
-        with open(os.path.join(cache, key), "rb") as f:
-            data = f.read()
-        digest = hashlib.sha256(data).digest()
+        data, digest = made[key], digest_of[key]
         if digest in sizes:
             placed[key] = sizes[digest]
             return placed[key]
@@ -427,15 +497,10 @@ def main():
         identity = b"\0" * 7 + b"\1"
     head = MAGIC + struct.pack("<II", len(vertex), len(pixel)) + interface.encode() + identity
     blob = head + b"".join(packed) + b"".join(chunks)
-    temp = out + ".tmp"
-    with open(temp, "wb") as f:
-        f.write(blob)
-    os.replace(temp, out)
+    shader_cache.write_if_changed(out, blob)
     print(f"programs {backend}: vertex {len(vertex)} pixel {len(pixel)} ids, {len(jobs)} stages, {len(sizes)} distinct, {len(blob)} bytes")
-    live = set(jobs)
-    for name in os.listdir(cache):
-        if name not in live and not name.endswith(".tmp"):
-            os.remove(os.path.join(cache, name))
+    shader_cache.write_depfile(out + ".d", out, [path for source in source_ids for path in sources.closure(source)[0]])
+    drop_spare(cache, jobs, 0 if stages else KEEP_BYTES)
     return 0
 
 

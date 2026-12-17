@@ -76,13 +76,14 @@ file(GLOB galaxy_rt_shader_inputs CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/rt/shaders.tsv"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/water/*.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/water/*.hlsli"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/pbr/*.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders/pbr/*.hlsli")
-list(APPEND galaxy_rt_shader_inputs "${galaxy_rt_dir}/rt_bindings.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/compile_rt_shaders.py")
+list(APPEND galaxy_rt_shader_inputs "${galaxy_rt_dir}/rt_bindings.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/compile_rt_shaders.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/shader_cache.py")
 function(galaxy_rt_shader_header output dxc)
     file(MAKE_DIRECTORY "${galaxy_rt_generated}")
     add_custom_command(OUTPUT "${galaxy_rt_generated}/rt_shaders_${output}.h"
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/compile_rt_shaders.py" ${output} "${dxc}"
                 "${galaxy_rt_generated}/rt_shaders_${output}.h"
-        DEPENDS ${galaxy_rt_shader_inputs}
+        DEPENDS ${galaxy_rt_shader_inputs} DEPFILE "${galaxy_rt_generated}/rt_shaders_${output}.h.d"
         COMMENT "The tracer's ${output} shaders (compile_rt_shaders.py)"
         VERBATIM)
     add_custom_target(galaxy_rt_shaders_${output} DEPENDS "${galaxy_rt_generated}/rt_shaders_${output}.h")

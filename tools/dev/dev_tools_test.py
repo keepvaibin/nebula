@@ -212,6 +212,61 @@ if "warn" in text:
             self.assertIn("a warning", made[1][1])
         self.assertFalse((self.root / "work" / "b.out").exists(), "a refused shader leaves no object behind")
 
+    def test_an_include_that_names_no_file_stops_the_build(self):
+        self.put("a.hlsl", '#define H "b.hlsl"\n#include H\n')
+        runs, made = self.make()
+        self.assertEqual((runs, made[0][0]), (["b"], None))
+        self.assertIn("names no file", made[0][1])
+
+    def test_an_include_after_a_comment_or_inside_one(self):
+        self.put("a.hlsl", '/* first */ #include "deep.hlsli"\n// #include "b.hlsl"\n// #include "gone.hlsl"\nfloat a; // "/*"\n#include "late.hlsli"\n')
+        self.put("late.hlsli", "float l;\n")
+        files, followed = shader_cache.Sources([str(self.shaders)], [str(self.shaders)]).closure(str(self.shaders / "a.hlsl"))
+        self.assertTrue(followed, "a file that is only named in a comment need not be there")
+        self.assertEqual([pathlib.Path(f).name for f in files], ["a.hlsl", "b.hlsl", "deep.hlsli", "inner.hlsli", "late.hlsli"])
+
+    def test_the_depfile_names_what_was_read(self):
+        path = self.root / "out.d"
+        shader_cache.write_depfile(str(path), str(self.root / "out file.h"), [str(self.shaders / "b.hlsl"), str(self.shaders / "a.hlsl")])
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("out\\ file.h: ", text)
+        self.assertLess(text.index("a.hlsl"), text.index("b.hlsl"))
+        self.assertNotIn("\\shaders", text)
+
+    def test_the_programs_keys_hold_their_own_includes_alone(self):
+        """The real sources: an include read by two materials is in the keys of those two, and one outside the folder is in its reader's."""
+        folder = compile_programs.MATERIALS
+        sources = shader_cache.Sources([folder], [folder, compile_programs.PROGRAMS])
+        readers = {}
+        for name in os.listdir(folder):
+            if name.endswith(".hlsl"):
+                path = os.path.join(folder, name)
+                self.assertEqual(sources.refused(path), [])
+                files, followed = sources.closure(path)
+                self.assertTrue(followed, name)
+                for f in files[1:]:
+                    readers.setdefault(os.path.basename(f), set()).add(name)
+        self.assertEqual(readers["snow_core.hlsli"], {"snow_field.hlsl", "snow_surface.hlsl"})
+        self.assertIn("fur.hlsl", readers["rt_fur.hlsli"])
+        self.assertIn("big_bubble.hlsl", readers["bubble_film.hlsli"])
+
+    def test_kept_stages(self):
+        container = b"DXBC" + bytes(20) + struct.pack("<I", 40) + bytes(12)
+        self.assertTrue(compile_programs.whole(container))
+        self.assertFalse(compile_programs.whole(container[:-1]))
+        self.assertFalse(compile_programs.whole(bytes(40)))
+        self.assertTrue(compile_programs.whole(struct.pack("<II", 0x07230203, 1)))
+        self.assertFalse(compile_programs.whole(struct.pack("<II", 0x07230203, 1)[:-1]))
+        kept = self.root / "kept"
+        kept.mkdir()
+        for n, name in enumerate(("live", "oldest", "older", "newest")):
+            (kept / name).write_bytes(bytes(10))
+            os.utime(kept / name, (n, n))
+        compile_programs.drop_spare(str(kept), {"live"}, 20)
+        self.assertEqual(sorted(os.listdir(kept)), ["live", "newest", "older"])
+        compile_programs.drop_spare(str(kept), {"live"}, 0)
+        self.assertEqual(os.listdir(kept), ["live"])
+
     def test_the_tracers_keys_hold_every_include(self):
         """The real sources: every shader's includes are followed, so none falls back to the whole folder."""
         import importlib.util

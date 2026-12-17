@@ -498,6 +498,7 @@ def main():
         lines.append("    {nullptr, nullptr, 0u},")
     lines.append("};")
     shader_cache.write_if_changed(out, ("\n".join(lines) + "\n").encode())
+    shader_cache.write_depfile(out + ".d", out, [path for unit in units for path in sources.closure(unit[1])[0]])
     print("%s: %s" % (backend, said))
     return 0
 

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compiled shaders kept by content, for compile_rt_shaders.py.
+"""Compiled shaders kept by content, for compile_rt_shaders.py; and what a source includes, for compile_programs.py too.
 
 A shader is compiled again only when something that decides its bytes changed: the compiler (its program and the
 libraries beside it, by content), the command's options, or the text of the source and of every file it can include. What
 a source can include is read from its `#include` lines, in any branch of any `#if`, so the set is never smaller than what
-the compiler reads (`includes_check` compares the two). A source this cannot follow (an include named by a macro, or one
-that is found nowhere) takes every shader file of the folders as its inputs.
+the compiler reads (`includes_check` compares the two). An include that names its file by a macro cannot be read so, and
+the build refuses it (`refused`). A source with an include that is found nowhere takes every shader file of the folders as
+its inputs.
 
 Only a compile that said nothing is kept, so a kept shader is one that compiled with no message. A kept file holds its
 own SHA-256 in front of the bytes: one cut short or changed on the disk is compiled again. Files are put in place by a
@@ -20,8 +21,10 @@ import sys
 import threading
 
 FORMAT = b"nebula-shader-cache-2"
-INCLUDE = re.compile(r'^[ \t]*#[ \t]*include\b[ \t]*(.*)$', re.M)
+INCLUDE = re.compile(r'#[ \t]*include(?![A-Za-z0-9_])[ \t]*([^\n]*)')
 QUOTED = re.compile(r'"([^"\n]+)"|<([^>\n]+)>')
+# A string (kept), or a comment (a blank to the compiler).
+COMMENT = re.compile(r'("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*.*?(?:\*/|\Z)', re.S)
 # What a compiler is made of, beside its own program.
 COMPILER_PARTS = ("dxcompiler.dll", "dxil.dll", "libdxcompiler.so", "libdxil.so", "libdxcompiler.dylib",
                   "../lib/libdxcompiler.so", "../lib/libdxil.so", "../lib/libdxcompiler.dylib")
@@ -61,6 +64,8 @@ class Sources:
         self.include_folders = [os.path.normpath(p) for p in include_folders]
         self.every_folder = [os.path.normpath(p) for p in every_folder]
         self._text = {}
+        self._named = {}
+        self._closures = {}
         self._every = None
 
     def text(self, path):
@@ -76,26 +81,49 @@ class Sources:
                                  for name in os.listdir(folder) if name.endswith((".hlsl", ".hlsli", ".h")))
         return self._every
 
+    def includes(self, path):
+        """([(name, whether the compiler reads the line)], [a line that names no file]) of one file. A name inside a
+        comment counts as an input where such a file is (galaxy_native_spirv puts that file's text there too)."""
+        path = os.path.normpath(path)
+        if path not in self._named:
+            raw = self.text(path).decode("utf-8", "replace").replace("\\\r\n", "").replace("\\\n", "").replace("\r\n", "\n")
+            read = COMMENT.sub(lambda m: m.group(1) or " ", raw)
+            names, unread = {}, []
+            for text, real in ((raw, False), (read, True)):
+                for line in INCLUDE.findall(text):
+                    named = QUOTED.match(line)
+                    if named:
+                        name = named.group(1) or named.group(2)
+                        names[name] = names.get(name, False) or real
+                    elif real:
+                        unread.append(line.strip())
+            if "__has_include" in read:
+                unread.append("__has_include")
+            self._named[path] = (sorted(names.items()), unread)
+        return self._named[path]
+
+    def refused(self, source):
+        """The includes of `source` and of what it reads that name no file, each a line for the build's message."""
+        return ["%s: an #include that names no file (%s): its key could not hold what it reads" % (path, line)
+                for path in self.closure(source)[0] for line in self.includes(path)[1]]
+
     def closure(self, source):
         """(the files `source` can read, whether every include was followed), the source first and the rest by name."""
         source = os.path.normpath(source)
+        if source in self._closures:
+            return self._closures[source]
         seen, pending, followed = {source}, [source], True
         while pending:
             path = pending.pop()
-            text = self.text(path).decode("utf-8", "replace").replace("\\\r\n", "").replace("\\\n", "")
-            if "__has_include" in text:
+            names, unread = self.includes(path)
+            if unread:
                 followed = False
-            for line in INCLUDE.findall(text):
-                named = QUOTED.match(line)
-                if not named:
-                    followed = False
-                    continue
-                name = named.group(1) or named.group(2)
+            for name, real in names:
                 # Every place the name is found is an input, not only the first: the compiler's own order decides between
                 # them, and a key that holds both is right whichever it takes.
                 places = {os.path.normpath(os.path.join(folder, name)) for folder in [os.path.dirname(path)] + self.include_folders}
                 found = [p for p in sorted(places) if os.path.isfile(p)]
-                if not found:
+                if not found and real:
                     followed = False
                 for place in found:
                     if place not in seen:
@@ -103,7 +131,8 @@ class Sources:
                         pending.append(place)
         if not followed:
             seen.update(self.every())
-        return [source] + sorted(seen - {source}), followed
+        self._closures[source] = ([source] + sorted(seen - {source}), followed)
+        return self._closures[source]
 
 
 def key_of(compiler, command, files, root, sources):
@@ -192,6 +221,15 @@ def write_if_changed(path, data):
     return True
 
 
+def write_depfile(path, output, files):
+    """Every file `output` was made from, for ninja: one outside the folders the build names is an input as well."""
+    def name(p):
+        return os.path.abspath(p).replace("\\", "/").replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
+
+    text = name(output) + ":" + "".join(" \\\n  " + name(f) for f in sorted(set(files))) + "\n"
+    write_if_changed(path, text.encode("utf-8"))
+
+
 def compile_all(units, dxc, store, sources, root):
     """[(bytes or None, fault)] in the units' order. A unit is (label, source, options, target): `options` with no path,
     `target` the object file the compiler writes. The largest sources start first: one shader is most of the tracer's
@@ -202,7 +240,10 @@ def compile_all(units, dxc, store, sources, root):
 
     def one(unit):
         label, source, options, target = unit
-        files, _ = sources.closure(source)
+        files, followed = sources.closure(source)
+        refused = [] if followed else sources.refused(source)
+        if refused:
+            return None, "%s: %s" % (label, refused[0])
         key = key_of(compiler, options + ["source:" + os.path.relpath(source, root).replace("\\", "/")], files, root, sources)
         data = store.get(key)
         if data is not None:
@@ -272,4 +313,4 @@ def includes_check(dxc, units, sources):
 
 
 if __name__ == "__main__":
-    sys.exit("shader_cache.py is a part of compile_rt_shaders.py")
+    sys.exit("shader_cache.py is a part of compile_rt_shaders.py and compile_programs.py")
