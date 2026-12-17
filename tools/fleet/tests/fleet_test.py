@@ -177,6 +177,12 @@ class Order(Base):
         self.assertEqual(self.times([("long", "long", 0), ("normal", "normal", 1), ("check", "check", 2), ("blocker", "blocker", 3),
                                      ("late", "blocker", 2701)]), ["blocker", "check", "normal", "long", "late"])
 
+    def test_the_shorter_goes_first_among_its_like(self):
+        for name, estimate, asked in (("minute", 60, 0), ("ten", 10, 50), ("late", 10, 101), ("no check", 150, 1)):
+            self.request(kind="check", agent=name, estimate=estimate, clock=lambda asked=asked: 1000.0 + asked).enter()
+        self.assertEqual([w.about()[1]["agent"] for w in leases.waiters(self.gpu)], ["ten", "minute", "late", "no check"])
+        self.assertEqual(leases.waiters(self.gpu)[-1].about()[1]["class"], "normal")
+
     def test_a_landing_goes_first_and_the_gate_reads_our_place(self):
         import gate
         ours = self.request(kind="blocker")
@@ -216,7 +222,7 @@ class Order(Base):
     def test_a_request_that_waits_for_its_other_machine_does_not_keep_this_one_idle(self):
         owner = self.request(("linux",), agent=8, estimate=500)
         self.assertTrue(owner.acquire(5))
-        both = self.request(("linux", "tablet"), agent=1)
+        both = self.request(("linux", "tablet"), agent=1, estimate=5)
         both.enter()
         short, long = self.request(("tablet",), agent=2, estimate=20), self.request(("tablet",), agent=3, estimate=300)
         self.assertFalse(long.acquire(0.6), "long work does not pass")
@@ -231,7 +237,7 @@ class Order(Base):
         both.release()
         soon = self.request(("linux",), agent=9, estimate=10)
         self.assertTrue(soon.acquire(5))
-        both = self.request(("linux", "tablet"), agent=1)
+        both = self.request(("linux", "tablet"), agent=1, estimate=5)
         both.enter()
         self.assertFalse(self.request(("tablet",), agent=6, estimate=20).acquire(0.6), "its other machine is free before the short job would end")
         both.leave()

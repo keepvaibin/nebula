@@ -222,7 +222,7 @@ def run(args, places, echo=sys.stdout, judge=leases.why_not_gone):
         folder = new_folder(places, args.agent, args.task_id)
         args.folder = str(folder)
         record = Record(folder, {"schema": "nebula-attempt/1", "attempt": folder.name, "agent": args.agent, "task": args.task_id,
-                                 "class": args.kind, "resources": asked.resources, "on": args.on, "command": args.command, "token": asked.token,
+                                 "class": asked.kind, "resources": asked.resources, "on": args.on, "command": args.command, "token": asked.token,
                                  "estimate_s": args.estimate, "limit_s": args.limit, "outcome": "waiting", "exit": None})
         record.mark("asked", must=True)
     except OSError as error:

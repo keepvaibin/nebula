@@ -304,6 +304,9 @@ class Request:
         if unknown:
             raise ValueError("no such machine: %s (%s)" % (", ".join(unknown), ", ".join(ORDER)))
         self.places, self.resources = places, sorted(set(resources), key=ORDER.index)
+        if kind == "check" and float(estimate) > SHORT:
+            kind = "normal"
+            say("fleet: a check takes 60 s at the most: this one asks as `normal`. Cut it into cases (`fleet.py batch`)")
         self.agent, self.task, self.kind, self.estimate, self.limit = agent, plain(task), kind, float(estimate), float(limit)
         self.clock, self.sleep, self.say, self.judge = clock, sleep, say, judge
         self.asked = clock()
@@ -328,8 +331,9 @@ class Request:
         return out
 
     def enter(self):
-        """One place, the same in every queue: two requests for the same two machines then meet in the same order at both."""
-        at = int((self.asked + CLASSES[self.kind]) * 1000)
+        """One place, the same in every queue, later by twice what the job expects to take (20 minutes at the most): the shorter goes first,
+        and none is passed for ever. One place in all: two requests for the same two machines then meet in the same order at both."""
+        at = int((self.asked + CLASSES[self.kind] + 2 * min(self.estimate, 600.0)) * 1000)
         body = self.line() + "\n" + json.dumps({"class": self.kind, "estimate_s": self.estimate, "asked": self.asked, "agent": self.agent,
                                                 "task": self.task, "resources": self.resources}) + "\n"
         folders = [(r, queue_folder(self.places.locks(r)[0])) for r in self.resources]
