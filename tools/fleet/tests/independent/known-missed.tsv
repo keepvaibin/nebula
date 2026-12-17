@@ -122,3 +122,13 @@ route.committed-since	agent-1	defect	an edit that was committed before the tests
 route.taken-back-since	agent-1	defect	the tests passed over an edit that was then taken back: the source that is there now was never tested
 route.shadow-run-first	agent-1	defect	in a folder where no test ever ran, the shadow run names no missed failure
 route.shadow-run-control	agent-1	defect	a failure found only because the test was this run's control is not named as missed
+loop.look.no-target	agent-3	defect	nothing to judge ends with 0
+loop.look.run-failed	agent-3	defect	the run's own result is never read: a failed run's pictures are judged
+loop.look.no-result	agent-3	defect	the same without any result
+loop.look.other-build	agent-3	defect	the pictures of an earlier build answer for the one named
+loop.look.log-cut	agent-3	gap	a run.log cut in its middle is not noticed
+loop.look.other-preset	agent-3	gap	the preset the log names is kept and never compared
+loop.look.software	agent-3	gap	a software adapter is not refused
+loop.look.lost-in-vulkan	agent-3	gap	VK_ERROR_DEVICE_LOST is not among the words for a lost card
+loop.capture.run-failed	agent-3	defect	1 in (0, None, True) is true in Python: a failed run counts as passed
+loop.capture.no-answer	agent-3	defect	no answer of the harness counts as passed
