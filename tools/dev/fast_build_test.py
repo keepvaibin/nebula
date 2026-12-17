@@ -90,6 +90,85 @@ class TreeTest(Scratch):
         self.assertEqual(fb.freshen(fb.Tree(self.tree), root)[0], [], "a newer time is seen by ninja itself")
 
 
+    def test_a_source_put_back_after_a_red_build(self):
+        root = self.root / "root"
+        root.mkdir()
+        source = self.tree / "a.cpp"
+        old = source.stat().st_mtime_ns
+        fb.write_json(root / "inputs.json", fb.freshen(fb.Tree(self.tree), root)[1])
+        self.put("a.cpp", "int b;\n")                       # compiled, then the build ended red for another file
+        os.utime(source, ns=(old + 10 ** 9, old + 10 ** 9))
+        fb.write_json(root / "inputs.json", fb.freshen(fb.Tree(self.tree), root)[1])
+        self.assertEqual(fb.freshen(fb.Tree(self.tree), root)[0], [], "the same text is not read again")
+        self.put("a.cpp", "int a;\n")
+        os.utime(source, ns=(old, old))
+        self.assertEqual(fb.freshen(fb.Tree(self.tree), root)[0], ["a.cpp"])
+
+    def test_a_source_edited_while_it_is_built(self):
+        root = self.root / "root"
+        root.mkdir()
+        source, tree = self.tree / "a.cpp", fb.Tree(self.tree)
+        old = source.stat().st_mtime_ns
+        inputs = fb.freshen(tree, root)[1]
+        fb.write_json(root / "inputs.json", inputs)
+        self.assertFalse(fb.note_moved(tree, root, inputs))
+        self.put("a.cpp", "int during;\n")
+        self.assertTrue(fb.note_moved(tree, root, inputs))
+        self.put("a.cpp", "int a;\n")
+        os.utime(source, ns=(old, old))
+        self.assertEqual(fb.freshen(fb.Tree(self.tree), root)[0], ["a.cpp"])
+
+
+class ConfigureTest(Scratch):
+    """Folder.configure with a stand-in for cmake that keeps its cache as cmake does."""
+
+    def setUp(self):
+        super().setUp()
+        self.source, self.logs = self.root / "source", self.root / "logs"
+        self.source.mkdir()
+        self.logs.mkdir()
+        (self.root / "cmake.py").write_text(
+            "import pathlib, sys\n"
+            "a = sys.argv[1:]\n"
+            "to = pathlib.Path(a[a.index('-B') + 1]); cache = to / 'CMakeCache.txt'\n"
+            "v = dict(l.split(':STRING=', 1) for l in cache.read_text().splitlines()) if cache.exists() else {}\n"
+            "v['CMAKE_HOME_DIRECTORY'] = a[a.index('-S') + 1]\n"
+            "v.update(x[2:].split('=', 1) for x in a if x.startswith('-D'))\n"
+            "v.setdefault('NEBULA_DEFAULT', (pathlib.Path(v['CMAKE_HOME_DIRECTORY']) / 'default').read_text())\n"
+            "cache.write_text(''.join('%s:STRING=%s\\n' % i for i in v.items())); (to / 'build.ninja').write_text('')\n")
+        (self.source / "default").write_text("OFF")
+        self.real = fb.subprocess.run
+        fb.subprocess.run = lambda command, **more: self.real([sys.executable, str(self.root / "cmake.py")] + command[1:], **more)
+        self.addCleanup(setattr, fb.subprocess, "run", self.real)
+
+    def configure(self, settings, rules="1"):
+        folder = fb.Folder("msvc", self.source, self.root, settings, "cmake", sys.executable, dict(os.environ), self.logs)
+        return folder.configure(rules), fb.cache_values(folder.at)
+
+    def test_a_folder_holds_this_calls_settings_alone(self):
+        deps = {"NEBULA_HOST_IPO": "ON", "FETCHCONTENT_SOURCE_DIR_VMA": "D:/deps/vma-src"}
+        self.assertTrue(self.configure(deps)[0])
+        self.assertFalse(self.configure(deps)[0])
+        done, cache = self.configure({"NEBULA_HOST_IPO": "ON"})
+        self.assertTrue(done)
+        self.assertNotIn("FETCHCONTENT_SOURCE_DIR_VMA", cache)
+        self.assertEqual(cache["CMAKE_MAKE_PROGRAM"], sys.executable)
+        (self.source / "default").write_text("ON")          # a commit changes an option's default
+        done, cache = self.configure({"NEBULA_HOST_IPO": "ON"}, rules="2")
+        self.assertEqual((done, cache["NEBULA_DEFAULT"]), (True, "ON"))
+        text = (self.root / "msvc/CMakeCache.txt").read_text()
+        (self.root / "msvc/CMakeCache.txt").write_text(text.replace("NEBULA_HOST_IPO:STRING=ON", "NEBULA_HOST_IPO:STRING=OFF"))
+        done, cache = self.configure({"NEBULA_HOST_IPO": "ON"}, rules="2")
+        self.assertEqual((done, cache["NEBULA_HOST_IPO"]), (True, "ON"), "a cache changed by hand is made again")
+
+    def test_another_trees_folder_is_refused(self):
+        self.configure({})
+        self.source = self.root / "other"
+        self.source.mkdir()
+        with self.assertRaises(fb.Env):
+            self.configure({})
+
+
 class FaultTest(Scratch):
     def whose(self, text):
         log = self.root / "log"

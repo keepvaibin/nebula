@@ -11,8 +11,8 @@ ones a run needs. ROOT is kept between builds and belongs to one tree.
 
 release  the gate's settings (tools/gate/build_windows.ps1).
 dev      the same without optimization across source files in the programs (NEBULA_HOST_IPO=OFF): a link takes one or two
-         seconds in place of 20 to 27. The importer is compiled in parts kept between builds (CARGO_INCREMENTAL). Its speed is not the release's. The result says `local_only`, and a release never
-         takes such a build.
+         seconds in place of 20 to 27. The importer is compiled in parts kept between builds (CARGO_INCREMENTAL). Its
+         speed is not the release's. The result says `local_only`, and a release never takes such a build.
 
 RESULT.json is `nebula-build/1` (orchestrator INTERFACE.md section 7). `state`: `built`; `failed`, a fault of the source (a
 compiler or linker said so); `env`, a fault of the machine, of a setting or of this folder (a full drive, a program that runs
@@ -22,7 +22,9 @@ by hand waits while a speed measure runs (tools/gate/measure_wait.py), as build_
 
 What ninja and cargo cannot see is checked here: a source put back with an older time (a copy that keeps times) is given
 the time of now, since both compare times alone; a compiler replaced in its place, a ROOT of another tree and a BIN holding
-files this did not put there are refused; the tree is hashed before and after."""
+files this did not put there are refused; the tree is hashed before and after. Two things stay unseen: a source changed by a
+program that gives it the same length and the same time (git does not see it either), and a source edited while a build runs
+that is then ended by force, and put back with its old time."""
 import argparse
 import concurrent.futures
 import hashlib
@@ -35,6 +37,7 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 
 SCHEMA = "nebula-build/1"
 LLVM = "C:/Program Files/LLVM/bin"
@@ -139,7 +142,8 @@ class Tree:
 
 def freshen(tree, root):
     """ninja and cargo compare times alone: a file whose content changed while its time went back (or stayed) would be built
-    as if it had not. Each such file gets the time of now. Returns their names, and what to keep once the build is done."""
+    as if it had not. Each such file gets the time of now. Returns their names, and what this build reads, which is kept
+    before anything compiles: a build that ends red has made objects of these texts too."""
     before = read_json(root / "inputs.json", {})
     now, touched = {}, []
     for name, blob in tree.blobs.items():
@@ -156,6 +160,19 @@ def freshen(tree, root):
             touched.append(text)
         now[text] = [blob.decode(), at.st_mtime_ns]
     return touched, now
+
+
+def note_moved(tree, root, inputs):
+    """Whether the tree was edited while it was built. An object may then hold a text nobody wrote down: each such file is
+    noted as unknown, so that the next build reads it again whatever its time says."""
+    after = Tree(tree.folder)
+    if after.hash == tree.hash:
+        return False
+    for name in set(tree.blobs) | set(after.blobs):
+        if tree.blobs.get(name) != after.blobs.get(name):
+            inputs[name.decode("utf-8", "replace")] = ["", time.time_ns()]
+    write_json(root / "inputs.json", inputs)
+    return True
 
 
 # --- The tools ----------------------------------------------------------------------------------------------------------
@@ -214,7 +231,7 @@ def cache_values(folder):
     return values
 
 
-def same_setting(a, b):
+def same_path(a, b):
     return a.replace("\\", "/").lower().rstrip("/") == b.replace("\\", "/").lower().rstrip("/")
 
 
@@ -227,10 +244,14 @@ class Folder:
         self.name, self.source, self.at, self.settings = name, source, root / name, settings
         self.cmake, self.ninja, self.env, self.logs = cmake, ninja, env, logs
 
-    def configure(self):
-        """Configures when the folder is new or holds other settings; True when it did."""
+    def configure(self, rules):
+        """Configures when the folder is new, or its settings or the tree's CMake files (`rules`, one hash of them) are not
+        what it was configured with; True when it did. It then starts from an empty cache: an option this call does not name
+        (an earlier --deps), or one whose default a commit changed, would otherwise stay as it was. The objects stay, and
+        ninja makes again those whose command changed."""
         have = cache_values(self.at)
-        if have and not same_setting(have.get("CMAKE_HOME_DIRECTORY", ""), str(self.source)):
+        record = self.at / "fast-build-configured.json"
+        if have and not same_path(have.get("CMAKE_HOME_DIRECTORY", ""), str(self.source)):
             raise Env("%s was configured for %s, not %s: give each tree its own --root" % (self.at, have.get("CMAKE_HOME_DIRECTORY"), self.source))
         if have.get("CMAKE_MAKE_PROGRAM"):
             # Another ninja drops the folder's log (1.12 takes 1.11's for too old, even asked only to list): the folder's own, always.
@@ -238,15 +259,20 @@ class Folder:
             if not os.path.isfile(self.ninja):
                 raise Env("%s was configured with %s, which is gone" % (self.at, self.ninja))
         whole = have and (self.at / "build.ninja").is_file()
-        if whole and all(same_setting(have.get(k, ""), v) for k, v in self.settings.items() if not k.startswith("CMAKE_C")):
+        was = read_json(record, {})
+        if whole and was.get("settings") == self.settings and was.get("rules") == rules and \
+                all(have.get(k) == v for k, v in was.get("cache", {"": ""}).items()):
             return False
+        (self.at / "CMakeCache.txt").unlink(missing_ok=True)
         self.at.mkdir(parents=True, exist_ok=True)
         command = [self.cmake, "-S", str(self.source), "-B", str(self.at), "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + self.ninja]
         log = self.logs / (self.name + ".configure.log")
         with open(log, "w", encoding="utf-8") as f:
             done = subprocess.run(command + ["-D%s=%s" % item for item in self.settings.items()], env=self.env, stdout=f, stderr=subprocess.STDOUT)
         if done.returncode != 0:
+            (self.at / "CMakeCache.txt").unlink(missing_ok=True)
             raise Failed("%s: cmake exit %d: %s" % (self.name, done.returncode, tail(log)))
+        write_json(record, {"settings": self.settings, "rules": rules, "cache": cache_values(self.at)})
         return True
 
     def output_of(self, target):
@@ -323,7 +349,8 @@ def build_half(tree, root, logs):
         done = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT)
     if done.returncode != 0:
         raise judge("luma-test", done.returncode, log.read_text(encoding="utf-8", errors="replace"), log)
-    listed = subprocess.run(command[:2] + ["-ffreestanding", "-std=c11", "-I", str(include), "-M", "-MF", str(deps), str(source)], capture_output=True)
+    asks = command[:2] + ["-ffreestanding", "-std=c11", "-I", str(include), "-M", "-MF", str(deps), str(source)]
+    listed = subprocess.run(asks, capture_output=True)
     if listed.returncode != 0:
         raise Env("clang -M gave no list for luma_test.c")
     text = deps.read_text(encoding="utf-8").replace("\\\n", " ").split(":", 1)[1]
@@ -487,6 +514,7 @@ def run(args, result):
             raise Env("a speed measure still runs: nothing built")
     touched, inputs = freshen(tree, root)
     result["times_set"] = touched
+    write_json(root / "inputs.json", inputs)
     spans["synced"] = time.time()
 
     vs = find_vs()
@@ -521,8 +549,10 @@ def run(args, result):
     for stamp in ("fidelityfx-fg.built", "fidelityfx-fg-vk.built"):
         if not (root / "msvc" / stamp).exists():
             (root / "msvc" / stamp).write_text(FFX + "/sdk\n", encoding="ascii")
+    cmake_files = [n for n in sorted(tree.blobs) if n.endswith((b"CMakeLists.txt", b".cmake", b".cmake.in"))]
+    rules = hashlib.sha256(b"".join(n + tree.blobs[n] for n in cmake_files)).hexdigest()
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        fresh = any(list(pool.map(Folder.configure, (game, msvc))))
+        fresh = any(list(pool.map(lambda folder: folder.configure(rules), (game, msvc))))
     spans["configured"] = time.time()
     result["configured"] = fresh
 
@@ -561,6 +591,8 @@ def run(args, result):
             others.append(pool.submit(build_importer, tree, root, env, logs, args.profile))
         # Every step ends before any fault is told, and a fault of the source is told before one of the machine.
         faults = [f for f in (t.exception() for t in tasks + others) if f is not None]
+    if faults:
+        note_moved(tree, root, inputs)
     for kind in (Failed, Env):
         for fault in faults:
             if isinstance(fault, kind):
@@ -574,19 +606,19 @@ def run(args, result):
     result["jobs_run"], result["longest"] = len(edges), edges[:12]
     text = "\n".join(m["text"] for m in made)
     misses = sum(map(int, re.findall(r"stages, (\d+) to compile", text))) + sum(map(int, re.findall(r", (\d+) compiled, \d+ kept", text)))
-    total = sum(map(int, re.findall(r"^programs \w+: (\d+) stages, \d+ to", text, re.M))) + sum(sum(map(int, p)) for p in re.findall(r", (\d+) compiled, (\d+) kept", text))
+    total = sum(map(int, re.findall(r"^programs \w+: (\d+) stages, \d+ to", text, re.M)))
+    total += sum(sum(map(int, p)) for p in re.findall(r", (\d+) compiled, (\d+) kept", text))
     result["cache"] = {"hits": total - misses, "misses": misses, "of": "shader stages"}
 
     for target, path in outputs.items():
         if not path.is_file():
             raise Failed("%s was asked for and %s is not there" % (target, path))
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        after = pool.submit(Tree, args.tree)
+        moved = pool.submit(note_moved, tree, root, inputs)
         for (target, path), digest in zip(outputs.items(), pool.map(sha256, outputs.values())):
             result["targets"][target] = {"path": path.as_posix(), "sha256": digest, "rebuilt": os.stat(path).st_mtime_ns != before[target]}
-    if after.result().hash != tree.hash:
+    if moved.result():
         raise Env("the tree was edited while it was built: its outputs may be of either text, build again")
-    write_json(root / "inputs.json", inputs)
     if args.bin:
         where = pathlib.Path(args.bin).resolve()
         copied, removed, held = stage(bin_plan(root, renderers, pathlib.Path(args.dxc)), where)
@@ -626,8 +658,9 @@ def main():
         result["state"], result["fault"], code = "failed", str(fault), 1
     except Env as fault:
         result["fault"] = str(fault)
-    except OSError as fault:
+    except Exception as fault:      # a drive, a right, or a fault of this program: never the source's, and never a pass
         result["fault"] = "%s: %s" % (type(fault).__name__, fault)
+        traceback.print_exc()
     result["spans"]["end"] = time.time()
     if code != 0:
         result["targets"] = {}
