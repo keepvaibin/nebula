@@ -127,6 +127,23 @@ void the_live_colour() {
     expect(std::fabs(pulsed.emission.x - 50.0f) < 0.5f, "a light that follows the colour is dimmed with it");
 }
 
+// One surface, one roughness and metal, whichever word a pass reads.
+void the_look_of_a_record() {
+    pbr::SurfaceNumbers s;
+    s.roughness = 0.32f;
+    s.metalness = 0.0f;
+    const pbr::SurfaceRecord ring = pbr::pack_surface(s);
+    const std::uint32_t mirror = kRtmtMetal | 0x15u << 8u | 38u << 16u | 255u << 24u;
+    const std::uint32_t look = rt_look_of_record(mirror, ring);
+    expect((look & 0xFFFFu) == (mirror & 0xFFFFu), "its class and flags stay the look's");
+    expect((look >> 16u & 255u) == (ring.words[3] & 255u) && look >> 24u == (ring.words[3] >> 8u & 255u), "its roughness and metal are the record's");
+    expect((look >> 16u & 255u) == 82u && look >> 24u == 0u, "0.32, no metal");
+    for (const std::uint32_t clear : {kRtmtGlass, kRtmtTranslucent, kRtmtWater, kRtmtWaterFoam}) {
+        const std::uint32_t pane = clear | 8u << 16u | 178u << 24u;
+        expect(rt_look_of_record(pane, ring) == pane, "a clear class keeps its silvering and its kind of water");
+    }
+}
+
 void the_list() {
     pbr::SurfaceNumbers s;
     const pbr::SurfaceRecord one = pbr::pack_surface(s);
@@ -151,6 +168,7 @@ int main(int count, char** arguments) {
     }
     the_pak(section_of(arguments[1]));
     the_live_colour();
+    the_look_of_a_record();
     the_list();
     if (g_failed == 0) {
         std::cout << "PASS\n";

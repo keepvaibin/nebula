@@ -117,6 +117,14 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
     return pbr::pack_surface(s);
 }
 
+std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept {
+    const std::uint32_t klass = look & 255u;
+    if (klass == kRtmtGlass || klass == kRtmtTranslucent || klass == kRtmtWater || klass == kRtmtWaterFoam) {
+        return look;
+    }
+    return (look & 0xFFFFu) | (record.words[3] & 0xFFFFu) << 16u;  // roughness, then metal: the same order in both
+}
+
 std::uint32_t RtRecordList::add(const pbr::SurfaceRecord& record) {
     std::uint64_t sum = 0xCBF29CE484222325ull;
     for (const std::uint32_t word : record.words) {

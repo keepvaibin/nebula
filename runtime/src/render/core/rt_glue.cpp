@@ -4824,6 +4824,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 const std::uint32_t* const given = live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : nullptr;
                 if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given)) {
                     words[18] = kRtRecordFlag | rt_->frame_records.add(*record);  // its place, set after the items
+                    words[11] = core::rt_look_of_record(words[11], *record);
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a

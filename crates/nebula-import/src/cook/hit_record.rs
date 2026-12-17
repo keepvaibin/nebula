@@ -116,9 +116,25 @@ pub struct Signals {
     pub environment_by_vertex: bool,
 }
 
+/// What a person decided of a material, by a review row of its own (rt_materials.tsv, a pack's RtMaterials.tsv) or by the
+/// painted-metal law, as against what the cook's rules guess from its stages. The surface record takes these over its
+/// substance's numbers (pbr_pack.rs `by_review`) and leaves the guesses: one record a material, and nothing decided lost.
+/// The numbers themselves are the reading's, as its last rule leaves them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Decided {
+    pub roughness: bool,
+    pub metal: bool,
+    pub index: bool,
+    /// The metal its row names (METAL_KINDS' place + 1), 255 its art's own colour; 0 none named.
+    pub kind: u8,
+    /// The colour its row gives, encoded.
+    pub colour: Option<[f32; 3]>,
+}
+
 /// The class, its numbers and the rules that chose it.
 #[derive(Clone, Debug)]
 pub struct Reading {
+    pub decided: Decided,
     pub class: Class,
     pub signals: Signals,
     pub base: [f32; 3],
@@ -349,6 +365,8 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
     r.shine = near.shine;
     r.twin_backface = near.twin_backface;
     r.wave_scale = near.wave_scale;
+    // What was decided of the near model is decided of its twin; its colour stays its own.
+    r.decided = Decided { colour: r.decided.colour, ..near.decided };
     r.rule = "its near twin's";
 }
 
@@ -1233,6 +1251,7 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         ..Signals::default()
     };
     Reading {
+        decided: Decided::default(),
         class,
         signals,
         base,
@@ -1352,6 +1371,7 @@ pub fn read(m: &MaterialIr) -> Reading {
     let dark_base = luminance(full) < 0.2;
     let env_map = environment_maps(m).first().copied().unwrap_or(0xFF);
     let mut r = Reading {
+        decided: Decided::default(),
         class: Class::Dielectric,
         signals: s,
         base,
@@ -1647,7 +1667,7 @@ impl WaterTable {
 /// The review's overrides (data/rt_materials.tsv).
 const MATERIALS_TABLE: &str = include_str!("../../data/rt_materials.tsv");
 
-fn name_matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn name_matches(pattern: &str, name: &str) -> bool {
     let (pattern, name) = (pattern.trim().to_ascii_lowercase(), name.to_ascii_lowercase());
     match pattern.strip_suffix('*') {
         // C-13: a table's row for the names that begin so.
@@ -1988,12 +2008,15 @@ impl ReviewTable {
             }
             if let Some(v) = row.roughness {
                 r.roughness = v.clamp(0.0, 1.0);
+                r.decided.roughness = true;
             }
             if let Some(v) = row.metal {
                 r.metal = v.clamp(0.0, 1.0);
+                r.decided.metal = true;
             }
             if let Some(v) = row.ior {
                 r.ior = v.clamp(1.0, 3.0);
+                r.decided.index = true;
             }
             if let Some(v) = row.thickness {
                 r.thickness = v.max(0.0);
@@ -2024,6 +2047,7 @@ impl ReviewTable {
             }
             if let Some(v) = row.metal_kind {
                 r.metal_kind = v;
+                r.decided.kind = v;
             }
             if row.keep_program {
                 r.keep_program = true;
@@ -2034,6 +2058,7 @@ impl ReviewTable {
             if let Some(v) = row.colour {
                 r.base = v;
                 r.review_colour = Some(v);
+                r.decided.colour = Some(v);
             }
         }
     }

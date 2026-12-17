@@ -44,7 +44,7 @@ constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the m
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
-constexpr std::uint8_t kRtmtMetal = 2u, kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+constexpr std::uint8_t kRtmtMetal = 2u, kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtTranslucent = 8u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 // Item word 15 bit 28 (rt_frame.hlsli kLookShowsItself): a painted material whose light is painted into its art and not
 // taken out (no HIT2_PAINTED_LIT): it shows its colour as its light, never lit again by the tracer.
 constexpr std::uint32_t kRtLookShowsItself = 1u << 28u;

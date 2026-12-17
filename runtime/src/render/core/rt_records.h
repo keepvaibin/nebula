@@ -47,6 +47,13 @@ private:
 // to say how many times, it is what was added. The same colours: the same record, bit for bit.
 [[nodiscard]] pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const float cooked[3], const float live[3]) noexcept;
 
+// Item word 11 (RtLook::look) of a draw that has a record: its class and flags the look's own, its roughness and metal the
+// record's. The primary surface and every whole hit shade from the record; the reference's mirror lobe, the walks that read
+// a hit by its words alone and the raster's passes read this word. Left to the look's own numbers the picture and the path
+// traced truth it is judged by were two materials (the Observatory's silver ring: a mirror and matt paint). A clear class
+// keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
+std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
+
 // The records of a frame, each once.
 class RtRecordList {
 public:

@@ -741,12 +741,15 @@ pub fn painted_not_bare(paint: [f32; 3]) -> bool {
 }
 
 /// Whether a metal stands whatever its paint: of a kind its review row names (METAL_KINDS: 1 to 7; the caller passes
-/// the review's kind, never the cook's guess), one of the owner's Tier A, or the purple coin (PURPLE_COINS: the owner's
+/// the review's kind, never the cook's guess), one of the owner's Tier A, a live program's (LIVE_PROGRAMS: what it wears is
+/// one moment of a colour the game sets live, so the star plates read as metal in two domes and as paint in four, by the hue
+/// of each dome's star), or the purple coin (PURPLE_COINS: the owner's
 /// anodized violet, PURPLE_METAL, RTAAA-040; m17 found the law, run before metal_finish, had made it a gloss of metal 0).
 pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool {
     (1..=7).contains(&metal_kind)
         || TIER_A.iter().any(|(m, n, ..)| m.eq_ignore_ascii_case(model) && *n == material)
         || PURPLE_COINS.iter().any(|(m, n)| m.eq_ignore_ascii_case(model) && *n == material)
+        || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
 pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [

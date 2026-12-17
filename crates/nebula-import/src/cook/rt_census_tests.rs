@@ -767,6 +767,11 @@ fn metals_are_bare_painted_or_collectible() {
     assert!(painted_metal_exempt("x", "y", 1) && painted_metal_exempt("flippanel", "Metal_v", 0) && !painted_metal_exempt("x", "y", 255));
     // The purple coin: the owner's anodized violet (PURPLE_METAL) stands over the law, though its kind is art.
     assert!(painted_metal_exempt("purplecoin", "lambert3_v", 255));
+    // The star plates: one silver in every dome, whatever the hue of its star.
+    for dome in ["bedroom", "kitchen", "machine", "observatory", "tower", "well"] {
+        assert!(painted_metal_exempt(&format!("astrostarplate{dome}"), "silver_v(3)", 0), "{dome}");
+    }
+    assert!(!painted_metal_exempt("astrostarplatebedroom", "StoneDesignMat_v", 0));
     assert!((0.30..=0.35).contains(&PAINTED_METAL_ROUGHNESS) && (TIER_B_ROUGHNESS.0..=TIER_B_ROUGHNESS.1).contains(&PAINTED_METAL_ROUGHNESS));
     // A row of rt_marks.tsv says a metal is under paint exactly where its name does.
     for (_, material) in families.keys() {

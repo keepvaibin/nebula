@@ -24,9 +24,11 @@ use super::celestial::{self, Painted, SkyBodies, Stage, STAGE_BYTES};
 use super::census_invariants::{albedo_range, each_model, pulses, stage_of, stem, walk, Tables};
 use super::debake::{luma, srgb_to_linear, V3};
 use super::debake_map::{clean_model, vertex_stops, Art, Laid};
+use super::hit_record::{self, Class, Reading};
 use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, Family, SurfaceRecord, Transport, ART_MOST, NO_TEXTURE};
 use super::model_ir::{self, ModelIr};
 use super::programs::Written;
+use super::rt_measure;
 use super::sky_hdr::{Drawn, Sky, SIDE_MOST, SKY_SUN_SIDE, STAR_CELLS};
 use super::texture::xxh64;
 use super::Stats;
@@ -643,6 +645,46 @@ struct Made {
     matter: Option<Matter>,
 }
 
+/// A surface with what was decided of it by name laid over what its signature's substance gives (hit_record.rs `Decided`).
+/// The order a number is settled in, each over the one before: the substance (substances.tsv), the signature's row
+/// (materials.tsv), the material's own review row (rt_materials.tsv, the packs' after), the painted-metal law
+/// (rt_census.rs). What the tracer's rules only guess is never laid over it. `metal`: a metal's reflectance straight on
+/// and near the edge, by its name in substances.tsv.
+///
+/// A clear surface's metal is its silvering (rt_clear.hlsl: the Observatory's mirror floor), no metal's reflectance.
+fn by_review(s: &mut materials_table::Surface, r: &Reading, metal: &dyn Fn(&str) -> Option<([f32; 3], [f32; 3])>) {
+    let d = &r.decided;
+    let clear = matches!(r.class, Class::Glass | Class::Water | Class::WaterFoam | Class::Translucent);
+    if d.roughness {
+        s.roughness = r.roughness;
+        // The highlight its row asks for, not a second one its substance lays over it.
+        s.coat = 0.0;
+    }
+    if d.index && r.metal < 0.5 {
+        s.ior = r.ior.min(2.0);
+    }
+    if let Some(colour) = d.colour {
+        s.art = ArtColour { gain: colour, ..ArtColour::MAP };
+    }
+    if !d.metal {
+        return;
+    }
+    let was = s.metalness >= 0.5;
+    s.metalness = if clear { 0.0 } else { r.metal };
+    if s.metalness <= 0.0 {
+        (s.f0, s.edge_tint, s.f0_from_art) = ([0.0; 3], [1.0; 3], false);
+        return;
+    }
+    let named = hit_record::METAL_KINDS.get(usize::from(d.kind).wrapping_sub(1)).and_then(|(name, _)| metal(name));
+    if let Some((f0, edge)) = named {
+        (s.f0, s.edge_tint, s.f0_from_art) = (f0, edge, false);
+    } else if d.kind != 0 || !was {
+        // Its art's own colour: what its row says, or what a surface its substance calls no metal has.
+        (s.f0, s.f0_from_art) = ([0.0; 3], true);
+        s.edge_tint = if was { s.edge_tint } else { [1.0; 3] };
+    }
+}
+
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
 fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
@@ -662,14 +704,21 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         bail!("{model}/{}: no row of materials.tsv is its", ir.materials[i].name);
     }
     let clean = clean_model(laid, &splits, &|i| albedo_range(found[i].as_ref()?.2));
+    let vertex = rt_measure::vertex_means(ir, &laid.meshes);
+    let metal = |name: &str| tables.substances.get(name).map(|s| (s.surface.f0, s.surface.edge_tint));
     let mut out = Vec::new();
     for (i, m) in ir.materials.iter().enumerate() {
         let (Some(split), Some((signature, row, substance))) = (&splits[i], &found[i]) else { continue };
-        let based = substance.surface.metalness == 0.0 || row.set.f0_from_art;
+        let reading = rt_measure::reading_of(ir, model, i, &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
+        // What it is made of settles how its art is read: a record has room for a metal's reflectance or a base, not both.
+        let mut s = materials_table::surface(row, substance, ArtColour::MAP);
+        by_review(&mut s, &reading, &metal);
+        let based = s.metalness == 0.0 || s.f0_from_art;
         let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based, albedo_range(substance).is_some());
-        let mut s = materials_table::surface(row, substance, colour.art);
         // A row's own colour stands in the art's place. The art lays its light out as it does its colour: one map is both.
-        s.texture[0] = if row.set.albedo.is_none() { colour.slot } else { NO_TEXTURE };
+        let own = reading.decided.colour.is_some() || row.set.albedo.is_some();
+        s.art = if own { s.art } else { colour.art };
+        s.texture[0] = if own { NO_TEXTURE } else { colour.slot };
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
@@ -685,7 +734,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some([long(record, 32), long(record, 40)])
         };
         let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
-        let mean = if row.set.albedo.is_some() { s.art.open().map(f64::from) } else { colour.mean };
+        let mean = if own { s.art.open().map(f64::from) } else { colour.mean };
         let solid = s.cover <= 1 && matches!(s.transport, Transport::Opaque | Transport::Thin);
         let stands = substance.drawn && solid && !matches!(substance.family, Family::Mark | Family::Sky);
         let matter = stands.then(|| Matter {
@@ -1019,6 +1068,44 @@ mod tests {
         let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
         let surface = materials_table::Surface { scatter, transport, ..Default::default() };
         wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, matter: None }])[0]
+    }
+
+    /// The order a number is settled in: the substance, the review row over it, the painted-metal law over both; and what
+    /// a rule of the tracer's only guessed is never laid over the substance.
+    #[test]
+    fn what_was_decided_stands_over_the_substance_and_a_guess_does_not() {
+        use super::super::hit_record::{read, Decided};
+        let substances = &super::super::census_invariants::shipped().unwrap().substances;
+        let metal = |name: &str| substances.get(name).map(|s| (s.surface.f0, s.surface.edge_tint));
+        let of = |name: &str| substances.get(name).unwrap().surface;
+        let laid = |name: &str, class: Class, roughness: f32, metalness: f32, decided: Decided| {
+            let mut r = read(&Default::default());
+            (r.class, r.roughness, r.metal, r.decided) = (class, roughness, metalness, decided);
+            let mut s = of(name);
+            by_review(&mut s, &r, &metal);
+            s
+        };
+        let both = Decided { roughness: true, metal: true, ..Default::default() };
+        assert_eq!(laid("marble", Class::Dielectric, 1.0, 0.0, Decided::default()), of("marble"), "a guess is not laid over marble's polish");
+        // The Observatory's ring: silver by its signature, blue paint over metal by the law.
+        let ring = laid("silver", Class::Gloss, 0.32, 0.0, both);
+        assert_eq!((ring.roughness, ring.metalness, ring.f0, ring.f0_from_art), (0.32, 0.0, [0.0; 3], false));
+        // Painted by its signature, a bare metal of its art's colour by its row (the owner's Tier A).
+        let bare = laid("painted-metal", Class::Metal, 0.14, 1.0, Decided { kind: 255, ..both });
+        assert_eq!((bare.roughness, bare.metalness, bare.f0_from_art, bare.coat), (0.14, 1.0, true, 0.0));
+        // A metal by name: that metal's own reflectance.
+        let gold = laid("star", Class::Gloss, 0.14, 0.95, Decided { kind: 1, ..both });
+        assert_eq!((gold.metalness, gold.f0, gold.f0_from_art), (0.95, of("gold").f0, false));
+        // A metal its substance knows and its row does not name keeps its reflectance.
+        assert_eq!(laid("steel", Class::Metal, 0.2, 1.0, both).f0, of("steel").f0);
+        // A clear pane's metal is its silvering.
+        let pane = laid("glass-pane", Class::Glass, 0.02, 0.7, both);
+        assert_eq!((pane.roughness, pane.metalness), (0.02, 0.0));
+        // Steel by its signature, a gem by its row (the crystal switch): light goes into it, no metal sends it back.
+        let gem = laid("steel", Class::Glass, 0.015, 0.0, Decided { index: true, ..both });
+        assert_eq!((gem.metalness, gem.f0, gem.f0_from_art), (0.0, [0.0; 3], false));
+        let red = laid("plastic", Class::Gloss, 0.2, 0.0, Decided { colour: Some([0.8, 0.1, 0.1]), ..both });
+        assert_eq!(red.art, ArtColour { gain: [0.8, 0.1, 0.1], ..ArtColour::MAP });
     }
 
     #[test]
