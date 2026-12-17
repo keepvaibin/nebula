@@ -4063,7 +4063,7 @@ def main():
     run.add_argument("--commit", default="unknown")
     run.add_argument("--extension", help="the test extension (default: the bin folder's); LumaLink gives its test kit's")
     run.add_argument("--half", help="the game half, a built luma_test.c (default: the bin folder's luma-test library)")
-    run.add_argument("--warm", help="a folder copied into each run's app data first (a pipeline library an earlier start "
+    run.add_argument("--warm", help="on a device: the folder runs keep their pipeline library in and start with; on a computer: a folder copied into each run's app data first (a pipeline library an earlier start "
                      "of these bins wrote); a test with \"fresh\": true starts without it")
     run.add_argument("--diagnostics", default=os.environ.get("LUMA_TEST_DIAGNOSTICS"),
                      help="the game's --diagnostics for every run (or LUMA_TEST_DIAGNOSTICS), e.g. ring-stress")

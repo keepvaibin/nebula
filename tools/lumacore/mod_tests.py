@@ -157,6 +157,13 @@ def needed_ids(mod: pathlib.Path):
     return [n.get("id") for n in manifest_of(mod).get("needs", []) if isinstance(n, dict)]
 
 
+def cargo_environment():
+    """The environment LumaLink is built in, the same from every shell. liblzma-sys asks to be built again when PKG_CONFIG_PATH changes, and
+    Git Bash sets it in a login shell only: each change of shell built LumaLink again (3 min) and, its program being new, every
+    mod with it (12-16). A Windows build finds no library that way."""
+    return {k: v for k, v in os.environ.items() if os.name != "nt" or "PKG_CONFIG" not in k.upper()}
+
+
 def platforms_of(mod: pathlib.Path, target=HOST_PLATFORM):
     """The platforms a mod is built for: its luma.json's, else `target` (the platform the game runs on). For another target
     than this computer (a device), a list that names this computer's platform gains the target's: every platform it
@@ -360,6 +367,8 @@ def run_unit(args, unit, work):
         cmd += ["--test", name]
     if getattr(args, "device", None):
         cmd += ["--device", args.device] + (["--device-lock", args.device_lock] if args.device_lock else [])
+        if getattr(args, "warm", False):
+            cmd += ["--warm", str(work / ("warm-" + args.device))]
     elif args.pak:
         cmd += ["--pak", args.pak]
     while args.wait_while and pathlib.Path(args.wait_while).exists():
@@ -906,7 +915,7 @@ def pinned_lumalink(cache):
     # rebuilt nebula-import, lumalink-core and lumalink at every gate; N-1070).
     print("mod_tests: building LumaLink %s (cargo build --release --workspace --all-targets)" % pin[:9], flush=True)
     r = subprocess.run(["cargo", "build", "--release", "--locked", "--workspace", "--all-targets"], cwd=str(cache),
-                       capture_output=True, text=True)
+                       env=cargo_environment(), capture_output=True, text=True)
     if r.returncode != 0 or not exe.is_file():
         text = (r.stderr or r.stdout).strip()
         missing = "couldn't read `nebula" in text
@@ -928,6 +937,9 @@ def main():
     parser.add_argument("--bin", required=True)
     parser.add_argument("--work", required=True)
     parser.add_argument("--only", action="append", default=[], help="a suite, or suite/test (repeat for several)")
+    parser.add_argument("--warm", action="store_true", help="on a device: the runs start with the pipeline library an earlier one left "
+                        "in --work, as a player's second start does (each test is 16 s shorter on the tablet); a test of the first start never "
+                        "does. The gate's own runs are cold")
     parser.add_argument("--lock", help="held for the whole run; refused while it exists (default: <work>/run.lock)")
     parser.add_argument("--pak", help="the game.pak (default: the bin folder's pak.path)")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="mods built at once")

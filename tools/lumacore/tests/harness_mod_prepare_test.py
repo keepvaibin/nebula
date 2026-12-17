@@ -234,6 +234,17 @@ def cases(root):
         asked.by_name = set()
         check(mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})[0] == [], "and in a set it is left out as before")
 
+        # LumaLink is built in one environment from every shell.
+        before = dict(os.environ)
+        try:
+            os.environ["PKG_CONFIG_PATH"] = "/mingw64/lib/pkgconfig"
+            login = mod_tests.cargo_environment()
+            del os.environ["PKG_CONFIG_PATH"]
+            check(os.name != "nt" or login == mod_tests.cargo_environment(), "a login shell's PKG_CONFIG_PATH does not reach LumaLink's build")
+        finally:
+            os.environ.clear()
+            os.environ.update(before)
+
         # --list: a mod with nothing to build (a texture) is an input of the test that names it, and of no other.
         write(s / "mods" / "data" / "luma.json", '{"luma": 1, "id": "data"}')
         write(s / "mods" / "data" / "layers" / "base" / "a.png", "pixels")

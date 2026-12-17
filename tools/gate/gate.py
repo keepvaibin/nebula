@@ -1007,6 +1007,7 @@ def run(cmd, log, env=None, cwd=None, timeout=None):
             return 125
         e = dict(os.environ)
         e.update(env or {})
+        e = {k: v for k, v in e.items() if v is not None}  # None: a variable the program is started without
         flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if getattr(LANE, "below_normal", False) else 0
         if getattr(LANE, "normal_priority", False):
             flags = getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)
@@ -1299,6 +1300,10 @@ def lumalink_tests(g):
                "LUMA_ROWS": str(pathlib.Path(g.bin) / "luma"), "LUMA_TYPES": str(pathlib.Path(g.bin) / "luma_types.json"),
                "LUMALINK_SESSION_TAKER": str(pathlib.Path(g.args.build_root) / "msvc" /
                                              ("galaxy_dev_session_tests" + (".exe" if os.name == "nt" else "")))}
+        # Built as mod_tests.pinned_lumalink builds it, or each of the two builds it again for the other.
+        import mod_tests  # noqa: E402 - where pinned found it
+        kept = mod_tests.cargo_environment()
+        env.update({k: None for k in os.environ if k not in kept})
         code = run(["cargo", "test", "--release", "--locked", "--no-fail-fast", "-j", g.args.jobs, "--workspace", "--",
                     "--include-ignored", "--skip", "vscode"], log, env=env, cwd=checkout)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
