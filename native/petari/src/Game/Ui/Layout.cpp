@@ -251,6 +251,7 @@ namespace Ui {
         UiProblem problem;
         if (!uiCheckLayout(lytResBuf, bytes, problem)) {
             nebula_log("UiData: a layout refused: %s\n", problem.mText);
+            buildMissingParts();
             return false;
         }
         const UiLayoutHeader* const pHead = static_cast< const UiLayoutHeader* >(lytResBuf);
@@ -285,8 +286,22 @@ namespace Ui {
         }
 
         FreeMemory(ppPanes);
+        buildMissingParts();
         TouchStructure();
         return true;
+    }
+
+    // Every user of a layout goes from its root pane and its groups: one without them (a mod's file that was refused, or made without)
+    // is an empty screen.
+    void Layout::buildMissingParts() {
+        if (mpRootPane == nullptr) {
+            mpRootPane = NewPane< Pane >();
+            mpRootPane->SetName("RootPane");
+            TouchStructure();
+        }
+        if (mpGroupContainer == nullptr) {
+            mpGroupContainer = NewInArena< GroupContainer >();
+        }
     }
 
     AnimTransform* Layout::CreateAnimTransform() {

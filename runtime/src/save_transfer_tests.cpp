@@ -6,6 +6,10 @@
 #include "galaxy/mii_formats.h"
 #include "galaxy/test_temp.h"
 
+#if defined(_WIN32)
+#include "galaxy/windows_api.h"
+#endif
+
 #include <openssl/aes.h>
 #include <openssl/md5.h>
 
@@ -1059,6 +1063,38 @@ void test_left_console_save(const fs::path& base) {
     CHECK(!fs::exists(base / "left-none"));
 }
 
+// N-47: a folder of saves is copied whole or not at all (copy_folder_whole), and the one it replaces stays beside it.
+void test_copy_folder_whole(const fs::path& base) {
+    const fs::path from = base / "whole-from";
+    const fs::path to = base / "whole-to";
+    const fs::path before = base / "whole-to.before-copy";
+    const fs::path making = base / "whole-to.copying";
+    write_all(from / "Nebula.sav", bytes_of("new"));
+    write_all(from / "deep" / "Nebula.sav.1", bytes_of("newer"));
+    write_all(making / "left", bytes_of("of a copy cut off"));
+    CHECK(st::copy_folder_whole(from, to, {}) && read_all(to / "Nebula.sav") == bytes_of("new") &&
+          read_all(to / "deep" / "Nebula.sav.1") == bytes_of("newer") && !fs::exists(to / "left") && !fs::exists(making));
+    CHECK(!st::copy_folder_whole(from, to, {}));  // one is there and nowhere to keep it
+    CHECK(!st::copy_folder_whole(base / "whole-none", to, before) && read_all(to / "Nebula.sav") == bytes_of("new"));
+
+    write_all(to / "Nebula.sav", bytes_of("the pack's"));
+    write_all(before / "older", bytes_of("older"));
+    // The old one cannot be put aside: it stays.
+    CHECK(!st::copy_folder_whole(from, to, base / "no-folder" / "x") && read_all(to / "Nebula.sav") == bytes_of("the pack's") && !fs::exists(making));
+#if defined(_WIN32)
+    // A file that cannot be read: nothing of the copy takes the old one's place.
+    const HANDLE held = CreateFileW((from / "deep" / "Nebula.sav.1").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE && !st::copy_folder_whole(from, to, before) && read_all(to / "Nebula.sav") == bytes_of("the pack's") &&
+          read_all(before / "older") == bytes_of("older") && !fs::exists(making));
+    CloseHandle(held);
+#endif
+    CHECK(st::copy_folder_whole(from, to, before) && read_all(to / "Nebula.sav") == bytes_of("new") &&
+          read_all(before / "Nebula.sav") == bytes_of("the pack's") && !fs::exists(before / "older"));
+    // Cut off between its last two steps: asked again it goes on, and the pack's own stays beside it.
+    fs::remove_all(to);
+    CHECK(st::copy_folder_whole(from, to, before) && read_all(before / "Nebula.sav") == bytes_of("the pack's"));
+}
+
 int main() {
     const fs::path base = galaxy::test_temp_path("galaxy_save_transfer_tests");
     std::error_code error;
@@ -1076,6 +1112,7 @@ int main() {
     test_by_file(base);
     test_save_source(base);
     test_left_console_save(base);
+    test_copy_folder_whole(base);
     fs::remove_all(base, error);
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";

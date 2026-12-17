@@ -501,7 +501,10 @@ void SoundEngine::apply(const SoundCommand& rCommand) {
         break;
     default:
         applyPlayer(static_cast< SoundPlayer* >(rCommand.mTarget), rCommand);
-        publish(static_cast< SoundPlayer* >(rCommand.mTarget));
+        // A released player's memory may be the game thread's from here.
+        if (rCommand.mKind != SOUND_PLAYER_RELEASE) {
+            publish(static_cast< SoundPlayer* >(rCommand.mTarget));
+        }
         break;
     }
 }

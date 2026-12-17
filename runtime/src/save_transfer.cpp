@@ -1628,6 +1628,52 @@ std::vector<std::byte> left_console_save(const fs::path& save_root, std::string_
     return {};
 }
 
+bool copy_folder_whole(const fs::path& from, const fs::path& to, const fs::path& before) noexcept {
+    try {
+        std::error_code error;
+        if (!fs::is_directory(from, error)) {
+            return false;
+        }
+        const fs::path making = to.parent_path() / (to.filename().native() + fs::path(".copying").native());
+        fs::remove_all(making, error);
+        error.clear();
+        fs::create_directories(making, error);
+        if (!error) {
+            fs::copy(from, making, fs::copy_options::recursive, error);
+        }
+        if (error) {
+            std::error_code ignored;
+            fs::remove_all(making, ignored);
+            return false;
+        }
+        const bool there = fs::exists(to, error);
+        if (error || (there && before.empty())) {
+            fs::remove_all(making, error);
+            return false;
+        }
+        if (there) {
+            fs::remove_all(before, error);
+            fs::rename(to, before, error);
+            if (error) {
+                fs::remove_all(making, error);
+                return false;
+            }
+        }
+        fs::rename(making, to, error);
+        if (error) {
+            std::error_code ignored;
+            if (there) {
+                fs::rename(before, to, ignored);
+            }
+            fs::remove_all(making, ignored);
+            return false;
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 void copy_left_console_save(const fs::path& from_root, const fs::path& to_root, std::string_view code) noexcept {
     try {
         if (from_root.empty() || to_root.empty() || !is_release_code(code)) {

@@ -111,6 +111,11 @@ struct ImportPlan {
 // holds no Nebula.sav, .1 or .2; empty otherwise. The file is left where it is, as it was (its backup is itself): the
 // game converts it once (nebula_save_import_start) and writes Nebula.sav, after which this finds none.
 [[nodiscard]] std::vector<std::byte> left_console_save(const std::filesystem::path& save_root, std::string_view code) noexcept;
+// A folder of saves copied whole or not at all: the copy is made beside `to` and takes its name only when every file is in it. A folder
+// already at `to` becomes `before` (one there goes); with an empty `before` `to` must not be there. False: nothing at `to` changed. A copy
+// cut off between its last two steps leaves `to` gone and the old one at `before`: asked again, it keeps that one.
+[[nodiscard]] bool copy_folder_whole(const std::filesystem::path& from, const std::filesystem::path& to,
+                                     const std::filesystem::path& before) noexcept;
 // A mod's save folder made from the player's (the host's clone): the NAND layout folder of `code` copied from
 // `from_root` to `to_root` when it holds a GameData.bin (files already there kept), so the clone's start converts it as
 // the player's would.

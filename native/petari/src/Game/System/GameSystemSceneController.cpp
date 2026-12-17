@@ -24,6 +24,7 @@
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/LumaText.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/LumaClasses.hpp"
@@ -246,6 +247,7 @@ void GameSystemSceneController::destroyScene() {
     // Mods' objects went with the scene (docs/modding/reference/lumascript/defining-classes.md): forgotten, their data freed. Nothing when
     // there are none.
     luma::classes::sceneGone();
+    luma::text::sceneGone();
     luma::events::sceneGone();  // an actor a mod's event names from the scene is given as 0 from now
 }
 

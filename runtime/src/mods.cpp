@@ -2572,6 +2572,11 @@ bool main_save_copy_requested(std::string_view pack_id) {
     return fs::is_regular_file(saves_of("packs/" + std::string(pack_id)) / kMainSaveCopy, error);
 }
 
+bool main_save_copy_waits(const fs::path& save_folder) {
+    std::error_code error;
+    return !save_folder.empty() && fs::is_regular_file(save_folder / kMainSaveCopy, error);
+}
+
 bool take_main_save_copy(const fs::path& save_folder) {
     std::error_code error;
     const fs::path marker = save_folder / kMainSaveCopy;

@@ -33,6 +33,7 @@ namespace luma {
             Kept* sKept = nullptr;  // malloc'd
             uint32_t sCount = 0;
             uint32_t sRoom = 0;
+            uint32_t sGone = 0;  // entries of mods taken out (mod null), kept until the scene ends
 
             uint64_t hashOf(const char* p, uint64_t n) {
                 uint64_t h = 0xcbf29ce484222325ull;  // FNV-1a
@@ -246,7 +247,17 @@ namespace luma {
         void modGone(const LumaMod* pMod) {
             for (uint32_t i = sCount; i > 0; i--) {
                 if (sKept[i - 1u].mod == pMod) {
+                    sKept[i - 1u].mod = nullptr;  // no mod asks for it again; the scene's talk or sign may still read it
+                    sGone++;
+                }
+            }
+        }
+
+        void sceneGone() {
+            for (uint32_t i = sCount; i > 0 && sGone != 0; i--) {
+                if (sKept[i - 1u].mod == nullptr) {
                     dropAt(i - 1u);
+                    sGone--;
                 }
             }
         }

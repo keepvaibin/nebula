@@ -110,6 +110,7 @@ namespace Ui {
         // A pane being constructed takes the next id (Pane's constructors call it).
         void Join(Pane* pPane);
         // The tree or a name changed: the order and the name index are rebuilt before the next use.
+        void buildMissingParts();
         void TouchStructure() { mStructureVersion++; }
         // The pane and its branch through the draw pass (a branch drawn on its own: SysInfoWindow's dim).
         void DrawBranch(const Pane* pPane, const DrawInfo& rInfo);

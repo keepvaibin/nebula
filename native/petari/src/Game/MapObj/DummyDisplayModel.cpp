@@ -10,6 +10,7 @@
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include <cstring>
 #include <nebula_geometry.hpp>
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/Arenas.hpp"
@@ -39,12 +40,13 @@ namespace {
 
     // Rows past the game's, one for each model a mod shows that the table lacks (P-192: the table was closed, so a
     // mod could show only one of its 15 models); kept for the process, ids from cDummyDisplayModelCount on.
-    DummyDisplayModelInfo* sAddedRows = nullptr;
+    // Each row on its own with its name: a model keeps the address of its row.
+    DummyDisplayModelInfo** sAddedRows = nullptr;
     s32 sAddedNum = 0;
     s32 sAddedRoom = 0;
 
     const DummyDisplayModelInfo& getRow(s32 modelId) {
-        return modelId < cDummyDisplayModelCount ? cDummyDisplayModelInfoTable[modelId] : sAddedRows[modelId - cDummyDisplayModelCount];
+        return modelId < cDummyDisplayModelCount ? cDummyDisplayModelInfoTable[modelId] : *sAddedRows[modelId - cDummyDisplayModelCount];
     }
 
     // The row showing pName, or a new one made like row `likeId` (its place, drawing and animation); its id.
@@ -57,7 +59,7 @@ namespace {
 
         if (sAddedNum == sAddedRoom) {
             const s32 room = sAddedRoom == 0 ? 4 : 2 * sAddedRoom;
-            DummyDisplayModelInfo* pRows = new (Arenas::permanent(), 0) DummyDisplayModelInfo[room];
+            DummyDisplayModelInfo** const pRows = new (Arenas::permanent(), 0) DummyDisplayModelInfo*[room];
             for (s32 i = 0; i < sAddedNum; i++) {
                 pRows[i] = sAddedRows[i];
             }
@@ -65,9 +67,12 @@ namespace {
             sAddedRows = pRows;
             sAddedRoom = room;
         }
-        DummyDisplayModelInfo row = getRow(likeId);
-        row.mName = pName;
-        sAddedRows[sAddedNum] = row;
+        const size_t nameSize = strlen(pName) + 1;
+        char* const pKeptName = new (Arenas::permanent(), 0) char[nameSize];
+        memcpy(pKeptName, pName, nameSize);
+        DummyDisplayModelInfo* const pRow = new (Arenas::permanent(), 0) DummyDisplayModelInfo(getRow(likeId));
+        pRow->mName = pKeptName;
+        sAddedRows[sAddedNum] = pRow;
         sAddedNum++;
         return cDummyDisplayModelCount + sAddedNum - 1;
     }

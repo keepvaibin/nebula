@@ -346,6 +346,7 @@ bool delete_mod_profile(unsigned n);
 // next start, in place of its own (kept beside as "<folder>.before-copy"). take_main_save_copy is the start's: true
 // once when asked for `save_folder` (ModPlan::save_folder), the request then gone.
 [[nodiscard]] bool main_save_copy_requested(std::string_view pack_id);
+[[nodiscard]] bool main_save_copy_waits(const std::filesystem::path& save_folder);
 [[nodiscard]] bool take_main_save_copy(const std::filesystem::path& save_folder);
 // A text option's value as it may be kept (services-mods 8.4): UTF-8, no control character, at most `max_length` code
 // points.

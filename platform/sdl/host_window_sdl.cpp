@@ -16,6 +16,7 @@
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/mouse_look_hold.h"
 #include "galaxy/mod_import.h"
+#include "galaxy/one_game.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/render_api.h"
 #include "galaxy/render/host_window.h"
@@ -1907,6 +1908,23 @@ void pump_events(int timeout_ms) noexcept {
     // page (native_settings_files_dropped).
     for (std::filesystem::path& opened : galaxy::render::native_settings_take_launch_imports()) {
         dropped.push_back(std::move(opened));
+    }
+#endif
+#if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+    // What a second start of the game was opened with (one_game.h): looked for twice a second; the window comes forward for it.
+    {
+        static std::chrono::steady_clock::time_point s_looked{};
+        if (const auto now = std::chrono::steady_clock::now(); now - s_looked >= std::chrono::milliseconds(500)) {
+            s_looked = now;
+            if (auto asked = galaxy::one_game::asked()) {
+                for (std::filesystem::path& opened : *asked) dropped.push_back(std::move(opened));
+                if (galaxy::sdl::g_window != nullptr) {
+                    SDL_Window* const window = static_cast<SDL_Window*>(galaxy::sdl::g_window);
+                    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0u) SDL_RestoreWindow(window);
+                    SDL_RaiseWindow(window);
+                }
+            }
+        }
     }
 #endif
 #if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_MOD_IMPORT)

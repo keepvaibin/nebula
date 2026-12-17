@@ -20,7 +20,9 @@ namespace luma {
         // its first room - 1 bytes and a NUL written to pOut when room is not 0. Returns the bytes the whole text
         // takes, without the NUL (0 for none or null runs). Any thread; it reads only the runs.
         uint64_t write(const void* pRuns, char* pOut, uint64_t room);
-        // The mod's runs freed (LumaLoader's take-out and stop).
+        // The mod is taken out or stopped (LumaLoader): its runs are given to no one again, and freed when the scene ends, whose talks and
+        // signs may still read them.
         void modGone(const LumaMod* pMod);
+        void sceneGone();
     }  // namespace text
 }  // namespace luma

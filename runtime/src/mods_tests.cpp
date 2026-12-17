@@ -2097,6 +2097,7 @@ bool pack_import() {
     ok &= expect(write_settings(copies) && galaxy::mods::main_save_copy_requested("test-pack"), "and asked again");
     copies.save_copies.insert("../outside");
     ok &= expect(!write_settings(copies), "a pack id that is no folder name is refused");
+    ok &= expect(galaxy::mods::main_save_copy_waits(plan.save_folder), "the copy waits for the start");
     ok &= expect(galaxy::mods::take_main_save_copy(plan.save_folder), "the start takes the copy");
     ok &= expect(!galaxy::mods::take_main_save_copy(plan.save_folder) && !galaxy::mods::main_save_copy_requested("test-pack"),
                  "taken once");

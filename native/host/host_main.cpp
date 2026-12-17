@@ -74,6 +74,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_screens.h"
 #include "galaxy/mod_start_check.h"
+#include "galaxy/one_game.h"
 #include "galaxy/mod_plugins.h"
 #include "galaxy/render/mod_post.h"
 #include "galaxy/render/mod_shaders.h"
@@ -5853,6 +5854,17 @@ bool one_game_at_a_time() {
     return true;
 }
 
+#elif defined(NEBULA_HOST_SDL) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+// The same on Linux and macOS (one_game.h).
+bool one_game_at_a_time() {
+    using galaxy::one_game::Start;
+    const Start start = galaxy::one_game::take(galaxy::runtime_settings_folder(), galaxy::launch_args().imports, std::chrono::seconds(3));
+    if (start == Start::kFirst) return false;
+    log_line("host:", "the game is already running");
+    if (start == Start::kNotTaken) log_line("host:", "the running game did not answer: what this start was to open is not opened");
+    return true;
+}
+
 #endif
 
 // Whether finish_and_exit(true) starts the game again on this host (Windows: a new process; Android: the activity's
@@ -6181,6 +6193,14 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 }
 
 [[noreturn]] void finish_and_exit(bool restart) {
+    // One thread ends the game: the window's close and a start-again of the thread that prepares the mods' files may come together. The
+    // first goes on (each of its waits is bounded), so a player's close is not followed by a new start; another thread waits for its end.
+    static std::atomic<bool> ending{false};
+    static thread_local bool ours = false;
+    if (ending.exchange(true) && !ours) {
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+    ours = true;
 #if defined(_WIN32)
     game_profile::finish();
 #endif
@@ -6381,6 +6401,16 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
                 }
                 CloseHandle(process.hThread);
                 CloseHandle(process.hProcess);
+            } else {
+                // The player asked for a start again: told why there is none.
+                const DWORD why = GetLastError();
+                log_line("host:", ("the game could not start again: error " + std::to_string(why)).c_str());
+                if (::galaxy::ordinary_start()) {
+                    const std::string language = crash_dialog_language();
+                    const std::wstring title = wide_of(galaxy::crash::translated("Nebula could not start again", language));
+                    const std::wstring text = wide_of(galaxy::crash::translated("Start Nebula again yourself.", language));
+                    MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_ICONWARNING | MB_OK | MB_SETFOREGROUND | MB_TOPMOST);
+                }
             }
             if (startup.lpAttributeList != nullptr) DeleteProcThreadAttributeList(startup.lpAttributeList);
         }
@@ -6575,6 +6605,7 @@ void layers_chosen(const std::vector<galaxy::mods::ChosenLayers>& chosen) {
     }
     log_line("mods:", ("the code of " + ids + " chose other layers than the content was cooked with: the game starts again with them").c_str());
     std::ofstream(galaxy::mods::code_layers_restart_file(), std::ios::binary) << "layers\n";
+    galaxy::mods::quit_mods(kQuitModsWait);
     finish_and_exit(true);
 }
 
@@ -6834,25 +6865,42 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         // A clone starts from the player's save the first time, the rest starts new; the player's stays as it is.
         const fs::path mine = gSaveRoot / gSaveDataPath.substr(1);
         const fs::path theirs = plan.save_folder / gSaveDataPath.substr(1);
+        using galaxy::save_transfer::copy_folder_whole;
         std::error_code save_error;
+        // Each copy is made whole beside its place first, so a start cut off or a full drive never leaves a part of a save as the pack's.
         // Copy Vanilla Save Here (a pack's own saves): the player's main save in place of the pack's, which is kept
         // beside until the next such copy.
-        if (galaxy::mods::take_main_save_copy(plan.save_folder) && fs::exists(mine, save_error)) {
+        if (galaxy::mods::main_save_copy_waits(plan.save_folder) && fs::exists(mine, save_error)) {
             const fs::path kept = theirs.parent_path() / (theirs.filename().native() + fs::path(".before-copy").native());
-            fs::remove_all(kept, save_error);
-            fs::rename(theirs, kept, save_error);
-            save_error.clear();
-            fs::create_directories(theirs, save_error);
-            fs::copy(mine, theirs, fs::copy_options::recursive | fs::copy_options::overwrite_existing, save_error);
-            log_line("mods:", save_error ? "the main save could not be copied to the pack's saves" : "the main save was copied to the pack's saves");
+            const bool copied = copy_folder_whole(mine, theirs, kept);
+            // The wish goes once it is done or refused; a start cut off before this does it again.
+            (void)galaxy::mods::take_main_save_copy(plan.save_folder);
+            log_line("mods:", copied ? "the main save was copied to the pack's saves"
+                                     : "the main save could not be copied to the pack's saves (is the drive full?): the pack's own stay as they were");
         } else if (!fs::exists(theirs, save_error)) {
-            fs::create_directories(theirs, save_error);
             if (!plan.save_start.empty()) {
-                fs::copy(plan.save_start, plan.save_folder, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);
+                const fs::path start = plan.save_start / gSaveDataPath.substr(1);
+                fs::create_directories(plan.save_folder, save_error);
+                for (fs::recursive_directory_iterator it(plan.save_start, save_error), end; !save_error && it != end; it.increment(save_error)) {
+                    if (it->path() == start) {
+                        it.disable_recursion_pending();  // the saves themselves, last and whole
+                        continue;
+                    }
+                    const fs::path place = plan.save_folder / it->path().lexically_relative(plan.save_start);
+                    std::error_code file_error;
+                    if (it->is_directory(file_error)) fs::create_directories(place, file_error);
+                    else fs::copy_file(it->path(), place, fs::copy_options::skip_existing, file_error);
+                }
+                if (fs::exists(start, save_error) && !copy_folder_whole(start, theirs, {})) {
+                    log_line("mods:", "the pack's starting save could not be copied (is the drive full?): the pack starts with no save");
+                }
             } else if (plan.save_clone) {
-                fs::copy(mine, theirs, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);
+                if (fs::exists(mine, save_error) && !copy_folder_whole(mine, theirs, {})) {
+                    log_line("mods:", "the main save could not be copied to the mod's saves (is the drive full?): the mod starts with no save");
+                }
                 galaxy::save_transfer::copy_left_console_save(gSaveRoot, plan.save_folder, std::string_view(gPak.id, 4));
             }
+            fs::create_directories(theirs, save_error);
         }
         gModSaveRoot = plan.save_folder;
         log_line("mods:", "saves go to the mod's save folder");
@@ -7216,6 +7264,7 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
                 if (cook_now(used, used_signature)) {
                     // Planned with this start's answer: the next start does not start again for layers.
                     if (chosen) std::ofstream(galaxy::mods::code_layers_restart_file(), std::ios::binary) << "layers\n";
+                    galaxy::mods::quit_mods(kQuitModsWait);
                     finish_and_exit(true);
                 }
                 gModsPreparing.store(0u, std::memory_order_release);
@@ -7865,6 +7914,10 @@ int main(int argc, char** argv) {
     }
     // Displays a restart handed over with Windows HDR on, or that an end the watcher missed left on (render/os_hdr.h).
     galaxy::render::os_hdr::adopt();
+#elif defined(NEBULA_HOST_SDL) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+    if (one_game_at_a_time()) {
+        return 0;
+    }
 #endif
 #if defined(NEBULA_HOST_SDL)
     if (!galaxy::sdl::start()) {

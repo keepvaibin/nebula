@@ -24,6 +24,7 @@
 #include "Game/Particle/EmitterCore.hpp"
 #include "Game/Particle/EmitterManager.hpp"
 #include <cstring>
+#include <nebula_module.h>
 
 namespace {
     s32 countAnimNames(const char* pNames) {
@@ -139,7 +140,12 @@ namespace MR {
             pEmitter->scanParticleEmitter(getEffectSystem());
 
             if (pInfo->mParentName != nullptr) {
-                pKeeper->getEmitter(pInfo->mParentName)->addChildEmitter(pEmitter);
+                if (MultiEmitter* const pParent = pKeeper->getEmitter(pInfo->mParentName)) {
+                    pParent->addChildEmitter(pEmitter);
+                } else {
+                    nebula_log("effect: \"%s\" names the parent effect \"%s\", which its object does not have: it plays without one\n",
+                               pInfo->getName(), pInfo->mParentName);
+                }
             }
         }
 
