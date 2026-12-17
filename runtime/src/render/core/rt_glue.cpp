@@ -1484,6 +1484,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const std::size_t after_beams = after_glows - std::min(after_glows, rt_->frame_beam_lamps.size());
         core::rt_keep_strongest(rt_->frame_lamp_input, after_beams, score);
         core::rt_keep_strongest(rt_->frame_effect_lamps, after_beams - std::min(after_beams, rt_->frame_lamp_input.size()), score);
+        // rt-no-glow: no glowing part or effect is a lamp (the game's own lamps and beams stay; rt_walk.h kRtNoGlowLight).
+        const bool no_glow = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow);
+        if (no_glow) {
+            rt_->frame_glow_lamps.clear();
+            rt_->frame_effect_lamps.clear();
+        }
         for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
@@ -1503,6 +1509,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.emitters = &rt_->frame_lamps;
         in.items = rt_->frame_items;
         in.count_items = rt_count_items();
+        in.no_glow = no_glow;
         in.far_glow = rt_->frame_far_glow;
         rt_->backend().count_occluders(in.count_items);
         in.instances = rt_->frame_instances;
@@ -4867,7 +4874,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // listed bits, or kRtItemArea, set on this item then.
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
-                } else if (lamp_strength != 0.0f && !second) {
+                } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
+                    // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)
                     words[1] |= kRtItemArea;
                     ++rt_->frame_area_lights;
                     // Its bound's far side past the gathered rays' reach from the eye (Bowser Jr.'s Lava Reactor's lava

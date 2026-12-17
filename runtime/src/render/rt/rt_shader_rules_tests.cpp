@@ -598,7 +598,7 @@ bool every_surface_takes_the_sun_it_faces() {
     // The frame word's (g_more.z) named bits are each their own, over the files that name them: on bit 22 the flag was
     // rt_tone.hlsli's kRtSceneLinear too, and Melty Molten's picture went to the target without its display curve.
     const std::string named = frame + shader("rt_tone.hlsli") + shader("rt_common.hlsli") + walk;
-    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue"};
+    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight"};
     std::set<unsigned long> bits;
     for (const std::string_view name : names) {
         const std::string head = std::string(name) + " = 1u << ";

@@ -836,9 +836,9 @@ float3 rt_air_share(float s, float3 v) {
 
 // ---- What a hit sends back.
 // Its own light, for a ray that looks; a ray that lights something takes a listed glow's through the lamps alone, never
-// again by meeting it.
+// again by meeting it, and none at all where the glows light nothing (kRtNoGlowLight: rt-no-glow's matched captures).
 float3 rt_hit_emission(RtHit h, bool lighting) {
-    return lighting && h.listed ? float3(0.0f, 0.0f, 0.0f) : h.emission;
+    return lighting && (h.listed || (g_more.z & kRtNoGlowLight) != 0u) ? float3(0.0f, 0.0f, 0.0f) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
