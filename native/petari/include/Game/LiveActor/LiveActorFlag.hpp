@@ -15,4 +15,5 @@ public:
     bool mIsInvalidClipping;
     bool mIsDrawnClipped;  // stopped by the level's distance, its model still drawn because the camera sees it
     bool mHasPose;         // its own code has placed its model at least once
+    bool mPosesOwnJoints;  // its code sets the model's joints itself; nothing else may calculate them
 };

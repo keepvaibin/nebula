@@ -174,8 +174,8 @@ void MapPartsRotator::initRotateSpeed(const TableIter& rIter) {
     if (mRotateAccelType == 2) {
         s32 rotate_time = 0;
         MR::getMapPartsArgRotateTime(&rotate_time, rIter);
-        // A time under one step turns the whole angle in one step.
-        mTargetRotateSpeed = rotate_time > 0 ? mRotateAngle / rotate_time : mRotateAngle;
+        // A time under zero turns the other way. A time of 0 turns the whole angle in one step (it divided by 0).
+        mTargetRotateSpeed = rotate_time != 0 ? mRotateAngle / rotate_time : mRotateAngle;
     } else {
         MR::getMapPartsArgRotateSpeed(&mTargetRotateSpeed, rIter);
         mTargetRotateSpeed *= 0.01f;

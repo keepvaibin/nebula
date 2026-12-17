@@ -141,6 +141,7 @@ void Pole::init(const TableIter& rIter) {
     if (MR::isEqualString(name, "Pole") || MR::isEqualString(name, "PoleSquare")) {
         mTopMtx = MR::getJointMtx(this, "PoleTop");
         mBottomMtx = MR::getJointMtx(this, "PoleBottom");
+        mFlag.mPosesOwnJoints = true;
         if (MR::isEqualString(name, "Pole") && !mDisableHandstand) {
             MR::hideMaterial(this, "PoleTopStopMat_v");
         }

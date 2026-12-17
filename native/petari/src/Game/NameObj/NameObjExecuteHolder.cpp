@@ -411,6 +411,11 @@ namespace MR {
         }
     }
 
+    bool isPosedByScene(const NameObj* pObj) {
+        const NameObjExecuteInfo* pInfo = ::getNameObjExecuteHolder()->getConnectToSceneInfo(pObj);
+        return pInfo != nullptr && pInfo->getCalcAnimType() != MR::CalcAnimType_None;
+    }
+
     bool isMovementPlanet(const NameObj* pObj) {
         const NameObjExecuteInfo* pInfo = ::getNameObjExecuteHolder()->getConnectToSceneInfo(pObj);
         return pInfo != nullptr && pInfo->getMovementType() == MR::MovementType_Planet;

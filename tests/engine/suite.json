@@ -2,6 +2,8 @@
   "harness": 1,
   "tests": [
     "boot",
+    "platforms-turn-both-ways",
+    "joints-kept-when-clipped",
     "device-lost",
     "device-lost-building",
     "device-lost-busy-cpu",

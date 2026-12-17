@@ -1,0 +1,85 @@
+{
+  "harness": 1,
+  "name": "joints-kept-when-clipped",
+  "about": "Freezeflame: a water spout sets its own height once, when the stage loads. Seen from the start of the stage, before it has run, it keeps that height: Ice Mario, dropped on its top, freezes it and stands there, not at its foot (GitHub 106, 111). The presses close the message about Ice Mario.",
+  "stage": {
+    "name": "IceVolcanoGalaxy",
+    "scenario": 1
+  },
+  "player": {
+    "position": [
+      15086.2,
+      -18427.8,
+      3688.6
+    ],
+    "form": "ice"
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 0,
+      "read": "WaterLeakPipe.mPipeHeight",
+      "of": "class:WaterLeakPipe#0",
+      "type": "f32",
+      "fact": "spout.height"
+    },
+    {
+      "at": 100,
+      "hold": [
+        "A"
+      ],
+      "frames": 5
+    },
+    {
+      "at": 125,
+      "hold": [
+        "A"
+      ],
+      "frames": 5
+    },
+    {
+      "at": 150,
+      "hold": [
+        "A"
+      ],
+      "frames": 5
+    },
+    {
+      "at": 175,
+      "hold": [
+        "A"
+      ],
+      "frames": 5
+    },
+    {
+      "at": 400,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "stands.at"
+    },
+    {
+      "at": 405,
+      "picture": "top"
+    },
+    {
+      "at": 410,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "spout.height",
+      "is": 1000
+    },
+    {
+      "fact": "stands.at",
+      "near": [
+        15179.9,
+        -18620.5,
+        3779.0
+      ],
+      "within": 30
+    }
+  ]
+}

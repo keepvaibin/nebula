@@ -12,4 +12,5 @@ LiveActorFlag::LiveActorFlag() {
     mIsInvalidClipping = false;
     mIsDrawnClipped = false;
     mHasPose = false;
+    mPosesOwnJoints = false;
 }

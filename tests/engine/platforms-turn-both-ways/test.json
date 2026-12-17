@@ -1,0 +1,93 @@
+{
+  "harness": 1,
+  "name": "platforms-turn-both-ways",
+  "about": "Dark Matter Plant: the second platform of the start has a turn time of -90 (the other way round from the first). Mario rides it up for 90 steps, stays, and rides it down again; a platform that turned its whole angle in one step threw him off (GitHub 108).",
+  "stage": {
+    "name": "KoopaBattleVs2Galaxy",
+    "scenario": 1
+  },
+  "player": {
+    "position": [
+      -18380,
+      2150,
+      -398
+    ]
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "ride.up"
+    },
+    {
+      "at": 180,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "ride.half-down"
+    },
+    {
+      "at": 300,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "ride.down"
+    },
+    {
+      "at": 305,
+      "picture": "down"
+    },
+    {
+      "at": 460,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "ride.up-again"
+    },
+    {
+      "at": 470,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "ride.up",
+      "near": [
+        -18209.4,
+        2459.2,
+        -398
+      ],
+      "within": 10
+    },
+    {
+      "fact": "ride.half-down",
+      "near": [
+        -18203.2,
+        2361.0,
+        -398
+      ],
+      "within": 60
+    },
+    {
+      "fact": "ride.down",
+      "near": [
+        -18373.5,
+        1864.5,
+        -398
+      ],
+      "within": 10
+    },
+    {
+      "fact": "ride.up-again",
+      "near": [
+        -18209.4,
+        2459.2,
+        -398
+      ],
+      "within": 10
+    }
+  ]
+}

@@ -102,8 +102,8 @@ void MapPartsRailRotator::updateInfo(s32 point) {
         MR::getMapPartsArgRailRotateTime(&time, mHost, point);
         f32 angle = 0.0f;
         MR::getMapPartsArgRailRotateAngle(&angle, mHost, point);
-        // A time under one step turns the whole angle in one step.
-        mRotateSpeed = time > 0 ? angle / time : angle;
+        // As MapPartsRotator: a time under zero turns the other way, a time of 0 the whole angle in one step.
+        mRotateSpeed = time != 0 ? angle / time : angle;
     } else {
         f32 speed = -1.0f;
         MR::getMapPartsArgRailRotateSpeed(&speed, mHost, point);

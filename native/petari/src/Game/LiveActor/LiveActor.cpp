@@ -382,8 +382,10 @@ void LiveActor::endClipped() {
 
 // The model as its actor would show it standing still, for an actor seen before it has run: its place and its light.
 // Only the base class's own code: an actor's calcAndSetBaseMtx may read what its control sets.
+// Never an actor whose joints the scene does not calculate (a water spout's height, a pipe's length, a pole's top): it
+// sets them itself, most at its start only, and a calculation here would put the model's file pose in their place.
 void LiveActor::prepareDrawClipped() {
-    if (!mFlag.mHasPose && mModelManager != nullptr) {
+    if (!mFlag.mHasPose && !mFlag.mPosesOwnJoints && mModelManager != nullptr && MR::isPosedByScene(this)) {
         LiveActor::calcAndSetBaseMtx();
         MR::calcModel(this);
     }

@@ -22,6 +22,7 @@ public:
     NameObjExecuteInfo();
     bool isDrawBufferOnly() const { return mDrawType == -1 && mDrawBufferType != -1; }
     s32 getMovementType() const { return mMovementType; }
+    s32 getCalcAnimType() const { return mCalcAnimType; }
 
     void setConnectInfo(NameObj*, int, int, int, int);
     void initConnectting();
@@ -105,6 +106,8 @@ namespace MR {
     void disconnectToDrawTemporarily(NameObj*);
     bool isConnectToDrawTemporarily(const NameObj*);
     bool isDrawnFarWhenClipped(const NameObj*, bool hasRun);
+    /// @brief Whether the scene runs the object's calcAnim.
+    bool isPosedByScene(const NameObj*);
     bool isMovementPlanet(const NameObj*);
     void executeRequirementConnectMovement();
     void executeRequirementDisconnectMovement();
