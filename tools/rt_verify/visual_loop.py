@@ -211,13 +211,28 @@ def stamp(tree: pathlib.Path, bins: pathlib.Path, built: dict, ninja: str = "", 
             if name in built and file_sha(pathlib.Path(build or ".") / built[name]) != made[name]:
                 raise Fault(f"{bins / name} is not the build folder's")
     files = tree_files(tree)
-    inputs = reference_inputs(tree, files)
+    inputs = {**reference_inputs(tree, files), "the build": how_built(build)}
     # A file of the bin folder the build folder did not make (a game module of another commit) is an input by its bytes.
     foreign = {n: s for n, s in made.items() if n not in built}
     record = {"schema": SCHEMA, "commit": git(tree, "rev-parse", "HEAD").decode().strip(), "dirty": bool(git(tree, "status", "--porcelain").strip()),
               "bins": made, "foreign": foreign, "tree": digest(files), "reference": digest([inputs, {k: v for k, v in foreign.items() if k != "NebulaVk.exe"}])}
     write_whole(bins / STAMP, json.dumps(record, indent=1).encode("utf-8"))
     return record
+
+
+def how_built(build: pathlib.Path | None) -> str:
+    """The compilers and options of a build folder, by the cache's own lines and the shader compilers' bytes."""
+    if build is None:
+        return ""
+    cache = dict(m.groups() for m in re.finditer(r"^([A-Za-z0-9_]+):[A-Z]+=(.*)$", (build / "CMakeCache.txt").read_text(encoding="utf-8"), re.M))
+    kept = {k: v for k, v in cache.items() if re.match(r"(CMAKE_(C|CXX)_(FLAGS|COMPILER)|CMAKE_BUILD_TYPE|CMAKE_LINKER|GALAXY_|NEBULA_)", k)}
+    if not kept.get("CMAKE_CXX_COMPILER") or not kept.get("GALAXY_DXC"):
+        raise Fault(f"{build}: its cache names no compiler")
+    for name in ("GALAXY_DXC", "GALAXY_DXC_SPIRV"):
+        exe = pathlib.Path(kept.get(name) or "none")
+        for path in (exe, exe.with_name("dxcompiler.dll"), exe.with_name("dxil.dll")):
+            kept[f"{name} {path.name}"] = file_sha(path) if path.is_file() else ""
+    return digest(kept)
 
 
 def algorithm(renderer: str, bins: pathlib.Path) -> dict:
@@ -484,7 +499,7 @@ def play(tests: list, bins: pathlib.Path, pak: pathlib.Path, warm: pathlib.Path,
             folder = work / "runs" / test["name"] / test["name"] / renderer
             took = {"asked": asked, **spans.get(test["name"], {}), **log_spans(folder), "pictures": time.time()}
             (folder / "spans.json").write_text(json.dumps(took, indent=1), encoding="utf-8")
-            runs[test["name"]] = {"folder": folder, "passed": passed in (0, None, True), "spans": took}
+            runs[test["name"]] = {"folder": folder, "passed": type(passed) is int and passed == 0, "spans": took}
     finally:
         lt.Place, lt.finish_pictures = plain_place, plain_pictures
         os.environ.clear()
@@ -535,9 +550,12 @@ def observed(folder: pathlib.Path) -> dict:
             "denoiser": last(r"\[rt\] denoiser: (.+)"), "parts": last(r"\[rt\] parts: (.+)"), "passes": int(passes[0]) if passes else 0,
             "refused": int(passes[1]) if passes else None, "water_dispatches": int(water) if water else 0,
             "started": "[rt] ray tracing started" in text, "gave_up": bool(re.search(r"\[rt\] ray tracing is off until", text)),
-            "device_lost": "DEVICE REMOVED" in text or "device removed" in text}
+            "device_lost": bool(LOST.search(text)),
+            "software": last(r"\[gpu\] adapter=.* software=(\d)"), "ended": "host: the game ended" in text}
 
 
+# A lost card in every renderer's words (tools/fleet/verdict.py's own list).
+LOST = re.compile(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|device was removed", re.I)
 DENOISERS = {"dlss": "DLSS Ray Reconstruction", "built-in": "the tracer's own filters"}
 
 
@@ -554,6 +572,35 @@ def candidate_faults(seen: dict, denoiser: str) -> list:
         faults.append(f"internal {seen['internal']} to output {seen['output']}: the upscaler did not run")
     if seen["device_lost"]:
         faults.append("the graphics device was lost")
+    if seen["software"] != "0":
+        faults.append("the run does not say it drew on a hardware adapter")
+    if not (seen["parts"] or "").startswith("preset high "):
+        faults.append(f"the tracer's parts are {seen['parts']!r}, not the high preset")
+    if not seen["ended"]:
+        faults.append("run.log stops before the game's own last line")
+    return faults
+
+
+def run_faults(folder: pathlib.Path, bins: pathlib.Path, test: str, renderer: str) -> list:
+    """Why the run whose pictures lie in `folder` is no passed run of these programs (its result.json)."""
+    try:
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["the run left no result.json"]
+    faults = []
+    if result.get("verdict") != "pass" or result.get("kind") != "pass":
+        faults.append(f"the run ended {result.get('verdict')} ({result.get('kind')}): {str(result.get('reason'))[:160]}")
+    if type(result.get("exit")) is not int or result["exit"] != 0:
+        faults.append(f"the game ended with {result.get('exit')}")
+    checks = result.get("checks") or []
+    if not checks or any(c.get("result") != "pass" for c in checks):
+        faults.append("a check of the run did not pass, or none was made")
+    if result.get("test") != test or result.get("renderer") != renderer:
+        faults.append(f"it is {result.get('test')} on {result.get('renderer')}, not {test} on {renderer}")
+    made = result.get("binaries") or {}
+    other = [n for n, sha in made.items() if not (bins / n).is_file() or file_sha(bins / n) != sha]
+    if not made or other:
+        faults.append(f"the pictures are of other programs than {bins}: {', '.join(other) or 'none is named'}")
     return faults
 
 
@@ -780,6 +827,13 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
         got = dict(zip(asked, pool.map(lambda a: kept(*a), asked)))
     for (array, sha) in got.values():
         names[id(array)] = sha
+    # Every traced frame has noise of its own: two alike are one picture kept twice, and one that is the reference's is it.
+    seen_before = {hashlib.sha256(np.ascontiguousarray(array)).digest(): f"the reference's {n}" for (_, n), (array, _) in got.items()}
+    for name in want:
+        mark = hashlib.sha256(np.ascontiguousarray(frames[name])).digest()
+        if mark in seen_before:
+            raise Fault(f"{name} is {seen_before[mark]} to the last bit: no second traced frame")
+        seen_before[mark] = name
     held = [got[(HELD, n)][0] for n in pose_names(HELD)]
     shape = next(iter(frames.values())).shape
     if held[0].shape != shape:
@@ -790,6 +844,8 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
     try:
         if "still" in modes:
             out.append(sj.judge_still([frames[f"s{i}"] for i in range(sj.FRAMES)], held, mask, target.key))
+            # A fact, no verdict: shimmer_judge lets half of the light pass.
+            out[0].light = float(frames["s0"][mask].mean() / max(held[0][mask].mean(), 1e-6))
         if "moving" in modes:
             places = {p: got[(p, f"r{p}")][0] for p in references if p != HELD}
             game = sj.picture_frames(facts, [f"m{i}" for i in range(sj.FRAMES)])
@@ -838,7 +894,10 @@ def compare(a: pathlib.Path, b: pathlib.Path) -> dict:
 # ---- commands ---------------------------------------------------------------------------------------------------------
 
 def targets_of(text: str) -> list:
-    return [sj.BY_KEY[k] for k in text.split(",") if k]
+    keys = [k for k in text.split(",") if k]
+    if not keys or any(k not in sj.BY_KEY for k in keys):
+        raise Fault(f"--targets {text!r}: names of {', '.join(sj.BY_KEY)} are needed")
+    return [sj.BY_KEY[k] for k in keys]
 
 
 def runs_of(targets) -> list:
@@ -889,7 +948,8 @@ def cmd_candidate(args) -> int:
         test = candidate_test(target, not args.from_start, args.denoiser)
         run = play([test], args.bin, args.pak, args.warm, args.renderer, args.out / "runs" / target.run_key, args.agent)[test["name"]]
         seen = observed(run["folder"])
-        faults = candidate_faults(seen, args.denoiser) + ([] if run["passed"] else ["the run did not pass"])
+        faults = candidate_faults(seen, args.denoiser) + run_faults(run["folder"], args.bin, test["name"], args.renderer)
+        faults += [] if run["passed"] else ["the runner does not say it passed"]
         (run["folder"] / "observed.json").write_text(json.dumps({**seen, "faults": faults}, indent=1), encoding="utf-8")
         print(f"{target.run_key}: {'; '.join(faults) if faults else 'captured'}; internal {seen['internal']}, output {seen['output']}, {seen['denoiser']}")
         print(f"  spans: {json.dumps({k: round(v, 3) for k, v in run['spans'].items()})}")
@@ -899,13 +959,16 @@ def cmd_candidate(args) -> int:
 
 def cmd_look(args) -> int:
     modes = [m for m in args.modes.split(",") if m]
+    if not modes or any(m not in ("still", "moving") for m in modes):
+        raise Fault(f"--modes {args.modes!r}: still, moving or both")
     poses = [HELD] + (sj.moving_places() if "moving" in modes else [])
     results, cannot = [], []
     for target in targets_of(args.targets):
         began = time.time()
         try:
             folder = args.out / "runs" / target.run_key / "runs" / f"shimmer-{target.run_key}-traced" / f"shimmer-{target.run_key}-traced" / args.renderer
-            faults = candidate_faults(observed(folder), args.denoiser)
+            seen = observed(folder)
+            faults = candidate_faults(seen, args.denoiser) + run_faults(folder, args.bin, f"shimmer-{target.run_key}-traced", args.renderer)
             if faults:
                 raise Fault("; ".join(faults))
             _, there = find(args, target, poses)
@@ -918,8 +981,10 @@ def cmd_look(args) -> int:
                     print(v.line())
                     continue
                 results.append(v)
+                if (light := getattr(v, "light", None)) is not None:
+                    print(f"  light: {light:.2f} of the reference's over the mask (said, not judged)")
                 print(v.line() if args.paths == WHOLE_PATHS or not v.passed else v.line().replace("PASS", "PROVISIONAL", 1))
-            print(f"  judged in {time.time() - began:.2f} s")
+            print(f"  drawn {seen['output']} from {seen['internal']}, {seen['denoiser']}; judged in {time.time() - began:.2f} s")
         except Fault as fault:
             cannot.append(f"{target.key}: {fault}")
             print(f"NOT JUDGED {target.key}: {fault}")
@@ -1087,13 +1152,30 @@ def self_test() -> int:
         expect(proof_of(shore, pose, WHOLE_PATHS, run, test)["pixels"] == 100, "a whole reference is refused")
     # A picture the tracer did not draw is no candidate.
     good = {"started": True, "gave_up": False, "passes": 38, "refused": 0, "denoiser": "DLSS Ray Reconstruction (x)", "internal": "2560x1413",
-            "output": "3840x2119", "device_lost": False}
+            "output": "3840x2119", "device_lost": False, "software": "0", "ended": True, "parts": "preset high sun high"}
     expect(not candidate_faults(good, "dlss") and candidate_faults(good, "built-in"), "a traced run is refused")
     for change in ({"started": False}, {"gave_up": True}, {"passes": 0}, {"refused": 2}, {"denoiser": "the tracer's own filters"}, {"denoiser": None},
-                   {"internal": "3840x2119"}, {"device_lost": True}):
+                   {"internal": "3840x2119"}, {"device_lost": True}, {"software": "1"}, {"software": None}, {"ended": False}, {"parts": "preset low sun low"}):
         faults = candidate_faults({**good, **change}, "dlss")
         expect(faults, f"a run with {change} is a candidate")
         refused.append(f"candidate {change}: {faults[0]}")
+    for words in ("DEVICE REMOVED (0x887A0006)", "vkQueueSubmit: VK_ERROR_DEVICE_LOST", "the Device Lost"):
+        expect(LOST.search(words), f"{words!r} is no lost card")
+    # The run's own result: one fault at a time.
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / "Nebula.exe").write_bytes(b"a")
+        sound = {"verdict": "pass", "kind": "pass", "exit": 0, "checks": [{"result": "pass"}], "test": "t", "renderer": "d3d12",
+                 "binaries": {"Nebula.exe": file_sha(root / "Nebula.exe")}}
+        expect(run_faults(root, root, "t", "d3d12"), "a run with no result is a candidate")
+        for change in ({}, {"verdict": "fail"}, {"kind": "env"}, {"exit": 1}, {"exit": False}, {"exit": None}, {"checks": []}, {"checks": [{"result": "fail"}]},
+                       {"test": "u"}, {"renderer": "vulkan"}, {"binaries": {}}, {"binaries": {"Nebula.exe": "0"}}):
+            (root / "result.json").write_text(json.dumps({**sound, **change}), encoding="utf-8")
+            faults = run_faults(root, root, "t", "d3d12")
+            expect(bool(faults) == bool(change), f"a run with {change}: {faults}")
+            refused.extend(f"result {change}: {f}" for f in faults[:1])
+    for text in ("", ",", "shoer", "shore,shoer"):
+        refuses(lambda: targets_of(text), f"--targets {text!r}")
     for line in refused:
         print(f"  refused: {line}")
     print(f"visual_loop self-test: pass ({checks} checks, {len(refused)} planted faults refused)")
