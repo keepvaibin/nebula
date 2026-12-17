@@ -706,6 +706,7 @@ class Gate:
                         rec.update(counts=False, note="report only")
                 state = "pass" if kinds.state_of(records) == "known" else kinds.state_of(records)
                 pending = pending and any(r["counts"] and kinds.needs_second_run(r) for r in records)
+                records = [r for r in records if r["counts"] or r["test"] != "-"]       # what names no test is in the detail
                 cases = cases if pending else None
         if pending:
             self.cases[name] = cases
@@ -1454,6 +1455,7 @@ HARNESS_SELF = sorted([*(TREE / "tools" / "lumacore").glob("harness_*_test.py"),
                        *(TREE / "tools" / "lumacore" / "tests").glob("harness_*_test.py"),
                        *(TREE / "tools" / "test_driver" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "gate" / "tests").glob("*_test.py"),
+                       *(TREE / "tools" / "fleet" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "measure" / "tests").glob("*_test.py")])
 # The harness's own tests that play by themselves, after the others, in the machine's own temporary folder (scripts' `alone`):
 # each shares something of the machine with whatever runs beside it, or depends on that folder. By file stem, with why.

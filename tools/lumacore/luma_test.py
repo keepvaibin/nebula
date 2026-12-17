@@ -2183,6 +2183,8 @@ def run_one(test, renderer, args, run_folder, previous):
         raise HarnessError("no adapter for %s" % platform.system())
     bin_folder = pathlib.Path(args.bin).resolve()
     exe = bin_folder / EXES[renderer]
+    called = getattr(args, "program_name", None) if renderer == "d3d12" and os.name == "nt" else None
+    called = called or exe.name
     # The test parts: --extension and --half (LumaLink's test kit), else the bin folder's (a build folder).
     extension = pathlib.Path(args.extension).resolve() if getattr(args, "extension", None) else bin_folder / HOST["extension"]
     half = pathlib.Path(args.half).resolve() if getattr(args, "half", None) else bin_folder / HOST["half"]
@@ -2220,8 +2222,8 @@ def run_one(test, renderer, args, run_folder, previous):
     # The plain module when the bin folder has it: without it the game loads the rows module and says so.
     plain = (HOST["plain"],) if (bin_folder / HOST["plain"]).is_file() else ()
     for name in (exe.name, HOST["game"]) + plain + HOST.get("beside", ()):
-        shutil.copy2(bin_folder / name, run_folder / "bin" / name)  # copy2: the program keeps its mode on Linux
-        frozen[name] = sha256(run_folder / "bin" / name)
+        shutil.copy2(bin_folder / name, run_folder / "bin" / (called if name == exe.name else name))  # copy2: the program keeps its mode on Linux
+        frozen[name] = sha256(run_folder / "bin" / (called if name == exe.name else name))
     copy_sanitizer_runtime(bin_folder, run_folder / "bin", frozen)
     shutil.copy2(extension, run_folder / "bin" / HOST["extension"])
     frozen[HOST["extension"]] = sha256(run_folder / "bin" / HOST["extension"])
@@ -2302,7 +2304,7 @@ def run_one(test, renderer, args, run_folder, previous):
     # time it may stand, since its clock goes on.
     pause = run_pause(args)
     standing = 0 if pause is None else int(pause.limit)
-    command = [str(run_folder / "bin" / exe.name), "--pak", pak, "--saves", str(run_folder / "saves"),
+    command = [str(run_folder / "bin" / called), "--pak", pak, "--saves", str(run_folder / "saves"),
                "--seconds", str(int(math.ceil(test["limit"])) + int(HANG_SECONDS) + 30 + standing), "--settings", str(settings),
                "--crash-dumps", str(run_folder), "--extension", str(run_folder / "bin" / HOST["extension"])] + imports
     # No game of a test run takes the player's keyboard focus, hidden or visible (docs/using-nebula/command-line-arguments.md).
@@ -2359,7 +2361,7 @@ def run_one(test, renderer, args, run_folder, previous):
                 watcher = threading.Thread(target=watch_window, args=(run_folder, process.pid, watched), daemon=True)
                 watcher.start()
             try:
-                code, starts, unwatched, steps = watch_run(process, run_folder, exe.name, limit, pause=pause)
+                code, starts, unwatched, steps = watch_run(process, run_folder, called, limit, pause=pause)
             finally:
                 if watcher is not None:
                     watched.set()
@@ -4066,6 +4068,9 @@ def main():
     run.add_argument("--commit", default="unknown")
     run.add_argument("--extension", help="the test extension (default: the bin folder's); LumaLink gives its test kit's")
     run.add_argument("--half", help="the game half, a built luma_test.c (default: the bin folder's luma-test library)")
+    run.add_argument("--program-name", choices=("NebulaTest.exe",), help="the Direct3D 12 program's name in the run's folder on "
+                     "Windows. NVIDIA's shader store for a program called Nebula.exe is one file for every build that ever ran here; at its "
+                     "limit of 4 GiB each start takes 1 to 4 s longer. For functional tests; not for speed measures or tests of the name")
     run.add_argument("--warm", help="a folder copied into each run's app data first (a pipeline library an earlier start "
                      "of these bins wrote); a test with \"fresh\": true starts without it")
     run.add_argument("--diagnostics", default=os.environ.get("LUMA_TEST_DIAGNOSTICS"),

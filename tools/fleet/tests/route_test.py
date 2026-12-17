@@ -312,4 +312,4 @@ class Routed(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(argv=[a for a in sys.argv if a != "--work" and sys.argv[sys.argv.index(a) - 1] != "--work"])      # the gate names a folder

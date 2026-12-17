@@ -37,7 +37,7 @@ RANK = 1                # gate.queue_rank: 0 is a landing's gate
 POLL = 0.25
 PROBE_EVERY = 30.0      # how often a waiter asks another machine about a dead holder's job
 MOVE_SECONDS = 10.0     # a folder someone reads cannot be renamed on Windows: tried again for this long
-GAMES = ("nebula.exe", "nebulavk.exe", "nebulad11.exe")
+GAMES = ("nebula.exe", "nebulatest.exe", "nebulavk.exe", "nebulad11.exe")
 
 
 class Places:
@@ -396,6 +396,18 @@ class Request:
                 return False
         return True
 
+    def measured(self):
+        """Whether another has the quiet machine: a game that starts now would wait for it with the card in its hand, or spoil its figures."""
+        if "gpu" not in self.resources or "quiet" in self.resources:
+            return False
+        for lock in self.places.locks("quiet"):
+            held = read(lock)
+            if held is not None:
+                self.blocked = "gpu: free, and kept so while the quiet machine is held by %s" % held.text
+                self.try_recover("quiet", lock, held)
+                return True
+        return False
+
     def take(self):
         """Every lock folder of every machine, or none."""
         for resource in self.resources:
@@ -440,7 +452,7 @@ class Request:
                 if not all(path.exists() for _, path in self.files):     # removed by hand or by a tool that thought us gone
                     self.leave()
                     self.enter()
-                if self.first() and self.take():
+                if self.first() and not self.measured() and self.take():
                     self.granted = self.clock()
                     return True
                 now = self.clock()

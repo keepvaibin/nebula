@@ -177,6 +177,23 @@ class Order(Base):
         self.assertEqual(self.times([("long", "long", 0), ("normal", "normal", 1), ("check", "check", 2), ("blocker", "blocker", 3),
                                      ("late", "blocker", 2701)]), ["blocker", "check", "normal", "long", "late"])
 
+    def test_the_card_is_not_given_to_one_who_would_wait_for_the_quiet_machine(self):
+        owner = self.request(("quiet",), agent=8)
+        self.assertTrue(owner.acquire(5))
+        game = self.request(agent=2)
+        self.assertFalse(game.acquire(0.6))
+        self.assertIn("kept so while the quiet machine", game.blocked)
+        self.assertFalse(self.gpu.exists())
+        owner.release()
+        both = self.request(("gpu", "quiet"), agent=3)
+        self.assertTrue(both.acquire(5), "the measure itself takes both")
+        both.release()
+        quiet = self.places.locks("quiet")[0]
+        quiet.mkdir()
+        (quiet / "holder.txt").write_text("a measure since 1 pid 999999")
+        self.assertTrue(self.request(agent=2).acquire(5), "a dead measure is no measure")
+        self.assertFalse(quiet.exists())
+
     def test_the_shorter_goes_first_among_its_like(self):
         for name, estimate, asked in (("minute", 60, 0), ("ten", 10, 50), ("late", 10, 101), ("no check", 150, 1)):
             self.request(kind="check", agent=name, estimate=estimate, clock=lambda asked=asked: 1000.0 + asked).enter()
@@ -575,4 +592,4 @@ class Remote(Base):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=1)
+    unittest.main(argv=[a for a in sys.argv if a != "--work" and sys.argv[sys.argv.index(a) - 1] != "--work"], verbosity=1)      # the gate names a folder
