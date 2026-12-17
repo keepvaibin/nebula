@@ -59,3 +59,16 @@ perf.stale-cell	agent-2	defect	the table has every cell folder that is there, as
 perf.pak-same-size	agent-2	defect	the data copy is kept when only the size matches, so a newly cooked pak of the same size is not the one measured
 perf.compare-slower	agent-2	policy	compare always ends with 0: a script cannot use it as a check
 perf.compare-nothing-before	agent-2	gap	compare ends with 0 when no cell has a counterpart
+visual.verify.reference-is-the-picture	agent-3	gap	a reference that is the live picture itself, pixel for pixel, is a perfect score
+visual.verify.one-frame-eight-times	agent-3	gap	eight copies of one picture have no flicker; nothing asks whether a new one was drawn
+visual.verify.no-stop	agent-3	gap	a table with no stop gives 0 of 0 and exit 0
+visual.shimmer.still-copied	agent-3	gap	eight copies of one picture have no jitter; nothing asks whether a new one was drawn
+visual.shimmer.half-the-light	agent-3	policy	the mean level may be half of the reference's (MEAN_LEVEL_LIMIT 0.5)
+visual.shimmer.clipped	agent-3	gap	a black band outside the judged regions is not seen, and the pictures' true extent is never asked for
+visual.shimmer.lost-card	agent-3	defect	judge never reads the run.log it copied beside the pictures: a lost card passes
+visual.shimmer.no-target	agent-3	gap	no target gives exit 0
+visual.audit.failed-run	agent-3	defect	judge never reads the result.json beside the pictures: a failed run passes
+visual.audit.lost-card	agent-3	defect	judge reads the run.log for the scene's own checks and not for a lost card
+visual.audit.no-result	agent-3	gap	pictures of no known run are judged as if they were this one's
+visual.audit.no-scene	agent-3	gap	nothing judged gives exit 0
+visual.audit.only-misspelt	agent-3	defect	capture --only with a name no run has captures nothing and ends with 0
