@@ -225,6 +225,8 @@ void set_commit_fault(int step) noexcept;
 // Tests: commit_import stops at its `step`th move as if the process ended there (0: never): nothing is undone and its
 // journal stays.
 void set_commit_crash(int step) noexcept;
+// Tests: the `look`th time recover_import asks whether a file is there, the file system gives no answer (0: never).
+void set_status_fault(int look) noexcept;
 // Tests: an import's journal cannot be removed (as when another program holds it open).
 void set_journal_stays(bool stays) noexcept;
 

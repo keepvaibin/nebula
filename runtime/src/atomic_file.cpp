@@ -553,3 +553,21 @@ std::size_t remove_stale_temporaries(const std::filesystem::path& folder) noexce
 }  // namespace galaxy::io
 
 #endif
+
+namespace galaxy::io {
+
+std::filesystem::path linked_file(std::filesystem::path path) noexcept {
+    try {
+        for (int links = 0; links < 32; ++links) {
+            std::error_code error;
+            if (std::filesystem::symlink_status(path, error).type() != std::filesystem::file_type::symlink) return path;
+            const std::filesystem::path to = std::filesystem::read_symlink(path, error);
+            if (error) return {};
+            path = to.is_absolute() ? to : path.parent_path() / to;
+        }
+    } catch (...) {
+    }
+    return {};
+}
+
+}  // namespace galaxy::io

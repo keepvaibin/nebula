@@ -267,6 +267,71 @@ int main() {
         passed &= expect(siblings == 0u, "SV4: the backups leave no temporary file");
     }
 
+    // N-03: a damaged save is never a backup. A save as the game writes it: tag, format 5, CRC of the rest, count, then `n`.
+    {
+        const fs::path folder_of = root / "damaged";
+        const auto whole_save = [](unsigned char n) {
+            std::string s("NBSV\x05\0\0\0\0\0\0\0\0\0\0\0", 16);
+            s += std::string(40, static_cast<char>(n));
+            std::uint32_t crc = 0xFFFFFFFFu;
+            for (std::size_t i = 16; i < s.size(); ++i) {
+                crc ^= static_cast<unsigned char>(s[i]);
+                for (int bit = 0; bit < 8; ++bit) crc = (crc & 1u) != 0u ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
+            }
+            crc = ~crc;
+            for (std::size_t i = 0; i < 4; ++i) s[8 + i] = static_cast<char>(crc >> (8 * i));
+            return s;
+        };
+        const auto put = [&](const std::string& s) {
+            return write(folder_of, "Nebula.sav", s.data(), static_cast<std::uint32_t>(s.size())) == kDone;
+        };
+        const auto text = [&](const char* name) {
+            std::ifstream in(folder_of / name, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const auto damage = [&](const std::string& s) { std::ofstream(folder_of / "Nebula.sav", std::ios::binary) << s; };
+        detail::forget_session_backups_for_tests();
+        passed &= expect(put(whole_save(1)) && put(whole_save(2)) && text("Nebula.sav.1") == whole_save(1), "N-03: a whole save is backed up");
+        std::string bad = whole_save(3);
+        bad[30] = static_cast<char>(bad[30] ^ 1);
+        for (const std::string& broken : {bad, whole_save(3).substr(0, 40), std::string("NB"), std::string(60, '\0')}) {
+            damage(broken);
+            detail::forget_session_backups_for_tests();
+            passed &= expect(put(whole_save(4)) && put(whole_save(5)) && text("Nebula.sav.1") == whole_save(1) && text("Nebula.sav.damaged") == broken &&
+                                 text("Nebula.sav") == whole_save(5),
+                             "N-03: a damaged save is kept beside the backups, and the newest whole backup stays for the session");
+        }
+        std::string later = whole_save(6);
+        later[4] = 6;
+        damage(later);
+        detail::forget_session_backups_for_tests();
+        passed &= expect(put(whole_save(7)) && text("Nebula.sav.1") == later, "N-03: a later format's save is not called damaged");
+    }
+
+    // N-28: a save that is a link: the file it names is written and backed up, and the link stays. (Windows makes links only for
+    // accounts allowed to; the case is played where it can be.)
+    {
+        const fs::path linked = root / "linked", away = root / "synced";
+        fs::create_directories(linked);
+        fs::create_directories(away);
+        std::ofstream(away / "Nebula.sav", std::ios::binary) << "old";
+        std::error_code refused;
+        fs::create_symlink(fs::path("..") / "synced" / "Nebula.sav", linked / "Nebula.sav", refused);
+        if (!refused) {
+            detail::forget_session_backups_for_tests();
+            const auto text = [](const fs::path& p) {
+                std::ifstream in(p, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), {});
+            };
+            passed &= expect(write(linked, "Nebula.sav", "newer", 5) == kDone && fs::is_symlink(linked / "Nebula.sav") &&
+                                 text(away / "Nebula.sav") == "newer" && text(linked / "Nebula.sav.1") == "old",
+                             "N-28: a linked save is written through its link and backed up");
+            passed &= expect(write(linked, "Nebula.sav", "mod", 3, Backups::kNone) == kDone && !fs::is_symlink(linked / "Nebula.sav") &&
+                                 text(away / "Nebula.sav") == "newer",
+                             "N-28: a file without backups is not followed");
+        }
+    }
+
     // SV6: a crashed write's sibling (its process gone) is deleted at the folder's first use in a session.
     {
         const fs::path crashed = root / "crashed";

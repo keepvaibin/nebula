@@ -605,6 +605,50 @@ void test_commit(const fs::path& base) {
         CHECK(siblings(root).empty());
         CHECK(st::recover_import(root).empty());
     }
+    // The file system gives no answer about one file of the undone import (N-27: that was taken for "not there", and the folder with the
+    // old saves was deleted): the undoing fails, the journal stays, and the start after it puts every save back.
+    for (const int step : {2, 4}) {
+        for (int look = 1; look <= 6; ++look) {
+            st::detail::set_commit_crash(step);
+            (void)st::commit_import(plan, root);
+            st::detail::set_commit_crash(0);
+            st::detail::set_status_fault(look);
+            const std::string said = st::recover_import(root);
+            st::detail::set_status_fault(0);
+            if (!said.starts_with("a save import that stopped half way was undone")) {
+                CHECK(fs::exists(root.parent_path() / "saves.import-journal"));
+                CHECK(st::recover_import(root).starts_with("a save import that stopped half way was undone"));
+            }
+            CHECK(listing(root) == before);
+            CHECK(siblings(root).empty());
+        }
+    }
+
+    // A save that is a link (N-28: it was not seen, so an import asked nothing and kept no copy): it counts as a save, its contents are the
+    // backup's, the link stays and names the new save. Windows makes links only for accounts allowed to: played where it can be.
+    {
+        const fs::path held = base / "commit-linked" / "saves", away = base / "commit-linked" / "synced" / "Nebula.sav";
+        write_all(away, old_native);
+        fs::create_directories(held / "RMGE");
+        std::error_code refused;
+        fs::create_symlink(away, held / "RMGE" / "Nebula.sav", refused);
+        if (!refused) {
+            const Bytes newer = make_native_save(5, 9);
+            const st::ImportPlan by_link = st::plan_import(newer, "RMGE");
+            CHECK(st::replaces_saves(by_link, held));
+            for (const int step : {1, 2}) {
+                st::detail::set_commit_crash(step);
+                (void)st::commit_import(by_link, held);
+                st::detail::set_commit_crash(0);
+                CHECK(st::recover_import(held).starts_with("a save import that stopped half way was undone"));
+                CHECK(fs::is_symlink(held / "RMGE" / "Nebula.sav") && listing(away.parent_path()).front().second == old_native);
+            }
+            const st::ImportResult linked = st::commit_import(by_link, held);
+            CHECK(linked.error == Error::kNone && listing(linked.backup).size() == 1 && listing(linked.backup)[0].second == old_native);
+            CHECK(fs::is_symlink(held / "RMGE" / "Nebula.sav") && listing(away.parent_path()).front().second == newer);
+        }
+    }
+
     // A journal this Nebula did not write moves nothing and stays.
     write_all(root.parent_path() / "saves.import-journal",
               bytes_of("nebula save import journal 1\nstaging\tsaves.import\nbackup\t../elsewhere\nreplaced\tRMGE/Nebula.sav\n"));

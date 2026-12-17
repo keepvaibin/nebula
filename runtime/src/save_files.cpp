@@ -142,10 +142,35 @@ bool copy_atomically(const std::filesystem::path& from, const std::filesystem::p
     return io::read_file(from, bytes) == io::ReadResult::Read && io::write_file_atomically(to, bytes);
 }
 
+std::uint32_t crc32(const unsigned char* bytes, std::size_t size) {
+    std::uint32_t value = 0xFFFFFFFFu;
+    for (std::size_t i = 0; i < size; ++i) {
+        value ^= bytes[i];
+        for (int bit = 0; bit < 8; ++bit) value = (value >> 1) ^ (0xEDB88320u & (0u - (value & 1u)));
+    }
+    return ~value;
+}
+
+// Whether the Nebula.sav at `path`, about to be written over by `contents`, is one the game would refuse as damaged: its tag, its
+// length or the CRC in its header (SaveDataHandler.cpp: tag, format, CRC of all after the header, count). A file that cannot be read,
+// one of a later format, and the other files written here (they have no check) are not called damaged.
+bool is_damaged_save(const std::filesystem::path& path, std::string_view contents) noexcept {
+    constexpr std::string_view kTag = "NBSV";
+    constexpr std::size_t kHeader = 16;
+    std::string had;
+    if (contents.size() < kHeader || !contents.starts_with(kTag) || io::read_file(path, had) != io::ReadResult::Read) return false;
+    if (had.size() < kHeader || !had.starts_with(kTag)) return true;
+    const auto* const bytes = reinterpret_cast<const unsigned char*>(had.data());
+    if (little_u32(bytes + 4) > little_u32(reinterpret_cast<const unsigned char*>(contents.data()) + 4)) return false;
+    return little_u32(bytes + 8) != crc32(bytes + kHeader, had.size() - kHeader);
+}
+
 // SV4: the backups are spaced in time, so they guard against a mistake as well as a damaged file. <name>.1 is the
 // file as it was before this session's first write over it (taken again after a day in a session that long);
 // <name>.2 is <name>.1 again once that is a day newer than it, so it holds a file from a day or more before.
-void keep_backups(const std::filesystem::path& path) noexcept {
+// A damaged save is no backup: it goes to <name>.damaged, where its files can still be looked for, and <name>.1 stays the newest whole
+// one for this session.
+void keep_backups(const std::filesystem::path& path, std::string_view contents) noexcept {
     try {
         Session& s = session();
         const auto now = std::chrono::steady_clock::now();
@@ -154,9 +179,18 @@ void keep_backups(const std::filesystem::path& path) noexcept {
         if (taken != s.backed_up.end() && now - taken->second < kSessionBackupRefresh) return;
         std::filesystem::path first = path;
         first += ".1";
+        std::error_code error;
+        if (is_damaged_save(path, contents)) {
+            std::filesystem::path damaged = path;
+            damaged += ".damaged";
+            const bool kept = copy_atomically(path, damaged);
+            std::cerr << "[saves] " << path.filename().string() << " is damaged: " << (kept ? "kept as " : "it could not be kept as ")
+                      << damaged.filename().string() << ", and the backups stay\n";
+            if (kept && std::filesystem::is_regular_file(first, error)) s.backed_up[path] = now;
+            return;
+        }
         std::filesystem::path second = path;
         second += ".2";
-        std::error_code error;
         if (std::filesystem::is_regular_file(first, error)) {
             std::error_code first_error, second_error;
             const auto first_time = std::filesystem::last_write_time(first, first_error);
@@ -203,9 +237,12 @@ Result write(const std::filesystem::path& folder, std::string_view name, const v
         std::error_code error;
         if (backups == Backups::kKeep && std::filesystem::is_regular_file(path, error)) {
             keep_other_format(path, contents);
-            keep_backups(path);
+            keep_backups(path, contents);
         }
-        return io::write_file_atomically(path, contents) ? kDone : kFailed;
+        // A player's save may be a link into a folder that is synchronised: the file it names is written, and the link stays. A mod's
+        // file (no backups) is never followed out of its folder.
+        const std::filesystem::path at = backups == Backups::kKeep ? io::linked_file(path) : path;
+        return !at.empty() && io::write_file_atomically(at, contents) ? kDone : kFailed;
     } catch (...) {
         return kFailed;
     }

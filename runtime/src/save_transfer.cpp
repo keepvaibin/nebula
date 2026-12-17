@@ -95,6 +95,7 @@ constexpr std::size_t kNativeRow = 20;
 
 std::atomic<int> gCommitFault{0};
 std::atomic<int> gCommitCrash{0};
+std::atomic<int> gStatusFault{0};
 
 // An import's moves end by this throw when a test stops it as the process ending would (set_commit_crash).
 struct CommitCrash {};
@@ -1182,9 +1183,10 @@ Error read_file(const fs::path& path, std::size_t most, Bytes* out) {
     return in && static_cast<std::uintmax_t>(in.gcount()) == size ? Error::kNone : Error::kIo;
 }
 
+// A file, also one a link names: a player's save may be a link into a synchronised folder, and it is a save like any other.
 bool is_file(const fs::path& path) {
     std::error_code error;
-    return fs::is_regular_file(fs::symlink_status(path, error)) && !error;
+    return fs::is_regular_file(path, error) && !error;
 }
 bool is_folder(const fs::path& path) {
     std::error_code error;
@@ -1463,12 +1465,12 @@ bool remove_journal(const fs::path& journal) {
     return false;
 }
 
-bool move_file(const fs::path& from, const fs::path& to) {
-    if (const int fault = gCommitFault.load(); fault > 0 && gCommitFault.fetch_sub(1) == 1) {
+// The move alone. A link among them stays what it is, and the file it names is moved; to another drive it is copied whole first.
+bool move_whole(const fs::path& from_path, const fs::path& to_path) {
+    const fs::path from = io::linked_file(from_path);
+    const fs::path to = io::linked_file(to_path);
+    if (from.empty() || to.empty()) {
         return false;
-    }
-    if (const int crash = gCommitCrash.load(); crash > 0 && gCommitCrash.fetch_sub(1) == 1) {
-        throw CommitCrash{};
     }
     std::error_code error;
     fs::create_directories(to.parent_path(), error);
@@ -1476,6 +1478,55 @@ bool move_file(const fs::path& from, const fs::path& to) {
         return false;
     }
     fs::rename(from, to, error);
+    if (error != std::errc::cross_device_link) {
+        return !error;
+    }
+    std::string bytes;
+    return io::read_file(from, bytes) == io::ReadResult::Read && io::write_file_atomically(to, bytes) && fs::remove(from, error) &&
+           !error;
+}
+
+bool move_file(const fs::path& from, const fs::path& to) {
+    if (const int fault = gCommitFault.load(); fault > 0 && gCommitFault.fetch_sub(1) == 1) {
+        return false;
+    }
+    if (const int crash = gCommitCrash.load(); crash > 0 && gCommitCrash.fetch_sub(1) == 1) {
+        throw CommitCrash{};
+    }
+    return move_whole(from, to);
+}
+
+// Whether a file is there, where "the file system did not say" (a network drive, a scanner) is not "no": recover_import deletes by it.
+enum class There { No, Yes, Unknown };
+There file_there(const fs::path& path) {
+    if (const int fault = gStatusFault.load(); fault > 0 && gStatusFault.fetch_sub(1) == 1) {
+        return There::Unknown;
+    }
+    std::error_code error;
+    const fs::file_status status = fs::status(path, error);
+    if (status.type() == fs::file_type::not_found) {
+        return There::No;
+    }
+    return fs::is_regular_file(status) ? There::Yes : status.type() == fs::file_type::directory ? There::No : There::Unknown;
+}
+
+// Deletes a folder that holds no file any more, with its empty folders; false, and all of it stays, when it holds one or cannot be read.
+bool remove_emptied(const fs::path& folder) {
+    std::error_code error;
+    if (fs::symlink_status(folder, error).type() == fs::file_type::not_found) {
+        return true;
+    }
+    fs::recursive_directory_iterator it(folder, error);
+    for (const fs::recursive_directory_iterator end; !error && it != end; it.increment(error)) {
+        std::error_code unknown;
+        if (it->symlink_status(unknown).type() != fs::file_type::directory) {
+            return false;
+        }
+    }
+    if (error) {
+        return false;
+    }
+    fs::remove_all(folder, error);
     return !error;
 }
 
@@ -1731,9 +1782,7 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
         const auto undo_moves = [&moved] {
             bool undone = true;
             for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
-                std::error_code back;
-                fs::rename(it->second, it->first, back);
-                undone = undone && !back;
+                undone = move_whole(it->second, it->first) && undone;
             }
             return undone;
         };
@@ -1766,7 +1815,7 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
             if (undo_moves()) {
                 fs::remove_all(staging, error);
                 if (!backup.empty()) {
-                    fs::remove_all(backup, error);  // empty again: every file went back
+                    (void)remove_emptied(backup);  // every file went back
                 }
                 (void)remove_journal(journal_path(root));
             }
@@ -1852,9 +1901,12 @@ std::string recover_import(const std::filesystem::path& save_root) noexcept {
         // A new file in the root: one that was not there before, or one whose old file was moved aside already.
         for (const std::string& path : added) {
             const fs::path at = root / text_path(path);
-            const bool moved_aside = !backup_folder.empty() && fs::is_regular_file(backup_folder / text_path(path), error);
-            if (fs::is_regular_file(at, error) && (!was_there.contains(path) || moved_aside)) {
-                if (fs::remove(at, error) && !error) {
+            const There aside = backup_folder.empty() ? There::No : file_there(backup_folder / text_path(path));
+            const There here = file_there(at);
+            if (here == There::Unknown || (here == There::Yes && was_there.contains(path) && aside == There::Unknown)) {
+                ++failures;
+            } else if (here == There::Yes && (!was_there.contains(path) || aside == There::Yes)) {
+                if (fs::remove(io::linked_file(at), error) && !error) {
                     ++removed;
                 } else {
                     ++failures;
@@ -1863,27 +1915,25 @@ std::string recover_import(const std::filesystem::path& save_root) noexcept {
         }
         for (const std::string& path : replaced) {
             const fs::path from = backup_folder / text_path(path);
-            if (!fs::is_regular_file(from, error)) {
+            const There aside = file_there(from);
+            if (aside == There::No) {
                 continue;  // not moved aside yet: still in its place
             }
-            const fs::path to = root / text_path(path);
-            fs::create_directories(to.parent_path(), error);
-            std::error_code moved;
-            fs::rename(from, to, moved);
-            if (moved) {
+            if (aside == There::Unknown || !move_whole(from, root / text_path(path))) {
                 ++failures;
             } else {
                 ++restored;
             }
+        }
+        // The folder with the player's old saves goes only once no file is in it.
+        if (failures == 0 && !backup_folder.empty() && !remove_emptied(backup_folder)) {
+            ++failures;
         }
         if (failures != 0) {
             return "a save import that stopped half way could not be undone whole (" + std::to_string(failures) +
                    " files); its journal " + path_text(journal) + " stays for the next start";
         }
         fs::remove_all(staging_folder, error);
-        if (!backup_folder.empty()) {
-            fs::remove_all(backup_folder, error);  // every file it held is back in the root
-        }
         fs::remove(journal, error);
         return "a save import that stopped half way was undone: " + std::to_string(restored) + " files put back, " +
                std::to_string(removed) + " removed";
@@ -2518,6 +2568,10 @@ void set_commit_fault(int step) noexcept {
 
 void set_commit_crash(int step) noexcept {
     gCommitCrash.store(step);
+}
+
+void set_status_fault(int look) noexcept {
+    gStatusFault.store(look);
 }
 
 void set_journal_stays(bool stays) noexcept {

@@ -15,7 +15,9 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
+#include <tuple>
 #include <utility>
 
 namespace galaxy::host {
@@ -242,6 +244,51 @@ void load(Library& lib) {
     (void)io::write_file_atomically(lib.file, write_mii_library(lib.miis));
 }
 
+// A kept copy's place in its family: "name (3).mii" is copy 3 of "name.mii", which is copy 1.
+// One name in two cases is one family: on Windows and macOS it is one file.
+std::pair<std::filesystem::path, unsigned> kept_copy(const std::filesystem::path& file) {
+    const std::filesystem::path::string_type stem = file.stem().native();
+    const auto open = stem.rfind(std::filesystem::path::value_type{' '});
+    if (open != stem.npos && open != 0u && stem.size() - open >= 4u && stem.size() - open <= 6u && stem[open + 1u] == '(' && stem.back() == ')') {
+        unsigned number = 0u;
+        bool digits = stem[open + 2u] != '0';
+        for (std::size_t i = open + 2u; i + 1u < stem.size(); ++i) {
+            digits = digits && stem[i] >= '0' && stem[i] <= '9';
+            number = number * 10u + static_cast<unsigned>(stem[i] - '0');
+        }
+        if (digits && number > 1u) {
+            std::filesystem::path first = file.parent_path() / std::filesystem::path(stem.substr(0u, open));
+            first += file.extension();
+            return {first, number};
+        }
+    }
+    return {file, 1u};
+}
+
+std::filesystem::path::string_type family(const std::filesystem::path& file) {
+    std::filesystem::path::string_type name = kept_copy(file).first.filename().native();
+    for (auto& c : name) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<std::filesystem::path::value_type>(c - 'A' + 'a');
+    }
+    return name;
+}
+
+// The library folder's files in the order they were imported, as the last one read decides how a Mii looks: the copies of one name by
+// their number, which a copied or synchronised folder keeps, and the names by the time of their newest file.
+void in_import_order(std::vector<std::filesystem::path>& files) {
+    std::map<std::filesystem::path::string_type, std::filesystem::file_time_type> newest;
+    for (const std::filesystem::path& file : files) {
+        std::error_code error;
+        const auto time = std::filesystem::last_write_time(file, error);
+        auto& held = newest.try_emplace(family(file), std::filesystem::file_time_type::min()).first->second;
+        if (!error) held = std::max(held, time);
+    }
+    std::sort(files.begin(), files.end(), [&](const std::filesystem::path& a, const std::filesystem::path& b) {
+        const auto x = family(a), y = family(b);
+        return std::tuple(newest.at(x), x, kept_copy(a).second, a) < std::tuple(newest.at(y), y, kept_copy(b).second, b);
+    });
+}
+
 // A copy of a file Miis came from, kept in the library folder that every start imports again: none for a file already
 // there or one of the same bytes already kept; another file of the same name gets a numbered one ("name (2).mii").
 bool keep_in_library(const std::filesystem::path& folder, const std::filesystem::path& file,
@@ -254,23 +301,40 @@ bool keep_in_library(const std::filesystem::path& folder, const std::filesystem:
     if (std::filesystem::equivalent(file.parent_path(), folder, error)) {
         return true;
     }
-    for (unsigned n = 1u; n < 1000u; ++n) {
-        std::filesystem::path name = file.stem();
+    const auto [own, own_number] = kept_copy(file);
+    const auto name_of = [&](unsigned n) {
+        std::filesystem::path name = own.stem();
         if (n > 1u) {
             name += " (" + std::to_string(n) + ")";
         }
         name += file.extension();
-        const std::filesystem::path target = folder / name;
-        if (!std::filesystem::exists(target, error)) {
-            return io::write_file_atomically(
-                target, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-        }
-        const std::vector<std::byte> kept = read_file(target);
-        if (std::equal(kept.begin(), kept.end(), bytes.begin(), bytes.end())) {
-            return true;
+        return folder / name;
+    };
+    // Above every number in use, also where a lower one is free: the highest is the newest (in_import_order).
+    unsigned last = 0u, same = 0u;
+    std::filesystem::path same_file;
+    const std::filesystem::path::string_type mine = family(file);
+    for (auto it = std::filesystem::directory_iterator(folder, error); !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
+        if (family(it->path()) != mine) continue;
+        const unsigned number = kept_copy(it->path()).second;
+        last = std::max(last, number);
+        const std::vector<std::byte> kept = read_file(it->path());
+        if (std::equal(kept.begin(), kept.end(), bytes.begin(), bytes.end()) && number > same) {
+            same = number;
+            same_file = it->path();
         }
     }
-    return false;
+    if (error || last >= 999u) return false;
+    if (same != 0u) {
+        // Chosen again: it is the newest of the folder from now on, also where it was an older look.
+        std::error_code untouched;
+        std::filesystem::last_write_time(same_file, std::filesystem::file_time_type::clock::now(), untouched);
+        if (same == last) return true;
+        std::filesystem::rename(same_file, name_of(last + 1u), error);
+        return !error;
+    }
+    return io::write_file_atomically(name_of(std::max(last + 1u, own_number)),
+                                     std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 }
 
 std::string result_text(const MiiMergeResult& r) {
@@ -480,6 +544,7 @@ MiiMergeResult import_mii_files(std::span<const std::filesystem::path> files, st
         folder = lib.folder;
         prepare = lib.prepare;
     }
+    const std::string before = write_mii_library(miis);
     unsigned unreadable = 0u;
     unsigned unkept = 0u;
     std::vector<std::pair<unsigned, MiiFields>> placed;
@@ -499,6 +564,10 @@ MiiMergeResult import_mii_files(std::span<const std::filesystem::path> files, st
         total.duplicates += r.duplicates;
         total.invalid += r.invalid;
         total.converted += contents.converted;
+    }
+    // The kept copies of a changed Mii are read again at each start and end where the library is: nothing to write then.
+    if (!placed.empty() && write_mii_library(miis) == before) {
+        placed.clear();
     }
     if (!placed.empty()) {
         if (!io::write_file_atomically(library_file, write_mii_library(miis))) {
@@ -533,7 +602,7 @@ MiiMergeResult import_mii_folder(std::string* message) {
             if (it->is_regular_file(error)) files.push_back(it->path());
         }
     }
-    std::sort(files.begin(), files.end());
+    in_import_order(files);
     if (files.empty()) {
         if (message != nullptr) *message = "NO FILES";
         return {};

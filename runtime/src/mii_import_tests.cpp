@@ -367,6 +367,60 @@ bool library() {
     ok &= expect(!std::filesystem::exists(root / "miis" / "a (2).mii"), "a file in the folder not copied again");
     (void)galaxy::host::take_mii_installs();
 
+    // N-51: a Mii imported again after a change keeps its new look at the next starts, under the same file name, a tenth time, under another
+    // name, and when an earlier look is chosen again; and a start that changes nothing writes nothing.
+    {
+        const std::filesystem::path own = root / "n51", lib_file = own / "miis.txt";
+        std::filesystem::create_directories(own / "in", error);
+        unsigned clock = 0u;
+        const auto look = [&] {
+            const std::string text = galaxy::host::write_mii_library(*galaxy::host::read_mii_library([&] {
+                std::ifstream in(lib_file, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(in), {});
+            }()));
+            return text;
+        };
+        const auto start = [&] {
+            galaxy::host::set_mii_library(lib_file, {}, own / "miis", {});
+            (void)galaxy::host::import_mii_folder(&message);
+            (void)galaxy::host::take_mii_installs();
+        };
+        const auto import = [&](const char* name, unsigned height) {
+            MiiRecord m = mii(77u);
+            m[0x16] = static_cast<std::byte>(height);
+            const std::filesystem::path f = own / "in" / name;
+            write_file(f, m);
+            (void)galaxy::host::import_mii_files(std::span<const std::filesystem::path>(&f, 1u), &message);
+            for (const auto& kept : std::filesystem::directory_iterator(own / "miis", error)) {
+                // The times of an earlier day, in the order of the imports: a new file has the present time.
+                if (std::filesystem::file_time_type::clock::now() - kept.last_write_time() < std::chrono::hours(24))
+                    std::filesystem::last_write_time(kept.path(), std::filesystem::file_time_type::clock::now() - std::chrono::hours(1000 - ++clock), error);
+            }
+        };
+        start();
+        std::string before;
+        unsigned height = 10u;
+        for (const char* name : {"mario.mii", "mario.mii", "mario.mii", "Mario.mii", "a.mii", "mario.mii", "mario.mii", "mario.mii", "mario.mii",
+                                 "mario.mii", "mario.mii", "mario (2).mii", "z.mii", "b.mii"}) {
+            import(name, ++height);
+            const std::string now = look();
+            ok &= expect(now != before, "N-51: the import changes the Mii");
+            start();
+            ok &= expect(look() == now, "N-51: and the next start keeps its new look");
+            before = now;
+        }
+        const auto written = std::filesystem::last_write_time(lib_file, error);
+        start();
+        ok &= expect(std::filesystem::last_write_time(lib_file, error) == written, "N-51: a start that changes nothing writes nothing");
+        import("z.mii", 23u);
+        const std::string chosen = look();
+        start();
+        ok &= expect(look() == chosen && chosen != before, "N-51: an earlier look chosen again stays");
+        (void)galaxy::host::take_mii_installs();
+        galaxy::host::set_mii_library(file, console, root / "miis", {});
+        (void)galaxy::host::mii_library_count();
+    }
+
     // A file past the size limit is not read.
     const std::filesystem::path huge = root / "elsewhere" / "huge.mii";
     write_file(huge, mii(14u));

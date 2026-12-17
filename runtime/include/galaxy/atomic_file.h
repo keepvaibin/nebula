@@ -20,6 +20,11 @@ namespace galaxy::io {
     const std::filesystem::path& destination,
     std::string_view contents) noexcept;
 
+// The file a path names once symbolic links of the file itself are followed (the path when it is no link, or is not there yet), also
+// when the last one names a file that is not there. Empty when the links go round or cannot be read. write_file_atomically replaces
+// a link; one who means the player's own linked file asks for this first.
+[[nodiscard]] std::filesystem::path linked_file(std::filesystem::path path) noexcept;
+
 // Deletes, in `folder` only (not its subfolders), the siblings write_file_atomically left behind when its process
 // ended in the middle of a write: a file named `<name>.tmp.<process id>.<sequence>` whose process is gone, whose
 // process id now belongs to a process that started after the file was last written, or that is older than an hour (a
