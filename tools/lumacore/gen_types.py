@@ -16,6 +16,9 @@ are the build's. Writes:
                             overrides), the units' .functions merged (merge_functions); a row without facts, facts
                             without a row, an owner that is no record of the types file or an override with no name
                             stops the build, naming it
+  DIR/luma_types_read.kept  what the headers' parse gave, for the next run (read_headers, take_reading): used only when the
+                            command, the list of headers, the tools and every file the parse read are the same by content.
+                            Deleting it costs one parse
 Each is rewritten only when it changes.
 --defined: the folder of instrument.py's copies. Each copy's .globals lists the variables its unit defines (mangled
 names); a header's global gets a row only when one of them, or the header itself (an inline variable), defines it.
@@ -27,16 +30,22 @@ fixture of tools/lumacore/types_fixture_test.py), and no hand table of needs unl
 --guarantees: the sets a handler proves (default tools/lumacore/guarantees.json; none with --tree unless named).
 """
 import ctypes
+import gc
+import hashlib
 import json
 import os
 import pathlib
+import pickle
 import re
 import subprocess
 import sys
+import time
 from ctypes import byref, c_char_p, c_int, c_longlong, c_uint, c_void_p
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import instrument as I  # noqa: E402
+
+STARTED = time.time()
 
 ARGS = sys.argv[1:]
 
@@ -274,15 +283,31 @@ def main():
     set_target(raw)
     OUT.mkdir(parents=True, exist_ok=True)
     headers = sorted(p for d in GAME_INCLUDES for p in d.rglob("*") if p.suffix in (".h", ".hpp"))
-    unit = OUT / "luma_types_unit.cpp"  # the parse's own input, rewritten each run (the table is what the build compiles)
-    unit.write_text("".join('#include "%s"\n' % h.as_posix() for h in headers), encoding="utf-8")
+    unit = OUT / "luma_types_unit.cpp"  # the parse's own input (the table is what the build compiles)
     args = I.parse_arguments(raw, unit)
     libclang = I.find_libclang(option("--libclang"), args[0])
     resource_dir = I.own_resource_dir(libclang, args[0])
     if resource_dir is not None and "-resource-dir" not in args:
         args = args[:1] + ["-resource-dir", resource_dir] + args[1:]
-    api = Api(libclang)
     os.chdir(entry["directory"])
+    # The reading of the headers, kept from the last run: an edit of a .cpp changes the units' lists, not the headers.
+    kept = OUT / "luma_types_read.kept"
+    asked = read_key(args, raw, headers, (libclang, args[0]))
+    reader, included = take_reading(kept, asked)
+    if reader is None:
+        reader, included = read_headers(libclang, args, raw, headers, unit)
+        keep_reading(kept, asked, reader, included)
+    reader.write()
+    if DEPFILE is not None:
+        # The hand tables are read here too: a change to one makes the rows again.
+        hand = [str(t) for t in (NEEDS_TABLE, GUARANTEES_TABLE) if t is not None]
+        I.write_depfile(str(DEPFILE), str(OUT / "luma_types_table.cpp"), included + hand)
+
+
+def read_headers(libclang, args, raw, headers, unit):
+    """The header pass: (its Reader, every file the parse read)."""
+    unit.write_text("".join('#include "%s"\n' % h.as_posix() for h in headers), encoding="utf-8")
+    api = Api(libclang)
     index = api.createIndex(0, 0)
     tu = parse(api, index, args)
     reader = Reader(api, tu, headers)
@@ -298,17 +323,70 @@ def main():
     reader.vtables = vtable_layouts(raw, reader.records, unit)
     for name, (prefix, count) in reader.vtables.items():
         reader.records[name]["vtable"] = {"prefix": prefix, "count": count}
-    reader.write()
-    if DEPFILE is not None:
-        included = []
+    # What a text may name from outside the game's trees (foreign_aliases), as text: no cursor is needed after this.
+    reader.foreign = {name: reader.type_text(api.underlying(c)) for name, c in reader.foreign.items()}
+    included = []
 
-        def note(file, _stack, _depth, _data):
-            included.append(reader.text(api.fileName(file)))
+    def note(file, _stack, _depth, _data):
+        included.append(reader.text(api.fileName(file)))
 
-        api.inclusions(tu, I.INCLUSION(note), None)
-        # The hand tables are read here too: a change to one makes the rows again.
-        included += [str(t) for t in (NEEDS_TABLE, GUARANTEES_TABLE) if t is not None]
-        I.write_depfile(str(DEPFILE), str(OUT / "luma_types_table.cpp"), included)
+    api.inclusions(tu, I.INCLUSION(note), None)
+    return reader, included
+
+
+READING = ("headers", "foreign", "records", "enums", "aliases", "globals", "left", "vtables")
+
+
+def digest(path):
+    try:
+        return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def read_key(args, raw, headers, tools):
+    """All a reading stands on but the text of the files it read (keep_reading writes those beside it)."""
+    stands = [str(x) for x in (args, raw, headers, GAME_TREES, ROOT, LONG_BITS, os.getcwd(), sys.version)]
+    for tool in tools:
+        s = os.stat(tool)
+        stands.append("%s %d %d" % (tool, s.st_size, s.st_mtime_ns))
+    stands += [digest(__file__), digest(I.__file__)]
+    stands += ["%s=%s" % (k, os.environ.get(k)) for k in ("INCLUDE", "CPATH", "CPLUS_INCLUDE_PATH")]
+    return hashlib.sha256("\0".join(map(str, stands)).encode()).hexdigest()
+
+
+def keep_reading(path, asked, reader, included):
+    """Kept only whole, and only when no file it read changed meanwhile would be missed: each file's hash is of the text
+    on the drive now, and a file younger than this run may have been edited after the parse read it."""
+    path.unlink(missing_ok=True)
+    texts = {f: digest(f) for f in sorted(set(included))}
+    # The parse's own unit is written by the run that reads; a hit does not write it.
+    texts = {f: h for f, h in texts.items() if _norm(f) != _norm(OUT / "luma_types_unit.cpp")}
+    if None in texts.values() or any(os.stat(f).st_mtime >= STARTED for f in texts):
+        return
+    body = pickle.dumps({"asked": asked, "texts": texts, "included": included,
+                         "reading": {k: getattr(reader, k) for k in READING}}, pickle.HIGHEST_PROTOCOL)
+    part = path.with_name("%s.%d.part" % (path.name, os.getpid()))
+    part.write_bytes(hashlib.sha256(body).digest() + body)
+    os.replace(part, path)
+
+
+def take_reading(path, asked):
+    """The kept reading, if it is whole and of these very inputs; else (None, None) and the headers are read."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None, None
+    if hashlib.sha256(data[32:]).digest() != data[:32]:
+        return None, None
+    had = pickle.loads(data[32:])
+    if had["asked"] != asked or any(digest(f) != h for f, h in had["texts"].items()):
+        return None, None
+    reader = Reader.__new__(Reader)
+    reader.unit_pass = False
+    for k, v in had["reading"].items():
+        setattr(reader, k, v)
+    return reader, had["included"]
 
 
 def set_target(raw):
@@ -337,6 +415,52 @@ def parse(api, index, args):
     if errors:
         sys.exit("gen_types.py: the game's headers do not parse as one unit:\n  " + "\n  ".join(errors[:20]))
     return tu
+
+
+LABELS = {}
+
+
+def indented(value):
+    """json.dumps(value, indent=1, ensure_ascii=False), the same text in half the time (json writes an indented text in
+    Python, one piece at a time)."""
+    string, out = json.encoder.encode_basestring, []
+    add = out.append
+
+    def write(v, line):
+        if type(v) is str:
+            add(string(v))
+        elif v is True or v is False or v is None:
+            add("true" if v else "null" if v is None else "false")
+        elif type(v) is int:
+            add(repr(v))
+        elif isinstance(v, dict):
+            if not v:
+                add("{}")
+                return
+            inner, first = line + " ", True
+            for k, x in v.items():
+                if type(k) is not str:
+                    raise TypeError("a key that is no string: %r" % (k,))
+                add("{" + inner if first else "," + inner)
+                first = False
+                add(string(k) + ": ")
+                write(x, inner)
+            add(line + "}")
+        elif isinstance(v, (list, tuple)):
+            if not v:
+                add("[]")
+                return
+            inner, first = line + " ", True
+            for x in v:
+                add("[" + inner if first else "," + inner)
+                first = False
+                write(x, inner)
+            add(line + "]")
+        else:
+            add(json.dumps(v, ensure_ascii=False))
+
+    write(value, "\n")
+    return "".join(out)
 
 
 class Reader:
@@ -390,11 +514,15 @@ class Reader:
 
     def label(self, file):
         """A file of the game's trees by its path from the tree's root ("native/petari/include/..."); else None."""
-        for tree in GAME_TREES:
-            root = str(tree).replace("\\", "/").lower() + "/"
-            if file.lower().startswith(root):
-                return tree.relative_to(ROOT).as_posix() + "/" + file[len(root):]
-        return None
+        key = (file, tuple(map(str, GAME_TREES)))  # asked 100,000 times for 1,500 files
+        if key not in LABELS:
+            LABELS[key] = None
+            for tree in GAME_TREES:
+                root = str(tree).replace("\\", "/").lower() + "/"
+                if file.lower().startswith(root):
+                    LABELS[key] = tree.relative_to(ROOT).as_posix() + "/" + file[len(root):]
+                    break
+        return LABELS[key]
 
     def expanded_in(self, cursor):
         """The file a cursor's text is expanded in (a macro's use, not its definition)."""
@@ -984,12 +1112,12 @@ class Reader:
                          "\n  ".join(wrong[:200]) + ("\n  ... %d in all" % len(wrong) if len(wrong) > 200 else ""))
             lines += needs_rows(functions)
             lines += guarantee_rows(guarantees)
-            I.write_if_changed(OUT / "luma_functions.json", (json.dumps(
-                {"functions": functions, "guarantees": guarantees}, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+            I.write_if_changed(OUT / "luma_functions.json", (indented(
+                {"functions": functions, "guarantees": guarantees}) + "\n").encode("utf-8"))
             numbers, wrong = merge_numbers(DEFINED, {(f["name"], f["signature"]) for f in functions})
             if wrong:
                 sys.exit("gen_types.py: the numbers (luma_numbers.json) do not hold:\n  " + "\n  ".join(wrong[:200]))
-            I.write_if_changed(OUT / "luma_numbers.json", (json.dumps(numbers, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+            I.write_if_changed(OUT / "luma_numbers.json", (indented(numbers) + "\n").encode("utf-8"))
         self.outputs(lines)
 
     def cpp_rows(self, defined):
@@ -1279,8 +1407,7 @@ class Reader:
             if not new:
                 return
             for name in new:
-                under = self.api.underlying(self.foreign[name])
-                self.aliases[name] = {"name": name, "kind": "alias", "of": self.type_text(under), "record": None,
+                self.aliases[name] = {"name": name, "kind": "alias", "of": self.foreign[name], "record": None,
                                       "file": None, "line": None}
 
     def unnamed(self):
@@ -1315,9 +1442,8 @@ class Reader:
         types = list(self.records.values()) + list(self.enums.values()) + list(self.aliases.values())
         left_out = [{"kind": k, "name": n, "file": f, "line": ln, "reason": why}
                     for k, n, f, ln, why in sorted(self.left, key=str)]
-        I.write_if_changed(OUT / "luma_types.json", (json.dumps(
-            {"types": types, "globals": list(self.globals.values()), "left_out": left_out},
-            indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+        I.write_if_changed(OUT / "luma_types.json", (indented(
+            {"types": types, "globals": list(self.globals.values()), "left_out": left_out}) + "\n").encode("utf-8"))
         I.write_if_changed(OUT / "luma_types.left", "".join(
             "%s\t%s\t%s\t%s\t%s\n" % x for x in sorted(self.left, key=str)).encode("utf-8"))
         reasons = {}
@@ -2051,4 +2177,5 @@ def defined_symbols(folder):
 
 
 if __name__ == "__main__":
+    gc.disable()  # millions of small rows and no cycles worth finding: a third of a run went to looking
     main()
