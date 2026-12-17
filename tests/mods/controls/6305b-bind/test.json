@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "6305b-bind",
-  "about": "Enter on spin2's row, then Tab: the draft shows Tab; Space applies it and the mod reads spin2 bound",
+  "about": "Space on spin2's row (the row's action: add an input), then Tab: the draft shows Tab; Enter applies it, as on every page, and the mod reads spin2 bound",
   "systems": [
     "windows",
     "linux",
@@ -143,7 +143,7 @@
     },
     {
       "at": 1065,
-      "key": "enter"
+      "key": "space"
     },
     {
       "at": 1110,
@@ -151,7 +151,7 @@
     },
     {
       "at": 1155,
-      "key": "space"
+      "key": "enter"
     },
     {
       "at": 1200,

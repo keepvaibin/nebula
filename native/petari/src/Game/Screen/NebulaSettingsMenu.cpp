@@ -1098,8 +1098,8 @@ namespace {
         MR::getPlainText(rDst, name);
     }
 
-    // The keyboard's key for `key`, in the played language; `controls`: the bindings page's own (Space applies).
-    void getKeyName(MR::Text16& rDst, s32 key, bool controls) {
+    // The keyboard's key for `key`, in the played language.
+    void getKeyName(MR::Text16& rDst, s32 key) {
         if (key == KeyChange) {
             char16_t* const pDst = rDst.room(3);
             pDst[0] = 0x2190;
@@ -1107,8 +1107,8 @@ namespace {
             pDst[2] = 0;
             return;
         }
-        static const char* const cKeys[KeyNum] = {"KeyEnter", "KeyBackspace", "KeyEscape", "KeyTab", nullptr, "KeyEnter", "KeySpace"};
-        getText(rDst, key == KeyApply && controls ? "KeySpace" : cKeys[key]);
+        static const char* const cKeys[KeyNum] = {"KeyEnter", "KeyBackspace", "KeyEscape", "KeyTab", nullptr, "KeySpace", "KeySpace"};
+        getText(rDst, cKeys[key]);
     }
 
     // `a` to `b` by `t` (0 to 1), each channel.
@@ -1153,17 +1153,17 @@ namespace {
         return true;
     }
 
-    // The keyboard's key for `key` (NEBULA_KEY_*); `controls`: the bindings page's own (Space applies). Changing: the
-    // left arrow (the right one beside it).
-    s32 keyboardKey(s32 key, bool controls) {
+    // The keyboard's key for `key` (NEBULA_KEY_*). Changing: the left arrow (the right one beside it).
+    s32 keyboardKey(s32 key) {
+        // Enter applies on every page, the Controls page too; Space is the row's (a binding row's adds an input).
         static const s32 cKeys[KeyNum] = {NEBULA_KEY_ENTER, NEBULA_KEY_BACKSPACE, NEBULA_KEY_ESCAPE, NEBULA_KEY_TAB,
-                                          NEBULA_KEY_LEFT,  NEBULA_KEY_ENTER,     NEBULA_KEY_SPACE};
-        return key == KeyApply && controls ? NEBULA_KEY_SPACE : cKeys[key];
+                                          NEBULA_KEY_LEFT,  NEBULA_KEY_SPACE,     NEBULA_KEY_SPACE};
+        return cKeys[key];
     }
 
     // `key` (KeyApply...; -1 none) as `input` (NEBULA_SETTINGS_INPUT_*) shows it: the keyboard's as its keys' icons
     // (as the game's icons draw them; its name in words while the icons cannot be drawn), a controller's as its buttons.
-    void fillKeyCap(KeyCap& rCap, s32 key, u32 input, bool controls) {
+    void fillKeyCap(KeyCap& rCap, s32 key, u32 input) {
         f32 height = 0.0f;
         if (input == NEBULA_SETTINGS_INPUT_TOUCH) {
             key = -1;
@@ -1174,7 +1174,7 @@ namespace {
         rCap.mGlyph = false;
         rCap.mKeyIcon = false;
         rCap.mWord->SetVisible(key >= 0 && (!pad || key == KeyChange));
-        const u16 keyIcon = key >= 0 && !pad ? NebulaIcons::keyCode(keyboardKey(key, controls)) : 0;
+        const u16 keyIcon = key >= 0 && !pad ? NebulaIcons::keyCode(keyboardKey(key)) : 0;
         if (keyIcon != 0) {
             const f32 glyphSize = rCap.mSize * 1.3f;
             setGlyph(rCap.mWord, keyIcon, glyphSize);
@@ -1194,7 +1194,7 @@ namespace {
             rCap.mWord->mSize = Ui::Size(rCap.mWidth + glyphSize, glyphSize * 2.0f);
         } else if (key >= 0 && !pad) {
             MR::Text16 text;
-            getKeyName(text, key, controls);
+            getKeyName(text, key);
             setTextStyle(rCap.mWord, rCap.mSize, cAccent, cAccent, 4);
             setText(rCap.mWord, text.c_str());
             measure(rCap.mWord, 4000.0f, &rCap.mWidth, &height);
@@ -2842,7 +2842,6 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     setLine(mStatus, mStatusLine, mStatusText.c_str());
 
     // The hints: changing (pressing, on a row of buttons; moving a mod), the page's own key, the pages.
-    const bool controls = rView.page == rView.controls_page;
     static const s32 cPageKeys[cHintsMax] = {KeyChange, KeyUndo, KeyPage};
     static const char* const cPageWords[cHintsMax] = {"SettingsHintChange", "SettingsHintUndo", "SettingsHintPage"};
     static const s32 cControlsKeys[cHintsMax] = {KeyBind, KeyUndo, KeyPage};
@@ -2864,7 +2863,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             key = -1;
             pWord = nullptr;
         }
-        fillKeyCap(rHint.mKey, key, rView.input, controls);
+        fillKeyCap(rHint.mKey, key, rView.input);
         const bool faint = i == 1 && !binding && rView.pending == 0;  // nothing to undo
         dimKeyCap(rHint.mKey, faint);
         setTextColor(rHint.mWord, faint ? cDisabled : cSubText, faint ? cDisabled : cSubText);
@@ -2888,7 +2887,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         } else {
             fillButton(rButton, i == FooterApply ? "SettingsApply" : "SettingsBack");
         }
-        fillKeyCap(rButton.mKey, i == FooterApply ? KeyApply : KeyBack, rView.input, controls);
+        fillKeyCap(rButton.mKey, i == FooterApply ? KeyApply : KeyBack, rView.input);
         setOff(rButton, i == FooterApply && rView.footer == NEBULA_SETTINGS_FOOTER_PAGE && rView.pending == 0);
     }
 
@@ -2927,7 +2926,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     if (rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS) {
         fillResults(rView);
         for (s32 i = 0; i < mChoiceCount; i++) {
-            fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+            fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input);
         }
         return;
     }
@@ -2994,7 +2993,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         // A mod's description styled (MODQA-032): its headings, cards, marks and badges drawn as they read.
         if (rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT && fillRichPage(page, pageLength, pageRoom)) {
             for (s32 i = 0; i < mChoiceCount; i++) {
-                fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+                fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input);
             }
             return;
         }
@@ -3047,7 +3046,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         measure(mQuestionText, pageRoom, &width, &height);
         mQuestionInk = height;
         for (s32 i = 0; i < mChoiceCount; i++) {
-            fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+            fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input);
         }
         return;
     }
@@ -3108,7 +3107,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     // The answers' keys follow what the player last used.
     for (s32 i = 0; i < mChoiceCount; i++) {
         Button& rChoice = mChoices[i];
-        fillKeyCap(rChoice.mKey, rQuestion.mKeys[i], rView.input, false);
+        fillKeyCap(rChoice.mKey, rQuestion.mKeys[i], rView.input);
     }
 }
 
@@ -3185,7 +3184,7 @@ void NebulaSettingsScreen::fillHome(s32 homeView) {
             rChoice.mChip.mFocusLevel = 0.0f;
             if (i < mChoiceCount) {
                 fillButton(rChoice, asking == 0 ? cHomeRows[i] : cHomeAnswers[i]);
-                fillKeyCap(rChoice.mKey, -1, 0, false);
+                fillKeyCap(rChoice.mKey, -1, 0);
             }
         }
         const f32 panelWidth = asking == 0 ? cHomeWidth : cQuestionWidth;
@@ -3272,7 +3271,7 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
             rChoice.mChip.mFocusLevel = 0.0f;
             if (i < mChoiceCount) {
                 fillButton(rChoice, installs ? cLauncherNotice[i] : notice ? "SettingsBack" : pRows[i]);
-                fillKeyCap(rChoice.mKey, -1, 0, false);
+                fillKeyCap(rChoice.mKey, -1, 0);
             }
         }
         // The notice's window holds its text above its answer, the question's margins around them.
@@ -3600,7 +3599,7 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
     mQuestionInk = height - (cCapTop + 1.0f - cBaseline) * size;
     mAskHeight = height + around < tallest ? height + around : tallest;
     for (s32 i = 0; i < mChoiceCount; i++) {
-        fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+        fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input);
     }
 }
 
@@ -3680,7 +3679,7 @@ void NebulaSettingsScreen::fillHdr(const NebulaSettingsView& rView, const Questi
     setText(mHdrValue, text.c_str());
     measure(mHdrValue, 4000.0f, &mHdrValueWidth, &height);
     mHdrValue->SetVisible(true);
-    fillKeyCap(mHdrKey, KeyChange, rView.input, false);
+    fillKeyCap(mHdrKey, KeyChange, rView.input);
 
     // The window: in the room between the test box's foot and the screen's (y up from the middle), at its foot and the same
     // at every step, so it stays put and the paper white's scene (Mario at the picture's middle) shows above it.
@@ -3715,7 +3714,7 @@ void NebulaSettingsScreen::fillHdr(const NebulaSettingsView& rView, const Questi
     mHdrScale = mHdrHeight > tallest && mHdrHeight > 0.0f ? tallest / mHdrHeight : 1.0f;
     mHdrY = roomFoot + mHdrHeight * mHdrScale * 0.5f;
     for (s32 i = 0; i < mChoiceCount; i++) {
-        fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+        fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input);
     }
 }
 
@@ -6850,7 +6849,7 @@ private:
         // How to stop it: the key and Stop; on a touch screen, Back in words; once stopped, Stopping.
         const bool touch = rState.input == NEBULA_SETTINGS_INPUT_TOUCH;
         const bool key = rState.stopping == 0 && !touch;
-        fillKeyCap(mKey, key ? KeyBack : -1, rState.input, false);
+        fillKeyCap(mKey, key ? KeyBack : -1, rState.input);
         translateLine(text, rState.stopping != 0 ? "STOPPING" : touch ? "PRESS BACK TO STOP" : "STOP", false);
         const f32 stopRoom = inner - (key ? mKey.mWidth + cRunKeyGap : 0.0f);
         const f32 stopWidth = cutLine(mStop, text.c_str(), stopRoom);

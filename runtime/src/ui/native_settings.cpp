@@ -1635,9 +1635,9 @@ bool handle_controls_key(std::uintptr_t key, bool was_down, bool from_pad) {
     const ControlsRowInfo info = controls_row(s_native_settings_row.load(std::memory_order_relaxed));
     switch (key) {
     case VK_SPACE:
-        // The row's, as on every other page (below): it applies nothing (S-16).
-        [[fallthrough]];
-    case VK_RETURN:
+        // The row's, as on every other page (below): a binding row's adds an input, and Space applies nothing (S-16).
+        // Enter is not taken here: it applies, as on every other page (it added an input too until 12-17, and with
+        // Space the row's no key applied from a binding row, while the hints named Space for Apply: mod test 2504).
         if (was_down) return true;
         if (from_pad || settings_display_confirming()) return false;  // Y applies
         if (info.kind == ControlsRow::Binding) {
