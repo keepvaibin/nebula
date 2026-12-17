@@ -1895,7 +1895,8 @@ std::optional<std::vector<std::string>> changed_keys(std::string_view before, st
 
 bool key_needs_restart(std::string_view key) {
     static constexpr std::string_view kLive[] = {"name", "version", "authors", "summary", "license", "links",
-                                                 "icon", "pictures", "options", "keys", "text"};
+                                                 "icon", "pictures", "options", "keys", "text", "description",
+                                                 "banner", "credits", "categories", "tags"};
     return std::find(std::begin(kLive), std::end(kLive), key) == std::end(kLive);
 }
 }  // namespace galaxy::luma

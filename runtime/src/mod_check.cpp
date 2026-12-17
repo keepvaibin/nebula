@@ -7,6 +7,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/luma_game_store.h"
+#include "galaxy/mod_import.h"
 #include "galaxy/mods.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/sha256.h"
@@ -378,11 +379,14 @@ void read_placed(const Validator* v, const std::vector<StartPackage>& others, co
     const std::filesystem::path validate = galaxy::mods::mods_folder() / ".cooked" / "validate";
     std::vector<bool> on;
     for (const StartPackage& p : others) {
-        std::string report = read_file(validate / (p.id + ".kept"));
-        bool starts = p.on && !(refused_at_start && refused_at_start(p.id));
+        // As the next start has it: an update that waits stands for the mod, and one placed since the last start has no
+        // report (mod_import.cpp forget_checks), so what that start refused is not held against it.
+        const std::filesystem::path folder = galaxy::mods::next_start_folder(p.folder);
+        std::string report = folder == p.folder ? read_file(validate / (p.id + ".kept")) : std::string();
+        bool starts = p.on && (report.empty() || !(refused_at_start && refused_at_start(p.id)));
         if (report.empty()) {
             std::vector<Kept> alone;
-            if (!validate_package(v, p.id, p.folder, game, {}, UINT32_MAX, {}, report, &alone) || report.empty()) continue;
+            if (!validate_package(v, p.id, folder, game, {}, UINT32_MAX, {}, report, &alone) || report.empty()) continue;
             starts = starts && std::none_of(alone.begin(), alone.end(), [](const Kept& k) { return k.level == 0; });
         }
         if (starts && v->read_kept != nullptr && v->id != nullptr) {

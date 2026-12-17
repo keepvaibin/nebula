@@ -8175,6 +8175,7 @@ int main(int argc, char** argv) {
         if (galaxy::mod_support() && !settings_folder.empty()) {
             fs::create_directories(settings_folder / "mods", error);
             galaxy::mods::apply_pending_updates(settings_folder / "mods");
+            galaxy::mods::name_folders_by_id(settings_folder / "mods", settings_folder / "mods.ini");
             mods_folder = settings_folder / "mods";
         }
         // The safe start is taken before the choice (and read again at the mods below): with every mod off no mod's
@@ -8303,6 +8304,7 @@ int main(int argc, char** argv) {
             fs::create_directories(settings_folder / "mods", error);
             // Updates imported while their mod's folder was in use take its place before anything reads the mods.
             galaxy::mods::apply_pending_updates(settings_folder / "mods");
+            galaxy::mods::name_folders_by_id(settings_folder / "mods", settings_folder / "mods.ini");
             galaxy::mods::set_mods_folder(settings_folder / "mods", settings_folder / "mods.ini", game_id);
             galaxy::mods::set_mods_store_file(gPak.store_file);
             // One scan for the start, in the language played (a .luma's layers and text follow it): the mods

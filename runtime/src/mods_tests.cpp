@@ -800,6 +800,79 @@ void cut_short(const fs::path& file) {
     fs::resize_file(file, fs::file_size(file, error) - 1u, error);
 }
 
+std::string read_all(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// The mods folder as hands leave it (A-21, A-23..A-25, A-27): a folder not named by its mod, choices drafted over an update that
+// moved them, an update that waits while the player takes the mod out or puts the old one back, a folder that holds the mods.
+bool folders_moved_by_hand() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_by_hand");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    const auto luma_json = [](const std::string& id, const std::string& version) {
+        return R"({"format":"1.0","id":")" + id + R"(","name":"N","version":")" + version + R"(","authors":["a"],"summary":"s","license":"MIT","nebula":">=2.0.0"})";
+    };
+    write(mods / "My Mod (1)" / "luma.json", luma_json("my-mod", "1.0.0"));
+    write(mods / "twice" / "luma.json", luma_json("twice", "1.0.0"));
+    write(mods / "twice - Copy" / "luma.json", luma_json("twice", "1.0.0"));
+    write(mods / "Plain files" / "a.arc", "x");
+    write(root / "mods.ini", "[My Mod (1)]\nenabled=0\norder=3\noption.x=2\n[twice]\nenabled=1\n");
+    galaxy::mods::name_folders_by_id(mods, root / "mods.ini");
+    ok &= expect(fs::exists(mods / "my-mod" / "luma.json") && !fs::exists(mods / "My Mod (1)"), "a renamed mod has its id's name again");
+    ok &= expect(fs::exists(mods / "twice - Copy") && fs::exists(mods / "twice") && fs::exists(mods / "Plain files"),
+                 "a second copy and a folder of files keep theirs");
+    ok &= expect(read_all(root / "mods.ini") == "[my-mod]\nenabled=0\norder=3\noption.x=2\n[twice]\nenabled=1\n", "its choices went with it");
+    galaxy::mods::name_folders_by_id(mods, root / "mods.ini");
+    ok &= expect(fs::exists(mods / "my-mod" / "luma.json"), "and it stays");
+
+    galaxy::mods::ModInfo was;
+    was.id = "m";
+    was.options = {{"speed", {}, {}, {"Slow", "Fast"}, {}, 2u, {"slow", "fast"}, true}, {"gone", {}, {}, {"A"}, {}, 1u, {"a"}}, {"hud", {}, {}, {"On"}, {}, 0u, {"on"}}};
+    galaxy::mods::ModInfo now = was;
+    now.options = {{"hud", {}, {}, {"On"}, {}, 1u, {"on"}}, {"speed", {}, {}, {"Fast", "Middle", "Slow"}, {}, 3u, {"fast", "middle", "slow"}, true}, {"new", {}, {}, {"A"}, {}, 1u, {"a"}}};
+    const std::vector<galaxy::mods::ModInfo> merged = galaxy::mods::merge_rescan({was}, {now});
+    ok &= expect(merged.size() == 1u && merged[0].options[0].selected == 0u && merged[0].options[1].selected == 1u && merged[0].options[2].selected == 1u,
+                 "a drafted choice is found by its option's key and its own id");
+
+    const fs::path update = mods / ".update-my-mod";
+    ok &= expect(galaxy::mods::next_start_folder(mods / "my-mod") == mods / "my-mod", "no update waits");
+    write(update / "luma.json", luma_json("my-mod", "2.0.0"));
+    ok &= expect(galaxy::mods::next_start_folder(mods / "my-mod") == update, "the next start plays the update that waits");
+    write(mods / "packs" / "p" / "members" / "m" / "luma.json", luma_json("m", "1.0.0"));
+    write(mods / "packs" / ".update-p" / "members" / "m" / "luma.json", luma_json("m", "2.0.0"));
+    ok &= expect(galaxy::mods::next_start_folder(mods / "packs" / "p" / "members" / "m") == mods / "packs" / ".update-p" / "members" / "m", "and a pack's");
+    ok &= expect(galaxy::mods::placed_folder(mods, "p+m") && galaxy::mods::placed_folder(mods, "my-mod") && !galaxy::mods::placed_folder(mods, "p+n") &&
+                     !galaxy::mods::placed_folder(mods, "m"),
+                 "a pack's member is placed under its pack");
+
+    const fs::path reports = mods / ".cooked" / "validate";
+    for (const char* name : {"my-mod.kept", "my-mod.check", "my-mod-2.kept", "p+m.kept"}) write(reports / name, "old");
+    write(root / "old" / "my-mod" / "luma.json", luma_json("my-mod", "1.0.0"));
+    const galaxy::mods::ImportResult again = galaxy::mods::import_mod(root / "old" / "my-mod", mods);
+    ok &= expect(again.ok && again.already && !fs::exists(update), "the old version chosen again: the update that waited is dropped");
+    write(update / "luma.json", luma_json("my-mod", "2.0.0"));
+    write(root / "new" / "my-mod" / "luma.json", luma_json("my-mod", "1.5.0"));
+    const galaxy::mods::ImportResult newer = galaxy::mods::import_mod(root / "new" / "my-mod", mods);
+    ok &= expect(newer.ok && newer.replaced && !fs::exists(update) && !fs::exists(reports / "my-mod.kept") && !fs::exists(reports / "my-mod.check") &&
+                     fs::exists(reports / "my-mod-2.kept") && fs::exists(reports / "p+m.kept"),
+                 "an update's old reports go, the others' stay");
+    write(update / "luma.json", luma_json("my-mod", "2.0.0"));
+    ok &= expect(galaxy::mods::remove_mod(mods, "my-mod", nullptr) && !fs::exists(update), "a removed mod's update goes with it");
+    ok &= expect(galaxy::mods::remove_pack(mods, "p", nullptr) && !fs::exists(mods / "packs" / ".update-p") && !fs::exists(reports / "p+m.kept"),
+                 "and a removed pack's, with its members' reports");
+
+    const galaxy::mods::ImportResult above = galaxy::mods::import_mod(root, mods);
+    bool staged = false;
+    for (const auto& entry : fs::directory_iterator(mods)) staged |= entry.path().filename().string().starts_with(".importing-");
+    ok &= expect(!above.ok && above.message == "THIS FOLDER HOLDS THE MODS FOLDER" && !staged, "a folder that holds the mods folder is refused");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 bool import_is_what_was_checked() {
     using galaxy::mods::ImportResult;
     bool ok = true;
@@ -1087,10 +1160,6 @@ void test_texture_categories() {
     expect(!category_of_pack_folder("Mainstream").has_value(), "no word inside another");
 }
 
-std::string read_all(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
 
 // The game's texture names (the store's names table), a pack's file names, and Dolphin packs converted to them. Sets the
 // names index the rest of the tests see.
@@ -2571,7 +2640,7 @@ int main(int argc, char** argv) {
     test_texture_categories();
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
-                            luma_rules(), luma_import(), import_is_what_was_checked(), text_options(), crash_record_text(),
+                            luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
                             profile_with_a_shipped_library()};

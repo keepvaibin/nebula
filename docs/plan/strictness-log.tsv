@@ -436,3 +436,4 @@ date	file	what changed	why	allowed by	id	removed by
 2026-12-17	tools/release_verdict.py	new: it decides from the tested package whether it may be signed	nothing asked for evidence before a package was signed	the assignment of 2026-12-17	D-15	-
 2026-12-17	tools/fleet/attempt.py	new: it decides from the tested package whether it may be signed	nothing asked for evidence before a package was signed	the assignment of 2026-12-17	D-15	-
 2026-12-17	tools/release_cases.json	new: it decides from the tested package whether it may be signed	nothing asked for evidence before a package was signed	the assignment of 2026-12-17	D-15	-
+2026-12-17	tools/lumacore/harness_copies_test.py	the header's third point names the new fourth one; no check removed	the harness places a test's mods as a pack's members (pack)	the assignment of 2026-12-17	C-12	-

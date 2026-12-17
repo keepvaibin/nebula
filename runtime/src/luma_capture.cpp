@@ -1228,6 +1228,7 @@ void deliver(LumaEventNode* node) {
     Item* const item = reinterpret_cast<Node*>(node)->item;
     const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
     const char* const service = item->camera ? LUMA_CAPTURE_CAMERA_NAME : LUMA_AUDIO_MICROPHONE_NAME;
+    std::size_t waiting = 0;
     {
         const std::lock_guard<std::mutex> lock(g_lock);
         item->posted = false;
@@ -1235,10 +1236,13 @@ void deliver(LumaEventNode* node) {
             reap_locked();
             return;
         }
+        waiting = item->camera ? (item->fresh ? 1u : 0u) : item->ready_count;
         g_delivering = item;
     }
     std::int32_t ended = LUMA_OK;
-    for (;;) {
+    // One picture, or the blocks that waited as this began: the device's thread goes on filling and posts the node again
+    // for what it adds, so a mod slower than its device never holds the frame.
+    for (;; waiting -= waiting != 0u ? 1u : 0u) {
         LumaEvent event{};
         event.size = sizeof(event);
         event.handle = item->handle;
@@ -1248,7 +1252,7 @@ void deliver(LumaEventNode* node) {
             if (item->closed) {
                 break;
             }
-            if (item->camera && item->fresh) {
+            if (item->camera && item->fresh && waiting != 0u) {
                 item->fresh = false;
                 item->shown.swap(item->ready);
                 frame.size = sizeof(frame);
@@ -1261,7 +1265,7 @@ void deliver(LumaEventNode* node) {
                 event.status = std::exchange(item->skipped, false) ? LUMA_E_BUSY : LUMA_OK;
                 event.data = &frame;
                 event.data_size = sizeof(frame);
-            } else if (!item->camera && item->ready_count > 0u) {
+            } else if (!item->camera && item->ready_count > 0u && waiting != 0u) {
                 const std::size_t block = LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES * item->channels;
                 const float* from = item->blocks.data() + item->ready_first * block;
                 std::copy(from, from + block, item->handing.begin());
@@ -1273,7 +1277,7 @@ void deliver(LumaEventNode* node) {
                 event.data_size = block * sizeof(float);
                 event.value = LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES;
                 event.flags = item->rate;
-            } else if (item->ended != LUMA_OK) {
+            } else if (item->ended != LUMA_OK && !item->fresh && item->ready_count == 0u) {
                 ended = item->ended;
                 item->closed = true;  // its last event
                 event.kind = item->camera ? static_cast<std::uint32_t>(LUMA_CAPTURE_CAMERA_EVENT_ENDED)

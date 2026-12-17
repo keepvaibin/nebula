@@ -284,6 +284,19 @@ fs::path pending_folder(const fs::path& mods_folder, const std::string& id) {
     return mods_folder / from_utf8(".update-" + id);
 }
 
+// The start's check kept its report of each mod's files as they were (mod_log.cpp): gone with them, so the next import meets
+// the files there are now. `id`: a mod's, or a pack's with its members ("<id>+").
+void forget_checks(const fs::path& mods_folder, const std::string& id) {
+    const fs::path kept = mods_folder / ".cooked" / "validate";
+    std::error_code error;
+    std::vector<fs::path> old;
+    for (auto it = fs::directory_iterator(kept, error); !error && it != fs::directory_iterator(); it.increment(error)) {
+        const std::string name = utf8(it->path().filename());
+        if (name == id + ".kept" || name == id + ".check" || name.starts_with(id + "+")) old.push_back(it->path());
+    }
+    for (const fs::path& file : old) fs::remove(file, error);
+}
+
 // Notes that may sit beside an archive's one top folder (it is still the mod's folder).
 bool note_file(const fs::path& file) {
     const std::string extension = lower(utf8(file.extension()));
@@ -785,6 +798,7 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
         if (error) return fail("CANNOT MOVE THE MOD INTO PLACE");
     }
     names_on_the_disk(packs);
+    forget_checks(mods_folder, facts.id);
     if (!result.pending) fs::remove_all(pending_folder(packs, facts.id), error);
     writer.state.done = writer.state.total;
     writer.report(true);
@@ -843,6 +857,12 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         const fs::path canonical_mods = fs::weakly_canonical(mods_folder, error);
         if (canonical_source == canonical_mods || canonical_source.parent_path() == canonical_mods) {
             result.message = "THIS FOLDER IS ALREADY IN THE MODS FOLDER";
+            return result;
+        }
+        // One that holds the mods folder would be copied into itself.
+        if (std::mismatch(canonical_source.begin(), canonical_source.end(), canonical_mods.begin(), canonical_mods.end()).first ==
+            canonical_source.end()) {
+            result.message = "THIS FOLDER HOLDS THE MODS FOLDER";
             return result;
         }
     }
@@ -939,6 +959,8 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
     // added or replaced, and the player is told where it is.
     if (const std::string same = identical_mod(writer.staging, mods_folder, result.id); !same.empty()) {
         fs::remove_all(writer.staging, error);
+        // The version that waits for the next start is not the one the player wants: the last import decides.
+        fs::remove_all(pending_folder(mods_folder, same), error);
         result.id = same;
         result.already = true;
         result.ok = true;
@@ -1015,6 +1037,7 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         return result;
     }
     names_on_the_disk(mods_folder);
+    forget_checks(mods_folder, result.id);
     if (!previous.empty()) fs::remove_all(previous, error);
     // An update that waited from before is older than this one.
     if (!result.pending) fs::remove_all(pending_folder(mods_folder, result.id), error);
@@ -1157,6 +1180,12 @@ bool remove_mod(const fs::path& mods_folder, const std::string& id, std::string*
         return false;
     }
     const fs::path folder = mods_folder / from_utf8(id);
+    // What goes with it: an update that waits, and the start's report. (A pack's folder is one above its members' reports.)
+    const auto gone = [&] {
+        fs::remove_all(pending_folder(mods_folder, id), error);
+        const bool pack = utf8(mods_folder.filename()) == "packs";
+        forget_checks(pack ? mods_folder.parent_path() : mods_folder, id);
+    };
 #if defined(_WIN32)
     // To the recycle bin, so it can be restored.
     std::wstring from = folder.wstring();
@@ -1166,6 +1195,7 @@ bool remove_mod(const fs::path& mods_folder, const std::string& id, std::string*
     operation.pFrom = from.c_str();
     operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
     if (SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted && !fs::exists(folder, error)) {
+        gone();
         if (message != nullptr) *message = "MOVED TO THE RECYCLE BIN: " + id;
         return true;
     }
@@ -1177,7 +1207,7 @@ bool remove_mod(const fs::path& mods_folder, const std::string& id, std::string*
         if (message != nullptr) *message = "IN USE: " + id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN";
         return false;
     }
-    fs::remove_all(pending_folder(mods_folder, id), error);
+    gone();
     fs::remove_all(aside, error);
     if (message != nullptr) *message = "REMOVED: " + id;
     return true;
@@ -1193,6 +1223,24 @@ namespace {
 void apply_pending_in(const fs::path& mods_folder);
 
 }  // namespace
+
+fs::path next_start_folder(const fs::path& folder) {
+    std::error_code error;
+    if (utf8(folder.parent_path().filename()) == "members") {
+        const fs::path pack = folder.parent_path().parent_path();
+        const fs::path waiting = pending_folder(pack.parent_path(), utf8(pack.filename()));
+        return fs::is_directory(waiting, error) ? waiting / "members" / folder.filename() : folder;
+    }
+    const fs::path waiting = pending_folder(folder.parent_path(), utf8(folder.filename()));
+    return fs::is_directory(waiting, error) ? waiting : folder;
+}
+
+bool placed_folder(const fs::path& mods_folder, const std::string& session_id) {
+    std::error_code error;
+    const std::size_t at = session_id.find('+');
+    if (at == std::string::npos) return fs::exists(mods_folder / from_utf8(session_id), error);
+    return fs::exists(packs_folder(mods_folder) / from_utf8(session_id.substr(0u, at)) / "members" / from_utf8(session_id.substr(at + 1u)), error);
+}
 
 void apply_pending_updates(const fs::path& mods_folder) {
     apply_pending_in(mods_folder);

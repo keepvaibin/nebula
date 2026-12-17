@@ -358,6 +358,9 @@ float next_gain(Item* item, const Ramp& ramp) noexcept {
     } else if (item->gain > ramp.target) {
         item->gain = std::max(item->gain - ramp.step, ramp.target);
     }
+    if (item->gain == ramp.target) {
+        item->ramp_ms = kRampMs;  // a long first fade is over: what the player or the mod sets now is heard at once
+    }
     if (!item->fading) {
         return item->gain;
     }
@@ -565,6 +568,7 @@ void deliver(LumaEventNode* node) {
     event.size = sizeof(event);
     LumaEventFn fn = nullptr;
     void* user = nullptr;
+    std::size_t waiting = 0;  // a tap's blocks as this began
     {
         const std::lock_guard<std::mutex> lock(g_lock);
         item->posted = false;
@@ -573,6 +577,7 @@ void deliver(LumaEventNode* node) {
             return;
         }
         if (item->tap) {
+            waiting = item->ready_count;
             g_delivering = item;
             fn = item->fn;
             user = item->user;
@@ -595,8 +600,9 @@ void deliver(LumaEventNode* node) {
     }
     const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
     if (item->tap) {
-        // Every block waiting, each in its own SAMPLES, copied out under the lock (the mix goes on filling).
-        for (;;) {
+        // Every block that waited as this began, each in its own SAMPLES, copied out under the lock. The mix goes on
+        // filling and posts the node again for what it adds: a mod slower than its tap never holds the frame.
+        for (std::size_t left = waiting; left != 0u; --left) {
             {
                 const std::lock_guard<std::mutex> lock(g_lock);
                 if (item->closed || item->owner == nullptr || item->ready_count == 0u) {

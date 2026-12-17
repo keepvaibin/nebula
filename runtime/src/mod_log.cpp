@@ -534,6 +534,7 @@ bool write_file(const std::filesystem::path& path, std::string_view bytes) {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out) return false;
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();  // what it still held is written here: a full disk says so now
         if (!out) return false;
     }
     std::filesystem::rename(temp, path, error);
@@ -559,7 +560,13 @@ Check read_check(const std::filesystem::path& path) {
     Check check;
     std::istringstream in(read_file(path));
     std::string line;
-    while (std::getline(in, line)) {
+    std::size_t lines = 0;
+    bool whole = false;
+    for (; std::getline(in, line); ++lines) {
+        if (line.rfind("end ", 0) == 0) {
+            whole = line.substr(4) == std::to_string(lines) && !in.eof();
+            break;
+        }
         if (line.rfind("files ", 0) == 0) {
             check.files = line.substr(6);
         } else if (line.rfind("content ", 0) == 0) {
@@ -581,6 +588,7 @@ Check read_check(const std::filesystem::path& path) {
             check.verdicts.back().findings.push_back(std::move(k));
         }
     }
+    if (!whole) return {};  // cut short (a full disk, the power): a finding may be missing, so validated again
     return check;
 }
 
@@ -594,7 +602,7 @@ std::string check_text(const Check& check) {
                    "\n";
         }
     }
-    return out;
+    return out + "end " + std::to_string(std::count(out.begin(), out.end(), '\n')) + "\n";
 }
 
 // The start's check's findings by package, in list order: written by check_packages (the start thread), read by the

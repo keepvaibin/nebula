@@ -1187,6 +1187,18 @@ void load_again() {
         if (a == r.id || b == r.id) return a == r.id && b != r.id;
         return place(a) < place(b);
     });
+    // The list's order is the player's, not the needs': each after the mods it needs that start again too.
+    for (std::vector<std::string> waiting = std::exchange(ids, {}); !waiting.empty();) {
+        const auto ready = std::find_if(waiting.begin(), waiting.end(), [&](const std::string& id) {
+            const std::size_t at = place(id);
+            return at == g_plugins.size() || std::none_of(g_plugins[at].needs.begin(), g_plugins[at].needs.end(), [&](const std::string& need) {
+                return !galaxy::mods::key_names_mod(id, need) && galaxy::mods::keys_name_mod(waiting, need);
+            });
+        });
+        const auto next = ready != waiting.end() ? ready : waiting.begin();  // a ring of needs: as the list has it
+        ids.push_back(*next);
+        waiting.erase(next);
+    }
     std::vector<std::string> started;
     LumaRefusal first_refusal{};
     std::string first_why;

@@ -67,15 +67,31 @@ fs::path from_utf8(std::string_view s) {
 // A patch or settings file past this is not read: real ones are kilobytes.
 constexpr std::uintmax_t kTextFileLimit = 64u << 20u;
 
-std::string read_text(const fs::path& path) {
+// The whole of a text file; empty with no file there, nullopt when there is one and it could not be read in full.
+std::optional<std::string> whole_text(const fs::path& path) {
     std::error_code error;
+    if (!fs::exists(path, error)) return error ? std::nullopt : std::optional<std::string>(std::in_place);
     const std::uintmax_t size = fs::file_size(path, error);
-    if (error || size > kTextFileLimit) return {};
+    if (error || size > kTextFileLimit) return std::nullopt;
     std::ifstream in(path, std::ios::binary);
     std::string text(static_cast<std::size_t>(size), '\0');
-    in.read(text.data(), static_cast<std::streamsize>(size));
-    text.resize(static_cast<std::size_t>(in.gcount()));
+    if (!in || (size != 0u && !in.read(text.data(), static_cast<std::streamsize>(size)))) return std::nullopt;
     return text;
+}
+
+std::string read_text(const fs::path& path) { return whole_text(path).value_or(std::string()); }
+
+// mods.ini's: another program (a backup, a virus scan) may hold it for a moment, and read as empty it would make every
+// mod a new one, the player's order and choices lost at the next save.
+std::optional<std::string> settings_file_text(const fs::path& path) {
+    for (int attempt = 0;; ++attempt) {
+        if (std::optional<std::string> text = whole_text(path)) return text;
+        if (attempt == 10) {
+            std::fprintf(stderr, "[mods] %s could not be read\n", galaxy::path_text(path).c_str());
+            return std::nullopt;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
 }
 
 // The entries of `dir`, empty when it cannot be read. A folder that changes or goes while it is read (the player
@@ -706,7 +722,8 @@ luma::Situation situation_of(const ModInfo& mod, const std::string& game_id, con
     situation.version = game_id.size() >= 4u ? game_id.substr(3, 1) : std::string("E");
     situation.language = language;
     situation.platform = std::string(luma::plugin_target());
-    situation.code = mod.code_allowed && mod.luma && std::any_of(mod.luma->plugins.begin(), mod.luma->plugins.end(), [](const luma::Plugin& plugin) {
+    // A dev mod's code runs unasked (code_plan), so its layers are used too.
+    situation.code = (mod.code_allowed || dev_mod(mod.id)) && mod.luma && std::any_of(mod.luma->plugins.begin(), mod.luma->plugins.end(), [](const luma::Plugin& plugin) {
                          return plugin.binaries.count(std::string(luma::plugin_target())) != 0u;
                      });
     for (const ModOption& option : mod.options) {
@@ -967,7 +984,7 @@ std::map<std::string, SavedMod> saved_of(const std::string& text) {
     return saved;
 }
 
-std::map<std::string, SavedMod> read_saved(const fs::path& file) { return saved_of(read_text(file)); }
+std::map<std::string, SavedMod> read_saved(const fs::path& file) { return saved_of(settings_file_text(file).value_or(std::string())); }
 
 // The region a choice's name stands for ('E', 'P', 'J', 'K'), else 0: NTSC/USA, PAL/EUR, JP/NTSC-J, KOR.
 char choice_region(std::string_view name) {
@@ -1070,9 +1087,23 @@ std::vector<ModInfo> merge_rescan(const std::vector<ModInfo>& drafted, const std
         mod.own_text = draft.own_text;
         mod.install_ask_never = draft.install_ask_never;
         mod.categories_off = draft.categories_off;
-        for (std::size_t o = 0; o < mod.options.size() && mod.options.size() == draft.options.size(); ++o) {
-            mod.options[o].selected = draft.options[o].selected;
-            if (mod.options[o].key == draft.options[o].key) mod.options[o].text = draft.options[o].text;
+        // The draft's choices by what they are, not where they stood: an update may move options and choices.
+        for (ModOption& option : mod.options) {
+            const auto was = std::find_if(draft.options.begin(), draft.options.end(), [&](const ModOption& o) { return o.key == option.key; });
+            if (was == draft.options.end() || was->kind != option.kind) continue;
+            option.text = was->text;
+            const std::vector<std::string>& names = option.choice_ids.empty() ? option.choices : option.choice_ids;
+            const std::vector<std::string>& were = was->choice_ids.empty() ? was->choices : was->choice_ids;
+            if (names == were) {
+                option.selected = was->selected;
+                continue;
+            }
+            if (was->selected == 0u) {  // Off
+                if (!option.must_choose) option.selected = 0u;
+            } else if (was->selected <= were.size()) {
+                const auto now = std::find(names.begin(), names.end(), were[was->selected - 1u]);
+                if (now != names.end()) option.selected = static_cast<unsigned>(now - names.begin()) + 1u;
+            }
         }
         merged.push_back(std::move(mod));
     }
@@ -1459,7 +1490,10 @@ struct RenewedAnswer {
 // Puts the new digests into mods.ini in place of the old ones, nothing else of it changed, so the old form is asked about
 // once. A file that cannot be written keeps the old form, and the next start tries again.
 void store_renewed(const fs::path& file, const std::vector<RenewedAnswer>& renewed) {
-    std::istringstream in(read_text(file));
+    const std::lock_guard<std::mutex> writing(settings::files_mutex());
+    const std::optional<std::string> now = settings_file_text(file);
+    if (!now) return;  // nothing is written over a file that could not be read: the next start stores them
+    std::istringstream in(*now);
     std::string out;
     std::string line;
     std::string mod;
@@ -1497,6 +1531,49 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
 }  // namespace
 
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) { return scan(requested_game_id, nullptr); }
+
+void name_folders_by_id(const fs::path& folder, const fs::path& file) {
+    std::map<std::string, std::string> renamed;  // the old name -> the id
+    for (const fs::directory_entry& entry : entries_of(folder)) {
+        std::error_code error;
+        const std::string name = utf8_name(entry.path());
+        if (!entry.is_directory(error) || name.starts_with('.') || lower(name) == "packs") continue;
+        const std::optional<luma::Manifest> manifest = luma::read_manifest(entry.path());
+        if (!manifest || manifest->id == name || !luma::valid_mod_id(manifest->id)) continue;
+        const fs::path named = folder / manifest->id;
+        // Another folder holds that name: two copies of one mod (the validator's L802), or another's. Left as it is.
+        if (fs::exists(named, error) && !fs::equivalent(named, entry.path(), error)) continue;
+        fs::rename(entry.path(), named, error);
+        if (error) {
+            std::fprintf(stderr, "[mods] the folder %s of the mod %s could not take its name: %s\n", name.c_str(), manifest->id.c_str(),
+                         error.message().c_str());
+            continue;
+        }
+        std::fprintf(stderr, "[mods] the folder %s is now %s, its mod's id\n", name.c_str(), manifest->id.c_str());
+        renamed.emplace(name, manifest->id);
+    }
+    if (renamed.empty()) return;
+    // The player's choices go with it, unless the id has its own.
+    const std::lock_guard<std::mutex> writing(settings::files_mutex());
+    const std::optional<std::string> now = settings_file_text(file);
+    if (!now || now->empty()) return;
+    const std::map<std::string, SavedMod> saved = saved_of(*now);
+    std::istringstream in(*now);
+    std::string out;
+    for (std::string line; std::getline(in, line);) {
+        const bool returned = !line.empty() && line.back() == '\r';
+        if (returned) line.pop_back();
+        if (line.size() >= 2u && line.front() == '[' && line.back() == ']') {
+            const auto to = renamed.find(unescape_key(std::string_view(line).substr(1, line.size() - 2u)));
+            if (to != renamed.end() && saved.count(to->second) == 0u) line = '[' + escape_key(to->second) + ']';
+        }
+        out += line;
+        out += returned ? "\r\n" : "\n";
+    }
+    if (!io::write_file_atomically(file, out)) {
+        std::fprintf(stderr, "[mods] the choices of a mod whose folder was renamed could not be moved: %s\n", galaxy::path_text(file).c_str());
+    }
+}
 
 std::vector<ModInfo> scan_mods_beside() {
     const DraftFiles files{{}, nullptr, false};

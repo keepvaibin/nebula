@@ -12,6 +12,7 @@
 
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/input/mouse_look_hold.h"
+#include "galaxy/guarded_steps.h"
 #include "galaxy/input/mod_raw_reports.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/pointer_control.h"
@@ -429,6 +430,9 @@ bool text_takes(const TextRequest& request, char32_t point) {
         return false;  // control characters: Enter, Escape and Backspace are keys, not text
     }
     if (request.kind == LUMA_INPUT_TEXT_NUMBER) {
+        if (request.caret == 0u && !request.text.empty() && request.text.front() == U'-') {
+            return false;  // nothing before the minus: one leading minus is the contract
+        }
         if (point >= U'0' && point <= U'9') {
             return true;
         }
@@ -1570,7 +1574,12 @@ std::int32_t dev_open(const LumaMod* mod, const char* path_given, LumaEventFn fn
         delete device;
         return LUMA_E_MEMORY;
     }
-    device->reader = std::thread(read_reports, device, report_bytes);
+    if (!galaxy::guarded_step("input.dev's reader", [&] { device->reader = std::thread(read_reports, device, report_bytes); })) {
+        CloseHandle(device->stop);
+        CloseHandle(file);
+        delete device;
+        return LUMA_E_MEMORY;
+    }
     g_devices.push_back(device);
     (void)luma_value_out(mod_kernel(), mod, out, device->handle);
     return LUMA_OK;

@@ -1972,8 +1972,7 @@ void kept(std::vector<KeptMod>& out) {
     for (const auto& [id, count] : numbers) {
         const bool listed = std::any_of(session.started_with.begin(), session.started_with.end(),
                                         [&id](const galaxy::mods::ModInfo& mod) { return mod.id == id; });
-        std::error_code error;
-        if (listed || (!folder.empty() && std::filesystem::exists(folder / id, error))) {
+        if (listed || (!folder.empty() && galaxy::mods::placed_folder(folder, id))) {
             continue;
         }
         const auto in_chunks = chunk_bytes.find(id);

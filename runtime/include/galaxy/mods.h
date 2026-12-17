@@ -248,6 +248,10 @@ void note_start_done(std::span<const std::string> code_mods);
 // The same list for the Mods page's reading beside the running menu: it writes nothing to mods.ini (the start's scan stores
 // answers kept in an older form), since a choice of the player's may be on its way to that file at the same moment.
 [[nodiscard]] std::vector<ModInfo> scan_mods_beside();
+// At the start, before anything reads the mods: a .luma's folder that was copied in or renamed by hand takes its mod's id as
+// its name (and mods.ini's section with it). The name is the mod's id everywhere else, so one of another name was not found
+// by the mods that need it, found none of its own files and could not keep data.
+void name_folders_by_id(const std::filesystem::path& mods_folder, const std::filesystem::path& mods_file);
 // The settings' lists after a new scan (`fresh`, scan_mods) while the player's draft (`drafted`) is open: the drafted
 // mods still there in the draft's order with its on/off and choices; the new ones on above them in the scan's order (a
 // modpack's members as pack.json lists them, MODQA-031); the new ones off at the end; every mod on before every mod
