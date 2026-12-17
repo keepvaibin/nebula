@@ -132,6 +132,9 @@ def test_clean_tree() -> None:
         with contextlib.redirect_stdout(out):
             code = gate.main(["--tree", str(tree)])
         check(code == 0 and "0 refused" in out.getvalue(), f"a clean tree exits 0: {code}")
+        with contextlib.redirect_stdout(io.StringIO()):
+            nothing = gate.main(["--tree", str(tree), "--no-source"])
+        check(nothing == 2, f"nothing judged (no log, no source check) exits 2, never 0: {nothing}")
         (tree / gate.CORE / "rt_glue_tests.cpp").write_text("int x = kRtDropSunCos + frame_drop_kept;\n", encoding="utf-8")
         check(not source_report(tree).faults, "a test file is not the tracer's code")
 

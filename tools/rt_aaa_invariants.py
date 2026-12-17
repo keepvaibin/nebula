@@ -52,7 +52,7 @@ Log checks (each needs a log of its kind; a log that cannot prove its check exit
                                                 [--off LOG]... [--off-gpu LOG]... [--off-gpu-base LOG]...
                                                 [--finite LOG]... [--paths LOG]...
 
-Exit 1 when a check refuses, 2 when a log cannot be read or proves nothing, 0 otherwise.
+Exit 1 when a check refuses, 2 when a log cannot be read or proves nothing or no check passed, 0 otherwise.
 """
 from __future__ import annotations
 
@@ -671,7 +671,8 @@ def main(argv: list[str] | None = None) -> int:
     for f in report.faults:
         print(f"REFUSED  {f}")
     print(f"rt_aaa_invariants: {len(report.faults)} refused, {len(report.unproven)} unproven, {len(report.passed)} passed")
-    return 1 if report.faults else 2 if report.unproven else 0
+    # Nothing judged (no log given, or none of a kind any check reads) proves nothing: 2, as an unproven check is.
+    return 1 if report.faults else 2 if report.unproven or not report.passed else 0
 
 
 if __name__ == "__main__":
