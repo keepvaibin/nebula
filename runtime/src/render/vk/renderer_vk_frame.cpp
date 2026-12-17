@@ -3894,6 +3894,8 @@ bool RendererVk::debug_copy_selected_display_to_readback(const DisplayTexture& s
     region.imageExtent = {source.width, source.height, 1};
     vkCmdCopyImageToBuffer(commands_, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback->buffer, 1, &region);
     image_barrier(commands_, texture.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::CopySource, gpu::Use::PixelRead);
+    say_capture_sizes(live_map_->width, live_map_->height, source.width, source.height, host_window::backbuffer_width,
+                      host_window::backbuffer_height);
     captures_.recorded({std::move(readback), 0u, backbuffer_capture_path_ + ".display.ppm", source.width, source.height, pitch,
                         wide ? Captures::Form::Half : ten_bit ? Captures::Form::TenBit : Captures::Form::Rgba8});
     return true;

@@ -273,6 +273,10 @@ private:
 // the renderers' finish_pictures, before a process that ends without their shutdown.
 void write_ppm_async(std::string path, std::vector<std::uint8_t> rgb, unsigned width, unsigned height);
 void wait_picture_files();
+// Said in the log when one of the three changes: the size the scene is drawn at, the picture's (the upscaler's output) and the
+// window's, for the test picture being taken. Render thread only.
+void say_capture_sizes(unsigned drawn_width, unsigned drawn_height, unsigned width, unsigned height, unsigned window_width,
+                       unsigned window_height);
 
 // The forms a capture's rows come in.
 enum class CaptureForm : std::uint8_t {

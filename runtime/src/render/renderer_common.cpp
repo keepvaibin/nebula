@@ -17,6 +17,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <condition_variable>
@@ -510,6 +511,17 @@ std::string dxgi_driver_version(IDXGIAdapter* adapter) {
            std::to_string(low & 0xffffu);
 }
 #endif
+
+void say_capture_sizes(unsigned drawn_width, unsigned drawn_height, unsigned width, unsigned height, unsigned window_width,
+                       unsigned window_height) {
+    static std::array<unsigned, 6> said{};
+    const std::array<unsigned, 6> now{drawn_width, drawn_height, width, height, window_width, window_height};
+    if (now != said) {
+        said = now;
+        std::cout << "[capture] drawn " << now[0] << 'x' << now[1] << ", picture " << now[2] << 'x' << now[3] << ", window " << now[4] << 'x'
+                  << now[5] << '\n';
+    }
+}
 
 void write_ppm_async(std::string path, std::vector<std::uint8_t> rgb, unsigned width, unsigned height) {
     const auto write = [](const std::string& to, const std::vector<std::uint8_t>& pixels, unsigned w, unsigned h) {
