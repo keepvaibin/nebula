@@ -8320,6 +8320,9 @@ int main(int argc, char** argv) {
             const std::string scanned_in = played();
             galaxy::mods::set_played_language(scanned_in);
             std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods(game_id);
+#if defined(NEBULA_HOST_RENDERER)
+            galaxy::render::host_window::mods_scanned_at_start(mods);  // the player's own choices, before a safe start's
+#endif
             // Safe start: every mod off for this start only (the copy planned; mods.ini stays the player's).
             if (const galaxy::mods::SafeStart safe = galaxy::mods::take_safe_start(safe_start_asked());
                 safe != galaxy::mods::SafeStart::kNo) {

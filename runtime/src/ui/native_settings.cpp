@@ -42,6 +42,8 @@
 #include "galaxy/render/texture_pack.h"
 #include "galaxy/render_api.h"
 #include "galaxy/mii_import.h"
+#include "galaxy/guarded_steps.h"
+#include "galaxy/ui/background_read.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/mod_consent.h"
 #include "galaxy/luma_mods_service.h"
@@ -2552,16 +2554,18 @@ void confirm_saves_import(bool whole) {
         return;
     }
     std::thread([plan, run = s_writers.begin()] {
-        const galaxy::save_transfer::ImportResult result =
-            galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root());
-        if (result.error == galaxy::save_transfer::Error::kNone) {
-            // The archive's unlocks and counters (P-119), merged once its saves are in place.
-            const unsigned unlocks = galaxy::achievements::merge(plan->achievements);
-            const unsigned counters = galaxy::stats::merge(plan->stats);
-            std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
-        }
-        run->end();
-        finish_saves_import(result);
+        galaxy::save_transfer::ImportResult result;
+        result.error = galaxy::save_transfer::Error::kIo;  // what one that threw answers (guarded_steps.h)
+        galaxy::guarded_steps(
+            "the save import", [&] { result = galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root()); },
+            [&] {
+                if (result.error != galaxy::save_transfer::Error::kNone) return;
+                // The archive's unlocks and counters (P-119), merged once its saves are in place.
+                const unsigned unlocks = galaxy::achievements::merge(plan->achievements);
+                const unsigned counters = galaxy::stats::merge(plan->stats);
+                std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
+            },
+            [&] { run->end(); }, [&] { finish_saves_import(result); });
     }).detach();
 }
 
@@ -2571,12 +2575,17 @@ void start_saves_export() {
     if (!s_saves_step.compare_exchange_strong(idle, ui::SavesStep::Exporting, std::memory_order_acq_rel)) return;
     std::thread([run = s_writers.begin()] {
         const std::filesystem::path folder = galaxy::runtime_settings_folder() / ".export";
-        std::error_code error;
-        std::filesystem::remove_all(folder, error);
-        const galaxy::save_transfer::ExportResult made = galaxy::save_transfer::export_saves(
-            galaxy::save_transfer::game_save_root(), folder, NEBULA_VERSION,
-            galaxy::save_transfer::Progress{galaxy::achievements::text(), galaxy::stats::text()});
-        run->end();
+        galaxy::save_transfer::ExportResult made;
+        made.error = galaxy::save_transfer::Error::kIo;  // what one that threw answers (guarded_steps.h)
+        galaxy::guarded_steps(
+            "the save export",
+            [&] {
+                std::error_code error;
+                std::filesystem::remove_all(folder, error);
+                made = galaxy::save_transfer::export_saves(galaxy::save_transfer::game_save_root(), folder, NEBULA_VERSION,
+                                                           galaxy::save_transfer::Progress{galaxy::achievements::text(), galaxy::stats::text()});
+            },
+            [&] { run->end(); });
         if (made.error != galaxy::save_transfer::Error::kNone) {
             {
                 const std::lock_guard<std::mutex> lock(s_saves_mutex);
@@ -2808,22 +2817,46 @@ void mark_refused(std::vector<galaxy::mods::ModInfo>& mods) {
 unsigned mods_draft_changes_locked();
 std::uint64_t s_mods_disk_seen = 0;
 
+// One read of the mods folder and what goes with it. Made off s_mods_mutex: a folder of texture packs can take seconds to
+// walk, and the page takes that lock at every draw (C-15).
+struct ModsRead {
+    std::vector<galaxy::mods::ModInfo> list;
+    std::set<std::string> blocked;
+    std::set<std::string> save_copies;
+};
+ModsRead mods_read_of(std::vector<galaxy::mods::ModInfo> list) {
+    ModsRead read{std::move(list), galaxy::mods::blocked_mods(), {}};
+    mark_refused(read.list);
+    read.save_copies = galaxy::mods::save_copies_of(read.list);
+    return read;
+}
+// Never destroyed, as s_writers: a read left past the end's limit may still use it.
+galaxy::ui::BackgroundRead<ModsRead>& s_mods_read =
+    *new galaxy::ui::BackgroundRead<ModsRead>([] { return mods_read_of(galaxy::mods::scan_mods_beside()); }, [] { return s_writers.begin(); });
+std::optional<std::vector<galaxy::mods::ModInfo>> s_mods_at_start;  // the start's scan (mods_scanned_at_start), until first used
+bool s_mods_replace = false;  // the read asked for takes the list's place: the files are what the page last saved
+
+void take_mods_locked(ModsRead&& read);
+
+// With s_mods_mutex held: the list as last read, at once. The first time it is the start's own scan, read again behind it.
 std::vector<galaxy::mods::ModInfo>& mods_list() {
-    // A mod changed on disk (Dev Mode's manifest reload): read again, unless a choice is not saved yet (then at its save).
-    if (const std::uint64_t disk = galaxy::mods::mods_disk_generation(); disk != s_mods_disk_seen && s_mods_scanned &&
-                                                                        mods_draft_changes_locked() == 0u) {
-        s_mods_disk_seen = disk;
-        s_mods_scanned = false;
-    }
     if (!s_mods_scanned) {
-        s_mods = galaxy::mods::scan_mods();
-        mark_refused(s_mods);
-        s_mods_draft.blocked = galaxy::mods::blocked_mods();
-        s_mods_draft.save_copies = galaxy::mods::save_copies_of(s_mods);
-        s_mods_draft.own_list.clear();
-        s_mods_base = s_mods_draft;
-        s_mods_scanned = true;
+        if (s_mods_at_start) {
+            take_mods_locked(mods_read_of(std::move(*s_mods_at_start)));
+            s_mods_at_start.reset();
+            s_mods_replace = true;
+            s_mods_read.ask();
+        } else {
+            take_mods_locked(s_mods_read.read_now());  // a start that scanned no mods
+        }
     }
+    // A mod changed on disk (Dev Mode's manifest reload): read again, unless a choice is not saved yet (then at its save).
+    if (const std::uint64_t disk = galaxy::mods::mods_disk_generation(); disk != s_mods_disk_seen && mods_draft_changes_locked() == 0u) {
+        s_mods_disk_seen = disk;
+        s_mods_replace = true;
+        s_mods_read.ask();
+    }
+    if (std::optional<ModsRead> read = s_mods_read.take()) take_mods_locked(std::move(*read));
     return s_mods;
 }
 
@@ -2859,9 +2892,19 @@ bool mods_restart_pending() {
 
 void refresh_overlaps_locked();
 
-// With s_mods_mutex held: the mods folder read again (mods.ini's state), the draft's choices kept for the mods still
+// With s_mods_mutex held: the mods folder as `read` has it (mods.ini's state), the draft's choices kept for the mods still
 // there in the draft's order; mods new to the list as the read has them, the ones on at the top.
-void reread_mods_locked() {
+void take_mods_locked(ModsRead&& read) {
+    const unsigned drafted = mods_draft_changes_locked();
+    if (!s_mods_scanned || (std::exchange(s_mods_replace, false) && drafted == 0u)) {
+        s_mods = std::move(read.list);
+        s_mods_draft.blocked = std::move(read.blocked);
+        s_mods_draft.save_copies = std::move(read.save_copies);
+        s_mods_draft.own_list.clear();
+        s_mods_base = s_mods_draft;
+        s_mods_scanned = true;
+        return;
+    }
     // What the player changed of a list of ids and has not applied, over the list as it reads now.
     const auto reread = [](std::set<std::string>& draft, std::set<std::string>& base, std::set<std::string> now) {
         std::set<std::string> next = now;
@@ -2874,15 +2917,13 @@ void reread_mods_locked() {
         draft = std::move(next);
         base = std::move(now);
     };
-    std::vector<galaxy::mods::ModInfo> fresh = galaxy::mods::scan_mods();
-    mark_refused(fresh);
+    std::vector<galaxy::mods::ModInfo>& fresh = read.list;
     // With nothing drafted the list is the one read: a new mod's place among mods without a line in mods.ini is the
     // scan's, and the merge's own place for it (the top) would show as a change of the player's.
-    s_mods = mods_draft_changes_locked() != 0u ? galaxy::mods::merge_rescan(s_mods, fresh) : fresh;
+    s_mods = drafted != 0u ? galaxy::mods::merge_rescan(s_mods, fresh) : fresh;
     s_mods_saved = std::move(fresh);
-    reread(s_mods_draft.blocked, s_mods_base.blocked, galaxy::mods::blocked_mods());
-    reread(s_mods_draft.save_copies, s_mods_base.save_copies, galaxy::mods::save_copies_of(s_mods_saved));
-    s_mods_scanned = true;
+    reread(s_mods_draft.blocked, s_mods_base.blocked, std::move(read.blocked));
+    reread(s_mods_draft.save_copies, s_mods_base.save_copies, std::move(read.save_copies));
     s_mods_kept_read = false;  // a folder that came back, or went
     refresh_overlaps_locked();
     apply_live_mods();
@@ -3093,7 +3134,8 @@ public:
         if (galaxy::mods::mods_differ_from_session(s_mods_saved)) s_mods_restart_ask.store(true, std::memory_order_release);
         if (mods_draft_changes_locked() == 0u) {
             s_mod_held.clear();
-            s_mods_scanned = false;
+            s_mods_replace = true;
+            s_mods_read.ask();
         }
     }
     void not_written() override {
@@ -3282,6 +3324,8 @@ struct ImportOutcome {
     std::string title;    // the mod's name (else the source's)
     std::string id;       // its folder in the mods folder ("" when nothing was added)
     std::string message;  // the importer's line (its words before ": " translated)
+    bool ok = false;
+    bool added = false;  // a mod added or updated: a restart plays it
     bool checked = false;
     bool refused = false;
     std::vector<galaxy::mods::ImportResult::Finding> findings;
@@ -3627,6 +3671,83 @@ bool check_import_package(const std::filesystem::path& staged, const std::string
     return !found.refused;
 }
 
+// One file or folder imported, off the UI thread: its outcome, as the result page shows it. `i` of `count`, for the progress.
+ImportOutcome import_one(const std::filesystem::path& source, const std::filesystem::path& folder, std::size_t i, std::size_t count, bool allow_older) {
+    const auto progress = [&](const galaxy::mods::ImportProgress& p) {
+        char text[32]{};
+        const unsigned percent =
+            p.total != 0u ? static_cast<unsigned>(std::min<std::uint64_t>(99u, p.done * 100u / p.total)) : 0u;
+        if (count > 1u) {
+            std::snprintf(text, sizeof(text), "%zu/%zu: %u%%", i + 1u, count, percent);
+        } else {
+            std::snprintf(text, sizeof(text), "IMPORTING %u%%", percent);
+        }
+        const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+        s_mod_import_value = text;
+    };
+    galaxy::mods::ImportResult result;
+    if (folder.empty()) {
+        result.message = "NO MODS FOLDER";
+    } else {
+        // An exception out of this thread ends the process: a failed import is a result.
+        try {
+            // A .lumas is a modpack: checked whole, placed in the packs folder (CONTRACT-M1-M2 6).
+            result = galaxy::mods::is_pack_file(source)
+                         ? galaxy::mods::import_pack(source, folder, galaxy::modlog::check_pack_import(), progress)
+                         : galaxy::mods::import_mod(source, folder, progress, nullptr, check_import_package, allow_older);
+        } catch (const std::exception&) {
+            result = galaxy::mods::ImportResult{};
+            result.message = "THE IMPORT FAILED";
+        }
+    }
+    std::cerr << "[mods] import " << galaxy::path_text(source) << ": " << result.message << " (" << result.files
+              << " files, " << (result.bytes >> 20u) << " MB)\n";
+    ImportOutcome one;
+    one.ok = result.ok;
+    one.added = result.ok && !result.already;
+    one.source = galaxy::path_text(source.filename());
+    one.outcome = import_outcome_word(result);
+    one.title = result.title.empty() ? one.source : result.title;
+    one.id = result.ok ? result.id : std::string();
+    one.message = result.message;
+    one.checked = result.checked;
+    one.refused = result.refused;
+    one.findings = std::move(result.findings);
+    // What another archive held that no mod may have is said, with the first few names (M-7). A package that holds
+    // any is refused, its findings naming each.
+    if (result.ok && result.skipped != 0u) {
+        std::string names;
+        for (const std::string& name : result.skipped_names) names += (names.empty() ? "" : ", ") + name;
+        if (result.skipped > result.skipped_names.size()) names += ", ...";
+        const std::string left_out = std::to_string(result.skipped);
+        std::string text = galaxy::modlog::row_words("Mods.EntriesLeftOut", one.title, {{"n", left_out}, {"names", names}});
+        if (text.empty()) {  // a game library of another release has no such row
+            text = left_out + " entries were left out, because a mod may not have links or names that lead out of its folder: " + names;
+        }
+        one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
+    }
+    if (result.older) one.older = source;
+    if (result.ok && !result.already && !result.id.empty()) {
+        if (const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(folder / result.id)) {
+            for (const std::string& old : manifest->takes_over) {
+                std::error_code exists_error;
+                if (!old.empty() && !std::filesystem::exists(folder / old, exists_error)) one.takes_over.push_back(old);
+            }
+        }
+    }
+    return one;
+}
+
+// What the result page says of a file whose import threw: never an import that still runs.
+ImportOutcome import_threw(const std::filesystem::path& source) {
+    ImportOutcome one;
+    one.source = galaxy::path_text(source.filename());
+    one.title = one.source;
+    one.outcome = "FAILED";
+    one.message = "THE IMPORT FAILED";
+    return one;
+}
+
 // False when it did not begin (nothing to import, or an import running). `problem`: what the picker could not hand over
 // (galaxy::picked_files_problem), said with the imports' outcome, or alone when nothing came.
 // `allow_older`: the player chose INSTALL THE OLDER VERSION for these files (M-106).
@@ -3644,100 +3765,54 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         s_mod_import_message = "AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS";
         return false;
     }
-    std::thread([sources = std::move(sources), problem = std::move(problem), allow_older, run = s_writers.begin()] {
-        const std::filesystem::path folder = galaxy::mods::mods_folder();
-        std::string message;
-        unsigned imported = 0;
-        unsigned failed = 0;
-        unsigned added = 0;
-        std::vector<ImportOutcome> outcomes;
-        for (std::size_t i = 0; i < sources.size(); ++i) {
-            const auto progress = [&](const galaxy::mods::ImportProgress& p) {
-                char text[32]{};
-                const unsigned percent =
-                    p.total != 0u ? static_cast<unsigned>(std::min<std::uint64_t>(99u, p.done * 100u / p.total)) : 0u;
-                if (sources.size() > 1u) {
-                    std::snprintf(text, sizeof(text), "%zu/%zu: %u%%", i + 1u, sources.size(), percent);
-                } else {
-                    std::snprintf(text, sizeof(text), "IMPORTING %u%%", percent);
-                }
-                const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
-                s_mod_import_value = text;
-            };
-            galaxy::mods::ImportResult result;
-            if (folder.empty()) {
-                result.message = "NO MODS FOLDER";
-            } else {
-                // An exception out of this thread ends the process: a failed import is a result.
-                try {
-                    // A .lumas is a modpack: checked whole, placed in the packs folder (CONTRACT-M1-M2 6).
-                    result = galaxy::mods::is_pack_file(sources[i])
-                                 ? galaxy::mods::import_pack(sources[i], folder, galaxy::modlog::check_pack_import(), progress)
-                                 : galaxy::mods::import_mod(sources[i], folder, progress, nullptr, check_import_package, allow_older);
-                } catch (const std::exception&) {
-                    result = galaxy::mods::ImportResult{};
-                    result.message = "THE IMPORT FAILED";
-                }
-            }
-            std::cerr << "[mods] import " << galaxy::path_text(sources[i]) << ": " << result.message << " (" << result.files
-                      << " files, " << (result.bytes >> 20u) << " MB)\n";
-            (result.ok ? imported : failed) += 1u;
-            added += result.ok && !result.already ? 1u : 0u;
-            message = message.empty() ? result.message : message + ". " + result.message;
-            ImportOutcome one;
-            one.source = galaxy::path_text(sources[i].filename());
-            one.outcome = import_outcome_word(result);
-            one.title = result.title.empty() ? one.source : result.title;
-            one.id = result.ok ? result.id : std::string();
-            one.message = result.message;
-            one.checked = result.checked;
-            one.refused = result.refused;
-            one.findings = std::move(result.findings);
-            // What another archive held that no mod may have is said, with the first few names (M-7). A package that holds
-            // any is refused, its findings naming each.
-            if (result.ok && result.skipped != 0u) {
-                std::string names;
-                for (const std::string& name : result.skipped_names) names += (names.empty() ? "" : ", ") + name;
-                if (result.skipped > result.skipped_names.size()) names += ", ...";
-                const std::string count = std::to_string(result.skipped);
-                std::string text = galaxy::modlog::row_words("Mods.EntriesLeftOut", one.title, {{"n", count}, {"names", names}});
-                if (text.empty()) {  // a game library of another release has no such row
-                    text = count + " entries were left out, because a mod may not have links or names that lead out of its folder: " + names;
-                }
-                one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
-            }
-            if (result.older) one.older = sources[i];
-            if (result.ok && !result.already && !result.id.empty()) {
-                if (const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(folder / result.id)) {
-                    for (const std::string& old : manifest->takes_over) {
-                        std::error_code exists_error;
-                        if (!old.empty() && !std::filesystem::exists(folder / old, exists_error)) one.takes_over.push_back(old);
+    // Started as a whole or not at all: no thread means no import runs.
+    const bool started = galaxy::guarded_step("the mod import", [&] {
+        std::thread([sources = std::move(sources), problem = std::move(problem), allow_older, run = s_writers.begin()] {
+            std::vector<ImportOutcome> outcomes = galaxy::guarded_outcomes<ImportOutcome>(
+                "a mod import", sources.size(),
+                [&](std::size_t i) { return import_one(sources[i], galaxy::mods::mods_folder(), i, sources.size(), allow_older); },
+                [&](std::size_t i) { return import_threw(sources[i]); });
+            galaxy::guarded_steps(
+                "the mod import's end", [&] { finish_install_ask(outcomes); },
+                [&] {
+                    std::string message;
+                    bool added = false;
+                    std::size_t failed = sources.size();
+                    for (const ImportOutcome& one : outcomes) {
+                        message += (message.empty() ? "" : ". ") + one.message;
+                        added = added || one.added;
+                        failed -= one.ok ? 1u : 0u;
                     }
-                }
-            }
-            outcomes.push_back(std::move(one));
-        }
-        finish_install_ask(outcomes);
+                    const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+                    if (!problem.empty()) message += ". " + problem;
+                    s_mod_import_value = failed == 0u && problem.empty() ? "DONE" : failed == sources.size() ? "FAILED" : "SOME FAILED";
+                    // The restart note only when a mod was added or updated: one already there changes nothing.
+                    s_mod_import_message = added ? message + ". MODS APPLY WHEN NEBULA RESTARTS" : message;
+                    s_import_outcomes = std::move(outcomes);
+                },
+                // Its facts once the module's words are there (a takes_over line is a row of its table): an import at the
+                // start (Open with, --import) runs before the game module's log is found.
+                [] { galaxy::modlog::after_begin(write_import_facts); },
+                // The lists read again first: the result page opens on them as they now are, and its keys never meet them half read.
+                [] {
+                    ModsRead read = s_mods_read.read_now();
+                    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                    (void)mods_list();
+                    take_mods_locked(std::move(read));
+                },
+                [] { s_import_page_open.store(true, std::memory_order_release); }, [] { s_mod_import_busy.store(false, std::memory_order_release); });
+        }).detach();
+    });
+    if (!started) {
         {
             const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
-            if (!problem.empty()) message += ". " + problem;
-            s_mod_import_value = failed == 0u && problem.empty() ? "DONE" : imported == 0u ? "FAILED" : "SOME FAILED";
-            // The restart note only when a mod was added or updated: one already there changes nothing.
-            s_mod_import_message = added != 0u ? message + ". MODS APPLY WHEN NEBULA RESTARTS" : message;
-            s_import_outcomes = std::move(outcomes);
+            s_mod_import_value = "FAILED";
+            s_mod_import_message = "THE IMPORT FAILED";
         }
-        // Its facts once the module's words are there (a takes_over line is a row of its table): an import at the
-        // start (Open with, --import) runs before the game module's log is found.
-        galaxy::modlog::after_begin(write_import_facts);
-        // The lists read again first: the result page opens on them as they now are, and its keys never meet them half read.
-        {
-            const std::lock_guard<std::mutex> lock(s_mods_mutex);
-            reread_mods_locked();
-        }
-        s_import_page_open.store(true, std::memory_order_release);
+        finish_install_ask({});
         s_mod_import_busy.store(false, std::memory_order_release);
-    }).detach();
-    return true;
+    }
+    return started;
 }
 
 // The picker for archives or folders (the game keeps running).
@@ -5000,8 +5075,7 @@ SettingsRow mods_buttons_row() {
                 return;
             }
             default: {
-                const std::lock_guard<std::mutex> lock(s_mods_mutex);
-                reread_mods_locked();
+                s_mods_read.ask();
                 return;
             }
             }
@@ -5231,9 +5305,6 @@ bool screens_screen_up() {
 
 ui::SettingsScreen mods_screen() {
     using Screen = ui::SettingsScreen;
-#if defined(__APPLE__)
-    return Screen::None;  // the page is one line there
-#else
     if (s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount != kModsTab) return Screen::None;
     {
         const std::lock_guard<std::mutex> lock(s_ask_mutex);
@@ -5253,7 +5324,6 @@ ui::SettingsScreen mods_screen() {
         return Screen::ModImporting;
     }
     return Screen::None;
-#endif
 }
 
 // The window over the page, the first of them as they take the keys.
@@ -5598,10 +5668,6 @@ void device_rows_locked(std::vector<SettingsRow>& rows, const std::vector<galaxy
 }
 
 std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
-#if defined(__APPLE__)
-    // Mods are not on Apple's systems: the page says so, and nothing on it is chosen.
-    return {SettingsRow{"MODS ARE NOT AVAILABLE ON THIS SYSTEM", {}, nullptr, {}, true}};
-#else
     std::vector<SettingsRow> rows;
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     std::vector<galaxy::mods::ModInfo>& mods = mods_list();
@@ -5731,7 +5797,6 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
         }
     }
     return rows;
-#endif
 }
 
 std::vector<SettingsRow> mods_page(const RenderConfig& render) {
@@ -5818,13 +5883,6 @@ void close_mod_options(const RenderConfig& render) {
 // A, Space, Enter or Escape puts it down. On a mod's options, Escape goes back to the lists.
 bool mods_page_key(std::uintptr_t key, bool accept, bool was_down) {
     if (s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount != kModsTab) return false;
-#if defined(__APPLE__)
-    // The page is one line there (mods_page): its keys are the menu's own.
-    (void)key;
-    (void)accept;
-    (void)was_down;
-    return false;
-#else
     const std::vector<SettingsRow> rows = mods_page(s_settings_draft);
     bool lists = false;
     for (const SettingsRow& row : rows) lists = lists || row.list != 0u;
@@ -5983,7 +6041,6 @@ bool mods_page_key(std::uintptr_t key, bool accept, bool was_down) {
         s_mod_focus = s_mod_held;
     }
     return true;
-#endif
 }
 
 class WindowGeneralPageHost final : public ui::GeneralPageHost {
@@ -7253,15 +7310,25 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
         s_mod_remove_ask.clear();
         std::string message;
         const std::string pack = pack_of_locked(id);
+        // Off the lock: a pack of thousands of files takes a while, and the page goes on drawing.
+        lock.unlock();
         const bool removed = pack.empty() ? galaxy::mods::remove_mod(galaxy::mods::mods_folder(), id, &message)
                                           : galaxy::mods::remove_pack(galaxy::mods::mods_folder(), pack, &message);
         std::cerr << "[settings] mod remove: " << message << '\n';
         if (removed) {
+            lock.lock();
             s_mod_options.clear();
             s_mod_held.clear();
-            reread_mods_locked();
+            // Gone from the lists at once; what else the folder holds now comes with the read.
+            const auto gone = [&](const galaxy::mods::ModInfo& mod) { return pack.empty() ? mod.id == id && !mod.mandatory : mod.pack_id == pack; };
+            std::erase_if(s_mods, gone);
+            std::erase_if(s_mods_saved, gone);
+            s_mods_kept_read = false;
+            refresh_overlaps_locked();
+            apply_live_mods();
+            s_mods_read.ask();
+            lock.unlock();
         }
-        lock.unlock();
         {
             const std::lock_guard<std::mutex> import_lock(s_mod_import_mutex);
             s_mod_import_message = message;
@@ -7457,6 +7524,11 @@ bool choose_native_settings_row(const std::string& label) {
         return true;
     }
     return false;
+}
+
+void mods_scanned_at_start(std::vector<galaxy::mods::ModInfo> mods) {
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    if (!s_mods_scanned) s_mods_at_start = std::move(mods);
 }
 
 bool open_native_settings_for_waiting_code() {

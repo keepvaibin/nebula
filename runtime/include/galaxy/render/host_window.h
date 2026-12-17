@@ -24,6 +24,10 @@
 #include <vulkan/vulkan_core.h>
 #endif
 
+namespace galaxy::mods {
+struct ModInfo;
+}
+
 namespace galaxy::render::host_window {
 
 #if defined(_WIN32)
@@ -155,6 +159,9 @@ void open_native_settings(unsigned page);
 // The open page's first row of that label chosen (not a heading), as the arrow keys choose one. False, and nothing
 // changes, when the menu is closed or its page has no such row.
 bool choose_native_settings_row(const std::string& label);
+// The mods the game's start scanned, as mods.ini has them: the MODS page's list the first time it is asked for, so that no
+// page and no question waits for the folder to be read a second time.
+void mods_scanned_at_start(std::vector<galaxy::mods::ModInfo> mods);
 // The settings menu on MODS, whose question then asks about the first mod that is on with code the player hasn't
 // answered for (one imported outside the game: Android's launcher, the mods folder). False, and nothing opens, when
 // none waits.

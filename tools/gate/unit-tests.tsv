@@ -60,6 +60,7 @@ unit/windows	galaxy_frame_timeline_tests
 unit/windows	galaxy_game_step_tests
 unit/windows	galaxy_gpu_pass_times_tests
 unit/windows	galaxy_gpu_sampler_tests
+unit/windows	galaxy_guarded_steps_tests
 unit/windows	galaxy_haptics_bus_tests
 unit/windows	galaxy_harness_menu_tests
 unit/windows	galaxy_hdr_calibration_tests
