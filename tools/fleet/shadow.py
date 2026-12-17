@@ -97,7 +97,8 @@ def main():
         return dict(done, wall=round(time.perf_counter() - began, 2), said=r.stdout[-600:])
 
     def played(which, n, r):
-        return [] if r["build_exit"] else sorted((work / ("t%02d-%s" % (n, which)) / "ctest-tests.txt").read_text(encoding="utf-8").split())
+        names = work / ("t%02d-%s" % (n, which)) / "ctest-tests.txt"       # not there: nothing was played, and every failure is a miss
+        return sorted(names.read_text(encoding="utf-8").split()) if names.is_file() and not r["build_exit"] else []
 
     first = cycle(["docs/none.md"], "clean", "--full")
     if first["build_exit"]:
