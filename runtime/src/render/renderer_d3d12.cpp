@@ -2045,7 +2045,9 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             flags |= DXGI_CREATE_FACTORY_DEBUG;
         }
         ComPtr<IDXGIFactory4> factory;
+        const auto factory_from = std::chrono::steady_clock::now();
         d3d_check(create_factory2(flags, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2");
+        boot_part("dxgi factory", factory_from);
 
         // Every hardware adapter is tried in preference order and the first that
         // creates a D3D12 device is kept (entry zero may not). Legacy enumeration
@@ -2066,8 +2068,10 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
                 return false;
             }
             ComPtr<ID3D12Device> candidate_device;
+            const auto device_from = std::chrono::steady_clock::now();
             const HRESULT made = agility ? agility->CreateDevice(candidate, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&candidate_device))
                                          : D3D12CreateDevice(candidate, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&candidate_device));
+            boot_part("create device", device_from);
             if (FAILED(made)) {
                 return false;
             }
@@ -2114,6 +2118,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             return description.VendorId == 0x10DEu && std::wcsstr(description.Description, L"RTX") != nullptr;
         };
         bool expect_rtx = false;
+        const auto adapters_from = std::chrono::steady_clock::now();
         {
             // Every hardware adapter, in Windows' order, for the System page's GRAPHICS CARD choice.
             std::vector<GpuChoice> choices;
@@ -2141,6 +2146,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             }
             record_gpu_choices(std::move(choices));
         }
+        boot_part("list adapters", adapters_from);
         // --software-device: no card is used, so no card's DLSS starts.
         if (::galaxy::launch_args().software_device) {
             expect_rtx = false;
@@ -2202,7 +2208,9 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             }
         }
         if (streamline_start.joinable()) {
+            const auto join_from = std::chrono::steady_clock::now();
             streamline_start.join();
+            boot_part("wait for streamline", join_from);
         }
         if (!adapter || !device_) {
             if (::galaxy::launch_args().software_device) {

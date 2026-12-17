@@ -8,6 +8,7 @@
 #include "galaxy/controller_roster.h"
 #include "galaxy/host_pointer_events.h"
 
+#include <chrono>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -168,6 +169,8 @@ struct DisplayPresentStats {
 // resolution while they show, whatever the HUD's (the game module's sharp_2d).
 // The renderer's start, step by step ("[boot] renderer ..." lines: milliseconds since the step before).
 void boot_step(const char* step) noexcept;
+// One part of such a step (a log line alone): how long since `from`. Parts on two threads may lie beside each other.
+void boot_part(const char* part, std::chrono::steady_clock::time_point from) noexcept;
 void request_sharp_2d(bool on) noexcept;
 [[nodiscard]] bool sharp_2d_requested() noexcept;
 // The scale the 2D layer was last drawn at (the scene target in use as the scene ended: the output scene target, else the render scene target),
