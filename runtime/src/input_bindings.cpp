@@ -741,10 +741,11 @@ bool apply_controls_setting(ControlsConfig& config, std::string_view key_text, s
     if (dot == std::string_view::npos) return true;
     const auto scheme = parse_control_scheme(key_text.substr(0, dot));
     const std::string_view name = key_text.substr(dot + 1u);
-    if (!scheme) return true;
+    // A controller or an input of a newer build: not known here.
+    if (!scheme) return false;
     if (bind) {
         const auto target = parse_game_input(name);
-        if (!target) return true;
+        if (!target) return false;
         TargetBindings bindings{};
         if (parse_target_bindings(*scheme, value, bindings)) {
             TargetBindings allowed{};

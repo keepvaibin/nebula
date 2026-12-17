@@ -348,6 +348,28 @@ int main() {
                          galaxy::get_runtime_settings().audio.space == galaxy::SoundSpace::Auto,
                      "an unknown profile or space word leaves the default");
 
+    // A newer build's settings, of any kind, stay in the file this build writes; the last of two is the one kept.
+    write_text(settings_path, "video_hologram=1\naudio_master_gain=0.5\nvideo_hologram=on, twice\nbind.hoverpad.jump=pad:south\n# a note\n");
+    galaxy::load_runtime_settings_from_file();
+    {
+        const bool saved = galaxy::save_runtime_settings_to_file();
+        const std::string written = read_text(settings_path);
+        passed &= expect(saved && written.find("\nvideo_hologram=on, twice\n") != std::string::npos &&
+                             written.find("video_hologram=1") == std::string::npos &&
+                             written.find("\nbind.hoverpad.jump=pad:south\n") != std::string::npos &&
+                             written.find("audio_master_gain=0.5") != std::string::npos,
+                         "settings this build does not know are written back");
+        passed &= expect(galaxy::get_sound_settings().audio == galaxy::get_runtime_settings().audio,
+                         "the sound thread's copy is the settings'");
+    }
+    write_text(settings_path, "audio_master_gain=1\n");
+    galaxy::load_runtime_settings_from_file();
+    {
+        const bool saved = galaxy::save_runtime_settings_to_file();
+        passed &= expect(saved && read_text(settings_path).find("hologram") == std::string::npos,
+                         "a file without them brings none back");
+    }
+
     // Speakers (the surround law, test 11): the old audio_sound_output is read once into audio_speakers and never
     // written again; a stored choice reads back.
     struct OldOutput {

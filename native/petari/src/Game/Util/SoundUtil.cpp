@@ -458,6 +458,13 @@ namespace MR {
         return false;
     }
 
+    bool isStageBgmGone() {
+        AudBgm* pStageBgm = AudWrap::getStageBgm();
+        SoundHandle* pHandle = pStageBgm != nullptr ? pStageBgm->getHandle() : nullptr;
+
+        return pHandle == nullptr || !pHandle->isSoundAttached();
+    }
+
     void setStageBGMState(s32 state, u32 time) {
         AudBgm* pStageBgm = AudWrap::getStageBgm();
 

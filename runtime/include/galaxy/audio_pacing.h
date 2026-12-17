@@ -9,6 +9,18 @@
 
 namespace galaxy::host {
 
+// The rate the game's sound is made at for a device that runs at `device`: its own, when the mixer takes it (8 to 192 kHz);
+// else a whole division of it (192 kHz for 384, 176.4 for 352.8) or 48 kHz, which the system converts.
+[[nodiscard]] constexpr std::uint32_t stream_rate(std::uint32_t device) noexcept {
+    if (device < 8000u) {
+        return 48000u;
+    }
+    while (device > 192000u) {
+        device /= 2u;
+    }
+    return device;
+}
+
 // No device: the frames a clock owes at `rate` since it started, whole frames with nothing lost to rounding (44.1 kHz
 // at 200 steps a second is 220.5 frames a step). More than kMostBehindNs behind (a debugger, a stopped process) it starts
 // over from that moment rather than catching up in a burst.

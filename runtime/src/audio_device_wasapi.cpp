@@ -76,10 +76,26 @@ void set_mmcss() {
     }
 }
 
-// Default endpoint changes and lost devices set the event.
+// The endpoint the stream is open on, or being opened on (IMMDevice::GetId); empty: none.
+struct OpenEndpoint {
+    std::mutex lock;
+    std::wstring id;
+
+    void set(std::wstring now) {
+        const std::lock_guard<std::mutex> hold(lock);
+        id = std::move(now);
+    }
+    [[nodiscard]] bool is_another(LPCWSTR other) {
+        const std::lock_guard<std::mutex> hold(lock);
+        return !id.empty() && other != nullptr && id != other;
+    }
+};
+
+// Default endpoint changes and a lost device set the event; what another device does (a microphone, a controller's headset
+// jack, a monitor that sleeps) does not.
 class EndpointWatch final : public IMMNotificationClient {
 public:
-    explicit EndpointWatch(HANDLE changed) : changed_(changed) {}
+    EndpointWatch(HANDLE changed, std::shared_ptr<OpenEndpoint> open) : changed_(changed), open_(std::move(open)) {}
 
     ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
     ULONG STDMETHODCALLTYPE Release() override {
@@ -104,8 +120,10 @@ public:
         }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
-        SetEvent(changed_);
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR id, DWORD) override {
+        if (!open_->is_another(id)) {
+            SetEvent(changed_);
+        }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
@@ -115,6 +133,7 @@ public:
 private:
     std::atomic<ULONG> references_{1};
     HANDLE changed_;
+    std::shared_ptr<OpenEndpoint> open_;
 };
 
 // The device's state, shared by the device and its threads: a device thread left in a stuck open keeps it (AU1).
@@ -229,7 +248,8 @@ private:
     static constexpr DWORD kNamedSpeakers = galaxy::audio::kNamedChannelMask;
 
     // The channels of a channel mask, in the order the device takes them: the mask's bit order, each named from its
-    // bit (galaxy::audio::speakers_of_channel_mask, tested in speaker_law_tests.cpp).
+    // bit (galaxy::audio::speakers_of_channel_mask, tested in speaker_law_tests.cpp). Never while the clock thread may pull
+    // the sound (an open under way): a render reads them.
     void set_speakers(DWORD mask) {
         speaker_count_ = static_cast<std::uint32_t>(
             galaxy::audio::speakers_of_channel_mask(mask, std::span<Speaker>(speakers_.data(), speakers_.size())));
@@ -278,7 +298,7 @@ private:
         format.dwChannelMask = mask;
         format.SubFormat = GUID{0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};  // IEEE float
         if (low_latency && initialize_low_latency(device, &format.Format)) {
-            set_speakers(mask);
+            opened_mask_ = mask;
             return true;
         }
         if (!activate(device)) {
@@ -289,7 +309,7 @@ private:
         if (FAILED(client_->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kBufferDuration, 0, &format.Format, nullptr))) {
             return false;
         }
-        set_speakers(mask);
+        opened_mask_ = mask;
         return true;
     }
 
@@ -315,12 +335,17 @@ private:
             SetEvent(out_of_open_);
             std::lock_guard<std::mutex> handover(clock_render_);
         }
+        if (open) {
+            set_speakers(opened_mask_);
+            channels_.store(static_cast<std::uint32_t>(speaker_count_), std::memory_order_relaxed);
+            publish_fill();
+        }
         return open;
     }
 
     bool open_endpoint_now(IMMDeviceEnumerator* endpoints) {
         constexpr DWORD kStereo = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
-        set_speakers(kStereo);
+        opened_mask_ = kStereo;
         ComPtr<IMMDevice> device;
         if (FAILED(endpoints->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !activate(device.Get())) {
             return false;
@@ -333,6 +358,7 @@ private:
             id = name;
             CoTaskMemFree(name);
         }
+        open_->set(id);
         if (id != endpoint_id_) {
             endpoint_id_ = id;
             larger_buffer_ = false;
@@ -344,7 +370,8 @@ private:
             return false;
         }
         // The device's report: the mix format's channel mask (a plain format of two channels or fewer is the front pair).
-        const DWORD rate = mix->nSamplesPerSec;
+        const DWORD device_rate = mix->nSamplesPerSec;
+        const DWORD rate = stream_rate(device_rate);
         const DWORD device_mask = mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE
                                       ? reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(mix)->dwChannelMask & kNamedSpeakers
                                       : kStereo;
@@ -353,11 +380,10 @@ private:
         reported_.store(front ? kinds_of(device_mask) : galaxy::audio::kSpeakersFront, std::memory_order_relaxed);
         // Every speaker when a placed layout asks for them; else the front pair, the rest silent.
         const DWORD mask = all_.load(std::memory_order_relaxed) && front && device_mask != kStereo ? device_mask : kStereo;
-        if (rate < 8000u || rate > 192000u) {
-            return false;
-        }
-        if (!initialize(device.Get(), rate, mask, !larger_buffer_)) {
-            if (mask == kStereo || !activate(device.Get()) || !initialize(device.Get(), rate, kStereo, !larger_buffer_)) {
+        // The low-latency stream takes the device's own rate only; the plain one converts.
+        const bool low_latency = !larger_buffer_ && rate == device_rate;
+        if (!initialize(device.Get(), rate, mask, low_latency)) {
+            if (mask == kStereo || !activate(device.Get()) || !initialize(device.Get(), rate, kStereo, low_latency)) {
                 return false;
             }
         }
@@ -379,10 +405,8 @@ private:
         fill_.open(std::max(period_frames, 1u), buffer_frames_, rate);
         ramp_.set_rate(rate);
         rate_.store(rate, std::memory_order_relaxed);
-        channels_.store(static_cast<std::uint32_t>(speaker_count_), std::memory_order_relaxed);
         buffer_report_.store(buffer_frames_, std::memory_order_relaxed);
         period_report_.store(std::max(period_frames, 1u), std::memory_order_relaxed);
-        publish_fill();
         return true;
     }
 
@@ -401,6 +425,7 @@ private:
         }
         renderer_.Reset();
         client_.Reset();
+        open_->set({});
         set_speakers(SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
     }
 
@@ -588,7 +613,7 @@ private:
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&endpoints));
         ComPtr<EndpointWatch> watch;
         if (endpoints != nullptr) {
-            watch.Attach(new EndpointWatch(changed_));
+            watch.Attach(new EndpointWatch(changed_, open_));
             if (FAILED(endpoints->RegisterEndpointNotificationCallback(watch.Get()))) {
                 watch.Reset();
             }
@@ -644,6 +669,8 @@ private:
     FillPolicy fill_;
     GainRamp ramp_;
     std::wstring endpoint_id_;      // the endpoint last opened (IMMDevice::GetId)
+    std::shared_ptr<OpenEndpoint> open_ = std::make_shared<OpenEndpoint>();
+    DWORD opened_mask_{SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT};  // the stream's channels, named once its open has ended
     bool larger_buffer_ = false;    // that endpoint's fill outgrew a low-latency buffer: kBufferDuration from now on
     std::vector<float> clock_out_;
     std::atomic<std::uint32_t> channels_{2u};

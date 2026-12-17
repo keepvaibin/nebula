@@ -110,8 +110,7 @@ struct NativeGameAudio::State {
     float master{1.0f};
     bool master_started{};
     // 1 while heard, 0 while the window is in the background with focus_loss=mute; ramped across a frame on a change.
-    float audible{1.0f};
-    std::vector<float> speaker_frame;  // the remote speaker's frame on its own, while `audible` ramps
+    std::vector<float> speaker_frame;  // the remote speaker's frame on its own, while the master ramps
     std::vector<float> mods;           // the mods' voices and streams (luma_audio::mix), before the master
     // The frames made and not yet pulled, in the form they were made in, and their placing on the device's speakers
     // (speaker_law.h); the device's thread only.
@@ -133,7 +132,7 @@ struct NativeGameAudio::State {
         // speaker it has (the law, points 2 and 10).
         const std::uint8_t reported = device->reported();
         galaxy::audio::publish_device_speakers(reported);
-        const galaxy::SpeakerChoice choice = galaxy::get_runtime_settings().audio.speakers;
+        const galaxy::SpeakerChoice choice = galaxy::get_sound_settings().audio.speakers;
         device->set_all_speakers(galaxy::audio::resolve_speakers(choice, reported).placed());
         // What waits was made at another rate: it is dropped, and the next frames fade in.
         if (mixer->rate() != rate) {
@@ -174,11 +173,11 @@ void NativeGameAudio::setup(NebulaVoice* voices, std::uint32_t count, const Nebu
         const std::uint8_t reported = s.device->reported();
         galaxy::audio::publish_device_speakers(reported);
         s.device->set_all_speakers(
-            galaxy::audio::resolve_speakers(galaxy::get_runtime_settings().audio.speakers, reported).placed());
+            galaxy::audio::resolve_speakers(galaxy::get_sound_settings().audio.speakers, reported).placed());
     }
     s.mixer = std::make_unique<galaxy::audio::AudioMixer>(rate);
     s.mixer->setup(voices, count, effects);
-    const galaxy::RuntimeAudioSettings audio = galaxy::get_runtime_settings().audio;
+    const galaxy::RuntimeAudioSettings audio = galaxy::get_sound_settings().audio;
     s.mixer->set_category_gains({1.0f, audio.music, audio.voice, audio.sfx, audio.ambience, audio.cutscene});
 }
 
@@ -220,7 +219,7 @@ void NativeGameAudio::frame() {
     const std::span<const float> low_frequency = s.mixer->low_frequency();
     // The player's sound profile (audio_dsp.h), taken between frames: the next frame is mixed in it.
     s.mixer->set_dsp(galaxy::audio::dsp_settings());
-    const galaxy::RuntimeAudioSettings audio = galaxy::get_runtime_settings().audio;
+    const galaxy::RuntimeAudioSettings audio = galaxy::get_sound_settings().audio;
     // A mod's music (audio.music) fades the game's own out and back.
     s.mixer->set_category_gains({1.0f, audio.music * galaxy::luma_audio::game_music_share(), audio.voice, audio.sfx, audio.ambience, audio.cutscene});
     // Muted in the background: the mix goes on at full pace and the master ramps to silence, so nothing clicks. Under
@@ -230,9 +229,6 @@ void NativeGameAudio::frame() {
     const float start = s.master_started ? s.master : target;
     s.master_started = true;
     s.master = target;
-    const float audible = muted ? 0.0f : 1.0f;
-    const float audible_start = s.audible;
-    s.audible = audible;
     const std::size_t frames = samples.size() / 2u;
     if (frames == 0u) {
         return;
@@ -263,16 +259,18 @@ void NativeGameAudio::frame() {
         const float gain = start + (target - start) * static_cast<float>(i + 1u) / static_cast<float>(frames);
         s.low_frequency[i] = low_frequency[i] * gain;
     }
-    // The remote speaker is summed after the master, so the mute fades it on its own; silent, it stops listening and
-    // drops what arrived meanwhile.
+    // The remote speaker has no bus in the mix: the master volume (the mute and the benchmark's cover with it) is applied to it
+    // here, up to 1. Silent, it stops listening and drops what arrived meanwhile.
+    const float speaker_target = std::min(target, 1.0f);
+    const float speaker_start = std::min(start, 1.0f);
     galaxy::input::speaker::Speaker& speaker = galaxy::input::speaker::game_speaker();
-    if (audible_start == audible) {
-        speaker.mix(out, s.mixer->rate(), audible > 0.0f ? audio.wiimote_speaker : 0.0f);
+    if (speaker_start == speaker_target) {
+        speaker.mix(out, s.mixer->rate(), audio.wiimote_speaker * speaker_target);
     } else {
         s.speaker_frame.assign(frames * 2u, 0.0f);
         speaker.mix(s.speaker_frame, s.mixer->rate(), audio.wiimote_speaker);
         for (std::size_t i = 0; i < frames; ++i) {
-            const float gain = audible_start + (audible - audible_start) * static_cast<float>(i + 1u) / static_cast<float>(frames);
+            const float gain = speaker_start + (speaker_target - speaker_start) * static_cast<float>(i + 1u) / static_cast<float>(frames);
             out[i * 2u] += s.speaker_frame[i * 2u] * gain;
             out[i * 2u + 1u] += s.speaker_frame[i * 2u + 1u] * gain;
         }
@@ -284,7 +282,7 @@ void NativeGameAudio::frame() {
         galaxy::audio::fold_to_mono(out, {});
     }
     // MONO SOUND (accessibility): on any speakers or headphones, the remote speaker's and the mods' sound with the rest.
-    if (galaxy::get_runtime_settings().access.mono_audio) {
+    if (galaxy::get_sound_settings().mono_audio) {
         galaxy::audio::fold_to_mono(out, s.apart);
     }
     galaxy::luma_audio::tap_output(out.data(), frames, s.mixer->rate());  // what the player hears, to mods' taps

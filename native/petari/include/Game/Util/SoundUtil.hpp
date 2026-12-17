@@ -96,6 +96,8 @@ namespace MR {
     bool isStopOrFadeoutStageBgmID(SoundID);
     bool isStopOrFadeoutBgmName(const char*);
     bool isPreparedStageBgm();
+    // No stage music plays or is being prepared: none was started, it ended, or its file could not be read.
+    bool isStageBgmGone();
     void setStageBGMState(s32 state, u32 time);
     void setStageBGMStateBit(u32);
     SoundHandle* startSubBGM(const char*, bool lock);

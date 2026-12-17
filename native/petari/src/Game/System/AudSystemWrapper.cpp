@@ -54,7 +54,9 @@ void AudSystemWrapper::movement() {
 }
 
 void AudSystemWrapper::stopAllSound(u32 time) {
-    mAudSystem->stop(time);
+    if (mAudSystem != nullptr) {
+        mAudSystem->stop(time);
+    }
 }
 
 void AudSystemWrapper::setPlayerLuigi(bool isLuigi) {

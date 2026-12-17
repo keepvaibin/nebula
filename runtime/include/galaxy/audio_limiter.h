@@ -70,9 +70,12 @@ public:
                 w[k] = sinc * window;
                 sum += w[k];
             }
+            double most = 0.0;
             for (std::uint32_t k = 0; k < kPhaseTaps; ++k) {
                 phases_[p - 1u][k] = static_cast<float>(w[k] / sum);
+                most += std::abs(w[k] / sum);
             }
+            loudest_phase_ = std::max(loudest_phase_, static_cast<float>(most * 1.0001));  // past any rounding of the sums
         }
         configure(2u, 48000u);
     }
@@ -123,6 +126,7 @@ public:
         box_sum_ = static_cast<double>(lookahead_);
         min_head_ = min_size_ = 0u;
         step_ = 0u;
+        loud_until_ = 0u;
         gain_ = 1.0f;
         interval_last_ = 0.0f;
     }
@@ -145,15 +149,22 @@ public:
             float* frame = samples + i * channels;
             const std::size_t hist_at = step_ % kPhaseTaps;
             const std::size_t delay_at = step_ % kDelayFrames;
+            float loudest = 0.0f;
             for (std::uint32_t c = 0; c < channels; ++c) {
                 const float value = std::isfinite(frame[c]) ? frame[c] : 0.0f;  // nothing non-finite reaches the device
                 history_[c][hist_at] = value;
                 delay_[delay_at * kMostChannels + c] = value;
+                loudest = std::max(loudest, std::fabs(value));
+            }
+            if (loudest * loudest_phase_ > kCeiling) {
+                loud_until_ = step_ + kPhaseTaps;
             }
             // The interval from sample n - 16 to n - 15 (all its taps now in): its sample and the three points in it.
+            // No filter of them can pass the ceiling while none of their samples times the filters' sum does: need is 1 then.
             float interval = 0.0f;
+            const std::uint32_t listened = step_ < loud_until_ ? channels : 0u;
             const std::size_t centre = (step_ + kPhaseTaps - kPhaseTaps / 2u) % kPhaseTaps;  // sample n - 16
-            for (std::uint32_t c = 0; c < channels; ++c) {
+            for (std::uint32_t c = 0; c < listened; ++c) {
                 const std::array<float, kPhaseTaps>& h = history_[c];
                 interval = std::max(interval, std::fabs(h[centre]));
                 for (std::uint32_t p = 0; p + 1u < kOversample; ++p) {
@@ -220,6 +231,8 @@ private:
     static constexpr std::size_t kMinRing = kMostLookahead + kPhaseTaps + 2u;
 
     std::array<std::array<float, kPhaseTaps>, kOversample - 1u> phases_{};
+    float loudest_phase_ = 1.0f;     // the most a filter makes of samples of 1: the largest sum of its magnitudes
+    std::uint64_t loud_until_ = 0u;  // the step from which the last 32 samples cannot make a peak past the ceiling
     std::uint32_t channels_ = 2u;
     std::uint32_t rate_ = 48000u;
     std::uint32_t lookahead_ = 72u;

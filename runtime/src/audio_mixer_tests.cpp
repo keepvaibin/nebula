@@ -1349,6 +1349,12 @@ void test_fir_longest() {
            static_cast<double>(rise_right) - static_cast<double>(rise_left));
 }
 
+// A device of any rate gets sound at one the mixer takes: its own, else a whole division of it.
+static_assert(galaxy::host::stream_rate(44100u) == 44100u && galaxy::host::stream_rate(192000u) == 192000u);
+static_assert(galaxy::host::stream_rate(384000u) == 192000u && galaxy::host::stream_rate(352800u) == 176400u &&
+              galaxy::host::stream_rate(768000u) == 192000u);
+static_assert(galaxy::host::stream_rate(0u) == 48000u);
+
 // No device: the clock gives the rate's frames each second whatever the steps' grain (44.1 kHz in 5 ms steps is 220.5
 // frames a step), and a stall starts it over with no burst (P-286).
 void test_pull_clock() {

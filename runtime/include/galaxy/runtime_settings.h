@@ -288,6 +288,12 @@ struct RuntimeInputModeState {
 }
 
 [[nodiscard]] RuntimeSettings get_runtime_settings();
+// What the sound's thread takes of them each frame: never waits for a lock or the heap.
+struct SoundSettings {
+    RuntimeAudioSettings audio;
+    bool mono_audio = false;
+};
+[[nodiscard]] SoundSettings get_sound_settings() noexcept;
 [[nodiscard]] RuntimeInputModeState get_runtime_input_mode_state();
 // The settings as Apply or the start's file sets them: only the settings transaction and the start's loader can make the
 // token (galaxy/ui/commit_token.h).

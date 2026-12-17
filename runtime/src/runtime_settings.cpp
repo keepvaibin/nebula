@@ -200,20 +200,39 @@ std::string_view trim(std::string_view text) {
     return text.substr(begin, end - begin + 1u);
 }
 
-void apply_setting(RuntimeSettings& settings, std::string_view key, std::string_view value) {
+// Whether this build knows the setting (its value may still be refused).
+bool apply_setting(RuntimeSettings& settings, std::string_view key, std::string_view value) {
     // The setting before Speakers, read and never written: mono stays Mono, surround (matrix-encoded on two channels) is
     // Encoded stereo; stereo, every file's default, carries no choice and is Auto.
     if (key == "audio_sound_output") {
         if (settings::detail::same_text(value, "mono")) settings.audio.speakers = SpeakerChoice::Mono;
         if (settings::detail::same_text(value, "surround")) settings.audio.speakers = SpeakerChoice::Encoded;
         if (settings::detail::same_text(value, "stereo")) settings.audio.speakers = SpeakerChoice::Auto;
-        return;
+        return true;
     }
     for (const Descriptor& setting : kRuntimeSettings) {
         if (key == setting.key) {
             (void)setting.read(&settings, value);
-            return;
+            return true;
         }
+    }
+    return false;
+}
+
+// The lines of the file read last that this build has no setting for: a newer one's, kept and written back, so an older
+// build started once costs the player none of them. Under s_settings_lock.
+std::vector<std::pair<std::string, std::string>> s_unknown_settings;
+constexpr std::size_t kMostUnknownSettings = 256u;
+
+void keep_unknown_setting(std::vector<std::pair<std::string, std::string>>& kept, const std::string& key,
+                          const std::string& value) {
+    const bool plain = std::all_of(key.begin(), key.end(), [](unsigned char c) { return c > 0x20u && c < 0x7fu; });
+    if (!plain) return;
+    const auto same = std::find_if(kept.begin(), kept.end(), [&](const auto& line) { return line.first == key; });
+    if (same != kept.end()) {
+        same->second = value;
+    } else if (kept.size() < kMostUnknownSettings) {
+        kept.emplace_back(key, value);
     }
 }
 
@@ -270,6 +289,7 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
         throw std::runtime_error("cannot open runtime settings file");
     }
 
+    std::vector<std::pair<std::string, std::string>> unknown;
     std::string line;
     bool first_line = true;
     bool unreadable = false;
@@ -310,8 +330,9 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
         if (key_text == "controls_version") {
             controls_version = static_cast<unsigned>(std::strtoul(value_text.c_str(), nullptr, 10));
         } else if (!input::mod_actions::apply_setting(key_text, value_text) &&
-                   !input::apply_controls_setting(controls, key_text, value_text)) {
-            apply_setting(settings, key_text, value_text);
+                   !input::apply_controls_setting(controls, key_text, value_text) &&
+                   !apply_setting(settings, key_text, value_text)) {
+            keep_unknown_setting(unknown, key_text, value_text);
         }
     }
     if (unreadable) {
@@ -321,6 +342,9 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
         controls = input::default_controls_config();
         return;
     }
+    s_settings_lock.lock();
+    s_unknown_settings = std::move(unknown);
+    s_settings_lock.unlock();
 #if defined(__ANDROID__)
     if (controls_version < input::kControlsVersion && settings.input_mode == RuntimeInputMode::KeyboardMouse) {
         settings.input_mode = RuntimeInputMode::Auto;
@@ -338,6 +362,48 @@ std::filesystem::path runtime_settings_folder() noexcept {
         return {};
     }
 }
+
+namespace {
+// The sound's settings as words any thread reads without waiting and without the heap (SoundSettings). One writer at a
+// time (s_settings_lock); `s_sound_turn` is odd while it writes.
+static_assert(std::is_trivially_copyable_v<SoundSettings> && sizeof(SoundSettings) % sizeof(std::uint32_t) == 0u);
+using SoundWords = std::array<std::uint32_t, sizeof(SoundSettings) / sizeof(std::uint32_t)>;
+
+struct PublishedSound {
+    std::atomic<std::uint32_t> turn{0};
+    std::array<std::atomic<std::uint32_t>, std::tuple_size_v<SoundWords>> words{};
+
+    PublishedSound() { write(SoundSettings{}); }
+
+    void write(const SoundSettings& sound) {
+        SoundWords from{};
+        std::memcpy(from.data(), &sound, sizeof(sound));
+        const std::uint32_t now = turn.load(std::memory_order_relaxed);
+        turn.store(now + 1u, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        for (std::size_t i = 0; i < from.size(); ++i) words[i].store(from[i], std::memory_order_relaxed);
+        turn.store(now + 2u, std::memory_order_release);
+    }
+
+    [[nodiscard]] SoundSettings read() const {
+        for (;;) {
+            const std::uint32_t before = turn.load(std::memory_order_acquire);
+            SoundWords to{};
+            for (std::size_t i = 0; i < to.size(); ++i) to[i] = words[i].load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if ((before & 1u) != 0u || turn.load(std::memory_order_relaxed) != before) continue;
+            SoundSettings sound;
+            std::memcpy(static_cast<void*>(&sound), to.data(), sizeof(sound));
+            return sound;
+        }
+    }
+};
+PublishedSound s_sound;
+}  // namespace
+
+SoundSettings get_sound_settings() noexcept { return s_sound.read(); }
+
+static void publish_sound(const RuntimeSettings& settings) { s_sound.write({settings.audio, settings.access.mono_audio}); }
 
 RuntimeSettings get_runtime_settings() {
     s_settings_lock.lock_shared();
@@ -686,6 +752,7 @@ void publish_runtime_settings(const RuntimeSettings& settings) {
         ++s_input_mode_generation;
     }
     s_settings = sanitized;
+    publish_sound(sanitized);
     s_settings_lock.unlock();
     render::g_colour_assist.store(render::colour_assist_word(static_cast<std::uint32_t>(sanitized.access.colour_filter),
                                                              sanitized.access.colour_strength),
@@ -717,6 +784,9 @@ std::string runtime_settings_text(const RuntimeSettings& settings, const input::
     text += "controls_version=" + std::to_string(input::kControlsVersion) + '\n';
     text += input::format_controls_settings(controls);
     text += mod_bindings;
+    s_settings_lock.lock_shared();
+    for (const auto& [key, value] : s_unknown_settings) text.append(key).append("=").append(value).append("\n");
+    s_settings_lock.unlock_shared();
     return text;
 }
 

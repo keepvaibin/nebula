@@ -31,6 +31,18 @@ private:
     Vec2f mPosition;
 };
 
+// The credits' place in their music: its steps played since start(). With no music (its file could not be read) or past its
+// end, one step for each call of step(), so the credits always come to their end.
+class StaffRollMusic {
+public:
+    void start();
+    s32 step();
+
+private:
+    s32 mPlace = 0;
+    s32 mPlayed = -1;  // the music's steps at the last call, -1: it did not play
+};
+
 class StaffRollPicture : public LayoutActor {
 public:
     /// @brief Creates a new `StaffRollPicture`.
@@ -49,9 +61,9 @@ public:
 
 private:
     Ui::TexMap** mReplaceTexture;
-    // The music's steps when the pictures started, and the last of the music's steps their timings are taken to: each
-    // picture starts when the music passes its step (P-206).
-    s32 mMusicAtStart;
+    // The music since the pictures started, and the last step of it their timings are taken to: each picture starts when the
+    // music passes its step (P-206).
+    StaffRollMusic mMusic;
     s32 mMusicTaken;
 };
 
@@ -107,7 +119,7 @@ private:
     Vec2f mTitleLogoPos;
     Vec2f mEndLogoPos;
     s32 mLineStep;
-    s32 mBgmFrame;  // the music's steps played when it was let go (getStageBgmPlayedSteps)
+    StaffRollMusic mMusic;  // since it was let go
 };
 
 namespace MR {
