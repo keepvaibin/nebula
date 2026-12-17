@@ -27,7 +27,7 @@
 //   real-time filter is measured against (tools/rt_verify).
 //   or, for the path-traced reference (--diagnostics rt-paths, RtFrameInput::paths), PrimaryVis and Surface, then the
 //   path tracer once a frame, kRtPathsEach paths a pixel added into running means of V, D, I and R kept over the frames
-//   while the view holds (rt_reference.hlsl; up to kRtPathsMost paths), those means as the images the filters leave
+//   while the view and the world hold (rt_reference.hlsl; up to kRtPathsMost paths), those means as the images the filters leave
 //   (rt_reference_out.hlsl), and the real-time composite over them (ReflectOut, the lit Apply); with water or glass in
 //   the frame, the clear layer with T the path tracer's too (rt_transmit_ref.hlsl), its mirror ray ending in the
 //   radiance cache kept up as in real time.
@@ -359,6 +359,8 @@ static_assert(kRtReferenceSamples % 2u == 0u);
 // in kRtPathsMost / kRtPathsEach frames, then stays.
 inline constexpr std::uint32_t kRtPathsEach = 16u;
 inline constexpr std::uint32_t kRtPathsMost = 4096u;
+// rt-paths-held's count in a frame whose world moved from the frame before: its means are dropped, so it traces the least.
+inline constexpr std::uint32_t kRtPathsMoving = 1u;
 static_assert(kRtPathsMost % kRtPathsEach == 0u);
 
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
@@ -854,6 +856,7 @@ struct RtFrameInput {
     bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool paths = false;                    // the path-traced reference (--diagnostics rt-paths): every signal traced
+    bool paths_held = false;               // with it, kRtPathsEach only while the world is held (--diagnostics rt-paths-held)
     bool guides = false;                   // an outside denoiser asks for its guides (rt_denoiser.h: DLSS Ray Reconstruction)
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
@@ -1225,6 +1228,9 @@ public:
     float frame_cue[2][4]{};
     bool frame_cue_on = false;
     std::uint32_t water_game_frame = 0xFFFFFFFFu;  // the game frame the water last stepped at (RtWaterView::game_step)
+    bool paths_full_told = false;  // the path-traced means were whole at the last frame (rt-paths' log line)
+    float water_stage_seconds = -1.0f;  // the stage's time at the water's last frame (a run of fixed steps: whether it moved)
+    double water_seconds = 0.0;         // the water's time (RtWaterView::time)
     bool frame_on_ground = false;  // the player stands on ground (NEBULA_RT_LANDING_ON_GROUND, rt_glue.cpp rt_drops)
     bool sun_traced = false;                       // the last frame traced a sun (the drops it shadows itself)
     float sun_traced_world[3]{};                   // the last frame's traced sun, toward it in the stage's world
@@ -1463,6 +1469,9 @@ private:
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
     bool paths_before_ = false;     // the frame before ran the path tracer: its means are its history
     float paths_began_[3][4]{};     // the view (world_from_eye) the path tracer's means began at (rt_view_held_since)
+    float paths_seconds_ = -1.0f;   // the stage's time of the last frame (stage_seconds; -1 none yet)
+    bool paths_whole_ = false;      // the frame before's paths were kRtPathsEach a pixel
+    std::uint32_t paths_frame_ = 0u;  // the frames since the means began: the path tracer's seeds (g_more.y)
     // What the reactive pass reads, from the walk of frame reactive_frame_ (none: ~0): the frame's constants and item
     // table, the lamps' moments (t9), the reflections' change (t10), the clear layer's items (t6); g_pass.w its bits.
     rt::PassBinds reactive_binds_{};

@@ -7,6 +7,7 @@
 
 #if defined(NEBULA_RT_HOST)
 
+#include "galaxy/host_extension.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/affine.h"
 #include "galaxy/render/ambient_occlusion_shape.h"
@@ -1176,8 +1177,10 @@ void RenderCore::rt_follow_setting() {
         const decltype(tell_game)& tell;
         ~TellAtEnd() { tell(); }
     } tell_at_end{tell_game};
-    // rt-toggle: off and on again every kRtToggleFrames frames while the setting is on.
+    // rt-toggle: off and on again every kRtToggleFrames frames while the setting is on. rt-from-zero: off until the test
+    // harness's frame 0.
     const bool wanted = get_render_config().ray_tracing_enabled &&
+                        !(::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseFromZero) && ::galaxy::extensions::holds_menus()) &&
                         !(::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) && frame_index_ / ::galaxy::kRtToggleFrames % 2u == 1u);
     rt::set_rt_wanted(wanted);
     if (rt_ != nullptr) {
@@ -1413,9 +1416,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         std::memcpy(in.world_from_eye, world_from_eye.data(), sizeof(in.world_from_eye));
         std::memcpy(in.eye_from_world, view_now.data(), sizeof(in.eye_from_world));
         // The histories hold as many seconds at any frame rate (rt_walk.h rt_history_scale_of): the real time since the
-        // tracer's frame before.
+        // tracer's frame before. A run of fixed steps counts its steps: by the clock, a run's pictures changed with the
+        // machine's load.
+        const bool fixed_steps = (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
         const auto clock_now = std::chrono::steady_clock::now();
-        if (rt_->frame_clock_known) {
+        if (fixed_steps) {
+            rt_->frame_interval = static_cast<float>(1.0 / ::galaxy::kGameStepRate);
+        } else if (rt_->frame_clock_known) {
             rt_->frame_interval = core::rt_frame_interval_mean(rt_->frame_interval, std::chrono::duration<float>(clock_now - rt_->frame_clock).count());
         }
         rt_->frame_clock = clock_now;
@@ -1436,6 +1443,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.reference = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
         in.paths = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePaths);
+        in.paths_held = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePathsHeld);
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
         // The denoiser that draws the traced light, named in the log when it changes (a capture says which drew it).
@@ -1528,9 +1536,16 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                     w.sun = water::normalize(toward);
                 }
             }
-            w.time = std::chrono::duration<double>(clock_now.time_since_epoch()).count();
+            // A run of fixed steps: the game's own frames, standing while the world is held.
+            const bool water_moved = !fixed_steps || in.stage_seconds != rt_->water_stage_seconds;
+            rt_->water_stage_seconds = in.stage_seconds;
+            if (water_moved) {
+                rt_->water_seconds = fixed_steps ? static_cast<double>(list.game_frame) / ::galaxy::kGameStepRate
+                                                 : std::chrono::duration<double>(clock_now.time_since_epoch()).count();
+            }
+            w.time = rt_->water_seconds;
             w.frame_dt = rt_->frame_interval > 0.0f ? rt_->frame_interval : 1.0 / 60.0;
-            w.game_step = list.game_frame != rt_->water_game_frame;
+            w.game_step = list.game_frame != rt_->water_game_frame && water_moved;
             w.game_step_index = list.game_frame;
             rt_->water_game_frame = list.game_frame;
             w.frame = frame_index_;
@@ -2000,6 +2015,15 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<unsigned long long>(frame_index_), traced, fewest, median, counted[59], counted[60], core::kRtPathsMost,
                          turned, moved, eye_out);
         }
+        // Once each time every traced pixel's means are whole: the proof a capture's picture after it needs
+        // (tools/rt_verify/visual_loop.py), with the world's time it is of.
+        const bool paths_full = in.paths && counts && counted[58] != 0u && counted[60] == counted[58];
+        if (paths_full && !rt_->paths_full_told) {
+            std::fprintf(stderr, "[rt] frame %llu: paths whole: %u pixels at %u paths, game frame %u, stage time %.4f\n",
+                         static_cast<unsigned long long>(frame_index_), counted[58], core::kRtPathsMost,
+                         static_cast<unsigned>(list.game_frame), static_cast<double>(in.stage_seconds));
+        }
+        rt_->paths_full_told = paths_full;
         if (frame_index_ >= rt_->next_summary) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;

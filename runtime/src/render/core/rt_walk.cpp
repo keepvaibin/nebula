@@ -1863,7 +1863,25 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         fc.kept[0] = drops_at + remap_at;
         fc.kept[1] = history ? lamps->count_before() : 0u;
     }
-    fc.more[1] = static_cast<std::uint32_t>(in.frame_index);
+    // The path tracer's means go on where the frame before ran it, the eye is within a tenth of a pixel of the view they
+    // began at (rt_view_held_since) and the world stood since the frame before (stage_seconds): else they start again,
+    // from this view of this world. By the view alone, a camera placed before the world was held kept the moving world's
+    // paths in the held picture's means. rt-paths-held: a frame the world moved in traces kRtPathsMoving, which the next
+    // drops.
+    const bool world_held = in.stage_seconds == paths_seconds_;
+    paths_seconds_ = in.stage_seconds;
+    const bool paths_whole = world_held || !in.paths_held;
+    const std::uint32_t paths_each = paths_whole ? kRtPathsEach : kRtPathsMoving;
+    const bool paths_history = history && paths_before_ && world_held && paths_whole_ && rt_view_held_since(paths_began_, in);
+    paths_whole_ = paths_whole;
+    if (!paths_history) {
+        std::memcpy(paths_began_, in.world_from_eye, sizeof(paths_began_));
+    }
+    // The path tracer's seeds count from its means' start, not the run's frames: a picture's paths are then the same
+    // whatever the run drew before it: a reference made again alone is the first one's to a level of 255 on some hundred
+    // pixels of 4K.
+    paths_frame_ = paths_history ? paths_frame_ + 1u : 0u;
+    fc.more[1] = plan.paths ? paths_frame_ : static_cast<std::uint32_t>(in.frame_index);
     const bool sun = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
     fc.more[2] = (sun ? kRtSunTraced : 0u) | (plan.guides ? kRtRawSignals : 0u) | (in.under_water ? kRtUnderWater : 0u) |
                   (in.landing_cue ? kRtLandingCue : 0u) |
@@ -1929,12 +1947,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
     const bool indirect_history = history && indirect_before_;
-    // The path tracer's means go on where the frame before ran it and the eye is within a tenth of a pixel of the view
-    // they began at (rt_view_held_since): else they start again, from this view.
-    const bool paths_history = history && paths_before_ && rt_view_held_since(paths_began_, in);
-    if (!paths_history) {
-        std::memcpy(paths_began_, in.world_from_eye, sizeof(paths_began_));
-    }
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
@@ -2027,13 +2039,13 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // frame; the paths a pixel this frame and the most the means keep.
                 pc.pass[2] = (paths_history ? 0u : 1u) | 4u;
                 pc.pass[3] = shade_at;
-                pc.value[0][0] = static_cast<float>(kRtPathsEach);
+                pc.value[0][0] = static_cast<float>(paths_each);
                 pc.value[0][1] = static_cast<float>(kRtPathsMost);
             } else if (node.shader == RtShader::TransmitReference) {
                 // The same restart, the shading frame, the paths a pixel and the most kept (rt_transmit.hlsl's reference).
                 pc.pass[2] = paths_history ? 0u : 1u;
                 pc.pass[3] = shade_at;
-                pc.value[0][0] = static_cast<float>(kRtPathsEach);
+                pc.value[0][0] = static_cast<float>(paths_each);
                 pc.value[0][1] = static_cast<float>(kRtPathsMost);
             } else if (node.shader == RtShader::NearRays) {
                 // g_pass.y the checkerboard's phase (0 every pixel); z 1: the shading frame is there (t4 at g_pass.w): the
@@ -2048,7 +2060,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
-                pc.pass[2] = history && volume_before_ ? 1u : 0u;
+                pc.pass[2] = history && volume_before_ && (node.shader == RtShader::Volume || paths_history) ? 1u : 0u;
             } else if (node.shader == RtShader::Scatter) {
                 pc.value[0][0] = in.air;
                 pc.value[0][1] = in.air_colour[0];  // the air's colour (rt_scatter.hlsl)
