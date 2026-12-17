@@ -46,6 +46,7 @@ import tempfile
 import time
 
 import numpy as np
+from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parents[1]
@@ -707,6 +708,58 @@ def mask_box(mask: np.ndarray) -> tuple:
     return max(0, ys[0] - pad), min(mask.shape[0], ys[-1] + 1 + pad), max(0, xs[0] - pad), min(mask.shape[1], xs[-1] + 1 + pad)
 
 
+# shimmer_judge measures jitter alone, and a picture with half of the one before in it jitters less. This asks the kept
+# reference how much of the place before is in each moving picture: m_i = r_i + a (r_(i-1) - r_i), block by block at a
+# quarter of the size, on blocks both show alike and the place changes. a is 0 for the place's own picture, 1 for the one before.
+HISTORY_BLOCK, HISTORY_ALIKE, HISTORY_CHANGE, HISTORY_BLOCKS = 24, 0.95, 4.0, 50
+# Half way between the tracer's own filters at the shore (0.19) and the same pictures with a quarter of the one before (0.43).
+HISTORY_LIMIT = 0.31
+
+
+@dataclasses.dataclass
+class History:
+    target: str
+    past: float
+    blocks: int
+    passed: bool
+    mode: str = "history"
+    limit: float = HISTORY_LIMIT
+
+    @property
+    def judged(self) -> bool:
+        return self.blocks >= HISTORY_BLOCKS
+
+    def line(self) -> str:
+        if not self.judged:
+            return f"NOT JUDGED {self.target} history: {self.blocks} blocks the picture and its reference show alike, {HISTORY_BLOCKS} are needed"
+        return (f"{'PASS' if self.passed else 'FAIL'} {self.target} history: {self.past:.2f} of the picture before, limit {self.limit}; "
+                f"{self.blocks} blocks (visual_loop's own check, not shimmer_judge's)")
+
+
+def quarter(a: np.ndarray) -> np.ndarray:
+    h, w = a.shape[0] // 4, a.shape[1] // 4
+    return a[:h * 4, :w * 4].reshape(h, 4, w, 4).mean((1, 3))
+
+
+def history_of(frames: list, places: list, key: str = "") -> History:
+    """`frames` and `places` at a quarter of the size: the moving pictures and the reference at each one's place."""
+    def blocks(a):
+        n = HISTORY_BLOCK
+        h, w = a.shape[0] // n, a.shape[1] // n
+        x = a[:h * n, :w * n].reshape(h, n, w, n).transpose(0, 2, 1, 3).reshape(-1, n * n)
+        return x - x.mean(1, keepdims=True)
+    kept, shares = [blocks(p) for p in places], []
+    for i in range(1, len(frames)):
+        y, now, change = blocks(frames[i]), kept[i], kept[i - 1] - kept[i]
+        both = kept[i - 1] + now
+        alike = (y * both).sum(1) / np.sqrt((y * y).sum(1) * (both * both).sum(1) + 1e-9)
+        ok = (alike > HISTORY_ALIKE) & ((change * change).mean(1) > HISTORY_CHANGE)
+        shares.append((((y - now) * change).sum(1) / ((change * change).sum(1) + 1e-9))[ok])
+    fewest = min(len(a) for a in shares)
+    worst = max((float(np.median(a)) for a in shares if len(a)), default=1.0)
+    return History(key, worst, fewest, fewest >= HISTORY_BLOCKS and worst <= HISTORY_LIMIT)
+
+
 def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, modes, flows: pathlib.Path) -> list:
     """shimmer_judge's verdicts of the modes asked, from the candidate's pictures and the kept poses (pose -> folder, record)."""
     names = {}
@@ -748,6 +801,8 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
             out.append(v)
             if v.surface is not None:
                 out.append(v.surface)
+            at = sj.moving_places()
+            out.append(history_of([quarter(frames[f"m{i}"]) for i in range(sj.FRAMES)], [quarter(places[p]) for p in at], target.key))
     except sj.CannotJudge as error:
         raise Fault(str(error)) from error
     return out
@@ -858,6 +913,10 @@ def cmd_look(args) -> int:
                 raise Fault(f"no reference of {args.paths} paths for {missing} (visual_loop.py reference makes them)")
             verdicts = look_at(target, folder / "pictures", folder / "facts.jsonl", there, modes, args.store / "flows")
             for v in verdicts:
+                if not getattr(v, "judged", True):  # no pass, and no word on the judge's own verdicts beside it
+                    cannot.append(v.line())
+                    print(v.line())
+                    continue
                 results.append(v)
                 print(v.line() if args.paths == WHOLE_PATHS or not v.passed else v.line().replace("PASS", "PROVISIONAL", 1))
             print(f"  judged in {time.time() - began:.2f} s")
@@ -977,6 +1036,17 @@ def self_test() -> int:
             again = sj.judge_moving(frames, places, expected, mask, game_frames=list(range(100, 108)))
         expect(cache.made == 1 and dataclasses.asdict(again) == dataclasses.asdict(plain), "a cut-short kept flow is read")
     expect(sj.block_flow.__name__ == "block_flow" and sj.warp.__module__ == "shimmer_judge", "the judge is not put back as it was")
+    # The history check: a place's own picture reads 0, half of the one before one half; too little to look at is no pass.
+    wide = np.asarray(Image.fromarray(rng.normal(100, 40, (50, 75)).astype(np.float32)).resize((600, 400), Image.BICUBIC))
+    moved = [wide[:, i:i + 560] for i in range(4)]
+    for share, passes in ((0.0, True), (0.25, True), (0.5, False), (1.0, False)):
+        got = history_of([moved[0]] + [(1 - share) * moved[i] + share * moved[i - 1] for i in range(1, 4)], moved)
+        expect(abs(got.past - share) < 0.05 and got.passed == passes, f"{share} of the picture before reads {got.past:.3f}")
+        if not passes:
+            refused.append(f"history: {got.line()}")
+    blank = history_of([np.full((400, 560), 100.0)] * 4, moved)
+    expect(not blank.judged and not blank.passed, "a picture nothing of which is the reference's passes the history check")
+    refused.append(f"history: {blank.line()}")
     # The store: a changed picture, a changed record and another identity are no reference.
     with tempfile.TemporaryDirectory() as folder:
         store, pose = pathlib.Path(folder), 12
