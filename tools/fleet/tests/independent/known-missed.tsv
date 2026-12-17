@@ -86,3 +86,23 @@ build.shader.step-inputs	agent-5	defect	shader_cache.py decides the shaders' byt
 build.shader.include-macro-inc	agent-5	gap	an include the key cannot follow adds the .hlsl, .hlsli and .h files only (no shader has one today)
 build.shader.include-macro-elsewhere	agent-5	gap	and only those of three folders (no shader has one today)
 build.shader.include-after-comment	agent-5	gap	an #include line that begins with a comment is not seen (no shader has one today)
+verdict.unit-failure	agent-1	defect	a case of runner ctest: its report is hashed and never read, so a failed test is green
+verdict.unit-none	agent-1	defect	the same: a report with no test is green
+verdict.unit-not-run	agent-1	defect	the same: a disabled test is green
+verdict.tracer-not-started	agent-1	defect	the log says the tracer did not start, the claim "ultra" stands
+verdict.log-silent-on-preset	agent-1	defect	a fact the log does not state is taken from the result's own claim
+verdict.picture-old	agent-1	defect	a picture the case judges and does not list as an artifact is neither hashed nor dated
+verdict.harness-result-old	agent-1	defect	the same for the harness's own result.json and run.log
+verdict.device-lost-other-runner	agent-1	defect	only a luma_test or mod_tests case has its log read for a lost card
+verdict.no-evidence	agent-1	gap	a game case may ask for no artifact and no fact: the runner's word alone is green
+verdict.no-build-named	agent-1	gap	a game case may name no program
+verdict.harness-other-exe	agent-1	gap	the hashes in the harness's record are not compared with the candidate's
+verdict.local-only	agent-1	gap	no field carries nebula-build/1's local_only into the result, so nothing refuses it
+verdict.software-adapter-unasked	agent-1	gap	an adapter the case does not name is not asked about, not even software=1
+verdict.log-of-other-renderer	agent-1	gap	the renderer is the result's claim; the log's own is not read
+verdict.log-cut	agent-1	gap	a log with no loss report and no end line is whole evidence
+verdict.picture-clipped-small	agent-1	gap	up to 7 black rows at an edge are not seen
+verdict.require-asks-nothing	agent-1	gap	an empty cell in the release's list matches any case
+verdict.spans-impossible	agent-1	gap	the order of the times is not looked at
+verdict.harness.device-lost-on-purpose	agent-1	defect	false failure: the tests that take the card away themselves
+verdict.harness.crash-on-purpose	agent-1	defect	false failure: the tests that must end in a crash, or before a frame
