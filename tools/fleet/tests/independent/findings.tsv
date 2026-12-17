@@ -11,10 +11,10 @@ A4-45	accepted		two modules called `verdict`: written down as a limit
 A4-46	mended	w8-1 3e92fd425	the traced table covers them: route.py without it misses 10 of 274 pairs (11 before)
 A4-47	open		the test still judges 300 microseconds; route.py plays a failed test again alone and calls it unstable
 A4-52	mended	w8-3 586133793b	the stamp holds the compilers' bytes, the options and the cache's settings (read in the code, not planted)
-A4-58	open		36 pairs, all the test.json of an earlier test of the same chain; world/2494-native-metal is not in the map
+A4-58	mended	w8-2 92ee15f37	impact_audit.py: 0 of 3,987 pairs missed (36 before), no test without a line
 A4-59	mended	w8-1 9bd79610f	shadow.py --from traced|all; the default is still `known`, and no new series is known to me
 A4-60	mended	w8-1 4c12bcf8c	quarantine_test.py: 19 tests pass
-A4-65	open		w8-2 ca585332c has --warm, and result.json does not say it; verdict.py of w8-1 9bd79610f is ready to refuse it
+A4-65	mended	w8-2 92ee15f37 with w8-1 49a6194e5	result.json says warm, and verdict.py refuses it (verdict.started-warm)
 A4-70	open		needs trials, not a program
 A4-72	mended	w8-1 3e92fd425	`plan` names the tests that changed since the trace
 A4-73	mended	merge with w8-1 3e92fd425	select.unit-test-tools is right in the merged tree

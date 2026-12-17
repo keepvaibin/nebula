@@ -193,6 +193,9 @@ def harness_word(ident, **values):
 
 verdict("whole", "the complete and sound candidate", lambda c: None, kind="good")
 
+verdict("started-warm", "the runner's result says that the start had an earlier run's pipeline library (`warm`)", harness_word(PC, warm=True))
+verdict("started-cold", "the runner's result says that the start was cold", harness_word(PC, warm=False), kind="good")
+
 # What is missing.
 verdict("no-result", "one case has no result", lambda c: c.after.append(lambda c: (c.folder(TABLET) / "nebula-result.json").unlink()))
 verdict("suite-item-removed", "the tablet's case was taken out of the cases", drop_case(TABLET))
