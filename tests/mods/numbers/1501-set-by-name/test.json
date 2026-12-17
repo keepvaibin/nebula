@@ -147,7 +147,7 @@
       "log": "\\[mod nm-numbers\\] set_number\\ Game/MapObj/SnowFloor\\.cpp\\#sTextureSize\\.0:\\ the\\ value\\ is\\ out\\ of\\ u16's\\ range"
     },
     {
-      "log": "\\[mod nm-numbers\\] set_number\\ CameraContext::getRenderFovy\\ f32\\(\\)\\ const\\.3:\\ the\\ value\\ is\\ out\\ of\\ f32's\\ range"
+      "log": "\\[mod nm-numbers\\] set_number\\ CameraMedianTower::calcFovyPos\\ void\\(Vec3f\\ \\*,\\ const\\ Vec3f\\ &,\\ const\\ Vec3f\\ &,\\ const\\ Vec3f\\ &\\)\\.2:\\ the\\ value\\ is\\ out\\ of\\ f32's\\ range"
     },
     {
       "log": "\\[mod nm-numbers\\] number\\ MR::noSuchFunction\\.1:\\ the\\ game's\\ code\\ has\\ no\\ such\\ number"

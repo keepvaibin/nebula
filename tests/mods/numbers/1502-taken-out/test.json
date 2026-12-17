@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "1502-taken-out",
-  "about": "nm-numbers taken out while the game runs: every number it set is the game's again (the function returns 2, the float is 1e-4 again), said in the log",
+  "about": "nm-numbers taken out while the game runs: every number it set is the game's again (the function returns 2, the float is -200 again), said in the log",
   "proves": [
     "kernel.numbers.taken_out"
   ],

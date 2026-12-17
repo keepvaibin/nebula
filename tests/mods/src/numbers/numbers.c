@@ -3,7 +3,7 @@
    nm-numbers (-DCASE=1): at start, by name: MR::getMaxElementIndex's number 1 (the `return 2;` of a z the largest):
                           its kind and value, the game's function returning 2, then set_number 7 and the same call
                           returning 7; the same number by a null signature (one function of that name); a float
-                          (CameraContext::getRenderFovy's number 3, 1e-4f) read and set through its address; a file's constant
+                          (CameraMedianTower::calcFovyPos's number 2, -200.0f) read and set through its address; a file's constant
                           (SnowFloor.cpp's sTextureSize, 128) by its name and place 0; and each refusal of set_number
                           and number, by its number (facts r_*).
    nm-watch   (-DCASE=2): with nm-numbers, for its take-out: MR::getRandom(0, 1501) calls MR::getMaxElementIndex again
@@ -44,6 +44,10 @@ static int32_t float_is(const void* at, float want) {
     return f == want;
 }
 
+// A float in the game's code (the camera of a tower's middle). It was CameraContext::getRenderFovy's 1e-4f until 12-15
+// (efa207b6ee moved that function's arithmetic into DisplayShape.hpp).
+static const char k_float[] = "CameraMedianTower::calcFovyPos";
+static const char k_float_sig[] = "void(Vec3f *, const Vec3f &, const Vec3f &, const Vec3f &)";
 #endif
 
 #if CASE == 1
@@ -68,10 +72,10 @@ LT_START({
     lt_fact("null_signature_same", core->number(mod, k_max, 0, 1, &kind2) == (void*)max_at && kind2 == 8);
 
     uint32_t fkind = 0;
-    void* const fovy = core->number(mod, "CameraContext::getRenderFovy", "f32() const", 3, &fkind);
+    void* const fovy = core->number(mod, k_float, k_float_sig, 2, &fkind);
     lt_fact("float_kind", fkind);
-    lt_fact("float_game", fovy != 0 && float_is(fovy, 1e-4f));
-    lt_fact("float_set", core->set_number(mod, "CameraContext::getRenderFovy", "f32() const", 3, 2.5));
+    lt_fact("float_game", fovy != 0 && float_is(fovy, -200.0f));
+    lt_fact("float_set", core->set_number(mod, k_float, k_float_sig, 2, 2.5));
     lt_fact("float_after", fovy != 0 && float_is(fovy, 2.5f));
 
     uint32_t ckind = 0;
@@ -87,7 +91,7 @@ LT_START({
     lt_fact("r_fraction", core->set_number(mod, k_max, k_max_sig, 1, 2.5));
     lt_fact("r_negative_unsigned", core->set_number(mod, k_max, k_max_sig, 1, -3.0));
     lt_fact("r_u16_range", core->set_number(mod, "Game/MapObj/SnowFloor.cpp#sTextureSize", 0, 0, 70000.0));
-    lt_fact("r_float_range", core->set_number(mod, "CameraContext::getRenderFovy", "f32() const", 3, 1e300));
+    lt_fact("r_float_range", core->set_number(mod, k_float, k_float_sig, 2, 1e300));
     lt_fact("r_value_kept", max_at != 0 ? (long long)*max_at : -1);
     uint32_t nkind = 5;
     lt_fact("r_number_no_such", core->number(mod, "MR::noSuchFunction", 0, 1, &nkind) == 0 && nkind == 0);
@@ -101,8 +105,8 @@ static int32_t trigger(LumaCall* call, void* user) {
         return 0;
     }
     lt_fact("after_call", max_index_of_z());
-    const void* const fovy = lt_core->number(lt_mod, "CameraContext::getRenderFovy", "f32() const", 3, 0);
-    lt_fact("after_float_game", fovy != 0 && float_is(fovy, 1e-4f));
+    const void* const fovy = lt_core->number(lt_mod, k_float, k_float_sig, 2, 0);
+    lt_fact("after_float_game", fovy != 0 && float_is(fovy, -200.0f));
     return 0;
 }
 
