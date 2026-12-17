@@ -40,9 +40,16 @@ import time
 import traceback
 
 SCHEMA = "nebula-build/1"
+
+
+def placed(folder):
+    """A folder of NebulaWork: on D:, or on C: on a machine that has it there (Icarus)."""
+    return next((d + folder for d in ("D:", "C:") if os.path.isdir(d + folder)), "D:" + folder)
+
+
 LLVM = "C:/Program Files/LLVM/bin"
-FFX = "D:/NebulaWork/deps/ffx-fg/FidelityFX-SDK-1.1.4"
-DXC = "D:/NebulaWork/build/luma-bins/lh7/dxc"
+FFX = placed("/NebulaWork/deps/ffx-fg/FidelityFX-SDK-1.1.4")
+DXC = placed("/NebulaWork/build/luma-bins/lh7/dxc")
 VSWHERE = "Microsoft Visual Studio/Installer/vswhere.exe"
 EXES = {"d3d12": "Nebula", "vulkan": "NebulaVk", "d3d11": "NebulaD11"}
 GAME_TARGETS = ("smg_game", "smg_game_plain")
