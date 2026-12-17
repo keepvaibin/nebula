@@ -44,6 +44,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -209,11 +210,32 @@ def bring_copy(args, lumalink, work, ll_tree):
     ready = mod_prepare.Prepared(work, copies(ll_tree), lumalink, TREE / "native" / "include", names_folder(args),
                                  lambda mod: platforms_of_source(ready, mod, target), how=(pathlib.Path(__file__).resolve(),),
                                  check_all=getattr(args, "check_all", False))
+    bring_tree(ready)
+    return ready
+
+
+def bring_tree(ready):
     ready.bring(own=(COPIED,))
     write_example_suites(ready.tree)
     for listed in ready.tree.rglob("suite.json"):
         shutil.copy2(listed, listed.with_name(COPIED))
-    return ready
+
+
+def make_sure(ready, only):
+    """Every file the tests of `only` depend on read, whatever its size and time say; the copy brought again when one was not what it seemed."""
+    def names():
+        found = set()
+        for prefix, copy, _ in origins_of(ready.tree, ready.tree, ready.tree):
+            for listed in copy.glob("*/" + COPIED):
+                label = prefix + listed.parent.name
+                if label in only or any(o.startswith(label + "/") for o in only):
+                    inputs = SuiteInputs(ready, listed.parent)
+                    for name in inputs.listed:
+                        if label in only or "%s/%s" % (label, name) in only:
+                            found |= inputs.in_copy(name)
+        return found
+    while ready.sure(names()):
+        bring_tree(ready)
 
 
 def platforms_of_source(ready, mod, target):
@@ -231,8 +253,12 @@ def prepare(args, lumalink, work, ll_tree):
         shutil.rmtree(logs)
     logs.mkdir(parents=True)
     sdk, names = TREE / "native" / "include", names_folder(args)
-    mods = mod_folders(tree)
+    mods = sorted(tree / m for m in ready.sources.mods)
+    if getattr(args, "changed", None):
+        choose_changed(args, ready, ll_tree)
     if args.only:
+        make_sure(ready, set(args.only))
+        mods = sorted(tree / m for m in ready.sources.mods)
         wanted = selected_mods(tree, args.only, mods)
         mods = [m for m in mods if m in wanted]
     failed = {}
@@ -292,7 +318,14 @@ def unknown_names(only, origins):
 def selected_mods(tree, only, mods):
     """The mods the selected tests start (with the tests they continue from) and every mod beside them they need,
     directly or through others: what a run of some tests builds."""
-    beside = {(m.parent, manifest_id(m)): m for m in mods}
+    near, beside = {}, {}
+    for m in mods:
+        near.setdefault(m.parent, []).append(m)
+
+    def found(parent, wanted_id):
+        if parent not in beside:
+            beside[parent] = {manifest_id(m): m for m in near.get(parent, ())}
+        return beside[parent].get(wanted_id)
     todo = []
     examples = [(prefix, copy) for prefix, copy, _ in example_origins(tree, tree)]
     for prefix, copy in [("", tree / "tests" / "mods"), ("lumalink/", tree / "lumalink" / "tests" / "game")] + examples:
@@ -300,6 +333,8 @@ def selected_mods(tree, only, mods):
             label = prefix + suite_json.parent.name
             listed = json.loads((suite_json.parent / COPIED).read_text(encoding="utf-8"))["tests"]
             names = [n for n in listed if label in only or "%s/%s" % (label, n) in only]
+            if not names:
+                continue
             tests = {n: json.loads((suite_json.parent / n / "test.json").read_text(encoding="utf-8")) for n in listed
                      if (suite_json.parent / n / "test.json").is_file()}
             seen = set()
@@ -319,7 +354,7 @@ def selected_mods(tree, only, mods):
         if mod in wanted or not (mod / "luma.json").is_file():
             continue
         wanted.add(mod)
-        todo += [beside[(mod.parent, n)] for n in needed_ids(mod) if (mod.parent, n) in beside]
+        todo += [m for m in (found(mod.parent, n) for n in needed_ids(mod)) if m is not None]
     return wanted
 
 
@@ -876,12 +911,49 @@ def check_nebula_inputs(cache, paths=NEBULA_INPUTS):
     return None
 
 
-def pinned_lumalink(cache):
+LUMALINK_STAMP = "mod-tests-stamp.json"
+
+
+def lumalink_state(cache, pin):
+    """What LumaLink's build depends on, told by each file's size and time: its checkout, this tree's files it builds from, the program made,
+    and the Rust that made it. None when a file was written within the last seconds (it could be written again unseen)."""
+    home = pathlib.Path.home()
+    cargo, rustup = pathlib.Path(os.environ.get("CARGO_HOME") or home / ".cargo"), pathlib.Path(os.environ.get("RUSTUP_HOME") or home / ".rustup")
+    files = [shutil.which("cargo") or "no cargo", cargo / "config", cargo / "config.toml", rustup / "settings.toml",
+             cache / "target" / "release" / ("lumalink.exe" if os.name == "nt" else "lumalink"), pathlib.Path(__file__).resolve(),
+             *sorted(rustup.glob("toolchains/*/lib/rustlib/multirust-channel-manifest.toml"))]
+    for entry in sorted(os.scandir(cache), key=lambda e: e.name) if cache.is_dir() else []:
+        if entry.name not in (".git", "target", LUMALINK_STAMP):
+            files += [p for rel, p in sorted(mod_prepare.listing(entry.path).items()) if "target" not in rel.split("/")]
+    for rel in NEBULA_INPUTS:
+        files += [p for name, p in sorted(mod_prepare.listing(TREE / rel).items()) if "target" not in name.split("/")] if (TREE / rel).exists() else [rel]
+    parts, newest = [pin, os.environ.get("PATH", "")], 0
+    parts += ["%s=%s" % (k, v) for k, v in sorted(cargo_environment().items()) if k.upper().startswith(("CARGO", "RUST", "CC", "CXX", "CFLAGS", "CL", "LIB"))]
+    for path in files:
+        try:
+            seen = os.stat(path)
+        except OSError:
+            parts.append("%s: none" % path)
+            continue
+        newest = max(newest, seen.st_mtime_ns)
+        parts.append("%s %d %d" % (path, seen.st_size, seen.st_mtime_ns))
+    return mod_prepare.digest_of(*parts) if time.time_ns() - newest > mod_prepare.RACY_NS else None
+
+
+def pinned_lumalink(cache, trust=False):
     """The lumalink program built from the pinned LumaLink commit in `cache` (fetched there when it is not), and the
-    checkout: (program, checkout). The checkout is reset to the pin each time; its target/ stays for the next build."""
+    checkout: (program, checkout). The checkout is reset to the pin each time; its target/ stays for the next build. With `trust`, a
+    checkout whose files, sources and tools have the sizes and times of the last good build is taken as it is (1 s of git and cargo)."""
     pin = LUMALINK_PIN.read_text(encoding="utf-8").strip()
     if len(pin) != 40 or any(c not in "0123456789abcdef" for c in pin):
         raise SystemExit("%s holds no full commit: %r" % (LUMALINK_PIN, pin))
+    exe = cache / "target" / "release" / ("lumalink.exe" if os.name == "nt" else "lumalink")
+    stamp = cache / "target" / LUMALINK_STAMP
+    if trust and exe.is_file():
+        state = lumalink_state(cache, pin)
+        if state is not None and mod_prepare.read_json(stamp, dict).get("state") == state:
+            return exe, cache
+    stamp.unlink(missing_ok=True)       # before the first change: a build that does not end leaves none
     repo = os.environ.get("LUMALINK_REPO", "https://github.com/keepvaibin/lumalink.git")
 
     def git(*a, check=True):
@@ -909,7 +981,6 @@ def pinned_lumalink(cache):
     git("clean", "-q", "-d", "-f", "-x", "-e", "target/", "-e", "nebula/")
     written = sync_by_content(TREE, link)
     print("mod_tests: nebula/ of the pinned LumaLink: %d files written or removed" % written, flush=True)
-    exe = cache / "target" / "release" / ("lumalink.exe" if os.name == "nt" else "lumalink")
     # The whole workspace with its tests, as the gate's lumalink check (cargo test --workspace) builds it: one feature
     # set, so neither build undoes the other's (-p lumalink alone resolved other features, and each of the two
     # rebuilt nebula-import, lumalink-core and lumalink at every gate; N-1070).
@@ -926,6 +997,9 @@ def pinned_lumalink(cache):
     if outside is not None:
         raise SystemExit("the pinned LumaLink's build read %s, a tree path its nebula/ copy does not hold: add it to "
                          "mod_tests.NEBULA_INPUTS" % outside)
+    state = lumalink_state(cache, pin)
+    if state is not None:
+        mod_prepare.write_whole(stamp, json.dumps({"state": state}))
     return exe, cache
 
 
@@ -953,6 +1027,10 @@ def main():
     parser.add_argument("--play-again", action="store_true",
                         help="a test that fails is played again at once; one that fails twice is told to the gate (LUMA_TEST_PLACES)")
     parser.add_argument("--build-only", action="store_true", help="copy and build the test mods, run nothing")
+    parser.add_argument("--changed", action="append", default=[], metavar="PATH",
+                        help="a changed file of the repository (repeat): play every test that depends on one, and the quick set too when one is the mod "
+                             "engine's or the runner's (ENGINE). A file that concerns no mod is passed over. An error when a file of tests/mods "
+                             "reaches no test, or when nothing is left to play. With --list: say the choice and play nothing")
     parser.add_argument("--list", action="store_true",
                         help="say the tests this run would play, one JSON line each (its place in its chain, what it is played for, its mods and "
                              "the files it depends on); builds and runs nothing")
@@ -970,8 +1048,10 @@ def main():
     args = parser.parse_args()
     if args.build_for and not args.build_only:
         raise SystemExit("mod_tests: --build-for goes with --build-only: this computer cannot play %s" % args.build_for)
+    if args.changed and (args.only or args.set):
+        raise SystemExit("mod_tests: --changed chooses the tests itself: give no --only and no --set beside it")
     args.target = args.build_for or HOST_PLATFORM
-    # A run of everything, or of the quick set, proves a whole tree: nothing is taken on a file's size and time.
+    # A run of everything, of the quick set or for a change proves a whole tree: nothing is taken on a file's size and time.
     args.check_all = args.check_all or not args.only
     args.by_name = set(args.only)
     if args.results and pathlib.Path(args.results).exists():
@@ -982,7 +1062,7 @@ def main():
         args.target, args.parallel = device_platform(args.bin), 1
     lumalink = os.environ.get("LUMALINK")
     if not lumalink:
-        lumalink, ll_checkout = pinned_lumalink(pathlib.Path(args.lumalink_cache).resolve())
+        lumalink, ll_checkout = pinned_lumalink(pathlib.Path(args.lumalink_cache).resolve(), trust=not args.check_all)
         os.environ["LUMALINK_TREE"] = str(ll_checkout)
     if not pathlib.Path(lumalink).is_file():
         raise SystemExit("LUMALINK names no file: %s" % lumalink)
@@ -1024,6 +1104,121 @@ def named_in(value):
     return [value] if isinstance(value, str) else []
 
 
+class SuiteInputs:
+    """The files each test of one suite of the copy depends on."""
+
+    def __init__(self, ready, suite):
+        self.ready, self.suite, self.known = ready, suite, {}
+        self.listed = {n: json.loads((suite / n / "test.json").read_text(encoding="utf-8"))
+                       for n in json.loads((suite / COPIED).read_text(encoding="utf-8"))["tests"]}
+
+    def mods(self, name):
+        """The mods the test starts that are built here, by their place in the copy."""
+        found = [m.relative_to(self.ready.tree).as_posix() for m in test_mods(self.suite / name, self.listed[name]) if m.is_relative_to(self.ready.tree)]
+        return [m for m in found if m in self.ready.sources.of_mod]
+
+    def of(self, name):
+        """The test's files by their path in this checkout (sources_path)."""
+        return {self.ready.sources_path(p) for p in self.in_copy(name)} - {""}
+
+    def in_copy(self, name, path=()):
+        """The same by their place in the copy."""
+        if name in self.known:
+            return self.known[name]
+        ready, tree = self.ready, self.ready.tree
+        here = self.suite.relative_to(tree).as_posix()
+        # Its own folder, the list it is in, and every file or folder of the copy its test.json names: a mod with nothing to build
+        # (textures, layouts, sounds) is no less an input than one with code.
+        inputs = {here + "/suite.json"} & set(ready.sources.files)
+        folder, test = self.suite / name, self.listed[name]
+        for place in {folder} | {folder / text for text in named_in(test) if "\n" not in text and len(text) < 260}:
+            at = os.path.normpath(place).replace("\\", "/")
+            if not at.startswith(tree.as_posix() + "/tests/mods/") and "/tests/" not in place.as_posix():
+                continue
+            at = at[len(tree.as_posix()) + 1:]
+            if at in ready.sources.files:
+                inputs.add(at)
+            elif at in ready.sources.folders and at.count("/") > here.count("/"):
+                inputs |= {p for p in ready.sources.files if p.startswith(at + "/")}
+        for mod in self.mods(name):
+            inputs |= ready.inputs_of(mod)
+        # It starts from what the test before it left, so that test's files are its own too.
+        before = follows(self.listed, name)
+        if before in self.listed and before not in path:
+            inputs |= self.in_copy(before, (*path, name))
+        self.known[name] = inputs
+        return inputs
+
+
+# What every mod stands on: the mod engine, the SDK, the runner and what it prepares the mods with. A change of one of these plays the
+# quick set, one or more tests of every suite (--changed). Repository paths; * stays in a name, ** is any folders.
+# harness_mod_changed_test.py refuses a file that includes a mod header and is neither here nor in its own list of mere users.
+ENGINE = (
+    "native/include/**", "native/host/luma_guard*", "native/petari/src/Game/System/Luma*", "native/petari/include/Game/**Luma*",
+    "native/petari/include/Game/System/generated/lumacore*",
+    "runtime/include/galaxy/luma*", "runtime/include/galaxy/mod*", "runtime/include/galaxy/**/mod_*",
+    "runtime/src/luma*", "runtime/src/mod*", "runtime/src/**/mod_*", "runtime/src/game_module.cpp", "runtime/include/galaxy/host_extension.h",
+    "platform/**/luma_system*", "platform/**/mod_import*", "crates/luma-validate/**",
+    "tools/lumacore/mod_tests.py", "tools/lumacore/mod_prepare.py", "tools/lumacore/luma_test.py", "tools/lumacore/luma_test_android.py",
+    "tools/lumacore/gen_types.py", "tools/lumacore/instrument.py", "tools/lumacore/needs.json", "tools/lumacore/guarantees.json",
+    "tools/lumacore/lumalink.commit", "tools/test_driver/extension/**", "tools/test_driver/luma_test/**", "tests/mods/quick.json",
+)
+
+
+def is_engine(path, patterns=ENGINE):
+    return any(re.fullmatch("".join(".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part) for part in re.split(r"(\*\*|\*)", pattern)), path)
+               for pattern in patterns)
+
+
+def by_changes(changed, tests, exists, suites):
+    """What --changed plays: (the tests by their inputs, whether the quick set too, the tests' own files that reach no test).
+    `tests`: {test: its files}; `exists(path)`: whether the checkout still has it; `suites`: {suite: its tests} of tests/mods."""
+    reached, quick, lost = set(), False, []
+    for path in changed:
+        hit = {name for name, files in tests.items() if path in files}
+        quick = quick or is_engine(path)
+        if not hit and path.startswith("tests/mods/") and not is_engine(path):
+            parts = path.split("/")
+            # A file that is gone, and one of a suite itself (its list of pending tests), belong to the tests the suite still has.
+            if not exists(path) or len(parts) == 4 and parts[2] in suites:
+                hit = {"%s/%s" % (parts[2], n) for n in suites.get(parts[2], ())}
+                quick = quick or not hit
+            else:
+                lost.append(path)
+        reached |= hit
+    return reached, quick, lost
+
+
+def choose_changed(args, ready, ll_tree):
+    """Sets args.only to what the changed files ask for. SystemExit when a test's own file reaches no test, or when nothing is left to play."""
+    changed = sorted({os.path.relpath(p, TREE) if os.path.isabs(p) else os.path.normpath(p) for p in args.changed})
+    changed = [p.replace("\\", "/") for p in changed]
+    tests, suites, here = {}, {}, set()
+    for prefix, copy, _ in origins_of(ready.tree, ready.tree, ll_tree):
+        for listed in sorted(copy.glob("*/" + COPIED)):
+            label, inputs = prefix + listed.parent.name, SuiteInputs(ready, listed.parent)
+            suites[label] = list(inputs.listed)
+            for name, test in inputs.listed.items():
+                tests["%s/%s" % (label, name)] = inputs.of(name)
+                if args.renderer in (test.get("renderers") or [args.renderer]):
+                    here.add("%s/%s" % (label, name))
+    reached, quick, lost = by_changes(changed, tests, lambda p: (TREE / p).exists(), suites)
+    if lost:
+        raise SystemExit("mod_tests: changed: no test uses %s" % ", ".join(lost))
+    if not reached and not quick:
+        raise SystemExit("mod_tests: changed: nothing to play: none of the %d files concerns a mod" % len(changed))
+    # A test that this renderer does not play proves nothing here: the quick set then stands for it.
+    played = reached & here
+    chosen = set(played)
+    if quick or not played:
+        listed, problems = quick_set([("", TESTS)] + ([("lumalink/", ll_tree / "tests" / "game")] if ll_tree is not None else []))
+        if problems:
+            raise SystemExit("mod_tests: the quick set does not match the suites: %s" % "; ".join(problems))
+        chosen |= {e for e in listed if ll_tree is not None or not e.startswith("lumalink/")}
+    args.only = sorted(chosen)
+    print("mod_tests: changed: %d tests (%d by input, %d quick)" % (len(chosen), len(played), len(chosen - played)), flush=True)
+
+
 def list_tests(args, ready, origins):
     """--list: one JSON line for each test the run would play, in the order of its chain, or would leave out though it was asked for."""
     tree = ready.tree
@@ -1035,36 +1230,13 @@ def list_tests(args, ready, origins):
             if unit["tag"]:
                 continue
             label = prefix + unit["suite"].name
-            listed = {n: json.loads((unit["suite"] / n / "test.json").read_text(encoding="utf-8"))
-                      for n in json.loads((unit["suite"] / COPIED).read_text(encoding="utf-8"))["tests"]}
-            of_test = {}
+            inputs = SuiteInputs(ready, unit["suite"])
             for place, name in enumerate(unit["tests"]):
-                folder, test = unit["suite"] / name, listed[name]
-                before = follows(listed, name)
+                test, before = inputs.listed[name], follows(inputs.listed, name)
                 chosen = not args.only or label in args.only or "%s/%s" % (label, name) in args.only
-                # Its own folder, the list it is in, and every file or folder of the copy its test.json names: a mod with nothing to build
-                # (textures, layouts, sounds) is no less an input than one with code.
-                inputs = {unit["suite"].relative_to(tree).as_posix() + "/suite.json"} & set(ready.sources.files)
-                places = {folder} | {folder / text for text in named_in(test) if "\n" not in text and len(text) < 260}
-                for place_of in {os.path.normpath(p).replace("\\", "/")[len(tree.as_posix()) + 1:] for p in places
-                                 if os.path.normpath(p).replace("\\", "/").startswith(tree.as_posix() + "/tests/mods/") or "/tests/" in p.as_posix()}:
-                    if place_of in ready.sources.files:
-                        inputs.add(place_of)
-                    elif place_of in ready.sources.folders and place_of.count("/") > unit["suite"].relative_to(tree).as_posix().count("/"):
-                        inputs |= {p for p in ready.sources.files if p.startswith(place_of + "/")}
-                inputs = {ready.sources_path(p) for p in inputs}
-                mods = []
-                for mod in test_mods(folder, test):
-                    at = mod.relative_to(tree).as_posix() if mod.is_relative_to(tree) else None
-                    if at in ready.sources.of_mod:
-                        mods.append(at)
-                        inputs |= {ready.sources_path(p) for p in ready.inputs_of(at)}
-                # It starts from what the test before it left, so that test's files are its own too.
-                inputs |= of_test.get(before, set())
-                of_test[name] = inputs
                 print(json.dumps({"id": "%s/%s" % (label, name), "why": "asked" if chosen else "prerequisite", "chain": place,
                                   "needs": ["%s/%s" % (label, before)] if before else [], "renderers": test.get("renderers", []),
-                                  "proves": test.get("proves", []), "mods": mods, "inputs": sorted(i for i in inputs if i)}))
+                                  "proves": test.get("proves", []), "mods": inputs.mods(name), "inputs": sorted(inputs.of(name))}))
     ready.finish()
     return 0
 
@@ -1090,7 +1262,10 @@ def run_all(args, lumalink, work, ll_tree):
             return 1
     if args.list:
         # A folder no run has: the plan empties the folders of the tests it would play, and a list must leave every result.
-        return list_tests(args, bring_copy(args, lumalink, work, ll_tree), origins_of(work / "tree", work / "list-plays-nothing", ll_tree))
+        ready = bring_copy(args, lumalink, work, ll_tree)
+        if args.changed:
+            choose_changed(args, ready, ll_tree)
+        return list_tests(args, ready, origins_of(work / "tree", work / "list-plays-nothing", ll_tree))
     tree, build_failed = prepare(args, lumalink, work, ll_tree)
     unknown = unknown_names([o for o in args.only if ll_tree is not None or not o.startswith("lumalink/")], origins_of(tree, run_root, ll_tree))
     if unknown:

@@ -146,8 +146,10 @@ def cases(root):
         check(built == ["a", "b", "c", "d", "e"] and not failed, "the first run builds every mod: %s %s" % (built, failed))
         tree, _, built = world.prepare("work")
         check(built == ["e"], "nothing changed: only the mod whose need is not beside it is built again: %s" % built)
-        checkout = [p for p in world.read if pathlib.Path(p).is_relative_to(root) and not pathlib.Path(p).is_relative_to(root / "work")]
-        check(checkout == [], "and no file of the checkout is read again: %s" % checkout)
+        world.prepare("work", only=["s/t-c"])
+        checkout = sorted(pathlib.Path(p).relative_to(root).as_posix() for p in world.read if pathlib.Path(p).is_relative_to(root) and not pathlib.Path(p).is_relative_to(root / "work"))
+        check(checkout == ["tests/mods/s/mods/c/luma.json", "tests/mods/s/mods/c/source/m.c", "tests/mods/s/suite.json", "tests/mods/s/t-c/test.json"],
+              "a run of one test reads that test's files of the checkout and no other: %s" % checkout)
 
         def after(change, want, what, **kw):
             change()
@@ -167,15 +169,29 @@ def cases(root):
         after(lambda: write(root / "lumalink.exe", "lumalink 2"), "abcde", "the lumalink program")
         after(lambda: write(root / "clang.exe", "clang 2"), "abcde", "the compiler")
 
-        # A change of the same size, its time put back: no size and time tells it, and a run that reads every file must.
+        # A change of the same size, its time put back: no size and time tells it, so what is taken is read all the same, and the rest by a run of everything.
         p = s / "mods" / "c" / "source" / "m.c"
         was = p.stat()
         write(p, "int c_chAnged;\n")
         os.utime(p, ns=(was.st_atime_ns, was.st_mtime_ns))
-        _, _, built = world.prepare("work")
-        check("c" not in built, "a change with the old size and time is not seen by a run of some tests: %s" % built)
+        _, _, built = world.prepare("work", only=["s/t-a"])
+        check(built == [], "a change with the old size and time, in a run that does not use the file, is nothing to it: %s" % built)
+        tree, _, built = world.prepare("work", only=["s/t-c"])
+        check(built == ["c"] and (tree / "tests/mods/s/mods/c/source/m.c").read_text(encoding="utf-8") == "int c_chAnged;\n", "and in one that does, it is built again: %s" % built)
+        was = (p := s / "t-c" / "test.json").stat()
+        write(p, p.read_text(encoding="utf-8").replace('"x"', '"y"'))
+        os.utime(p, ns=(was.st_atime_ns, was.st_mtime_ns))
+        tree, _, _ = world.prepare("work", only=["s/t-c"])
+        check('"y"' in (tree / "tests/mods/s/t-c/test.json").read_text(encoding="utf-8"), "a test.json of the old size and time is played as it is now")
+        library = next((tree / "tests/mods/s/mods/c/code").rglob("mod.dll"))
+        was = library.stat()
+        library.write_text(library.read_text(encoding="utf-8").replace("int", "iNt"), encoding="utf-8")
+        os.utime(library, ns=(was.st_atime_ns, was.st_mtime_ns))
+        world.prepare("work", only=["s/t-c"])
+        check("iNt" not in library.read_text(encoding="utf-8"), "a built library damaged with its size and time kept is put right")
+        write(s / "mods" / "c" / "source" / "m.c", "int c_chaNged;\n")
         tree, _, built = world.prepare("work", check_all=True)
-        check("c" in built and same_as_clean(world, tree)[0], "a change with the old size and time, in a run that reads every file: %s" % built)
+        check("c" in built and same_as_clean(world, tree)[0], "a run that reads every file leaves the copy as a clean one: %s" % built)
 
         # Another selection leaves the rest as it is.
         _, _, built = world.prepare("work", only=["s/t-a"])
@@ -268,6 +284,26 @@ def cases(root):
         check(any(f.endswith("s/t-a/test.json") for f in rows["s/t-after"]["inputs"]), "the test a chain starts from is an input of the next")
         check(not any(f.endswith("s/t-after/test.json") for f in rows["s/t-a"]["inputs"]), "and not the other way round")
         check(any(f.endswith("src/two/two.h") for f in rows["s/t-a"]["inputs"]), "and so is a header its other mod includes through another")
+
+        # What a file includes is kept by its bytes: another reader's word, or a damaged file, is not taken.
+        args.only = ["s/t-a"]
+
+        def key_of_a():
+            with contextlib.redirect_stdout(io.StringIO()):
+                again = mod_tests.bring_copy(args, root / "lumalink.exe", root / "work", None)
+                key = again.key("tests/mods/s/mods/a")
+                again.finish()
+            return key, again
+        right, again = key_of_a()
+        kept = root / "work" / "includes.json"
+        check(kept.is_file() and key_of_a()[0] == right, "a mod's key is the same with the kept reading")
+        check(key_of_a()[1].sources.texts == again.sources.texts != {}, "and the reading is kept")
+        for text, what in (('{"reader": "x", "texts": {}}', "another reader's"), ('{"reader"', "a damaged one"), ("[]", "one of another form")):
+            kept.write_text(text, encoding="utf-8")
+            check(key_of_a()[0] == right, "%s is not taken" % what)
+        wrong = json.loads(kept.read_text(encoding="utf-8"))
+        kept.write_text(json.dumps({"reader": "old program", "texts": {d: [[], False] for d in wrong["texts"]}}), encoding="utf-8")
+        check(key_of_a()[0] == right, "nor an older program's, which found no include")
 
         # An earlier run's result never answers for this one.
         test.write_text(json.dumps({"harness": 1, "name": "declared"}), encoding="utf-8")

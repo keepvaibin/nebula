@@ -17,8 +17,9 @@ thrown away and built again; a failed build is never kept. A record is written l
 the middle leaves nothing a later run takes for finished.
 
 File hashes are remembered by the file's size and time (<work>/hashes.json). A file written less than RACY seconds before it
-was read is read again the next time. A run of every test passes check_all: then each file is read, and nothing is taken on its
-size and time.
+was read is read again the next time. What a mod that is taken, and a test that is played, depend on is read whatever its size
+and time say (sure): only a file that nothing asked for uses can be an old one in the copy. A run of every test passes check_all:
+then each file is read.
 """
 import concurrent.futures
 import hashlib
@@ -31,6 +32,7 @@ import subprocess
 import time
 
 FORMAT = "mod-prepare 1"
+CHECKOUT = str(pathlib.Path(__file__).resolve().parents[2]) + os.sep
 RACY_NS = 2_000_000_000
 STORE_DAYS = 21
 # What the build reads of the environment (LumaLink's build.rs, installed.rs, targets.rs; the compiler's own include paths).
@@ -105,10 +107,32 @@ class Hashes:
         return digest
 
     def many(self, paths):
-        with concurrent.futures.ThreadPoolExecutor(min(16, (os.cpu_count() or 4))) as pool:
-            todo = [p for p in paths if str(p) not in self.now]
-            for _ in pool.map(self.of, todo, chunksize=64):
-                pass
+        """The hashes of all these. A look at a file's size and time is too short for a thread; only reading one is worth it."""
+        todo = []
+        for path in {str(p) for p in paths} - set(self.now):
+            old = self.kept.get(path)
+            if old is not None:
+                now = os.stat(path)
+                if old[0] == now.st_size and old[1] == now.st_mtime_ns:
+                    self.now[path] = old
+                    continue
+            todo.append(path)
+        if todo:
+            with concurrent.futures.ThreadPoolExecutor(min(16, (os.cpu_count() or 4))) as pool:
+                for _ in pool.map(self.of, todo):
+                    pass
+
+    def again(self, paths):
+        """Reads these files whatever their size and time say, once a run; True when one is not what it was taken for."""
+        wrong, seen = False, set(self.read)
+        for path in {str(p) for p in paths} - seen:
+            taken = self.now.pop(path, None)
+            self.kept.pop(path, None)
+            if os.path.isfile(path):
+                wrong = self.of(path) != (taken or [0, 0, None])[2] and taken is not None or wrong
+            else:
+                wrong = wrong or taken is not None
+        return wrong
 
     def forget(self, path):
         self.now.pop(str(path), None)
@@ -189,6 +213,7 @@ class Sources:
                 folder = folder.rsplit("/", 1)[0]
                 self.folders.add(folder)
         self.included, self.keys = {}, {}
+        self.texts = {}     # {a file's hash: what includes() found in those bytes}, kept between runs (Prepared)
 
     def owner(self, name):
         """The mod a file of the copy belongs to, the innermost, or None."""
@@ -201,6 +226,11 @@ class Sources:
     def includes(self, name):
         """([(include name, whether in quotes)], whether one is written another way) of a file of the copy."""
         if name not in self.included:
+            digest = self.hashes.of(self.files[name])
+            if digest in self.texts:
+                names, odd = self.texts[digest]
+                self.included[name] = ([(given, quoted) for given, quoted in names], odd)
+                return self.included[name]
             with open(self.files[name], "rb") as f:
                 text = f.read().replace(b"\\\r\n", b"").replace(b"\\\n", b"")
             names, found = [], list(INCLUDE.finditer(text))
@@ -212,6 +242,7 @@ class Sources:
                 else:
                     names.append(((plain.group(1) or plain.group(2)).decode("utf-8", "replace"), plain.group(1) is not None))
             self.included[name] = (names, odd or b"_Pragma" in text and b"include_alias" in text)
+            self.texts[digest] = self.included[name]
         return self.included[name]
 
     def reached(self, mod, sdk_names):
@@ -275,9 +306,9 @@ class Sources:
         return key
 
 
-def sync_file(source, dest, hashes):
-    """Makes `dest` hold the bytes of `source`; True when it was written."""
-    if os.path.isfile(dest):
+def sync_file(source, dest, hashes, there):
+    """Makes `dest` hold the bytes of `source`; True when it was written. `there`: whether dest is a file now."""
+    if there:
         if hashes.of(dest) == hashes.of(source):
             return False
     else:
@@ -287,10 +318,14 @@ def sync_file(source, dest, hashes):
     return True
 
 
-def remove_empty(root):
-    for folder, _, _ in os.walk(root, topdown=False):
-        if folder != str(root) and not os.listdir(folder):
+def remove_empty(root, folders=None):
+    """Removes the empty folders under root; given `folders`, only those and the ones they leave empty above them."""
+    if folders is None:
+        folders = [folder for folder, _, _ in os.walk(root, topdown=False)]
+    for folder in folders:
+        while folder != str(root) and os.path.isdir(folder) and not os.listdir(folder):
             os.rmdir(folder)
+            folder = os.path.dirname(folder)
 
 
 class Store:
@@ -376,7 +411,14 @@ class Prepared:
         self.work, self.tree = pathlib.Path(work), pathlib.Path(work) / "tree"
         self.hashes = Hashes(self.work / "hashes.json", trust=not check_all)
         self.store = Store(self.work / "mod-store")
+        self.check_all = check_all
         self.sources = Sources(copies, self.hashes)
+        # What a file includes, by the hash of its bytes and of the program that reads it: the same bytes are not read for it twice.
+        self.reader = self.hashes.of(pathlib.Path(__file__).resolve())
+        kept = {} if check_all else read_json(self.work / "includes.json", dict)
+        if kept.get("reader") == self.reader and isinstance(kept.get("texts"), dict):
+            self.sources.texts = kept["texts"]
+        self.texts_before = len(self.sources.texts)
         self.platforms = platforms
         sdk_files, name_files = listing(sdk), listing(names)
         self.sdk_names = set(sdk_files)
@@ -397,9 +439,8 @@ class Prepared:
 
     def sources_path(self, name):
         """A file of the copy by its path in this checkout, or by its place in the copy when it comes from elsewhere (LumaLink's)."""
-        path = pathlib.Path(self.sources.files[name])
-        root = pathlib.Path(__file__).resolve().parents[2]
-        return path.relative_to(root).as_posix() if path.is_relative_to(root) else name
+        path = os.path.normpath(self.sources.files[name])
+        return path[len(CHECKOUT):].replace("\\", "/") if os.path.normcase(path).startswith(os.path.normcase(CHECKOUT)) else name
 
     def inputs_of(self, mod, seen=()):
         """The files of the copy the mod is built from: its own, those they include, and the same of the mods it needs beside it."""
@@ -439,19 +480,38 @@ class Prepared:
             elif mod in self.built:
                 del self.built[mod]
         self.save()     # before the first change: an ended run leaves no row for a folder it had begun to change
+        self.own = own
         present = listing(self.tree) if self.tree.is_dir() else {}
+        left = set()
         for name, path in present.items():
             if name not in self.sources.files and name not in keep and name.rsplit("/", 1)[-1] not in own:
                 os.unlink(path)
                 self.hashes.forget(path)
                 self.counts["removed"] += 1
+                left.add(os.path.dirname(path))
+        root = str(self.tree)
         for name, source in self.sources.files.items():
-            if name not in keep and sync_file(source, str(self.tree / name), self.hashes):
+            if name not in keep and sync_file(source, present.get(name) or os.path.join(root, *name.split("/")), self.hashes, name in present):
                 self.counts["written"] += 1
-        remove_empty(self.tree)
+        remove_empty(self.tree, None if self.check_all else left)
+
+    def sure(self, names):
+        """These files of the copy read, here and where they come from; True when one was not what its size and time said. bring() is then due."""
+        wrong = self.hashes.again([p for n in names for p in (self.sources.files.get(n), os.path.join(str(self.tree), *n.split("/"))) if p is not None])
+        if wrong:
+            self.sources.included.clear()
+            self.sources.keys.clear()
+        return wrong
+
+    def sure_of(self, mod):
+        """sure() of everything the mod is built from, and of what its build made."""
+        row = self.built.get(mod)
+        return self.sure(self.inputs_of(mod) | {mod + "/" + rel for rel in (row["files"] if isinstance(row, dict) and row.get("files") else ())})
 
     def take(self, mod):
         """A build of the mod's current key in the copy without building: there already, or from the store."""
+        while self.sure_of(mod):
+            self.bring(self.own)
         if self.holds(mod):
             self.counts["kept"] += 1
             return True
@@ -480,5 +540,7 @@ class Prepared:
 
     def finish(self):
         self.save()
+        if len(self.sources.texts) != self.texts_before:
+            write_whole(self.work / "includes.json", json.dumps({"reader": self.reader, "texts": self.sources.texts}))
         self.store.prune({row["key"] for row in self.built.values() if isinstance(row, dict) and row.get("key")})
         self.hashes.save()
