@@ -1,0 +1,245 @@
+"""harness_mod_prepare_test.py: the kept copy and the kept builds of the mod tests (mod_prepare.py, mod_tests.prepare).
+
+python -X utf8 -I tools/lumacore/tests/harness_mod_prepare_test.py
+
+A made-up tree of mods and a builder that stands in for lumalink: what it writes is the bytes of everything a build may read, so a
+kept build that should have been made again differs from a clean one. After every change the copy must equal a clean copy built
+from nothing, file for file, and the mods built again must be the ones the change reaches and no others. Exit 0 when all hold.
+"""
+import argparse
+import contextlib
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import mod_prepare  # noqa: E402
+import mod_tests  # noqa: E402
+
+FAILED = []
+
+
+def check(ok, what):
+    print(("holds   " if ok else "BROKEN  ") + what)
+    if not ok:
+        FAILED.append(what)
+
+
+CLOCK = [time.time_ns() - 10 ** 15]
+
+
+def write(path, text):
+    """The file, written some days ago and later than every one before it: a size and time old enough to be taken."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    CLOCK[0] += 10 ** 9
+    os.utime(path, ns=(CLOCK[0], CLOCK[0]))
+
+
+def files(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+class World:
+    """A checkout with five mods: a and b include one shared source, b through a header; c its own only; d needs a; e needs a mod that is
+    nowhere beside it (a build would look in the installed game)."""
+
+    def __init__(self, root):
+        self.root = root
+        self.mods = root / "tests" / "mods"
+        s = self.mods / "s"
+        write(self.mods / "src" / "one" / "one.c", '#include "../two/two.h"\nint one;\n')
+        write(self.mods / "src" / "two" / "two.h", "#include <luma.h>\n#include <stdint.h>\nint two;\n")
+        write(self.mods / "src" / "far" / "far.c", "int far;\n")
+        bodies = {"a": '#include "../../../../src/one/one.c"\n', "b": '#  include "../../../../src/two/two.h"\n', "c": "int c;\n",
+                  "d": '#include "own.h"\n', "e": "int e;\n"}
+        for name, body in bodies.items():
+            needs = {"d": [{"id": "a"}], "e": [{"id": "installed-one"}]}.get(name)
+            write(s / "mods" / name / "luma.json", json.dumps({"id": name, **({"needs": needs} if needs else {})}))
+            write(s / "mods" / name / "source" / "m.c", body)
+            write(s / ("t-" + name) / "test.json", json.dumps({"harness": 1, "name": "t-" + name, "mods": ["../mods/" + name]}))
+        write(s / "mods" / "d" / "source" / "own.h", "int own;\n")
+        write(s / "suite.json", json.dumps({"harness": 1, "tests": ["t-" + n for n in bodies]}))
+        write(root / "native" / "include" / "luma.h", "// sdk\n")
+        write(root / "bin" / "luma" / "luma_types.json", "{}")
+        write(root / "bin" / "luma" / "luma_functions.json", "[]")
+        write(root / "lumalink.exe", "lumalink 1")
+        write(root / "clang.exe", "clang 1")
+        self.built = []
+        self.refuse = set()
+
+    def builder(self, lumalink, mod, names, sdk, log_folder, target=mod_tests.HOST_PLATFORM):
+        """Everything a build reads, written into its library; luma.json gets the platform, as lumalink's does."""
+        self.built.append(mod.name)
+        if mod.name in self.refuse:
+            (mod / "code").mkdir(exist_ok=True)
+            (mod / "code" / "half.tmp").write_text("half", encoding="utf-8")
+            return mod, "refused"
+        text, todo, seen = [], [mod / "source" / "m.c"], set()
+        while todo:
+            p = pathlib.Path(os.path.normpath(todo.pop()))
+            if p in seen or not p.is_file():
+                continue
+            seen.add(p)
+            body = p.read_text(encoding="utf-8")
+            text.append(body)
+            todo += [p.parent / m for m in re.findall(r'#\s*include\s+"([^"]+)"', body)]
+        for need in mod_tests.needed_ids(mod):
+            beside = mod.parent / need / "code" / target / "mod.dll"
+            text.append(beside.read_text(encoding="utf-8") if beside.exists() else "no " + need)
+        for p in [lumalink, pathlib.Path(os.environ["LUMALINK_CLANG"])] + sorted(p for r in (sdk, names) for p in pathlib.Path(r).rglob("*") if p.is_file()):
+            text.append(pathlib.Path(p).read_text(encoding="utf-8"))
+        manifest = json.loads((mod / "luma.json").read_text(encoding="utf-8"))
+        manifest["code"] = {"platforms": [target]}
+        (mod / "luma.json").write_text(json.dumps(manifest), encoding="utf-8")
+        library = mod / "code" / target / "mod.dll"
+        library.parent.mkdir(parents=True, exist_ok=True)
+        library.write_text("\n".join(text), encoding="utf-8")
+        return mod, None
+
+    def prepare(self, work, only=(), target=mod_tests.HOST_PLATFORM, check_all=False):
+        self.built = []
+        args = argparse.Namespace(only=list(only), bin=str(self.root / "bin"), jobs=2, target=target, check_all=check_all)
+        (self.root / work).mkdir(exist_ok=True)
+        made = []
+
+        class Seen(mod_prepare.Hashes):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                made.append(self)
+        real, mod_prepare.Hashes = mod_prepare.Hashes, Seen
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                tree, failed = mod_tests.prepare(args, self.root / "lumalink.exe", self.root / work, None)
+        finally:
+            mod_prepare.Hashes = real
+        self.read = made[0].read
+        return tree, {p.name: why for p, why in failed.items()}, sorted(self.built)
+
+
+def same_as_clean(world, tree, **kw):
+    """Whether the copy equals one made from nothing (the same selection and target)."""
+    shutil.rmtree(world.root / "clean", ignore_errors=True)
+    clean, _, _ = world.prepare("clean", **kw)
+    a, b = files(tree), files(clean)
+    return a == b, sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+def cases(root):
+    world = World(root)
+    os.environ["LUMALINK_CLANG"] = str(root / "clang.exe")
+    real = {n: getattr(mod_tests, n) for n in ("TREE", "TESTS", "EXAMPLES", "INCLUDED", "build_one")}
+    mod_tests.TREE, mod_tests.TESTS, mod_tests.EXAMPLES, mod_tests.INCLUDED = root, world.mods, root / "examples", []
+    (root / "examples").mkdir()
+    mod_tests.build_one = world.builder
+    src, s = world.mods / "src", world.mods / "s"
+    try:
+        tree, failed, built = world.prepare("work")
+        check(built == ["a", "b", "c", "d", "e"] and not failed, "the first run builds every mod: %s %s" % (built, failed))
+        tree, _, built = world.prepare("work")
+        check(built == ["e"], "nothing changed: only the mod whose need is not beside it is built again: %s" % built)
+        checkout = [p for p in world.read if pathlib.Path(p).is_relative_to(root) and not pathlib.Path(p).is_relative_to(root / "work")]
+        check(checkout == [], "and no file of the checkout is read again: %s" % checkout)
+
+        def after(change, want, what, **kw):
+            change()
+            tree, failed, built = world.prepare("work", **kw)
+            same, differ = same_as_clean(world, tree, **kw)
+            check(built == sorted(want) and same and not failed, "%s: built %s (expected %s), differs from a clean copy in %s %s" % (what, built, sorted(want), differ, failed))
+
+        after(lambda: write(src / "two" / "two.h", "#include <luma.h>\nint two_changed;\n"), "abde", "a header reached through a shared source")
+        after(lambda: write(src / "one" / "one.c", '#include "../two/two.h"\nint one_changed;\n'), "ade", "a shared source, and the mod that needs a mod of it")
+        after(lambda: write(src / "far" / "far.c", "int far_changed;\n"), "e", "a shared source no mod includes")
+        after(lambda: write(s / "mods" / "c" / "source" / "m.c", "int c_changed;\n"), "ce", "a mod's own source")
+        after(lambda: write(s / "mods" / "c" / "source" / "new.h", "int new;\n"), "ce", "a file added to a mod")
+        after(lambda: (s / "mods" / "c" / "source" / "new.h").unlink(), "e", "the file taken away again: the earlier build, from the store")
+        after(lambda: write(s / "t-c" / "test.json", json.dumps({"harness": 1, "name": "t-c", "mods": ["../mods/c"], "about": "x"})), "e", "a test's test.json")
+        after(lambda: write(root / "native" / "include" / "luma.h", "// sdk 2\n"), "abcde", "the SDK")
+        after(lambda: write(root / "bin" / "luma" / "luma_types.json", '{"t":1}'), "abcde", "the game's self-description")
+        after(lambda: write(root / "lumalink.exe", "lumalink 2"), "abcde", "the lumalink program")
+        after(lambda: write(root / "clang.exe", "clang 2"), "abcde", "the compiler")
+
+        # A change of the same size, its time put back: no size and time tells it, and a run that reads every file must.
+        p = s / "mods" / "c" / "source" / "m.c"
+        was = p.stat()
+        write(p, "int c_chAnged;\n")
+        os.utime(p, ns=(was.st_atime_ns, was.st_mtime_ns))
+        _, _, built = world.prepare("work")
+        check("c" not in built, "a change with the old size and time is not seen by a run of some tests: %s" % built)
+        tree, _, built = world.prepare("work", check_all=True)
+        check("c" in built and same_as_clean(world, tree)[0], "a change with the old size and time, in a run that reads every file: %s" % built)
+
+        # Another selection leaves the rest as it is.
+        _, _, built = world.prepare("work", only=["s/t-a"])
+        check(built == [], "a selection whose mods are there builds none: %s" % built)
+        tree, _, built = world.prepare("work", only=["s/t-d"])
+        check(built == [] and (tree / "tests/mods/s/mods/a/code").is_dir(), "another selection brings the mod it needs: %s" % built)
+
+        # Another platform and back.
+        after(lambda: None, "abcde", "another platform", target="android-arm64")
+        after(lambda: None, "e", "this computer's again: from the store")
+
+        # A library changed or lost in the copy, and in the store too.
+        library = tree / "tests/mods/s/mods/c/code" / mod_tests.HOST_PLATFORM / "mod.dll"
+        after(lambda: library.write_text("broken", encoding="utf-8"), "e", "a library changed in the copy: the kept one again")
+        after(lambda: library.unlink(), "e", "a library lost from the copy: the kept one again")
+        key = json.loads((root / "work" / "built.json").read_text(encoding="utf-8"))["tests/mods/s/mods/c"]["key"]
+        kept = root / "work" / "mod-store" / key / "files" / "code" / mod_tests.HOST_PLATFORM / "mod.dll"
+
+        def both():
+            library.write_text("broken", encoding="utf-8")
+            kept.write_text("broken too", encoding="utf-8")
+        after(both, "ce", "the kept one changed as well: built again")
+
+        # A run ended in the middle: the copy half changed, the rows of the folders it had begun gone, a store folder without its record.
+        def ended():
+            shutil.rmtree(tree / "tests/mods/s/mods/a/code")
+            (tree / "tests/mods/s/mods/b/source/m.c").unlink()
+            (tree / "tests/mods/s/mods/b/source/stray.c").write_text("x", encoding="utf-8")
+            (root / "work" / "mod-store" / "0000.part-1" / "files").mkdir(parents=True)
+        after(ended, "e", "a run ended in the middle")
+        (root / "work" / "built.json").write_text("{ cut sho", encoding="utf-8")
+        (root / "work" / "hashes.json").write_text("[1", encoding="utf-8")
+        after(lambda: None, "e", "both record files cut short")
+
+        # A build that fails is told, keeps nothing, and is tried again; what needs it fails with it.
+        world.refuse = {"a"}
+        write(src / "one" / "one.c", '#include "../two/two.h"\nint fails;\n')
+        _, failed, built = world.prepare("work")
+        check(failed == {"a": "refused", "d": "needs a, whose build failed"}, "a build that fails: %s" % failed)
+        _, failed, built = world.prepare("work")
+        check("a" in built and set(failed) == {"a", "d"}, "and is tried again: %s" % built)
+        world.refuse = set()
+        after(lambda: None, "ade", "and once it goes well the copy holds nothing of the failed one")
+
+        # An include this reader cannot follow takes in every shared source.
+        after(lambda: write(s / "mods" / "c" / "source" / "m.c", '#define H "../../../../src/far/far.c"\n#include H\n'), "ce", "an include through a macro")
+        after(lambda: write(src / "far" / "far.c", "int far_again;\n"), "ce", "then a change of a shared source it does not name")
+
+        # Names that are no test.
+        origins = mod_tests.origins_of(tree, root / "runs", None)
+        check(mod_tests.unknown_names(["s", "s/t-a", "s/t-z", "z"], origins) == ["s/t-z", "z"], "a selection that names no suite or test is told")
+        asked = argparse.Namespace(only=["s/t-a"], by_name={"s/t-a"}, renderer="d3d12", bin=None)
+        test = tree / "tests/mods/s/t-a/test.json"
+        test.write_text(json.dumps({"harness": 1, "name": "t-a", "renderers": ["vulkan"]}), encoding="utf-8")
+        rows, units, _ = mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})
+        check(len(rows) == 1 and rows[0][2] == "not-run" and not units, "a test asked for by name that does not run here is no pass: %s" % rows)
+        asked.by_name = set()
+        check(mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})[0] == [], "and in a set it is left out as before")
+    finally:
+        for n, v in real.items():
+            setattr(mod_tests, n, v)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        cases(pathlib.Path(folder).resolve())
+    print("mod_prepare: %s" % ("holds" if not FAILED else "%d broken" % len(FAILED)))
+    sys.exit(1 if FAILED else 0)

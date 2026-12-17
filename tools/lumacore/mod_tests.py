@@ -22,6 +22,11 @@ The tests are copied into <work>/tree (never built in the source tree), every mo
 with `lumalink build` for the platforms its luma.json's "code" names (else this system's), and every suite.json is run
 by luma_test.py on the one renderer asked. A test whose test.json lists renderers runs only on those.
 
+The copy and its built mods are kept between runs (mod_prepare.py): a mod is built again only when something its build reads
+has changed, whichever tests are asked for. --only names a suite or a test; a name that is neither ends the run before anything
+starts, and a test asked for by its name that this run leaves out is a row that is no pass. --list says, as JSON lines, every test
+the run would play and why, and plays nothing. --results gives the runs a folder of their own, which must not exist yet.
+
 The documentation's example mods (docs/modding/examples) are copied and built too, LumaLink's lumakit/ beside them as
 an installed game's kit, and each one's tests/ run as a suite labelled examples/<mod>/tests: every test folder there, in
 name order, LumaKit installed before a mod that needs it (a player's game installs it at start; `lumalink test` takes it
@@ -35,7 +40,6 @@ Exit 0 only when every row is a pass.
 """
 import argparse
 import concurrent.futures
-import hashlib
 import json
 import os
 import pathlib
@@ -48,6 +52,7 @@ import time
 # Its neighbours by path: the gate runs Python isolated (-I), which leaves the script's own folder off the path.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import harness_self  # noqa: E402
+import mod_prepare  # noqa: E402
 
 TREE = pathlib.Path(__file__).resolve().parents[2]
 TESTS = TREE / "tests" / "mods"
@@ -129,20 +134,6 @@ def example_origins(tree: pathlib.Path, run_root: pathlib.Path):
     return [("examples/%s/" % mod.name, mod, run_root / "examples" / mod.name) for mod in example_mods(tree)]
 
 
-def stamp_of(lumalink: pathlib.Path, ll_tree, names: pathlib.Path):
-    """What the built copy depends on: every file copied, the SDK, the game's self-description and the lumalink program."""
-    h = hashlib.sha256()
-    # This script too: how it builds is part of what was built.
-    for source, place in copies(ll_tree) + [(TREE / "native" / "include", "sdk"), (names, "names"),
-                                            (pathlib.Path(__file__).resolve(), "mod_tests.py")]:
-        files = [source] if source.is_file() else sorted(p for p in source.rglob("*") if p.is_file())
-        for p in files:
-            h.update((place + "/" + p.relative_to(source).as_posix()).encode())
-            h.update(p.read_bytes())
-    h.update(lumalink.read_bytes())
-    return h.hexdigest()
-
-
 def mod_folders(root: pathlib.Path):
     """Every mod folder (luma.json beside source/) under the copy; tests/mods/src holds shared sources, no mods."""
     shared = root / "tests" / "mods" / "src"
@@ -197,45 +188,54 @@ def build_one(lumalink, mod, names, sdk, log_folder, target=HOST_PLATFORM):
     return mod, None
 
 
-def prepare(args, lumalink, work, ll_tree):
-    """The tests' copy in <work>/tree, every mod in it built; {mod folder: why its build failed}."""
-    tree = work / "tree"
+def names_folder(args):
+    """The folder with the game's self-description: the bin folder's luma/, or the bin folder."""
     names = pathlib.Path(args.bin) / "luma"
     if not (names / "luma_types.json").exists() and (pathlib.Path(args.bin) / "luma_types.json").exists():
         names = pathlib.Path(args.bin)
-    # What is built depends on the selection too: a run of some tests builds only their mods.
-    stamp = (stamp_of(lumalink, ll_tree, names) + ("" if not args.only else " only " + " ".join(sorted(args.only)))
-             + " for " + getattr(args, "target", HOST_PLATFORM))
-    stamp_file = work / "tree.stamp"
-    failed_file = work / "tree.failed.json"
-    if stamp_file.exists() and stamp_file.read_text() == stamp and failed_file.exists():
-        return tree, {pathlib.Path(k): v for k, v in json.loads(failed_file.read_text(encoding="utf-8")).items()}
-    if tree.exists():
-        shutil.rmtree(tree)
-    for source, place in copies(ll_tree):
-        (tree / place).parent.mkdir(parents=True, exist_ok=True)
-        if source.is_file():
-            shutil.copy2(source, tree / place)
-        else:
-            shutil.copytree(source, tree / place)
-    write_example_suites(tree)
-    for listed in tree.rglob("suite.json"):
+    return names
+
+
+def bring_copy(args, lumalink, work, ll_tree):
+    """The tests' copy in <work>/tree made equal to the sources (mod_prepare.Prepared), the builds that are still current in place."""
+    target = getattr(args, "target", HOST_PLATFORM)
+    ready = mod_prepare.Prepared(work, copies(ll_tree), lumalink, TREE / "native" / "include", names_folder(args),
+                                 lambda mod: platforms_of_source(ready, mod, target), how=(pathlib.Path(__file__).resolve(),),
+                                 check_all=getattr(args, "check_all", False))
+    ready.bring(own=(COPIED,))
+    write_example_suites(ready.tree)
+    for listed in ready.tree.rglob("suite.json"):
         shutil.copy2(listed, listed.with_name(COPIED))
+    return ready
+
+
+def platforms_of_source(ready, mod, target):
+    """platforms_of, from the mod's luma.json in the sources: a build writes the platforms it made into the copy's."""
+    return platforms_of(pathlib.Path(ready.sources.files[mod + "/luma.json"]).parent, target)
+
+
+def prepare(args, lumalink, work, ll_tree):
+    """The tests' copy in <work>/tree, every mod the run needs built in it; {mod folder: why its build failed}."""
+    began = time.monotonic()
+    ready = bring_copy(args, lumalink, work, ll_tree)
+    tree = ready.tree
     logs = work / "build-logs"
     if logs.exists():
         shutil.rmtree(logs)
     logs.mkdir(parents=True)
-    sdk = TREE / "native" / "include"
+    sdk, names = TREE / "native" / "include", names_folder(args)
     mods = mod_folders(tree)
     if args.only:
         wanted = selected_mods(tree, args.only, mods)
         mods = [m for m in mods if m in wanted]
     failed = {}
+    place = {m: m.relative_to(tree).as_posix() for m in mods}
     # In waves: a mod is built once every mod beside it that it needs is (its interface, code/<id>.lumi, is read
     # by the build). A mod needing one that failed fails without a build.
     beside = {(m.parent, manifest_id(m)): m for m in mods}
     needs = {m: [beside[(m.parent, n)] for n in needed_ids(m) if (m.parent, n) in beside] for m in mods}
-    left = list(mods)
+    left = [m for m in mods if not ready.take(place[m])]
+    brought = time.monotonic() - began
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         while left:
             for m in left:
@@ -250,11 +250,36 @@ def prepare(args, lumalink, work, ll_tree):
             for mod, why in pool.map(lambda m: build_one(lumalink, m, names, sdk, logs, getattr(args, "target", HOST_PLATFORM)), wave):
                 if why is not None:
                     failed[mod] = why
+                else:
+                    ready.done(place[mod])
             left = [m for m in left if m not in wave]
-    print("mod_tests: %d mods built, %d failed (logs in %s)" % (len(mods) - len(failed), len(failed), logs), flush=True)
-    failed_file.write_text(json.dumps({str(k): v for k, v in failed.items()}, indent=1), encoding="utf-8")
-    stamp_file.write_text(stamp)
+    ready.finish()
+    n = ready.counts
+    print("mod_tests: %d mods ready, %d failed (logs in %s)" % (len(mods) - len(failed), len(failed), logs), flush=True)
+    print("mod_tests: prepared in %.2f s (the copy %.2f s): %d mods built, %d still there, %d from the store; %d files written, %d removed, "
+          "%d read for their hash" % (time.monotonic() - began, brought, n["built"], n["kept"], n["reused"], n["written"], n["removed"],
+                                      len(ready.hashes.read)), flush=True)
     return tree, failed
+
+
+def origins_of(tree, run_root, ll_tree):
+    """(label prefix, the copy's suites, the runs' folder) of every origin of the copy."""
+    out = [("", tree / "tests" / "mods", run_root)]
+    if ll_tree is not None:
+        out.append(("lumalink/", tree / "lumalink" / "tests" / "game", run_root / "lumalink"))
+    return out + example_origins(tree, run_root)
+
+
+def unknown_names(only, origins):
+    """The names of --only that are neither a suite nor a test of one: a run that dropped one would pass without it."""
+    known = set()
+    for prefix, copy, _ in origins:
+        for suite_json in copy.glob("*/suite.json"):
+            label = prefix + suite_json.parent.name
+            listed = suite_json.parent / COPIED
+            known.add(label)
+            known.update("%s/%s" % (label, n) for n in json.loads((listed if listed.exists() else suite_json).read_text(encoding="utf-8"))["tests"])
+    return [name for name in only if name not in known]
 
 
 def selected_mods(tree, only, mods):
@@ -597,13 +622,20 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
                 continue
             folder = suite / name
             test = tests[name]
+            asked = "%s/%s" % (label, name) in getattr(args, "by_name", ())
             if test.get("renderers") and args.renderer not in test["renderers"]:
+                if asked:
+                    rows.append((label, name, "not-run", "asked for by name, but it runs on %s, not %s" % (", ".join(test["renderers"]), args.renderer)))
                 continue
             if sanitizer_finds(test, getattr(args, "bin", None)):
                 print("mod_tests: %s/%s left out of this build: %s" % (label, name, sanitizer_finds(test, args.bin)), flush=True)
+                if asked:
+                    rows.append((label, name, "not-run", "asked for by name, but left out of this build: %s" % sanitizer_finds(test, args.bin)))
                 continue
             if getattr(args, "device", None) and device_left_out(tests, name, disc):
                 print("mod_tests: %s/%s left out on a device: %s" % (label, name, device_left_out(tests, name, disc)), flush=True)
+                if asked:
+                    rows.append((label, name, "not-run", "asked for by name, but left out on a device: %s" % device_left_out(tests, name, disc)))
                 continue
             broken = [m for m in test_mods(folder, test) if m in build_failed]
             if broken:
@@ -865,6 +897,12 @@ def main():
     parser.add_argument("--play-again", action="store_true",
                         help="a test that fails is played again at once; one that fails twice is told to the gate (LUMA_TEST_PLACES)")
     parser.add_argument("--build-only", action="store_true", help="copy and build the test mods, run nothing")
+    parser.add_argument("--list", action="store_true",
+                        help="say the tests this run would play, one JSON line each (its place in its chain, what it is played for, its mods and "
+                             "the files it depends on); builds and runs nothing")
+    parser.add_argument("--check-all", action="store_true",
+                        help="read every file again instead of trusting its size and time (a run without --only always does)")
+    parser.add_argument("--results", help="the runs' folder, new for each attempt (default: <work>/<renderer>, written over by each run)")
     parser.add_argument("--wait-while", default=os.environ.get("LUMA_TEST_WAIT_WHILE"),
                         help="a path (or LUMA_TEST_WAIT_WHILE): no suite starts while it exists (another's measuring lock)")
     parser.add_argument("--lumalink-cache", default=os.environ.get("LUMALINK_CACHE", "lumalink-pin"),
@@ -875,6 +913,11 @@ def main():
     parser.add_argument("--device-lock", help="the device's lock, taken by each runner (none: the caller holds it)")
     args = parser.parse_args()
     args.target = HOST_PLATFORM
+    # A run of everything, or of the quick set, proves a whole tree: nothing is taken on a file's size and time.
+    args.check_all = args.check_all or not args.only
+    args.by_name = set(args.only)
+    if args.results and pathlib.Path(args.results).exists():
+        raise SystemExit("--results %s is there already: each attempt has a folder of its own" % args.results)
     if args.device:
         if args.renderer != "vulkan":
             raise SystemExit("a device runs Vulkan only: --renderer vulkan")
@@ -914,6 +957,37 @@ def main():
         lock.unlink()
 
 
+def list_tests(args, ready, origins):
+    """--list: one JSON line for each test the run would play, in the order of its chain, or would leave out though it was asked for."""
+    tree = ready.tree
+    for prefix, copy, run_root in origins:
+        rows, units, _ = plan_origin(args, prefix, copy, run_root, {})
+        for label, name, verdict, why in rows:
+            print(json.dumps({"id": "%s/%s" % (label, name), "verdict": verdict, "reason": why}))
+        for unit in units:
+            if unit["tag"]:
+                continue
+            label = prefix + unit["suite"].name
+            listed = {n: json.loads((unit["suite"] / n / "test.json").read_text(encoding="utf-8"))
+                      for n in json.loads((unit["suite"] / COPIED).read_text(encoding="utf-8"))["tests"]}
+            for place, name in enumerate(unit["tests"]):
+                folder, test = unit["suite"] / name, listed[name]
+                before = follows(listed, name)
+                chosen = not args.only or label in args.only or "%s/%s" % (label, name) in args.only
+                inputs = {ready.sources_path(p) for p in ready.sources.files if p.startswith(folder.relative_to(tree).as_posix() + "/")}
+                mods = []
+                for mod in test_mods(folder, test):
+                    at = mod.relative_to(tree).as_posix() if mod.is_relative_to(tree) else None
+                    if at in ready.sources.of_mod:
+                        mods.append(at)
+                        inputs |= {ready.sources_path(p) for p in ready.inputs_of(at)}
+                print(json.dumps({"id": "%s/%s" % (label, name), "why": "asked" if chosen else "prerequisite", "chain": place,
+                                  "needs": ["%s/%s" % (label, before)] if before else [], "renderers": test.get("renderers", []),
+                                  "proves": test.get("proves", []), "mods": mods, "inputs": sorted(i for i in inputs if i)}))
+    ready.finish()
+    return 0
+
+
 def run_all(args, lumalink, work, ll_tree):
     if args.set == "quick":
         sources = [("", TESTS)] + ([("lumalink/", ll_tree / "tests" / "game")] if ll_tree is not None else [])
@@ -924,20 +998,32 @@ def run_all(args, lumalink, work, ll_tree):
             print("mod_tests: %s: the quick set does not match the suites" % args.renderer)
             return 1
         args.only = list(args.only) + [e for e in selection if ll_tree is not None or not e.startswith("lumalink/")]
+    run_root = pathlib.Path(args.results).resolve() if args.results else work / args.renderer
+    if args.only:
+        # Before anything is built or started. The checkouts name every suite but the examples', which the copy makes.
+        sources = [("", TESTS, None)] + ([("lumalink/", ll_tree / "tests" / "game", None)] if ll_tree is not None else [])
+        elsewhere = ("examples/",) + (("lumalink/",) if ll_tree is None else ())
+        unknown = unknown_names([o for o in args.only if not o.startswith(elsewhere)], sources)
+        if unknown:
+            print("mod_tests: no such suite or test: %s" % ", ".join(unknown))
+            return 1
+    if args.list:
+        # A folder no run has: the plan empties the folders of the tests it would play, and a list must leave every result.
+        return list_tests(args, bring_copy(args, lumalink, work, ll_tree), origins_of(work / "tree", work / "list-plays-nothing", ll_tree))
     tree, build_failed = prepare(args, lumalink, work, ll_tree)
+    unknown = unknown_names([o for o in args.only if ll_tree is not None or not o.startswith("lumalink/")], origins_of(tree, run_root, ll_tree))
+    if unknown:
+        print("mod_tests: no such suite or test: %s" % ", ".join(unknown))
+        return 1
     if args.build_only:
         for mod, why in sorted(build_failed.items()):
             print("build-failed %s: %s" % (mod.relative_to(tree).as_posix(), why))
         return 0 if not build_failed else 1
-    # (label prefix, the copy's suites, the runs' folder)
-    origins = [("", tree / "tests" / "mods", work / args.renderer)]
     rows = []
-    if ll_tree is not None:
-        origins.append(("lumalink/", tree / "lumalink" / "tests" / "game", work / args.renderer / "lumalink"))
-    elif not args.only or any(o.startswith("lumalink/") for o in args.only):
+    if ll_tree is None and (not args.only or any(o.startswith("lumalink/") for o in args.only)):
         rows.append(("lumalink", "-", "not-run", "no LUMALINK_TREE, and LUMALINK was built in no LumaLink checkout: LumaLink's tests/game did not run"))
-    origins += example_origins(tree, work / args.renderer)
-    planned = [(run_root,) + plan_origin(args, prefix, copy, run_root, build_failed) for prefix, copy, run_root in origins]
+    planned = [(origin_root,) + plan_origin(args, prefix, copy, origin_root, build_failed)
+               for prefix, copy, origin_root in origins_of(tree, run_root, ll_tree)]
     units = [u for _, _, origin_units, _ in planned for u in origin_units]
     logs = run_units(args, units, work)
     by_suite = {u["suite"]: logs.get(id(u)) for u in units}
