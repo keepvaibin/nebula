@@ -91,6 +91,22 @@ def descendants(pid, since=None, rows=None):
     return found
 
 
+def above(pid, rows=None):
+    """`pid` and the processes it was started by, one above the other. A parent that began after its child is another process: the number was
+    used again."""
+    rows = processes() if rows is None else rows
+    parents, found = {p: a for p, a, _ in rows or ()}, {pid}
+    while True:
+        up = parents.get(pid)
+        if up is None or up in found or up == 0:
+            return found
+        mine, its = started(pid), started(up)
+        if mine is not None and its is not None and its > mine + 1:
+            return found
+        found.add(up)
+        pid = up
+
+
 def end(pid):
     if not WINDOWS:
         try:

@@ -121,7 +121,9 @@ def main():
             for r in (narrow, whole):
                 r["failed"] = {t: why for t, why in (r.get("failed") or {}).items() if t not in red}
                 r["passed"] = not r["build_exit"] and not r["failed"]
-            missed = sorted(set(whole["missed"]) - red)
+            # Against what the narrow run played, not against what the whole run would have chosen: it had built more and knew more headers.
+            played = set((work / ("t%02d-narrow" % n) / "ctest-tests.txt").read_text(encoding="utf-8").split()) if not narrow["build_exit"] else set()
+            missed = sorted(set(whole["failed"]) - played) if not narrow["build_exit"] else []
             if missed:          # red without the fault as well? Then it is no miss: the fault is taken back, the programs are built again
                 path.write_bytes(before)
                 state_now = route.load_state(folder)
@@ -134,7 +136,7 @@ def main():
             row["missed"] = missed
             row["unstable"] = sorted({*narrow.get("unstable", ()), *whole.get("unstable", ())})
             row["verdict"] = ("MISS" if missed or (whole["build_exit"] and not narrow["build_exit"]) else "both red" if not whole["passed"] and not narrow["passed"]
-                              else "both green" if narrow["passed"] else "narrow red alone")
+                              else "both green" if narrow["passed"] and whole["passed"] else "narrow red alone" if whole["passed"] else "whole red alone, a test that does not repeat")
         finally:
             path.write_bytes(before)
         with open(out, "a", encoding="utf-8", newline="\n") as f:

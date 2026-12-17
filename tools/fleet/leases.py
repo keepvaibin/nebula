@@ -300,6 +300,8 @@ class Request:
 
     def __init__(self, places, resources, agent, task, kind="normal", estimate=60.0, limit=1800.0, clock=time.time, sleep=time.sleep,
                  say=print, judge=why_not_gone):
+        if not 0 <= float(estimate) < float("inf"):
+            raise ValueError("an estimate is the seconds a job expects to take, not %s" % estimate)
         unknown = [r for r in resources if r not in ORDER]
         if unknown:
             raise ValueError("no such machine: %s (%s)" % (", ".join(unknown), ", ".join(ORDER)))
@@ -316,6 +318,7 @@ class Request:
         self.held, self.files = [], []
         self.granted = self.freed = None
         self.probed = {}
+        self.above = None           # the processes this one was started by
         self.blocked = ""
 
     def line(self):
@@ -397,12 +400,15 @@ class Request:
         return True
 
     def measured(self):
-        """Whether another has the quiet machine: a game that starts now would wait for it with the card in its hand, or spoil its figures."""
+        """Whether another has the quiet machine: a game that starts now would wait for it with the card in its hand, or spoil its figures. One that
+        was started by the measure itself does not wait for it."""
         if "gpu" not in self.resources or "quiet" in self.resources:
             return False
+        if self.above is None:
+            self.above = winproc.above(self.pid)
         for lock in self.places.locks("quiet"):
             held = read(lock)
-            if held is not None:
+            if held is not None and held.pid not in self.above:
                 self.blocked = "gpu: free, and kept so while the quiet machine is held by %s" % held.text
                 self.try_recover("quiet", lock, held)
                 return True
@@ -447,12 +453,15 @@ class Request:
         """True when every machine is this request's; False when `wait` seconds passed. The places in the queues are given up either way."""
         said = 0.0
         try:
-            self.enter()
             while True:
-                if not all(path.exists() for _, path in self.files):     # removed by hand or by a tool that thought us gone
+                # While another measures we stand in nobody's way: the measure's own game asks for the card too, and gate.py looks at the
+                # first place alone. Our place is the same when we come back.
+                if self.measured():
+                    self.leave()
+                elif not self.files or not all(path.exists() for _, path in self.files):     # the last: removed by hand or by a tool
                     self.leave()
                     self.enter()
-                if self.first() and not self.measured() and self.take():
+                if self.files and self.first() and self.take():
                     self.granted = self.clock()
                     return True
                 now = self.clock()

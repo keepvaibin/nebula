@@ -178,21 +178,45 @@ class Order(Base):
                                      ("late", "blocker", 2701)]), ["blocker", "check", "normal", "long", "late"])
 
     def test_the_card_is_not_given_to_one_who_would_wait_for_the_quiet_machine(self):
-        owner = self.request(("quiet",), agent=8)
-        self.assertTrue(owner.acquire(5))
+        quiet = self.places.locks("quiet")[0]
+        owner = self.start(*PY, "-c", "import time;time.sleep(60)", resources=("quiet",), agent=8)
+        wait_for(quiet.exists)
         game = self.request(agent=2)
         self.assertFalse(game.acquire(0.6))
         self.assertIn("kept so while the quiet machine", game.blocked)
         self.assertFalse(self.gpu.exists())
-        owner.release()
+        owner.kill()
         both = self.request(("gpu", "quiet"), agent=3)
         self.assertTrue(both.acquire(5), "the measure itself takes both")
         both.release()
-        quiet = self.places.locks("quiet")[0]
         quiet.mkdir()
         (quiet / "holder.txt").write_text("a measure since 1 pid 999999")
         self.assertTrue(self.request(agent=2).acquire(5), "a dead measure is no measure")
         self.assertFalse(quiet.exists())
+
+    def test_a_measure_gets_the_card_for_the_game_it_starts(self):
+        """The measure holds `quiet`, another waits for the card, then the measure asks for the card for its own game."""
+        quiet = self.places.locks("quiet")[0]
+        go = self.root / "go"
+        measure = ("import os,sys,subprocess,time,pathlib\nwhile not pathlib.Path(%r).exists(): time.sleep(.05)\nos.environ.pop('NEBULA_FLEET_RESOURCES',None)\n"
+                   "sys.exit(subprocess.run(%r).returncode)" % (str(go), self.command(*PY, "-c", "print('played')", agent=9, more=("--wait", "8"))))
+        owner = self.start(*PY, "-c", measure, resources=("quiet",), agent=8)
+        wait_for(quiet.exists)
+        waits = self.request(agent=2, estimate=1)
+        other = threading.Thread(target=waits.acquire, args=(40,))
+        other.start()
+        wait_for(lambda: waits.blocked)
+        self.assertEqual(leases.waiters(self.gpu), [], "who waits for the measure keeps nobody from the card, gate.py neither")
+        go.write_text("")
+        self.assertEqual((owner.wait(30), waits.granted is None or waits.granted > time.time() - 5), (0, True))
+        other.join(30)
+        self.assertIsNotNone(waits.granted)
+        waits.release()
+        self.nothing_held()
+
+    def test_an_estimate_is_a_time(self):
+        for bad in (-600, float("inf"), float("nan")):
+            self.assertRaises(ValueError, self.request, estimate=bad)
 
     def test_the_shorter_goes_first_among_its_like(self):
         for name, estimate, asked in (("minute", 60, 0), ("ten", 10, 50), ("late", 10, 101), ("no check", 150, 1)):

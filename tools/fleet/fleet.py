@@ -212,6 +212,8 @@ def run(args, places, echo=sys.stdout, judge=leases.why_not_gone):
     if why:
         say("fleet: refused: " + why)
         return NO_START
+    if args.kind == "check" and args.limit > max(120.0, 3 * args.estimate):
+        args.limit = max(120.0, 3 * args.estimate)          # a check that takes many times what it said is no check
     asked = leases.Request(places, args.resources, args.agent, args.task_id, args.kind, args.estimate, args.limit, say=say, judge=judge)
     if args.on:
         asked.remote = [{"host": args.on, "token": asked.token}]
