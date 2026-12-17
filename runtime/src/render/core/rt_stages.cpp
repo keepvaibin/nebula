@@ -182,6 +182,10 @@ std::size_t RtStageTable::read(std::string_view text) {
         }
         if (number(cell("water clear"), v)) stage.water_clear = std::clamp(v, 1.0f, 100000.0f);
         if (number(cell("wave scale"), v)) stage.wave_scale = std::clamp(v, 0.01f, 1.0f);
+        if (!water::water_kind_named(cell("water"), stage.water_kind)) {
+            stage.water_kind = water::WaterKind::Sea;
+        }
+        stage.water_hue = water::water_optics(stage.water_kind).hue;
         if (number(cell("water hue"), v)) stage.water_hue = std::clamp(v, 0.0f, 1.0f);
         if (number(cell("sky hue"), v)) stage.sky_hue = std::clamp(v, 0.0f, 1.0f);
         stage.shadow_sets_kept = cell("shadow sets") == "keep";
@@ -282,6 +286,18 @@ void set_rt_effect_table(std::string_view text) {
 
 void note_rt_stage(const char* name) noexcept {
     core::g_stage.store(name != nullptr ? core::rt_stage_hash(name) : 0u, std::memory_order_relaxed);
+}
+
+namespace {
+std::atomic<bool> g_start_hold{false};
+}
+
+bool rt_start_hold_active() noexcept {
+    return g_start_hold.load(std::memory_order_acquire);
+}
+
+void note_rt_start_hold(bool holding) noexcept {
+    g_start_hold.store(holding, std::memory_order_release);
 }
 
 }  // namespace galaxy::render::rt

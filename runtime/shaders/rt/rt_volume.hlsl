@@ -226,7 +226,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         [loop] for (uint k = 0u; k < kRefAirPaths; ++k) {
             const float2 w = rt_random2(seed);
             const float z = 1.0f - 2.0f * w.x, r = sqrt(saturate(1.0f - z * z)), turn = 6.2831853f * w.y;
-            around += ref_path(at, float3(r * cos(turn), r * sin(turn), z), 1.0f, true, seed);
+            around += ref_path(at, float3(r * cos(turn), r * sin(turn), z), 1.0f, true, 0.0f, seed);
         }
         now_lamps = float4(lamps + around * (4.0f / float(kRefAirPaths)), 0.0f);
     }

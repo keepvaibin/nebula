@@ -244,7 +244,8 @@ static const float kFallFlowSpeed = 1800.0f;
 // extinction never over the calibrated water's and its blue never under it, so none reads bluer. What the water sends back where it is deep is the calibrated
 // kWaterDeepBody of the light it takes in (matched to the path tracer, RTAAA-029), every medium alike; the medium shapes
 // how it grows with the way (each colour by its own extinction) and the sun's single-scattered forward lobe.
-// rt_common.hlsli kWaterAbsorb, kWaterScatterWay and kWaterBody are these (water_tests.cpp holds them equal).
+// These are the sea's (water_plan.h kWaterOptics, which water_tests.cpp holds them to); the tracer takes the stage's water
+// kind's from its frame (rt_frame.hlsli g_water_absorb, g_water_body).
 static const float3 kClearAbsorbRatio = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
 static const float kClearParticleWays = 8.0f;
 static const float3 kWaterDeepBody = float3(0.0300f, 0.2960f, 0.3560f);
@@ -255,11 +256,12 @@ struct ClearMedium {
 };
 
 // The medium a pass uses, per unit, from the pak's (`given`: its sigma_a, sigma_s per unit, green absorption above 0)
-// or the calibrated water's, at the stage's clear way.
-ClearMedium clear_medium(float3 pak_a, float3 pak_s, float clear_way, bool given) {
+// or the stage's water's own (`absorb`: its ratios to green, `particle_ways`), at the stage's clear way.
+ClearMedium clear_medium(float3 pak_a, float3 pak_s, float clear_way, bool given, float3 absorb, float particle_ways) {
     ClearMedium m;
     const float clear_ = max(clear_way, 1e-3f);
-    const float green_t = 1.0f + 1.0f / kClearParticleWays;
+    const float ways = max(particle_ways, 1e-3f);
+    const float green_t = 1.0f + 1.0f / ways;
     if (given && pak_a.y > 0.0f && all(pak_a >= 0.0f) && all(pak_s >= 0.0f)) {
         // Its colours to green, scaled to the calibrated green extinction; then its red extinction never over the
         // calibrated water's and its blue never under it (what is seen through it never bluer), the absorption taking
@@ -267,16 +269,16 @@ ClearMedium clear_medium(float3 pak_a, float3 pak_s, float clear_way, bool given
         const float scale = green_t / (1.0f + pak_s.y / pak_a.y);
         float3 a = pak_a / pak_a.y * scale;
         float3 s = pak_s / pak_a.y * scale;
-        const float red_most = kClearAbsorbRatio.r + 1.0f / kClearParticleWays;
-        const float blue_least = kClearAbsorbRatio.b + 1.0f / kClearParticleWays;
+        const float red_most = absorb.r + 1.0f / ways;
+        const float blue_least = absorb.b + 1.0f / ways;
         s.r = min(s.r, red_most);
         a.r = min(a.r, red_most - s.r);
         a.b = max(a.b, blue_least - s.b);
         m.sigma_a = a / clear_;
         m.sigma_s = s / clear_;
     } else {
-        m.sigma_a = kClearAbsorbRatio / clear_;
-        m.sigma_s = (1.0f / kClearParticleWays / clear_).xxx;
+        m.sigma_a = absorb / clear_;
+        m.sigma_s = (1.0f / ways / clear_).xxx;
     }
     return m;
 }

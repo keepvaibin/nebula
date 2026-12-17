@@ -125,6 +125,7 @@ public:
     [[nodiscard]] bool draws_vis() const noexcept { return true; }
     // HDR output keeps the scene in the wide format, in every look (prepared_scene_variants): not here.
     [[nodiscard]] bool float_scene() const noexcept { return false; }
+    [[nodiscard]] bool light_scene() const noexcept { return false; }  // no outside denoiser takes its scene as light
     [[nodiscard]] bool rt_water_vis_begin();
     void rt_water_vis_end();
     [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
@@ -137,6 +138,9 @@ public:
     void rt_add(void* added, unsigned width, unsigned height) noexcept;
     [[nodiscard]] bool rt_reactive_begin(rt::TextureView&) noexcept { return false; }  // the mask is the raster's alone
     void rt_reactive_end() noexcept {}
+    [[nodiscard]] bool rt_scene_color_begin(rt::ScenePicture&) noexcept { return false; }  // rt_denoiser: none
+    void rt_scene_color_end() noexcept {}
+    void set_rt_light_back(const rt::LightBack&) noexcept {}
     // A target the walk drew as a pass, read by the tracer's passes (renderer_d3d12.h rt_target_read_begin: the sky
     // picture, kRtSkyPicture): its colour's MTLTexture, the scene pass ended; Metal orders the reads after its writes.
     // False with no such target, or while its own pass is open.

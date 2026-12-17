@@ -95,9 +95,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         // picture), and the sun's light every way alike at kWaterBody's 0.24 was the milky veil.
         float3 water_light = float3(0.0f, 0.0f, 0.0f);
         float t_from = 0.0f, cover_from = 0.0f;
-        const float3 sky_body = kWaterBody * kUnderBackscatter * stage;
+        const float3 sky_body = rt_water_body() * kUnderBackscatter * stage;
         const float sigma_under = rt_under_sigma();
-        const float3 beam_hue = kWaterBody / max(dot(kWaterBody, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+        const float3 beam_hue = rt_water_body() / max(dot(rt_water_body(), float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
         float3 sun_in = g_sun.xyz;  // toward the sun in the water: refracted through a level surface over the eye
         if (dot(g_up.xyz, g_up.xyz) > 0.25f) {
             const float3 up = normalize(g_up.xyz);

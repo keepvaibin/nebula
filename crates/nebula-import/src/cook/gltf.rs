@@ -325,6 +325,7 @@ fn required_extensions(root: &Value) -> Result<()> {
 pub fn to_collision(bytes: &[u8], folder: Option<&Path>) -> Result<(Vec<u8>, Vec<u8>)> {
     let document = Document::parse(bytes, folder)?;
     let root = &document.root;
+    required_extensions(root)?;
     let nodes = root["nodes"].as_array().map(Vec::as_slice).unwrap_or_default();
     let materials = root["materials"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut triangles = Vec::new();
@@ -336,14 +337,17 @@ pub fn to_collision(bytes: &[u8], folder: Option<&Path>) -> Result<(Vec<u8>, Vec
             continue;
         };
         let mesh_number = place(mesh).unwrap_or(usize::MAX);
-        for primitive in root["meshes"][mesh_number]["primitives"].as_array().map(Vec::as_slice).unwrap_or_default() {
-            if primitive["mode"].as_u64().unwrap_or(4) != 4 {
-                continue;
+        // Under a mirroring node the corners run the other way (as the drawn model's, below): left so, a floor faced down.
+        let mirrored = determinant(&matrix) < 0.0;
+        for (p, primitive) in root["meshes"][mesh_number]["primitives"].as_array().map(Vec::as_slice).unwrap_or_default().iter().enumerate() {
+            let mode = primitive["mode"].as_u64().unwrap_or(4);
+            if mode <= 3 {
+                return Err(refuse("Cook.Model.NotTriangles", &[("mesh", named(&root["meshes"][mesh_number], mesh_number)), ("mode", mode.to_string())]));
             }
             let positions = primitive["attributes"]["POSITION"].as_u64().ok_or_else(|| refuse("Cook.Model.NoPositions", &[("mesh", mesh.to_string())]))?;
             let positions = document.floats(positions as usize, 3)?;
             let count = positions.len() / 3;
-            let indices = document.indices(primitive, count)?;
+            let indices = triangles_of(mode, &document.indices(primitive, count)?, &format!("/meshes/{mesh_number}/primitives/{p}/mode"))?;
             let material = primitive["material"].as_u64().unwrap_or(0);
             let attribute = u16::try_from(material).map_err(|_| refuse("Cook.Collision.Attribute", &[("found", material.to_string()), ("max", u16::MAX.to_string())]))?;
             let corner = |index: u32| -> Result<[f32; 3]> {
@@ -354,7 +358,8 @@ pub fn to_collision(bytes: &[u8], folder: Option<&Path>) -> Result<(Vec<u8>, Vec
                 Ok(transform(&matrix, p, 1.0).map(|v| v * UNITS_PER_METRE))
             };
             for triple in indices.chunks_exact(3) {
-                triangles.push(super::kcl::Triangle { corners: [corner(triple[0])?, corner(triple[1])?, corner(triple[2])?], attribute });
+                let (b, c) = if mirrored { (2, 1) } else { (1, 2) };
+                triangles.push(super::kcl::Triangle { corners: [corner(triple[0])?, corner(triple[b])?, corner(triple[c])?], attribute });
             }
         }
     }

@@ -41,6 +41,7 @@ volume_ref	rt_volume_ref.hlsl	main	table
 clear_time	rt_clear_time.hlsl	main	table
 pose	rt_pose.hlsl	main	table
 lights_variance	rt_lights_variance.hlsl	main	table
+light_boundary	rt_light_boundary.hlsl	main	table
 metalfx_guides	rt_metalfx_guides.hlsl	main	extra
 vis_resolve	vis_resolve.hlsl	main	extra
 water_fft_rows	../water/water_fft_batched.hlsl	fft_rows	extra

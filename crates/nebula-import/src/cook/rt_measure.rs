@@ -301,6 +301,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
         r.ior = 1.5;
         r.roughness = super::rt_census::PAINTED_METAL_ROUGHNESS;
         r.rule = super::rt_census::PAINTED_METAL_RULE;
+        r.decided = hit_record::Decided { roughness: true, metal: true, index: true, kind: 0, ..r.decided };
     }
     // A metal's F0 by its kind, the art a tint.
     hit_record::metal_finish(stem, &m.name, r);
@@ -848,6 +849,50 @@ pub fn warp(m: &MaterialIr, count: usize) -> Option<(u8, [u32; 8])> {
     Some((coord + 1 | matrix << 4, block))
 }
 
+/// Each material's mean vertex colour over its meshes (0xRRGGBBAA): the paint the census reads (hit_record::paint_colour);
+/// with none, the stand-in 0.5.
+pub fn vertex_means(ir: &ModelIr, meshes: &[MeshStreams]) -> Vec<[f32; 3]> {
+    let mut sums = vec![([0.0f64; 3], 0usize); ir.materials.len()];
+    for (shape, streams) in ir.shapes.iter().zip(meshes) {
+        let Some((sum, n)) = sums.get_mut(shape.material as usize) else { continue };
+        for &c in &streams.colors {
+            for (k, shift) in [24u32, 16, 8].into_iter().enumerate() {
+                sum[k] += f64::from((c >> shift) & 255) / 255.0;
+            }
+            *n += 1;
+        }
+    }
+    sums.into_iter().map(|(sum, n)| if n > 0 { sum.map(|v| (v / n as f64) as f32) } else { [0.5; 3] }).collect()
+}
+
+/// The material as the tracer reads it: a review's kept sprite (hit_record::sprite_kept) with its highlight sprites as its
+/// painted reflection (its program's means, its coordinate, its flags all from that reading), any other as it is.
+pub fn as_traced<'a>(ir: &ModelIr, stem: &str, material: usize, m: &'a MaterialIr) -> std::borrow::Cow<'a, MaterialIr> {
+    if !m.highlight_maps.is_empty() && ir.pbr.get(material).is_none() && hit_record::sprite_kept(stem, &m.name) {
+        std::borrow::Cow::Owned(hit_record::sprite_as_reflection(m))
+    } else {
+        std::borrow::Cow::Borrowed(m)
+    }
+}
+
+/// A material's whole reading (`m`: as_traced's), and the colour its stages give as read (a rule or a review that gives
+/// another keeps its own: no program). Both writers of a material's numbers take it, the tracer's record (rtmt) and the
+/// surface record (pbr_pack.rs): what is decided of a surface is read once, one way.
+pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, m: &MaterialIr, thickness: f32, vertex: [f32; 3]) -> (Reading, [f32; 3]) {
+    // A glTF material says its numbers itself; the game's are read from their stages.
+    let mut r = match ir.pbr.get(material) {
+        Some(p) => hit_record::pbr_reading(p, &pbr_means(ir, m, p)),
+        None => hit_record::read(m),
+    };
+    let read_base = r.base;
+    // A hand-written shader's `ray` rows (materials.md 3.4 layer 3) in place of what its factors say.
+    if m.surface.is_some() {
+        hit_record::apply_ray_rows(&mut r, &m.ray);
+    }
+    finish_reading(ir, stem, material, thickness, vertex, &mut r);
+    (r, read_base)
+}
+
 /// A model's RTMT section: a record a material, then every material's stage copy. `at` is where the section starts
 /// in the model (4-aligned; the records' stages_at count from the model's start); None for a model with no materials. `meshes`
 /// are the model's meshes as write() flattens them (their bounds and triangles give each material's thickness).
@@ -856,52 +901,22 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         return None;
     }
     let mut measures = vec![Measure::new(); ir.materials.len()];
-    // Each material's mean vertex colour over its meshes (0xRRGGBBAA), for the paint the census reads.
-    let mut vertex_sums = vec![([0.0f64; 3], 0usize); ir.materials.len()];
     for (shape, streams) in ir.shapes.iter().zip(meshes) {
         if let Some(m) = measures.get_mut(shape.material as usize) {
             m.add(&streams.positions, &streams.indices);
         }
-        if let Some((sum, n)) = vertex_sums.get_mut(shape.material as usize) {
-            for &c in &streams.colors {
-                for (k, shift) in [24u32, 16, 8].into_iter().enumerate() {
-                    sum[k] += f64::from((c >> shift) & 255) / 255.0;
-                }
-                *n += 1;
-            }
-        }
     }
+    let vertex_means = vertex_means(ir, meshes);
     let sheens = if ir.pbr.is_empty() { hit_record::sheen_roles_kept(ir, stem) } else { Vec::new() };
     let mut records = Vec::with_capacity(ir.materials.len() * RTMT_BYTES);
     let mut stages: Vec<u8> = Vec::new();
     let after_records = at as usize + ir.materials.len() * RTMT_BYTES;
     for (i, m) in ir.materials.iter().enumerate() {
-        // A review's kept sprite (hit_record::sprite_kept): the tracer reads the material with its highlight sprites as
-        // its painted reflection (its program's means, its coordinate, its flags all from that reading).
-        let sprite_kept;
-        let m = if !m.highlight_maps.is_empty() && ir.pbr.get(i).is_none() && hit_record::sprite_kept(stem, &m.name) {
-            sprite_kept = hit_record::sprite_as_reflection(m);
-            &sprite_kept
-        } else {
-            m
-        };
-        // A glTF material says its numbers itself; the game's are read from their stages.
-        let (mut r, count) = match ir.pbr.get(i) {
-            Some(p) => (hit_record::pbr_reading(p, &pbr_means(ir, m, p)), 0),
-            None => (hit_record::read(m), (m.pixel_stage_count as usize).min(m.stages.len())),
-        };
-        // The colour its stages give, as read (a rule or a review below that gives another keeps its own: no program).
-        let read_base = r.base;
-        // A hand-written shader's `ray` rows (materials.md 3.4 layer 3) in place of what its factors say.
-        if m.surface.is_some() {
-            hit_record::apply_ray_rows(&mut r, &m.ray);
-        }
-        // Its mean vertex colour (the paint the census reads, hit_record::paint_colour); none, the stand-in 0.5.
-        let vertex = match vertex_sums[i] {
-            (sum, n) if n > 0 => sum.map(|v| (v / n as f64) as f32),
-            _ => [0.5; 3],
-        };
-        finish_reading(ir, stem, i, measures[i].thickness(), vertex, &mut r);
+        let m = as_traced(ir, stem, i, m);
+        let m: &MaterialIr = &m;
+        let count = if ir.pbr.get(i).is_some() { 0 } else { (m.pixel_stage_count as usize).min(m.stages.len()) };
+        let vertex = vertex_means[i];
+        let (mut r, read_base) = reading_of(ir, stem, i, m, measures[i].thickness(), vertex);
         // A gem is as thick as its own solid, or an open sheet's wall (rt_census::gem_thickness).
         if super::rt_census::is_gem(r.class == Class::Glass, r.ior) {
             r.thickness = super::rt_census::gem_thickness(measures[i].thickness(), measures[i].closed);

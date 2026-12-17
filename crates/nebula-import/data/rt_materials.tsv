@@ -1171,3 +1171,6 @@ tripodbossleg3a	FixMainBody	gloss	0.32	0							Megaleg's maroon plating (m17 aud
 tripodbosslow	FixMainBody_v	gloss	0.32	0							Megaleg's maroon plating (m17 audit, rt_census.rs TIER_B): painted metal, a satin coat (gloss 0.32, metal 0), never the fallback matte; lit by the stage, no debake (none measured)
 tripodbossbodya	FixPipeA_v	gloss	0.32	0							Megaleg's maroon pipes (m17 audit, rt_census.rs TIER_B): painted metal, a satin coat as its plating
 tripodbosslow	FixPipeA_v	gloss	0.32	0							Megaleg's maroon pipes (m17 audit, rt_census.rs TIER_B): painted metal, a satin coat as its plating
+# Battlerock's disks (owner 12-17: darker metallic grey industrial metal, its reflections, roughness and highlights): the huge
+# battleship's cream deck paint (partsY_v, cooked a gloss of 0.89 0.77 0.55) is bare iron, F0 0.56 grey, roughness 0.30.
+hugebattleshipplanet	partsY_v	metal	0.30	1							the disks: bare iron (owner 12-17), F0 0.56 grey, roughness 0.30: an industrial deck that mirrors its sky blurred, not a cream paint		iron

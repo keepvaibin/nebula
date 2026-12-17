@@ -132,10 +132,12 @@ ShadeLobes shade_lobes(ShadeMaterial m, float nv) {
     return l;
 }
 
-// The GGX width of a lobe that meets a light `spread` wide (its radius over its distance): the lobe and the light's face
-// folded together. The lobe stays a whole one, so the light's highlight keeps its energy at every size.
-float shade_widened(float rough, float spread) {
-    return saturate(max(rough * rough, kPbrAlphaLeast) + 0.5f * max(spread, 0.0f));
+// Which way a glowing body of the lamps' list shows in a lobe of this roughness: the share its lamp's highlight gives, the
+// rest the body itself, met by the mirror's ray. A smooth face shows the body sharp; on a rough one a ray seldom finds a thin
+// rail, so the lamp's own sample carries it. The two sum to one at every roughness: no light is lost or counted twice.
+// A lamp with no body (`body` false: one the game asked, an effect's) is all highlight.
+float shade_lamp_share(bool body, float rough) {
+    return body ? smoothstep(0.05f, 0.2f, rough) : 1.0f;
 }
 
 // The radiance a light sends to the eye off the lobe, per unit of the light's light on a face square to it (its
@@ -144,7 +146,7 @@ float3 shade_highlight(ShadeMaterial m, ShadeLobes lobes, float3 n, float3 v, fl
     const float nl = saturate(dot(n, l));
     const float nv = saturate(dot(n, v));
     const float3 h = normalize(l + v);
-    const float alpha = shade_widened(m.rough, spread);
+    const float wide = pbr_widened(m.rough, spread), alpha = wide * wide;
     const float nh = saturate(dot(n, h));
     const float at_nh = sqrt(max(1.0f - nh * nh, 0.0f)), at_nv = sqrt(max(1.0f - nv * nv, 0.0f)), at_nl = sqrt(max(1.0f - nl * nl, 0.0f));
     const float d = pbr_ggx(nh, at_nh, 0.0f, alpha, alpha);

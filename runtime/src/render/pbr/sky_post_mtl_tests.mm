@@ -494,7 +494,7 @@ int main(int argc, char** argv) {
         TestHost host;
         if (!host.start()) {
             std::printf("NOT RUN: no Metal device here has argument buffers of tier 2 and macOS 14\n");
-            return 0;
+            return 77;  // nothing was judged: skipped, never passed
         }
 #if defined(GALAXY_PBR_SEAT)
         std::printf("Metal on %s, through the renderer's seat (its context, ring and deferred releases)\n", host.name().c_str());

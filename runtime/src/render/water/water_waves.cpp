@@ -50,16 +50,32 @@ float wave_number(std::uint32_t index, float tile) {
 // ---------------------------------------------------------------------------------------------------------------
 // W0.
 
-float bowl_height(float phase_x, float phase_z, float x, float z) noexcept {
-    // OceanBowlPoint::calcHeightStatic: sin((phaseX + 0.003 x) + 0.003 z) * 30 + sin(phaseZ + 0.003 z) * 40.
-    return std::sin((phase_x + 0.003f * x) + 0.003f * z) * 30.0f + std::sin(phase_z + 0.003f * z) * 40.0f;
+namespace {
+float swell_phase(const SwellWave& w, float clock, float x, float z) noexcept {
+    const float turned = w.turns * (clock / static_cast<float>(kWaveLoopSeconds));
+    return w.kx * x + w.kz * z - 2.0f * kPi * (turned - std::floor(turned));
+}
+}  // namespace
+
+float bowl_height(float clock, float share, float x, float z) noexcept {
+    float h = 0.0f;
+    for (const SwellWave& w : kSwell) {
+        h += w.height * std::sin(swell_phase(w, clock, x, z));
+    }
+    return share * h;
 }
 
-Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept {
-    const float a = std::cos((phase_x + 0.003f * x) + 0.003f * z) * 30.0f * 0.003f;
-    const float b = std::cos(phase_z + 0.003f * z) * 40.0f * 0.003f;
-    return {a, a + b};
+Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept {
+    Vec2 g{};
+    for (const SwellWave& w : kSwell) {
+        const float rise = w.height * std::cos(swell_phase(w, clock, x, z));
+        g.x += w.kx * rise;
+        g.y += w.kz * rise;
+    }
+    return {share * g.x, share * g.y};
 }
+
+float bowl_rate(float off, float radius) noexcept { return std::clamp((radius - off) / kBowlRimFade, 0.0f, 1.0f); }
 
 float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
                   float rate) noexcept {
@@ -138,7 +154,10 @@ std::vector<std::complex<float>> initial_spectrum(const WaveSpectrum& spectrum, 
             // S(kx, kz) = S(w) dw/dk / k D(theta): the spectrum per unit wave-vector area.
             const double sk = static_cast<double>(jonswap(spectrum, w)) * dwdk / k *
                               directional_spread(spectrum, std::atan2(kz, kx));
-            const double amp = std::sqrt(sk * dk * dk / 2.0);
+            // The wave vector and its opposite each carry this much into the field (evaluate_cascade: h0(k) and conj(h0(-k))),
+            // and xi's square is 2 on the mean: a quarter, so the sea's variance is the spectrum's. (By half, the sea stood
+            // 1.4 times its wind's height.)
+            const double amp = std::sqrt(sk * dk * dk / 4.0);
             h0[static_cast<std::size_t>(m) * n + i] =
                 std::complex<float>(static_cast<float>(xi.real() * amp), static_cast<float>(xi.imag() * amp));
         }
@@ -230,8 +249,8 @@ CascadeField evaluate_cascade(const std::vector<std::complex<float>>& h0, float 
                 continue;
             }
             const std::size_t neg = static_cast<std::size_t>((n - m) & (n - 1)) * n + ((n - i) & (n - 1));
-            const float w = dispersion(k);
-            const C e(std::cos(w * t), std::sin(w * t));
+            const float phase = wave_phase(k, t);
+            const C e(std::cos(phase), std::sin(phase));
             const C h = h0[at] * e + std::conj(h0[neg]) * std::conj(e);
             const C i_unit(0.0f, 1.0f);
             const C dx = -i_unit * (kx / k) * h;
@@ -293,30 +312,18 @@ CascadeField evaluate_cascade(const std::vector<std::complex<float>>& h0, float 
 // ---------------------------------------------------------------------------------------------------------------
 // O3.
 
-float cascade_period(float tile) noexcept { return std::sqrt(2.0f * kPi * tile / kGravity); }
-
-std::array<bool, 3> CascadeStagger::plan(double t, double dt) noexcept {
-    std::array<bool, 3> run{};
-    for (std::size_t c = 0; c < 3; ++c) {
-        const double bound = static_cast<double>(cascade_period(WaveSpectrum::kTiles[c])) / divisions_;
-        const double stale = t - computed_at_[c];
-        // Recomputed when this frame would reach the bound, or skipping it would make the next update jump past it.
-        run[c] = !started_ || stale >= bound || stale + dt > bound;
-        if (run[c]) {
-            computed_at_[c] = t;
-        }
-    }
-    started_ = true;
-    return run;
+float wave_clock(double seconds) noexcept {
+    const double within = std::fmod(seconds, kWaveLoopSeconds);
+    return static_cast<float>(within < 0.0 ? within + kWaveLoopSeconds : within);
 }
 
-void CascadeStagger::reset() noexcept {
-    computed_at_ = {-1.0e9, -1.0e9, -1.0e9};
-    started_ = false;
+float wave_turns(float k) noexcept {
+    return std::max(std::round(dispersion(k) * static_cast<float>(kWaveLoopSeconds) / (2.0f * kPi)), 1.0f);
 }
 
-float stagger_phase_error_degrees(float tile, double t, double computed) noexcept {
-    return static_cast<float>(360.0 * (t - computed) / static_cast<double>(cascade_period(tile)));
+float wave_phase(float k, float clock) noexcept {
+    const float turned = wave_turns(k) * (clock / static_cast<float>(kWaveLoopSeconds));
+    return 2.0f * kPi * (turned - std::floor(turned));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -355,8 +362,8 @@ Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) n
     return d * scale;
 }
 
-float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) noexcept {
-    return length(bowl_gradient(phase_x, phase_z, x, z)) + 0.5f * kBowlCurvature * std::max(cap, 0.0f);
+float bowl_slope_bound(float clock, float share, float x, float z, float cap) noexcept {
+    return length(bowl_gradient(clock, share, x, z)) + 0.5f * kBowlCurvature * std::max(cap, 0.0f);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -417,6 +424,45 @@ void rasterize_ice_mask(RippleGrid& grid, const IceStepMask& tiles) noexcept {
     }
 }
 
+float ripple_damping(float dt, bool resting) noexcept {
+    return 1.0f - std::exp(-(resting ? kRippleRestDampingRate : kRippleDampingRate) * dt);
+}
+
+void contact_ripples(Vec3 last, Vec3 now, float radius, std::vector<RippleInjector>& out) noexcept {
+    const Vec3 way = now - last;
+    const float gone = length(way);
+    if (!(radius > 0.0f) || !(gone > 0.0f) || !(gone <= kContactJump)) {
+        return;
+    }
+    const auto draft = [&](float y) {
+        const float off = y / (1.5f * radius), in = std::max(1.0f - off * off, 0.0f);
+        return kContactDraft * radius * in * in;
+    };
+    if (const float d = draft(last.y); d > 0.0f) {
+        out.push_back({last, radius, d});
+    }
+    if (const float d = draft(now.y); d > 0.0f) {
+        out.push_back({now, radius, -d});
+    }
+}
+
+float plunge_height(float v0, float drop, float frequency) noexcept {
+    // 4 units for a fall of 13 m, and never steeper than water stands: a wave of this frequency breaks past a k of 0.3.
+    const float impact = std::sqrt(v0 * v0 + 2.0f * kGravity * std::max(drop, 0.0f));
+    return std::min(0.0025f * impact, 0.3f * kRippleSpeed / frequency);
+}
+
+float plunge_strength(float v0, float drop, float width, std::uint32_t samples, float radius, float frequency, float step_seconds) noexcept {
+    if (samples == 0u || !(width > 0.0f) || !(radius > 0.0f) || !(frequency > 0.0f)) {
+        return 0.0f;
+    }
+    // A point adding s sin(wt) a step drives the surface by w s / dt; over a bump of radius r it answers with that over
+    // (w^2 + (2 c / r)^2). Points closer than their bumps add up as the root of their number, their phases being chance.
+    const float spread = 2.0f * kRippleSpeed / radius;
+    const float together = std::sqrt(std::max(static_cast<float>(samples) * 2.0f * radius / width, 1.0f));
+    return plunge_height(v0, drop, frequency) * step_seconds * (frequency * frequency + spread * spread) / (frequency * together);
+}
+
 void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injectors) noexcept {
     for (const RippleInjector& j : injectors) {
         const float r = std::max(j.radius, grid.texel);
@@ -435,7 +481,9 @@ void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injecto
                     continue;
                 }
                 const float c = std::cos(0.5f * kPi * d / r);
-                grid.now[static_cast<std::size_t>(y) * grid.size + static_cast<std::size_t>(x)] += j.strength * c * c;
+                const std::size_t i = static_cast<std::size_t>(y) * grid.size + static_cast<std::size_t>(x);
+                grid.now[i] += j.strength * c * c;
+                grid.before[i] += j.strength * c * c;
             }
         }
     }
@@ -450,6 +498,7 @@ void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injecto
 void ripple_substep(RippleGrid& grid, float dt, bool use_mask) noexcept {
     const float courant = ripple_courant(grid.texel, dt);
     const float c2 = courant * courant;
+    const float kept = 1.0f - ripple_damping(dt);
     const std::uint32_t n = grid.size;
     std::vector<float> next(grid.now.size(), 0.0f);
     const auto at = [&](int x, int y) {
@@ -468,7 +517,7 @@ void ripple_substep(RippleGrid& grid, float dt, bool use_mask) noexcept {
             const int ix = static_cast<int>(x);
             const int iy = static_cast<int>(y);
             const float lap = at(ix - 1, iy) + at(ix + 1, iy) + at(ix, iy - 1) + at(ix, iy + 1) - 4.0f * grid.now[i];
-            next[i] = grid.now[i] + (grid.now[i] - grid.before[i]) * (1.0f - kRippleDamping) + c2 * lap;
+            next[i] = grid.now[i] + (grid.now[i] - grid.before[i]) * kept + c2 * lap;
         }
     }
     grid.before = grid.now;

@@ -31,11 +31,13 @@ struct RibbonConstants {
     float3 water_albedo;     // the clear water's single-scattering albedo (from the medium; near white)
     uint plunge_samples;
     float3 foam_albedo;
-    uint splash_capacity;
+    uint splash_first;       // where its records start in g_splashes
     float plunge_radius;     // half the base thickness
     float plunge_frequency;  // radians/s
-    float plunge_strength;   // units per (unit/s of impact speed)
+    float plunge_strength;   // units a point adds in a game step
     float pad;
+    float2 plunge_from;      // the line it falls to, on the ripple window's plane
+    float2 plunge_to;
 };
 ConstantBuffer<RibbonConstants> g_ribbon : register(b0);
 
@@ -44,7 +46,6 @@ SamplerState g_wrap : register(s0);
 WATER_FORMAT(rgba16f) RWTexture2D<float4> g_normal_roughness : register(u0);
 WATER_FORMAT(rgba16f) RWTexture2D<float4> g_albedo_opacity : register(u1);
 RWStructuredBuffer<Splash> g_splashes : register(u2);
-RWByteAddressBuffer g_splash_count : register(u3);
 
 float3 unpack_normal(float2 xy) {
     const float2 n = xy * 2.0f - 1.0f;
@@ -101,20 +102,15 @@ void ribbon_plunge(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const float u = (float(id.x) + 0.5f) / float(g_ribbon.plunge_samples);
-    const float3 lip = lerp(g_ribbon.lip_start, g_ribbon.lip_end, u);
-    const float3 base = lip + g_ribbon.down * g_ribbon.drop;
-    const float impact = fall_speed(g_ribbon.v0, g_ribbon.drop);
     Splash s;
-    s.xz = base.xz;
+    s.xz = lerp(g_ribbon.plunge_from, g_ribbon.plunge_to, u);
     s.radius = g_ribbon.plunge_radius;
-    s.strength = g_ribbon.plunge_strength * impact;
-    s.frequency = g_ribbon.plunge_frequency * (0.8f + 0.4f * hash11(id.x * 2u + 1u));
+    s.strength = g_ribbon.plunge_strength;
+    // A whole number of turns in the waves' loop, as every wave has: its clock starts over without a jump.
+    const float turn = 2.0f * kWaterPi / kWaveLoopSeconds;
+    s.frequency = turn * round(g_ribbon.plunge_frequency * (0.8f + 0.4f * hash11(id.x * 2u + 1u)) / turn);
     s.phase = 2.0f * kWaterPi * hash11(id.x * 2u);
     s.kind = kSplashPlunge;
-    s.grids = impact > kWakeSpeed ? 3u : 1u;
-    uint slot;
-    g_splash_count.InterlockedAdd(0u, 1u, slot);
-    if (slot < g_ribbon.splash_capacity) {
-        g_splashes[slot] = s;
-    }
+    s.pad = 0u;
+    g_splashes[g_ribbon.splash_first + id.x] = s;
 }

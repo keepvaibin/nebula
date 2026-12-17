@@ -383,7 +383,7 @@ private:
     void rt_water_vis();
     void walk_water_vis();  // draw_walker.cpp: the walk of rt_water_vis_items_
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
-    std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    void rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
     bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
                          std::vector<std::uint32_t>& out) const;
     bool rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t map, std::uint32_t wrap,
@@ -391,8 +391,7 @@ private:
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
-    void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
-                core::RtFrameInput& in);
+    void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
@@ -426,6 +425,8 @@ private:
     // The upscaler's reactive mask raised where the traced light changed (RtWalk::reactive), at the scene's end where a
     // temporal upscaler reads it (draw_walker.cpp walk_scene_end).
     void rt_reactive();
+    // The scene's target as light for the outside denoiser (RtWalk::light_to_denoiser), right before the upscaler.
+    void rt_light_to_denoiser();
     // At a left-out draw's turn: the clear layer's colour over the scene where the draw is one of the clear layer's (a
     // draw the review hides is not).
     void rt_clear_over_at(std::uint32_t draw);
@@ -472,6 +473,7 @@ private:
     }
     void rt_clear_over() noexcept {}
     void rt_reactive() noexcept {}
+    void rt_light_to_denoiser() noexcept {}
     void rt_clear_over_at(std::uint32_t) noexcept {}
     [[nodiscard]] bool rt_lays_clear(std::uint32_t) const noexcept { return false; }
     void rt_count_overlay(std::uint32_t) noexcept {}
@@ -1081,7 +1083,11 @@ private:
     // 2D: whether a list that shows need not be drawn: its picture would go unshown at the present rate, and nothing the
     // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
+    [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
+    void note_list_undrawn();
     std::uint64_t undrawn_lists_ = 0u;  // since the start
+    std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
+    LateLists late_lists_;              // the render thread's
 
     // A temporal scene's texture level shift in 32nds, from its render scale to the output's (0 outside one).
     float scene_mip_bias_ = 0.0f;

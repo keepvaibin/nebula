@@ -44,7 +44,7 @@ constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the m
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
-constexpr std::uint8_t kRtmtMetal = 2u, kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+constexpr std::uint8_t kRtmtMetal = 2u, kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtTranslucent = 8u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 // Item word 15 bit 28 (rt_frame.hlsli kLookShowsItself): a painted material whose light is painted into its art and not
 // taken out (no HIT2_PAINTED_LIT): it shows its colour as its light, never lit again by the tracer.
 constexpr std::uint32_t kRtLookShowsItself = 1u << 28u;
@@ -61,8 +61,9 @@ constexpr std::uint32_t kRtLookEnvAdded = 1u << 30u;
 // What made a material a light (hit_record.rs GLOW_*, glow_source bits 5-7): a hot body by its name (lava, a sun).
 constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
-// steps (rt_shade.hlsli rt_hit_read squares it back).
-constexpr float kRtEmissionMost = 4.0f;
+// steps (rt_shade.hlsli rt_hit_read squares it back). 1 is a white surface lit at the stage's exposure; 16 leaves room for
+// a hot body's luminance (lava's 500 cd/m2 is 10.5 at a bright stage's 150 lux), which 4 clipped.
+constexpr float kRtEmissionMost = 16.0f;
 // Item word 23 (rt_frame.hlsli kOptics*): bits 0-7 the transmission x 255; bits 8-15 the body, 0 the class's own, else
 // 1 + body x 254; bits 16-23 the shine, 0 the class's own, else 1 + shine / 16 x 254. Item word 24: its painted
 // reflection's colour (env_tint) a byte a channel, bit 24 set where the record gives one.
@@ -140,14 +141,6 @@ struct RtLook {
     // to it scales the light (a lamp it dims, tints or turns off); `glow_cooked_known` false: none to scale by.
     float glow[4]{};
     std::uint8_t glow_source = 0u;
-    // The ambient its first colour channel reads where that channel is lit (its program head's ambient colour 0, word
-    // 17, and channel bits, word 19: enabled and lit by lights): the raster's A for a draw the game names no ambient
-    // for (rt_glue.cpp rt_item_light). `ambient_known` false: no program, or a channel the lights do not reach.
-    float ambient[3]{};
-    bool ambient_known = false;
-    // That channel takes its ambient from the vertex colour (word 19 bit 3 of its nibble: the cook's ambient source),
-    // not from the register: the ambient the game names at the draw never reaches it (rt_glue.cpp kRtOwnNeutral).
-    bool ambient_vertex = false;
     // Lit, but its colour does not rise with light (HIT2_COLOUR_UNLIT): the raster shows its colour whole on every side
     // (Ghostly's tower and the Galaxy Reactor's stone: their light only adds a glow through the alpha on the faces
     // turned from it). rt_glue.cpp lights it by the frame's light, as the scene around it (the owner's Good Egg
@@ -175,6 +168,15 @@ inline std::uint32_t rt_emission_bytes(const float emission[3]) noexcept {
         out |= static_cast<std::uint32_t>(std::lround(std::sqrt(share) * 255.0f)) << (8u * c);
     }
     return out;
+}
+
+// A hot body's emission (word 14's low three bytes) from its glow (colour, largest channel 1; then minus its luminance,
+// cd/m2) at the stage's exposure (lux): its luminance over a white surface's at the exposure (E / pi), as a lamp's light is
+// its intensity over the exposure (rt_emitters.cpp finish).
+inline std::uint32_t rt_hot_emission_bytes(const float glow[4], float exposure) noexcept {
+    const float level = std::min(-glow[3] * 3.14159265f / std::max(exposure, 1.0f), kRtEmissionMost);
+    const float emission[3] = {glow[0] * level, glow[1] * level, glow[2] * level};
+    return rt_emission_bytes(emission);
 }
 
 // A clear thing's tint keep (0 to 1) as word 15's low byte: 0 the class's own (a record of 0 or below: the cook's clear
@@ -208,7 +210,7 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
         const long kind = std::lround((ior - 1.0f) * 100.0f);
         look.index = kind >= 1 && kind <= 7 ? static_cast<std::uint32_t>(kind) << 12u : 0u;
     }
-    // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's; a wall's,
+    // Water's waves (rt_waves.hlsli sea_calm): its row's wave_scale in bits 20-27 (0: the stage's; a wall's,
     // rt_look_body_water).
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;

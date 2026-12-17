@@ -1939,9 +1939,10 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
         ++wait_count;
     }
     if (transfer_wait != 0u && transfer_timeline_ != VK_NULL_HANDLE) {
-        // The copies' textures are acquired by barriers at the start of the batch (fragment shading, or a later copy into them).
+        // The copies' textures are acquired by barriers at the start of the batch (the draws, the tracer's passes, or a later copy into them).
         waits[wait_count] = transfer_timeline_;
-        wait_stages[wait_count] = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        wait_stages[wait_count] =
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
         wait_values[wait_count] = transfer_wait;
         ++wait_count;
     }

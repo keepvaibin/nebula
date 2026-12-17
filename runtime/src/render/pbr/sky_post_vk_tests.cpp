@@ -805,7 +805,7 @@ int main(int argc, char** argv) {
     TestHost host;
     if (!host.start(argc > 3 ? argv[3] : "")) {
         std::printf("NOT RUN: no Vulkan 1.2 device here has what the passes need\n");
-        return 0;
+        return 77;  // nothing was judged: skipped, never passed
     }
     std::printf("Vulkan on %s, the validation layer %s\n", host.name().c_str(), host.checks() ? "on" : "not found");
     const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };

@@ -774,21 +774,21 @@ bool the_emitters_are_finished_binned_and_linked() {
                      low_sun[2] < 0.85f, "a low sun is warmer at the same brightness");
     {
         // A stage lit by a wide body where the game names no key: Battlerock's planet (201 127 27.4 lux) amber at a
-        // luminance of 1, its blue held to a quarter of its red; a grey body grey; a light of nothing or no number white.
+        // luminance of 1, its blue held to half its red; a grey body grey; a light of nothing or no number white.
         float amber[3]{}, grey[3]{}, nothing[3]{}, no_number[3]{};
         rt_body_tint(201.0f, 127.0f, 27.4f, amber);
         rt_body_tint(50.0f, 50.0f, 50.0f, grey);
         rt_body_tint(0.0f, 0.0f, 0.0f, nothing);
         rt_body_tint(NAN, 1.0f, 1.0f, no_number);
-        ok &= expect(std::fabs(luma(amber) - 1.0f) < 1e-4f && amber[0] > 1.3f && amber[2] < 0.4f &&
-                         amber[0] / amber[2] <= 4.0f + 1e-3f && amber[0] / amber[2] > 3.9f,
-                     "a planet's amber, its saturation held to four to one");
+        ok &= expect(std::fabs(luma(amber) - 1.0f) < 1e-4f && amber[0] > 1.1f && amber[2] < 0.7f &&
+                         amber[0] / amber[2] <= 2.0f + 1e-3f && amber[0] / amber[2] > 1.95f,
+                     "a planet's amber, its saturation held to two to one");
         ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-5f && std::fabs(grey[2] - 1.0f) < 1e-5f, "a grey body lights white");
         ok &= expect(nothing[0] == 1.0f && nothing[2] == 1.0f && no_number[0] == 1.0f && no_number[1] == 1.0f, "nothing or no number: white");
         float pure[3]{};
         rt_body_tint(0.0f, 0.0f, 400.0f, pure);
-        ok &= expect(std::fabs(luma(pure) - 1.0f) < 1e-4f && pure[2] / std::max(pure[0], 1e-6f) <= 4.0f + 1e-3f,
-                     "a pure blue body taken back to four to one");
+        ok &= expect(std::fabs(luma(pure) - 1.0f) < 1e-4f && pure[2] / std::max(pure[0], 1e-6f) <= 2.0f + 1e-3f,
+                     "a pure blue body taken back to two to one");
     }
     {
         // Dusty Dune's painted sun 18.7 degrees up, Buoy Base's 2 degrees, over a ground whose up is y.
@@ -797,14 +797,6 @@ bool the_emitters_are_finished_binned_and_linked() {
         float seen[3] = {c187, s187, 0.0f}, unseen[3] = {c187, s187, 0.0f};
         rt_sun_lift(seen, up, true);
         rt_sun_lift(unseen, up, false);
-        // A seen sun at 15 degrees under a key at 70 takes the key's level on the ground, at most 3 times; one over the
-        // key, a rig's key (0) or a sun not finite keep the share.
-        const float s15 = std::sin(15.0f / 57.29578f), s70 = std::sin(70.0f / 57.29578f);
-        ok &= expect(std::fabs(rt_seen_sun_level(0.5f, 0.75f) - 1.5f) < 1e-5f, "a seen sun under the key takes its level");
-        ok &= expect(rt_seen_sun_level(s15, s70) == 3.0f, "a seen sun's level is capped at 3");
-        ok &= expect(rt_seen_sun_level(s70, s15) == 1.0f && rt_seen_sun_level(s15, 0.0f) == 1.0f &&
-                         rt_seen_sun_level(NAN, s70) == 1.0f,
-                     "a sun over its key, a rig's key or no sun keeps the share");
         ok &= expect(seen[1] == s187 && seen[0] == c187 && unseen[1] == s187, "a sun over 18 degrees stays, seen or not");
         const float s2 = std::sin(2.0f / 57.29578f), c2 = std::cos(2.0f / 57.29578f);
         float low_seen[3] = {0.0f, s2, c2}, grazing[3] = {std::cos(0.1f), std::sin(0.1f), 0.0f};
@@ -825,24 +817,13 @@ bool the_emitters_are_finished_binned_and_linked() {
         ok &= expect(!rt_sun_seen(true, true, true, object_on_sky, none), "no sky way: not seen");
         ok &= expect(rt_sun_seen(false, true, false, object_low, none) && !rt_sun_seen(false, false, true, object_low, sky_sun),
                      "a sun from the sky's picture is seen; a key light is not");
-        float beach[3] = {0.0f, s4, c4}, keyless[3] = {0.0f, s4, c4}, low_key[3] = {0.0f, s4, c4}, high_key[3] = {0.0f, s4, c4};
-        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun), 0.577f);
-        ok &= expect(std::fabs(beach[1] - 0.577f) < 1e-4f && beach[0] == 0.0f && beach[2] > 0.81f,
-                     "Beach Bowl's low game sun lifted to its key's 35 degrees, on its own bearing, as g19 had it");
-        rt_sun_lift(keyless, up, false);
-        rt_sun_lift(low_key, up, false, 0.1f);
-        rt_sun_lift(high_key, up, false, 1.0f);
-        ok &= expect(std::fabs(keyless[1] - 0.375f) < 1e-4f && std::fabs(low_key[1] - 0.375f) < 1e-4f,
-                     "an unseen sun with no key, or a key under 22 degrees, lifted to 22");
-        ok &= expect(std::fabs(high_key[1] - 0.866f) < 1e-4f, "a key overhead lifts an unseen sun to 60 degrees at most");
-        float seen_low[3] = {0.0f, s2, c2}, unseen_mid[3] = {c187, s187, 0.0f};
-        rt_sun_lift(seen_low, up, true, 0.577f);
-        rt_sun_lift(unseen_mid, up, false, 0.577f);
-        ok &= expect(std::fabs(seen_low[1] - 0.0698f) < 1e-4f && std::fabs(unseen_mid[1] - 0.577f) < 1e-4f,
-                     "a seen sun takes no key floor; an unseen one over 18 degrees (Dusty Dune's) rises to its key");
-        float over_key[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
-        rt_sun_lift(over_key, up, false, 0.577f);
-        ok &= expect(over_key[1] == 0.9f, "an unseen sun over its key stays");
+        float beach[3] = {0.0f, s4, c4};
+        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun));
+        ok &= expect(std::fabs(beach[1] - 0.375f) < 1e-4f && beach[0] == 0.0f && beach[2] > 0.9f,
+                     "a low game sun its sky does not show lifted to 22 degrees, on its own bearing");
+        float over[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
+        rt_sun_lift(over, up, false);
+        ok &= expect(over[1] == 0.9f, "an unseen sun over 18 degrees stays");
     }
     const float cyan[3] = {0.095f, 0.612f, 0.934f};  // Dusty Dune's painted sky
     float sky[3]{};
@@ -1072,6 +1053,14 @@ bool the_water_rings_are_traced_under_their_draw() {
     channel.water_body = static_cast<std::uint8_t>(1u + static_cast<unsigned>(water::FluidBodyKind::Ring));
     channel.mask = rt::kMaskBlended;
     world.instances.push_back(channel);
+    // The stage's model carries a flat sheet at the bowl's level (Beach Bowl's CxSeaMat), and a pool no body of the stage's is.
+    RtInstanceIn sheet = instance(3u, 5u), pool = instance(4u, 6u);
+    sheet.water_body = pool.water_body = kRtWaterBodyModel;
+    sheet.mask = pool.mask = rt::kMaskBlended;
+    sheet.water_at = {0.0f, 0.0f, 0.0f, 130.0f};  // the golden bowl: at the world's origin, 125 across half of it
+    pool.water_at = {0.0f, 90000.0f, 0.0f, 300.0f};
+    world.instances.push_back(sheet);
+    world.instances.push_back(pool);
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     rt::fake::log().async_queue = true;
@@ -1087,19 +1076,21 @@ bool the_water_rings_are_traced_under_their_draw() {
         table[std::size_t{id} * kRtItemWords + 1u] = 4u | (id + 1u) << 8u;  // a surface, light set id + 1
     }
     std::vector<std::pair<const std::uint32_t*, std::size_t>> uploads;
-    const auto uploaded_flags = [&](std::uint32_t id) -> std::uint32_t {
+    const auto table_word = [&](std::uint32_t id, std::size_t word) -> std::uint32_t {
         for (const auto& [words, bytes] : uploads) {
             if (bytes >= table.size() * 4u && words[0] == table[0] && words[std::size_t{9u} * kRtItemWords] == table[std::size_t{9u} * kRtItemWords]) {
-                return words[std::size_t{id} * kRtItemWords + 1u];
+                return words[std::size_t{id} * kRtItemWords + word];
             }
         }
         return 0xFFFFFFFFu;
     };
+    const auto uploaded_flags = [&](std::uint32_t id) { return table_word(id, 1u); };
     float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
     water::Vec3 eye{100.0f, 400.0f, 1500.0f};
-    const auto water_frame = [&](bool drawn) {
+    const auto water_frame = [&](bool drawn, bool paths = false) {
         ++world.frame_index;
         RtFrameInput in = world.input();
+        in.paths = paths;
         in.items = table;
         uploads.clear();
         const RtAllocate inner = in.allocate;
@@ -1146,11 +1137,35 @@ bool the_water_rings_are_traced_under_their_draw() {
     }
     ok &= expect(last.refused == 0u && last.water_rings != 0u, "the bowl's rings are refitted from this frame's streams");
     ok &= expect(last.water_placed == last.water_rings, "each in the scene under its body's water item once built");
-    ok &= expect(last.water_hidden == 2u, "the bowl's and the channel's code-drawn seas are met by no ray: their rings stand in for them");
+    ok &= expect(last.water_hidden == 3u, "the bowl's and the channel's code-drawn seas and the model's sheet at the bowl's level are met by no ray: the rings stand in for them");
+    {
+        // The card's second queue: one submission a frame and one wait for it, before the scene structure (the stand-in
+        // counts a scene built ahead of the wait as a fault).
+        const std::uint32_t submits = rt::fake::log().async_submits, waits = rt::fake::log().async_waits;
+        last = water_frame(true);
+        ok &= expect(rt::fake::log().async_submits == submits + 1u && rt::fake::log().async_waits == waits + 1u && rt::fake::log().faults == 0u,
+                     "the water's async work is submitted once a frame and waited for once, before the scene is built");
+    }
+    {
+        const RtFrameReport traced = last, reference = water_frame(true, true);
+        ok &= expect(reference.water_placed == traced.water_placed && reference.water_rings == traced.water_rings &&
+                         reference.water_hidden == traced.water_hidden,
+                     "the path-traced reference meets the same water, its rings under the same items");
+        last = water_frame(true);
+        ok &= expect(rt_water_moves(false, false, 3.0f, 3.0f), "played, the water moves with the display");
+        ok &= expect(!rt_water_moves(false, true, 3.0f, 3.0f) && !rt_water_moves(true, false, 3.0f, 3.0f) && rt_water_moves(false, true, 3.1f, 3.0f),
+                     "under a reference, as in fixed steps, it stands while the stage's time does");
+    }
     // As placed: each sea's own copy with no mask (no ray meets it), each ring under its id with the sea's mask.
     std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
     for (const rt::PlacedInstance& placed : walk.scene().placed()) {
         const std::uint32_t id = placed.id_mask & (rt::kItemsMost - 1u), mask = placed.id_mask >> 24u;
+        if (id == sheet.id) {
+            ok &= expect(mask == 0u && placed.from != rt::kPlaceFromViewAt, "the sheet in the bowl's own surface is met by no ray, and the rings take the sea's item, not its");
+        }
+        if (id == pool.id) {
+            ok &= expect(mask == rt::kMaskBlended, "a pool no body of the stage's covers stays as drawn");
+        }
         if (id != sea.id && id != channel.id) {
             continue;
         }
@@ -1173,28 +1188,44 @@ bool the_water_rings_are_traced_under_their_draw() {
     {
         const std::span<const std::uint32_t> rings = walk.water_table();
         const std::span<const rt::PlacedInstance> placed = walk.scene().placed();
-        ok &= expect(rings.size() > 2u && rings[1] == last.water_placed && rings[0] + rings[1] <= placed.size(),
+        ok &= expect(rings.size() > 4u && rings[1] == last.water_placed && rings[0] + rings[1] <= placed.size(),
                      "the table counts the placed rings");
-        bool rings_only = rings.size() > 2u, rows_inside = rings.size() > 2u, unit = true;
+        // rt_common.hlsli's layout: a head of four words, four a ring (its rows, their count, its body's words), then the sea's.
+        constexpr std::size_t kHead = 4u, kRing = 4u, kSea = sizeof(water::SeaFieldC) / 4u, kBody = sizeof(water::SeaBodyC) / 4u;
+        bool rings_only = rings.size() > 4u, rows_inside = rings.size() > 4u, unit = true, bodies = rings.size() > 4u, along = true;
         std::uint32_t flat = 0u, rails = 0u;
         for (std::uint32_t n = 0; rings_only && n < placed.size(); ++n) {
             rings_only = (placed[n].from == rt::kPlaceFromViewAt) == (n - rings[0] < rings[1]);
         }
         for (std::uint32_t n = 0; rows_inside && n < rings[1]; ++n) {
-            const std::uint32_t at = rings[2u + 2u * n] / 4u, rows = rings[3u + 2u * n];
-            rows_inside = rings[2u + 2u * n] % 4u == 0u && at >= 2u + 2u * rings[1] && rows != 0u && at + std::size_t{rows} * 8u <= rings.size();
+            const std::uint32_t* const ring = &rings[kHead + kRing * n];
+            const std::uint32_t at = ring[0] / 4u, rows = ring[1], body = ring[2] / 4u;
+            rows_inside = ring[0] % 4u == 0u && at >= kHead + kRing * rings[1] && rows != 0u && at + std::size_t{rows} * 8u <= rings.size();
+            bodies = bodies && rings[2] != 0u && rings[2] / 4u + kSea <= rings.size() && ring[2] % 4u == 0u && body >= kHead + kRing * rings[1] &&
+                     body + kBody <= rings.size() &&
+                     rings[body + 3u] == static_cast<std::uint32_t>(rows == 1u ? water::FluidBodyKind::Bowl : water::FluidBodyKind::Ring);
             (rows == 1u ? flat : rails) += 1u;
+            float before = -1.0f;
             for (std::uint32_t r = 0; rows_inside && r < rows; ++r) {
                 float n3[3];
                 std::memcpy(n3, rings.data() + at + r * 8u + 4u, sizeof(n3));
+                const float here = std::bit_cast<float>(rings[at + r * 8u + 3u]);
+                along = along && here > before && (r != 0u || here == 0.0f);
+                before = here;
                 unit &= std::fabs(n3[0] * n3[0] + n3[1] * n3[1] + n3[2] * n3[2] - 1.0f) < 1e-3f;
             }
         }
         ok &= expect(rings_only, "the instances the table names are the rings, every one and no other");
         ok &= expect(rows_inside && unit, "each ring's rows lie in the table, each with a unit normal");
+        ok &= expect(along, "each row says how far along its rail it stands");
+        ok &= expect(bodies, "each ring names its own body's words, and the head the sea's, once the waves are made");
+        const auto item_ring = [&](std::uint32_t id) { return table_word(id, kRtItemRingWord); };
+        const std::uint32_t sea_ring = item_ring(sea.id), channel_ring = item_ring(channel.id);
+        ok &= expect(sea_ring != 0u && channel_ring != 0u && sea_ring <= rings[1] && channel_ring <= rings[1] && item_ring(1u) == 0u &&
+                         rings[kHead + kRing * (sea_ring - 1u) + 1u] == 1u && rings[kHead + kRing * (channel_ring - 1u) + 1u] > 1u,
+                     "each sea's item names a ring of its own body, no other item any");
         ok &= expect(flat != 0u && rails != 0u, "the bowl's rings have one row, the channel's its rail");
-        // As sent: the frame's constants name the table's place in the items' buffer, and a ring's rows are named from
-        // the buffer's start, where the shader reads them.
+        // As sent: the frame's constants name the table's place in the items' buffer; what it names is from its own first byte.
         std::uint32_t table_at = 0u;
         (void)world.arena.last([&](std::span<const std::uint8_t> b) {
             if (b.size() != kRtFrameConstantBytes) {
@@ -1204,13 +1235,10 @@ bool the_water_rings_are_traced_under_their_draw() {
             return table_at != 0u;
         });
         const auto sent = world.arena.last([&](std::span<const std::uint8_t> b) {
-            return table_at != 0u && b.size() >= table_at + rings.size() * 4u && std::memcmp(b.data() + table_at, rings.data(), 8u) == 0;
+            return table_at != 0u && b.size() >= table_at + rings.size() * 4u &&
+                   std::memcmp(b.data() + table_at, rings.data(), rings.size() * 4u) == 0;
         });
-        std::uint32_t rows_at = 0u;
-        if (!sent.empty()) {
-            std::memcpy(&rows_at, sent.data() + table_at + 8u, 4u);
-        }
-        ok &= expect(!sent.empty() && rows_at == table_at + rings[2], "the table is sent after the items, its rows named from the buffer's start");
+        ok &= expect(!sent.empty(), "the table is sent after the items, as it was made");
     }
     // Far from the stage's origin the tracer's world stands off the stage's: the rings stand off with it, so the eye sees
     // the sea and its surface where it saw them.
@@ -1228,8 +1256,11 @@ bool the_water_rings_are_traced_under_their_draw() {
                 moved = moved && std::fabs(at_off[n][c] - (at[n][c] - anchor[c])) < 0.01f;
             }
         }
-        for (std::size_t n = 2u + 2u * std::size_t{rows[1]}; same && n < rows.size(); ++n) {
-            same = std::fabs(std::bit_cast<float>(rows_off[n]) - std::bit_cast<float>(rows[n])) < 0.01f;
+        for (std::size_t ring = 0; same && ring < rows[1]; ++ring) {
+            const std::uint32_t* const named = &rows[4u + 4u * ring];
+            for (std::size_t n = named[0] / 4u; same && n < named[0] / 4u + std::size_t{named[1]} * 8u; ++n) {
+                same = std::fabs(std::bit_cast<float>(rows_off[n]) - std::bit_cast<float>(rows[n])) < 0.01f;
+            }
         }
         ok &= expect(moved, "the tracer's world off the stage's: every ring off by as much");
         ok &= expect(same, "and its body's surface where the eye saw it");
@@ -1251,7 +1282,8 @@ bool the_water_rings_are_traced_under_their_draw() {
         eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);
-    ok &= expect(walk.water_table().empty(), "no ring placed: no table");
+    ok &= expect(walk.water_table().size() == 4u + sizeof(water::SeaFieldC) / 4u && walk.water_table()[1] == 0u && walk.water_table()[2] == 16u,
+                 "no ring placed: the sea's words alone, for water no ring takes");
     ok &= expect(undrawn.water_rings != 0u && undrawn.water_placed == 0u && undrawn.water_hidden == 0u,
                  "no draw of the seas this frame: their rings are refitted but placed under no item");
     ok &= expect(uploaded_flags(sea.id) != 0xFFFFFFFFu && !ringed(sea.id) && !ringed(channel.id),
@@ -1500,6 +1532,16 @@ bool the_cache_traces_1440ps_paths_at_4k() {
 // bare glass the game's art over the picture.
 bool silvered_glass_after_the_point_is_the_clear_layers() {
     bool ok = true;
+    // A crystal cage's IndTex: glass the game draws opaque over the frame's copy, before the point (rt_clear_layer_draw).
+    ok &= expect(rt_clear_layer_draw(true, false, false, false, true, true),
+                 "glass drawn opaque over a copy of the frame is traced as the clear layer's, its raster draw left out");
+    ok &= expect(!rt_clear_layer_draw(true, false, false, false, false, true),
+                 "opaque glass of no frame copy before the point is no draw of the clear layer");
+    ok &= expect(!rt_clear_layer_draw(false, false, false, false, true, true) && !rt_clear_layer_draw(true, true, false, false, true, false),
+                 "a draw outside the second layer, or of no clear class, never");
+    ok &= expect(rt_clear_layer_draw(true, true, false, false, false, true) && rt_clear_layer_draw(true, false, false, true, false, true) &&
+                     rt_clear_layer_draw(true, false, true, false, false, true),
+                 "blended, water drawn opaque, and glass after the point that is the layer's, as before");
     // Freezeflame's lake: BackFaceMat, glass, metal 0.32 (82 of 255), drawn opaque after the point.
     ok &= expect(rt_later_glass(true, false, false, true, 82u, false) == RtLaterGlass::Clear,
                  "a silvered lake after the point is traced as the clear layer's, its raster draw left out (RTAAA-022)");
@@ -2614,12 +2656,13 @@ bool the_stage_rows_are_read() {
     bool ok = true;
     RtStageTable table;
     const std::size_t rows = table.read(
-        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\r\n"
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\twater\r\n"
         "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
-        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\tLagoon\r\n"
         "TestB\tkey\r\n"
+        "TestC\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tstill\r\n"
         "\tobject\r\n");
-    ok &= expect(rows == 3u && table.size() == 3u, "three named rows are read (a row without a name is not)");
+    ok &= expect(rows == 4u && table.size() == 4u, "three named rows are read (a row without a name is not)");
     const RtStage* library = table.find(rt_stage_hash("libraryroom"));
     ok &= expect(library != nullptr && library->sun == RtStage::Sun::None && library->sun_gain == 1.0f &&
                      library->water_clear == kRtStageDefaults.water_clear,
@@ -2630,13 +2673,16 @@ bool the_stage_rows_are_read() {
     ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
                      a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
                      a->wave_scale == 1.0f && a->air_colour[0] == 1.0f && a->air_colour[1] == 0.8f && a->air_colour[2] == 0.0f &&
-                     a->water_hue == 0.0f && a->sky_hue == 0.25f,
+                     a->water_hue == 0.0f && a->sky_hue == 0.25f && a->water_kind == water::WaterKind::Lagoon,
                  "a cell out of range is held to it; exposure high is never under low; every column is read");
     const RtStage* b = table.find(rt_stage_hash("TestB"));
-    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f &&
+    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f && b->water_kind == water::WaterKind::Sea &&
                      b->air_colour[0] == 1.0f &&
                      b->air_colour[1] == 1.0f && b->air_colour[2] == 1.0f,
                  "a short row keeps its cells' defaults");
+    const RtStage* still = table.find(rt_stage_hash("TestC"));
+    ok &= expect(still != nullptr && still->water_kind == water::WaterKind::Still && still->water_hue == 0.0f,
+                 "a ball of still water takes its kind's grey loss without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
@@ -2739,7 +2785,7 @@ bool a_record_reads_back_whole() {
     put(4u, 0.04f);                                        // roughness
     put(12u, 1.31f);                                       // ice
     put(20u, 0.5f), put(24u, 0.75f), put(28u, 1.0f);       // base
-    put(kRtmtEmissionAt, 2.0f), put(kRtmtEmissionAt + 4u, 0.25f), put(kRtmtEmissionAt + 8u, 9.0f);
+    put(kRtmtEmissionAt, 2.0f), put(kRtmtEmissionAt + 4u, 0.25f), put(kRtmtEmissionAt + 8u, 40.0f);
     put(kRtmtGlowAt, 1.0f), put(kRtmtGlowAt + 4u, 0.5f), put(kRtmtGlowAt + 8u, 0.25f), put(kRtmtGlowAt + 12u, -300.0f);
     put(68u, 40.0f);  // thickness
     record[kRtmtThroughAt] = 255u;
@@ -2778,6 +2824,15 @@ bool a_record_reads_back_whole() {
     };
     ok &= expect(std::fabs(channel(0) - 2.0f) < 0.02f && std::fabs(channel(1) - 0.25f) < 0.01f && channel(2) == kRtEmissionMost,
                  "its emission: a channel's square root over the most, held to it");
+    // A hot body at its luminance over a white surface's at the exposure: lava's 500 cd/m2 at 150 lux 10.5, at 40 lux held.
+    const float lava[4] = {1.0f, 0.45f, 0.12f, -500.0f};
+    const auto hot = [&](float exposure, unsigned c) {
+        const float root = static_cast<float>(rt_hot_emission_bytes(lava, exposure) >> (8u * c) & 255u) / 255.0f;
+        return root * root * kRtEmissionMost;
+    };
+    ok &= expect(std::fabs(hot(150.0f, 0) - 10.47f) < 0.15f && std::fabs(hot(150.0f, 1) / hot(150.0f, 0) - 0.45f) < 0.02f &&
+                     hot(40.0f, 0) == kRtEmissionMost,
+                 "a hot body shows the luminance it lights with, over the exposure's white");
     ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == -300.0f,
                  "its glow: colour, then a luminance");
     ok &= expect((look.glow_source & 31u) == 2u && look.glow_source >> 5u == kRtmtGlowName, "its glow's row and rule");

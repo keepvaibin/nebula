@@ -128,7 +128,7 @@ float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) 
         return float3(1.0f, 1.0f, 1.0f);
     }
     const float wrapped = (dot(n, rt_sun_about(n)) + kGlazeWrap) / (1.0f + kGlazeWrap);
-    return (sun_traced ? rt_sun_facing(saturate(wrapped)) * lerp(kGlazeShade.xxx, 1.0f.xxx, v) : float3(0.0f, 0.0f, 0.0f)) + sky;
+    return (sun_traced ? rt_sun_on(wrapped) * lerp(kGlazeShade.xxx, 1.0f.xxx, v) : float3(0.0f, 0.0f, 0.0f)) + sky;
 }
 
 // The index a clear face shows against the medium about it: under water every glass and bubble by its index over
@@ -297,6 +297,14 @@ void clear_pixel(uint3 id, bool lone) {
     float3 dir = reflect(look, n);
     if (dot(dir, facet) <= 0.0f) {
         dir = normalize(dir - facet * (dot(dir, facet) - kMirrorLift));
+    }
+    // One the sea's own level still lies over meets the next wave and comes up off it: turned back over the still surface. Left
+    // to go on (a ray does not meet the water it leaves), the far sides of the waves mirrored the bed.
+    const uint ring = water ? rt_item_ring(at) : 0u;
+    if (ring != 0u) {
+        const float3 still = rt_ring_normal(ring, s.at);
+        const float down = dot(dir, dot(still, look) < 0.0f ? still : -still);
+        dir = down < 0.0f ? normalize(dir - (2.0f * down) * (dot(still, look) < 0.0f ? still : -still)) : dir;
     }
     uint seed = rt_seed(id.xy, g_more.y, 59u);
     // The eye under water: the mirror ray leaves a glass or a bubble in the water (rt_shade.hlsli g_look_under), so what

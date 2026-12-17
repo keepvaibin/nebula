@@ -1397,6 +1397,9 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     for (std::uint32_t i = 0; i < kPassTextures; ++i) {
         bind_texture((__bridge id<MTLTexture>)binds.textures[i].texture, mtl_index::kTextureRenderer + i);
     }
+    for (std::uint32_t i = 0; i < kPassSea; ++i) {
+        bind_texture((__bridge id<MTLTexture>)binds.sea[i].texture, mtl_index::kTextureSea + i);
+    }
     for (std::uint32_t i = 0; i < kPassReads; ++i) {
         bind_texture(s.image_of(binds.reads[i]), mtl_index::kTextureRead + i);
     }
@@ -1473,6 +1476,8 @@ void* Backend::image_to_sample(std::uint32_t image) {
     state_->close();
     return state_->images[image].get();
 }
+
+void* Backend::image_to_write(std::uint32_t image) { return image_to_sample(image); }
 
 // Metal binds a renderer's slot by its MTLTexture (dispatch: binds.textures).
 TextureView Backend::image_to_read(std::uint32_t image) {
@@ -1663,7 +1668,7 @@ std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offse
 
 // The encoder boundary orders `before`'s last writes ahead of `after`'s first (tracked heap); `after`'s contents begin
 // undefined, as every alias's.
-void Backend::alias(std::uint32_t, std::uint32_t) {
+void Backend::alias(std::uint32_t) {
     if (state_ != nullptr) {
         state_->close();
     }
@@ -2063,6 +2068,7 @@ BufferView Backend::view_of(gpu::Address, std::uint64_t, std::uint32_t& offset) 
 }
 void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
 void* Backend::image_to_sample(std::uint32_t) { return nullptr; }
+void* Backend::image_to_write(std::uint32_t) { return nullptr; }
 TextureView Backend::image_to_read(std::uint32_t) { return {}; }
 void Backend::end_counters() {}
 void Backend::read_counters(unsigned, std::uint32_t out[kCounters]) const {
@@ -2092,7 +2098,7 @@ void Backend::free_heap(std::uint32_t) noexcept {}
 std::uint32_t Backend::make_placed_image(std::uint32_t, std::uint64_t, ImageFormat, std::uint32_t, std::uint32_t, const char*, std::uint32_t) {
     return kNoImage;
 }
-void Backend::alias(std::uint32_t, std::uint32_t) {}
+void Backend::alias(std::uint32_t) {}
 bool Backend::async_compute() const noexcept { return false; }
 void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }

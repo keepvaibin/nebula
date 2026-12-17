@@ -2,7 +2,8 @@
 // The interactive ripples (audit 03 §5.3, O4, §11.4, T15): one dispatch steps both player-centred grids.
 //
 //   z = 0  the ripple grid: 512^2 texels of 4 units (2048 across), two substeps of 1/120 s each game step.
-//   z = 1  the wake grid: 512^2 texels of 16 units (8192 across), one substep of 1/30 s every second game step.
+//   z = 1  the wake grid: 512^2 texels of 16 units (8192 across), one substep of 1/30 s every second game step; on the
+//          other its state is carried over (no substep), so the copy a step writes holds both grids.
 //
 // A 16 x 16 group loads its tile with a halo of one texel per substep plus one for the shade's differences
 // (16 + 2 (2 + 1) = 22 across), injects this step's splashes (Mario, actors, plunging falls), holds every texel under a
@@ -17,8 +18,9 @@
 // The window follows the player in whole texels and is addressed toroidally: absolute texel a lives at a mod 512.
 // A texel that has just entered the window (outside last frame's) starts at rest.
 //
-// Bindings: b0 the constants; t0 the state read (x now, y before; slice per grid), t1 the splashes, t2 the IceStep
-// tiles; u0 the state written; u1 the shade (water_common.hlsli ripple_shade_at reads it).
+// The grids lie on one body's plane (its side and front: WaterFrameState::ripple_body), `world` a place on it.
+//
+// Bindings: b0 the constants; t0 the state read (x now, y before; slice per grid), t1 the falls' splashes; u0 the state written; u1 the shade (water_common.hlsli ripple_shade_at reads it).
 #include "water_common.hlsli"
 
 struct RippleGridConstants {
@@ -26,22 +28,25 @@ struct RippleGridConstants {
     int2 last_origin;   // and last step
     float texel;        // units
     float courant2;     // (160 dt / texel)^2
-    float damping;      // per substep: 0.012, raised by the planner while it decays to rest
+    float damping;      // a substep's (water_waves.h ripple_damping), raised while the grids come to rest
     uint substeps;      // 2 (ripple), 1 or 0 (wake)
 };
 
 struct RippleConstants {
     RippleGridConstants grid[2];
-    uint splashes;      // in t1
-    uint ice_tiles;     // in t2 (up to 20)
+    uint splashes;      // the falls' plunge records in t1
+    uint contacts;      // in contact
+    uint ice_tiles;     // in ice
+    uint pad0;
     float time;         // seconds: the plunging falls' phase
-    uint pad;
+    float3 pad;
+    float4 contact[kContactsMost];   // what moves through the surface: its place on the window's plane, radius, height
+    float4 ice[kIceTilesMost];       // the live IceStep tiles: place, radius
 };
 ConstantBuffer<RippleConstants> g_ripple : register(b0);
 
 Texture2DArray<float2> g_state_read : register(t0);
 StructuredBuffer<Splash> g_splashes : register(t1);
-StructuredBuffer<float4> g_ice_tiles : register(t2);   // xz, radius (90 x scale), unused
 WATER_FORMAT(rg32f) RWTexture2DArray<float2> g_state_write : register(u0);
 WATER_FORMAT(rgba16f) RWTexture2DArray<float4> g_shade : register(u1);
 
@@ -67,7 +72,7 @@ uint2 toroidal(int2 absolute) {
 
 bool under_ice(float2 world) {
     for (uint i = 0; i < g_ripple.ice_tiles && i < kIceTilesMost; ++i) {
-        const float4 t = g_ice_tiles[i];
+        const float4 t = g_ripple.ice[i];
         if (dot(world - t.xy, world - t.xy) < t.z * t.z) {
             return true;
         }
@@ -86,13 +91,18 @@ float splash_height(Splash s, float2 world, float texel) {
     return amplitude * c * c;
 }
 
+// A cos^2 bump of `radius` about `at` (water_waves.cpp inject_ripples).
+float contact_height(float4 contact, float2 world, float texel) {
+    const float r = max(contact.z, texel);
+    const float d = length(world - contact.xy);
+    const float c = cos(0.5f * kWaterPi * min(d / r, 1.0f));
+    return contact.w * c * c;
+}
+
 [numthreads(16, 16, 1)]
 void ripple_fused(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
     const uint g = min(group.z, 1u);
     const RippleGridConstants grid = g_ripple.grid[g];
-    if (grid.substeps == 0u) {
-        return;
-    }
     const int2 tile_origin = grid.origin + int2(group.xy * kRippleTile) - int(kLoadHalo);
 
     // The splashes that reach this tile (with its halo).
@@ -105,7 +115,7 @@ void ripple_fused(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uin
     for (uint s = index; s < g_ripple.splashes; s += kRippleTile * kRippleTile) {
         const Splash splash = g_splashes[s];
         const float r = max(splash.radius, grid.texel);
-        if ((splash.grids & (1u << g)) == 0u || any(splash.xz + r < tile_min) || any(splash.xz - r > tile_max)) {
+        if (any(splash.xz + r < tile_min) || any(splash.xz - r > tile_max)) {
             continue;
         }
         uint slot;
@@ -129,8 +139,12 @@ void ripple_fused(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uin
         }
         const bool masked = !live || under_ice(world);
         if (live) {
+            // Into both heights: the surface is moved, not thrown.
             for (uint k = 0; k < splashes; ++k) {
-                state.x += splash_height(g_splashes[gs_splash[k]], world, grid.texel);
+                state += splash_height(g_splashes[gs_splash[k]], world, grid.texel);
+            }
+            for (uint n = 0; n < g_ripple.contacts && n < kContactsMost; ++n) {
+                state += contact_height(g_ripple.contact[n], world, grid.texel);
             }
         }
         if (masked) {

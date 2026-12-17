@@ -26,6 +26,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 using namespace galaxy::render::water;
@@ -35,6 +36,27 @@ namespace {
 alignas(16) const unsigned char kGolden[] = {
 #include "water_pak_golden.inc"
 };
+
+// The golden stage with its fall reaching the bowl: as it is, the fall ends 1050 over the bowl's plane, in no water.
+std::vector<std::byte> golden(bool falls_in) {
+    std::vector<std::byte> pak(reinterpret_cast<const std::byte*>(kGolden), reinterpret_cast<const std::byte*>(kGolden) + sizeof kGolden);
+    if (falls_in) {
+        const float was = 1300.0f, to_the_bowl = 2350.0f;
+        std::uint32_t found = 0u;
+        for (std::size_t at = 0; at + 4u <= pak.size(); at += 4u) {
+            if (std::memcmp(&pak[at], &was, 4u) == 0) {
+                std::memcpy(&pak[at], &to_the_bowl, 4u);
+                ++found;
+            }
+        }
+        if (found != 1u) {
+            throw std::runtime_error("the golden fall's height is not where it was");
+        }
+        const std::uint32_t crc = nfld_crc(pak);
+        std::memcpy(&pak[offsetof(NfldHeader, crc32)], &crc, 4u);
+    }
+    return pak;
+}
 
 struct Vertex {  // water_displace_clipmap.hlsl DisplacedVertex
     Vec3 position;
@@ -94,8 +116,6 @@ bool give(State& state, const std::vector<RippleInjector>& contacts) {
 }
 std::array<float, 8> record_of(const RippleInjector& j) {
     std::array<float, 8> r{j.position.x, j.position.z, j.radius, j.strength, 0.0f, 0.0f, 0.0f, 0.0f};
-    const std::uint32_t grids = length(j.velocity) > kWakeSpeed ? 3u : 1u;
-    std::memcpy(&r[7], &grids, 4u);
     return r;
 }
 // The buffer the last ripple step wrote (a pass without a word of its own swaps it every frame drawn).
@@ -110,7 +130,8 @@ std::uint32_t ripple_buffer(const Pass& pass, std::uint64_t frame) {
 
 Result play(ProbeDevice& device, const Case& c, const std::string& plant, bool put_in) {
     WaterGpuStage stage;
-    if (stage.load(std::as_bytes(std::span(kGolden))) != PakError::None) {
+    const std::vector<std::byte> pak = golden(c.fall);
+    if (stage.load(pak) != PakError::None) {
         throw std::runtime_error("the golden stage was refused");
     }
     const WaterStageData& data = stage.data();
@@ -169,7 +190,11 @@ Result play(ProbeDevice& device, const Case& c, const std::string& plant, bool p
             input.separate_families = false;
             input.focus = {centre.x, 0.0f, centre.y};
             state.time = static_cast<float>(step) / kGameStepRate;
-            state.ripple_centre = centre;
+            state.ripple_centre = centre;   // the contacts are given on the bowl's plane
+            for (std::uint32_t i = 0; i < bodies.size(); ++i) {
+                state.ripple_body = bodies[i].desc.kind == FluidBodyKind::Bowl ? i : state.ripple_body;
+            }
+            input.last = pass.copies();
             // A game step's contacts come with the draw that steps.
             std::vector<RippleInjector> given = draw == 0u ? c.contacts_at(step) : std::vector<RippleInjector>{};
             if (plant == "missing") {
@@ -253,32 +278,24 @@ Field reference(const Case& c, std::uint32_t g, const Result& gpu) {
     f.origin = gpu.grid[g].origin;
     RippleGrid grid(kRippleSize, f.texel, {static_cast<float>(f.origin[0]) * f.texel, static_cast<float>(f.origin[1]) * f.texel});
     for (std::uint32_t step = 0; step < c.steps; ++step) {
-        if (g == 1u && step % 2u != 0u) {
-            continue;  // the wake grid steps every second game step, and takes the contacts of both
-        }
         std::vector<RippleInjector> now;
-        for (std::uint32_t s = g == 1u && step > 0u ? step - 1u : step; s <= step; ++s) {
-            for (const RippleInjector& j : c.contacts_at(s)) {
-                if (g == 0u || length(j.velocity) > kWakeSpeed) {
-                    now.push_back(j);
-                }
-            }
+        for (const RippleInjector& j : c.contacts_at(step)) {
+            now.push_back(j);
         }
         if (c.fall) {
             const float time = static_cast<float>(step) / kGameStepRate;
             for (const std::array<float, 8>& p : gpu.plunges) {
-                std::uint32_t grids = 0u;
-                std::memcpy(&grids, &p[7], 4u);
-                if ((grids & (1u << g)) != 0u) {
-                    RippleInjector j;
-                    j.position = {p[0], 0.0f, p[1]};
-                    j.radius = p[2];
-                    j.strength = p[3] * std::sin(p[4] * time + p[5]);
-                    now.push_back(j);
-                }
+                RippleInjector j;
+                j.position = {p[0], 0.0f, p[1]};
+                j.radius = p[2];
+                j.strength = p[3] * std::sin(p[4] * time + p[5]);
+                now.push_back(j);
             }
         }
         inject_ripples(grid, now);
+        if (g == 1u && step % 2u != 0u) {
+            continue;  // the wake grid moves on every second game step; what stirred it in between is kept for that one
+        }
         for (std::uint32_t s = 0; s < (g == 0u ? kRippleSubsteps : 1u); ++s) {
             ripple_substep(grid, g == 0u ? 1.0f / (kGameStepRate * static_cast<float>(kRippleSubsteps)) : 2.0f / kGameStepRate);
         }
@@ -331,13 +348,13 @@ std::vector<Case> all_cases() {
         RippleInjector foot;
         foot.position = {p.x, 0.0f, p.y};
         foot.strength = 1.5f;
-        foot.velocity = {600.0f, 0.0f, 120.0f};
         run.centre.push_back(p);
         run.contacts.push_back({foot});
     }
     Case fall{"fall", 12u, 1u, {}, {at}, true};
     WaterGpuStage stage;
-    (void)stage.load(std::as_bytes(std::span(kGolden)));
+    const std::vector<std::byte> pak = golden(true);
+    (void)stage.load(pak);
     for (std::uint32_t i = 0; i < stage.data().bodies().size(); ++i) {
         if ((stage.data().bodies()[i].flags & kNfldBodyFall) != 0u) {
             const WaterfallRibbonDesc r = stage.data().fall_desc(i);

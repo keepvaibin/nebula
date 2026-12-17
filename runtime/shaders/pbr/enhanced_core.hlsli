@@ -46,12 +46,6 @@ inline float pbr_sky_level(float rough, float levels) {
     return clamp(levels - 1.0f + log2(lobe), 0.0f, max(levels - 2.0f, 0.0f));
 }
 
-// A light that is a disc or a ball shows its own size in a mirror: the roughness of the lobe and the light's face folded
-// together (rt/shade_core.hlsli shade_widened). `spread` its radius over its distance. The lobe stays a whole one.
-inline float pbr_wide_rough(float rough, float spread) {
-    return sqrt(saturate(max(rough * rough, kPbrAlphaLeast) + 0.5f * max(spread, 0.0f)));
-}
-
 // Two directions square to a unit one, the same for the same one (Duff et al. 2017).
 struct PbrFrameOf {
     float3 t;

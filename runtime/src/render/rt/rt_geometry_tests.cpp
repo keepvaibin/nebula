@@ -697,6 +697,22 @@ bool the_pose_schedule_skips_unchanged_palettes() {
     ok &= expect(schedule.name(6u, 100u, still, 4u, step) && step.pose && step.write_at >= first + PoseSchedule::slot_bytes(100u),
                  "another draw takes slots of its own");
     ok &= expect(schedule.name(6u, 50u, still, 5u, step) && step.pose && step.first, "a draw of another vertex count is placed anew");
+    // A pose named and then not recorded (the upload memory full, the dispatch refused): the draw is as before it, so the
+    // next frame's same palette is posed, over the last vertices that were written.
+    {
+        PoseSchedule refused(1u << 20u);
+        ok &= expect(refused.name(7u, 100u, still, 1u, step) && step.pose, "a draw is posed");
+        refused.not_posed(7u);
+        ok &= expect(refused.posed() == 0u && refused.name(7u, 100u, still, 2u, step) && step.pose && step.first,
+                     "its first pose not recorded: the same palette is posed the next frame, with no earlier pose");
+        const std::uint64_t good = step.write_at;
+        ok &= expect(refused.name(7u, 100u, moved, 3u, step) && step.pose && step.prev_at == good, "a later pose");
+        refused.not_posed(7u);
+        ok &= expect(refused.name(7u, 100u, moved, 4u, step) && step.pose && !step.first && step.prev_at == good && step.write_at != good,
+                     "not recorded: posed the next frame, its previous position the last pose written");
+        refused.not_posed(7u);
+        ok &= expect(refused.name(7u, 100u, still, 5u, step) && !step.pose && step.write_at == good, "back to the last pose written: held there");
+    }
     for (std::uint64_t frame = 5u; frame < 5u + Geometry::kFramesToForget + kFramesToRelease + 2u; ++frame) {
         schedule.name(6u, 50u, still, frame, step);
         schedule.end_frame(frame);

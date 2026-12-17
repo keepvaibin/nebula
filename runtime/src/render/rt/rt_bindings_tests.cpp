@@ -195,7 +195,8 @@ bool the_registers_agree() {
     }
     ok &= expect(total == in_hlsli.size(), "no register is listed twice in the hlsli");
     ok &= expect(rows["t1-t4"] == kPassBuffers && rows["t5-t8"] == kPassTextures && rows["t9-t20"] == kPassReads &&
-                     rows["t21-t29"] == kPassMeshBuffers && rows["u0-u7"] == kPassWrites,
+                     rows["t21-t29"] == kPassMeshBuffers && rows["u0-u7"] == kPassWrites &&
+                     rows["t32-t35"] == kPassSea && in_hlsli.count({'t', kPassSeaRegister}) == 1u,
                  "the rows' sizes are the counts rt_backend.h gives");
     ok &= expect(in_hlsli.count({'t', 0}) == 1u && in_hlsli.count({'u', 8}) == 1u && in_hlsli.count({'u', 9}) == 1u &&
                      in_hlsli.count({'b', 0}) == 1u && in_hlsli.count({'b', 1}) == 1u,
@@ -204,7 +205,7 @@ bool the_registers_agree() {
     ok &= expect(in_hlsli.count({'t', 30}) == 1u && in_hlsli.count({'t', 31}) == 1u && in_hlsli.count({'u', 10}) == 1u &&
                      in_hlsli.count({'u', 11}) == 1u,
                  "t30, t31, u10 and u11 are listed");
-    ok &= expect(in_hlsli.size() == 1u + kPassBuffers + kPassTextures + kPassReads + kPassMeshBuffers + 2u + kPassWrites + 2u + 2u + 2u,
+    ok &= expect(in_hlsli.size() == 1u + kPassBuffers + kPassTextures + kPassReads + kPassMeshBuffers + 2u + kPassWrites + 2u + 2u + 2u + kPassSea,
                  "the listed registers are every one and only those");
     return ok;
 }
@@ -280,7 +281,7 @@ bool metal_indices_are_distinct() {
         ok &= expect(at < 31u, "a buffer index is below Metal's limit");
     }
     ok &= expect(kTextureRenderer + kPassTextures == kTextureRead && kTextureRead + kPassReads == kTextureWritten &&
-                     kTextureWritten + kPassWrites <= 31u,
+                     kTextureWritten + kPassWrites == kTextureSea && kTextureSea + kPassSea <= 31u,
                  "the texture indices follow one another");
     return ok;
 }

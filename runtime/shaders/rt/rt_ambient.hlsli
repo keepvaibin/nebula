@@ -22,31 +22,4 @@ float rt_open_share(float3 o) {
     return saturate(dot(max(o, 0.0f), luma) / max(dot(rt_sky_mean(), luma), 1e-6f));
 }
 
-// ---- A draw's own light, for the passes that still ask for one (rt_apply.hlsl, rt_reflect_out.hlsl, rt_sharc.hlsl,
-// rt_reference_paths.hlsli): the frame's, whatever the draw is, a character (kItemSetCharacter) or the ground under it.
-struct RtItemLight {
-    float3 sky;
-    float sun;
-    bool whole;
-};
-RtItemLight rt_item_light_frame() {
-    RtItemLight own;
-    own.sky = float3(1.0f, 1.0f, 1.0f);
-    own.sun = 1.0f;
-    own.whole = false;
-    return own;
-}
-RtItemLight rt_item_light(uint at) {
-    return rt_item_light_frame();
-}
-float3 rt_own_sun(RtItemLight own, float3 sun) {
-    return sun;
-}
-float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
-    return held;
-}
-float3 rt_ambient_floor(RtItemLight own, float3 seen, float3 sky, float open_, float turned, bool sun_traced) {
-    return seen;
-}
-
 #endif

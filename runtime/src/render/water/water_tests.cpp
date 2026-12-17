@@ -7,7 +7,7 @@
 //   T4  The player zone: the detail within min(12, 0.2 d) of the gameplay height within 600 units, and Mario's
 //       waterline within 12 units over 600 frames; planted: the cap removed.
 //   T15 IceStep: no ripple energy under a live tile's footprint; planted: the mask removed.
-//   T17 The stagger: the largest cascade's phase error under 9 degrees at every display rate; planted: T/20.
+//   T17 The waves' clock: no jump where it starts over; planted: an hourly clock.
 //   T18 R1: the still pool's sky reflection looking straight down within 2%; planted: the cut on the raw weight.
 //   The shaders' source guard: no paint of the game's over the water's traced way or multiplying its light (100007), the
 //       exact Fresnel with total internal reflection, R1's never-zero fallback, the falls' flow and aeration, the
@@ -64,6 +64,11 @@
 using namespace galaxy::render::water;
 
 namespace {
+
+std::string shader_source(const char* relative);
+std::string strip_comments(const std::string& s);
+std::string squash(const std::string& s);
+
 
 int failures = 0;
 
@@ -467,10 +472,10 @@ float ice_step_energy(bool planted) {
     for (int step = 0; step < 240; ++step) {
         std::vector<RippleInjector> splashes;
         // Mario's strokes beside the tiles, a big splash farther out, a dive through a tile's edge.
-        splashes.push_back({{170.0f, 0.0f, 20.0f + 30.0f * std::sin(0.2f * static_cast<float>(step))}, 24.0f, 6.0f, {}});
+        splashes.push_back({{170.0f, 0.0f, 20.0f + 30.0f * std::sin(0.2f * static_cast<float>(step))}, 24.0f, 6.0f});
         if (step % 40 == 0) {
-            splashes.push_back({{-150.0f, 0.0f, 120.0f}, 40.0f, 20.0f, {}});
-            splashes.push_back({{60.0f, 0.0f, 100.0f}, 50.0f, 15.0f, {}});
+            splashes.push_back({{-150.0f, 0.0f, 120.0f}, 40.0f, 20.0f});
+            splashes.push_back({{60.0f, 0.0f, 100.0f}, 50.0f, 15.0f});
         }
         inject_ripples(grid, splashes);
         for (std::uint32_t s = 0; s < kRippleSubsteps; ++s) {
@@ -494,7 +499,7 @@ void test_t15_ice_step_mask() {
     check(ripple < 1.0f / std::sqrt(2.0f) && wake < 1.0f / std::sqrt(2.0f), "O4: both grids stable");
     // Left alone the field decays and never grows.
     RippleGrid g(64, kRippleTexel, {0.0f, 0.0f});
-    inject_ripples(g, {{{128.0f, 0.0f, 128.0f}, 30.0f, 20.0f, {}}});
+    inject_ripples(g, {{{128.0f, 0.0f, 128.0f}, 30.0f, 20.0f}});
     const float start = g.total_energy();
     for (int i = 0; i < 2000; ++i) {
         ripple_substep(g, 1.0f / 120.0f);
@@ -505,61 +510,28 @@ void test_t15_ice_step_mask() {
 // ---------------------------------------------------------------------------------------------------------------
 // T17.
 
-struct StaggerRun {
-    float worst_degrees[3] = {0.0f, 0.0f, 0.0f};
-    double runs[3] = {0.0, 0.0, 0.0};
-    std::uint32_t frames = 0;
-};
-
-StaggerRun run_stagger(float divisions, double rate, double jitter) {
-    CascadeStagger s(divisions);
-    StaggerRun out;
-    std::mt19937 rng(1931);
-    std::uniform_real_distribution<double> j(-jitter, jitter);
-    double t = 0.0;
-    double dt = 1.0 / rate;
-    while (t < 20.0) {
-        const auto run = s.plan(t, dt);
-        for (std::size_t c = 0; c < 3; ++c) {
-            out.runs[c] += run[c] ? 1.0 : 0.0;
-            out.worst_degrees[c] = std::max(out.worst_degrees[c],
-                                            stagger_phase_error_degrees(WaveSpectrum::kTiles[c], t, s.computed_at()[c]));
-        }
-        ++out.frames;
-        dt = 1.0 / rate + j(rng) / rate;
-        t += dt;
-    }
-    return out;
-}
-
-void test_t17_stagger() {
-    // The periods: 3.5, 1.6 and 0.73 s.
-    check(std::fabs(cascade_period(1931.0f) - 3.517f) < 0.01f && std::fabs(cascade_period(83.0f) - 0.729f) < 0.01f,
-          "O3: the cascades' periods");
-    bool all = true;
-    for (double rate : {30.0, 60.0, 120.0, 144.0, 240.0, 360.0}) {
-        for (double jitter : {0.0, 0.2}) {
-            const StaggerRun r = run_stagger(40.0f, rate, jitter);
-            const float worst = std::max({r.worst_degrees[0], r.worst_degrees[1], r.worst_degrees[2]});
-            std::printf("T17: %5.0f Hz jitter %.1f: worst phase %.2f deg (1931: %.2f), %.2f cascades a frame\n", rate,
-                        jitter, worst, r.worst_degrees[0], (r.runs[0] + r.runs[1] + r.runs[2]) / r.frames);
-            all = all && worst < 9.0f;
+// The sea at the waves' own clock: no jump where the clock starts over, whole turns, and every frame its own time.
+void test_t17_wave_clock() {
+    check(wave_clock(kWaveLoopSeconds * 14.0 + 1.5) == 1.5f && wave_clock(-1.0) == static_cast<float>(kWaveLoopSeconds - 1.0), "T17: the clock held in the loop");
+    float worst = 0.0f, moved = 0.0f, plain = 0.0f;
+    for (const float tile : WaveSpectrum::kTiles) {
+        for (int n = 1; n <= 128; n += 3) {
+            const float k = 2.0f * 3.14159265f * static_cast<float>(n) / tile;
+            const auto turned = [](float a, float b) { return std::fabs(std::remainder(a - b, 2.0f * 3.14159265f)); };
+            // A 240th of a second over the loop's end against the same step in the middle of it.
+            const double step = 1.0 / 240.0, end = kWaveLoopSeconds;
+            const float over = turned(wave_phase(k, wave_clock(end + 0.5 * step)), wave_phase(k, wave_clock(end - 0.5 * step)));
+            const float within = turned(wave_phase(k, wave_clock(100.0 + 0.5 * step)), wave_phase(k, wave_clock(100.0 - 0.5 * step)));
+            worst = std::max(worst, std::fabs(over - within));
+            moved = std::max(moved, std::fabs(wave_turns(k) * 2.0f * 3.14159265f / static_cast<float>(kWaveLoopSeconds) / dispersion(k) - 1.0f));
+            // Planted: the old clock, started over every hour under waves of no whole turns.
+            plain = std::max(plain, turned(dispersion(k) * static_cast<float>(3600.0 - 0.5 * step), dispersion(k) * static_cast<float>(0.5 * step)));
         }
     }
-    check(all, "T17: every cascade's phase error under 9 degrees at every display rate");
-    const StaggerRun sixty = run_stagger(40.0f, 60.0, 0.0);
-    const double per = (sixty.runs[0] + sixty.runs[1] + sixty.runs[2]) / sixty.frames;
-    check(std::fabs(sixty.runs[2] / sixty.frames - 1.0) < 1e-6, "O3: 83 units every frame at 60");
-    check(std::fabs(sixty.runs[1] / sixty.frames - 0.5) < 0.01, "O3: 397 units every 2nd frame at 60");
-    check(std::fabs(sixty.runs[0] / sixty.frames - 0.2) < 0.01, "O3: 1931 units every 5th frame at 60");
-    check(std::fabs(per - 1.7) < 0.02, "O3: 1.7 cascades a frame at 60");
-    // The work per second is the display rate's own: about constant.
-    const StaggerRun high = run_stagger(40.0f, 240.0, 0.0);
-    check(high.runs[0] / 20.0 < 1.1 * (40.0 / cascade_period(1931.0f)) + 1.0, "O3: work per second constant at 240");
-    // Planted fault: the stagger period doubled past T/40.
-    const StaggerRun planted = run_stagger(20.0f, 60.0, 0.0);
-    std::printf("T17 planted (T/20): the largest cascade's worst phase %.2f deg\n", planted.worst_degrees[0]);
-    check(planted.worst_degrees[0] >= 9.0f, "T17 planted: a doubled stagger is refused");
+    std::printf("T17: the loop's end against a step within it %.4f rad, a wave's frequency moved by %.2f %%; planted hourly clock %.2f rad\n", worst, 100.0f * moved, plain);
+    check(worst < 0.01f, "T17: the sea does not jump where its clock starts over");
+    check(moved < 0.008f, "T17: no wave's frequency moved by a hundredth");
+    check(plain > 1.0f, "T17 planted: an hourly clock jumps");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -649,6 +621,59 @@ void test_fft() {
     }
     check(initial_spectrum(spectrum, 1, 7) == h0[1], "h~0 is the same from the same seed");
 
+    // The sea stands as high as its wind's spectrum says: four times the root of its integral over the cascades' bands, which
+    // the mean of eight seeds' squares comes to within 5 %. (By the amplitude of twice the energy it stood 1.41 times as high.)
+    {
+        double energy = 0.0, made = 0.0;
+        constexpr int kSteps = 20000;
+        const double lo = dispersion(bands[0].k_min), hi = dispersion(bands[2].k_max);
+        for (int i = 0; i < kSteps; ++i) {
+            energy += double{jonswap(spectrum, static_cast<float>(lo + (hi - lo) * (i + 0.5) / kSteps))} * (hi - lo) / kSteps;
+        }
+        for (std::uint32_t seed = 1; seed <= 8u; ++seed) {
+            for (std::uint32_t c = 0; c < 3u; ++c) {
+                const double hs = double{cascade_constants(initial_spectrum(spectrum, c, seed), c).significant_height} / 4.0;
+                made += hs * hs / 8.0;
+            }
+        }
+        const double ratio = std::sqrt(made / energy);
+        std::printf("FFT: the sea stands %.2f high, its wind's spectrum %.2f (%.3f)\n", 4.0 * std::sqrt(made), 4.0 * std::sqrt(energy), ratio);
+        check(std::fabs(ratio - 1.0) < 0.05, "the sea's height is its wind's");
+    }
+    // The normal the light takes (water_common.hlsli sea_drawn_together: the slope over the shift's Jacobian) is the displaced
+    // surface's own, at the share of the sea a calm body takes and at the whole; by the still normal it is many times off.
+    {
+        const std::string common = squash(strip_comments(shader_source("water/water_common.hlsli")));
+        check(common.find("returnslope/clamp(jacobian,0.4f,2.5f);") != std::string::npos, "the shaders' drawn slope is the one checked here");
+        const float wide = WaveSpectrum::kTiles[0];
+        const CascadeField sea = evaluate_cascade(h0[0], wide, 1.3f, 0.8f);
+        for (const auto& [share, limit] : {std::pair{0.45, 0.6}, std::pair{1.0, 2.0}}) {
+            double off = 0.0, still = 0.0;
+            const double step = double{wide} / 256.0;
+            for (int z = 0; z < 256; z += 5) {
+                for (int x = 0; x < 256; x += 5) {
+                    const auto at = [&](int i, int k) {
+                        const auto& d = sea.displacement[static_cast<std::size_t>((k & 255) * 256 + (i & 255))];
+                        return std::array<double, 3>{i * step + share * d[0], share * d[1], k * step + share * d[2]};
+                    };
+                    const auto e = at(x + 1, z), w = at(x - 1, z), s = at(x, z + 1), n = at(x, z - 1);
+                    const double ax = e[0] - w[0], ay = e[1] - w[1], az = e[2] - w[2], bx = s[0] - n[0], by = s[1] - n[1], bz = s[2] - n[2];
+                    const double nx = by * az - bz * ay, ny = bz * ax - bx * az, nz = bx * ay - by * ax;
+                    const std::size_t p = static_cast<std::size_t>(z * 256 + x);
+                    const double jacobian = std::clamp(1.0 + share * (double{sea.displacement[p][3]} - 1.0), 0.4, 2.5);
+                    const double gx = -share * sea.slopes[p][0] / jacobian, gz = -share * sea.slopes[p][1] / jacobian;
+                    const double length_n = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    const auto degrees = [](double c) { return std::acos(std::clamp(c, -1.0, 1.0)) * 180.0 / std::numbers::pi; };
+                    off += degrees((nx * gx + ny + nz * gz) / (length_n * std::sqrt(1.0 + gx * gx + gz * gz)));
+                    still += degrees(ny / length_n);
+                }
+            }
+            off /= 52.0 * 52.0, still /= 52.0 * 52.0;
+            std::printf("FFT: the drawn slope against the displaced surface at %.2f: %.2f degrees; by the still normal %.2f\n", share, off, still);
+            check(off < limit && still > 3.0 * off, "the light's normal is the displaced surface's");
+        }
+    }
+
     // The packed transform against the direct sums at sample points (cascade 2, t = 1.3 s).
     const float tile = WaveSpectrum::kTiles[2];
     const float t = 1.3f;
@@ -670,7 +695,7 @@ void test_fft() {
                     continue;
                 }
                 const std::size_t neg = static_cast<std::size_t>(((256 - m) & 255) * 256 + ((256 - i) & 255));
-                const double w = std::sqrt(static_cast<double>(kGravity) * k);
+                const double w = 2.0 * std::numbers::pi * wave_turns(static_cast<float>(k)) / kWaveLoopSeconds;
                 const std::complex<double> e(std::cos(w * t), std::sin(w * t));
                 const std::complex<double> hk = std::complex<double>(h0[2][static_cast<std::size_t>(m * 256 + i)]) * e +
                                                 std::conj(std::complex<double>(h0[2][neg])) * std::conj(e);
@@ -850,6 +875,24 @@ void test_o9_o10_plan() {
     const WaterView beach = looking({5000.0f, 300.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
     check(visible_amplitude_pixels(body_amplitude(bowl, cascades), nearest_distance(bowl, beach), beach) >= kRefitPixels,
           "O9: Beach Bowl seen from its beach is displaced");
+    // An eye that rocks about the limit changes the body's form once, not at every pass (RB-13); one that goes far away lets it rest.
+    {
+        const float amplitude = body_amplitude(bowl, cascades), limit = amplitude * beach.pixels_per_radian() / kRefitPixels;
+        WaterPlanner planner(cascades);
+        std::uint32_t changes = 0u;
+        bool last = false, rests = false;
+        for (int f = 0; f <= 240; ++f) {
+            WaterView v = beach;
+            const float away = f < 240 ? limit * (1.0f + 0.3f * std::sin(0.2f * static_cast<float>(f))) : 3.0f * limit;
+            v.eye = bowl.origin + bowl.up * away;
+            v.frustum = Frustum{};
+            const bool now = planner.plan(WaterFrameInput{}, {bowl}, v, {false}).bodies[0].displaced;
+            changes += f < 240 && now != last ? 1u : 0u;
+            rests = !now;
+            last = now;
+        }
+        check(changes == 1u && rests, "O9: a body about the limit takes its waves' shape once, and rests when far away");
+    }
     // Behind the eye: culled; occluded last frame: culled; the eye inside: drawn whatever the view.
     const WaterView away = looking({5000.0f, 300.0f, 0.0f}, {20000.0f, 300.0f, 0.0f});
     FluidBodyDesc pool;
@@ -863,7 +906,7 @@ void test_o9_o10_plan() {
     check(eye_inside(bowl, {100.0f, -50.0f, 200.0f}) && !eye_inside(bowl, {100.0f, 50.0f, 200.0f}),
           "O10: in the bowl means within its radius and below its plane (OceanBowl::isInWater)");
 
-    // The plan over 10 s at 60: FFT dispatches when a cascade runs, the ripple once a step, coarse caustics every 2nd.
+    // The plan over 10 s at 60: the waves at every frame's own time, the ripple once a step, both caustics.
     WaterPlanner planner(cascades);
     std::vector<FluidBodyDesc> bodies{bowl, pool};
     std::uint32_t fft_frames = 0;
@@ -878,14 +921,20 @@ void test_o9_o10_plan() {
         in.bed_seen_last_frame = true;
         in.player_distance_to_water = 0.0f;
         const WaterFramePlan p = planner.plan(in, bodies, beach, {false, false});
-        fft_frames += p.fft_dispatches == 3 ? 1u : 0u;
+        fft_frames += p.waves ? 1u : 0u;
         coarse += p.caustics_coarse ? 1u : 0u;
         wake += p.wake_substep ? 1u : 0u;
-        check(p.fft_dispatches == 0 || p.fft_dispatches == 3, "O2: the FFT is 3 dispatches");
         check(p.overlap == WaterFramePlan::Overlap::VisibilityAndShadows, "O1: beside Pass 2 and the shadow maps");
     }
-    check(fft_frames == 600, "O3: the 83-unit cascade runs every frame at 60");
-    check(coarse == 300 && wake == 300, "O4/O5: the wake and the coarse caustics every 2nd");
+    check(fft_frames == 600, "the waves are computed at every frame's time");
+    check(coarse == 600 && wake == 300, "O4/O5: both caustics every frame, the wake every 2nd step");
+    {
+        WaterFrameInput held;
+        held.time = 599.0 / 60.0;
+        check(!planner.plan(held, bodies, beach, {false, false}).waves, "a held world's waves are not computed again");
+        held.waves_held = false;
+        check(planner.plan(held, bodies, beach, {false, false}).waves, "a pass that lost them has them computed, held world or not");
+    }
     // The player leaves: 3 s of decay, then the grids zeroed, then nothing.
     std::uint32_t decay = 0;
     std::uint32_t resets = 0;
@@ -906,7 +955,7 @@ void test_o9_o10_plan() {
     WaterPlanner quiet(cascades);
     WaterFrameInput in;
     in.time = 0.0;
-    check(quiet.plan(in, bodies, away, {true, true}).fft_dispatches == 0, "O10: no FFT for unseen water");
+    check(quiet.plan(in, bodies, away, {true, true}).waves == false, "O10: no FFT for unseen water");
 }
 
 
@@ -1169,8 +1218,7 @@ ComputeScene compute_scene(std::uint64_t frame_number, bool async_compute = true
     fall.fall_atlas_along = 256;
     fall.fall_plunge_samples = 128;
     s.bodies = {bowl, sphere, fall};
-    s.frame.fft_cascades = {true, frame_number % 2 == 0, frame_number % 4 == 0};
-    s.frame.fft_dispatches = 3;
+    s.frame.waves = true;
     s.frame.ripple_step = true;
     s.frame.wake_substep = frame_number % 2 == 0;
     s.frame.caustics_fine = true;
@@ -1188,6 +1236,142 @@ ComputeScene compute_scene(std::uint64_t frame_number, bool async_compute = true
 
 bool refused_for(const std::vector<std::string>& why, const char* part) {
     return std::any_of(why.begin(), why.end(), [&](const std::string& w) { return w.find(part) != std::string::npos; });
+}
+
+// What a body moving through the surface does to it: no water made, nothing at rest nor clear of it, the same for the same way
+// gone at any rate of steps, waves of a swimmer's size, and no stroke for a jump of the game's.
+void the_contacts() {
+    const float r = 60.0f;
+    const auto strokes = [&](Vec3 last, Vec3 now) {
+        std::vector<RippleInjector> out;
+        contact_ripples(last, now, r, out);
+        return out;
+    };
+    const Vec3 at{10.0f, 0.0f, -30.0f};
+    check(strokes(at, at).empty(), "contact: a body at rest in the water makes no wave");
+    check(strokes({0.0f, 200.0f, 0.0f}, {10.0f, 200.0f, 0.0f}).empty() && strokes({0.0f, -200.0f, 0.0f}, {10.0f, -200.0f, 0.0f}).empty(),
+          "contact: nor one clear above it or deep below it");
+    check(strokes({0.0f, 0.0f, 0.0f}, {3000.0f, 0.0f, 0.0f}).empty(), "contact: a jump of the game's is no stroke");
+    const auto level = strokes({0.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f});
+    check(level.size() == 2u && level[0].strength == -level[1].strength && level[1].strength == -kContactDraft * r, "contact: a stroke makes no water");
+    check(strokes({0.0f, 100.0f, 0.0f}, {0.0f, 30.0f, 0.0f}).size() == 1u && strokes({0.0f, 100.0f, 0.0f}, {0.0f, 30.0f, 0.0f})[0].strength < -1.0f &&
+              strokes({0.0f, 30.0f, 0.0f}, {0.0f, 100.0f, 0.0f})[0].strength > 1.0f,
+          "contact: falling in presses the water down, rising out lets it up");
+
+    // A second's swim along x on both grids: the size of its waves, and the same at twice the steps and on either grid.
+    const auto swim = [&](float speed, std::uint32_t steps_a_second, float texel, bool thrown) {
+        RippleGrid g(512u, texel, {-256.0f * texel, -256.0f * texel});
+        const float step = 1.0f / static_cast<float>(steps_a_second);
+        const std::uint32_t substeps = static_cast<std::uint32_t>(std::lround(step * 120.0f));
+        Vec3 last{-0.5f * speed, 0.0f, 0.0f};
+        for (std::uint32_t i = 1; i <= steps_a_second; ++i) {
+            const Vec3 now{-0.5f * speed + speed * step * static_cast<float>(i), 0.0f, 0.0f};
+            std::vector<RippleInjector> out;
+            contact_ripples(last, now, r, out);
+            const std::vector<float> before = g.before;
+            inject_ripples(g, out);
+            if (thrown) {
+                g.before = before;   // planted: the push into the height alone, which is a speed too
+            }
+            last = now;
+            for (std::uint32_t s = 0; s < substeps; ++s) {
+                ripple_substep(g, 1.0f / 120.0f, false);
+            }
+        }
+        double sum = 0.0;
+        float most = 0.0f;
+        for (const float v : g.now) {
+            sum += v;
+            most = std::max(most, std::fabs(v));
+        }
+        return std::pair(most, std::fabs(sum) / (g.now.size()) );
+    };
+    const auto slow = swim(100.0f, 60u, kRippleTexel, false), quick = swim(600.0f, 60u, kRippleTexel, false);
+    const auto halved = swim(600.0f, 120u, kRippleTexel, false), coarse = swim(600.0f, 60u, kWakeTexel, false), thrown = swim(600.0f, 60u, kRippleTexel, true);
+    std::printf("contact: a swimmer's waves %.2f at 100 units/s, %.2f at 600 (120 steps %.2f, the wake grid %.2f); planted, thrown: %.2f\n", slow.first,
+                quick.first, halved.first, coarse.first, thrown.first);
+    check(quick.first > slow.first && quick.first > 5.0f && quick.first < 0.5f * r, "contact: the faster swimmer's waves are higher, and no higher than a body's");
+    check(std::fabs(halved.first / quick.first - 1.0f) < 0.1f && std::fabs(coarse.first / quick.first - 1.0f) < 0.15f,
+          "contact: the same waves at twice the steps, and on the wake grid");
+    check(thrown.first > 1.5f * quick.first, "contact planted: a push given a speed too stands far higher");
+}
+
+// The chop at a fall's foot is the height asked for, however many points make it and however wide it is.
+void the_plunge() {
+    for (const auto& [width, samples] : {std::pair(400.0f, 64u), std::pair(400.0f, 128u), std::pair(1500.0f, 128u), std::pair(1500.0f, 8u)}) {
+        const float r = 60.0f, w = 9.42477796f, step = 1.0f / 60.0f;
+        const float each = plunge_strength(120.0f, 1300.0f, width, samples, r, w, step), want = plunge_height(120.0f, 1300.0f, w);
+        RippleGrid g(512u, kRippleTexel, {-1024.0f, -1024.0f});
+        double sum = 0.0;
+        std::uint32_t counted = 0u;
+        std::uint32_t seed = 11u;
+        const auto chance = [&] {
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<float>(seed >> 8u) / 16777216.0f;
+        };
+        std::vector<std::array<float, 3>> points;   // x, frequency, phase
+        for (std::uint32_t i = 0; i < samples; ++i) {
+            const float f = chance(), p = chance();
+            points.push_back({width * ((static_cast<float>(i) + 0.5f) / static_cast<float>(samples) - 0.5f), w * (0.8f + 0.4f * f), 6.2831853f * p});
+        }
+        for (std::uint32_t s = 0; s < 480u; ++s) {
+            std::vector<RippleInjector> now;
+            for (const auto& p : points) {
+                now.push_back({{p[0], 0.0f, 0.0f}, r, each * std::sin(p[1] * static_cast<float>(s) * step + p[2])});
+            }
+            inject_ripples(g, now);
+            ripple_substep(g, 0.5f * step, false);
+            ripple_substep(g, 0.5f * step, false);
+            if (s >= 240u) {
+                for (const auto& p : points) {
+                    const float v = g.now[256u * 512u + static_cast<std::size_t>(p[0] / kRippleTexel + 256.0f)];
+                    sum += v * v;
+                    ++counted;
+                }
+            }
+        }
+        const float height = std::sqrt(2.0f * static_cast<float>(sum / counted));   // of a sine of that energy
+        std::printf("plunge: %u points over %.0f units: a chop of %.2f for %.2f asked\n", samples, width, height, want);
+        check(height > 0.5f * want && height < 2.0f * want, "plunge: the chop at a fall's foot is the height asked for");
+    }
+}
+
+// Every reader takes the copy its state was last written to, however the steps fall among the frames; chosen by the frame's
+// number (planted), a skipped step reads the copy of two steps before.
+void the_lasting_states() {
+    const auto play = [](bool by_frame) {
+        std::uint32_t wrong = 0u, refused = 0u;
+        WaterCopies at;
+        std::array<std::uint32_t, 2> waves_of{}, ripples_of{};   // the step each copy holds
+        std::uint32_t waves = 0u, ripples = 0u;
+        std::uint32_t seed = 7u;
+        for (std::uint64_t f = 0; f < 400u; ++f) {
+            seed = seed * 1664525u + 1013904223u;
+            ComputeScene s = compute_scene(f);
+            s.frame.waves = (seed >> 16u) % 3u != 0u || f == 0u;
+            s.frame.ripple_step = (seed >> 20u) % 4u == 0u || f == 0u;
+            s.input.last = at;
+            ComputeFaults faults;
+            faults.state_by_frame = by_frame;
+            const WaterComputePlan plan = plan_water_compute(s.frame, s.bodies, s.input, faults);
+            refused += validate_water_compute(plan, s.bodies, s.input).empty() ? 0u : 1u;
+            for (const ComputeDispatch& d : plan.dispatches) {
+                if (d.pass == WaterPass::FftMips) {
+                    waves_of[d.buffer] = ++waves;
+                } else if (d.pass == WaterPass::RippleFused) {
+                    wrong += ripples_of[d.buffer ^ 1u] == ripples ? 0u : 1u;   // it steps from the last step
+                    ripples_of[d.buffer] = ++ripples;
+                }
+            }
+            wrong += waves_of[plan.now.waves] == waves && ripples_of[plan.now.ripples] == ripples ? 0u : 1u;
+            at = plan.now;
+        }
+        return std::pair(wrong, refused);
+    };
+    check(play(false) == std::pair(0u, 0u), "compute: every reader takes the copy last written");
+    const auto planted = play(true);
+    std::printf("compute planted: copies by the frame's number: %u stale reads, %u plans refused of 400\n", planted.first, planted.second);
+    check(planted.first > 50u && planted.second > 50u, "compute planted: a copy chosen by the frame's number is read stale, and refused");
 }
 
 void test_compute_plan() {
@@ -1211,7 +1395,10 @@ void test_compute_plan() {
     };
     check(count(WaterPass::FftRows) == 1 && count(WaterPass::FftColumns) == 1 && count(WaterPass::FftMips) == 1,
           "compute: the FFT is three batched dispatches");
-    check(plan.dispatches[0].groups[1] == 2, "compute: the batch runs the cascades the stagger picked (frame 2: two)");
+    check(plan.dispatches[0].groups[1] == 3, "compute: the batch runs every wave set");
+    the_lasting_states();
+    the_contacts();
+    the_plunge();
     check(count(WaterPass::DisplaceClipmap) == 6 && count(WaterPass::BlasGather) == 6 && count(WaterPass::BlasRefit) == 7,
           "compute: six rings displaced, gathered and refitted, and the sphere refitted");
     check(count(WaterPass::CausticsSplat) == 2 && count(WaterPass::RibbonMaterial) == 1 && count(WaterPass::RibbonPlunge) == 1,
@@ -1729,7 +1916,8 @@ void test_shader_guard() {
                                    {"rt/rt_clear.hlsl", {}},           {"rt/rt_clear_time.hlsl", {}},
                                    {"rt/rt_waves.hlsli", {}},          {"water/water_optics.hlsli", {}},
                                    {"water/water_meniscus.hlsli", {}}, {"water/water_enhanced.hlsl", {}},
-                                   {"water/water_froxels.hlsl", {}},   {"rt/rt_surface.hlsl", {}}};
+                                   {"water/water_froxels.hlsl", {}},   {"rt/rt_surface.hlsl", {}},
+                                   {"rt/rt_sea.hlsli", {}}};
     for (Source& s : sources) {
         s.code = strip_comments(shader_source(s.path));
     }
@@ -1879,14 +2067,21 @@ void test_shader_guard() {
               same1(shader_constant(optics, "kPanesHigh"), static_cast<float>(kPanesHigh)),
           "shader guard: the panes equal");
     check(same3(shader_constant(optics, "kClearAbsorbRatio"), kClearAbsorbRatio) &&
-              same3(shader_constant(common, "kWaterAbsorb"), kClearAbsorbRatio),
-          "shader guard: the calibrated absorption equal in water_optics, rt_common and the twin");
-    check(same1(shader_constant(optics, "kClearParticleWays"), kClearParticleWays) &&
-              same1(shader_constant(common, "kWaterScatterWay"), kClearParticleWays),
-          "shader guard: the calibrated particles' way equal");
-    check(same3(shader_constant(optics, "kWaterDeepBody"), kWaterDeepBody) &&
-              same3(shader_constant(common, "kWaterBody"), kWaterDeepBody),
-          "shader guard: the calibrated deep water equal");
+              same1(shader_constant(optics, "kClearParticleWays"), kClearParticleWays) &&
+              same3(shader_constant(optics, "kWaterDeepBody"), kWaterDeepBody),
+          "shader guard: the raster's water is the sea's (water_plan.h kWaterOptics)");
+    // The tracer's water is its stage's kind's, from its frame; with none sent, the sea's own numbers.
+    const std::string ratio = squash(function_body(common, "float3 rt_water_ratio("));
+    const std::string body = squash(function_body(common, "float3 rt_water_body("));
+    const std::string ways = squash(function_body(common, "float rt_water_particle_ways("));
+    check(ratio.find("g_water_absorb.xyz:float3(0.340f,0.0565f,0.038f)/0.0565f") != std::string::npos &&
+              body.find("g_water_body.rgb:float3(0.0300f,0.2960f,0.3560f)") != std::string::npos &&
+              ways.find("g_water_body.w:8.0f") != std::string::npos && kWaterOptics[0].absorb.x == 0.340f / 0.0565f &&
+              kWaterOptics[0].deep.y == 0.2960f && kWaterOptics[0].particle_ways == 8.0f,
+          "shader guard: the tracer's water is its frame's kind, the sea's where none is sent");
+    for (const char* stale : {"kWaterAbsorb", "kWaterBody", "kWaterScatterWay"}) {
+        check(common.find(stale) == std::string::npos, "shader guard: no fixed water colour is left in rt_common");
+    }
     check(same1(shader_constant(water_common, "kWaterIor"), kWaterIor), "shader guard: water's index equal");
     std::printf("shader guard: %zu files, %zu forbidden names, water/fall branches %zu/%zu/%zu chars\n", sources.size(),
                 std::size(forbidden), water_branch.size(), foam_branch.size(), clear_fall.size());
@@ -1895,6 +2090,39 @@ void test_shader_guard() {
 // ---------------------------------------------------------------------------------------------------------------
 // The optics' twins: total internal reflection, R1's never-zero fallback over the panes, the clear water's medium
 // (clearer, never bluer), the falls' two-phase flow and aeration, the view bent by the flow.
+
+// The owner's water by its place (12-17): a lagoon's clear shallows with a cyan-blue that grows with the way, a fresh
+// stream's clear with no sea colour; each from one table, named by rt_stages.tsv's word.
+void test_water_kinds() {
+    WaterKind kind = WaterKind::Sea;
+    check(water_kind_named("LAGOON", kind) && kind == WaterKind::Lagoon && water_kind_named("fresh", kind) && kind == WaterKind::Fresh &&
+              !water_kind_named("ocean", kind) && kind == WaterKind::Fresh && !water_kind_named("", kind),
+          "water kinds: named in any case, an unknown word refused");
+    const float clear_way = 1770.0f;
+    const auto through = [&](WaterKind k, float way) {
+        const ClearMedium m = clear_medium({}, {}, clear_way, false, water_optics(k));
+        return Vec3{std::exp(-(m.sigma_a.x + m.sigma_s.x) * way), std::exp(-(m.sigma_a.y + m.sigma_s.y) * way),
+                    std::exp(-(m.sigma_a.z + m.sigma_s.z) * way)};
+    };
+    const auto blue_over_green = [](Vec3 c) { return c.z / std::max(c.y, 1e-6f); };
+    // Knee-deep (40 units down and back): every kind nearly colourless. Three metres: a lagoon's blue over its green.
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Lagoon, WaterKind::Fresh}) {
+        const Vec3 shallow = through(k, 80.0f);
+        check(shallow.x > 0.70f && shallow.y > 0.94f && shallow.z > 0.94f, "water kinds: shallows stay clear");
+    }
+    const Vec3 lagoon = through(WaterKind::Lagoon, 600.0f), sea = through(WaterKind::Sea, 600.0f), fresh = through(WaterKind::Fresh, 600.0f);
+    std::printf("water kinds: 3 m down and back: lagoon %.3f %.3f %.3f, sea %.3f %.3f %.3f, fresh %.3f %.3f %.3f\n", lagoon.x, lagoon.y,
+                lagoon.z, sea.x, sea.y, sea.z, fresh.x, fresh.y, fresh.z);
+    check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(lagoon) > 1.0f && blue_over_green(fresh) < 1.0f,
+          "water kinds: a lagoon's blue grows with the way, a fresh stream's never passes its green");
+    const Vec3 lagoon_deep = water_optics(WaterKind::Lagoon).deep, fresh_deep = water_optics(WaterKind::Fresh).deep;
+    check(lagoon_deep.z > lagoon_deep.y && lagoon_deep.y > 4.0f * lagoon_deep.x &&
+              std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}) &&
+              fresh_deep.y < 0.25f * lagoon_deep.y,
+          "water kinds: a lagoon's deep water turquoise-blue, a fresh stream's dark and near grey");
+    check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
+          "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
+}
 
 void test_optics_twins() {
     // Snell's window and total internal reflection.
@@ -2125,9 +2353,15 @@ public:
     std::map<WaterHandle, std::vector<std::uint8_t>> filled;
     std::set<WaterHandle> freed;
     std::uint32_t made = 0;
+    bool refuse = false;        // makes no image
+    std::uint32_t refused = 0;
     bool async_compute() const noexcept override { return async; }
     bool separate_families() const noexcept override { return separate; }
     WaterHandle make_image(const WaterImageDesc& d) override {
+        if (refuse) {
+            ++refused;
+            return kNoWaterHandle;
+        }
         images[next_] = d;
         ++made;
         return next_++;
@@ -2332,6 +2566,13 @@ struct HlslLayout {
 };
 HlslLayout hlsl_layouts(const std::string& code) {
     HlslLayout out;
+    std::map<std::string, std::uint32_t> constants;   // an array's count may be a named one
+    for (std::size_t c = 0; (c = code.find("static const uint k", c)) != std::string::npos; ++c) {
+        const std::size_t name = c + 18, end = code.find_first_of(" =", name), value = code.find_first_not_of(" =", end);
+        if (std::isdigit(static_cast<unsigned char>(code[value])) != 0) {
+            constants[code.substr(name, end - name)] = static_cast<std::uint32_t>(std::stoul(code.substr(value), nullptr, 0));
+        }
+    }
     std::size_t at = 0;
     while ((at = code.find("struct ", at)) != std::string::npos) {
         const std::size_t open = code.find('{', at), close = code.find("};", at);
@@ -2352,7 +2593,13 @@ HlslLayout hlsl_layouts(const std::string& code) {
             }
             std::uint32_t count = 1;
             if (const std::size_t b = member.find('['); b != std::string::npos) {
-                count = static_cast<std::uint32_t>(std::stoul(member.substr(b + 1)));
+                const std::string n = member.substr(b + 1, member.find(']') - b - 1);
+                const auto named = constants.find(n);
+                count = named != constants.end() ? named->second : std::isdigit(static_cast<unsigned char>(n[0])) != 0 ? static_cast<std::uint32_t>(std::stoul(n)) : 0u;
+                if (count == 0u) {
+                    ok = false;   // a count this does not know
+                    break;
+                }
                 member = member.substr(0, b);
             }
             std::uint32_t size = 0;
@@ -2392,13 +2639,14 @@ HlslLayout hlsl_layouts(const std::string& code) {
 void test_constant_layouts() {
     std::string code;
     for (const char* f : {"water/water_common.hlsli", "water/water_fft_batched.hlsl", "water/water_ripple_fused.hlsl", "water/water_displace_clipmap.hlsl",
-                          "water/water_caustics_splat.hlsl", "water/waterfall_ribbon.hlsl", "water/water_froxels.hlsl", "water/water_enhanced.hlsl"}) {
+                          "water/water_caustics_splat.hlsl", "water/waterfall_ribbon.hlsl", "water/water_froxels.hlsl", "water/water_enhanced.hlsl", "rt/rt_sea.hlsli"}) {
         code += strip_comments(shader_source(f)) + "\n";
     }
     const HlslLayout l = hlsl_layouts(code);
     std::size_t same = 0, named = 0;
     for (const char* s : {"DepthFieldView", "RippleView", "FftConstants", "RippleGridConstants", "RippleConstants", "DisplaceConstants",
-                          "GatherConstants", "CausticsConstants", "RibbonConstants", "FroxelConstants", "EnhancedConstants", "EnhancedBody"}) {
+                          "GatherConstants", "CausticsConstants", "RibbonConstants", "FroxelConstants", "EnhancedConstants", "EnhancedBody",
+                          "SeaField", "SeaBody"}) {
         ++named;
         const auto it = l.size.find(s);
         const bool ok = it != l.size.end() && it->second == water_constants_size(s);
@@ -2415,10 +2663,18 @@ void test_constant_layouts() {
     check(at("DisplaceConstants", "depth") == offsetof(DisplaceConstantsC, depth) && at("DisplaceConstants", "ripple") == offsetof(DisplaceConstantsC, ripple) &&
               at("DisplaceConstants", "anchor") == offsetof(DisplaceConstantsC, anchor) &&
               at("CausticsConstants", "tile") == offsetof(CausticsConstantsC, tile) && at("RippleConstants", "splashes") == offsetof(RippleConstantsC, splashes) &&
+              at("RippleConstants", "time") == offsetof(RippleConstantsC, time) && at("RippleConstants", "contact") == offsetof(RippleConstantsC, contact) &&
+              at("RippleConstants", "ice") == offsetof(RippleConstantsC, ice) && at("RibbonConstants", "plunge_to") == offsetof(RibbonConstantsC, plunge_to) &&
               at("RibbonConstants", "plunge_radius") == offsetof(RibbonConstantsC, plunge_radius) &&
               at("FroxelConstants", "depth") == offsetof(FroxelConstantsC, depth) && at("FroxelConstants", "shadow_up") == offsetof(FroxelConstantsC, shadow_up) &&
               at("EnhancedConstants", "ripple") == offsetof(EnhancedConstantsC, ripple) &&
               at("EnhancedConstants", "clear_way") == offsetof(EnhancedConstantsC, clear_way) &&
+              at("SeaField", "lost") == offsetof(SeaFieldC, lost) && at("SeaField", "ripple") == offsetof(SeaFieldC, ripple) &&
+              at("SeaField", "anchor") == offsetof(SeaFieldC, anchor) && at("SeaField", "open_cap") == offsetof(SeaFieldC, open_cap) &&
+              at("SeaBody", "waves") == offsetof(SeaBodyC, waves) && at("SeaBody", "rippled") == offsetof(SeaBodyC, rippled) &&
+              at("SeaBody", "swell") == offsetof(SeaBodyC, swell) && at("SeaBody", "bed_size") == offsetof(SeaBodyC, bed_size) &&
+              at("SeaBody", "bed_first") == offsetof(SeaBodyC, bed_first) &&
+              at("SeaBody", "radius") == offsetof(SeaBodyC, radius) &&
               at("EnhancedBody", "depth") == offsetof(EnhancedBodyC, depth) && at("GatherConstants", "front") == offsetof(GatherConstantsC, front),
           "constants: the members land where HLSL puts them");
 }
@@ -2479,8 +2735,7 @@ void gpu_scene(GpuScene& s, std::uint64_t frame, bool async, Vec2 eye_offset = {
         }
         s.bodies.push_back(b);
     }
-    s.frame.fft_cascades = {true, frame % 2 == 0, frame % 4 == 0};
-    s.frame.fft_dispatches = 3;
+    s.frame.waves = true;
     s.frame.ripple_step = true;
     s.frame.wake_substep = frame % 2 == 0;
     s.frame.caustics_fine = true;
@@ -2493,6 +2748,7 @@ void gpu_scene(GpuScene& s, std::uint64_t frame, bool async, Vec2 eye_offset = {
     s.input.sun = normalize(Vec3{0.3f, 0.8f, -0.2f});
     s.state.time = 1.5f + static_cast<float>(frame) / 60.0f;
     s.state.anchors = {{100.0f, 0.0f, 50.0f}};
+    s.state.ripple_body = 0u;
     s.state.ripple_centre = {100.0f, 50.0f};
 }
 
@@ -2615,37 +2871,88 @@ void test_gpu_recording() {
               rc.grid[0].origin[0] == static_cast<std::int32_t>(std::floor(100.0f / kRippleTexel)) - static_cast<std::int32_t>(kRippleSize / 2u),
           "gpu pass: the ripple step's window follows Mario at each grid's texel");
 
-    // Frame 3: the other buffer; the ripple reads what frame 2 wrote; the unchanged rings upload nothing.
+    // A frame with no game step between two that have one: the ripple reads what its last step wrote, whatever the frame's number;
+    // the unchanged rings upload nothing.
     const std::uint32_t write_at = *water_binding(WaterProgram::RippleFused, "g_state_write");
     const std::uint32_t read_at = *water_binding(WaterProgram::RippleFused, "g_state_read");
     const WaterHandle written = ripple != nullptr ? ripple->binds.refs[write_at].handle : kNoWaterHandle;
     const std::uint32_t made = dev.made;
     dev.ops.clear();
     gpu_scene(s, 3, true);
+    s.frame.ripple_step = false;
+    s.input.last = pass.copies();
+    check(pass.record_async(dev, plan_water_compute(s.frame, s.bodies, s.input), s.bodies, s.input, s.geometry, s.state).empty() &&
+              first_dispatch(dev.ops, WaterProgram::RippleFused) == nullptr,
+          "gpu pass: a frame with no game step leaves the ripples as they are");
+    dev.ops.clear();
+    gpu_scene(s, 4, true);
+    s.input.last = pass.copies();
     const WaterComputePlan plan3 = plan_water_compute(s.frame, s.bodies, s.input);
     check(pass.record_async(dev, plan3, s.bodies, s.input, s.geometry, s.state).empty(), "gpu pass: the next frame is recorded");
     const RecordedOp* ripple3 = first_dispatch(dev.ops, WaterProgram::RippleFused);
     check(ripple3 != nullptr && ripple3->binds.refs[read_at].handle == written && ripple3->binds.refs[write_at].handle != written,
-          "gpu pass: frame parity: the next step reads what the last wrote and writes the other buffer");
+          "gpu pass: the next step reads what the last wrote and writes the other copy");
     check(dev.made == made, "gpu pass: unchanged geometry uploads nothing");
     // The eye moves: the rings change, new streams are made and the old ones freed once no frame in flight reads them.
     dev.ops.clear();
-    gpu_scene(s, 4, true, {400.0f, 0.0f});
+    gpu_scene(s, 5, true, {400.0f, 0.0f});
+    s.input.last = pass.copies();
     const WaterComputePlan plan4 = plan_water_compute(s.frame, s.bodies, s.input);
     const std::size_t freed_before = dev.freed.size();
     check(pass.record_async(dev, plan4, s.bodies, s.input, s.geometry, s.state).empty() && dev.made > made, "gpu pass: moved rings upload new streams");
     check(dev.freed.size() == freed_before, "gpu pass: the replaced streams are held while frames in flight may read them");
-    for (std::uint64_t f = 5; f < 5 + kWaterHoldFrames + 1; ++f) {
+    for (std::uint64_t f = 6; f < 6 + kWaterHoldFrames + 1; ++f) {
         dev.ops.clear();
         gpu_scene(s, f, true, {400.0f, 0.0f});
+        s.input.last = pass.copies();
         const WaterComputePlan p = plan_water_compute(s.frame, s.bodies, s.input);
         (void)pass.record_async(dev, p, s.bodies, s.input, s.geometry, s.state);
     }
     check(dev.freed.size() > freed_before, "gpu pass: and freed after kWaterHoldFrames");
 
+    // The window: what was drawn on one body's plane is not moved onto another's, and only the body it lies on shows it.
+    {
+        const auto step = [&](std::uint64_t f, std::uint32_t body, RippleConstantsC& out, std::array<float, 8>& shown) {
+            dev.ops.clear();
+            gpu_scene(s, f, true, {400.0f, 0.0f});
+            s.input.last = pass.copies();
+            s.state.ripple_body = body;
+            s.state.contacts = {{Vec3{110.0f, -20.0f, 60.0f}, 60.0f, 4.0f}};
+            const bool fine = pass.record_async(dev, plan_water_compute(s.frame, s.bodies, s.input), s.bodies, s.input, s.geometry, s.state).empty();
+            const RecordedOp* r = first_dispatch(dev.ops, WaterProgram::RippleFused);
+            if (!fine || r == nullptr || r->binds.constants[0].size() != sizeof out) {
+                return false;
+            }
+            std::memcpy(&out, r->binds.constants[0].data(), sizeof out);
+            shown.fill(-1.0f);
+            for (const RecordedOp& op : dev.ops) {
+                DisplaceConstantsC d;
+                if (op.kind == RecordedOp::Kind::Dispatch && (op.program == WaterProgram::DisplaceClipmap || op.program == WaterProgram::DisplaceSurface) &&
+                    op.binds.constants[0].size() == sizeof d) {
+                    std::memcpy(&d, op.binds.constants[0].data(), sizeof d);
+                    shown[op.program == WaterProgram::DisplaceClipmap ? 0 : 1] = d.ripple[0].valid;
+                }
+            }
+            return true;
+        };
+        RippleConstantsC a{}, b{}, c{};
+        std::array<float, 8> on_bowl{}, on_ring{}, back{};
+        const bool played = step(20, 0u, a, on_bowl) && step(21, 1u, b, on_ring) && step(22, 1u, c, back);
+        const auto rested = [](const RippleConstantsC& r) {   // last step's window shares no texel with this one's
+            return std::abs(r.grid[0].last_origin[0] - r.grid[0].origin[0]) >= static_cast<std::int32_t>(kRippleSize) ||
+                   std::abs(r.grid[0].last_origin[1] - r.grid[0].origin[1]) >= static_cast<std::int32_t>(kRippleSize);
+        };
+        check(played && !rested(a) && rested(b) && !rested(c), "gpu pass: a window moved to another body starts at rest, and goes on there");
+        check(on_bowl[0] == 1.0f && on_bowl[1] == 0.0f && on_ring[0] == 0.0f && on_ring[1] == 1.0f,
+              "gpu pass: the ripples show on the body they lie on, and on no other");
+        check(a.contacts == 1u && a.contact[0][0] == 110.0f && a.contact[0][1] == 60.0f && a.contact[0][2] == 60.0f && a.contact[0][3] == 4.0f,
+              "gpu pass: what touched the water this step is in the step's constants");
+    }
+
     // Planted: a plan without its AsyncWait is refused and records nothing.
     {
         dev.ops.clear();
+        s.input.last = pass.copies();
         ComputeFaults f;
         f.drop_async_wait = true;
         const WaterComputePlan bad = plan_water_compute(s.frame, s.bodies, s.input, f);
@@ -3024,20 +3331,26 @@ void test_rt_scene() {
     (void)reference.load(golden);
     check(std::memcmp(scene.medium().values, reference.medium().values, sizeof reference.medium().values) == 0,
           "rt scene: the walk's water medium is the stage's (rt_water_medium)");
-    // The bowl's shoreline is its pak's bed (rt_water_scene.cpp prepare_bodies): the golden field's first column holds no
-    // water, so a point over it is dry land the surface stops short of; the field's deep middle is water.
+    // A bowl's swell runs up its shore, so its surface covers the whole disc (Boundary::of_body); the same bed under water that keeps
+    // its level ends it at its shoreline: the golden field's first column holds no water, its deep middle does.
     {
         const Boundary* bowl = scene.boundary(0u);
-        bool sound = bowl != nullptr && bowl->shore != nullptr && bowl->shore->width == 10u && bowl->shore->height == 7u &&
-                     bowl->shore->texel == 25.0f && bowl->shore_slope > 0.0f && bowl->shore->fine.size() == 70u;
+        check(bowl != nullptr && bowl->shore == nullptr && bowl->inside({0.0f, 0.0f}) && bowl->inside({-120.0f, 0.0f}) && !bowl->inside({-126.0f, 0.0f}),
+              "rt scene: the bowl's surface covers its disc, the land over it with the sea");
+        const DepthField* bed = scene.bed(0u);
+        bool sound = bed != nullptr && bed->width == 10u && bed->height == 7u && bed->texel == 25.0f && bed->fine.size() == 70u;
         if (sound) {
-            const DepthField& bed = *bowl->shore;
-            const Vec2 dry{bed.origin.x + 0.5f * bed.texel, bed.origin.y + 3.5f * bed.texel};
-            const Vec2 wet{bed.origin.x + 5.5f * bed.texel, bed.origin.y + 3.5f * bed.texel};
-            sound = bowl->shore_value(dry) > 0.0f && !bowl->inside(dry) && bowl->shore_value(wet) < -100.0f &&
-                    std::fabs(depth_at(bed, wet) - (5.0f * 400.0f + 3.0f * 37.0f) * DepthField::kQuarter) < 1e-3f;
+            FluidBodyDesc level;
+            level.kind = FluidBodyKind::AreaCylinder;
+            level.size = {1000.0f, 100.0f, 1000.0f};
+            level.depth = bed;
+            const Boundary still = Boundary::of_body(level);
+            const Vec2 dry{bed->origin.x + 0.5f * bed->texel, bed->origin.y + 3.5f * bed->texel};
+            const Vec2 wet{bed->origin.x + 5.5f * bed->texel, bed->origin.y + 3.5f * bed->texel};
+            sound = still.shore == bed && still.shore_slope > 0.0f && still.shore_value(dry) > 0.0f && !still.inside(dry) && still.shore_value(wet) < -100.0f &&
+                    std::fabs(depth_at(*bed, wet) - (5.0f * 400.0f + 3.0f * 37.0f) * DepthField::kQuarter) < 1e-3f;
         }
-        check(sound, "rt scene: the bowl's Boundary ends at its pak's shoreline (Fluid.nfld depth field)");
+        check(sound, "rt scene: level water ends at its pak's shoreline (Fluid.nfld depth field)");
         check(scene.boundary(1u) == nullptr, "rt scene: a channel has no clipmap Boundary");
     }
 
@@ -3240,8 +3553,8 @@ void test_rt_scene() {
         const std::uint64_t reads_before = rt::rt_fluid_preloads();
         rt::note_rt_fluid_stage("DryGalaxy");
         const std::uint64_t dry = rt::rt_fluid_stage(stage);
-        std::vector<std::byte> got;
-        check(!rt::rt_fluid_pak_ready(dry, got), "rt fluid preload: while the worker reads, the render thread is told not yet (no wait)");
+        rt::RtFluidStage got;
+        check(!rt::rt_fluid_ready(dry, got), "rt fluid preload: while the worker reads, the render thread is told not yet (no wait)");
         rt::note_rt_fluid_stage("BeachBowlGalaxy");
         const std::uint64_t beach = rt::rt_fluid_stage(stage);
         {
@@ -3250,17 +3563,17 @@ void test_rt_scene() {
         }
         gate.notify_all();
         rt::rt_fluid_preload_settle();
-        check(!rt::rt_fluid_pak_ready(dry, got), "rt fluid preload planted: the overtaken stage's read is never handed out");
-        check(rt::rt_fluid_pak_ready(beach, got) && got.size() == golden.size() &&
-                  std::memcmp(got.data(), golden.data(), golden.size()) == 0,
-              "rt fluid preload: the latest stage's pak is handed over whole once read");
+        check(!rt::rt_fluid_ready(dry, got), "rt fluid preload planted: the overtaken stage's read is never handed out");
+        check(rt::rt_fluid_ready(beach, got) && got.water != nullptr && got.error == PakError::None && got.water->data().stage() == "GoldenGalaxy" &&
+                  got.water->waves().texels.size() == std::size_t{256u} * 256u * 3u * 4u && got.water->waves().cascades[0].k_mean > 0.0f,
+              "rt fluid preload: the latest stage's water is handed over whole, its waves made, once read");
         bool off_thread = !readers.empty();
         for (const std::thread::id& id : readers) {
             off_thread = off_thread && id != std::this_thread::get_id();
         }
         check(off_thread && rt::rt_fluid_preloads() > reads_before, "rt fluid preload: every read ran on the worker's thread, not the caller's");
-        std::vector<std::byte> again;
-        check(rt::rt_fluid_pak_ready(beach, again) && again == got && !again.empty(),
+        rt::RtFluidStage again;
+        check(rt::rt_fluid_ready(beach, again) && again.water == got.water && again.water != nullptr,
               "rt fluid preload: a tracer made again in mid-stage (a new device) is handed the stage's pak too");
         rt::set_rt_pak_reader({});
         rt::note_rt_fluid_stage(nullptr);
@@ -3268,38 +3581,152 @@ void test_rt_scene() {
     }
 }
 
+// Which body a water draw is the surface of (rt_water_owner), and where that surface is (body_surface): of two pools in a stage each
+// sheet is its own pool's, a sheet in neither is nobody's and stays as drawn.
+void test_bowl_rim() {
+    // The game's own points: whole 500 units inside the rim, none of it at the rim, where the overflow's curtain takes the still level.
+    const float rim = kBeachBowlRadius;
+    check(bowl_rate(0.0f, rim) == 1.0f && bowl_rate(rim - 500.0f, rim) == 1.0f && std::fabs(bowl_rate(rim - 250.0f, rim) - 0.5f) < 1e-4f &&
+              bowl_rate(rim, rim) == 0.0f && bowl_rate(rim + 50.0f, rim) == 0.0f,
+          "bowl: the swell dies out over the last 500 units before the rim");
+    float worst = 0.0f;
+    for (int i = 0; i < 628; ++i) {
+        const float a = 0.01f * static_cast<float>(i), off = rim - 61.0f;   // where Beach Bowl's curtain begins
+        worst = std::max(worst, std::fabs(bowl_rate(off, rim) * bowl_height(0.7f * a, 1.3f * a, off * std::cos(a), off * std::sin(a))));
+    }
+    check(worst < 9.0f, "bowl: at the curtain's head the sea stands within 9 units of it, not 70");
+}
+
+// The owner's calm lagoon (12-17): the swell against Mario, and no moment of it twice. Planted: the game's two sines, which fail both.
+void test_calm_swell() {
+    constexpr float kMario = 160.0f;
+    const auto measure = [](auto&& height, float& across, float& again) {
+        constexpr int kSteps = 60 * 30;
+        across = 0.0f, again = -1.0f;
+        for (const Vec2 p : {Vec2{0.0f, 0.0f}, Vec2{1800.0f, -900.0f}, Vec2{-2500.0f, 3100.0f}}) {
+            std::vector<double> h(kSteps);
+            for (int i = 0; i < kSteps; ++i) {
+                h[i] = height(static_cast<float>(i) / 30.0f, p);
+            }
+            const auto [low, high] = std::minmax_element(h.begin(), h.end());
+            across = std::max(across, static_cast<float>(*high - *low));
+            // How alike the next 20 seconds are to these, at their likest shift.
+            for (int lag = 45; lag < kSteps - 600; ++lag) {
+                double both = 0.0, one = 0.0, two = 0.0;
+                for (int i = 0; i < 600; ++i) {
+                    both += h[i] * h[i + lag], one += h[i] * h[i], two += h[i + lag] * h[i + lag];
+                }
+                again = std::max(again, static_cast<float>(both / std::sqrt(one * two)));
+            }
+        }
+    };
+    float across = 0.0f, again = 0.0f;
+    measure([](float t, Vec2 p) { return bowl_height(t, 1.0f, p.x, p.y); }, across, again);
+    std::printf("water: the bowl's swell %.1f units from trough to crest (%.2f Mario), likest itself %.2f within a minute\n", across, across / kMario, again);
+    check(across > 0.04f * kMario && across < 0.15f * kMario, "swell: low beside Mario, and not a still pond");
+    check(again < 0.95f, "swell: no 20 seconds of it come again within a minute");
+    measure([](float t, Vec2 p) {
+        const float turned = -2.4f * t;
+        return 30.0f * std::sin(turned + 0.003f * (p.x + p.y)) + 40.0f * std::sin(turned + 0.003f * p.y);
+    }, across, again);
+    check(across > 0.6f * kMario && again > 0.99f, "swell: the console's two sines are tall and come back (the planted fault)");
+    // The loop's end is its start, and the slope is the height's own.
+    float seam = 0.0f, off = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        const float x = 37.0f * static_cast<float>(i) - 3700.0f, z = 2100.0f - 29.0f * static_cast<float>(i), t = 1.27f * static_cast<float>(i);
+        seam = std::max(seam, std::fabs(bowl_height(0.0f, 1.0f, x, z) - bowl_height(static_cast<float>(kWaveLoopSeconds), 1.0f, x, z)));
+        const Vec2 g = bowl_gradient(t, 1.0f, x, z);
+        off = std::max(off, std::fabs(g.x - (bowl_height(t, 1.0f, x + 4.0f, z) - bowl_height(t, 1.0f, x - 4.0f, z)) / 8.0f));
+        off = std::max(off, std::fabs(g.y - (bowl_height(t, 1.0f, x, z + 4.0f) - bowl_height(t, 1.0f, x, z - 4.0f)) / 8.0f));
+    }
+    check(seam < 1e-3f && off < 1e-4f, "swell: the loop closes and its slope is its height's");
+    float crest = 0.0f, bend = 0.0f;
+    for (const SwellWave& w : kSwell) {
+        crest += w.height, bend += w.height * (w.kx * w.kx + w.kz * w.kz);
+        check(w.turns == wave_turns(std::sqrt(w.kx * w.kx + w.kz * w.kz)), "swell: each wave runs at deep water's speed for its length");
+    }
+    check(std::fabs(crest - kSwellMost) < 1e-4f && bend < kBowlCurvature, "swell: its most and its bend are within their bounds");
+}
+
+// A stage's first water frame makes resources, never waves, and a device that will not make them is asked once (RB-09).
+void test_water_start() {
+    namespace rt = galaxy::render::rt;
+    const std::span<const std::byte> golden(reinterpret_cast<const std::byte*>(kGolden), sizeof kGolden);
+    RecordingDevice dev;
+    dev.refuse = true;
+    rt::RtWaterScene scene;
+    check(scene.load(dev, golden) == PakError::None, "water start: the golden stage loads");
+    rt::RtWaterView view;
+    view.fov_y = 0.8f, view.viewport_height = 1080.0f, view.near_plane = 10.0f, view.water_drawn = true;
+    const std::vector<std::string> first = scene.record(dev, view);
+    const std::uint32_t asked = dev.refused;
+    bool quiet = true;
+    for (int i = 0; i < 4; ++i) {
+        quiet = quiet && scene.record(dev, view).empty();
+    }
+    check(first.size() == 1u && asked > 0u && quiet && dev.refused == asked, "water start: a refused start is told and tried once, not every frame");
+    (void)scene.load(dev, golden);
+    (void)scene.record(dev, view);
+    check(dev.refused > asked, "water start: the next stage is tried anew");
+    scene.clear(dev);
+}
+
+void test_water_owner() {
+    namespace rt = galaxy::render::rt;
+    using rt::rt_water_owner;
+    constexpr std::uint32_t kNone = ComputeDispatch::kNoBody;
+    FluidBodyDesc bowl, area, far_area, pool, ball;
+    bowl.kind = FluidBodyKind::Bowl, bowl.origin = {0.0f, 0.0f, 0.0f}, bowl.size = {7000.0f, 7000.0f, 7000.0f};
+    area.kind = FluidBodyKind::AreaBox, area.origin = {20000.0f, -300.0f, 0.0f}, area.size = {500.0f, 1000.0f, 800.0f};
+    far_area = area, far_area.origin = {26000.0f, -300.0f, 0.0f};
+    pool.kind = FluidBodyKind::Pool, pool.origin = {0.0f, 5000.0f, 0.0f}, pool.size = {400.0f, 2.0f, 400.0f};
+    ball.kind = FluidBodyKind::Sphere, ball.origin = {0.0f, 0.0f, 30000.0f}, ball.size = {1500.0f, 1500.0f, 1500.0f};
+    const std::vector<FluidBodyDesc> bodies{bowl, area, far_area, pool, ball};
+    check(body_surface(area).y == 700.0f && body_surface(pool).y == 5002.0f && body_surface(bowl).y == 0.0f && body_surface(ball).z == 30000.0f,
+          "surface: an area's water stands at its top, a bowl's and a ball's at their origin");
+    check(rt_water_owner(bodies, std::nullopt, {0.0f, 0.0f, 0.0f}, 7100.0f) == 0u, "owner: a bowl's flat sheet of the stage's model is the bowl's");
+    check(rt_water_owner(bodies, std::nullopt, {20000.0f, 700.0f, 0.0f}, 900.0f) == 1u && rt_water_owner(bodies, std::nullopt, {26000.0f, 690.0f, 100.0f}, 900.0f) == 2u,
+          "owner: each of two pools takes its own sheet");
+    check(rt_water_owner(bodies, std::nullopt, {20000.0f, -300.0f, 0.0f}, 900.0f) == kNone, "owner: a sheet at an area's floor is not its surface");
+    check(rt_water_owner(bodies, std::nullopt, {23000.0f, 700.0f, 0.0f}, 900.0f) == kNone, "owner: a sheet between two pools is neither's: it stays as drawn");
+    check(rt_water_owner(bodies, std::nullopt, {0.0f, 900.0f, 0.0f}, 500.0f) == kNone, "owner: nor one a storey over the bowl");
+    check(rt_water_owner(bodies, std::nullopt, {0.0f, 0.0f, 30000.0f}, 1510.0f) == 4u && rt_water_owner(bodies, std::nullopt, {0.0f, 0.0f, 30000.0f}, 600.0f) == kNone,
+          "owner: a ball of water about a ball's own size is it, a smaller one inside is not");
+    check(rt_water_owner(bodies, FluidBodyKind::Bowl, {}, -1.0f) == 0u && rt_water_owner(bodies, FluidBodyKind::AreaBox, {25000.0f, 700.0f, 0.0f}, 10.0f) == 2u &&
+              rt_water_owner(bodies, FluidBodyKind::Ring, {}, -1.0f) == kNone,
+          "owner: a code-drawn sea is its kind's nearest, without a place the first, of a kind the stage has none of nobody's");
+    check(rt_water_owner(bodies, std::nullopt, {}, -1.0f) == kNone, "owner: a sheet whose place is not known is nobody's");
+    std::vector<rt::RtWaterRow> rows = rt::rt_water_rows(area, {});
+    check(rows.size() == 1u && rows[0].place.y == 700.0f, "owner: the still surface a ray reads is the area's top");
+}
+
 // The game's own waves for the bodies it moves itself (rt_water_scene.h rt_take_sea_waves, rt_water_body_state; W4b):
-// OceanBowl's phases and OceanRing's phases and heights from their draws' `waves` rows reach the body's state, unwrapped,
-// a ring at its whole rate; a draw without the row, another kind or a row that is not finite leave the still state.
+// OceanRing's phases and heights from its draw's `waves` row reach the body's state, unwrapped, at their whole rate; a draw
+// without the row, another kind or a row that is not finite leave the still state. A bowl's swell runs by the waves' clock.
 void test_sea_waves() {
     namespace rt = galaxy::render::rt;
-    float bowl_rows[9][4]{};
-    bowl_rows[rt::kRtBowlWavesRow][0] = 1234.5f;  // past 2 pi many times: the game's running phase
-    bowl_rows[rt::kRtBowlWavesRow][1] = -77.25f;
     float ring_rows[16][4]{};
     ring_rows[rt::kRtRingWavesRow][0] = 31.0f;
     ring_rows[rt::kRtRingWavesRow][1] = 47.5f;
     ring_rows[rt::kRtRingWavesRow][2] = 80.0f;
     ring_rows[rt::kRtRingWavesRow][3] = 100.0f;
     rt::RtSeaWaves w;
-    check(rt::rt_take_sea_waves(FluidBodyKind::Bowl, bowl_rows, 9u, w) && w.bowl_known && w.bowl_phase[0] == 1234.5f && w.bowl_phase[1] == -77.25f,
-          "sea waves: the bowl's phases from its draw, unwrapped");
     check(rt::rt_take_sea_waves(FluidBodyKind::Ring, ring_rows, 16u, w) && w.ring_known && w.ring_wave[0] == 31.0f && w.ring_wave[3] == 100.0f,
           "sea waves: the ring's phases and heights from its draw");
-    const WaterBodyState bowl = rt::rt_water_body_state(FluidBodyKind::Bowl, w);
-    const WaterBodyState ring = rt::rt_water_body_state(FluidBodyKind::Ring, w);
-    const WaterBodyState sphere = rt::rt_water_body_state(FluidBodyKind::Sphere, w);
-    check(bowl.bowl_phase_x == 1234.5f && bowl.bowl_phase_z == -77.25f && bowl.ring_rate == 0.0f, "sea waves: a bowl's state holds its phases");
-    check(ring.ring_wave[1] == 47.5f && ring.ring_wave[2] == 80.0f && ring.ring_rate == 1.0f && ring.bowl_phase_x == 0.0f,
+    const WaterBodyState bowl = rt::rt_water_body_state(FluidBodyKind::Bowl, w, 12.5f);
+    const WaterBodyState ring = rt::rt_water_body_state(FluidBodyKind::Ring, w, 12.5f);
+    const WaterBodyState sphere = rt::rt_water_body_state(FluidBodyKind::Sphere, w, 12.5f);
+    check(bowl.bowl_clock == 12.5f && bowl.bowl_share == 1.0f && bowl.ring_rate == 0.0f, "sea waves: a bowl's swell runs by the waves' clock");
+    check(ring.ring_wave[1] == 47.5f && ring.ring_wave[2] == 80.0f && ring.ring_rate == 1.0f && ring.bowl_share == 0.0f,
           "sea waves: a ring's state holds its wave at its whole rate");
-    check(sphere.bowl_phase_x == 0.0f && sphere.ring_rate == 0.0f, "sea waves: another kind keeps the still state");
+    check(sphere.bowl_share == 0.0f && sphere.ring_rate == 0.0f, "sea waves: another kind keeps the still state");
     rt::RtSeaWaves none;
-    float short_rows[8][4]{};
-    float bad_rows[9][4]{};
-    bad_rows[rt::kRtBowlWavesRow][0] = std::numeric_limits<float>::quiet_NaN();
-    check(!rt::rt_take_sea_waves(FluidBodyKind::Bowl, short_rows, 8u, none) && !rt::rt_take_sea_waves(FluidBodyKind::Bowl, bad_rows, 9u, none) &&
-              !rt::rt_take_sea_waves(FluidBodyKind::Road, bowl_rows, 9u, none) && !none.bowl_known &&
-              rt::rt_water_body_state(FluidBodyKind::Bowl, none).bowl_phase_x == 0.0f,
+    float short_rows[15][4]{};
+    float bad_rows[16][4]{};
+    bad_rows[rt::kRtRingWavesRow][0] = std::numeric_limits<float>::quiet_NaN();
+    check(!rt::rt_take_sea_waves(FluidBodyKind::Ring, short_rows, 15u, none) && !rt::rt_take_sea_waves(FluidBodyKind::Ring, bad_rows, 16u, none) &&
+              !rt::rt_take_sea_waves(FluidBodyKind::Bowl, ring_rows, 16u, none) && !none.ring_known &&
+              rt::rt_water_body_state(FluidBodyKind::Ring, none, 12.5f).ring_rate == 0.0f,
           "sea waves: no row, a row that is not finite or another kind: the still state");
     // The scene hands them to the pass: the bowl's displacement constants carry the phases it was given.
     rt::fake::ScopedRtOn on;
@@ -3360,8 +3787,8 @@ void test_sea_waves() {
     (void)scene.record(dev, view);
     dev.end_frame();
     backend.end();
-    const bool carried = found(1234.5f, -77.25f);
-    check(carried, "sea waves: the bowl's displacement constants carry the game's phases");
+    const bool carried = found(wave_clock(2.0), 1.0f);
+    check(carried, "sea waves: the bowl's displacement constants carry its swell's clock");
     std::printf("sea waves: the bowl's phases %s the pass's constants (%zu bytes uploaded)\n", carried ? "reach" : "do not reach", used);
     scene.clear(dev);
 }
@@ -3471,12 +3898,13 @@ void test_census_paks() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // what was found before a test that stops the program is still read
     test_t1_beach_bowl_rim();
     test_clipmap_rings();
     test_far_apron();
     test_t4_player_zone_cap();
     test_t15_ice_step_mask();
-    test_t17_stagger();
+    test_t17_wave_clock();
     test_t18_r1_cut();
     test_fft();
     test_cube_sphere();
@@ -3490,6 +3918,7 @@ int main() {
     test_ring_blas_slots();
     test_shader_guard();
     test_optics_twins();
+    test_water_kinds();
     test_census_paks();
     test_gpu_stage();
     test_falls_slot();
@@ -3500,6 +3929,10 @@ int main() {
     test_rt_device();
     test_rt_scene();
     test_sea_waves();
+    test_water_owner();
+    test_water_start();
+    test_bowl_rim();
+    test_calm_swell();
 #endif
     if (failures != 0) {
         std::printf("%d failed\n", failures);

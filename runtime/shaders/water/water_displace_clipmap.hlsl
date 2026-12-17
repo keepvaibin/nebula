@@ -32,15 +32,16 @@ struct DisplaceConstants {
     float3 front;
     uint ring;            // the clipmap ring (0-5)
     float2 ring_centre;   // frame plane
-    float quad;           // the ring's quad, units
+    float quad;           // the ring's quad, or a surface's mean edge: units
     uint vertex_count;
     float2 eye;           // the eye in the frame plane
-    float bowl_phase_x;   // OceanBowl's phases (the game's own, read each step)
-    float bowl_phase_z;
+    float bowl_clock;     // the swell's clock (the waves' own) and its share (0: a still sea)
+    float bowl_share;
     float4 ring_wave;     // OceanRing: theta1, theta2, height1, height2 (WaterPoint)
     float ring_rate;      // OceanRing: the point's mHeight
     uint anchors;         // Mario and the floaters, in g_anchor
-    float2 pad0;
+    float bowl_radius;    // OceanBowl: its rim, where the sea lies still (bowl_rate)
+    float pad0;
     float4 tile;          // the cascades' tiles
     float4 k_mean;        // the cascades' mean wave numbers (CascadeConstants)
     float4 anchor[8];     // xyz world
@@ -118,32 +119,25 @@ struct Detail {
     float jacobian;
 };
 
-// The cascades at frame-plane `p`, attenuated by the bed, at a footprint of `spacing` units.
-Detail cascades_at(float2 p, float depth, float spacing) {
+// The sea at plane place `p` over a bed `depth` units down (water_common.hlsli), as a mesh of `spacing` units holds it.
+Detail sea_at(float2 p, float depth, float spacing) {
+    const float3 heights = sea_heights(p, g_displace.waves, depth, g_displace.k_mean.xyz);
+    const float4 shift = sea_shift(g_cascade_displacement, g_wrap, g_displace.tile.xyz, heights, p, spacing);
     Detail d;
-    d.displacement = float3(0.0f, 0.0f, 0.0f);
+    d.displacement = shift.xyz;
+    d.jacobian = shift.w;
     d.slopes = float2(0.0f, 0.0f);
-    d.jacobian = 1.0f;
     [unroll] for (uint c = 0; c < kCascades; ++c) {
-        const float tile = g_displace.tile[c];
-        const float atten = tanh(min(g_displace.k_mean[c] * depth, 10.0f));
-        const float lod = clamp(log2(max(spacing / (tile / float(kFftSize)), 1.0f)), 0.0f, 8.0f);
-        const float3 uv = float3(p / tile, float(c));
-        const float4 disp = g_cascade_displacement.SampleLevel(g_wrap, uv, lod);
-        const float2 slope = g_cascade_slopes.SampleLevel(g_wrap, uv, lod);
-        d.displacement += atten * disp.xyz;
-        d.slopes += atten * slope;
-        d.jacobian += atten * (disp.w - 1.0f);
+        d.slopes += heights[c] * sea_slope(g_cascade_slopes, g_wrap, g_displace.tile[c], c, p, sea_lod(spacing, g_displace.tile[c]));
     }
-    d.displacement *= g_displace.waves;
-    d.slopes *= g_displace.waves;
-    d.jacobian = 1.0f + g_displace.waves * (d.jacobian - 1.0f);
     return d;
 }
 
+// The ripples at a place: the grids lie on their body's own plane (its side and front), none on another body's surface.
 float4 ripples_at(float3 world) {
-    return ripple_shade_at(g_ripple_shade, g_displace.ripple[0], world.xz) +
-           ripple_shade_at(g_ripple_shade, g_displace.ripple[1], world.xz);
+    const float3 d = world - g_displace.origin;
+    const float2 at = float2(dot(d, g_displace.side), dot(d, g_displace.front));
+    return ripples_shade_at(g_ripple_shade, g_displace.ripple[0], g_displace.ripple[1], at);
 }
 
 [numthreads(64, 1, 1)]
@@ -158,24 +152,33 @@ void displace_clipmap(uint3 id : SV_DispatchThreadID) {
     const float3 plane = g_displace.origin + g_displace.side * p.x + g_displace.front * p.y;
     const float depth = depth_at(g_depth, g_displace.depth, p);
 
-    // W0: the gameplay surface. Beach Bowl's grid point moves along world Y by the game's function of world x and z.
+    // W0: the surface the waves lie on. A bowl's rises along world Y by its long swell (water_common.hlsli kSwell).
     float h0 = 0.0f;
     float2 h0_gradient = float2(0.0f, 0.0f);
+    float low = 1.0f;                       // the share of the waves that is left so near the rim
+    float2 low_rise = float2(0.0f, 0.0f);
     if (g_displace.kind == kKindBowl) {
-        h0 = bowl_height(g_displace.bowl_phase_x, g_displace.bowl_phase_z, plane.x, plane.z);
-        h0_gradient = bowl_gradient(g_displace.bowl_phase_x, g_displace.bowl_phase_z, plane.x, plane.z);
+        float2 rate_rise;
+        const float rate = bowl_rate(p, g_displace.bowl_radius, kBowlRimFade, rate_rise);
+        low = bowl_rate(p, g_displace.bowl_radius, kWavesRimFade, low_rise);
+        const float swell = bowl_height(g_displace.bowl_clock, g_displace.bowl_share, plane.x, plane.z);
+        h0 = rate * swell;
+        h0_gradient = rate * bowl_gradient(g_displace.bowl_clock, g_displace.bowl_share, plane.x, plane.z) + swell * rate_rise;
     }
     const float3 surface = plane + float3(0.0f, h0, 0.0f);
 
     const float spacing = g_displace.quad * (1.0f + morph);
-    Detail detail = cascades_at(p, depth, spacing);
+    const Detail detail = sea_at(p, depth, spacing);
     const float4 ripple = ripples_at(surface);
     const float cap = detail_cap(anchor_distance(surface), depth, g_displace.open_cap);
     const float slope_bound = g_displace.kind == kKindBowl
-                                  ? bowl_slope_bound(g_displace.bowl_phase_x, g_displace.bowl_phase_z, plane.x, plane.z, cap)
+                                  ? bowl_slope_bound(g_displace.bowl_clock, g_displace.bowl_share, plane.x, plane.z, cap)
                                   : 0.0f;
     float3 d = capped_detail(detail.displacement, ripple.w, cap, slope_bound);
-    const float scale = abs(detail.displacement.y + ripple.w) > 1e-6f ? d.y / (detail.displacement.y + ripple.w) : 1.0f;
+    float scale = abs(detail.displacement.y + ripple.w) > 1e-6f ? d.y / (detail.displacement.y + ripple.w) : 1.0f;
+    h0_gradient += d.y * low_rise;
+    scale *= low;
+    d *= low;
     // T1: sideways, no farther than the clip left room for.
     const float sideways = length(d.xz);
     if (sideways > v.clearance) {
@@ -184,9 +187,9 @@ void displace_clipmap(uint3 id : SV_DispatchThreadID) {
 
     DisplacedVertex o;
     o.position = surface + g_displace.side * d.x + g_displace.up * d.y + g_displace.front * d.z;
-    const float2 slopes = h0_gradient + scale * (detail.slopes + ripple.xy);
-    o.normal = normalize(g_displace.up - g_displace.side * slopes.x - g_displace.front * slopes.y);
     o.jacobian = 1.0f + scale * (detail.jacobian - 1.0f);
+    const float2 slopes = h0_gradient + sea_drawn_together(scale * (detail.slopes + ripple.xy), o.jacobian);
+    o.normal = normalize(g_displace.up - g_displace.side * slopes.x - g_displace.front * slopes.y);
     o.foam = saturate(jacobian_foam(o.jacobian) + wash_foam(depth, ripple.z));
     g_out[id.x] = o;
 }
@@ -204,28 +207,31 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
                          v.across, v.along, g_displace.ring_rate);
     }
     const float3 surface = v.position + v.normal * h0;
-    // The detail in the vertex's tangent plane: the cascades sampled on the two world axes the normal faces least
-    // (triplanar), heights only (a curved surface takes no choppy shift).
-    const float3 w = abs(v.normal) / max(dot(abs(v.normal), float3(1.0f, 1.0f, 1.0f)), 1e-6f);
-    const Detail dx = cascades_at(surface.zy, kDeepDepth, g_displace.quad);
-    const Detail dy = cascades_at(surface.xz, kDeepDepth, g_displace.quad);
-    const Detail dz = cascades_at(surface.xy, kDeepDepth, g_displace.quad);
-    const float height = w.x * dx.displacement.y + w.y * dy.displacement.y + w.z * dz.displacement.y;
-    const float jac = w.x * dx.jacobian + w.y * dy.jacobian + w.z * dz.jacobian;
+    // The sea on the world's three planes (water_common.hlsli sea_plane), heights only: a curved surface takes no sideways shift.
+    const float3 w = sea_weights(v.normal);
+    float height = 0.0f, jac = 1.0f;
+    float3 up_by = float3(0.0f, 0.0f, 0.0f);  // how the height rises along the world's axes
+    [loop] for (uint plane = 0u; plane < 3u; ++plane) {
+        float weight;
+        const float2 on = sea_plane(surface, w, plane, weight);
+        if (weight > 0.0f) {
+            const Detail d = sea_at(on, kDeepDepth, g_displace.quad);
+            height += weight * d.displacement.y;
+            jac += weight * (d.jacobian - 1.0f);
+            up_by += weight * sea_plane_back(d.slopes, plane);
+        }
+    }
     const float4 ripple = g_displace.kind == kKindSphere ? float4(0.0f, 0.0f, 0.0f, 0.0f) : ripples_at(surface);
     const float cap = detail_cap(anchor_distance(surface), kDeepDepth, g_displace.open_cap);
-    const float3 d = capped_detail(float3(0.0f, height, 0.0f), ripple.w, cap, 0.0f);
+    const float lifted = capped_detail(float3(0.0f, height, 0.0f), ripple.w, cap, 0.0f).y;
 
-    // The tangent frame for the slopes.
-    const float3 helper = abs(v.normal.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    const float3 t = normalize(cross(helper, v.normal));
-    const float3 b = cross(v.normal, t);
-    const float2 slope = w.y * dy.slopes + ripple.xy;
-    const float scale = abs(height + ripple.w) > 1e-6f ? d.y / (height + ripple.w) : 1.0f;
+    up_by += g_displace.side * ripple.x + g_displace.front * ripple.y;
+    const float3 rise = up_by - v.normal * dot(up_by, v.normal);
+    const float scale = abs(height + ripple.w) > 1e-6f ? lifted / (height + ripple.w) : 1.0f;
 
     DisplacedVertex o;
-    o.position = surface + v.normal * d.y;
-    o.normal = normalize(v.normal - scale * (t * slope.x + b * slope.y));
+    o.position = surface + v.normal * lifted;
+    o.normal = normalize(v.normal - scale * rise);
     o.jacobian = 1.0f + scale * (jac - 1.0f);
     o.foam = jacobian_foam(o.jacobian);
     g_out[id.x] = o;

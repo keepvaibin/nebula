@@ -72,6 +72,7 @@ enum class WaterPass : std::uint8_t {
 };
 [[nodiscard]] const char* water_pass_name(WaterPass pass) noexcept;
 // Whether the pass is part of the simulation that must never run beside the denoiser (every water pass is).
+[[nodiscard]] bool is_wave_pass(WaterPass pass) noexcept;
 [[nodiscard]] bool is_water_simulation(WaterPass pass) noexcept;
 
 // The resources the passes write and the graphics queue reads, each double-buffered by frame parity.
@@ -99,7 +100,7 @@ struct ComputeDispatch {
     std::uint32_t body = kNoBody;   // the body (displacement, refit, falls); kNoBody for stage-wide work
     std::uint32_t ring = 0;         // the clipmap ring (DisplaceClipmap, BlasRefit of a clipmap body)
     std::uint32_t cascade = 0;      // the caustics cascade (0 fine, 1 coarse)
-    std::uint32_t buffer = 0;       // the double buffer written (frame parity)
+    std::uint32_t buffer = 0;       // the copy written
     std::vector<WaterResource> reads;
     std::vector<WaterResource> writes;
     static constexpr std::uint32_t kNoBody = 0xFFFFFFFFu;
@@ -218,8 +219,17 @@ struct WaterComputeBody {
     std::uint32_t fall_atlas_along = 0;
     std::uint32_t fall_plunge_samples = 0;
 };
+// Which of its two copies each lasting state was written to last. A state that a frame leaves as it is stays there, however
+// many frames pass: its readers take this index and its next step writes the other copy. (Chosen by the frame's number, a
+// skipped step read the copy of two steps before, and the sea alternated between two shapes.)
+struct WaterCopies {
+    std::uint32_t waves = 0u;     // the cascades
+    std::uint32_t ripples = 0u;   // the ripple and wake grids and their shade
+    bool waves_made = false, ripples_made = false;   // whether it was ever written
+};
 struct WaterComputeInput {
-    std::uint64_t frame = 0;          // the frame's number: its parity picks the double buffer
+    WaterCopies last;                 // WaterGpuPass::copies()
+    std::uint64_t frame = 0;          // the frame's number: its parity picks the copy of what is written every frame
     std::uint64_t fence_value = 0;    // the value the compute queue signals this frame
     bool async_compute = true;        // the device has an async compute queue
     bool separate_families = true;    // and it is another queue family (Vulkan) than graphics
@@ -230,6 +240,7 @@ struct WaterComputeInput {
     // water_froxels.hlsl: WaterGpuPass::record_rt_off); the tracer does not, it lights its water's caustics itself
     // (rt_common.hlsli). False: no caustics pass is planned.
     bool caustics_read = true;
+    bool falls_read = true;   // and the falls' material atlas (the raster path's)
 };
 
 // Planted faults for the invariant tests (never set in the engine).
@@ -239,12 +250,16 @@ struct ComputeFaults {
     bool drop_async_wait = false;
     bool drop_acquire = false;
     bool stale_buffer = false;       // frame N writes the buffer frame N-1 read
+    bool state_by_frame = false;     // the lasting states' copy chosen by the frame's number
     bool unread_caustics = false;    // the caustics planned for a frame that reads none
 };
 
 struct WaterComputePlan {
     std::uint64_t frame = 0;
-    std::uint32_t buffer = 0;          // the double buffer this frame writes
+    std::uint32_t buffer = 0;          // the copy of what every frame writes (its vertices, its splashes)
+    WaterCopies now;                   // where each lasting state stands after this frame's steps: what every reader binds
+    bool ripple_decay = false;         // no one near: the grids come to rest (kRippleRestDamping)
+    bool wake_substep = false;         // the wake grid takes its substep with this ripple step
     bool serial = false;               // no async compute queue: every pass on the graphics queue
     std::vector<ComputeDispatch> dispatches;   // in submission order
     std::vector<BlasUpdate> blas;
@@ -253,7 +268,7 @@ struct WaterComputePlan {
     std::optional<CausticsLight> caustics;
 };
 
-// The frame's plan from the water frame plan (water_plan.h WaterPlanner: the cascades the stagger runs, the ripple
+// The frame's plan from the water frame plan (water_plan.h WaterPlanner: the waves, the ripple
 // step, the bodies displaced and refitted, the caustics cascades) and the bodies.
 [[nodiscard]] WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vector<WaterComputeBody>& bodies,
                                                   const WaterComputeInput& input, const ComputeFaults& faults = {});

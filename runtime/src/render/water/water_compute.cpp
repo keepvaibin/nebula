@@ -103,6 +103,10 @@ const char* water_pass_name(WaterPass pass) noexcept {
     return "?";
 }
 
+bool is_wave_pass(WaterPass pass) noexcept {
+    return pass == WaterPass::FftRows || pass == WaterPass::FftColumns || pass == WaterPass::FftMips;
+}
+
 bool is_water_simulation(WaterPass) noexcept {
     return true;  // every water pass: none may share the GPU with the denoiser (audit 05 §13.10)
 }
@@ -275,6 +279,23 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
     if (faults.stale_buffer) {
         plan.buffer ^= 1u;
     }
+    plan.now = input.last;
+    if (frame.waves) {
+        plan.now.waves = input.last.waves ^ 1u;
+        plan.now.waves_made = true;
+    }
+    if (frame.ripple_step) {
+        plan.now.ripples = input.last.ripples ^ 1u;
+        plan.now.ripples_made = true;
+        plan.wake_substep = frame.wake_substep;
+        plan.ripple_decay = frame.ripple_decay;
+    }
+    if (frame.ripple_reset) {
+        plan.now.ripples_made = false;
+    }
+    if (faults.state_by_frame) {
+        plan.now.waves = plan.now.ripples = static_cast<std::uint32_t>(input.frame & 1u);
+    }
     const WaterQueue queue = plan.serial ? WaterQueue::Graphics : WaterQueue::AsyncCompute;
     const auto add = [&](WaterPass pass, const char* shader, const char* entry, std::array<std::uint32_t, 3> groups,
                          std::vector<WaterResource> reads, std::vector<WaterResource> writes) -> ComputeDispatch& {
@@ -285,23 +306,20 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
         d.shader = shader;
         d.entry = entry;
         d.groups = groups;
-        d.buffer = plan.buffer;
+        d.buffer = is_wave_pass(pass) ? plan.now.waves : pass == WaterPass::RippleFused ? plan.now.ripples : plan.buffer;
         d.reads = std::move(reads);
         d.writes = std::move(writes);
         plan.dispatches.push_back(std::move(d));
         return plan.dispatches.back();
     };
 
-    // 1. The cascades the stagger runs (O3), batched: rows, columns, mips.
-    std::uint32_t running = 0;
-    for (const bool c : frame.fft_cascades) {
-        running += c ? 1u : 0u;
-    }
-    if (running > 0u) {
+    // 1. The wave sets, batched: rows, columns, mips.
+    if (frame.waves) {
         const char* fft = "water_fft_batched.hlsl";
-        add(WaterPass::FftRows, fft, "fft_rows", {kFftSize, running, 1u}, {}, {WaterResource::Cascades});
-        add(WaterPass::FftColumns, fft, "fft_columns", {kFftSize, running, 1u}, {WaterResource::Cascades}, {WaterResource::Cascades});
-        add(WaterPass::FftMips, fft, "fft_mips", {kFftMipGroups, running, 1u}, {WaterResource::Cascades}, {WaterResource::Cascades});
+        constexpr std::uint32_t sets = static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
+        add(WaterPass::FftRows, fft, "fft_rows", {kFftSize, sets, 1u}, {}, {WaterResource::Cascades});
+        add(WaterPass::FftColumns, fft, "fft_columns", {kFftSize, sets, 1u}, {WaterResource::Cascades}, {WaterResource::Cascades});
+        add(WaterPass::FftMips, fft, "fft_mips", {kFftMipGroups, sets, 1u}, {WaterResource::Cascades}, {WaterResource::Cascades});
         if (faults.beside_denoiser) {
             for (ComputeDispatch& d : plan.dispatches) {
                 d.overlaps = GraphicsPhase::Denoise;
@@ -324,10 +342,12 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
             continue;
         }
         const char* ribbon = "waterfall_ribbon.hlsl";
-        add(WaterPass::RibbonMaterial, ribbon, "ribbon_material",
-            {ceil_div(b.fall_atlas_across, kRibbonGroup), ceil_div(b.fall_atlas_along, kRibbonGroup), 1u}, {},
-            {WaterResource::RibbonAtlas})
-            .body = b.index;
+        if (input.falls_read) {
+            add(WaterPass::RibbonMaterial, ribbon, "ribbon_material",
+                {ceil_div(b.fall_atlas_across, kRibbonGroup), ceil_div(b.fall_atlas_along, kRibbonGroup), 1u}, {},
+                {WaterResource::RibbonAtlas})
+                .body = b.index;
+        }
         if (frame.ripple_step) {
             add(WaterPass::RibbonPlunge, ribbon, "ribbon_plunge", {ceil_div(b.fall_plunge_samples, kVertexGroup), 1u, 1u}, {},
                 {WaterResource::Splashes})
@@ -335,10 +355,11 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
         }
     }
 
-    // 3. The ripple and wake grids, one fused dispatch a game step (O4).
+    // 3. The ripple and wake grids, one fused dispatch a game step (O4): both, so that the copy written holds both (the wake
+    // grid carried over on the step it rests).
     if (frame.ripple_step) {
         add(WaterPass::RippleFused, "water_ripple_fused.hlsl", "ripple_fused",
-            {kRippleGroups, kRippleGroups, frame.wake_substep ? 2u : 1u}, {WaterResource::RippleState, WaterResource::Splashes},
+            {kRippleGroups, kRippleGroups, 2u}, {WaterResource::RippleState, WaterResource::Splashes},
             {WaterResource::RippleState, WaterResource::RippleShade});
     }
 
@@ -499,10 +520,21 @@ std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, co
         if (d.queue != queue) {
             v.push_back(format("%s is on the %s queue", water_pass_name(d.pass), d.queue == WaterQueue::Graphics ? "graphics" : "compute"));
         }
-        if (d.buffer != parity) {
-            v.push_back(format("%s writes buffer %u in frame %llu", water_pass_name(d.pass), d.buffer,
+        const bool lasting = is_wave_pass(d.pass) || d.pass == WaterPass::RippleFused;
+        const std::uint32_t writes = is_wave_pass(d.pass) ? input.last.waves ^ 1u : d.pass == WaterPass::RippleFused ? input.last.ripples ^ 1u : parity;
+        if (d.buffer != writes) {
+            v.push_back(lasting ? format("%s writes the copy its last step wrote", water_pass_name(d.pass))
+                                : format("%s writes buffer %u in frame %llu", water_pass_name(d.pass), d.buffer,
                                static_cast<unsigned long long>(input.frame)));
         }
+    }
+    // What the frame's readers take: the copy just written where a state was stepped, else the one it already had.
+    const auto stepped = [&](auto&& match) { return std::any_of(plan.dispatches.begin(), plan.dispatches.end(), match); };
+    if (plan.now.waves != (input.last.waves ^ (stepped([](const ComputeDispatch& d) { return is_wave_pass(d.pass); }) ? 1u : 0u))) {
+        v.push_back("the waves' readers take a copy that is not the last one written");
+    }
+    if (plan.now.ripples != (input.last.ripples ^ (stepped([](const ComputeDispatch& d) { return d.pass == WaterPass::RippleFused; }) ? 1u : 0u))) {
+        v.push_back("the ripples' readers take a copy that is not the last one written");
     }
     // The order of dependencies.
     const auto before = [&](std::ptrdiff_t a, std::ptrdiff_t b, const char* what) {

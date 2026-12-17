@@ -20,7 +20,7 @@
 #include "water_common.hlsli"
 
 struct FftConstants {
-    float4 time;          // x, y, z: the time each cascade is computed for (the stagger's), seconds
+    float4 time;          // x, y, z: the time each cascade is computed for, seconds within the loop
     float4 tile;          // x, y, z: the cascades' tiles, units
     uint4 cascade_list;   // the running cascades, compacted (group id y indexes it)
     uint running;         // how many
@@ -104,8 +104,9 @@ void packed_fields(uint i, uint m, uint slice, float tile, float t, out float2 f
         return;
     }
     const float4 h0 = g_h0.Load(int4(int(i), int(m), int(slice), 0));
-    const float w = sqrt(kWaterGravity * k);   // deep water: the depth attenuation is the displacement pass's
-    const float2 e = cis(w * t);
+    // Deep water (the depth attenuation is the displacement pass's), a whole number of turns a loop (water_waves.cpp wave_phase).
+    const float turns = max(round(sqrt(kWaterGravity * k) * kWaveLoopSeconds / (2.0f * kWaterPi)), 1.0f);
+    const float2 e = cis(2.0f * kWaterPi * frac(turns * (t / kWaveLoopSeconds)));
     const float2 h = cmul(h0.xy, e) + cmul(h0.zw, cconj(e));
     const float2 ih = ctimes_i(h);
     const float2 dx = -ih * (kx / k);

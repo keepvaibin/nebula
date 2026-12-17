@@ -28,8 +28,6 @@ RT_FORMAT(rgba8) RWTexture2D<float4> g_base : register(u4);
 // blended draws own this layer's light where it is theirs (program.hlsli traced_mirror_own). Bound on that layer only.
 RT_FORMAT(rg16f) RWTexture2D<float2> g_layer_item : register(u5);
 
-// The item map's triangle where it names none (rt_primary_vis.hlsl).
-static const uint kItemNoTriangle = 0xFFFFFFFFu;
 // The most reads along a pixel's footprint on a map (rt_shade.hlsli rt_map): a floor seen at a grazing look keeps its detail.
 static const uint kSurfaceTaps = 8u;
 
@@ -54,7 +52,6 @@ static const float kShoreLift = 2.0f;
 // calm (a lagoon, a spring, a pool); from there to kOpenDepth, or with no bed under it at all, its waves come up to the
 // open sea's (the stage's calm), so a lagoon and the sea it opens on meet with one sea's waves.
 static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
-static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
 // The most a grazing look stretches a pixel's footprint on water along the look (1 / cos, 89.1 degrees): past it the
 // stretch is the ray's own spread over the waves' slopes, which the footprint's variance (Toksvig) already holds.
 static const float kWaterStretch = 64.0f;
@@ -72,23 +69,14 @@ float water_bed(float3 from, float3 dir, float reach) {
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0f;
 }
 
-// A normal tilted against a surface's slope (`gradient`, the world's axes), a slope past kSlopeMost held to it on its own
-// bearing: a steep crest never snaps to the flat normal.
-float3 water_tilted(float3 smooth_, float3 gradient) {
-    const float3 eye = rt_eye_dir(gradient);
-    const float3 tilt = eye - smooth_ * dot(eye, smooth_);
-    const float slope = length(tilt);
-    return normalize(smooth_ - tilt * (slope > kSlopeMost ? kSlopeMost / max(slope, 1e-6f) : 1.0f));
-}
-
 // The pixel's normal on water (`falls`: a sheet of falling water, WaterFoam) and the slope variance its footprint took
 // away. One sea across every body of water: the field is in the world's space (rt_wave_world). A sheet that lies level (a
 // splash's foot) has no way down it and stays smooth.
-float3 water_normal(float3 place, float3 smooth_, float calm_body, bool falls, out float variance) {
+float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out float variance) {
     // The pixel's footprint on the surface: `across` wide, stretched along the look by 1 / cos to kWaterStretch times.
-    // The sea's waves take it as an ellipse (rt_waves.hlsli sea_extent: each wave by its extent along its own way); a
-    // fall's ribs by its longer axis. By the stretch alone, a hundred times at grazing and taken every way, every wave of
-    // the far sea fell under the filter at once: flat water past a ring about the eye.
+    // The sea's waves take it as it lies (rt_sea.hlsli sea_slopes_seen); a fall's ribs by its longer axis. By the stretch alone, a
+    // hundred times at grazing and taken every way, every wave of the far sea fell under the filter at once: flat water past
+    // a ring about the eye.
     const float3 eye_way = normalize(place);
     const float across = -place.z * abs(g_ray.x);
     const float stretch = 1.0f / max(abs(dot(smooth_, eye_way)), 1.0f / kWaterStretch);
@@ -109,13 +97,42 @@ float3 water_normal(float3 place, float3 smooth_, float calm_body, bool falls, o
         const bool none = bed < -kShoreLift - 0.5f;
         const float open_sea = none ? 1.0f : smoothstep(kLagoonDepth, kOpenDepth, bed);
         const float3 look_world = rt_world_dir(eye_way);
-        gradient = sea_field(at_world, n_world, across, look_world - n_world * dot(look_world, n_world), stretch,
-                             lerp(calm_body, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea), variance);
+        SeaWater water = sea_water(0u, word15, none ? kDeepDepth : max(bed, 0.0f));
+        water.waves = lerp(water.waves, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea);
+        gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance);
         // The waves die down where the bed is near under the surface: the water laps onto a beach and does not break over it.
         kept = over >= 0.0f ? 0.0f : none ? 1.0f : smoothstep(0.0f, kShoreCalm, bed);
     }
     variance *= kept * kept;
     return water_tilted(smooth_, gradient * kept);
+}
+
+// The same for a pixel on a body's traced rings (`ring`: rt_item_ring), whose own words say how its mesh was raised: the swell, the
+// waves and the ripples, as one normal off the still surface. `body_` the surface without the waves too short to turn it as
+// a whole (kRingBody units across): the filters' guide and the side a ray leaves by; never turned from the eye.
+static const float kRingBody = 24.0f;
+float3 ring_toward(float3 n, float3 view) {
+    const float facing = dot(n, view);
+    return facing >= 0.02f ? n : normalize(n + view * (0.02f - facing));
+}
+float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out float variance) {
+    const float3 eye_way = normalize(place);
+    const float3 still = rt_ring_normal(ring, place);
+    const float3 at_world = rt_wave_world(place), n_world = rt_world_dir(still);
+    const float across = -place.z * abs(g_ray.x);
+    const float stretch = 1.0f / max(abs(dot(still, eye_way)), 1.0f / kWaterStretch);
+    const float3 look_world = rt_world_dir(eye_way);
+    const SeaWater water = sea_water(ring, word15, kDeepDepth);
+    const float3 swell = sea_swell(water, ring, at_world);
+    const float3 none = float3(0.0f, 0.0f, 0.0f);
+    float unseen;
+    const float3 rise = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance);
+    const float3 whole = sea_rise(water, at_world, n_world, none, max(across, kRingBody), 1.0f, unseen);
+    const float3 turned = water_tilted(still, swell + whole);
+    // Seen from under the surface both look down at the eye.
+    const float side = dot(turned, eye_way) > 0.0f && dot(still, eye_way) > 0.0f ? -1.0f : 1.0f;
+    body_ = ring_toward(side * turned, -eye_way);
+    return side * water_tilted(still, swell + rise);
 }
 
 // ---- The pixel.
@@ -224,7 +241,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         float rough = paint.rough;
         if (class_ == kClassWater || falls) {
             float variance;
-            shading = water_normal(place, f.ns, sea_calm(w3.w), falls, variance);
+            shading = water_normal(place, f.ns, w3.w, falls, variance);
             const float own = falls ? fall_roughness(fall_aeration_at(rt_wave_world(place), rt_world_dir(f.ns))) : 0.0f;
             rough = sqrt(sqrt(saturate(own * own * own * own + variance)));
         }
@@ -274,34 +291,9 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 }
 
 // A pixel of the clear layer whose word names a body's traced rings (rt_primary_vis.hlsl, kVisRingHit): its place the
-// eye's ray at the distance the word holds. The rings' triangles are not the item's mesh's, so their shape is read off
-// the pixel and its neighbours that meet the same rings: the surface through the three nearest places (on each axis
-// the side whose place lies nearer this one's, so a crest's edge takes the side it belongs to), the displaced sea's own
-// facet, about which its waves tilt the shading normal as on any water (water_normal). Its colour is the record's; it
-// is lit, takes the sun and mirrors as water; its motion is the eye's alone (the sea stands in the world).
-bool ring_place(int2 q, uint item, out float3 place) {
-    place = float3(0.0f, 0.0f, 0.0f);
-    uint width, height;
-    g_guide.GetDimensions(width, height);
-    if (any(q < int2(0, 0)) || q.x >= int(width) || q.y >= int(height)) {
-        return false;
-    }
-    const uint2 named = g_item_map.Load(int3(q, 0));
-    if (named.x != item || named.y == kItemNoTriangle || (named.y & kVisRingHit) == 0u) {
-        return false;
-    }
-    place = rt_eye_ray(g_ray, float2(q) + 0.5f) * asfloat(named.y & ~kVisRingHit);
-    return true;
-}
-float3 ring_side(int2 pixel, int2 way, uint item, float3 place, out bool found) {
-    float3 a, b;
-    const bool has_a = ring_place(pixel + way, item, a), has_b = ring_place(pixel - way, item, b);
-    found = has_a || has_b;
-    if (has_a && has_b) {
-        return dot(a - place, a - place) <= dot(b - place, b - place) ? a - place : place - b;
-    }
-    return has_a ? a - place : place - b;
-}
+// eye's ray at the distance the word holds, its shape the sea's own there (ring_normal: the mesh's triangles are only where the
+// ray met it). Its colour is the record's; it is lit, takes the sun and mirrors as water; its motion is the eye's alone (the
+// sea stands in the world).
 SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     SurfacePixel p = surface_none();
     const float2 centre = float2(pixel) + 0.5f;
@@ -311,15 +303,12 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     const float away = f16tof32(f32tof16(t));  // the clear layer's place is the guide's distance, a half float's
     const float3 place = ray * away;
     const float3 view = -normalize(ray);
-    bool across_found, down_found;
-    const float3 across = ring_side(pixel, int2(1, 0), item, ray * t, across_found);
-    const float3 down = ring_side(pixel, int2(0, 1), item, ray * t, down_found);
-    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : view;
-    float3 facet = across_found && down_found ? cross(down, across) : up;
-    facet = dot(facet, facet) > 1e-12f ? normalize(facet) : up;
-    facet = dot(facet, view) >= 0.0f ? facet : -facet;
-    const float lift_exact = dot(ray * t - place, facet);
-    const float lift = lift_exact + abs(lift_exact) * (1.0f / 1024.0f);
+    float3 facet;
+    float variance;
+    // Where the ray met it whole: the guide's half float stands units off, far out, and its steps would show in the waves.
+    const float3 shading = ring_normal(ray * t, rt_item_ring(at), w3.w, facet, variance);
+    // The later passes take its place from the word, whole (rt_common.hlsli rt_surface): over it by the floats' own steps.
+    const float lift = t * (1.0f / 65536.0f) + 1.0f / 128.0f;
 
     const float4 b = float4(place, 1.0f);
     const float3 before = float3(dot(g_before[0], b), dot(g_before[1], b), dot(g_before[2], b));
@@ -330,8 +319,6 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     p.guide = float4(away, float(w0.x & 1023u), float(w0.x >> 10u), rt_pack_normal(facet));
 
     const RtMaterial m = rt_material(at, w0, w2, w3);
-    float variance;
-    const float3 shading = water_normal(place, facet, sea_calm(w3.w), false, variance);
     p.normals = float4(rt_oct(shading), rt_oct(facet));
     const uint class_ = w2.w & 255u;
     const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);

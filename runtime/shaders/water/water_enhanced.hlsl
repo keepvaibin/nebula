@@ -154,8 +154,7 @@ float3 surface_normal(EnhancedBody b, float3 mesh_n, float3 p, float footprint, 
     }
     // The mesh carries the cascades down to its vertex spacing; the pixel takes what lies between that and its footprint.
     slopes *= b.waves;
-    const float4 ripple = ripple_shade_at(g_ripple_shade, g_enhanced.ripple[0], p.xz) +
-                          ripple_shade_at(g_ripple_shade, g_enhanced.ripple[1], p.xz);
+    const float4 ripple = ripples_shade_at(g_ripple_shade, g_enhanced.ripple[0], g_enhanced.ripple[1], p.xz);
     slopes += ripple.xy;
     curvature = ripple.z;
     const float3 detail = -b.side * slopes.x - b.front * slopes.y;
@@ -376,7 +375,7 @@ void water_enhanced(uint3 id : SV_DispatchThreadID) {
         medium.sigma_a = b.sigma_a;
         medium.sigma_s = b.sigma_s;
         if (clear_water) {
-            medium = clear_medium(b.sigma_a, b.sigma_s, g_enhanced.clear_way, true);
+            medium = clear_medium(b.sigma_a, b.sigma_s, g_enhanced.clear_way, true, kClearAbsorbRatio, kClearParticleWays);
         }
         const float3 sigma_t = medium.sigma_a + medium.sigma_s;
         const float3 deep_body = clear_water ? kWaterDeepBody : medium.sigma_s / max(sigma_t, 1e-8f);

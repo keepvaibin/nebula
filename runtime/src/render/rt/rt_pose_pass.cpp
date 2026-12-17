@@ -206,6 +206,9 @@ bool PoseSchedule::name(std::uint64_t key, std::uint32_t vertices, std::uint64_t
         ++skipped_;
         return true;
     }
+    draw.hash_before = draw.hash;
+    draw.current_before = draw.current;
+    draw.posed_before = draw.posed;
     out.pose = true;
     out.first = !draw.posed;
     const std::uint32_t previous = draw.current;
@@ -216,6 +219,18 @@ bool PoseSchedule::name(std::uint64_t key, std::uint32_t vertices, std::uint64_t
     draw.posed = true;
     ++posed_;
     return true;
+}
+
+void PoseSchedule::not_posed(std::uint64_t key) noexcept {
+    const auto found = draws_.find(key);
+    if (found == draws_.end()) {
+        return;
+    }
+    Draw& draw = found->second;
+    draw.hash = draw.hash_before;
+    draw.current = draw.current_before;
+    draw.posed = draw.posed_before;
+    --posed_;
 }
 
 void PoseSchedule::end_frame(std::uint64_t frame) {

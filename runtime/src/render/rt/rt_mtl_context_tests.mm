@@ -5,7 +5,7 @@
 // refused (a refusal, or a build without the tracer's MSL, fails the test on a device that can trace); a water program
 // dispatched on the GPU does its work (caustics_clear zeroes what was filled with ones); the GPU's clock is sampled around
 // it (time_mark), so the stretch has a time and the queues' spans a graphics side. A machine without a Metal device that
-// can trace prints SKIPPED and passes.
+// can trace prints SKIPPED and exits 77, which ctest counts as skipped.
 #import <Metal/Metal.h>
 
 #include "galaxy/render/mtl/mtl_context.h"
@@ -405,7 +405,7 @@ int main() {
         mtl::Context& context = mtl::Context::get();
         if (!context.initialize("")) {
             std::printf("SKIPPED: no Metal device here (%s)\n", context.failure().c_str());
-            return 0;
+            return 77;  // nothing was judged: skipped, never passed
         }
         id<MTLDevice> device = (__bridge id<MTLDevice>)context.device();
         std::printf("device: %s\n", device.name.UTF8String);

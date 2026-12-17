@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // d3d11::Context (d3d11/d3d11_context.h): the device, the frame fence, textures, upload memory and its address space; and
 // the gpu:: functions gpu_types.h declares for every back end.
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/d3d11/d3d11_context.h"
 
 #include "galaxy/benchmark.h"
@@ -504,7 +505,10 @@ bool Context::wait(std::uint64_t value) {
             return false;
         }
         // In slices: a removed device never signals, so each expiry asks whether it is still there.
-        for (;;) {
+        for (std::uint32_t waited_ms = 0u;; waited_ms += kWaitSliceMs) {
+            if (waited_ms >= kGpuLostAfterMs) {
+                throw std::runtime_error("device lost: the GPU never finished a frame's work");
+            }
             const DWORD waited = WaitForSingleObject(fence_event_, kWaitSliceMs);
             if (waited == WAIT_OBJECT_0) {
                 break;
@@ -519,6 +523,7 @@ bool Context::wait(std::uint64_t value) {
         (void)completed_value();
         return true;
     }
+    const auto lost_after = std::chrono::steady_clock::now() + std::chrono::milliseconds(kGpuLostAfterMs);
     while (completed_ < value) {
         BOOL done = FALSE;
         const HRESULT hr =
@@ -528,6 +533,8 @@ bool Context::wait(std::uint64_t value) {
         }
         if (hr == S_OK && done != FALSE) {
             ++completed_;
+        } else if (std::chrono::steady_clock::now() >= lost_after) {
+            throw std::runtime_error("device lost: the GPU never finished a frame's work");
         } else {
             // A short sleep between reads: the thread gives its core up instead of turning on it.
             std::this_thread::sleep_for(std::chrono::microseconds(kQuerySleepUs));

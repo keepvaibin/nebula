@@ -120,4 +120,29 @@ private:
     std::uint32_t leaves_ = 0u;
 };
 
+// A card slower than the steps: the game keeps its 60 steps a second and the pictures come at the card's rate. Were
+// every list drawn, the steps would wait for the pictures (queue_place) and the game would run in slow motion, a quarter
+// second behind and then short of the steps it drops. A list goes undrawn when a newer one that shows waits behind it
+// and its own step is over two steps past due, which a render thread that keeps up never is. Whatever made it late
+// (the card, the walk, a hitch), the next list drawn is then the newest, not the oldest. At least one list in kMostLeft
+// + 1 is drawn, so a card that draws no list in time still shows pictures.
+class LateLists {
+public:
+    // `newer`: a newer list that shows waits; `due`: the moment this list's step was due, 0: not known; `step`: a game
+    // step's time. Ticks of any one clock.
+    [[nodiscard]] constexpr bool may_leave(bool newer, std::int64_t due, std::int64_t now, std::int64_t step) noexcept {
+        if (!newer || due == 0 || step <= 0 || now - due <= kLateSteps * step || left_ >= kMostLeft) {
+            left_ = 0u;
+            return false;
+        }
+        ++left_;
+        return true;
+    }
+
+private:
+    static constexpr std::int64_t kLateSteps = 2;
+    static constexpr std::uint32_t kMostLeft = 5u;  // ten pictures a second at the game's 60 steps
+    std::uint32_t left_ = 0u;
+};
+
 }  // namespace galaxy::render

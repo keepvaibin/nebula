@@ -2,6 +2,7 @@
 // The Vulkan renderer's scene target (renderer_vk.h): its targets, draws, clears, copies and test captures.
 
 #include "galaxy/host_extension.h"
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/pbr/pbr_shaders.h"
@@ -77,7 +78,8 @@ bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned s
     const std::uint32_t width = static_cast<std::uint32_t>(std::lround(static_cast<double>(set_width) * map.sx));
     const std::uint32_t height = static_cast<std::uint32_t>(std::lround(static_cast<double>(set_height) * map.sy));
     // A texture target's colour is RGBA8; the scene's and the output set's RGBA16F with HDR output (float_scene_).
-    const bool wide = !target && float_scene_;
+    // The scene's own with it for a denoiser that takes light (light_scene_), the output set's not.
+    const bool wide = !target && (float_scene_ || (light_scene_ && &set != &alt_scene_));
     const VkFormat scene_format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat;
     gpu::TextureRef color = context.create_texture(
         width, height, 1u, target ? vk::kTargetColorFormat : scene_format,
@@ -342,7 +344,7 @@ void RendererVk::run_one_time(const std::function<void(VkCommandBuffer)>& record
     vk::check(vkBeginCommandBuffer(commands, &begin), "vkBeginCommandBuffer");
     record(commands);
     vk::check(vkEndCommandBuffer(commands), "vkEndCommandBuffer");
-    const bool done = context.wait(context.submit(commands), 10'000'000'000ull);
+    const bool done = context.wait(context.submit(commands), kGpuLostAfterNs);
     vkFreeCommandBuffers(device, utility_pool_, 1, &commands);
     if (!done) {
         throw std::runtime_error("one-time GPU work timed out or the device was lost");
@@ -481,8 +483,11 @@ void RendererVk::apply_window_size() {
     // with them.
     const bool float_wanted = swapchain_.hdr && post_.ready();
     const bool format_changes = float_wanted != float_scene_;
+    // The 3D scene's set alone in that format for a denoiser that takes light (RendererD3D12::apply_window_size).
+    const bool light_wanted = !float_wanted && denoiser_takes_light() && !scene_wide(config);
+    const bool light_changes = light_wanted != light_scene_;
     // Not while the output scene target holds the scene target's place (its scale is the window's).
-    if ((wanted == scene_extent_ && samples == live_->samples && !format_changes) || !live_->color || output_scene_active_) {
+    if ((wanted == scene_extent_ && samples == live_->samples && !format_changes && !light_changes) || !live_->color || output_scene_active_) {
         return;
     }
     if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
@@ -512,8 +517,10 @@ void RendererVk::apply_window_size() {
             alt_scene_map_ = alt_scene_extent_ = FrameMap{};
         }
     }
+    const bool light_before = std::exchange(light_scene_, light_wanted);
     if (!create_scene_targets(wanted, samples)) {
-        float_scene_ = live_->wide;
+        light_scene_ = light_before;
+        float_scene_ = format_changes ? !float_wanted : float_scene_;
         return;
     }
     if (format_changes) {
@@ -1116,6 +1123,15 @@ bool RendererVk::temporal_mode() const {
            (upscaler == 4u && vk::Context::get().xess_upscaling()) || (upscaler == 5u && vk::Context::get().independent_blend());
 }
 
+bool RendererVk::denoiser_takes_light() const {
+#if defined(NEBULA_RT_HOST) && defined(_WIN32)
+    const RenderConfig cfg = get_render_config();
+    return cfg.upscaler == 3u && streamline::dlss_supported() && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+#else
+    return false;
+#endif
+}
+
 bool RendererVk::motion_pass_only() const {
     return get_render_config().upscaler == 5u;
 }
@@ -1142,11 +1158,7 @@ void RendererVk::prepare_temporal_upscaler() {
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
-#if defined(NEBULA_RT_HOST) && defined(_WIN32)
-    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
-#else
-    const bool rr = false;
-#endif
+    const bool rr = denoiser_takes_light();
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ && oh == temporal_output_h_ &&
@@ -1722,6 +1734,7 @@ vk::TemporalUpscaleInputs RendererVk::temporal_inputs(const vk::Texture& color, 
 
 
 bool RendererVk::record_temporal_upscale(const FrameMap& output) {
+    const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     end_scene_pass();
     const GpuPassScope pass{*this, GpuPass::Upscale};
     // The scene's rectangle within the context's render size (dynamic resolution's step: the dispatch names the size it
@@ -1747,7 +1760,7 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
     in.frame_ms = temporal_last_upscale_us_ != 0 ? static_cast<float>(now_us - temporal_last_upscale_us_) * 0.001f : 0.0f;
     temporal_last_upscale_us_ = now_us;
     in.reset = !temporal_history_valid_;
-    const bool recorded = temporal_->evaluate(in);
+    bool recorded = temporal_->evaluate(in);
     if (recorded && swapchain_fsr_) {
         const unsigned width = swapchain_.image.width;
         const unsigned height = swapchain_.image.height;
@@ -1759,6 +1772,19 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
         // Back in their attachment layouts (temporal_barriers).
         vk::streamline_vk::tag_generation_inputs(commands_, in.depth, in.motion, in.render_width, in.render_height,
                                                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    }
+    if (recorded && light_back) {
+        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
+        const vk::Texture& shown = *alt_scene_.color;
+        image_barrier(commands_, shown.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+        rt::ScenePicture scene{};
+        scene.picture = {shown.target_view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_GENERAL)};
+        scene.width = scene.image_width = scene.output_width = output.width;
+        scene.height = scene.image_height = scene.output_height = output.height;
+        scene.wide = float_scene_;
+        const RtCommands commands = rt_commands_begin();
+        recorded = light_back(commands.commands, commands.descriptors, scene);
+        image_barrier(commands_, shown.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
     }
     // The upscaler binds its own pipelines and descriptor sets.
     reset_draw_bindings();
@@ -2211,6 +2237,27 @@ bool RendererVk::rt_reactive_begin(rt::TextureView& reactive) {
 
 void RendererVk::rt_reactive_end() {
     image_barrier(commands_, motion_.reactive->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
+}
+
+bool RendererVk::rt_scene_color_begin(rt::ScenePicture& scene) {
+    if (!scene_temporal_ || !live_->color || live_->samples > 1u || output_scene_active_ || wide_live_ || temporal_output_w_ == 0u) {
+        return false;
+    }
+    const vk::Texture& color = *live_->color;
+    image_barrier(commands_, color.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::ShaderRead);
+    scene.picture = {color.view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)};
+    scene.width = live_map_->width;
+    scene.height = live_map_->height;
+    scene.image_width = color.width;
+    scene.image_height = color.height;
+    scene.output_width = temporal_output_w_;
+    scene.output_height = temporal_output_h_;
+    scene.wide = float_scene_;
+    return true;
+}
+
+void RendererVk::rt_scene_color_end() {
+    image_barrier(commands_, live_->color->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ShaderRead, gpu::Use::ColorWrite);
 }
 
 void RendererVk::rt_commands_end() {

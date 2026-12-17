@@ -109,7 +109,7 @@ struct FluidBodyDesc {
     // height, radius. Ring, Road: x = the default width. Mesh bodies: half extents in the frame.
     Vec3 size{};
     float waves = 1.0f;              // the share of the open sea's spectrum (0 for a globe or a still pool)
-    float base_amplitude = 0.0f;     // the gameplay height function's largest amplitude (a bowl: 30 + 40 = 70)
+    float base_amplitude = 0.0f;     // the most its swell lifts it (a bowl: water_waves.h kSwellMost)
     bool icestep = false;            // Ice Mario's tiles can lie on it (§11.4)
     bool has_physics_owner = true;   // false for a visual body (Snow Cap's globe, T13)
     const DepthField* depth = nullptr;
@@ -129,13 +129,11 @@ struct WaveSpectrum {
     static constexpr std::uint32_t kSize = 256;
 };
 
-// A splash into the ripple simulation this game step (§5.3, §6.4): Mario's feet, body and hands, an actor entering
-// the water, a fall's plunge line point.
+// A bump added to the ripple grids' surface in a game step: half of a body's stroke through it (contact_ripples).
 struct RippleInjector {
-    Vec3 position{};     // world
+    Vec3 position{};        // world, or on the grids' plane
     float radius = 30.0f;
-    float strength = 0.0f;  // height impulse at the centre, units
-    Vec3 velocity{};     // for the wake grid: injectors faster than kWakeSpeed write the wake
+    float strength = 0.0f;  // height at the centre, units
 };
 
 // The live IceStep tiles of this game step (MarioActorParts.cpp: cIceStepNum = 20 tiles; IceStep.cpp: radius
@@ -173,8 +171,9 @@ struct WaterBodyPlan {
 };
 
 struct WaterFramePlan {
-    std::array<bool, 3> fft_cascades{};   // O3: the cascades recomputed this frame
-    std::uint32_t fft_dispatches = 0;     // 3 when any cascade runs (rows, columns, mips), else 0
+    // The three wave sets computed for this frame's own time, together. Each due on its own beat, the long waves stepped 11
+    // times a second and the short ones 55, the surface jerking between them at a high frame rate.
+    bool waves = false;
     bool ripple_step = false;             // a game step reached the render thread (O4)
     bool wake_substep = false;            // the wake grid's substep (every 2nd game step)
     bool ripple_decay = false;            // the player is past 3000 units from every body: the grids decay to rest

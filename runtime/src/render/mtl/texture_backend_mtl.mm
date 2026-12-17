@@ -271,7 +271,12 @@ void TextureBackend::use_textures_compute(mtl::Object compute_encoder) const {
         [encoder useResource:(__bridge id<MTLTexture>)null_view_ usage:MTLResourceUsageRead];
     }
     for (const auto& [slot, texture] : loose_) {
-        [encoder useResource:(__bridge id<MTLTexture>)texture usage:MTLResourceUsageRead];
+        // A channel view with the texture whose memory it reads, as the draws name them (use_textures).
+        id<MTLTexture> const picture = (__bridge id<MTLTexture>)texture;
+        [encoder useResource:picture usage:MTLResourceUsageRead];
+        if (picture.parentTexture != nil) {
+            [encoder useResource:picture.parentTexture usage:MTLResourceUsageRead];
+        }
     }
 }
 

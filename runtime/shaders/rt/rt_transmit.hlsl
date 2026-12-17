@@ -73,7 +73,8 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // 0) over its first chord inside: the stone's cast at its own size. A solid met inside it before its far face (a coin,
 // Star Bits, a mushroom, Mario in a cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn
 // (a cut stone's facets each turn it its own way: bent whole the thing inside broke into shreds across the facets),
-// through the stone's cast at its tint keep (kGemInteriorKeep at least: an encased thing legible in its own colours).
+// through the stone's cast at its tint keep (kGemInteriorKeep where its record gives none: an encased thing legible in
+// its own colours).
 static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteriorKeep = 0.14f;
 static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
@@ -265,21 +266,21 @@ float3 water_sun(float3 up) {
 // water's steeper way is brighter across it by mu / mu_water, which the visibility carries (a level bed takes the sun's
 // light by mu (1 - F), as it would in air, less the mirror's share).
 // The waves' caustics on it (bed_caustic): the sun's light focused and spread by the surface where its refracted way
-// crosses it, `calm` the body's (sea_calm). Analytic refractive caustics, as rt_common.hlsli caustic_there takes them
+// crosses it, `water` the body's (sea_water). Analytic refractive caustics, as rt_common.hlsli caustic_there takes them
 // for a ray that crosses a water face: the map from the surface to the bed along the refracted way moves a point by
 // depth (1 - 1 / 1.333) times the surface's slope, so its Jacobian is I + c H (H the waves' curvature there:
-// rt_waves.hlsli sea_curvature) and the light on the bed is 1 / |det(I + c H)| (bright lines where the waves focus it,
+// rt_sea.hlsli sea_curvature) and the light on the bed is 1 / |det(I + c H)| (bright lines where the waves focus it,
 // darker between, its mean 1), the waves under the sun's disc at that depth filtered out. It comes in over the first
 // kCausticShore units (a wet shore shows none) and fades with the water's clear way (a deep bed takes the light even).
 // Seen through the surface from above, the bed took the sun with no caustics at all: only beds the eye met under water
 // showed them (RT-AAA spec, Subsystem 4.1).
 static const float kCausticShore = 40.0f, kCausticPeak = 4.0f;
-float bed_caustic(float3 surface_at, float3 up, float depth, float calm) {
+float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water) {
     const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
-    const float3 h = sea_curvature(rt_wave_world(surface_at), rt_world_dir(up), max(2.0f * g_sun.w * depth, 1.0f), calm);
+    const float3 h = sea_curvature(water, rt_wave_world(surface_at), rt_world_dir(up), 2.0f * g_sun.w * depth, depth);
     const float c = depth * (1.0f - 1.0f / kWaterIndex);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticPeak), kCausticPeak);
@@ -292,7 +293,7 @@ void bed_sun_way(RtHit h, float3 up, float3 toward, float depth, out float3 from
 }
 // The sun on the bed, `v` what its ray met on its way to the surface let through (bed_sun_way's ray, the walk's one sun
 // shadow ray).
-float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float3 surface_v, float calm) {
+float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float3 surface_v, SeaWater water) {
     const float rise = max(dot(toward, up), 0.05f);
     const float to_surface = max(depth, 0.0f) / rise;
     const float3 h_at = at;
@@ -303,7 +304,7 @@ float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float
         v *= rt_water_absorb(to_surface);
     }
     const float mu = dot(rt_sun_about(up), up);
-    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), calm);
+    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water);
 }
 float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
     if (!k.l.hit) {
@@ -335,7 +336,7 @@ struct WaterMedium {
 WaterMedium water_medium() {
     const float4 a = g_pass_value[1], b = g_pass_value[2];
     const bool given = a.y > 0.0f && b.w >= 1.0f && all(isfinite(a)) && all(isfinite(b));
-    const ClearMedium c = clear_medium(a.xyz, b.xyz, rt_water_clear(), given);
+    const ClearMedium c = clear_medium(a.xyz, b.xyz, rt_water_clear(), given, rt_water_ratio(), rt_water_particle_ways());
     WaterMedium m;
     m.sigma_a = c.sigma_a;
     m.sigma_s = c.sigma_s;
@@ -369,7 +370,7 @@ float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) 
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
     const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun;
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
-                       diffuse, kWaterDeepBody, way);
+                       diffuse, rt_water_body(), way);
 }
 
 // `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
@@ -396,17 +397,13 @@ float3 transmit_light(RtHit h, bool screen) {
 #endif
 float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed) {
 #if RT_TRANSMIT_REFERENCE
-    // The mean of the walk's paths (its light traced on, mirrors traced on), the surface the eye sees through the layer
-    // with its floors (rt_reference_paths.hlsli RefEye), as the real time's below gives it.
+    // The mean of the walk's paths: its light traced on, mirrors traced on (rt_reference_paths.hlsli).
     const uint paths = max(uint(g_pass_value[0].x), 1u);
     float3 sum = float3(0.0f, 0.0f, 0.0f);
-    RefEyeSum eyes = (RefEyeSum)0;
     for (uint p = 0u; p < paths; ++p) {
-        RefEye eye;
-        sum += ref_mirror_eye(k.from, k.dir, 0.0f, seed, eye);
-        ref_eye_add(eyes, eye);
+        sum += ref_path(k.from, k.dir, 0.0f, false, 1.0f, seed);
     }
-    return (sum + ref_eye_floor(eyes)) / float(paths);
+    return sum / float(paths);
 #else
     // What the thing met takes of the light around it: the screen's I where the screen shows it (`screen`), else the
     // radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
@@ -1309,7 +1306,8 @@ void transmit_pixel(uint3 id, bool lone) {
                     if (!sun_turn) {
                         rt_grid_whole_took(lamps, light, through);
                     } else if (sun_ray) {
-                        v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v, sea_calm(g_items.Load(at + 60u)))
+                        v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v,
+                                          sea_water(rt_item_ring(at), g_items.Load(at + 60u), bed_depth))
                                 : rt_hit_sun_blended(sun_from, toward, through);
                     }
                 }
@@ -1379,10 +1377,10 @@ void transmit_pixel(uint3 id, bool lone) {
             // a clear lens where the game shows a teal ball (RTAAA-024).
             const float3 keep_water = exp(log(clamp(colour, 1e-4f, 1.0f)) / max(thickness, 1.0f) * kGlassTint * inside);
             const float cover_water = 1.0f - dot(keep_water, float3(0.2126f, 0.7152f, 0.0722f));
-            t = seen * keep_water + cover_water * kWaterBody * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
+            t = seen * keep_water + cover_water * rt_water_body() * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
         } else {
             // Over its thickness, or its first chord where the record gives none (a crystal's shell row); a solid inside
-            // a crystal through its cast at the tint keep (kGemInteriorKeep at least).
+            // a crystal through its cast at the tint keep (kGemInteriorKeep where its record gives none).
             const float body_thick = gem_sheet ? kThinGlass : thickness >= kThinGlass ? thickness : max(chord, 1.0f);
             // A gem's volume (its row's body: a jade, a sapphire, an amber, Space Junk's cyan): one radiative-transfer
             // law, as a water globe's. What lies behind passes by Beer-Lambert (T below), and the stone's own light
@@ -1391,13 +1389,17 @@ void transmit_pixel(uint3 id, bool lone) {
             // body of no body clear whole.
             const float gem_body = gem && !air_bubble ? rt_optics(at).body : 0.0f;
             const float scatter_w = (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
-            const float keep = max(float(g_items.Load(at + 60u) & 255u) / 255.0f, kGemInteriorKeep);
+            // Its record's tint keep where it gives one (a clear cut crystal's 0.06, a jade's 0.14), else kGemInteriorKeep.
+            // Held to kGemInteriorKeep and kGemCastLeast at least, the coin cages and Star Bit boxes asked 0.06 of their
+            // hue and showed 0.35 of it at full strength, compounded over every way inside: a green stone (owner 12-17).
+            const float record_keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
+            const float keep = record_keep > 0.0f ? record_keep : kGemInteriorKeep;
             const float3 placed_cast = colour * saturate(placement);
             const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
-            // A crystal seen through (no solid inside) by its cast at kGemCastOut of the keep (kGemCastLeast at least): by
-            // the cast whole Gusty Garden's and the breakable crystals read a deep blue-cyan (RTAAA-026).
+            // A crystal seen through (no solid inside) by its cast at kGemCastOut of the keep (kGemCastLeast where its record
+            // gives none): by the cast whole Gusty Garden's and the breakable crystals read a deep blue-cyan (RTAAA-026).
             const float3 sigma = -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep)
-                                      : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, saturate(max(keep * kGemCastOut, kGemCastLeast)))
+                                      : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, record_keep > 0.0f ? saturate(keep * kGemCastOut) : kGemCastLeast)
                                                 : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times

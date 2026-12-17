@@ -2737,6 +2737,7 @@ void RenderCore::walk_scene_end() {
     scene_mip_bias_ = program_mip_bias(renderer_);
     collect_ao_objects_ = false;
     renderer_.end_wide_scene();
+    rt_light_to_denoiser();
     // Once 3D is complete, post-AA and the 2D layer need one value per pixel. Keep all the selected
     // geometry samples through the resolve, without writing their identical post-AA result back N times.
     if (renderer_.begin_output_scene(true)) {

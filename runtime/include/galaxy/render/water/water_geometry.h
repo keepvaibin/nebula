@@ -27,7 +27,7 @@ struct Boundary {
     Vec2 box_min{};
     Vec2 box_max{};
 
-    const DepthField* shore = nullptr;  // the shoreline: inside where the bed lies below the surface
+    const DepthField* shore = nullptr;  // the shoreline of water that keeps its level: inside where the bed lies below it
     float shore_level = 0.0f;            // the surface height above the frame plane used for the shoreline (rest)
     float shore_slope = 0.0f;            // the shore field's steepest slope (prepare(); 0: measured per call)
 

@@ -27,9 +27,9 @@ pub enum Table {
 }
 
 /// The columns of a stage table (the `note` says what a picture showed; the renderer does not read it).
-const STAGE_COLUMNS: [&str; 16] = [
+const STAGE_COLUMNS: [&str; 17] = [
     "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "air colour", "water clear",
-    "wave scale", "shadow sets", "note", "water hue", "sky hue",
+    "wave scale", "shadow sets", "note", "water hue", "sky hue", "water",
 ];
 /// The columns of an effect table.
 const EFFECT_COLUMNS: [&str; 5] = ["effect", "class", "luminance", "behaviour", "shape"];
@@ -146,6 +146,18 @@ fn number(at: &str, name: &str, cell: &str, low: f32, high: f32) -> Result<f32> 
 }
 
 /// A stage row's cells, as the renderer reads them: a refusal names `at` (the file, the line and the stage).
+/// The kinds of water a stage may have (runtime water_plan.h WaterKind, in its order).
+pub const WATER_WORDS: [&str; 5] = ["sea", "lagoon", "fresh", "cave", "still"];
+
+/// The kind of water the shipped table gives `stage` (lower case; "sea" where it names none).
+pub fn shipped_water(stage: &str) -> String {
+    parse(Table::Stages, STAGES, "rt_stages.tsv", false)
+        .ok()
+        .and_then(|p| p.find(stage).map(|r| p.cell(r, "water").to_ascii_lowercase()))
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| "sea".into())
+}
+
 fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
     let cell = |name: &str| parsed.cell(row, name);
     let sun = cell("sun").to_ascii_lowercase();
@@ -185,6 +197,9 @@ fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
     let (exposure_low, exposure_high) = (cell("exposure low"), cell("exposure high"));
     if !exposure_low.is_empty() && !exposure_high.is_empty() && exposure_high.parse::<f32>()? < exposure_low.parse::<f32>()? {
         bail!("{at}: exposure_high {exposure_high:?} is below exposure_low {exposure_low:?}");
+    }
+    if !cell("water").is_empty() && !WATER_WORDS.iter().any(|w| cell("water").eq_ignore_ascii_case(w)) {
+        bail!("{at}: water {:?} is not one of {}", cell("water"), WATER_WORDS.join(", "));
     }
     if !cell("shadow sets").is_empty() && !cell("shadow sets").eq_ignore_ascii_case("keep") {
         bail!("{at}: shadow_sets {:?} is not keep or empty", cell("shadow sets"));
@@ -586,6 +601,18 @@ mod tests {
     }
 
     /// A pack's rows laid over the shipped tables give tables the parsers read whole.
+    #[test]
+    fn each_stage_names_its_water() {
+        assert_eq!(shipped_water("heavenlybeachgalaxy"), "lagoon");
+        assert_eq!(shipped_water("SurfingLv2Galaxy"), "lagoon");
+        assert_eq!(shipped_water("HoneyBeeKingdomGalaxy"), "fresh");
+        assert_eq!(shipped_water("FactoryGalaxy"), "sea");
+        assert_eq!(shipped_water("NoSuchGalaxy"), "sea");
+        assert!(super::super::fluid_pack::sea_state("OceanRingGalaxy").0 < super::super::fluid_pack::sea_state("IceVolcanoGalaxy").0);
+        let bad = parse(Table::Stages, "stage\twater\nA\tocean\n", "Rt.tsv", false).unwrap_err().to_string();
+        assert!(bad.contains("water \"ocean\" is not one of sea, lagoon"), "{bad}");
+    }
+
     #[test]
     fn the_shipped_tables_with_a_packs_rows_are_still_tables() {
         let stages = merge(Table::Stages, STAGES, "stage\twater clear\nSurfingLv1Galaxy\t900\n", "p").unwrap();

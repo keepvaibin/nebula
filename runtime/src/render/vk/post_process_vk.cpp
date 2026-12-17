@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Presentation post-processing on Vulkan (post_process_vk.h).
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/vk/post_process_vk.h"
 
 #include "galaxy/render/vk/utility_spirv.h"
@@ -947,7 +948,7 @@ void PostProcessorVk::self_test() {
         recorded[i] = true;
     }
     vkEndCommandBuffer(commands);
-    const bool done = context.wait(context.submit(commands), 5'000'000'000ull);
+    const bool done = context.wait(context.submit(commands), kGpuLostAfterNs);
     if (!done) {
         // The GPU may still own these: they stay for the process's life.
         fail(AaRun::kNone, "GPU TIMEOUT");

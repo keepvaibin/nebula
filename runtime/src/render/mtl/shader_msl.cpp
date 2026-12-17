@@ -209,6 +209,9 @@ std::string spirv_to_msl(std::span<const std::uint32_t> spirv, MslStage stage, c
             for (std::uint32_t i = 0; i < 8u; ++i) {
                 place(200u + i, i == 0u ? idx::kBufferProbeOut : 0u, idx::kTextureWritten + i);
             }
+            for (std::uint32_t i = 0; i < 4u; ++i) {
+                place(32u + i, 0u, idx::kTextureSea + i);
+            }
             place(208u, idx::kBufferCounters, 0u);
             place(209u, idx::kBufferWritten, 0u);
             // The SHaRC radiance cache (spec 2.2, declared under NEBULA_RT_SHARC): t30, t31 read, u10, u11 written.

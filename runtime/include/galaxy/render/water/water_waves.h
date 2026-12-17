@@ -9,6 +9,7 @@
 #include "galaxy/render/water/water_types.h"
 
 #include <array>
+#include <optional>
 #include <complex>
 #include <cstdint>
 #include <vector>
@@ -18,11 +19,34 @@ namespace galaxy::render::water {
 // ---------------------------------------------------------------------------------------------------------------
 // W0: the gameplay height functions, from the game's own constants.
 
-// OceanBowlPoint::calcHeightStatic (OceanBowlPoint.cpp): two sines, 30 high along x + z and 40 high along z, rates
-// 0.003; the bowl's phases mWaveX and mWaveZ each step by -0.04 per game step (OceanBowl.cpp). World x and z.
-[[nodiscard]] float bowl_height(float phase_x, float phase_z, float x, float z) noexcept;
+// The long swell under a bowl of sea's wind waves. The game has only OceanBowlPoint::calcHeightStatic: two sines, 30 and 40 high, that
+// both turn 0.04 a game step. It was the console's whole sea; laid under a full spectrum it stood 1.1 Marios from trough to crest (a
+// significant height of 180 units, the spectrum's 26), carried 97 % of the waves' energy and came back the same every 2.6 s. A bowl is a
+// sheltered sea: what reaches it from outside is low and long. Six waves of 10 to 33 m about one heading, each at the speed deep water
+// carries its length, no two in step: 14 units of significant height together, and no moment of them returns in a minute. The game
+// keeps its own height for Mario's slow bob (MarioSwim mSurfaceOffset); where he meets the water is the still plane, in both.
+struct SwellWave {
+    float kx = 0.0f, kz = 0.0f;   // its wave vector over the world's x and z
+    float height = 0.0f;          // units
+    float turns = 0.0f;           // in kWaveLoopSeconds, whole
+};
+inline constexpr std::array<SwellWave, 6> kSwell{{
+    {0.0014271f, 0.0012517f, 2.9f, 56.0f},
+    {0.0022678f, 0.0007515f, 2.5f, 62.0f},
+    {0.0015989f, 0.0025458f, 2.2f, 70.0f},
+    {0.0033034f, 0.0018478f, 1.7f, 79.0f},
+    {0.0016031f, 0.0045205f, 1.2f, 88.0f},
+    {0.0060340f, 0.0003020f, 0.9f, 99.0f},
+}};
+inline constexpr float kSwellMost = 11.4f;   // every wave's crest at one place
+// Its rise at the world's x and z, at the waves' clock (wave_clock), times `share`.
+[[nodiscard]] float bowl_height(float clock, float share, float x, float z) noexcept;
 // Its gradient (d/dx, d/dz), for the waterline bound of the cap (T4).
-[[nodiscard]] Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept;
+[[nodiscard]] Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept;
+// A bowl's share of its swell `off` units from its middle: whole kBowlRimFade units inside its rim, none at it
+// (OceanBowl::resetPoint, sPointWaveRateDistMax).
+inline constexpr float kBowlRimFade = 500.0f;
+[[nodiscard]] float bowl_rate(float off, float radius) noexcept;
 // WaterPoint::calcHeight (WaterPoint.cpp): rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
 [[nodiscard]] float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
                                 float rate) noexcept;
@@ -77,31 +101,16 @@ struct CascadeField {
                                             float choppiness);
 
 // ---------------------------------------------------------------------------------------------------------------
-// O3: the cascades staggered by wave period (T17).
+// The waves' clock. Every wave turns a whole number of times in kWaveLoopSeconds (its frequency moved by 0.7 % at most, the
+// longest's; a short one's by far less), so the sea at the loop's end is the sea at its start and a clock held within the loop
+// never jumps, and keeps its precision however long the stage is played.
 
-// The period of the cascade's tile wave: T = sqrt(2 pi L / g).
-[[nodiscard]] float cascade_period(float tile) noexcept;
-
-// A cascade is recomputed at a frame when skipping it would let the next update's phase jump exceed T / divisions
-// (40 divisions: 9 degrees). At 60 frames a second: 83 every frame, 397 every 2nd, 1931 every 5th (mean 1.7). The
-// count of frames scales with the display rate, so the work per second is constant.
-class CascadeStagger {
-public:
-    explicit CascadeStagger(float divisions = 40.0f) noexcept : divisions_(divisions) {}
-    // The cascades to recompute at a frame of time t whose interval from the last is dt (the next frame's expected).
-    std::array<bool, 3> plan(double t, double dt) noexcept;
-    // The data's time of each cascade (the time it was last computed).
-    [[nodiscard]] const std::array<double, 3>& computed_at() const noexcept { return computed_at_; }
-    void reset() noexcept;
-
-private:
-    float divisions_;
-    std::array<double, 3> computed_at_{-1.0e9, -1.0e9, -1.0e9};
-    bool started_ = false;
-};
-
-// The phase error (degrees) of the cascade's tile wave shown at time t from data computed at `computed`.
-[[nodiscard]] float stagger_phase_error_degrees(float tile, double t, double computed) noexcept;
+inline constexpr double kWaveLoopSeconds = 256.0;
+// The clock within the loop.
+[[nodiscard]] float wave_clock(double seconds) noexcept;
+// How many times a wave of wave number k turns in the loop, and its phase (radians) at a clock within it.
+[[nodiscard]] float wave_turns(float k) noexcept;
+[[nodiscard]] float wave_phase(float k, float clock) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // T4: the player-zone detail cap.
@@ -121,10 +130,10 @@ inline constexpr float kDetailCapDepth = 0.2f;     // x the water depth
 // the mesh's own error: ring 0's triangles (6.25 units) interpolate the curved gameplay surface within 0.01 units.
 inline constexpr float kWaterlineReserve = 0.995f;
 [[nodiscard]] Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) noexcept;
-// The bowl's slope bound for the cap: |grad h0| plus half its curvature bound (100 x 0.003^2) times the cap, so the
+// The bowl's slope bound for the cap: |grad h0| plus half its curvature bound times the cap, so the
 // waterline error stays within the cap to second order for any sideways shift up to the cap.
-inline constexpr float kBowlCurvature = 100.0f * 0.003f * 0.003f;
-[[nodiscard]] float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) noexcept;
+inline constexpr float kBowlCurvature = 1.4e-4f;   // kSwell: each height by its wave number squared, summed
+[[nodiscard]] float bowl_slope_bound(float clock, float share, float x, float z, float cap) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // O4: the ripple simulation, and its IceStep mask (T15).
@@ -134,8 +143,21 @@ inline constexpr float kRippleTexel = 4.0f;    // units (2048 across)
 inline constexpr float kWakeTexel = 16.0f;     // units (8192 across)
 inline constexpr std::uint32_t kRippleSubsteps = 2;
 inline constexpr float kRippleSpeed = 160.0f;  // units/s
-inline constexpr float kRippleDamping = 0.012f;   // per substep
-inline constexpr float kWakeSpeed = 300.0f;    // units/s: faster injectors write the wake grid
+inline constexpr float kRippleDampingRate = 1.44f;      // the share of a ripple's motion lost a second
+inline constexpr float kRippleRestDampingRate = 4.8f;   // while they come to rest with no one near: 1/1300 left after 3 s
+[[nodiscard]] float ripple_damping(float dt, bool resting = false) noexcept;   // over one substep of dt seconds
+// What a body moving through the surface does to the ripple grids in a game step: it presses the water down by its draft, so a
+// step lifts the water where it was (`last`) by the draft it had there and presses it down where it is (`now`). No water is
+// made, a body at rest does nothing, and the same way gone in more steps presses the same. Both are its middle on the grids'
+// plane (x side, y over the surface, z front); a draft is 0.3 of the radius at the surface, none from 1.5 radii off it. A body
+// that went over kContactJump in the step was put there by the game (a pipe, a respawn): no stroke.
+inline constexpr float kContactDraft = 0.3f;
+inline constexpr float kContactJump = 100.0f;   // units a game step
+void contact_ripples(Vec3 last, Vec3 now, float radius, std::vector<RippleInjector>& out) noexcept;
+// The height each of a fall's `samples` plunge points adds in a step, for a chop of plunge_height at its foot: a fall `drop`
+// high with speed `v0` at its lip, over `width`, the points swinging at `frequency` (radians/s) over `radius`.
+[[nodiscard]] float plunge_height(float v0, float drop, float frequency) noexcept;
+[[nodiscard]] float plunge_strength(float v0, float drop, float width, std::uint32_t samples, float radius, float frequency, float step_seconds) noexcept;
 inline constexpr std::uint32_t kRippleTile = 16;
 inline constexpr std::uint32_t kRippleHalo = 2;   // one texel per fused substep
 
@@ -158,7 +180,7 @@ struct RippleGrid {
 
 // Writes the footprints of the live tiles into the grid's mask (the shader evaluates the same test per texel).
 void rasterize_ice_mask(RippleGrid& grid, const IceStepMask& tiles) noexcept;
-// Adds the injectors' height impulses (a smooth cos^2 bump of the injector's radius).
+// Adds the injectors' bumps (a smooth cos^2 of the injector's radius): the surface moved, not given a speed.
 void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injectors) noexcept;
 // One substep of the damped wave equation, the mask a fixed zero boundary (water_ripple_fused.hlsl ripple_substep).
 void ripple_substep(RippleGrid& grid, float dt, bool use_mask = true) noexcept;

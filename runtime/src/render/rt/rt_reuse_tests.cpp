@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// What the tracer keeps from frame to frame adds no light and takes none. Its lamps and its bounce light are estimates shared
+// between pixels and frames; shared wrongly they look smooth and are the wrong brightness, which no picture says. Here the
+// shaders' own text (rt_lights_reuse.hlsli, rt_indirect_reuse.hlsli) runs a row of pixels for many frames in two small scenes
+// whose light is worked out whole beside it:
+//   lamps past a plate: both sides of its shadow's edge, the penumbra between, with one lamp and with eight;
+//   a room with a wall across it and a bright strip in its ceiling: both sides of the wall, up to its foot.
+// And the average over time (rt_history.hlsli): a still wall whose rays seldom meet a bright thing keeps its light, a light that
+// changes is followed, and a rough metal's history lasts while the eye moves.
+// Fixed random numbers: the same on every machine. Each scene is run again with the neighbours taken to see what the pixel sees
+// (no shadow asked of them), and the average held near one frame alone, as they once were, and must be refused.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "rt_shader_words.h"
+
+namespace galaxy::pbr {
+
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4100)  // a shader's parameter that its form no longer reads
+#endif
+
+static bool g_blind = false;  // the planted fault: a place that is not the pixel's own sees everything
+static float3 g_pixel;        // the pixel's own place
+static bool elsewhere(float3 at) { return std::abs(at.x - g_pixel.x) > 1e-4f; }
+
+// ---- The lamps: in a plane over the row, a plate between. A lamp's points lie along x (its disc seen from its side).
+struct Lamp {
+    float3 at;
+    float radius, light;
+};
+static std::vector<Lamp> g_lamps;
+constexpr float kPlateHigh = 1.0f, kPlateEnd = 0.0f;  // the plate: z 1, from x -20 to 0
+constexpr uint kPoints = 256u;
+
+float lamp_shows(uint index, float3 at, float3 n, float3& light, float4& place, uint& slot) {
+    const Lamp& l = g_lamps[index];
+    const float3 to = l.at - at;
+    const float far2 = dot(to, to);
+    const float lays = l.light * l.radius * l.radius / far2 * saturate(dot(n, to) / std::sqrt(far2));
+    light = {lays, lays, lays};
+    place = {l.at.x, l.at.y, l.at.z, l.radius};
+    slot = index;
+    return lays;
+}
+static bool lamp_clear(float3 from, float4 place, uint point_) {
+    const float x = place.x + (2.0f * (static_cast<float>(point_) + 0.5f) / static_cast<float>(kPoints) - 1.0f) * place.w;
+    const float cross = from.x + (x - from.x) * (kPlateHigh / place.z);
+    return cross > kPlateEnd || cross < -20.0f;
+}
+bool lamp_reaches(float3 from, float4 place, uint, uint point_) { return (g_blind && elsewhere(from)) || lamp_clear(from, place, point_); }
+
+// ---- The room: floor z 0, ceiling z 2, a wall at x 0 from the floor to kWall.
+constexpr float kRoomHigh = 2.0f, kWall = 0.5f;
+static bool room_sees(float3 at, float3 sample) {
+    if (sample.z < kRoomHigh - 1e-3f) {
+        return true;  // on the wall, which each side has its own face of (its normal tells them apart below)
+    }
+    if (at.x * sample.x >= 0.0f) {
+        return true;
+    }
+    return sample.z * at.x / (at.x - sample.x) >= kWall;
+}
+bool gi_sees(float3 at, float3 n, float3 sample) {
+    if (g_blind && elsewhere(at)) {
+        return true;
+    }
+    if (dot(n, sample - at) <= 0.0f) {
+        return false;
+    }
+    // A sample on the wall lies a hair off its face, on the side it was seen from.
+    return sample.z < kRoomHigh - 1e-3f ? sample.x * at.x > 0.0f : room_sees(at, sample);
+}
+
+#include "../../../shaders/rt/rt_history.hlsli"
+#include "../../../shaders/rt/rt_indirect_reuse.hlsli"
+#include "../../../shaders/rt/rt_lights_reuse.hlsli"
+
+static const float3 kUp = {0.0f, 0.0f, 1.0f};
+static bool g_ok = true;
+
+// The mean over each span of the row against the truth's. `most`: how far off a span may be.
+static void judge(const char* what, const std::vector<float>& x, const std::vector<double>& got, const std::vector<double>& truth,
+                  const std::vector<float>& spans, double most) {
+    double worst = 0.0;
+    std::printf("%-34s", what);
+    for (size_t i = 0; i + 1 < spans.size(); ++i) {
+        double a = 0.0, b = 0.0;
+        for (size_t k = 0; k < x.size(); ++k) {
+            if (x[k] >= spans[i] && x[k] < spans[i + 1]) {
+                a += got[k];
+                b += truth[k];
+            }
+        }
+        const double share = b > 0.0 ? a / b : (a > 0.0 ? 9.0 : 1.0);
+        worst = std::max(worst, std::abs(share - 1.0));
+        std::printf(" %.3f", share);
+    }
+    const bool good = g_blind ? worst > 4.0 * most : worst <= most;
+    g_ok = g_ok && good;
+    std::printf("  worst %.2f %%: %s\n", worst * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+static void lamps(int count, int frames) {
+    constexpr int kRow = 128;
+    constexpr float kStep = 0.02f;
+    g_lamps.clear();
+    for (int k = 0; k < count; ++k) {
+        g_lamps.push_back({{(static_cast<float>(k) - 0.5f * static_cast<float>(count - 1)) * 1.1f, 0.0f, 3.0f}, 0.06f, 100.0f});
+    }
+    std::vector<float> x(kRow);
+    std::vector<double> truth(kRow), got(kRow);
+    for (int i = 0; i < kRow; ++i) {
+        x[static_cast<size_t>(i)] = (static_cast<float>(i) - 0.5f * kRow + 0.5f) * kStep + (count == 1 ? 0.0f : 0.1f);
+        for (uint k = 0; k < g_lamps.size(); ++k) {
+            float3 light;
+            float4 place;
+            uint slot;
+            const float3 at = {x[static_cast<size_t>(i)], 0.0f, 0.0f};
+            lamp_shows(k, at, kUp, light, place, slot);
+            int clear = 0;
+            for (uint p = 0; p < kPoints; ++p) {
+                clear += lamp_clear(at, place, p) ? 1 : 0;
+            }
+            truth[static_cast<size_t>(i)] += static_cast<double>(light.x) * clear / kPoints;
+        }
+    }
+    const LampSample nothing = {0xFFFFFFFFu, 0u, 0.0f, 0.0f, 0.0f, {}, {}, 0u};
+    std::vector<LampSample> before(kRow, nothing), now(kRow, nothing);
+    const int warm = 60;
+    for (int f = 0; f < frames + warm; ++f) {
+        for (int i = 0; i < kRow; ++i) {
+            uint seed = rt_hash(static_cast<uint>(f) * 4096u + static_cast<uint>(i) + 1u);
+            const float3 at = {x[static_cast<size_t>(i)], 0.0f, 0.0f};
+            g_pixel = at;
+            LampSample canon = nothing;
+            canon.count = static_cast<float>(count);
+            canon.point_ = std::min(static_cast<uint>(rt_random(seed) * static_cast<float>(kPoints)), kPoints - 1u);
+            float sum = 0.0f;
+            for (uint k = 0; k < g_lamps.size(); ++k) {
+                float3 light;
+                float4 place;
+                uint slot;
+                const float mine = lamp_shows(k, at, kUp, light, place, slot);
+                sum += mine;
+                if (rt_random(seed) * sum < mine) {
+                    canon.index = k;
+                    canon.shows = mine;
+                    canon.light = light;
+                    canon.place = place;
+                    canon.slot = slot;
+                }
+            }
+            canon.weight = sum / canon.shows;
+            LampOther others[kLampOthers] = {};
+            uint asked = 0u;
+            for (uint k = 0; k < kLampOthers && f > 0; ++k) {
+                const float u = rt_random(seed);
+                const int j = k == 0u ? i : i + static_cast<int>(std::floor((u * 2.0f - 1.0f) * 16.0f + 0.5f));
+                if (j < 0 || j >= kRow) {
+                    continue;
+                }
+                const LampSample& was = before[static_cast<size_t>(j)];
+                const float3 there = {x[static_cast<size_t>(j)], 0.0f, 0.0f};
+                others[asked++] = {was.index, was.point_, was.weight, was.count, there, kUp, there, k == 0u};
+            }
+            LampSample& r = now[static_cast<size_t>(i)];
+            r = lamp_share(canon, true, others, asked, at, kUp, at, 20.0f, seed);
+            if (f >= warm) {
+                got[static_cast<size_t>(i)] += static_cast<double>(r.light.x * r.weight) / frames;
+            }
+        }
+        before.swap(now);
+    }
+    char what[64];
+    std::snprintf(what, sizeof(what), "%d lamp%s past a plate", count, count == 1 ? "" : "s");
+    // One lamp: from the penumbra's edge on, the dark side has nothing to be a share of.
+    judge(what, x, got, truth, count == 1 ? std::vector<float>{-0.04f, 0.04f, 0.1f, 0.2f, 0.4f, 2.0f} : std::vector<float>{-2.0f, -0.6f, -0.2f, 0.0f, 0.1f, 0.2f, 0.6f, 2.0f},
+          0.02);
+}
+
+static float ceiling(float x) { return x > 0.8f && x < 1.2f ? 10.0f : 0.1f; }
+static void room(int frames) {
+    constexpr int kRow = 128;
+    constexpr float kOwn = 0.05f;  // the wall's own light
+    // What a ray from (x, 0) meets: `s` the sine of its way in the plane across the room.
+    const auto meets = [](float x, float3 dir) {
+        GiReservoir r;
+        r.m = 1.0f;
+        r.w = 0.0f;
+        const float wall = std::abs(dir.x) > 1e-6f ? -x / dir.x : -1.0f;
+        if (wall > 0.0f && wall * dir.z < kWall) {
+            const float side = x > 0.0f ? 1.0f : -1.0f;
+            r.at = {side * 1e-4f, wall * dir.y, wall * dir.z};
+            r.n = {side, 0.0f, 0.0f};
+            r.light = {kOwn, kOwn, kOwn};
+        } else {
+            const float t = kRoomHigh / std::max(dir.z, 1e-6f);
+            r.at = {x + dir.x * t, dir.y * t, kRoomHigh};
+            r.n = {0.0f, 0.0f, -1.0f};
+            const float l = ceiling(r.at.x);
+            r.light = {l, l, l};
+        }
+        return r;
+    };
+    std::vector<float> x(kRow);
+    std::vector<double> truth(kRow), got(kRow);
+    for (int i = 0; i < kRow; ++i) {
+        x[static_cast<size_t>(i)] = (static_cast<float>(i) + 0.5f) / kRow * 2.0f - 1.0f;
+        // The room is the same all along y: its light is the mean over the sine across it.
+        const int steps = 20000;
+        for (int k = 0; k < steps; ++k) {
+            const float s = (static_cast<float>(k) + 0.5f) / steps * 2.0f - 1.0f;
+            truth[static_cast<size_t>(i)] += static_cast<double>(meets(x[static_cast<size_t>(i)], {s, 0.0f, std::sqrt(1.0f - s * s)}).light.x) / steps;
+        }
+    }
+    GiReservoir nothing;
+    nothing.m = nothing.w = 0.0f;
+    std::vector<GiReservoir> before(kRow, nothing), now(kRow, nothing);
+    const int warm = 60;
+    for (int f = 0; f < frames + warm; ++f) {
+        for (int i = 0; i < kRow; ++i) {
+            uint seed = rt_hash(static_cast<uint>(f) * 4096u + static_cast<uint>(i) + 7u);
+            const float3 at = {x[static_cast<size_t>(i)], 0.0f, 0.0f};
+            g_pixel = at;
+            const GiReservoir fresh = meets(at.x, rt_cosine(kUp, rt_random2(seed)));
+            GiOther others[kGiOthers];
+            uint count = 0u;
+            for (uint k = 0; k < 3u && f > 0; ++k) {  // High's: its own and two neighbours
+                const int j = k == 0u ? i : i + static_cast<int>(std::floor((rt_random(seed) * 2.0f - 1.0f) * 16.0f + 0.5f));
+                if (j < 0 || j >= kRow) {
+                    continue;
+                }
+                others[count].r = before[static_cast<size_t>(j)];
+                others[count].at = {x[static_cast<size_t>(j)], 0.0f, 0.0f};
+                others[count].n = kUp;
+                others[count].own = k == 0u;
+                ++count;
+            }
+            float sum = 0.0f;
+            GiReservoir& r = now[static_cast<size_t>(i)];
+            r = gi_share(fresh, others, count, at, kUp, 30.0f, sum, seed);
+            if (f >= warm) {
+                got[static_cast<size_t>(i)] += static_cast<double>(sum / kRtPi) / frames;
+            }
+        }
+        before.swap(now);
+    }
+    judge("bounce light either side of a wall", x, got, truth, {-1.0f, -0.6f, -0.3f, -0.1f, 0.0f, 0.1f, 0.3f, 0.6f, 1.0f}, 0.02);
+}
+
+// A wall of one-ray pixels, each ray `bright` with a chance and 0.3 else, averaged over time as the filters do. `after`: the
+// chance from the 100th frame on.
+struct Wall {
+    double mean = 0.0;                // still: over the truth
+    std::vector<double> after;        // the mean light in each frame after the change
+};
+static Wall wall(float chance, float bright, float after, float dim) {
+    constexpr int kWide = 96, kFrames = 220, kChange = 100;
+    constexpr float kMost = 32.0f;
+    std::vector<float> raw(kWide * kWide), history(kWide * kWide), age(kWide * kWide, 0.0f);
+    std::vector<RtShort> near_(kWide * kWide, RtShort{0.0f, 0.0f});
+    Wall out;
+    uint seed = 77u;
+    const float truth = chance * bright + (1.0f - chance) * dim;
+    int counted = 0;
+    for (int f = 0; f < kFrames; ++f) {
+        const float now = f < kChange || after < 0.0f ? chance : after;
+        for (float& v : raw) {
+            v = rt_random(seed) < now ? bright : dim;
+        }
+        double sum = 0.0;
+        for (int y = 0; y < kWide; ++y) {
+            for (int x = 0; x < kWide; ++x) {
+                const size_t i = static_cast<size_t>(y * kWide + x);
+                float first = 0.0f, square = 0.0f;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        const float v = raw[static_cast<size_t>((y + dy + kWide) % kWide * kWide + (x + dx + kWide) % kWide)];
+                        first += v;
+                        square += v * v;
+                    }
+                }
+                bool changed = false;
+                near_[i] = rt_short(first, square, 25.0f, near_[i], g_blind ? 0.0f : std::min(age[i], kRtShortFrames), changed);
+                const float hue = first / 25.0f;
+                const float held = age[i] < 1.0f ? raw[i] : rt_hold({history[i], history[i], history[i]}, {raw[i], raw[i], raw[i]}, {hue, hue, hue}, near_[i]).x;
+                age[i] = std::min(age[i] + 1.0f, changed ? kRtShortFrames : kMost);
+                history[i] = held + (raw[i] - held) / age[i];
+                sum += history[i];
+            }
+        }
+        sum /= kWide * kWide;
+        if (f >= kChange) {
+            out.after.push_back(sum);
+            out.mean += sum / truth;
+            ++counted;
+        }
+    }
+    out.mean /= counted;
+    return out;
+}
+static void over_time() {
+    double worst = 0.0;
+    for (const float bright : {2.0f, 8.0f}) {
+        for (const float chance : {0.01f, 0.03f, 0.1f, 0.2f, 0.35f, 0.5f}) {
+            const double mean = wall(chance, bright, -1.0f, 0.3f).mean;
+            std::printf(" %.3f", mean);
+            worst = std::max(worst, std::abs(mean - 1.0));
+        }
+    }
+    const bool good = g_blind ? worst > 0.1 : worst <= 0.02;
+    g_ok = g_ok && good;
+    std::printf("  a still light kept over time, worst %.2f %%: %s\n", worst * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+    if (g_blind) {
+        return;
+    }
+    // Half lit, then dark, then the other way: two frames on the old light is a tenth, or the new one nine tenths there.
+    struct Change {
+        const char* what;
+        float before, after;
+        double two, eight;  // how much of the step may be left after that many frames
+    };
+    for (const Change& c : {Change{"a shadow falls", 0.5f, 0.0f, 0.2, 0.12}, Change{"a lamp is lit", 0.0f, 1.0f, 0.1, 0.05}, Change{"half a shadow lifts", 0.5f, 1.0f, 0.6, 0.3}}) {
+        const Wall w = wall(c.before, 1.0f, c.after, 0.0f);
+        const double step = std::abs(static_cast<double>(c.after - c.before));
+        const double two = std::abs(w.after[1] - static_cast<double>(c.after)) / step, eight = std::abs(w.after[7] - static_cast<double>(c.after)) / step;
+        const bool soon = two <= c.two && eight <= c.eight;
+        g_ok = g_ok && soon;
+        std::printf("%s: %.0f %% of the old light after 2 frames, %.0f %% after 8: %s\n", c.what, two * 100.0, eight * 100.0, soon ? "ok" : "FAIL");
+    }
+    // 1440 lines of 45 degrees, a metal 6 m off under the sky.
+    const float pixel = 2.0f * 0.41421356f / 1440.0f;
+    const auto frames = [&](float rough, float parallax) {
+        return rt_frames_moving(32.0f, parallax, rt_lobe_hides(rough, 600.0f, 1e6f, pixel), 3.0f);
+    };
+    const bool keeps = frames(0.3f, 4.0f) > 31.0f && frames(0.3f, 16.0f) > 31.0f && frames(0.05f, 16.0f) < 5.0f && frames(0.0f, 1.0f) < 24.0f;
+    g_ok = g_ok && keeps;
+    std::printf("frames kept at 16 pixels of parallax: rough metal %.1f, a near mirror %.1f: %s\n", static_cast<double>(frames(0.3f, 16.0f)),
+                static_cast<double>(frames(0.05f, 16.0f)), keeps ? "ok" : "FAIL");
+}
+
+// A metal tube a few pixels thick under a small lamp, sliding over the pixels: its highlight is steady, its light within a tenth of the
+// tube's own. `slant`: the tube's way on the screen. The fault: the lobe widened every way round, as the raster's is.
+static void rim() {
+    PbrSurface metal = shade_surface_of(shade_material({1.0f, 1.0f, 1.0f}, 0.14f, 1.0f, 1.5f, {0.0f, 0.0f, 0.0f}, kShadeBehindOpaque));
+    double worst_sd = 0.0, worst_mean = 0.0;
+    for (const float radius : {5.0f, 10.0f, 20.0f}) {
+        for (const float slant : {0.0f, 0.6f}) {
+            const float3 toward = {std::sin(0.7f), 0.0f, std::cos(0.7f)};  // the highlight 0.35 radians round the tube
+            const auto shown = [&](float x, bool widen) {
+                const auto normal = [&](float at) {
+                    const float s_ = std::clamp(at / radius, -0.999f, 0.999f);
+                    return float3(s_, 0.0f, std::sqrt(1.0f - s_ * s_));
+                };
+                const float3 n = normal(x);
+                // The surface's frame, turned about its normal by an angle of its own.
+                const float3 t0 = {n.z, 0.0f, -n.x}, b0 = {0.0f, 1.0f, 0.0f};
+                const float3 t = t0 * std::cos(0.9f) + b0 * std::sin(0.9f), b = b0 * std::cos(0.9f) - t0 * std::sin(0.9f);
+                float3 v = {t.z, b.z, n.z}, l = {dot(toward, t), dot(toward, b), dot(toward, n)};
+                PbrSurface lit = pbr_lit_by(metal, 0.005f);
+                if (widen) {
+                    const float3 across = normal(x + std::cos(slant)) - n, down = normal(x + std::sin(slant)) - n;
+                    const PbrTurn turn = pbr_turn({dot(across, t), dot(across, b)}, {dot(down, t), dot(down, b)});
+                    v = pbr_turned(v, turn);
+                    l = pbr_turned(l, turn);
+                    const float round_ = 0.5f * (turn.by.x + turn.by.y);
+                    lit = g_blind ? pbr_lit_by(metal, 0.005f + 2.0f * round_ * kPbrTurnShare) : pbr_lit_on(metal, 0.005f, turn.by);
+                }
+                const PbrLook look = pbr_look(metal, v.z, 0.0f, 1.0e6f);
+                return static_cast<double>(pbr_light_mirror(lit, pbr_look_lit(lit, look), v, l).x);
+            };
+            double fine = 0.0;
+            const int steps = 40000, half_ = static_cast<int>(radius * 0.8f);
+            for (int k = 0; k < steps; ++k) {
+                fine += shown(-static_cast<float>(half_) + 2.0f * static_cast<float>(half_) * (static_cast<float>(k) + 0.5f) / steps, false) * 2.0 * half_ / steps;
+            }
+            double first = 0.0, square = 0.0;
+            for (int k = 0; k < 64; ++k) {
+                double sum = 0.0;
+                for (int x = -half_; x < half_; ++x) {
+                    sum += shown(static_cast<float>(x) + static_cast<float>(k) / 64.0f, true);
+                }
+                first += sum / fine / 64.0;
+                square += sum / fine * sum / fine / 64.0;
+            }
+            worst_mean = std::max(worst_mean, std::abs(first - 1.0));
+            worst_sd = std::max(worst_sd, std::sqrt(std::max(square - first * first, 0.0)));
+        }
+    }
+    const bool good = g_blind ? worst_mean > 0.2 : worst_mean < 0.1 && worst_sd < 0.12;
+    g_ok = g_ok && good;
+    std::printf("a thin tube's highlight: light off by %.1f %%, swing %.1f %%: %s\n", worst_mean * 100.0, worst_sd * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+}  // namespace galaxy::pbr
+
+int main() {
+    using namespace galaxy::pbr;
+    for (const bool fault : {false, true}) {
+        g_blind = fault;
+        if (fault) {
+            std::printf("planted: the neighbours see what the pixel sees\n");
+        }
+        over_time();
+        rim();
+        lamps(1, 20000);
+        lamps(8, 20000);
+        room(fault ? 20000 : 200000);  // the strip is seldom met: many frames for a fair mean
+    }
+    std::printf(g_ok ? "PASS\n" : "FAILED\n");
+    return g_ok ? 0 : 1;
+}

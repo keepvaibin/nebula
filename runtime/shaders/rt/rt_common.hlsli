@@ -22,7 +22,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // vertex; else a uint a vertex names the matrix, six rows each from the item's first row); what a ray that meets it
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
-// word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 its own light (rt_item_light); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
+// word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 read by no shader; word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
 // 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare.
 ByteAddressBuffer g_items : register(t1);
@@ -73,6 +73,11 @@ float3 rt_fogged(uint at_item, float3 shown, float3 eye) {
 float3 rt_wave_world(float3 p) {
     const float4 h = float4(p, 1.0f);
     return float3(dot(g_world_from_eye[0], h), dot(g_world_from_eye[1], h), dot(g_world_from_eye[2], h)) + g_look.xyz;
+}
+// Back from the waves' world to the eye's space (the matrix is a turn and a move).
+float3 rt_eye_place(float3 w) {
+    const float3 r = w - g_look.xyz - float3(g_world_from_eye[0].w, g_world_from_eye[1].w, g_world_from_eye[2].w);
+    return g_world_from_eye[0].xyz * r.x + g_world_from_eye[1].xyz * r.y + g_world_from_eye[2].xyz * r.z;
 }
 float3 rt_world_dir(float3 d) {
     return float3(dot(g_world_from_eye[0].xyz, d), dot(g_world_from_eye[1].xyz, d), dot(g_world_from_eye[2].xyz, d));
@@ -222,12 +227,6 @@ void rt_count_occluder(bool water, uint bin) {
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 // sRGB's decode: rt_lin (rt_frame.hlsli).
 
-// What multiplies the vertex's colour on a hit record's base: the cooker read the material with the vertex's colour mid
-// grey (hit_record.rs raster_colour) and undoes only the colour map's grey (`read`: twice where a stage samples a
-// colour map, once where none does), so the vertex's grey is undone here, map or none. Both the hit (rt_hit_read) and
-// the surface (rt_surface.hlsl S.base).
-static const float kVertexGrey = 2.0f;
-
 // sRGB's encode, unclamped above 1 (rt_lin's inverse).
 float3 rt_enc(float3 c) {
     c = max(c, 0.0f);
@@ -347,11 +346,12 @@ uint3 vertex_rows3(uint arena, uint base, uint first_row, uint stream, uint3 cor
 // read outside the buffer, which hung the card. So a hit on a ring carries kRingHit and the ring's number in place of a
 // triangle's, and its face is its body's own still surface (rt_ring_normal), the waves over it the water's field as on
 // any other water.
-// The rings' table, after the items (g_sky_faces.z its first byte in the items' buffer as a uint's bits, 0: no ring this
-// frame): the scene's instance the first ring is, how many follow it in order; then two words a ring, its body's first
-// row (a byte in the buffer) and how many. A row is eight floats, in the eye's space: a place of the surface and its
-// normal there, each with a word free. One row: a flat body (its normal), or a round one (no normal: the row's place is its
-// centre); more: a channel's rail, in order.
+// The water's table, after the items (g_sky_faces.z its first byte in the items' buffer as a uint's bits, 0: no water's):
+// the scene's instance the first ring is, how many follow it in order, where the sea's words lie (rt_sea.hlsli SeaField; a byte
+// from the table's first, 0 none), a word free; then four words a ring: its body's first row (a byte from the table's first),
+// how many, its body's words (SeaBody; 0 none), a word free. A row is eight floats, in the eye's space: a place of the surface,
+// how far along its rail it stands, its normal there, a word free. One row: a flat body (its normal), or a round one (no
+// normal: the row's place is its centre); more: a channel's rail, in order.
 static const uint kRingHit = 0x80000000u;
 // What a hit's triangle number is: the ring's for a hit on one. `instance` the hit's instance index in the scene.
 uint rt_hit_triangle(uint instance, uint primitive) {
@@ -366,33 +366,73 @@ uint rt_hit_triangle(uint instance, uint primitive) {
 bool rt_ring_hit(uint triangle_) {
     return (triangle_ & kRingHit) != 0u;
 }
-// The normal of the still surface of the ring's body at the place `at` (the eye's space), away from the water.
-float3 rt_ring_normal(uint triangle_, float3 at) {
-    const uint2 body = g_items.Load2(g_at.x + asuint(g_sky_faces.z) + 8u + (triangle_ & ~kRingHit) * 8u);
-    uint row = g_at.x + body.x;
-    float3 place = asfloat(g_items.Load3(row)), normal = asfloat(g_items.Load3(row + 16u));
+// A pixel's water by its item: the first ring standing under it, as a hit on it names one (item word 29, 0 none: core/rt_walk.cpp);
+// 0 for water no ring takes.
+uint rt_item_ring(uint at) {
+    const uint ring = g_items.Load(at + 116u);
+    return ring != 0u ? kRingHit | (ring - 1u) : 0u;
+}
+// Where `at` (the eye's space) stands by its ring's rail: the nearest stretch's row, its share of it and how far along the rail
+// that is. False for a body without a rail (one row).
+bool rt_ring_stretch(uint triangle_, float3 at, out uint row, out float share, out float along) {
+    const uint table = g_at.x + asuint(g_sky_faces.z);
+    const uint2 body = g_items.Load2(table + 16u + (triangle_ & ~kRingHit) * 16u);
+    row = table + body.x;
+    share = along = 0.0f;
     if (body.y < 2u) {
-        const float3 out_ = at - place;
-        return dot(normal, normal) > 0.25f ? normal : out_ * rsqrt(max(dot(out_, out_), 1e-12f));
+        return false;
     }
-    // The rail's nearest stretch, its two rows' normals mixed along it.
-    float3 best = normal;
+    uint from_row = row;
+    float4 from = asfloat(g_items.Load4(from_row));
     float nearest = 3.0e38f;
     [loop] for (uint k = 1u; k < body.y; ++k) {
-        row += 32u;
-        const float3 next_place = asfloat(g_items.Load3(row)), next_normal = asfloat(g_items.Load3(row + 16u));
-        const float3 along = next_place - place;
-        const float share = saturate(dot(at - place, along) / max(dot(along, along), 1e-6f));
-        const float3 off = at - place - along * share;
+        const float4 to = asfloat(g_items.Load4(from_row + 32u));
+        const float3 way = to.xyz - from.xyz;
+        const float s = saturate(dot(at - from.xyz, way) / max(dot(way, way), 1e-6f));
+        const float3 off = at - from.xyz - way * s;
         if (dot(off, off) < nearest) {
             nearest = dot(off, off);
-            best = lerp(normal, next_normal, share);
+            row = from_row;
+            share = s;
+            along = lerp(from.w, to.w, s);
         }
-        place = next_place;
-        normal = next_normal;
+        from = to;
+        from_row += 32u;
     }
-    return best * rsqrt(max(dot(best, best), 1e-12f));
+    return true;
 }
+// The normal of the still surface of the ring's body at the place `at` (the eye's space), away from the water.
+float3 rt_ring_normal(uint triangle_, float3 at) {
+    uint row;
+    float share, along;
+    const bool rail = rt_ring_stretch(triangle_, at, row, share, along);
+    const float3 normal = asfloat(g_items.Load3(row + 16u));
+    if (!rail) {
+        const float3 out_ = at - asfloat(g_items.Load3(row));
+        return dot(normal, normal) > 0.25f ? normal : out_ * rsqrt(max(dot(out_, out_), 1e-12f));
+    }
+    const float3 mixed = lerp(normal, asfloat(g_items.Load3(row + 48u)), share);
+    return mixed * rsqrt(max(dot(mixed, mixed), 1e-12f));
+}
+// The rail at `at` (the world's ways): along it, across it (as the channel's mesh is swept: water_geometry.cpp build_channel),
+// and how far `at` stands by each. False where the body has none.
+bool rt_ring_rail(uint triangle_, float3 at_world, out float3 tangent, out float3 side, out float along, out float across) {
+    const float3 at = rt_eye_place(at_world);
+    uint row;
+    float share;
+    tangent = side = float3(0.0f, 0.0f, 0.0f);
+    across = 0.0f;
+    if (!rt_ring_stretch(triangle_, at, row, share, along)) {
+        return false;
+    }
+    const float3 from = asfloat(g_items.Load3(row)), to = asfloat(g_items.Load3(row + 32u));
+    const float3 way = normalize(to - from), across_ = normalize(cross(rt_ring_normal(triangle_, at), way));
+    across = dot(at - lerp(from, to, share), across_);
+    tangent = rt_world_dir(way);
+    side = rt_world_dir(across_);
+    return true;
+}
+#include "rt_sea.hlsli"
 
 // The three vertices of triangle `triangle_` of the item whose words `first`, `second` are: three 16-bit indices (each
 // read from the 4-byte word it lies in) or three 32-bit ones, one arena read a corner in one loop.
@@ -756,14 +796,17 @@ static const float kWaterLayer = 2.0f;  // water hits this near one another are 
 // from under its water, RTAAA-029); a tropical reef's blue, 0.038, keeps it sand under a turquoise cast, at twice the
 // clear way (kWaterClarity 7) a half of the old 0.035's shift toward blue. The way is in units of the stage's water
 // clear, green's 1/e way.
-static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
-// Water's colour: what its way absorbs, at the stage's share of its hue (g_water.y, rt_stages.tsv water hue). Whole (1): the way's own
+// That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_absorb).
+float3 rt_water_ratio() {
+    return g_water_absorb.y > 0.0f ? g_water_absorb.xyz : float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
+}
+// Water's colour: what its way absorbs, at the share of its hue its kind keeps (g_water_absorb.w). Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
 // half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
 // A stage whose water the game draws with no absorption (a water ball: Bonefin's arena) takes 0, a grey loss: by the
 // sea's hue its bones read sky blue in a cyan light where the game shows them grey-green (RTAAA-017).
 float rt_water_hue_share() {
-    return saturate(g_water.y);
+    return g_water_absorb.y > 0.0f ? saturate(g_water_absorb.w) : 1.0f;
 }
 float3 rt_water_hue(float3 c) {
     const float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
@@ -772,17 +815,19 @@ float3 rt_water_hue(float3 c) {
 // What `way` units under water let through of a light's beam (the sun's down to a bed, a lamp's, a shadow ray's): the
 // water's absorption alone, its particles scattering the beam forward and keeping it.
 float3 rt_water_absorb(float way) {
-    return rt_water_hue(exp(-way / rt_water_clear() * kWaterAbsorb));
+    return rt_water_hue(exp(-way / rt_water_clear() * rt_water_ratio()));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
 // shelf the pure water's absorption alone turned royal blue: green taken six times faster than blue). The way, in
 // clear ways, over which they leave 1/e of the bed's picture. At 3 Beach Bowl's lagoon read a milky mint over its
 // sand where the owner asks for clear water (12-08).
-static const float kWaterScatterWay = 8.0f;
+float rt_water_particle_ways() {
+    return g_water_body.w > 0.0f ? g_water_body.w : 8.0f;
+}
 // What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
 float3 rt_water_view(float way) {
-    return rt_water_absorb(way) * exp(-way / (rt_water_clear() * kWaterScatterWay));
+    return rt_water_absorb(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
 }
 // What the water itself scatters back over `way` units of it (what it takes from the bed's picture is what it sends
 // back in its own colour), as a share of its own colour: 1 - luminance(T); 1 where it has no bed (way infinite).
@@ -799,12 +844,16 @@ float rt_water_cover(float way) {
 // at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35. Its hue
 // turquoise, near the game's open water as it shows it (Beach Bowl's: 0.02 : 0.83 : 1 in linear light; red kept a little
 // over it): by the art's sky-blue 0x76D7FF the deep water read a royal blue beside the game's.
-static const float3 kWaterBody = float3(0.0300f, 0.2960f, 0.3560f);
+// That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_body: a lagoon's lighter and
+// bluer, a fresh stream's dark and near grey).
+float3 rt_water_body() {
+    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0300f, 0.2960f, 0.3560f);
+}
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
 // ball of water showed its facets), over `way` units of it.
 float3 rt_water_scattered(float way, float3 v) {
-    return rt_water_cover(way) * kWaterBody * (g_sky_light.rgb + g_sun_light.rgb * v);
+    return rt_water_cover(way) * rt_water_body() * (g_sky_light.rgb + g_sun_light.rgb * v);
 }
 // The water as a medium the eye is in (g_more.z bit 12). kWaterBody is what a sea sends back up through its surface
 // as the game shows it from above (luminance 0.24 of the stage's light); as the haze every way under water, every way
@@ -822,7 +871,7 @@ bool rt_eye_under() {
     return (g_more.z & 4096u) != 0u;
 }
 float3 rt_under_scattered(float way, float3 v) {
-    return rt_water_cover(way) * (kWaterBody * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v);
+    return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v);
 }
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);
@@ -938,7 +987,7 @@ float3 rt_clear_face(uint at) {
 // The sun's light on a bed under water, focused and spread by the waves overhead (analytic refractive caustics): the
 // sun's ray from the bed crosses the surface `depth` units up at item `item`'s triangle `triangle_`; the map from
 // the surface to the bed along the refracted ray moves a point by depth (1 - 1/1.333) times the surface's slope, so
-// its Jacobian is I + c H (H the waves' curvature there, rt_waves.hlsli sea_curvature, in the water mesh's space) and
+// its Jacobian is I + c H (H the waves' curvature there, rt_sea.hlsli sea_curvature) and
 // the light on the bed is 1 / |det(I + c H)|: bright lines where the waves focus it, darker between, its mean 1.
 // It fades in over the first 40 units (no lines on a wet shore) and out with the water's clear way (deep beds take
 // the light even). Waves shorter than the sun's disc at that depth focus nothing that shows (the footprint).
@@ -986,8 +1035,8 @@ float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, flo
         return 1.0f;
     }
     const float deep = depth;
-    const float3 h = sea_curvature(rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)), max(2.0f * g_sun.w * deep, 1.0f),
-                                   sea_calm(g_items.Load(at + 60u)));
+    const float3 h = sea_curvature(sea_water(triangle_, g_items.Load(at + 60u), deep), rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)),
+                                   2.0f * g_sun.w * deep, deep);
     const float c = deep * (1.0f - 1.0f / 1.333f);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticMost), kCausticMost);
@@ -1258,11 +1307,17 @@ struct RtSurface {
 };
 
 // The opaque layer's place comes from the depth at full precision; the blended layer's (which has no depth of its own)
-// from the guide's distance.
+// from the guide's distance, a half float; a pixel on the water's rings from its word, which holds the ray's own. By the guide's
+// the far sea's places stood a unit off in steps, every other pixel's under its wave: its mirror met the bed.
 RtSurface rt_surface(int2 pixel, float4 guide, float4 normals, float lift) {
     RtSurface s;
     const float2 centre = float2(pixel) + 0.5f;
-    s.away = rt_second_layer() ? guide.r : -rt_eye_z(g_depth, g_depth_map.Load(int3(pixel, 0)));
+    if (rt_second_layer()) {
+        const uint word = g_item_map.Load(int3(pixel, 0)).y;
+        s.away = word != kItemNoTriangle && (word & kVisRingHit) != 0u ? asfloat(word & ~kVisRingHit) : guide.r;
+    } else {
+        s.away = -rt_eye_z(g_depth, g_depth_map.Load(int3(pixel, 0)));
+    }
     s.at = rt_eye_ray(g_ray, centre) * s.away;
     s.smooth_ = rt_unoct(normals.rg);
     s.normal = rt_unoct(normals.ba);

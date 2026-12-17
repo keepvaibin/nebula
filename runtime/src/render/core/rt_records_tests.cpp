@@ -81,21 +81,69 @@ void the_pak(const std::string& bytes) {
     }
     expect(with_map != 0u, "the golden section has a surface with a map");
     for (const pbr::PakStage& stage : pak->stages()) {
-        const std::optional<pbr::StageLight::Sun> key = held.key(rt_stage_hash(stage.name));
+        const std::optional<RtStageRecord> record = held.stage(rt_stage_hash(stage.name));
         const std::uint32_t body = pbr::key_of(stage.celestial);
-        expect(key.has_value() && key->body == body, "a stage's one key light");
+        expect(record.has_value() && record->key.body == body, "a stage's one key light");
         expect(stage.celestial.interior() || body != pbr::kNoSun, "every stage but a room has one");
-        if (key && body != pbr::kNoSun) {
+        if (record && body != pbr::kNoSun) {
+            const pbr::StageLight::Sun* key = &record->key;
             const pbr::CelestialBody& b = stage.celestial.body[body];
             expect(key->toward.x == b.toward.x && key->toward.y == b.toward.y && key->toward.z == b.toward.z, "the way its record has it");
             expect(key->angular_radius == b.angular_radius && key->kind == b.kind, "and its size and kind");
         }
     }
-    expect(!held.key(rt_stage_hash("NoSuchStage")).has_value() && !held.key(0u).has_value(), "no stage, no key");
+    expect(!held.stage(rt_stage_hash("NoSuchStage")).has_value() && !held.stage(0u).has_value(), "no stage, no key");
     std::string damaged = bytes;
     damaged[damaged.size() / 2u] = static_cast<char>(damaged[damaged.size() / 2u] ^ 1);
     expect(!held.open(damaged, why) && held.record_count() == 0u && !why.empty(), "planted: one bit wrong, nothing is held");
-    expect(!held.open({}, why) && !held.key(rt_stage_hash(pak->stages()[0].name)).has_value(), "a pak with none");
+    expect(!held.open({}, why) && !held.stage(rt_stage_hash(pak->stages()[0].name)).has_value(), "a pak with none");
+}
+
+// A stage's light: white where the sun and the open sky meet, the record's hue, nothing of the frame in it.
+void the_stage_light() {
+    const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
+    const RtStage plain;
+    const auto record_of = [](pbr::CelestialKind kind, pbr::float3 lux, pbr::float3 sky, float low, float high) {
+        RtStageRecord r;
+        r.key.body = 0u;
+        r.key.kind = kind;
+        r.key.illuminance = lux;
+        r.sky = sky;
+        r.white_low = low;
+        r.white_high = high;
+        return r;
+    };
+    using Kind = pbr::CelestialKind;
+    const RtStageRecord beach = record_of(Kind::AuthoredSkySun, {314.0f, 300.0f, 275.0f}, {0.397f, 0.532f, 0.796f}, 80.0f, 160.0f);
+    const RtStageLight day = rt_stage_light(&beach, plain, nullptr);
+    expect(near(luma(day.sun) + luma(day.sky), 1.0f) && near(luma(day.sky), kRtSkyShare), "a white face in the day's sun shows white");
+    expect(near(day.sun[0] / day.sun[2], 314.0f / 275.0f), "the sun has its record's colour");
+    expect(day.sky[2] > day.sky[1] && day.sky[1] > day.sky[0] && day.sky[2] / day.sky[0] < 2.21f, "the sky its own, held");
+    const float other[3] = {5.0f, 0.1f, 0.1f};
+    const RtStageLight again = rt_stage_light(&beach, plain, other);
+    expect(std::equal(day.sun, day.sun + 3, again.sun) && std::equal(day.sky, day.sky + 3, again.sky),
+           "planted: what a frame measures of the dome changes nothing");
+    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f);
+    const RtStageLight night = rt_stage_light(&moon, plain, nullptr);
+    expect(near(luma(night.sun) + luma(night.sky), 1.0f) && night.sun[2] > night.sun[0], "the eye settles to a moon, and it is blue");
+    const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), nullptr);
+    expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
+    const RtStageRecord lava = record_of(Kind::LavaSun, {262.0f, 82.6f, 162.0f}, {0.023f, 0.004f, 0.003f}, 70.0f, 160.0f);
+    const RtStageLight hot = rt_stage_light(&lava, plain, nullptr);
+    expect(luma(hot.sun) < 0.8f && luma(hot.sun) > 0.4f && hot.sun[0] > hot.sun[1], "darker than the eye settles to: darker than white");
+    RtStageRecord room = beach;
+    room.key.body = pbr::kNoSun;
+    const RtStageLight closed = rt_stage_light(&room, plain, nullptr);
+    expect(luma(closed.sun) == 0.0f && near(luma(closed.sky), kRtRoomShare), "a room has no sun, its own light the middle of the display's scale");
+    const RtStageRecord space = record_of(Kind::Sun, {314.0f, 305.0f, 290.0f}, {0.0f, 0.0001f, 0.0003f}, 50.0f, 120.0f);
+    const RtStageLight dark = rt_stage_light(&space, plain, nullptr);
+    expect(dark.sky[2] / dark.sky[0] < 1.05f, "a starfield colours no shade");
+    const RtStageLight mod = rt_stage_light(nullptr, plain, nullptr);
+    expect(near(mod.sun[0], 1.0f - kRtSkyShare) && near(mod.sun[2], mod.sun[0]) && near(mod.sky[0], kRtSkyShare), "a mod's stage: an even white sun");
+    RtStage lifted;
+    lifted.ambient_gain = 2.0f;
+    expect(near(luma(rt_stage_light(nullptr, lifted, nullptr).sky), 0.5755f), "an ambient gain is on the display's encoding");
 }
 
 void the_live_colour() {
@@ -127,6 +175,23 @@ void the_live_colour() {
     expect(std::fabs(pulsed.emission.x - 50.0f) < 0.5f, "a light that follows the colour is dimmed with it");
 }
 
+// One surface, one roughness and metal, whichever word a pass reads.
+void the_look_of_a_record() {
+    pbr::SurfaceNumbers s;
+    s.roughness = 0.32f;
+    s.metalness = 0.0f;
+    const pbr::SurfaceRecord ring = pbr::pack_surface(s);
+    const std::uint32_t mirror = kRtmtMetal | 0x15u << 8u | 38u << 16u | 255u << 24u;
+    const std::uint32_t look = rt_look_of_record(mirror, ring);
+    expect((look & 0xFFFFu) == (mirror & 0xFFFFu), "its class and flags stay the look's");
+    expect((look >> 16u & 255u) == (ring.words[3] & 255u) && look >> 24u == (ring.words[3] >> 8u & 255u), "its roughness and metal are the record's");
+    expect((look >> 16u & 255u) == 82u && look >> 24u == 0u, "0.32, no metal");
+    for (const std::uint32_t clear : {kRtmtGlass, kRtmtTranslucent, kRtmtWater, kRtmtWaterFoam}) {
+        const std::uint32_t pane = clear | 8u << 16u | 178u << 24u;
+        expect(rt_look_of_record(pane, ring) == pane, "a clear class keeps its silvering and its kind of water");
+    }
+}
+
 void the_list() {
     pbr::SurfaceNumbers s;
     const pbr::SurfaceRecord one = pbr::pack_surface(s);
@@ -150,7 +215,9 @@ int main(int count, char** arguments) {
         return 2;
     }
     the_pak(section_of(arguments[1]));
+    the_stage_light();
     the_live_colour();
+    the_look_of_a_record();
     the_list();
     if (g_failed == 0) {
         std::cout << "PASS\n";

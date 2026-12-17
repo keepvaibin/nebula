@@ -107,6 +107,22 @@ def ssim(test, ref):
     return float(m.mean())
 
 
+def halved(linear):
+    """Every two by two pixels as one: a picture at half the size, its light kept."""
+    h, w = linear.shape[0] // 2, linear.shape[1] // 2
+    return linear[:h * 2, :w * 2].reshape(h, 2, w, 2, -1).mean((1, 3))
+
+
+def detail_kept(test, ref):
+    """How much of the reference's detail the picture shows: what is left of each display form's luminance once a Gaussian of
+    sigma 1.5 is taken off, the test's fitted on the reference's. 1: all of it; 0: none, or other detail than the reference's.
+    Noise of the picture's own adds nothing, and a blur cannot hide in it as it does in SSIM over smooth surfaces."""
+    k = np.exp(-0.5 * (np.arange(11) - 5) ** 2 / 1.5 ** 2)
+    k /= k.sum()
+    a, b = (x - _blur(x, k) for x in (luminance(linear_to_srgb(test)), luminance(linear_to_srgb(ref))))
+    return float((a * b).sum() / max(float((b * b).sum()), 1e-9))
+
+
 def mean_luminance_error_pct(test, ref):
     """|mean L(test) - mean L(ref)| as a share of mean L(ref), in percent."""
     a, b = float(luminance(test).mean()), float(luminance(ref).mean())
@@ -146,19 +162,18 @@ def worst_tile_error_pct(test, ref, tiles=8, floor=0.02):
     return worst
 
 
-def _median5(lum):
-    padded = np.pad(lum, 2, mode="edge")
-    h, w = lum.shape
-    stack = np.stack([padded[y:y + h, x:x + w] for y in range(5) for x in range(5)])
-    return np.median(stack, axis=0)
-
-
 def firefly_mask(linear, ratio=4.0, least=0.5):
     """Pixels brighter than `ratio` times their 5 x 5 neighbourhood's median and by at least `least` (linear): lone
     bright pixels a denoiser left."""
     lum = luminance(linear)
-    med = _median5(lum)
-    return (lum > ratio * med) & (lum - med > least)
+    out = np.zeros(lum.shape, dtype=bool)
+    ys, xs = np.nonzero(lum > least)            # no dimmer pixel can be `least` over a median
+    if len(ys):
+        padded = np.pad(lum, 2, mode="edge")
+        around = np.stack([padded[ys + y, xs + x] for y in range(5) for x in range(5)])
+        med = np.median(around, axis=0)
+        out[ys, xs] = (lum[ys, xs] > ratio * med) & (lum[ys, xs] - med > least)
+    return out
 
 
 def fireflies_per_million(test, ref):
@@ -290,3 +305,58 @@ def swing(stats, cut, settle=SETTLE_FRAMES, luminance_pct=SWING_LUMINANCE_PCT, c
         "luminance_pct_max": float(lum_dev[after].max()),
         "chroma_points_max": float(chroma_dev[after].max()),
     }
+
+
+# What a traced picture is held to against its reference (rt_verify.py's stops, shimmer_judge.py's places): energy and hue, what
+# a viewer sees, lone bright pixels, and light gained in one place and lost in another.
+LIMITS = (
+    ("luminance_pct", 5.0, "most"),
+    ("chroma_pct", 4.0, "most"),
+    ("ssim", 0.85, "least"),
+    ("psnr_db", 28.0, "least"),
+    ("fireflies_ppm", 20.0, "most"),
+    ("tile_pct", 15.0, "most"),
+    ("energy_low", 0.95, "least"),
+    ("energy_high", 1.05, "most"),
+    ("detail", 0.82, "least"),
+)
+# Detail is judged at half the size: at the whole size a picture drawn smaller and reconstructed keeps .67 of it, at half .92,
+# drawn whole .94, and either one blurred by one pixel .70 (the Observatory's rings, 4,096 paths a pixel). The limit is the
+# middle. A moving picture is half a step off its reference's place at most: .79, blurred .62.
+DETAIL_MOVING = 0.70
+
+
+def figures(test, ref):
+    ratio = energy_ratio(test, ref)
+    return {
+        "luminance_pct": mean_luminance_error_pct(test, ref),
+        "chroma_pct": chroma_error_pct(test, ref),
+        "ssim": ssim(test, ref),
+        "psnr_db": psnr(test, ref),
+        "fireflies_ppm": fireflies_per_million(test, ref),
+        "tile_pct": worst_tile_error_pct(test, ref),
+        "energy_low": ratio,
+        "energy_high": ratio,
+        "detail": detail_kept(halved(test), halved(ref)),
+    }
+
+
+def light_figures(test, ref):
+    """The figures of light and hue alone: cheap enough for every frame of a run."""
+    ratio = energy_ratio(test, ref)
+    return {"luminance_pct": mean_luminance_error_pct(test, ref), "chroma_pct": chroma_error_pct(test, ref),
+            "tile_pct": worst_tile_error_pct(test, ref), "energy_low": ratio, "energy_high": ratio}
+
+
+def over_limits(found, moving=False):
+    """What of `found` is outside its limit, in words."""
+    out = []
+    for name, bound, kind in LIMITS:
+        if name not in found:
+            continue
+        if name == "detail" and moving:
+            bound = DETAIL_MOVING
+        value = found[name]
+        if not (value <= bound if kind == "most" else value >= bound):
+            out.append("%s %.4g %s %.4g" % (name, value, "over" if kind == "most" else "under", bound))
+    return out
