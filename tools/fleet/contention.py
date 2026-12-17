@@ -5,7 +5,8 @@
     contention.py --fleet FLEET.PY --out RESULTS.jsonl [--lanes gpu linux ..] [--rounds 7]
 
 Each lane gets three jobs at once in every round (two of them short, one that asks for two machines in the other order each time). Each job
-makes a file that must not be there yet, stands for --hold seconds, and takes it away: a second owner is seen by the file. Among them, on each lane: an owner
+locks one byte of its lane's file, which Windows gives back when a process ends however it ends, and stands for --hold seconds: a second owner finds the byte
+locked and ends with 99. Among them, on each lane: an owner
 whose fleet.py is killed (on a lane of another machine its lock must stand until a person has looked there, so this program then
 frees it by `recover --checked`), a job that says nothing and is ended as stalled, a job that fails, a waiter that is killed. Each must end as it should,
 and the next job must get the machine. Nothing here starts a game, a build or a connection: the machines of the other lanes are not touched.
@@ -19,14 +20,15 @@ import threading
 import time
 
 REMOTE = ("linux", "macos", "ipad", "icarus")
-JOB = """import os,sys,time
+JOB = """import msvcrt,sys,time
 p,hold,how=sys.argv[1],float(sys.argv[2]),sys.argv[3]
-paths=p.split('|')
-for q in paths:
-    os.close(os.open(q,os.O_CREAT|os.O_EXCL))
+files=[open(q,'a+b') for q in p.split('|')]
+for f in files:
+    f.seek(0)
+    try: msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+    except OSError: sys.exit(99)
 print('in',flush=True)
 time.sleep(hold if how!='silent' else 120)
-for q in paths: os.remove(q)
 sys.exit(3 if how=='fails' else 0)
 """
 
@@ -57,14 +59,11 @@ def main():
         killed = None
         while run.poll() is None:
             if stop and killed is None:
-                inside = all(pathlib.Path(w).exists() for w in where.split("|")) and "in" in (marks / (name + ".log")).read_text(errors="replace").splitlines()
+                inside = "in" in (marks / (name + ".log")).read_text(errors="replace").splitlines()
                 if inside if stop == "held" else time.time() - began > 0.6:
                     run.kill()          # a process this program started
                     killed = time.time()
                     run.wait()
-                    if inside:
-                        for w in where.split("|"):
-                            pathlib.Path(w).unlink(missing_ok=True)
             time.sleep(0.01)
         found = sorted(attempts.glob("*%s*/attempt.json" % task))
         record = json.loads(found[-1].read_text(encoding="utf-8")) if found else {}
@@ -122,8 +121,6 @@ def main():
         after = min((r["granted"] for r in mine if crash and r["granted"] > crash["killed"]), default=None)
         if crash and after:
             print("%-7s the next owner %.2f s after the owner was killed" % (lane, after - crash["killed"]))
-    left = [str(m) for m in marks.glob("in-*")]
-    bad += ["left behind: " + m for m in left]
     print("contention: %d requests, %s" % (len(rows), "every one ended as it should, never two owners" if not bad else "WRONG:\n  " + "\n  ".join(bad)))
     return 1 if bad else 0
 
