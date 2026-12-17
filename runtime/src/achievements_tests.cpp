@@ -58,6 +58,8 @@ long long file_generation(const std::filesystem::path& file) {
 void planted_faults(const std::filesystem::path& path) {
     namespace ach = galaxy::achievements;
     const std::filesystem::path state = path.parent_path() / std::string(ach::kStateFileName);
+    // What the cases before this one asked to be written is on the disk first: the files below are planted by hand.
+    ach::flush();
     std::filesystem::remove(path);
     std::filesystem::remove(backup_of(path));
     std::filesystem::remove(state);

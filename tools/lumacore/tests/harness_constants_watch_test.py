@@ -33,7 +33,7 @@ def judge(work, name, log_lines, stopped=False):
     test = luma_test.read_test(folder)
     run = folder / "run"
     run.mkdir()
-    (run / "run.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+    (run / "run.log").write_text("\n".join(['[gpu] adapter="Test Card" api=d3d11', *log_lines]) + "\n", encoding="utf-8")
     fact = ({"frame": 10, "key": "harness.stop", "value": {"verdict": "pass", "reason": "the driver's own end"}}
             if stopped else {"frame": 10, "key": "harness.end", "value": {"frame": 10}})
     (run / "facts.jsonl").write_text(json.dumps(fact) + "\n", encoding="utf-8")

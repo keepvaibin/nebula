@@ -41,6 +41,7 @@ from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import gate  # noqa: E402
 import icarus  # noqa: E402
 import icarus_writer  # noqa: E402
 import landing  # noqa: E402
@@ -375,7 +376,7 @@ class FakePrograms:
 def good(command):
     text = " ".join(command)
     if "ctest.ps1" in text:
-        return 0, "100% tests passed, 0 tests failed out of 3\n"
+        return 0, gate.ctest_said(gate.tests_of("unit/%s" % ("game" if pathlib.Path(command[command.index("-Dir") + 1]).name == "game" else "windows")))
     if "cargo" in command[0]:
         return 0, "test result: ok. 4 passed; 0 failed; 0 ignored\n"
     return 0, "bins ok abc\n"

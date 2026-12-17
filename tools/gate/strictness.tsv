@@ -25,10 +25,18 @@ tools/gate/main_push_guard.py	any	*	it is the rule that main moves only through 
 tools/gate/strictness.py	any	*	it is this check
 tools/gate/strictness.tsv	removed	*	a removed or changed line takes a place out of this check
 tools/gate/long_results.py	any	block:NEVER_TRACED	a name added here keeps a failed check from being traced to a landing
-tools/gate/kinds.py	any	block:FLAKES_TO_SET_ASIDE,FLAKE_DAYS	these decide when a flaky test is set aside and stops counting
+tools/gate/kinds.py	any	*	it turns what the tests said into pass, fail or not judged
 tools/audit_repo.ps1	any	block:$AllowedBinaries,$ForbiddenExtensions,$ForbiddenBuildExtensions,$SecretPatterns	these decide which files the repository audit refuses
 tools/**/tests/**	removed	*	a changed or deleted line of an existing self-test can make it pass what it refused
 tools/lumacore/harness_*_test.py	removed	*	a changed or deleted line of an existing self-test can make it pass what it refused
 tools/lumacore/*_fixture_test.py	removed	*	a changed or deleted line of an existing self-test can make it pass what it refused
 tests/replays/rate-stops.txt	removed	*	a removed line takes a stop out of the rate check (replays/rates)
 tools/gate/icarus*	any	*	the Icarus lane says which check a landing may leave out as proved on the second PC
+tools/gate/pictures.py	any	*	it decides when a picture is the same, new or changed, and which is approved
+tools/gate/unit-tests.tsv	removed	*	a removed name lets a unit test disappear from the build unseen
+cmake/unit_tests.cmake	removed	*	a removed or changed line can take a unit test out, or what it has to say
+tools/lumacore/luma_test.py	any	block:evaluate,request_checks,RETRIED,RAN_RENDERER,RAN_SOFTWARE,RAN_PRESET,RAN_SHOWN,PICTURE_LATE,SHOWN_LEAST,SHOWN_FROM,HANG_SECONDS	it decides whether a run of the game passed
+tools/gate/gate.py	any	block:LEAST,NOT_PASSED,counted,tests_of,picture_result,mod_rows_fault	the least a check must have played, and which states are no pass
+tools/release_guard.py	any	*	it decides whether a commit may be released
+tools/fleet/verdict.py	any	*	it is the strict judge of a run's evidence
+tools/fleet/tests/independent/known-missed.tsv	added	*	a new line lets a false success of a tool stand

@@ -234,7 +234,7 @@ galaxy_test(galaxy_safe_area_tests SOURCES ${rt}/ui/safe_area_tests.cpp)
 galaxy_test(galaxy_pad_battery_tests SOURCES ${rt}/pad_battery_tests.cpp)
 # The accessibility settings' colour filter and spin button (both header-only), and the filter's numbers in the shader.
 galaxy_test(galaxy_colour_assist_tests SOURCES ${rt}/render/colour_assist_tests.cpp
-    ARGS ${CMAKE_SOURCE_DIR}/runtime/src/render/post_process.hlsl)
+    ARGS ${galaxy_root}/runtime/src/render/post_process.hlsl)
 galaxy_test(galaxy_spin_hold_tests SOURCES ${rt}/input/spin_hold_tests.cpp)
 galaxy_test(galaxy_settings_general_page_tests SOURCES ${rt}/ui/settings_general_page_tests.cpp
     ${rt}/ui/settings_general_page.cpp ${rt}/ui/settings_model.cpp)

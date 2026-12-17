@@ -1499,8 +1499,10 @@ def read_ppm(path):
                 at += 1
             continue
         start = at
-        while not data[at:at + 1].isspace():
+        while at < len(data) and not data[at:at + 1].isspace():
             at += 1
+        if at >= len(data):
+            raise ValueError("the picture's header is cut short")
         fields.append(data[start:at])
     at += 1
     if fields[0] != b"P6" or int(fields[3]) != 255:
@@ -2387,7 +2389,7 @@ def run_one(test, renderer, args, run_folder, previous):
     still = 0.0 if pause is None else pause.total - waited
     seconds = time.time() - began - still
     return {"code": code, "seconds": seconds, "frozen": frozen, "mods": mod_ids, "exe": exe.name, "starts": starts, "limit": limit,
-            "warm": started_warm(warm, previous),
+            "warm": started_warm(warm, previous), "software": bool(getattr(args, "software_device", 0)), "screen": screen_size(),
             **({"yielded_seconds": pause.total} if pause is not None and pause.total else {}),
             "unwatched": unwatched, **steps}
 
@@ -3245,6 +3247,122 @@ def box_in_picture(box, window, width, height):
     return [x, y, max(1, round(right) - x), max(1, round(bottom) - y)]
 
 
+# What the run was, by its own log: the renderer the game started (the last one, where a first choice did not start), whether a program
+# drew the pictures in a graphics card's place, the tracer's preset, and the pictures the renderer showed beside the game's steps.
+RAN_RENDERER = re.compile(r"^\[gpu\] (?:adapter=.* api=|(?=d3d12 debug-layer))(d3d12|d3d11|vulkan|metal)\b")
+RAN_SOFTWARE = re.compile(r'^\[gpu\] adapter="(?:[^"]*(?:Microsoft Basic Render|llvmpipe|lavapipe|SwiftShader)[^"]*"|.*" .*\bsoftware=1\b)', re.I)
+RAN_PRESET = re.compile(r"^\[rt\] parts: preset (\S+)")
+RAN_SHOWN = re.compile(r"\bhost: frame (\d+),.* renderer frames (\d+)$")
+PRESETS = ("low", "medium", "high", "ultra")      # render_config.h RtPreset; High where a test names none
+# A picture is taken within a second of the game from the step that asked it (0 to 37 frames in the 4,000 kept ones of December 2026).
+PICTURE_LATE = 60
+# The host shows two pictures a game step on every renderer and device; under one, whole steps were never drawn.
+SHOWN_LEAST = 1
+SHOWN_FROM = 60      # steps: a shorter run is mostly its start
+
+
+def screen_size():
+    """(width, height) of this PC's main display, None where the runner cannot ask. A window cannot be larger than its desktop: Windows cuts a
+    3840x2160 test window on a 3840x2160 display to what the title bar leaves."""
+    if platform.system() != "Windows":
+        return None
+    import ctypes
+    user = ctypes.WinDLL("user32")
+    user.SetProcessDPIAware()   # else the sizes are those of a screen without scaling
+    return user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+
+
+def windows_asked(test, screen):
+    """{picture: [w, h]}: the window each picture step is taken in (the test's, or the last window step's before it); the whole display where
+    the test's settings ask for a full-screen mode, and None where the run is a visible one (it takes the display) or opens the mode's row."""
+    now, out = list(test["window"]), {}
+    mode = next((a.partition("=")[2] for a in test.get("settings", []) if a.startswith("GALAXY_DISPLAY_MODE=")), "windowed")
+    if mode not in ("windowed", "0"):
+        now = screen and list(screen)
+    rows = [bytes.fromhex(s["line"].split()[1]).decode("utf-8", "replace") for s in test["steps"] if s["line"].startswith("settings_row ")]
+    if test.get("visible") or any("DISPLAY" in r.upper() or "WINDOW" in r.upper() for r in rows):
+        now = None
+    for s in test["steps"]:
+        if s["action"] == "window" and now is not None:
+            now = [int(n) for n in s["line"].split()[1:3]]
+        elif "picture" in s:
+            out[s["picture"]] = now
+    return out
+
+
+def preset_asked(test):
+    """The preset the tracer has to start with, None where the test's settings or its steps before do not fix one."""
+    given = dict(a.partition("=")[::2] for a in test.get("settings", []))
+    if any(k.startswith("GALAXY_RAY_TRACING_") and k not in ("GALAXY_RAY_TRACING_QUALITY", "GALAXY_RAY_TRACING_DENOISER", "GALAXY_RAY_TRACING_RECONSTRUCTION",
+                                                             "GALAXY_RAY_TRACING_LANDING_SHADOW") for k in given):
+        return None
+    if any(s["action"] in ("settings", "row", "key", "text") for s in test["steps"]) or "rt-toggle" in str(test.get("diagnostics")):
+        return None
+    value = given.get("GALAXY_RT_PRESET", given.get("GALAXY_RAY_TRACING_QUALITY", "high"))
+    return PRESETS[int(value)] if value in ("0", "1", "2", "3") else value
+
+
+def one_colour(path):
+    """Whether a picture is one colour from edge to edge. Such a file is a thousandth of its pixels' size, so only a tiny one is read, and not
+    one by one: every picture here is write_png's, whose rows are the pixels as they are behind a zero."""
+    data = path.read_bytes()
+    w, h = struct.unpack(">II", data[16:24])
+    if len(data) > w * h * 3 // 100 + 200:
+        return False
+    at, packed = 8, b""
+    while at + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[at:at + 8])
+        packed += data[at + 8:at + 8 + length] if kind == b"IDAT" else b""
+        at += 12 + length
+    raw = zlib.decompress(packed)
+    if len(raw) != h * (w * 3 + 1) or any(raw[::w * 3 + 1]):
+        rgb = read_png(path)[2]
+        return rgb == rgb[:3] * (w * h)
+    return raw == (b"\0" + raw[1:4] * w) * h
+
+
+def request_checks(test, renderer, run_folder, ran, log_lines, by_key, add):
+    """That the run was the one asked for (D-38): its renderer, a graphics card, the tracer's preset, and pictures that are whole, of the
+    asked size, taken when asked and drawn at the game's pace. A fact the log does not state is a fail: nothing was shown to hold."""
+    named = [m.group(1) for m in map(RAN_RENDERER.match, log_lines) if m]
+    add("the game ran on %s" % renderer, bool(named) and named[-1] == renderer, named[-1] if named else "the log names no renderer")
+    software = [line for line in log_lines if RAN_SOFTWARE.match(line)]
+    if ran.get("software"):
+        add("a software device drew it, as asked", bool(software), software[:1])
+    else:
+        add("a graphics card drew it", not software, software[:1])
+    presets = [m.group(1) for m in map(RAN_PRESET.match, log_lines) if m]
+    wanted = preset_asked(test)
+    if presets and wanted is not None:
+        add("the tracer's preset is %s" % wanted, presets[0] == wanted, presets[0])
+    shown = [(int(m.group(1)), int(m.group(2))) for m in map(RAN_SHOWN.search, log_lines) if m]
+    if shown and shown[-1][0] >= SHOWN_FROM:
+        add("a picture was shown for every game step", shown[-1][1] >= SHOWN_LEAST * shown[-1][0], "%d pictures over %d steps" % shown[-1][::-1])
+    late = {key[8:]: facts[-1]["frame"] - facts[-1]["value"]["asked_at"] for key, facts in by_key.items()
+            if str(key).startswith("picture.") and isinstance(facts[-1].get("value"), dict) and isinstance(facts[-1]["value"].get("asked_at"), int)}
+    add("every picture was taken within %d frames of its step" % PICTURE_LATE, all(0 <= n <= PICTURE_LATE for n in late.values()),
+        {k: n for k, n in late.items() if not 0 <= n <= PICTURE_LATE})
+    blank, sizes, screen = [], [], ran.get("screen")
+    asked = windows_asked(test, screen)
+    for path in sorted((run_folder / "pictures").glob("*.png")):
+        if path.stem not in asked or path.stem in (ran.get("missing_outputs") or ()):
+            continue
+        try:
+            with path.open("rb") as file:
+                got = struct.unpack(">II", file.read(24)[16:24])
+            if one_colour(path):
+                blank.append(path.stem)
+        except Exception as error:  # noqa: BLE001 - whatever is wrong with the file, it is no picture
+            blank.append("%s cannot be read: %s" % (path.stem, error))
+            continue
+        want = asked[path.stem]
+        # Of a device's pictures the size is its screen's; a window as large as this PC's desktop is cut to it.
+        if HOST_SYSTEM == "windows" and want is not None and not all(g == w or (screen and g <= w and min(g, w) >= s - 100) for g, w, s in zip(got, want, screen or (0, 0))):
+            sizes.append("%s is %dx%d, %dx%d asked" % (path.stem, *got, *want))
+    add("no picture is one colour", not blank, blank)
+    add("every picture has its window's size", not sizes, sizes)
+
+
 def evaluate(test, renderer, run_folder, ran):
     """The verdict and every check, from the run's files."""
     limit = ran.get("limit", test["limit"])     # less than the test's own where the gate knows its usual time (Place.limit)
@@ -3408,6 +3526,7 @@ def evaluate(test, renderer, run_folder, ran):
         unwritten = sorted(s["picture"] for s in test["steps"] if "picture" in s and (
             s["picture"] in cut or not any((run_folder / place / (s["picture"] + ".png")).exists() for place in ("pictures", NEAR_FOLDER))))
         add(WRITTEN_CHECK, not unwritten, unwritten)
+        request_checks(test, renderer, run_folder, ran, log_lines, by_key, add)
     for bad in by_key.get("harness.bad_fact", []):
         add("every fact is well formed (JSON, a key a mod may log)", False, bad["value"])
     if not test["bare"]:

@@ -7,7 +7,7 @@ Each test was seen to fail with the thing it guards broken (named in a phrase af
   a_changed_line_of_an_existing_test_needs_its_line  an expected value changed in an existing self-test with no line; an addition was refused
   additions_to_tests_are_free                        a new test function, a new test file
   a_deleted_test_file_is_a_change                    a self-test file deleted
-  a_block_is_judged_by_its_own_lines                 a constant of kinds.py changed (refused); a line elsewhere in the file (free); one
+  a_block_is_judged_by_its_own_lines                 a constant of gate.py or a line of a function changed (refused); a line elsewhere in the file (free); one
                                                      element added to a multi-line tuple (refused)
   the_log_only_grows                                 a removed or changed line of the log; a line with six cells
   white_space_is_not_a_change                        a reformatted line; a blank line added
@@ -38,7 +38,7 @@ import strictness  # noqa: E402
 
 GIT = strictness.GIT if pathlib.Path(strictness.GIT).exists() else "git"
 LOG_HEAD = "\t".join(strictness.LOG_COLUMNS) + "\n"
-KINDS = ("FLAKE_DAYS = 7\nFLAKES_TO_SET_ASIDE = 3\nSLOW = 80\n\ndef f():\n    return 1\n")
+GATE = ("SLOW = 80\nLEAST = {\"mods\": 600}\n\n\ndef f():\n    return 1\n\n\ndef counted(code,\n            names):\n    if code:\n        return 1\n\n    return 2\n\n\nOTHER = 3\n")
 LONG_RESULTS = ('RENDERERS = ("a",)\nNEVER_TRACED = ("build/windows-asan", "unit/game-asan",\n                "soak", "measure/*")\n'
                 'TRACEABLE = ("engine/*",)\n')
 
@@ -60,7 +60,7 @@ class Repo:
         self.git("init", "-q", "-b", "main")
         self.write({"tools/gate/known-failures.tsv": "check\ttest\tledger row\tfirst seen\twhat\n",
                     "tools/gate/tests/foo_test.py": "def test():\n    assert value == 60\n",
-                    "tools/gate/kinds.py": KINDS, "tools/gate/long_results.py": LONG_RESULTS,
+                    "tools/gate/gate.py": GATE, "tools/gate/long_results.py": LONG_RESULTS,
                     "docs/plan/strictness-log.tsv": LOG_HEAD + log_line("tools/verify/console_census.py"),
                     "tools/gate/strictness.tsv": (TREE / "tools" / "gate" / "strictness.tsv").read_text(encoding="utf-8"),
                     "tools/gate/strictness.py": "# the check\n", "runtime/src/a.cpp": "a\n", "CMakeLists.txt": "# build\n",
@@ -153,9 +153,10 @@ class StrictnessTest(unittest.TestCase):
 
     def test_a_block_is_judged_by_its_own_lines(self):
         r = self.r
-        r.commit({"tools/gate/kinds.py": KINDS.replace("FLAKES_TO_SET_ASIDE = 3", "FLAKES_TO_SET_ASIDE = 5")})
-        self.assertTrue(r.problems(), "the constant that sets a test aside")
-        r.commit({"tools/gate/kinds.py": KINDS.replace("SLOW = 80", "SLOW = 70").replace("return 1", "return 2")}, branch="b2")
+        for n, (old, new) in enumerate((('"mods": 600', '"mods": 6'), ("            names):", "            names, more=None):"), ("return 2", "return 1"))):
+            r.commit({"tools/gate/gate.py": GATE.replace(old, new)}, branch="a%d" % n)
+            self.assertTrue(r.problems(), "a number of a block, or the first or last line of a function: %s" % new)
+        r.commit({"tools/gate/gate.py": GATE.replace("SLOW = 80", "SLOW = 70").replace("def f():\n    return 1", "def f():\n    return 2").replace("OTHER = 3", "OTHER = 4")}, branch="b2")
         self.assertEqual(r.problems(), [], "a line outside the blocks is free")
         r.commit({"tools/gate/long_results.py": LONG_RESULTS.replace('"soak", "measure/*")', '"soak", "measure/*", "tablet/*")')}, branch="b3")
         lines = r.problems()

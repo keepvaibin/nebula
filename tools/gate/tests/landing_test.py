@@ -807,7 +807,8 @@ class Cases(unittest.TestCase):
         out = ["repo/code pass 1.0 s ok\n", "KIND flake tour/d3d12 001-a :: once\n", "gate.py: ledger row to open: x\n",
                "result: D:/runs/20261121-1-land/result.json\n", "MOVED " + "a" * 40 + "\n", "VERDICT pass\n"]
         r = gate.parse_run_output(out, 0)
-        self.assertEqual((r.verdict, r.moved, r.run_folder, r.failures), ("pass", "a" * 40, str(pathlib.Path("D:/runs/20261121-1-land")), []))
+        self.assertEqual((r.verdict, r.moved, r.run_folder, r.failures), ("pass", "a" * 40, str(pathlib.Path("D:/runs/20261121-1-land")),
+                                                                            [("tour/d3d12", "flake", "once")]))
         self.assertEqual(r.lines, ["KIND flake tour/d3d12 001-a :: once"])
         r = gate.parse_run_output(["KIND fail tour/d3d12 001-a :: boom: first\n", "VERDICT fail\n"], 1)
         self.assertEqual((r.verdict, r.failures), ("fail", [("tour/d3d12", "fail", "boom: first")]))

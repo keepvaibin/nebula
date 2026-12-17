@@ -2,7 +2,7 @@
 
 Every check and every test ends as one kind:
   pass   it passed;
-  fail   the game or the change is wrong (the only kind that fails a run);
+  fail   the game or the change is wrong: the run fails;
   tool   the test tool broke: the runner or a script raised, a result file is missing or cannot be read, or a check ran
          a different number of cases than it declares, or none; a picture or report the game writes at its exit that never
          came, the tablet's exit record that never came;
@@ -14,8 +14,10 @@ Every check and every test ends as one kind:
          play can clear (luma_test.py RETRIED: a picture that did not come back, the tablet's exit record, a run it could not set up
          or raised on), after which the runner played the test once more at once and it passed, and every judge of its lane left
          it a pass (its result.json "retried", played_again: the tablet's tests cannot be run again after its part, its test app
-         removed); a line in the same file;
-  main   failed again alone, and fails on main's build in the same way: main is at fault, not the change;
+         removed); a line in the same file. After a first play that failed it fails a run: the second play says the fault is not there
+         every time, not that it is gone. After one that judged nothing (the tool's fault, too slow beside others) it does not count;
+  main   failed again alone, and fails on main's build in the same way. That tells where to look, and excuses nothing: the run is not
+         judged (the change cannot be told from a base that is broken), and a run whose own commit is main's is a plain fail;
   new    a picture with no approved copy, or one that the change declares (PICTURES-CHANGE.txt): it never fails a run, the
          gate approves it when the change lands (tools/gate/pictures.py);
   stress failed in the stress lane (twelve copies of the game at once, T12), then passed run alone: it never fails a run, is
@@ -31,8 +33,9 @@ Where each is decided:
   tool for a result file the gate could not read, or a case count that is not the declared one   read_cases, here;
   a check's kind   state_of, here: the worst of its tests, in the order ORDER;
   flake and main   Settler.settle, here;
-  the run's verdict   verdict_of, here: pass, fail (at least one counting fail), or not-judged (no fail, but a counting
-  tool or env).
+  the run's verdict   verdict_of, here: pass, fail (a fail, worse or flake), or not-judged (none of them, but a tool, an env or a main).
+  The final check's is final_verdict: what a landing may leave open (a known failure, a report-only check, a stress failure, an owed or
+  planned check, a picture nobody approved) it may not.
 
 A check that runs tests hands the gate a Cases: each test's (kind, message), how many cases it declares, and a source
 that can run some of its tests again (alone, or on main's build). Nothing here starts a game: a source does.
@@ -49,6 +52,9 @@ ORDER = ("fail", "worse", "tool", "env", "flake", "main", "stress", "known", "ne
 RANK = {k: i for i, k in enumerate(ORDER)}
 # What result.json's "kind" may say.
 RESULT_KINDS = ("pass", "fail", "tool", "env")
+# The kinds that fail a run, and those that leave it not judged, when their result counts.
+FAILS = ("fail", "worse", "flake")
+NOT_JUDGED = ("tool", "env", "main")
 FLAKE_DAYS = 7
 FLAKES_TO_SET_ASIDE = 3
 # A test that reached its time limit while the game ran at under 80% of full speed is env, verdict too-slow (luma_test.py
@@ -255,6 +261,7 @@ class Cases:
                  stress_fails=False, again=None, left=""):
         self.results = dict(results)
         self.again = dict(again or {})      # played_again: {test: its first play's fault}
+        self.again_failed = False           # whether those first plays were failures of the tests, not faults of the tool's
         self.declared = declared
         self.problem = problem
         self.renderer = renderer
@@ -274,15 +281,18 @@ def cases_of_verdicts(verdicts, kind_of_verdict, renderer=""):
 # --- A check's kind -----------------------------------------------------------------------------------------------------
 
 
-# The note of a test that was played once more at once and then passed: after a fault of the tool's (read_result's flake), or a mod
-# test's first failure (mod_tests.py --play-again).
+# The notes of a flake whose first play judged nothing: a fault of the tool's, after which the runner played the test once more at once
+# (played_again), and a test too slow beside others. Neither play says that the game failed, so a landing may go on; the run is no plain
+# pass, and the final check refuses it. A first play that FAILED (FAILED_ONCE: a mod test's, mod_tests.py --play-again) fails the run.
 PLAYED_AGAIN = "failed, then passed when played once more at once"
+SLOW_ONCE = "too slow with others, passed alone"
+FAILED_ONCE = "failed once, passed when played again at once"
 
 
 def judge_cases(cases, known=None, aside=(), passed=True):
     """The records of a check's tests and its state: (records, state). A test in `known` {test: row} that is not a pass
     does not count (state known); one that passes fails the check (its line must go). A test whose (test, renderer) is in
-    `aside` and failed does not count. A check-level problem is tool. `passed` False with no test to blame is a fail."""
+    `aside` and failed is a fail that is not run again: it has been seen to come and go. A check-level problem is tool. `passed` False with no test to blame is a fail."""
     known = known or {}
     records = []
     for test, (kind, message) in cases.results.items():
@@ -290,13 +300,14 @@ def judge_cases(cases, known=None, aside=(), passed=True):
             if test in known:
                 records.append(record(test, "fail", "passes but is listed in known-failures.tsv, remove the line", final=True))
             elif test in cases.again:
-                # The runner played it once more after a fault of the tool's, and every judge left that play a pass: flake.
-                records.append(record(test, "flake", cases.again[test], counts=False, note=PLAYED_AGAIN))
+                # It was played once more at once, and every judge left that play a pass: flake.
+                records.append(record(test, "flake", cases.again[test], counts=cases.again_failed,
+                                      note=FAILED_ONCE if cases.again_failed else PLAYED_AGAIN))
             continue
         if test in known:
             records.append(record(test, kind, message, counts=False, note="known (%s)" % known[test]["ledger row"]))
         elif kind == "fail" and (test, cases.renderer) in aside:
-            records.append(record(test, kind, message, counts=False, note="set aside"))
+            records.append(record(test, kind, message, note="set aside", final=True))
         else:
             records.append(record(test, kind, message, final=test in cases.final))
     if cases.problem:
@@ -340,24 +351,46 @@ def describe(cases, records):
 
 
 def state_of(records):
-    """A check's state from its records: the worst kind of those that count; known when only listed or set aside tests
-    did not pass; else flake or main when a test was settled so, else pass."""
+    """A check's state from its records: the worst kind of those that count; stress when a test was settled so; known when all that
+    did not pass does not count; else pass."""
     kinds = [r["kind"] for r in records if r["counts"]]
-    kinds += [r["kind"] for r in records if not r["counts"] and r["kind"] in ("flake", "main", "stress")]
-    kinds += ["known" for r in records if not r["counts"] and r["kind"] not in ("flake", "main", "stress")]
+    kinds += ["stress" if r["kind"] == "stress" else "known" for r in records if not r["counts"]]
     return worst(kinds)
 
 
 def verdict_of(records_by_check):
-    """pass, fail or not-judged from every record a run has: fail when one that counts is a fail; not-judged when none is
-    but one that counts is tool or env; else pass. Records that do not count (known, set aside, flake, main, the owed
-    tablet) never change it."""
+    """pass, fail or not-judged from every record a run has: fail when one that counts is of FAILS; not-judged when none is
+    but one that counts is of NOT_JUDGED; else pass. Records that do not count (known, report only, stress, the owed tablet)
+    never change it here; final_verdict lets none of them through."""
     counting = [r["kind"] for records in records_by_check for r in records if r["counts"]]
-    if "fail" in counting or "worse" in counting:
+    if any(k in FAILS for k in counting):
         return "fail"
-    if "tool" in counting or "env" in counting:
+    if any(k in NOT_JUDGED for k in counting):
         return "not-judged"
     return "pass"
+
+
+def left_open(rows):
+    """What the rows of a run that passed still leave open, [(check, why)]: a failure that does not count (known, report only, stress), a
+    check that was owed or is planned, a picture nobody has approved. A landing may move main with them; they are no plain pass."""
+    out = []
+    for row in rows:
+        faults = [r for r in row.get("records", ()) if not r["counts"] and r["kind"] != "new" and r["note"] != "owed"]
+        out += [(row["check"], "%s %s: %s" % (r["kind"], r["test"], r["note"] or r["message"])) for r in faults]
+        if not faults and row["state"] != "pass":
+            out.append((row["check"], row["state"]))
+    return out
+
+
+def final_verdict(rows):
+    """The verdict of the final check, which is evidence for a release: verdict_of, and then nothing may be left open. A failure that
+    does not count elsewhere is a fail here; a check that judged nothing (owed, planned, a new picture) leaves the run not judged."""
+    verdict = verdict_of([r["records"] for r in rows])
+    if verdict != "pass":
+        return verdict
+    if any(not r["counts"] and r["kind"] != "new" and r["note"] != "owed" for row in rows for r in row["records"]):
+        return "fail"
+    return "not-judged" if left_open(rows) else "pass"
 
 
 EXIT_OF = {"pass": 0, "fail": 1, "not-judged": 2}
@@ -464,8 +497,9 @@ def append_line(path, cells):
 
 
 class Settler:
-    """After every lane has ended: each test that is fail is run once more alone; a pass is flake; one that still fails
-    is run alone on main's build, and failing there in the same way is main. A test that was too slow (env, verdict
+    """After every lane has ended: each test that is fail is run once more alone; a pass is flake, which still fails the run; one that
+    still fails is run alone on main's build, and failing there in the same way is main (a fail when the run's own commit is main's:
+    Cases.source.is_main, where there is one). A test that was too slow (env, verdict
     too-slow) is run alone too: a pass is flake (the machine was busy); too slow again, or a fail, is a fail ("too slow even
     alone: the game ran at N% of full speed": the change made the game slow); it is not run on main's build. A source
     (Cases.source) does the runs:
@@ -527,7 +561,7 @@ class Settler:
                 if cases.stress:
                     self.stress(check, cases, r, first)
                     continue
-                r.update(kind="flake", counts=False, note="failed once, passed alone")
+                r.update(kind="flake", note="failed once, passed alone")
                 cases.source.adopt(r["test"])
                 self.flake(check, cases, r["test"], first)
             else:
@@ -563,7 +597,7 @@ class Settler:
         kind, message = second
         if kind == "pass":
             first = r["message"]
-            r.update(kind="flake", counts=False, note="too slow with others, passed alone")
+            r.update(kind="flake", counts=False, note=SLOW_ONCE)
             cases.source.adopt(r["test"])
             self.flake(check, cases, r["test"], first)
             return
@@ -591,6 +625,7 @@ class Settler:
 
     def against_main(self, check, cases, still):
         names = [r["test"] for r in still]
+        is_main = bool(getattr(cases.source, "is_main", lambda: False)())
         try:
             results, skipped = cases.source.on_main(names)
         except Exception as error:  # noqa: BLE001
@@ -604,7 +639,10 @@ class Settler:
             kind, message = results.get(test, ("tool", "the run on main's build reported nothing"))
             same = {first_line(r["message"]), first_line(r["again"][1])}
             if kind == "fail" and first_line(message) in same:
-                r.update(kind="main", counts=False, note="main is at fault: it fails the same way on main's build")
+                if is_main:
+                    r["note"] = "main's own commit: its kept build fails the same way"
+                else:
+                    r.update(kind="main", note="main is at fault: it fails the same way on main's build")
                 self.open_rows.append("main is at fault: %s on %s fails on main's build too (%s)" % (
                     test, cases.renderer, first_line(message)))
                 self.say("%s: %s: main is at fault, it fails the same way on main's build" % (check, test))

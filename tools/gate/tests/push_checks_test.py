@@ -37,7 +37,8 @@ def main():
         check(why is not None and "fifo 1 closed" in why, "it names the group that is not as it must be, with its count: %r" % why)
 
         census.write_text(CENSUS_PASS, encoding="utf-8")
-        check(gate.push_checks("c0ffee", tree=tree, guards=guards) is None, "a passing census, no ratchet: passes")
+        why = gate.push_checks("c0ffee", tree=tree, guards=guards)
+        check(why is not None and "ratchet" in why, "a passing census with no ratchet to ask: refused, nothing judged it: %r" % why)
 
         baseline = guards / "ratchet_baseline.json"
         baseline.write_text("kept", encoding="utf-8")

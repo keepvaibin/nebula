@@ -9,8 +9,8 @@ The line names the file in its second column.
 
   pattern   a path pattern as tools/gate/scope.tsv has them (`**` any folders, `*` stays in a name)
   mode      added: an added line counts; removed: a removed or changed line counts; any: both
-  where     `*` the whole file, or `block:NAME[,NAME]`: only the top-level list or number NAME (a Python or PowerShell
-            assignment, up to its closing bracket) in the old or the new text of the file
+  where     `*` the whole file, or `block:NAME[,NAME]`: only the top-level list, number or function NAME (a Python or
+            PowerShell assignment, up to its closing bracket, or a Python `def`) in the old or the new text of the file
   hides     one sentence on what a change to it could hide
 
 Pure additions to a file in mode `removed` are free, and so is a line given back with a comma added or taken off at its end. The log only grows: a removed or changed line of it is refused. A branch named
@@ -170,13 +170,23 @@ STRING = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
 
 
 def block_lines(text, names):
-    """The line numbers (1-based) of the top-level assignments of `names` in a Python or PowerShell text: from the line `NAME =` (or
-    `$NAME =`, or `NAME: type =`) to the line where its brackets close."""
+    """The line numbers (1-based) of the top-level assignments and functions of `names` in a Python or PowerShell text: from the line `NAME =`
+    (or `$NAME =`, or `NAME: type =`) to the line where its brackets close, and from `def NAME(` to the last line of its body."""
     lines = text.splitlines()
     wanted = {n.lstrip("$") for n in names}
     out, i = set(), 0
     start = re.compile(r"^\$?(\w+)\s*(?::[^=]*)?=(?!=)")
     while i < len(lines):
+        body = re.match(r"^def (\w+)\(", lines[i])
+        if body and body.group(1) in wanted:
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or lines[j][0] in " \t)"):
+                j += 1
+            while not lines[j - 1].strip():
+                j -= 1
+            out.update(range(i + 1, j + 1))
+            i = j
+            continue
         m = start.match(lines[i])
         if not (m and m.group(1) in wanted):
             i += 1

@@ -187,7 +187,7 @@ def self_test_variable(t):
 
 @probe("background.screen-not-readable", "broken", "background.windows_on_screen", "Windows does not let the watcher look at the player's desktop: nobody can say that nothing is seen there")
 def no_screen(t):
-    blind = ("def blind():\n    u, k, wt = REAL()\n    class U:\n        def __getattr__(self, name):\n            return (lambda *a: None) if name == 'OpenInputDesktop' else getattr(u, name)\n"
+    blind = ("def blind():\n    u, k, wt = REAL()\n    class U:\n        def __getattr__(self, name):\n            return (lambda *a: None) if name in ('OpenInputDesktop', 'OpenDesktopW') else getattr(u, name)\n"
              "    return U(), k, wt\nREAL = background.api\nbackground.api = blind\nbackground.BLIND = 3")
     exit_code, said = run(t, "import time; time.sleep(6)", change=blind)
     return exit_code == 0, said

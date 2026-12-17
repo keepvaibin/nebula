@@ -125,7 +125,7 @@ def main():
         check(g2.write() is True, "known and owed checks do not fail the run")
         history = (work / "history.tsv").read_text(encoding="utf-8").splitlines()
         check(len(history) == 3 and history[0].split("\t") == list(gate.HISTORY_COLUMNS)
-              and history[2].split("\t")[4] == "pass" and "tour/d3d12=known/" in history[2], "history: %s" % history[-1:])
+              and history[2].split("\t")[4] == "pass-and-owes" and "tour/d3d12=known/" in history[2], "history: %s" % history[-1:])
 
         # 9. Lanes.
         import threading

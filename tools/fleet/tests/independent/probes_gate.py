@@ -209,23 +209,31 @@ CTEST = """Test project D:/build
 """
 
 
-def ctest_case(t, body, code=0):
+def ctest_case(t, body, code=0, names=("galaxy_a_tests", "galaxy_b_tests", "galaxy_c_tests")):
     gate, g = a_gate(t, real_quarantine=False)
     real = gate.run
 
     def run(cmd, log, **_):
         open(log, "w", encoding="utf-8").write(body)
         return code
-    gate.run = run
+    gate.run, asked = run, getattr(gate, "tests_of", None)
+    gate.tests_of = lambda check: list(names)
     try:
         return check_state(g, "unit/windows", gate.unit_tests(g))
     finally:
         gate.run = real
+        if asked:
+            gate.tests_of = asked
 
 
 @probe("gate.unit.all-passed", "good", "gate.unit_tests", "all 230 tests of today, all passed")
 def unit_good(t):
     return ctest_case(t, CTEST % ("Passed    0.02 sec", "100% tests passed, 0 tests failed out of 230"))
+
+
+@probe("gate.unit.another-in-its-place", "broken", "gate.unit_tests", "as many tests as ever, but one that was there is not: another has its place")
+def unit_replaced(t):
+    return ctest_case(t, CTEST % ("Passed    0.02 sec", "100% tests passed, 0 tests failed out of 230"), names=("galaxy_a_tests", "galaxy_b_tests", "galaxy_d_tests"))
 
 
 @probe("gate.unit.skipped", "broken", "gate.unit_tests", "ctest says `100% tests passed` and lists one test as Skipped")
@@ -248,7 +256,7 @@ def unit_none(t):
 @probe("gate.unit.far-fewer", "broken", "gate.unit_tests",
        "a configure that lost most of the tests: 3 of the 175 of 2026-12-11 are left and all pass")
 def unit_fewer(t):
-    return ctest_case(t, CTEST % ("Passed    0.02 sec", "100% tests passed, 0 tests failed out of 3"))
+    return ctest_case(t, CTEST % ("Passed    0.02 sec", "100% tests passed, 0 tests failed out of 3"), names=["galaxy_%d_tests" % n for n in range(230)])
 
 
 def script_case(t, body):

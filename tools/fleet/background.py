@@ -68,10 +68,17 @@ def again():
 DIRECT = ("wave7_perf_matrix.py", "run_overhaul_gpu_verify.py")
 
 
+# The game at the place of a command in the one text a shell gets (cmd /c, bash -c, powershell -Command).
+IN_A_TEXT = re.compile(r'(?:^|[;&|(\n]|\b(?:start|exec|call|nohup|time)\s)\s*(?:"[^"]*[\\/]|\'[^\']*[\\/]|[^\s"\';&|]*[\\/])?["\']?(nebula(?:d11|vk|test|w8)?\.exe)\b', re.I)
+
+
 def loud(command, env=os.environ):
-    """Why this command may not start in the background mode ("" for nothing)."""
-    command = list(map(str, command)) if on(env) else []
+    """Why this command may not start in the background mode ("" for nothing). The switch of the PC counts here also in a shell that still holds
+    a self-test's variable: that test's own programs are none of the game's."""
+    command = list(map(str, command)) if on(env) or SWITCH.is_file() else []
     for part in command:
+        if re.search(r"\s", part) and IN_A_TEXT.search(part) and "--extension" not in part and not pathlib.Path(part).is_file():
+            return "%s is started by a shell, and would open the sound device: start it with background.game()" % IN_A_TEXT.search(part).group(1)
         name = pathlib.PurePath(part).name.lower()
         if re.fullmatch(r"nebula(d11|vk|test|w8)?\.exe", name) and "--extension" not in command:
             return "%s is started by itself, and would open the sound device: start it with background.game()" % part
@@ -118,8 +125,9 @@ EACH = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p) if WIN
 def api():
     from ctypes import wintypes as wt
     u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
-    u.CreateDesktopW.restype = u.GetThreadDesktop.restype = u.OpenInputDesktop.restype = u.GetForegroundWindow.restype = wt.HANDLE
+    u.CreateDesktopW.restype = u.GetThreadDesktop.restype = u.OpenInputDesktop.restype = u.OpenDesktopW.restype = u.GetForegroundWindow.restype = wt.HANDLE
     u.CreateDesktopW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.c_void_p]
+    u.OpenDesktopW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.BOOL, wt.DWORD]
     u.GetThreadDesktop.argtypes = [wt.DWORD]
     u.GetUserObjectInformationW.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.c_void_p]
     u.EnumDesktopWindows.argtypes = [wt.HANDLE, EACH, ctypes.c_void_p]
@@ -171,11 +179,13 @@ def start(command, desktop, job):
 
 
 def windows_on_screen(pids):
-    """[(pid, title)] of the visible windows of these processes on the desktop the player has."""
+    """[(pid, title)] of the visible windows of these processes on the desktop the player has. OSError when Windows lets nobody look: nothing
+    is known of what is seen there. While the PC is locked, or asks for an administrator, the input is on another desktop that no program may
+    open; the player's own is then asked for by its name, as a window on it would be there at the unlock."""
     u, k, wt = api()
-    found, screen = [], u.OpenInputDesktop(0, False, 0x41)              # DESKTOP_READOBJECTS | DESKTOP_ENUMERATE
+    found, screen = [], u.OpenInputDesktop(0, False, 0x41) or u.OpenDesktopW("Default", 0, False, 0x41)     # DESKTOP_READOBJECTS | DESKTOP_ENUMERATE
     if not screen:
-        return []
+        raise OSError("the player's desktop cannot be looked at (error %d)" % ctypes.get_last_error())
 
     @EACH
     def each(window, _):
@@ -306,9 +316,15 @@ def run(command, every=0.2, say=lambda text: print(text, file=sys.stderr, flush=
             if sound_devices():
                 raise RuntimeError("the sound sessions cannot be read")
             sound = None                                                # a PC without sound
+        unseen = 0
         while not done.wait(every):
             mine = {p for p, _ in job.running()}
-            seen = windows_on_screen(mine)
+            try:
+                seen, unseen = windows_on_screen(mine), 0
+            except OSError:
+                seen, unseen = [], unseen + 1                           # a moment's refusal is none; a lasting one is a watcher that cannot look
+                if unseen >= BLIND:
+                    raise
             heard = [s for s in sound.sessions(mine)] if sound else []
             looks[0] += 1
             looks[1] = max(looks[1], len(heard))

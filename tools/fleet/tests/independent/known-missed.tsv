@@ -1,34 +1,3 @@
 id	owner	class	finding
-background.window-of-an-orphan	agent-1	gap	the run's program starts another and ends: nobody watches that one (A4-79)
-background.no-sound-reader	agent-1	gap	the sound sessions cannot be read, and the run goes on unwatched without a word (A4-80)
-background.switched-off-by-a-variable	agent-1	gap	NEBULA_BACKGROUND=0 in one shell beats the switch of the PC (A4-81)
-background.direct-start-hidden	agent-2	defect	the speed matrix starts the game without the hidden flag, which alone keeps it off the display's HDR and the controllers' motors (A4-78)
-build.shader.kept-file-open	agent-5	gap	two shader steps at once: the second ends red when the first holds the kept file open (A4-62). No wrong shader was ever seen
-build.fast.killed-while-edited	agent-5	defect	a build that compiled an edit and was killed, then the earlier file put back with its older time: the old object stays (A4-69)
-build.fast.same-size-and-time	agent-5	gap	a file replaced with the same length and time is seen neither by git nor by ninja
-build.fault.library-not-there	agent-5	defect	a missing library (LNK1104) is told as the machine's fault (A4-71)
-build.fault.full-drive	agent-5	defect	a full drive (LNK1180) is told as the source's fault (A4-71)
-build.fault.lld-full	agent-5	defect	the same from lld (A4-71)
-gate.results.no-check-inside-a-pass	agent-1	gap	a pass that made no check is a pass
-gate.run.only-is-not-final	agent-1	policy	`--final --only X` writes mode final, verdict pass: a reader of verdict.json alone takes it for the level
-gate.run.owed-tablet	agent-1	policy	a run that owes the tablet's checks has verdict pass: right for a development landing, not for a release
-harness.tracer-other-preset	agent-1	gap	the log's preset word is compared with nothing
-harness.software-adapter	agent-1	gap	software=1 in the log is not judged
-harness.other-renderer	agent-1	gap	the renderer the log names is never compared with the one asked for
-harness.picture-size	agent-1	gap	a picture's size is never compared with the test's window
-harness.picture-black	agent-1	gap	left to the approved pictures, which a new test or machine does not have
-harness.picture-late	agent-1	gap	the frame a picture was taken at is never compared with the frame it was asked at
-harness.few-pictures-shown	agent-1	gap	the count of pictures shown is never compared with the frames played
-visual.verify.reference-is-the-picture	nobody	gap	a reference that is the live picture itself, pixel for pixel, is a perfect score
-visual.verify.one-frame-eight-times	nobody	gap	eight copies of one picture have no flicker; nothing asks whether a new one was drawn
-visual.verify.no-stop	nobody	gap	a table with no stop gives 0 of 0 and exit 0
 visual.shimmer.half-the-light	agent-3	policy	the mean level may be half of the reference's (MEAN_LEVEL_LIMIT 0.5)
-loop.trail.third-weaker	agent-3	gap	a trail of 45 hundredths in a third of the picture: a block counts from 50 (A4-77)
 pictures.failed-run	agent-1	policy	the picture check does not ask how its run ended: the run's own check is red for that, so this is a second lock only
-select.mod-engine	agent-1	policy	a landing runs no mod suite (scope.tsv, the mods line): a change of the mod engine is tested by the test driver's own load only
-select.mod-test	agent-1	policy	the same: a changed mod test is not played, only mods/pages
-select.mod-runner	agent-1	policy	the same for the program that plays them
-types.shadowed	agent-5	gap	a new file in an earlier include folder stands before one that was read (A4-83; no reach in the tree of today)
-types.has-include	agent-5	gap	a file that __has_include asked for has come (A4-83; no reach in the tree of today)
-visual.rt-probe.census-short	agent-2	gap	fewer lines than the census says (A4-84)
-visual.rt-probe.passes-refused	agent-2	gap	refused passes of the tracer are not read (A4-84)

@@ -76,6 +76,11 @@ def step_line(stamp, frame):
         stamp, frame, frame * 2)
 
 
+def card_line(renderer):
+    """What every run's log says of the card that draws it (d3d12_device.cpp, vk_device.cpp)."""
+    return '[gpu] adapter="Test Card" api=%s\n' % renderer
+
+
 LOSS_LINE = "[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0\n"
 
 
@@ -118,7 +123,7 @@ class Game:
             if kind == "step":
                 self.log.write(step_line(*data))
             elif kind == "boot":
-                self.log.write("[    0.050] boot: main at 0.050\n")
+                self.log.write("[    0.050] boot: main at 0.050\n" + card_line("d3d12"))
             else:
                 self.log.write(LOSS_LINE)
                 (self.run_folder / "facts.jsonl").write_text(
@@ -497,8 +502,8 @@ class Tablet(android.Device):
         return t is not None and t >= 1.0 and (self.ends is None or t < self.ends)
 
     def log_lines(self, upto):
-        lines = ["[%9.3f] host: frame %d, file reads 70\n" % (n + 0.5, n * self.per_step)
-                 for n in range(1, int(min(upto, self.steps_until)) + 1)]
+        lines = [card_line("vulkan")] + ["[%9.3f] host: frame %d, file reads 70\n" % (n + 0.5, n * self.per_step)
+                                         for n in range(1, int(min(upto, self.steps_until)) + 1)]
         if self.ends is not None and upto >= self.ends:
             lines.append(LOSS_LINE)
         return lines
@@ -624,8 +629,9 @@ def test_android(work):
 # --- what the game writes at its exit ----------------------------------------------------------------------------------------
 
 
-def ppm_bytes(w=2, h=2):
-    return b"P6\n%d %d\n255\n" % (w, h) + bytes(range(w * h * 3))
+def ppm_bytes(w=1280, h=720):
+    """A whole picture of a test's own window, of more than one colour."""
+    return b"P6\n%d %d\n255\n" % (w, h) + (bytes(range(256)) * (w * h * 3 // 256 + 1))[:w * h * 3]
 
 
 def test_outputs(work):
@@ -638,14 +644,18 @@ def test_outputs(work):
         test = bare_test(work, name + "-test", 180, steps)
         (run / "facts.jsonl").write_text(json.dumps({"frame": 10, "key": "harness.end", "value": {"frame": 10}}) + "\n",
                                          encoding="utf-8")
-        (run / "run.log").write_text("host: started\n" + (LOSS_LINE if with_loss else ""), encoding="utf-8")
+        (run / "run.log").write_text(card_line("d3d12") + (LOSS_LINE if with_loss else ""), encoding="utf-8")
         return test, run
 
     # The picture appears 10 s after the game ended; before that a part of it is there.
     test, run = finished_run("late-picture")
     clock = FakeClock()
     whole = ppm_bytes()
-    (run / "pictures" / "title.ppm").write_bytes(whole[:15])
+    (run / "pictures" / "title.ppm").write_bytes(whole[:15])          # cut inside its header, the first moment of a write
+    for cut in (0, 1, 2, 7, 15, 16, len(whole) - 1):
+        (run / "pictures" / "cut.ppm").write_bytes(whole[:cut])
+        check(not luma_test.picture_complete(run / "pictures" / "cut.ppm"), "a picture of %d bytes is not all there" % cut)
+    (run / "pictures" / "cut.ppm").unlink()
 
     def sleep(seconds):
         clock.sleep(seconds)
@@ -685,7 +695,7 @@ def test_outputs(work):
     # A real fault beside the missing picture stays fail: the game is not shown right by a tool fault elsewhere.
     (run / "facts.jsonl").write_text(json.dumps({"frame": 10, "key": "harness.end", "value": {"frame": 10}}) + "\n",
                                      encoding="utf-8")
-    (run / "run.log").write_text("host: started\n[loss] draws-no-material=3 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0\n",
+    (run / "run.log").write_text(card_line("d3d12") + "[loss] draws-no-material=3 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0\n",
                                  encoding="utf-8")
     verdict, reason, checks, facts = luma_test.evaluate(test, "d3d12", run, {"code": 0, "seconds": 5.0, "mods": [],
                                                                             "missing_outputs": ["title"]})
@@ -699,7 +709,7 @@ def test_outputs(work):
     def sleep_report(seconds):
         clock.sleep(seconds)
         if clock.now - 1000.0 >= 3.0:
-            (run / "run.log").write_text("host: started\n" + LOSS_LINE, encoding="utf-8")
+            (run / "run.log").write_text(card_line("d3d12") + LOSS_LINE, encoding="utf-8")
 
     check(luma_test.settle_outputs(test, run, {"code": 0}, clock=clock, sleep=sleep_report) == [], "a report that comes late is waited for")
     test, run = finished_run("no-report", with_loss=False)

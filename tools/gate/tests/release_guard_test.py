@@ -5,8 +5,10 @@ python -X utf8 -I tools/gate/tests/release_guard_test.py
 tools/release_guard.judge with GitHub's answers made up:
 - a commit main holds (compare: ahead or identical) with a green Check run may be released;
 - a commit main does not hold (behind, diverged) is refused, whatever its runs;
-- a commit with no Check run, or only red, cancelled or unfinished ones, is refused; one green run among red ones is
-  enough (a run started again);
+- a commit with no Check run, or only red, cancelled or unfinished ones, is refused; the newest run that is not cancelled
+  decides, so a run started again counts and an old green one does not hide a new red one;
+- a green run that left jobs out (a landing's candidate on gate/**, without Windows and Android) releases nothing, whether
+  main's own run failed, still runs or is not there (D-08);
 - a failed question to GitHub refuses, naming it.
 And release.yml: its first job runs the guard, and every package job needs that job.
 Exit 0 when every case holds.
@@ -33,13 +35,26 @@ except ImportError:
 check(release_guard is not None, "tools/release_guard.py exists")
 
 
-def asker(status, runs, fail=None):
+WANTED = release_guard.jobs_wanted() if release_guard is not None else {}
+LEFT_OUT = [n for n, k in WANTED.items() if k in ("nightly", "advisory")]   # what check.yml leaves out of a candidate's run
+
+
+def asker(status, runs, fail=None, jobs=None):
+    """`runs`: (status, conclusion[, branch]), the newest last. A run of a gate/ branch skips LEFT_OUT; `jobs` changes a job's answer."""
     def ask(*args):
         if fail and fail in args[1]:
             raise RuntimeError("HTTP 502")
         if "/compare/" in args[1]:
             return json.dumps({"status": status})
-        return json.dumps({"workflow_runs": [{"status": s, "conclusion": c} for s, c in runs]})
+        if "/jobs" in args[1]:
+            run = runs[int(args[1].split("/runs/")[1].split("/")[0])]
+            gate = len(run) > 2 and run[2].startswith("gate/")
+            ended = {n: "skipped" if gate and n in LEFT_OUT else "success" for n in WANTED}
+            ended.update(jobs or {})
+            return json.dumps({"jobs": [{"name": n, "conclusion": c} for n, c in ended.items() if c is not None]})
+        # Given oldest first on purpose: the judge orders them.
+        return json.dumps({"workflow_runs": [{"id": i, "created_at": "2026-12-01T00:%02d:00Z" % i, "status": r[0], "conclusion": r[1],
+                                              "head_branch": r[2] if len(r) > 2 else "main"} for i, r in enumerate(runs)]})
     return ask
 
 
@@ -54,12 +69,30 @@ if release_guard is not None:
     why = judge("o/r", "a" * 40, asker("ahead", []))
     check(why is not None and "no Check run" in why, "no Check run is refused: %s" % why)
     why = judge("o/r", "a" * 40, asker("ahead", [("completed", "failure"), ("in_progress", None), ("completed", "cancelled")]))
-    check(why is not None and "no Check run" in why and "completed/failure" in why, "red, unfinished, cancelled: refused: %s" % why)
-    check(judge("o/r", "a" * 40, asker("ahead", [("completed", "failure"), ("completed", "success")])) is None,
-          "one green run among red ones is enough")
+    check(why is not None and "in_progress" in why, "red, unfinished, cancelled: refused: %s" % why)
+    check(judge("o/r", "a" * 40, asker("ahead", [("completed", "cancelled")])) is not None, "only a cancelled run: refused")
+    check(judge("o/r", "a" * 40, asker("ahead", [("completed", "failure"), ("completed", "success")])) is None, "a run started again, green: released")
+    check(judge("o/r", "a" * 40, asker("ahead", [("completed", "success"), ("completed", "cancelled")])) is None, "a cancelled run after it changes nothing")
+    why = judge("o/r", "a" * 40, asker("ahead", [("completed", "success"), ("completed", "failure")]))
+    check(why is not None and "completed/failure" in why, "a newer red run is not hidden by an older green one: %s" % why)
+    check(len(LEFT_OUT) == 5, "the jobs a candidate leaves out: %s" % LEFT_OUT)
+    candidate = ("completed", "success", "gate/x")
+    why = judge("o/r", "a" * 40, asker("identical", [candidate]))
+    check(why is not None and "Windows game modules did not run" in why, "a candidate's green run alone: refused: %s" % why)
+    check(judge("o/r", "a" * 40, asker("identical", [candidate, ("completed", "failure")])) is not None, "a green candidate, main's run failed: refused")
+    check(judge("o/r", "a" * 40, asker("identical", [("completed", "failure"), candidate])) is not None, "the same the other way round: refused")
+    check(judge("o/r", "a" * 40, asker("identical", [candidate, ("in_progress", None)])) is not None, "a green candidate, main's run unfinished: refused")
+    check(judge("o/r", "a" * 40, asker("identical", [candidate, ("completed", "success")])) is None, "a green candidate, main's whole run green: released")
+    check(judge("o/r", "a" * 40, asker("identical", [("completed", "success"), candidate])) is None, "the order of the two does not matter")
+    for job, answer in (("Windows game modules", None), ("Linux", "failure"), ("Android (arm64-v8a)", "cancelled"), ("Android start check (x86_64 emulator)", None)):
+        why = judge("o/r", "a" * 40, asker("ahead", green, jobs={job: answer}))
+        check(why is not None and job in why, "a job that is %s: refused: %s" % (answer or "not there", why))
+    check(judge("o/r", "a" * 40, asker("ahead", green, jobs={"Android start check (x86_64 emulator)": "failure"})) is None, "an advisory job that failed stops nothing")
+    why = judge("o/r", "a" * 40, asker("ahead", green, fail="/jobs"))
+    check(why is not None and "could not be read" in why, "a failed question about the jobs refuses: %s" % why)
     why = judge("o/r", "a" * 40, asker("ahead", green, fail="/compare/"))
     check(why is not None and "could not compare" in why, "a failed comparison refuses: %s" % why)
-    why = judge("o/r", "a" * 40, asker("ahead", green, fail="/runs"))
+    why = judge("o/r", "a" * 40, asker("ahead", green, fail="/runs?"))
     check(why is not None and "could not list" in why, "a failed run list refuses: %s" % why)
 
 text = (TREE / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")

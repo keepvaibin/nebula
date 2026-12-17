@@ -372,7 +372,7 @@ def level_has(level, planned_level):
 
 # How a state reads in a row: the kinds that need a person's eye in capitals (tools/plan/plan.py reads these words).
 LABELS = {"fail": "FAIL", "worse": "WORSE", "tool": "TOOL", "env": "ENV", "flake": "FLAKE", "new": "NEW", "stress": "STRESS"}
-NOT_PASSED = ("fail", "worse", "tool", "env")
+NOT_PASSED = kinds.FAILS + kinds.NOT_JUDGED
 STATES = ("pass", "known", "planned", "owed", "fail", "worse", "tool", "env", "flake", "main", "stress", "new")
 
 
@@ -672,7 +672,7 @@ class Gate:
             if cases is not None:
                 records, state = kinds.judge_cases(cases, self.known.get(name, {}), self.aside, bool(passed))
                 detail = with_notes(detail, records) if detail else kinds.describe(cases, records)
-                if any(r["note"] == kinds.PLAYED_AGAIN for r in records):
+                if any(r["note"] in (kinds.PLAYED_AGAIN, kinds.FAILED_ONCE) for r in records):
                     self.played_again.append((name, cases, records))  # its flake lines are written in settle, once every lane has ended
             elif fail_kind == "owed" and not passed:
                 state, records = "owed", default_records("owed", detail)
@@ -733,7 +733,7 @@ class Gate:
     def owe_last(self, why):
         """The last check did not end because the tablet left: owed. A test of it that had ended with a failure before that stays one."""
         row = self.rows()[-1]
-        ended = [r for r in row["records"] if r["kind"] == "fail" and r["counts"] and r["test"] != "-"] if row["state"] == "fail" else []
+        ended = [r for r in row["records"] if r["kind"] in kinds.FAILS and r["counts"] and r["test"] != "-"] if row["state"] in kinds.FAILS else []
         if ended:
             row["records"] = ended + default_records("owed", why)
             row["detail"] = "%s; %s" % (row["detail"], why)
@@ -748,7 +748,7 @@ class Gate:
     def settle(self):
         """After every lane has ended: each test that is fail is run once more alone, a pass is flake; one that fails
         again is run alone on main's build. The rows' states are settled and printed again. A test the runner played once
-        more after a fault of the tool's and that then passed (kinds.PLAYED_AGAIN) gets its line in the flakes file here, as
+        more at once and that then passed (kinds.PLAYED_AGAIN, FAILED_ONCE) gets its line in the flakes file here, as
         a flake of a second run does."""
         pending = [r for r in self.results if r.get("pending")]
         if self.dry or not (pending or self.played_again):
@@ -756,7 +756,7 @@ class Gate:
         settler = kinds.Settler(FLAKES, SET_ASIDE, self.commit, say=lambda text: print("gate.py: " + text, flush=True))
         for name, cases, records in self.played_again:
             for r in records:
-                if r["note"] == kinds.PLAYED_AGAIN:
+                if r["note"] in (kinds.PLAYED_AGAIN, kinds.FAILED_ONCE):
                     settler.flake(name, cases, r["test"], r["message"])
         for row in pending:
             cases = self.cases[row["check"]]
@@ -769,7 +769,7 @@ class Gate:
                     if r["test"] in played and played[r["test"]][0] != "pass":
                         r["note"] = "failed again at once on the same build"
                     elif r["test"] in played:
-                        r.update(kind="flake", counts=False, note="failed once, passed when played again at once")
+                        r.update(kind="flake", note=kinds.FAILED_ONCE)
             else:
                 records = settler.settle(row["check"], cases, row["records"])
             row["records"] = records
@@ -848,19 +848,29 @@ class Gate:
         of chosen checks and one that owes a part have words of their own: neither is evidence for a release (A4-05)."""
         if self.verdict != "pass":
             return self.verdict
-        return "pass-in-part" if self.args.only else "pass-and-owes" if counts["owed"] else "pass"
+        return ("pass-in-part" if self.args.only else "pass-and-owes" if counts["owed"] else
+                "pass-with-faults" if any(counts[s] for s in ("known", "planned", "stress")) or self.report_only() else "pass")
+
+    def report_only(self):
+        """The checks whose failure was only reported (a quarantined check): the run moved on, and it is no plain pass."""
+        return [r["check"] for r in self.results if any(not rec["counts"] and rec["note"] == "report only" for rec in r["records"])]
+
+    def mode_word(self):
+        """The level the run's files name: a final check of chosen checks is not a final check, and no file says that it is."""
+        return "final-part" if self.level == "final" and self.args.only else self.level
 
     def _save(self):
         """The verdict, the exit code, the KIND lines and the run's files (result.json, verdict.json, the text) from the rows as
         they are now. Returns (the result as written, its path, the head line, the set-aside line, the new-pictures line)."""
-        self.verdict = kinds.verdict_of([r["records"] for r in self.results])
+        self.verdict = (kinds.final_verdict(self.results) if self.level == "final" else
+                        kinds.verdict_of([r["records"] for r in self.results]))
         self.code = kinds.EXIT_OF[self.verdict]
         passed = self.verdict == "pass"
         counts = self.counts()
         seconds = round(time.time() - self.started, 1)
         self.lines = kinds.kind_lines(self.results)
         aside = sorted("%s %s" % k for k in self.aside)
-        out = {"gate": 2, "mode": self.level, "commit": self.commit, "dirty": self.dirty, "run": self.name,
+        out = {"gate": 2, "mode": self.mode_word(), "commit": self.commit, "dirty": self.dirty, "run": self.name,
                "only": self.args.only or None,
                "started": datetime.datetime.fromtimestamp(self.started).isoformat(timespec="seconds"),
                "seconds": seconds, "passed": passed, "verdict": self.word(counts), "counts": counts, "checks": self.results}
@@ -925,7 +935,7 @@ class Gate:
         lines of the run's end). `verdict` and `why` say when the run's last word is not its checks' (main not moved)."""
         results = [dict(check=r["check"], **rec) for r in self.results for rec in r["records"]]
         body = {"verdict": verdict or self.verdict, "checks_verdict": self.verdict, "why": why, "run": self.name,
-                "level": self.level, "commit": self.commit, "exit": kinds.EXIT_OF[verdict or self.verdict],
+                "level": self.mode_word(), "commit": self.commit, "exit": kinds.EXIT_OF[verdict or self.verdict],
                 "lines": self.lines, "results": results, "machine": list(self.machine_notes),
                 "set_aside": sorted("%s %s" % k for k in self.aside), "open_rows": self.open_rows,
                 "new_pictures": {"count": len(self.new_pictures), "list": str(self.work / "new-pictures.tsv"),
@@ -1246,19 +1256,33 @@ def unit_tests(g):
                     "-Dir", pathlib.Path(g.args.build_root) / "msvc"], log)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         summary = next((l.strip() for l in text.splitlines() if "tests passed" in l), last_line(text))
-        return counted(code, summary, text, LEAST["unit/windows"])
+        return counted(code, summary, text, tests_of("unit/windows"))
     return fn
 
 
-# The fewest cases a whole check may have: fewer is a configure or a selection that lost them, whatever the rest says. Raise a number with
-# the tests; one that is lowered is seen in review. (2026-12-12: 175 and 68; the mod tests 632 on the tablet and 663 on the PC.)
-LEAST = {"unit/windows": 175, "unit/game": 68, "mods": 600}
+# The fewest cases a whole check may have: fewer is a selection that lost them, whatever the rest says. Raise a number with the tests; one
+# that is lowered is seen in review. (2026-12-12: the mod tests 632 on the tablet and 663 on the PC.)
+LEAST = {"mods": 600}
 
 
-def counted(code, summary, text, least=1):
+def tests_of(check, path=None):
+    """The names unit-tests.tsv asks of a ctest check. A check without one is an error of the list, not a check that asks nothing."""
+    rows = [l.split("\t") for l in pathlib.Path(path or HERE / "unit-tests.tsv").read_text(encoding="utf-8").splitlines() if l and l[0] != "#"]
+    names = [r[1] for r in rows[1:] if r[0] == check]
+    if not names or len(names) != len(set(names)):
+        raise ValueError("tools/gate/unit-tests.tsv names %s of %s" % ("a test twice" if names else "no test", check))
+    return names
+
+
+def ctest_said(names):
+    """ctest's output of a run in which each of these tests passed (the self-tests' stand-in for one)."""
+    return "".join("%3d/%d Test #%d: %s ...   Passed    0.01 sec\n" % (n, len(names), n, t) for n, t in enumerate(names, 1)) + "100%% tests passed, 0 tests failed out of %d\n" % len(names)
+
+
+def counted(code, summary, text, names=None):
     """(passed, summary[, None, kind]) of a ctest run: one that ran no test is tool, never a pass, and so is one that skipped or left out a
-    test (ctest's `100% tests passed` counts the first as passed and does not count the second) or that has fewer than `least`. ctest's
-    summary says 'N tests failed out of M'."""
+    test (ctest's `100% tests passed` counts the first as passed and does not count the second) or whose tests are not exactly `names`
+    (tests_of). ctest's summary says 'N tests failed out of M'."""
     m = re.search(r"out of (\d+)", text)
     if m is None or int(m.group(1)) == 0:
         return False, "no test ran: " + summary, None, "tool"
@@ -1266,8 +1290,12 @@ def counted(code, summary, text, least=1):
         unplayed = re.findall(r"^\s*\d+ - (\S+) \((Skipped|Disabled|Not Run)\)", text, re.M)
         if unplayed:
             return False, "%s, and %d did not run: %s" % (summary, len(unplayed), ", ".join(n for n, _ in unplayed[:6])), None, "tool"
-        if int(m.group(1)) < least:
-            return False, "%s: at least %d are expected" % (summary, least), None, "tool"
+        if names is not None:
+            ran = set(re.findall(r"^\s*\d+/\d+ Test\s+#\d+: (\S+) ", text, re.M))
+            lost, more = sorted(set(names) - ran), sorted(ran - set(names))
+            if lost or more:
+                return False, "%s, but %s (tools/gate/unit-tests.tsv)" % (summary, "; ".join(
+                    "%d %s: %s" % (len(n), said, ", ".join(n[:6])) for n, said in ((lost, "not in this build"), (more, "not in the list")) if n)), None, "tool"
     return code == 0, summary
 
 
@@ -1280,7 +1308,7 @@ def game_tests(g, root=None):
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         summary = next((l.strip() for l in text.splitlines() if "tests passed" in l), last_line(text))
         # A sanitizer build leaves some of them out (native/tests/CMakeLists.txt, NEBULA_SANITIZE): only that it ran any is asked of it.
-        return counted(code, summary, text, LEAST["unit/game"] if root is None else 1)
+        return counted(code, summary, text, tests_of("unit/game") if root is None else None)
     return fn
 
 
@@ -1716,6 +1744,11 @@ class HarnessSource:
             return [folder.resolve().relative_to(pathlib.Path(self.g.tree).resolve()).as_posix()]
         except ValueError:
             return list(GENERATED_TESTS)
+
+    def is_main(self):
+        """Whether the commit under test is main's own: what fails on main's build then fails on this one, and is not excused by it."""
+        commit = git_in(self.g.tree, "rev-parse", "HEAD")
+        return bool(commit) and commit == git_in(self.g.tree, "rev-parse", self.g.main_ref)
 
     def on_main(self, names):
         """The tests run alone on main's kept build, only those whose definition is main's: ({name: result}, {name: why
@@ -3397,7 +3430,7 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
         seen = verdicts(log, renderer)
         cases = kinds.cases_of_verdicts(seen, kind_of_verdict, renderer)
         cases.results.update({t: (kind_of_verdict(v), said) for t, (v, said) in mod_reasons(log, renderer).items() if v != "pass"})
-        cases.again = mod_flakes(log)
+        cases.again, cases.again_failed = mod_flakes(log), True
         if early is not None and early.stopped and early.found[0] == check and not seen:
             cases.results = {early.found[1]: ("fail", early.found[2])}
         if early is not None and early.stopped and not seen:
@@ -3819,7 +3852,8 @@ def push_checks(sha, tree=TREE, guards=RATCHET):
                 "; ".join(groups[:5]), "; ".join(shut[:5]))
     script = pathlib.Path(guards) / "ratchet_prepush.py"
     if not script.exists():
-        return None
+        # The counter is kept outside Git, so a machine can lack it: the hook would then refuse or judge nothing, and so does this.
+        return "the native ratchet did not run: %s is not there" % script
     with tempfile.TemporaryDirectory(prefix="gate-ratchet-") as copy:
         for name in ("ratchet_prepush.py", "ratchet_baseline.json"):
             if (pathlib.Path(guards) / name).exists():

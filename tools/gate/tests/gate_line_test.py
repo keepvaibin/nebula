@@ -1295,7 +1295,7 @@ class Also(unittest.TestCase):
 
         def fake_run(command, log, **kw):
             calls.append([str(c) for c in command])
-            pathlib.Path(log).write_text("100% tests passed, 0 tests failed out of 68\n", encoding="utf-8")
+            pathlib.Path(log).write_text(gate.ctest_said(gate.tests_of("unit/game")), encoding="utf-8")
             return 0
         with Gates(self) as w, unittest.mock.patch.object(gate, "run", fake_run):
             args = gate.parser().parse_args(w.argv())

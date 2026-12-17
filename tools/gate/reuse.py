@@ -69,7 +69,7 @@ def earlier_passes(work, tree, facts, now=None, max_hours=MAX_HOURS):
                 continue
             if plain_pass(row):
                 found[row["check"]] = (row, name)
-            elif row.get("state") in ("fail", "worse", "tool", "env", "flake") and not row.get("reused"):
+            elif row.get("state") in ("fail", "worse", "tool", "env", "flake", "main", "stress") and not row.get("reused"):
                 red.add(row.get("check"))
     return found
 

@@ -677,7 +677,8 @@ class TheTimingTest(unittest.TestCase):
                 active.append(what)
                 runs.append(row)
             time.sleep(0.15)
-            code, text = (answers(what) if answers else None) or (0, "100% tests passed, 0 tests failed out of 1\n")
+            code, text = (answers(what) if answers else None) or (0, "100% tests passed, 0 tests failed out of 1\n" if what != "windows ctest" else gate.ctest_said(gate.tests_of(
+                "unit/game" if pathlib.Path(said[said.index("-Dir") + 1]).name == "game" else "unit/windows")))
             pathlib.Path(log).write_text(text, encoding="utf-8")
             with lock:
                 active.remove(what)

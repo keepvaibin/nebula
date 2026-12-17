@@ -112,7 +112,7 @@ class Run:
             code = gate.run([*POWERSHELL, self.tree / "tools" / "gate" / "ctest.ps1", "-Dir", BUILD / folder], log, timeout=LIMITS[name])
             text = read(log)
             summary = next((l.strip() for l in text.splitlines() if "tests passed" in l), gate.last_line(text))
-            out = gate.counted(code, summary, text)
+            out = gate.counted(code, summary, text, gate.tests_of(name))
             if out[0]:
                 return "pass", summary
             if len(out) > 3:

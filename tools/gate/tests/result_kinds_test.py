@@ -6,11 +6,14 @@ one would, from a scenario; the folders under D:/NebulaWork are replaced by temp
 
 Each case below plants one situation and reads the kind back:
   always_fails              a test that fails every time is fail; the run is VERDICT fail, exit 1
-  fails_once                a test that fails and passes alone is flake: exit 0, a line in flakes.tsv, its second run
-                            takes the first's place
+  fails_once                a test that fails and passes alone is flake: the run still fails (exit 1), a line in flakes.tsv, its
+                            second run takes the first's place
   third_flake_sets_aside    the third flake of a test and renderer in seven days sets it aside; set aside, its fail
-                            does not count and the summary names it first
-  fails_on_main_too         a test that fails alone and on main's build in the same way is main: exit 0, first line
+                            still fails the run, is not run again, and the summary names it first
+  fails_on_main_too         a test that fails alone and on main's build in the same way is main: not judged (exit 2), first line
+  main_itself_fails         the same, the commit under test being main's own: fail (exit 1)
+  final_leaves_nothing_open a known failure, a report-only check, a stress failure, an owed or planned check or a new picture that a
+                            landing may leave open is no pass of the final check; a part of the final check says so
   main_build_without_pak_path a kept build of main with no pak.path gets the run's before a test is run on it
   judged_fail_is_not_a_tool_line a test the lane's judge fails, the runner having passed it, is fail alone, with no tool line
   fails_on_main_differently the same test failing on main in another way stays fail
@@ -97,6 +100,11 @@ class Scratch:
         """The scenario: {test: {phase: outcome}} and more keys (extra, exit, refuse)."""
         self.scenario.write_text(json.dumps(dict(more, tests=tests)), encoding="utf-8")
 
+    def change(self):
+        """A commit on a branch: what is tested is no longer main's own commit."""
+        self.sh("checkout", "-q", "-b", "work")
+        self.sh("commit", "-q", "--allow-empty", "-m", "a change")
+
     def keep_main(self):
         """A kept build of main (the gate keeps one when it moves main)."""
         (self.build / "bins" / "Nebula.exe").write_text("x", encoding="utf-8")
@@ -168,8 +176,8 @@ def fails_once(s, check):
     s.plan({"a": {"first": "fail:boom", "again": "pass"}})
     g = s.run()
     r = record_of(g, "a")
-    check(r["kind"] == "flake" and not r["counts"] and row(g)["state"] == "flake", "fails once: kind flake, it does not count: %s" % r)
-    check(g.verdict == "pass" and g.code == 0, "fails once: VERDICT pass, exit 0: %s %s" % (g.verdict, g.code))
+    check(r["kind"] == "flake" and r["counts"] and row(g)["state"] == "flake" and not row(g)["passed"], "fails once: kind flake, it counts: %s" % r)
+    check(g.verdict == "fail" and g.code == 1, "fails once: one later pass does not undo it: %s %s" % (g.verdict, g.code))
     lines = s.flake_lines()
     check(len(lines) == 1 and lines[0][1:5] == ["a", RENDERER, g.commit, "boom"] and kinds.parse_time(lines[0][0]) is not None,
           "fails once: one line in flakes.tsv (time, test, renderer, commit, first message): %s" % lines)
@@ -197,26 +205,72 @@ def third_flake_sets_aside(s, check):
     check(("a", RENDERER) in kinds.read_aside(s.aside), "the third flake in seven days sets the test aside: %s" % s.aside)
     check([(f["test"], f["renderer"]) for f in g.flake_results] == [("a", RENDERER)] and not g.open_rows,
           "one repair is opened for it (the gate's flake results), and no ledger row is asked for: %s %s" % (g.flake_results, g.open_rows))
-    # Set aside: it still runs and is reported, it does not count.
+    # Set aside: it still runs, and its fail is a fail. The list opens the repair; it excuses nothing.
     s.plan({"a": {"first": "fail:boom", "again": "fail:boom"}})
     g = s.run(g=s.gate())
     r = record_of(g, "a")
-    check(r["kind"] == "fail" and not r["counts"] and r["note"] == "set aside" and row(g)["state"] == "known",
-          "set aside: reported as fail, does not count: %s %s" % (r, row(g)["state"]))
-    check(g.verdict == "pass" and g.code == 0, "set aside: the run still passes")
+    check(r["kind"] == "fail" and r["counts"] and r["note"] == "set aside" and row(g)["state"] == "fail",
+          "set aside: a fail that counts: %s %s" % (r, row(g)["state"]))
+    check(g.verdict == "fail" and g.code == 1, "set aside: the run fails")
     check(phase_of(s, g, "a") == "first" and not (g.work / "rerun").exists(), "set aside: it still runs, but is not run again")
     text = (g.work / "result.txt").read_text(encoding="utf-8").splitlines()
     check(text[0].startswith("set aside") and "a %s" % RENDERER in text[0], "the summary names it first: %s" % text[:2])
     check(any(l.startswith("KIND fail %s a ::" % CHECK) and "[set aside]" in l for l in g.lines), "and it is a KIND line: %s" % g.lines)
 
 
+def main_itself_fails(s, check):
+    # D-13: a run of main's own commit compared a failure with the same commit's kept build and called it main's fault: pass.
+    s.keep_main()
+    s.plan({"a": {"first": "fail:boom", "again": "fail:boom", "main": "fail:boom"}})
+    for level in ("main", "long", "final"):
+        g = s.run(g=s.gate(level=level))
+        r = record_of(g, "a")
+        check(r["kind"] == "fail" and r["counts"] and "main's own commit" in r["note"], "%s: main's own failure is a fail: %s" % (level, r))
+        check(g.verdict == "fail" and g.code == 1, "%s: and the run fails: %s %s" % (level, g.verdict, g.code))
+        check(json.loads((g.work / "result.json").read_text(encoding="utf-8"))["passed"] is False, "%s: its file says so" % level)
+
+
+def final_leaves_nothing_open(s, check):
+    def run(level, *lanes, only=()):
+        g = s.gate(level=level, extra=only)
+        g.known = {"k": {"t": {"ledger row": "P-1"}}}
+        g.planned = {"p": {"level": "main", "plan step or ledger row": "P-1", "owner": "Agent 1"}} if "planned" in lanes else {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            g.check("ok", lambda log: (True, "fine"))
+            if "known" in lanes:
+                g.check("k", lambda log: (False, "", {"t": "wrong-picture"}))
+            if "owed" in lanes:
+                g.owe("tour/tablet", "away")
+            if "stress" in lanes:
+                g.record("stress/x", "stress", 0.0, "d", records=[kinds.record("t", "stress", "boom", counts=False, note="failed under load")])
+            if "report only" in lanes:
+                g.record("young", "pass", 0.0, "d", records=[kinds.record("t", "fail", "boom", counts=False, note="report only")])
+            if "new" in lanes:
+                g.record("pictures/x", "new", 0.0, "d", records=[kinds.record("t", "new", "no approved copy", counts=False)])
+            if "slow" in lanes:
+                g.record("slow", "known", 0.0, "d", records=[kinds.record("t", "flake", "slow", counts=False, note=kinds.SLOW_ONCE)])
+            g.plan_rows()
+            g.write()
+        out = json.loads((g.work / "result.json").read_text(encoding="utf-8"))
+        return g.code, out["verdict"], out["mode"]
+    check(run("final") == (0, "pass", "final"), "a whole final check with nothing open passes: %s" % (run("final"),))
+    for lane, landing, code in (("known", "pass-with-faults", 1), ("stress", "pass-with-faults", 1), ("report only", "pass-with-faults", 1),
+                                ("slow", "pass-with-faults", 1), ("owed", "pass-and-owes", 2), ("planned", "pass-with-faults", 2)):
+        check(run("main", lane)[:2] == (0, landing), "%s: a landing goes on and its word says it: %s" % (lane, run("main", lane)))
+        check(run("final", lane)[:2] == (code, "fail" if code == 1 else "not-judged"), "%s: the final check does not pass: %s" % (lane, run("final", lane)))
+    check(run("final", "new")[:2] == (2, "not-judged"), "a picture nobody approved: the final check is not judged: %s" % (run("final", "new"),))
+    check(run("final", only=("--only", "ok")) == (0, "pass-in-part", "final-part"), "a part of the final check says so: %s" % (
+        run("final", only=("--only", "ok")),))
+
+
 def fails_on_main_too(s, check):
+    s.change()
     s.keep_main()
     s.plan({"a": {"first": "fail:boom", "again": "fail:boom", "main": "fail:boom"}})
     g = s.run()
     r = record_of(g, "a")
-    check(r["kind"] == "main" and not r["counts"] and row(g)["state"] == "main", "fails on main too: kind main: %s" % r)
-    check(g.verdict == "pass" and g.code == 0, "fails on main too: the run is not failed: %s %s" % (g.verdict, g.code))
+    check(r["kind"] == "main" and r["counts"] and row(g)["state"] == "main" and not row(g)["passed"], "fails on main too: kind main: %s" % r)
+    check(g.verdict == "not-judged" and g.code == 2, "fails on main too: neither passed nor the change's fault: %s %s" % (g.verdict, g.code))
     check(any("main is at fault: a on %s" % RENDERER in t for t in g.open_rows), "and a row is asked for: %s" % g.open_rows)
     check(g.lines and g.lines[0].startswith("KIND main %s a ::" % CHECK), "and it is printed first: %s" % g.lines)
     # With another test that fails for real: main's line is still first.
@@ -230,6 +284,7 @@ def fails_on_main_too(s, check):
 def main_build_without_pak_path(s, check):
     # A kept build of main made by a run that found no game data (a documents landing) has no pak.path: the run that needs it
     # gives it the data it found, and the test is run on main's build (T11-B).
+    s.change()
     s.keep_main()
     kept = kinds.base_of(s.base_bins, s.main_sha)
     check(not (kept / "pak.path").exists(), "the kept build has no pak.path to begin with")
@@ -269,6 +324,7 @@ def fails_on_main_differently(s, check):
 
 
 def main_check_skipped(s, check):
+    s.change()
     s.keep_main()
     s.plan({"a": {"first": "fail:boom", "again": "fail:boom", "main": "fail:boom"},
             "b": {"first": "fail:boom", "again": "fail:boom", "main": "fail:boom"}})
@@ -367,6 +423,22 @@ def zero_cases(s, check):
           "ctest ran 12: pass")
     check(gate.counted(8, "1 test failed", "tests passed, 1 tests failed out of 12")[:2] == (False, "1 test failed"),
           "ctest failed one: a fail, not tool")
+    both = gate.ctest_said(["a_tests", "b_tests"])
+    check(gate.counted(0, "s", both, ["a_tests", "b_tests"]) == (True, "s"), "the tests of the list ran, and no other: pass")
+    for names, said in ((["a_tests", "b_tests", "c_tests"], "not in this build: c_tests"), (["a_tests"], "not in the list: b_tests")):
+        out = gate.counted(0, "s", both, names)
+        check(out[0] is False and out[3] == "tool" and said in out[1], "%s: tool: %s" % (said, out))
+    renamed = gate.counted(0, "s", both.replace("b_tests", "z_tests"), ["a_tests", "b_tests"])
+    check(renamed[0] is False and "b_tests" in renamed[1] and "z_tests" in renamed[1], "one test in another's place, the count the same: tool: %s" % (renamed,))
+    for text in ("check\tname\nunit/x\ta\nunit/x\ta\n", "check\tname\nunit/y\ta\n"):
+        (s.t / "units.tsv").write_text(text, encoding="utf-8")
+        try:
+            gate.tests_of("unit/x", s.t / "units.tsv")
+            check(False, "a list that names a test twice, or none of a check, is refused")
+        except ValueError:
+            pass
+    for name in ("unit/windows", "unit/game"):
+        check(len(gate.tests_of(name)) > 90, "the list has the tests of %s" % name)
     scripts = gate.scripts(s.gate(), [])
     check(scripts(s.t / "none.log")[2:] == (None, "tool"), "no self-test script to run: tool")
 
@@ -509,7 +581,8 @@ def played_again_by_the_runner(s, check):
         check(r["kind"] == "flake" and not r["counts"] and r["note"] == kinds.PLAYED_AGAIN
               and r["message"].startswith("output-missing: the game ended"),
               "a pass after a first play with a fault of the tool's is flake, its first fault said (device %s): %s" % (device, r))
-        check(row(g)["state"] == "flake" and g.verdict == "pass" and g.code == 0,
+        check(row(g)["state"] == "known" and g.verdict == "pass" and g.code == 0
+              and json.loads((g.work / "result.json").read_text(encoding="utf-8"))["verdict"] == "pass-with-faults",
               "the run passes (device %s): %s %s %s" % (device, row(g)["state"], g.verdict, g.code))
         check(not any((g.work / d).exists() for d in ("rerun", "main")), "the gate runs it no more (device %s)" % device)
     lines = s.flake_lines()
@@ -589,7 +662,7 @@ def slow_passes_alone(s, check):
     s.plan({"a": {"first": "slow:45", "again": "pass"}})
     g = s.run()
     r = record_of(g, "a")
-    check(r["kind"] == "flake" and not r["counts"] and row(g)["state"] == "flake",
+    check(r["kind"] == "flake" and not r["counts"] and row(g)["state"] == "known",
           "too slow in the crowd, alone it passes: flake, as a fail that passes alone: %s" % r)
     check(g.verdict == "pass" and g.code == 0, "the run passes: %s %s" % (g.verdict, g.code))
     lines = s.flake_lines()
@@ -673,7 +746,7 @@ def pictures_and_replays_read_the_settled_runs(s, check):
           "a tour lane no longer checks its own pictures")
 
 
-CASES = [always_fails, fails_once, third_flake_sets_aside, fails_on_main_too, main_build_without_pak_path, judged_fail_is_not_a_tool_line, fails_on_main_differently, main_check_skipped,
+CASES = [always_fails, fails_once, third_flake_sets_aside, main_itself_fails, final_leaves_nothing_open, fails_on_main_too, main_build_without_pak_path, judged_fail_is_not_a_tool_line, fails_on_main_differently, main_check_skipped,
          runner_exception, unreadable_result, count_differs, zero_cases, tablet_away, runner_refused, lock_not_had,
          other_graphics_card, lines_and_verdict_json, known_and_planned_still_work, device_is_not_run_again, settle_rules,
          slow_passes_alone, slow_again_alone, kinds_order_and_exit_codes, base_builds_kept, pictures_and_replays_read_the_settled_runs]

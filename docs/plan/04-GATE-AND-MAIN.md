@@ -275,14 +275,14 @@ test's `result.json`):
 | `fail` | The game or the change is wrong: once the game has started, a crash dump, frames that stopped, an exit code other than 0, a loss report that is not all 0, a wrong step hash, a picture that differs from its approved copy. | yes |
 | `tool` | The test tool broke: the runner or a script raised, a file the runner must provide is missing, the game could not be started at all, a result file is missing or cannot be read, a check ran another number of cases than its suite lists, or none. | no: the run is not judged; the tool is fixed and the check run again |
 | `env` | The machine was not fit: the tablet does not answer, the drive is full, another graphics card or driver than the approved pictures name, a lock not had in time. The tablet's `owed` state is `env`. | no: not judged (an owed tablet part does not change the verdict) |
-| `flake` | It failed, then passed when run again alone; or the runner played it once more after a fault of the tool's and it passed then. | no |
-| `main` | It failed again alone and fails the same way on main's build: main is at fault. | no |
+| `flake` | It failed, then passed when run again alone; or the runner played it once more after a fault of the tool's and it passed then. | yes, after a first play that failed: one later pass does not undo a failure. After a first play that judged nothing (a fault of the tool's, too slow beside others) a landing may go on, its word is `pass-with-faults`, and the final check fails |
+| `main` | It failed again alone and fails the same way on main's build: main is at fault. | the run is not judged: the change cannot be told from a base that is broken. When the commit under test is main's own, it is a plain `fail` |
 | `new` | A picture with no approved copy, or one the change declares in `PICTURES-CHANGE.txt`. | no: approved at the landing |
 
 A check's kind is the worst of its tests, in the order fail, tool, env, flake, main, known, new, pass. The run ends with one line
 `KIND <kind> <check> <test> :: <first line of its message>` for each result that is not a pass (those of kind `main`
 first), then the last line `VERDICT pass` (exit 0), `VERDICT fail` (a fail is left: exit 1) or `VERDICT not-judged` (no
-fail, but a tool or env: exit 2). The same facts are in `verdict.json` in the run's folder. Main moves only on
+fail, but a tool, an env or a main: exit 2). The same facts are in `verdict.json` in the run's folder. Main moves only on
 `VERDICT pass`.
 
 **Run again alone.** After every lane has ended, each test that is `fail` is run once more by itself: the same build, no
@@ -290,8 +290,8 @@ other game process, a fresh folder `rerun/` in the run's folder. If it passes, i
 `D:/NebulaWork/plan/native/flakes.tsv` (time, test, renderer, commit, the first failure's message); its second run takes the
 first's place in the run's folder, the first is kept in `rerun/first/`. When that file holds three lines for one test and
 renderer within seven days, the test goes to `D:/NebulaWork/plan/native/set-aside.tsv` and the gate opens one repair for it (source `flake`, kind `fail`, check `flake:<test>`, the run folder kept whole as its evidence; `plan.py next` gives it before a step). The files live outside the repository, so a test run never changes the tree.
-A test listed there still runs and is reported (`set aside` on its line), and its `fail` does not fail a run; the gate
-prints the set-aside tests at the top of every summary, and a line leaves the file, with the test's lines of flakes.tsv, when its repair has landed (`plan.py land R-00N` does it): until then the test stays set aside, which is for ever if nobody lands the repair. The tablet's tests
+A test listed there still runs and is reported (`set aside` on its line), and its `fail` fails the run without a second play; the gate
+prints the set-aside tests at the top of every summary, and a line leaves the file, with the test's lines of flakes.tsv, when its repair has landed (`plan.py land R-00N` does it): until then the test stays on the list. The list opens the repair and excuses nothing. The tablet's tests
 are not run again (the test app is removed when the tablet's part ends).
 
 **Played once more by the runner (mend M-006).** A fault of the tool's that one more play can clear is played once more by the
@@ -334,8 +334,14 @@ are the PC's other rows. Self-test: `tools/gate/tests/pace_test.py` (`system_cas
 own definition (its test folder, or for a generated tour the files that write it) is the same on `origin/main` and in the tree
 under test; otherwise the check is skipped, with a line saying so, and the test stays `fail`. Main's build is kept by the
 gate in `D:/NebulaWork/build/base-bins/<commit>/bin`, a copy made whenever the gate moves main (the two newest are kept); with
-no copy for `origin/main` the check is skipped too. A test that fails there with the same first message is `main`: it does
-not fail the run, and it is printed first in the summary.
+no copy for `origin/main` the check is skipped too. A test that fails there with the same first message is `main`: the
+run is not judged, and it is printed first in the summary.
+
+**What the run's files call a pass (`verdict` in `result.json`, `result` in `history.tsv`).** `pass` is a whole run with nothing left open.
+`pass-with-faults` left a known failure, a report-only check, a planned check, a stress failure or a first play that judged nothing;
+`pass-and-owes` owes a check; `pass-in-part` ran chosen checks (`--only`), and a final check of chosen checks names its level
+`final-part`. The final check itself accepts none of them: an excused failure is `fail`, and a check that judged nothing (owed, planned,
+a picture nobody approved) leaves it `not-judged` (`kinds.py final_verdict`).
 
 Two runs of fixed steps that differ are a determinism fault in the game or the harness, and are treated as one.
 

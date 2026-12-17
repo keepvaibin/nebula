@@ -91,14 +91,16 @@ class Runs(unittest.TestCase):
         self.assertEqual([r["kind"] for r in row(g)["records"]], ["fail", "env"], "one line for all that was not run")
 
     def test_a_failure_of_mains_does_not(self):
+        self.s.change()
         self.s.keep_main()
         self.s.plan({"a": {"first": "fail:dark", "again": "fail:dark", "main": "fail:dark"}})
         g = self.end_of(self.make())
         self.assertFalse(g.early.stopped)
-        self.assertEqual((record_of(g, "a")["kind"], g.verdict), ("main", "pass"))
+        self.assertEqual((record_of(g, "a")["kind"], g.verdict), ("main", "not-judged"))
         self.assertTrue((g.work / "runs-tour-d3d12" / "runs" / "x" / "d").exists())
 
     def test_mains_result_is_looked_up_before_it_is_played(self):
+        self.s.change()
         self.s.plan({"a": {"first": "fail:dark", "again": "fail:dark", "main": "pass"}})
         g = self.make()
         g.main_results.keep(self.s.main_sha, {CHECK: {"a": ("fail", "dark")}})
@@ -109,7 +111,7 @@ class Runs(unittest.TestCase):
         self.s.plan({"b": {"first": "fail:dark", "again": "pass"}})
         g = self.end_of(self.make())
         self.assertFalse(g.early.stopped)
-        self.assertEqual((record_of(g, "b")["kind"], g.verdict, len(self.s.flake_lines())), ("flake", "pass", 1))
+        self.assertEqual((record_of(g, "b")["kind"], g.verdict, len(self.s.flake_lines())), ("flake", "fail", 1))
         self.assertEqual((g.work / "runs-tour-d3d12" / "runs" / "x" / "b" / "d3d12" / "phase.txt").read_text(), "again", "the pictures are its second play's")
         self.assertEqual(g.ended[CHECK]["b"], ("pass", ""))
         self.assertFalse((g.work / "rerun" / "tour-d3d12").exists(), "and it is not played a third time at the end")

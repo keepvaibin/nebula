@@ -173,6 +173,8 @@ class Background(unittest.TestCase):
 
     def test_what_would_be_heard_is_refused_before_it_starts(self):
         on, off = {"NEBULA_BACKGROUND": "1"}, {"NEBULA_SELF_TEST": "1"}
+        was, background.SWITCH = background.SWITCH, self.root / "no-switch.on"
+        self.addCleanup(setattr, background, "SWITCH", was)
         old = self.root / "wave7_perf_matrix.py"
         old.write_text("subprocess.Popen(game)")
         for command in (["python", str(old)], ["C:/x/Nebula.exe", "--pak", "p"], ["C:/x/LumaLink.exe", "run", "m"], ["lumalink", "run"]):
@@ -180,6 +182,27 @@ class Background(unittest.TestCase):
             self.assertEqual(background.loud(command, off), "")
         for command in (["python", str(FLEET.parent / "verify" / "v2_judges" / "run_overhaul_gpu_verify.py")], ["Nebula.exe", "--extension", "x.dll"], ["python", "luma_test.py", "run", "tests/lumalink"], ["lumalink", "check"]):
             self.assertEqual(background.loud(command, on), "", command)
+        for text in ("D:\\x\\Nebula.exe --pak a", 'cd D:/x && "D:/a b/NebulaVk.exe"', "start nebulad11.exe"):
+            self.assertTrue(background.loud(["cmd.exe", "/d", "/c", text], on), text)
+        for text in ("dir D:\\x\\Nebula.exe.txt", "echo built Nebula.exe", "Nebula.exe --extension quiet.dll"):
+            self.assertEqual(background.loud(["cmd.exe", "/d", "/c", text], on), "", text)
+        background.SWITCH.write_text("{}")                             # the PC's switch, seen by a shell that still holds the variable
+        self.assertTrue(background.loud(["Nebula.exe"], off))
+
+    def test_a_desktop_that_cannot_be_looked_at_ends_the_run(self):
+        was = background.windows_on_screen
+
+        def blind(pids):
+            raise OSError("the player's desktop cannot be looked at")
+        said = []
+        background.windows_on_screen = blind
+        try:
+            self.assertEqual(background.run([*PY, "-c", "import time; time.sleep(20)"], every=0.02, say=said.append), background.SEEN)
+        finally:
+            background.windows_on_screen = was
+            for name in background.variables():
+                os.environ.pop(name, None)
+        self.assertIn("cannot be looked at", said[0])
 
     def test_a_silent_start_that_cannot_be_had_is_refused(self):
         self.assertEqual(background.direct({"NEBULA_SELF_TEST": "1"}), [])
