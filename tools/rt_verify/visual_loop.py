@@ -189,11 +189,16 @@ def tree_files(tree: pathlib.Path) -> dict:
     return out
 
 
-STAMP = "reference-inputs.json"
+def stamp_of(bins: pathlib.Path) -> pathlib.Path:
+    """The stamp of a bin folder, beside it (fast_build.py wants no file of another in its folder)."""
+    return bins.with_name(bins.name + ".reference-inputs.json")
+
+
 BINS = ("Nebula.exe", "NebulaVk.exe", "smg_game.dll", "smg_game_plain.dll", "nebula_test_extension.dll", "luma-test.dll")
 
 
-def stamp(tree: pathlib.Path, bins: pathlib.Path, built: dict, ninja: str = "", build: pathlib.Path | None = None) -> dict:
+def stamp(tree: pathlib.Path, bins: pathlib.Path, built: dict, ninja: str = "", build: pathlib.Path | None = None, kind: dict | None = None,
+          files: dict | None = None) -> dict:
     """Ties a bin folder to the tree it was built from, so that a reference is asked for by its sources and not by the
     candidate's program. `built`: bin name -> the build folder's file, which must be the same bytes; with `ninja`, the
     build folder must have nothing left to do for them."""
@@ -210,14 +215,42 @@ def stamp(tree: pathlib.Path, bins: pathlib.Path, built: dict, ninja: str = "", 
             made[name] = file_sha(bins / name)
             if name in built and file_sha(pathlib.Path(build or ".") / built[name]) != made[name]:
                 raise Fault(f"{bins / name} is not the build folder's")
-    files = tree_files(tree)
+    files = files or tree_files(tree)
     inputs = {**reference_inputs(tree, files), "the build": how_built(build)}
     # A file of the bin folder the build folder did not make (a game module of another commit) is an input by its bytes.
     foreign = {n: s for n, s in made.items() if n not in built}
     record = {"schema": SCHEMA, "commit": git(tree, "rev-parse", "HEAD").decode().strip(), "dirty": bool(git(tree, "status", "--porcelain").strip()),
-              "bins": made, "foreign": foreign, "tree": digest(files), "reference": digest([inputs, {k: v for k, v in foreign.items() if k != "NebulaVk.exe"}])}
-    write_whole(bins / STAMP, json.dumps(record, indent=1).encode("utf-8"))
+              **(kind or {"profile": "release", "local_only": False}), "bins": made, "foreign": foreign, "tree": digest(files), "reference": digest([inputs, {k: v for k, v in foreign.items() if k != "NebulaVk.exe"}])}
+    write_whole(stamp_of(bins), json.dumps(record, indent=1).encode("utf-8"))
     return record
+
+
+# fast_build.py's target -> the bin file it makes.
+FAST_TARGETS = {"Nebula": "Nebula.exe", "NebulaVk": "NebulaVk.exe", "smg_game": "smg_game.dll", "smg_game_plain": "smg_game_plain.dll",
+                "nebula_test_extension": "nebula_test_extension.dll", "luma-test": "luma-test.dll"}
+
+
+def stamp_fast(tree: pathlib.Path, bins: pathlib.Path, result: pathlib.Path, build: pathlib.Path) -> dict:
+    """stamp() for a folder fast_build.py made: its result says the bytes of each program and the tree they came from. Asked for
+    nothing again: the tree now must be that tree, and the bin files those bytes."""
+    said = json.loads(result.read_text(encoding="utf-8"))
+    if said.get("schema") != "nebula-build/1" or said.get("state") != "built":
+        raise Fault(f"{result}: the build ended {said.get('state')!r}")
+    now = _module("fast_build", tree / "tools" / "dev" / "fast_build.py").Tree(tree)
+    if said.get("tree_hash") != now.hash:
+        raise Fault(f"the tree changed since the build of {result.name}")
+    built = {}
+    for target, facts in said["targets"].items():
+        name, path = FAST_TARGETS.get(target), pathlib.Path(facts["path"])
+        if name is None:
+            continue
+        if not (bins / name).is_file() or file_sha(bins / name) != facts["sha256"]:
+            raise Fault(f"{bins / name} is not the program {result.name} names")
+        built[name] = path
+    if "Nebula.exe" not in built and "NebulaVk.exe" not in built:
+        raise Fault(f"{result}: no renderer's program was built")
+    return stamp(tree, bins, built, build=build, kind={"profile": said.get("profile"), "local_only": bool(said.get("local_only", True))},
+                 files={n.decode("utf-8"): b.decode() for n, b in now.blobs.items()})
 
 
 def how_built(build: pathlib.Path | None) -> str:
@@ -240,7 +273,7 @@ def algorithm(renderer: str, bins: pathlib.Path) -> dict:
     any new build makes new references)."""
     exe = {"d3d12": "Nebula.exe", "vulkan": "NebulaVk.exe", "metal": "Nebula"}.get(renderer, "Nebula.exe")
     here = {n: file_sha(bins / n) for n in (exe, *BINS[2:]) if (bins / n).is_file()}
-    path = bins / STAMP
+    path = stamp_of(bins)
     if path.is_file():
         record = json.loads(path.read_text(encoding="utf-8"))
         if record.get("schema") == SCHEMA and all(record["bins"].get(n) == s for n, s in here.items()):
@@ -543,10 +576,12 @@ def observed(folder: pathlib.Path) -> dict:
 
     dlss = last(r"\[Renderer\] DLSS (\d+x\d+) -> (\d+x\d+)")
     plain = last(r"\[Renderer\] internal resolution (\d+x\d+) -> (\d+x\d+)")
+    # What each test picture was: the size it was drawn at, its own, and its window's (renderer_common.h say_capture_sizes).
+    taken = sorted(set(re.findall(r"^\[capture\] drawn (\d+x\d+), picture (\d+x\d+), window (\d+x\d+)", text, re.M)))
     passes = last(r"scene built, (\d+) passes \((\d+) refused\)")
     water = last(r"\[water\] traced plan: (\d+) dispatches")
     return {"adapter": last(r'\[gpu\] adapter="([^"]+)"'), "driver": last(r"\[gpu\] driver=(\S+)"),
-            "internal": dlss[0] if dlss else plain[1] if plain else None, "output": dlss[1] if dlss else plain[0] if plain else None,
+            "internal": dlss[0] if dlss else plain[1] if plain else None, "output": dlss[1] if dlss else plain[0] if plain else None, "taken": taken,
             "denoiser": last(r"\[rt\] denoiser: (.+)"), "parts": last(r"\[rt\] parts: (.+)"), "passes": int(passes[0]) if passes else 0,
             "refused": int(passes[1]) if passes else None, "water_dispatches": int(water) if water else 0,
             "started": "[rt] ray tracing started" in text, "gave_up": bool(re.search(r"\[rt\] ray tracing is off until", text)),
@@ -570,6 +605,11 @@ def candidate_faults(seen: dict, denoiser: str) -> list:
         faults.append(f"the denoiser is {seen['denoiser']!r}, not {DENOISERS[denoiser]}")
     if not seen["internal"] or seen["internal"] == seen["output"]:
         faults.append(f"internal {seen['internal']} to output {seen['output']}: the upscaler did not run")
+    asked = f"{sj.WINDOW[0]}x{sj.WINDOW[1]}"
+    if seen["output"] != asked:
+        faults.append(f"the output is {seen['output']}, not the {asked} asked for (a window cut to the desktop)")
+    if seen.get("taken") and {(seen["internal"], asked, asked)} != set(seen["taken"]):
+        faults.append(f"the pictures (drawn, picture, window) were {seen['taken']}, not all drawn at {seen['internal']} and shown at {asked}")
     if seen["device_lost"]:
         faults.append("the graphics device was lost")
     if seen["software"] != "0":
@@ -581,10 +621,12 @@ def candidate_faults(seen: dict, denoiser: str) -> list:
     return faults
 
 
-def run_faults(folder: pathlib.Path, bins: pathlib.Path, test: str, renderer: str) -> list:
-    """Why the run whose pictures lie in `folder` is no passed run of these programs (its result.json)."""
+def result_faults(folder: pathlib.Path) -> list:
+    """Why the run whose result.json lies in `folder` did not pass, or does not name its programs."""
     try:
         result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        if not isinstance(result, dict):
+            raise ValueError
     except (OSError, ValueError):
         return ["the run left no result.json"]
     faults = []
@@ -595,12 +637,22 @@ def run_faults(folder: pathlib.Path, bins: pathlib.Path, test: str, renderer: st
     checks = result.get("checks") or []
     if not checks or any(c.get("result") != "pass" for c in checks):
         faults.append("a check of the run did not pass, or none was made")
+    if not result.get("binaries"):
+        faults.append("the run names no programs")
+    return faults
+
+
+def run_faults(folder: pathlib.Path, bins: pathlib.Path, test: str, renderer: str) -> list:
+    """Why the run whose pictures lie in `folder` is no passed run of these programs (its result.json)."""
+    faults = result_faults(folder)
+    if not (folder / "result.json").is_file() or faults == ["the run left no result.json"]:
+        return faults
+    result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
     if result.get("test") != test or result.get("renderer") != renderer:
         faults.append(f"it is {result.get('test')} on {result.get('renderer')}, not {test} on {renderer}")
-    made = result.get("binaries") or {}
-    other = [n for n, sha in made.items() if not (bins / n).is_file() or file_sha(bins / n) != sha]
-    if not made or other:
-        faults.append(f"the pictures are of other programs than {bins}: {', '.join(other) or 'none is named'}")
+    other = [n for n, sha in (result.get("binaries") or {}).items() if not (bins / n).is_file() or file_sha(bins / n) != sha]
+    if other:
+        faults.append(f"the pictures are of other programs than {bins}: {', '.join(other)}")
     return faults
 
 
@@ -647,6 +699,9 @@ def keep_pose(store: pathlib.Path, target, pose, ident: dict, folder: pathlib.Pa
     seen = observed(folder)
     if seen["adapter"] != ident["platform"]["adapter"] or driver_tail(seen["driver"] or "") != driver_tail(ident["platform"]["driver"]):
         raise Fault(f"the run drew on {seen['adapter']} driver {seen['driver']}, not {ident['platform']}")
+    whole = f"{sj.WINDOW[0]}x{sj.WINDOW[1]}"
+    if seen["taken"] != [(whole, whole, whole)]:
+        raise Fault(f"the pictures (drawn, picture, window) were {seen['taken']}, a reference is {whole} throughout")
     place = pose_folder(store, target, pose, ident)
     place.parent.mkdir(parents=True, exist_ok=True)
     part = pathlib.Path(tempfile.mkdtemp(prefix="part-", dir=place.parent))
@@ -676,83 +731,179 @@ def rgb8(path) -> np.ndarray:
 
 def levels8(picture: np.ndarray) -> np.ndarray:
     """shimmer_judge's own levels of an 8-bit picture."""
-    return sj.levels(picture.astype(np.float32) / 255.0)
+    out = np.empty(picture.shape[:2], np.float32)
+    for at in range(0, len(out), 64):   # a row is worked out alone: in strips the numbers are the same, without 200 MB between
+        out[at:at + 64] = sj.levels(picture[at:at + 64].astype(np.float32) / 255.0)
+    return out
 
 
 # ---- judging -----------------------------------------------------------------------------------------------------------
 
-FLOW_SOURCE = hashlib.sha256("".join(inspect.getsource(f) for f in (
-    sj.block_flow, sj._median3, sj._half, sj._box_sum, sj.sample, sj.dense)).encode("utf-8")).hexdigest()
+def source_of(*functions) -> str:
+    return hashlib.sha256("".join(inspect.getsource(f) for f in functions).encode("utf-8")).hexdigest()
 
 
-class Flows:
-    """shimmer_judge's motion fields, which read the reference's pictures alone: each kept under both pictures' hashes and
-    the code that made it. The judge asks for them through its own names, so its rule is its own code."""
+FLOW_SOURCE = source_of(sj.block_flow, sj._median3, sj._half, sj._box_sum, sj.sample, sj.dense, sj.levels, levels8)
+MAP_SOURCE = source_of(sj.jitter_map, sj.warp, sj.dense, sj.sample, sj.levels, levels8)
+STRIP, WORKERS = 64, 16
 
-    def __init__(self, folder: pathlib.Path, names: dict):
-        self.folder, self.names, self.made, self.read = folder, names, 0, 0
 
-    def flow(self, a, b, block: int = 16, **kw):
+def kept_arrays(path: pathlib.Path, names, make):
+    """(read, arrays): what `make` gives, kept at `path` with a hash of its own; a file that is not whole is made again."""
+    if path.is_file():
+        with contextlib.suppress(Exception):
+            with np.load(path) as kept:
+                arrays, check = [kept[n] for n in names], str(kept["check"])
+            if check == marked(arrays):
+                return True, arrays
+    arrays = list(make())
+    buffer = io.BytesIO()
+    np.savez(buffer, **dict(zip(names, arrays)), check=marked(arrays))
+    write_whole(path, buffer.getvalue())
+    return False, arrays
+
+
+def marked(arrays) -> str:
+    mark = hashlib.sha256()
+    for a in arrays:
+        mark.update(f"{a.dtype} {a.shape}".encode("utf-8"))
+        mark.update(np.ascontiguousarray(a))
+    return mark.hexdigest()
+
+
+class Later:
+    """A reference picture moved onto another, not worked out: its jitter map alone is asked for, and that is kept."""
+
+    def __init__(self, key: str, make):
+        self.key, self.make = key, make
+
+
+class Quick:
+    """shimmer_judge's own steps with the same numbers, sooner. The judge asks for them through its own names, so its rule is its own code.
+
+    - The reference's motion and its jitter map read the reference's pictures alone: each is kept under those pictures' hashes
+      and the code that made it.
+    - A pixel of a moved picture, and of a jitter map, is worked out from its own place alone: only the mask's box is, in strips
+      on several threads, the rest is left 0 (nothing reads it).
+    - A picture halved once is not halved again."""
+
+    NAMES = ("block_flow", "dense", "warp", "jitter_map", "_half", "_shift")
+
+    def __init__(self, folder: pathlib.Path, names: dict, box: tuple):
+        self.folder, self.names, self.box, self.made, self.read = folder, names, box, 0, 0
+        self.keys, self.halves, self.alive = {}, {}, []   # by id: `alive` holds each such array, so no id is used twice
+
+    def mark(self, array, key):
+        self.keys[id(array)] = key
+        self.alive.append(array)
+        return array
+
+    def keep(self, key, names, make):
+        read, arrays = kept_arrays(self.folder / (key[:32] + ".npz"), names, make)
+        self.read, self.made = self.read + read, self.made + (not read)
+        return arrays
+
+    def strips(self, work, low=None, high=None):
+        low, high = self.box[0] if low is None else low, self.box[1] if high is None else high
+        list(self.pool.map(lambda at: work(at, min(at + STRIP, high)), range(low, high, STRIP)))
+
+    def block_flow(self, a, b, block: int = 16, **kw):
         if kw or id(a) not in self.names or id(b) not in self.names:
-            return self._plain(a, b, block=block, **kw)
-        path = self.folder / (digest([self.names[id(a)], self.names[id(b)], block, FLOW_SOURCE])[:32] + ".npz")
-        if path.is_file():
-            with contextlib.suppress(Exception):
-                with np.load(path) as kept:
-                    flow, error, check = kept["flow"], kept["error"], str(kept["check"])
-                if check == hashlib.sha256(flow.tobytes() + error.tobytes()).hexdigest():
-                    self.read += 1
-                    return flow, error
-        flow, error = self._plain(a, b, block=block)
-        self.made += 1
-        buffer = io.BytesIO()
-        np.savez(buffer, flow=flow, error=error, check=hashlib.sha256(flow.tobytes() + error.tobytes()).hexdigest())
-        write_whole(path, buffer.getvalue())
-        return flow, error
+            return self.plain["block_flow"](a, b, block=block, **kw)
+        key = digest([self.names[id(a)], self.names[id(b)], block, FLOW_SOURCE])
+        flow, error = self.keep(key, ("flow", "error"), lambda: self.plain["block_flow"](a, b, block=block))
+        return self.mark(flow, key), error
+
+    def dense(self, flow, shape, block: int = 16):
+        _, _, x0, x1 = self.box
+        out = np.empty((2, self.box[1] - self.box[0], x1 - x0), np.float32)
+
+        def work(at, end):
+            y, x = np.mgrid[at:end, x0:x1].astype(np.float32)
+            bx, by = (x - (block - 1) / 2.0) / block, (y - (block - 1) / 2.0) / block
+            for i in (0, 1):
+                out[i, at - self.box[0]:end - self.box[0]] = sj.sample(flow[..., i], bx, by)
+        self.strips(work)
+        key = self.keys.get(id(flow))
+        fx, fy = out[0], out[1]
+        if key is not None:
+            self.mark(fx, key), self.mark(fy, key)
+        return fx, fy
+
+    def warp(self, picture, fx, fy):
+        moved = self.keys.get(id(fx)) if self.keys.get(id(fx)) == self.keys.get(id(fy)) else None
+        if moved is not None and id(picture) in self.names:
+            return Later(digest([self.names[id(picture)], moved]), lambda: self.moved(picture, fx, fy))
+        return self.moved(picture, fx, fy)
+
+    def moved(self, picture, fx, fy):
+        y0, _, x0, x1 = self.box
+        out = np.zeros(picture.shape, np.float32)
+
+        def work(at, end):
+            y, x = np.mgrid[at:end, x0:x1].astype(np.float32)
+            out[at:end, x0:x1] = sj.sample(picture, x + fx[at - y0:end - y0], y + fy[at - y0:end - y0])
+        self.strips(work)
+        return out
+
+    def jitter_map(self, frames):
+        if any(isinstance(f, Later) for f in frames) or all(id(f) in self.names for f in frames):
+            keys = [f.key if isinstance(f, Later) else self.names.get(id(f)) for f in frames]
+            if None in keys:
+                raise Fault("the reference's jitter was asked with a picture that is not the reference's")
+            return self.keep(digest([keys, list(self.box), MAP_SOURCE, "jitter"]), ("map",),
+                             lambda: [self.jitter([f.make() if isinstance(f, Later) else f for f in frames])])[0]
+        return self.jitter(frames)
+
+    def jitter(self, frames):
+        _, _, x0, x1 = self.box
+        out = np.zeros(frames[0].shape, np.float32)
+
+        def work(at, end):
+            out[at:end, x0:x1] = self.plain["jitter_map"]([f[at:end, x0:x1] for f in frames])
+        self.strips(work)
+        return out
+
+    def _half(self, a):
+        if id(a) not in self.halves:
+            self.alive.append(a)
+            h, w = a.shape[0] // 2, a.shape[1] // 2
+            out = np.empty((h, w), self.plain["_half"](a[:2, :2]).dtype)
+
+            def work(at, end):
+                out[at:end] = self.plain["_half"](a[2 * at:2 * end])
+            self.strips(work, 0, h)
+            self.halves[id(a)] = out
+        return self.halves[id(a)]
+
+    def _shift(self, a, dx, dy):
+        y0, y1, x0, x1 = self.box
+        out = np.zeros_like(a)
+        xs = np.clip(np.arange(x0, x1) + dx, 0, a.shape[1] - 1)
+
+        def work(at, end):
+            out[at:end, x0:x1] = a[np.ix_(np.clip(np.arange(at, end) + dy, 0, a.shape[0] - 1), xs)]
+        self.strips(work)
+        return out
 
     def __enter__(self):
-        self._plain = sj.block_flow
-        sj.block_flow = self.flow
+        self.pool = concurrent.futures.ThreadPoolExecutor(WORKERS)
+        self.plain = {n: getattr(sj, n) for n in self.NAMES}
+        for n in self.NAMES:
+            setattr(sj, n, getattr(self, n))
         return self
 
     def __exit__(self, *_):
-        sj.block_flow = self._plain
-
-
-def warp_in(box):
-    """shimmer_judge's dense and warp for the pixels of `box` alone (y0, y1, x0, x1), the rest left 0: each pixel's value is its
-    own look-up, so inside the box they are the same numbers."""
-    y0, y1, x0, x1 = box
-
-    def dense(flow, shape, block: int = 16):
-        y, x = np.mgrid[y0:y1, x0:x1].astype(np.float32)
-        bx, by = (x - (block - 1) / 2.0) / block, (y - (block - 1) / 2.0) / block
-        return sj.sample(flow[..., 0], bx, by), sj.sample(flow[..., 1], bx, by)
-
-    def warp(picture, fx, fy):
-        y, x = np.mgrid[y0:y1, x0:x1].astype(np.float32)
-        out = np.zeros(picture.shape, np.float32)
-        out[y0:y1, x0:x1] = sj.sample(picture, x + fx, y + fy)
-        return out
-
-    return dense, warp
-
-
-@contextlib.contextmanager
-def only_in(box):
-    plain = sj.dense, sj.warp
-    sj.dense, sj.warp = warp_in(box)
-    try:
-        yield
-    finally:
-        sj.dense, sj.warp = plain
+        for n, plain in self.plain.items():
+            setattr(sj, n, plain)
+        self.pool.shutdown()
 
 
 def mask_box(mask: np.ndarray) -> tuple:
     """The mask's box and a tile more each way (the judge looks at a mask's own pixels, and at tiles half in it)."""
     ys, xs = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
     pad = max(32, mask.shape[1] // 30)
-    return max(0, ys[0] - pad), min(mask.shape[0], ys[-1] + 1 + pad), max(0, xs[0] - pad), min(mask.shape[1], xs[-1] + 1 + pad)
+    return max(0, int(ys[0]) - pad), min(mask.shape[0], int(ys[-1]) + 1 + pad), max(0, int(xs[0]) - pad), min(mask.shape[1], int(xs[-1]) + 1 + pad)
 
 
 # shimmer_judge measures jitter alone, and a picture with half of the one before in it jitters less. This asks the kept
@@ -761,6 +912,9 @@ def mask_box(mask: np.ndarray) -> tuple:
 HISTORY_BLOCK, HISTORY_ALIKE, HISTORY_CHANGE, HISTORY_BLOCKS = 24, 0.95, 4.0, 50
 # Half way between the tracer's own filters at the shore (0.19) and the same pictures with a quarter of the one before (0.43).
 HISTORY_LIMIT = 0.31
+# A trail in a part of the picture moves no median. 24 clean shore captures: at most 0.013 of a picture's blocks hold over half of the
+# picture before, each alone (no two touch). The left third holding it whole: 0.27 and more, 15 and more of them joined.
+HISTORY_PART, HISTORY_PATCH = 0.04, 4
 
 
 @dataclasses.dataclass
@@ -771,6 +925,8 @@ class History:
     passed: bool
     mode: str = "history"
     limit: float = HISTORY_LIMIT
+    part: float = 0.0   # the most of one picture's blocks that hold over half of the picture before
+    patch: int = 0      # the most of them joined
 
     @property
     def judged(self) -> bool:
@@ -780,6 +936,7 @@ class History:
         if not self.judged:
             return f"NOT JUDGED {self.target} history: {self.blocks} blocks the picture and its reference show alike, {HISTORY_BLOCKS} are needed"
         return (f"{'PASS' if self.passed else 'FAIL'} {self.target} history: {self.past:.2f} of the picture before, limit {self.limit}; "
+                f"{100 * self.part:.1f}% of the blocks hold over half of it, limit {100 * HISTORY_PART:.0f}%, {self.patch} joined, limit {HISTORY_PATCH - 1}; "
                 f"{self.blocks} blocks (visual_loop's own check, not shimmer_judge's)")
 
 
@@ -788,23 +945,45 @@ def quarter(a: np.ndarray) -> np.ndarray:
     return a[:h * 4, :w * 4].reshape(h, 4, w, 4).mean((1, 3))
 
 
+def joined(flags: np.ndarray) -> int:
+    """The most flags that touch each other, corners included."""
+    left, most = {(int(y), int(x)) for y, x in zip(*np.nonzero(flags))}, 0
+    while left:
+        edge, n = [left.pop()], 0
+        while edge:
+            y, x = edge.pop()
+            n += 1
+            near = {(y + v, x + u) for v in (-1, 0, 1) for u in (-1, 0, 1)} & left
+            left -= near
+            edge += near
+        most = max(most, n)
+    return most
+
+
 def history_of(frames: list, places: list, key: str = "") -> History:
     """`frames` and `places` at a quarter of the size: the moving pictures and the reference at each one's place."""
+    n = HISTORY_BLOCK
+    rows, across = places[0].shape[0] // n, places[0].shape[1] // n
+
     def blocks(a):
-        n = HISTORY_BLOCK
-        h, w = a.shape[0] // n, a.shape[1] // n
-        x = a[:h * n, :w * n].reshape(h, n, w, n).transpose(0, 2, 1, 3).reshape(-1, n * n)
+        x = a[:rows * n, :across * n].reshape(rows, n, across, n).transpose(0, 2, 1, 3).reshape(-1, n * n)
         return x - x.mean(1, keepdims=True)
-    kept, shares = [blocks(p) for p in places], []
+    kept, shares, parts, patches = [blocks(p) for p in places], [], [], []
     for i in range(1, len(frames)):
         y, now, change = blocks(frames[i]), kept[i], kept[i - 1] - kept[i]
         both = kept[i - 1] + now
         alike = (y * both).sum(1) / np.sqrt((y * y).sum(1) * (both * both).sum(1) + 1e-9)
         ok = (alike > HISTORY_ALIKE) & ((change * change).mean(1) > HISTORY_CHANGE)
-        shares.append((((y - now) * change).sum(1) / ((change * change).sum(1) + 1e-9))[ok])
+        share = ((y - now) * change).sum(1) / ((change * change).sum(1) + 1e-9)
+        shares.append(share[ok])
+        over = ok & (share > 0.5)
+        parts.append(float(over.sum() / max(ok.sum(), 1)))
+        patches.append(joined(over.reshape(rows, across)))
     fewest = min(len(a) for a in shares)
     worst = max((float(np.median(a)) for a in shares if len(a)), default=1.0)
-    return History(key, worst, fewest, fewest >= HISTORY_BLOCKS and worst <= HISTORY_LIMIT)
+    part, patch = max(parts), max(patches)
+    return History(key, worst, fewest, fewest >= HISTORY_BLOCKS and worst <= HISTORY_LIMIT and part <= HISTORY_PART and patch < HISTORY_PATCH,
+                   part=part, patch=patch)
 
 
 def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, modes, flows: pathlib.Path) -> list:
@@ -825,12 +1004,13 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
         frames = dict(zip(want, pool.map(shot, want)))
         asked = [(p, n) for p in references for n in pose_names(p)]
         got = dict(zip(asked, pool.map(lambda a: kept(*a), asked)))
+        marks = dict(zip([*asked, *want], pool.map(lambda a: hashlib.sha256(np.ascontiguousarray(a)).digest(), [*(got[a][0] for a in asked), *(frames[n] for n in want)])))
     for (array, sha) in got.values():
         names[id(array)] = sha
     # Every traced frame has noise of its own: two alike are one picture kept twice, and one that is the reference's is it.
-    seen_before = {hashlib.sha256(np.ascontiguousarray(array)).digest(): f"the reference's {n}" for (_, n), (array, _) in got.items()}
+    seen_before = {marks[a]: f"the reference's {a[1]}" for a in asked}
     for name in want:
-        mark = hashlib.sha256(np.ascontiguousarray(frames[name])).digest()
+        mark = marks[name]
         if mark in seen_before:
             raise Fault(f"{name} is {seen_before[mark]} to the last bit: no second traced frame")
         seen_before[mark] = name
@@ -843,7 +1023,8 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
     out = []
     try:
         if "still" in modes:
-            out.append(sj.judge_still([frames[f"s{i}"] for i in range(sj.FRAMES)], held, mask, target.key))
+            with Quick(flows, names, mask_box(mask)):
+                out.append(sj.judge_still([frames[f"s{i}"] for i in range(sj.FRAMES)], held, mask, target.key))
             # A fact, no verdict: shimmer_judge lets half of the light pass.
             out[0].light = float(frames["s0"][mask].mean() / max(held[0][mask].mean(), 1e-6))
         if "moving" in modes:
@@ -851,14 +1032,16 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
             game = sj.picture_frames(facts, [f"m{i}" for i in range(sj.FRAMES)])
             if game is None or any(g is None for g in game):
                 raise Fault("the run says no game frame for its moving pictures: which place each shows is not known")
-            with Flows(flows, names) as cache, only_in(mask_box(mask)):
+            with Quick(flows, names, mask_box(mask)) as cache:
                 v = sj.judge_moving([frames[f"m{i}"] for i in range(sj.FRAMES)], places, sj.moving_places(), mask, target.key, game_frames=game)
             v.flows = (cache.read, cache.made)
             out.append(v)
             if v.surface is not None:
                 out.append(v.surface)
             at = sj.moving_places()
-            out.append(history_of([quarter(frames[f"m{i}"]) for i in range(sj.FRAMES)], [quarter(places[p]) for p in at], target.key))
+            with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
+                small = list(pool.map(quarter, [*(frames[f"m{i}"] for i in range(sj.FRAMES)), *(places[p] for p in at)]))
+            out.append(history_of(small[:sj.FRAMES], small[sj.FRAMES:], target.key))
     except sj.CannotJudge as error:
         raise Fault(str(error)) from error
     return out
@@ -877,6 +1060,7 @@ def pictures_in(folder: pathlib.Path) -> pathlib.Path:
 # Where two captures differ by more than two of the same program do: tiles of the still pictures, on the whole picture (the
 # judge's masks leave the HUD's corners and the player out). A tile's figure is its share of pixels off by over 2 levels.
 CHANGE_TILE, CHANGE_LEVELS, CHANGE_SHARE, CHANGE_TIMES = 128, 2, 0.005, 4.0
+CHANGE_COLOUR, CHANGE_REPEATS = 0.5, 3
 
 
 def tile_shares(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -886,14 +1070,33 @@ def tile_shares(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.array([[off[y * n:(y + 1) * n, x * n:(x + 1) * n].mean() for x in range(w)] for y in range(h)])
 
 
-def changed_tiles(a, b, repeats) -> list:
-    """(share, the repeats' most, x, y) of each changed tile, the most changed first; `repeats`: more captures of `a`'s program."""
+def tile_colours(a: np.ndarray) -> np.ndarray:
+    n = CHANGE_TILE
+    h, w = -(-a.shape[0] // n), -(-a.shape[1] // n)
+    return np.array([[a[y * n:(y + 1) * n, x * n:(x + 1) * n].mean((0, 1), dtype=np.float64) for x in range(w)] for y in range(h)])
+
+
+@dataclasses.dataclass
+class Change:
+    tiles: list     # (share, the repeats' most, x, y), the most changed first
+    colours: list   # (levels, the repeats' most, x, y) of the tiles whose mean colour changed
+    blind: int      # tiles in which one program's own runs differ so much that no share could be too large
+
+
+def changed_tiles(a, b, repeats) -> Change:
+    """Where `b` differs from `a` by more than `a`'s own program does in `repeats`."""
     if not repeats or any(len(x) != len(a) for x in (b, *repeats)) or not len(a):
         raise Fault("the captures have not the same pictures")
+    if any(x.shape != a[0].shape for of in (a, b, *repeats) for x in of):
+        raise Fault("the captures' pictures are not of one size")
     of = lambda p, q: np.mean([tile_shares(x, y) for x, y in zip(p, q)], axis=0)  # noqa: E731
     noise, change = np.max([of(a, x) for x in repeats], axis=0), of(a, b)
     limit = np.maximum(CHANGE_SHARE, CHANGE_TIMES * noise)
-    return sorted(((float(change[y, x]), float(noise[y, x]), int(x) * CHANGE_TILE, int(y) * CHANGE_TILE) for y, x in zip(*np.nonzero(change > limit))), reverse=True)
+    mean = lambda p: np.mean([tile_colours(x) for x in p], axis=0)  # noqa: E731
+    was = mean(a)
+    moved, drift = np.abs(mean(b) - was).max(2), np.max([np.abs(mean(x) - was).max(2) for x in repeats], axis=0)
+    rank = lambda flags, by, own: sorted(((float(by[y, x]), float(own[y, x]), int(x) * CHANGE_TILE, int(y) * CHANGE_TILE) for y, x in zip(*np.nonzero(flags))), reverse=True)  # noqa: E731
+    return Change(rank(change > limit, change, noise), rank(moved > np.maximum(CHANGE_COLOUR, CHANGE_TIMES * drift), moved, drift), int((limit >= 1.0).sum()))
 
 
 def same_start(firsts: dict) -> None:
@@ -902,18 +1105,47 @@ def same_start(firsts: dict) -> None:
         raise Fault(f"not comparable pixel by pixel: the tracer's first frame is {firsts}")
 
 
+def run_of(pictures: pathlib.Path) -> dict:
+    """The passed run that made these pictures (its result.json), and what it drew, to tell a run given twice."""
+    folder = pictures.parent
+    if faults := result_faults(folder):
+        raise Fault(f"{folder}: {'; '.join(faults)}")
+    result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    drew = digest([file_sha(folder / "result.json"), *(file_sha(pictures / f"s{i}.png") for i in range(sj.FRAMES))])
+    return {"programs": result["binaries"], "what": (result.get("test"), result.get("renderer")), "drew": drew}
+
+
 def cmd_changed(args) -> int:
-    folders = [pictures_in(p) for p in (args.a, args.b, *args.again)]
-    first = lambda f: next((int(n) for n in re.findall(r"^\[rt\] frame (\d+):", run_text(f.parent), re.M)), None)  # noqa: E731
-    same_start({p.name: first(f) for p, f in zip((args.a, args.b, *args.again), folders)})
+    if len(args.again) < CHANGE_REPEATS:
+        raise Fault(f"{len(args.again)} more captures of A's program; {CHANGE_REPEATS} are needed to know its own noise")
+    given = (args.a, args.b, *args.again)
+    folders = [pictures_in(p) for p in given]
     names = [f"s{i}" for i in range(sj.FRAMES)]
     if missing := [str(f / f"{n}.png") for f in folders for n in names if not (f / f"{n}.png").is_file()]:
         raise Fault(f"no picture {missing[0]}")
+    if len({f.resolve() for f in folders}) != len(folders):
+        raise Fault("a capture is named twice: compared with itself nothing changes")
+    runs = [run_of(f) for f in folders]
+    if len({r["drew"] for r in runs}) != len(runs):
+        raise Fault("two of the folders hold one run's pictures: a copy is no second run")
+    if len({r["what"] for r in runs}) != 1:
+        raise Fault(f"the captures are of {sorted({str(r['what']) for r in runs})}, not of one test on one renderer")
+    if other := [p.name for p, r in zip(args.again, runs[2:]) if r["programs"] != runs[0]["programs"]]:
+        raise Fault(f"{', '.join(other)} is no run of A's program: its differences are not A's noise")
+    first = lambda f: next((int(n) for n in re.findall(r"^\[rt\] frame (\d+):", run_text(f.parent), re.M)), None)  # noqa: E731
+    same_start({str(p): first(f) for p, f in zip(given, folders)})
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         sets = [list(pool.map(lambda n, f=f: rgb8(f / f"{n}.png"), names)) for f in folders]
-    tiles = changed_tiles(sets[0], sets[1], sets[2:])
-    for share, noise, x, y in tiles[:args.most]:
+    seen = changed_tiles(sets[0], sets[1], sets[2:])
+    for share, noise, x, y in seen.tiles[:args.most]:
         print(f"  changed at ({x}, {y}): {100 * share:.1f}% of the tile, {100 * noise:.2f}% between runs of one program")
+    for levels, drift, x, y in seen.colours[:args.most]:
+        print(f"  another mean colour at ({x}, {y}): by {levels:.2f} levels, {drift:.2f} between runs of one program")
+    if seen.blind:
+        print(f"  {seen.blind} tiles differ so much between runs of one program that only their mean colour could be compared")
+    if runs[1]["programs"] == runs[0]["programs"]:
+        print("  A and B are runs of the same programs")
+    tiles = {t[2:] for t in (*seen.tiles, *seen.colours)}
     print(f"{'CHANGED' if tiles else 'UNCHANGED'}: {len(tiles)} tiles of {CHANGE_TILE} pixels, still pictures (a difference, not a verdict)")
     return 1 if tiles else 0
 
@@ -995,7 +1227,7 @@ def cmd_candidate(args) -> int:
         faults = candidate_faults(seen, args.denoiser) + run_faults(run["folder"], args.bin, test["name"], args.renderer)
         faults += [] if run["passed"] else ["the runner does not say it passed"]
         (run["folder"] / "observed.json").write_text(json.dumps({**seen, "faults": faults}, indent=1), encoding="utf-8")
-        print(f"{target.run_key}: {'; '.join(faults) if faults else 'captured'}; internal {seen['internal']}, output {seen['output']}, {seen['denoiser']}")
+        print(f"{target.run_key}: {'; '.join(faults) if faults else 'captured'}; drawn at {seen['internal']}, shown at {seen['output']}, {seen['denoiser']}")
         print(f"  spans: {json.dumps({k: round(v, 3) for k, v in run['spans'].items()})}")
         worst = max(worst, 2 if faults else 0)
     return worst
@@ -1133,18 +1365,20 @@ def self_test() -> int:
     plain = sj.judge_moving(frames, places, expected, mask, game_frames=list(range(100, 108)))
     with tempfile.TemporaryDirectory() as folder:
         names = {id(p): str(k) for k, p in places.items()}
-        for turn, count in (("made", (0, 7)), ("read", (7, 0))):
-            with Flows(pathlib.Path(folder), names) as cache, only_in(mask_box(mask)):
+        for turn, count in (("made", (0, 8)), ("read", (8, 0))):
+            with Quick(pathlib.Path(folder), names, mask_box(mask)) as cache:
                 again = sj.judge_moving(frames, places, expected, mask, game_frames=list(range(100, 108)))
             expect((cache.read, cache.made) == count, f"flows {turn}: {cache.read} read, {cache.made} made")
             expect(dataclasses.asdict(again) == dataclasses.asdict(plain) and dataclasses.asdict(again.surface) == dataclasses.asdict(plain.surface),
                    f"flows {turn}: the verdict is not shimmer_judge's: {again.line()} / {plain.line()}")
         broken = next(pathlib.Path(folder).glob("*.npz"))
         broken.write_bytes(broken.read_bytes()[:-40])
-        with Flows(pathlib.Path(folder), names) as cache, only_in(mask_box(mask)):
+        with Quick(pathlib.Path(folder), names, mask_box(mask)) as cache:
             again = sj.judge_moving(frames, places, expected, mask, game_frames=list(range(100, 108)))
         expect(cache.made == 1 and dataclasses.asdict(again) == dataclasses.asdict(plain), "a cut-short kept flow is read")
     expect(sj.block_flow.__name__ == "block_flow" and sj.warp.__module__ == "shimmer_judge", "the judge is not put back as it was")
+    shot = rng.integers(0, 256, (200, 333, 3)).astype(np.uint8)
+    expect(np.array_equal(levels8(shot), sj.levels(shot.astype(np.float32) / 255.0)), "levels8 are not shimmer_judge's levels")
     # The history check: a place's own picture reads 0, half of the one before one half; too little to look at is no pass.
     wide = np.asarray(Image.fromarray(rng.normal(100, 40, (50, 75)).astype(np.float32)).resize((600, 400), Image.BICUBIC))
     moved = [wide[:, i:i + 560] for i in range(4)]
@@ -1153,6 +1387,12 @@ def self_test() -> int:
         expect(abs(got.past - share) < 0.05 and got.passed == passes, f"{share} of the picture before reads {got.past:.3f}")
         if not passes:
             refused.append(f"history: {got.line()}")
+    for side, passes in ((0, True), (200, False)):   # the left 200 of 560 columns hold the whole picture before
+        got = history_of([moved[0]] + [np.concatenate([moved[i - 1][:, :side], moved[i][:, side:]], axis=1) for i in range(1, 4)], moved)
+        expect(got.past <= HISTORY_LIMIT and got.passed == passes, f"a trail in {side} of 560 columns: {got.line()}")
+        if not passes:
+            refused.append(f"history: {got.line()}")
+    expect(joined(np.array([[1, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 1]], bool)) == 3 and joined(np.zeros((2, 2), bool)) == 0, "the blocks that touch are miscounted")
     blank = history_of([np.full((400, 560), 100.0)] * 4, moved)
     expect(not blank.judged and not blank.passed, "a picture nothing of which is the reference's passes the history check")
     refused.append(f"history: {blank.line()}")
@@ -1160,12 +1400,58 @@ def self_test() -> int:
     flat = rng.integers(60, 190, (512, 768, 3)).astype(np.uint8)
     noisy = lambda: [np.clip(flat + rng.integers(-1, 2, flat.shape), 0, 255).astype(np.uint8) for _ in range(2)]  # noqa: E731
     one, two, again = noisy(), noisy(), noisy()
-    expect(not changed_tiles(one, two, [again]), "the noise of a repeat is a change")
+    got = changed_tiles(one, two, [again])
+    expect(not got.tiles and not got.colours and not got.blind, "the noise of a repeat is a change")
     for picture in two:
         picture[300:312, 400:412] = 255
     got = changed_tiles(one, two, [again])
-    expect([t[2:] for t in got] == [(384, 256)], f"a patch of 12 pixels is found at {got}")
-    refused.append(f"changed: a patch of 12 pixels, found in the tile at {got[0][2:]}")
+    expect([t[2:] for t in got.tiles] == [(384, 256)], f"a patch of 12 pixels is found at {got.tiles}")
+    refused.append(f"changed: a patch of 12 pixels, found in the tile at {got.tiles[0][2:]}")
+    # A tile whose own runs differ in a third of its pixels: no share could be too large, its mean colour tells.
+    def rough(colour=0):
+        sets = noisy()
+        for picture in sets:
+            tile = picture[128:256, 256:384]
+            tile[rng.random(tile.shape[:2]) < 0.17] += 12
+            tile += np.uint8(colour)
+        return sets
+    one, again = rough(), [rough() for _ in range(3)]
+    got = changed_tiles(one, rough(), again)
+    expect(got.blind == 1 and not got.tiles and not got.colours, f"a noisy tile that did not change: {got}")
+    got = changed_tiles(one, rough(3), again)
+    expect(got.blind == 1 and [t[2:] for t in got.colours] == [(256, 128)], f"a noisy tile 3 levels brighter: {got}")
+    refused.append("changed: a noisy tile 3 levels brighter, by its mean colour")
+    # The whole command: what it is given is three more passed runs of A's program, none of them named or copied twice.
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+
+        def run(name, program="1", verdict="pass", patch=False):
+            made = root / name / "runs" / "x" / "d3d12"
+            (made / "pictures").mkdir(parents=True)
+            for i in range(sj.FRAMES):
+                picture = np.clip(flat[:256, :256] + rng.integers(-1, 2, (256, 256, 3)), 0, 255).astype(np.uint8)
+                if patch:
+                    picture[40:60, 40:60] = 255
+                Image.fromarray(picture).save(made / "pictures" / f"s{i}.png", compress_level=1)
+            (made / "run.log").write_text("[rt] frame 960: traced\n")
+            (made / "result.json").write_text(json.dumps({"verdict": verdict, "kind": verdict, "exit": 0, "checks": [{"result": "pass"}], "test": "x",
+                                                          "renderer": "d3d12", "binaries": {"Nebula.exe": program * 64}}))
+            return root / name
+        a, same, other, more = run("a"), run("same", "2"), run("other", "2", patch=True), [run(f"r{i}") for i in range(3)]
+        bad, foreign = run("bad", "2", "fail"), run("foreign", "3")
+        shutil.copytree(other, root / "copy")
+
+        def said(b, again):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cmd_changed(argparse.Namespace(a=a, b=b, again=again, most=8))
+        expect(said(same, more) == 0, "another program that draws the same is a change")
+        expect(said(other, more) == 1, "a changed patch is no change")
+        refused.append("changed: a patch of 20 pixels, by the whole command")
+        for what, b, again in (("the same folder twice", a, more), ("the changed run among the repeats", other, [*more[:2], other]),
+                               ("a copy of the changed run among the repeats", other, [*more[:2], root / "copy"]), ("two repeats", same, more[:2]),
+                               ("a failed run", bad, more), ("a repeat of another program", same, [*more[:2], foreign])):
+            refuses(lambda: said(b, again), f"changed: {what}")
+    one, two, again = noisy(), noisy(), noisy()
     refuses(lambda: changed_tiles(one, two[:1], [again]), "changed: captures of different lengths")
     refuses(lambda: same_start({"a": 960, "b": 962}), "changed: a tracer that started two frames later")
     refuses(lambda: same_start({"a": 960, "b": None}), "changed: a run that does not say its first frame")
@@ -1208,11 +1494,12 @@ def self_test() -> int:
         (run / "run.log").write_text(line % (899 + shot), encoding="utf-8")
         expect(proof_of(shore, pose, WHOLE_PATHS, run, test)["pixels"] == 100, "a whole reference is refused")
     # A picture the tracer did not draw is no candidate.
-    good = {"started": True, "gave_up": False, "passes": 38, "refused": 0, "denoiser": "DLSS Ray Reconstruction (x)", "internal": "2560x1413",
-            "output": "3840x2119", "device_lost": False, "software": "0", "ended": True, "parts": "preset high sun high"}
+    good = {"started": True, "gave_up": False, "passes": 38, "refused": 0, "denoiser": "DLSS Ray Reconstruction (x)", "internal": "2560x1440",
+            "output": "3840x2160", "taken": [("2560x1440", "3840x2160", "3840x2160")], "device_lost": False, "software": "0", "ended": True, "parts": "preset high sun high"}
     expect(not candidate_faults(good, "dlss") and candidate_faults(good, "built-in"), "a traced run is refused")
     for change in ({"started": False}, {"gave_up": True}, {"passes": 0}, {"refused": 2}, {"denoiser": "the tracer's own filters"}, {"denoiser": None},
-                   {"internal": "3840x2119"}, {"device_lost": True}, {"software": "1"}, {"software": None}, {"ended": False}, {"parts": "preset low sun low"}):
+                   {"internal": "3840x2160"}, {"output": "3840x2119"},
+                   {"taken": [("2560x1413", "3840x2119", "3840x2119"), ("2560x1440", "3840x2160", "3840x2160")]}, {"taken": [("2560x1440", "3840x2160", "3840x2119")]}, {"device_lost": True}, {"software": "1"}, {"software": None}, {"ended": False}, {"parts": "preset low sun low"}):
         faults = candidate_faults({**good, **change}, "dlss")
         expect(faults, f"a run with {change} is a candidate")
         refused.append(f"candidate {change}: {faults[0]}")
@@ -1247,7 +1534,9 @@ def main(argv=None) -> int:
     p.add_argument("--tree", type=folder, required=True)
     p.add_argument("--bin", type=folder, required=True)
     p.add_argument("--build", type=folder, required=True)
-    p.add_argument("--ninja", required=True)
+    how = p.add_mutually_exclusive_group(required=True)
+    how.add_argument("--ninja", help="this build folder's own ninja: it is asked whether anything is left to build")
+    how.add_argument("--fast", type=folder, metavar="RESULT.json", help="fast_build.py's result in place of --ninja and --built")
     p.add_argument("--built", action="append", default=[], metavar="NAME=PATH", help="a bin file and the build folder's path of it")
     for name in ("candidate", "reference", "look"):
         p = sub.add_parser(name)
@@ -1287,8 +1576,9 @@ def main(argv=None) -> int:
         if args.what == "self-test":
             return self_test()
         if args.what == "stamp":
-            record = stamp(args.tree, args.bin, dict(b.split("=", 1) for b in args.built), args.ninja, args.build)
-            print(json.dumps({k: record[k] for k in ("commit", "dirty", "tree", "reference")}, indent=1))
+            record = (stamp_fast(args.tree, args.bin, args.fast, args.build) if args.fast else
+                      stamp(args.tree, args.bin, dict(b.split("=", 1) for b in args.built), args.ninja, args.build))
+            print(json.dumps({k: record[k] for k in ("commit", "dirty", "profile", "local_only", "tree", "reference")}))
             return 0
         if args.what == "compare":
             found = compare(args.a, args.b)
