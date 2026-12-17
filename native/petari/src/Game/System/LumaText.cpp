@@ -9,9 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// One list for every mod: a mod's kept runs, each with its text's bytes (the key) and a hash to skip most compares. A
-// lookup walks the mod's entries; texts given to the game are few per mod (a talk's lines, a plate's name), and the
-// list is the game thread's alone, so it takes no lock.
+// One list for every mod: a mod's kept runs, each with its text's bytes (the key) and their hash. They are kept while the
+// mod runs (luma.h text_runs: the game may hold them), so a mod that shows a changing number has thousands: a lookup goes
+// by the hash's chain, not the whole list. The list is the game thread's alone, so it takes no lock.
 
 // LumaScript's generated code holds the game's runs as lumart_runs (lumart.h): six fields of a pointer's size, the
 // count padded to one; LumaCore.text_runs writes and runs_text reads them as the game's record.
@@ -28,11 +28,13 @@ namespace luma {
                 uint64_t size;
                 char* bytes;             // malloc'd copy of the text
                 TextRunBuffer* runs;     // in the root arena
+                uint32_t next;           // the next entry + 1 of its hash's chain, 0 at the end
             };
 
             Kept* sKept = nullptr;  // malloc'd
             uint32_t sCount = 0;
-            uint32_t sRoom = 0;
+            uint32_t sRoom = 0;          // a power of two
+            uint32_t* sFirst = nullptr;  // malloc'd: each chain's first entry + 1; sRoom chains
             uint32_t sGone = 0;  // entries of mods taken out (mod null), kept until the scene ends
 
             uint64_t hashOf(const char* p, uint64_t n) {
@@ -41,6 +43,23 @@ namespace luma {
                     h = (h ^ static_cast< uint8_t >(p[i])) * 0x100000001b3ull;
                 }
                 return h;
+            }
+
+            void chain(uint32_t i) {
+                uint32_t& rFirst = sFirst[sKept[i].hash & (sRoom - 1u)];
+                sKept[i].next = rFirst;
+                rFirst = i + 1u;
+            }
+
+            // Every chain anew: the list was moved or entries left it.
+            void chainAll() {
+                if (sRoom == 0) {
+                    return;
+                }
+                memset(sFirst, 0, sizeof(uint32_t) * sRoom);
+                for (uint32_t i = 0; i < sCount; i++) {
+                    chain(i);
+                }
             }
 
             struct Sink {
@@ -192,8 +211,8 @@ namespace luma {
             }
             const char* const pBytes = pUtf8 != nullptr ? pUtf8 : "";
             const uint64_t hash = hashOf(pBytes, size);
-            for (uint32_t i = 0; i < sCount; i++) {
-                const Kept& rKept = sKept[i];
+            for (uint32_t at = sRoom != 0 ? sFirst[hash & (sRoom - 1u)] : 0u; at != 0; at = sKept[at - 1u].next) {
+                const Kept& rKept = sKept[at - 1u];
                 if (rKept.mod == pMod && rKept.hash == hash && rKept.size == size && memcmp(rKept.bytes, pBytes, size) == 0) {
                     const TextRuns view = rKept.runs->view();
                     memcpy(pOut, &view, sizeof(view));
@@ -207,7 +226,14 @@ namespace luma {
                     return -6;
                 }
                 sKept = pNew;
+                uint32_t* const pFirst = static_cast< uint32_t* >(::malloc(sizeof(uint32_t) * room));
+                if (pFirst == nullptr) {
+                    return -6;
+                }
+                ::free(sFirst);
+                sFirst = pFirst;
                 sRoom = room;
+                chainAll();
             }
             char* const pCopy = static_cast< char* >(::malloc(static_cast< size_t >(size) + 1u));
             if (pCopy == nullptr) {
@@ -224,7 +250,8 @@ namespace luma {
             }
             Sink sink = {pRuns};
             nebula_text::parse(pCopy, sink);
-            sKept[sCount++] = Kept{pMod, hash, size, pCopy, pRuns};
+            sKept[sCount++] = Kept{pMod, hash, size, pCopy, pRuns, 0u};
+            chain(sCount - 1u);
             const TextRuns view = pRuns->view();
             memcpy(pOut, &view, sizeof(view));
             return 0;
@@ -254,12 +281,16 @@ namespace luma {
         }
 
         void sceneGone() {
+            if (sGone == 0) {
+                return;
+            }
             for (uint32_t i = sCount; i > 0 && sGone != 0; i--) {
                 if (sKept[i - 1u].mod == nullptr) {
                     dropAt(i - 1u);
                     sGone--;
                 }
             }
+            chainAll();
         }
     }  // namespace text
 }  // namespace luma

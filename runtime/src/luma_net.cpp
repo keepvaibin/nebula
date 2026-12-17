@@ -302,7 +302,9 @@ constexpr auto kConnectTime = std::chrono::seconds(10);
 // A closed socket's queued bytes go for at most this long; a peer that never reads cannot hold the descriptor (and the
 // mod's queued budget) past it.
 constexpr auto kCloseTime = std::chrono::seconds(10);
-constexpr int kPollMs = 10;  // the I/O thread's wait while it holds sockets (a socket made meanwhile waits at most this)
+constexpr int kPollMs = 10;  // the I/O thread's wait while a socket has a turn no descriptor tells of (a pipe, a deadline)
+// Its wait when each socket only waits for bytes: the poll ends as they come, and every change a mod makes wakes it.
+constexpr int kQuietPollMs = 250;
 
 std::atomic<const LumaServiceKernel*> g_kernel{nullptr};
 
@@ -2797,6 +2799,7 @@ void io_loop() {
         fds.clear();
         std::uint64_t asked = 0;  // the settle asked when this pass began
         bool settling = false;    // and not answered yet
+        bool quiet = false;       // every socket is in the poll and only waits for bytes
         {
             std::unique_lock<std::mutex> lock(g_lock);
             g_io->ready.wait(lock, [] {
@@ -2844,6 +2847,11 @@ void io_loop() {
                     polled.push_back(socket);
                     fds.push_back(fd);
                 }
+                quiet = g_io->wake != kNoSock && std::all_of(g_sockets.begin(), g_sockets.end(), [&](const Socket* s) {
+                    return s->system_closed ||
+                           (std::find(polled.begin(), polled.end(), s) != polled.end() && !s->closing &&
+                            s->kind != Kind::Connecting && s->tls == nullptr && s->http == nullptr);
+                });
                 if (g_io->wake != kNoSock) {
                     PollFd fd{};
                     fd.fd = g_io->wake;
@@ -2857,7 +2865,7 @@ void io_loop() {
         }
         // Outside the lock: the descriptors stay open (only this thread closes them). While a settle waits, what this
         // process sent itself may still be in the system's loopback: looked at again within a millisecond.
-        const int wait_ms = !settling ? kPollMs : asked != g_io->settle_polled ? 0 : 1;
+        const int wait_ms = !settling ? (quiet ? kQuietPollMs : kPollMs) : asked != g_io->settle_polled ? 0 : 1;
         g_io->settle_polled = asked;
         if (!fds.empty()) {
             poll_system(fds.data(), fds.size(), wait_ms);
@@ -3983,30 +3991,33 @@ void deliver_ws(Socket* socket, const LumaMod* mod) {
         }
     }
     // Whole frames only (a frame's bytes wait in `in`; the message limit bounds them).
+    // `taken`: the bytes of `in` read; they go once, after the loop, so many small frames cost no move each.
+    std::size_t taken = 0;
     while (!end && ws.stage == Ws::Stage::Open && open()) {
-        if (ws.in.size() < 2u) {
+        const std::string_view in = std::string_view(ws.in).substr(taken);
+        if (in.size() < 2u) {
             break;
         }
-        const auto b0 = static_cast<std::uint8_t>(ws.in[0]);
-        const auto b1 = static_cast<std::uint8_t>(ws.in[1]);
+        const auto b0 = static_cast<std::uint8_t>(in[0]);
+        const auto b1 = static_cast<std::uint8_t>(in[1]);
         const bool fin = (b0 & 0x80u) != 0u;
         const std::uint8_t op = b0 & 0x0Fu;
         std::uint64_t length = b1 & 0x7Fu;
         std::size_t head = 2u;
         if (length == 126u) {
-            if (ws.in.size() < 4u) {
+            if (in.size() < 4u) {
                 break;
             }
-            length = (static_cast<std::uint64_t>(static_cast<std::uint8_t>(ws.in[2])) << 8u) |
-                     static_cast<std::uint8_t>(ws.in[3]);
+            length = (static_cast<std::uint64_t>(static_cast<std::uint8_t>(in[2])) << 8u) |
+                     static_cast<std::uint8_t>(in[3]);
             head = 4u;
         } else if (length == 127u) {
-            if (ws.in.size() < 10u) {
+            if (in.size() < 10u) {
                 break;
             }
             length = 0;
             for (std::size_t i = 2; i < 10u; ++i) {
-                length = (length << 8u) | static_cast<std::uint8_t>(ws.in[i]);
+                length = (length << 8u) | static_cast<std::uint8_t>(in[i]);
             }
             head = 10u;
         }
@@ -4022,7 +4033,7 @@ void deliver_ws(Socket* socket, const LumaMod* mod) {
         } else if (length > LUMA_NET_MESSAGE_MOST || ws.message.size() + length > LUMA_NET_MESSAGE_MOST) {
             bad = 1009u;
         }
-        if (bad == 0u && ws.in.size() - head < length) {
+        if (bad == 0u && in.size() - head < length) {
             break;  // the frame's rest has not come
         }
         if (bad != 0u) {
@@ -4032,7 +4043,7 @@ void deliver_ws(Socket* socket, const LumaMod* mod) {
             close_code = bad;
             break;
         }
-        const std::string_view payload(ws.in.data() + head, static_cast<std::size_t>(length));
+        const std::string_view payload = in.substr(head, static_cast<std::size_t>(length));
         bool message_done = false;
         if (op <= 2u) {
             try {
@@ -4085,7 +4096,7 @@ void deliver_ws(Socket* socket, const LumaMod* mod) {
                 ws_close_frame_locked(socket, 0u, {});
             }
         }
-        ws.in.erase(0, head + static_cast<std::size_t>(length));
+        taken += head + static_cast<std::size_t>(length);
         if (message_done) {
             const std::uint32_t kind = ws.message_op == 1u ? LUMA_NET_WS_TEXT : LUMA_NET_WS_BINARY;
             if (kind == LUMA_NET_WS_TEXT && !utf8(ws.message)) {
@@ -4101,6 +4112,7 @@ void deliver_ws(Socket* socket, const LumaMod* mod) {
             call_data(mod, service, fn, user, LUMA_NET_EVENT_MESSAGE, handle, LUMA_OK, message.size(), message, kind);
         }
     }
+    ws.in.erase(0, taken);
     if (!end && closed) {
         end = true;
         end_error = ws.stage == Ws::Stage::Head;
