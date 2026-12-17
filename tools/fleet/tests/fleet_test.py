@@ -117,6 +117,31 @@ class Exclusion(Base):
         self.assertEqual(len(pathlib.Path(mark + ".count").read_text().splitlines()), expected)
         self.nothing_held()
 
+    def test_a_reader_never_stops_the_owner_from_deleting(self):
+        import threading
+        lock, stop = self.root / "plan" / "read.lock", threading.Event()
+        entry = leases.queue_folder(lock) / ("0-1-%d.txt" % os.getpid())
+
+        def look():
+            while not stop.is_set():
+                leases.read(lock)
+                [w.about() for w in leases.waiters(lock)]
+        readers = [threading.Thread(target=look) for _ in range(4)]
+        [r.start() for r in readers]
+        try:
+            for _ in range(400):
+                entry.parent.mkdir(exist_ok=True)
+                lock.mkdir()
+                for path in (lock / "holder.txt", entry):
+                    path.write_text("by hand")
+                (lock / "holder.txt").unlink()
+                entry.unlink()
+                lock.rmdir()
+        finally:
+            stop.set()
+            [r.join() for r in readers]
+        entry.parent.rmdir()
+
     def test_the_tablet_is_one_machine_by_either_name(self):
         for lock in self.places.locks("tablet"):
             lock.mkdir()
@@ -408,6 +433,48 @@ class Crashes(Base):
         for a in self.records():
             s = a["spans"]
             self.assertEqual(sorted(s, key=s.get), sorted(s, key=["asked", "granted", "started", "first_output", "ended", "down", "freed"].index))
+
+
+class Batch(Base):
+    def batch(self, cases):
+        (self.root / "cases.json").write_text(json.dumps(cases))
+        args = types.SimpleNamespace(agent=1, resources=["gpu"], task_id="b", cases=str(self.root / "cases.json"),
+                                     results=str(self.root / "results.json"), on=None, cwd="")
+        code = fleet.batch(args, self.places, io.StringIO())
+        return code, {c["id"]: c for c in json.loads((self.root / "results.json").read_text())["cases"]}
+
+    def case(self, name, code=0, inputs=()):
+        return {"id": name, "command": [*PY, "-c", "raise SystemExit(%d)" % code], "estimate_s": 1, "limit_s": 20, "inputs": [str(i) for i in inputs]}
+
+    def test_a_case_is_kept_only_when_nothing_changed_and_it_passed(self):
+        one, two = self.root / "one", self.root / "two"
+        one.write_text("1")
+        two.write_text("2")
+        cases = [self.case("a", 0, [one]), self.case("b", 3, [one]), self.case("c"), self.case("d", 0, [one, two])]
+        code, rows = self.batch(cases)
+        self.assertEqual((code, [rows[i]["exit"] for i in "abcd"]), (1, [0, 3, 0, 0]))
+        code, rows = self.batch(cases)
+        self.assertEqual([rows[i]["kept"] for i in "abcd"], [True, False, False, True])
+        two.write_text("2 changed")
+        rows = self.batch(cases)[1]
+        self.assertEqual([rows[i]["kept"] for i in "ad"], [True, False])
+        cases[0]["command"].append("x")
+        self.assertFalse(self.batch(cases)[1]["a"]["kept"])
+        one.unlink()
+        self.assertFalse(self.batch(cases)[1]["a"]["kept"])
+        self.assertEqual(self.batch([self.case("c")])[0], 0)
+        self.nothing_held()
+
+    def test_the_machine_is_given_up_between_cases(self):
+        order = self.root / "order"
+        job = lambda name, s: [*PY, "-c", "import sys,time;open(sys.argv[1],'a').write(sys.argv[2]);time.sleep(%g)" % s, str(order), name]  # noqa: E731
+        (self.root / "cases.json").write_text(json.dumps([{"id": i, "command": job(i, 1.5), "estimate_s": 2, "limit_s": 20} for i in "ABC"]))
+        long = subprocess.Popen([*PY, str(FLEET / "fleet.py"), "batch", "--agent", "2", "--resources", "gpu", "--task-id", "b", "--cases",
+                                 str(self.root / "cases.json"), "--results", str(self.root / "results.json")], env=self.env)
+        wait_for(lambda: order.exists() and order.read_text() == "A")
+        short = self.go(*job("s", 0))
+        self.assertEqual((short.returncode, long.wait(60)), (0, 0))
+        self.assertEqual(order.read_text(), "AsBC")
 
 
 class Remote(Base):

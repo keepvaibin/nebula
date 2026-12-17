@@ -93,11 +93,11 @@ def read(lock):
         return None
     text, info = "", {}
     try:
-        text = (lock / "holder.txt").read_text(encoding="utf-8", errors="replace").strip()
+        text = winproc.peek(lock / "holder.txt").decode("utf-8", "replace").strip()
     except OSError:
         pass
     try:
-        info = json.loads((lock / "holder.json").read_text(encoding="utf-8"))
+        info = json.loads(winproc.peek(lock / "holder.json").decode("utf-8"))
         info = info if isinstance(info, dict) else {}
     except (OSError, ValueError):
         pass
@@ -111,14 +111,18 @@ def read(lock):
     return Held(text or "unreadable holder", pid, since, info, bool(text or info))
 
 
+def when(text):
+    """orchestrator.py's time of taking a lock, in seconds; None when it is none."""
+    try:
+        return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
 def old_since(info):
     """orchestrator.py writes when the lock was taken, not when its process began: a process that began later is another one."""
-    try:
-        taken = datetime.datetime.strptime(info["acquired_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
-    except (KeyError, TypeError, ValueError):
-        return None
-    begun = winproc.started(info["pid"])
-    return int(taken) if begun is not None and begun > taken + 2 else None
+    taken, begun = when(info.get("acquired_at")), winproc.started(info["pid"])
+    return int(taken) if taken is not None and begun is not None and begun > taken + 2 else None
 
 
 def why_not_gone(resource, held, alive=winproc.alive, started=winproc.started, below=winproc.descendants, rows=None, ask=hosts.state):
@@ -258,7 +262,7 @@ class Waiter:
     def about(self):
         """(the holder line, the waiter's own facts) of its file."""
         try:
-            lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = winproc.peek(self.path).decode("utf-8", "replace").splitlines()
         except OSError:
             return "", {}
         try:
@@ -446,6 +450,7 @@ def board(places, now=None):
         if held is not None:
             h = held[1]
             taken, estimate, limit = (h.info.get(k) for k in ("taken", "estimate_s", "limit_s"))
+            taken = taken or when(h.info.get("acquired_at"))
             left = max(0.0, taken + estimate - now) if taken and estimate is not None else None
             row["held"] = {"by": h.text, "lock": str(held[0]), "seconds": round(now - taken, 1) if taken else None,
                            "expected_s": None if left is None else round(left, 1), "over_limit": bool(taken and limit and now > taken + limit),

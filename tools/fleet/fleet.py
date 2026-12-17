@@ -2,6 +2,7 @@
 
     fleet.py run --agent N --resources gpu[ quiet] --task-id ID [--class check] [--estimate S] [--limit S] [--stall S] -- COMMAND
     fleet.py run --agent N --resources linux --on linux --task-id ID -- SHELL TEXT        the command runs on that machine
+    fleet.py batch --agent N --resources gpu --task-id ID --cases CASES.json --results RESULTS.json      one request for each case
     fleet.py status [--json]          who holds what, who waits, when each is expected to start
     fleet.py stats [--since HOURS]    queue wait and work by machine and class, from the records
     fleet.py recover RESOURCE [--checked WHY]     frees a lock whose holder is proven gone; --checked: you looked and say what you saw
@@ -10,11 +11,17 @@ The lock is asked for as late as possible: build, copy and stage first, judge af
 machine was not free within --wait), 124 (--limit), 125 (--stall: no output and no change of --progress for that long), 126 (it could not
 be started or recorded), 70 (a lock could not be freed), 71 (a job on another machine could not be shown to have ended: its lock stands).
 
+A batch gives the machine up after every case, so a short job never waits for a whole batch: its first case asks as `long`, the later ones as
+`normal` (tools/fleet/replay_locks.py shows why). CASES.json: a list of {"id", "command": [...], "estimate_s", "limit_s", "stall_s",
+"inputs": [files]}. A case is kept from an earlier RESULTS.json only when it ended with 0 and its command and the content of every input
+are the same; a case that failed, was lost or names no input is played again. The batch ends with 0 only when every case did.
+
 Each run has its own folder, STATE/attempts/<time>-aN-<task>-<process>: attempt.json (asked, granted, started, first output, ended, freed)
 and output.log. A folder is never used twice.
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import pathlib
@@ -208,6 +215,7 @@ def run(args, places, echo=sys.stdout, judge=leases.why_not_gone):
         say("fleet: without --on a job left on the other machine cannot be found again")
     try:
         folder = new_folder(places, args.agent, args.task_id)
+        args.folder = str(folder)
         record = Record(folder, {"schema": "nebula-attempt/1", "attempt": folder.name, "agent": args.agent, "task": args.task_id,
                                  "class": args.kind, "resources": asked.resources, "on": args.on, "command": args.command, "token": asked.token,
                                  "estimate_s": args.estimate, "limit_s": args.limit, "outcome": "waiting", "exit": None})
@@ -259,6 +267,56 @@ def run(args, places, echo=sys.stdout, judge=leases.why_not_gone):
     if record.trouble:
         say("fleet: " + record.trouble)
     return code
+
+
+def identity(case):
+    """What a case is: its command and the content of its inputs. "" when it names no input or one cannot be read: never kept."""
+    if not case.get("inputs"):
+        return ""
+    h = hashlib.sha256(json.dumps(case["command"]).encode())
+    for name in sorted(case["inputs"]):
+        try:
+            with open(name, "rb") as f:
+                h.update(("\0%s\0" % name).encode() + hashlib.file_digest(f, "sha256").digest())
+        except OSError:
+            return ""
+    return h.hexdigest()
+
+
+def batch(args, places, echo=sys.stdout):
+    cases = json.loads(pathlib.Path(args.cases).read_text(encoding="utf-8"))
+    ids = [c["id"] for c in cases]
+    if not cases or len(set(ids)) != len(ids):
+        say("fleet: a batch has at least one case and each has its own id")
+        return NO_START
+    results, kept = pathlib.Path(args.results), {}
+    if results.exists():
+        for row in json.loads(results.read_text(encoding="utf-8"))["cases"]:
+            if row["exit"] == 0 and row["identity"]:
+                kept[row["id"]] = row
+    out, first = [], True
+    for case in cases:
+        who = identity(case)
+        if who and kept.get(case["id"], {}).get("identity") == who:
+            out.append(dict(kept[case["id"]], kept=True))
+        else:
+            one = argparse.Namespace(agent=args.agent, resources=args.resources, task_id="%s.%s" % (args.task_id, case["id"]),
+                                     kind="long" if first else "normal", estimate=case["estimate_s"], limit=case["limit_s"],
+                                     stall=case.get("stall_s", 0.0), progress=case.get("progress", []), wait=None, on=args.on, cwd=args.cwd,
+                                     command=list(case["command"]), folder=None)
+            code = run(one, places, echo)
+            first = False
+            # What a case read while it ran must still be what was named when it began.
+            out.append({"id": case["id"], "exit": code, "identity": who if who == identity(case) else "", "attempt": one.folder, "kept": False})
+            if code == STOPPED:
+                break
+        aside = results.with_suffix(".part")
+        aside.write_text(json.dumps({"schema": "nebula-batch/1", "asked": ids, "cases": out}, indent=1) + "\n", encoding="utf-8", newline="\n")
+        os.replace(aside, results)
+    bad = [r["id"] for r in out if r["exit"] != 0] + ids[len(out):]
+    say("fleet: batch %s: %d of %d cases ended with 0, %d kept from before%s" % (
+        args.task_id, len(ids) - len(bad), len(ids), sum(r["kept"] for r in out), "; not: " + ", ".join(bad[:8]) if bad else ""))
+    return 1 if bad else 0
 
 
 def status(places, as_json):
@@ -339,6 +397,14 @@ def main(argv=None):
     r.add_argument("--on", choices=("linux", "macos", "ipad", "icarus"), default=None)
     r.add_argument("--cwd", default="")
     r.add_argument("command", nargs=argparse.REMAINDER)
+    b = sub.add_parser("batch")
+    b.add_argument("--agent", type=int, required=True)
+    b.add_argument("--resources", nargs="+", required=True, choices=leases.ORDER)
+    b.add_argument("--task-id", required=True)
+    b.add_argument("--cases", required=True)
+    b.add_argument("--results", required=True)
+    b.add_argument("--on", choices=("linux", "macos", "ipad", "icarus"), default=None)
+    b.add_argument("--cwd", default="")
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
     t = sub.add_parser("stats")
@@ -350,6 +416,8 @@ def main(argv=None):
     places = leases.Places.live()
     if args.what == "run":
         return run(args, places)
+    if args.what == "batch":
+        return batch(args, places)
     if args.what == "status":
         return status(places, args.json)
     if args.what == "stats":
