@@ -636,6 +636,10 @@ include(cmake/unit_tests.cmake)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME galaxy_dev_tools_tests
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/dev_tools_test.py")
+if(WIN32)  # the edit-to-run build (tools/dev/fast_build.py)
+    add_test(NAME galaxy_fast_build_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/fast_build_test.py")
+endif()
 add_test(NAME galaxy_text_check COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/nebula_text.py" --check)
 add_test(NAME galaxy_text_prose_tests
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/nebula_text_prose_test.py")
