@@ -658,6 +658,14 @@ endif()
 galaxy_test(galaxy_water_tests SOURCES ${GALAXY_WATER_TEST_SOURCES} LIBS galaxy_water)
 # The shader guard reads the water's and the clear layer's shaders from the source tree.
 target_compile_definitions(galaxy_water_tests PRIVATE GALAXY_WATER_SHADER_ROOT="${GALAXY_WATER_SHADER_ROOT}")
+# One water contact followed from the pass to the surface, without the game (water_probe_d3d12.cpp): built when asked for.
+if(WIN32)
+    add_executable(galaxy_water_probe EXCLUDE_FROM_ALL ${render_src}/water/water_probe_d3d12.cpp)
+    target_link_libraries(galaxy_water_probe PRIVATE galaxy_water d3d12 dxgi)
+    if(MSVC)
+        target_compile_options(galaxy_water_probe PRIVATE /W4 /permissive- /EHsc)
+    endif()
+endif()
 # The update core of the desktop hosts (runtime/src/update), with a stand-in transport and platform.
 galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_tests.cpp
     LIBS galaxy_atomic_file shell32 ARGS "${CMAKE_CURRENT_SOURCE_DIR}/installer/release-public-key.xml")
