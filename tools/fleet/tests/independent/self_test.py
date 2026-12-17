@@ -205,6 +205,23 @@ class Inventory(unittest.TestCase):
             self.made({"gate.a": prove.RIGHT, "loop.look.b": prove.RIGHT}, {"A4-03": {"state": "open"}, "A4-09": {"state": "open"}})
 
 
+class ShadowRows(unittest.TestCase):
+    def test_kinds(self):
+        import shadow_rows
+        row = lambda n, failed, exit_code=0: {"trial": n, "narrow": {"build_exit": exit_code}, "whole": {"build_exit": 0, "failed": {t: "x" for t in failed}}}
+        rows = [row(0, ["a", "noisy"]), row(1, ["b", "noisy"]), row(2, ["noisy"]), row(3, []), row(4, ["c"], 1), row(5, ["d"]), row(6, []), row(7, [])]
+        done, often = shadow_rows.judged(rows, lambda r: None if r["trial"] == 5 else {"a"})
+        self.assertEqual(often, {"noisy"})
+        self.assertEqual([(k, m) for _, k, m in done], [("found", []), ("MISSED", ["b"]), ("seen by no test", []), ("seen by no test", []), ("did not build", []),
+                                                        ("no list of what was played", []), ("seen by no test", []), ("seen by no test", [])])
+
+    def test_what_no_miss_proves(self):
+        import shadow_rows
+        self.assertLess(shadow_rows.least(59), 0.05)
+        self.assertGreater(shadow_rows.least(58), 0.05)
+        self.assertEqual(shadow_rows.least(0), 1.0)
+
+
 if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):
         suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
