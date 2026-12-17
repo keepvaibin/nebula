@@ -23,7 +23,7 @@ import verdict  # noqa: E402
 COMMIT, EXE, PAK = "ab" * 20, "cd" * 32, "ef" * 32
 SIZE = (64, 36)
 LOG = ('[gpu] adapter="NVIDIA GeForce RTX 5090" vram-mb=32187 software=0 vendor=0x10de\n[post-process] aa=2 smaa-quality=2 upscaler=0 sharpness=0\n'
-       "[Renderer] internal resolution 1280x720 -> 64x36\n[rt] parts: preset ultra sun ultra\n")
+       "[Renderer] internal resolution 1280x720 -> 64x36\n[rt] parts: preset ultra sun ultra\n[   83.578] host: the game ended\n")
 
 
 def png(width, height, colour, depth=8, rows=None, pack=zlib.compress):
@@ -91,7 +91,7 @@ class Release:
             else:
                 (folder / "run.log").write_text(LOG)
                 (folder / "shore.png").write_bytes(png(*SIZE, scene))
-                (folder / "test.json").write_text(json.dumps({"name": "shore", "steps": [{"at": 241, "end": True}]}))
+                (folder / "test.json").write_text(json.dumps({"runner": "1.0", "test": {"name": "shore", "steps": [{"at": 241, "end": True}]}}))
                 (folder / "frames.tsv").write_text(table(frames()))
                 (folder / "result.json").write_text(json.dumps({
                     "test": "shore", "renderer": case["renderer"], "verdict": "pass", "kind": "pass", "reason": "", "exit": 0, "frames": 241,
@@ -244,6 +244,7 @@ AFTER = {
     "a build for this PC only": (lambda r: r.change(D3D, local_only=True), "local_only is set"),
     "work that was left behind": (lambda r: r.change(D3D, outlived=["x.exe 4"]), "outlived is set"),
     "times that run backwards": (lambda r: r.change(D3D, spans={"end": 0.5}), "run backwards"),
+    "a log cut in its middle": (lambda r: r.put(D3D, "run.log", LOG.split("[   83")[0]), "stops before the game's own last line"),
     "a lost device": (lambda r: r.put(D3D, "run.log", LOG + "[d3d12] DEVICE REMOVED 0x887a0006\n"), "device was lost"),
     "no test controller": (lambda r: r.harness(D3D, checks=[]), "made no check"),
     "a failed check in a pass": (lambda r: r.harness(D3D, checks=[{"check": "c", "result": "fail"}]), "check failed: c"),
@@ -305,7 +306,7 @@ class Judged(unittest.TestCase):
                 ({"ends": "crash", "steps": steps}, {"exit": 4}, LOG, True), ({"ends": "crash", "steps": steps}, {"exit": 0}, LOG, False),
                 ({"steps": steps}, {"exit": 4}, LOG, False), ({"steps": [{"at": 9, "lose_device": True}, *steps]}, {}, LOG + "DEVICE REMOVED\n", True),
                 ({"steps": [{"after": {"fact": "x"}, "end": True}]}, {"frames": 0}, LOG, True), ({"steps": steps}, {"frames": 0}, LOG, False)):
-            self.release.put(D3D, "test.json", json.dumps(test))
+            self.release.put(D3D, "test.json", json.dumps({"runner": "1.0", "test": test}))
             self.release.put(D3D, "run.log", log)
             self.release.harness(D3D, **{"exit": 0, "frames": 241, **harness})
             self.assertEqual(self.release.judge()[0], 0 if green else 1, (test, harness))

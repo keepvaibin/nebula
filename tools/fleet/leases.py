@@ -93,11 +93,11 @@ def read(lock):
         return None
     text, info = "", {}
     try:
-        text = winproc.peek(lock / "holder.txt").decode("utf-8", "replace").strip()
+        text = lockholder.read_shared(lock / "holder.txt").decode("utf-8", "replace").strip()
     except OSError:
         pass
     try:
-        info = json.loads(winproc.peek(lock / "holder.json").decode("utf-8"))
+        info = json.loads(lockholder.read_shared(lock / "holder.json").decode("utf-8"))
         info = info if isinstance(info, dict) else {}
     except (OSError, ValueError):
         pass
@@ -262,7 +262,7 @@ class Waiter:
     def about(self):
         """(the holder line, the waiter's own facts) of its file."""
         try:
-            lines = winproc.peek(self.path).decode("utf-8", "replace").splitlines()
+            lines = lockholder.read_shared(self.path).decode("utf-8", "replace").splitlines()
         except OSError:
             return "", {}
         try:

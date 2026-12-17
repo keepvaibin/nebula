@@ -378,6 +378,7 @@ def test_says(folder):
     come before the first picture)."""
     try:
         t = load(folder / "test.json")
+        t = t.get("test", t)        # the runner writes {"runner": .., "test": {..}}
     except Bad:
         return False, False, False
     steps = [s for s in t.get("steps") or [] if isinstance(s, dict)]
@@ -409,6 +410,9 @@ def harness_faults(folder, case=None):
         log = (folder / "run.log").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return out + ["run.log is not there"]
+    tablet = str(r.get("platform")).startswith("android") or (case or {}).get("target") == "tablet"      # its log may end before the line
+    if "host: the game ended" not in log and not crashes and not tablet:
+        out.append("run.log stops before the game's own last line")
     if LOST.search(log) and not loses:
         out.append("the graphics device was lost")
     if case is None:

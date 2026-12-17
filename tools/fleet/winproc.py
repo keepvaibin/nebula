@@ -36,25 +36,6 @@ def _k32():
     return ctypes, wt, k32
 
 
-def peek(path):
-    """The bytes of a file of another program, which may delete or rename it while it is read. Windows refuses that to a file opened in the
-    usual way: gate.py then ended with an error at its own queue file, or left its lock standing."""
-    if os.name != "nt":
-        with open(path, "rb") as f:
-            return f.read()
-    import msvcrt
-    ctypes, _, k32 = _k32()
-    k32.CreateFileW.restype = ctypes.c_void_p
-    k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
-                                ctypes.c_void_p]
-    GENERIC_READ, SHARE_READ_WRITE_DELETE, OPEN_EXISTING = 0x80000000, 7, 3
-    handle = k32.CreateFileW(str(path), GENERIC_READ, SHARE_READ_WRITE_DELETE, None, OPEN_EXISTING, 0, None)
-    if handle == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    with open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb") as f:
-        return f.read()
-
-
 def alive(pid):
     if not WINDOWS:
         try:

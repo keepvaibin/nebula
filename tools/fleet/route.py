@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""route.py: which tests a change can break, asked of the build itself, and the edit loop that builds and runs just those.
+
+    route.py plan  --build FOLDER [--base REF | --files PATH ..] [--cases MANIFEST.json] [--json]
+    route.py cycle --build FOLDER [--base REF | --files PATH ..] [--full] [--jobs N] [--out FOLDER]
+
+A test is chosen when
+  - the build would make its program again for a changed file: ninja's statements, and the headers its compiler listed at the last build;
+  - it reads a changed file when it runs: a path on its command line, or one that its program holds (a folder stands for all in it);
+  - it reads the whole tree (a check given the tree's root, or a Python program of the tree);
+  - it did not pass when it last ran here, or never ran here;
+  - it is one of CONTROLS tests that ran longest ago. So every test runs again in turn, whatever is changed.
+Everything is chosen when a changed file is a build description, when neither the build nor tools/gate/scope.tsv knows it, or when
+tools/fleet/wide.tsv names it: a path whose narrow choice once missed a failure that the whole set found. Its line stays until the
+reason is mended.
+
+`cycle` plans, builds the chosen programs with the build folder's own ninja, plans again (a new header is known only now), runs the tests and
+judges CTest's report against the chosen names (verdict.py). It ends with 0 only when every one ran and passed. It starts no game and
+takes no machine: a focused answer in seconds. It is no release evidence. `--full` runs every test and then says which failures the
+narrow choice would have missed: that is the shadow run, and a miss is written to wide.tsv.
+
+The groups of checks with a game, from tools/gate/scope.tsv, and the cases of a manifest whose `inputs` match are named in the plan for
+fleet.py. A change of a tool that reaches a shipped program adds the groups of a program change, which scope.tsv alone does not say.
+"""
+import argparse
+import collections
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "gate")]
+import scope  # noqa: E402
+import verdict  # noqa: E402
+import winproc  # noqa: E402
+
+WIDE = HERE / "wide.tsv"
+CONTROLS = 3
+SHIPPED = re.compile(r"(^|/)(Nebula\w*|smg_game\w*|nebula_import)\.(exe|dll)$", re.I)
+BUILT_GROUPS = ("build", "unit", "start", "pictures")       # what scope.tsv gives a change of the engine
+SHADER = (".hlsl", ".hlsli", ".glsl", ".comp", ".metal", ".inl")
+INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+SCRATCH = "route-state.json"
+
+
+def slashes(path):
+    return str(path).replace("\\", "/")
+
+
+def joined(folder, path):
+    """One name for one file: whole, with `/`, in small letters, `..` gone."""
+    path = slashes(path)
+    whole = path if re.match(r"([A-Za-z]:)?/", path) else folder + "/" + path
+    return os.path.normpath(whole).replace("\\", "/").lower()
+
+
+def words(text):
+    """The paths of a ninja line: `$ `, `$:` and `$$` stand for the second sign, a bare blank parts two paths."""
+    return [re.sub(r"\$(.)", r"\1", w) for w in re.findall(r"(?:\$.|[^\s$])+", text)]
+
+
+class Build:
+    """What one build folder reads and makes."""
+
+    def __init__(self, folder):
+        self.folder = slashes(pathlib.Path(folder).resolve())
+        cache = pathlib.Path(folder, "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+        self.ninja = re.search(r"^CMAKE_MAKE_PROGRAM:\w+=(.*)$", cache, re.M)[1].strip()        # another version would delete the folder's log
+        self.tree = slashes(re.search(r"^CMAKE_HOME_DIRECTORY:\w+=(.*)$", cache, re.M)[1].strip())
+        self.makes, self.readers, compiled = {}, collections.defaultdict(set), set()
+        self.names = {}
+        text = pathlib.Path(folder, "build.ninja").read_text(encoding="utf-8", errors="replace").replace("$\r\n", "").replace("$\n", "")
+        for outs, rule, ins in re.findall(r"^build ((?:\$.|[^$:\n])+): (\S+)(.*)$", text, re.M):
+            outs = [w for w in words(outs) if w != "|"]
+            keys = [joined(self.folder, o) for o in outs]
+            self.names.update(zip(keys, outs))
+            if rule.startswith(("CXX_COMPILER", "C_COMPILER")):
+                compiled.add(keys[0])
+            for path in words(ins.split(" || ")[0]):        # what comes after `||` only orders, it makes nothing again
+                if path != "|":
+                    self.readers[joined(self.folder, path)].update(keys)
+        self.read_headers()
+        self.unknown = compiled - self.logged                # never built here: nobody knows its headers
+        self.tests = self.read_tests()
+
+    def read_headers(self):
+        self.logged = set()
+        out = ""
+        for line in subprocess.run([self.ninja, "-C", self.folder, "-t", "deps"], capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", check=True).stdout.splitlines():
+            if line.startswith("    "):
+                self.readers[joined(self.folder, line.strip())].add(out)
+            elif ": #deps" in line:
+                out = joined(self.folder, line.split(": #deps")[0])
+                self.logged.add(out)
+
+    def read_tests(self):
+        """{name: [command, whether it runs in the tree]} of every CTestTestfile.cmake of the folder."""
+        out = {}
+        shown = subprocess.run([self.ctest(), "--test-dir", self.folder, "--show-only=json-v1"], capture_output=True, text=True, encoding="utf-8",
+                               check=True).stdout
+        for t in json.loads(shown)["tests"]:
+            where = next((p["value"] for p in t.get("properties", []) if p["name"] == "WORKING_DIRECTORY"), self.folder)
+            out[t["name"]] = (t.get("command", []), not joined(where, ".").startswith(self.folder.lower()))
+        return out
+
+    def ctest(self):
+        cache = pathlib.Path(self.folder, "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+        return re.search(r"^CMAKE_CTEST_COMMAND:\w+=(.*)$", cache, re.M)[1].strip()
+
+    def made_by(self, files):
+        """Every output ninja makes again for these files (whole names), and those nobody can be sure of."""
+        seen, todo = set(), [joined(self.tree, f) for f in files]
+        while todo:
+            for out in self.readers.get(todo.pop(), ()):
+                if out not in seen:
+                    seen.add(out)
+                    todo.append(out)
+        return seen
+
+    def held(self, program, kept):
+        """The paths of the tree that a program holds in its bytes. `kept` remembers them by the program's size and time."""
+        try:
+            at = os.stat(program)
+        except OSError:
+            return None
+        mark = [at.st_size, at.st_mtime_ns]
+        old = kept.get(program)
+        if old and old[0] == mark:
+            return old[1]
+        data = pathlib.Path(program).read_bytes()
+        root = self.tree.encode()
+        wide = b"".join(bytes([c, 0]) for c in root)
+        found = set()
+        for tree, step in ((root, 1), (wide, 2)):
+            back = tree.replace(b"/", b"\\")
+            for spelled in {tree, back}:
+                at = data.find(spelled)
+                while at >= 0:
+                    end = at + len(spelled)
+                    raw = data[end:end + 600 * step][::step]
+                    found.add(slashes(re.match(rb"[^\x00-\x1f\x7f-\xff\"<>|*?]*", raw)[0].decode("ascii")).strip("/"))
+                    at = data.find(spelled, end)
+        kept[program] = [mark, sorted(found)]
+        return kept[program][1]
+
+    def read_at_run(self, name, kept):
+        """What a test reads of the tree when it runs: (the whole tree?, [files and folders])."""
+        command, in_tree = self.tests[name]
+        if in_tree or not command:
+            return True, []
+        paths, tree = [], self.tree.lower() + "/"
+        for i, word in enumerate(command):
+            for part in re.split(r"(?:^[-/]\w*=?|=|;)(?=[A-Za-z]:[/\\])", word):
+                whole = joined(self.folder, part) if re.match(r"[A-Za-z]:[/\\]|/", part) else ""
+                if whole + "/" == tree:
+                    return True, []
+                if whole.startswith(tree):
+                    if whole.endswith(".py"):
+                        return True, []         # it reads what it likes, by its own place in the tree
+                    paths.append(whole[len(tree):])
+            whole = joined(self.folder, word)
+            if whole.startswith(self.folder.lower() + "/"):
+                held = self.held(self.folder + "/" + slashes(word)[len(self.folder) + 1:], kept)
+                for path in held or ():
+                    if not path:
+                        return True, []
+                    paths.append(path.lower())
+        return False, paths
+
+
+def touches(changed, path, tree):
+    """Whether a changed file (small letters) is what a test reads under `path`: the file, what is in the folder, or for a shader its whole folder and
+    whatever it includes from elsewhere."""
+    whole = pathlib.Path(tree, path)
+    if changed == path or whole.is_dir():
+        return changed == path or changed.startswith(path.rstrip("/") + "/")
+    if not path.endswith(SHADER):
+        return False
+    seen, todo = set(), [path]
+    while todo:
+        one = todo.pop()
+        folder = one.rpartition("/")[0]
+        if changed == one or (changed.rpartition("/")[0] == folder and not changed.endswith((".c", ".cpp"))):
+            return True
+        if one in seen:
+            continue
+        seen.add(one)
+        try:
+            text = pathlib.Path(tree, one).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for name in INCLUDE.findall(text):
+            todo.append(os.path.normpath(folder + "/" + name).replace("\\", "/").lower())
+    return False
+
+
+def wide_lines(path=WIDE):
+    """[(pattern, why)] of wide.tsv."""
+    try:
+        return [tuple(line.split("\t", 1)) for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
+    except OSError:
+        return []
+
+
+def plan(build, files, state, cases=(), wide=None):
+    """What to build and run for these changed files (paths of the tree)."""
+    files = sorted({slashes(f) for f in files})
+    table, why, all_of = scope.read_table(), collections.defaultdict(set), []
+    description = joined(build.folder, "build.ninja")
+    groups, shipped, reached_any = set(), False, set()
+    known = scope.plan_for(files, table)
+    for f in files:
+        made = build.made_by([f])
+        if made:
+            reached_any.add(f)
+        if description in made:
+            all_of.append("%s describes the build" % f)
+        shipped = shipped or any(SHIPPED.search(build.names.get(m, "")) for m in made)
+        for name, (command, _) in build.tests.items():
+            if any(joined(build.folder, word) in made for word in command):
+                why[name].add("built from " + f)
+        all_of += ["%s: %s" % (f, reason) for pattern, reason in (wide_lines() if wide is None else wide) if scope.path_matches(f, pattern)]
+    kept = state.setdefault("held", {})
+    for name in build.tests:
+        whole, paths = build.read_at_run(name, kept)
+        if whole:
+            why[name].add("reads the tree")
+        for f in files:
+            if any(touches(f.lower(), p, build.tree) for p in paths):
+                why[name].add("reads " + f)
+                reached_any.add(f)
+    for f in files:
+        if f not in reached_any:
+            one = scope.plan_for([f], table)
+            if one.full:
+                all_of.append("%s: nothing here knows it" % f)
+            elif {"build", "unit"} & set(one.groups):
+                all_of.append("%s: the build does not read it and scope.tsv says it counts" % f)
+    if build.unknown and files:
+        all_of.append("%d objects were never built here, %s .." % (len(build.unknown), sorted(build.unknown)[0].rpartition("/")[2]))
+    tests = state.setdefault("tests", {})
+    for name in build.tests:
+        last = tests.get(name)
+        if not last or last["state"] != "pass":
+            why[name].add("never ran here" if not last else "failed here last")
+    for name in sorted(set(build.tests) - set(why), key=lambda n: (tests[n]["at"], n))[:CONTROLS]:
+        why[name].add("control")
+    if all_of:
+        for name in build.tests:
+            why[name].add("everything")
+    groups = {"full"} if known.full else set(known.groups)
+    if shipped and not known.full:
+        groups |= set(BUILT_GROUPS)
+    chosen = [c["id"] for c in cases if all_of or not c.get("inputs") or any(scope.path_matches(f, g) for f in files for g in c["inputs"])]
+    programs = sorted({build.names[joined(build.folder, w)] for n in why for w in build.tests[n][0] if joined(build.folder, w) in build.names})
+    return {"schema": "nebula-route/1", "files": files, "everything": all_of, "tests": {n: sorted(why[n]) for n in sorted(why)}, "of": len(build.tests),
+            "build": programs, "shipped": shipped, "groups": sorted(groups), "cases": chosen}
+
+
+def changed_files(tree, base):
+    def git(*a):
+        return subprocess.run(["git", "-C", tree, *a], capture_output=True, text=True, encoding="utf-8", check=True).stdout.split("\0")
+    names = git("diff", "--name-only", "--no-renames", "-z", base) + git("ls-files", "--others", "--exclude-standard", "-z")
+    return [n for n in names if n]
+
+
+def load_state(folder):
+    try:
+        return json.loads(pathlib.Path(folder, SCRATCH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def run_tests(build, names, out, jobs, state):
+    """{test: why it is not good} of these tests, from CTest's report and from nothing CTest prints."""
+    report, listed = out / "ctest.xml", out / "tests.txt"
+    report.unlink(missing_ok=True)
+    listed.write_text("\n".join(names) + "\n", encoding="utf-8", newline="\n")
+    with open(out / "ctest.log", "wb") as log:
+        subprocess.run([build.ctest(), "--test-dir", build.folder, "--tests-from-file", str(listed), "-j", str(jobs), "--timeout", "300",
+                        "--output-on-failure", "--no-tests=error", "--output-junit", str(report.resolve())], stdout=log, stderr=subprocess.STDOUT)
+    try:
+        bad = verdict.ctest_faults(report, names)
+    except verdict.Bad as e:
+        bad = {n: str(e) for n in names}
+    now = time.time()
+    for n in names:
+        state["tests"][n] = {"state": "fail" if n in bad or "(all)" in bad else "pass", "at": now}
+    return bad
+
+
+def cycle(args):
+    began = time.perf_counter()
+    marks = {}
+
+    def mark(name):
+        marks[name] = round(time.perf_counter() - began, 3)
+    build, state = Build(args.build), load_state(args.build)
+    out = pathlib.Path(args.out or pathlib.Path(args.build, "route", time.strftime("%Y%m%d-%H%M%S-") + str(os.getpid())))
+    out.mkdir(parents=True, exist_ok=True)
+    files = args.files if args.files is not None else changed_files(build.tree, args.base)
+    first = plan(build, files, state)
+    mark("planned")
+    targets = [] if args.full or first["everything"] else first["build"]
+    with open(out / "build.log", "wb") as log:
+        code = subprocess.run([build.ninja, "-C", build.folder, "-k", "0", *targets], stdout=log, stderr=subprocess.STDOUT).returncode
+    mark("built")
+    done = {"schema": "nebula-cycle/1", "files": files, "full": args.full, "build_exit": code, "of": len(build.tests), "missed": []}
+    if code == 0:
+        build = Build(args.build)
+        second = plan(build, files, state)
+        more = sorted(set(second["build"]) - set(first["build"]))
+        if more and targets:
+            with open(out / "build.log", "ab") as log:
+                code = done["build_exit"] = subprocess.run([build.ninja, "-C", build.folder, "-k", "0", *more], stdout=log,
+                                                           stderr=subprocess.STDOUT).returncode
+        mark("planned_again")
+        chosen = sorted(set(second["tests"]) | (set(first["tests"]) & set(build.tests)))
+        names = sorted(build.tests) if args.full else chosen
+        bad = run_tests(build, names, out, args.jobs, state) if code == 0 else {}
+        mark("tested")
+        done.update(chosen=len(chosen), ran=len(names), failed=bad, everything=second["everything"], groups=second["groups"])
+        done["missed"] = sorted(set(bad) - set(chosen)) if args.full else []
+        state["held"] = {k: v for k, v in state["held"].items() if os.path.exists(k)}
+        verdict.write(pathlib.Path(args.build, SCRATCH), state)
+        if done["missed"] and files:
+            with open(args.wide, "a", encoding="utf-8", newline="\n") as f:
+                f.writelines("%s\tmissed %s on %s\n" % (name, ", ".join(done["missed"])[:300], time.strftime("%Y-%m-%d")) for name in files)
+    done["seconds"], done["passed"] = marks, code == 0 and not done.get("failed")
+    verdict.write(out / "cycle.json", done)
+    if code:
+        tail = (out / "build.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        print("\n".join([line for line in tail if "error" in line.lower() or line.startswith("FAILED")][:12]))
+    for name, reason in sorted((done.get("failed") or {}).items()):
+        print("route: FAILED %s: %s" % (name, reason))
+    for name in done["missed"]:
+        print("route: MISSED by the narrow choice: %s" % name)
+    print("route: %s, %s of %d tests, %s in %.1f s: %s" % ("PASS" if done["passed"] else "BUILD FAILED" if code else "FAIL", done.get("ran", 0), done["of"],
+                                                       ", ".join("%s %.1f" % m for m in marks.items()), time.perf_counter() - began, out))
+    return 0 if done["passed"] else 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="what", required=True)
+    for name in ("plan", "cycle"):
+        s = sub.add_parser(name)
+        s.add_argument("--build", required=True)
+        s.add_argument("--base", default="HEAD")
+        s.add_argument("--files", nargs="+")
+        if name == "plan":
+            s.add_argument("--cases")
+            s.add_argument("--json", action="store_true")
+        else:
+            s.add_argument("--full", action="store_true")
+            s.add_argument("--jobs", type=int, default=8)
+            s.add_argument("--out")
+            s.add_argument("--wide", default=str(WIDE))
+    args = p.parse_args(argv)
+    if args.what == "cycle":
+        return cycle(args)
+    build = Build(args.build)
+    cases = verdict.load(args.cases)["cases"] if args.cases else []
+    made = plan(build, args.files if args.files is not None else changed_files(build.tree, args.base), load_state(args.build), cases)
+    if args.json:
+        print(json.dumps(made, indent=1))
+        return 0
+    for reason in made["everything"]:
+        print("everything: " + reason)
+    for name, why in made["tests"].items() if not made["everything"] else ():
+        print("%-60s %s" % (name, "; ".join(why)[:150]))
+    print("route: %d of %d tests, %d programs, groups %s, %d cases" % (len(made["tests"]), made["of"], len(made["build"]), ",".join(made["groups"]), len(made["cases"])))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
