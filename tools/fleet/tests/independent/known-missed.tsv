@@ -112,3 +112,13 @@ select.mod-runner	agent-1	policy	the same for the program that plays them
 select.tracer-shader-step	agent-1	defect	tools/** brings no start: what the program makes is built and never run
 select.type-maker	agent-1	defect	the same; harness/self and description/self see its fixtures only
 select.unit-test-tools	agent-1	defect	14 tools that CTest starts change under repo,tools, which has no unit test
+prepare.include-after-comment	agent-2	gap	a header whose #include line begins with a comment is no part of a kept mod build's key; no mod is written so today
+prepare.include-macro-table	agent-2	gap	a table included by a macro's name is no part of the key; no mod is written so today
+prepare.same-size-and-time	agent-2	gap	a run of some of the tests takes a changed file for the old one when its size and its time are the old ones
+route.library-loaded-at-run	agent-1	defect	a library a test loads while it runs (add_dependencies, its path compiled in) changes and the test is not chosen: galaxy_mod_reload_tests
+route.plain-word-argument	agent-1	defect	a test with an argument that is no path ends the plan with an error: 17 of the real tests
+route.object-outside-all	agent-1	defect	objects no target of the whole build needs count as never built, so everything is chosen every time: 119 in the real folder
+route.committed-since	agent-1	defect	an edit that was committed before the tests ran counts as no change
+route.taken-back-since	agent-1	defect	the tests passed over an edit that was then taken back: the source that is there now was never tested
+route.shadow-run-first	agent-1	defect	in a folder where no test ever ran, the shadow run names no missed failure
+route.shadow-run-control	agent-1	defect	a failure found only because the test was this run's control is not named as missed

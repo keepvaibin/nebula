@@ -71,8 +71,13 @@ class Tools:
         """The tree's module at `rel` (its folder first on the path)."""
         path = self.need(rel)
         folder = str(path.parent)
-        if folder not in sys.path:
-            sys.path.insert(0, folder)
+        # Two folders of the tree hold modules of one name (tools/fleet/verdict.py, tools/verify/v2_judges/verdict.py): first on the path is
+        # this one, and a module of the same name that came from elsewhere is forgotten, as in a process of its own.
+        sys.path[:] = [folder] + [p for p in sys.path if p != folder]
+        for other in path.parent.glob("*.py"):
+            loaded = getattr(sys.modules.get(other.stem), "__file__", None)
+            if loaded and other.stem not in ("prove", "__main__") and pathlib.Path(loaded).resolve() != other.resolve():
+                del sys.modules[other.stem]
         module = importlib.import_module(path.stem)
         assert pathlib.Path(module.__file__).resolve() == path.resolve(), "%s was loaded from %s" % (rel, module.__file__)
         return module

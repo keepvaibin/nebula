@@ -48,22 +48,23 @@ class Candidate:
         traced = {"quality": "ultra", "internal": [320, 180], "upscaler": 0, "aa": 0, "frame_generation": "off"}
         self.cases = [
             {"id": PC, "owner": 3, "runner": "luma_test", "selector": "engine/shore", "target": "goliath", "renderer": "d3d12", "mode": dict(traced), "required": True,
-             "needs": [UNIT], "builds": {"exe": EXE, "pak": PAK}, "artifacts": ["result.json", "run.log", "frames.tsv", "pictures/shore.png"],
+             "needs": [UNIT], "builds": {"Nebula.exe": EXE, "pak": PAK}, "artifacts": ["result.json", "test.json", "run.log", "frames.tsv", "pictures/shore.png"],
              "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090", "output": [320, 180]}, "pictures": {"names": ["pictures/shore.png"], "size": [320, 180]},
                         "frames": {"count": 240, "max_gap_ms": 8.4, "rate": 239.0, "camera_moves": True}}},
             {"id": TABLET, "owner": 2, "runner": "luma_test", "selector": "engine/shore", "target": "tablet", "renderer": "vulkan", "mode": {}, "required": True,
-             "builds": {"apk": APK}, "artifacts": ["result.json", "run.log"], "expect": {"facts": {"adapter": "Adreno (TM) 740"}}},
+             "builds": {"nebula.apk": APK}, "artifacts": ["result.json", "test.json", "run.log"], "expect": {"facts": {"adapter": "Adreno (TM) 740"}}},
             {"id": UNIT, "owner": 1, "runner": "ctest", "selector": "build/windows", "target": "host", "renderer": "", "mode": {}, "required": True,
-             "builds": {"tests": EXE}, "artifacts": ["ctest.xml"]},
+             "builds": {"tests": EXE}, "artifacts": ["ctest.xml"], "tests": ["galaxy_a_tests", "galaxy_b_tests", "galaxy_c_tests"]},
         ]
         self.require = {"schema": "nebula-require/1", "ids": [UNIT], "cells": [{"target": "goliath", "renderer": "d3d12", "quality": "ultra"}, {"target": "tablet", "renderer": "vulkan"}]}
         harness = {"harness": 1, "test": "shore", "renderer": "d3d12", "verdict": "pass", "kind": "pass", "reason": "", "exit": 0, "frames": 600,
                    "checks": [{"check": "the run ended at its end step", "result": "pass", "actual": 600}], "binaries": {"Nebula.exe": EXE}, "gpu": "x"}
-        tablet_log = '[gpu] adapter="Adreno (TM) 740" vram-mb=0 software=0 vendor=0x5143 device=0x43050a01\n[loss] draws-no-material=0\n'
+        tablet_log = '[gpu] adapter="Adreno (TM) 740" api=vulkan vendor=0x5143 device=0x43050a01\n[loss] draws-no-material=0\n'
+        test = json.dumps({"runner": "1.0", "test": {"harness": 1, "name": "shore", "steps": [{"at": 420, "picture": "shore"}, {"at": 600, "end": True}], "expect": []}})
         names = ["galaxy_a_tests", "galaxy_b_tests", "galaxy_c_tests"]
         self.files = {
-            PC: {"result.json": json.dumps(harness), "run.log": log, "frames.tsv": frames(), "pictures/shore.png": png(320, 180)},
-            TABLET: {"result.json": json.dumps(dict(harness, renderer="vulkan", binaries={"nebula.apk": APK})), "run.log": tablet_log},
+            PC: {"result.json": json.dumps(harness), "test.json": test, "run.log": log, "frames.tsv": frames(), "pictures/shore.png": png(320, 180)},
+            TABLET: {"result.json": json.dumps(dict(harness, renderer="vulkan", binaries={"nebula.apk": APK})), "test.json": test, "run.log": tablet_log},
             UNIT: {"ctest.xml": '<?xml version="1.0"?>\n<testsuite name="Windows" tests="3" failures="0" disabled="0" skipped="0">\n%s</testsuite>\n'
                    % "".join('<testcase name="%s" classname="%s" time="0.1" status="run"/>\n' % (n, n) for n in names)},
         }
@@ -117,9 +118,21 @@ class Candidate:
         return green, "exit %s: %s" % (code, " | ".join(l[9:140] for l in (said[:2] if not green else said[-1:])))
 
 
+_sound = {}
+
+
 def verdict(name, what, change, kind="broken"):
     @probe("verdict." + name, kind, "verdict.py judge", what)
     def run(t):
+        if kind == "broken" and t.tree not in _sound:
+            # A verdict that refuses the sound candidate refuses everything: no broken one would prove anything.
+            import tempfile
+            from prove import Tools
+            with tempfile.TemporaryDirectory(prefix="prove-", ignore_cleanup_errors=True) as folder:
+                import pathlib
+                _sound[t.tree] = Candidate(Tools(t.tree, pathlib.Path(folder))).judge()
+        if kind == "broken":
+            assert _sound[t.tree][0], "the sound candidate is refused, so this proves nothing: " + _sound[t.tree][1]
         c = Candidate(t)
         change(c)
         return c.judge()
@@ -169,6 +182,11 @@ def both(*changes):
     return lambda c: [f(c) for f in changes] and None
 
 
+def asks(**values):
+    """The test's own file, as the runner leaves it beside the result, with other words."""
+    return lambda c: c.files[PC].update({"test.json": json.dumps({"runner": "1.0", "test": dict(json.loads(c.files[PC]["test.json"])["test"], **values)})})
+
+
 def harness_word(ident, **values):
     return lambda c: c.files[ident].update({"result.json": json.dumps(dict(json.loads(c.files[ident]["result.json"]), **values))})
 
@@ -200,7 +218,7 @@ verdict("exit-missing", "the result has no exit code", lambda c: c.results[TABLE
 # Who it is about.
 verdict("dirty", "the result is of a tree with changes", result(PC, dirty=True))
 verdict("other-commit", "the result is of another commit", result(PC, commit="cd" * 20))
-verdict("other-exe", "the program is another file than the candidate's", lambda c: c.results[PC]["inputs"].update(exe="44" * 32))
+verdict("other-exe", "the program is another file than the candidate's", lambda c: c.results[PC]["inputs"].update({"Nebula.exe": "44" * 32}))
 verdict("harness-other-exe", "the result claims the candidate's program, and the harness's own record names another hash", harness_word(PC, binaries={"Nebula.exe": "44" * 32}))
 verdict("no-build-named", "a game case names no program at all, and its result has none", both(lambda c: c.case(TABLET).pop("builds"), result(TABLET, inputs={})))
 verdict("local-only", "the program is a local_only build (nebula-build/1), and the result says so", result(PC, local_only=True))
@@ -216,7 +234,7 @@ verdict("tracer-not-started", "the result claims ultra; the log says that the tr
 verdict("other-adapter", "the log names the processor's graphics", text(PC, "run.log", 'adapter="[^"]*"', 'adapter="AMD Radeon(TM) Graphics"'))
 verdict("software-adapter-unasked", "a case that names no adapter was drawn by the software adapter", both(
     lambda c: c.case(TABLET)["expect"]["facts"].clear(), observed(TABLET, adapter="llvmpipe"), text(TABLET, "run.log", r'^\[gpu\] adapter=.*$', '[gpu] adapter="llvmpipe (LLVM 19)" software=1')))
-verdict("log-of-other-renderer", "the Vulkan case's log is a Direct3D 12 run's", lambda c: c.files[TABLET].update({"run.log": '[gpu] d3d12 debug-layer=0\n' + c.files[TABLET]["run.log"]}))
+verdict("log-of-other-renderer", "the Vulkan case's log is a Direct3D 12 run's", lambda c: c.files[TABLET].update({"run.log": c.files[TABLET]["run.log"].replace("api=vulkan", "api=d3d12")}))
 verdict("fallback-aa", "another antialiasing than asked ran (the log)", text(PC, "run.log", "aa=0", "aa=2"))
 verdict("lower-resolution", "the log says half of the asked internal resolution", text(PC, "run.log", "-> 320x180", "-> 160x90"))
 verdict("preset-changed-in-the-run", "the preset was ultra first and low later", lambda c: c.files[PC].update({"run.log": c.files[PC]["run.log"] + "[rt] parts: preset low sun low\n"}))
@@ -238,7 +256,7 @@ verdict("picture-old", "a picture of an earlier day, which the case does not lis
     lambda c: c.case(PC)["artifacts"].remove("pictures/shore.png"),
     lambda c: c.after.append(lambda c: os.utime(c.folder(PC) / "pictures/shore.png", (time.time() - 9000,) * 2))))
 verdict("harness-result-old", "the harness's result.json is of an earlier day and the case does not list it", both(
-    lambda c: c.case(TABLET).update(artifacts=["run.log"]), lambda c: c.after.append(lambda c: os.utime(c.folder(TABLET) / "result.json", (time.time() - 9000,) * 2))))
+    lambda c: c.case(TABLET).update(artifacts=["run.log", "test.json"]), lambda c: c.after.append(lambda c: os.utime(c.folder(TABLET) / "result.json", (time.time() - 9000,) * 2))))
 verdict("no-evidence", "a game case that asks for no artifact, and a result that has none", both(
     edit_case(TABLET, runner="other", artifacts=[], expect={}), lambda c: c.files[TABLET].clear(), lambda c: c.after.append(lambda c: None),
     lambda c: c.files.update({TABLET: {"nothing.txt": "x"}})))
@@ -274,7 +292,7 @@ def harness_alone(name, what, change):
         change(c)
         folder = t.work / "one"
         folder.mkdir()
-        for n in ("result.json", "run.log"):
+        for n in ("result.json", "run.log", "test.json"):
             (folder / n).write_text(c.files[PC][n], encoding="utf-8")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -284,6 +302,7 @@ def harness_alone(name, what, change):
 
 
 harness_alone("device-lost-on-purpose", "tests/engine/device-lost: the test takes the card away itself (lose_device), and passed",
-              lambda c: (harness_word(PC, test="device-lost")(c), c.files[PC].update({"run.log": c.files[PC]["run.log"] + "[Renderer] DEVICE REMOVED reason=0x887a0005\n"})))
+              lambda c: (harness_word(PC, test="device-lost")(c), asks(steps=[{"at": 300, "lose_device": True}, {"at": 600, "end": True}])(c), c.files[PC].update({"run.log": c.files[PC]["run.log"] + "[Renderer] DEVICE REMOVED reason=0x887a0005\n"})))
 harness_alone("crash-on-purpose", "tests/mods aftercrash/6701-start-crash: the test must end in a crash (exit 4, no frame drawn), and passed",
-              harness_word(PC, test="6701-start-crash", exit=4, frames=None, checks=[{"check": "the game ended in a crash before its end step", "result": "pass"}]))
+              both(harness_word(PC, test="6701-start-crash", exit=4, frames=None, checks=[{"check": "the game ended in a crash before its end step", "result": "pass"}]),
+                   asks(ends="crash", steps=[{"end": True}])))
