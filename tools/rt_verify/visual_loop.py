@@ -928,6 +928,10 @@ HISTORY_LIMIT = 0.31
 # A trail in a part of the picture moves no median. 24 clean shore captures: at most 0.013 of a picture's blocks hold over half of the
 # picture before, each alone (no two touch). The left third holding it whole: 0.27 and more, 15 and more of them joined.
 HISTORY_PART, HISTORY_PATCH = 0.04, 4
+# A weaker trail holds no block over half. One block's share is noisy, the middle one of a block and those around it is not: the
+# highest in a clean shore picture is .264 and .284 (two sizes; a repeat gives the same), a quarter of the picture before in 1280x720
+# pixels of the sea reads .387, in 1920x960 .453, and 45 hundredths in the left third .68. NEAR_LEAST: of the nine, as many must be read.
+HISTORY_NEAR, NEAR_LEAST = 0.36, 5
 
 
 @dataclasses.dataclass
@@ -940,6 +944,7 @@ class History:
     limit: float = HISTORY_LIMIT
     part: float = 0.0   # the most of one picture's blocks that hold over half of the picture before
     patch: int = 0      # the most of them joined
+    near: float = 0.0   # the highest middle share of a block and the eight around it
 
     @property
     def judged(self) -> bool:
@@ -950,7 +955,32 @@ class History:
             return f"NOT JUDGED {self.target} history: {self.blocks} blocks the picture and its reference show alike, {HISTORY_BLOCKS} are needed"
         return (f"{'PASS' if self.passed else 'FAIL'} {self.target} history: {self.past:.2f} of the picture before, limit {self.limit}; "
                 f"{100 * self.part:.1f}% of the blocks hold over half of it, limit {100 * HISTORY_PART:.0f}%, {self.patch} joined, limit {HISTORY_PATCH - 1}; "
+                f"the highest middle of nine {self.near:.2f}, limit {HISTORY_NEAR}; "
                 f"{self.blocks} blocks (visual_loop's own check, not shimmer_judge's)")
+
+
+# shimmer_judge lets half of the light pass (its own limit, kept). Clean shore pictures hold .974 and .979 of the reference's mean
+# level over the mask, so a tenth either way is no noise.
+LIGHT_LIMIT = 0.10
+
+
+@dataclasses.dataclass
+class Light:
+    target: str
+    share: float        # the still frame farthest from 1: its mean level over the mask against the reference's
+    passed: bool
+    mode: str = "light"
+    limit: float = LIGHT_LIMIT
+
+    def line(self) -> str:
+        return (f"{'PASS' if self.passed else 'FAIL'} {self.target} light: {self.share:.3f} of the reference's level over the mask, "
+                f"limit {1 - self.limit:.2f} to {1 + self.limit:.2f} (visual_loop's own check, not shimmer_judge's)")
+
+
+def light_of(frames: list, held: np.ndarray, mask: np.ndarray, key: str = "") -> Light:
+    want = max(float(held[mask].mean()), 1e-6)
+    share = max((float(f[mask].mean()) / want for f in frames), key=lambda x: abs(x - 1))
+    return Light(key, share, abs(share - 1) <= LIGHT_LIMIT)
 
 
 def quarter(a: np.ndarray) -> np.ndarray:
@@ -973,6 +1003,19 @@ def joined(flags: np.ndarray) -> int:
     return most
 
 
+def middles(shares: np.ndarray, ok: np.ndarray) -> float:
+    """The highest median share of a block that was read and the read ones among its eight neighbours."""
+    if not ok.any():
+        return 0.0
+    padded = np.pad(np.where(ok, shares, np.nan), 1, constant_values=np.nan)
+    rows, across = shares.shape
+    nine = np.sort(np.stack([padded[y:y + rows, x:x + across] for y in range(3) for x in range(3)]), axis=0)   # the unread last
+    count = np.isfinite(nine).sum(0)
+    pick = lambda k: np.take_along_axis(nine, np.clip(k, 0, 8)[None], 0)[0]  # noqa: E731
+    middle = (pick((count - 1) // 2) + pick(count // 2)) / 2
+    return float(np.max(middle, where=ok & (count >= NEAR_LEAST), initial=0.0))
+
+
 def history_of(frames: list, places: list, key: str = "") -> History:
     """`frames` and `places` at a quarter of the size: the moving pictures and the reference at each one's place."""
     n = HISTORY_BLOCK
@@ -981,7 +1024,7 @@ def history_of(frames: list, places: list, key: str = "") -> History:
     def blocks(a):
         x = a[:rows * n, :across * n].reshape(rows, n, across, n).transpose(0, 2, 1, 3).reshape(-1, n * n)
         return x - x.mean(1, keepdims=True)
-    kept, shares, parts, patches = [blocks(p) for p in places], [], [], []
+    kept, shares, parts, patches, nears = [blocks(p) for p in places], [], [], [], []
     for i in range(1, len(frames)):
         y, now, change = blocks(frames[i]), kept[i], kept[i - 1] - kept[i]
         both = kept[i - 1] + now
@@ -992,11 +1035,12 @@ def history_of(frames: list, places: list, key: str = "") -> History:
         over = ok & (share > 0.5)
         parts.append(float(over.sum() / max(ok.sum(), 1)))
         patches.append(joined(over.reshape(rows, across)))
+        nears.append(middles(share.reshape(rows, across), ok.reshape(rows, across)))
     fewest = min(len(a) for a in shares)
     worst = max((float(np.median(a)) for a in shares if len(a)), default=1.0)
-    part, patch = max(parts), max(patches)
-    return History(key, worst, fewest, fewest >= HISTORY_BLOCKS and worst <= HISTORY_LIMIT and part <= HISTORY_PART and patch < HISTORY_PATCH,
-                   part=part, patch=patch)
+    part, patch, near = max(parts), max(patches), max(nears)
+    return History(key, worst, fewest, fewest >= HISTORY_BLOCKS and worst <= HISTORY_LIMIT and part <= HISTORY_PART and patch < HISTORY_PATCH and near <= HISTORY_NEAR,
+                   part=part, patch=patch, near=near)
 
 
 def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, modes, flows: pathlib.Path) -> list:
@@ -1038,8 +1082,7 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
         if "still" in modes:
             with Quick(flows, names, mask_box(mask)):
                 out.append(sj.judge_still([frames[f"s{i}"] for i in range(sj.FRAMES)], held, mask, target.key))
-            # A fact, no verdict: shimmer_judge lets half of the light pass.
-            out[0].light = float(frames["s0"][mask].mean() / max(held[0][mask].mean(), 1e-6))
+            out.append(light_of([frames[f"s{i}"] for i in range(sj.FRAMES)], held[0], mask, target.key))
         if "moving" in modes:
             places = {p: got[(p, f"r{p}")][0] for p in references if p != HELD}
             game = sj.picture_frames(facts, [f"m{i}" for i in range(sj.FRAMES)])
@@ -1291,8 +1334,6 @@ def cmd_look(args) -> int:
                     print(v.line())
                     continue
                 results.append(v)
-                if (light := getattr(v, "light", None)) is not None:
-                    print(f"  light: {light:.2f} of the reference's over the mask (said, not judged)")
                 print(v.line() if not v.passed or (args.paths == WHOLE_PATHS and not early) else v.line().replace("PASS", "PROVISIONAL", 1))
             borrowed += early
             if early:
@@ -1428,6 +1469,13 @@ def self_test() -> int:
     expect(sj.dense.__module__ == sj._half.__module__ == "shimmer_judge", "the judge is not put back as it was")
     shot = rng.integers(0, 256, (200, 333, 3)).astype(np.uint8)
     expect(np.array_equal(levels8(shot), sj.levels(shot.astype(np.float32) / 255.0)), "levels8 are not shimmer_judge's levels")
+    # The light: shimmer_judge's own limit is half of it, the loop's a tenth, darker or brighter, in any one of the frames.
+    lit, whole = np.full((40, 40), 120.0), np.ones((40, 40), bool)
+    for share, passes in ((1.0, True), (0.95, True), (0.85, False), (1.15, False), (0.55, False)):
+        got = light_of([lit] * 7 + [lit * share], lit, whole)
+        expect(got.passed == passes and abs(got.share - share) < 1e-3, f"{share} of the light: {got.line()}")
+        if not passes:
+            refused.append(f"light: {got.line()}")
     # The history check: a place's own picture reads 0, half of the one before one half; too little to look at is no pass.
     wide = np.asarray(Image.fromarray(rng.normal(100, 40, (50, 75)).astype(np.float32)).resize((600, 400), Image.BICUBIC))
     moved = [wide[:, i:i + 560] for i in range(4)]
@@ -1441,6 +1489,18 @@ def self_test() -> int:
         expect(got.past <= HISTORY_LIMIT and got.passed == passes, f"a trail in {side} of 560 columns: {got.line()}")
         if not passes:
             refused.append(f"history: {got.line()}")
+    # A weaker one there: no block holds over half of it, so only the middle of nine can tell; under the limit it passes.
+    for share, passes in ((0.45, False), (0.15, True)):
+        got = history_of([moved[0]] + [np.concatenate([(1 - share) * moved[i][:, :200] + share * moved[i - 1][:, :200], moved[i][:, 200:]], axis=1) for i in range(1, 4)], moved)
+        expect(got.past <= HISTORY_LIMIT and got.part <= HISTORY_PART and got.patch < HISTORY_PATCH and got.passed == passes, f"{share} of the picture before in a part: {got.line()}")
+        if not passes:
+            refused.append(f"history: {got.line()}")
+    alone = np.zeros((6, 6))
+    alone[2, 2] = 1.0
+    few = np.zeros((6, 6), bool)
+    few[0, :4] = True
+    expect(middles(alone, np.ones((6, 6), bool)) == 0.0 and middles(np.ones((6, 6)), few) == 0.0 and middles(np.full((6, 6), 0.5), np.ones((6, 6), bool)) == 0.5,
+           "the middle of nine: a block alone, too few read, or an even picture")
     expect(joined(np.array([[1, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 1]], bool)) == 3 and joined(np.zeros((2, 2), bool)) == 0, "the blocks that touch are miscounted")
     blank = history_of([np.full((400, 560), 100.0)] * 4, moved)
     expect(not blank.judged and not blank.passed, "a picture nothing of which is the reference's passes the history check")
