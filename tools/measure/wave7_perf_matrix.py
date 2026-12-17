@@ -5,10 +5,20 @@ read back into one table, and two such tables side by side (before and after a w
 
     python -X utf8 -I tools/measure/wave7_perf_matrix.py run --bin DIR --pak GAME.PAK --out DIR --label NAME
                                                           [--renderers d3d12,vulkan] [--configs KEY,KEY] [--minutes 25]
-                                                          [--vendor DIR] [--stages FILE]
+                                                          [--vendor DIR] [--stages FILE | --stage NAME,NAME]
+                                                          [--seconds 10] [--adapter TEXT] [--keep]
     python -X utf8 -I tools/measure/wave7_perf_matrix.py table --out DIR             (the table again from DIR's results)
     python -X utf8 -I tools/measure/wave7_perf_matrix.py compare --before DIR --after DIR --out FILE.md
     python -X utf8 -I tools/measure/wave7_perf_matrix.py self-test
+
+One scene, one setting, one renderer is the question most changes ask. It takes the start and that scene alone:
+
+    ... run --configs 4k-native-ultra --renderers d3d12 --stage "Beach Bowl" --bin DIR --pak GAME.PAK --out DIR --label NAME
+
+The exit code is 0 only when every cell asked for was measured and nothing about it is flagged; `compare` ends with 1 when
+a stage became slower by more than --slower-percent, when one is missing on a side, or when what it compares is flagged.
+Each cell keeps what it was measured with (identity.json: programs, pak, stages, settings); --keep takes a finished cell
+only when all of that is the same, and the table holds only the cells asked for.
 
 `run` takes no lock of its own: start it under the orchestrator's lock for the card,
 
@@ -84,6 +94,10 @@ def _traced(preset: str) -> tuple:
     return ("GALAXY_RAY_TRACING=1", f"GALAXY_RAY_TRACING_QUALITY={preset}")
 
 
+class CannotRun(Exception):
+    pass
+
+
 @dataclasses.dataclass(frozen=True)
 class Config:
     key: str
@@ -107,10 +121,31 @@ CONFIGS = (
                                                                        "GALAXY_AA=smaa", "GALAXY_UPSCALER=off"), (3840, 2160)),
 )
 BY_KEY = {c.key: c for c in CONFIGS}
+UPSCALERS = {"off": 0, "dlss": 3}           # settings.upscaler in benchmark.json
+DRAWN = {"quality": 4.0 / 9.0, "performance": 0.25}  # the part of the output's pixels drawn, by the upscaler's quality
+SOFTWARE_VENDOR = 0x1414                    # Microsoft Basic Render Driver
+ADAPTER = "GeForce RTX"
 
 
-class CannotRun(Exception):
-    pass
+def setting_of(config: Config, name: str, default: str = "") -> str:
+    return next((v.split("=", 1)[1] for v in _ALWAYS + config.settings if v.split("=", 1)[0] == name), default)
+
+
+def stage_names(stages: str) -> list:
+    """The stages a benchmark.tsv asks for, in its order, without its probes."""
+    rows = [line.split("\t") for line in stages.splitlines() if line.strip() and not line.startswith("#")]
+    return [r[0] for r in rows if len(r) > 2 and r[2] == "stage"]
+
+
+def chosen_stages(names: str, seconds: int) -> str:
+    """A benchmark.tsv of some of STAGES' stages, named by their titles or their own names, with the probe the format needs."""
+    known = {title.lower(): stage for stage, title in STAGE_TITLES.items()} | {stage.lower(): stage for stage in STAGE_TITLES}
+    asked = [n.strip() for n in names.split(",") if n.strip()]
+    unknown = [n for n in asked if n.lower() not in known]
+    if unknown or not asked:
+        raise CannotRun(f"no such stage: {', '.join(unknown) or 'none named'} (there are {', '.join(STAGE_TITLES.values())})")
+    found = [known[n.lower()] for n in asked]
+    return "".join(f"{stage}\t1\tstage\t{seconds}\n" for stage in found) + f"{found[-1]}\t1\tprobe\t1\n"
 
 
 # ---- reading a result ------------------------------------------------------------------------------------------------
@@ -148,6 +183,8 @@ def scene_row(scene: dict) -> dict:
         "output": list(scene.get("output") or []),
         "pixels": _num(scene.get("pixels")),
         "faults": list(measures.get("faults") or []),
+        "settings_held": scene.get("settings_held"),
+        "output_moved": scene.get("output_moved"),
     }
 
 
@@ -169,6 +206,20 @@ def flags_of(row: dict, config: Config, traced: bool) -> list:
         flags.append(f"cpu-hidden: {hidden:.3f} ms")
     if list(row.get("output") or []) != list(config.size):
         flags.append(f"output: {'x'.join(str(v) for v in row.get('output') or []) or 'none'} not {config.size[0]}x{config.size[1]}")
+    if row.get("frames") and not row.get("frame_ms"):
+        flags.append("incomplete: no frame time")
+    if row.get("settings_held") is not True:
+        flags.append(f"settings: the game says they were not held (settings_held {row.get('settings_held')})")
+    if row.get("output_moved") is not False:
+        flags.append(f"output: the window changed while the stage was measured (output_moved {row.get('output_moved')})")
+    upscaler, share = setting_of(config, "GALAXY_UPSCALER", "off"), 1.0
+    if upscaler != "off":
+        share = DRAWN[setting_of(config, "GALAXY_TEMPORAL_QUALITY", "quality")]
+    pixels, whole = row.get("pixels"), config.size[0] * config.size[1]
+    if pixels is None or abs(pixels / whole - share) > 0.01:
+        flags.append(f"pixels: {'not stated' if pixels is None else f'{pixels / whole:.3f} of the output'}, the setting draws {share:.3f}")
+    if traced and not any(v for v in (row.get("tracer_passes_ms") or {}).values()):
+        flags.append("untraced: the tracer ran no timed pass")
     # What the game itself says is not whole about the window (measures.faults: e.g. "the tracer timed 632 of 980
     # frames", frames shown untraced that lift the average), even where it still calls the run complete.
     for fault in row.get("faults") or []:
@@ -184,16 +235,48 @@ def flags_of(row: dict, config: Config, traced: bool) -> list:
     return flags
 
 
-def read_cell(work: pathlib.Path, config: Config, renderer: str) -> dict:
+def cell_flags(data: dict, log: str, config: Config, stages: str, adapter: str) -> list:
+    """What in a whole result is not what the cell asked for."""
+    flags, settings, device = [], data.get("settings") or {}, data.get("device") or {}
+    wanted = {"upscaler": UPSCALERS[setting_of(config, "GALAXY_UPSCALER", "off")], "frame_generation": 0, "vsync_interval": 0, "max_fps": 0,
+              "display_mode": int(setting_of(config, "GALAXY_DISPLAY_MODE"))}
+    for name, value in wanted.items():
+        if settings.get(name) != value:
+            flags.append(f"settings: {name} is {settings.get(name)}, asked for {value}")
+    if device.get("vendor_id") == SOFTWARE_VENDOR or adapter.lower() not in str(device.get("gpu")).lower():
+        flags.append(f"adapter: {device.get('gpu')}, not one named {adapter!r}")
+    runs = data.get("runs") or []
+    yours = next((r for r in runs if r.get("part") == "yours"), runs[0] if runs else {})
+    measured, asked = [s.get("stage") for s in yours.get("scenes") or []], stage_names(stages)
+    if measured != asked:
+        flags.append(f"incomplete: the stages measured are {measured}, asked for {asked}")
+    # benchmark.json does not name the tracer's preset or its denoiser. The log does, when the run left one.
+    for name, pattern, said in (("preset", r"\[rt\] parts: preset (\w+)", setting_of(config, "GALAXY_RAY_TRACING_QUALITY")),
+                                ("denoiser", r"\[rt\] denoiser: ([^\n]*)", setting_of(config, "GALAXY_RAY_TRACING_DENOISER"))):
+        found = sorted(set(re.findall(pattern, log)))
+        if not said or not log.strip():
+            continue
+        good = all((f.lower() == said if name == "preset" else ("own filters" in f) == (said == "built-in")) for f in found)
+        if not found or not good:
+            flags.append(f"{name}: the log says {'; '.join(found) or 'nothing'}, asked for {said}")
+    return flags
+
+
+def read_cell(work: pathlib.Path, config: Config, renderer: str, stages: str | None = None, adapter: str = ADAPTER) -> dict:
     """One run's folder into its cell of the matrix."""
     result, log = work / "benchmark.json", work / "run.log"
     cell = {"config": config.key, "renderer": renderer, "status": "missing", "failure": "", "rows": [], "flags": []}
-    lost = 0
-    if log.is_file():
-        lost = len(re.findall(r"DEVICE.REMOVED|DXGI_ERROR_DEVICE_REMOVED|VK_ERROR_DEVICE_LOST", log.read_text(encoding="utf-8", errors="replace")))
+    text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    lost = len(re.findall(r"DEVICE.REMOVED|DXGI_ERROR_DEVICE_REMOVED|VK_ERROR_DEVICE_LOST", text))
+    identity = work / "identity.json"
+    if identity.is_file():
+        cell["identity"] = json.loads(identity.read_text(encoding="utf-8"))
+        stages = stages or cell["identity"].get("stages")
     meta = work / "meta.json"
     if meta.is_file():
         cell.update({k: v for k, v in json.loads(meta.read_text(encoding="utf-8")).items() if k in ("exit", "seconds", "machine_busy_percent", "command")})
+    if cell.get("exit") != 0:
+        cell["flags"].append(f"exit: the game ended with {cell.get('exit', 'no record of how')}")
     if not result.is_file():
         cell["failure"] = f"no benchmark.json (exit {cell.get('exit')})"
         cell["flags"].append("incomplete: no result")
@@ -216,6 +299,7 @@ def read_cell(work: pathlib.Path, config: Config, renderer: str) -> dict:
             cell["flags"].append("incomplete: no stage measured")
         if data.get("backend") and data.get("backend") != renderer:
             cell["flags"].append(f"backend: the result says {data.get('backend')}")
+        cell["flags"] += cell_flags(data, text, config, stages or STAGES, adapter)
     if lost:
         cell["flags"].append(f"device: {lost} lines of a lost card in run.log")
     return cell
@@ -261,10 +345,20 @@ def assemble(bin_folder: pathlib.Path, target: pathlib.Path) -> str:
     return h.hexdigest()
 
 
+def whole_hash(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while part := f.read(16 << 20):
+            h.update(part)
+    return h.hexdigest()
+
+
 def stage_folder(pak: pathlib.Path, out: pathlib.Path, stages: str) -> pathlib.Path:
     """The pak's folder again by hard links, with the matrix's own benchmark.tsv beside it."""
     folder = out / "data"
-    if not (folder / "game.pak").is_file() or (folder / "game.pak").stat().st_size != pak.stat().st_size:
+    # The same file by a hard link, or else a copy of the same bytes: a pak cooked again can have the old one's size.
+    here = folder / "game.pak"
+    if not here.is_file() or not (here.samefile(pak) or (here.stat().st_size == pak.stat().st_size and whole_hash(here) == whole_hash(pak))):
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         for item in pak.parent.iterdir():
@@ -290,11 +384,13 @@ def machine_times() -> tuple | None:
 
 
 def run_cell(bins: pathlib.Path, pak: pathlib.Path, out: pathlib.Path, config: Config, renderer: str, vendor: pathlib.Path,
-             minutes: float, say=None) -> dict:
+             minutes: float, say=None, identity: dict | None = None, adapter: str = ADAPTER) -> dict:
     say = say or (lambda line: print(line, flush=True))
     work = out / "cells" / f"{config.key}-{renderer}"
     shutil.rmtree(work, ignore_errors=True)
     (work / "settings").mkdir(parents=True)
+    if identity:
+        (work / "identity.json").write_text(json.dumps(identity, indent=1), encoding="utf-8")
     appdata = work / "appdata"
     if vendor.is_dir():
         shutil.copytree(vendor, appdata / "Nebula" / "vendor")
@@ -322,23 +418,40 @@ def run_cell(bins: pathlib.Path, pak: pathlib.Path, out: pathlib.Path, config: C
     busy = None if not (before and after) else round(100.0 * (after[1] - before[1]) / max(1, (after[0] - before[0]) + (after[1] - before[1])), 1)
     (work / "meta.json").write_text(json.dumps({"exit": code, "seconds": round(seconds, 1), "machine_busy_percent": busy, "command": command},
                                                indent=1), encoding="utf-8")
-    cell = read_cell(work, config, renderer)
+    cell = read_cell(work, config, renderer, adapter=adapter)
     say(f"{config.key:22} {renderer:7} exit {code} {seconds:6.0f} s  machine busy {busy}%  {cell['status']}  {len(cell['rows'])} stages  "
         f"{'; '.join(sorted(set(f.split(':')[0] for r in cell['rows'] for f in r['flags']) | set(f.split(':')[0] for f in cell['flags']))) or 'no flags'}")
     return cell
 
 
+def identity_of(about: dict, config: Config) -> dict:
+    """What a cell's figures are the figures of."""
+    return {k: about.get(k) for k in ("bin_hash", "pak_sha256", "stages")} | {"settings": list(_ALWAYS + config.settings)}
+
+
 def collect(out: pathlib.Path, label: str, extra: dict | None = None) -> dict:
+    """The cells the last run asked for (about.json `asked`); without one, every cell there is."""
+    about = json.loads((out / "about.json").read_text(encoding="utf-8")) if (out / "about.json").is_file() else {}
+    asked = about.get("asked")
     cells = []
     for config in CONFIGS:
         for renderer in RENDERERS:
-            work = out / "cells" / f"{config.key}-{renderer}"
+            name = f"{config.key}-{renderer}"
+            work = out / "cells" / name
+            if asked is not None and name not in asked:
+                continue
             if work.is_dir():
-                cells.append(read_cell(work, config, renderer))
+                cell = read_cell(work, config, renderer, about.get("stages"), about.get("adapter", ADAPTER))
+                if asked is not None and cell.get("identity") != identity_of(about, config):
+                    cell["flags"].append("identity: measured with other programs, data, stages or settings than this run names")
+                cells.append(cell)
+            elif asked is not None:
+                cells.append({"config": config.key, "renderer": renderer, "status": "missing", "failure": "", "rows": [],
+                              "flags": ["incomplete: asked for and not run"]})
     matrix = {"tool": "wave7_perf_matrix", "label": label, "made_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "north_star_ms": round(NORTH_STAR_MS, 3), "cells": cells}
-    if (out / "about.json").is_file():
-        matrix["about"] = json.loads((out / "about.json").read_text(encoding="utf-8"))
+    if about:
+        matrix["about"] = about
     if extra:
         matrix.update(extra)
     return matrix
@@ -357,7 +470,7 @@ def table_md(matrix: dict) -> str:
              "`cpu hidden` = render-thread time no span explains. `machine busy`: every processor of the machine over the run, "
              "the game's own share included (other agents' builds share this machine).", ""]
     about = matrix.get("about") or {}
-    for key in ("commit", "bin_hash", "pak", "pak_sha256_head", "machine"):
+    for key in ("commit", "bin_hash", "pak", "pak_sha256", "machine"):
         if key in about:
             lines.append(f"- {key}: `{about[key]}`")
     lines += ["", "| config | renderer | stage | fps | frame ms | p99 ms | gpu ms | vs 4.167 | limiter | render cpu ms | untimed gpu ms | cpu hidden ms | output | machine busy | flags |",
@@ -393,8 +506,9 @@ def table_md(matrix: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def compare(before: dict, after: dict) -> tuple:
-    """Each (config, renderer, stage) in both, the frame and card time before and after."""
+def compare(before: dict, after: dict, slower_percent: float = 3.0) -> tuple:
+    """Each (config, renderer, stage) of either, the frame and card time before and after, and the faults: a stage slower by more than
+    `slower_percent`, one measured on one side only, a flagged figure, or nothing compared at all."""
     index = {(c["config"], c["renderer"], r["stage"]): r for c in before["cells"] for r in c["rows"]}
     rows = []
     for cell in after["cells"]:
@@ -405,6 +519,23 @@ def compare(before: dict, after: dict) -> tuple:
                          "before_ms": None if b is None else b.get("frame_ms"), "after_ms": r.get("frame_ms"), "delta_ms": delta,
                          "before_gpu_ms": None if b is None else b.get("gpu_ms"), "after_gpu_ms": r.get("gpu_ms"),
                          "after_limiter": r.get("limiter"), "after_flags": r.get("flags", []) + cell.get("flags", [])})
+    faults = []
+    there = {(x["config"], x["renderer"], x["stage"]) for x in rows}
+    for x in rows:
+        name = f"{x['config']} {x['renderer']} {STAGE_TITLES.get(x['stage'], x['stage'])}"
+        if x["delta_ms"] is None:
+            faults.append(f"{name}: not measured before")
+        elif x["delta_ms"] > x["before_ms"] * slower_percent / 100.0:
+            faults.append(f"{name}: slower by {x['delta_ms']:.3f} ms ({100.0 * x['delta_ms'] / x['before_ms']:.1f}%)")
+        if x["after_flags"]:
+            faults.append(f"{name}: flagged after")
+    for c in before["cells"]:
+        faults += [f"{c['config']} {c['renderer']} {STAGE_TITLES.get(r['stage'], r['stage'])}: flagged before" for r in c["rows"]
+                   if r.get("flags") or c.get("flags")]
+    faults += [f"{' '.join(k)}: not measured after" for k in index if k not in there]
+    faults += [f"{c['config']} {c['renderer']}: no stage measured" for m in (before, after) for c in m["cells"] if not c["rows"]]
+    if not any(x["delta_ms"] is not None for x in rows):
+        faults.append("nothing was compared")
     lines = [f"# {before['label']} against {after['label']}", "",
              "| config | renderer | stage | before ms | after ms | delta ms | before gpu | after gpu | after vs 4.167 | after limiter | after flags |",
              "|---|---|---|---:|---:|---:|---:|---:|---:|---|---|"]
@@ -415,7 +546,8 @@ def compare(before: dict, after: dict) -> tuple:
                      f"{delta} | "
                      f"{_f(x['before_gpu_ms'])} | {_f(x['after_gpu_ms'])} | {'—' if gap is None else f'{gap:+.3f}'} | {x['after_limiter']} | "
                      f"{'; '.join(x['after_flags']) or '—'} |")
-    return "\n".join(lines) + "\n", {"before": before["label"], "after": after["label"], "rows": rows}
+    lines += ["", "## Faults", ""] + ([f"- {f}" for f in faults] or ["None."])
+    return "\n".join(lines) + "\n", {"before": before["label"], "after": after["label"], "rows": rows, "faults": faults}
 
 
 # ---- self-test -------------------------------------------------------------------------------------------------------
@@ -431,7 +563,7 @@ def made_result(config: Config, renderer: str, fault: str = "") -> dict:
                                     "volume", "finish", "denoise", "post")}
         buckets.update(untimed=0.0, frame=1.2, async_=0.0)
         scene = {"stage": stage, "scenario": 1, "output": list(config.size), "pixels": float(config.size[0] * config.size[1]), "frames": 2000,
-                 "average_fps": 200.0, "frame_ms": {"average": 5.0, "p99": 6.0}, "limiter": "gpu", "gpu_ms": {"average": 4.9},
+                 "settings_held": True, "output_moved": False, "average_fps": 200.0, "frame_ms": {"average": 5.0, "p99": 6.0}, "limiter": "gpu", "gpu_ms": {"average": 4.9},
                  "cpu_ms": {"render": {"average": 1.0}, "game": {"average": 0.5}},
                  "tracer_passes": {"paths": {"average": 1.1, "worst": 2.0}},
                  "measures": {"gpu_buckets_ms": buckets, "frame_breakdown": {"unexplained_ms": 0.0, "explained": True}, "faults": []}}
@@ -455,8 +587,24 @@ def made_result(config: Config, renderer: str, fault: str = "") -> dict:
             scene["work"] = {"pipelines_built": 72}
         scenes.append(scene)
     status = "aborted" if fault == "aborted" else "complete"
-    return {"schema": 4, "status": status, "failure": "stopped" if status != "complete" else "", "backend": renderer,
-            "device": {"gpu": "NVIDIA GeForce RTX 5090"}, "runs": [{"part": "yours", "scenes": scenes}]}
+    settings = {"upscaler": 0, "frame_generation": 0, "vsync_interval": 0, "max_fps": 0.0, "display_mode": 1}
+    device = {"gpu": "NVIDIA GeForce RTX 5090", "vendor_id": 0x10DE}
+    if fault == "upscaled":
+        settings["upscaler"] = 3
+    if fault == "other-card":
+        device = {"gpu": "Microsoft Basic Render Driver", "vendor_id": SOFTWARE_VENDOR}
+    if fault == "stage-missing":
+        scenes.pop()
+    if fault == "stage-twice":
+        scenes[4] = json.loads(json.dumps(scenes[3]))
+    if fault == "fewer-pixels":
+        scenes[2]["pixels"] /= 4
+    if fault == "not-held":
+        scenes[1]["settings_held"] = False
+    if fault == "no-passes":
+        scenes[1]["tracer_passes"] = {}
+    return {"schema": 4, "settings": settings, "status": status, "failure": "stopped" if status != "complete" else "", "backend": renderer,
+            "device": device, "runs": [{"part": "yours", "scenes": scenes}]}
 
 
 def self_test() -> int:
@@ -472,6 +620,7 @@ def self_test() -> int:
             if fault != "no-result":
                 (work / "benchmark.json").write_text(json.dumps(made_result(config, "d3d12", fault)), encoding="utf-8")
             (work / "run.log").write_text(log, encoding="utf-8")
+            (work / "meta.json").write_text(json.dumps({"exit": 3221225477 if fault == "crash-at-end" else 0}), encoding="utf-8")
             return read_cell(work, config, "d3d12")
 
         clean = cell_for("")
@@ -481,7 +630,8 @@ def self_test() -> int:
             return 1
         planted = {"limiter": "limiter", "untimed": "untimed", "no-buckets": "untimed", "hidden": "cpu-hidden", "clipped": "output",
                    "empty": "incomplete", "aborted": "incomplete", "no-result": "incomplete", "untraced": "game fault",
-                   "pipelines": "pipelines built"}
+                   "pipelines": "pipelines built", "upscaled": "settings", "other-card": "adapter", "stage-missing": "incomplete",
+                   "stage-twice": "incomplete", "fewer-pixels": "pixels", "not-held": "settings", "no-passes": "untraced", "crash-at-end": "exit"}
         for fault, flag in planted.items():
             cell = cell_for(fault)
             flags = [f for r in cell["rows"] for f in r["flags"]] + cell["flags"]
@@ -494,6 +644,14 @@ def self_test() -> int:
             print("self-test: a card time over the frame time was not flagged")
             return 1
         refused += 1
+        good_log = "[rt] parts: preset high (x)\n[rt] denoiser: the tracer's own filters\n"
+        for log, flag in ((good_log, None), (good_log.replace("high", "ultra"), "preset"), (good_log.replace("the tracer's own filters", "DLSS RR"), "denoiser"),
+                          ("[boot] x\n", "preset")):
+            flags = cell_for("", log)["flags"]
+            if (flag is None and flags) or (flag and not any(f.startswith(flag) for f in flags)):
+                print(f"self-test: the log {log!r} gives {flags}, expected {flag}")
+                return 1
+        refused += 3
         lost = cell_for("", "[d3d12] DXGI_ERROR_DEVICE_REMOVED 0x887a0006\n")
         if not any(f.startswith("device") for f in lost["flags"]):
             print("self-test: a lost card in the log was not flagged")
@@ -504,6 +662,7 @@ def self_test() -> int:
         off.mkdir()
         result = made_result(BY_KEY["4k-enhanced-rt-off"], "d3d12", "no-buckets")
         (off / "benchmark.json").write_text(json.dumps(result), encoding="utf-8")
+        (off / "meta.json").write_text('{"exit": 0}', encoding="utf-8")
         if any(f.startswith("untimed") for r in read_cell(off, BY_KEY["4k-enhanced-rt-off"], "d3d12")["rows"] for f in r["flags"]):
             print("self-test: ray tracing off is flagged for a tracer table it cannot have")
             return 1
@@ -514,6 +673,20 @@ def self_test() -> int:
             r["frame_ms"] += 1.0
         after = {"label": "after", "made_utc": "x", "north_star_ms": 4.167, "cells": [slower]}
         text, data = compare(before, after)
+        same, one_side = compare(before, before)[1]["faults"], json.loads(json.dumps(before))
+        one_side["cells"][0]["rows"].pop()
+        if same or len(data["faults"]) != 5 or not compare(before, one_side)[1]["faults"] or not compare(one_side, before)[1]["faults"]:
+            print(f"self-test: the comparison's faults are wrong: {same} {data['faults']}")
+            return 1
+        if stage_names(chosen_stages("beach bowl,AstroGalaxy", 5)) != ["HeavenlyBeachGalaxy", "AstroGalaxy"]:
+            print("self-test: a choice of stages by name is wrong")
+            return 1
+        try:
+            chosen_stages("Beach Bowl,Beech Bowl", 5)
+            print("self-test: a misspelt stage is taken")
+            return 1
+        except CannotRun:
+            pass
         if any(abs(r["delta_ms"] - 1.0) > 1e-9 for r in data["rows"]) or "+1.000" not in text or "Battlerock" not in table_md(before):
             print("self-test: the comparison is wrong")
             return 1
@@ -556,8 +729,11 @@ def main(argv=None) -> int:
     run.add_argument("--minutes", type=float, default=25.0)
     run.add_argument("--vendor", default=str(pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "Nebula" / "vendor"))
     run.add_argument("--stages", help="a benchmark.tsv of your own (default: the five stages of STAGES)")
+    run.add_argument("--stage", help="only these of the five stages, by title or name (\"Beach Bowl,Observatory\")")
+    run.add_argument("--seconds", type=int, default=10, help="each stage's window, with --stage")
+    run.add_argument("--adapter", default=ADAPTER, help="what the card's name must hold")
     run.add_argument("--commit", default="")
-    run.add_argument("--keep", action="store_true", help="skip a cell whose folder already has a complete result")
+    run.add_argument("--keep", action="store_true", help="skip a finished cell of the same programs, data, stages and settings with nothing flagged")
     table = sub.add_parser("table")
     table.add_argument("--out", required=True)
     table.add_argument("--label", default="")
@@ -565,6 +741,7 @@ def main(argv=None) -> int:
     comp.add_argument("--before", required=True)
     comp.add_argument("--after", required=True)
     comp.add_argument("--out", required=True)
+    comp.add_argument("--slower-percent", type=float, default=3.0, help="a stage slower by more than this is a fault")
     sub.add_parser("self-test")
     args = parser.parse_args(argv)
     if args.what == "self-test":
@@ -572,11 +749,11 @@ def main(argv=None) -> int:
     if args.what == "compare":
         before = json.loads((pathlib.Path(args.before) / "matrix.json").read_text(encoding="utf-8"))
         after = json.loads((pathlib.Path(args.after) / "matrix.json").read_text(encoding="utf-8"))
-        text, data = compare(before, after)
+        text, data = compare(before, after, args.slower_percent)
         pathlib.Path(args.out).write_text(text, encoding="utf-8", newline="\n")
         pathlib.Path(args.out).with_suffix(".json").write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
         print(text)
-        return 0
+        return 1 if data["faults"] else 0
     out = pathlib.Path(args.out).resolve()
     if args.what == "table":
         old = json.loads((out / "matrix.json").read_text(encoding="utf-8")) if (out / "matrix.json").is_file() else {}
@@ -589,28 +766,36 @@ def main(argv=None) -> int:
         bins, pak = pathlib.Path(args.bin).resolve(), pathlib.Path(args.pak).resolve()
         if not pak.is_file():
             raise CannotRun(f"{pak} is not there")
+        unknown = [k for k in args.configs.split(",") if k and k not in BY_KEY] + [r for r in args.renderers.split(",") if r and r not in EXES]
+        if unknown:
+            raise CannotRun(f"no such configuration or renderer: {', '.join(unknown)}")
         configs = [BY_KEY[k] for k in args.configs.split(",") if k]
         renderers = [r for r in args.renderers.split(",") if r]
+        missing = [EXES[r] for r in renderers if not (bins / EXES[r]).is_file()]
+        if missing or not configs or not renderers:
+            raise CannotRun(f"{bins} has no {', '.join(missing)}" if missing else "no configuration or renderer was asked for")
+        if args.stage and args.stages:
+            raise CannotRun("--stage and --stages are two ways to say one thing")
         out.mkdir(parents=True, exist_ok=True)
         bin_hash = assemble(bins, out / "bin")
-        stages = pathlib.Path(args.stages).read_text(encoding="utf-8") if args.stages else STAGES
+        stages = (chosen_stages(args.stage, args.seconds) if args.stage else
+                  pathlib.Path(args.stages).read_text(encoding="utf-8") if args.stages else STAGES)
         data_pak = stage_folder(pak, out, stages)
-        with open(pak, "rb") as f:
-            head = hashlib.sha256(f.read(64 << 20)).hexdigest()
         about = {"commit": args.commit, "bin": str(bins), "bin_hash": bin_hash, "pak": str(pak), "pak_bytes": pak.stat().st_size,
-                 "pak_sha256_head": head, "stages": stages, "machine": os.environ.get("COMPUTERNAME", "")}
+                 "pak_sha256": whole_hash(pak), "stages": stages, "machine": os.environ.get("COMPUTERNAME", ""), "adapter": args.adapter,
+                 "asked": [f"{c.key}-{r}" for c in configs for r in renderers]}
         (out / "about.json").write_text(json.dumps(about, indent=1), encoding="utf-8")
     except CannotRun as error:
         print(f"wave7_perf_matrix: cannot run: {error}", file=sys.stderr)
         return 2
     for config in configs:
         for renderer in renderers:
-            if renderer == "vulkan" and not (out / "bin" / "NebulaVk.exe").is_file():
-                continue
-            work = out / "cells" / f"{config.key}-{renderer}"
-            if args.keep and (work / "benchmark.json").is_file() and read_cell(work, config, renderer)["status"] == "complete":
-                continue
-            run_cell(out / "bin", data_pak, out, config, renderer, pathlib.Path(args.vendor), args.minutes)
+            work, identity = out / "cells" / f"{config.key}-{renderer}", identity_of(about, config)
+            if args.keep and work.is_dir():
+                cell = read_cell(work, config, renderer, stages, args.adapter)
+                if cell["status"] == "complete" and cell.get("identity") == identity and not cell["flags"] and not any(r["flags"] for r in cell["rows"]):
+                    continue
+            run_cell(out / "bin", data_pak, out, config, renderer, pathlib.Path(args.vendor), args.minutes, identity=identity, adapter=args.adapter)
     return write_tables(out, collect(out, args.label))
 
 
@@ -619,7 +804,7 @@ def write_tables(out: pathlib.Path, matrix: dict) -> int:
     (out / "matrix.md").write_text(table_md(matrix), encoding="utf-8", newline="\n")
     flagged = sum(1 for c in matrix["cells"] for r in c["rows"] if r["flags"]) + sum(1 for c in matrix["cells"] if c["flags"])
     print(f"wave7_perf_matrix: {len(matrix['cells'])} cells, {flagged} flagged; {out / 'matrix.md'}")
-    return 1 if flagged else 0
+    return 1 if flagged or not matrix["cells"] else 0
 
 
 if __name__ == "__main__":

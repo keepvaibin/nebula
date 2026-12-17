@@ -13,6 +13,7 @@
 #include "galaxy/windows_paths.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -203,11 +204,16 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
             }
             // Streamline's own check: an Authenticode signature chaining to a
             // trusted root, by Streamline's signing key.
-            if (!sl::security::verifyEmbeddedSignature(interposer.c_str())) {
+            const auto verify_from = std::chrono::steady_clock::now();
+            const bool signed_by_nvidia = sl::security::verifyEmbeddedSignature(interposer.c_str());
+            boot_part("streamline signature", verify_from);
+            if (!signed_by_nvidia) {
                 std::cerr << "[streamline] sl.interposer.dll is not signed by NVIDIA: not loaded\n";
                 return false;
             }
+            const auto load_from = std::chrono::steady_clock::now();
             module = LoadLibraryExW(interposer.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+            boot_part("streamline load", load_from);
         }
         if (module == nullptr) {
             std::cerr << "[streamline] sl.interposer.dll did not load\n";
@@ -283,7 +289,9 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
         preferences.engineVersion = "Nebula";
         preferences.projectId = "7c3e2b1a-5d4f-4e8a-9b6c-1f2e3d4c5b6a";
         preferences.renderAPI = sl::RenderAPI::eD3D12;
+        const auto init_from = std::chrono::steady_clock::now();
         const sl::Result result = api.init(preferences, sl::kSDKVersion);
+        boot_part("slInit", init_from);
         if (result != sl::Result::eOk) {
             std::cerr << "[streamline] slInit: " << result_name(result) << '\n';
             return false;
@@ -309,7 +317,9 @@ bool attach_device(ID3D12Device* device, const LUID& adapter) noexcept {
     if (!g_api.initialized || device == nullptr) {
         return false;
     }
+    const auto set_from = std::chrono::steady_clock::now();
     sl::Result result = g_api.set_d3d_device(device);
+    boot_part("slSetD3DDevice", set_from);
     if (result != sl::Result::eOk) {
         std::cerr << "[streamline] slSetD3DDevice: " << result_name(result) << '\n';
         return false;

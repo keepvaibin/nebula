@@ -674,6 +674,28 @@ def frame_timeline_capture(device, run_folder, limit, clock):
     return frametimeline.Capture(device, run_folder, PACKAGE, limit, clock)
 
 
+# The renderer's pipeline library in a run's appdata. Without one each start on the tablet makes 6,570 pipelines before its first frame:
+# 16 to 17 s of a test of 2 s (12-16). run --warm FOLDER gives a run the library an earlier one left there. The renderer itself judges
+# it (its programs, its settings, the driver) and says in the run's log whether it was good; one that was not is replaced.
+PIPELINES = "shadercache"
+STALE_WARM = ("no cache file of the renderer's own", "the driver's cache is new or was refused", "the cache is another build's programs'",
+              "the cache was written before the start's set was whole")
+
+
+def keep_warm(run_folder, warm, log):
+    """Keeps the run's pipeline library for later runs when it had none that was good. One made for other settings is not kept: the
+    tests' usual settings are what the folder is for."""
+    made = run_folder / "appdata" / PIPELINES
+    if not made.is_dir() or not any(why in log for why in STALE_WARM) or " prepared by " not in log:
+        return False
+    part = warm.with_name(warm.name + ".part-%d" % os.getpid())
+    shutil.rmtree(part, ignore_errors=True)
+    shutil.copytree(made, part / PIPELINES)
+    shutil.rmtree(warm, ignore_errors=True)
+    os.replace(part, warm)
+    return True
+
+
 def write_window(test, run_folder):
     """A window the test names (its pictures' size, which its boxes and references are in) as the run's window.txt: the
     test app draws the game in a surface of that size (Harness.java window), the screen showing it stretched. A test
@@ -740,13 +762,19 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
             shutil.rmtree(run_folder / sub)
             shutil.copytree(previous / sub, run_folder / sub)
         carry_device_data(lt, previous, run_folder)
+    warm = None if test["fresh"] or not getattr(args, "warm", None) else pathlib.Path(args.warm)
+    given = bool(warm) and (warm / PIPELINES).is_dir()
+    if given:
+        shutil.copytree(warm / PIPELINES, run_folder / "appdata" / PIPELINES, dirs_exist_ok=True)
     lt.place_saves(test, run_folder)
     # The libraries the app carries are the ones the run starts; their hashes are the bin folder's, built with them.
     frozen = {name: lt.sha256(bin_folder / name) for name in (lt.HOST["game"], lt.HOST["extension"])}
     if not test["bare"]:
         frozen[lt.HOST["half"]] = lt.sha256(bin_folder / lt.HOST["half"])
         lt.install_game_half(settings, bin_folder / lt.HOST["half"])
-    placed, imports = lt.place_mods(test, settings, previous, frozen, {})
+    # Both ends of a connection a test opens are in the game on the device: a port free here is one its other end is told, and one taken
+    # there is refused to the mod that listens, which its test sees. (Until 12-16 no port was picked and nine example tests never ran.)
+    placed, imports = lt.place_mods(test, settings, previous, frozen)
     assert not imports, imports
     lt.write_run_settings(test, settings)
     hooks = [a for a in test.get("settings", []) if a.partition("=")[0] in lt.TEST_HOOKS]
@@ -877,7 +905,10 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     device.run_as("rm -rf %s/harness/%s" % (app_files, name))
     log = device.adb("logcat", "-d", "-v", "raw", "-s", *LOG_TAGS).stdout
     (run_folder / "run.log").write_bytes(log.replace(b"\r\n", b"\n"))
+    if warm and ended == 0 and starts == 1:
+        keep_warm(run_folder, warm, log.decode("utf-8", "replace"))
     return {"code": ended, "seconds": seconds, "frozen": frozen, "mods": placed, "exe": "GameActivity", "starts": starts,
+            "warm": lt.started_warm(given, previous),
             "no_exit_record": no_record, **dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)}
 
 

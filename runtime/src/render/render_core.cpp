@@ -2966,6 +2966,14 @@ void boot_step(const char* step) noexcept {
     last = now;
 }
 
+// A part of a boot step, on whichever thread it ran: parts may lie beside each other, so they need not add up to the step.
+void boot_part(const char* part, std::chrono::steady_clock::time_point from) noexcept {
+    static const std::chrono::steady_clock::time_point first = from;
+    const auto now = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "[boot] part %s %.1f ms at %.1f\n", part, std::chrono::duration<double, std::milli>(now - from).count(),
+                 std::chrono::duration<double, std::milli>(from - first).count());
+}
+
 void note_layer_2d_lines(unsigned lines) noexcept {
     s_layer_2d_lines.store(lines, std::memory_order_relaxed);
 }

@@ -2176,6 +2176,17 @@ def run_pause(args):
     return yielding.Pause(lock, say=lambda text: print(text, flush=True))
 
 
+def started_warm(given, previous):
+    """Whether the run was given an earlier start's pipeline library (run --warm), or continues one that was. Its result says so
+    ("warm"): what only a cold start shows was not seen."""
+    if given or previous is None:
+        return bool(given)
+    try:
+        return json.loads((previous / "result.json").read_text(encoding="utf-8")).get("warm") is True
+    except (OSError, ValueError):
+        return False
+
+
 def run_one(test, renderer, args, run_folder, previous):
     """Starts the game for one test and renderer; returns what the checks need."""
     if renderer not in EXES:
@@ -2210,7 +2221,8 @@ def run_one(test, renderer, args, run_folder, previous):
         (run_folder / sub).mkdir(parents=True)
     # --warm: the app data an earlier start of the same bins on this machine left (its pipeline library), so this start
     # loads its pipelines instead of building every one again. Not for a test of the first start, nor a continued run.
-    if getattr(args, "warm", None) and not test["fresh"] and previous is None:
+    warm = bool(getattr(args, "warm", None)) and not test["fresh"] and previous is None
+    if warm:
         shutil.copytree(args.warm, run_folder / "appdata", dirs_exist_ok=True)
     settings = run_folder / "settings"
     if previous is not None:
@@ -2375,6 +2387,7 @@ def run_one(test, renderer, args, run_folder, previous):
     still = 0.0 if pause is None else pause.total - waited
     seconds = time.time() - began - still
     return {"code": code, "seconds": seconds, "frozen": frozen, "mods": mod_ids, "exe": exe.name, "starts": starts, "limit": limit,
+            "warm": started_warm(warm, previous),
             **({"yielded_seconds": pause.total} if pause is not None and pause.total else {}),
             "unwatched": unwatched, **steps}
 
@@ -3876,6 +3889,7 @@ def run_tests(args):
                        {"setup": setup, "stalls": run_stalls(run_folder, ran.get("stood", ())), "frames": max([f.get("frame", -1) for f in facts] or [-1]),
                         "seconds": round(ran.get("seconds", 0.0), 2), "pictures": pictures,
                         "binaries": ran.get("frozen", {}), "exit": ran.get("code"), "starts": ran.get("starts"),
+                        "warm": bool(ran.get("warm")),
                         "test_path": test_path_of(folder), "not_on_this_system": test["not_here"], "limit_seconds": test["limit"],
                         "limit_scale": args.limit_scale, "test_json": test["raw"], **({"retried": retried} if retried else {}),
                         **({"yielded_seconds": round(ran["yielded_seconds"], 1)} if ran.get("yielded_seconds") else {})})
@@ -4078,7 +4092,7 @@ def main():
     run.add_argument("--program-name", choices=("NebulaTest.exe",), help="the Direct3D 12 program's name in the run's folder on "
                      "Windows. NVIDIA's shader store for a program called Nebula.exe is one file for every build that ever ran here; at its "
                      "limit of 4 GiB each start takes 1 to 4 s longer. For functional tests; not for speed measures or tests of the name")
-    run.add_argument("--warm", help="a folder copied into each run's app data first (a pipeline library an earlier start "
+    run.add_argument("--warm", help="on a device: the folder runs keep their pipeline library in and start with; on a computer: a folder copied into each run's app data first (a pipeline library an earlier start "
                      "of these bins wrote); a test with \"fresh\": true starts without it")
     run.add_argument("--diagnostics", default=os.environ.get("LUMA_TEST_DIAGNOSTICS"),
                      help="the game's --diagnostics for every run (or LUMA_TEST_DIAGNOSTICS), e.g. ring-stress")
