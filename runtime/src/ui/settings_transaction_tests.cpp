@@ -552,6 +552,37 @@ void confirm(TestHost& host) {
     }
 }
 
+// ---- The menu closed while an Apply with a display change is still being written: the other rows run, the display never does.
+void display_given_up_while_written(TestHost& host) {
+    for (const bool earlier : {false, true}) {
+        host.reset();
+        const SettingsValues before = host.live();
+        SettingsTransaction draft;
+        draft.begin(host);
+        if (earlier) {
+            // An earlier Apply's display still waits for its answer.
+            draft.draft().config.render.window_height = 901u;
+            expect(draft.apply(host) == Outcome::Applied && draft.confirming(), "a display waits");
+        }
+        draft.draft().config.render.display_mode = render::kDisplayWindowed;
+        draft.draft().config.render.window_width = 1600u;
+        draft.draft().runtime.text_speed = 4u;
+        expect(draft.prepare(host) && draft.step() == SettingsTransaction::Step::Prepared, "the Apply is being written");
+        draft.go_back(host);
+        draft.begin(host);
+        expect(draft.write() && draft.finish(host) == Outcome::Applied, "the write ends after the menu");
+        expect(!draft.confirming() && !host.waiting && draft.changes() == 0u, "nothing waits for an answer");
+        for (const bool restarted : {false, true}) {
+            if (restarted) host.restart();
+            const SettingsValues live = host.live();
+            expect(live.config.render.display_mode == before.config.render.display_mode &&
+                       live.config.render.window_width == before.config.render.window_width &&
+                       live.config.render.window_height == before.config.render.window_height && live.runtime.text_speed == 4u,
+                   std::string("the display as it was, the other row kept") + (restarted ? ", after a start" : ""));
+        }
+    }
+}
+
 // ---- The window sized, or Alt+Enter: no change of the player's on a page.
 void from_outside(TestHost& host) {
     const auto size = [](SettingsValues& values) {
@@ -1258,6 +1289,7 @@ int main(int count, char** arguments) {
         write_failures(host);
         rebuild_failures(host);
         confirm(host);
+        display_given_up_while_written(host);
         from_outside(host);
         during_a_write(host);
         parts(host);

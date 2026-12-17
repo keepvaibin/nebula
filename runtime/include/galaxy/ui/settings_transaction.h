@@ -160,7 +160,8 @@ public:
     [[nodiscard]] bool confirming() const noexcept { return before_confirm_.has_value(); }
     // The player keeps it: the next save writes it.
     void keep(SettingsHost& host);
-    // Back to what ran before it, the other rows of that Apply kept.
+    // Back to what ran before it, the other rows of that Apply kept. While an Apply is being written, its display is given up
+    // too: finish publishes the rest.
     void go_back(SettingsHost& host);
 
     // One question's answer, written and published by itself: a mod asks during play, and no page's draft is open. The
@@ -179,6 +180,7 @@ private:
     SettingsValues prepared_over_{};  // the base next_ was made from: the window may change while the files are written
     SettingsValues mark_{};  // while the files are written: a row of the draft that differs from it was changed since
     bool dropped_ = false;   // Undo, or the menu closed, while the files are written
+    bool given_up_ = false;  // go_back while the files are written
     std::optional<SettingsValues> before_confirm_;  // what ran before the display change now waiting for an answer
     std::vector<SettingsPart*> parts_;
     std::vector<SettingsPart*> staged_parts_;  // the ones that had changes at prepare

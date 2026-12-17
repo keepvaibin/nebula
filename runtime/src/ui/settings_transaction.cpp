@@ -316,6 +316,7 @@ bool SettingsTransaction::write() {
 SettingsTransaction::Outcome SettingsTransaction::finish(SettingsHost& host) {
     if (step() != Step::Written) return outcome_;
     files_.clear();
+    const bool given_up = std::exchange(given_up_, false);
     const std::vector<SettingsPart*> parts = std::exchange(staged_parts_, {});
     if (committed_ == Committed::No) {
         // The device back to what the files still say. Were that to fail too, the host runs what it has and says so.
@@ -331,12 +332,16 @@ SettingsTransaction::Outcome SettingsTransaction::finish(SettingsHost& host) {
             draft_ = std::move(draft);
         }
         step_.store(Step::Idle, std::memory_order_release);
+        if (given_up) go_back(host);
         return outcome_ = Outcome::WriteFailed;
     }
     // Over what runs now: a window sized while the files were written keeps its size.
     SettingsValues published = host.live();
     take_changed_rows(published, next_, prepared_over_);
-    if (!before_confirm_ && scope_differs(next_, prepared_over_, Scope::Confirm)) {
+    if (given_up) {
+        // The display goes back before it was ever shown; the files hold the old one already (staged).
+        take_rows(published, host.live(), [](const Descriptor& setting) { return setting.scope == Scope::Confirm; });
+    } else if (!before_confirm_ && scope_differs(next_, prepared_over_, Scope::Confirm)) {
         before_confirm_ = prepared_over_;
         host.unconfirmed(&*before_confirm_);
     }
@@ -351,6 +356,7 @@ SettingsTransaction::Outcome SettingsTransaction::finish(SettingsHost& host) {
     draft_ = std::move(draft);
     dropped_ = false;
     step_.store(Step::Idle, std::memory_order_release);
+    if (given_up) go_back(host);  // an earlier Apply's display, still unanswered
     return outcome_ = Outcome::Applied;
 }
 
@@ -375,7 +381,11 @@ void SettingsTransaction::keep(SettingsHost& host) {
 }
 
 void SettingsTransaction::go_back(SettingsHost& host) {
-    if (!before_confirm_ || step() != Step::Idle) return;
+    if (step() != Step::Idle) {
+        given_up_ = true;  // finish does it once the files are written
+        return;
+    }
+    if (!before_confirm_) return;
     const SettingsValues before = *std::exchange(before_confirm_, std::nullopt);
     SettingsValues next = host.live();
     take_rows(next, before, [](const Descriptor& setting) { return setting.scope == Scope::Confirm; });

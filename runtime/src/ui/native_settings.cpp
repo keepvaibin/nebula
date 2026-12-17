@@ -1182,6 +1182,9 @@ void keep_display_settings() {
 // other settings of that apply stay. No file ever had the display given up.
 void revert_display_settings() {
     if (!settings_display_confirming()) {
+        // The menu closed on a slow disk before its Apply was written (settle_settings_apply): no new display was shown,
+        // none is kept.
+        if (s_transaction.step() != ui::SettingsTransaction::Step::Idle) s_transaction.go_back(s_settings_host);
         return;
     }
     s_display_confirm_deadline_ms = 0u;
@@ -2727,6 +2730,8 @@ std::optional<ModAbout> s_mod_about;
 std::string s_mod_remove_ask;
 // The removed mod whose kept data the menu asks to forget (empty: none). Under s_mods_mutex.
 std::string s_mod_forget_ask;
+// DELETE PROFILE's question: the profile to delete. Under s_mods_mutex.
+std::optional<unsigned> s_profile_delete_ask;
 // The removed mods' kept data for the REMOVED MODS line (services/mods.md 8): read when the page first lists the mods
 // and again after a rescan or a FORGET, never each frame. Under s_mods_mutex.
 std::vector<galaxy::luma_mods::KeptMod> s_mods_kept;
@@ -3836,7 +3841,8 @@ std::string language_name(std::string_view folder) {
     static constexpr std::pair<const char*, const char*> kNames[] = {
         {"English", "ENGLISH"}, {"French", "FRENCH"}, {"Spanish", "SPANISH"}, {"German", "GERMAN"},
         {"Italian", "ITALIAN"}, {"Dutch", "DUTCH"}, {"Japanese", "JAPANESE"}, {"Korean", "KOREAN"},
-        {"SimpChinese", "CHINESE"}, {"TradChinese", "CHINESE"}};
+        {"Portuguese", "PORTUGU\xC3\x8AS"},
+        {"SimpChinese", "SIMPLIFIED CHINESE"}, {"TradChinese", "TRADITIONAL CHINESE"}};
     for (const auto& [suffix, name] : kNames) {
         if (folder.ends_with(suffix)) return name;
     }
@@ -5075,6 +5081,8 @@ SettingsRow mods_buttons_row() {
                 return;
             }
             default: {
+                const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                s_mods_kept_read = false;  // what removed mods keep is read again too, when next shown
                 s_mods_read.ask();
                 return;
             }
@@ -5637,8 +5645,7 @@ void add_profile_buttons_locked(SettingsRow& row) {
             // Said with its name: the status line has it a few seconds (it was blank).
             show_controls_message(saved == 0u ? std::string("NO ROOM FOR ANOTHER PROFILE") : "SAVED AS: " + profile_name(saved));
         } else if (const std::optional<unsigned> shown = profile_now_locked(); shown && *shown != galaxy::mods::kVanilla) {
-            s_profile_text.clear();
-            (void)galaxy::mods::delete_mod_profile(*shown);
+            s_profile_delete_ask = *shown;  // mod_question_key deletes it once the player says yes
         }
     };
 }
@@ -7258,8 +7265,9 @@ bool mod_question_up() {
         s_mod_about.reset();
         s_mod_remove_ask.clear();
         s_mod_forget_ask.clear();
+        s_profile_delete_ask.reset();
     }
-    return s_mod_about.has_value() || !s_mod_remove_ask.empty() || !s_mod_forget_ask.empty();
+    return s_mod_about.has_value() || !s_mod_remove_ask.empty() || !s_mod_forget_ask.empty() || s_profile_delete_ask.has_value();
 }
 
 // The ABOUT window's keys: Enter, Space or Y the next page, Backspace or X the one before, Escape, B or F1 back to the
@@ -7300,6 +7308,19 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
             if (next != after.end()) select_mods_row(s_settings_draft, next->key);
         } else if (key == VK_ESCAPE || key == VK_BACK) {
             s_mod_forget_ask.clear();
+        }
+        return true;
+    }
+    if (s_profile_delete_ask) {
+        if (was_down) return true;
+        if (key == VK_RETURN || key == VK_SPACE) {
+            const unsigned profile = *std::exchange(s_profile_delete_ask, std::nullopt);
+            const bool deleted = galaxy::mods::delete_mod_profile(profile);
+            s_profile_text.clear();
+            lock.unlock();
+            if (!deleted) show_controls_message("THE PROFILE COULD NOT BE DELETED");
+        } else if (key == VK_ESCAPE || key == VK_BACK) {
+            s_profile_delete_ask.reset();
         }
         return true;
     }
@@ -7347,6 +7368,12 @@ bool fill_mod_question_view(NativeSettingsView& view) {
     if (!s_mod_forget_ask.empty()) {
         view.status = NativeSettingsStatus::ModForgetAsk;
         view.status_text = s_mod_forget_ask;  // its folder is gone: its id is what names it
+        return true;
+    }
+    if (s_profile_delete_ask) {
+        view.status = NativeSettingsStatus::ModForgetAsk;
+        view.status_number = 1;
+        view.status_text = profile_name(s_profile_delete_ask);
         return true;
     }
     if (!s_mod_remove_ask.empty()) {

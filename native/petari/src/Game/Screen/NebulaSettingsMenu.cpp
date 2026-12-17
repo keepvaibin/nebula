@@ -261,11 +261,16 @@ namespace {
          {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
          {KeyApply, KeyBack, 0}, QuestionNumberThree},
-        // A removed mod's kept numbers and saved data (services/mods.md 8): its id above the question (fillTexts).
+        // A removed mod's kept numbers and saved data (services/mods.md 8), or a profile to delete (1): its id or name
+        // above the question (fillTexts).
         {NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK, "SettingsModForgetAsk", "SettingsModForgetAsk", 2,
          {"SettingsChoiceForget", "SettingsChoiceKeep", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
-         {KeyApply, KeyBack, 0}},
+         {KeyApply, KeyBack, 0}, QuestionNumberOther},
+        {NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK, "SettingsProfileDeleteAsk", "SettingsProfileDeleteAsk", 2,
+         {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}, QuestionNumberOne},
         // The SYSTEM page's BENCHMARK: run it, from the title (status_number 1: a file is in play, its unsaved progress
         // lost); send the last result, with What is sent where the system can show it (status_number 1). Their texts
         // are in parts (fillLongQuestion).

@@ -757,7 +757,8 @@ enum {
     NEBULA_SETTINGS_STATUS_MOD_REMOVE_ASK,   /* remove the mod whose page is open? `status_number` 1: it goes to the
                                                 recycle bin, 0: it is deleted. yes: APPLY, no: CLOSE */
     NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK,   /* forget what a removed mod kept (its numbers and saved data)?
-                                                `status_text` its id. yes: APPLY, no: CLOSE */
+                                                `status_text` its id; `status_number` 1: delete the profile `status_text`
+                                                names? yes: APPLY, no: CLOSE */
     NEBULA_SETTINGS_STATUS_BENCHMARK_ASK,    /* restart and run the benchmark? yes: APPLY, no: CLOSE */
     NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS, /* the benchmark's results, a page at a time: `status_text` the page's
                                                 title, `long_text` its table (below), `status_number` the page from 0

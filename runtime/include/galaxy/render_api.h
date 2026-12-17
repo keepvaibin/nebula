@@ -293,7 +293,8 @@ enum class NativeSettingsStatus : unsigned {
                       // (next: Apply, before: Revert, back: Close)
     ModRemoveAsk,     // remove the mod whose page is open? status_number 1: to the recycle bin; 2 more: the modpack it is a
                       // member of, with all its members (yes: Apply, no: Close)
-    ModForgetAsk,     // forget what a removed mod kept? (status_text: its id; yes: Apply, no: Close)
+    ModForgetAsk,     // forget what a removed mod kept? (status_text: its id), or, status_number 1, delete the profile
+                      // status_text names? (yes: Apply, no: Close)
     BenchmarkAsk,     // restart and run the benchmark? (yes: Apply, no: Close)
     BenchmarkResults, // the benchmark's results, a page at a time: status_text the title, long_text the table
                       // (settings_benchmark_page.h), status_number page << 8 | pages, the summary's picture its graph

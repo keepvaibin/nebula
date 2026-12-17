@@ -268,6 +268,33 @@ void fault_marks(int toolkit) {
     expect(toolkit >= 0 && !v.rows[static_cast<std::size_t>(toolkit)].shared, "a mod without errors is not");
 }
 
+// DELETE PROFILE asks first: its file goes only once the player says yes.
+void delete_asks(int row) {
+    const auto saved = [] { return galaxy::mods::mod_profiles(); };
+    const auto press = [row](const char* word) {
+        const NativeSettingsView now = view();
+        int at = -1;
+        int place = -1;
+        if (!button_of(now, word, at, place) || at != row) return false;
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+        galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+        return true;
+    };
+    const auto before = saved();
+    expect(press("SAVE AS PROFILE") && saved().size() == before.size() + 1u, "SAVE AS PROFILE keeps the list");
+    const auto kept = saved();
+    const auto asking = [] {
+        const NativeSettingsView now = view();
+        return now.status == galaxy::render::NativeSettingsStatus::ModForgetAsk && now.status_number == 1;
+    };
+    expect(press("DELETE PROFILE") && asking() && saved() == kept, "DELETE PROFILE asks first and deletes nothing");
+    galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+    expect(!asking() && saved() == kept, "no keeps it");
+    expect(press("DELETE PROFILE") && asking(), "DELETE PROFILE asks again");
+    galaxy::render::native_settings_input(NativeSettingsInput::Apply, 0);
+    expect(!asking() && saved() == before, "yes deletes it");
+}
+
 void profile_buttons() {
     NativeSettingsView v = view();
     int row = -1;
@@ -316,6 +343,7 @@ void profile_buttons() {
     changes_marked_and_listed();
     for (int turn = 0; turn < 8 && on() != before; ++turn) next_profile();
     expect(on() == before, "and round again to the player's list");
+    delete_asks(row);
     expect(view().status != galaxy::render::NativeSettingsStatus::ModsRestartAsk, "with no question left up");
 }
 
@@ -910,6 +938,8 @@ void code_question(const std::filesystem::path& root) {
     std::filesystem::create_directories(root / "mods" / "code-q" / "layers" / "base");
     expect(press("RESCAN"), "the code question: RESCAN is offered");
     const std::vector<std::string> asked = {"MODS", "PERMISSIONS"};
+    // The folder is read behind the page, which shows the list as it was until then.
+    (void)galaxy::test_wait([&] { return view().crumbs == asked; }, std::chrono::milliseconds(5), std::chrono::milliseconds(20000));
     NativeSettingsView v = view();
     expect(v.locked && v.crumbs == asked, "the code question: a mod with code found at a rescan is asked about");
     if (!(v.locked && v.crumbs == asked)) {
@@ -984,6 +1014,7 @@ int lines_with(const NativeSettingsView& v, const std::string& part) {
 // The log's words of a row: here the row's own name and the mod it was given.
 std::uint32_t row_and_mod(const LumaModLogEntry* values, const char* row, char* out, std::uint32_t size) {
     std::string words = row;
+    if (values->mod != nullptr && values->mod[0] != '\0') words += std::string(" mod=") + values->mod;  // {mod}, as the game's
     for (std::uint32_t i = 0; i < values->count; ++i) words += std::string(" ") + values->names[i] + "=" + values->values[i];
     const auto bytes = std::min<std::uint32_t>(static_cast<std::uint32_t>(words.size()), size);
     std::memcpy(out, words.data(), bytes);
