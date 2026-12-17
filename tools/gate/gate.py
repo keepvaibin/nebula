@@ -699,7 +699,15 @@ class Gate:
             held = {"passes": passes, "needed": quarantine.NEEDED, "ran": state}
             detail = "%s%s" % (quarantine.VERDICT % (passes, quarantine.NEEDED), ("; it failed: " + detail) if state == "fail" else (": " + detail))
             if state == "fail":
-                state, records, pending, cases = "pass", [], False, None
+                # Only the failures of the change are set aside, and each stays in the result under its own name. What else the check
+                # met (a harness error, a setup that failed, the machine) is judged as before.
+                for rec in records:
+                    if rec["kind"] == "fail":
+                        rec.update(counts=False, note="report only")
+                state = "pass" if kinds.state_of(records) == "known" else kinds.state_of(records)
+                pending = pending and any(r["counts"] and kinds.needs_second_run(r) for r in records)
+                records = [r for r in records if r["counts"] or r["test"] != "-"]       # what names no test is in the detail
+                cases = cases if pending else None
         if pending:
             self.cases[name] = cases
         self.ended[name] = dict(cases.results) if cases is not None else {"-": (state, "" if state == "pass" else detail)}
@@ -722,9 +730,14 @@ class Gate:
             self.record(name, "owed", 0.0, why)
 
     def owe_last(self, why):
-        """The last check failed because the tablet left: owed."""
+        """The last check did not end because the tablet left: owed. A test of it that had ended with a failure before that stays one."""
         row = self.rows()[-1]
-        if row["state"] in ("fail", "env"):
+        ended = [r for r in row["records"] if r["kind"] == "fail" and r["counts"] and r["test"] != "-"] if row["state"] == "fail" else []
+        if ended:
+            row["records"] = ended + default_records("owed", why)
+            row["detail"] = "%s; %s" % (row["detail"], why)
+            row.pop("pending", None)
+        elif row["state"] in ("fail", "env"):
             row["state"], row["passed"] = "owed", True
             row["detail"] = "%s; %s" % (why, row["detail"])
             row["records"] = default_records("owed", row["detail"])
@@ -1224,16 +1237,28 @@ def unit_tests(g):
                     "-Dir", pathlib.Path(g.args.build_root) / "msvc"], log)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         summary = next((l.strip() for l in text.splitlines() if "tests passed" in l), last_line(text))
-        return counted(code, summary, text)
+        return counted(code, summary, text, LEAST["unit/windows"])
     return fn
 
 
-def counted(code, summary, text):
-    """(passed, summary[, None, kind]) of a ctest run: one that ran no test is tool, never a pass. ctest's summary says
-    'N tests failed out of M'."""
+# The fewest cases a whole check may have: fewer is a configure or a selection that lost them, whatever the rest says. Raise a number with
+# the tests; one that is lowered is seen in review. (2026-12-12: 175; the mod tests 632 on the tablet and 663 on the PC.)
+LEAST = {"unit/windows": 175, "mods": 600}
+
+
+def counted(code, summary, text, least=1):
+    """(passed, summary[, None, kind]) of a ctest run: one that ran no test is tool, never a pass, and so is one that skipped or left out a
+    test (ctest's `100% tests passed` counts the first as passed and does not count the second) or that has fewer than `least`. ctest's
+    summary says 'N tests failed out of M'."""
     m = re.search(r"out of (\d+)", text)
     if m is None or int(m.group(1)) == 0:
         return False, "no test ran: " + summary, None, "tool"
+    if code == 0:
+        unplayed = re.findall(r"^\s*\d+ - (\S+) \((Skipped|Disabled|Not Run)\)", text, re.M)
+        if unplayed:
+            return False, "%s, and %d did not run: %s" % (summary, len(unplayed), ", ".join(n for n, _ in unplayed[:6])), None, "tool"
+        if int(m.group(1)) < least:
+            return False, "%s: at least %d are expected" % (summary, least), None, "tool"
     return code == 0, summary
 
 
@@ -1355,7 +1380,8 @@ def start_check(g, renderer, extra=(), env=None):
                 code = 124
         said = [l for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
                 if l.startswith("start check")]
-        return code == 0, "exit %d: %s" % (code, said[-1] if said else "(no start check line)")
+        drawn = re.search(r"^start check: 300 frames drawn, [1-9]\d* pictures shown", "\n".join(said), re.M)
+        return code == 0 and bool(drawn), "exit %d: %s" % (code, said[-1] if said else "(no start check line)")
     return fn
 
 
@@ -1391,10 +1417,11 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
             guard_log.write_text("", encoding="utf-8")
             args = [a.replace("{out}", str(out)) for a in extra]
             env = {"NEBULA_SELF_TEST": "1", "NEBULA_SELF_TEST_LOG": str(guard_log)}
-            own, temp = log, None
+            own, temp, before = log, None, pathlib.Path(log).stat().st_size if pathlib.Path(log).is_file() else 0
             if workers > 1:
                 own = g.work / ("self-%s.log" % path.stem)
                 own.write_bytes(b"")
+                before = 0
                 if path.stem not in alone:
                     temp = tempfile.mkdtemp(prefix="self-")
                     env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
@@ -1412,6 +1439,11 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
             touched = next((l.strip() for l in guard_log.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()), "")
             if touched:
                 return False, "%s reached the live state: %s" % (path.stem, touched)
+            if code == 0 and "TestCase" in path.read_text(encoding="utf-8", errors="replace"):
+                said = pathlib.Path(own).read_bytes()[before:].decode("utf-8", "replace")
+                ran, skipped = (sum(map(int, re.findall(p, said, re.M))) for p in (r"^Ran (\d+) tests?", r"^OK \(.*\bskipped=(\d+)"))
+                if ran <= skipped:
+                    return False, "%s ran no case (%d found, %d skipped)" % (path.stem, ran, skipped)
             return code == 0, ""
 
         results = {}
@@ -1442,6 +1474,7 @@ HARNESS_SELF = sorted([*(TREE / "tools" / "lumacore").glob("harness_*_test.py"),
                        *(TREE / "tools" / "lumacore" / "tests").glob("harness_*_test.py"),
                        *(TREE / "tools" / "test_driver" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "gate" / "tests").glob("*_test.py"),
+                       *(TREE / "tools" / "fleet" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "measure" / "tests").glob("*_test.py")])
 # The harness's own tests that play by themselves, after the others, in the machine's own temporary folder (scripts' `alone`):
 # each shares something of the machine with whatever runs beside it, or depends on that folder. By file stem, with why.
@@ -1616,6 +1649,12 @@ class HarnessSource:
 
     def read(self, work, names):
         results, declared, problem = kinds.read_cases(work, self.suite_dir, names, self.renderer, kind_of_verdict)
+        # A file of another commit in this run's folder is left over or was put there: it must not answer for this one.
+        for f in kinds.result_files(work, self.suite_dir, self.renderer).values():
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                made_of = json.loads(f.read_text(encoding="utf-8")).get("commit")
+                if made_of and self.g.commit and not (made_of.startswith(self.g.commit) or self.g.commit.startswith(made_of)):
+                    problem = problem or "%s is a result of commit %s, not of %s" % (f.parent.parent.name, made_of[:10], self.g.commit[:10])
         if self.judge is not None and not problem:
             results = self.judge(self, work, results)
         return results, declared, problem
@@ -1834,7 +1873,7 @@ def measure_phase(g):
         holder = "gate measure phase %s %s" % (getattr(g, "commit", "?"), lockholder.named())
         try:
             if path.is_dir() and measure_wait.holder_of(path) is None:
-                shutil.rmtree(path, ignore_errors=True)      # its holder has ended
+                lockholder.remove(path, lockholder.line(path))      # its holder has ended
             path.mkdir()
             (path / "holder.txt").write_text(holder + "\n", encoding="utf-8")
             lock = path
@@ -2958,8 +2997,7 @@ def process_alive(pid):
 def lock_holder(lock):
     """(text, pid) of a held lock folder: its holder.txt, and the process id it names (`pid N` anywhere in it, tools/gate/lockholder.py),
     None when none."""
-    holder = pathlib.Path(lock) / "holder.txt"
-    text = holder.read_text(encoding="utf-8", errors="replace").strip() if holder.exists() else "unknown"
+    text = lockholder.line(lock)
     return text, lockholder.parse(text)[0]
 
 
@@ -3035,7 +3073,7 @@ def queue_order(lock, alive):
             continue
         rank, stamp, pid = (int(x) for x in parts)
         if not alive(pid):
-            f.unlink(missing_ok=True)
+            lockholder.drop(f)
             continue
         entries.append((rank, stamp, pid, f))
     return sorted(entries)
@@ -3069,6 +3107,9 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
             # A newcomer takes a free lock only when nobody waits (one freed between two polls is not its to
             # take); a waiter takes it when it heads the queue.
             order = queue_order(lock, alive)
+            if mine is not None and not any(entry[3] == mine for entry in order):
+                mine.write_text(holder + "\n", encoding="utf-8")        # its place was taken away: it takes it again
+                continue
             first = not order if mine is None else order[0][3] == mine
             if first:
                 try:
@@ -3081,7 +3122,7 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
                               flush=True)
                         board_line(board, "%s NOTICE: the gate lock held by a process that has ended (%s) is taken over."
                                    % (who, text))
-                        shutil.rmtree(lock, ignore_errors=True)
+                        lockholder.remove(lock, text)
                         continue
                 else:
                     (lock / "holder.txt").write_text("%s %s\n" % (holder, datetime.datetime.now().strftime(
@@ -3104,14 +3145,14 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
             sleep(poll)
     finally:
         if mine is not None:
-            mine.unlink(missing_ok=True)
+            lockholder.drop(mine)
 
 
 def free_gate_lock(path, holder, board, who, summary):
     """Frees the gate lock when this run holds it (its holder line is this run's), with the run's summary."""
     text, _ = lock_holder(path)
     if text.startswith(holder):
-        shutil.rmtree(path, ignore_errors=True)
+        lockholder.remove(path, text)
         board_line(board, "%s FREE: gate.lock freed by gate.py: %s; %s." % (who, holder, summary))
 
 
@@ -3140,12 +3181,11 @@ def take_device_lock(path, who, alive=process_alive, started=lockholder.process_
         try:
             lock.mkdir()
         except FileExistsError:
-            holder = lock / "holder.txt"
-            text = holder.read_text(encoding="utf-8", errors="replace").strip() if holder.exists() else "unknown"
+            text = lockholder.line(lock)
             old = lockholder.gone(text, alive, started)
             if old is not None and old != os.getpid():
                 print("gate.py: the device lock %s was held by pid %d, which has ended: taken over (%s)" % (lock, old, text), flush=True)
-                shutil.rmtree(lock, ignore_errors=True)
+                lockholder.remove(lock, text)
                 continue
             return text
         (lock / "holder.txt").write_text("%s %s %s\n" % (who, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), lockholder.named()),
@@ -3327,8 +3367,11 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
             return False, "", cases
         if getattr(g, "history", None) is not None and not device:
             g.history.add(check, {t: (s, seen[t] == "pass") for t, s in mod_seconds(log).items() if t in seen})
+        whole = not only and not ((g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick)
         if not seen:
             cases.problem = "ran no case"
+        elif code == 0 and mod_rows_fault(log, renderer, LEAST["mods"] if whole else 1):
+            cases.problem = mod_rows_fault(log, renderer, LEAST["mods"] if whole else 1)
         elif code != 0 and all(v == "pass" for v in seen.values()):
             cases.problem = "the mod tests exited %d though every test passed" % code
         return code == 0 and not cases.problem, summarize(log, renderer), cases
@@ -3389,6 +3432,20 @@ def mod_seconds(log):
     lines = [l.split() for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
              if l.startswith("mod_tests: seconds ")]
     return {words[2]: float(words[3]) for words in lines if len(words) == 4}
+
+
+def mod_rows_fault(log, renderer, least):
+    """Why the rows of a mod run that ended with 0 cannot be all of it ("" for nothing): a test told twice, rows that are not as many as the
+    runner's own last line says, or fewer than `least`."""
+    text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+    rows = [l.split() for l in text.splitlines() if len(l.split()) >= 3 and l.split()[1] == renderer]
+    names = [r[0] for r in rows]
+    told = re.findall(r"^mod_tests: %s: (\d+) of (\d+) pass" % re.escape(renderer), text, re.M)
+    if len(set(names)) != len(names):
+        return "%s is told twice" % next(n for n in names if names.count(n) > 1)
+    if told and int(told[-1][1]) != len(names):
+        return "%d rows, and the runner says %s tests" % (len(names), told[-1][1])
+    return "%d mod tests: at least %d are expected" % (len(names), least) if len(names) < least else ""
 
 
 def verdicts(log, renderer):
@@ -4184,7 +4241,7 @@ def tablet_part(g, stops, device=None, pc_tail=True):
             g.check("tablet/remove", device_step(g, "remove"))
         else:
             g.owe("tablet/remove", "the tablet left adb: the test app may still be on it")
-        shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+        lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
     if gone is not None:
         owe_rest(gone + " during its part")
         return
@@ -4460,7 +4517,7 @@ def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
             try:
                 problem = tablet_data(g, probes, device)
             finally:
-                shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+                lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
             if problem:
                 return fail("machine/tablet", problem)
         else:
@@ -5602,7 +5659,7 @@ class TabletTrack:
                 self.removed.append(device_step(g, "remove")(g.work / "tablet-remove-mods.log")[:2])
             else:
                 self.removed.append(None)
-            shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+            lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
         return gone
 
     def problem(self):
@@ -5637,7 +5694,7 @@ class TabletTrack:
                 self.removed.append(device_step(g, "remove")(g.work / ("tablet-remove-piece%d.log" % (i + 1)))[:2])
             else:
                 self.removed.append(None)
-            shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+            lockholder.remove(g.args.tablet_lock, lockholder.line(g.args.tablet_lock))
         return gone
 
     @staticmethod

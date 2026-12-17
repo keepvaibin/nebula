@@ -34,6 +34,7 @@ an app reads from its own folder; libnebula_test_extension.so and luma-test.dyli
 importer is linked into the program (platform/apple/metal.cmake). The mods' code is code/macos-arm64/mod.dylib.
 """
 import argparse
+import concurrent.futures
 import datetime
 import decimal
 import hashlib
@@ -59,11 +60,12 @@ CAPABILITIES = TREE / "tools" / "lumacore" / "capabilities.json"
 
 
 def gate_module(name):
-    """tools/gate/<name>.py, the source tree's own run control (the speed measure's wait, the self-test guard, the
+    """tools/gate/<name>.py or tools/fleet/<name>.py, the source tree's own run control (the speed measure's wait, the self-test guard, the
     measurement lock), or None in the test kit Nebula ships beside the game, which has no tools/gate (MODQA-020)."""
     import importlib
-    folder = pathlib.Path(__file__).resolve().parents[1] / "gate"
-    if not (folder / (name + ".py")).is_file():
+    tools = pathlib.Path(__file__).resolve().parents[1]
+    folder = next((f for f in (tools / "gate", tools / "fleet") if (f / (name + ".py")).is_file()), None)
+    if folder is None:
         return None
     sys.path.insert(0, str(folder))
     try:
@@ -2182,6 +2184,8 @@ def run_one(test, renderer, args, run_folder, previous):
         raise HarnessError("no adapter for %s" % platform.system())
     bin_folder = pathlib.Path(args.bin).resolve()
     exe = bin_folder / EXES[renderer]
+    called = getattr(args, "program_name", None) if renderer == "d3d12" and os.name == "nt" else None
+    called = called or exe.name
     # The test parts: --extension and --half (LumaLink's test kit), else the bin folder's (a build folder).
     extension = pathlib.Path(args.extension).resolve() if getattr(args, "extension", None) else bin_folder / HOST["extension"]
     half = pathlib.Path(args.half).resolve() if getattr(args, "half", None) else bin_folder / HOST["half"]
@@ -2219,8 +2223,8 @@ def run_one(test, renderer, args, run_folder, previous):
     # The plain module when the bin folder has it: without it the game loads the rows module and says so.
     plain = (HOST["plain"],) if (bin_folder / HOST["plain"]).is_file() else ()
     for name in (exe.name, HOST["game"]) + plain + HOST.get("beside", ()):
-        shutil.copy2(bin_folder / name, run_folder / "bin" / name)  # copy2: the program keeps its mode on Linux
-        frozen[name] = sha256(run_folder / "bin" / name)
+        shutil.copy2(bin_folder / name, run_folder / "bin" / (called if name == exe.name else name))  # copy2: the program keeps its mode on Linux
+        frozen[name] = sha256(run_folder / "bin" / (called if name == exe.name else name))
     copy_sanitizer_runtime(bin_folder, run_folder / "bin", frozen)
     shutil.copy2(extension, run_folder / "bin" / HOST["extension"])
     frozen[HOST["extension"]] = sha256(run_folder / "bin" / HOST["extension"])
@@ -2301,7 +2305,7 @@ def run_one(test, renderer, args, run_folder, previous):
     # time it may stand, since its clock goes on.
     pause = run_pause(args)
     standing = 0 if pause is None else int(pause.limit)
-    command = [str(run_folder / "bin" / exe.name), "--pak", pak, "--saves", str(run_folder / "saves"),
+    command = [str(run_folder / "bin" / called), "--pak", pak, "--saves", str(run_folder / "saves"),
                "--seconds", str(int(math.ceil(test["limit"])) + int(HANG_SECONDS) + 30 + standing), "--settings", str(settings),
                "--crash-dumps", str(run_folder), "--extension", str(run_folder / "bin" / HOST["extension"])] + imports
     # No game of a test run takes the player's keyboard focus, hidden or visible (docs/using-nebula/command-line-arguments.md).
@@ -2319,6 +2323,8 @@ def run_one(test, renderer, args, run_folder, previous):
         # The software graphics device (docs/using-nebula/command-line-arguments.md): no graphics card is used.
         command += ["--software-device", "1"]
     hidden = {}
+    if test.get("visible") and gate_module("background") is not None and gate_module("background").on():
+        raise EnvRefused("%s needs a window on the screen, and test runs stay in the background now (tools/fleet/background.py status): put off" % test["name"])
     if test.get("visible") and platform.system() == "Windows":
         # A visible run (the play route measure) shows without taking the focus: the player's keys stay where they were
         # (P-328). Its window is watched (watch_window): a run the player's desktop reached is said so.
@@ -2358,7 +2364,7 @@ def run_one(test, renderer, args, run_folder, previous):
                 watcher = threading.Thread(target=watch_window, args=(run_folder, process.pid, watched), daemon=True)
                 watcher.start()
             try:
-                code, starts, unwatched, steps = watch_run(process, run_folder, exe.name, limit, pause=pause)
+                code, starts, unwatched, steps = watch_run(process, run_folder, called, limit, pause=pause)
             finally:
                 if watcher is not None:
                     watched.set()
@@ -3194,6 +3200,8 @@ LOSS_CHECK = "nothing the game asked for was lost"
 # The renderer's line after a lost device (render_core.cpp): the game makes a new one and plays on, so only this says it.
 RESET_CHECK = "the graphics card was reset only where the test asked"
 RESET_LINE = "[render] the graphics card was reset"
+# A lost card in the renderers' and the drivers' own words: the line above is the recovery's, and it may never come.
+CARD_LOST = re.compile(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|device was removed", re.I)
 NO_LOSS_REPORT = "no [loss] report at the exit"
 
 
@@ -3376,14 +3384,16 @@ def evaluate(test, renderer, run_folder, ran):
             report[-1] if report else NO_LOSS_REPORT)
         resets = [line for line in log_lines if RESET_LINE in line]
         asked = sum(1 for s in test["steps"] if s["action"] == "lose_device")
-        add(RESET_CHECK, len(resets) <= asked, resets[:3])
+        lost = [] if asked else [line for line in log_lines if CARD_LOST.search(line) and line not in resets]
+        add(RESET_CHECK, len(resets) <= asked and not lost, (resets + lost)[:3])
     if test["ends"] == "end" and end:
         # Every picture a step asked was written (the host writes them from the GPU at its exit, waiting 5 s): a test
         # whose picture never came is not a pass, whether or not a check of its own reads that picture.
-        # A near picture is in near/ (near_apart), the rest in pictures/.
-        unwritten = sorted(s["picture"] for s in test["steps"]
-                           if "picture" in s and not (run_folder / "pictures" / (s["picture"] + ".png")).exists()
-                           and not (run_folder / NEAR_FOLDER / (s["picture"] + ".png")).exists())
+        # A near picture is in near/ (near_apart), the rest in pictures/. One that was cut short is there too (finish_pictures makes a PNG of
+        # what it holds), and settle_outputs has said so.
+        cut = ran.get("missing_outputs") or ()
+        unwritten = sorted(s["picture"] for s in test["steps"] if "picture" in s and (
+            s["picture"] in cut or not any((run_folder / place / (s["picture"] + ".png")).exists() for place in ("pictures", NEAR_FOLDER))))
         add(WRITTEN_CHECK, not unwritten, unwritten)
     for bad in by_key.get("harness.bad_fact", []):
         add("every fact is well formed (JSON, a key a mod may log)", False, bad["value"])
@@ -3609,13 +3619,15 @@ def settle_outputs(test, run_folder, ran, limit=OUTPUT_SECONDS, clock=time.monot
 
 
 def finish_pictures(run_folder):
-    kept = []
-    for ppm in sorted((run_folder / "pictures").glob("*.ppm")):
+    """Each picture of the run as a PNG, side by side: zlib lets the other threads run, and the machine is held until they are written. The files
+    are the same bytes in any order of work."""
+    def one(ppm):
         w, h, rgb = read_ppm(ppm)
         write_png(ppm.with_suffix(".png"), w, h, rgb)
         ppm.unlink()
-        kept.append(ppm.stem)
-    return kept
+        return ppm.stem
+    with concurrent.futures.ThreadPoolExecutor(min(16, os.cpu_count() or 4)) as pool:
+        return list(pool.map(one, sorted((run_folder / "pictures").glob("*.ppm"))))
 
 
 # "near": one renderer's pictures judged to within a bound of a stored picture, not bit for bit by the gate
@@ -4063,6 +4075,9 @@ def main():
     run.add_argument("--commit", default="unknown")
     run.add_argument("--extension", help="the test extension (default: the bin folder's); LumaLink gives its test kit's")
     run.add_argument("--half", help="the game half, a built luma_test.c (default: the bin folder's luma-test library)")
+    run.add_argument("--program-name", choices=("NebulaTest.exe",), help="the Direct3D 12 program's name in the run's folder on "
+                     "Windows. NVIDIA's shader store for a program called Nebula.exe is one file for every build that ever ran here; at its "
+                     "limit of 4 GiB each start takes 1 to 4 s longer. For functional tests; not for speed measures or tests of the name")
     run.add_argument("--warm", help="a folder copied into each run's app data first (a pipeline library an earlier start "
                      "of these bins wrote); a test with \"fresh\": true starts without it")
     run.add_argument("--diagnostics", default=os.environ.get("LUMA_TEST_DIAGNOSTICS"),
@@ -4113,4 +4128,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Silent and unseen while the background mode is on (tools/fleet/background.py).
+    started_again = gate_module("background").again() if sys.argv[1:2] == ["run"] and gate_module("background") is not None else None
+    sys.exit(main() if started_again is None else started_again)

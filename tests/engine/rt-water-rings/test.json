@@ -37,7 +37,7 @@
   ],
   "expect": [
     {
-      "log": "\\[rt\\] ray tracing started|\\[rt\\] .*: not started \\("
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
       "fact": "camera.pos",

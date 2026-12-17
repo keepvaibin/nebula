@@ -43,8 +43,8 @@ def plain_pass(row):
 
 
 def earlier_passes(work, tree, facts, now=None, max_hours=MAX_HOURS):
-    """{check: (row, run's name)} of the newest plain pass each check has in a run in `work` of this very tree and these very facts.
-    {} without a tree or facts."""
+    """{check: (row, run's name)} of the newest plain pass each check has in a run in `work` of this very tree and these very facts. A check
+    that did not pass when it was played since has none: the newest play decides. {} without a tree or facts."""
     if not tree or not facts:
         return {}
     now = now or datetime.datetime.now()
@@ -62,11 +62,15 @@ def earlier_passes(work, tree, facts, now=None, max_hours=MAX_HOURS):
             runs.append((started, str(run["run"]), [r for r in run["checks"] if isinstance(r, dict)]))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    found = {}
+    found, red = {}, set()
     for _, name, rows in sorted(runs, key=lambda r: r[0], reverse=True):
         for row in rows:
-            if plain_pass(row) and row.get("check") not in found:
+            if row.get("check") in found or row.get("check") in red:
+                continue
+            if plain_pass(row):
                 found[row["check"]] = (row, name)
+            elif row.get("state") in ("fail", "worse", "tool", "env", "flake") and not row.get("reused"):
+                red.add(row.get("check"))
     return found
 
 

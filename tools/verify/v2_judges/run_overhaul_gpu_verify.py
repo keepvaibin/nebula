@@ -45,6 +45,8 @@ for place in (HERE, TREE / "tools" / "gate"):
     if str(place) not in sys.path:
         sys.path.insert(0, str(place))
 
+sys.path.append(str(TREE / "tools" / "fleet"))
+import background  # noqa: E402  (silent and unseen while the background mode is on)
 import numpy as np  # noqa: E402
 
 import calibration  # noqa: E402
@@ -384,7 +386,7 @@ class Live:
             startup.wShowWindow = subprocess.SW_HIDE
             hidden["startupinfo"] = startup
         with open(work / "run.log", "wb") as log:
-            game = subprocess.Popen(benchmark_command(self.bin / EXES[renderer], pak, result, work, diagnostics), stdout=log, stderr=subprocess.STDOUT,
+            game = background.game(benchmark_command(self.bin / EXES[renderer], pak, result, work, diagnostics), stdout=log, stderr=subprocess.STDOUT,
                                     env=dict(clean_env(), LOCALAPPDATA=str(work / "appdata")), **hidden)
             try:
                 code = game.wait(timeout=minutes * 60.0)
@@ -1145,4 +1147,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    started_again = background.again()
+    sys.exit(main() if started_again is None else started_again)

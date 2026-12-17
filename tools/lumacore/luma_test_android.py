@@ -750,6 +750,8 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     assert not imports, imports
     lt.write_run_settings(test, settings)
     hooks = [a for a in test.get("settings", []) if a.partition("=")[0] in lt.TEST_HOOKS]
+    if lt.gate_module("background") is not None and lt.gate_module("background").on():
+        hooks = [*hooks, "GALAXY_AUDIO_WAV_DUMP_ONLY=1"]       # no sound from the device either (tools/fleet/background.py)
     if hooks:
         (run_folder / "env.txt").write_text("".join(h + "\n" for h in hooks), encoding="utf-8", newline="\n")
     # The game's --diagnostics, which the game screen reads from diagnostics.txt (Harness.java): a timeline is

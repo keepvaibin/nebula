@@ -16,7 +16,17 @@ $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PAT
 $vs = & vswhere.exe -latest -property installationPath
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
 $ctest = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe"
+# The tests' temporary files lie beside the build: many flush each file to the disk, and the system's drive can take several times as long.
+$temp = Join-Path $Dir ("test-temp-" + $PID)
+$null = New-Item -ItemType Directory -Force $temp
+$env:TEMP = $env:TMP = (Resolve-Path $temp).Path
 $only = ""
 if ($Name) { $only = ' -R "^' + $Name + '$" --no-tests=error' }
-cmd.exe /d /c "call `"$vcvars`" >nul && cd /d `"$Dir`" && `"$ctest`" --output-on-failure --timeout 600 -j $Jobs$only"
-exit $LASTEXITCODE
+# The background mode (tools/fleet/background.py): the tests that open a window do so on a desktop of their own.
+$background = Join-Path $PSScriptRoot "..\fleet\background.py"
+$quiet = ""
+if (Test-Path $background) { $quiet = (& python -X utf8 -I $background prefix) }
+cmd.exe /d /c "call `"$vcvars`" >nul && cd /d `"$Dir`" && $quiet `"$ctest`" --output-on-failure --timeout 600 -j $Jobs$only"
+$code = $LASTEXITCODE
+Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
+exit $code

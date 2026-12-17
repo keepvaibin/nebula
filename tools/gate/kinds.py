@@ -118,7 +118,23 @@ def record(test, kind, message="", counts=True, note="", final=False):
 # --- Reading the runner's results -------------------------------------------------------------------------------------
 
 
-def read_result(path, kind_of_verdict):
+def against_itself(result, verdict, renderer=None, test=None):
+    """What in a passing result.json says that it is no pass of this test on this renderer ("" for nothing). Of 14,641 passes the runner wrote
+    up to 2026-12-16, none had any of these; a result of an older shape, without the key, is not asked for it."""
+    if verdict != "pass":
+        return "verdict %s" % verdict
+    checks = result.get("checks")
+    if checks is not None:
+        failed = [c for c in checks if not isinstance(c, dict) or c.get("result") != "pass"] if isinstance(checks, list) else [checks]
+        if failed:
+            return "%d of its checks did not pass" % len(failed)
+    for key, want in (("renderer", renderer), ("test", test)):
+        if want is not None and result.get(key) not in (None, want):
+            return "its %s is %s, not %s" % (key, first_line(result[key], 60), want)
+    return ""
+
+
+def read_result(path, kind_of_verdict, renderer=None, test=None):
     """(kind, message) of one test's result.json. tool when the file is missing, cannot be parsed, is not an object or
     names no verdict. `kind_of_verdict` maps a verdict to a kind for a result that has no "kind" (an older runner)."""
     path = pathlib.Path(path)
@@ -136,7 +152,8 @@ def read_result(path, kind_of_verdict):
         kind = kind_of_verdict(verdict)
     reason = first_line(result.get("reason") or "")
     if kind == "pass":
-        return "pass", ""
+        fault = against_itself(result, verdict, renderer, test)
+        return ("tool", "a pass that its own file speaks against: " + fault) if fault else ("pass", "")
     return kind, reason if verdict == "fail" and reason else ("%s: %s" % (verdict, reason) if reason else verdict)
 
 
@@ -200,7 +217,7 @@ def read_cases(work, suite_dir, names, renderer, kind_of_verdict):
     that is not the one declared, or none at all."""
     files = result_files(work, suite_dir, renderer)
     if names is None:
-        results = {n: read_result(f, kind_of_verdict) for n, f in files.items()}
+        results = {n: read_result(f, kind_of_verdict, renderer) for n, f in files.items()}
         declared = 1
     else:
         by_test = {}
@@ -209,7 +226,7 @@ def read_cases(work, suite_dir, names, renderer, kind_of_verdict):
                 by_test.setdefault(json.loads(f.read_text(encoding="utf-8")).get("test"), f)
             except (OSError, ValueError, AttributeError):
                 pass
-        results = {n: read_result(files.get(n) or by_test.get(n) or result_path(work, suite_dir, n, renderer), kind_of_verdict)
+        results = {n: read_result(files.get(n) or by_test.get(n) or result_path(work, suite_dir, n, renderer), kind_of_verdict, renderer, n)
                    for n in names}
         declared = len(names)
     problem = None

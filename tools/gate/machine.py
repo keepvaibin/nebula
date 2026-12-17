@@ -38,7 +38,7 @@ GB = 2 ** 30
 
 # The root every work folder of the project lies under, and the game's programs by renderer (luma_test.py HOST["exes"]).
 ROOT = "D:/NebulaWork/"
-GAME_EXES = {"nebula.exe": "d3d12", "nebulavk.exe": "vulkan", "nebulad11.exe": "d3d11"}
+GAME_EXES = {"nebula.exe": "d3d12", "nebulatest.exe": "d3d12", "nebulavk.exe": "vulkan", "nebulad11.exe": "d3d11"}
 LEFTOVER_AGE_SECONDS = 600.0
 
 # Drive D: free space a run needs, by level. A landing's own level is "land"; the quick gate is as small as a landing.

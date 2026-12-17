@@ -32,4 +32,4 @@ class PerfMatrix(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(argv=sys.argv[:1])        # the gate gives every self-test its work folder; this one writes nothing

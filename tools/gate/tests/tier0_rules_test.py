@@ -50,6 +50,7 @@ GOOD = {
     "docs/modding/reference/validator-rules.md": "# Rules\n\n| Code | Level | Words |\n|---|---|---|\n| L100 | Error | {mod}: {why}. |\n| L101 | Note | {mod}. |\n\n"
                                                  "### Other reasons\n\n| Key | Words |\n|---|---|\n| `A.One` | one |\n",
     "tools/settings_fit.py": "",
+    "tools/nebula_text_prose.py": "",
     "localization/NebulaText.tsv": "id\tUsEnglish\nValidator.L100\t{mod}: {why}.\nValidator.L101\t{mod}.\nValidator.A.One\tone\n",
     "crates/luma-validate/src/lib.rs": "pub const CODES: &[u16] = &[100, 101];\npub fn level_of(code: u16) -> Level {\n    match code {\n        101 => Level::Note,\n    }\n}\n",
     "crates/luma-validate/src/saved.rs": "//! luma-saved\t3\npub const FORM: u32 = 3;\n",
@@ -150,6 +151,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check(not rules.text_fit(tree, quiet), "texts that fit pass")
     (tree / rules.TEXT_FIT_TOOL).unlink()
     check(any("not there" in line for line in rules.text_fit(tree, quiet)), "texts without their fit check are refused")
+
+# The English of the menu's texts reads plainly: the same.
+with tempfile.TemporaryDirectory() as tmp:
+    tree = pathlib.Path(tmp)
+    said = []
+    check(not rules.text_prose(tree, said.append) and any("owed" in line for line in said), "a tree without the texts says their prose is owed: %s" % said)
+    write(tree, rules.TEXT_TABLE, "id\n")
+    check(any("not there" in line for line in rules.text_prose(tree, quiet)), "texts without their prose check are refused")
+    write(tree, rules.TEXT_PROSE_TOOL, "import sys\nprint('S.OPEN: two sentences in one')\nsys.exit(1)\n")
+    check(any("S.OPEN" in line for line in rules.text_prose(tree, quiet)), "a text that does not read plainly is refused, and named")
+    write(tree, rules.TEXT_PROSE_TOOL, "")
+    check(not rules.text_prose(tree, quiet), "texts that read plainly pass")
 
 real = found(TREE)
 check(not real, "this tree holds every rule: %s" % real[:5])
