@@ -240,6 +240,29 @@ def traced(path=READS):
     return out
 
 
+def traced_at(path=READS):
+    """The commit on which reads.tsv was traced ("" when it does not say)."""
+    found = re.search(r"^# traced at ([0-9a-f]{40})$", pathlib.Path(path).read_text(encoding="utf-8"), re.M) if pathlib.Path(path).is_file() else None
+    return found.group(1) if found else ""
+
+
+def untraced(build, reads, commit):
+    """The tests with a source of their own that is not as it was when reads.tsv was traced: what they open now is not in it (A4-72). A source
+    is a test's own when one or two tests are built from it."""
+    if not commit:
+        return []
+    try:
+        moved = [f for f in changed_files(build.tree, commit) if f.endswith((".c", ".cpp", ".cc"))]
+    except subprocess.CalledProcessError:
+        return []                       # a tree without that commit cannot say
+    out = set()
+    for f in moved:
+        made = build.made_by([f])
+        users = {name for name, (_, _, programs) in reads.items() if made & set(programs)} if made else set()
+        out |= users if len(users) <= 2 else set()
+    return sorted(out)
+
+
 def plan(build, files, state, cases=(), wide=None, opened=None):
     """What to build and run for these changed files (paths of the tree)."""
     files = sorted({slashes(f) for f in files})
@@ -300,7 +323,7 @@ def plan(build, files, state, cases=(), wide=None, opened=None):
     programs = sorted({*programs, *(build.names[o] for f in files for o in build.readers.get(joined(build.tree, f), ())
                                     if f.endswith((".c", ".cpp", ".cc")) and o.endswith(".obj") and o not in build.unknown)})
     return {"schema": "nebula-route/1", "files": files, "everything": all_of, "tests": {n: sorted(why[n]) for n in sorted(why)}, "of": len(build.tests),
-            "build": programs, "shipped": shipped, "groups": sorted(groups), "cases": chosen}
+            "untraced": untraced(build, reads, traced_at()), "build": programs, "shipped": shipped, "groups": sorted(groups), "cases": chosen}
 
 
 def changed_files(tree, base):
@@ -471,6 +494,8 @@ def main(argv=None):
         print("everything: " + reason)
     for name, why in made["tests"].items() if not made["everything"] else ():
         print("%-60s %s" % (name, "; ".join(why)[:150]))
+    if made["untraced"]:
+        print("not traced since they changed, so what they open is not known (run them all once before a release): %s" % ", ".join(made["untraced"]))
     print("route: %d of %d tests, %d programs, groups %s, %d cases" % (len(made["tests"]), made["of"], len(made["build"]), ",".join(made["groups"]), len(made["cases"])))
     return 0
 

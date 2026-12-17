@@ -209,6 +209,15 @@ class Routed(unittest.TestCase):
         self.put("runtime/src/table.tsv", "BROKEN")           # read when it runs, and no program changes
         git("commit", "-q", "-a", "-m", "c")
         self.assertEqual(ran()[1], {"c_tests"})
+        # A test whose own source moved since the list of opened files was made is named: that list says nothing of it any more.
+        traced = subprocess.run(["git", "-C", str(self.tree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True, env=clean).stdout.strip()
+        build = route.Build(self.build)
+        reads = {n: build.read_at_run(n, {}) for n in build.tests}
+        self.assertEqual(route.untraced(build, reads, traced), [])
+        self.put("runtime/src/f.cpp", "// opens another file now")
+        self.put("runtime/src/d.h", "// no source of a test")
+        self.assertEqual((route.untraced(build, reads, traced), route.untraced(build, reads, "")), (["f_tests"], []))
+        self.assertRegex(route.traced_at(), "^[0-9a-f]{40}$")
 
     def test_cases_follow_the_files_they_name(self):
         cases = [{"id": "shore", "inputs": ["runtime/shaders/**"]}, {"id": "menu", "inputs": ["native/**"]}, {"id": "any"}]

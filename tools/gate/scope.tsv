@@ -65,8 +65,10 @@ tools/dev/shader_cache.py	build,unit,start,pictures
 # CTest starts these itself: only the unit tests see a fault in them (A4-44).
 tools/check_apple_gpu_features*.py	build,unit
 tools/check_rt_character_light*.py	build,unit
+tools/check_sdk_headers.py	build,unit
 tools/check_win7_imports*.py	build,unit
 tools/dev/dev_tools_test.py	build,unit
+tools/dev/fast_build*.py	build,unit
 tools/nebula_text*.py	build,unit
 tools/rt_aaa_invariants*.py	build,unit
 tools/rt_colour_invariants*.py	build,unit

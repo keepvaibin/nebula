@@ -95,6 +95,10 @@ def main():
                             str(place), "--wide", str(work / "wide.tsv"), *(["--without-traces"] if args.without_traces else []), *more], capture_output=True, text=True, encoding="utf-8")
         done = json.loads((place / "cycle.json").read_text(encoding="utf-8"))
         return dict(done, wall=round(time.perf_counter() - began, 2), said=r.stdout[-600:])
+
+    def played(which, n, r):
+        return [] if r["build_exit"] else sorted((work / ("t%02d-%s" % (n, which)) / "ctest-tests.txt").read_text(encoding="utf-8").split())
+
     first = cycle(["docs/none.md"], "clean", "--full")
     if first["build_exit"]:
         print("shadow: the tree does not build before any fault")
@@ -122,14 +126,13 @@ def main():
             shutil.copyfile(clean, state)
             whole = cycle([name], "t%02d-whole" % n, "--full")
             for which, r in (("narrow", narrow), ("whole", whole)):
-                row[which] = {"wall_s": r["wall"], "seconds": r["seconds"], "build_exit": r["build_exit"], "ran": r.get("ran"), "chosen": r.get("chosen"),
+                row[which] = {"wall_s": r["wall"], "seconds": r["seconds"], "build_exit": r["build_exit"], "ran": r.get("ran"), "chosen": played(which, n, r),
                               "failed": r.get("failed"), "everything": bool(r.get("everything"))}
             for r in (narrow, whole):
                 r["failed"] = {t: why for t, why in (r.get("failed") or {}).items() if t not in red}
                 r["passed"] = not r["build_exit"] and not r["failed"]
             # Against what the narrow run played, not against what the whole run would have chosen: it had built more and knew more headers.
-            played = set((work / ("t%02d-narrow" % n) / "ctest-tests.txt").read_text(encoding="utf-8").split()) if not narrow["build_exit"] else set()
-            missed = sorted(set(whole["failed"]) - played) if not narrow["build_exit"] else []
+            missed = sorted(set(whole["failed"]) - set(row["narrow"]["chosen"])) if not narrow["build_exit"] else []
             if missed:          # red without the fault as well? Then it is no miss: the fault is taken back, the programs are built again
                 path.write_bytes(before)
                 state_now = route.load_state(folder)

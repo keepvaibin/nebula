@@ -27,6 +27,7 @@ graphics card or a tablet.
   selection_follows_needs   a tour on one renderer brings its build, pictures and replays and no other renderer's; the
                             declared-pictures check does not pull every picture check in
   table_errors              a table with an unknown group, a mods value that is none, no header or no mods line is refused
+  script_ctest_starts       every script that an add_test names has the unit tests in its scope
   changed_files_from_git    the files of a branch from its merge base with main, in a temporary repository
 Exit 0 when every case holds.
 """
@@ -34,6 +35,7 @@ import contextlib
 import io
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -478,6 +480,16 @@ class TableErrors(unittest.TestCase):
         self.assertEqual(scope.groups_from_text("full")[1], True)
         with self.assertRaises(scope.ScopeError):
             scope.groups_from_text("repo,what")
+
+    def test_a_script_ctest_starts_brings_the_unit_tests(self):
+        """Every .py that an add_test of the tree names, and that is there: a change of it lands with the test it is (A4-73)."""
+        tree, found = HERE.parents[2], set()
+        for lists in [tree / "CMakeLists.txt", *(tree / "native").rglob("CMakeLists.txt"), *(tree / "cmake").glob("*.cmake")]:
+            for call in re.findall(r"add_test\((.*?)\)\s*$", lists.read_text(encoding="utf-8"), re.S | re.M):
+                for base, name in re.findall(r"CURRENT_(SOURCE|LIST)_DIR}/([\w./-]+\.py)", call):
+                    found.add((lists.parent / name).resolve().relative_to(tree.resolve()).as_posix())
+        self.assertGreater(len(found), 15)
+        self.assertEqual([f for f in sorted(found) if not plan(f).full and "unit" not in plan(f).groups], [])
 
 
 class FromGit(unittest.TestCase):
