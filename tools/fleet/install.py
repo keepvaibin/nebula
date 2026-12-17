@@ -14,7 +14,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parent.parent
-FILES = ["tools/fleet/" + n for n in ("fleet.py", "leases.py", "hosts.py", "winproc.py")] + \
+FILES = ["tools/fleet/" + n for n in ("fleet.py", "leases.py", "hosts.py", "winproc.py", "verdict.py")] + \
         ["tools/gate/" + n for n in ("lockholder.py", "measure_wait.py", "yielding.py")]
 
 
