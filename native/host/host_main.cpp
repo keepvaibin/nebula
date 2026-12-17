@@ -46,6 +46,7 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
+#include <luma_guard.h>
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/live_pause.h"
 #include "message_text.h"
@@ -8717,6 +8718,11 @@ int main(int argc, char** argv) {
     // (hang_offer). Not a stall: a debugger attached, a laptop asleep (this loop itself stopped for the time), a
     // minimised window, a graphics device being made again.
     constexpr auto kStall = std::chrono::seconds(10);
+    // A mod's code that does not return is the guard's to stop, at LUMA_GUARD_STUCK_MS (10 s: the same as kStall, so the
+    // two raced and a stuck mod gave a hang report as well as its GUARD). While the game's thread is inside a mod's
+    // guarded code the stall waits this long in all: past the guard's stop and the next frame, and still a dump when
+    // the guard never stops it.
+    constexpr auto kGuardBackstop = std::chrono::milliseconds(LUMA_GUARD_STUCK_MS) + std::chrono::seconds(20);
     // A new graphics device after a loss is no stall while it is being made (a loaded PC's driver can take seconds,
     // N-1072), for up to kRebuild: a driver call that never returns is still one.
     constexpr auto kRebuild = std::chrono::seconds(60);
@@ -8891,7 +8897,8 @@ int main(int argc, char** argv) {
             (rebuilding && tick - rebuild_since < kRebuild)) {
             stall_frames = frames;
             stall_since = tick;
-        } else if (!stall_dumped && gCrashing.load() == 0 && tick - stall_since >= kStall) {
+        } else if (!stall_dumped && gCrashing.load() == 0 &&
+                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop : kStall)) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
             static wchar_t hang[galaxy::crash::kCrashPathChars];
@@ -8902,14 +8909,14 @@ int main(int argc, char** argv) {
                 L"nebula-hang");
             char text[MAX_PATH + 160];
             std::snprintf(text, sizeof(text), "the game made no frame for %lld s at frame %u: %s %ls (0x%08lX, snapshot 0x%08lX)",
-                          static_cast<long long>(kStall.count()), frames,
+                          static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(tick - stall_since).count()), frames,
                           written == galaxy::crash_watch::Result::kWritten ? "every thread's stack in" : "no stall dump",
                           file_name_of(hang), hang_error, hang_snapshot);
             log_line("host:", text);
             const char* const inside = gHostWait.load(std::memory_order_acquire);
             char facts[384];
             std::snprintf(facts, sizeof(facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
-                          static_cast<long long>(kStall.count()), frames,
+                          static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(tick - stall_since).count()), frames,
                           inside != nullptr ? inside : "the game's own code, or a wait not named here");
             if (gCrashing.load() == 0) {
                 gather_crash_facts(galaxy::crash::Facts::Kind::Hang, facts);

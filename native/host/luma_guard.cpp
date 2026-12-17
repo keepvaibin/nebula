@@ -994,11 +994,12 @@ void on_signal(int signal, siginfo_t* info, void* raw) {
 // LUMA_GUARD_STUCK_MS is stopped while the thread runs the mod's own code: made to trap there (Windows: the trap flag,
 // one instruction on; POSIX: kStopSignal), where its handler (on_stop) resumes it as LUMA_GUARD_STUCK when the checks
 // of a fault pass. A thread found elsewhere (the game's code the mod called, as a wrap hook's call of the original does
-// for as long as the game's function takes; a wait in the system) is looked at again a second later; a wait that never
-// comes back to the mod's code is never stopped. It allocates nothing and takes no lock while a thread is suspended.
+// for as long as the game's function takes; a wait in the system) is looked at again at the next look (kRetryMs): a loop
+// that spends most of its time in the kernel's calls is found in its own code at one look in a few. Once a second it
+// took 3 to 13 s past LUMA_GUARD_STUCK_MS (guard/1655). A wait that never comes back to the mod's code is never stopped. It allocates nothing and takes no lock while a thread is suspended.
 constexpr std::uint32_t kMostWatched = 256u;  // as many as the kernel's pool (LumaGuard.cpp)
 constexpr std::uint32_t kWatchMs = 250u;
-constexpr std::uint32_t kRetryMs = 1000u;
+constexpr std::uint32_t kRetryMs = kWatchMs;
 
 struct Watched {
     LumaGuardThread* thread = nullptr;
@@ -1170,6 +1171,17 @@ const char* note_text(const void* pc) noexcept {
 
 const char* note_mod() noexcept {
     return g_noted.load(std::memory_order_acquire) != 0u ? g_note_mod : nullptr;
+}
+
+bool mod_code_running() noexcept {
+#if defined(LUMA_GUARD_HANDLER)
+    const std::uint32_t n = g_watched_count.load(std::memory_order_acquire);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const Watched& w = g_watched[i];
+        if (!w.gone.load(std::memory_order_relaxed) && w.thread->top != nullptr) return true;
+    }
+#endif
+    return false;
 }
 
 void add_library(void* library) noexcept {
