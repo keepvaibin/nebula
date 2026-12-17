@@ -9,9 +9,11 @@ What a run in this mode gets:
   a Windows desktop of its own (NebulaTests). What opens there is never on the screen, and takes neither the focus nor the pointer. A crash
   message of Windows is off. Everything the run starts is there too.
   NEBULA_BACKGROUND=1, and GALAXY_AUDIO_WAV_DUMP_ONLY=1, by which the test extension opens no sound device. A tool that starts the game without
-  that extension asks direct() for the arguments of a silent start.
-  a watcher. A window of the run on the player's desktop, or a sound session of the run with any level on it, ends the whole run with exit
-  code 96: never a pass. Volumes are read and never set, nobody else's session is looked at.
+  that extension starts it with game(): no sound device, and a hidden start, by which the game leaves the keyboard, the mouse, the controllers'
+  motors and the display's HDR alone.
+  a watcher over every process of the run, also one whose parent has ended. A window of the run on the player's desktop, or a sound session of
+  the run with any level on it, ends the whole run with exit code 96: never a pass. So does a watcher that cannot look. Volumes are read and
+  never set, nobody else's session is looked at.
 A test that needs a window on the screen (`visible` in its test.json) or a real sound device is put off: luma_test.py says env for it.
 The switch is the file plan/background.on. Not Windows: only the two variables.
 """
@@ -34,16 +36,14 @@ SWITCH = pathlib.Path(os.environ.get("NEBULA_BACKGROUND_SWITCH") or "D:/NebulaWo
 QUIET = "nebula_quiet.dll"
 DESKTOP = "NebulaTests"
 SEEN = 96                                       # the exit code of a run that could be seen or heard
+LEFT, SETTLE, BLIND = 72, 15.0, 10              # as fleet.py says them: what outlives the run; and the looks in a row that may fail
 WINDOWS = os.name == "nt"
 
 
 def on(env=os.environ):
-    """Whether this run must stay in the background: its own variable, else the switch. A self-test plays with made programs and must come out the
-    same on any day: it has the mode only when it asks for it."""
-    said = env.get("NEBULA_BACKGROUND", "")
-    if said in ("0", "1"):
-        return said == "1"
-    return SWITCH.is_file() and not (env.get("NEBULA_SELF_TEST") and not env.get("NEBULA_BACKGROUND_SWITCH"))
+    """Whether this run must stay in the background: its own variable or the switch, and no variable says no while the switch is there. A self-test
+    plays with made programs and must come out the same on any day: it has the mode only when it asks for it."""
+    return env.get("NEBULA_BACKGROUND") == "1" or SWITCH.is_file() and not (env.get("NEBULA_SELF_TEST") and not env.get("NEBULA_BACKGROUND_SWITCH"))
 
 
 def variables():
@@ -74,7 +74,7 @@ def loud(command, env=os.environ):
     for part in command:
         name = pathlib.PurePath(part).name.lower()
         if re.fullmatch(r"nebula(d11|vk|test|w8)?\.exe", name) and "--extension" not in command:
-            return "%s is started by itself, and would open the sound device: give it the arguments background.direct() names" % part
+            return "%s is started by itself, and would open the sound device: start it with background.game()" % part
         if re.fullmatch(r"lumalink[\w.-]*", name) and "run" in command and (part == command[0] or name.endswith(".exe")):
             return "lumalink run starts the game with its sound on: put off"
         if pathlib.PurePath(part).name in DIRECT:
@@ -82,8 +82,8 @@ def loud(command, env=os.environ):
                 text = pathlib.Path(part).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 text = ""
-            if "background.direct" not in text:
-                return "%s starts the game with its sound on. Take the copy of review/w8-1, which asks background.direct()" % part
+            if "background.game(" not in text:
+                return "%s starts the game as a player's start, with its sound, the controllers and the display's HDR. It must start it with background.game()" % part
     return ""
 
 
@@ -95,6 +95,19 @@ def direct(env=os.environ):
         if place.is_file():
             return ["--extension", str(place)]
     raise FileNotFoundError("%s is not here, so this start would open the sound device: not started" % QUIET)
+
+
+def game(command, env=None, **options):
+    """subprocess.Popen of a game that has no test extension. In the mode: silent, and a hidden start."""
+    if on():
+        command = [*command, *direct()]
+        if WINDOWS:
+            info = subprocess.STARTUPINFO()
+            info.dwFlags, info.wShowWindow = subprocess.STARTF_USESHOWWINDOW, subprocess.SW_HIDE
+            options["startupinfo"] = info
+        else:
+            command += ["--hidden", "1"]
+    return subprocess.Popen(command, env=env, **options)
 
 
 # --- Windows ---------------------------------------------------------------------------------------------------------------------------------
@@ -131,8 +144,8 @@ def inside():
     return WINDOWS and desktop_name() == DESKTOP
 
 
-def start(command, desktop):
-    """The command's process on that desktop, with this process's own output: (process handle, pid)."""
+def start(command, desktop, job):
+    """The command's process on that desktop and in that job, with this process's own output: its handle."""
     u, k, wt = api()
 
     class Startup(ctypes.Structure):
@@ -147,10 +160,14 @@ def start(command, desktop):
     for handle in info.std:
         k.SetHandleInformation(wt.HANDLE(handle), 1, 1)
     line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
-    if not k.CreateProcessW(None, line, None, None, True, 0, None, None, ctypes.byref(info), ctypes.byref(made)):
+    if not k.CreateProcessW(None, line, None, None, True, 0x4, None, None, ctypes.byref(info), ctypes.byref(made)):
         raise ctypes.WinError(ctypes.get_last_error())
+    if not k.AssignProcessToJobObject(wt.HANDLE(job.handle), wt.HANDLE(made.process)):          # it has not run one instruction yet (CREATE_SUSPENDED)
+        k.TerminateProcess(wt.HANDLE(made.process), SEEN)
+        raise ctypes.WinError(ctypes.get_last_error())
+    k.ResumeThread(wt.HANDLE(made.thread))
     k.CloseHandle(made.thread)
-    return made.process, made.pid
+    return made.process
 
 
 def windows_on_screen(pids):
@@ -180,6 +197,7 @@ class Sound:
     def __init__(self):
         self.ole = ctypes.OleDLL("ole32")
         self.ole.CoInitializeEx(None, 0)
+        self.blind = 0                                                  # looks in a row at which a device did not answer
         self.devices = self.make("{BCDE0395-E52F-467C-8E3D-C4579291692E}", "{A95664D2-9614-4F35-A746-DE8DB63617E6}")
 
     def guid(self, text):
@@ -209,7 +227,7 @@ class Sound:
 
     def sessions(self, pids):
         """[(pid, state, level)]: state 1 plays, 0 does not; the level is the session's peak since the last look."""
-        P, out, all_of = ctypes.c_void_p, [], ctypes.c_void_p()
+        P, out, all_of, failed = ctypes.c_void_p, [], ctypes.c_void_p(), False
         self.call(self.devices, 3, 0, 1, ctypes.byref(all_of), types=(ctypes.c_int, ctypes.c_uint, P))                  # EnumAudioEndpoints(eRender, ACTIVE)
         count = ctypes.c_uint()
         self.call(all_of, 3, ctypes.byref(count), types=(P,))
@@ -240,16 +258,19 @@ class Sound:
                         for it in (meter, two, one):
                             self.drop(it)
             except OSError:
-                pass                            # the device went
+                failed = True                   # the device went, or does not answer
             finally:
                 for it in (every, manager, device):
                     self.drop(it)
         self.drop(all_of)
+        self.blind = self.blind + 1 if failed else 0
+        if self.blind >= BLIND:
+            raise RuntimeError("a sound device does not say who plays on it")
         return out
 
 
-def below(pid):
-    return {pid} | {p for p, _ in winproc.descendants(pid) or []}
+def sound_devices():
+    return ctypes.WinDLL("winmm").waveOutGetNumDevs()
 
 
 def run(command, every=0.2, say=lambda text: print(text, file=sys.stderr, flush=True)):
@@ -263,31 +284,30 @@ def run(command, every=0.2, say=lambda text: print(text, file=sys.stderr, flush=
     if not desk:
         say("background: no desktop of its own (error %d): not started" % ctypes.get_last_error())
         return SEEN
+    job = winproc.Job()
     try:
-        process, pid = start(command, DESKTOP)
+        process = start(command, DESKTOP, job)
     except OSError as error:
         say("background: %s could not be started: %s" % (command[0], error))
         return 127
-    trouble, done, looks, mine = [], threading.Event(), [0, 0], {pid}
+    trouble, done, looks = [], threading.Event(), [0, 0]
 
     def guard():
         try:
             look()
         except Exception as error:                                      # nobody watches any more: the run may not go on
             trouble.append("the watcher failed: %s: %s" % (type(error).__name__, error))
-            end()
-
-    def end():
-        for p in mine - {os.getpid()}:
-            winproc.end(p)
+            job.stop()
 
     def look():
         try:
             sound = Sound()
         except OSError:
+            if sound_devices():
+                raise RuntimeError("the sound sessions cannot be read")
             sound = None                                                # a PC without sound
         while not done.wait(every):
-            mine.update(below(pid))                                     # one whose parent ended stays ours
+            mine = {p for p, _ in job.running()}
             seen = windows_on_screen(mine)
             heard = [s for s in sound.sessions(mine)] if sound else []
             looks[0] += 1
@@ -295,7 +315,7 @@ def run(command, every=0.2, say=lambda text: print(text, file=sys.stderr, flush=
             loud = [s for s in heard if s[1] == 1 and s[2] > 0.0]
             if seen or loud:
                 trouble.append("a window on the player's desktop: %s" % seen if seen else "sound from %s" % ["pid %d, level %.4f" % (p, v) for p, _, v in loud])
-                end()
+                job.stop()
                 return
     watcher = threading.Thread(target=guard, daemon=True)
     watcher.start()
@@ -303,15 +323,22 @@ def run(command, every=0.2, say=lambda text: print(text, file=sys.stderr, flush=
         pass
     code = wt.DWORD()
     k.GetExitCodeProcess(process, ctypes.byref(code))
+    until = time.monotonic() + SETTLE                                   # what it started is watched to its end too
+    while not trouble and job.running() and time.monotonic() < until:
+        time.sleep(0.05)
     done.set()
     watcher.join(5)
+    left = job.stop()
+    job.close()
     k.CloseHandle(process)
     if trouble:
         say("background: ENDED, it could be seen or heard: " + trouble[0])
         return SEEN
     if looks[1]:
         say("background: %d silent sound session(s) were open" % looks[1])
-    return ctypes.c_int32(code.value).value if code.value < 0x80000000 else code.value
+    if left:
+        say("background: ended what the run left behind: %s" % ", ".join("%s %d" % (n, p) for p, n in left))
+    return ctypes.c_int32(code.value).value or (LEFT if left else 0)    # signed: sys.exit keeps a crash's number so
 
 
 def main(argv=None):

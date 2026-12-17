@@ -289,7 +289,7 @@ def cook_command(importer, image, folder) -> list:
 
 def benchmark_command(exe, pak, result, work, diagnostics: str) -> list:
     command = [str(exe), "--pak", str(pak), "--benchmark", "1", "--benchmark-out", str(result), "--settings", str(pathlib.Path(work) / "settings"),
-               "--crash-dumps", str(work), "--no-focus", "1", *background.direct()]
+               "--crash-dumps", str(work), "--no-focus", "1"]
     return command + (["--diagnostics", diagnostics] if diagnostics else [])
 
 
@@ -386,7 +386,7 @@ class Live:
             startup.wShowWindow = subprocess.SW_HIDE
             hidden["startupinfo"] = startup
         with open(work / "run.log", "wb") as log:
-            game = subprocess.Popen(benchmark_command(self.bin / EXES[renderer], pak, result, work, diagnostics), stdout=log, stderr=subprocess.STDOUT,
+            game = background.game(benchmark_command(self.bin / EXES[renderer], pak, result, work, diagnostics), stdout=log, stderr=subprocess.STDOUT,
                                     env=dict(clean_env(), LOCALAPPDATA=str(work / "appdata")), **hidden)
             try:
                 code = game.wait(timeout=minutes * 60.0)

@@ -100,10 +100,65 @@ class Background(unittest.TestCase):
                                      "subprocess.run([sys.executable,'-c',\"import sys;sys.path.insert(0,%r);import background;print(background.desktop_name(),flush=True)\"])\nsys.exit(41)" % FLEET.as_posix())
         self.assertEqual((code, said.split()), (41, ["NebulaTests", "1", "1", "NebulaTests"]))
 
-    def test_a_crash_shows_nothing_and_is_a_crash(self):
-        code = self.play("import ctypes\nctypes.string_at(0)", sys.executable, "-X", "utf8", "-X", "faulthandler")[0]
-        self.assertNotEqual(code, 0)
-        self.assertNotEqual(code, background.SEEN)
+    def test_a_crash_shows_nothing_and_keeps_its_number(self):
+        self.assertEqual(self.play("import ctypes\nk=ctypes.windll.kernel32;k.TerminateProcess(ctypes.c_void_p(-1), 0xC0000005)")[0], 0xC0000005)
+
+    def test_a_window_of_one_whose_parent_has_ended(self):
+        (self.root / "late.py").write_text("import time\ntime.sleep(0.6)\n" + WINDOW % (True, 20), encoding="utf-8")
+        code, _, why, _ = self.play("import subprocess,sys\nsubprocess.Popen([sys.executable, %r])" % str(self.root / "late.py"))
+        self.assertEqual(code, background.SEEN, why)
+        self.assertIn("planted", why)
+
+    def test_what_is_left_behind_is_ended_and_no_success(self):
+        settle, background.SETTLE, said = background.SETTLE, 0.5, []
+        try:
+            code = background.run([sys.executable, "-c", "import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])"], say=said.append)
+        finally:
+            background.SETTLE = settle
+            for name in background.variables():
+                os.environ.pop(name, None)
+        self.assertEqual(code, background.LEFT)
+        self.assertIn("left behind", said[-1])
+
+    def test_sound_that_cannot_be_looked_at_ends_the_run(self):
+        class Deaf:
+            def __init__(self):
+                raise OSError("refused")
+        was, background.Sound = (background.Sound, background.sound_devices), Deaf
+        said = []
+        try:
+            background.sound_devices = lambda: 1
+            self.assertEqual(background.run([sys.executable, "-c", "import time;time.sleep(20)"], say=said.append), background.SEEN)
+            background.sound_devices = lambda: 0
+            self.assertEqual(background.run([sys.executable, "-c", "import time;time.sleep(1)"], say=said.append), 0)
+        finally:
+            background.Sound, background.sound_devices = was
+            for name in background.variables():
+                os.environ.pop(name, None)
+        self.assertIn("cannot be read", said[0])
+
+    def test_no_variable_leaves_the_mode_while_the_switch_is_there(self):
+        was, background.SWITCH = background.SWITCH, self.root / "background.on"
+        try:
+            self.assertFalse(background.on({}))
+            background.SWITCH.write_text("{}")
+            self.assertTrue(background.on({"NEBULA_BACKGROUND": "0"}))
+        finally:
+            background.SWITCH = was
+
+    def test_a_game_without_the_extension_is_silent_and_hidden(self):
+        kept, put = {k: os.environ.get(k) for k in ("NEBULA_BACKGROUND",)}, background.direct
+        show = "import ctypes,sys\nclass S(ctypes.Structure): _fields_=[('cb',ctypes.c_uint32),('p',ctypes.c_void_p*3),('n',ctypes.c_uint32*8),('show',ctypes.c_uint16),('x',ctypes.c_uint16),('q',ctypes.c_void_p*4)]\n" \
+               "s=S();ctypes.windll.kernel32.GetStartupInfoW(ctypes.byref(s));print(s.n[7]&1,s.show,sys.argv[1:])"
+        background.direct = lambda env=None: ["--extension", "quiet"]
+        os.environ["NEBULA_BACKGROUND"] = "1"
+        try:
+            said = background.game([sys.executable, "-c", show, "--pak"], stdout=subprocess.PIPE, text=True).communicate(timeout=30)[0]
+        finally:
+            background.direct = put
+            for k, v in kept.items():
+                os.environ.pop(k) if v is None else os.environ.update({k: v})
+        self.assertEqual(said.strip(), "1 0 ['--pak', '--extension', 'quiet']")
 
     def test_the_switch_reaches_every_run_of_the_dispatcher(self):
         job = [*PY, "-I", str(FLEET / "fleet.py"), "run", "--agent", "9", "--resources", "gpu", "--task-id", "t", "--", *PY, "-c", HEAD + "print(background.desktop_name())"]
@@ -117,17 +172,17 @@ class Background(unittest.TestCase):
         self.assertEqual((code, said.strip()), (0, "['x']"))
 
     def test_what_would_be_heard_is_refused_before_it_starts(self):
-        on, off = {"NEBULA_BACKGROUND": "1"}, {"NEBULA_BACKGROUND": "0"}
+        on, off = {"NEBULA_BACKGROUND": "1"}, {"NEBULA_SELF_TEST": "1"}
         old = self.root / "wave7_perf_matrix.py"
         old.write_text("subprocess.Popen(game)")
         for command in (["python", str(old)], ["C:/x/Nebula.exe", "--pak", "p"], ["C:/x/LumaLink.exe", "run", "m"], ["lumalink", "run"]):
             self.assertTrue(background.loud(command, on), command)
             self.assertEqual(background.loud(command, off), "")
-        for command in (["python", str(FLEET.parent / "measure" / "wave7_perf_matrix.py")], ["Nebula.exe", "--extension", "x.dll"], ["python", "luma_test.py", "run", "tests/lumalink"], ["lumalink", "check"]):
+        for command in (["python", str(FLEET.parent / "verify" / "v2_judges" / "run_overhaul_gpu_verify.py")], ["Nebula.exe", "--extension", "x.dll"], ["python", "luma_test.py", "run", "tests/lumalink"], ["lumalink", "check"]):
             self.assertEqual(background.loud(command, on), "", command)
 
     def test_a_silent_start_that_cannot_be_had_is_refused(self):
-        self.assertEqual(background.direct({"NEBULA_BACKGROUND": "0"}), [])
+        self.assertEqual(background.direct({"NEBULA_SELF_TEST": "1"}), [])
         was, background.QUIET = background.QUIET, "not-there.dll"
         try:
             self.assertRaises(FileNotFoundError, background.direct, {"NEBULA_BACKGROUND": "1"})
