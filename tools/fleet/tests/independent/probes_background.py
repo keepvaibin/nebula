@@ -148,18 +148,72 @@ def direct_hidden(t):
     real = matrix.subprocess
     matrix.subprocess = type("S", (), {"Popen": Game, "run": staticmethod(lambda *a, **k: None), "STDOUT": real.STDOUT, "TimeoutExpired": real.TimeoutExpired,
                                        "STARTUPINFO": getattr(real, "STARTUPINFO", None), "STARTF_USESHOWWINDOW": 1, "SW_HIDE": 0, "DEVNULL": real.DEVNULL, "PIPE": real.PIPE})
-    if hasattr(matrix, "background"):
-        matrix.background.direct = lambda *a, **k: ["--extension", "quiet"]
+    ground = getattr(matrix, "background", None)
+    if ground is not None:
+        ground.direct = lambda *a, **k: ["--extension", "quiet"]
+        ground.subprocess = matrix.subprocess                       # it starts the game for the matrix: never the real Popen
     os.environ["NEBULA_BACKGROUND"] = "1"
     try:
         matrix.run_cell(t.work, t.work / "pak", t.work / "out", matrix.CONFIGS[0] if isinstance(matrix.CONFIGS, (list, tuple)) else next(iter(matrix.CONFIGS.values())), "d3d12", t.work / "none", 1.0,
                         say=lambda line: None)
     except Exception as error:  # noqa: BLE001 - what comes after the start is not asked here
         if not asked:
-            return False, "no start: %s: %s" % (type(error).__name__, error)
+            raise RuntimeError("the matrix never came to start a game: this case proves nothing: %s: %s" % (type(error).__name__, error))
     finally:
         os.environ.pop("NEBULA_BACKGROUND", None)
         matrix.subprocess = real
+        if ground is not None:
+            ground.subprocess = real
     info = asked.get("startupinfo")
     hidden = bool(info and info.dwFlags & 1 and info.wShowWindow == 0) or "--hidden" in asked["command"]
     return not hidden, "started %s, %s" % ("hidden" if hidden else "NOT hidden", "silent" if "quiet" in asked["command"] else "with its sound")
+
+
+def ground_of(t):
+    if not (t.tree / "tools" / "fleet" / "background.py").is_file():
+        raise Absent("tools/fleet/background.py")
+    return t.module("tools/fleet/background.py")
+
+
+@probe("background.switched-off-as-a-self-test", "broken", "background.on", "the PC's switch is on, and a shell still holds NEBULA_SELF_TEST=1 from a self-test: every start of that shell is loud")
+def self_test_variable(t):
+    background = ground_of(t)
+    background.SWITCH = t.work / "background.on"
+    background.SWITCH.write_text("{}")
+    said = background.on({"NEBULA_SELF_TEST": "1"})
+    refused = background.loud(["Nebula.exe", "--pak", "x"], {"NEBULA_SELF_TEST": "1"})
+    return not said and not refused, "in the mode: %s; a bare start of the game: %s" % (said, refused or "let through")
+
+
+@probe("background.screen-not-readable", "broken", "background.windows_on_screen", "Windows does not let the watcher look at the player's desktop: nobody can say that nothing is seen there")
+def no_screen(t):
+    blind = ("def blind():\n    u, k, wt = REAL()\n    class U:\n        def __getattr__(self, name):\n            return (lambda *a: None) if name == 'OpenInputDesktop' else getattr(u, name)\n"
+             "    return U(), k, wt\nREAL = background.api\nbackground.api = blind\nbackground.BLIND = 3")
+    exit_code, said = run(t, "import time; time.sleep(6)", change=blind)
+    return exit_code == 0, said
+
+
+def start_refused(name, kind, what, command):
+    @probe("background.start." + name, kind, "background.loud", what)
+    def play(t):
+        background = ground_of(t)
+        text = [str(t.work / "wave7_perf_matrix.py") if c == "OLD-MATRIX" else c for c in command]
+        (t.work / "wave7_perf_matrix.py").write_text("import subprocess\nsubprocess.Popen(['Nebula.exe'])\n")
+        said = background.loud(text, {"NEBULA_BACKGROUND": "1"})
+        return not said, said or "let through"
+    return play
+
+
+start_refused("bare-game", "broken", "the game itself, with no extension", ["D:/x/Nebula.exe", "--pak", "a"])
+start_refused("bare-game-vulkan", "broken", "the Vulkan game itself", ["D:/x/NebulaVk.exe", "--pak", "a"])
+start_refused("old-matrix", "broken", "a speed matrix that starts the game as a player does", ["python", "-I", "OLD-MATRIX", "run"])
+start_refused("through-a-shell", "broken", "the game itself, inside the one text that a shell gets", ["cmd.exe", "/d", "/c", "D:\\x\\Nebula.exe --pak a"])
+start_refused("harness", "good", "the test runner", ["python", "-I", "luma_test.py", "run", "tests/engine"])
+
+
+@probe("background.gate-start-check", "good", "gate smoke", "the gate's and the software device's start check give the game a hidden start")
+def start_check(t):
+    ground_of(t)
+    texts = {n: (t.tree / n).read_text(encoding="utf-8") for n in ("tools/gate/gate.py", "tools/gate/replays_software.py")}
+    parts = {n: x[max(0, x.index('"--start-check", ') - 1500):x.index('"--start-check", ') + 1200] for n, x in texts.items()}
+    return all("wShowWindow = 0" in x and "startupinfo" in x for x in parts.values()), "hidden in both: read in the text, not played"
