@@ -88,7 +88,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 v = (g_more.z & 1u) != 0u && (g_pass.w & 16u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i);
     float3 to_eye, to_sun;
     rt_in_frame(n, -look, rt_sun_about(n), to_eye, to_sun);
-    const PbrSurface lit = pbr_lit_by(made, g_sun.w);
+    const PbrTurn turn = mirror_turn(g_guide, g_normals, pixel, guide, n);
+    to_eye = pbr_turned(to_eye, turn);
+    to_sun = pbr_turned(to_sun, turn);
+    const PbrSurface lit = pbr_lit_on(made, g_sun.w, turn.by);
     const PbrLook wide = pbr_look_lit(lit, shares);
     const float3 sun = (pbr_light_mirror(lit, wide, to_eye, to_sun) + pbr_light_coat(lit, wide, to_eye, to_sun)) * kPbrPi * g_sun_light.rgb * v;
     const float4 r = (g_pass.w & 8u) != 0u ? g_reflect.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);

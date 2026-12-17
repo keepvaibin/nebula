@@ -379,6 +379,39 @@ inline PbrSurface pbr_lit_by(PbrSurface s, float spread) {
     lit.coat_roughness = pbr_widened(s.coat_roughness, spread);
     return lit;
 }
+// The same where the surface itself turns within the pixel (a thin rim, a small ball): the square of its normal's turn a pixel
+// along the frame's x and along its y. Each way is widened by its own turn alone: the lobe's mean over the rim is then the rim's
+// own, where one widened every way round lost six sevenths of a thin rim's light.
+static const float kPbrTurnShare = 0.5f, kPbrTurnMost = 0.18f;  // of the turn squared; what a lobe's width squared gains at most
+struct PbrTurn {
+    float2 way;  // the cosine and sine of the angle from the frame's x to the way it turns most
+    float2 by;   // the squares of the turn along that way and across it
+};
+// From how the normal moves in the surface's frame a pixel across the screen (`a`) and a pixel down it (`b`).
+inline PbrTurn pbr_turn(float2 a, float2 b) {
+    const float xx = a.x * a.x + b.x * b.x, yy = a.y * a.y + b.y * b.y, xy = a.x * a.y + b.x * b.y;
+    const float apart = sqrt((xx - yy) * (xx - yy) + 4.0f * xy * xy);
+    PbrTurn t;
+    t.by = float2(0.5f * (xx + yy + apart), max(0.5f * (xx + yy - apart), 0.0f));
+    const float c = apart > 1e-12f ? sqrt(saturate(0.5f + 0.5f * (xx - yy) / apart)) : 1.0f;
+    t.way = float2(c, sqrt(1.0f - c * c) * (xy < 0.0f ? -1.0f : 1.0f));
+    return t;
+}
+// A direction of the surface's frame in the frame that turns most along x.
+inline float3 pbr_turned(float3 d, PbrTurn t) {
+    return float3(d.x * t.way.x + d.y * t.way.y, d.y * t.way.x - d.x * t.way.y, d.z);
+}
+inline PbrSurface pbr_lit_on(PbrSurface s, float spread, float2 turn) {
+    PbrSurface lit = pbr_lit_by(s, spread);
+    if (s.anisotropy == 0.0f && turn.x + turn.y > 1e-8f) {
+        const float even = lit.roughness * lit.roughness;
+        const float x = min(sqrt(even * even + min(kPbrTurnShare * turn.x, kPbrTurnMost)), 1.0f);
+        const float y = min(sqrt(even * even + min(kPbrTurnShare * turn.y, kPbrTurnMost)), 1.0f);
+        lit.roughness = sqrt(sqrt(x * y));
+        lit.anisotropy = x >= y ? (1.0f - y / x) / 0.9f : -(1.0f - x / y) / 0.9f;  // pbr_alphas gives x and y back
+    }
+    return lit;
+}
 // And its shares as those lobes have them: a wider lobe loses more to its own bumps, and its boost makes that good, so what
 // the lights of a whole sky add is what the faces mirror of it.
 inline PbrLook pbr_look_lit(PbrSurface lit, PbrLook look) {

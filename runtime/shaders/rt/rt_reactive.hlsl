@@ -15,7 +15,7 @@ Texture2D<uint2> g_item_map : register(t6);    // the second layer's items, from
 static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoam
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
 
-Texture2D<float4> g_lights_moments : register(t9);  // this frame's moments of the added light: a, the change
+Texture2D<float4> g_lights_moments : register(t9);  // this frame's moments of the added light: a below 0: it changed
 Texture2D<float> g_reflect_moved : register(t10);    // 1 where the reflections changed (rt_reflect_time.hlsl); g_pass.w 1
 RT_FORMAT(r8) RWTexture2D<unorm float> g_reactive : register(u7);  // the renderer's reactive mask
 
@@ -26,7 +26,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= width || id.y >= height) {
         return;
     }
-    const bool lamps_changed = (g_pass.w & 4u) != 0u && g_lights_moments.Load(int3(id.xy, 0)).a > 0.5f;
+    const bool lamps_changed = (g_pass.w & 4u) != 0u && g_lights_moments.Load(int3(id.xy, 0)).a < 0.0f;
     if (lamps_changed || ((g_pass.w & 1u) != 0u && g_reflect_moved.Load(int3(id.xy, 0)) > 0.5f)) {
         g_reactive[id.xy] = 0.9f;
     } else if ((g_pass.w & 2u) != 0u) {

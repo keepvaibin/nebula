@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The built-in denoiser's second pass (rt_denoiser.h BuiltInDenoiser: temporal, variance, three a-trous steps): the
 // noise each pixel of the average over time is known to have, once for the three steps over space that follow.
-// rt_lights_time.hlsl keeps the variance of the average's luminance (its moments' b: over time where the history holds
-// four frames or more, else the spread of the pixel's own surface around it, Schied et al. 2017's spatial estimate).
-// Here it is smoothed over three by three pixels of the pixel's own surface (the same item, distance and facing:
+// The variance of the average's luminance: over time by the moments rt_lights_time.hlsl keeps where the history holds four
+// frames or more, else the short average's spread about the pixel (Schied et al. 2017's spatial estimate), over the frames
+// behind it. Here it is smoothed over three by three pixels of the pixel's own surface (the same item, distance and facing:
 // rt_same_surface.hlsli, kRtSameFacing) by the 3 x 3 binomial, SVGF's prefilter, and written as its square root: the
 // luminance's standard deviation, which the a-trous steps weigh their taps by (rt_lights_space.hlsl), divided there by
 // each step's spacing as the noise is halved by each step. A deviation, not a variance, so the half float holds it: a
@@ -14,12 +14,21 @@
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
 
-Texture2D<float4> g_moments : register(t10);  // b: the variance of the average's luminance (rt_lights_time.hlsl)
+Texture2D<float4> g_average : register(t9);   // g: the frames behind it, over the most it holds (rt_lights_time.hlsl)
+Texture2D<float4> g_moments : register(t10);  // r, g the luminance's moments over time; a the spread about the pixel
 Texture2D<float4> g_guide : register(t11);    // eye distance, the object's slot in two parts, the normal packed (0: none)
 RT_FORMAT(r16f) RWTexture2D<float> g_deviation : register(u0);
 
 // The binomial's weights by distance from the centre (1 2 1 over 4, each axis).
 static const float kNear[2] = {0.5f, 0.25f};
+
+float variance_at(int2 at) {
+    const float4 m = g_moments.Load(int3(at, 0));
+    const float most = 32.0f * rt_history_scale();  // rt_lights_time.hlsl most_frames
+    const float count = max(g_average.Load(int3(at, 0)).g * most, 1.0f);
+    const float over_time = max(m.g - m.r * m.r, 0.0f);
+    return (count < 4.0f ? max(over_time, m.a * m.a) : over_time) / count;
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -44,7 +53,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float4 near = g_guide.Load(int3(at, 0));
             if (rt_same_surface_now(guide, near)) {
                 const float w = kNear[abs(vx)] * kNear[abs(vy)];
-                variance += max(g_moments.Load(int3(at, 0)).b, 0.0f) * w;
+                variance += variance_at(at) * w;
                 counted += w;
             }
         }

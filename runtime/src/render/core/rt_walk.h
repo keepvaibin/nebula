@@ -86,7 +86,7 @@ enum class RtRes : std::uint8_t {
     ItemMap,                                           // the visibility buffer: item from 1, triangle (rg32ui)
     Guide, GuideBefore, Normals, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
     SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
-    // The near field: raw (rgb the light its blocked rays met, a V_near), V_near over time (rg16f), that light over time.
+    // The near field: raw (rgb the light its blocked rays met, a V_near), V_near over time, that light over time.
     NearRaw, NearAverage, NearAverageBefore, NearLight, NearLightBefore,
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight; over time with the noise's
     // moments; the noise's deviation smoothed once (rt_lights_variance.hlsl); over space by turns; D, the light they add
@@ -201,7 +201,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::Reservoirs},
      {RtRes::LightsAverage, RtRes::Moments}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The built-in denoiser's variance pass (rt::BuiltInDenoiser): the noise's deviation, once for the three steps.
-    {RtShader::LightsVariance, "lights-variance", {RtRes::None, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
+    {RtShader::LightsVariance, "lights-variance", {RtRes::LightsAverage, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
      RtGrid::Pixels, 0u, 0u},
     {RtShader::LightsSpace, "lights-space-1", {RtRes::LightsAverage, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsBlurA}, RtCache::None,
      RtGrid::Pixels, 1u, 0u},
@@ -223,7 +223,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::IndirectRaw, RtRes::IndirectAverageBefore, RtRes::IndirectGuide, RtRes::IndirectGuideBefore, RtRes::IndirectMotion,
       RtRes::IndirectMomentsBefore},
      {RtRes::IndirectAverage, RtRes::IndirectMoments}, RtCache::None, RtGrid::Half, 0u, 0u, false, true},
-    {RtShader::LightsVariance, "indirect-variance", {RtRes::None, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectDeviation},
+    {RtShader::LightsVariance, "indirect-variance", {RtRes::IndirectAverage, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectDeviation},
      RtCache::None, RtGrid::Half, 0u, 0u, false, true},
     {RtShader::LightsSpace, "indirect-space-1", {RtRes::IndirectAverage, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectBlurA},
      RtCache::None, RtGrid::Half, 1u, 0u, false, true},

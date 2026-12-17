@@ -61,6 +61,7 @@ void lamp_read(float4 kept, out uint number, out uint point_) {
 struct LampSurface {
     PbrSurface s;
     PbrLook look;
+    PbrTurn turn;  // within the pixel
     float body;   // how bright its body shows light
     bool shines;  // it has faces that mirror, and the preset gives them the lamps' highlights
 };
@@ -74,9 +75,11 @@ float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, fl
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool body = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;  // RtEmitter kind 1, a glowing mesh
-    const PbrSurface lit = pbr_lit_by(on.s, place.w / far_);
+    const PbrSurface lit = pbr_lit_on(on.s, place.w / far_, on.turn.by);
     float3 v, l;
     rt_in_frame(n, -rt_safe_normalize(at, float3(0.0f, 0.0f, -1.0f)), to / far_, v, l);
+    v = pbr_turned(v, on.turn);
+    l = pbr_turned(l, on.turn);
     PbrLook wide = on.look;
     if (whole) {
         wide = pbr_look_lit(lit, on.look);
@@ -173,6 +176,7 @@ void lights_at(uint3 id) {
         const float4 material = g_material.Load(int3(pixel, 0));
         on.s = mirror_surface(here, material, g_base.Load(int3(pixel, 0)).rgb);
         on.look = pbr_look(on.s, dot(s.smooth_, -rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f))), 0.0f, kRtFlat);
+        on.turn = mirror_turn(g_guide, g_normals, pixel, guide, s.smooth_);
         on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);  // (a hit in a mirror reads a metal's light too)
         on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
         uint seed = rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 4099u);

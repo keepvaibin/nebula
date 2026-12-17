@@ -30,6 +30,33 @@ PbrSurface mirror_surface(uint item, float4 material, float3 colour) {
     return rt_surface_at(m, mirror_lin(colour), material.r, material.g, none);
 }
 
+// How the surface turns within the pixel (pbr_lit_on): its normal against its neighbours' on the screen, the nearer of the two
+// each way, so a crease beside the pixel is none of its own. `n` the normal it is shaded by; `guides`, `normals` S.guide and
+// S.normal.
+float3 mirror_turn_step(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, int2 by, float4 guide, float3 n) {
+    float3 least = float3(0.0f, 0.0f, 0.0f);
+    float far2 = 1.0f;  // past a radian: another face
+    [unroll] for (int side = -1; side <= 1; side += 2) {
+        const int2 at = pixel + by * side;
+        const float4 near = guides.Load(int3(at, 0));
+        if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
+            const float3 turn = rt_unoct(normals.Load(int3(at, 0)).rg) - n;
+            if (dot(turn, turn) < far2) {
+                far2 = dot(turn, turn);
+                least = turn;
+            }
+        }
+    }
+    return least;
+}
+PbrTurn mirror_turn(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, float3 n) {
+    float3 t, b;
+    rt_basis(n, t, b);
+    const float3 across = mirror_turn_step(guides, normals, pixel, int2(1, 0), guide, n);
+    const float3 down = mirror_turn_step(guides, normals, pixel, int2(0, 1), guide, n);
+    return pbr_turn(float2(dot(across, t), dot(across, b)), float2(dot(down, t), dot(down, b)));
+}
+
 // Whether a surface has a clear coat on it, by its item alone.
 bool mirror_coated(uint item) {
     const uint named = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 72u) : 0u;

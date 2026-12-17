@@ -5,8 +5,10 @@
 // whose light is worked out whole beside it:
 //   lamps past a plate: both sides of its shadow's edge, the penumbra between, with one lamp and with eight;
 //   a room with a wall across it and a bright strip in its ceiling: both sides of the wall, up to its foot.
+// And the average over time (rt_history.hlsli): a still wall whose rays seldom meet a bright thing keeps its light, a light that
+// changes is followed, and a rough metal's history lasts while the eye moves.
 // Fixed random numbers: the same on every machine. Each scene is run again with the neighbours taken to see what the pixel sees
-// (no shadow asked of them), as it once was, and must be refused.
+// (no shadow asked of them), and the average held near one frame alone, as they once were, and must be refused.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -73,6 +75,7 @@ bool gi_sees(float3 at, float3 n, float3 sample) {
     return sample.z < kRoomHigh - 1e-3f ? sample.x * at.x > 0.0f : room_sees(at, sample);
 }
 
+#include "../../../shaders/rt/rt_history.hlsli"
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
 
@@ -249,6 +252,150 @@ static void room(int frames) {
     judge("bounce light either side of a wall", x, got, truth, {-1.0f, -0.6f, -0.3f, -0.1f, 0.0f, 0.1f, 0.3f, 0.6f, 1.0f}, 0.02);
 }
 
+// A wall of one-ray pixels, each ray `bright` with a chance and 0.3 else, averaged over time as the filters do. `after`: the
+// chance from the 100th frame on.
+struct Wall {
+    double mean = 0.0;                // still: over the truth
+    std::vector<double> after;        // the mean light in each frame after the change
+};
+static Wall wall(float chance, float bright, float after, float dim) {
+    constexpr int kWide = 96, kFrames = 220, kChange = 100;
+    constexpr float kMost = 32.0f;
+    std::vector<float> raw(kWide * kWide), history(kWide * kWide), age(kWide * kWide, 0.0f);
+    std::vector<RtShort> near_(kWide * kWide, RtShort{0.0f, 0.0f});
+    Wall out;
+    uint seed = 77u;
+    const float truth = chance * bright + (1.0f - chance) * dim;
+    int counted = 0;
+    for (int f = 0; f < kFrames; ++f) {
+        const float now = f < kChange || after < 0.0f ? chance : after;
+        for (float& v : raw) {
+            v = rt_random(seed) < now ? bright : dim;
+        }
+        double sum = 0.0;
+        for (int y = 0; y < kWide; ++y) {
+            for (int x = 0; x < kWide; ++x) {
+                const size_t i = static_cast<size_t>(y * kWide + x);
+                float first = 0.0f, square = 0.0f;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        const float v = raw[static_cast<size_t>((y + dy + kWide) % kWide * kWide + (x + dx + kWide) % kWide)];
+                        first += v;
+                        square += v * v;
+                    }
+                }
+                bool changed = false;
+                near_[i] = rt_short(first, square, 25.0f, near_[i], g_blind ? 0.0f : std::min(age[i], kRtShortFrames), changed);
+                const float hue = first / 25.0f;
+                const float held = age[i] < 1.0f ? raw[i] : rt_hold({history[i], history[i], history[i]}, {raw[i], raw[i], raw[i]}, {hue, hue, hue}, near_[i]).x;
+                age[i] = std::min(age[i] + 1.0f, changed ? kRtShortFrames : kMost);
+                history[i] = held + (raw[i] - held) / age[i];
+                sum += history[i];
+            }
+        }
+        sum /= kWide * kWide;
+        if (f >= kChange) {
+            out.after.push_back(sum);
+            out.mean += sum / truth;
+            ++counted;
+        }
+    }
+    out.mean /= counted;
+    return out;
+}
+static void over_time() {
+    double worst = 0.0;
+    for (const float bright : {2.0f, 8.0f}) {
+        for (const float chance : {0.01f, 0.03f, 0.1f, 0.2f, 0.35f, 0.5f}) {
+            const double mean = wall(chance, bright, -1.0f, 0.3f).mean;
+            std::printf(" %.3f", mean);
+            worst = std::max(worst, std::abs(mean - 1.0));
+        }
+    }
+    const bool good = g_blind ? worst > 0.1 : worst <= 0.02;
+    g_ok = g_ok && good;
+    std::printf("  a still light kept over time, worst %.2f %%: %s\n", worst * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+    if (g_blind) {
+        return;
+    }
+    // Half lit, then dark, then the other way: two frames on the old light is a tenth, or the new one nine tenths there.
+    struct Change {
+        const char* what;
+        float before, after;
+        double two, eight;  // how much of the step may be left after that many frames
+    };
+    for (const Change& c : {Change{"a shadow falls", 0.5f, 0.0f, 0.2, 0.12}, Change{"a lamp is lit", 0.0f, 1.0f, 0.1, 0.05}, Change{"half a shadow lifts", 0.5f, 1.0f, 0.6, 0.3}}) {
+        const Wall w = wall(c.before, 1.0f, c.after, 0.0f);
+        const double step = std::abs(static_cast<double>(c.after - c.before));
+        const double two = std::abs(w.after[1] - static_cast<double>(c.after)) / step, eight = std::abs(w.after[7] - static_cast<double>(c.after)) / step;
+        const bool soon = two <= c.two && eight <= c.eight;
+        g_ok = g_ok && soon;
+        std::printf("%s: %.0f %% of the old light after 2 frames, %.0f %% after 8: %s\n", c.what, two * 100.0, eight * 100.0, soon ? "ok" : "FAIL");
+    }
+    // 1440 lines of 45 degrees, a metal 6 m off under the sky.
+    const float pixel = 2.0f * 0.41421356f / 1440.0f;
+    const auto frames = [&](float rough, float parallax) {
+        return rt_frames_moving(32.0f, parallax, rt_lobe_hides(rough, 600.0f, 1e6f, pixel), 3.0f);
+    };
+    const bool keeps = frames(0.3f, 4.0f) > 31.0f && frames(0.3f, 16.0f) > 31.0f && frames(0.05f, 16.0f) < 5.0f && frames(0.0f, 1.0f) < 24.0f;
+    g_ok = g_ok && keeps;
+    std::printf("frames kept at 16 pixels of parallax: rough metal %.1f, a near mirror %.1f: %s\n", static_cast<double>(frames(0.3f, 16.0f)),
+                static_cast<double>(frames(0.05f, 16.0f)), keeps ? "ok" : "FAIL");
+}
+
+// A metal tube a few pixels thick under a small lamp, sliding over the pixels: its highlight is steady, its light within a tenth of the
+// tube's own. `slant`: the tube's way on the screen. The fault: the lobe widened every way round, as the raster's is.
+static void rim() {
+    PbrSurface metal = shade_surface_of(shade_material({1.0f, 1.0f, 1.0f}, 0.14f, 1.0f, 1.5f, {0.0f, 0.0f, 0.0f}, kShadeBehindOpaque));
+    double worst_sd = 0.0, worst_mean = 0.0;
+    for (const float radius : {5.0f, 10.0f, 20.0f}) {
+        for (const float slant : {0.0f, 0.6f}) {
+            const float3 toward = {std::sin(0.7f), 0.0f, std::cos(0.7f)};  // the highlight 0.35 radians round the tube
+            const auto shown = [&](float x, bool widen) {
+                const auto normal = [&](float at) {
+                    const float s_ = std::clamp(at / radius, -0.999f, 0.999f);
+                    return float3(s_, 0.0f, std::sqrt(1.0f - s_ * s_));
+                };
+                const float3 n = normal(x);
+                // The surface's frame, turned about its normal by an angle of its own.
+                const float3 t0 = {n.z, 0.0f, -n.x}, b0 = {0.0f, 1.0f, 0.0f};
+                const float3 t = t0 * std::cos(0.9f) + b0 * std::sin(0.9f), b = b0 * std::cos(0.9f) - t0 * std::sin(0.9f);
+                float3 v = {t.z, b.z, n.z}, l = {dot(toward, t), dot(toward, b), dot(toward, n)};
+                PbrSurface lit = pbr_lit_by(metal, 0.005f);
+                if (widen) {
+                    const float3 across = normal(x + std::cos(slant)) - n, down = normal(x + std::sin(slant)) - n;
+                    const PbrTurn turn = pbr_turn({dot(across, t), dot(across, b)}, {dot(down, t), dot(down, b)});
+                    v = pbr_turned(v, turn);
+                    l = pbr_turned(l, turn);
+                    const float round_ = 0.5f * (turn.by.x + turn.by.y);
+                    lit = g_blind ? pbr_lit_by(metal, 0.005f + 2.0f * round_ * kPbrTurnShare) : pbr_lit_on(metal, 0.005f, turn.by);
+                }
+                const PbrLook look = pbr_look(metal, v.z, 0.0f, 1.0e6f);
+                return static_cast<double>(pbr_light_mirror(lit, pbr_look_lit(lit, look), v, l).x);
+            };
+            double fine = 0.0;
+            const int steps = 40000, half_ = static_cast<int>(radius * 0.8f);
+            for (int k = 0; k < steps; ++k) {
+                fine += shown(-static_cast<float>(half_) + 2.0f * static_cast<float>(half_) * (static_cast<float>(k) + 0.5f) / steps, false) * 2.0 * half_ / steps;
+            }
+            double first = 0.0, square = 0.0;
+            for (int k = 0; k < 64; ++k) {
+                double sum = 0.0;
+                for (int x = -half_; x < half_; ++x) {
+                    sum += shown(static_cast<float>(x) + static_cast<float>(k) / 64.0f, true);
+                }
+                first += sum / fine / 64.0;
+                square += sum / fine * sum / fine / 64.0;
+            }
+            worst_mean = std::max(worst_mean, std::abs(first - 1.0));
+            worst_sd = std::max(worst_sd, std::sqrt(std::max(square - first * first, 0.0)));
+        }
+    }
+    const bool good = g_blind ? worst_mean > 0.2 : worst_mean < 0.1 && worst_sd < 0.12;
+    g_ok = g_ok && good;
+    std::printf("a thin tube's highlight: light off by %.1f %%, swing %.1f %%: %s\n", worst_mean * 100.0, worst_sd * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -262,6 +409,8 @@ int main() {
         if (fault) {
             std::printf("planted: the neighbours see what the pixel sees\n");
         }
+        over_time();
+        rim();
         lamps(1, 20000);
         lamps(8, 20000);
         room(fault ? 20000 : 200000);  // the strip is seldom met: many frames for a fair mean

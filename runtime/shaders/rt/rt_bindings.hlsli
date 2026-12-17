@@ -80,16 +80,6 @@ bool rt_far(float4 depth_terms, float depth) {
     return depth <= depth_terms.z + 1e-6f;
 }
 
-// A unit normal as one number a half float holds whole: 1 (a surface is there) plus ten bits of its place on the
-// octahedral map (five each way: steps of about six degrees, enough to tell a floor from a wall). The filter's
-// guide carries it; 0 stays "no surface".
-float rt_pack_normal(float3 n) {
-    const float3 a = n / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6f);
-    const float2 folded = a.z >= 0.0f ? a.xy : (1.0f - abs(a.yx)) * float2(a.x >= 0.0f ? 1.0f : -1.0f, a.y >= 0.0f ? 1.0f : -1.0f);
-    const uint2 q = uint2(saturate(folded * 0.5f + 0.5f) * 31.0f + 0.5f);
-    return 1.0f + float(q.x + q.y * 32u);
-}
-
 // A unit normal on the octahedral map, whole (S.normal's two pairs), and back.
 float2 rt_oct(float3 n) {
     const float3 a = n / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6f);
@@ -103,9 +93,19 @@ float3 rt_unoct(float2 o) {
     return normalize(n);
 }
 
+// A unit normal as one half float (the filters' guide carries it): its place on the octahedral map, 240 steps by 256 (under
+// 1.5 degrees apart), as the bits of a half that is neither 0 ("no surface") nor too small nor too large to be kept whole.
+static const float kRtPackAcross = 239.0f, kRtPackDown = 255.0f;
+float rt_pack_normal(float3 n) {
+    const float2 o = saturate(rt_oct(n) * 0.5f + 0.5f);
+    const uint code = uint(o.x * kRtPackAcross + 0.5f) * 256u + uint(o.y * kRtPackDown + 0.5f);
+    return f16tof32((code & 1u) << 15u | (0x400u + (code >> 1u)));
+}
+
 float3 rt_unpack_normal(float packed) {
-    const uint v = uint(packed - 0.5f);
-    return rt_unoct(float2(float(v & 31u), float(v >> 5u & 31u)) / 31.0f * 2.0f - 1.0f);
+    const uint bits = f32tof16(packed);
+    const uint code = ((bits & 0x7FFFu) - 0x400u) << 1u | bits >> 15u;
+    return rt_unoct(float2(float(code >> 8u & 255u) / kRtPackAcross, float(code & 255u) / kRtPackDown) * 2.0f - 1.0f);
 }
 
 uint rt_hash(uint x) {

@@ -5,21 +5,18 @@
 // averaged with what the same surface point had in the frames before. The point is found again by where it was (the
 // light pass follows the point itself: the camera's move, a thing's own, a skin's bending), and its history counts only
 // when the pixel there was the same object at the same depth. What a moving caster leaves behind is removed by holding
-// the history inside what this frame's rays saw around the pixel: their mean, give or take their spread, over five by
-// five pixels of the same object (three by three of one ray each is all lit or all dark too often inside a penumbra,
-// and the history then jumps: speckles).
+// the history near a short average of the light about the pixel (rt_history.hlsli), which the moments' b and a carry.
 // The pass also keeps what the noise is (Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"): the first and
-// second moment of the luminance over time, and from them the variance of the average, which the steps over space
-// (rt_lights_space.hlsl) weigh their taps by. A pixel with fewer than four frames behind it takes the variance of this
-// frame's rays around it instead. Two guards of ReSTIR's: the boiling filter (RTXDI's): a pixel whose light is over 20
+// second moment of the luminance over time, from which rt_lights_variance.hlsl makes the variance of the average, which the steps over
+// space (rt_lights_space.hlsl) weigh their taps by. Two guards of ReSTIR's: the boiling filter (RTXDI's): a pixel whose light is over 20
 // times the mean of its lit neighbours' (luminance as written, f(y) W: not W, which is large for a weak light)
-// is a firefly, brought down to that; and a flash stays a flash: where this frame is over four times the history, the
-// history holds at most 8 frames. The same pass filters the sky and bounce light at half size (indirect-time), which
+// is a firefly, brought down to that; and a flash stays a flash: where the light changed, the history counts as young. The same pass filters the sky and bounce light at half size (indirect-time), which
 // binds no reservoirs (g_pass.w bit 0 clear): its boiling filter asks its neighbours on the same object instead, so a
 // reused ReSTIR GI sample's spike is brought down too before the steps over space spread it.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);            // this frame's shares, one ray each
 Texture2D<float4> g_history : register(t10);       // the frame before's averages
@@ -28,9 +25,9 @@ Texture2D<float4> g_guide_before : register(t12);  // the frame before's
 Texture2D<float4> g_motion : register(t13);        // where each pixel's point was: its move in pixels, its distance there (0: not known)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 Texture2D<float4> g_moments_before : register(t14);            // the frame before's moments
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_moments : register(u1);  // r, g: the luminance's first and second moment over time;
-                                                                  // b: the variance of the average; a 1 where the average
-                                                                  // moved by more than a quarter (rt_reactive.hlsl)
+// r, g: the luminance's first and second moment over time; b, a: the short average about the pixel (rt_history.hlsli), its
+// spread below 0 where the average moved by more than a quarter (rt_reactive.hlsl).
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_moments : register(u1);
 Texture2D<float4> g_reservoirs_now : register(t15);           // this frame's reservoirs: b the kept light's weight
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 
@@ -109,12 +106,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         // Raw signals for an outside denoiser: this frame's value as traced (Low's fill and the boiling
         // filter done), one frame, no history.
         g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
-        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, 0.0f, 0.0f));
+        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, bright, 0.0f));
         return;
     }
-    // What this frame's rays saw around the pixel on the same object: the history may not leave their mean by more
-    // than their spread. The luminance's own moments too, for the variance under four frames.
-    float3 first = float3(0.0f, 0.0f, 0.0f), square = float3(0.0f, 0.0f, 0.0f);
+    // What this frame's rays saw around the pixel on the same object.
+    float3 first = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
@@ -127,7 +123,6 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
                 const float3 value = shares.rba;
                 first += value;
-                square += value * value;
                 const float lum = dot(value, kLuminance);
                 lum_first += lum;
                 lum_square += lum * lum;
@@ -135,14 +130,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
     }
-    const float3 mean = first / max(taps, 1.0f);
-    const float3 spread = sqrt(max(square / max(taps, 1.0f) - mean * mean, 0.0f));
-    const float3 low = min(raw, mean - 1.25f * spread - 0.02f), high = max(raw, mean + 1.25f * spread + 0.02f);
-    // The variance of this frame's rays' luminance about the pixel.
-    const float around = max(lum_square / max(taps, 1.0f) - (lum_first / max(taps, 1.0f)) * (lum_first / max(taps, 1.0f)), 0.0f);
     float3 sum = float3(0.0f, 0.0f, 0.0f);
     float frames = 0.0f, weight = 0.0f;
-    float2 moments = float2(0.0f, 0.0f);
+    float4 moments = float4(0.0f, 0.0f, 0.0f, 0.0f);
     if (rt_history()) {
         const float4 motion = g_motion.Load(int3(pixel, 0));
         if (motion.z > 0.0f) {
@@ -165,36 +155,38 @@ void main(uint3 id : SV_DispatchThreadID) {
                 sum += history.rba * w;
                 frames += history.g * w;
                 weight += w;
-                moments += g_moments_before.Load(int3(from, 0)).rg * w;
+                const float4 kept = g_moments_before.Load(int3(from, 0));
+                moments += float4(kept.rgb, abs(kept.a)) * w;
             }
         }
     }
-    if (weight < 0.01f) {
+    const bool known = weight >= 0.01f;
+    RtShort was;
+    was.mean = known ? moments.b / weight : 0.0f;
+    was.spread = known ? moments.a / weight : 0.0f;
+    bool changed;
+    const float before = known ? frames / weight * most_frames() : 0.0f;  // the frames behind the history
+    const RtShort about = rt_short(lum_first, lum_square, taps, was, min(before, kRtShortFrames * rt_history_scale()), changed);
+    if (!known) {
         g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
-        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, around, 0.0f));
+        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, about.mean, about.spread));
         return;
     }
-    const float3 history = clamp(sum / weight, low, high);
+    const float3 history = rt_hold(sum / weight, raw, first / max(taps, 1.0f), about);
     // The history's age scaled by how much of the reprojected footprint is the same surface (the matched taps' weight,
     // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
     // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
-    // trails. Half the footprint or more keeps the whole age.
-    float count = min(frames / weight * most_frames() * saturate(weight * 2.0f) + 1.0f, most_frames());
-    // A flash (a lamp lit, a blast): the history is cut short. Asked of the mean of this frame's rays about the pixel,
-    // not of the pixel's own ray: a step that follows the sample being averaged makes the average read high (up to
-    // twice for a light met by few rays).
-    if (dot(mean, kLuminance) > 4.0f * dot(history, kLuminance) + 0.02f) {
-        count = min(count, 8.0f * rt_history_scale());
+    // trails. Half the footprint or more keeps the whole age. A light that changed is young: as old as the short average.
+    float count = min(before * saturate(weight * 2.0f) + 1.0f, most_frames());
+    if (changed) {
+        count = min(count, kRtShortFrames * rt_history_scale());
     }
-    const float step_ = max(1.0f / count, 0.06f / rt_history_scale());
+    const float step_ = 1.0f / count;
     const float3 now = lerp(history, raw, step_);
     g_out[id.xy] = rt_finite(float4(now.x, count / most_frames(), now.y, now.z));
-    const float2 both = lerp(moments / weight, float2(bright, bright * bright), step_);
-    const float over_time = max(both.y - both.x * both.x, 0.0f);
     // The upscaler's history lags a light that changed: its reactive mask takes this frame there. The
-    // averages are compared, not this frame's rays (their noise is no change), and the history before its clamp.
-    const float changed = abs(dot(now, kLuminance) - dot(sum / weight, kLuminance)) > 0.25f ? 1.0f : 0.0f;
-    // The variance of the average: over time's over the frames it averages, at most the ~16.7 the step's floor (0.06 at
-    // 60 a second, over rt_history_scale) leaves at any rate (C2: 16 alone held a 240 a second average's at a quarter).
-    g_moments[id.xy] = rt_finite(float4(both, (count < 4.0f ? max(over_time, around) : over_time) / min(count, 16.0f * rt_history_scale()), changed));
+    // averages are compared, not this frame's rays (their noise is no change), and the history before it is held.
+    const bool moved = abs(dot(now, kLuminance) - dot(sum / weight, kLuminance)) > 0.25f;
+    g_moments[id.xy] = rt_finite(float4(lerp(moments.rg / weight, float2(bright, bright * bright), step_), about.mean,
+                                        moved ? -max(about.spread, 1e-4f) : about.spread));
 }
