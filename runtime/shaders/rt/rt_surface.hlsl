@@ -242,7 +242,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         if (class_ == kClassWater || falls) {
             float variance;
             shading = water_normal(place, f.ns, w3.w, falls, variance);
-            const float own = falls ? fall_roughness(fall_aeration_at(rt_wave_world(place), rt_world_dir(f.ns))) : 0.0f;
+            const float own = falls ? fall_sheet_roughness(fall_water_at(rt_wave_world(place), rt_world_dir(f.ns))) : 0.0f;
             rough = sqrt(sqrt(saturate(own * own * own * own + variance)));
         }
         // The decals pressed into the opaque ground: its colour, its roughness and its normal, before any light.

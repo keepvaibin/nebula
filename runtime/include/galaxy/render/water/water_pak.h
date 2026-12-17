@@ -14,8 +14,10 @@
 #include "galaxy/render/water/water_types.h"
 #include "galaxy/render/water/water_waves.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -230,11 +232,21 @@ private:
 // patch w2-02 binds them): the water's medium (rt_transmit.hlsl water_medium: g_pass_value[1] sigma_a and g, [2]
 // sigma_s and the index, per unit, the pak's own numbers: the pass holds them to the stage's clear way), from the
 // stage's largest body of the water class by its surface's area, zero where it has none (the pass then takes the
-// calibrated water); and the falls' texels (rt_waves.hlsli g_falls at t8: three RGBA32F texels a fall, (lip0, drop),
-// (lip1, aeration length), (down, bow), at most kRtFallsMost rows). The bow is how far the sheet's bounds stand out from
-// its lip's plane: 0 for a flat sheet, a radius for a curtain round a planet's rim.
+// calibrated water); and the falls' texels (rt_waves.hlsli g_falls at t8: four RGBA32F texels a fall, (lip0, drop),
+// (lip1, aeration length), (down, bow), (v0, breakup length, 0, 0), at most kRtFallsMost rows). The bow is how far the
+// sheet's bounds stand out from its lip's plane: 0 for a flat sheet, a radius for a curtain round a planet's rim.
 inline constexpr std::size_t kRtFallsMost = 32;     // rt_waves.hlsli kFallsMost
-inline constexpr std::size_t kRtFallTexels = 3;
+inline constexpr std::size_t kRtFallTexels = 4;
+// A falling sheet's thickness, units (rt_common.hlsli kFoamVeil: the way a look takes through it straight on).
+inline constexpr float kRtFallSheet = 18.0f;
+// How far a fall's sheet falls whole before it is broken into strands, units: Horeni's free nappe, L_b = 6 q^0.32 m for a
+// unit discharge q in m^2/s (Horeni 1956, as Ervine and Falvey 1987 give it), q = v0 x the sheet's thickness. Beach Bowl's
+// cliff fall (v0 208 units/s) breaks at some 440 units, Honeyhive's (846) at 690: one length for every fall, 400 units,
+// had the tall falls white from a tenth of their way down (owner 12-17).
+[[nodiscard]] inline float rt_fall_breakup(float v0) noexcept {
+    const float q = std::max(v0, 1.0f) / 100.0f * (kRtFallSheet / 100.0f);
+    return 600.0f * std::pow(q, 0.32f);
+}
 struct RtWaterMedium {
     float values[2][4]{};
 };

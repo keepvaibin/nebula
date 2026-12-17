@@ -475,6 +475,7 @@ std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage) {
                   along(Vec3{b.up[0], b.up[1], b.up[2]}) * b.size[1] + along(Vec3{b.front[0], b.front[1], b.front[2]}) * b.size[2];
         }
         texels.push_back({b.down[0], b.down[1], b.down[2], bow});
+        texels.push_back({b.v0, rt_fall_breakup(b.v0), 0.0f, 0.0f});
     }
     return texels;
 }
