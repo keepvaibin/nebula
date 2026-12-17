@@ -26,10 +26,21 @@ the frames sit under --rt-dir next to the stop's picture:
                              million more than 8 levels off in a channel (a history kept across the cut shows the old
                              shot's light).
 
-Exit 0: every stop passes; 1: a stop fails; 2: the tool could not judge (no stop table, a folder missing, or a stop whose
-gate has no frames, too few, frames of two sizes, a bad cut.txt: a missing gate is never a pass). numpy and Pillow only.
+What the pictures are is judged before what they show: a reference that is the live picture to the last bit (its run drew
+the live look), two still frames that are one picture, a picture held after the cut, and rows the window cut off are no
+pictures of what was asked. So is a picture of a run that failed: a run's result.json and run.log stand beside its
+pictures (capture.py puts them there), and what they say is read wherever they are. --need-runs: both must be there.
+
+    <rt-dir>/<stop>/run/            the run of the stop's picture and its still frames
+    <rt-dir>/<stop>/run-cut/        the run of the cut's frames, and run-fresh/ the one of fresh.*
+    <ref-dir>/<stop>/run/           the reference's: its log must say that it drew the reference
+
+Exit 0: every stop passes; 1: a stop fails; 2: the tool could not judge (no stop table, no stop in it or named, a folder
+missing, or a stop whose pictures are not what was asked, whose gate has no frames, too few, frames of two sizes, a bad
+cut.txt: a missing gate is never a pass). numpy and Pillow only.
 """
 import argparse
+import hashlib
 import json
 import math
 import pathlib
@@ -41,6 +52,7 @@ import numpy as np
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import metrics  # noqa: E402
+import visual_loop  # noqa: E402
 
 STOPS = HERE / "stops.tsv"
 EXTENSIONS = (".pfm", ".png", ".ppm")
@@ -61,6 +73,12 @@ GATES = ("flicker", "cut")
 STILL_DIR, CUT_DIR, CUT_FILE, FRESH = "still", "cut", "cut.txt", "fresh"
 # A mean over fewer frames than this is too noisy to judge a flicker of a third of a level by.
 MIN_STILL_FRAMES = 8
+# The runs whose pictures a stop is judged by (the folders beside them), the gate each is for, and which look it drew.
+RUNS = (("rt", "run", "", "live"), ("ref", "run", "", "reference"), ("rt", "run-cut", "cut", "live"), ("rt", "run-fresh", "cut", "live"))
+# The summary line the tracer writes while it draws the reference (core/rt_glue.cpp), and the one it writes at its start.
+REFERENCE_SAID, TRACER_STARTED = "(the reference: 1024 samples, no filter)", "[rt] ray tracing started"
+# A channel of 8-bit 1 in linear light: a row with none above it is black.
+BLACK_ROW = 1.0 / 255.0 / 12.92
 # Frames from the cut on: the last SETTLE_FRAMES settle the value, as many again before it show the settling.
 MIN_FRAMES_AFTER_CUT = 2 * metrics.SETTLE_FRAMES
 
@@ -163,6 +181,81 @@ def read_cut(folder):
     return int(lines[0])
 
 
+def alike(frames):
+    """The first two frames that are one picture, or None. Every traced frame has noise of its own."""
+    seen = {}
+    for i, frame in enumerate(frames):
+        mark = hashlib.sha256(np.ascontiguousarray(frame)).digest()
+        if mark in seen:
+            return seen[mark], i
+        seen[mark] = i
+    return None
+
+
+def what_pictures(row, rt_dir, ref_dir):
+    """Why the stop's two pictures cannot be a ray-traced picture and its reference (judge() says what is missing)."""
+    rt_path, ref_path = find(rt_dir, row["stop"]), find(ref_dir, row["stop"])
+    if rt_path is None or ref_path is None:
+        return []
+    test, ref = metrics.read_linear(rt_path), metrics.read_linear(ref_path)
+    if test.shape != ref.shape:
+        return []
+    faults = []
+    if np.array_equal(test, ref):
+        faults.append("the reference is the ray-traced picture to the last bit: its run drew the live look")
+    cut = int(((test.max((1, 2)) <= BLACK_ROW) & (ref.max((1, 2)) > BLACK_ROW)).sum())
+    if cut:
+        faults.append("%d rows of the ray-traced picture are black and the reference's are not" % cut)
+    return faults
+
+
+def what_run(folder, look):
+    """Why the run kept in `folder` is no passed run that drew `look` ("live" or "reference"), and its program and renderer."""
+    faults = visual_loop.result_faults(folder)
+    log = folder / "run.log"
+    text = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    if not text:
+        return faults + ["the run left no run.log"], None
+    seen = visual_loop.observed(folder)
+    if seen["device_lost"]:
+        faults.append("the graphics device was lost")
+    if not seen["started"] or seen["gave_up"] or not seen["passes"]:
+        faults.append("the tracer did not draw (a fallback picture)")
+    if seen["refused"]:
+        faults.append("%d of the tracer's passes were refused" % seen["refused"])
+    if seen["software"] != "0":
+        faults.append("the run does not say it drew on a hardware adapter")
+    if not seen["ended"]:
+        faults.append("run.log stops before the game's own last line")
+    if (REFERENCE_SAID in text) != (look == "reference"):
+        faults.append("its log does not say that it drew the reference" if look == "reference" else "its log says that it drew the reference")
+    try:
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        made = (result.get("renderer"), tuple(sorted((result.get("binaries") or {}).items())))
+    except (OSError, ValueError, AttributeError):
+        made = None
+    return faults, made
+
+
+def what_runs(row, rt_dir, ref_dir, needed):
+    """Why the runs kept beside a stop's pictures do not stand for them; `needed`: one that is not there is a fault."""
+    gates, faults, made = row.get("gates", "").split(","), [], {}
+    for side, name, gate, look in RUNS:
+        if gate and gate not in gates:
+            continue
+        folder = pathlib.Path(rt_dir if side == "rt" else ref_dir) / row["stop"] / name
+        if not folder.is_dir():
+            if needed:
+                faults.append("no record of its run (%s/%s/%s)" % (side, row["stop"], name))
+            continue
+        why, by = what_run(folder, look)
+        faults += ["%s/%s/%s: %s" % (side, row["stop"], name, w) for w in why]
+        made[side + "/" + name] = by
+    if len(set(made.values())) > 1:
+        faults.append("its pictures are of two programs or renderers (%s)" % ", ".join(sorted(made)))
+    return faults
+
+
 def judge_flicker(folder, denoiser, out):
     files = frame_files(folder)
     if files is None:
@@ -181,6 +274,10 @@ def judge_flicker(folder, denoiser, out):
             frames.append(metrics.read_display8(path))
     if len({fr.shape for fr in frames}) != 1:
         out["bad_input"].append("the still frames in %s are of different sizes" % folder)
+        return
+    same = alike(frames)
+    if same is not None:
+        out["bad_input"].append("the still frames %s and %s in %s are one picture: it was never drawn again" % (files[same[0]].name, files[same[1]].name, folder))
         return
     limit = metrics.FLICKER_LIMITS[denoiser]
     value = metrics.flicker_levels(frames)
@@ -206,9 +303,13 @@ def judge_cut(folder, out):
         out["bad_input"].append("%s: a cut at frame %d of %d (frame 1 or later, and %d frames from the cut on, are needed)" % (
             folder, cut, len(files), MIN_FRAMES_AFTER_CUT))
         return
-    stats, finite, shapes = [], True, set()
-    for path in files:
+    stats, finite, shapes, before = [], True, set(), None
+    for i, path in enumerate(files):
         linear = metrics.read_linear(path)
+        if i >= cut and before is not None and np.array_equal(before, linear):
+            out["bad_input"].append("the cut frame %s in %s is the one before it: the picture was held" % (path.name, folder))
+            return
+        before = linear
         shapes.add(linear.shape)
         finite = finite and metrics.finite(linear)
         stats.append(metrics.frame_stats(np.nan_to_num(linear, nan=0.0, posinf=0.0, neginf=0.0)))
@@ -261,10 +362,12 @@ def judge_stability(row, rt_dir, denoiser="builtin"):
     return out
 
 
-def judge_stop(row, rt_dir, ref_dir, denoiser="builtin"):
-    """judge() and judge_stability() in one result. "bad_input" lists what the stop's gates could not judge."""
+def judge_stop(row, rt_dir, ref_dir, denoiser="builtin", need_runs=False):
+    """judge() and judge_stability() in one result. "bad_input" lists what could not be judged: pictures that are not what
+    was asked, runs that failed, and what the stop's gates miss."""
     out = judge(row, rt_dir, ref_dir)
     st = judge_stability(row, rt_dir, denoiser)
+    st["bad_input"] = what_pictures(row, rt_dir, ref_dir) + what_runs(row, rt_dir, ref_dir, need_runs) + st["bad_input"]
     out["why"] += st["why"] + ["bad input: " + b for b in st["bad_input"]]
     out["bad_input"] = st["bad_input"]
     out["figures"].update(st["figures"])
@@ -284,6 +387,7 @@ def main(argv=None):
     p.add_argument("--stops", default=str(STOPS))
     p.add_argument("--only", default="")
     p.add_argument("--report", default="")
+    p.add_argument("--need-runs", action="store_true", help="every picture's run.log and result.json must stand beside it")
     args = p.parse_args(argv)
     for folder in (args.rt_dir, args.ref_dir):
         if not pathlib.Path(folder).is_dir():
@@ -301,7 +405,10 @@ def main(argv=None):
             print("rt_verify: no stop %s" % ", ".join(sorted(unknown)))
             return 2
         rows = [r for r in rows if r["stop"] in wanted]
-    results = [judge_stop(r, args.rt_dir, args.ref_dir, args.denoiser) for r in rows]
+    if not rows:
+        print("rt_verify: no stop to judge")
+        return 2
+    results = [judge_stop(r, args.rt_dir, args.ref_dir, args.denoiser, args.need_runs) for r in rows]
     for r in results:
         f = r["figures"]
         line = ""
@@ -320,7 +427,7 @@ def main(argv=None):
     unjudged = [r["stop"] for r in results if r["bad_input"]]
     failed = [r["stop"] for r in results if not r["pass"] and not r["bad_input"]]
     print("rt_verify: %d of %d stops pass%s%s" % (sum(r["pass"] for r in results), len(results), "" if not failed else "; failed: " + ", ".join(failed),
-                                                 "" if not unjudged else "; frames missing or unreadable for: " + ", ".join(unjudged)))
+                                                 "" if not unjudged else "; could not judge: " + ", ".join(unjudged)))
     if args.report:
         pathlib.Path(args.report).write_text(json.dumps({"denoiser": args.denoiser, "stops": results}, indent=1), encoding="utf-8")
     return 2 if unjudged else (1 if failed else 0)
