@@ -699,7 +699,14 @@ class Gate:
             held = {"passes": passes, "needed": quarantine.NEEDED, "ran": state}
             detail = "%s%s" % (quarantine.VERDICT % (passes, quarantine.NEEDED), ("; it failed: " + detail) if state == "fail" else (": " + detail))
             if state == "fail":
-                state, records, pending, cases = "pass", [], False, None
+                # Only the failures of the change are set aside, and each stays in the result under its own name. What else the check
+                # met (a harness error, a setup that failed, the machine) is judged as before.
+                for rec in records:
+                    if rec["kind"] == "fail":
+                        rec.update(counts=False, note="report only")
+                state = "pass" if kinds.state_of(records) == "known" else kinds.state_of(records)
+                pending = pending and any(r["counts"] and kinds.needs_second_run(r) for r in records)
+                cases = cases if pending else None
         if pending:
             self.cases[name] = cases
         self.ended[name] = dict(cases.results) if cases is not None else {"-": (state, "" if state == "pass" else detail)}
@@ -722,9 +729,14 @@ class Gate:
             self.record(name, "owed", 0.0, why)
 
     def owe_last(self, why):
-        """The last check failed because the tablet left: owed."""
+        """The last check did not end because the tablet left: owed. A test of it that had ended with a failure before that stays one."""
         row = self.rows()[-1]
-        if row["state"] in ("fail", "env"):
+        ended = [r for r in row["records"] if r["kind"] == "fail" and r["counts"] and r["test"] != "-"] if row["state"] == "fail" else []
+        if ended:
+            row["records"] = ended + default_records("owed", why)
+            row["detail"] = "%s; %s" % (row["detail"], why)
+            row.pop("pending", None)
+        elif row["state"] in ("fail", "env"):
             row["state"], row["passed"] = "owed", True
             row["detail"] = "%s; %s" % (why, row["detail"])
             row["records"] = default_records("owed", row["detail"])
