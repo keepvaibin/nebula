@@ -254,6 +254,10 @@ CVReturn on_vsync(CVDisplayLinkRef, const CVTimeStamp* now, const CVTimeStamp*, 
     return kCVReturnSuccess;
 }
 
+// The display follow_window read last, and its period (main queue).
+CGDirectDisplayID g_followed = 0;
+std::int64_t g_followed_period_ns = 0;
+
 // The display the game's window is on.
 void follow_window(NSWindow* window) {
     NSNumber* const number = window.screen.deviceDescription[@"NSScreenNumber"];
@@ -266,6 +270,16 @@ void follow_window(NSWindow* window) {
             g_screen_shortest_s.store(static_cast<double>(window.screen.minimumRefreshInterval), std::memory_order_relaxed);
             g_screen_longest_s.store(static_cast<double>(window.screen.maximumRefreshInterval), std::memory_order_relaxed);
         }
+    }
+    // Its period, and no vsync of the screen before: the older link would state the one and begin the other, but it is
+    // stopped while the Metal display link runs, which states no period. 0 (macOS 11): the vsyncs' own spacing.
+    const std::int64_t period = std::llround(g_screen_shortest_s.load(std::memory_order_relaxed) * 1e9);
+    if (window.screen != nil && (g_followed != number.unsignedIntValue || period != g_followed_period_ns)) {
+        g_followed = number.unsignedIntValue;
+        g_followed_period_ns = period;
+        g_display_period_ns.store(period, std::memory_order_relaxed);
+        const std::lock_guard<std::mutex> lock(g_mutex);
+        g_grid = {};
     }
     // Another screen: the renderer asks again whether the display is variable (G2.3.5 point 5 (c)).
     galaxy::render::g_display_recheck.store(true, std::memory_order_release);
@@ -306,6 +320,18 @@ void start_clock() {
                                                          queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(NSNotification* note) {
                                                         follow_window(static_cast<NSWindow*>(note.object));
+                                                    }];
+        // The same screen with another refresh rate (the system's Displays settings).
+        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification*) {
+                                                        for (NSWindow* window in NSApp.windows) {
+                                                            if (window.isVisible) {
+                                                                follow_window(window);
+                                                                break;
+                                                            }
+                                                        }
                                                     }];
     });
 }
