@@ -5,7 +5,7 @@
 // address flag; the tracer's start() makes nothing while the setting is off; and with the setting on the build holds
 // every shader of the table and the driver makes every pass, the reference's and the water programs too, none refused
 // (a refusal, or a build without the tracer's SPIR-V, fails the test). This needs a Vulkan device (a machine without
-// one prints SKIPPED and passes). Before the device: the passes' set (rt_vk_backend.h) puts each slot at the binding its
+// one prints SKIPPED and exits 77, which ctest counts as skipped). Before the device: the passes' set (rt_vk_backend.h) puts each slot at the binding its
 // register shifts to, its update template reads each slot where a dispatch writes it, an empty one null, and a pass's
 // binds land each at its own slot.
 #include "galaxy/render/gpu_types.h"
@@ -401,7 +401,7 @@ int main() {
     vk::Context& context = vk::Context::get();
     if (!context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME})) {
         std::cout << "SKIPPED: no Vulkan device here (" << context.failure() << ")\n";
-        return 0;
+        return 77;  // nothing was judged: skipped, never passed
     }
     const RtCaps& caps = context.rt_caps();
     std::cout << "device \"" << context.device_name() << "\": ray-queries=" << caps.ray_queries

@@ -4,7 +4,7 @@
                                                    [--report OUT.json] [--only STOP[,STOP]]
 
 Each stop of stops.tsv needs <stop>.pfm, .png or .ppm in both folders (the same frame, the same size). A stop passes when
-every figure is inside LIMITS: mean luminance and chroma (energy and hue against the reference), SSIM and PSNR (the
+every figure is inside metrics.LIMITS: mean luminance and chroma (energy and hue against the reference), SSIM and PSNR (the
 picture's structure), fireflies the reference has not, the worst tile's luminance (light moved, which the mean hides),
 the total light's ratio, and for a `snell` stop the angle of Snell's window. A missing, mis-sized or non-finite picture
 fails its stop.
@@ -57,16 +57,6 @@ import visual_loop  # noqa: E402
 STOPS = HERE / "stops.tsv"
 EXTENSIONS = (".pfm", ".png", ".ppm")
 # (figure, bound, kind): kind "most" passes at or under the bound, "least" at or over it.
-LIMITS = (
-    ("luminance_pct", 5.0, "most"),
-    ("chroma_pct", 4.0, "most"),
-    ("ssim", 0.85, "least"),
-    ("psnr_db", 28.0, "least"),
-    ("fireflies_ppm", 20.0, "most"),
-    ("tile_pct", 15.0, "most"),
-    ("energy_low", 0.95, "least"),
-    ("energy_high", 1.05, "most"),
-)
 SNELL_FOV = 120.0
 SNELL_TOLERANCE = 1.5
 GATES = ("flicker", "cut")
@@ -116,20 +106,6 @@ def find(folder, stop):
     return None
 
 
-def figures(test, ref):
-    ratio = metrics.energy_ratio(test, ref)
-    return {
-        "luminance_pct": metrics.mean_luminance_error_pct(test, ref),
-        "chroma_pct": metrics.chroma_error_pct(test, ref),
-        "ssim": metrics.ssim(test, ref),
-        "psnr_db": metrics.psnr(test, ref),
-        "fireflies_ppm": metrics.fireflies_per_million(test, ref),
-        "tile_pct": metrics.worst_tile_error_pct(test, ref),
-        "energy_low": ratio,
-        "energy_high": ratio,
-    }
-
-
 def judge(row, rt_dir, ref_dir):
     """One stop's result: {"stop", "pass", "why": [...], "figures": {...}}."""
     stop = row["stop"]
@@ -145,12 +121,8 @@ def judge(row, rt_dir, ref_dir):
     if not metrics.finite(test) or not metrics.finite(ref):
         out["why"].append("a pixel is not a finite number (%s)" % ("ray-traced" if not metrics.finite(test) else "reference"))
         return out
-    f = figures(test, ref)
-    for name, bound, kind in LIMITS:
-        value = f[name]
-        bad = value > bound if kind == "most" else value < bound
-        if bad:
-            out["why"].append("%s %.4g %s %.4g" % (name, value, "over" if kind == "most" else "under", bound))
+    f = metrics.figures(test, ref)
+    out["why"] += metrics.over_limits(f)
     if row["check"] == "snell":
         angle = metrics.snell_window_degrees(test, SNELL_FOV)
         f["snell_degrees"] = angle
@@ -413,9 +385,9 @@ def main(argv=None):
         f = r["figures"]
         line = ""
         if "luminance_pct" in f:
-            line = "lum %.2f%% chroma %.2f%% ssim %.3f psnr %s fireflies %.1f tile %.1f%% energy %.3f" % (
+            line = "lum %.2f%% chroma %.2f%% ssim %.3f psnr %s fireflies %.1f tile %.1f%% energy %.3f detail %.3f" % (
                 f["luminance_pct"], f["chroma_pct"], f["ssim"], f["psnr_db"] if f["psnr_db"] == "inf" else "%.1f" % f["psnr_db"],
-                f["fireflies_ppm"], f["tile_pct"], f["energy_low"])
+                f["fireflies_ppm"], f["tile_pct"], f["energy_low"], f["detail"])
         if "flicker_levels" in f:
             line += " flicker %.3f/%.2f" % (f["flicker_levels"], f["flicker_limit"])
         if "cut_swing_frames" in f:

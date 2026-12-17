@@ -34,10 +34,13 @@ the alignment cannot explain (parallax at edges, what comes into view) is then i
 place each ray-traced frame shows is found, not assumed (`lag`): each frame against the places one step either side;
 frames that do not step one place a frame fail (the camera did not move, or moved another way).
 
+The picture itself is judged too (judge_pictures): the whole of it, in colour, HUD left out, against the reference of the place
+it shows, by rt_verify.py's own figures and limits (metrics.LIMITS): light and hue of every frame, and of the last still and the last
+moving frame also structure, detail, lone bright pixels. Jitter alone rewards a blur, sees no colour and nothing outside the mask.
+
 Pass: jitter(ray traced) <= 1.5 x max(jitter(reference), FLOOR) on the mask, both modes. FLOOR (0.35 levels) is the
 smallest figure judged: the 8-bit picture's own rounding gives about 0.29, and it is rt_verify's flicker bound with Ray
-Reconstruction. A picture whose mean level is off the reference's by more than half (a black frame, the wrong place) fails
-whatever its jitter. A missing picture, too few frames or two sizes is no pass (exit 2).
+Reconstruction. A missing picture, too few frames or two sizes is no pass (exit 2).
 
 Exit 0: every target passes; 1: a target fails; 2: it could not be judged. numpy and Pillow only.
 """
@@ -58,6 +61,9 @@ import tempfile
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import metrics  # noqa: E402
+
 TREE = HERE.parents[1]
 # The harness runner's own run lock (it refuses to start while the file exists): one of this tool's, never a
 # path another agent's runs share. The card itself is held by the caller (orchestrator.py run-with-lock).
@@ -69,7 +75,7 @@ RATIO = 1.5
 # pixel is left out; judged when SURFACE_SHARE of the mask or more is left.
 EDGE_LEVELS, EDGE_MARGIN, SURFACE_SHARE = 6.0, 3, 0.1
 FLOOR = 0.35
-MEAN_LEVEL_LIMIT = 0.5          # a frame's mean level may be off the reference's by at most this share
+MEAN_LEVEL_LIMIT = 0.10         # a frame's mean level over the mask may be off the reference's by at most this share
 TURN = 0.15                     # degrees round the place looked at, each frame
 POSE, HOLD, STILL, LET_GO, MOVE_FROM, MOVE = 200, 290, 330, 340, 350, 360
 PREROLL = MOVE - MOVE_FROM      # the camera has moved this many frames before the first moving frame
@@ -128,7 +134,7 @@ TARGETS = (
     Target("shore", "Beach Bowl: the sea from the shore", "HeavenlyBeachGalaxy",
            Camera((-6700, -350, 1500), (-7100, -900, 0), 50), ((0.02, 0.4, 0.5, 0.85),), {"position": [-6500, -700, 300]}),
     # The shore's runs again, on the sand and the shallow water over it (the shore's mask is the sky and the water's edge
-    # against it; the open sea above that is drawn by the traced look only, and has no reference to be judged by).
+    # against it).
     Target("shallows", "Beach Bowl: the shallows over the sand", "HeavenlyBeachGalaxy",
            Camera((-6700, -350, 1500), (-7100, -900, 0), 50), ((0.38, 0.25, 0.82, 1.0),), {"position": [-6500, -700, 300]},
            hud=((0.70, 0.38, 0.80, 0.58), (0.82, 0.0, 1.0, 0.32), (0.83, 0.74, 1.0, 0.94)), runs="shore"),
@@ -421,6 +427,49 @@ def _mean_check(traced: list, reference: np.ndarray, mask: np.ndarray) -> str:
     return ""
 
 
+@dataclasses.dataclass
+class Picture:
+    """The whole pictures of one mode against their references (judge_pictures)."""
+    target: str
+    mode: str
+    figures: dict
+    why: list
+
+    @property
+    def passed(self) -> bool:
+        return not self.why
+
+    def line(self) -> str:
+        f = self.figures
+        return (f"{'PASS' if self.passed else 'FAIL'} {self.target} {self.mode}: light {f['energy_low']:.3f}, hue {f['chroma_pct']:.2f}%, "
+                f"worst tile {f['tile_pct']:.1f}%, ssim {f['ssim']:.3f}, psnr {f['psnr_db']:.1f}, detail {f['detail']:.3f}, "
+                f"bright pixels {f['fireflies_ppm']:.1f} a million{'; ' + '; '.join(self.why) if self.why else ''}")
+
+
+def judge_pictures(traced: list, references: list, hud=(), target: str = "", moving: bool = False) -> Picture:
+    """`traced` and the reference of the place each shows, as shown: 8 bits a channel or 0 to 1. The HUD (`hud`, boxes in shares
+    of the picture) is drawn over both and judged in neither."""
+    mode = "picture, moving" if moving else "picture, still"
+    if not traced or len(traced) != len(references) or len({f.shape for f in (*traced, *references)}) != 1 or traced[0].ndim != 3:
+        raise CannotJudge(f"{target} {mode}: {len(traced)} pictures and {len(references)} references of sizes {sorted({f.shape for f in (*traced, *references)})}")
+    out = ~mask_of(traced[0].shape, ((0.0, 0.0, 1.0, 1.0),), hud)
+
+    def light(picture):
+        return metrics.srgb_to_linear(picture.astype(np.float64) / (255.0 if picture.dtype == np.uint8 else 1.0))
+    why, found, kept = [], {}, {}
+    for i, (test, ref) in enumerate(zip(traced, references)):
+        if id(ref) not in kept:
+            kept = {id(ref): light(ref)}
+        last, a, b = i == len(traced) - 1, light(test), kept[id(ref)]
+        a[out] = b[out]
+        if not last:                            # light and hue at a quarter of the size: the same sums
+            found = metrics.light_figures(metrics.halved(metrics.halved(a)), metrics.halved(metrics.halved(b)))
+        else:
+            found = metrics.figures(a, b)
+        why += [f"frame {i}: {w}" for w in metrics.over_limits(found, moving)]
+    return Picture(target, mode, found, why if len(why) <= 6 else [*why[:2], f"{len(why) - 4} more", *why[-2:]])
+
+
 def judge_still(traced: list, held: list, mask: np.ndarray, target: str = "") -> Verdict:
     """Eight frames of a still camera and a held world, and eight of the reference held."""
     if len(traced) < FRAMES or len(held) < 3:
@@ -502,7 +551,7 @@ def judge_moving(traced: list, places: dict, expected: list, mask: np.ndarray, t
     detail = "; ".join(x for x in (detail, off, f"{100.0 * trusted.sum() / mask.sum():.0f}% of the mask aligned") if x)
     v = Verdict(target, "moving", t, r, limit, t <= limit and not off and bool(np.all(steps == 1)),
                 float(np.percentile(t_map[trusted], 95)), detail, lag)
-    v.map = np.where(trusted, t_map, 0.0)
+    v.map, v.shown = np.where(trusted, t_map, 0.0), shown
     # The surfaces alone: the pixels near an edge of the reference (where depth moves one side against the other and
     # no flow of blocks holds both) are where the alignment leaves its residue, in the reference as much as the traced
     # frames, and that residue sets the limit above. Away from the edges is where a surface's own shimmer shows: the
@@ -570,12 +619,13 @@ def picture_frames(facts: pathlib.Path, names) -> list | None:
 
 
 def read_run(folder: pathlib.Path, names) -> list:
+    """The pictures as shown, in colour."""
     out = []
     for name in names:
         path = folder / f"{name}.png"
         if not path.is_file():
             raise CannotJudge(f"no picture {path}")
-        out.append(levels(load(path)))
+        out.append(load(path))
     return out
 
 
@@ -618,22 +668,27 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
         traced_dir = out / "shots" / renderer / f"shimmer-{target.run_key}-traced"
         reference_dir = out / "shots" / renderer / f"shimmer-{target.run_key}-reference"
         try:
-            still = read_run(traced_dir, [f"s{i}" for i in range(FRAMES)])
-            held = read_run(reference_dir, [f"h{i}" for i in range(FRAMES)])
+            still_rgb = read_run(traced_dir, [f"s{i}" for i in range(FRAMES)])
+            held_rgb = read_run(reference_dir, [f"h{i}" for i in range(FRAMES)])
+            still, held = [levels(f) for f in still_rgb], [levels(f) for f in held_rgb]
             if faults := run_faults(traced_dir) + [f"the reference: {f}" for f in run_faults(reference_dir)]:
                 raise CannotJudge("; ".join(faults))
             drawn_once_each(still, held[0], f"{target.key} still")
+            results.append(judge_pictures(still_rgb, [held_rgb[0]] * FRAMES, target.hud, target.key))
             mask = mask_of(still[0].shape, target.mask, target.hud)
             # The black bands of a clipped window are no part of the target.
             mask &= held[0] > 0.5
             v = judge_still(still, held, mask, target.key)
             results.append(v)
             save_map(out / f"jitter-{renderer}-{target.key}-still.png", v.map)
-            moving = read_run(traced_dir, [f"m{i}" for i in range(FRAMES)])
+            moving_rgb = read_run(traced_dir, [f"m{i}" for i in range(FRAMES)])
+            moving = [levels(f) for f in moving_rgb]
             drawn_once_each(moving, held[0], f"{target.key} moving")
-            places = {k: read_run(reference_dir, [f"r{k}"])[0] for k in reference_places()}
+            places_rgb = {k: read_run(reference_dir, [f"r{k}"])[0] for k in reference_places()}
+            places = {k: levels(f) for k, f in places_rgb.items()}
             v = judge_moving(moving, places, moving_places(), mask, target.key,
                              game_frames=picture_frames(traced_dir / "facts.jsonl", [f"m{i}" for i in range(FRAMES)]))
+            results.append(judge_pictures(moving_rgb, [places_rgb[p] for p in v.shown], target.hud, target.key, moving=True))
             results.append(v)
             save_map(out / f"jitter-{renderer}-{target.key}-moving.png", v.map)
             if v.surface is not None:
@@ -648,6 +703,9 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
     (out / f"shimmer-{renderer}.json").write_text(json.dumps(report, indent=1), encoding="utf-8", newline="\n")
     lines = [f"# Shimmer, {renderer}", "", "| target | mode | jitter (levels) | p95 | reference | limit | verdict | detail |", "|---|---|---:|---:|---:|---:|---|---|"]
     for r in results:
+        if isinstance(r, Picture):
+            lines.insert(1, f"\n{r.line()}")
+            continue
         lines.append(f"| {r.target} | {r.mode} | {r.traced:.3f} | {r.p95:.3f} | {r.reference:.3f} | {r.limit:.3f} | {'PASS' if r.passed else 'FAIL'} | {r.detail} |")
     lines += [f"- not judged: {c}" for c in cannot]
     (out / f"shimmer-{renderer}.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -784,6 +842,33 @@ def self_test() -> int:
         print(f"shimmer_judge self-test: a skipped game frame passes: {skipped.line()}")
         return 1
     refused.append(f"moving, a game frame skipped between pictures: {skipped.line()}")
+    # The whole picture, in colour: a traced picture with its own noise passes, and each fault that jitter in a mask is blind to fails.
+    from PIL import Image, ImageFilter
+    tint = np.array([1.0, 0.75, 0.5], np.float32)
+    truth = np.clip(places[2][..., None] * tint / 255.0, 0.0, 1.0).astype(np.float32)
+
+    def coloured(change=lambda a: a) -> list:
+        return [np.clip(change(truth + rng.normal(0, 0.003, truth.shape).astype(np.float32)), 0.0, 1.0) for _ in range(FRAMES)]
+
+    def blurred(a):
+        return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2)), np.float32) / 255.0
+
+    def outside(a):
+        return np.where(mask[..., None], a, 0.0)
+
+    sound = judge_pictures(coloured(), [truth] * FRAMES)
+    checks += 1
+    if not sound.passed:
+        print(f"shimmer_judge self-test: a sound picture fails: {sound.line()}")
+        return 1
+    for name, change in (("a blur of 2 pixels", blurred), ("red and blue swapped", lambda a: a[..., ::-1]), ("black outside the mask", outside),
+                         ("no display encode", lambda a: metrics.srgb_to_linear(np.clip(a, 0, 1))), ("55 hundredths of the light", lambda a: a * 0.75)):
+        checks += 1
+        verdict = judge_pictures(coloured(change), [truth] * FRAMES)
+        if verdict.passed:
+            print(f"shimmer_judge self-test: the picture with {name} passes: {verdict.line()}")
+            return 1
+        refused.append(f"the picture with {name}: {verdict.line()}")
     # What cannot be judged is never a pass.
     for name, run in (("too few frames", lambda: judge_still(still_ref[:3], still_ref, mask)),
                       ("no reference for a place", lambda: judge_moving(moving_of(0.1), {k: v for k, v in places.items() if k != 5}, expected, mask)),

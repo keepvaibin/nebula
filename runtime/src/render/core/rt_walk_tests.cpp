@@ -1149,6 +1149,14 @@ bool the_water_rings_are_traced_under_their_draw() {
     ok &= expect(last.water_placed == last.water_rings, "each in the scene under its body's water item once built");
     ok &= expect(last.water_hidden == 2u, "the bowl's and the channel's code-drawn seas are met by no ray: their rings stand in for them");
     {
+        // The card's second queue: one submission a frame and one wait for it, before the scene structure (the stand-in
+        // counts a scene built ahead of the wait as a fault).
+        const std::uint32_t submits = rt::fake::log().async_submits, waits = rt::fake::log().async_waits;
+        last = water_frame(true);
+        ok &= expect(rt::fake::log().async_submits == submits + 1u && rt::fake::log().async_waits == waits + 1u && rt::fake::log().faults == 0u,
+                     "the water's async work is submitted once a frame and waited for once, before the scene is built");
+    }
+    {
         const RtFrameReport traced = last, reference = water_frame(true, true);
         ok &= expect(reference.water_placed == traced.water_placed && reference.water_rings == traced.water_rings &&
                          reference.water_hidden == traced.water_hidden,

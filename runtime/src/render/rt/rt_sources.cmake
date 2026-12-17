@@ -206,6 +206,7 @@ target_include_directories(galaxy_rt_denoiser_tests SYSTEM PRIVATE "${CMAKE_CURR
 # The Vulkan device's tracer features and the back end's start on a real device (a machine with no Vulkan prints SKIPPED).
 if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
+    set_tests_properties(galaxy_rt_vk_context_tests PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 galaxy_test(galaxy_rt_particles_tests SOURCES "${galaxy_rt_render_dir}/core/rt_particles_tests.cpp")
 target_include_directories(galaxy_rt_particles_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")

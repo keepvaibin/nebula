@@ -231,6 +231,8 @@ void Backend::build_scene(gpu::Address instances, std::uint32_t count, const Str
         scratch.offset + scratch.size > state_->pages[scratch.page] || !state_->building.empty()) {
         ++g_log.faults;  // no room, or over structures no barrier finished
     }
+    // The scene holds structures refitted from what the async queue wrote: it is built behind the wait for it.
+    g_log.faults += state_->async_open || g_log.async_wait < state_->async_value ? 1u : 0u;
     state_->building.insert(to.name);
 }
 
@@ -388,6 +390,7 @@ void Backend::wait_async(void*, std::uint64_t value) {
         return;
     }
     g_log.async_wait = value;
+    ++g_log.async_waits;
     g_log.faults += value == 0u || value > state_->async_value ? 1u : 0u;  // a wait for nothing submitted
 }
 

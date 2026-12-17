@@ -959,30 +959,6 @@ class History:
                 f"{self.blocks} blocks (visual_loop's own check, not shimmer_judge's)")
 
 
-# shimmer_judge lets half of the light pass (its own limit, kept). Clean shore pictures hold .974 and .979 of the reference's mean
-# level over the mask, so a tenth either way is no noise.
-LIGHT_LIMIT = 0.10
-
-
-@dataclasses.dataclass
-class Light:
-    target: str
-    share: float        # the still frame farthest from 1: its mean level over the mask against the reference's
-    passed: bool
-    mode: str = "light"
-    limit: float = LIGHT_LIMIT
-
-    def line(self) -> str:
-        return (f"{'PASS' if self.passed else 'FAIL'} {self.target} light: {self.share:.3f} of the reference's level over the mask, "
-                f"limit {1 - self.limit:.2f} to {1 + self.limit:.2f} (visual_loop's own check, not shimmer_judge's)")
-
-
-def light_of(frames: list, held: np.ndarray, mask: np.ndarray, key: str = "") -> Light:
-    want = max(float(held[mask].mean()), 1e-6)
-    share = max((float(f[mask].mean()) / want for f in frames), key=lambda x: abs(x - 1))
-    return Light(key, share, abs(share - 1) <= LIGHT_LIMIT)
-
-
 def quarter(a: np.ndarray) -> np.ndarray:
     h, w = a.shape[0] // 4, a.shape[1] // 4
     return a[:h * 4, :w * 4].reshape(h, 4, w, 4).mean((1, 3))
@@ -1045,17 +1021,21 @@ def history_of(frames: list, places: list, key: str = "") -> History:
 
 def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, modes, flows: pathlib.Path) -> list:
     """shimmer_judge's verdicts of the modes asked, from the candidate's pictures and the kept poses (pose -> folder, record)."""
-    names = {}
+    names, colours = {}, {}
     with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
         def shot(name):
             path = shots / f"{name}.png"
             if not path.is_file():
                 raise Fault(f"no picture {path}")
-            return levels8(rgb8(path))
+            picture = rgb8(path)
+            colours[name] = picture
+            return levels8(picture)
 
         def kept(pose, name):
             folder, record = references[pose]
-            return levels8(np.load(folder / f"{name}.npy")), record["pictures"][name]
+            picture = np.load(folder / f"{name}.npy")
+            colours[(pose, name)] = picture
+            return levels8(picture), record["pictures"][name]
 
         want = [f"{k}{i}" for k, mode in (("s", "still"), ("m", "moving")) if mode in modes for i in range(sj.FRAMES)]
         frames = dict(zip(want, pool.map(shot, want)))
@@ -1082,7 +1062,7 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
         if "still" in modes:
             with Quick(flows, names, mask_box(mask)):
                 out.append(sj.judge_still([frames[f"s{i}"] for i in range(sj.FRAMES)], held, mask, target.key))
-            out.append(light_of([frames[f"s{i}"] for i in range(sj.FRAMES)], held[0], mask, target.key))
+            out.append(sj.judge_pictures([colours[f"s{i}"] for i in range(sj.FRAMES)], [colours[(HELD, pose_names(HELD)[0])]] * sj.FRAMES, target.hud, target.key))
         if "moving" in modes:
             places = {p: got[(p, f"r{p}")][0] for p in references if p != HELD}
             game = sj.picture_frames(facts, [f"m{i}" for i in range(sj.FRAMES)])
@@ -1092,6 +1072,7 @@ def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, 
                 v = sj.judge_moving([frames[f"m{i}"] for i in range(sj.FRAMES)], places, sj.moving_places(), mask, target.key, game_frames=game)
             v.flows = (cache.read, cache.made)
             out.append(v)
+            out.append(sj.judge_pictures([colours[f"m{i}"] for i in range(sj.FRAMES)], [colours[(p, f"r{p}")] for p in v.shown], target.hud, target.key, moving=True))
             if v.surface is not None:
                 out.append(v.surface)
             at = sj.moving_places()
@@ -1469,13 +1450,13 @@ def self_test() -> int:
     expect(sj.dense.__module__ == sj._half.__module__ == "shimmer_judge", "the judge is not put back as it was")
     shot = rng.integers(0, 256, (200, 333, 3)).astype(np.uint8)
     expect(np.array_equal(levels8(shot), sj.levels(shot.astype(np.float32) / 255.0)), "levels8 are not shimmer_judge's levels")
-    # The light: shimmer_judge's own limit is half of it, the loop's a tenth, darker or brighter, in any one of the frames.
+    # The light: a tenth off over the mask fails, darker or brighter, in any one of the frames.
     lit, whole = np.full((40, 40), 120.0), np.ones((40, 40), bool)
     for share, passes in ((1.0, True), (0.95, True), (0.85, False), (1.15, False), (0.55, False)):
-        got = light_of([lit] * 7 + [lit * share], lit, whole)
-        expect(got.passed == passes and abs(got.share - share) < 1e-3, f"{share} of the light: {got.line()}")
+        said = sj._mean_check([lit] * 7 + [lit * share], lit, whole)
+        expect(bool(said) != passes, f"{share} of the light: {said}")
         if not passes:
-            refused.append(f"light: {got.line()}")
+            refused.append(f"light: {said}")
     # The history check: a place's own picture reads 0, half of the one before one half; too little to look at is no pass.
     wide = np.asarray(Image.fromarray(rng.normal(100, 40, (50, 75)).astype(np.float32)).resize((600, 400), Image.BICUBIC))
     moved = [wide[:, i:i + 560] for i in range(4)]
@@ -1708,4 +1689,8 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Its games are started here, not by luma_test.py's own command: silent, unseen and watched while the background mode is on.
+    sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "fleet"))
+    import background
+    started_again = background.again() if sys.argv[1:2] in (["candidate"], ["reference"]) else None
+    sys.exit(main() if started_again is None else started_again)

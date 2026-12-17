@@ -428,7 +428,7 @@ int main(int argc, char** argv) {
     TestHost host;
     if (!host.start()) {
         std::printf("NOT RUN: this Windows' software device has no shader model 6.6\n");
-        return 0;
+        return 77;  // nothing was judged: skipped, never passed
     }
     std::printf("Direct3D 12 on the software device, the API's own checks %s\n", host.checks() ? "on" : "not installed");
     const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };
