@@ -586,6 +586,22 @@ public static class NebulaPayload
         }
         return -1;
     }
+    // A PE file linked with control flow guard (IMAGE_DLLCHARACTERISTICS_GUARD_CF).
+    public static bool GuardsCalls(string path)
+    {
+        using (var reader = new BinaryReader(File.OpenRead(path)))
+        {
+            if (reader.BaseStream.Length < 0x40 || reader.ReadUInt16() != 0x5A4D) return false;
+            reader.BaseStream.Position = 0x3C;
+            long pe = reader.ReadUInt32();
+            if (pe + 0x18 + 0x48 > reader.BaseStream.Length) return false;
+            reader.BaseStream.Position = pe;
+            if (reader.ReadUInt32() != 0x00004550) return false;
+            reader.BaseStream.Position = pe + 0x18 + 0x46;
+            return (reader.ReadUInt16() & 0x4000) != 0;
+        }
+    }
+
     // A PE file with a CLR header (data directory 14): a .NET assembly.
     public static bool IsDotNet(string path)
     {
@@ -639,6 +655,10 @@ foreach ($item in $shipped) {
         if ([string]::IsNullOrWhiteSpace($info.ProductName) -or [string]::IsNullOrWhiteSpace($info.FileVersion) -or
             [string]::IsNullOrWhiteSpace($info.FileDescription)) {
             $failures.Add("$($item.Label): no version information (product, file version and description)")
+        }
+        # The programs that read mods, saves and the net check their indirect calls (D-43; CMakeLists.txt nebula_host_guard_link).
+        if ([IO.Path]::GetFileName($item.Full) -match '^Nebula(Vk|D11)?(-x86-64-v2)?\.exe$' -and -not [NebulaPayload]::GuardsCalls($item.Full)) {
+            $failures.Add("$($item.Label) is linked without control flow guard")
         }
         # 3b. Native programs only: the .NET builds of 1.0.0 and 1.0.1 were flagged, 1.0.2's native ones were not.
         if ([NebulaPayload]::IsDotNet($item.Full)) { $failures.Add("$($item.Label) is a .NET assembly: Nebula ships native programs only") }

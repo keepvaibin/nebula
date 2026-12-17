@@ -124,10 +124,21 @@ if(MSVC)
     endif()
 endif()
 
-# The host libraries' Release code: no buffer security checks, no RTTI.
+# The host libraries' Release code: no RTTI; a function with a buffer checks its stack before it returns, and an indirect call goes to
+# a function only (D-43). These libraries read strangers' files: mods, their archives and pictures, saves, the net's answers. The
+# renderers' own code (galaxy_render and its back ends) is built without both.
 function(galaxy_host_options target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /GS- /GR- /Oi $<$<CXX_COMPILER_ID:MSVC>:/favor:INTEL64>)
+        target_compile_options(${target} PRIVATE /GS /guard:cf /GR- /Oi $<$<CXX_COMPILER_ID:MSVC>:/favor:INTEL64>)
+    endif()
+endfunction()
+
+# A host program's link: the table its libraries' indirect calls are checked by (galaxy_host_options). Not /CETCOMPAT: the guard that takes
+# the game out of a mod's fault goes on at another place of the stack (native/host/luma_guard.cpp), which a shadow stack ends the
+# program for.
+function(nebula_host_guard_link target)
+    if(MSVC)
+        target_link_options(${target} PRIVATE /guard:cf)
     endif()
 endfunction()
 
@@ -158,6 +169,7 @@ endfunction()
 function(nebula_host_cpu_entry target)
     if(MSVC)
         target_link_options(${target} PRIVATE /SUBSYSTEM:WINDOWS)
+        nebula_host_guard_link(${target})
     endif()
     if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
         if(MSVC)
@@ -806,6 +818,9 @@ endif()
 # The x64 host's start of a program in its place, every call it makes checked (native/host/host_entry_win32.cpp
 # nebula_run_sibling, P-273).
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+    galaxy_test(galaxy_buffer_guard_tests SOURCES native/host/buffer_guard_tests.cpp)
+    galaxy_host_options(galaxy_buffer_guard_tests)
+    nebula_host_guard_link(galaxy_buffer_guard_tests)
     galaxy_test(galaxy_run_sibling_tests SOURCES native/host/run_sibling_tests.cpp native/host/host_entry_win32.cpp)
 endif()
 # The SDK download's inflate of one read: an exactly filled buffer is no failure (galaxy/inflate_chunk.h, P-287).

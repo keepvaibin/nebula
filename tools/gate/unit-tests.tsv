@@ -166,6 +166,7 @@ unit/windows	galaxy_rt_transient_heap_tests
 unit/windows	galaxy_rt_vk_context_tests
 unit/windows	galaxy_rt_walk_tests
 unit/windows	galaxy_rumble_route_tests
+unit/windows	galaxy_buffer_guard_tests
 unit/windows	galaxy_run_sibling_tests
 unit/windows	galaxy_runtime_settings_tests
 unit/windows	galaxy_safe_area_tests
