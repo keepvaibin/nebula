@@ -644,6 +644,8 @@ class Reader:
             if not self.keep(c, file):
                 continue
             if self.kernel(file):
+                if k in RECORDS and not self.api.isDefinition(c):
+                    continue  # a name the kernel declares and the game defines: the definition's row, wherever it is read
                 if k in RECORDS + (K_ENUM, K_TYPEDEF, K_ALIAS, K_VAR) and self.once(c):
                     word = "record" if k in RECORDS else "enum" if k == K_ENUM else "alias" if k != K_VAR else "global"
                     self.left.append((word, self.name(c) or "(anonymous)", self.label(file), line, R_KERNEL))
