@@ -8,6 +8,9 @@
   "mods": [
     "../../models/mods/jm-lod"
   ],
+  "diagnostics": [
+    "distance-models"
+  ],
   "stage": {
     "name": "FactoryGalaxy",
     "scenario": 2

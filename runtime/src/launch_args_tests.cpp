@@ -109,6 +109,8 @@ int main() {
                  "the held reference has its name, a word of its own beside rt-paths");
     ok &= expect(parses_rt("rt-pass-times", kRtDiagnosePassTimes) && (kRtDiagnosePassTimes & (kRtDiagnoseView | kRtDiagnoseItems)) == 0u,
                  "the tracer's pass times have their name, apart from the views' bits and the census");
+    ok &= expect(parses("distance-models", kDiagnoseDistanceModels) && (LaunchArgs{}.diagnostics & kDiagnoseDistanceModels) == 0u,
+                 "distance-models is a run of its own, off by default");
     ok &= expect(parses("detail-steps", kDiagnoseDetailSteps) && (LaunchArgs{}.diagnostics & kDiagnoseDetailSteps) == 0u,
                  "the detail levels' walk has its name and is off by default");
     ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",
@@ -121,10 +123,10 @@ int main() {
     ok &= expect(parses("vk10-min", kDiagnoseVulkan10Min) && (LaunchArgs{}.diagnostics & kDiagnoseVulkan10Min) == 0u,
                  "the Vulkan 1.0 path's test has its name and is off by default");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseTextureRefuse << 1u) - 1u.
+    // line is every == (kDiagnoseDistanceModels << 1u) - 1u.
     ok &= expect(parses("texture-refuse", kDiagnoseTextureRefuse) && (LaunchArgs{}.diagnostics & kDiagnoseTextureRefuse) == 0u,
                  "the out-of-memory degrade's planted refusal has its name and is off by default");
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseTextureRefuse << 1u) - 1u, "every diagnostic has a name");
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseDistanceModels << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.

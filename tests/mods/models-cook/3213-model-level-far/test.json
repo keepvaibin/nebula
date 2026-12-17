@@ -1,12 +1,15 @@
 {
   "harness": 1,
   "name": "3213-model-level-far",
-  "about": "jm-lod attaches its two-level model jm-lod:lv (red base, blue lvLow) to Toy Time's AsteroidBlockPlanet, which is in view group 26 and has its own Low model. Away from the group's cubes the base is drawn; with the player held in the group's far view cube the game draws the planet's Low and the attached model's Low (blue) with it; held in the group's near cube, the base (red) again. No distance rule: the level's view cube picks",
+  "about": "jm-lod attaches its two-level model jm-lod:lv (red base, blue lvLow) to Toy Time's AsteroidBlockPlanet, which is in view group 26 and has its own Low model. Away from the group's cubes the base is drawn; with the player held in the group's far view cube the game draws the planet's Low and the attached model's Low (blue) with it; held in the group's near cube, the base (red) again. The run shows distance models as the console does (--diagnostics distance-models: on a computer the far scenery governor keeps the full models). No distance rule: the level's view cube picks",
   "proves": [
     "model.levels"
   ],
   "mods": [
     "../../models/mods/jm-lod"
+  ],
+  "diagnostics": [
+    "distance-models"
   ],
   "stage": {
     "name": "FactoryGalaxy",

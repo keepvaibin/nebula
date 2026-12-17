@@ -4533,7 +4533,11 @@ uint32_t svc_option(void*, uint32_t what) {
         return 0u;
 #endif
     case NEBULA_OPTION_DISTANCE_MODELS:
-        // An actor's distance model only at the far scenery governor's last level on Auto (detail_governor.h).
+        // An actor's distance model only at the far scenery governor's last level on Auto (detail_governor.h), or in a
+        // run of --diagnostics distance-models (the console's levels: the proof of a model's levels).
+        if ((::galaxy::launch_args().diagnostics & ::galaxy::kDiagnoseDistanceModels) != 0u) {
+            return 1u;
+        }
 #if defined(NEBULA_HOST_RENDERER)
         return galaxy::render::detail_allows_distance_models(galaxy::render::get_render_config().far_scenery_governor,
                                                              galaxy::render::g_detail_eased.load(std::memory_order_relaxed))
@@ -8362,8 +8366,17 @@ int main(int argc, char** argv) {
                                                                 : ": it is off for this start");
                         log_line("mods:", line.c_str());
                         found->enabled = false;
-                        if (crashed.twice && !galaxy::mods::save_mod_settings(mods)) {
-                            log_line("mods:", "the mods' settings could not be saved");
+                        if (crashed.twice) {
+                            if (!galaxy::mods::save_mod_settings(mods)) {
+                                log_line("mods:", "the mods' settings could not be saved");
+                            }
+#if defined(NEBULA_HOST_RENDERER)
+                            // mods.ini has it off now: the MODS page's copy of the start's scan is mods.ini's, so it
+                            // takes this one (the copy above was taken before; the page showed the mod on, mod test 6704).
+                            else {
+                                galaxy::render::host_window::mods_scanned_at_start(mods);
+                            }
+#endif
                         }
                     }
                 }

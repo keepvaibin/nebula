@@ -152,6 +152,10 @@ enum Diagnostic : std::uint64_t {
     // 128x128 texels or more that can leave a level out is refused as the device refuses one for want of video memory, so
     // the store makes it smaller and the run goes on with no texture blank
     kDiagnoseTextureRefuse = std::uint64_t{1} << 58u,
+    // distance-models (not a setting; the proof of a model's levels, mod tests 3213 and 3214): an actor's distance model
+    // stands in where its view group says far, as on the console, whatever the far scenery governor allows
+    // (NEBULA_OPTION_DISTANCE_MODELS, nebula_view_policy.h)
+    kDiagnoseDistanceModels = std::uint64_t{1} << 59u,
 };
 // The ray tracer's developer runs (none a setting), --diagnostics names like the others but in their own word
 // (LaunchArgs::rt_diagnostics): the Diagnostic word has no eight bits left for them.
@@ -288,6 +292,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"record-all", kDiagnoseRecordAll},
     {"cold-store", kDiagnoseColdStore},
     {"texture-refuse", kDiagnoseTextureRefuse},
+    {"distance-models", kDiagnoseDistanceModels},
     {"walk-every-picture", kDiagnoseWalkEveryPicture},
     {"replay-check", kDiagnoseReplayCheck},
     {"detail-steps", kDiagnoseDetailSteps},
