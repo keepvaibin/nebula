@@ -175,6 +175,19 @@ class Retry(Case):
                 self.assertIn(name, play, name)
                 self.assertNotIn(name, self.kept(args), name)
 
+    def test_a_newer_play_that_did_not_pass_ends_the_older_pass(self):
+        first, _ = self.first_run()
+        run = self.t / "runs" / "first" / "result.json"
+        later = json.loads(run.read_text(encoding="utf-8"))
+        later.update(run="later", started=(datetime.datetime.fromisoformat(first["started"]) + datetime.timedelta(milliseconds=1)).isoformat(),
+                     checks=[{"check": "unit/windows", "state": "fail", "passed": False, "detail": "1 failed", "records": []},
+                             {"check": "unit/game", "state": "owed", "passed": True, "detail": "the tablet was away", "records": []}])
+        (self.t / "runs" / "later").mkdir()
+        (self.t / "runs" / "later" / "result.json").write_text(json.dumps(later), encoding="utf-8")
+        args, _, play, _ = self.choose()
+        self.assertIn("unit/windows", play)
+        self.assertIn("unit/game", self.kept(args), "what was owed was not played")
+
     def test_what_is_read_goes_with_it(self):
         needs = {"tour/d3d12": {"build/windows", "data/RMGE01"}, "tour/vulkan": {"build/windows"}, "engine/d3d12": {"build/windows"},
                  "pictures/tour/d3d12": {"tour/d3d12"}, "pictures/tour/vulkan": {"tour/vulkan"},

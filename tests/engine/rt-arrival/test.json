@@ -32,7 +32,7 @@
   ],
   "expect": [
     {
-      "log": "\\[rt\\] ray tracing started|\\[rt\\] .*: not started \\("
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
       "no_log": "the visibility forms on: every pipeline is queued again"

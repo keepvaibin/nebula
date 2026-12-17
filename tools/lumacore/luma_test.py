@@ -3197,6 +3197,8 @@ LOSS_CHECK = "nothing the game asked for was lost"
 # The renderer's line after a lost device (render_core.cpp): the game makes a new one and plays on, so only this says it.
 RESET_CHECK = "the graphics card was reset only where the test asked"
 RESET_LINE = "[render] the graphics card was reset"
+# A lost card in the renderers' and the drivers' own words: the line above is the recovery's, and it may never come.
+CARD_LOST = re.compile(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|DXGI_ERROR_DEVICE_(?:REMOVED|HUNG|RESET)|device was removed", re.I)
 NO_LOSS_REPORT = "no [loss] report at the exit"
 
 
@@ -3379,14 +3381,16 @@ def evaluate(test, renderer, run_folder, ran):
             report[-1] if report else NO_LOSS_REPORT)
         resets = [line for line in log_lines if RESET_LINE in line]
         asked = sum(1 for s in test["steps"] if s["action"] == "lose_device")
-        add(RESET_CHECK, len(resets) <= asked, resets[:3])
+        lost = [] if asked else [line for line in log_lines if CARD_LOST.search(line) and line not in resets]
+        add(RESET_CHECK, len(resets) <= asked and not lost, (resets + lost)[:3])
     if test["ends"] == "end" and end:
         # Every picture a step asked was written (the host writes them from the GPU at its exit, waiting 5 s): a test
         # whose picture never came is not a pass, whether or not a check of its own reads that picture.
-        # A near picture is in near/ (near_apart), the rest in pictures/.
-        unwritten = sorted(s["picture"] for s in test["steps"]
-                           if "picture" in s and not (run_folder / "pictures" / (s["picture"] + ".png")).exists()
-                           and not (run_folder / NEAR_FOLDER / (s["picture"] + ".png")).exists())
+        # A near picture is in near/ (near_apart), the rest in pictures/. One that was cut short is there too (finish_pictures makes a PNG of
+        # what it holds), and settle_outputs has said so.
+        cut = ran.get("missing_outputs") or ()
+        unwritten = sorted(s["picture"] for s in test["steps"] if "picture" in s and (
+            s["picture"] in cut or not any((run_folder / place / (s["picture"] + ".png")).exists() for place in ("pictures", NEAR_FOLDER))))
         add(WRITTEN_CHECK, not unwritten, unwritten)
     for bad in by_key.get("harness.bad_fact", []):
         add("every fact is well formed (JSON, a key a mod may log)", False, bad["value"])
