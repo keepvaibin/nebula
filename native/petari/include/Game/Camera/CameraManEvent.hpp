@@ -53,6 +53,7 @@ public:
     void resetCameraIfRequested();
     void setSafePose();
     CameraParamChunkEvent* findChunk(s32, const char*) const;
+    bool hasEvent(s32 zoneID, const char* pName) const { return findChunk(zoneID, pName) != nullptr; }
     void request(CameraParamChunkEvent*, u32 priority, const CameraTargetArg&, s32);
     bool removeRequest(CameraParamChunk*);
     bool hasNoRequest() const;

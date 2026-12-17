@@ -84,6 +84,10 @@ bool PenguinRacerLeader::eventFunc(u32 state) {
     }
 
     if (state == 1) {
+        // A talk's take-out-star event with no star (a mod's placement): nothing to take out, the talk goes on (P-251).
+        if (mTakeOutStar == nullptr) {
+            return true;
+        }
         if (mTakeOutStar->takeOut()) {
             MR::endMultiActorCamera(this, mCameraInfo, "会話", false);
             return true;

@@ -66,6 +66,8 @@ void BossKameckStateBattle::setMoveRail(BossKameckMoveRail* pMoveRail) {
 
 void BossKameckStateBattle::setBattlePattern(BossKameckBattlePattern* pBattlePattern) {
     mBattlePattern = pBattlePattern;
+    // From its beginning: the patterns outlast a try.
+    mBattlePattern->mIndex = 0;
 }
 
 void BossKameckStateBattle::attackSensor(HitSensor* pSender, HitSensor* pReceiver) {

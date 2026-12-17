@@ -53,7 +53,11 @@ void DrawBufferHolder::deactive(LiveActor* pActor, s32 drawBufferType, s32 execu
 
     if (isBufferGroupEmpty(drawBufferType)) {
         ExecutorList& rExecuteList = getExecuteList(drawBufferType);
-        *std::find(rExecuteList.begin(), rExecuteList.end(), &mBufferGroups[drawBufferType]) = rExecuteList[rExecuteList.mCount - 1];
+        const auto pEntry = std::find(rExecuteList.begin(), rExecuteList.end(), &mBufferGroups[drawBufferType]);
+        if (pEntry == rExecuteList.end()) {
+            return;  // not listed: it was empty already
+        }
+        *pEntry = rExecuteList[rExecuteList.mCount - 1];
         rExecuteList.mCount--;
     }
 }

@@ -80,6 +80,7 @@ void KoopaFireStairs::setInfo(const KoopaBattleMapStair* pStair, const Vec3f* pA
         Vec3f normal;
         normal.cross(toStair, toTarget);
 
+        mFlyUpDir.set(0.0f, 1.0f, 0.0f);  // not the last use's
         if (normal.dot(pStair->mGravity) > 0.0f) {
             MR::rotateVecDegree(&mFlyUpDir, *pAxis, MR::getRandom(0.0f, sFlyUpDirDegreeMax));
         } else {

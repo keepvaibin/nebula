@@ -359,11 +359,12 @@ bool Kuribo::requestFlatDown(HitSensor* /*pSender*/, HitSensor* pReceiver) {
 }
 
 bool Kuribo::requestHipDropDown(HitSensor* /*pSender*/, HitSensor* pReceiver) {
-    if (!requestDead()) {
+    // First: requestDead takes its sensors away.
+    if (MR::isSensorEnemyAttack(pReceiver)) {
         return false;
     }
 
-    if (MR::isSensorEnemyAttack(pReceiver)) {
+    if (!requestDead()) {
         return false;
     }
 

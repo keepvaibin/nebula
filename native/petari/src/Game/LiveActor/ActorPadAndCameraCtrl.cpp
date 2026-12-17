@@ -144,7 +144,10 @@ namespace {
 
 void ActorPadAndCameraCtrl::updatePadAndCamera(const ActorPadAndCameraCtrlInfo* pInfo) {
     f32 distance = MR::getPlayerPos()->distance(*mPosition);
-    ::isDistanceExistAndFar(distance, pInfo->mDistanceInvalid);
+    if (::isDistanceExistAndFar(distance, pInfo->mDistanceInvalid)) {
+        return;
+    }
+
     if (::isDistanceExistAndFar(distance, pInfo->mDistanceFar)) {
         if (pInfo->mPadRumbleNameFar) {
             MR::tryRumblePad(this, pInfo->mPadRumbleNameFar, 0);

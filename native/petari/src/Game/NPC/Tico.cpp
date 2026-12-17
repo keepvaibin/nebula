@@ -287,7 +287,7 @@ void Tico::exeReaction() {
 
     if (mIsReactionStart) {
         MR::limitedStarPieceHitSound();
-        MR::startSound(this, "SE_BM_BUTLER_ABSORB");
+        MR::startSound(this, "SE_SM_BUTLER_ABSORB");
     }
 
     if (MR::tryStartReactionAndPopNerve(this)) {

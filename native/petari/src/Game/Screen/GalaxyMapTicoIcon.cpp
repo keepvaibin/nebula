@@ -28,8 +28,10 @@ void GalaxyMapTicoIcon::appear() {
 }
 
 void GalaxyMapTicoIcon::syncStatus() {
-    f32 starPieceRate = static_cast< f32 >(MR::getStarPieceNumGivingToTicoGalaxy(mExclamationGalaxyIndex)) /
-                        MR::getStarPieceNumMaxGivingToTicoGalaxy(mExclamationGalaxyIndex);
+    const s32 needed = MR::getStarPieceNumMaxGivingToTicoGalaxy(mExclamationGalaxyIndex);
+    // A galaxy that needs none (a mod's) has them all.
+    f32 starPieceRate =
+        needed > 0 ? static_cast< f32 >(MR::getStarPieceNumGivingToTicoGalaxy(mExclamationGalaxyIndex)) / needed : 1.0f;
 
     if (!MR::isAppearGalaxy(mGalaxyName) || 1.0f <= starPieceRate) {
         MR::hideLayout(this);

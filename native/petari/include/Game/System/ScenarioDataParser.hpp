@@ -15,6 +15,8 @@ public:
 
     // The galaxy of that name (any case), through the name index: null when there is none.
     const ScenarioData* getScenarioData(const char*) const;
+    // The last name asked for that has no scenario file.
+    static const char* getMissingName();
     const ScenarioData* getScenarioData(s32) const;
     s32 getScenarioDataNum() const {
         return mScenarioDataNum;

@@ -10,6 +10,7 @@
 #include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/AssetFolder.hpp"
+#include <nebula_format.h>
 #include <algorithm>
 #include <cstring>
 #include "Game/System/GameAssets.hpp"
@@ -24,6 +25,8 @@ namespace {
 
     // A galaxy's scenario archive is named for it and ends in this.
     const char cScenarioSuffix[] = "Scenario";
+
+    char sMissingName[64];  // ScenarioDataParser::getMissingName
 
     // The length of the galaxy name of a scenario archive's entry, or 0 for any other entry.
     u32 getGalaxyNameLength(const GameAssets::FolderEntry& rEntry) {
@@ -202,7 +205,15 @@ const ScenarioData* ScenarioDataParser::getScenarioData(const char* pGalaxyName)
     }
 
     const u32 index = mNames.find(pGalaxyName);
-    return index == MR::NameIndexOf< MR::NameKeyCase >::cNoValue ? nullptr : mScenarioData[index];
+    if (index == MR::NameIndexOf< MR::NameKeyCase >::cNoValue) {
+        nebula_snprintf(sMissingName, sizeof(sMissingName), "%s", pGalaxyName);
+        return nullptr;
+    }
+    return mScenarioData[index];
+}
+
+const char* ScenarioDataParser::getMissingName() {
+    return sMissingName;
 }
 
 const ScenarioData* ScenarioDataParser::getScenarioData(s32 index) const {

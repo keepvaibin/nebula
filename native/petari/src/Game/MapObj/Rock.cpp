@@ -863,6 +863,11 @@ void Rock::exeBreak() {
         bool clipped = isUnseen();
 
         if (clipped || mBreakModel == nullptr) {
+            // The star comes whether or not the break is seen.
+            if (mRockType == WanwanRollingGold) {
+                MR::requestAppearPowerStar(this, mPosition);
+            }
+
             makeActorDead();
 
             if (!clipped && mRockType == WanwanRollingMini) {

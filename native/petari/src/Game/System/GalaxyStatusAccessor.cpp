@@ -5,41 +5,49 @@
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 
+const ScenarioData* GalaxyStatusAccessor::data() const {
+    if (mScenarioData == nullptr) {
+        NEBULA_PANIC("a galaxy with no scenario file was asked about (the last name looked up and not found: %s)",
+                     ScenarioDataParser::getMissingName());
+    }
+    return mScenarioData;
+}
+
 GalaxyStatusAccessor::GalaxyStatusAccessor(const ScenarioData* pScenarioData) : mScenarioData(pScenarioData) {
 }
 
 const char* GalaxyStatusAccessor::getName() const {
-    return mScenarioData->mGalaxyName;
+    return data()->mGalaxyName;
 }
 
 s32 GalaxyStatusAccessor::getScenarioNum() const {
-    return mScenarioData->getScenarioNum();
+    return data()->getScenarioNum();
 }
 
 s32 GalaxyStatusAccessor::getScenarioNoMax() const {
-    return mScenarioData->getScenarioNoMax();
+    return data()->getScenarioNoMax();
 }
 
 s32 GalaxyStatusAccessor::getPowerStarNum() const {
-    return mScenarioData->getPowerStarNum();
+    return data()->getPowerStarNum();
 }
 
 s32 GalaxyStatusAccessor::getZoneNum() const {
-    return mScenarioData->getZoneNum();
+    return data()->getZoneNum();
 }
 
 s32 GalaxyStatusAccessor::getZoneId(const char* pZone) const {
-    return mScenarioData->getZoneId(pZone);
+    return data()->getZoneId(pZone);
 }
 
 const char* GalaxyStatusAccessor::getZoneName(int zoneId) const {
-    return mScenarioData->getZoneName(zoneId);
+    return data()->getZoneName(zoneId);
 }
 
 const char* GalaxyStatusAccessor::getCometName(s32 scenarioNo) const {
     const char* pCometName = nullptr;
 
-    if (mScenarioData->getValueString("Comet", scenarioNo, &pCometName)) {
+    if (data()->getValueString("Comet", scenarioNo, &pCometName)) {
         return pCometName;
     } else {
         return nullptr;
@@ -55,8 +63,8 @@ bool GalaxyStatusAccessor::isCometStar(s32 scenarioNo) const {
 }
 
 bool GalaxyStatusAccessor::isExistGrandStar() const {
-    for (s32 i = 1; i <= mScenarioData->getPowerStarNum(); i++) {
-        if (GameDataConst::isGrandStar(mScenarioData->mGalaxyName, i)) {
+    for (s32 i = 1; i <= data()->getPowerStarNum(); i++) {
+        if (GameDataConst::isGrandStar(data()->mGalaxyName, i)) {
             return true;
         }
     }
@@ -67,10 +75,10 @@ bool GalaxyStatusAccessor::isExistGrandStar() const {
 bool GalaxyStatusAccessor::isExistAnyComet() const {
     const char* pIsComet;
 
-    for (s32 i = 1; i <= mScenarioData->getScenarioNum(); i++) {
+    for (s32 i = 1; i <= data()->getScenarioNum(); i++) {
         const char* pComet = nullptr;
 
-        if (mScenarioData->getValueString("Comet", i, &pComet)) {
+        if (data()->getValueString("Comet", i, &pComet)) {
             pIsComet = pComet;
         } else {
             pIsComet = nullptr;
@@ -87,10 +95,10 @@ bool GalaxyStatusAccessor::isExistAnyComet() const {
 s32 GalaxyStatusAccessor::getNormalCometScenarioNo() const {
     const char* pNormal;
 
-    for (s32 i = 1; i <= mScenarioData->getScenarioNum(); i++) {
+    for (s32 i = 1; i <= data()->getScenarioNum(); i++) {
         const char* pIsNormal = nullptr;
 
-        if (mScenarioData->getValueString("Comet", i, &pIsNormal)) {
+        if (data()->getValueString("Comet", i, &pIsNormal)) {
             pNormal = pIsNormal;
         } else {
             pNormal = nullptr;
@@ -107,10 +115,10 @@ s32 GalaxyStatusAccessor::getNormalCometScenarioNo() const {
 s32 GalaxyStatusAccessor::getCoin100CometScenarioNo() const {
     const char* pPurpleComet;
 
-    for (s32 i = 1; i <= mScenarioData->getScenarioNum(); i++) {
+    for (s32 i = 1; i <= data()->getScenarioNum(); i++) {
         const char* pCometName = nullptr;
 
-        if (mScenarioData->getValueString("Comet", i, &pCometName)) {
+        if (data()->getValueString("Comet", i, &pCometName)) {
             pPurpleComet = pCometName;
         } else {
             pPurpleComet = nullptr;
@@ -125,43 +133,43 @@ s32 GalaxyStatusAccessor::getCoin100CometScenarioNo() const {
 }
 
 bool GalaxyStatusAccessor::canOpen() const {
-    if (mScenarioData->getPowerStarNum() == 0) {
+    if (data()->getPowerStarNum() == 0) {
         return true;
     }
 
-    return GameDataFunction::canOnGameEventFlag(mScenarioData->mGalaxyName);
+    return GameDataFunction::canOnGameEventFlag(data()->mGalaxyName);
 }
 
 bool GalaxyStatusAccessor::isOpened() const {
-    if (mScenarioData->getPowerStarNum() == 0) {
+    if (data()->getPowerStarNum() == 0) {
         return true;
     }
 
-    return GameDataFunction::isOnGameEventFlag(mScenarioData->mGalaxyName);
+    return GameDataFunction::isOnGameEventFlag(data()->mGalaxyName);
 }
 
 bool GalaxyStatusAccessor::hasPowerStar(s32 scenarioNo) const {
-    if (mScenarioData->getPowerStarNum() == 0) {
+    if (data()->getPowerStarNum() == 0) {
         return false;
     }
 
-    return GameDataFunction::hasPowerStar(mScenarioData->mGalaxyName, scenarioNo);
+    return GameDataFunction::hasPowerStar(data()->mGalaxyName, scenarioNo);
 }
 
 bool GalaxyStatusAccessor::isCompleted() const {
-    if (mScenarioData->getPowerStarNum() == 0) {
+    if (data()->getPowerStarNum() == 0) {
         return false;
     }
 
-    return getPowerStarNumOwned() == mScenarioData->getPowerStarNum();
+    return getPowerStarNumOwned() == data()->getPowerStarNum();
 }
 
 s32 GalaxyStatusAccessor::getPowerStarNumOwned() const {
-    if (mScenarioData->getPowerStarNum() == 0) {
+    if (data()->getPowerStarNum() == 0) {
         return 0;
     }
 
-    return GameDataFunction::getPowerStarNumOwned(mScenarioData->mGalaxyName);
+    return GameDataFunction::getPowerStarNumOwned(data()->mGalaxyName);
 }
 
 namespace MR {
@@ -178,10 +186,10 @@ s32 GalaxyStatusAccessor::getNormalScenarioNum() const {
     const char* pCometName;
     s32 scenarioNum = 0;
 
-    for (s32 i = 0; i < mScenarioData->getScenarioNum(); i++) {
+    for (s32 i = 0; i < data()->getScenarioNum(); i++) {
         const char* pScenarioComet = nullptr;
 
-        if (mScenarioData->getValueString("Comet", i + 1, &pScenarioComet)) {
+        if (data()->getValueString("Comet", i + 1, &pScenarioComet)) {
             pCometName = pScenarioComet;
         } else {
             pCometName = nullptr;
@@ -197,7 +205,7 @@ s32 GalaxyStatusAccessor::getNormalScenarioNum() const {
 
 const char* GalaxyStatusAccessor::getAppearPowerStarObjName(s32 scenarioNo) const {
     const char* pObjName;
-    bool hasObjName = mScenarioData->getValueString("AppearPowerStarObj", scenarioNo, &pObjName);
+    bool hasObjName = data()->getValueString("AppearPowerStarObj", scenarioNo, &pObjName);
 
     if (isValidCoin100(scenarioNo)) {
         return "１００枚コイン";
@@ -213,7 +221,7 @@ const char* GalaxyStatusAccessor::getAppearPowerStarObjName(s32 scenarioNo) cons
 u32 GalaxyStatusAccessor::getActivePowerStarId(s32 scenarioNo) const {
     u32 powerStarId;
 
-    if (mScenarioData->getValueU32("PowerStarId", scenarioNo, &powerStarId)) {
+    if (data()->getValueU32("PowerStarId", scenarioNo, &powerStarId)) {
         return powerStarId;
     } else {
         return 0;
@@ -224,7 +232,7 @@ bool GalaxyStatusAccessor::isValidCoin100(s32 scenarioNo) const {
     const char* pPurpleComet;
     const char* pCometName = nullptr;
 
-    if (mScenarioData->getValueString("Comet", scenarioNo, &pCometName)) {
+    if (data()->getValueString("Comet", scenarioNo, &pCometName)) {
         pPurpleComet = pCometName;
     } else {
         pPurpleComet = nullptr;
@@ -236,7 +244,7 @@ bool GalaxyStatusAccessor::isValidCoin100(s32 scenarioNo) const {
 bool GalaxyStatusAccessor::isHiddenStar(s32 scenarioNo) const {
     bool isHidden = false;
 
-    mScenarioData->getValueBool("IsHidden", scenarioNo, &isHidden);
+    data()->getValueBool("IsHidden", scenarioNo, &isHidden);
 
     return isHidden;
 }

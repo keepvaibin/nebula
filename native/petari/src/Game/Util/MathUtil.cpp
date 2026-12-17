@@ -1077,6 +1077,7 @@ namespace MR {
     NebulaColor8 lerp(NebulaColor8 start, NebulaColor8 end, f32 t) {
         u8 a = lerp(start.a, end.a, t);
         u8 b = lerp(start.b, end.b, t);
+        // Toward the end's blue, as the game has it: the tint under water is set for it.
         u8 g = lerp(start.g, end.b, t);
         u8 r = lerp(start.r, end.r, t);
 

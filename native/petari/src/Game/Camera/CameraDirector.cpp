@@ -326,6 +326,11 @@ void CameraDirector::startEvent(s32 zoneID, const char* pName, const CameraTarge
     mViewInterpolator->mIsInterpolationOff = false;
     removeEndEventAtLanding(zoneID, pName);
 
+    // An event camera the zone's camera data lacks starts nothing: the view stays with the camera it has.
+    if (!mCameraManEvent->hasEvent(zoneID, pName)) {
+        return;
+    }
+
     if (getCurrentCameraMan() != mCameraManEvent) {
         if (mStack->mCount != 0) {
             if (getCurrentCameraMan() == mCameraManGame) {
@@ -741,11 +746,6 @@ void CameraDirector::removeEndEventAtLanding(s32 zoneID, const char* pName) {
 
     for (s32 idx = 0; idx < mEventNum; idx++) {
         if (mEvents[idx].mZoneID == zoneID && MR::isEqualString(mEvents[idx].mName, pName)) {
-            if (mEventNum - 1 == idx) {
-                mEventNum = 0;
-                return;
-            }
-
             mEvents[idx].mZoneID = mEvents[mEventNum - 1].mZoneID;
             mEvents[idx].mName = mEvents[mEventNum - 1].mName;
             mEvents[idx].mFrame = mEvents[mEventNum - 1].mFrame;

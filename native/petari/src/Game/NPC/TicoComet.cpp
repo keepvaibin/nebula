@@ -166,9 +166,10 @@ void TicoEat::exeEatPre() {
 }
 
 void TicoEat::exeEatNow() {
-
-    if (mStarPieceLeft != 0 && MR::isIntervalStep(this, 100 / mStarPieceNeed)) {
-        MR::giftStarPieceToTarget(getSensor("Mouth"), 1);
+    // The whole price in 100 steps or a little more; above 100 (a mod's) several a step.
+    const s32 stepNum = 100;
+    if (mStarPieceLeft != 0 && (mStarPieceNeed > stepNum || MR::isIntervalStep(this, stepNum / mStarPieceNeed))) {
+        MR::giftStarPieceToTarget(getSensor("Mouth"), (mStarPieceNeed + stepNum - 1) / stepNum);
     }
 
     MR::startLevelSound(this, "SE_SM_LV_TICOFAT_ABSORB");

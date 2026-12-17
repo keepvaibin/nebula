@@ -2,6 +2,7 @@
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/WalkerStateBindStarPointer.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Util.hpp"
 #include "Game/Util/PlacementUtil.hpp"
@@ -122,7 +123,7 @@ void SearchBeamer::exeNonActive() {
         MR::offCalcAnim(this);
     }
 
-    if (MR::isNearPlayerAnyTime(this, cActiveDistance)) {
+    if (MR::getClippingJudge()->isRunAll() || MR::isNearPlayerAnyTime(this, cActiveDistance)) {
         setNerve(GET_NERVE(SearchBeamer, SearchBeamerNrvCloseWaitFar));
     }
 }
@@ -510,7 +511,8 @@ bool SearchBeamer::isStopNerve() const {
 }
 
 bool SearchBeamer::tryNonActive() {
-    if (MR::isNearPlayerAnyTime(this, cActiveDistance)) {
+    // With the switch on every actor runs: no sleep by the player's distance (P-243).
+    if (MR::getClippingJudge()->isRunAll() || MR::isNearPlayerAnyTime(this, cActiveDistance)) {
         return false;
     }
 

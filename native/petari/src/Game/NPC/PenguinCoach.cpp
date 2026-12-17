@@ -177,6 +177,10 @@ bool PenguinCoach::eventFunc(u32 state) {
         MR::onSwitchA(this);
         return true;
     } else if (state == 1) {
+        // A talk's take-out-star event with no star (a mod's placement): nothing to take out, the talk goes on (P-251).
+        if (mTakeOutStar == nullptr) {
+            return true;
+        }
         if (mTakeOutStar->isFirstStep()) {
             mTurnJointCtrl->endCtrl(60);
         }

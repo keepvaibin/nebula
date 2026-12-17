@@ -698,7 +698,7 @@ void Poihana::updateBindActorMtx() {
 void Poihana::endBind() {
     MR::validateClipping(this);
 
-    if (MR::isPlayerInRush()) {
+    if (mBindedActor != nullptr && MR::isPlayerInRush()) {
         Vec3f jumpVec;
         jumpVec.scale(-mLaunchIntensity, mGravity);
         MR::endBindAndPlayerJump(this, jumpVec, 0);

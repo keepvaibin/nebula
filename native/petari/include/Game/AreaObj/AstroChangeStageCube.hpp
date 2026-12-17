@@ -12,4 +12,5 @@ public:
 
     u32 mDestNo;
     s32 mWaitFrame;
+    bool mIsLeaving;
 };

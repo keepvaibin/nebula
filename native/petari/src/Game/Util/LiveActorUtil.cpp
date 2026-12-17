@@ -759,6 +759,10 @@ namespace MR {
         if (!pJudge->isRunAll()) {
             return !pActor->mFlag.mIsClipped;
         }
+        // Never clipped, so never unseen.
+        if (pActor->mFlag.mIsInvalidClipping) {
+            return true;
+        }
 
         ClippingActorInfo* const pInfo = MR::getClippingDirector()->mActorHolder->find(pActor);
         // An actor outside the clipping (never clipped before): its place.

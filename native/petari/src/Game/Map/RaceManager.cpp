@@ -526,6 +526,7 @@ void RaceManager::renewTime() {
     mTime = getNerveStep();
 
     if (mTime < mBestTime) {
+        mBestTime = mTime;
         MR::setRaceBestTime(mCurrentRace, mTime);
     }
 }

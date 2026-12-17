@@ -288,15 +288,11 @@ namespace DemoStartRequestUtil {
         }
 
         if (pStartInfo->mDemoType == DemoStartInfo::DemoType_TimeKeep) {
-            NameObj* obj = pStartInfo->mActor;
-            if (obj == nullptr) {
-                obj = DemoFunction::getDemoDirector()->mStartRequestHolder->mProxyObj;
-            }
-
-            DemoFunction::getDemoDirector()->startDemoExecutor(obj, pStartInfo->mDemoName, pStartInfo->mMovementType, nullptr);
+            DemoFunction::getDemoDirector()->startDemoExecutor(getDemoStarter(*pStartInfo), pStartInfo->mDemoName, pStartInfo->mMovementType,
+                                                              pStartInfo->mPartName);
+        } else {
+            startDemoExecutorIfExist(*pStartInfo);
         }
-
-        startDemoExecutorIfExist(*pStartInfo);
         MR::sendMsgToAllLiveActor(ACTMES_START_DEMO, nullptr);
     }
 

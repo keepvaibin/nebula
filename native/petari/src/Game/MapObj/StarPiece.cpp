@@ -1197,8 +1197,9 @@ bool StarPiece::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* /*pRecei
     }
 
     if (MR::isMsgStartPowerStarGet(msg)) {
-        if ((isNerve(GET_NERVE(StarPiece, HostTypeNrvToTarget)) && mFlags.isGoToPlayer) || isNerve(GET_NERVE(StarPiece, HostTypeNrvSpinDrained)) ||
-            isNerve(GET_NERVE(StarPiece, HostTypeNrvToPlayerEnd))) {
+        // Those still on their way: one in its end effect was counted on touch.
+        if ((isNerve(GET_NERVE(StarPiece, HostTypeNrvToTarget)) && mFlags.isGoToPlayer) ||
+            isNerve(GET_NERVE(StarPiece, HostTypeNrvSpinDrained))) {
             MR::gotByPlayer();
         }
 

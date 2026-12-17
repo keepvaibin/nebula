@@ -1,5 +1,4 @@
 #include "Game/Boss/SkeletalFishBoss.hpp"
-#include "Game/System/NebulaRegion.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Boss/SkeletalFishBossBattleDirector.hpp"
@@ -1054,8 +1053,9 @@ bool SkeletalFishBoss::isEnableToBeDamaged() const {
            !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvDeadDamage)) && !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvDead)) &&
            !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvAppearDemo)) && !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvPowerUpDemo)) &&
            !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvDeadDemo)) &&
-           // The Korean release's own: nor while it waits for its entrance to be shown.
-           !(NebulaRegion::isKorea() && isNerve(GET_NERVE_ANON(SkeletalFishBossNrvDemoWait)));
+           // The Korean release's own, in every region: nor while it waits for a scene to be shown. Hurt there it would swim
+           // on and never play its entrance.
+           !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvDemoWait)) && !isNerve(GET_NERVE_ANON(SkeletalFishBossNrvAppearWait));
 }
 
 SkeletalFishBossHead::SkeletalFishBossHead(LiveActor* pActor)

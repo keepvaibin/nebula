@@ -1,4 +1,5 @@
 #include "Game/AreaObj/CameraRepulsiveArea.hpp"
+#include "Game/Util/MathUtil.hpp"
 #include "Game/Util/AreaObjUtil.hpp"
 
 Vec3f CameraRepulsiveSphere::getRepulsion(const Vec3f& /*rRep*/) {
@@ -21,7 +22,8 @@ Vec3f CameraRepulsiveCylinder::getRepulsion(const Vec3f& rRep) {
 
     side.cross(ret, upVec);
 
-    f32 base = (side.length() * 2.0f) / MR::getCylinderRadius(this);
+    // The push grows toward the axis without a limit, and on it is 0 / 0: within an eighth of the radius it falls to none.
+    f32 base = MR::max((side.length() * 2.0f) / MR::getCylinderRadius(this), 0.25f);
 
     f32 denom = base;
 

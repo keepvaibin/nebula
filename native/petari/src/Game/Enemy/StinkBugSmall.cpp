@@ -474,7 +474,8 @@ bool StinkBugSmall::tryForceFall() {
         return false;
     }
 
-    if (isNerve(GET_NERVE(StinkBugSmall, StinkBugSmallNrvPointerSwoon)) || isNerve(GET_NERVE(StinkBugSmall, StinkBugSmallNrvForceFall))) {
+    if (isNerve(GET_NERVE(StinkBugSmall, StinkBugSmallNrvPointerSwoon)) || isNerve(GET_NERVE(StinkBugSmall, StinkBugSmallNrvForceFall)) ||
+        isNerve(GET_NERVE(StinkBugSmall, StinkBugSmallNrvHipDropDown))) {
         return false;
     }
 

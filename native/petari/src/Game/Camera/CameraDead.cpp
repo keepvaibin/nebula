@@ -30,7 +30,7 @@ void CameraDead::reset() {
 CameraTargetObj* CameraDead::calc() {
     if (mDeadFrame <= mDeadTime) {
         // The fourth power of the dead time passed: the watch point and the zoom ease in.
-        f32 t = static_cast< f32 >(mDeadFrame) / mDeadTime;
+        f32 t = mDeadTime != 0 ? static_cast< f32 >(mDeadFrame) / mDeadTime : 1.0f;
         t *= t;
         t *= t;
 

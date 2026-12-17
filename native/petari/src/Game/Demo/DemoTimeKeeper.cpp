@@ -1,4 +1,5 @@
 #include "Game/Demo/DemoTimeKeeper.hpp"
+#include "Game/Demo/DemoExecutor.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Demo/DemoFunction.hpp"
 #include "Game/Util/ObjUtil.hpp"
@@ -25,6 +26,9 @@ DemoTimePartInfo::DemoTimePartInfo() : mPartName(), mTotalStep(1), mSuspendFlag(
 }
 
 void DemoTimeKeeper::start() {
+    if (mNumPartInfos <= 0) {
+        NEBULA_PANIC("a cutscene has no time sheet: %s", mExecutor->mName);
+    }
     mPartIndex = 0;
     mCurrentPart = &mMainPartInfos[mPartIndex];
     NebulaMods::fire(NEBULA_MOD_EVENT_CUTSCENE_PART, mPartIndex, nullptr, mCurrentPart->mPartName);

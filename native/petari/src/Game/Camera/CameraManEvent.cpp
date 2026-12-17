@@ -189,6 +189,10 @@ void CameraManEvent::applyChunk() {
         }
     }
 
+    if (item == nullptr) {
+        return;
+    }
+
     checkReset(item);
     mChunk = item->mChunk;
 }

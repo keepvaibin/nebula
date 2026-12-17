@@ -522,7 +522,7 @@ void SpinningBox::hitReflection(HitSensor* pSender, HitSensor* pReceiver) {
     }
 
     MR::calcReflectionVector(&mSlideDir, dir, 1.0f, 0.0f);
-    mSlideSpeed = ::hReflectRate;  // BUG, this should be *=, not =
+    mSlideSpeed *= ::hReflectRate;
     MR::normalizeOrZero(&mSlideDir);
 }
 

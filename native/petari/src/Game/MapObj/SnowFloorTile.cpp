@@ -294,7 +294,11 @@ f32 SnowFloorTile::doMove(Vec2f from, Vec2f to, f32 radius, f32 amount) {
     u32 maxX = MR::clamp(right, 0, static_cast< s32 >(mTextureSize));
     u32 maxY = MR::clamp(bottom, 0, static_cast< s32 >(mTextureSize));
     // One entry per cell of the box at most.
-    const u32 cells = maxX > minX && maxY > minY ? (maxX - minX) * (maxY - minY) : 0;
+    // Beside the tile: nothing to dig, and no word on how much snow is left.
+    if (maxX <= minX || maxY <= minY) {
+        return 0.0f;
+    }
+    const u32 cells = (maxX - minX) * (maxY - minY);
     u16* const xs = sXs.room(cells + 1);
     u16* const ys = sYs.room(cells + 1);
     f32* const weights = sWeights.room(cells + 1);

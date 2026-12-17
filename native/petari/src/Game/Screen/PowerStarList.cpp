@@ -125,6 +125,9 @@ namespace {
     };
 
     void sortGalaxyAccessors(GalaxyStatusAccessor* pBegin, GalaxyStatusAccessor* pEnd) {
+        if (pBegin == pEnd) {
+            return;  // no galaxy open
+        }
         for (GalaxyStatusAccessor* pCurrent = pBegin + 1; pCurrent != pEnd; pCurrent++) {
             for (GalaxyStatusAccessor* p = pCurrent; p != pBegin && getSortPriority(p) < getSortPriority(p - 1); p--) {
                 GalaxyStatusAccessor temp = *p;

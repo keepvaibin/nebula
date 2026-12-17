@@ -16,7 +16,7 @@ namespace {
     const s32 cWipeFrame = 110;
 };  // namespace
 
-AstroChangeStageCube::AstroChangeStageCube(int formType, const char* pName) : AreaObj(formType, pName), mDestNo(1), mWaitFrame() {
+AstroChangeStageCube::AstroChangeStageCube(int formType, const char* pName) : AreaObj(formType, pName), mDestNo(1), mWaitFrame(), mIsLeaving() {
     lumacore::setClass(this, lumacore::kClassId< AstroChangeStageCube >);
 }
 
@@ -71,7 +71,12 @@ bool AstroChangeStageCube::isInVolume(const Vec3f& rPos) const {
 }
 
 void AstroChangeStageCube::movement() {
-    if (isValid()) {
+    if (!mIsLeaving) {
+        // Switched off, or asleep: nothing starts.
+        if (!isValid()) {
+            return;
+        }
+
         Vec3f* playerPos = MR::getPlayerPos();
 
         if (!isInVolume(*playerPos)) {
@@ -79,6 +84,7 @@ void AstroChangeStageCube::movement() {
         }
 
         mIsValid = false;
+        mIsLeaving = true;
 
         MR::stopStageBGM(::cChangeStageWaitFrame);
         MR::stopSubBGM(::cChangeStageWaitFrame);

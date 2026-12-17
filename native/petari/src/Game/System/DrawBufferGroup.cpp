@@ -48,8 +48,12 @@ void DrawBufferGroup::active(LiveActor* pActor, s32 index) {
 void DrawBufferGroup::deactive(LiveActor* pActor, s32 index) {
     mExecutors[index]->remove(pActor);
     if (isExecutorEmpty(index)) {
-        mActiveExecutors[std::find(mActiveExecutors.begin(), mActiveExecutors.begin() + mActiveExecutors.size(), mExecutors[index]) -
-                         mActiveExecutors.begin()] = mActiveExecutors[mActiveExecutors.size() - 1];
+        const auto pEnd = mActiveExecutors.begin() + mActiveExecutors.size();
+        const auto pEntry = std::find(mActiveExecutors.begin(), pEnd, mExecutors[index]);
+        if (pEntry == pEnd) {
+            return;  // not listed: it was empty already
+        }
+        *pEntry = mActiveExecutors[mActiveExecutors.size() - 1];
         mActiveExecutors.mCount--;
     }
 }

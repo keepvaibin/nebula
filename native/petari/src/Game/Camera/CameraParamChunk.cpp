@@ -276,7 +276,8 @@ void CameraParamChunkEvent::load(DotCamReader* pReader, CameraHolder* pHolder) {
     }
 
     if (pReader->getValueInt("evpriority", &value)) {
-        mEvPriority = value;
+        // CameraManEvent has a place for each of two priorities.
+        mEvPriority = MR::clamp(value, 0, 1);
     }
 }
 

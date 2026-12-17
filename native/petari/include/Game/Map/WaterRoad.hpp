@@ -78,7 +78,7 @@ public:
     s32 mNumLinePoints;
     s32 mNumLoopPoints;
     Vec3f* mPoints;
-    Vec3s* mNormals;
+    Vec3f* mNormals;
     f32* mRailCoords;
     // The tube as the renderer draws it (its points and normals by index, texture coordinates its own).
     SiteMesh< VertexPNT3 > mMeshHigh;

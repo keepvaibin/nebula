@@ -192,7 +192,11 @@ void ClippingActorHolder::invalidateClipping(LiveActor* pActor) {
     moveTo(find(pActor), mInvalid);
 
     if (MR::isClipped(pActor)) {
+        // Wholly awake, also when its owner does this while only its own running starts again.
+        const LiveActor::ClipScope scope = LiveActor::sClipScope;
+        LiveActor::sClipScope = LiveActor::ClipScope_All;
         pActor->endClipped();
+        LiveActor::sClipScope = scope;
     }
 }
 

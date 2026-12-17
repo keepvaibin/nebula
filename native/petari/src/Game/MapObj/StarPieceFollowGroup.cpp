@@ -90,7 +90,7 @@ bool StarPieceFollowGroup::beginFollowPieces() {
     }
 
     placementPiece(mNumPiecesUse);
-    return true;
+    return mNumPiecesUse > 0;
 }
 
 void StarPieceFollowGroup::placementPiece(s32 numPlace) {
@@ -152,7 +152,7 @@ void StarPieceFollowGroup::followPieces() {
         currentAngle += angleBetweenPieces;
         if (!currentPiece->isFollowing()) {
             numPiecesNotFollowingAnymore++;
-            if (numPiecesNotFollowingAnymore == (mNumPiecesUse - 1)) {
+            if (numPiecesNotFollowingAnymore == mNumPiecesUse) {
                 kill();
             }
             continue;
@@ -221,7 +221,7 @@ void StarPieceFollowGroup::exeFollowEnd() {
         StarPiece* currentPiece = mPieces[i];
         if (!currentPiece->isFollowing()) {
             released++;
-            if (released == mNumPiecesUse - 1) {
+            if (released == mNumPiecesUse) {
                 kill();
             }
             continue;

@@ -55,7 +55,10 @@ void LiveActor::makeActorAppeared() {
     }
 
     if (MR::isClipped(this)) {
+        const ClipScope scope = sClipScope;
+        sClipScope = ClipScope_All;
         endClipped();
+        sClipScope = scope;
     }
 
     mFlag.mIsDead = false;

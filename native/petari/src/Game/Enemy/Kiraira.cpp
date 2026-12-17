@@ -193,9 +193,9 @@ void Kiraira::exeRecoverSign() {
 void Kiraira::exeRecover() {
     if (MR::isFirstStep(this)) {
         if (mIsRail) {
-            MR::startBck(this, "Revival");
-        } else {
             MR::startBck(this, "RailRevival");
+        } else {
+            MR::startBck(this, "Revival");
         }
         MR::startBrk(this, "Revival");
         MR::startSound(this, "SE_OJ_KIRAIRA_RECOVER");

@@ -37,6 +37,10 @@ public:
     bool isHiddenStar(s32) const;
 
     const ScenarioData* mScenarioData;
+
+private:
+    // The galaxy's scenario file; stops with a message when the name had none (a mod's stage that is not there).
+    const ScenarioData* data() const;
 };
 
 namespace MR {

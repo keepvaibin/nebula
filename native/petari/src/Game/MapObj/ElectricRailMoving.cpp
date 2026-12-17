@@ -61,6 +61,10 @@ ElectricRailMoving::ElectricRailMoving(const char* pName)
 void ElectricRailMoving::init(const TableIter& rIter) {
     s32 railType = 0;
     MR::getPlacementArg4NoInit(rIter, &railType);
+    // Arg 4 names one of the holder's two moving models.
+    if (railType < 0 || railType > 1) {
+        NEBULA_PANIC("ElectricRailMoving %s: rail type %d (arg 4 is 0 or 1)", mName, static_cast< int >(railType));
+    }
     ElectricRailFunction::registerRail(this, static_cast< ElectricRailType >(railType + 2));
     MR::connectToSceneMapObjMovement(this);
     initMapToolInfo(rIter);

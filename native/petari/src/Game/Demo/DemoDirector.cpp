@@ -189,9 +189,9 @@ void DemoDirector::startDemo(NameObj* pObj, const char* pDemoName, bool useCinem
 }
 
 void DemoDirector::startDemoRequested() {
-    DemoStartRequestUtil::startDemo(mStartRequestHolder);
-
     const DemoStartInfo& info = *mStartRequestHolder->getCurrentInfo();
+    NebulaMods::fire(NEBULA_MOD_EVENT_CUTSCENE_START, 0, nullptr, info.mDemoName);
+    DemoStartRequestUtil::startDemo(mStartRequestHolder);
 
     startDemo(DemoStartRequestUtil::getDemoStarter(info), info.mDemoName, info.mFrameType == DemoStartInfo::CinemaFrameType_Frame, info.mMovementType);
     DemoStartRequestUtil::popStartDemoRequest(mStartRequestHolder);
