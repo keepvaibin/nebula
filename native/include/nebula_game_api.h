@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 182u
+#define NEBULA_GAME_API_VERSION 183u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -324,6 +324,7 @@ enum {
 enum {
     NEBULA_SETTING_SOUND_MODE = 2,
     NEBULA_SETTING_WIDESCREEN,
+    NEBULA_SETTING_REMOTE_SPEAKER, /* 1 while player 1's remote speaker can be heard (speaker_samples), else 0 */
 };
 
 /* A player's controller this frame, whatever the device (input_read). */

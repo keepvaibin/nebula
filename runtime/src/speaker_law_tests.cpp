@@ -828,6 +828,10 @@ void test_remote_speaker_sink() {
     expect(remote_speaker_sink(0u, false, true) == RemoteSpeakerSink::Output, "RC12: switched to a pad: the computer plays it");
     expect(remote_speaker_sink(0u, true, false) == RemoteSpeakerSink::Output, "RC12: a speaker that refused its setup: the computer");
     expect(remote_speaker_sink(1u, true, true) == RemoteSpeakerSink::Output, "RC12: another player's sound: the computer");
+    using galaxy::audio::remote_speaker_heard;
+    expect(!remote_speaker_heard(RemoteSpeakerSink::Output, 0.0f), "no real remote and no volume: nobody hears the speaker");
+    expect(remote_speaker_heard(RemoteSpeakerSink::Output, 0.05f), "a volume above 0 is heard from the computer");
+    expect(remote_speaker_heard(RemoteSpeakerSink::Remote, 0.0f), "a real remote's speaker is heard whatever the computer's volume");
 }
 
 int main() {

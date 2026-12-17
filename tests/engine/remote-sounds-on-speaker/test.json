@@ -1,0 +1,70 @@
+{
+  "harness": 1,
+  "name": "remote-sounds-on-speaker",
+  "about": "With the Wii Remote sounds at full volume the game plays the launch star's sound on the remote's speaker, which the computer's output mixes.",
+  "disc": "RMGE01",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_AUDIO_MUSIC_GAIN=0.0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0.0",
+    "GALAXY_AUDIO_WIIMOTE_SPEAKER_GAIN=1.0"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "AudSpeakerWrap::isPlayable",
+      "signature": "bool(s32)",
+      "args": [
+        0
+      ],
+      "fact": "first.on_speaker"
+    },
+    {
+      "at": 61,
+      "call": "AudSpeakerWrap::isPlayable",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "second.on_speaker"
+    },
+    {
+      "at": 120,
+      "call": "MR::startCSSound",
+      "signature": "void(const char *, const char *, s32)",
+      "args": [
+        "CS_SPIN_DRIVE_SHORT",
+        "SE_SY_CS_SPIN_DRV_START",
+        0
+      ]
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "first.on_speaker",
+      "is": true
+    },
+    {
+      "fact": "second.on_speaker",
+      "is": false
+    },
+    {
+      "sound": [
+        121,
+        150
+      ],
+      "rms": [
+        -30,
+        0
+      ]
+    }
+  ]
+}

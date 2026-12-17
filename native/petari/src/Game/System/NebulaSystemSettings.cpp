@@ -20,4 +20,8 @@ namespace NebulaSystemSettings {
         return setting(NEBULA_SETTING_WIDESCREEN) == 1;
     }
 
+    bool isRemoteSpeakerHeard() {
+        return setting(NEBULA_SETTING_REMOTE_SPEAKER) == 1;
+    }
+
 }  // namespace NebulaSystemSettings

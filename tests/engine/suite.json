@@ -4,6 +4,8 @@
     "boot",
     "platforms-turn-both-ways",
     "joints-kept-when-clipped",
+    "remote-sounds-on-tv",
+    "remote-sounds-on-speaker",
     "device-lost",
     "device-lost-building",
     "device-lost-busy-cpu",

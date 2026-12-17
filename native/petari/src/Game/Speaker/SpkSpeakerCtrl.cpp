@@ -3,6 +3,7 @@
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaInput.hpp"
+#include "Game/System/NebulaSystemSettings.hpp"
 
 namespace {
     // Each controller's connection (NebulaInputPlayers::count of them), made at the first ask.
@@ -58,6 +59,12 @@ bool SpkSpeakerCtrl::isEnable(s32 padChannel) {
 
 f32 SpkSpeakerCtrl::getDeviceVolume(s32 padChannel) {
     if (padChannel >= PLAYER_1 && !connected()[padChannel]) {
+        return 0.0f;
+    }
+
+    // The host plays player 1's speaker alone. One nobody can hear has no volume, so the game plays the sound it has for the
+    // television instead, as with a remote whose volume is at 0.
+    if (padChannel > PLAYER_1 || !NebulaSystemSettings::isRemoteSpeakerHeard()) {
         return 0.0f;
     }
 

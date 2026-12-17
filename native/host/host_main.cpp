@@ -4859,6 +4859,18 @@ uint32_t svc_system_setting(void*, uint32_t item) {
 #endif
     case NEBULA_SETTING_WIDESCREEN:
         return 1;
+    case NEBULA_SETTING_REMOTE_SPEAKER: {
+#if defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_REAL_WIIMOTE)
+        const auto sink = galaxy::audio::remote_speaker_sink(0u, galaxy::host::real_wiimote_in_use(), galaxy::host::real_wiimote_speaker_ready());
+#else
+        const auto sink = galaxy::audio::RemoteSpeakerSink::Output;
+#endif
+        return galaxy::audio::remote_speaker_heard(sink, galaxy::get_runtime_settings().audio.wiimote_speaker) ? 1u : 0u;
+#else
+        return 0u;
+#endif
+    }
     default:
         return 0;
     }

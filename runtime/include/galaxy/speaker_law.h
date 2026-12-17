@@ -23,6 +23,11 @@ enum class RemoteSpeakerSink : std::uint8_t { Output, Remote };
 [[nodiscard]] constexpr RemoteSpeakerSink remote_speaker_sink(std::uint32_t player, bool remote_in_use, bool speaker_ready) noexcept {
     return player == 0u && remote_in_use && speaker_ready ? RemoteSpeakerSink::Remote : RemoteSpeakerSink::Output;
 }
+// Whether a player hears it there: the real remote's speaker, or the computer's output at a volume above 0. Not heard, the
+// game plays its television sound in its place.
+[[nodiscard]] constexpr bool remote_speaker_heard(RemoteSpeakerSink sink, float volume) noexcept {
+    return sink == RemoteSpeakerSink::Remote || volume > 0.0f;
+}
 
 // The two-channel matrix (15-bit fractions as made): a surround bus reaches left and right through kFold (kUnit, kMatrix),
 // the centre at kCenterGain.
