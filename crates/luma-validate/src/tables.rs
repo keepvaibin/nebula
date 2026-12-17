@@ -156,7 +156,7 @@ const OLD_WATER: [Column; 4] = [
     gone("twin backface", Form::Words(&["0", "1"])),
     becomes("wave scale", SHARE, "waves"),
 ];
-const OLD_STAGES: [Column; 16] = [
+const OLD_STAGES: [Column; 17] = [
     becomes("stage", Form::Text, "stage"),
     gone("sun", Form::Text),
     gone("sun gain", Form::Numbers(1, 0.0, 4.0)),
@@ -173,6 +173,7 @@ const OLD_STAGES: [Column; 16] = [
     becomes("note", Form::Text, "note"),
     gone("water hue", SHARE),
     gone("sky hue", SHARE),
+    gone("water", Form::Words(&["sea", "lagoon", "fresh", "cave", "still"])),
 ];
 const OLD_EFFECTS: [Column; 5] = [
     becomes("effect", Form::Text, "effect"),

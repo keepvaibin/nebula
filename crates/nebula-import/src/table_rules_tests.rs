@@ -60,7 +60,7 @@ fn the_check_refuses_what_the_cook_refuses_at_the_same_line() {
     let columns: [(usize, &str, &[&str]); 4] = [
         (0, "model\tmaterial", &["class", "roughness", "metal", "ior", "thickness", "tint keep", "body", "shine", "emission", "note", "traced", "kind", "through", "debake", "colour"]),
         (2, "model\tmaterial", &["twin_backface", "wave_scale"]),
-        (3, "stage", &["sun", "sun gain", "sun_size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "air colour", "water clear", "wave scale", "shadow sets", "note", "water hue", "sky hue"]),
+        (3, "stage", &["sun", "sun gain", "sun_size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "air colour", "water clear", "wave scale", "shadow sets", "note", "water hue", "sky hue", "water"]),
         (4, "effect", &["class", "luminance", "behaviour", "shape"]),
     ];
     let cells = [
