@@ -452,6 +452,8 @@ public:
     [[nodiscard]] void* image_to_copy(std::uint32_t image);
     // The image as a texture of the renderer's that the draws' programs sample (the traced light), put in that use.
     [[nodiscard]] void* image_to_sample(std::uint32_t image);
+    // The image as a texture of the renderer's that work outside the tracer writes as a storage image (an upscaler).
+    [[nodiscard]] void* image_to_write(std::uint32_t image);
     // The image as a later pass reads it in a renderer's texture slot (PassBinds::textures: the visibility buffer a pass
     // made, at t6), put in that use. A null texture when there is no such image.
     [[nodiscard]] TextureView image_to_read(std::uint32_t image);

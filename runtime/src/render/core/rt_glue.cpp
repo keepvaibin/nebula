@@ -1507,8 +1507,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         // The stage's water (rt_walk.h RtFrameInput::water, rt_water_scene.h): the world's view, Mario's feet (the ripple
         // grids' centre, the caustics' focus), the traced sun turned into the world, the display's clock, the game's step.
-        // Not in the references: their many samples of one frame would step the simulation each time.
-        in.water = !in.reference && !in.paths;
+        // In the references too, held while their frame is (rt_water_moves).
+        in.water = true;
         in.graphics_queue = commands.queue;
         // The renderers that can send the frame's commands so far in the middle of a frame (Direct3D 12's
         // rt_commands_submit) do so at the water's async wait: the frame's graphics work before the wait then runs beside
@@ -1537,14 +1537,15 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 }
             }
             // A run of fixed steps: the game's own frames, standing while the world is held.
-            const bool water_moved = !fixed_steps || in.stage_seconds != rt_->water_stage_seconds;
+            const bool water_moved = core::rt_water_moves(fixed_steps, in.reference || in.paths, in.stage_seconds, rt_->water_stage_seconds);
             rt_->water_stage_seconds = in.stage_seconds;
             if (water_moved) {
                 rt_->water_seconds = fixed_steps ? static_cast<double>(list.game_frame) / ::galaxy::kGameStepRate
                                                  : std::chrono::duration<double>(clock_now.time_since_epoch()).count();
             }
             w.time = rt_->water_seconds;
-            w.frame_dt = rt_->frame_interval > 0.0f ? rt_->frame_interval : 1.0 / 60.0;
+            // Held, no wave comes due: one whose turn fell in a frame of the same time would change the water under a reference.
+            w.frame_dt = !water_moved ? 0.0 : rt_->frame_interval > 0.0f ? rt_->frame_interval : 1.0 / 60.0;
             w.game_step = list.game_frame != rt_->water_game_frame && water_moved;
             w.game_step_index = list.game_frame;
             rt_->water_game_frame = list.game_frame;
@@ -2937,6 +2938,43 @@ void RenderCore::rt_reactive() {
         renderer_.rt_reactive_end();
     }
     renderer_.rt_commands_end();
+}
+
+// An outside denoiser takes the scene whole, as light: its target, the traced picture's and the raster's one encoding, turned
+// into it here, after the last draw, and the answer shown in the output target right after the upscaler. Where that cannot
+// be recorded the guides name no light and the frame goes through the upscaler alone, in the display's values.
+void RenderCore::rt_light_to_denoiser() {
+    rt::Denoiser* const denoiser = rt_ != nullptr ? renderer_.rt_denoiser() : nullptr;
+    if (denoiser == nullptr) {
+        return;
+    }
+    rt::DenoiseGuides guides = denoiser->pending_guides();
+    if (!guides.valid) {
+        return;
+    }
+    core::RtLightInput in;
+    in.frame_slot = renderer_.frame_slot();
+    in.frame_index = frame_index_;
+    in.allocate = [this](std::size_t bytes, std::size_t alignment) {
+        const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
+        return core::RtUpload{at.cpu, at.gpu};
+    };
+    const Renderer::RtCommands commands = renderer_.rt_commands_begin();
+    in.commands = commands.commands;
+    in.descriptors = commands.descriptors;
+    bool light = false;
+    if (renderer_.rt_scene_color_begin(in.scene)) {
+        light = rt_->light_to_denoiser(in, guides);
+        renderer_.rt_scene_color_end();
+    }
+    renderer_.rt_commands_end();
+    denoiser->guides(guides);
+    renderer_.set_rt_light_back(!light ? rt::LightBack{} : [this, in](void* list, void* descriptors, const rt::ScenePicture& output) mutable {
+        in.commands = list;
+        in.descriptors = descriptors;
+        in.scene = output;
+        return rt_ != nullptr && rt_->light_to_scene(in);
+    });
 }
 
 bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {

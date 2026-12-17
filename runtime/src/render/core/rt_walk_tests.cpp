@@ -1097,9 +1097,10 @@ bool the_water_rings_are_traced_under_their_draw() {
     };
     float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
     water::Vec3 eye{100.0f, 400.0f, 1500.0f};
-    const auto water_frame = [&](bool drawn) {
+    const auto water_frame = [&](bool drawn, bool paths = false) {
         ++world.frame_index;
         RtFrameInput in = world.input();
+        in.paths = paths;
         in.items = table;
         uploads.clear();
         const RtAllocate inner = in.allocate;
@@ -1147,6 +1148,16 @@ bool the_water_rings_are_traced_under_their_draw() {
     ok &= expect(last.refused == 0u && last.water_rings != 0u, "the bowl's rings are refitted from this frame's streams");
     ok &= expect(last.water_placed == last.water_rings, "each in the scene under its body's water item once built");
     ok &= expect(last.water_hidden == 2u, "the bowl's and the channel's code-drawn seas are met by no ray: their rings stand in for them");
+    {
+        const RtFrameReport traced = last, reference = water_frame(true, true);
+        ok &= expect(reference.water_placed == traced.water_placed && reference.water_rings == traced.water_rings &&
+                         reference.water_hidden == traced.water_hidden,
+                     "the path-traced reference meets the same water, its rings under the same items");
+        last = water_frame(true);
+        ok &= expect(rt_water_moves(false, false, 3.0f, 3.0f), "played, the water moves with the display");
+        ok &= expect(!rt_water_moves(false, true, 3.0f, 3.0f) && !rt_water_moves(true, false, 3.0f, 3.0f) && rt_water_moves(false, true, 3.1f, 3.0f),
+                     "under a reference, as in fixed steps, it stands while the stage's time does");
+    }
     // As placed: each sea's own copy with no mask (no ray meets it), each ring under its id with the sea's mask.
     std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
     for (const rt::PlacedInstance& placed : walk.scene().placed()) {

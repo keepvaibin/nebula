@@ -616,7 +616,7 @@ public:
         streamline_common::fill_constants(constants, in);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
-        if (rr_ && guides_.valid) {
+        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
             return evaluate_rr(in, *token, constants);
         }
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
@@ -684,7 +684,6 @@ private:
     // (rt_rr_guides.hlsl), denoised and upscaled in one.
     bool evaluate_rr(const TemporalUpscaleInputs& in, sl::FrameToken& token, sl::Constants& constants) {
         const rt::DenoiseGuides guides = guides_;
-        guides_.valid = false;  // each frame's own
         if (!streamline::dlss_rr_supported()) {
             return failed("ray reconstruction not supported");
         }
@@ -713,10 +712,12 @@ private:
         const D3D12_RESOURCE_STATES kRead = in.common ? D3D12_RESOURCE_STATE_COMMON
                                                       : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const D3D12_RESOURCE_STATES target = in.common ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_RENDER_TARGET;
-        sl::Resource color(sl::ResourceType::eTex2d, in.color, target);
+        // The scene as light and the image its answer goes to (rt_light_boundary.hlsl), not the scene's own targets.
+        sl::Resource color(sl::ResourceType::eTex2d, guides.light, kRead);
         sl::Resource depth(sl::ResourceType::eTex2d, in.depth, in.common ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_DEPTH_WRITE);
         sl::Resource motion(sl::ResourceType::eTex2d, in.motion, target);
-        sl::Resource output(sl::ResourceType::eTex2d, in.output, target);
+        sl::Resource output(sl::ResourceType::eTex2d, guides.light_out,
+                            in.common ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         sl::Resource diffuse(sl::ResourceType::eTex2d, guides.diffuse_albedo, kRead);
         sl::Resource specular(sl::ResourceType::eTex2d, guides.specular_albedo, kRead);
         sl::Resource normal(sl::ResourceType::eTex2d, guides.normal_roughness, kRead);

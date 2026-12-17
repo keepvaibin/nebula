@@ -1252,6 +1252,21 @@ void* Backend::image_to_sample(std::uint32_t image) {
     return target.texture.Get();
 }
 
+void* Backend::image_to_write(std::uint32_t image) {
+    if (image >= state_->images.size() || state_->images[image].texture == nullptr) {
+        return nullptr;
+    }
+    State::Image& target = state_->images[image];
+    if (target.use != gpu::Use::ComputeWrite) {
+        BarriersD3D12 uses{state_->commands.Get()};
+        uses.texture(target.texture.Get(), target.use, gpu::Use::ComputeWrite);
+        uses.issue();
+        target.use = gpu::Use::ComputeWrite;
+    }
+    target.prepared = false;
+    return target.texture.Get();
+}
+
 TextureView Backend::image_to_read(std::uint32_t image) {
     void* const texture = image_to_sample(image);
     return texture != nullptr ? TextureView{texture, static_cast<std::uint32_t>(state_->images[image].format)} : TextureView{};

@@ -824,7 +824,7 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
         rd.Height             = scene_h;
         rd.DepthOrArraySize   = 1;
         rd.MipLevels          = 1;
-        rd.Format             = scene_color_format();
+        rd.Format             = light_scene_ ? kSceneHdrColorFormat : scene_color_format();
         rd.SampleDesc.Count   = 1;
         rd.Flags              = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         D3D12_CLEAR_VALUE cv{};
@@ -875,7 +875,7 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
     // be rewritten (OMSetRenderTargets copied the old views when recorded).
     live_->color = std::move(color);
     live_->depth = std::move(depth);
-    live_->hdr = float_scene_;
+    live_->hdr = float_scene_ || light_scene_;
 
     D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
     dsv.Format = kSceneDepthFormat;
@@ -1781,6 +1781,10 @@ void RendererD3D12::apply_window_size() {
     // chain's pictures with them.
     const bool float_wanted = hdr_active_ && post_process_.ready();
     const bool format_changes = float_wanted != float_scene_;
+    // The 3D scene's target alone in that format for a denoiser that takes light; not where the scene is drawn in a wide
+    // target of its own, whose camera writes ten bits (begin_wide_scene).
+    const bool light_wanted = !float_wanted && denoiser_takes_light() && !scene_wide(get_render_config());
+    const bool light_changes = light_wanted != light_scene_;
     // An edge drag resizes every frame: settle first, then re-create once.
     if (host_window::move_size_active.load(std::memory_order_acquire)) {
         return;
@@ -1801,7 +1805,7 @@ void RendererD3D12::apply_window_size() {
         D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
     wanted = FrameMap(render_width, render_height);
     const unsigned samples = wanted_msaa_samples();
-    if (wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes) {
+    if (wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes && !light_changes) {
         return;
     }
     if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
@@ -1835,10 +1839,12 @@ void RendererD3D12::apply_window_size() {
         }
         std::cerr << "[hdr] scene " << (float_scene_ ? "float: light past white kept" : "10-bit") << '\n';
     }
+    const bool light_before = std::exchange(light_scene_, light_wanted);
     if (!create_scene_targets(wanted)) {
+        // The old targets stay; so does their format.
+        light_scene_ = light_before;
         if (format_changes) {
-            // The old targets stay; so does their format.
-            float_scene_ = live_->hdr;
+            float_scene_ = !float_wanted;
             static_cast<void>(post_process_.set_wide(float_scene_));
         }
         return;
@@ -5118,11 +5124,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
-#if defined(NEBULA_RT_HOST)
-    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
-#else
-    const bool rr = false;
-#endif
+    const bool rr = denoiser_takes_light();
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ &&
@@ -5266,8 +5268,18 @@ bool RendererD3D12::temporal_inputs_match(const TemporalUpscaleInputs& in) const
 }
 
 
+bool RendererD3D12::denoiser_takes_light() const {
+#if defined(NEBULA_RT_HOST)
+    const RenderConfig cfg = get_render_config();
+    return temporal_upscaler_here(cfg.upscaler) == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+#else
+    return false;
+#endif
+}
+
 bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     const GpuPassScope pass{*this, GpuPass::Upscale};
+    const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     if (!scene_temporal_ || !temporal_ || !ensure_motion_target()) {
         return false;
     }
@@ -5313,11 +5325,15 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
                                     guides.diffuse_hit_distance, guides.specular_motion}) {
                     handed.texture(static_cast<ID3D12Resource*>(guide), gpu::Use::ShaderRead, gpu::Use::Common);
                 }
+                if (guides.light != nullptr) {
+                    handed.texture(static_cast<ID3D12Resource*>(guides.light), gpu::Use::ShaderRead, gpu::Use::Common);
+                    handed.texture(static_cast<ID3D12Resource*>(guides.light_out), gpu::Use::ComputeWrite, gpu::Use::Common);
+                }
             }
         }
         handed.issue();
     }
-    const bool recorded = temporal_inputs_match(in) && temporal_->evaluate(in);
+    bool recorded = temporal_inputs_match(in) && temporal_->evaluate(in);
     if (in.common) {
         handed.undo();
     }
@@ -5371,6 +5387,19 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     // The upscaler binds its own heaps, root signature and pipelines.
     srv_ring_.forget_bound();
     srv_ring_.bind(command_list_.Get());
+    if (recorded && light_back) {
+        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
+        BarriersD3D12 shown{command_list_.Get()};
+        shown.texture(alt_scene_.color.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+        shown.issue();
+        rt::ScenePicture scene{};
+        scene.picture = {alt_scene_.color.Get(), static_cast<std::uint32_t>(alt_scene_.color->GetDesc().Format)};
+        scene.width = scene.image_width = scene.output_width = output.width;
+        scene.height = scene.image_height = scene.output_height = output.height;
+        scene.wide = float_scene_;
+        recorded = light_back(command_list_.Get(), &srv_ring_, scene);
+        shown.undo();
+    }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
     temporal_history_valid_ = recorded;
@@ -6342,6 +6371,31 @@ bool RendererD3D12::rt_reactive_begin(rt::TextureView& reactive) {
 void RendererD3D12::rt_reactive_end() {
     BarriersD3D12 uses{command_list_.Get()};
     uses.texture(reactive_target_.Get(), gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
+    uses.issue();
+}
+
+bool RendererD3D12::rt_scene_color_begin(rt::ScenePicture& scene) {
+    if (!scene_temporal_ || !live_->color || live_->msaa.samples > 1u || output_scene_active_ || wide_live_ || temporal_output_w_ == 0u) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeRead);
+    uses.issue();
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
+    scene.picture = {live_->color.Get(), static_cast<std::uint32_t>(desc.Format)};
+    scene.width = live_->map.width;
+    scene.height = live_->map.height;
+    scene.image_width = static_cast<unsigned>(desc.Width);
+    scene.image_height = desc.Height;
+    scene.output_width = temporal_output_w_;
+    scene.output_height = temporal_output_h_;
+    scene.wide = float_scene_;
+    return true;
+}
+
+void RendererD3D12::rt_scene_color_end() {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->color.Get(), gpu::Use::ComputeRead, gpu::Use::ColorWrite);
     uses.issue();
 }
 

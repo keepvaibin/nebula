@@ -29,7 +29,8 @@
 // Built as rt_metalfx_guides.hlsl (RT_GUIDES_METALFX) for MetalFX's MTLFXTemporalDenoisedScaler: the normal (rgb) and
 // the roughness (u6) apart, the rest the same.
 // The rows of audit 05 5.4 each guide answers:
-//   R1 the colour the denoiser takes is linear HDR light (rt_tone.hlsli kRtToneRaw), never display-encoded;
+//   R1 the colour the denoiser takes is linear HDR light, the sky's and the effects' too (rt_light_boundary.hlsl), in
+//      Rec.2020; the albedos are given in the same primaries;
 //   R2 a mirror ray that met nothing (its length kNoOccluder) has motion: its image stands at infinity and moves with
 //      the camera's turn (kRrFarImage), never zero;
 //   R3 the reflection's motion follows the mirror itself (its point's own motion, S.motion at t19: a turning saucer, a
@@ -47,6 +48,7 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_mirror.hlsli"  // mirror_material: the composite's own lobes
+#include "../pbr/display_transform.hlsli"
 
 Texture2D<float4> g_material : register(t9);   // S.material: r roughness, b the class and its flags (bytes)
 Texture2D<float4> g_base : register(t10);      // S.base
@@ -218,8 +220,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // In linear light, as the specular guide and the radiance they divide (S.base holds the colour encoded); half floats
     // (R6).
+#if RT_GUIDES_METALFX
     g_diffuse[id.xy] = rt_finite(float4(diffuse, 1.0f));
     g_specular[id.xy] = rt_finite(float4(specular, 1.0f));
+#else
+    g_diffuse[id.xy] = rt_finite(float4(pbr_rec709_to_rec2020(diffuse), 1.0f));
+    g_specular[id.xy] = rt_finite(float4(pbr_rec709_to_rec2020(specular), 1.0f));
+#endif
 #if RT_GUIDES_METALFX
     g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, 0.0f));
     g_roughness[id.xy] = rt_finite(guide_roughness);

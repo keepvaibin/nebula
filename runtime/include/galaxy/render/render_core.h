@@ -426,6 +426,8 @@ private:
     // The upscaler's reactive mask raised where the traced light changed (RtWalk::reactive), at the scene's end where a
     // temporal upscaler reads it (draw_walker.cpp walk_scene_end).
     void rt_reactive();
+    // The scene's target as light for the outside denoiser (RtWalk::light_to_denoiser), right before the upscaler.
+    void rt_light_to_denoiser();
     // At a left-out draw's turn: the clear layer's colour over the scene where the draw is one of the clear layer's (a
     // draw the review hides is not).
     void rt_clear_over_at(std::uint32_t draw);
@@ -472,6 +474,7 @@ private:
     }
     void rt_clear_over() noexcept {}
     void rt_reactive() noexcept {}
+    void rt_light_to_denoiser() noexcept {}
     void rt_clear_over_at(std::uint32_t) noexcept {}
     [[nodiscard]] bool rt_lays_clear(std::uint32_t) const noexcept { return false; }
     void rt_count_overlay(std::uint32_t) noexcept {}

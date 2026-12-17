@@ -402,6 +402,7 @@ void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
 void* Backend::image_to_sample(std::uint32_t image) {
     return image != kNoImage && state_ != nullptr ? reinterpret_cast<void*>(std::uintptr_t{image} + 1u) : nullptr;
 }
+void* Backend::image_to_write(std::uint32_t image) { return image_to_sample(image); }
 TextureView Backend::image_to_read(std::uint32_t image) {
     return image != kNoImage && state_ != nullptr ? TextureView{reinterpret_cast<void*>(std::uintptr_t{image} + 1u), 0u} : TextureView{};
 }

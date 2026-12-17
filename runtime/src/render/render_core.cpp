@@ -2469,7 +2469,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     }
     // Pipelines not yet asked for, for the settings in use.
     {
-        const bool wide = wide_scene_;
+        const bool wide = wide_scene_ || renderer_.light_scene();
         const bool float_scene = renderer_.float_scene();
         // Native interpolation replays geometry and does not write temporal reconstruction targets.
         const bool motion = renderer_.temporal_mode();

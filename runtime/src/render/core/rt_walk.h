@@ -43,6 +43,7 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
 #include "galaxy/render/rt/rt_transient_heap.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
@@ -774,6 +775,24 @@ struct RtReactiveInput {
     RtAllocate allocate;
 };
 
+// The light boundary's calls (RtWalk::light_to_denoiser and light_to_scene), around an outside denoiser that takes light.
+struct RtLightInput {
+    void* commands = nullptr;
+    void* descriptors = nullptr;
+    unsigned frame_slot = 0u;
+    std::uint64_t frame_index = 0u;
+    rt::ScenePicture scene{};
+    RtAllocate allocate;
+};
+
+// Whether the stage's water moves on in a frame. Played, it follows the display's clock. In a run of fixed steps, and in
+// the references, it follows the stage's: a reference adds up frames for as long as the stage's time stands
+// (RtWalk's path means), so water moving under it would be averaged over its waves, and water left out of it, as it once
+// was, made the reference a picture of another scene.
+[[nodiscard]] constexpr bool rt_water_moves(bool fixed_steps, bool reference, float stage_seconds, float stage_seconds_before) noexcept {
+    return (!fixed_steps && !reference) || stage_seconds != stage_seconds_before;
+}
+
 // The primary visibility's table (t3 of rt_primary_vis.hlsl from g_pass.w): the items the frame's table holds, the water
 // slots given, each slot's item, the frame list's items mapped, then by list item the tracer's item from 1 (0: none). A
 // list longer than the raster's words can name (kVisListMost) is mapped to that many: a word past them names nothing.
@@ -1080,6 +1099,11 @@ public:
     // their history, and on falling water's foam (rt_reactive.hlsl). False where this frame's walk left none of that
     // (frame_index another frame's, or none of the three ran) or the pass was not recorded.
     bool reactive(const RtReactiveInput& in);
+    // The scene's target (read in shaders) as light, whole, in an image of the tracer's: `guides` takes it and the image the
+    // denoiser's answer goes to (rt_light_boundary.hlsl). False where it was not recorded: the guides name neither.
+    bool light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides);
+    // The denoiser's answer shown in the scene's output target (`in.scene`, in storage use), right after it ran.
+    bool light_to_scene(const RtLightInput& in);
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
     [[nodiscard]] const rt::RtWaterScene& water() const noexcept { return water_scene_; }
@@ -1479,6 +1503,16 @@ private:
     std::uint32_t reactive_bits_ = 0u;
     unsigned reactive_size_[2]{};
     bool reactive_told_ = false;  // the log has said once what the reactive pass takes
+    // The light boundary's images (rt_light_boundary.hlsl), kept while an outside denoiser takes light: 0 what it takes, 1 what
+    // it gives.
+    struct LightImage {
+        std::uint32_t image = rt::kNoImage;
+        unsigned width = 0u, height = 0u;
+    };
+    LightImage light_images_[2]{};
+    [[nodiscard]] bool light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index);
+    void free_light_images(std::uint64_t frame_index) noexcept;
+    [[nodiscard]] bool light_pass(const RtLightInput& in, bool back, const rt::PassBinds& images, unsigned width, unsigned height);
     bool sharc_clear_ = true;       // the radiance cache is cleared before its next update (new, or a new stage or anchor)
     std::uint32_t sharc_key_ = 0u;
     bool noise_filled_ = false;

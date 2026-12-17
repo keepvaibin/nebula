@@ -1474,6 +1474,8 @@ void* Backend::image_to_sample(std::uint32_t image) {
     return state_->images[image].get();
 }
 
+void* Backend::image_to_write(std::uint32_t image) { return image_to_sample(image); }
+
 // Metal binds a renderer's slot by its MTLTexture (dispatch: binds.textures).
 TextureView Backend::image_to_read(std::uint32_t image) {
     if (state_ == nullptr || image >= state_->images.size() || state_->images[image] == nullptr) {
@@ -2063,6 +2065,7 @@ BufferView Backend::view_of(gpu::Address, std::uint64_t, std::uint32_t& offset) 
 }
 void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
 void* Backend::image_to_sample(std::uint32_t) { return nullptr; }
+void* Backend::image_to_write(std::uint32_t) { return nullptr; }
 TextureView Backend::image_to_read(std::uint32_t) { return {}; }
 void Backend::end_counters() {}
 void Backend::read_counters(unsigned, std::uint32_t out[kCounters]) const {

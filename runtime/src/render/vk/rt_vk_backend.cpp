@@ -1352,6 +1352,15 @@ void* Backend::image_to_sample(std::uint32_t image) {
     return &texture;
 }
 
+void* Backend::image_to_write(std::uint32_t image) {
+    if (image >= state_->images.size() || state_->images[image] == nullptr) {
+        return nullptr;
+    }
+    vk::Texture& texture = *state_->images[image];
+    image_to(state_->commands, texture, VK_IMAGE_LAYOUT_GENERAL);
+    return &texture;
+}
+
 // A renderer's texture slot takes a view and the layout it is in (dispatch's set 0 image views).
 TextureView Backend::image_to_read(std::uint32_t image) {
     auto* const texture = static_cast<vk::Texture*>(image_to_sample(image));

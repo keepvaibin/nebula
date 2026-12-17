@@ -325,6 +325,86 @@ bool RtWalk::reactive(const RtReactiveInput& in) {
     return done;
 }
 
+bool RtWalk::light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index) {
+    if (image.image != rt::kNoImage && image.width == width && image.height == height) {
+        return true;
+    }
+    if (image.image != rt::kNoImage) {
+        retired_.emplace_back(frame_index, image.image);
+    }
+    image = {backend_.make_image(rt::ImageFormat::Rgba16f, width, height, name), width, height};
+    return image.image != rt::kNoImage;
+}
+
+void RtWalk::free_light_images(std::uint64_t frame_index) noexcept {
+    for (LightImage& image : light_images_) {
+        if (image.image != rt::kNoImage) {
+            retired_.emplace_back(frame_index, image.image);
+        }
+        image = {};
+    }
+}
+
+bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& images, unsigned width, unsigned height) {
+    const RtUpload pass = in.allocate(256u, 256u);
+    if (pass.cpu == nullptr) {
+        return false;
+    }
+    RtPassConstants pc{};
+    pc.pass[0] = back ? 1u : 0u;
+    pc.pass[1] = in.scene.wide ? 1u : 0u;
+    pc.pass[2] = width;
+    pc.pass[3] = height;
+    std::memcpy(pass.cpu, &pc, sizeof(pc));
+    rt::PassBinds binds = images;
+    binds.pass_constants = {pass.gpu, 256u};
+    return backend_.dispatch(RtShader::LightBoundary, binds, ceil_div(width, 8u), ceil_div(height, 8u));
+}
+
+bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides) {
+    guides.light = guides.light_out = nullptr;
+    const rt::ScenePicture& scene = in.scene;
+    if (!rt::rt_active() || !backend_.started() || in.commands == nullptr || scene.picture.texture == nullptr || !in.allocate ||
+        scene.width == 0u || scene.height == 0u || scene.width > scene.image_width || scene.height > scene.image_height ||
+        scene.output_width == 0u || scene.output_height == 0u) {
+        return false;
+    }
+    if (!light_image(light_images_[0], scene.image_width, scene.image_height, "rt light to denoise", in.frame_index) ||
+        !light_image(light_images_[1], scene.output_width, scene.output_height, "rt light denoised", in.frame_index)) {
+        return false;
+    }
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    rt::PassBinds binds{};
+    binds.textures[0] = scene.picture;
+    binds.writes[0] = light_images_[0].image;
+    const bool done = light_pass(in, false, binds, scene.width, scene.height);
+    if (done) {
+        guides.light = backend_.image_to_sample(light_images_[0].image);
+        guides.light_out = backend_.image_to_write(light_images_[1].image);
+    }
+    backend_.end();
+    if (guides.light == nullptr || guides.light_out == nullptr) {
+        guides.light = guides.light_out = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool RtWalk::light_to_scene(const RtLightInput& in) {
+    const rt::ScenePicture& scene = in.scene;
+    if (!backend_.started() || in.commands == nullptr || scene.picture.texture == nullptr || !in.allocate ||
+        light_images_[1].image == rt::kNoImage || scene.width > light_images_[1].width || scene.height > light_images_[1].height) {
+        return false;
+    }
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    rt::PassBinds binds{};
+    binds.textures[0] = backend_.image_to_read(light_images_[1].image);
+    binds.write_texture = scene.picture;
+    const bool done = binds.textures[0].texture != nullptr && light_pass(in, true, binds, scene.width, scene.height);
+    backend_.end();
+    return done;
+}
+
 RtPlan rt_plan(const RtPlanInput& in) noexcept {
     RtPlan plan;
     if (!rt::rt_active()) {
@@ -658,6 +738,7 @@ void RtWalk::stop() noexcept {
     alias_lives_.clear();
     alias_plan_ = {};
     images_width_ = images_height_ = 0u;
+    light_images_[0] = light_images_[1] = {};
     sharc_hash_ = sharc_data_ = rt::kNoBuffer;
     instance_buffer_ = rt::kNoBuffer;
     instance_capacity_ = 0u;
@@ -1456,6 +1537,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     release_retired(in.frame_index);
+    if (!in.guides) {
+        free_light_images(in.frame_index);
+    }
     rings_placed_ = false;  // place_water's, this frame's alone
     ring_bodies_placed_.fill(false);
     ringed_items_.clear();

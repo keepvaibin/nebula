@@ -620,10 +620,10 @@ sl::Resource resource(const TemporalImage& image, VkImageLayout layout) {
 }
 
 // One of the tracer's images (Backend::image_to_sample: a vk::Texture in the shader-read layout) as Streamline takes it.
-sl::Resource traced(void* texture) {
+sl::Resource traced(void* texture, VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
     const auto& t = *static_cast<const vk::Texture*>(texture);
     return resource(TemporalImage{t.image, t.view, VK_IMAGE_ASPECT_COLOR_BIT, t.format, t.width, t.height, t.usage},
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    layout);
 }
 
 class DlssUpscaler final : public TemporalUpscaler, public rt::Denoiser {
@@ -667,7 +667,7 @@ public:
         streamline_common::fill_constants(constants, in);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
-        if (rr_ && guides_.valid) {
+        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
             return evaluate_rr(in, *token, constants);
         }
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
@@ -738,7 +738,6 @@ private:
     // (rt_rr_guides.hlsl), denoised and upscaled in one.
     bool evaluate_rr(const TemporalUpscaleInputs& in, sl::FrameToken& token, sl::Constants& constants) {
         const rt::DenoiseGuides guides = guides_;
-        guides_.valid = false;  // each frame's own
         if (!streamline::dlss_rr_supported()) {
             return failed("ray reconstruction not supported");
         }
@@ -765,10 +764,11 @@ private:
             }
         }
         temporal_barriers(in, false);
-        sl::Resource color = resource(in.color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // The scene as light and the image its answer goes to (rt_light_boundary.hlsl), not the scene's own targets.
+        sl::Resource color = traced(guides.light);
         sl::Resource depth = resource(in.depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         sl::Resource motion = resource(in.motion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        sl::Resource output = resource(in.output, VK_IMAGE_LAYOUT_GENERAL);
+        sl::Resource output = traced(guides.light_out, VK_IMAGE_LAYOUT_GENERAL);
         sl::Resource diffuse = traced(guides.diffuse_albedo);
         sl::Resource specular = traced(guides.specular_albedo);
         sl::Resource normal = traced(guides.normal_roughness);

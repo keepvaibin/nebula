@@ -437,6 +437,12 @@ public:
     // scene (no temporal upscaler) or where it was made without unordered access. Until rt_reactive_end.
     [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);
     void rt_reactive_end();
+    // The scene's target as a pass reads it, at the scene's end before the upscaler (RenderCore::rt_light_to_denoiser): false
+    // without a temporal upscaler this scene or a single-sampled target. Until rt_scene_color_end. The pass that shows the
+    // denoised light in the output target then runs right after the upscaler (record_temporal_upscale).
+    [[nodiscard]] bool rt_scene_color_begin(rt::ScenePicture& scene);
+    void rt_scene_color_end();
+    void set_rt_light_back(rt::LightBack back) { rt_light_back_ = std::move(back); }
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
     // The visibility buffer (galaxy/render/rt/vis_buffer.h). vis_scene: this scene's motion pass binds the visibility
@@ -450,6 +456,9 @@ public:
     [[nodiscard]] bool draws_vis() const noexcept { return true; }
     // HDR output keeps the scene in the wide format, in every look (prepared_scene_variants).
     [[nodiscard]] bool float_scene() const noexcept { return float_scene_; }
+    // Whether the 3D scene's target alone is RGBA16F, the rest of the frame in ten bits: for a denoiser that takes light,
+    // on a standard display (rt_tone.hlsli kRtToneOpen: light past the display's box is kept until it).
+    [[nodiscard]] bool light_scene() const noexcept { return light_scene_; }
     [[nodiscard]] bool rt_water_vis_begin();
     void rt_water_vis_end();
     [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
@@ -1183,6 +1192,9 @@ private:
     // the display's range once (FinalWriteHdr). apply_window_size makes the targets again when it changes. The wide set
     // and its camera are not used then: the scene is already wide, and HDR wants no shoulder before the last write.
     bool float_scene_ = false;
+    bool light_scene_ = false;  // light_scene(); live_->hdr is either
+    rt::LightBack rt_light_back_;
+    [[nodiscard]] bool denoiser_takes_light() const;  // DLSS Ray Reconstruction, by the settings and the device
     [[nodiscard]] DXGI_FORMAT scene_color_format() const noexcept {
         return float_scene_ ? kSceneHdrColorFormat : kSceneColorFormat;
     }
