@@ -27,3 +27,4 @@ mods.stale-declared-name	agent-2	defect	27 example tests have a declared name th
 mods.stale-held-open	agent-2	gap	an old result that cannot be removed (rmtree ignore_errors) answers for the new run
 mods.copy-lost-a-suite	agent-2	gap	a reused copy that lost a suite's folder still matches its stamp: the suite leaves the run without a word
 mods.build-failed-once	agent-2	defect	a failed mod build is kept with the stamp, so a build ended by the machine stays failed until a file changes
+mods.second-run-failed	agent-2	gap	a test played twice: only the second play's facts are compared, its verdict is never read
