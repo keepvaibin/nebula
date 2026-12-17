@@ -194,6 +194,9 @@ target_compile_definitions(galaxy_rt_bindings_tests PRIVATE
 # The tracer's shader rules read from the shader sources (the tree's root its argument): the world cache's jitter, metal
 # in metal, Ray Reconstruction's linear light, one facing limit, the console's mirror copy left out.
 galaxy_test(galaxy_rt_shader_rules_tests SOURCES "${galaxy_rt_dir}/rt_shader_rules_tests.cpp" ARGS "${galaxy_root}")
+# The path-traced reference's own paths, on the processor, in scenes whose light has a closed form (a furnace, a lamp and a
+# wall, mirrors, a pane), each refused again with a fault planted.
+galaxy_test(galaxy_rt_reference_tests SOURCES "${galaxy_rt_dir}/rt_reference_tests.cpp" LIBS galaxy_pbr)
 # The denoiser's tiers, the built-in denoiser's passes and shot rule, the retired tier gone from the sources (the tree's
 # root its argument).
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"
