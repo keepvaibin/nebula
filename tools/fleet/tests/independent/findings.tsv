@@ -21,4 +21,6 @@ A4-73	mended	merge with w8-1 3e92fd425	select.unit-test-tools is right in the me
 A4-75	open		a gate self-test that depends on the length of the temporary folder's path
 A4-17	mended	merge with w8-2 ca585332c	all 24 perf probes right (4 at the base)
 A4-76	mended	w8-1 49a6194e5	the mode is installed and on; what is left is A4-78 to A4-81
-A4-82	open		the silent start is in the old copy of the speed matrix
+A4-82	open		the silent start is in the old copy of the speed matrix; the merged tree has both halves (perf.* right, silent)
+A4-78	open		background.direct-start-hidden: the speed matrix starts the game without the hidden flag
+A4-57	mended	w8-3 2fce57997	a trail in a third, and in an eighth, of the picture is refused; the weaker one is A4-77

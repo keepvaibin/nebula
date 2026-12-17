@@ -1,4 +1,8 @@
 id	owner	class	finding
+background.window-of-an-orphan	agent-1	gap	the run's program starts another and ends: nobody watches that one (A4-79)
+background.no-sound-reader	agent-1	gap	the sound sessions cannot be read, and the run goes on unwatched without a word (A4-80)
+background.switched-off-by-a-variable	agent-1	gap	NEBULA_BACKGROUND=0 in one shell beats the switch of the PC (A4-81)
+background.direct-start-hidden	agent-2	defect	the speed matrix starts the game without the hidden flag, which alone keeps it off the display's HDR and the controllers' motors (A4-78)
 build.shader.kept-file-open	agent-5	gap	two shader steps at once: the second ends red when the first holds the kept file open (A4-62). No wrong shader was ever seen
 build.fast.killed-while-edited	agent-5	defect	a build that compiled an edit and was killed, then the earlier file put back with its older time: the old object stays (A4-69)
 build.fast.same-size-and-time	agent-5	gap	a file replaced with the same length and time is seen neither by git nor by ninja
@@ -19,14 +23,12 @@ visual.verify.reference-is-the-picture	nobody	gap	a reference that is the live p
 visual.verify.one-frame-eight-times	nobody	gap	eight copies of one picture have no flicker; nothing asks whether a new one was drawn
 visual.verify.no-stop	nobody	gap	a table with no stop gives 0 of 0 and exit 0
 visual.shimmer.half-the-light	agent-3	policy	the mean level may be half of the reference's (MEAN_LEVEL_LIMIT 0.5)
-loop.trail.third-of-the-picture	agent-3	defect	the history check takes the median of the blocks: a trail in less than half of the picture reads 0
-loop.changed.noisy-tile	agent-3	defect	a tile that differs between two runs of one program is blind, and nobody is told (A4-63)
-loop.changed.same-folder	agent-3	gap	a capture compared with itself (A4-64)
-loop.changed.its-own-repeat	agent-3	gap	the changed build's own capture given as the repeat (A4-64)
-loop.changed.one-repeat	agent-3	gap	one repeat where three are asked for (A4-64)
-loop.changed.failed-run	agent-3	gap	the run behind a capture failed (A4-64)
+loop.trail.third-weaker	agent-3	gap	a trail of 45 hundredths in a third of the picture: a block counts from 50 (A4-77)
 pictures.failed-run	agent-1	policy	the picture check does not ask how its run ended: the run's own check is red for that, so this is a second lock only
 select.mod-engine	agent-1	policy	a landing runs no mod suite (scope.tsv, the mods line): a change of the mod engine is tested by the test driver's own load only
 select.mod-test	agent-1	policy	the same: a changed mod test is not played, only mods/pages
 select.mod-runner	agent-1	policy	the same for the program that plays them
-route.trace.commit-gone	agent-1	gap	a clone without the commit of the trace: `plan` says nothing (A4-74)
+types.shadowed	agent-5	gap	a new file in an earlier include folder stands before one that was read (A4-83; no reach in the tree of today)
+types.has-include	agent-5	gap	a file that __has_include asked for has come (A4-83; no reach in the tree of today)
+visual.rt-probe.census-short	agent-2	gap	fewer lines than the census says (A4-84)
+visual.rt-probe.passes-refused	agent-2	gap	refused passes of the tracer are not read (A4-84)

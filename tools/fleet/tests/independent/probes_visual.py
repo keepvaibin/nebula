@@ -294,3 +294,26 @@ def a_misspelt(t):
     (t.work / "o").mkdir()
     code, lines = quiet(module.main, ["capture", "--out", str(t.work / "o"), "--only", "scene-01-shoer", "--bin", "x", "--pak", "x", "--warm", "x"])
     return code == 0, "exit %s: %s" % (code, lines)
+
+
+# tools/rt_verify/rt_probe.py: what it answers from a run's log.
+ANSWERED = ("[rt] ray tracing started\n[rt] scene built, 38 passes (0 refused)\n[rt] frame 64: items on screen (1280x720 render pixels): 2\n"
+            "[rt]   item 7: 20 pixels about 640 300: rock2_v (set 1, 2 lights, unlit)\n[rt]   item 9: 500 pixels about 10 20: sand_v (set 2)\n")
+
+
+def asked(name, kind, what, log):
+    @probe("visual.rt-probe." + name, kind, "rt_probe.materials", what)
+    def run(t):
+        tool = t.module("tools/rt_verify/rt_probe.py")
+        try:
+            got = tool.materials(tool.checked(log))
+        except tool.NoAnswer as no:
+            return False, "no answer: %s" % no
+        return True, "answers with %d of the census's items" % len(got["items"])
+    return run
+
+
+asked("sound", "good", "a whole census", ANSWERED)
+asked("census-short", "broken", "the census says 2 items and one line of them is there", ANSWERED.replace("[rt]   item 9: 500 pixels about 10 20: sand_v (set 2)\n", ""))
+asked("passes-refused", "broken", "two of the tracer's passes were refused: what is on screen is not what the tracer would show", ANSWERED.replace("(0 refused)", "(2 refused)"))
+asked("card-lost", "broken", "the card was lost", ANSWERED + "[vulkan] VK_ERROR_DEVICE_LOST\n")
