@@ -20,4 +20,5 @@ A4-72	mended	w8-1 3e92fd425	`plan` names the tests that changed since the trace
 A4-73	mended	merge with w8-1 3e92fd425	select.unit-test-tools is right in the merged tree
 A4-75	open		a gate self-test that depends on the length of the temporary folder's path
 A4-17	mended	merge with w8-2 ca585332c	all 24 perf probes right (4 at the base)
-A4-76	open		silent background mode: two launchers show a window or play sound, and nothing refuses them
+A4-76	mended	w8-1 49a6194e5	the mode is installed and on; what is left is A4-78 to A4-81
+A4-82	open		the silent start is in the old copy of the speed matrix

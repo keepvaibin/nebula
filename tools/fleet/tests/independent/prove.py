@@ -182,6 +182,10 @@ def main(argv=None):
     p.add_argument("--no-known", action="store_true", help="no list: any wrong answer is exit 1")
     p.add_argument("--list", action="store_true")
     a = p.parse_args(argv)
+    # No probe starts a game, shows a window or plays a sound. The PC's own switch of the background mode (tools/fleet/background.py) must not
+    # turn the methods under proof into new programs: the suite has a switch of its own, which is off.
+    os.environ["NEBULA_BACKGROUND_SWITCH"] = str(HERE / "no-switch")
+    os.environ.pop("NEBULA_BACKGROUND", None)
     tree = pathlib.Path(a.tree).resolve()
     load_probes()
     rows = [r for r in PROBES.values() if not a.only or any(r["id"].startswith(o) for o in a.only)]

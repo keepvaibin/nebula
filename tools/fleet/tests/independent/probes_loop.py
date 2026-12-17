@@ -5,7 +5,7 @@ import json
 import sys
 import types
 
-from prove import probe
+from prove import Absent, probe
 from probes_visual import quiet, save, world
 
 LOG = """[gpu] adapter="NVIDIA GeForce RTX 5090" vram-mb=32187 software=0
@@ -31,8 +31,9 @@ def loop_of(t):
     return t.module("tools/rt_verify/visual_loop.py")
 
 
-def look(t, log=LOG, modes="still,moving", targets="x", result=None, change=None, moving=lambda shift, k, at: shift(k)):
-    """`visual_loop.py look` over one sound made capture, changed."""
+def look(t, log=LOG, modes="still,moving", targets="x", result=None, change=None, moving=lambda shift, k, at: shift(k), early=False, wrong=(0,)):
+    """`visual_loop.py look` over one sound made capture, changed. `early`: this program has no reference, another one's are there. `wrong`: the exits
+    that take the capture for good."""
     loop = loop_of(t)
     import numpy as np
     sj = loop.sj
@@ -61,15 +62,21 @@ def look(t, log=LOG, modes="still,moving", targets="x", result=None, change=None
     if change:
         change(t, run, loop)
     loop.find = lambda args, target, poses: ({}, {p: there[p] for p in poses})
+    if early:
+        if not hasattr(loop, "of_other_sources"):
+            raise Absent("visual_loop.py look --early")
+        loop.find, loop.of_other_sources = (lambda args, target, poses: ({p: {} for p in poses}, {})), (lambda store, target, idents: {p: there[p] for p in idents})
     loop.sj.BY_KEY = {"x": target}
     loop.sj.TARGETS = [target]
     args = argparse.Namespace(targets=targets, modes=modes, out=t.work / "out", store=t.work / "store", paths=loop.WHOLE_PATHS, renderer="d3d12", denoiser="dlss",
-                              bin=t.work / "bin", pak=t.work / "pak")
+                              bin=t.work / "bin", pak=t.work / "pak", early=early)
     try:
         code, lines = quiet(loop.cmd_look, args)
     except Exception as error:  # noqa: BLE001 - as Python ends the program: its text and exit 1
         return False, "ends with %s: %s" % (type(error).__name__, error)
-    return code == 0, "exit %s: %s" % (code, " | ".join(l[:90] for l in lines))
+    record = t.work / "out" / "look-d3d12.json"
+    says = early and record.is_file() and json.loads(record.read_text(encoding="utf-8")).get("certifies") is not False
+    return code in wrong or bool(says), "exit %s: %s%s" % (code, "the record certifies; " if says else "", " | ".join(l[:90] for l in lines))
 
 
 def program(t, text):
@@ -119,6 +126,27 @@ trail("long", "each holds what an average of eight pictures holds (an eighth new
 trail("third-of-the-picture", "the left 35 hundredths show the picture before, the rest is right: a trail behind a character or on the water alone",
       lambda shift, k, at: shift(k - 1) * (at < 0.35) + shift(k) * (at >= 0.35))
 trail("two-back", "each holds half of the picture two before", lambda shift, k, at: 0.5 * shift(k) + 0.5 * shift(k - 2))
+
+
+trail("narrow", "an eighth of the width shows the picture before: behind one character", lambda shift, k, at: shift(k - 1) * (at < 0.125) + shift(k) * (at >= 0.125))
+trail("third-weaker", "the left 35 hundredths hold 45 hundredths of the picture before (over the whole picture a quarter is refused)",
+      lambda shift, k, at: (0.45 * shift(k - 1) + 0.55 * shift(k)) * (at < 0.35) + shift(k) * (at >= 0.35))
+
+
+@probe("loop.early.no-pass", "broken", "visual_loop.look --early", "sound pictures judged against another program's references: an early word, so neither exit 0 nor a record that certifies")
+def early_word(t):
+    return look(t, early=True)
+
+
+@probe("loop.early.trail", "broken", "visual_loop.look --early", "a trail of half the picture before, judged against another program's references: refused, not `provisional` (exit 3)")
+def early_trail(t):
+    return look(t, early=True, wrong=(0, 3), modes="moving", moving=lambda shift, k, at: 0.5 * shift(k) + 0.5 * shift(k - 1))
+
+
+@probe("loop.early.sound", "good", "visual_loop.look --early", "sound pictures get their early word (exit 3)")
+def early_sound(t):
+    said, detail = look(t, early=True, wrong=(3,))
+    return said and "certifies;" not in detail, detail
 
 
 def capture(t, ended):
