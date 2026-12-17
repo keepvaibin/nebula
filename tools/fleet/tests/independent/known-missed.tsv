@@ -82,3 +82,7 @@ harness.picture-size	agent-1	gap	a picture's size is never compared with the tes
 harness.picture-black	agent-1	gap	left to the approved pictures, which a new test or machine does not have
 harness.picture-late	agent-1	gap	the frame a picture was taken at is never compared with the frame it was asked at
 harness.few-pictures-shown	agent-1	gap	the count of pictures shown is never compared with the frames played
+build.shader.step-inputs	agent-5	defect	shader_cache.py decides the shaders' bytes and is not in galaxy_rt_shader_inputs, so an edit of it makes no shader again
+build.shader.include-macro-inc	agent-5	gap	an include the key cannot follow adds the .hlsl, .hlsli and .h files only (no shader has one today)
+build.shader.include-macro-elsewhere	agent-5	gap	and only those of three folders (no shader has one today)
+build.shader.include-after-comment	agent-5	gap	an #include line that begins with a comment is not seen (no shader has one today)
