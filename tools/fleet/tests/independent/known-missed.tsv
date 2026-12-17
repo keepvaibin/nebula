@@ -28,3 +28,14 @@ mods.stale-held-open	agent-2	gap	an old result that cannot be removed (rmtree ig
 mods.copy-lost-a-suite	agent-2	gap	a reused copy that lost a suite's folder still matches its stamp: the suite leaves the run without a word
 mods.build-failed-once	agent-2	defect	a failed mod build is kept with the stamp, so a build ended by the machine stays failed until a file changes
 mods.second-run-failed	agent-2	gap	a test played twice: only the second play's facts are compared, its verdict is never read
+fleet.icarus.missing-program	agent-1	defect	hosts.command ends with $LASTEXITCODE, which a program that is not there never sets: exit 0
+fleet.icarus.failed-cmdlet	agent-1	defect	a failed Set-Location or other cmdlet on Icarus does not end the script and leaves exit 0
+fleet.icarus.copy-failed	agent-1	defect	a job on Icarus that is only cmdlets ends with 0 whatever they did
+fleet.batch.other-machine	agent-1	defect	a kept case does not say on which machine it passed: the same results file answers for another
+fleet.batch.other-folder	agent-1	defect	a kept case does not hold --cwd: a relative command's pass in one tree answers for another tree
+fleet.batch.other-settings	agent-1	gap	a kept case does not hold the GALAXY_, NEBULA_ and LUMA_ variables its test reads
+fleet.batch.unnamed-input	agent-1	gap	a file named in the command and not in inputs can change and the pass is still kept
+fleet.run.left-behind	agent-1	gap	a job whose programs had to be ended by force after it ended with 0 is exit 0; only `outlived` in the record says so
+fleet.lock.recover-beside-a-taker	agent-1	gap	recover moves a live lock aside and cannot put it back when a third takes the name: two holders
+gate.lock.two-newcomers	agent-1	defect	two gates that meet a dead holder: the second removes the first one's new lock and both hold it
+gate.alive.refused	agent-1	defect	measure_wait.process_alive calls a running process ended when the system refuses to open it
