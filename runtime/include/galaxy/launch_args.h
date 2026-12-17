@@ -194,6 +194,9 @@ enum RtDiagnostic : std::uint32_t {
     // rt-paths-held (with rt-paths): a frame in which the world moved traces one path a pixel, and the means start at the
     // first frame it is held, at rt-paths' own count. The held means are rt-paths' own (the same seeds, the same paths)
     kRtDiagnosePathsHeld = 1u << 11u,
+    // rt-no-glow (the owner's matched captures, 12-17): no glowing part is made a lamp or an area light, and hot bodies show
+    // at their art; the exposure stays the stage's, which glow never moves (rt_glue.cpp)
+    kRtDiagnoseNoGlow = 1u << 12u,
 };
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
@@ -212,6 +215,7 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-cold-pipelines", kRtDiagnoseColdPipelines},
     {"rt-from-zero", kRtDiagnoseFromZero},
     {"rt-paths-held", kRtDiagnosePathsHeld},
+    {"rt-no-glow", kRtDiagnoseNoGlow},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},
