@@ -32,7 +32,8 @@ PbrSurface mirror_surface(uint item, float4 material, float3 colour) {
 
 // How the surface turns within the pixel (pbr_lit_on): its normal against its neighbours' on the screen, the nearer of the two
 // each way, so a crease beside the pixel is none of its own. `n` the normal it is shaded by; `guides`, `normals` S.guide and
-// S.normal.
+// S.normal. Smooth normals against smooth normals: a pixel shaded by its flat face (its smooth normal turned from the eye)
+// does not turn. Its face against its neighbours' smooth normals read as a sharp bend, the sun's highlight a pale patch.
 float3 mirror_turn_step(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, int2 by, float4 guide, float3 n) {
     float3 least = float3(0.0f, 0.0f, 0.0f);
     float far2 = 1.0f;  // past a radian: another face
@@ -50,6 +51,9 @@ float3 mirror_turn_step(Texture2D<float4> guides, Texture2D<float4> normals, int
     return least;
 }
 PbrTurn mirror_turn(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, float3 n) {
+    if (dot(rt_unoct(normals.Load(int3(pixel, 0)).rg), n) < 0.9999f) {
+        return pbr_turn(float2(0.0f, 0.0f), float2(0.0f, 0.0f));
+    }
     float3 t, b;
     rt_basis(n, t, b);
     const float3 across = mirror_turn_step(guides, normals, pixel, int2(1, 0), guide, n);

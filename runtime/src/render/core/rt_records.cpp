@@ -7,13 +7,14 @@
 #include <cstring>
 
 #include "galaxy/render/rt/rt_stage.h"
+#include "render/core/rt_emitters.h"
 #include "render/core/rt_stages.h"
 
 namespace galaxy::render::core {
 
 bool RtSurfaces::open(std::string_view bytes, std::string& why) {
     pak_.reset();
-    keys_.clear();
+    stages_.clear();
     bytes_.clear();
     if (bytes.empty()) {
         why = "the pak has none";
@@ -25,7 +26,7 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
     if (!pak) {
         return false;
     }
-    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> keys;
+    std::unordered_map<std::uint32_t, RtStageRecord> stages;
     for (const pbr::PakStage& stage : pak->stages()) {
         const std::string_view name(stage.name, std::find(std::begin(stage.name), std::end(stage.name), '\0') - std::begin(stage.name));
         const std::optional<pbr::StageLight> light = pbr::StageLight::resolve(stage.celestial, stage.sky, why);
@@ -33,9 +34,15 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
             why = std::string(name) + ": " + why;
             return false;
         }
-        keys.emplace(rt_stage_hash(name), light->key());
+        RtStageRecord record{light->key(), {}, stage.celestial.exposure_low, stage.celestial.exposure_high};
+        if (stage.celestial.sky_radiance < pak->skies().size()) {
+            const pbr::float3 fill = pak->skies()[stage.celestial.sky_radiance].fill;
+            const float scale = stage.celestial.sky_scale / 100.0f;
+            record.sky = {fill.x * scale, fill.y * scale, fill.z * scale};
+        }
+        stages.emplace(rt_stage_hash(name), record);
     }
-    keys_ = std::move(keys);
+    stages_ = std::move(stages);
     pak_ = std::move(pak);
     return true;
 }
@@ -64,9 +71,64 @@ RtRecordUse RtSurfaces::use_of(std::uint64_t model, std::uint32_t material, std:
     return use;
 }
 
-std::optional<pbr::StageLight::Sun> RtSurfaces::key(std::uint32_t stage) const noexcept {
-    const auto it = keys_.find(stage);
-    return stage != 0u && it != keys_.end() ? std::optional(it->second) : std::nullopt;
+std::optional<RtStageRecord> RtSurfaces::stage(std::uint32_t stage) const noexcept {
+    const auto it = stages_.find(stage);
+    return stage != 0u && it != stages_.end() ? std::optional(it->second) : std::nullopt;
+}
+
+RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept {
+    constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+    // The least light of the lighting sky: open space's starlight, so a silhouette under a black sky is never quite black.
+    constexpr float kStarlight = 0.004f;
+    // How much of a painted sky's saturation its light keeps and its bluest channel against its reddest, at most: a painted
+    // sky's pure blue over every shade turned sand mint and stone violet. The sky's light at which its hue is the shade's
+    // whole, as a share of the lighting sky's: the rest is no sky's light, and even (Battlerock's dim green nebula turned its
+    // brown rock blue).
+    constexpr float kHue = 0.55f, kRatio = 2.2f, kLitShare = 1.0f;
+    float sun[3] = {1.0f, 1.0f, 1.0f}, level = 1.0f;
+    const bool lit = record == nullptr || record->key.body != pbr::kNoSun;
+    if (record != nullptr && lit) {
+        const pbr::float3 light = record->key.illuminance;
+        const float lux = kLuma[0] * light.x + kLuma[1] * light.y + kLuma[2] * light.z;
+        if (lux > 1e-3f && std::isfinite(lux)) {
+            // A disc lights in its own colour; a body that fills a part of the sky in its colour as a light's (rt_body_tint).
+            if (pbr::is_sun(record->key.kind)) {
+                sun[0] = light.x / lux;
+                sun[1] = light.y / lux;
+                sun[2] = light.z / lux;
+            } else {
+                rt_body_tint(light.x, light.y, light.z, sun);
+            }
+            const float shown = lux / 3.14159265f / (1.0f - kRtSkyShare);  // cd/m2, a white face under both
+            const float white = std::clamp(shown, std::max(record->white_low, 1.0f), std::max(record->white_high, 1.0f));
+            level = shown / white;
+        }
+    }
+    float hue[3] = {1.0f, 1.0f, 1.0f};
+    const float share_of_white = lit ? kRtSkyShare : kRtRoomShare;
+    const float sky_level = share_of_white * level * std::max(row.sky_gain, 0.0f);
+    const float recorded[3] = {record != nullptr ? record->sky.x : 0.0f, record != nullptr ? record->sky.y : 0.0f, record != nullptr ? record->sky.z : 0.0f};
+    const float* shows = record != nullptr ? recorded : dome;
+    if (shows != nullptr) {
+        const float gives = kLuma[0] * shows[0] + kLuma[1] * shows[1] + kLuma[2] * shows[2];
+        if (gives > 1e-5f && std::isfinite(gives)) {
+            rt_sky_hue(shows, kHue, kRatio, hue);
+            const float share = std::clamp(gives / (kLitShare * std::max(sky_level, 1e-6f)), 0.0f, 1.0f) * std::clamp(row.sky_hue, 0.0f, 1.0f);
+            for (float& c : hue) {
+                c = 1.0f + (c - 1.0f) * share;
+            }
+        }
+    }
+    // The row's ambient gain is on the display's encoding of the share, as the art names an ambient: a doubling there is more
+    // than fourfold the light.
+    const float encoded = (1.055f * std::pow(share_of_white, 1.0f / 2.4f) - 0.055f) * std::max(row.ambient_gain, 0.0f);
+    const float gained = encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+    RtStageLight out{};
+    for (int c = 0; c < 3; ++c) {
+        out.sun[c] = lit ? sun[c] * (1.0f - kRtSkyShare) * level * std::max(row.sun_gain, 0.0f) : 0.0f;
+        out.sky[c] = std::max(hue[c] * gained / share_of_white * sky_level, kStarlight);
+    }
+    return out;
 }
 
 namespace {

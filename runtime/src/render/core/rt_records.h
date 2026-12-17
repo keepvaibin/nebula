@@ -15,8 +15,32 @@
 
 #include "galaxy/render/pbr/pbr_pak.h"
 #include "render/core/rt_record.h"
+#include "render/core/rt_stages.h"
 
 namespace galaxy::render::core {
+
+// What a stage's record says of its light, the same for as long as the stage is played.
+struct RtStageRecord {
+    // Its key light in the stage's world (StageLight::key): its sun, else its brightest wide body (Battlerock's planet,
+    // Melty Molten's sun of lava); one with no body (pbr::kNoSun) is a room, lit through its portals alone.
+    pbr::StageLight::Sun key;
+    pbr::float3 sky;                                // its sky's mean light with its bodies left out, 1 = 100 cd/m2
+    float white_low = 0.0f, white_high = 0.0f;      // the least and the most luminance the eye settles to as white, cd/m2
+};
+
+// A stage's light as every pass takes it: the sun's on a white face square to it, the lighting sky's mean.
+struct RtStageLight {
+    float sun[3], sky[3];
+};
+// The stage's light, the eye settled to it: a white face square to the sun under the open sky shows white, the sun giving
+// the light's hue and the sky kRtSkyShare of it (as the game's own ambient stands to its key on most stages, and as a clear
+// day's sky does to its sun), each by the stage's gains (rt_stages.tsv); darker than white only where the stage is darker than
+// the eye settles to. The sky's hue is its record's, held by rt_sky_hue, less of it the less light the sky gives: a starfield
+// colours no shade. No `record` (a mod's stage): an even white sun and the hue of its dome as measured (`dome`; null: none yet).
+[[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept;
+inline constexpr float kRtSkyShare = 0.127f;
+// A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).
+inline constexpr float kRtRoomShare = 0.214f;
 
 class RtSurfaces {
 public:
@@ -28,15 +52,13 @@ public:
     // A material's record and its maps by the material's own map numbers; `images`: what each of those shows
     // (NebulaTexture.image_id, 0 none). No record: the pak has none for it, or its colour's map is not one of them.
     [[nodiscard]] RtRecordUse use_of(std::uint64_t model, std::uint32_t material, std::span<const std::uint64_t> images) const noexcept;
-    // The stage's key light by rt_stage_hash, in the stage's world (StageLight::key): its sun, else its brightest wide
-    // body (Battlerock's planet, Melty Molten's sun of lava); one with no body (pbr::kNoSun) is a room, lit through its
-    // portals alone. Nothing: the pak does not know the stage.
-    [[nodiscard]] std::optional<pbr::StageLight::Sun> key(std::uint32_t stage) const noexcept;
+    // The stage's record by rt_stage_hash. Nothing: the pak does not know the stage.
+    [[nodiscard]] std::optional<RtStageRecord> stage(std::uint32_t stage) const noexcept;
 
 private:
     std::vector<pbr::SurfaceRecord> bytes_;  // the section, on sixteen bytes
     std::optional<pbr::PbrPak> pak_;
-    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> keys_;
+    std::unordered_map<std::uint32_t, RtStageRecord> stages_;
 };
 
 // The pak's (rt/rt_stage.h set_rt_surfaces): written once before the renderer starts, read only after.

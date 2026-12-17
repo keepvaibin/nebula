@@ -151,33 +151,25 @@ void rt_sun_through_air(float rise, float out[3]) noexcept;
 
 // The traced sun's height over the player's ground: `sun` (a unit direction toward it) turned up on its own bearing
 // about `up` (a unit direction). A sun no one sees (`visible` false) under sin 18 degrees is lifted to sin 22 (a
-// grazing sun stretches every shadow past the planet and lights the ground edge on), and any sun no one sees to
-// `unseen_floor` where that is higher (the rise of the key light the game lights its ground by, at most sin 60):
-// Beach Bowl's ground took 0.72 of the game's light at 22 degrees where its key stands at 35, Dusty Dune's 0.71 at
-// 18.8 where its key stands at 60 (RTAAA-016). A sun the player sees keeps its own
+// grazing sun stretches every shadow past the planet and lights the ground edge on). A sun the player sees keeps its own
 // height, no lower than sin 4 (its shadows long, never endless). The bearing keeps the shadows pointing away from
 // the sun in the sky. A sun straight up or down, or not finite, is left as it is.
-void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_floor = 0.0f) noexcept;
+void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept;
 // Whether the traced sun is the one the player sees (rt_sun_lift's `visible`). A sun taken from the sky's picture
 // (`painted`) is. The game's sun object (`object_sun`) is where the sky shows its sun (`sky_shows`) along the same
 // way, within 20 degrees: `sun` a unit direction toward it, `sky` toward the sky's brightest part (any length).
 // Beach Bowl's object sits 4 degrees over the ground while its sky's sun stands 31 degrees up elsewhere: kept at its
 // own height it laid a grazing orange light on every flat face, 0.57 of the game's (RTAAA-016).
 [[nodiscard]] bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[3], const float sky[3]) noexcept;
-// The strength a sun the player sees takes over the key's share (a factor, 1 to 3): its light on ground facing the
-// game's up equal to the game's key there. `rise` is the seen sun's sine of height, `key_rise` the game's key's
-// (0 where the key follows the camera: no level to keep). Sweet Sweet's seen sun at 15 degrees, against a key
-// at 70, left the candy floor at 0.35 of the game's; the sun keeps its height, its shadows long.
-[[nodiscard]] float rt_seen_sun_level(float rise, float key_rise) noexcept;
-
 // The lighting sky's colour from the dome's mean colour (linear), at a luminance of 1: a sky's light is a smooth power
 // of the wavelength, so only its blue against its red is read from the dome (a painted cyan or green sky's green set
 // back between them), at most `most` of its saturation, and its brightest channel never over `ratio` times its
 // dimmest (a clear sky's light is some 10,000 to 15,000 K: about twice as blue as red). A dome with no colour: grey.
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept;
-// A wide body's own colour (its record's light, lux) at a luminance of 1, as a stage with no sun is lit by it where the
-// game names no key: its saturation taken back toward white until its brightest channel is at most four times its
-// dimmest (a lit planet's amber, never a pure primary). A light of nothing or no number: white.
+// A wide body's own colour (its record's light, lux) at a luminance of 1, as a stage with no sun is lit by it: an eye that
+// lives under one coloured light settles most of the way to its hue, so its saturation is taken back toward white until its
+// brightest channel is at most twice its dimmest. At four times, Melty Molten's stone was pink and Battlerock's white plates
+// gold. A light of nothing or no number: white.
 void rt_body_tint(float red, float green, float blue, float out[3]) noexcept;
 
 // An emitter's strength at a screen tile's middle ray (RtEmitterList::bin ranks a busy tile's emitters by it): its

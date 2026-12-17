@@ -97,19 +97,17 @@ bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[
     return along >= kSeenCos;
 }
 
-void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_floor) noexcept {
+void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept {
     // A sun no one sees under 18 degrees lifted to 22 (a key light's way laid flat over the ground the game lights
     // square); a sun the player sees stays at its own height, no lower than 4 degrees (its shadows long, never endless).
     // Lifted to the key light's height, Buoy Base's low sun cast short stubs from 35 degrees, off the sun on its
     // horizon (the owner, 12-09).
     constexpr float kLowest = 0.309f, kLifted = 0.375f, kVisibleLowest = 0.0698f;  // sin 18, 22, 4 degrees
-    constexpr float kFloorMost = 0.866f;  // sin 60 degrees: a key overhead lifts no sun past it
-    const float key_rise = std::isfinite(unseen_floor) ? std::clamp(unseen_floor, 0.0f, kFloorMost) : 0.0f;
     const float rise = sun[0] * up[0] + sun[1] * up[1] + sun[2] * up[2];
     if (!std::isfinite(rise)) {
         return;
     }
-    const float lifted = visible ? std::max(rise, kVisibleLowest) : std::max(rise < kLowest ? kLifted : rise, key_rise);
+    const float lifted = visible ? std::max(rise, kVisibleLowest) : (rise < kLowest ? kLifted : rise);
     if (!(lifted > rise)) {
         return;
     }
@@ -122,14 +120,6 @@ void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_flo
     for (unsigned c = 0; c < 3u; ++c) {
         sun[c] = flat[c] / flat_size * across + up[c] * lifted;
     }
-}
-
-float rt_seen_sun_level(float rise, float key_rise) noexcept {
-    constexpr float kLowest = 0.1f, kMost = 3.0f;
-    if (!std::isfinite(rise) || !std::isfinite(key_rise) || !(key_rise > 0.0f)) {
-        return 1.0f;
-    }
-    return std::clamp(std::min(key_rise, 1.0f) / std::max(rise, kLowest), 1.0f, kMost);
 }
 
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept {
@@ -154,7 +144,7 @@ void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noex
 }
 
 void rt_body_tint(float red, float green, float blue, float out[3]) noexcept {
-    constexpr float kRatio = 4.0f;
+    constexpr float kRatio = 2.0f;
     float hue[3] = {red, green, blue};
     float luminance = 0.0f;
     for (unsigned c = 0; c < 3u; ++c) {

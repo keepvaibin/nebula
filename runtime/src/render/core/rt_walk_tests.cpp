@@ -774,21 +774,21 @@ bool the_emitters_are_finished_binned_and_linked() {
                      low_sun[2] < 0.85f, "a low sun is warmer at the same brightness");
     {
         // A stage lit by a wide body where the game names no key: Battlerock's planet (201 127 27.4 lux) amber at a
-        // luminance of 1, its blue held to a quarter of its red; a grey body grey; a light of nothing or no number white.
+        // luminance of 1, its blue held to half its red; a grey body grey; a light of nothing or no number white.
         float amber[3]{}, grey[3]{}, nothing[3]{}, no_number[3]{};
         rt_body_tint(201.0f, 127.0f, 27.4f, amber);
         rt_body_tint(50.0f, 50.0f, 50.0f, grey);
         rt_body_tint(0.0f, 0.0f, 0.0f, nothing);
         rt_body_tint(NAN, 1.0f, 1.0f, no_number);
-        ok &= expect(std::fabs(luma(amber) - 1.0f) < 1e-4f && amber[0] > 1.3f && amber[2] < 0.4f &&
-                         amber[0] / amber[2] <= 4.0f + 1e-3f && amber[0] / amber[2] > 3.9f,
-                     "a planet's amber, its saturation held to four to one");
+        ok &= expect(std::fabs(luma(amber) - 1.0f) < 1e-4f && amber[0] > 1.1f && amber[2] < 0.7f &&
+                         amber[0] / amber[2] <= 2.0f + 1e-3f && amber[0] / amber[2] > 1.95f,
+                     "a planet's amber, its saturation held to two to one");
         ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-5f && std::fabs(grey[2] - 1.0f) < 1e-5f, "a grey body lights white");
         ok &= expect(nothing[0] == 1.0f && nothing[2] == 1.0f && no_number[0] == 1.0f && no_number[1] == 1.0f, "nothing or no number: white");
         float pure[3]{};
         rt_body_tint(0.0f, 0.0f, 400.0f, pure);
-        ok &= expect(std::fabs(luma(pure) - 1.0f) < 1e-4f && pure[2] / std::max(pure[0], 1e-6f) <= 4.0f + 1e-3f,
-                     "a pure blue body taken back to four to one");
+        ok &= expect(std::fabs(luma(pure) - 1.0f) < 1e-4f && pure[2] / std::max(pure[0], 1e-6f) <= 2.0f + 1e-3f,
+                     "a pure blue body taken back to two to one");
     }
     {
         // Dusty Dune's painted sun 18.7 degrees up, Buoy Base's 2 degrees, over a ground whose up is y.
@@ -797,14 +797,6 @@ bool the_emitters_are_finished_binned_and_linked() {
         float seen[3] = {c187, s187, 0.0f}, unseen[3] = {c187, s187, 0.0f};
         rt_sun_lift(seen, up, true);
         rt_sun_lift(unseen, up, false);
-        // A seen sun at 15 degrees under a key at 70 takes the key's level on the ground, at most 3 times; one over the
-        // key, a rig's key (0) or a sun not finite keep the share.
-        const float s15 = std::sin(15.0f / 57.29578f), s70 = std::sin(70.0f / 57.29578f);
-        ok &= expect(std::fabs(rt_seen_sun_level(0.5f, 0.75f) - 1.5f) < 1e-5f, "a seen sun under the key takes its level");
-        ok &= expect(rt_seen_sun_level(s15, s70) == 3.0f, "a seen sun's level is capped at 3");
-        ok &= expect(rt_seen_sun_level(s70, s15) == 1.0f && rt_seen_sun_level(s15, 0.0f) == 1.0f &&
-                         rt_seen_sun_level(NAN, s70) == 1.0f,
-                     "a sun over its key, a rig's key or no sun keeps the share");
         ok &= expect(seen[1] == s187 && seen[0] == c187 && unseen[1] == s187, "a sun over 18 degrees stays, seen or not");
         const float s2 = std::sin(2.0f / 57.29578f), c2 = std::cos(2.0f / 57.29578f);
         float low_seen[3] = {0.0f, s2, c2}, grazing[3] = {std::cos(0.1f), std::sin(0.1f), 0.0f};
@@ -825,24 +817,13 @@ bool the_emitters_are_finished_binned_and_linked() {
         ok &= expect(!rt_sun_seen(true, true, true, object_on_sky, none), "no sky way: not seen");
         ok &= expect(rt_sun_seen(false, true, false, object_low, none) && !rt_sun_seen(false, false, true, object_low, sky_sun),
                      "a sun from the sky's picture is seen; a key light is not");
-        float beach[3] = {0.0f, s4, c4}, keyless[3] = {0.0f, s4, c4}, low_key[3] = {0.0f, s4, c4}, high_key[3] = {0.0f, s4, c4};
-        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun), 0.577f);
-        ok &= expect(std::fabs(beach[1] - 0.577f) < 1e-4f && beach[0] == 0.0f && beach[2] > 0.81f,
-                     "Beach Bowl's low game sun lifted to its key's 35 degrees, on its own bearing, as g19 had it");
-        rt_sun_lift(keyless, up, false);
-        rt_sun_lift(low_key, up, false, 0.1f);
-        rt_sun_lift(high_key, up, false, 1.0f);
-        ok &= expect(std::fabs(keyless[1] - 0.375f) < 1e-4f && std::fabs(low_key[1] - 0.375f) < 1e-4f,
-                     "an unseen sun with no key, or a key under 22 degrees, lifted to 22");
-        ok &= expect(std::fabs(high_key[1] - 0.866f) < 1e-4f, "a key overhead lifts an unseen sun to 60 degrees at most");
-        float seen_low[3] = {0.0f, s2, c2}, unseen_mid[3] = {c187, s187, 0.0f};
-        rt_sun_lift(seen_low, up, true, 0.577f);
-        rt_sun_lift(unseen_mid, up, false, 0.577f);
-        ok &= expect(std::fabs(seen_low[1] - 0.0698f) < 1e-4f && std::fabs(unseen_mid[1] - 0.577f) < 1e-4f,
-                     "a seen sun takes no key floor; an unseen one over 18 degrees (Dusty Dune's) rises to its key");
-        float over_key[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
-        rt_sun_lift(over_key, up, false, 0.577f);
-        ok &= expect(over_key[1] == 0.9f, "an unseen sun over its key stays");
+        float beach[3] = {0.0f, s4, c4};
+        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun));
+        ok &= expect(std::fabs(beach[1] - 0.375f) < 1e-4f && beach[0] == 0.0f && beach[2] > 0.9f,
+                     "a low game sun its sky does not show lifted to 22 degrees, on its own bearing");
+        float over[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
+        rt_sun_lift(over, up, false);
+        ok &= expect(over[1] == 0.9f, "an unseen sun over 18 degrees stays");
     }
     const float cyan[3] = {0.095f, 0.612f, 0.934f};  // Dusty Dune's painted sky
     float sky[3]{};

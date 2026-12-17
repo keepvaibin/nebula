@@ -4,12 +4,12 @@
 // Tab-separated, '#' lines are notes, a header row names the columns (any case, '_' as ' '); an empty cell keeps the
 // default:
 //   stage          the stage's name as the game names it (any case)
-//   sun            auto (the game's visible sun, else the key light), object (the game's sun alone), key (the key
-//                  light alone), none (no sun traced: the scene keeps its own light), or three numbers: the
-//                  direction toward the sun in the stage's world
-//   sun gain       multiplies the key light's share (0 to 4)
+//   sun            for a stage with no light record in the pak (a mod's; every stage of the game has one, which names its
+//                  sun): auto, object and key (the game's visible sun, else its sky's brightest part, else overhead),
+//                  none (no sun traced), or three numbers: the direction toward the sun in the stage's world
+//   sun gain       multiplies the sun's light (0 to 4; rt_records.h, rt_stage_light)
 //   sun size       the tangent of the sun disc's half angle (0 to 0.2)
-//   ambient gain   multiplies the ambient's share (0 to 4)
+//   ambient gain   multiplies the sky's light, in the display's encoding (0 to 4)
 //   sky gain       multiplies the sky dome as light (0 to 4)
 //   exposure low, exposure high   the stage's exposure's limits, lux (the lamps' strength against the scene)
 //   air            the extinction of the air that scatters light toward the eye, per unit (0 to 0.01; none: space)

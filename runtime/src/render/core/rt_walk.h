@@ -1156,23 +1156,6 @@ public:
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
-    std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
-    std::vector<float> frame_set_screen;           // the share of the view its draws' world bounds cover, summed
-    std::uint32_t frame_key_set = 0xFFFFFFFFu;     // the key set taken (rt_glue.cpp), for the light's census
-    std::uint32_t frame_key_seen = 0xFFFFFFFFu;    // the set whose draws cover the most of the view
-    bool frame_key_follows = false;                // the key set's key follows the camera
-    std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its draws name most
-    struct SetAmbient {
-        std::uint32_t set, colour, pair;  // a draw's light set, the ambient it names (RGB8) and its pair
-        bool shows;                       // its colour channel is lit by the lights: the ambient shows on it
-        float screen;                     // its world bound's share of the view: r^2 / d^2 from the eye, at most 1
-    };
-    std::vector<SetAmbient> frame_set_ambients;  // each draw naming an ambient (rt_scene_items: the key set's by most draws)
-    // The key set's draws naming one (those it shows on where any do), the colours named, draws of the one taken, and
-    // whether the count was of draws it shows on.
-    std::uint32_t frame_key_ambients[4]{};
-    float frame_key_screen = 0.0f;  // the one taken's share of the counted draws' screen
-    std::uint32_t frame_whole = 0x20808080u;      // word 22 of a draw the game shows whole (rt_glue.cpp rt_whole_light)
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
     // The Observatory's star core's own glow draw this walk (rt_glue.cpp rt_scene_items): its live colour (0-1, the
@@ -1254,7 +1237,6 @@ public:
     float sun_traced_world[3]{};                   // the last frame's traced sun, toward it in the stage's world
     std::uint32_t frame_drops_taken = 0u;          // drop shadows the tracer draws in place of the game's
     RtEmitterList frame_lamps;                     // and as the lights pass reads them
-    bool stage_light_told = false;                 // the log has said the shares come from the key light
     std::uint32_t stage_told = 0xFFFFFFFFu;        // the stage whose row the log last named
     // The player's scene draws this frame (its categories, NEBULA_CATEGORY_PLAYER and its parts): all, and those placed.
     std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
@@ -1326,10 +1308,7 @@ public:
         bool sure = false;
     };
     std::vector<ModelResource> model_resource;
-    std::uint32_t frame_own_light[3]{};  // lit draws with their own light (item word 22), of those a brighter ambient; lit with one
-    float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
-    std::uint32_t frame_own_named = 0u;
-    std::uint32_t frame_cutout_states = 0u;  // cutout items that carry the cook's states (item word 28)  // draws whose ambient the game names (the list's pair), not their material's
+    std::uint32_t frame_cutout_states = 0u;  // cutout items that carry the cook's states (item word 28)
     bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
     // This frame's clip areas (Matter Splatter's paint, FallOutFieldDraw): the game fills over the clipped map parts
     // where its volumes say; 16 words a volume (rows from the eye's space to the unit shape's, then the shape).
@@ -1371,8 +1350,6 @@ public:
     std::uint32_t sky_sun_stage = 0xFFFFFFFFu;     // the stage it is of
     std::uint32_t sky_sun_wait = 0u;               // frames on the stage before its counts are its own (rt_glue.cpp)
     float sun_told_world[3]{};                     // the traced sun's way last logged, in the world
-    float key_world[3]{};                          // the last key that stayed in the world, in the world (rt_sun)
-    std::uint32_t key_world_stage = 0xFFFFFFFFu;   // the stage it is of
     double sharc_anchor[3]{};
     bool sharc_anchored = false;
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)

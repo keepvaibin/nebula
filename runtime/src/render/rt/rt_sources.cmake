@@ -223,7 +223,7 @@ galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_t
     LIBS galaxy_water)
 # The pak's surfaces and suns on the importer's golden section.
 galaxy_test(galaxy_rt_records_tests SOURCES "${galaxy_rt_render_dir}/core/rt_records_tests.cpp" "${galaxy_rt_render_dir}/core/rt_records.cpp"
-    "${galaxy_rt_render_dir}/core/rt_stages.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")
+    "${galaxy_rt_render_dir}/core/rt_stages.cpp" "${galaxy_rt_render_dir}/core/rt_emitters.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")
 galaxy_test(galaxy_world_lights_tests SOURCES "${galaxy_rt_render_dir}/core/world_lights_tests.cpp" "${galaxy_rt_render_dir}/core/world_lights.cpp")
 foreach(name rt_caps rt_geometry rt_backend_fake rt_transient_heap rt_shader_rules rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk rt_particles rt_records world_lights)
     target_include_directories(galaxy_${name}_tests PRIVATE ${galaxy_rt_test_includes})

@@ -383,7 +383,7 @@ private:
     void rt_water_vis();
     void walk_water_vis();  // draw_walker.cpp: the walk of rt_water_vis_items_
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
-    std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    void rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
     bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
                          std::vector<std::uint32_t>& out) const;
     bool rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t map, std::uint32_t wrap,
@@ -391,8 +391,7 @@ private:
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
-    void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
-                core::RtFrameInput& in);
+    void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
