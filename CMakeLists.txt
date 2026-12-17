@@ -676,6 +676,9 @@ galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/upd
 # The net services through a kernel of the test's own: redirects between two servers, a pipe's rights, the address rules.
 galaxy_test(galaxy_luma_fs_tests SOURCES ${rt}/luma_fs_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_luma_capture_tests SOURCES ${rt}/luma_capture_tests.cpp LIBS galaxy_native_host)
+# A raw device's reports and its end, closed by its mod from inside its own event (C-13).
+galaxy_test(galaxy_raw_reports_tests SOURCES ${rt}/raw_reports_tests.cpp)
+target_include_directories(galaxy_raw_reports_tests PRIVATE native/include)
 galaxy_test(galaxy_luma_net_tests SOURCES ${rt}/luma_net_tests.cpp LIBS galaxy_native_host)
 target_compile_definitions(galaxy_luma_net_tests PRIVATE NET_CERTIFICATES="${CMAKE_CURRENT_SOURCE_DIR}/tests/mods/net/mods/net-http/certs")
 # What the validator is given by the game.

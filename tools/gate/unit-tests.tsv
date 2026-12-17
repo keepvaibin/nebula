@@ -134,6 +134,7 @@ unit/windows	galaxy_present_reports_tests
 unit/windows	galaxy_present_slots_tests
 unit/windows	galaxy_raw_mouse_tests
 unit/windows	galaxy_raw_mouse_win32_tests
+unit/windows	galaxy_raw_reports_tests
 unit/windows	galaxy_render_config_tests
 unit/windows	galaxy_render_core_host_tests
 unit/windows	galaxy_render_queue_tests
