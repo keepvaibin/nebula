@@ -207,7 +207,7 @@ def run(args, places, echo=sys.stdout, judge=leases.why_not_gone):
         say("fleet: no command after --")
         return NO_START
     mine = set(filter(None, os.environ.get("NEBULA_FLEET_RESOURCES", "").split(",")))
-    why = own_lock(args.resources, command)
+    why = own_lock(args.resources, command) or background.loud(command)
     if mine & set(args.resources):
         why = why or "this run already holds %s" % ", ".join(sorted(mine & set(args.resources)))
     if why:

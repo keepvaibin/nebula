@@ -116,6 +116,16 @@ class Background(unittest.TestCase):
         code, said, _, _ = self.play(HEAD + "print(background.wrap(['x']))")
         self.assertEqual((code, said.strip()), (0, "['x']"))
 
+    def test_what_would_be_heard_is_refused_before_it_starts(self):
+        on, off = {"NEBULA_BACKGROUND": "1"}, {"NEBULA_BACKGROUND": "0"}
+        old = self.root / "wave7_perf_matrix.py"
+        old.write_text("subprocess.Popen(game)")
+        for command in (["python", str(old)], ["C:/x/Nebula.exe", "--pak", "p"], ["C:/x/LumaLink.exe", "run", "m"], ["lumalink", "run"]):
+            self.assertTrue(background.loud(command, on), command)
+            self.assertEqual(background.loud(command, off), "")
+        for command in (["python", str(FLEET.parent / "measure" / "wave7_perf_matrix.py")], ["Nebula.exe", "--extension", "x.dll"], ["python", "luma_test.py", "run", "tests/lumalink"], ["lumalink", "check"]):
+            self.assertEqual(background.loud(command, on), "", command)
+
     def test_a_silent_start_that_cannot_be_had_is_refused(self):
         self.assertEqual(background.direct({"NEBULA_BACKGROUND": "0"}), [])
         was, background.QUIET = background.QUIET, "not-there.dll"

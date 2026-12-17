@@ -36,6 +36,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gate")]
+import background  # noqa: E402
 import scope  # noqa: E402
 import verdict  # noqa: E402
 import winproc  # noqa: E402
@@ -381,8 +382,8 @@ def run_tests(build, names, out, jobs, state, name="ctest"):
     temp.mkdir(exist_ok=True)
     where = {**os.environ, "TEMP": str(temp.resolve()), "TMP": str(temp.resolve())}
     with open(out / (name + ".log"), "wb") as log:
-        subprocess.run([build.ctest(), "--test-dir", build.folder, "--tests-from-file", str(listed), "-j", str(jobs), "--timeout", str(LIMIT),
-                        "--output-on-failure", "--no-tests=error", "--output-junit", str(report.resolve())], stdout=log, stderr=subprocess.STDOUT,
+        subprocess.run(background.wrap([build.ctest(), "--test-dir", build.folder, "--tests-from-file", str(listed), "-j", str(jobs), "--timeout", str(LIMIT),
+                        "--output-on-failure", "--no-tests=error", "--output-junit", str(report.resolve())]), stdout=log, stderr=subprocess.STDOUT,
                        env=where)
     shutil.rmtree(temp, ignore_errors=True)
     try:

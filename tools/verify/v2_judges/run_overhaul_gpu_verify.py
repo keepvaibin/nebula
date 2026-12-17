@@ -45,6 +45,8 @@ for place in (HERE, TREE / "tools" / "gate"):
     if str(place) not in sys.path:
         sys.path.insert(0, str(place))
 
+sys.path.append(str(TREE / "tools" / "fleet"))
+import background  # noqa: E402  (silent and unseen while the background mode is on)
 import numpy as np  # noqa: E402
 
 import calibration  # noqa: E402
@@ -287,7 +289,7 @@ def cook_command(importer, image, folder) -> list:
 
 def benchmark_command(exe, pak, result, work, diagnostics: str) -> list:
     command = [str(exe), "--pak", str(pak), "--benchmark", "1", "--benchmark-out", str(result), "--settings", str(pathlib.Path(work) / "settings"),
-               "--crash-dumps", str(work), "--no-focus", "1"]
+               "--crash-dumps", str(work), "--no-focus", "1", *background.direct()]
     return command + (["--diagnostics", diagnostics] if diagnostics else [])
 
 
@@ -1145,4 +1147,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    started_again = background.again()
+    sys.exit(main() if started_again is None else started_again)

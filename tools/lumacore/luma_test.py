@@ -60,11 +60,12 @@ CAPABILITIES = TREE / "tools" / "lumacore" / "capabilities.json"
 
 
 def gate_module(name):
-    """tools/gate/<name>.py, the source tree's own run control (the speed measure's wait, the self-test guard, the
+    """tools/gate/<name>.py or tools/fleet/<name>.py, the source tree's own run control (the speed measure's wait, the self-test guard, the
     measurement lock), or None in the test kit Nebula ships beside the game, which has no tools/gate (MODQA-020)."""
     import importlib
-    folder = pathlib.Path(__file__).resolve().parents[1] / "gate"
-    if not (folder / (name + ".py")).is_file():
+    tools = pathlib.Path(__file__).resolve().parents[1]
+    folder = next((f for f in (tools / "gate", tools / "fleet") if (f / (name + ".py")).is_file()), None)
+    if folder is None:
         return None
     sys.path.insert(0, str(folder))
     try:
@@ -2322,6 +2323,8 @@ def run_one(test, renderer, args, run_folder, previous):
         # The software graphics device (docs/using-nebula/command-line-arguments.md): no graphics card is used.
         command += ["--software-device", "1"]
     hidden = {}
+    if test.get("visible") and gate_module("background") is not None and gate_module("background").on():
+        raise EnvRefused("%s needs a window on the screen, and test runs stay in the background now (tools/fleet/background.py status): put off" % test["name"])
     if test.get("visible") and platform.system() == "Windows":
         # A visible run (the play route measure) shows without taking the focus: the player's keys stay where they were
         # (P-328). Its window is watched (watch_window): a run the player's desktop reached is said so.
@@ -4125,4 +4128,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Silent and unseen while the background mode is on (tools/fleet/background.py).
+    started_again = gate_module("background").again() if sys.argv[1:2] == ["run"] and gate_module("background") is not None else None
+    sys.exit(main() if started_again is None else started_again)

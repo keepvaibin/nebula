@@ -20,13 +20,14 @@ import ctypes
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.append(str(HERE))                      # at the end: a tool that imports this has modules of its own by the names of ours
 import winproc  # noqa: E402
 
 SWITCH = pathlib.Path(os.environ.get("NEBULA_BACKGROUND_SWITCH") or "D:/NebulaWork/plan/background.on")
@@ -37,9 +38,12 @@ WINDOWS = os.name == "nt"
 
 
 def on(env=os.environ):
-    """Whether this run must stay in the background: its own variable, else the switch."""
+    """Whether this run must stay in the background: its own variable, else the switch. A self-test plays with made programs and must come out the
+    same on any day: it has the mode only when it asks for it."""
     said = env.get("NEBULA_BACKGROUND", "")
-    return said == "1" if said in ("0", "1") else SWITCH.is_file()
+    if said in ("0", "1"):
+        return said == "1"
+    return SWITCH.is_file() and not (env.get("NEBULA_SELF_TEST") and not env.get("NEBULA_BACKGROUND_SWITCH"))
 
 
 def variables():
@@ -50,6 +54,37 @@ def wrap(command, env=None):
     """`command` as it is started: through `run` when the mode is on and this process is not in it already."""
     env = os.environ if env is None else env
     return [sys.executable, "-X", "utf8", "-I", str(pathlib.Path(__file__).resolve()), "run", "--", *map(str, command)] if WINDOWS and on(env) and not inside() else list(command)
+
+
+def again():
+    """For a tool's `if __name__ == "__main__"`: None when it may go on as it is, else the exit code of the same command played in the mode.
+    Never in a main() that others call: it would start their program again."""
+    if not WINDOWS or not on() or inside():
+        return None
+    return run([sys.executable, *subprocess._args_from_interpreter_flags(), *sys.argv])
+
+
+# Tools that start the game themselves, without the test extension. A copy of one that does not ask direct() would play its sound.
+DIRECT = ("wave7_perf_matrix.py", "run_overhaul_gpu_verify.py")
+
+
+def loud(command, env=os.environ):
+    """Why this command may not start in the background mode ("" for nothing)."""
+    command = list(map(str, command)) if on(env) else []
+    for part in command:
+        name = pathlib.PurePath(part).name.lower()
+        if re.fullmatch(r"nebula(d11|vk|test|w8)?\.exe", name) and "--extension" not in command:
+            return "%s is started by itself, and would open the sound device: give it the arguments background.direct() names" % part
+        if re.fullmatch(r"lumalink[\w.-]*", name) and "run" in command and (part == command[0] or name.endswith(".exe")):
+            return "lumalink run starts the game with its sound on: put off"
+        if pathlib.PurePath(part).name in DIRECT:
+            try:
+                text = pathlib.Path(part).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if "background.direct" not in text:
+                return "%s starts the game with its sound on. Take the copy of review/w8-1, which asks background.direct()" % part
+    return ""
 
 
 def direct(env=os.environ):
@@ -281,15 +316,21 @@ def run(command, every=0.2, say=lambda text: print(text, file=sys.stderr, flush=
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["on", "off", "status", "run"])
-    p.add_argument("--why", default="")
-    p.add_argument("command", nargs=argparse.REMAINDER)
+    sub = p.add_subparsers(dest="what", required=True)
+    sub.add_parser("on").add_argument("--why", default="")
+    sub.add_parser("off").add_argument("--why", default="")
+    sub.add_parser("status")
+    sub.add_parser("prefix", help="what stands before a command line in the mode, for a script; nothing when it is off")
+    sub.add_parser("run").add_argument("command", nargs=argparse.REMAINDER)
     args = p.parse_args(argv)
     if args.what == "run":
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command:
             p.error("no command after --")
         return run(command)
+    if args.what == "prefix":
+        print(subprocess.list2cmdline(wrap([])))
+        return 0
     if args.what == "on":
         aside = SWITCH.with_suffix(".part%d" % os.getpid())
         aside.write_text(json.dumps({"since": time.strftime("%Y-%m-%d %H:%M"), "why": args.why}) + "\n", encoding="utf-8")

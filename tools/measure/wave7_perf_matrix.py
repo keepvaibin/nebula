@@ -278,6 +278,10 @@ def stage_folder(pak: pathlib.Path, out: pathlib.Path, stages: str) -> pathlib.P
     return folder / "game.pak"
 
 
+sys.path.append(str(TREE / "tools" / "fleet"))
+import background  # noqa: E402  (silent and unseen while the background mode is on)
+
+
 def machine_times() -> tuple | None:
     """(idle, busy) of the whole machine in 100 ns units (GetSystemTimes), None off Windows."""
     if os.name != "nt":
@@ -303,7 +307,7 @@ def run_cell(bins: pathlib.Path, pak: pathlib.Path, out: pathlib.Path, config: C
     subprocess.run([sys.executable, "-I", str(TREE / "tools" / "verify" / "settings_args.py"), str(work / "settings"), *_ALWAYS, *config.settings],
                    check=True)
     command = [str(bins / EXES[renderer]), "--pak", str(pak), "--benchmark", "1", "--benchmark-out", str(work / "benchmark.json"),
-               "--settings", str(work / "settings"), "--crash-dumps", str(work), "--no-focus", "1"]
+               "--settings", str(work / "settings"), "--crash-dumps", str(work), "--no-focus", "1", *background.direct()]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GALAXY_", "NEBULA_", "GIT_"))}
     env["LOCALAPPDATA"] = str(appdata)
     started, before = time.monotonic(), machine_times()
@@ -623,4 +627,5 @@ def write_tables(out: pathlib.Path, matrix: dict) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    started_again = background.again()
+    sys.exit(main() if started_again is None else started_again)
