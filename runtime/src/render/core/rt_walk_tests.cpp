@@ -2775,7 +2775,7 @@ bool a_record_reads_back_whole() {
     put(4u, 0.04f);                                        // roughness
     put(12u, 1.31f);                                       // ice
     put(20u, 0.5f), put(24u, 0.75f), put(28u, 1.0f);       // base
-    put(kRtmtEmissionAt, 2.0f), put(kRtmtEmissionAt + 4u, 0.25f), put(kRtmtEmissionAt + 8u, 9.0f);
+    put(kRtmtEmissionAt, 2.0f), put(kRtmtEmissionAt + 4u, 0.25f), put(kRtmtEmissionAt + 8u, 40.0f);
     put(kRtmtGlowAt, 1.0f), put(kRtmtGlowAt + 4u, 0.5f), put(kRtmtGlowAt + 8u, 0.25f), put(kRtmtGlowAt + 12u, -300.0f);
     put(68u, 40.0f);  // thickness
     record[kRtmtThroughAt] = 255u;
@@ -2814,6 +2814,15 @@ bool a_record_reads_back_whole() {
     };
     ok &= expect(std::fabs(channel(0) - 2.0f) < 0.02f && std::fabs(channel(1) - 0.25f) < 0.01f && channel(2) == kRtEmissionMost,
                  "its emission: a channel's square root over the most, held to it");
+    // A hot body at its luminance over a white surface's at the exposure: lava's 500 cd/m2 at 150 lux 10.5, at 40 lux held.
+    const float lava[4] = {1.0f, 0.45f, 0.12f, -500.0f};
+    const auto hot = [&](float exposure, unsigned c) {
+        const float root = static_cast<float>(rt_hot_emission_bytes(lava, exposure) >> (8u * c) & 255u) / 255.0f;
+        return root * root * kRtEmissionMost;
+    };
+    ok &= expect(std::fabs(hot(150.0f, 0) - 10.47f) < 0.15f && std::fabs(hot(150.0f, 1) / hot(150.0f, 0) - 0.45f) < 0.02f &&
+                     hot(40.0f, 0) == kRtEmissionMost,
+                 "a hot body shows the luminance it lights with, over the exposure's white");
     ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == -300.0f,
                  "its glow: colour, then a luminance");
     ok &= expect((look.glow_source & 31u) == 2u && look.glow_source >> 5u == kRtmtGlowName, "its glow's row and rule");

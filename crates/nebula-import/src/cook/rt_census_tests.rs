@@ -782,7 +782,8 @@ fn metals_are_bare_painted_or_collectible() {
         let Some(row) = review.merged(model, material) else { continue };
         if row.class == Some(Class::Metal) || (row.class == Some(Class::Gloss) && row.metal == Some(1.0)) {
             let r = row.roughness.unwrap_or(-1.0);
-            let finish = if r == TIER_A_WEATHERED { tier_a_finish(material, 0.0) } else { TIER_A_POLISHED };
+            let owner = OWNER_FINISHES.iter().find(|(m, n, _)| m == model && n == material).map(|f| f.2);
+            let finish = owner.unwrap_or(if r == TIER_A_WEATHERED { tier_a_finish(material, 0.0) } else { TIER_A_POLISHED });
             if row.metal != Some(1.0) || r != finish {
                 faults.push(format!("tier A {model} {material}: metal {:?} roughness {:?}, not a Tier A finish of its name", row.metal, row.roughness));
             }

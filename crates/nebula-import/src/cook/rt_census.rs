@@ -404,6 +404,9 @@ pub const SPHERE_SHELLS: [(&str, &str); 3] =
 pub const TIER_A_POLISHED: f32 = 0.14;
 pub const TIER_A_WEATHERED: f32 = 0.22;
 pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
+/// Bare metals the owner gave a finish of their own (model, material, roughness): Battlerock's disks an industrial iron
+/// deck (12-17: darker metallic grey, its roughness and highlights), which polished mirrored its bright sky as cream.
+pub const OWNER_FINISHES: [(&str, &str, f32); 1] = [("hugebattleshipplanet", "partsY_v", 0.30)];
 pub const TIER_A_WEATHERED_RANGE: (f32, f32) = (0.20, 0.24);
 /// A metal the game paints as a mirror (a painted reflection of this share or more of its look, census column 10) is
 /// polished whatever its name.

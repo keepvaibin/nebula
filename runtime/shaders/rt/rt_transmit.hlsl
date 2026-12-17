@@ -73,7 +73,8 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // 0) over its first chord inside: the stone's cast at its own size. A solid met inside it before its far face (a coin,
 // Star Bits, a mushroom, Mario in a cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn
 // (a cut stone's facets each turn it its own way: bent whole the thing inside broke into shreds across the facets),
-// through the stone's cast at its tint keep (kGemInteriorKeep at least: an encased thing legible in its own colours).
+// through the stone's cast at its tint keep (kGemInteriorKeep where its record gives none: an encased thing legible in
+// its own colours).
 static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteriorKeep = 0.14f;
 static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
@@ -1379,7 +1380,7 @@ void transmit_pixel(uint3 id, bool lone) {
             t = seen * keep_water + cover_water * rt_water_body() * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
         } else {
             // Over its thickness, or its first chord where the record gives none (a crystal's shell row); a solid inside
-            // a crystal through its cast at the tint keep (kGemInteriorKeep at least).
+            // a crystal through its cast at the tint keep (kGemInteriorKeep where its record gives none).
             const float body_thick = gem_sheet ? kThinGlass : thickness >= kThinGlass ? thickness : max(chord, 1.0f);
             // A gem's volume (its row's body: a jade, a sapphire, an amber, Space Junk's cyan): one radiative-transfer
             // law, as a water globe's. What lies behind passes by Beer-Lambert (T below), and the stone's own light
@@ -1388,13 +1389,17 @@ void transmit_pixel(uint3 id, bool lone) {
             // body of no body clear whole.
             const float gem_body = gem && !air_bubble ? rt_optics(at).body : 0.0f;
             const float scatter_w = (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
-            const float keep = max(float(g_items.Load(at + 60u) & 255u) / 255.0f, kGemInteriorKeep);
+            // Its record's tint keep where it gives one (a clear cut crystal's 0.06, a jade's 0.14), else kGemInteriorKeep.
+            // Held to kGemInteriorKeep and kGemCastLeast at least, the coin cages and Star Bit boxes asked 0.06 of their
+            // hue and showed 0.35 of it at full strength, compounded over every way inside: a green stone (owner 12-17).
+            const float record_keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
+            const float keep = record_keep > 0.0f ? record_keep : kGemInteriorKeep;
             const float3 placed_cast = colour * saturate(placement);
             const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
-            // A crystal seen through (no solid inside) by its cast at kGemCastOut of the keep (kGemCastLeast at least): by
-            // the cast whole Gusty Garden's and the breakable crystals read a deep blue-cyan (RTAAA-026).
+            // A crystal seen through (no solid inside) by its cast at kGemCastOut of the keep (kGemCastLeast where its record
+            // gives none): by the cast whole Gusty Garden's and the breakable crystals read a deep blue-cyan (RTAAA-026).
             const float3 sigma = -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep)
-                                      : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, saturate(max(keep * kGemCastOut, kGemCastLeast)))
+                                      : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, record_keep > 0.0f ? saturate(keep * kGemCastOut) : kGemCastLeast)
                                                 : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times

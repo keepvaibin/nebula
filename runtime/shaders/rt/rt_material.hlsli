@@ -17,7 +17,7 @@ static const uint kRtItemArea = 32u;
 static const uint kRtItemBeing = 1u << 30u;  // a being's glowing body (a character's, or skinned): lit, its glow over that
 static const uint kRtItemHot = 1u << 31u;    // a hot body by its name (lava, a sun): shows its colour whatever light reaches it
 // Item word 14 bits 0-23: the record's emission, a channel's square root over this (rt_record.h kRtEmissionMost).
-static const float kRtEmissionMost = 4.0f;
+static const float kRtEmissionMost = 16.0f;
 static const float kRtFlat = 1.0e6f;  // the bend of a face that does not bend (PbrLook::wrap)
 // What multiplies the vertex's colour on a hit record's base: the cooker read the material with the vertex's colour mid
 // grey (hit_record.rs raster_colour) and undoes only the colour map's grey (`read`: twice where a stage samples a

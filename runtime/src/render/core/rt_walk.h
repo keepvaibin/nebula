@@ -1327,6 +1327,7 @@ public:
     std::uint64_t frame_clip_edge_key = 0u;
     float frame_clip_edge[4]{};
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
+    float hot_exposure = 150.0f;           // the exposure a hot body's luminance is shown at, lux (the frame before's)
     float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u, frame_glow_skinned = 0u;
     std::uint32_t frame_glow_chains = 0u;  // glowing draws made chains of lamps (rt_glue.cpp rt_glow_chain)

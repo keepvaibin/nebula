@@ -13,6 +13,7 @@
 #include "galaxy/render/ambient_occlusion_shape.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_stage.h"
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
 #include "render/core/material_block.h"
@@ -1114,7 +1115,14 @@ void RenderCore::rt_hold_for_start() {
     if (rt_ == nullptr) {
         return;
     }
+    // Published while it lasts (rt_stage.h rt_start_hold_active), so the host's watchdog takes the gap for this wait, and
+    // its length logged: a cold Vulkan cache held vk-warm-q1's start 12.5 s, past the watchdog's 10, and read as a hang.
+    const auto held_from = std::chrono::steady_clock::now();
+    rt::note_rt_start_hold(true);
     rt_->wait_ready();
+    rt::note_rt_start_hold(false);
+    std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines\n",
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - held_from).count());
     rt_ready_told();
     galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
     galaxy::rt_game_set_picture_takes(rt_ready_ && rt::rt_active() ? NEBULA_PICTURE_TAKES_DECALS : 0u);
@@ -1438,6 +1446,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
         const core::RtStage& stage = core::rt_stage_row(core::rt_stage_now());
         const float exposure = core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light), stage.exposure_low, stage.exposure_high);
+        rt_->hot_exposure = exposure;
         rt_->frame_lamps.begin();
         rt_->frame_lamps_game = rt_->frame_lamps_glows = rt_->frame_lamps_effects = rt_->frame_lamps_beams = 0u;
         // Past the list's room the game's lamps and the effects' that light the view most are kept, never the first
@@ -4876,9 +4885,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     words[1] |= kRtItemBeing;
                 }
             }
-            // A hot body by its name (lava, a sun: hit_record.rs GLOW_NAME) shows its own colour whatever light reaches it.
+            // A hot body by its name (lava, a sun: hit_record.rs GLOW_NAME) shows its own colour whatever light reaches it,
+            // at the luminance it lights with (its glow's, rt_glow.tsv class:lava 500 cd/m2, at the frame before's exposure):
+            // what the eye sees of it and what it sends every ray that meets it are one number. At its art's colour alone
+            // (the emission bytes of a record with none: a white surface's at the exposure) Melty Molten's lava sea stood
+            // as bright as its sunlit sand, and as an area light lit its rock no more than the sand did (owner 12-17).
             if (look.glow_source >> 5u == core::kRtmtGlowName) {
                 words[1] |= kRtItemHot;
+                if (look.glow[3] < 0.0f && std::isfinite(look.glow[3])) {
+                    words[14] = (words[14] & ~0xFFFFFFu) | core::rt_hot_emission_bytes(look.glow, rt_->hot_exposure);
+                }
             }
             items.insert(items.end(), std::begin(words), std::end(words));
             rt_vis_name(*rt_, i, id, clear_draw);

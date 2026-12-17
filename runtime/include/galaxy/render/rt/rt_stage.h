@@ -23,6 +23,8 @@ inline void set_rt_stage_table(std::string_view) noexcept {}
 inline void set_rt_effect_table(std::string_view) noexcept {}
 inline void set_rt_surfaces(std::string_view) noexcept {}
 inline void note_rt_stage(const char*) noexcept {}
+inline bool rt_start_hold_active() noexcept { return false; }
+inline void note_rt_start_hold(bool) noexcept {}
 #else
 // The pak's table's text (empty: a pak without one; every stage keeps the defaults). Before the renderer starts.
 void set_rt_stage_table(std::string_view text);
@@ -33,6 +35,12 @@ void set_rt_effect_table(std::string_view text);
 void set_rt_surfaces(std::string_view bytes);
 // The stage the game plays now, by its name (null or empty: none). Any thread.
 void note_rt_stage(const char* name) noexcept;
+// Whether the renderer is holding a hidden test's start for the tracer's pipelines (RenderCore::rt_hold_for_start: the
+// game thread waits on purpose, a cold shader cache some seconds): a watchdog's frame gap meanwhile is that wait, not a
+// hang. Any thread.
+[[nodiscard]] bool rt_start_hold_active() noexcept;
+// Set and cleared by the renderer around that wait.
+void note_rt_start_hold(bool holding) noexcept;
 #endif
 
 }  // namespace galaxy::render::rt

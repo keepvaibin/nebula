@@ -288,5 +288,17 @@ void note_rt_stage(const char* name) noexcept {
     core::g_stage.store(name != nullptr ? core::rt_stage_hash(name) : 0u, std::memory_order_relaxed);
 }
 
+namespace {
+std::atomic<bool> g_start_hold{false};
+}
+
+bool rt_start_hold_active() noexcept {
+    return g_start_hold.load(std::memory_order_acquire);
+}
+
+void note_rt_start_hold(bool holding) noexcept {
+    g_start_hold.store(holding, std::memory_order_release);
+}
+
 }  // namespace galaxy::render::rt
 #endif
