@@ -153,6 +153,7 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
     plan_ = WaterComputePlan{};
     rebuilt_ = 0u;
     told_ = false;
+    focus_known_ = false;   // where Mario was belongs to the stage he was in
 }
 
 void RtWaterScene::prepare_bodies() {
@@ -273,6 +274,8 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     input.body_eyes.assign(bodies_.size(), Vec2{});
     input.focus = view.focus;
     input.sun = view.sun;
+    input.last = pass_.copies();
+    input.falls_read = false;     // nor the falls' material atlas: the clear layer makes its own from the falls' table
     input.caustics_read = false;  // the tracer lights its water's caustics itself (rt_common.hlsli): none reads the image
 
     WaterFrameInput fi;
@@ -283,6 +286,7 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     fi.bed_seen_last_frame = true;
     fi.sun_lit = view.sun.has_value();
     fi.player_distance_to_water = std::numeric_limits<float>::max();
+    fi.waves_held = pass_.copies().waves_made;
 
     compute_.clear();
     geometry_.assign(bodies_.size(), WaterBodyGeometry{});
@@ -313,15 +317,68 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     }
 
     WaterFrameState state;
-    state.time = static_cast<float>(std::fmod(view.time, 3600.0));
+    state.time = wave_clock(view.time);
     state.eye = view.eye;
-    state.ripple_centre = {view.focus.x, view.focus.z};
     state.anchors = {view.focus};
     state.bodies.assign(bodies_.size(), WaterBodyState{});
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
         state.bodies[i] = rt_water_body_state(bodies_[i].compute.desc.kind, view.waves);
     }
+    // The ripples lie on the plane of the body nearest Mario, and what moves through its surface since the last step stirs them.
+    state.ripple_body = rt_ripple_body(descs_, view.focus);
+    if (state.ripple_body < descs_.size()) {
+        const FluidBodyDesc& on = descs_[state.ripple_body];
+        const WaterBodyState& waves = state.bodies[state.ripple_body];
+        state.ripple_centre = rt_body_plane(on, view.focus);
+        const auto over = [&](Vec3 p) {
+            const Vec3 d = p - on.origin;
+            const float h0 = on.kind == FluidBodyKind::Bowl ? bowl_height(waves.bowl_phase_x, waves.bowl_phase_z, p.x, p.z) : 0.0f;
+            return Vec3{dot(d, on.side), dot(d, on.up) - h0, dot(d, on.front)};
+        };
+        if (view.game_step) {
+            const auto stir = [&](Vec3 last, Vec3 now, float radius) {
+                contact_ripples(over(last), over(now), radius, state.contacts);
+            };
+            if (focus_known_) {
+                stir(last_focus_, view.focus, kRtPlayerRadius);
+            }
+            for (const RtWaterContact& c : view.contacts) {
+                stir(c.last, c.now, c.radius);
+            }
+        }
+    }
+    if (view.game_step) {
+        last_focus_ = view.focus;
+        focus_known_ = true;
+    }
     return pass_.record_async(device, plan_, compute_, input, geometry_, state);
+}
+
+std::uint32_t rt_ripple_body(const std::vector<FluidBodyDesc>& bodies, Vec3 at) noexcept {
+    std::uint32_t best = ComputeDispatch::kNoBody;
+    float nearest = std::numeric_limits<float>::max();
+    for (std::uint32_t i = 0; i < bodies.size(); ++i) {
+        const FluidBodyDesc& b = bodies[i];
+        if (b.kind == FluidBodyKind::Fall || sphere_kind(b.kind)) {
+            continue;   // no plane to lay a grid on
+        }
+        const Vec3 d = at - b.origin;
+        float off = 0.0f;
+        if (channel_kind(b.kind)) {
+            const BodyBounds bounds = body_bounds(b);
+            off = std::max(length(at - bounds.centre) - bounds.radius, 0.0f);
+        } else {
+            const float across = std::max(std::fabs(dot(d, b.side)) - b.size.x, 0.0f);
+            const float along = std::max(std::fabs(dot(d, b.front)) - (b.size.z > 0.0f ? b.size.z : b.size.x), 0.0f);
+            off = std::sqrt(across * across + along * along);
+        }
+        const float distance = off + std::fabs(dot(d, b.up));
+        if (distance < nearest) {
+            nearest = distance;
+            best = i;
+        }
+    }
+    return best;
 }
 
 bool rt_take_sea_waves(FluidBodyKind kind, const float (*rows)[4], std::uint32_t count, RtSeaWaves& waves) noexcept {

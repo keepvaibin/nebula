@@ -18,6 +18,7 @@
 
 static const float kWaterPi = 3.14159265358979f;
 static const float kWaterGravity = 981.0f;           // units/s^2 (water_types.h kGravity)
+static const float kWaveLoopSeconds = 256.0f;   // water_waves.h: every wave turns a whole number of times in it
 static const float kWaterIor = 1.333f;
 static const uint kFftSize = 256u;
 static const uint kCascades = 3u;
@@ -30,6 +31,7 @@ static const float kWakeTexel = 16.0f;
 static const uint kRippleTile = 16u;
 static const uint kRippleHalo = 2u;
 static const uint kIceTilesMost = 20u;               // MarioActor cIceStepNum
+static const uint kContactsMost = 32u;           // water_gpu_pass.h
 
 static const float kPlayerZone = 600.0f;
 static const float kPlayerZoneFade = 600.0f;
@@ -177,6 +179,19 @@ float4 ripple_shade_at(Texture2DArray<float4> shade, RippleView view, float2 wor
     const float4 far_right = shade.Load(int4(a1.x, a1.y, z, 0));
     return lerp(lerp(near_left, near_right, t.x), lerp(far_left, far_right, t.x), t.y);
 }
+// How far a place is inside a grid's window: 0 at its edge, 1 from kRippleMargin texels in.
+static const float kRippleMargin = 32.0f;
+float ripple_inside(RippleView view, float2 world_xz) {
+    const float2 f = world_xz / view.texel - float2(view.origin);
+    const float2 in_by = min(f, float(kRippleSize - 1u) - f);
+    return view.valid * saturate(min(in_by.x, in_by.y) / kRippleMargin);
+}
+// The ripples at a place. Both grids hold the same waves, the wake grid coarser and farther out: the fine one where it reaches,
+// the wake grid past it. (Added up, a wave stood twice as high inside the fine window as outside.)
+float4 ripples_shade_at(Texture2DArray<float4> shade, RippleView fine, RippleView wake, float2 world_xz) {
+    const float4 outer = ripple_shade_at(shade, wake, world_xz) * ripple_inside(wake, world_xz);
+    return lerp(outer, ripple_shade_at(shade, fine, world_xz), ripple_inside(fine, world_xz));
+}
 
 // A splash into the ripple grids this step (water_ripple_fused.hlsl reads them; waterfall_ribbon.hlsl ribbon_plunge
 // writes the falls'). kind 0: an impulse (Mario's strokes, an actor entering); kind 1: a plunging fall's line point,
@@ -188,10 +203,9 @@ struct Splash {
     float frequency;    // radians/s (kind 1)
     float phase;
     uint kind;
-    uint grids;         // bit 0 the ripple grid, bit 1 the wake grid (faster than 300 units/s)
+    uint pad;
 };
 static const uint kSplashImpulse = 0u;
 static const uint kSplashPlunge = 1u;
-static const float kWakeSpeed = 300.0f;
 
 #endif  // NEBULA_WATER_COMMON_HLSLI

@@ -9,6 +9,7 @@
 #include "galaxy/render/water/water_types.h"
 
 #include <array>
+#include <optional>
 #include <complex>
 #include <cstdint>
 #include <vector>
@@ -77,31 +78,16 @@ struct CascadeField {
                                             float choppiness);
 
 // ---------------------------------------------------------------------------------------------------------------
-// O3: the cascades staggered by wave period (T17).
+// The waves' clock. Every wave turns a whole number of times in kWaveLoopSeconds (its frequency moved by 0.7 % at most, the
+// longest's; a short one's by far less), so the sea at the loop's end is the sea at its start and a clock held within the loop
+// never jumps, and keeps its precision however long the stage is played.
 
-// The period of the cascade's tile wave: T = sqrt(2 pi L / g).
-[[nodiscard]] float cascade_period(float tile) noexcept;
-
-// A cascade is recomputed at a frame when skipping it would let the next update's phase jump exceed T / divisions
-// (40 divisions: 9 degrees). At 60 frames a second: 83 every frame, 397 every 2nd, 1931 every 5th (mean 1.7). The
-// count of frames scales with the display rate, so the work per second is constant.
-class CascadeStagger {
-public:
-    explicit CascadeStagger(float divisions = 40.0f) noexcept : divisions_(divisions) {}
-    // The cascades to recompute at a frame of time t whose interval from the last is dt (the next frame's expected).
-    std::array<bool, 3> plan(double t, double dt) noexcept;
-    // The data's time of each cascade (the time it was last computed).
-    [[nodiscard]] const std::array<double, 3>& computed_at() const noexcept { return computed_at_; }
-    void reset() noexcept;
-
-private:
-    float divisions_;
-    std::array<double, 3> computed_at_{-1.0e9, -1.0e9, -1.0e9};
-    bool started_ = false;
-};
-
-// The phase error (degrees) of the cascade's tile wave shown at time t from data computed at `computed`.
-[[nodiscard]] float stagger_phase_error_degrees(float tile, double t, double computed) noexcept;
+inline constexpr double kWaveLoopSeconds = 256.0;
+// The clock within the loop.
+[[nodiscard]] float wave_clock(double seconds) noexcept;
+// How many times a wave of wave number k turns in the loop, and its phase (radians) at a clock within it.
+[[nodiscard]] float wave_turns(float k) noexcept;
+[[nodiscard]] float wave_phase(float k, float clock) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // T4: the player-zone detail cap.
@@ -134,8 +120,21 @@ inline constexpr float kRippleTexel = 4.0f;    // units (2048 across)
 inline constexpr float kWakeTexel = 16.0f;     // units (8192 across)
 inline constexpr std::uint32_t kRippleSubsteps = 2;
 inline constexpr float kRippleSpeed = 160.0f;  // units/s
-inline constexpr float kRippleDamping = 0.012f;   // per substep
-inline constexpr float kWakeSpeed = 300.0f;    // units/s: faster injectors write the wake grid
+inline constexpr float kRippleDampingRate = 1.44f;      // the share of a ripple's motion lost a second
+inline constexpr float kRippleRestDampingRate = 4.8f;   // while they come to rest with no one near: 1/1300 left after 3 s
+[[nodiscard]] float ripple_damping(float dt, bool resting = false) noexcept;   // over one substep of dt seconds
+// What a body moving through the surface does to the ripple grids in a game step: it presses the water down by its draft, so a
+// step lifts the water where it was (`last`) by the draft it had there and presses it down where it is (`now`). No water is
+// made, a body at rest does nothing, and the same way gone in more steps presses the same. Both are its middle on the grids'
+// plane (x side, y over the surface, z front); a draft is 0.3 of the radius at the surface, none from 1.5 radii off it. A body
+// that went over kContactJump in the step was put there by the game (a pipe, a respawn): no stroke.
+inline constexpr float kContactDraft = 0.3f;
+inline constexpr float kContactJump = 100.0f;   // units a game step
+void contact_ripples(Vec3 last, Vec3 now, float radius, std::vector<RippleInjector>& out) noexcept;
+// The height each of a fall's `samples` plunge points adds in a step, for a chop of plunge_height at its foot: a fall `drop`
+// high with speed `v0` at its lip, over `width`, the points swinging at `frequency` (radians/s) over `radius`.
+[[nodiscard]] float plunge_height(float v0, float drop, float frequency) noexcept;
+[[nodiscard]] float plunge_strength(float v0, float drop, float width, std::uint32_t samples, float radius, float frequency, float step_seconds) noexcept;
 inline constexpr std::uint32_t kRippleTile = 16;
 inline constexpr std::uint32_t kRippleHalo = 2;   // one texel per fused substep
 
@@ -158,7 +157,7 @@ struct RippleGrid {
 
 // Writes the footprints of the live tiles into the grid's mask (the shader evaluates the same test per texel).
 void rasterize_ice_mask(RippleGrid& grid, const IceStepMask& tiles) noexcept;
-// Adds the injectors' height impulses (a smooth cos^2 bump of the injector's radius).
+// Adds the injectors' bumps (a smooth cos^2 of the injector's radius): the surface moved, not given a speed.
 void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injectors) noexcept;
 // One substep of the damped wave equation, the mask a fixed zero boundary (water_ripple_fused.hlsl ripple_substep).
 void ripple_substep(RippleGrid& grid, float dt, bool use_mask = true) noexcept;

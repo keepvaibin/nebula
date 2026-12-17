@@ -345,11 +345,11 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
         p.refit = p.displaced;
         any_waves = any_waves || b.waves > 0.0f;
     }
-    // O3 (and O10: no FFT while no body with waves is seen; the stagger then recomputes when one is).
-    if (any_waves) {
-        out.fft_cascades = stagger_.plan(input.time, input.frame_dt);
+    // Every wave set at the frame's own time, while a body with waves is seen and the time goes on.
+    if (any_waves && (!input.waves_held || input.time != waves_at_)) {
+        out.waves = true;
+        waves_at_ = input.time;
     }
-    out.fft_dispatches = (out.fft_cascades[0] || out.fft_cascades[1] || out.fft_cascades[2]) ? 3u : 0u;
     // O4: once per game step; decays to rest over 3 s once the player is 3000 units from every body.
     if (input.game_step) {
         if (input.player_distance_to_water <= kRippleStopDistance) {
@@ -372,8 +372,7 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
     // O5.
     if (input.sun_lit && input.bed_seen_last_frame) {
         out.caustics_fine = true;
-        out.caustics_coarse = (caustic_frames_ % 2u) == 0u;
-        ++caustic_frames_;
+        out.caustics_coarse = true;  // both in the frame's own copy: a coarse one every second frame left the other copy without
     }
     return out;
 }

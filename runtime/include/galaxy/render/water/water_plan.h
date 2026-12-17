@@ -163,6 +163,7 @@ struct WaterFrameInput {
     bool bed_seen_last_frame = false;    // O5: last frame's clear tiles saw a bed under water
     bool sun_lit = true;                 // O5: a celestial body lights the scene
     float player_distance_to_water = 0.0f;  // O4: the ripple simulation stops past 3000 units
+    bool waves_held = true;              // the pass still holds the waves of the last plan that computed them
 };
 
 class WaterPlanner {
@@ -173,8 +174,7 @@ public:
 
 private:
     std::array<CascadeConstants, 3> cascades_;
-    CascadeStagger stagger_{};
-    std::uint64_t caustic_frames_ = 0;
+    double waves_at_ = -1.0;   // the time the waves were last computed for
     double ripple_rest_since_ = -1.0;
 };
 

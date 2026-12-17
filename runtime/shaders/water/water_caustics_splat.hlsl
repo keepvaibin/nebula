@@ -101,8 +101,7 @@ Landing land(float2 grid) {
     }
     slopes *= g_caustics.waves;
     height *= g_caustics.waves;
-    const float4 ripple = ripple_shade_at(g_ripple_shade, g_caustics.ripple[0], world.xz) +
-                          ripple_shade_at(g_ripple_shade, g_caustics.ripple[1], world.xz);
+    const float4 ripple = ripples_shade_at(g_ripple_shade, g_caustics.ripple[0], g_caustics.ripple[1], world.xz);
     slopes += ripple.xy;
     height += ripple.w;
     const float3 normal = normalize(g_caustics.plane_up - g_caustics.plane_side * slopes.x - g_caustics.plane_front * slopes.y);

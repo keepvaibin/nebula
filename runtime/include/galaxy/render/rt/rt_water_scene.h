@@ -46,6 +46,13 @@ struct RtSeaWaves {
 };
 
 // What a frame of the game gives the water (world space, the stage's units).
+struct RtWaterContact {
+    water::Vec3 last{}, now{};   // world
+    float radius = 40.0f;
+};
+inline constexpr float kRtPlayerRadius = 60.0f;   // Mario's body, units
+// The body whose plane the ripple grids lie on: the nearest to `at` that has one (no sphere, no fall); kNoBody for none.
+[[nodiscard]] std::uint32_t rt_ripple_body(const std::vector<water::FluidBodyDesc>& bodies, water::Vec3 at) noexcept;
 struct RtWaterView {
     std::array<float, 16> world_to_clip{};  // row-major, D3D's 0..1 depth (the frustum's)
     water::Vec3 eye{};
@@ -61,6 +68,7 @@ struct RtWaterView {
     std::uint64_t frame = 0u;               // the frame's number (its parity picks the double buffer)
     std::uint64_t fence_value = 0u;         // the value the async queue signals this frame (counting up)
     RtSeaWaves waves;                       // the game's own waves this step (none known: still water)
+    std::vector<RtWaterContact> contacts;   // what else moves near water: where its middle was a game step ago and is now
 };
 
 // A sea draw's `waves` row into `waves`: the bowl's from an OceanBowl draw of more than kRtBowlWavesRow rows, the ring's
@@ -136,6 +144,8 @@ public:
     [[nodiscard]] std::uint32_t rebuilt() const noexcept { return rebuilt_; }
 
 private:
+    water::Vec3 last_focus_{};
+    bool focus_known_ = false;
     struct Body {
         water::WaterComputeBody compute;
         water::Boundary boundary{};

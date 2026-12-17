@@ -141,9 +141,11 @@ Detail cascades_at(float2 p, float depth, float spacing) {
     return d;
 }
 
+// The ripples at a place: the grids lie on their body's own plane (its side and front), none on another body's surface.
 float4 ripples_at(float3 world) {
-    return ripple_shade_at(g_ripple_shade, g_displace.ripple[0], world.xz) +
-           ripple_shade_at(g_ripple_shade, g_displace.ripple[1], world.xz);
+    const float3 d = world - g_displace.origin;
+    const float2 at = float2(dot(d, g_displace.side), dot(d, g_displace.front));
+    return ripples_shade_at(g_ripple_shade, g_displace.ripple[0], g_displace.ripple[1], at);
 }
 
 [numthreads(64, 1, 1)]
@@ -216,16 +218,17 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
     const float cap = detail_cap(anchor_distance(surface), kDeepDepth, g_displace.open_cap);
     const float3 d = capped_detail(float3(0.0f, height, 0.0f), ripple.w, cap, 0.0f);
 
-    // The tangent frame for the slopes.
-    const float3 helper = abs(v.normal.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    const float3 t = normalize(cross(helper, v.normal));
-    const float3 b = cross(v.normal, t);
-    const float2 slope = w.y * dy.slopes + ripple.xy;
+    // How the height rises along the world's axes (each plane's slopes by its share) and along the ripples' plane, taken into
+    // the vertex's tangent plane. (The world's slopes were laid along two unrelated tangents: the light on a channel's or a
+    // globe's waves came from waves turned another way.)
+    const float3 up_by = w.x * float3(0.0f, dx.slopes.y, dx.slopes.x) + w.y * float3(dy.slopes.x, 0.0f, dy.slopes.y) +
+                         w.z * float3(dz.slopes, 0.0f) + g_displace.side * ripple.x + g_displace.front * ripple.y;
+    const float3 rise = up_by - v.normal * dot(up_by, v.normal);
     const float scale = abs(height + ripple.w) > 1e-6f ? d.y / (height + ripple.w) : 1.0f;
 
     DisplacedVertex o;
     o.position = surface + v.normal * d.y;
-    o.normal = normalize(v.normal - scale * (t * slope.x + b * slope.y));
+    o.normal = normalize(v.normal - scale * rise);
     o.jacobian = 1.0f + scale * (jac - 1.0f);
     o.foam = jacobian_foam(o.jacobian);
     g_out[id.x] = o;

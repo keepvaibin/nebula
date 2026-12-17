@@ -154,8 +154,7 @@ float3 surface_normal(EnhancedBody b, float3 mesh_n, float3 p, float footprint, 
     }
     // The mesh carries the cascades down to its vertex spacing; the pixel takes what lies between that and its footprint.
     slopes *= b.waves;
-    const float4 ripple = ripple_shade_at(g_ripple_shade, g_enhanced.ripple[0], p.xz) +
-                          ripple_shade_at(g_ripple_shade, g_enhanced.ripple[1], p.xz);
+    const float4 ripple = ripples_shade_at(g_ripple_shade, g_enhanced.ripple[0], g_enhanced.ripple[1], p.xz);
     slopes += ripple.xy;
     curvature = ripple.z;
     const float3 detail = -b.side * slopes.x - b.front * slopes.y;
