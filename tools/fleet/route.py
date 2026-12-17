@@ -405,7 +405,7 @@ def cycle(args):
     out = pathlib.Path(args.out or pathlib.Path(args.build, "route", time.strftime("%Y%m%d-%H%M%S-") + str(os.getpid())))
     out.mkdir(parents=True, exist_ok=True)
     seen = now_in(build.tree)
-    files, opened = asked(build, args, state), {} if args.without_traces else None
+    files, opened = asked(build, args, state), {} if getattr(args, "without_traces", False) else None
     first = plan(build, files, state, opened=opened)
     mark("planned")
     targets = [] if args.full or first["everything"] else first["build"]
