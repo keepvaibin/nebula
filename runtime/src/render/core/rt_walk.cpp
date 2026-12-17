@@ -1375,11 +1375,10 @@ void RtWalk::refit_water(RtFrameReport& report) {
         WaterRing ring;
         ring.key = kRtWaterRingKey | std::uint64_t{t.body} << 8u | t.ring;
         ring.body = t.body;
-        // A code-drawn sea's kind is its own draw's (OceanBowl, OceanRing, OceanSphere, WaterRoad); any other body's water
-        // is a model's water material.
-        const bool site_kind = *kind == water::FluidBodyKind::Bowl || *kind == water::FluidBodyKind::Ring ||
-                               *kind == water::FluidBodyKind::Sphere || *kind == water::FluidBodyKind::Road;
-        ring.water_body = site_kind ? static_cast<std::uint8_t>(1u + static_cast<unsigned>(*kind)) : kRtWaterBodyModel;
+        if (t.body + 1u >= kRtWaterOwners) {
+            continue;
+        }
+        ring.owner = static_cast<std::uint8_t>(t.body + 1u);
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
@@ -1398,23 +1397,35 @@ void RtWalk::refit_water(RtFrameReport& report) {
 
 RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     WaterItems items;
+    items.instances.assign(in.instances.size(), 0u);
+    items.skins.assign(in.skins.size(), 0u);
     for (const WaterRing& ring : water_rings_) {
-        items.wanted[ring.water_body] = true;
+        items.wanted[ring.owner] = true;
     }
     if (water_rings_.empty()) {
         return items;
     }
-    const auto see = [&](std::uint8_t water_body, std::uint32_t id) {
-        if (water_body != kRtWaterBodyNone && items.wanted[water_body] && !items.found[water_body]) {
-            items.found[water_body] = true;
-            items.id[water_body] = id;
+    const auto owner_of = [&](std::uint8_t water_body, const std::array<float, 4>& at) -> std::uint8_t {
+        if (water_body == kRtWaterBodyNone) {
+            return 0u;
         }
+        const auto kind = water_body == kRtWaterBodyModel ? std::nullopt : std::optional(static_cast<water::FluidBodyKind>(water_body - 1u));
+        const std::uint32_t body = water_scene_.owner(kind, {at[0], at[1], at[2]}, at[3]);
+        return body + 1u < kRtWaterOwners && body != water::ComputeDispatch::kNoBody ? static_cast<std::uint8_t>(body + 1u) : std::uint8_t{0u};
     };
-    for (const RtInstanceIn& instance : in.instances) {
-        see(instance.water_body, instance.id);
+    const auto see = [&](std::uint8_t owner, std::uint32_t id) {
+        if (owner != 0u && items.wanted[owner] && !items.found[owner]) {
+            items.found[owner] = true;
+            items.id[owner] = id;
+        }
+        return owner;
+    };
+    // The code-drawn seas first: their draw's record is the body's, a flat sheet's only where no other is drawn.
+    for (std::size_t i = 0; i < in.skins.size(); ++i) {
+        items.skins[i] = see(owner_of(in.skins[i].water_body, in.skins[i].water_at), in.skins[i].id);
     }
-    for (const RtSkinIn& skin : in.skins) {
-        see(skin.water_body, skin.id);
+    for (std::size_t i = 0; i < in.instances.size(); ++i) {
+        items.instances[i] = see(owner_of(in.instances[i].water_body, in.instances[i].water_at), in.instances[i].id);
     }
     // A body's draws are left to no ray only where its rings take their place.
     for (std::size_t v = 1; v < items.hidden.size(); ++v) {
@@ -1431,9 +1442,10 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
     water_table_.clear();
     const auto first = static_cast<std::uint32_t>(scene_.placed().size());  // the rings follow one another from here
     std::vector<std::uint32_t> bodies;                                      // each placed ring's body
+    item_rings_.fill(0u);
     for (const WaterRing& ring : water_rings_) {
         const std::uint64_t name = geometry_.name(ring.key);
-        if (!items.found[ring.water_body]) {
+        if (!items.found[ring.owner]) {
             continue;  // no draw of its body this frame: nothing to shade it as (and nothing drawn of it to trace)
         }
         if (name == 0u) {
@@ -1441,40 +1453,63 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
             continue;
         }
         const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
-        scene_.place_in_view_at(place, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
+        scene_.place_in_view_at(place, items.id[ring.owner], rt::kMaskBlended, name, rt::Faces::Both);
         bodies.push_back(ring.body);
+        if (item_rings_[ring.owner] == 0u) {
+            item_rings_[ring.owner] = static_cast<std::uint32_t>(bodies.size());
+        }
         ++report.water_placed;
         rings_placed_ = true;
-        ring_bodies_placed_[ring.water_body] = true;
+        ring_bodies_placed_[ring.owner] = true;
     }
-    if (bodies.empty()) {
+    const bool waves = sea_now_[0].texture != nullptr;
+    if (bodies.empty() && !waves) {
         return;
     }
-    // What a hit on one reads (rt_common.hlsli rt_hit_triangle, rt_ring_normal): its triangles are its own, never the
-    // item's mesh's.
+    // What a hit on one reads (rt_common.hlsli rt_hit_triangle, rt_ring_stretch; rt_sea.hlsli): its triangles are its own, never
+    // the item's mesh's. The head, four words a ring, the sea's words, then each body's own and its rows.
     const auto count = static_cast<std::uint32_t>(bodies.size());
-    water_table_.assign(2u + 2u * std::size_t{count}, 0u);
+    constexpr std::size_t kHead = 4u, kRing = 4u;
+    water_table_.assign(kHead + kRing * std::size_t{count}, 0u);
     water_table_[0] = first;
     water_table_[1] = count;
+    const auto put = [this](const auto& words) {
+        const std::size_t at = water_table_.size();
+        water_table_.resize(at + sizeof(words) / 4u);
+        std::memcpy(&water_table_[at], &words, sizeof(words));
+        return static_cast<std::uint32_t>(at * 4u);
+    };
+    if (waves) {
+        water_table_[2] = put(water_scene_.pass().sea_field());
+    }
     for (std::uint32_t n = 0; n < count; ++n) {
+        const std::size_t ring = kHead + kRing * std::size_t{n};
         const auto same = static_cast<std::uint32_t>(std::find(bodies.begin(), bodies.begin() + n, bodies[n]) - bodies.begin());
         if (same != n) {  // a clipmap's rings are one body's
-            water_table_[2u + 2u * n] = water_table_[2u + 2u * same];
-            water_table_[3u + 2u * n] = water_table_[3u + 2u * same];
+            std::copy_n(water_table_.begin() + static_cast<std::ptrdiff_t>(kHead + kRing * std::size_t{same}), kRing,
+                        water_table_.begin() + static_cast<std::ptrdiff_t>(ring));
             continue;
         }
+        if (waves) {
+            const std::uint32_t words = put(water_scene_.pass().sea_body(bodies[n]));
+            water_table_[ring + 2u] = words;
+        }
         const std::span<const rt::RtWaterRow> rows = water_scene_.body_rows(bodies[n]);
-        water_table_[2u + 2u * n] = static_cast<std::uint32_t>(water_table_.size() * 4u);
-        water_table_[3u + 2u * n] = static_cast<std::uint32_t>(rows.size());
-        for (const rt::RtWaterRow& row : rows) {
+        water_table_[ring] = static_cast<std::uint32_t>(water_table_.size() * 4u);
+        water_table_[ring + 1u] = static_cast<std::uint32_t>(rows.size());
+        float along = 0.0f;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            const rt::RtWaterRow& row = rows[r];
+            along += r != 0u ? water::length(row.place - rows[r - 1u].place) : 0.0f;
             const float place[3] = {row.place.x - in.wave_origin[0], row.place.y - in.wave_origin[1], row.place.z - in.wave_origin[2]};
             const float normal[3] = {row.normal.x, row.normal.y, row.normal.z};
             float words[8]{};
-            for (unsigned r = 0; r < 3u; ++r) {
-                const float* const m = in.eye_from_world[r];
-                words[r] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
-                words[4u + r] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
+            for (unsigned axis = 0; axis < 3u; ++axis) {
+                const float* const m = in.eye_from_world[axis];
+                words[axis] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
+                words[4u + axis] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
             }
+            words[3] = along;  // how far along its rail
             for (const float w : words) {
                 water_table_.push_back(std::bit_cast<std::uint32_t>(w));
             }
@@ -1547,6 +1582,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         free_light_images(in.frame_index);
     }
     rings_placed_ = false;  // place_water's, this frame's alone
+    sea_now_ = {};
     ring_bodies_placed_.fill(false);
     ringed_items_.clear();
     const auto tell = [&](const char* why) {
@@ -1589,20 +1625,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(water_medium_now_, in.water_medium, sizeof(water_medium_now_));
     if (std::string stage; in.water && rt::rt_fluid_stage(stage) != water_changes_) {
         // Another stage: the stage before's water goes at once (its resources freed once no frame in flight reads them),
-        // and its pak is taken once the preload worker has read it (rt_fluid_stage.h): the render thread never reads a pak,
+        // and its water is taken once the preload worker has it ready (rt_fluid_stage.h): the render thread never reads a pak,
         // and a frame before it is read draws the stage with no traced water.
         const std::uint64_t change = rt::rt_fluid_stage(stage);
         if (water_scene_.loaded()) {
             water_scene_.clear(water_device_);
         }
-        if (std::vector<std::byte> pak; rt::rt_fluid_pak_ready(change, pak)) {
+        if (rt::RtFluidStage ready; rt::rt_fluid_ready(change, ready)) {
             water_changes_ = change;
-            if (!pak.empty()) {
-                if (const water::PakError e = water_scene_.load(water_device_, pak); e != water::PakError::None) {
-                    std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n",
-                                 stage.c_str(), water::pak_error_name(e));
-                }
+            if (ready.error != water::PakError::None) {
+                std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
+                             water::pak_error_name(ready.error));
             }
+            water_scene_.load(water_device_, std::move(ready.water));
         }
     }
     if (in.water && water_scene_.loaded()) {
@@ -1628,6 +1663,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (const void* falls = water_scene_.falls_view(water_device_, falls_format); falls != nullptr) {
             falls_now_ = rt::TextureView{const_cast<void*>(falls), falls_format};
         }
+        // The sea for the passes (place_water names it in the table): asked for within the water's frame, as the falls are.
+        if (std::array<rt::RtWaterScene::View, rt::kPassSea> sea{}; water_scene_.sea_views(water_device_, sea)) {
+            for (std::size_t i = 0; i < sea.size(); ++i) {
+                sea_now_[i] = rt::TextureView{const_cast<void*>(sea[i].texture), sea[i].format};
+            }
+        }
         std::memcpy(water_medium_now_, water_scene_.medium().values, sizeof(water_medium_now_));
         water_device_.end_frame();
         refit_water(report);
@@ -1641,9 +1682,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
-    for (const RtInstanceIn& instance : in.instances) {
-        if (water_items.hidden[instance.water_body]) {
-            ringed_items_.emplace_back(instance.id, instance.water_body);
+    for (std::size_t n = 0; n < in.instances.size(); ++n) {
+        const RtInstanceIn& instance = in.instances[n];
+        const std::uint8_t owner = water_items.instances[n];
+        if (water_items.hidden[owner]) {
+            ringed_items_.emplace_back(instance.id, owner);
         }
         const std::uint64_t name = geometry_.name(instance.key);
         if (name == 0u) {
@@ -1651,24 +1694,25 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             ++report.waiting;
             continue;
         }
-        report.water_hidden += water_items.hidden[instance.water_body] ? 1u : 0u;
-        scene_.place(instance.rows_at, instance.id, water_items.hidden[instance.water_body] ? 0u : instance.mask, name, instance.faces,
+        report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
+        scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : instance.mask, name, instance.faces,
                      instance.kind);
         if (instance.mirror_view) {
             scene_.mark_mirror_view();
         }
     }
     for (std::size_t i = 0; i < in.skins.size() && i < posed_.size(); ++i) {
-        if (water_items.hidden[in.skins[i].water_body]) {
-            ringed_items_.emplace_back(in.skins[i].id, in.skins[i].water_body);
+        const std::uint8_t owner = water_items.skins[i];
+        if (water_items.hidden[owner]) {
+            ringed_items_.emplace_back(in.skins[i].id, owner);
         }
         const std::uint64_t name = posed_[i] != 0u ? geometry_.name(in.skins[i].key) : 0u;
         if (name == 0u) {
             report.waiting += posed_[i];  // posed, its first build still to come
             continue;
         }
-        report.water_hidden += water_items.hidden[in.skins[i].water_body] ? 1u : 0u;
-        scene_.place_in_view(in.skins[i].id, water_items.hidden[in.skins[i].water_body] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
+        report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
+        scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
                              in.skins[i].kind);
         if (in.skins[i].mirror_view) {
             scene_.mark_mirror_view();
@@ -1787,19 +1831,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // The water draws the rings take: named by no pixel of the clear layer (rt_water_vis.hlsli).
         auto* const words = static_cast<std::uint32_t*>(items.cpu);
         const std::size_t count = in.items.size() / kRtItemWords;
-        for (const auto& [id, water_body] : ringed_items_) {
-            if (ring_bodies_placed_[water_body] && id < count) {
+        for (const auto& [id, owner] : ringed_items_) {
+            if (ring_bodies_placed_[owner] && id < count) {
                 words[std::size_t{id} * kRtItemWords + 1u] |= kRtItemRinged;
+                words[std::size_t{id} * kRtItemWords + kRtItemRingWord] = item_rings_[owner];
             }
         }
     }
     if (!water_table_.empty()) {
         auto* const table = static_cast<std::byte*>(items.cpu) + water_table_at;
         std::memcpy(table, water_table_.data(), water_table_.size() * 4u);
-        for (std::uint32_t n = 0; n < water_table_[1]; ++n) {
-            const auto rows_at = static_cast<std::uint32_t>(water_table_at) + water_table_[2u + 2u * n];
-            std::memcpy(table + (2u + 2u * std::size_t{n}) * 4u, &rows_at, 4u);
-        }
     }
     std::memset(sets.cpu, 0, set_bytes);
     if (!in.sets.empty()) {
@@ -1927,6 +1968,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool lit_by_lamps = lamps != nullptr && common.buffers[2].bytes != 0u;
     const bool shading_frame = shades && common.buffers[3].bytes != 0u;
     common.textures[0] = in.depth;
+    for (unsigned i = 0; i < rt::kPassSea; ++i) {
+        common.sea[i] = sea_now_[i];  // t32 up (rt_sea.hlsli); none made: null views, never read (the table names no sea)
+    }
     common.textures[2] = in.sky;  // t7 g_sky_picture (rt_sky.hlsli); none: a null view, never read (g_sky_faces.x 0)
     common.textures[3] = in.edge;  // t8 g_edge_picture (rt_apply.hlsl); none: a null view, never read (g_clip.z kClipEdge 0)
     for (unsigned i = 0; i < rt::kPassMeshBuffers; ++i) {
@@ -2001,7 +2045,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
-    fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm_from
+    fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm
     fc.water[1] = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : 1.0f;  // rt_common.hlsli rt_water_hue
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a

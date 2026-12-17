@@ -52,6 +52,14 @@ struct RtWaterContact {
 };
 inline constexpr float kRtPlayerRadius = 60.0f;   // Mario's body, units
 // The body whose plane the ripple grids lie on: the nearest to `at` that has one (no sphere, no fall); kNoBody for none.
+// The body a water draw is the surface of; kNoBody for none (its own water: it stays as drawn). `kind`: a code-drawn sea's, whose
+// nearest body of that kind it is. Without one the draw is a model's sheet, its bound about `at` (world, `radius` across half of
+// it), and a body owns it where the two surfaces are one: level bodies' planes within kRtSheetOff and over each other. Beach
+// Bowl's model carries a flat sheet at the level of its OceanBowl (fluid.tsv superseded); known by its kind alone the sheet was
+// nobody's, and stood out of every trough of the swell.
+inline constexpr float kRtSheetOff = 25.0f;   // fluid_bodies.rs OWNER_MARGIN
+[[nodiscard]] std::uint32_t rt_water_owner(const std::vector<water::FluidBodyDesc>& bodies, std::optional<water::FluidBodyKind> kind, water::Vec3 at,
+                                           float radius) noexcept;
 [[nodiscard]] std::uint32_t rt_ripple_body(const std::vector<water::FluidBodyDesc>& bodies, water::Vec3 at) noexcept;
 struct RtWaterView {
     std::array<float, 16> world_to_clip{};  // row-major, D3D's 0..1 depth (the frustum's)
@@ -68,6 +76,7 @@ struct RtWaterView {
     std::uint64_t frame = 0u;               // the frame's number (its parity picks the double buffer)
     std::uint64_t fence_value = 0u;         // the value the async queue signals this frame (counting up)
     RtSeaWaves waves;                       // the game's own waves this step (none known: still water)
+    bool water_drawn = false;               // the frame draws water (a body of the stage's or not): it is lit by the sea's waves
     std::vector<RtWaterContact> contacts;   // what else moves near water: where its middle was a game step ago and is now
 };
 
@@ -111,8 +120,10 @@ public:
 
     // A stage's pak (none: a stage without water). The resources of the stage before are freed on `device`.
     [[nodiscard]] water::PakError load(water::WaterGpuDevice& device, std::span<const std::byte> nfld);
+    // The same from a stage already made ready (rt_fluid_stage.h; null: a stage without water).
+    void load(water::WaterGpuDevice& device, std::shared_ptr<const water::WaterGpuStage> stage);
     void clear(water::WaterGpuDevice& device) noexcept;
-    [[nodiscard]] bool loaded() const noexcept { return stage_.loaded(); }
+    [[nodiscard]] bool loaded() const noexcept { return stage_ != nullptr; }
     [[nodiscard]] bool begun() const noexcept { return begun_; }
 
     // A frame's water recorded on `device` (which must be recording: its pass's resources are begun the first frame,
@@ -124,6 +135,12 @@ public:
     // the refits the last record asked for.
     [[nodiscard]] const water::RtWaterMedium& medium() const noexcept;
     [[nodiscard]] const void* falls_view(water::WaterGpuDevice& device, std::uint32_t& format) const;
+    // The sea's images for the passes (rt_backend.h PassBinds sea), in its order; false before any waves are made.
+    struct View {
+        const void* texture = nullptr;
+        std::uint32_t format = 0u;
+    };
+    [[nodiscard]] bool sea_views(water::WaterGpuDevice& device, std::array<View, 4>& views) const;
     [[nodiscard]] const std::vector<water::BlasUpdate>& refits() const noexcept { return pass_.refits(); }
     [[nodiscard]] const water::WaterGpuPass& pass() const noexcept { return pass_; }
     [[nodiscard]] const water::WaterComputePlan& last_plan() const noexcept { return plan_; }
@@ -132,11 +149,19 @@ public:
     [[nodiscard]] std::optional<water::FluidBodyKind> body_kind(std::uint32_t body) const noexcept {
         return body < descs_.size() ? std::optional<water::FluidBodyKind>(descs_[body].kind) : std::nullopt;
     }
+    // The body a draw is the water of (rt_water_owner over the stage's).
+    [[nodiscard]] std::uint32_t owner(std::optional<water::FluidBodyKind> kind, water::Vec3 at, float radius) const noexcept {
+        return rt_water_owner(descs_, kind, at, radius);
+    }
     // A body's still surface (rt_water_rows; none past the stage's bodies).
     [[nodiscard]] std::span<const RtWaterRow> body_rows(std::uint32_t body) const noexcept {
         return body < bodies_.size() ? std::span<const RtWaterRow>(bodies_[body].rows) : std::span<const RtWaterRow>{};
     }
-    // The shoreline a clipmap body's surface ends at (Boundary::shore; null where its stage gives it no bed).
+    // The bed under a body (null past the stage's bodies, or where its stage gives it none).
+    [[nodiscard]] const water::DepthField* bed(std::uint32_t body) const noexcept {
+        return body < beds_.size() && beds_[body].width != 0u ? &beds_[body] : nullptr;
+    }
+    // Where a clipmap body's surface ends.
     [[nodiscard]] const water::Boundary* boundary(std::uint32_t body) const noexcept {
         return body < bodies_.size() && bodies_[body].clipmap ? &bodies_[body].boundary : nullptr;
     }
@@ -164,7 +189,8 @@ private:
     void prepare_bodies();
     void update_geometry(Body& body, const RtWaterView& view, float pixels_per_radian, water::Vec2& plane_eye);
 
-    water::WaterGpuStage stage_;
+    std::shared_ptr<const water::WaterGpuStage> stage_;
+    bool refused_ = false;  // the device would not make this stage's resources
     water::WaterGpuPass pass_;
     std::unique_ptr<water::WaterPlanner> planner_;
     std::vector<Body> bodies_;

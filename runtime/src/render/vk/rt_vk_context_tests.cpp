@@ -226,6 +226,9 @@ bool the_pass_set_follows_the_registers() {
     for (std::uint32_t i = 0; i < 4u; ++i) {
         ok &= expect(at(pass::kSlotSharc + i, sharc[i], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the SHaRC cache is t30, t31, u10, u11");
     }
+    for (std::uint32_t i = 0; i < kPassSea; ++i) {
+        ok &= expect(at(pass::kSlotSea + i, 32u + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE), "the sea's images are t32 up");
+    }
     std::uint32_t repeated = 0u;
     for (std::uint32_t i = 0; i < pass::kSlotCount; ++i) {
         for (std::uint32_t j = i + 1u; j < pass::kSlotCount; ++j) {
@@ -236,7 +239,7 @@ bool the_pass_set_follows_the_registers() {
     ok &= expect(repeated == 0u, "each binding once, none the fixed sampler's s0");
     ok &= expect(pass::count_of(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) == 1u &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) == kPassBuffers + 2u + kPassMeshBuffers + 4u &&
-                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads + kPassSea &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) == kPassWrites &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) == 2u,
                  "the pools count each type as the set holds it");

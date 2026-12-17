@@ -200,7 +200,7 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
         const long kind = std::lround((ior - 1.0f) * 100.0f);
         look.index = kind >= 1 && kind <= 7 ? static_cast<std::uint32_t>(kind) << 12u : 0u;
     }
-    // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's; a wall's,
+    // Water's waves (rt_waves.hlsli sea_calm): its row's wave_scale in bits 20-27 (0: the stage's; a wall's,
     // rt_look_body_water).
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;

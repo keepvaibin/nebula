@@ -5,6 +5,7 @@
 //   t5-t8    textures of the renderer's
 //   t9-t20   images of the tracer's, read
 //   t21-t29  the mesh memory: eight arenas, then the frame's rows
+//   t32-t35  the sea's images, read (rt_sea.hlsli): its shift, its slopes, the ripples (arrays), the beds
 //   t30-t31  the SHaRC radiance cache, read: t30 g_sharc_hash_read (the keys), t31 g_sharc_data_read (the cells)
 //   t0 up in space1, s0: every texture of the renderer's, and one sampler
 //   u0-u7    images of the tracer's, written

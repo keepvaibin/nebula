@@ -643,11 +643,11 @@ bool Backend::start(gpu::Device* device, void*) {
     return true;
 }
 
-// The passes' root signature: b0 constants, t0 the scene, t1-t4 buffers (root descriptors); t5-t20 textures and
+// The passes' root signature: b0 constants, t0 the scene, t1-t4 buffers (root descriptors); t5-t20 and t32-t35 textures and
 // u0-u7 images (tables); u8 the counters, u9 a buffer written, t21 up the mesh memory (root descriptors); the renderer's
 // textures (a table); b1 the pass's constants (root descriptor); t30, t31, u10, u11 the SHaRC cache (root descriptors).
 bool Backend::State::make_passes() {
-    D3D12_DESCRIPTOR_RANGE ranges[3]{};
+    D3D12_DESCRIPTOR_RANGE ranges[4]{};
     // Every texture of the renderer's (t0 up in space1, as the draws' programs see them) and one sampler (s0).
     ranges[2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     ranges[2].NumDescriptors = UINT_MAX;
@@ -655,6 +655,11 @@ bool Backend::State::make_passes() {
     ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     ranges[0].NumDescriptors = kPassTextures + kPassReads;
     ranges[0].BaseShaderRegister = 1u + kPassBuffers;
+    ranges[3] = ranges[0];  // the sea's images, after the read images in the same table
+    ranges[3].NumDescriptors = kPassSea;
+    ranges[3].BaseShaderRegister = kPassSeaRegister;
+    ranges[3].OffsetInDescriptorsFromTableStart = kPassTextures + kPassReads;
+    const D3D12_DESCRIPTOR_RANGE reads[2] = {ranges[0], ranges[3]};
     ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     ranges[1].NumDescriptors = kPassWrites;
     D3D12_ROOT_PARAMETER params[kRootParams]{};
@@ -677,6 +682,8 @@ bool Backend::State::make_passes() {
         params[6u + i].DescriptorTable.NumDescriptorRanges = 1;
         params[6u + i].DescriptorTable.pDescriptorRanges = &ranges[i];
     }
+    params[6].DescriptorTable.NumDescriptorRanges = 2;
+    params[6].DescriptorTable.pDescriptorRanges = reads;
     params[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
     params[8].Descriptor.ShaderRegister = kPassWrites;
     params[9].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
@@ -1308,6 +1315,10 @@ TextureView Backend::image_to_read(std::uint32_t image) {
     return texture != nullptr ? TextureView{texture, static_cast<std::uint32_t>(state_->images[image].format)} : TextureView{};
 }
 
+namespace {
+[[nodiscard]] D3D12_SHADER_RESOURCE_VIEW_DESC program_srv(ProgramDim dim, DXGI_FORMAT format, UINT first, UINT count, UINT layers) noexcept;
+}  // namespace
+
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
@@ -1375,13 +1386,16 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
 
     // The views: t5-t12 then u0-u3 in one run of this frame's descriptors (a slot left alone holds the null view). A
     // pass that binds none takes no descriptors.
-    constexpr unsigned kViews = kPassTextures + kPassReads + kPassWrites;
+    constexpr unsigned kSeaAt = kPassTextures + kPassReads, kWritesAt = kSeaAt + kPassSea, kViews = kWritesAt + kPassWrites;
     bool views = false;
     for (unsigned i = 0; i < kPassTextures; ++i) {
         views = views || binds.textures[i].texture != nullptr;
     }
     for (unsigned i = 0; i < kPassReads; ++i) {
         views = views || image_of(binds.reads[i]) != nullptr;
+    }
+    for (const TextureView& sea : binds.sea) {
+        views = views || sea.texture != nullptr;
     }
     for (unsigned i = 0; i < kPassWrites; ++i) {
         views = views || image_of(binds.writes[i]) != nullptr;
@@ -1421,6 +1435,15 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             s.device->CreateShaderResourceView(image->texture.Get(), &own, cpu(kPassTextures + i));
         }
     }
+    for (unsigned i = 0; views && i < kPassSea; ++i) {
+        if (binds.sea[i].texture != nullptr) {
+            auto* const texture = static_cast<ID3D12Resource*>(binds.sea[i].texture);
+            const D3D12_SHADER_RESOURCE_VIEW_DESC sea = program_srv(i < kPassSeaArrays ? ProgramDim::Tex2DArray : ProgramDim::Tex2D,
+                                                                    static_cast<DXGI_FORMAT>(binds.sea[i].format), 0u, ~0u,
+                                                                    texture->GetDesc().DepthOrArraySize);
+            s.device->CreateShaderResourceView(texture, &sea, cpu(kSeaAt + i));
+        }
+    }
     for (unsigned i = 0; views && i < kPassWrites; ++i) {
         if (const State::Image* image = image_of(binds.writes[i])) {
             D3D12_UNORDERED_ACCESS_VIEW_DESC write{};
@@ -1430,7 +1453,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
                 write.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
                 write.Texture3D.WSize = image->depth;
             }
-            s.device->CreateUnorderedAccessView(image->texture.Get(), nullptr, &write, cpu(kPassTextures + kPassReads + i));
+            s.device->CreateUnorderedAccessView(image->texture.Get(), nullptr, &write, cpu(kWritesAt + i));
         }
     }
     if (views && binds.write_texture.texture != nullptr) {
@@ -1438,7 +1461,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         write.Format = static_cast<DXGI_FORMAT>(binds.write_texture.format);
         write.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         s.device->CreateUnorderedAccessView(static_cast<ID3D12Resource*>(binds.write_texture.texture), nullptr, &write,
-                                            cpu(kPassTextures + kPassReads + kPassWrites - 1u));
+                                            cpu(kWritesAt + kPassWrites - 1u));
     }
 
     list->SetComputeRootSignature(s.pass_root.Get());
@@ -1466,7 +1489,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     list->SetComputeRootDescriptorTable(10u + kPassMeshBuffers, s.descriptors->texture_gpu_start());
     if (views) {
         list->SetComputeRootDescriptorTable(6, gpu_at(0u));
-        list->SetComputeRootDescriptorTable(7, gpu_at(kPassTextures + kPassReads));
+        list->SetComputeRootDescriptorTable(7, gpu_at(kWritesAt));
     }
     if (binds.counters) {
         list->SetComputeRootUnorderedAccessView(8, s.counters->GetGPUVirtualAddress());

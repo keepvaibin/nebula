@@ -165,6 +165,7 @@ static const uint kItemRinged = 1u << 25u;
 // 31, its other bits the ray's distance (rt_eye_ray's units, a float's bits: never negative, never all ones) in place
 // of a triangle, which the rings' are not of the item's mesh (rt_surface.hlsl surface_ring_pixel).
 static const uint kVisRingHit = 1u << 31u;
+static const uint kItemNoTriangle = 0xFFFFFFFFu;  // a pixel's word that names its item alone
 // How far a planet's drawn (curved) face may stand in front of its traced (plain) triangles, of the depth
 // (rt_primary_vis.hlsl, rt_surface.hlsl).
 static const float kPlanetBulge = 0.03f;

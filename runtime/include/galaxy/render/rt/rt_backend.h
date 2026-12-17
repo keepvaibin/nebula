@@ -134,6 +134,9 @@ struct ImageFootprint {
     std::uint64_t alignment = 0u;
 };
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
+// The sea's images a pass that meets water reads (t32 up, rt_sea.hlsli; water_gpu_pass.h SeaImages): the wave sets' shift, their
+// slopes and the ripples, arrays with every mip, then the stage's beds.
+inline constexpr unsigned kPassSea = 4u, kPassSeaRegister = 32u, kPassSeaArrays = 3u;
 // Mesh memory a pass reads to know a surface where a ray or a pixel meets it (t21 up): the arenas the scene's meshes
 // lie in, then the frame's rows (their matrices).
 inline constexpr unsigned kPassMeshArenas = 8u, kPassMeshBuffers = kPassMeshArenas + 1u;
@@ -176,6 +179,7 @@ struct PassBinds {
                                        kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // t9-t20: images of the tracer's
     BufferView mesh[kPassMeshBuffers]{};       // t21-t29: mesh arenas, then the rows
     std::uint32_t writes[kPassWrites] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // u0-u7
+    TextureView sea[kPassSea]{};               // t32-t35: the sea's images (kPassSea)
     BufferView constants{};                    // b0: 256-byte aligned, in an upload ring
     BufferView pass_constants{};               // b1: the same
     bool counters = false;                     // u8

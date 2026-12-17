@@ -1397,6 +1397,9 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     for (std::uint32_t i = 0; i < kPassTextures; ++i) {
         bind_texture((__bridge id<MTLTexture>)binds.textures[i].texture, mtl_index::kTextureRenderer + i);
     }
+    for (std::uint32_t i = 0; i < kPassSea; ++i) {
+        bind_texture((__bridge id<MTLTexture>)binds.sea[i].texture, mtl_index::kTextureSea + i);
+    }
     for (std::uint32_t i = 0; i < kPassReads; ++i) {
         bind_texture(s.image_of(binds.reads[i]), mtl_index::kTextureRead + i);
     }

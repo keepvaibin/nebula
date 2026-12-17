@@ -28,6 +28,7 @@ inline constexpr std::uint32_t kBufferSharcDataWrite = 23u;  // u11
 inline constexpr std::uint32_t kTextureRenderer = 0u;  // t5-t8 at 0-3
 inline constexpr std::uint32_t kTextureRead = 4u;      // t9-t20 at 4-15
 inline constexpr std::uint32_t kTextureWritten = 16u;  // u0-u7 at 16-23
+inline constexpr std::uint32_t kTextureSea = 24u;      // t32-t35 at 24-27
 // s0 is a sampler of the text's own (linear, repeating): nothing binds it.
 
 }  // namespace galaxy::render::rt::mtl_index

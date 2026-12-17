@@ -662,11 +662,25 @@ RtFace rt_hit_face(uint at, uint4 w0, uint4 w1, uint4 w2, uint triangle_, float2
 }
 
 // The face of a hit on a traced ring of water (rt_hit_triangle): its body's still surface where the ray met the ring,
-// which is the place the hit's record holds. A ring has no coordinates and no vertex colour.
-void rt_ring_face(uint triangle_, inout RtHit h) {
-    const float3 n = rt_ring_normal(triangle_, h.at);
-    h.ng = dot(n, h.view) < 0.0f ? -n : n;
-    h.ns = h.ng;
+// which is the place the hit's record holds, tilted as the sea stands there (rt_sea.hlsli): its swell the side it shows, the
+// waves and ripples a footprint `width` units across still sees its normal, those it does not its roughness. A ring has no
+// coordinates and no vertex colour.
+void rt_ring_face(uint triangle_, uint word15, float width, inout RtHit h) {
+    const float3 still = rt_ring_normal(triangle_, h.at);
+    const float3 at_world = rt_wave_world(h.at), n_world = rt_world_dir(still);
+    const SeaWater water = sea_water(triangle_, word15, kDeepDepth);
+    const float3 swell = sea_swell(water, triangle_, at_world);
+    const float3 look = rt_world_dir(-h.view);
+    const float stretch = 1.0f / max(abs(dot(n_world, look)), 0.1f);
+    float variance;
+    const float3 rise = sea_rise(water, at_world, n_world, look - n_world * dot(look, n_world), width, stretch, variance);
+    const float3 body_ = water_tilted(still, swell);
+    const float side = dot(body_, h.view) < 0.0f ? -1.0f : 1.0f;
+    const float3 waved = side * water_tilted(still, swell + rise);
+    h.ng = side * body_;
+    h.ns = dot(waved, h.view) > 0.0f ? waved : h.ng;
+    const float own = h.roughness * h.roughness;
+    h.roughness = sqrt(sqrt(saturate(own * own + variance)));
 }
 
 // Everything a hit knows: its record (rt_material), its face and its maps at the ray cone's footprint (Akenine-Moller et
@@ -681,7 +695,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.base = rt_enc(saturate(m.s.albedo));
     h.emission = m.s.emission * pbr_srgb_decode(saturate(m.light.gain + m.light.base));
     if (rt_ring_hit(triangle_)) {
-        rt_ring_face(triangle_, h);
+        rt_ring_face(triangle_, w3.w, rt_cone_width(origin, far_, cone), h);
     } else if (w0.z < kMeshNone) {
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, m.grey, h);
         h.bend = any(m.s.scatter > 0.0f) ? h.bend : kRtFlat;
@@ -703,7 +717,7 @@ void rt_hit_read_shape(uint item, uint triangle_, float2 where_, float far_, flo
     const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
     h = rt_hit_record(item, at, w0, w2, w3, far_, origin, direction);
     if (rt_ring_hit(triangle_)) {
-        rt_ring_face(triangle_, h);
+        rt_ring_face(triangle_, w3.w, rt_cone_width(origin, far_, 0.0f), h);
     } else if (w0.z < kMeshNone) {
         const bool coloured = (h.flags & kRtHitVertexColour) != 0u;
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, kVertexGrey, h);

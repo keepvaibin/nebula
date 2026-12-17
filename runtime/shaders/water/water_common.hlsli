@@ -71,6 +71,17 @@ float2 bowl_gradient(float phase_x, float phase_z, float x, float z) {
     return float2(a, a + b);
 }
 
+// OceanBowl::resetPoint: a grid point's share of the swell, whole sPointWaveRateDistMax units inside the bowl's rim and none at it
+// (the water runs over the rim at its still level). `p` from the bowl's middle in its plane; `rise` how the share rises along it.
+static const float kBowlRimFade = 500.0f;
+static const float kWavesRimFade = 120.0f;   // the waves and ripples over it: low enough to lie down over the last of it
+float bowl_rate(float2 p, float radius, float fade, out float2 rise) {
+    const float off = length(p);
+    const float rate = saturate((radius - off) / fade);
+    rise = rate > 0.0f && rate < 1.0f ? p * (-1.0f / (max(off, 1e-3f) * fade)) : float2(0.0f, 0.0f);
+    return rate;
+}
+
 float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) {
     return length(bowl_gradient(phase_x, phase_z, x, z)) + 0.5f * kBowlCurvature * max(cap, 0.0f);
 }
@@ -191,6 +202,96 @@ float ripple_inside(RippleView view, float2 world_xz) {
 float4 ripples_shade_at(Texture2DArray<float4> shade, RippleView fine, RippleView wake, float2 world_xz) {
     const float4 outer = ripple_shade_at(shade, wake, world_xz) * ripple_inside(wake, world_xz);
     return lerp(outer, ripple_shade_at(shade, fine, world_xz), ripple_inside(fine, world_xz));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The sea: one field of waves for the mesh (water_displace_clipmap.hlsl), the light on it, what is seen through it and the
+// caustics under it (rt/rt_sea.hlsli), so a crest that stands up is the crest that shines.
+//
+// Value noise on the plane, 0 to 1, smooth (a cell a unit; an integer hash a corner: no sine of large numbers).
+float sea_noise(float2 p) {
+    const float2 cell = floor(p);
+    float2 f = p - cell;
+    f = f * f * (3.0f - 2.0f * f);
+    const int2 c = int2(cell);
+    float corner[4];
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        uint h = uint(c.x + int(k & 1u)) * 0x8DA6B343u ^ uint(c.y + int(k >> 1u)) * 0xD8163841u;
+        h ^= h >> 15u;
+        h *= 0x2C1B3C6Du;
+        h ^= h >> 12u;
+        corner[k] = float(h & 0xFFFFu) / 65535.0f;
+    }
+    return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
+}
+// The three wave sets each repeat by their tile. Each is laid twice, the second turned by kSeaTurn (the golden ratio's share
+// of a radian) and moved, at 1 / sqrt 2 of its height apiece: the two grids share no repeat, and the sea's energy is kept.
+static const float2 kSeaTurn = float2(0.81501920f, 0.57943394f);  // cos, sin of 0.6180340
+static const float2 kSeaMoved = float2(611.0f, 257.0f);
+static const float kSeaShare = 0.70710678f;
+float2 sea_turned(float2 p) {
+    return float2(kSeaTurn.x * p.x + kSeaTurn.y * p.y, kSeaTurn.x * p.y - kSeaTurn.y * p.x) + kSeaMoved;
+}
+// A vector of the turned copy's, back on the plane.
+float2 sea_turned_back(float2 v) {
+    return float2(kSeaTurn.x * v.x - kSeaTurn.y * v.y, kSeaTurn.y * v.x + kSeaTurn.x * v.y);
+}
+// Gusts make calm and rough patches: each wave set's height by its own noise, kSeaPatch units across, 1 on the mean.
+static const float3 kSeaPatch = float3(6000.0f, 2400.0f, 900.0f);
+float3 sea_gusts(float2 p) {
+    return float3(0.35f + 1.3f * sea_noise(p / kSeaPatch.x), 0.35f + 1.3f * sea_noise(p / kSeaPatch.y + float2(17.0f, 5.0f)),
+                  0.35f + 1.3f * sea_noise(p / kSeaPatch.z + float2(34.0f, 10.0f)));
+}
+// How much of each wave set a body takes at `p`: its share of the sea's (`waves`), the gusts', and what the bed leaves: a wave
+// shorter than the depth does not feel it, a longer one is held by it.
+float3 sea_heights(float2 p, float waves, float depth, float3 k_mean) {
+    return waves * sea_gusts(p) * tanh(min(k_mean * depth, 10.0f));
+}
+// The mip whose texels are `footprint` units across.
+float sea_lod(float footprint, float tile) {
+    return clamp(log2(max(footprint * float(kFftSize) / tile, 1.0f)), 0.0f, 8.0f);
+}
+// The sea's shift of the surface at `p` (x, z along the plane, y up) and, in w, how much of its area is left there (the
+// Jacobian's determinant: under 1 at a crest, where the water draws together).
+float4 sea_shift(Texture2DArray<float4> shift, SamplerState wrap, float3 tile, float3 heights, float2 p, float footprint) {
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const float2 q = sea_turned(p);
+    [unroll] for (uint c = 0u; c < kCascades; ++c) {
+        const float lod = sea_lod(footprint, tile[c]);
+        const float4 a = shift.SampleLevel(wrap, float3(p / tile[c], float(c)), lod);
+        const float4 b = shift.SampleLevel(wrap, float3(q / tile[c], float(c)), lod);
+        const float2 side = a.xz + sea_turned_back(b.xz);
+        sum += heights[c] * kSeaShare * float4(side.x, a.y + b.y, side.y, a.w + b.w - 2.0f);
+    }
+    sum.w += 1.0f;
+    return sum;
+}
+// How the sea rises along the plane at `p`, one wave set.
+float2 sea_slope(Texture2DArray<float2> slopes, SamplerState wrap, float tile, uint c, float2 p, float lod) {
+    return kSeaShare * (slopes.SampleLevel(wrap, float3(p / tile, float(c)), lod) +
+                        sea_turned_back(slopes.SampleLevel(wrap, float3(sea_turned(p) / tile, float(c)), lod)));
+}
+// The slope where a point of the shifted surface stands: where the shift draws the water together a rise covers less ground.
+// (Against the shifted surface's own normal: 0.3 degrees on the mean at Beach Bowl's share of the sea, 1.3 at the whole.)
+float2 sea_drawn_together(float2 slope, float jacobian) {
+    return slope / clamp(jacobian, 0.4f, 2.5f);
+}
+// The sea over a curved body, with no seam: its waves on each of the world's three planes, each a slope there, blended by how
+// the surface faces them (the normal's components to the fourth power; a plane under 2 % none): a level sea takes one plane's alone.
+float3 sea_weights(float3 n) {
+    float3 w = n * n;
+    w *= w;
+    w = max(w / (w.x + w.y + w.z) - 0.02f, 0.0f);
+    return w / (w.x + w.y + w.z);
+}
+// The planes in the order y (the level sea's: a = x, b = z), x (a = z, b = y), z (a = x, b = y), each moved so their waves are
+// unalike: plane p's place on it and its weight, and a vector on it back in the world.
+float2 sea_plane(float3 at, float3 w, uint p, out float weight) {
+    weight = p == 0u ? w.y : p == 1u ? w.x : w.z;
+    return p == 0u ? at.xz : p == 1u ? at.zy + float2(3719.0f, 1931.0f) : at.xy + float2(-2659.0f, 4421.0f);
+}
+float3 sea_plane_back(float2 v, uint p) {
+    return p == 0u ? float3(v.x, 0.0f, v.y) : p == 1u ? float3(0.0f, v.y, v.x) : float3(v.x, v.y, 0.0f);
 }
 
 // A splash into the ripple grids this step (water_ripple_fused.hlsl reads them; waterfall_ribbon.hlsl ribbon_plunge

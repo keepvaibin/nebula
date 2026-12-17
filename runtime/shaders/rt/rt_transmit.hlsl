@@ -265,21 +265,21 @@ float3 water_sun(float3 up) {
 // water's steeper way is brighter across it by mu / mu_water, which the visibility carries (a level bed takes the sun's
 // light by mu (1 - F), as it would in air, less the mirror's share).
 // The waves' caustics on it (bed_caustic): the sun's light focused and spread by the surface where its refracted way
-// crosses it, `calm` the body's (sea_calm). Analytic refractive caustics, as rt_common.hlsli caustic_there takes them
+// crosses it, `water` the body's (sea_water). Analytic refractive caustics, as rt_common.hlsli caustic_there takes them
 // for a ray that crosses a water face: the map from the surface to the bed along the refracted way moves a point by
 // depth (1 - 1 / 1.333) times the surface's slope, so its Jacobian is I + c H (H the waves' curvature there:
-// rt_waves.hlsli sea_curvature) and the light on the bed is 1 / |det(I + c H)| (bright lines where the waves focus it,
+// rt_sea.hlsli sea_curvature) and the light on the bed is 1 / |det(I + c H)| (bright lines where the waves focus it,
 // darker between, its mean 1), the waves under the sun's disc at that depth filtered out. It comes in over the first
 // kCausticShore units (a wet shore shows none) and fades with the water's clear way (a deep bed takes the light even).
 // Seen through the surface from above, the bed took the sun with no caustics at all: only beds the eye met under water
 // showed them (RT-AAA spec, Subsystem 4.1).
 static const float kCausticShore = 40.0f, kCausticPeak = 4.0f;
-float bed_caustic(float3 surface_at, float3 up, float depth, float calm) {
+float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water) {
     const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
-    const float3 h = sea_curvature(rt_wave_world(surface_at), rt_world_dir(up), max(2.0f * g_sun.w * depth, 1.0f), calm);
+    const float3 h = sea_curvature(water, rt_wave_world(surface_at), rt_world_dir(up), 2.0f * g_sun.w * depth, depth);
     const float c = depth * (1.0f - 1.0f / kWaterIndex);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticPeak), kCausticPeak);
@@ -292,7 +292,7 @@ void bed_sun_way(RtHit h, float3 up, float3 toward, float depth, out float3 from
 }
 // The sun on the bed, `v` what its ray met on its way to the surface let through (bed_sun_way's ray, the walk's one sun
 // shadow ray).
-float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float3 surface_v, float calm) {
+float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float3 surface_v, SeaWater water) {
     const float rise = max(dot(toward, up), 0.05f);
     const float to_surface = max(depth, 0.0f) / rise;
     const float3 h_at = at;
@@ -303,7 +303,7 @@ float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float
         v *= rt_water_absorb(to_surface);
     }
     const float mu = dot(rt_sun_about(up), up);
-    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), calm);
+    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water);
 }
 float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
     if (!k.l.hit) {
@@ -1305,7 +1305,8 @@ void transmit_pixel(uint3 id, bool lone) {
                     if (!sun_turn) {
                         rt_grid_whole_took(lamps, light, through);
                     } else if (sun_ray) {
-                        v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v, sea_calm(g_items.Load(at + 60u)))
+                        v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v,
+                                          sea_water(rt_item_ring(at), g_items.Load(at + 60u), bed_depth))
                                 : rt_hit_sun_blended(sun_from, toward, through);
                     }
                 }

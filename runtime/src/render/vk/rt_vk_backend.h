@@ -27,7 +27,7 @@ static_assert(kSharcBindings[2] > kWriteBufferBinding && kSharcBindings[3] < kCo
 
 // Each slot's place: the scene (t0), the pass's buffers (t1 up), its textures, then the images it reads (sampled), the
 // images it writes (u0 up), the counters (u8), the written buffer (u9), the two constant blocks, the mesh memory, the
-// SHaRC cache.
+// SHaRC cache, the sea's images (t32 up).
 inline constexpr std::uint32_t kSlotScene = 0u;
 inline constexpr std::uint32_t kSlotBuffers = kSlotScene + 1u;
 inline constexpr std::uint32_t kSlotTextures = kSlotBuffers + kPassBuffers;
@@ -39,7 +39,8 @@ inline constexpr std::uint32_t kSlotConstants = kSlotWriteBuffer + 1u;
 inline constexpr std::uint32_t kSlotPassConstants = kSlotConstants + 1u;
 inline constexpr std::uint32_t kSlotMesh = kSlotPassConstants + 1u;
 inline constexpr std::uint32_t kSlotSharc = kSlotMesh + kPassMeshBuffers;
-inline constexpr std::uint32_t kSlotCount = kSlotSharc + 4u;
+inline constexpr std::uint32_t kSlotSea = kSlotSharc + 4u;
+inline constexpr std::uint32_t kSlotCount = kSlotSea + kPassSea;
 
 struct Slot {
     std::uint32_t binding = 0u;
@@ -67,6 +68,9 @@ struct Slot {
     }
     for (std::uint32_t i = 0; i < 4u; ++i) {
         table[kSlotSharc + i] = {kSharcBindings[i], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+    }
+    for (std::uint32_t i = 0; i < kPassSea; ++i) {
+        table[kSlotSea + i] = {kPassSeaRegister + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
     }
     return table;
 }
@@ -135,6 +139,11 @@ void fill(std::array<Descriptor, kSlotCount>& set, const PassBinds& binds, Image
         if (binds.textures[i].texture != nullptr) {
             set[kSlotTextures + i].image = {VK_NULL_HANDLE, static_cast<VkImageView>(binds.textures[i].texture),
                                             static_cast<VkImageLayout>(binds.textures[i].format)};
+        }
+    }
+    for (std::uint32_t i = 0; i < kPassSea; ++i) {
+        if (binds.sea[i].texture != nullptr) {
+            set[kSlotSea + i].image = {VK_NULL_HANDLE, static_cast<VkImageView>(binds.sea[i].texture), static_cast<VkImageLayout>(binds.sea[i].format)};
         }
     }
     for (std::uint32_t i = 0; i < kPassReads; ++i) {

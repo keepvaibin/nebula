@@ -333,7 +333,10 @@ Boundary Boundary::of_body(const FluidBodyDesc& body) {
     case FluidBodyKind::Road:
         break;  // the channel is swept to its width (build_channel), not clipped
     }
-    b.shore = body.depth;
+    // A sea its game's swell moves runs up the shore and back: its surface lies over the whole body, as the game draws it, and the
+    // land that stands out of it hides the rest. Ended at the still level's shoreline, a raised swell stood over the beach as a
+    // ledge, its edge in the air. Water that keeps its level ends where its bed comes out of it.
+    b.shore = body.base_amplitude > 0.0f ? nullptr : body.depth;
     b.prepare();
     return b;
 }

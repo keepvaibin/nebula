@@ -24,6 +24,10 @@ namespace galaxy::render::water {
 [[nodiscard]] float bowl_height(float phase_x, float phase_z, float x, float z) noexcept;
 // Its gradient (d/dx, d/dz), for the waterline bound of the cap (T4).
 [[nodiscard]] Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept;
+// A bowl's share of its swell `off` units from its middle: whole kBowlRimFade units inside its rim, none at it
+// (OceanBowl::resetPoint, sPointWaveRateDistMax).
+inline constexpr float kBowlRimFade = 500.0f;
+[[nodiscard]] float bowl_rate(float off, float radius) noexcept;
 // WaterPoint::calcHeight (WaterPoint.cpp): rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
 [[nodiscard]] float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
                                 float rate) noexcept;

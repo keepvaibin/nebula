@@ -413,12 +413,12 @@ inline constexpr unsigned kRtBlueNoiseSize = 128u;
 // One instance of the frame's scene as the caller (RenderCore) knows it, all of it the frame's bookkeeping, none of it a
 // pose: `rows_at` its draw matrix's first byte in the frame's rows (RtFrameInput::mesh[8]), `key` the mesh's key in the
 // geometry (rt::Geometry::want), `id` its item (its row of the item table, below rt::kItemsMost).
-// Which of the stage's water bodies a draw is the water of (RtInstanceIn, RtSkinIn water_body): none; 1 + the body's
-// kind (water::FluidBodyKind) for a code-drawn sea of that kind (OceanBowl a bowl, OceanRing a ring, OceanSphere a
-// sphere, WaterRoad a road); kRtWaterBodyModel for a model's water material (a pool, an area's water). Where the stage's
-// water traces its displaced surface for a body (water_gpu_pass.h TracedRing) the ring instances take the item of the
-// first draw of that body's kind (a site kind's code-drawn sea; any other kind a model's water), and those draws' own
-// flat copies are met by no ray that frame (mask 0, every index kept).
+// What water a draw is (RtInstanceIn, RtSkinIn water_body): none; 1 + the body's kind (water::FluidBodyKind) for a code-drawn sea
+// of that kind (OceanBowl a bowl, OceanRing a ring, OceanSphere a sphere, WaterRoad a road); kRtWaterBodyModel for a model's
+// water material (a pool, an area's water, a sea's own flat sheet). Which of the stage's bodies it is the surface of the walk
+// finds from that and the draw's place (rt_water_scene.h rt_water_owner). Where the stage's water traces a body's displaced
+// surface (water_gpu_pass.h TracedRing) its rings take the item of that body's first draw, a code-drawn one before a sheet, and
+// that body's own flat copies are met by no ray that frame (mask 0, every index kept); another body's stay.
 inline constexpr std::uint8_t kRtWaterBodyNone = 0u, kRtWaterBodyModel = 0xFFu;
 // A traced water ring's structure key (rt::Geometry::move_refitted): never a mesh's, a skin's or a code-drawn part's.
 inline constexpr std::uint64_t kRtWaterRingKey = std::uint64_t{1} << 62u | std::uint64_t{0x57A7Eu} << 32u;
@@ -432,6 +432,7 @@ struct RtInstanceIn {
     rt::Faces faces = rt::Faces::Both;
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
     std::uint8_t water_body = kRtWaterBodyNone;
+    std::array<float, 4> water_at{0.0f, 0.0f, 0.0f, -1.0f};  // a water's bound in the world: its middle, its radius (under 0: not known)
 };
 
 // A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
@@ -460,6 +461,7 @@ struct RtSkinIn {
     std::uint32_t joints_at = 0u, joint_count = 0u;
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
     std::uint8_t water_body = kRtWaterBodyNone;  // as RtInstanceIn's
+    std::array<float, 4> water_at{0.0f, 0.0f, 0.0f, -1.0f};
 };
 
 struct ListData;
@@ -481,7 +483,7 @@ bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index,
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29-31 spare: a
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29 its ring of water, 30-31 spare: a
 // row of whole 16-byte steps).
 inline constexpr std::size_t kRtItemWords = 32u;
 
@@ -497,6 +499,8 @@ inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
+// Item word 29 of such a draw: the first ring standing under it, from 1 (rt_common.hlsli rt_item_ring). Set by the walk too.
+inline constexpr std::size_t kRtItemRingWord = 29u;
 // The clear layer's visibility word for a pixel on the rings (rt_frame.hlsli kVisRingHit): y bit 31, the ray's distance
 // in the rest.
 inline constexpr std::uint32_t kRtVisRingHit = 1u << 31u;
@@ -1176,6 +1180,7 @@ public:
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
+    bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1407,24 +1412,29 @@ private:
     struct WaterRing {
         std::uint64_t key = 0u;
         std::uint32_t body = 0u;  // the stage's
-        std::uint8_t water_body = kRtWaterBodyNone;
+        std::uint8_t owner = 0u;  // 1 + body, as WaterItems names the draws'
         float translation[3]{};
     };
     std::vector<WaterRing> water_rings_;
-    // The water draws' items by water-body value (find_water_items): which values have rings this frame, the first
-    // draw's item of each, and which values' draws no ray meets (their rings stand in for them).
+    // The frame's water draws by the body each is the surface of (find_water_items): 1 + the body, 0 no body of the stage's (its own
+    // water, or past kRtWaterOwners). By owner: whether it has rings this frame, its first draw's item (the rings'), and whether
+    // its draws are met by no ray (the rings stand in for them).
+    static constexpr std::size_t kRtWaterOwners = 256u;
     struct WaterItems {
-        std::array<bool, 256> wanted{}, found{}, hidden{};
-        std::array<std::uint32_t, 256> id{};
+        std::array<bool, kRtWaterOwners> wanted{}, found{}, hidden{};
+        std::array<std::uint32_t, kRtWaterOwners> id{};
+        std::vector<std::uint8_t> instances, skins;  // each draw's owner, in the frame's order
     };
     void refit_water(RtFrameReport& report);
     [[nodiscard]] WaterItems find_water_items(const RtFrameInput& in) const;
-    // This frame's: the water draws the rings take (their item and water-body value), the values with a ring in the
+    // This frame's: the water draws the rings take (their item and owner), the owners with a ring in the
     // scene, and whether any ring stands there (the clear layer's visibility then meets them: g_pass.y of
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
     // whose rings wait for their first build keeps its drawn water.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
-    std::array<bool, 256> ring_bodies_placed_{};
+    std::array<bool, kRtWaterOwners> ring_bodies_placed_{};
+    std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
+    std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
     bool rings_placed_ = false;
     void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);
     // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance

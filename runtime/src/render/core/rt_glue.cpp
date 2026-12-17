@@ -1381,6 +1381,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             w.viewport_height = static_cast<float>(height);
             w.fov_y = projection.fov_y > 0.0f ? projection.fov_y : 1.0f;
             w.near_plane = projection.near_z > 0.0f ? projection.near_z : 10.0f;
+            w.water_drawn = rt_->frame_water_drawn;
             w.focus = rt_->frame_cue_on ? water::Vec3{rt_->frame_cue[0][0], rt_->frame_cue[0][1], rt_->frame_cue[0][2]} : w.eye;
             if (rt_->sun_traced) {
                 const water::Vec3 toward{
@@ -3404,6 +3405,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_water_words.clear();
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
+    rt_->frame_water_drawn = false;
     rt_->frame_hidden_traced.clear();
     rt_->frame_fur_shapes.clear();
     rt_->frame_furred = 0u;
@@ -4249,6 +4251,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 skin.id = id;
                 skin.mask = site_clear ? rt::kMaskBlended : site_prop && !prop_lit ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskSolid;
                 skin.water_body = site_water ? rt_site_water_body(site_shader) : core::kRtWaterBodyNone;
+                if (skin.water_body != core::kRtWaterBodyNone && i < walk_.now->item_bound.size()) {
+                    skin.water_at = walk_.now->item_bound[i];
+                }
                 skin.kind = site_prop && (words[1] & kRtItemAlphaTested) != 0u ? rt::kKindCutout : 0u;
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
@@ -4415,6 +4420,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             const std::uint32_t look_class = look.look & 255u;
             const bool clear_draw = second && (blended || later_clear || water_body) && rt_class_clear(look_class);
             if (clear_draw) {
+                rt_->frame_water_drawn = rt_->frame_water_drawn || look_class == kRtClassWater;
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
             }
@@ -5115,6 +5121,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body). A wall of the water's model is no
             // body's surface: it stays (Beach Bowl's cup, whose gaps the curtain round it was drawn over).
             instance.water_body = second && core::rt_look_body_water(look) ? core::kRtWaterBodyModel : core::kRtWaterBodyNone;
+            if (instance.water_body != core::kRtWaterBodyNone && i < walk_.now->item_bound.size()) {
+                instance.water_at = walk_.now->item_bound[i];
+            }
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow

@@ -23,23 +23,6 @@ namespace {
     return std::clamp(static_cast<std::uint32_t>(std::min(t, static_cast<float>(kRtFallAtlasMost))), kRtFallAtlasLeast, kRtFallAtlasMost);
 }
 
-// The planner's cascades: the stage's first body with waves, as the pass's own begin_stage takes them (seed 1).
-[[nodiscard]] std::array<CascadeConstants, 3> stage_cascades(const WaterStageData& data) {
-    std::uint32_t spectral = 0u;
-    for (std::uint32_t i = 0; i < data.bodies().size(); ++i) {
-        if (data.body_desc(i).waves > 0.0f) {
-            spectral = i;
-            break;
-        }
-    }
-    const WaveSpectrum spectrum = data.bodies().empty() ? WaveSpectrum{} : data.spectrum(spectral);
-    std::array<CascadeConstants, 3> out{};
-    for (std::uint32_t c = 0; c < out.size(); ++c) {
-        out[c] = cascade_constants(initial_spectrum(spectrum, c, 1u), c);
-    }
-    return out;
-}
-
 [[nodiscard]] bool sphere_kind(FluidBodyKind k) noexcept {
     return k == FluidBodyKind::Sphere || k == FluidBodyKind::Globe || k == FluidBodyKind::AreaSphere;
 }
@@ -59,7 +42,7 @@ std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDe
     }
     const std::uint32_t parts = channel_kind(body.kind) ? rail_parts(channel) : 0u;
     if (parts == 0u) {
-        return {{body.origin, normalize(body.up)}};
+        return {{body_surface(body), normalize(body.up)}};
     }
     // Eight stretches a part where they fit, the rail's two ends always among the rows (a closed rail's last is its first).
     const std::uint32_t steps = std::min(parts * 8u, kRtWaterRowsMost - 1u);
@@ -128,13 +111,22 @@ std::array<float, 16> rt_water_clip(const float (&projection)[4][4], std::span<c
 
 PakError RtWaterScene::load(WaterGpuDevice& device, std::span<const std::byte> nfld) {
     clear(device);
-    const PakError e = stage_.load(nfld);
-    if (e != PakError::None) {
-        return e;
+    auto stage = std::make_shared<WaterGpuStage>();
+    const PakError e = stage->load(nfld);
+    if (e == PakError::None) {
+        load(device, std::move(stage));
     }
-    planner_ = std::make_unique<WaterPlanner>(stage_cascades(stage_.data()));
-    prepare_bodies();
     return e;
+}
+
+void RtWaterScene::load(WaterGpuDevice& device, std::shared_ptr<const WaterGpuStage> stage) {
+    clear(device);
+    if (stage == nullptr || !stage->loaded()) {
+        return;
+    }
+    stage_ = std::move(stage);
+    planner_ = std::make_unique<WaterPlanner>(stage_->waves().cascades);
+    prepare_bodies();
 }
 
 void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
@@ -142,7 +134,8 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
         pass_.end_stage(device);
     }
     begun_ = false;
-    stage_.clear();
+    refused_ = false;
+    stage_.reset();
     planner_.reset();
     bodies_.clear();
     beds_.clear();
@@ -157,7 +150,7 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
 }
 
 void RtWaterScene::prepare_bodies() {
-    const WaterStageData& d = stage_.data();
+    const WaterStageData& d = stage_->data();
     bodies_.assign(d.bodies().size(), Body{});
     beds_.assign(d.bodies().size(), DepthField{});
     descs_.clear();
@@ -166,8 +159,7 @@ void RtWaterScene::prepare_bodies() {
         b.compute.index = i;
         b.compute.desc = d.body_desc(i);
         // The bed under it, placed in its surface frame as the GPU pass places its depth image (water_gpu_pass.cpp
-        // begin_stage): the Boundary's shoreline, so its rings end where the water is shallower than kShoreMinDepth and
-        // the shore foam (wash_foam over the same field) meets the surface's own edge.
+        // begin_stage): where water that keeps its level ends (Boundary::of_body).
         const DepthFieldView field = d.field_of(d.bodies()[i]);
         if (field.header != nullptr && !field.fine.empty() && field.header->texel > 0.0f) {
             DepthField& bed = beds_[i];
@@ -247,14 +239,15 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
 
 std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWaterView& view) {
     rebuilt_ = 0u;
-    if (!stage_.loaded() || bodies_.empty()) {
+    if (!loaded() || refused_ || (bodies_.empty() && !view.water_drawn)) {
         plan_ = WaterComputePlan{};
         return {};
     }
     if (!begun_) {
-        if (!pass_.begin_stage(device, stage_)) {
+        if (!pass_.begin_stage(device, *stage_)) {
             pass_.end_stage(device);
-            return {"the stage's water resources were refused"};
+            refused_ = true;   // asked once a stage: made again every frame, a refusal cost every frame its making
+            return {"the stage's water resources were refused: it keeps its drawn water"};
         }
         begun_ = true;
     }
@@ -287,6 +280,7 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     fi.sun_lit = view.sun.has_value();
     fi.player_distance_to_water = std::numeric_limits<float>::max();
     fi.waves_held = pass_.copies().waves_made;
+    fi.waves_wanted = view.water_drawn;
 
     compute_.clear();
     geometry_.assign(bodies_.size(), WaterBodyGeometry{});
@@ -331,9 +325,12 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
         const WaterBodyState& waves = state.bodies[state.ripple_body];
         state.ripple_centre = rt_body_plane(on, view.focus);
         const auto over = [&](Vec3 p) {
-            const Vec3 d = p - on.origin;
-            const float h0 = on.kind == FluidBodyKind::Bowl ? bowl_height(waves.bowl_phase_x, waves.bowl_phase_z, p.x, p.z) : 0.0f;
-            return Vec3{dot(d, on.side), dot(d, on.up) - h0, dot(d, on.front)};
+            const Vec3 d = p - body_surface(on);
+            const Vec2 at{dot(d, on.side), dot(d, on.front)};
+            const float h0 = on.kind == FluidBodyKind::Bowl
+                                 ? bowl_rate(length(at), on.size.x) * bowl_height(waves.bowl_phase_x, waves.bowl_phase_z, p.x, p.z)
+                                 : 0.0f;
+            return Vec3{at.x, dot(d, on.up) - h0, at.y};
         };
         if (view.game_step) {
             const auto stir = [&](Vec3 last, Vec3 now, float radius) {
@@ -362,7 +359,7 @@ std::uint32_t rt_ripple_body(const std::vector<FluidBodyDesc>& bodies, Vec3 at) 
         if (b.kind == FluidBodyKind::Fall || sphere_kind(b.kind)) {
             continue;   // no plane to lay a grid on
         }
-        const Vec3 d = at - b.origin;
+        const Vec3 d = at - body_surface(b);
         float off = 0.0f;
         if (channel_kind(b.kind)) {
             const BodyBounds bounds = body_bounds(b);
@@ -375,6 +372,49 @@ std::uint32_t rt_ripple_body(const std::vector<FluidBodyDesc>& bodies, Vec3 at) 
         const float distance = off + std::fabs(dot(d, b.up));
         if (distance < nearest) {
             nearest = distance;
+            best = i;
+        }
+    }
+    return best;
+}
+
+std::uint32_t rt_water_owner(const std::vector<FluidBodyDesc>& bodies, std::optional<FluidBodyKind> kind, Vec3 at, float radius) noexcept {
+    std::uint32_t best = ComputeDispatch::kNoBody;
+    float nearest = std::numeric_limits<float>::max();
+    const bool placed = radius > 0.0f && std::isfinite(at.x + at.y + at.z + radius);
+    for (std::uint32_t i = 0; i < bodies.size(); ++i) {
+        const FluidBodyDesc& b = bodies[i];
+        if (b.kind == FluidBodyKind::Fall || (kind.has_value() && b.kind != *kind)) {
+            continue;
+        }
+        const Vec3 d = at - body_surface(b);
+        float off = placed ? length(d) : 0.0f;
+        if (!kind.has_value()) {
+            // A model's sheet is a body's surface where it lies in it: as level as it and over it, or as round and about it.
+            if (!placed) {
+                continue;
+            }
+            if (sphere_kind(b.kind)) {
+                if (off > kRtSheetOff || std::fabs(radius - b.size.x) > std::max(0.1f * b.size.x, kRtSheetOff)) {
+                    continue;
+                }
+            } else if (channel_kind(b.kind)) {
+                const BodyBounds bounds = body_bounds(b);
+                off = length(at - bounds.centre);
+                if (off + radius > 1.1f * bounds.radius + kRtSheetOff) {
+                    continue;
+                }
+            } else {
+                const bool disc = b.kind == FluidBodyKind::Bowl || b.kind == FluidBodyKind::AreaCylinder;
+                const float u = std::fabs(dot(d, b.side)), w = std::fabs(dot(d, b.front));
+                const float out = disc ? std::sqrt(u * u + w * w) - b.size.x : std::max(u - b.size.x, w - b.size.z);
+                if (std::fabs(dot(d, b.up)) > kRtSheetOff || out > std::min(radius, kRtSheetOff)) {
+                    continue;
+                }
+            }
+        }
+        if (off < nearest) {
+            nearest = off;
             best = i;
         }
     }
@@ -421,12 +461,27 @@ WaterBodyState rt_water_body_state(FluidBodyKind kind, const RtSeaWaves& waves) 
 }
 
 const RtWaterMedium& RtWaterScene::medium() const noexcept {
-    return stage_.medium();
+    static const RtWaterMedium kNone{};
+    return stage_ != nullptr ? stage_->medium() : kNone;
+}
+
+bool RtWaterScene::sea_views(WaterGpuDevice& device, std::array<View, 4>& views) const {
+    views = {};
+    if (!pass_.sea_made()) {
+        return false;
+    }
+    const std::array<WaterHandle, 4> images = pass_.sea_images();
+    bool all = true;
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        views[i].texture = device.view_of(images[i], views[i].format);
+        all = all && views[i].texture != nullptr;
+    }
+    return all;
 }
 
 const void* RtWaterScene::falls_view(WaterGpuDevice& device, std::uint32_t& format) const {
     format = 0u;
-    return begun_ && stage_.falls() != 0u ? pass_.falls_view(device, format) : nullptr;
+    return begun_ && stage_ != nullptr && stage_->falls() != 0u ? pass_.falls_view(device, format) : nullptr;
 }
 
 }  // namespace galaxy::render::rt

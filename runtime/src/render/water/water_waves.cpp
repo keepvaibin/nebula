@@ -61,6 +61,8 @@ Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept {
     return {a, a + b};
 }
 
+float bowl_rate(float off, float radius) noexcept { return std::clamp((radius - off) / kBowlRimFade, 0.0f, 1.0f); }
+
 float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
                   float rate) noexcept {
     // WaterPoint::calcHeight: mHeight * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
@@ -138,7 +140,10 @@ std::vector<std::complex<float>> initial_spectrum(const WaveSpectrum& spectrum, 
             // S(kx, kz) = S(w) dw/dk / k D(theta): the spectrum per unit wave-vector area.
             const double sk = static_cast<double>(jonswap(spectrum, w)) * dwdk / k *
                               directional_spread(spectrum, std::atan2(kz, kx));
-            const double amp = std::sqrt(sk * dk * dk / 2.0);
+            // The wave vector and its opposite each carry this much into the field (evaluate_cascade: h0(k) and conj(h0(-k))),
+            // and xi's square is 2 on the mean: a quarter, so the sea's variance is the spectrum's. (By half, the sea stood
+            // 1.4 times its wind's height.)
+            const double amp = std::sqrt(sk * dk * dk / 4.0);
             h0[static_cast<std::size_t>(m) * n + i] =
                 std::complex<float>(static_cast<float>(xi.real() * amp), static_cast<float>(xi.imag() * amp));
         }

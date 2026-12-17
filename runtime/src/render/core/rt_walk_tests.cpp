@@ -1053,6 +1053,14 @@ bool the_water_rings_are_traced_under_their_draw() {
     channel.water_body = static_cast<std::uint8_t>(1u + static_cast<unsigned>(water::FluidBodyKind::Ring));
     channel.mask = rt::kMaskBlended;
     world.instances.push_back(channel);
+    // The stage's model carries a flat sheet at the bowl's level (Beach Bowl's CxSeaMat), and a pool no body of the stage's is.
+    RtInstanceIn sheet = instance(3u, 5u), pool = instance(4u, 6u);
+    sheet.water_body = pool.water_body = kRtWaterBodyModel;
+    sheet.mask = pool.mask = rt::kMaskBlended;
+    sheet.water_at = {0.0f, 0.0f, 0.0f, 130.0f};  // the golden bowl: at the world's origin, 125 across half of it
+    pool.water_at = {0.0f, 90000.0f, 0.0f, 300.0f};
+    world.instances.push_back(sheet);
+    world.instances.push_back(pool);
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     rt::fake::log().async_queue = true;
@@ -1068,14 +1076,15 @@ bool the_water_rings_are_traced_under_their_draw() {
         table[std::size_t{id} * kRtItemWords + 1u] = 4u | (id + 1u) << 8u;  // a surface, light set id + 1
     }
     std::vector<std::pair<const std::uint32_t*, std::size_t>> uploads;
-    const auto uploaded_flags = [&](std::uint32_t id) -> std::uint32_t {
+    const auto table_word = [&](std::uint32_t id, std::size_t word) -> std::uint32_t {
         for (const auto& [words, bytes] : uploads) {
             if (bytes >= table.size() * 4u && words[0] == table[0] && words[std::size_t{9u} * kRtItemWords] == table[std::size_t{9u} * kRtItemWords]) {
-                return words[std::size_t{id} * kRtItemWords + 1u];
+                return words[std::size_t{id} * kRtItemWords + word];
             }
         }
         return 0xFFFFFFFFu;
     };
+    const auto uploaded_flags = [&](std::uint32_t id) { return table_word(id, 1u); };
     float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
     water::Vec3 eye{100.0f, 400.0f, 1500.0f};
     const auto water_frame = [&](bool drawn, bool paths = false) {
@@ -1128,7 +1137,7 @@ bool the_water_rings_are_traced_under_their_draw() {
     }
     ok &= expect(last.refused == 0u && last.water_rings != 0u, "the bowl's rings are refitted from this frame's streams");
     ok &= expect(last.water_placed == last.water_rings, "each in the scene under its body's water item once built");
-    ok &= expect(last.water_hidden == 2u, "the bowl's and the channel's code-drawn seas are met by no ray: their rings stand in for them");
+    ok &= expect(last.water_hidden == 3u, "the bowl's and the channel's code-drawn seas and the model's sheet at the bowl's level are met by no ray: the rings stand in for them");
     {
         // The card's second queue: one submission a frame and one wait for it, before the scene structure (the stand-in
         // counts a scene built ahead of the wait as a fault).
@@ -1151,6 +1160,12 @@ bool the_water_rings_are_traced_under_their_draw() {
     std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
     for (const rt::PlacedInstance& placed : walk.scene().placed()) {
         const std::uint32_t id = placed.id_mask & (rt::kItemsMost - 1u), mask = placed.id_mask >> 24u;
+        if (id == sheet.id) {
+            ok &= expect(mask == 0u && placed.from != rt::kPlaceFromViewAt, "the sheet in the bowl's own surface is met by no ray, and the rings take the sea's item, not its");
+        }
+        if (id == pool.id) {
+            ok &= expect(mask == rt::kMaskBlended, "a pool no body of the stage's covers stays as drawn");
+        }
         if (id != sea.id && id != channel.id) {
             continue;
         }
@@ -1173,28 +1188,44 @@ bool the_water_rings_are_traced_under_their_draw() {
     {
         const std::span<const std::uint32_t> rings = walk.water_table();
         const std::span<const rt::PlacedInstance> placed = walk.scene().placed();
-        ok &= expect(rings.size() > 2u && rings[1] == last.water_placed && rings[0] + rings[1] <= placed.size(),
+        ok &= expect(rings.size() > 4u && rings[1] == last.water_placed && rings[0] + rings[1] <= placed.size(),
                      "the table counts the placed rings");
-        bool rings_only = rings.size() > 2u, rows_inside = rings.size() > 2u, unit = true;
+        // rt_common.hlsli's layout: a head of four words, four a ring (its rows, their count, its body's words), then the sea's.
+        constexpr std::size_t kHead = 4u, kRing = 4u, kSea = sizeof(water::SeaFieldC) / 4u, kBody = sizeof(water::SeaBodyC) / 4u;
+        bool rings_only = rings.size() > 4u, rows_inside = rings.size() > 4u, unit = true, bodies = rings.size() > 4u, along = true;
         std::uint32_t flat = 0u, rails = 0u;
         for (std::uint32_t n = 0; rings_only && n < placed.size(); ++n) {
             rings_only = (placed[n].from == rt::kPlaceFromViewAt) == (n - rings[0] < rings[1]);
         }
         for (std::uint32_t n = 0; rows_inside && n < rings[1]; ++n) {
-            const std::uint32_t at = rings[2u + 2u * n] / 4u, rows = rings[3u + 2u * n];
-            rows_inside = rings[2u + 2u * n] % 4u == 0u && at >= 2u + 2u * rings[1] && rows != 0u && at + std::size_t{rows} * 8u <= rings.size();
+            const std::uint32_t* const ring = &rings[kHead + kRing * n];
+            const std::uint32_t at = ring[0] / 4u, rows = ring[1], body = ring[2] / 4u;
+            rows_inside = ring[0] % 4u == 0u && at >= kHead + kRing * rings[1] && rows != 0u && at + std::size_t{rows} * 8u <= rings.size();
+            bodies = bodies && rings[2] != 0u && rings[2] / 4u + kSea <= rings.size() && ring[2] % 4u == 0u && body >= kHead + kRing * rings[1] &&
+                     body + kBody <= rings.size() &&
+                     rings[body + 3u] == static_cast<std::uint32_t>(rows == 1u ? water::FluidBodyKind::Bowl : water::FluidBodyKind::Ring);
             (rows == 1u ? flat : rails) += 1u;
+            float before = -1.0f;
             for (std::uint32_t r = 0; rows_inside && r < rows; ++r) {
                 float n3[3];
                 std::memcpy(n3, rings.data() + at + r * 8u + 4u, sizeof(n3));
+                const float here = std::bit_cast<float>(rings[at + r * 8u + 3u]);
+                along = along && here > before && (r != 0u || here == 0.0f);
+                before = here;
                 unit &= std::fabs(n3[0] * n3[0] + n3[1] * n3[1] + n3[2] * n3[2] - 1.0f) < 1e-3f;
             }
         }
         ok &= expect(rings_only, "the instances the table names are the rings, every one and no other");
         ok &= expect(rows_inside && unit, "each ring's rows lie in the table, each with a unit normal");
+        ok &= expect(along, "each row says how far along its rail it stands");
+        ok &= expect(bodies, "each ring names its own body's words, and the head the sea's, once the waves are made");
+        const auto item_ring = [&](std::uint32_t id) { return table_word(id, kRtItemRingWord); };
+        const std::uint32_t sea_ring = item_ring(sea.id), channel_ring = item_ring(channel.id);
+        ok &= expect(sea_ring != 0u && channel_ring != 0u && sea_ring <= rings[1] && channel_ring <= rings[1] && item_ring(1u) == 0u &&
+                         rings[kHead + kRing * (sea_ring - 1u) + 1u] == 1u && rings[kHead + kRing * (channel_ring - 1u) + 1u] > 1u,
+                     "each sea's item names a ring of its own body, no other item any");
         ok &= expect(flat != 0u && rails != 0u, "the bowl's rings have one row, the channel's its rail");
-        // As sent: the frame's constants name the table's place in the items' buffer, and a ring's rows are named from
-        // the buffer's start, where the shader reads them.
+        // As sent: the frame's constants name the table's place in the items' buffer; what it names is from its own first byte.
         std::uint32_t table_at = 0u;
         (void)world.arena.last([&](std::span<const std::uint8_t> b) {
             if (b.size() != kRtFrameConstantBytes) {
@@ -1204,13 +1235,10 @@ bool the_water_rings_are_traced_under_their_draw() {
             return table_at != 0u;
         });
         const auto sent = world.arena.last([&](std::span<const std::uint8_t> b) {
-            return table_at != 0u && b.size() >= table_at + rings.size() * 4u && std::memcmp(b.data() + table_at, rings.data(), 8u) == 0;
+            return table_at != 0u && b.size() >= table_at + rings.size() * 4u &&
+                   std::memcmp(b.data() + table_at, rings.data(), rings.size() * 4u) == 0;
         });
-        std::uint32_t rows_at = 0u;
-        if (!sent.empty()) {
-            std::memcpy(&rows_at, sent.data() + table_at + 8u, 4u);
-        }
-        ok &= expect(!sent.empty() && rows_at == table_at + rings[2], "the table is sent after the items, its rows named from the buffer's start");
+        ok &= expect(!sent.empty(), "the table is sent after the items, as it was made");
     }
     // Far from the stage's origin the tracer's world stands off the stage's: the rings stand off with it, so the eye sees
     // the sea and its surface where it saw them.
@@ -1228,8 +1256,11 @@ bool the_water_rings_are_traced_under_their_draw() {
                 moved = moved && std::fabs(at_off[n][c] - (at[n][c] - anchor[c])) < 0.01f;
             }
         }
-        for (std::size_t n = 2u + 2u * std::size_t{rows[1]}; same && n < rows.size(); ++n) {
-            same = std::fabs(std::bit_cast<float>(rows_off[n]) - std::bit_cast<float>(rows[n])) < 0.01f;
+        for (std::size_t ring = 0; same && ring < rows[1]; ++ring) {
+            const std::uint32_t* const named = &rows[4u + 4u * ring];
+            for (std::size_t n = named[0] / 4u; same && n < named[0] / 4u + std::size_t{named[1]} * 8u; ++n) {
+                same = std::fabs(std::bit_cast<float>(rows_off[n]) - std::bit_cast<float>(rows[n])) < 0.01f;
+            }
         }
         ok &= expect(moved, "the tracer's world off the stage's: every ring off by as much");
         ok &= expect(same, "and its body's surface where the eye saw it");
@@ -1251,7 +1282,8 @@ bool the_water_rings_are_traced_under_their_draw() {
         eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);
-    ok &= expect(walk.water_table().empty(), "no ring placed: no table");
+    ok &= expect(walk.water_table().size() == 4u + sizeof(water::SeaFieldC) / 4u && walk.water_table()[1] == 0u && walk.water_table()[2] == 16u,
+                 "no ring placed: the sea's words alone, for water no ring takes");
     ok &= expect(undrawn.water_rings != 0u && undrawn.water_placed == 0u && undrawn.water_hidden == 0u,
                  "no draw of the seas this frame: their rings are refitted but placed under no item");
     ok &= expect(uploaded_flags(sea.id) != 0xFFFFFFFFu && !ringed(sea.id) && !ringed(channel.id),

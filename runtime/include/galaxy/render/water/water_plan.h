@@ -44,6 +44,10 @@ struct BodyBounds {
     Vec3 centre{};
     float radius = 0.0f;
 };
+// The middle of a body's still surface: a water area's and a pool's stand over their origin by their height (an area's origin is
+// its base's, a pool mesh's its middle: fluid_bodies.rs frame_of), any other's at it. What lies on the surface (its mesh, its
+// ripples, its light) is placed from here; what asks whether a point is inside the body (eye_inside, body_bounds) is not.
+[[nodiscard]] Vec3 body_surface(const FluidBodyDesc& body) noexcept;
 [[nodiscard]] BodyBounds body_bounds(const FluidBodyDesc& body) noexcept;
 // True when the eye is inside the body's volume (the medium test of §5.6 by the body's own shape).
 [[nodiscard]] bool eye_inside(const FluidBodyDesc& body, Vec3 eye) noexcept;
@@ -163,6 +167,7 @@ struct WaterFrameInput {
     bool bed_seen_last_frame = false;    // O5: last frame's clear tiles saw a bed under water
     bool sun_lit = true;                 // O5: a celestial body lights the scene
     float player_distance_to_water = 0.0f;  // O4: the ripple simulation stops past 3000 units
+    bool waves_wanted = false;           // water no body of the stage's takes is drawn: it needs the sea's waves too
     bool waves_held = true;              // the pass still holds the waves of the last plan that computed them
 };
 

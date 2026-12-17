@@ -50,7 +50,7 @@ struct RtStage {
     // (Bonefin's arena: its bones read sky blue under the sea's hue where the game shows them grey-green).
     float water_hue = 1.0f;
     // The code-drawn water's waves (OceanBowl, OceanRing, OceanSphere: no material row in rt_water.tsv), 0.01 to 1 of the
-    // open sea's (rt_waves.hlsli sea_calm_from).
+    // open sea's (rt_waves.hlsli sea_calm).
     float wave_scale = 1.0f;
     bool shadow_sets_kept = false;
 };

@@ -61,6 +61,11 @@ float WaterView::pixels_per_radian() const noexcept {
     return viewport_height / (2.0f * std::tan(0.5f * fov_y));
 }
 
+Vec3 body_surface(const FluidBodyDesc& b) noexcept {
+    const bool raised = b.kind == FluidBodyKind::AreaBox || b.kind == FluidBodyKind::AreaCylinder || b.kind == FluidBodyKind::Pool;
+    return raised ? b.origin + b.up * b.size.y : b.origin;
+}
+
 BodyBounds body_bounds(const FluidBodyDesc& b) noexcept {
     const float margin = b.base_amplitude;
     switch (b.kind) {
@@ -125,9 +130,7 @@ float nearest_distance(const FluidBodyDesc& b, const WaterView& view) noexcept {
     if (sphere_kind(b.kind)) {
         d = std::fabs(length(view.eye - b.origin) - b.size.x);
     } else {
-        const bool based = b.kind == FluidBodyKind::AreaBox || b.kind == FluidBodyKind::AreaCylinder;
-        const Vec3 surface = based ? b.origin + b.up * b.size.y : b.origin;
-        const Vec3 p = view.eye - surface;
+        const Vec3 p = view.eye - body_surface(b);
         const float h = dot(p, b.up);
         const float u = dot(p, b.side);
         const float w = dot(p, b.front);
@@ -330,7 +333,7 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
                                   const WaterView& view, const std::vector<bool>& occluded_last_frame) {
     WaterFramePlan out;
     out.bodies.resize(bodies.size());
-    bool any_waves = false;
+    bool any_waves = input.waves_wanted;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const FluidBodyDesc& b = bodies[i];
         WaterBodyPlan& p = out.bodies[i];
@@ -345,7 +348,7 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
         p.refit = p.displaced;
         any_waves = any_waves || b.waves > 0.0f;
     }
-    // Every wave set at the frame's own time, while a body with waves is seen and the time goes on.
+    // Every wave set at the frame's own time, while a body with waves is seen (or the tracer has water to light) and the time goes on.
     if (any_waves && (!input.waves_held || input.time != waves_at_)) {
         out.waves = true;
         waves_at_ = input.time;
