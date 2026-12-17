@@ -55,12 +55,18 @@ struct DolphinName {
 // Whether `folder` holds a tex1_ file outside its .dolphin/ folder (a Dolphin pack not converted yet).
 [[nodiscard]] bool has_dolphin_files(const std::filesystem::path& folder);
 
+// Whether convert_dolphin_pack has work in `folder`: a tex1_ file outside .dolphin/, or files in it that were converted with other names
+// than these (another release's, an earlier table; or by a version that did not say which), or not to the end.
+[[nodiscard]] bool dolphin_pack_waits(const std::filesystem::path& folder, std::span<const TextureName> names);
+
 // Converts the Dolphin pack in `folder` to the game's names `names` (sorted by hash, as names() gives them). Each tex1_
-// file moves to <folder>/.dolphin/ (keeping its subfolders) and is linked (a hard link, else a copy) as converted_file
-// for every game texture it stands for, in the game folder that held it (<folder>/RMGE01, ...), else in `folder`. A
-// file that stands for none stays in .dolphin/ and is listed in .dolphin/unmatched.txt. Folders left empty are removed.
+// file is linked (a hard link, else a copy) as converted_file for every game texture it stands for, in the game folder that held it
+// (<folder>/RMGE01, ...), else in `folder`, and moves to <folder>/.dolphin/ (keeping its subfolders) once all its links are made: one
+// that could not be linked stays where it is, for the next start. A file that stands for none is listed in .dolphin/unmatched.txt.
+// .dolphin/names says last which names the pack was converted with; the files in .dolphin/ are linked again when they change. So a
+// conversion stopped anywhere goes on at the next start. Folders left empty are removed.
 struct DolphinConversion {
-    std::uint64_t files = 0;      // tex1_ files converted
+    std::uint64_t files = 0;      // tex1_ files converted, those of .dolphin/ converted again too
     std::uint64_t textures = 0;   // files linked under the game's names
     std::uint64_t taken = 0;      // names an earlier file of the pack already gave
     std::vector<std::string> unmatched;  // files standing for none of the game's textures (paths in the pack)

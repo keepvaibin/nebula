@@ -1164,6 +1164,60 @@ bool texture_names() {
                  "originals kept in .dolphin/, emptied folders gone, the unmatched listed");
     ok &= expect(!has_dolphin_files(pack) && convert_dolphin_pack(pack, names()).files == 0u, "converted once");
 
+    // C-10: whatever stops a conversion, the next start ends with every picture usable.
+    {
+        const std::vector<std::pair<std::string, std::string>> files = {
+            {"RMGE01/a/tex1_32x32_m_0000000000001111_14.png", "body"}, {"RMGE01/a/tex1_32x32_m_0000000000001111_14_mip1.png", "body1"},
+            {"RMGE01/tex1_16x16_0000000000002222_000000000000aaaa_9.png", "icon a"}, {"RMGE01/tex1_16x16_0000000000002222_$_9.png", "icon any"},
+            {"RMGE01/tex1_64x64_0000000000009999_6.png", "other game"}};
+        const auto usable = [&ec](const fs::path& at, const char* when) {
+            const fs::path to = at / "RMGE01";
+            const bool good = !has_dolphin_files(at) && !dolphin_pack_waits(at, names()) && read_all(to / "Kuribo" / "KuriboBody.png") == "body" &&
+                              read_all(to / "KuriboMini" / "KuriboBody.png") == "body" && read_all(to / "Kuribo" / "KuriboBody_mip1.png") == "body1" &&
+                              read_all(to / "IconA.png") == "icon a" && read_all(to / "IconB.png") == "icon any" &&
+                              read_all(at / ".dolphin" / "unmatched.txt").find("tex1_64x64_0000000000009999_6.png") != std::string::npos;
+            ec.clear();
+            return expect(good, when);
+        };
+        const fs::path again = galaxy::test_temp_path("nebula_tex1_again");
+        // As an earlier version, which moved each file first, left it when it was stopped after any of them: moved, not linked, nothing said.
+        for (std::size_t stop = 0; stop <= files.size(); ++stop) {
+            fs::remove_all(again, ec);
+            for (std::size_t i = 0; i < files.size(); ++i) write(i < stop ? again / ".dolphin" / files[i].first : again / files[i].first, files[i].second);
+            ok &= expect(dolphin_pack_waits(again, names()), "a conversion cut off waits");
+            convert_dolphin_pack(again, names());
+            ok &= usable(again, "stopped after a move: every picture is usable at the next start");
+        }
+        // Stopped after a link of this version: the link is there, the file not moved.
+        fs::remove_all(again, ec);
+        for (const auto& [file, words] : files) write(again / file, words);
+        fs::create_directories(again / "RMGE01" / "Kuribo", ec);
+        fs::create_hard_link(again / files[0].first, again / "RMGE01" / "Kuribo" / "KuriboBody.png", ec);
+        ok &= expect(convert_dolphin_pack(again, names()).textures == 6u, "a link made before the stop counts as made");
+        ok &= usable(again, "stopped after a link");
+        // A name that cannot be made (a file where its folder goes): the source stays outside, and the next start makes it.
+        fs::remove_all(again, ec);
+        for (const auto& [file, words] : files) write(again / file, words);
+        write(again / "RMGE01" / "KuriboMini", "in the way");
+        ok &= expect(convert_dolphin_pack(again, names()).failed.size() == 2u && fs::exists(again / files[0].first), "what could not be linked stays");
+        fs::remove(again / "RMGE01" / "KuriboMini", ec);
+        convert_dolphin_pack(again, names());
+        ok &= usable(again, "the cause gone, the next start makes it");
+        // Another release's names first.
+        fs::remove_all(again, ec);
+        for (const auto& [file, words] : files) write(again / file, words);
+        ok &= expect(convert_dolphin_pack(again, {}).unmatched.size() == 5u && !dolphin_pack_waits(again, {}), "names that hold none of them");
+        ok &= expect(dolphin_pack_waits(again, names()), "other names: the pack waits");
+        convert_dolphin_pack(again, names());
+        ok &= usable(again, "the right names later");
+        // A newer pack put over it: its pictures take the old ones' place.
+        write(again / files[0].first, "new body");
+        convert_dolphin_pack(again, names());
+        ok &= expect(read_all(again / "RMGE01" / "Kuribo" / "KuriboBody.png") == "new body" && !dolphin_pack_waits(again, names()),
+                     "a file given again replaces the one before");
+        fs::remove_all(again, ec);
+    }
+
     // An installed mod's Dolphin pack is converted when the mods are first read.
     const fs::path mods = galaxy::test_temp_path("nebula_tex1_mods");
     fs::remove_all(mods, ec);

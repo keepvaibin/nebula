@@ -3,6 +3,8 @@
 
 #include "galaxy/dolphin_pack.h"
 
+#include "galaxy/atomic_file.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -203,20 +205,92 @@ bool has_dolphin_files(const fs::path& folder) {
     return found;
 }
 
+namespace {
+
+// Which names a pack was converted with, as .dolphin/names holds it.
+std::string names_mark(std::span<const TextureName> names) {
+    std::uint64_t sum = 0xcbf29ce484222325ull;
+    const auto take = [&sum](const void* bytes, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) sum = (sum ^ static_cast<const unsigned char*>(bytes)[i]) * 0x100000001b3ull;
+    };
+    for (const TextureName& texture : names) {
+        const std::string_view name = texture.name;
+        take(name.data(), name.size());
+        const std::uint64_t fields[] = {texture.image, texture.palette, texture.width, texture.height, texture.format};
+        take(fields, sizeof(fields));
+    }
+    char text[18]{};
+    std::snprintf(text, sizeof(text), "%016llx\n", static_cast<unsigned long long>(sum));
+    return text;
+}
+
+constexpr const char* kMark = "names";
+
+// The converted file made whole or not at all: a link, else a copy under another name that takes its own when it is done.
+bool link_or_copy(const fs::path& from, const fs::path& to) {
+    std::error_code error;
+    fs::create_directories(to.parent_path(), error);
+    error.clear();
+    fs::create_hard_link(from, to, error);
+    if (!error) return true;
+    const fs::path making = to.parent_path() / (to.filename().native() + fs::path(".copying").native());
+    error.clear();
+    fs::copy_file(from, making, fs::copy_options::overwrite_existing, error);
+    if (!error) fs::rename(making, to, error);
+    if (!error) return true;
+    std::error_code ignored;
+    fs::remove(making, ignored);
+    return false;
+}
+
+}  // namespace
+
+bool dolphin_pack_waits(const fs::path& folder, std::span<const TextureName> names) {
+    std::error_code error;
+    if (fs::is_directory(folder / from_utf8(kKept), error)) {
+        std::string mark;
+        if (io::read_file(folder / from_utf8(kKept) / kMark, mark) != io::ReadResult::Read || mark != names_mark(names)) return true;
+    }
+    return has_dolphin_files(folder);
+}
+
 DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const TextureName> names) {
     DolphinConversion out;
+    const fs::path kept = folder / from_utf8(kKept);
+    const std::string mark = names_mark(names);
+    std::string converted_with;
+    std::error_code mark_error;
+    // Files converted before with other names, or not to the end, are looked through again.
+    const bool again = fs::is_directory(kept, mark_error) &&
+                       (io::read_file(kept / kMark, converted_with) != io::ReadResult::Read || converted_with != mark);
     struct Source {
         fs::path path;
         std::string relative;  // in the pack, '/' separated
         std::string extension;
         std::optional<DolphinName> name;
+        bool moved = false;  // in .dolphin/ already
     };
     std::vector<Source> sources;
     each_dolphin_file(folder, [&](const fs::path& path, const std::string& extension) {
         sources.push_back({path, utf8(path.lexically_relative(folder)), extension, parse_dolphin_name(utf8(path.stem()))});
         return true;
     });
-    if (sources.empty()) return out;
+    if (again) {
+        fs::remove(kept / kMark, mark_error);
+        each_dolphin_file(kept, [&](const fs::path& path, const std::string& extension) {
+            const std::string relative = utf8(path.lexically_relative(kept));
+            std::error_code error;
+            // The same file outside .dolphin/ is the pack's newer one.
+            if (!fs::exists(folder / from_utf8(relative), error)) {
+                sources.push_back({path, relative, extension, parse_dolphin_name(utf8(path.stem())), true});
+            }
+            return true;
+        });
+    }
+    if (sources.empty()) {
+        if (again) (void)io::write_file_atomically(kept / kMark, mark);
+        return out;
+    }
     // A palette named before "any palette", a DDS before a PNG, then by path: the first file to give a name keeps it.
     std::sort(sources.begin(), sources.end(), [](const Source& a, const Source& b) {
         const bool a_any = a.name && a.name->any_palette;
@@ -231,7 +305,6 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
     for (const TextureName& texture : names) by_image.push_back(&texture);
     std::sort(by_image.begin(), by_image.end(), [](const TextureName* a, const TextureName* b) { return a->image < b->image; });
 
-    const fs::path kept = folder / from_utf8(kKept);
     std::vector<fs::path> emptied;
     for (const Source& source : sources) {
         std::error_code error;
@@ -250,15 +323,8 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
             }
         }
         const fs::path moved = kept / from_utf8(source.relative);
-        fs::create_directories(moved.parent_path(), error);
-        fs::rename(source.path, moved, error);
-        if (error) {
-            out.failed.push_back(source.relative);
-            continue;
-        }
-        ++out.files;
-        emptied.push_back(source.path.parent_path());
         bool matched = false;
+        bool whole = true;
         if (source.name) {
             const DolphinName& name = *source.name;
             auto it = std::lower_bound(by_image.begin(), by_image.end(), name.hash,
@@ -269,23 +335,38 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
                 matched = true;
                 const fs::path target = base / from_utf8(converted_file(texture, name.arbitrary, name.level, source.extension));
                 if (fs::exists(target, error)) {
-                    ++out.taken;
-                    continue;
+                    // A link made of this very file (a start that was stopped), or of the one it takes the place of in .dolphin/.
+                    std::error_code same_error;
+                    if (fs::equivalent(target, source.path, same_error)) {
+                        ++out.textures;
+                        continue;
+                    }
+                    same_error.clear();
+                    if (source.moved || !fs::exists(moved, same_error) || !fs::equivalent(target, moved, same_error) || !fs::remove(target, same_error)) {
+                        ++out.taken;
+                        continue;
+                    }
                 }
-                fs::create_directories(target.parent_path(), error);
-                error.clear();
-                fs::create_hard_link(moved, target, error);
-                if (error) {
-                    error.clear();
-                    fs::copy_file(moved, target, error);
-                }
-                if (error) {
-                    out.failed.push_back(source.relative + " -> " + utf8(target.lexically_relative(folder)));
-                } else {
+                if (link_or_copy(source.path, target)) {
                     ++out.textures;
+                } else {
+                    whole = false;
+                    out.failed.push_back(source.relative + " -> " + utf8(target.lexically_relative(folder)));
                 }
             }
         }
+        if (whole && !source.moved) {
+            fs::create_directories(moved.parent_path(), error);
+            error.clear();
+            fs::rename(source.path, moved, error);
+            if (error) {
+                whole = false;
+                out.failed.push_back(source.relative);
+            }
+        }
+        if (!whole) continue;
+        ++out.files;
+        if (!source.moved) emptied.push_back(source.path.parent_path());
         if (!matched) out.unmatched.push_back(source.relative);
     }
     // The folders the files left, deepest first, while empty.
@@ -303,10 +384,17 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
         while (inside(dir) && fs::is_empty(dir, error) && !error && fs::remove(dir, error) && !error) dir = dir.parent_path();
     }
     if (!out.unmatched.empty()) {
-        std::ofstream list(kept / "unmatched.txt", std::ios::binary | std::ios::trunc);
-        list << "# These files stand for none of the game's textures (another game, release or edit of it).\n";
+        // A list of the files this conversion looked at: those before it stay named when only new files came.
+        const bool first = again || converted_with.empty();
+        std::ofstream list(kept / "unmatched.txt", std::ios::binary | (first ? std::ios::trunc : std::ios::app));
+        if (first) list << "# These files stand for none of the game's textures (another game, release or edit of it).\n";
         for (const std::string& file : out.unmatched) list << file << '\n';
+    } else if (again) {
+        std::error_code error;
+        fs::remove(kept / "unmatched.txt", error);
     }
+    // Last: from here the files of .dolphin/ are done with these names.
+    if (out.failed.empty()) (void)io::write_file_atomically(kept / kMark, mark);
     return out;
 }
 

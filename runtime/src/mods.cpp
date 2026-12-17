@@ -546,12 +546,15 @@ void list_textures(const fs::path& dir, std::set<std::string>& out) {
 
 // A Dolphin pack in `textures` converted to the game's names, once (dolphin_pack.h): needs the game's names.
 void convert_dolphin_textures(const fs::path& textures, const std::string& id) {
-    if (!galaxy::textures::has_dolphin_files(textures)) return;
+    std::error_code kept_error;
+    const bool converted = fs::is_directory(textures / ".dolphin", kept_error);
+    if (!converted && !galaxy::textures::has_dolphin_files(textures)) return;
     if (!galaxy::textures::wait_for_index()) {
         std::fprintf(stderr, "[mods] %s: a Dolphin texture pack; the game's texture names are not known yet, so it stays as it is\n",
                      id.c_str());
         return;
     }
+    if (!galaxy::textures::dolphin_pack_waits(textures, galaxy::textures::names())) return;
     const galaxy::textures::DolphinConversion done = galaxy::textures::convert_dolphin_pack(textures, galaxy::textures::names());
     std::fprintf(stderr, "[mods] %s: Dolphin pack converted: %llu files, %llu textures named, %llu taken, %zu for none of "
                          "the game's textures, %zu failed\n",
