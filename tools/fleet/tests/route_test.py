@@ -233,6 +233,14 @@ class Routed(unittest.TestCase):
             build.tests["t"] = (command, in_tree)
             self.assertEqual(build.read_at_run("t", {})[:2], want, command)
 
+    def test_a_game_tests_own_file_does_not_run_every_program(self):
+        self.put("tests/engine/shore/test.json", "{}")
+        names, made = self.chosen("tests/engine/shore/test.json")
+        self.assertEqual((names, made["everything"]), ([], []))
+        self.assertTrue({"build", "pictures"} <= set(made["groups"]))
+        self.put("tests/unit/extra.json", "{}")
+        self.assertTrue(self.chosen("tests/unit/extra.json")[1]["everything"])
+
     def test_the_groups_for_the_gate_follow_what_ships(self):
         self.assertNotIn("pictures", self.chosen("docs/x.md")[1]["groups"])
         with open(self.build / "build.ninja", "a") as f:

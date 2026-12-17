@@ -300,7 +300,8 @@ def plan(build, files, state, cases=(), wide=None, opened=None):
             one = scope.plan_for([f], table)
             if one.full:
                 all_of.append("%s: nothing here knows it" % f)
-            elif {"build", "unit"} & set(one.groups):
+            elif "unit" in one.groups or ("build" in one.groups and not f.startswith("tests/")):
+                # A game test's own file has `build` for the game it plays on; the unit tests that open one are in reads.tsv.
                 all_of.append("%s: the build does not read it and scope.tsv says it counts" % f)
     if build.unknown and files:
         all_of.append("%d objects were never built here, %s .." % (len(build.unknown), sorted(build.unknown)[0].rpartition("/")[2]))
