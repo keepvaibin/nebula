@@ -100,9 +100,11 @@ int main() {
     for (const RtDiagnosticName& entry : kRtDiagnosticNames) {
         rt_every |= entry.what;
     }
-    ok &= expect(rt_every == (kRtDiagnosePathsHeld | (kRtDiagnosePathsHeld - 1u)), "every bit of the tracer's word has a name");
+    ok &= expect(rt_every == (kRtDiagnoseNoGlow | (kRtDiagnoseNoGlow - 1u)), "every bit of the tracer's word has a name");
     ok &= expect(parses_rt("rt-cold-pipelines", kRtDiagnoseColdPipelines), "the cold start's measure has its name");
     ok &= expect(parses_rt("rt-from-zero", kRtDiagnoseFromZero), "the tracer's start at a test's frame 0 has its name");
+    ok &= expect(parses_rt("rt-no-glow", kRtDiagnoseNoGlow) && (kRtDiagnoseNoGlow & (kRtDiagnoseView | kRtDiagnosePathsHeld)) == 0u,
+                 "rt-no-glow is a bit of its own");
     ok &= expect(parses_rt("rt-paths,rt-paths-held", kRtDiagnosePaths | kRtDiagnosePathsHeld) && (kRtDiagnosePathsHeld & kRtDiagnosePaths) == 0u,
                  "the held reference has its name, a word of its own beside rt-paths");
     ok &= expect(parses_rt("rt-pass-times", kRtDiagnosePassTimes) && (kRtDiagnosePassTimes & (kRtDiagnoseView | kRtDiagnoseItems)) == 0u,
