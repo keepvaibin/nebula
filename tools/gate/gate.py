@@ -1326,6 +1326,36 @@ def rust_tests(g):
     return fn
 
 
+SHADER_TESTS = ("a_shader_compiles_or_names_its_line", "a_shader_compiles_for_vulkan_and_metal_or_names_its_line")
+
+
+def shader_compilers(msvc):
+    """(dxc, glslang) of a Windows build: the dxc its configure found, the glslang its unit tests built."""
+    cache = pathlib.Path(msvc) / "CMakeCache.txt"
+    text = cache.read_text(encoding="utf-8", errors="replace") if cache.is_file() else ""
+    dxc = next((l.split("=", 1)[1].strip() for l in text.splitlines() if l.startswith("GALAXY_DXC:")), "")
+    return pathlib.Path(dxc) if dxc else None, pathlib.Path(msvc) / "glslang" / "StandAlone" / "glslang.exe"
+
+
+def rust_shader_tests(g):
+    """A mod's surface shader compiled as LumaLink's check does it, with the build's dxc for Direct3D 12 and its glslang for
+    Vulkan and Metal, and one with a mistake refused at its line: the importer's tests that need a compiler (ignored in a
+    plain cargo test). Both must run: none run is a failure."""
+    def fn(log):
+        dxc, glslang = shader_compilers(pathlib.Path(g.args.build_root) / "msvc")
+        gone = [name for name, path in (("dxc", dxc), ("glslang", glslang)) if path is None or not path.is_file()]
+        if gone:
+            return False, "the Windows build has no %s" % " and no ".join(gone), None, "tool"
+        env = {"CARGO_TARGET_DIR": str(pathlib.Path(g.args.build_root) / "cargo-test"), "NEBULA_DXC": str(dxc),
+               "NEBULA_GLSLANG": str(glslang)}
+        code = run(["cargo", "test", "--release", "--locked", "--offline", "-p", "nebula-import", "--lib", "--", "--ignored",
+                    *SHADER_TESTS], log, env=env, cwd=TREE)
+        text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+        ran = [t for t in SHADER_TESTS if any(l.startswith("test ") and l.rstrip().endswith("%s ... ok" % t) for l in text.splitlines())]
+        return code == 0 and len(ran) == len(SHADER_TESTS), "%d of %d passed" % (len(ran), len(SHADER_TESTS))
+    return fn
+
+
 PLATFORM_CHECK = TREE / "tools" / "lumacore" / "check_luma_platforms.py"
 
 
@@ -4701,6 +4731,7 @@ def cpu_lane(g, discs_proved, with_self=True):
         LANE.below_normal = True
         try:
             g.check("rust", rust_tests(g))
+            g.check("rust/shaders", rust_shader_tests(g), ("build/windows",))
             if mods_on(g) or (getattr(g.args, "scope", "") and MOD_TESTS.exists()):
                 g.check("lumalink", lumalink_tests(g), ("build/windows",))
             # The cooked collision against each disc's (P-169).

@@ -4,10 +4,13 @@
 //!
 //! - `while` and `do` are not taken: a loop is a `for` that counts its own counter, declared or named in its head, from a
 //!   whole number written there to another, by a written step: `for (int i = 0; i < 16; i++)` (or `<=`, `>`, `>=`,
-//!   `--`, `+= n`, `-= n`), at most MOST_TURNS turns;
+//!   `--`, `+= n`, `-= n`), at most MOST_TURNS turns; the counter's type holds every value it takes, the one past the
+//!   end too (`uint k` with `k >= 0` never ends: 0 - 1 is its largest value);
 //! - nothing else in the loop changes its counter: no assignment, and no call that takes it alone as an `out` or
 //!   `inout` argument (a function of the code's, or an intrinsic or method with one: `sincos`, `modf`, `GetDimensions`);
-//! - a loop is written out, never in a `#define`, and no name the code `#define`s appears in a loop;
+//! - a loop is written out, never in a `#define`, and no name the code `#define`s appears in a loop, its head too;
+//! - no word is made where this check cannot read it: no `##` and no digraph (`%:`, `<%`, `%>`); a line joined to the next
+//!   by a `\` is read joined, as the compiler reads it;
 //! - each function's turns, its loops' and those of the functions it calls (each times the loops around the call), are at
 //!   most MOST_TOTAL: the most a pixel runs.
 //!
@@ -35,28 +38,54 @@ struct Token {
     text: String,
     kind: Kind,
     line: usize,
+    /// Its first byte in the joined code.
+    at: usize,
     /// On a preprocessor line (`#...`, with its continuations).
     directive: bool,
 }
 
-const MARKS: [&str; 22] = ["<<=", ">>=", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<=", ">=", "==", "!=", "&&", "||", "<<", ">>", "->", "::"];
+const MARKS: [&str; 26] = ["##", "%:", "<%", "%>", "<<=", ">>=", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<=", ">=", "==", "!=", "&&", "||", "<<", ">>", "->", "::"];
+
+/// The code with its joined lines (a `\` that ends a line, blanks after it allowed as the compiler allows them) made one, and
+/// the places of the result where a join was: before the words are read, as the compiler does it. A join inside a word
+/// or at a comment's end would else hide what it makes.
+fn joined(code: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(code.len());
+    let mut joins = Vec::new();
+    let mut rest = code;
+    while let Some(slash) = rest.find('\\') {
+        out.push_str(&rest[..slash]);
+        let after = &rest[slash + 1..];
+        let blank = after.trim_start_matches([' ', '\t', '\r', '\x0b', '\x0c']);
+        if let Some(next) = blank.strip_prefix('\n') {
+            joins.push(out.len());
+            rest = next;
+        } else {
+            out.push('\\');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    (out, joins)
+}
 
 fn tokens(code: &str) -> Vec<Token> {
+    let (code, joins) = joined(code);
+    let code = code.as_str();
+    // The lines as written: a token's own line counts the joins before it.
+    let mut out = read(code);
+    for token in &mut out {
+        token.line += joins.partition_point(|j| *j <= token.at);
+    }
+    out
+}
+
+fn read(code: &str) -> Vec<Token> {
     let bytes = code.as_bytes();
     let (mut at, mut line, mut line_start, mut directive) = (0usize, 1usize, true, false);
     let mut out = Vec::new();
     while at < bytes.len() {
         let b = bytes[at];
-        if b == b'\\' && bytes.get(at + 1) == Some(&b'\n') {
-            at += 2;
-            line += 1;
-            continue;
-        }
-        if b == b'\\' && bytes.get(at + 1) == Some(&b'\r') && bytes.get(at + 2) == Some(&b'\n') {
-            at += 3;
-            line += 1;
-            continue;
-        }
         if b == b'\n' {
             line += 1;
             line_start = true;
@@ -89,35 +118,34 @@ fn tokens(code: &str) -> Vec<Token> {
             directive = true;
         }
         line_start = false;
+        let start = at;
         if b == b'"' {
             at += 1;
             while at < bytes.len() && bytes[at] != b'"' && bytes[at] != b'\n' {
                 at += 1;
             }
             at += 1;
-            out.push(Token { text: "\"\"".into(), kind: Kind::Mark, line, directive });
+            out.push(Token { text: "\"\"".into(), kind: Kind::Mark, line, at: start, directive });
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' {
-            let start = at;
             while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
                 at += 1;
             }
-            out.push(Token { text: code[start..at].to_string(), kind: Kind::Word, line, directive });
+            out.push(Token { text: code[start..at].to_string(), kind: Kind::Word, line, at: start, directive });
             continue;
         }
         if b.is_ascii_digit() || (b == b'.' && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)) {
-            let start = at;
             while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'.' || bytes[at] == b'_') {
                 at += 1;
             }
-            out.push(Token { text: code[start..at].to_string(), kind: Kind::Number, line, directive });
+            out.push(Token { text: code[start..at].to_string(), kind: Kind::Number, line, at: start, directive });
             continue;
         }
         // Any other character is a mark of its own, whole: a letter past ASCII is several bytes.
         let mark = MARKS.iter().find(|m| code[at..].starts_with(*m)).map_or_else(|| code[at..].chars().next().map(String::from).unwrap_or_default(), |m| (*m).to_string());
         at += mark.len();
-        out.push(Token { text: mark, kind: Kind::Mark, line, directive });
+        out.push(Token { text: mark, kind: Kind::Mark, line, at: start, directive });
     }
     out
 }
@@ -223,8 +251,23 @@ fn read_for(tokens: &[Token], at: usize, defined: &BTreeSet<String>, outs: &Outs
     }
     let head_end = closing(tokens, open).ok_or(())?;
     let mut k = open + 1;
-    if tokens.get(k).is_some_and(|t| matches!(t.text.as_str(), "int" | "uint" | "min16int" | "min16uint" | "min12int")) {
+    // The values the counter surely holds. One declared before the loop may be of any type, a half float too: whole
+    // numbers to 2048.
+    let (mut least, mut most) = match tokens.get(k).map_or("", |t| t.text.as_str()) {
+        "int" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        "uint" => (0, i64::from(u32::MAX)),
+        "min16int" => (i64::from(i16::MIN), i64::from(i16::MAX)),
+        "min16uint" => (0, i64::from(u16::MAX)),
+        "min12int" => (-2048, 2047),
+        _ => (0, 2048),
+    };
+    if least != 0 || most != 2048 {
         k += 1;
+    }
+    // A bound or a step written as unsigned (`0u`, or past an int) makes the compare or the sum unsigned.
+    if tokens[open..head_end].iter().any(|t| t.kind == Kind::Number && (t.text.ends_with(['u', 'U']) || t.text.to_ascii_lowercase().ends_with("ul"))) {
+        least = 0;
+        most = most.min(i64::from(i32::MAX));
     }
     let counter = tokens.get(k).filter(|t| t.kind == Kind::Word).ok_or(())?.text.clone();
     k += 1;
@@ -262,7 +305,7 @@ fn read_for(tokens: &[Token], at: usize, defined: &BTreeSet<String>, outs: &Outs
     } else {
         return Err(());
     };
-    if k + 1 != head_end || defined.contains(&counter) {
+    if k + 1 != head_end || tokens[open..head_end].iter().any(|t| t.kind == Kind::Word && defined.contains(&t.text)) {
         return Err(());
     }
     // The values the counter takes, from the start to the bound (written numbers: any i64, so the sums saturate).
@@ -274,6 +317,11 @@ fn read_for(tokens: &[Token], at: usize, defined: &BTreeSet<String>, outs: &Outs
         _ => return Err(()),
     };
     let turns = u64::try_from(span).unwrap_or(0).div_ceil(step.unsigned_abs());
+    // The value past the end is taken too, to be compared once more.
+    let last = i128::from(start) + i128::from(turns) * i128::from(step);
+    if [i128::from(start), i128::from(bound), last].iter().any(|v| *v < i128::from(least) || *v > i128::from(most)) {
+        return Err(());
+    }
     // The body: a block, or one statement to its `;` (followed by no `else` of an `if` that would run on past it).
     let end = if is(tokens, head_end, "{") {
         closing(tokens, head_end).ok_or(())?
@@ -372,6 +420,8 @@ fn functions(tokens: &[Token]) -> Vec<Function> {
 pub enum Fault {
     /// A loop that does not count as the rules say.
     Loop(usize),
+    /// A mark that makes words out of this check's sight (`##`, a digraph, a `\` that joins no lines).
+    Hidden(usize, String),
     /// A loop of more than MOST_TURNS turns.
     Turns(usize, u64),
     /// A function of more than MOST_TOTAL turns in all.
@@ -392,22 +442,30 @@ pub fn count(code: &str) -> std::result::Result<(), Fault> {
     for t in &tokens {
         match t.text.as_str() {
             "while" | "do" => return Err(Fault::Loop(t.line)),
+            "##" | "%:" | "<%" | "%>" | "\\" => return Err(Fault::Hidden(t.line, t.text.clone())),
             "for" if t.directive => return Err(Fault::Loop(t.line)),
             _ => {}
         }
     }
     let list = functions(&tokens);
-    let names: BTreeMap<&str, usize> = list.iter().enumerate().map(|(i, f)| (f.name.as_str(), i)).collect();
+    // Functions of one name (HLSL tells them apart by their parameters' types, which this check does not read): a call
+    // counts as the dearest of them, and writes back where any of them does.
+    let mut names: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, f) in list.iter().enumerate() {
+        names.entry(f.name.as_str()).or_default().push(i);
+    }
     let mut outs = intrinsic_outs();
     for f in list.iter().filter(|f| !f.outs.is_empty()) {
-        outs.insert(f.name.clone(), Some(f.outs.clone()));
+        if let Some(places) = outs.entry(f.name.clone()).or_insert_with(|| Some(Vec::new())) {
+            places.extend(&f.outs);
+        }
     }
     // Each function's turns, its callees' first (HLSL has no recursion: a cycle is refused).
     let mut cost: Vec<Option<u64>> = vec![None; list.len()];
     let mut busy = vec![false; list.len()];
     struct Code<'a> {
         list: &'a [Function],
-        names: &'a BTreeMap<&'a str, usize>,
+        names: &'a BTreeMap<&'a str, Vec<usize>>,
         tokens: &'a [Token],
         defined: &'a BTreeSet<String>,
         outs: &'a Outs,
@@ -437,8 +495,11 @@ pub fn count(code: &str) -> std::result::Result<(), Fault> {
                 total = total.saturating_add(outer.saturating_mul(l.turns));
                 around.push(l);
             } else if t.kind == Kind::Word && is(tokens, i + 1, "(") {
-                if let Some(&callee) = names.get(t.text.as_str()) {
-                    let inner = of(callee, code, cost, busy)?;
+                if let Some(callees) = names.get(t.text.as_str()) {
+                    let mut inner = 0;
+                    for &callee in callees {
+                        inner = inner.max(of(callee, code, cost, busy)?);
+                    }
                     total = total.saturating_add(outer.saturating_mul(inner));
                 }
             }
@@ -464,12 +525,17 @@ pub fn count(code: &str) -> std::result::Result<(), Fault> {
     Ok(())
 }
 
-/// The cook's refusal of `file`'s code (L804): Cook.Shader.Loop, .Turns or .Total, with its line.
+/// The cook's refusal of `file`'s code (L804): Cook.Shader.Loop, .Hidden, .Turns or .Total, with its line.
 pub fn check(file: &str, code: &str) -> Result<()> {
     let args = |line: usize| vec![("file", file.to_string()), ("line", line.to_string())];
     match count(code) {
         Ok(()) => Ok(()),
         Err(Fault::Loop(line)) => Err(refuse("Cook.Shader.Loop", &args(line))),
+        Err(Fault::Hidden(line, word)) => {
+            let mut a = args(line);
+            a.push(("word", word));
+            Err(refuse("Cook.Shader.Hidden", &a))
+        }
         Err(Fault::Turns(line, n)) => {
             let mut a = args(line);
             a.extend([("count", n.to_string()), ("max", MOST_TURNS.to_string())]);
@@ -527,6 +593,40 @@ mod tests {
         loop_at("void f(float a, inout int k) { k = 0; }\nfloat4 post(PostIn i) { for (int k = 0; k < 8; k++) f(1, (k)); return 0; }", 2);
         loop_at("float4 post(PostIn i) { float f; for (int k = 0; k < 8; k++) f = modf(2.5, k); return 0; }", 1);
         loop_at("float4 post(PostIn i) { uint w, h; for (uint k = 0; k < 8; k++) scene.GetDimensions(k, h); return 0; }", 1);
+    }
+
+    #[test]
+    fn a_counter_that_wraps_is_refused() {
+        loop_at("float4 post(PostIn i) { for (uint k = 3; k >= 0; k--) {} return 0; }", 1);
+        loop_at("float4 post(PostIn i) { for (int k = 3; k >= 0u; k--) {} return 0; }", 1);
+        loop_at("float4 post(PostIn i) { for (uint k = 4; k > 0; k -= 3) {} return 0; }", 1);
+        loop_at("float4 post(PostIn i) { for (uint k = 0; k <= -1; k++) {} return 0; }", 1);
+        loop_at("float4 post(PostIn i) { for (uint k = 4294967290; k <= 4294967295; k++) {} return 0; }", 1);
+        loop_at("float4 post(PostIn i) { for (min16uint k = 65530; k < 65536; k++) {} return 0; }", 1);
+        // Declared before the loop, of a type the head does not say: a half float stays at 2048.
+        loop_at("float4 post(PostIn i) { half k; for (k = 2048; k < 2050; k++) {} return 0; }", 1);
+        ok("float4 post(PostIn i) { int k; for (k = 0; k < 8; k++) {} return 0; }");
+        ok("float4 post(PostIn i) { for (int k = 3; k >= 0; k--) {} for (uint j = 0; j < 8u; j++) {} return 0; }");
+    }
+
+    #[test]
+    fn a_word_made_out_of_sight_is_refused() {
+        assert_eq!(count("#define W(a, b) a##b\nfloat4 post(PostIn i) { W(whi, le) (true) {} return 0; }"), Err(Fault::Hidden(1, "##".into())));
+        assert_eq!(count("\n%:define W(a, b) a%:%:b\nfloat4 post(PostIn i) { W(whi, le) (true) {} return 0; }"), Err(Fault::Hidden(2, "%:".into())));
+        // Joined lines: a word in two halves, and a comment that takes the next line's opening mark with it.
+        loop_at("float4 post(PostIn i) {\n whi\\\nle (true) {} return 0; }", 2);
+        loop_at("float4 post(PostIn i) {\n whi\\ \r\nle (true) {} return 0; }", 2);
+        loop_at("float4 post(PostIn i) {\n // \\\n /*\n while (true) {} // */\n return 0; }", 4);
+        // A type given another name by the code.
+        loop_at("#define int uint\nfloat4 post(PostIn i) { for (int k = 3; k >= 0; k--) {} return 0; }", 2);
+        ok("#define TWO(a) \\\n ((a) + (a))\nfloat4 post(PostIn i) { return TWO(1); }");
+    }
+
+    #[test]
+    fn functions_of_one_name_count_as_the_dearest() {
+        let code = "float g(int a) { float s = 0; for (int k = 0; k < 256; k++) s += k; return s; }\nfloat g(float a) { return a; }\nfloat4 post(PostIn i) { float s = 0; for (int j = 0; j < 5; j++) s += g(j); return s; }";
+        assert!(matches!(count(code), Err(Fault::Total(3, _))), "{:?}", count(code));
+        loop_at("void f(inout int k) { k = 0; }\nvoid f(float a, out float b) { b = a; }\nfloat4 post(PostIn i) { for (int k = 0; k < 8; k++) f(k); return 0; }", 3);
     }
 
     #[test]

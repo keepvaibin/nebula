@@ -64,7 +64,7 @@ GROUPS = {
                  ["validate/*"]),
     "import": ("the importer's tests, the collision proof on the US disc, the US game data of the tree's importer (found "
                "by its key, else made again), and the 12-stop tour on Direct3D 12 with that data",
-               ["rust", "import/collision/RMGE01", "data/RMGE01", "tour/d3d12", "pictures/tour/d3d12", "replays/d3d12",
+               ["rust", "rust/shaders", "import/collision/RMGE01", "data/RMGE01", "tour/d3d12", "pictures/tour/d3d12", "replays/d3d12",
                 "pictures/declared"]),
     "modui": ("the tests of Nebula's menu on the Mods pages, and every mod test whose own folder changed, on Direct3D 12",
               ["mods/pages"]),

@@ -525,6 +525,11 @@ pub fn check_compile(ir: &super::model_ir::ModelIr) -> Result<()> {
     let wanted = CHECK_COMPILER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(compiler) = wanted else { return Ok(()) };
     let glslang = CHECK_GLSLANG.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| find_glslang(compiler.as_deref()));
+    check_compile_with(ir, compiler, glslang)
+}
+
+/// check_compile with the compilers given (None: that one is not there).
+pub fn check_compile_with(ir: &super::model_ir::ModelIr, compiler: Option<std::path::PathBuf>, glslang: Option<std::path::PathBuf>) -> Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     for m in &ir.materials {
         let Some(sf) = &m.surface else { continue };

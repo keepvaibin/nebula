@@ -16,6 +16,9 @@ fn stripes_json() -> Value {
     })
 }
 
+/// Held by a test while it names the compilers (CHECK_COMPILER, CHECK_GLSLANG), which every cook of the tests reads.
+static NAMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn read_json(json: &Value, code: &str) -> Result<Source> {
     read("shaders/Stripes", "assets/shaders/Stripes.hlsl", json.to_string().as_bytes(), code.as_bytes())
 }
@@ -291,12 +294,8 @@ fn a_check_without_a_compiler_says_the_shader_was_not_compiled() {
     crate::cook::refuse::take_notes();
     check_compile(&ir).unwrap();
     assert!(crate::cook::refuse::said_notes().is_empty());
-    let was = CHECK_COMPILER.lock().unwrap().replace(None);
-    let was_glslang = CHECK_GLSLANG.lock().unwrap().replace(None);
-    let got = check_compile(&ir);
-    *CHECK_COMPILER.lock().unwrap() = was;
-    *CHECK_GLSLANG.lock().unwrap() = was_glslang;
-    got.unwrap();
+    // Given, not set: CHECK_COMPILER is every cook's, and the tests run side by side.
+    check_compile_with(&ir, None, None).unwrap();
     // One note for each renderer's compiler that is not there, naming it.
     let notes = crate::cook::refuse::said_notes();
     assert_eq!(notes.len(), 2, "{notes:?}");
@@ -589,13 +588,15 @@ fn a_compilers_first_error_names_the_shaders_line() {
 }
 
 /// The stripes shader through glslang, the front end of the game's Vulkan and Metal renderers, in both table forms; an
-/// HLSL 2021 template dxc takes is refused for them at its line:
+/// HLSL 2021 template dxc takes is refused for them at its line (gate.py rust/shaders):
 /// NEBULA_GLSLANG=<glslang.exe> [NEBULA_DXC=<dxc.exe>] cargo test -p nebula-import --lib -- --ignored a_shader_compiles_for_vulkan
 #[test]
 #[ignore]
 fn a_shader_compiles_for_vulkan_and_metal_or_names_its_line() {
-    let Some(glslang) = std::env::var_os("NEBULA_GLSLANG").map(std::path::PathBuf::from) else { return };
+    let glslang = std::path::PathBuf::from(std::env::var_os("NEBULA_GLSLANG").expect("NEBULA_GLSLANG names glslang"));
     let dxc = std::env::var_os("NEBULA_DXC").map(std::path::PathBuf::from);
+    // One test at a time names the compilers every cook of the tests uses.
+    let _named = NAMING.lock().unwrap_or_else(|e| e.into_inner());
     let cook = |code: &str| {
         let (_dir, folder) = shader_mod(&stripes_json(), code);
         let bytes = serde_json::to_vec(&shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}))).unwrap();
@@ -620,14 +621,16 @@ fn a_shader_compiles_for_vulkan_and_metal_or_names_its_line() {
     assert!(args.contains(&("target", VULKAN.to_string())) && args.contains(&("line", "1".to_string())), "{args:?}");
 }
 
-/// The stripes shader compiled by dxc, and one with a mistake on its third line refused at that line:
+/// The stripes shader compiled by dxc, and one with a mistake on its third line refused at that line (gate.py
+/// rust/shaders):
 /// NEBULA_DXC=<dxc.exe> cargo test -p nebula-import --lib -- --ignored a_shader_compiles_or_names_its_line
 #[test]
 #[ignore]
 fn a_shader_compiles_or_names_its_line() {
-    let Some(dxc) = std::env::var_os("NEBULA_DXC").map(std::path::PathBuf::from) else { return };
+    let dxc = std::path::PathBuf::from(std::env::var_os("NEBULA_DXC").expect("NEBULA_DXC names dxc"));
     // The test takes what the cook notes (refuse::reading).
     let _reading = crate::cook::refuse::reading();
+    let _named = NAMING.lock().unwrap_or_else(|e| e.into_inner());
     let cook = |code: &str| {
         let (_dir, folder) = shader_mod(&stripes_json(), code);
         let bytes = serde_json::to_vec(&shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}))).unwrap();

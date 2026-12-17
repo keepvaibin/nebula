@@ -867,6 +867,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Shader.CompileProgram` | the material {material} with the shader {file} does not compile for {target} where the shader's code meets the material's: {detail} |
 | `Cook.Shader.Compiler` | the shader compiler {file} did not run: {detail} |
 | `Cook.Shader.Forbidden` | {file} line {line}: a shader may not write {word}; its parameters, textures and inputs come through SurfaceIn and Surface |
+| `Cook.Shader.Hidden` | {file} line {line}: a shader may not write {word}: it makes words the check of its loops cannot read |
 | `Cook.Shader.Json` | {file}: {key} is not what a shader's interface takes (stage material; params, textures and reads as the materials contract 3.4 says) |
 | `Cook.Shader.Loop` | {file} line {line}: a loop must be a for that counts its own counter from a written whole number to another by a written step, with nothing else changing it (while and do are not taken) |
 | `Cook.Shader.Materials` | {count} materials of the model have a shader; a model has at most {max} |
