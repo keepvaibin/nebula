@@ -172,6 +172,16 @@ class Routed(unittest.TestCase):
         self.assertEqual((code, done["passed"]), (1, False))
         self.assertIn("BUILD FAILED", said)
 
+    def test_a_source_of_the_game_alone_is_compiled(self):
+        self.put("native/host/only.cpp", "")
+        with open(self.build / "build.ninja", "a") as f:
+            f.write("build only.obj: CXX_COMPILER__t %s\nbuild Nebula.exe: LINK only.obj\n" % route.slashes(self.tree / "native/host/only.cpp").replace(":", "$:"))
+        self.assertEqual(self.cycle("native/host/only.cpp", full=True)[0], 0)
+        self.assertEqual(self.chosen("native/host/only.cpp")[1]["build"][-1], "only.obj")
+        (self.build / "compile.py").write_text("raise SystemExit('error')")
+        self.put("native/host/only.cpp", "x")
+        self.assertIn("BUILD FAILED", self.cycle("native/host/only.cpp")[2])
+
     def test_a_report_that_did_not_come_is_no_pass(self):
         real = route.Build.ctest
         self.addCleanup(setattr, route.Build, "ctest", real)

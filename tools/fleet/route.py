@@ -15,7 +15,7 @@ Everything is chosen when a changed file is a build description, when neither th
 tools/fleet/wide.tsv names it: a path whose narrow choice once missed a failure that the whole set found. Its line stays until the
 reason is mended.
 
-`cycle` plans, builds the chosen programs with the build folder's own ninja, plans again (a new header is known only now), runs the tests and
+`cycle` plans, compiles the changed sources wherever they are used, builds the chosen test programs with the build folder's own ninja, plans again (a new header is known only now), runs the tests and
 judges CTest's report against the chosen names (verdict.py). It ends with 0 only when every one ran and passed. It starts no game and
 takes no machine: a focused answer in seconds. It is no release evidence. `--full` runs every test and then says which failures the
 narrow choice would have missed: that is the shadow run, and a miss is written to wide.tsv.
@@ -85,8 +85,10 @@ class Build:
                 if path != "|":
                     self.readers[joined(self.folder, path)].update(keys)
         self.read_headers()
-        self.unknown = compiled - self.logged                # never built here: nobody knows its headers
         self.tests = self.read_tests()
+        programs = {joined(self.folder, w) for command, _ in self.tests.values() for w in command} | {k for k, n in self.names.items() if SHIPPED.search(n)}
+        # Never built here, and part of a program that counts: nobody knows its headers.
+        self.unknown = {o for o in compiled - self.logged if self.reach([o]) & programs}
 
     def read_headers(self):
         self.logged = set()
@@ -113,9 +115,25 @@ class Build:
         cache = pathlib.Path(self.folder, "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
         return re.search(r"^CMAKE_CTEST_COMMAND:\w+=(.*)$", cache, re.M)[1].strip()
 
+    def environment(self, state):
+        """What Visual Studio's own script sets for this folder's compiler, asked once and kept."""
+        cache = pathlib.Path(self.folder, "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+        compiler = re.search(r"^CMAKE_CXX_COMPILER:\w+=(.*/VC)/Tools/MSVC/.*$", cache, re.M)
+        if not compiler:
+            return None
+        script = compiler[1] + "/Auxiliary/Build/vcvars64.bat"
+        if state.get("environment", {}).get("script") != script:
+            said = subprocess.run('cmd.exe /d /s /c ""%s" >nul && set"' % script.replace("/", "\\"), capture_output=True, text=True, check=True).stdout
+            found = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
+            state["environment"] = {"script": script, "set": {k: found[k] for k in found if k.upper() in ("PATH", "INCLUDE", "LIB", "LIBPATH")}}
+        return {**os.environ, **state["environment"]["set"]}
+
     def made_by(self, files):
-        """Every output ninja makes again for these files (whole names), and those nobody can be sure of."""
-        seen, todo = set(), [joined(self.tree, f) for f in files]
+        """Every output ninja makes again for these files of the tree (whole names)."""
+        return self.reach([joined(self.tree, f) for f in files])
+
+    def reach(self, keys):
+        seen, todo = set(), list(keys)
         while todo:
             for out in self.readers.get(todo.pop(), ()):
                 if out not in seen:
@@ -125,10 +143,9 @@ class Build:
 
     def held(self, program, kept):
         """The paths of the tree that a program holds in its bytes. `kept` remembers them by the program's size and time."""
-        try:
-            at = os.stat(program)
-        except OSError:
+        if not os.path.isfile(program):
             return None
+        at = os.stat(program)
         mark = [at.st_size, at.st_mtime_ns]
         old = kept.get(program)
         if old and old[0] == mark:
@@ -259,6 +276,9 @@ def plan(build, files, state, cases=(), wide=None):
         groups |= set(BUILT_GROUPS)
     chosen = [c["id"] for c in cases if all_of or not c.get("inputs") or any(scope.path_matches(f, g) for f in files for g in c["inputs"])]
     programs = sorted({build.names[joined(build.folder, w)] for n in why for w in build.tests[n][0] if joined(build.folder, w) in build.names})
+    # A changed source is compiled wherever it is used, though no test links it: the game's own program is not linked by this loop.
+    programs = sorted({*programs, *(build.names[o] for f in files for o in build.readers.get(joined(build.tree, f), ())
+                                    if f.endswith((".c", ".cpp", ".cc")) and o.endswith(".obj") and o not in build.unknown)})
     return {"schema": "nebula-route/1", "files": files, "everything": all_of, "tests": {n: sorted(why[n]) for n in sorted(why)}, "of": len(build.tests),
             "build": programs, "shipped": shipped, "groups": sorted(groups), "cases": chosen}
 
@@ -308,8 +328,12 @@ def cycle(args):
     first = plan(build, files, state)
     mark("planned")
     targets = [] if args.full or first["everything"] else first["build"]
-    with open(out / "build.log", "wb") as log:
-        code = subprocess.run([build.ninja, "-C", build.folder, "-k", "0", *targets], stdout=log, stderr=subprocess.STDOUT).returncode
+    environment = build.environment(state)
+
+    def make(names, how):
+        with open(out / "build.log", how) as log:
+            return subprocess.run([build.ninja, "-C", build.folder, "-k", "0", *names], stdout=log, stderr=subprocess.STDOUT, env=environment).returncode
+    code = make(targets, "wb")
     mark("built")
     done = {"schema": "nebula-cycle/1", "files": files, "full": args.full, "build_exit": code, "of": len(build.tests), "missed": []}
     if code == 0:
@@ -317,15 +341,14 @@ def cycle(args):
         second = plan(build, files, state)
         more = sorted(set(second["build"]) - set(first["build"]))
         if more and targets:
-            with open(out / "build.log", "ab") as log:
-                code = done["build_exit"] = subprocess.run([build.ninja, "-C", build.folder, "-k", "0", *more], stdout=log,
-                                                           stderr=subprocess.STDOUT).returncode
+            code = done["build_exit"] = make(more, "ab")
         mark("planned_again")
         chosen = sorted(set(second["tests"]) | (set(first["tests"]) & set(build.tests)))
         names = sorted(build.tests) if args.full else chosen
         bad = run_tests(build, names, out, args.jobs, state) if code == 0 else {}
         mark("tested")
         done.update(chosen=len(chosen), ran=len(names), failed=bad, everything=second["everything"], groups=second["groups"])
+        done["shipped_not_linked"] = bool(second["shipped"] and targets)
         done["missed"] = sorted(set(bad) - set(chosen)) if args.full else []
         state["held"] = {k: v for k, v in state["held"].items() if os.path.exists(k)}
         verdict.write(pathlib.Path(args.build, SCRATCH), state)

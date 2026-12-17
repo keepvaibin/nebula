@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""shadow.py: whether route.py's narrow choice finds what the whole unit set finds, on faults planted in the real sources.
+
+    shadow.py --build FOLDER --trials 20 --seed 1 --out RESULTS.jsonl [--kinds code header data]
+
+Each trial takes a file by chance among those some test is built from or reads, changes one thing in it (a comparison, a number, a truth
+value; in a data file a line is lost), and then runs the narrow cycle and the whole set on the same build. A test that only the whole set found red is
+played again alone: red again is a MISS, green is a test that fails under load. The file is put back, byte for byte, also after an error.
+Every trial starts from the same record of earlier runs, so that no choice is helped by the trial before. Run it on a tree of its own.
+"""
+import argparse
+import json
+import pathlib
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import route  # noqa: E402
+
+SWAPS = [(re.compile(p), r) for p, r in (
+    (r"(?<=[\w\)\]] )<(?= [\w\(])", ">="), (r"(?<=[\w\)\]] )>(?= [\w\(])", "<="), (r"==", "!="), (r"!=", "=="), (r"(?<= )\+(?= \w)", "-"), (r"(?<= )-(?= \w)", "+"),
+    (r"&&", "||"), (r"\|\|", "&&"), (r"\btrue\b", "false"), (r"\bfalse\b", "true"), (r"(?<![\w.\"])(\d+)\.(\d+)f", r"\1.\g<2>9f"), (r"(?<![\w.\"x])([1-9]\d*)(?![\w.\"])", r"1\1"))]
+KINDS = {"code": (".c", ".cc", ".cpp"), "header": (".h", ".hpp", ".inl"), "data": (".hlsl", ".hlsli", ".tsv", ".json", ".txt", ".xml", ".py")}
+OURS = ("runtime/", "native/", "crates/", "platform/", "localization/", "tools/", "tests/", "installer/")
+
+
+def population(build, kept):
+    """{kind: [files]} that some test is built from or reads, of the project's own."""
+    programs = {route.joined(build.folder, w) for command, _ in build.tests.values() for w in command}
+    files = subprocess.run(["git", "-C", build.tree, "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
+    held = {p for name in build.tests for p in build.read_at_run(name, kept)[1]}
+    out = {k: [] for k in KINDS}
+    for f in files:
+        kind = next((k for k, ends in KINDS.items() if f.endswith(ends)), None)
+        if kind and f.startswith(OURS) and not f.startswith("tools/fleet/"):
+            if build.made_by([f]) & programs or any(route.touches(f.lower(), p, build.tree) for p in held if kind == "data"):
+                out[kind].append(f)
+    return out
+
+
+def changed(text, name, rng):
+    """(the text with one thing changed, what) or None."""
+    lines = text.split("\n")
+    data = name.endswith((".tsv", ".json", ".txt", ".xml"))
+    order = list(range(len(lines)))
+    rng.shuffle(order)
+    for n in order:
+        line = lines[n]
+        bare = line.strip()
+        if not bare or bare.startswith(("//", "#", "*", "/*", "static_assert", '"""')):
+            continue
+        if data:
+            return "\n".join(lines[:n] + lines[n + 1:]), "line %d lost: %s" % (n + 1, bare[:80])
+        code = line.split("//")[0]
+        swaps = [(m, r) for p, r in SWAPS for m in p.finditer(code) if code[:m.start()].count('"') % 2 == 0]
+        if swaps:
+            m, r = rng.choice(swaps)
+            lines[n] = line[:m.start()] + m.expand(r) + line[m.end():]
+            return "\n".join(lines), "line %d: %s -> %s" % (n + 1, bare[:70], lines[n].strip()[:70])
+    return None
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--build", required=True)
+    p.add_argument("--trials", type=int, default=20)
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--jobs", type=int, default=10)
+    p.add_argument("--out", required=True)
+    p.add_argument("--kinds", nargs="+", default=["code", "header", "data"], choices=list(KINDS))
+    args = p.parse_args()
+    folder, out = pathlib.Path(args.build), pathlib.Path(args.out)
+    work = out.with_suffix("")
+    work.mkdir(parents=True, exist_ok=True)
+    state, clean = folder / route.SCRATCH, work / "clean-state.json"
+
+    def cycle(files, name, *more):
+        place = work / name
+        shutil.rmtree(place, ignore_errors=True)
+        began = time.perf_counter()
+        r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(pathlib.Path(route.__file__)), "cycle", "--build", str(folder), "--files", *files, "--jobs", str(args.jobs), "--out",
+                            str(place), "--wide", str(work / "wide.tsv"), *more], capture_output=True, text=True, encoding="utf-8")
+        done = json.loads((place / "cycle.json").read_text(encoding="utf-8"))
+        return dict(done, wall=round(time.perf_counter() - began, 2), said=r.stdout[-600:])
+    first = cycle(["docs/none.md"], "clean", "--full")
+    if not first["passed"]:
+        first = cycle(["docs/none.md"], "clean-again")
+        if not first["passed"]:
+            print("shadow: the tree is not green before any fault: %s" % first.get("failed"))
+            return 2
+    shutil.copyfile(state, clean)
+    build = route.Build(folder)
+    rng, files = random.Random(args.seed), population(build, route.load_state(folder).get("held", {}))
+    print("shadow: %s files of each kind; the whole set takes %.0f s" % ({k: len(v) for k, v in files.items()}, first["wall"]), flush=True)
+    for n in range(args.trials):
+        kind = args.kinds[n % len(args.kinds)]
+        name = rng.choice(files[kind])
+        path = pathlib.Path(build.tree, name)
+        before = path.read_bytes()
+        made = changed(before.decode("utf-8", "replace"), name, rng)
+        if made is None:
+            continue
+        row = {"trial": n, "kind": kind, "file": name, "change": made[1]}
+        try:
+            path.write_bytes(made[0].encode("utf-8"))
+            shutil.copyfile(clean, state)
+            narrow = cycle([name], "t%02d-narrow" % n)
+            shutil.copyfile(clean, state)
+            whole = cycle([name], "t%02d-whole" % n, "--full")
+            again = {}
+            if whole["missed"]:
+                tests = route.load_state(folder)
+                again = route.run_tests(route.Build(folder), whole["missed"], work / ("t%02d-whole" % n), 1, tests)
+            for which, r in (("narrow", narrow), ("whole", whole)):
+                row[which] = {"wall_s": r["wall"], "seconds": r["seconds"], "build_exit": r["build_exit"], "ran": r.get("ran"), "chosen": r.get("chosen"),
+                              "failed": r.get("failed"), "everything": bool(r.get("everything"))}
+            row["missed"] = sorted(again)
+            row["red_under_load_only"] = sorted(set(whole["missed"]) - set(again))
+            row["verdict"] = ("MISS" if again or (whole["build_exit"] and not narrow["build_exit"]) else "both red" if not whole["passed"] and not narrow["passed"]
+                              else "both green" if narrow["passed"] else "narrow red alone")
+        finally:
+            path.write_bytes(before)
+        with open(out, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(row) + "\n")
+        print("shadow: %d %s %s: %s; narrow %s tests %.0f s, whole %.0f s" % (n, row["verdict"], name, row["change"][:90], row["narrow"]["ran"], row["narrow"]["wall_s"],
+                                                                          row["whole"]["wall_s"]), flush=True)
+    shutil.copyfile(clean, state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
