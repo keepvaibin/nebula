@@ -1407,8 +1407,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             rt_->water_game_frame = list.game_frame;
             w.frame = frame_index_;
             w.fence_value = frame_index_ + 1u;
-            // The game's own waves (rt_take_sea_waves): an OceanBowl's and an OceanRing's draws list their phases, which
-            // the clipmap's heights follow (still water for a body whose draw lists none).
+            // The game's own waves (rt_take_sea_waves): an OceanRing's draw lists its phases, which its surface follows (still
+            // water where its draw lists none).
             w.waves = rt::RtSeaWaves{};
             for (std::uint32_t p = 0; p < list.pass_count && list.constants != nullptr; ++p) {
                 const NebulaFramePass& draws = list.passes[p];
@@ -1421,13 +1421,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                     if (!rt_site_water(vertex) || item.constants >= list.constants_count) {
                         continue;
                     }
-                    const std::uint32_t shader = rt_site_shader(vertex);
-                    if (shader != NEBULA_SHADER_OCEAN_BOWL && shader != NEBULA_SHADER_OCEAN_RING) {
+                    if (rt_site_shader(vertex) != NEBULA_SHADER_OCEAN_RING) {
                         continue;
                     }
                     const NebulaFrameConstants& constants = list.constants[item.constants];
-                    (void)rt::rt_take_sea_waves(shader == NEBULA_SHADER_OCEAN_BOWL ? water::FluidBodyKind::Bowl : water::FluidBodyKind::Ring,
-                                                constants.rows, constants.vertex_rows + constants.pixel_rows, w.waves);
+                    (void)rt::rt_take_sea_waves(water::FluidBodyKind::Ring, constants.rows, constants.vertex_rows + constants.pixel_rows, w.waves);
                 }
             }
         }
@@ -5415,13 +5413,14 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
     in.water_hue = stage.water_hue;
+    in.water_kind = stage.water_kind;
     if (stage_hash != rt_->stage_told) {
         rt_->stage_told = stage_hash;
-        std::fprintf(stderr, "[rt] the stage %08x: %s (sun %u, gains %.2f %.2f, exposure %.0f to %.0f lux, water clear %.0f)\n",
+        std::fprintf(stderr, "[rt] the stage %08x: %s (sun %u, gains %.2f %.2f, exposure %.0f to %.0f lux, water %u clear %.0f)\n",
                      static_cast<unsigned>(stage_hash), &stage != &core::kRtStageDefaults ? "its row" : "the defaults",
                      static_cast<unsigned>(stage.sun), static_cast<double>(stage.sun_gain), static_cast<double>(stage.ambient_gain),
                      static_cast<double>(stage.exposure_low), static_cast<double>(stage.exposure_high),
-                     static_cast<double>(stage.water_clear));
+                     static_cast<unsigned>(stage.water_kind), static_cast<double>(stage.water_clear));
     }
     // Its way in the stage's world and its height over the player's ground (after the lift), for a stage row: logged
     // when its source changes or it turns by more than 10 degrees (a sky's brightest part settles over many frames).

@@ -632,8 +632,8 @@ SeaBodyC WaterGpuPass::sea_body(std::uint32_t body) const noexcept {
         const WaterBodyState& st = states_[body];
         s.rate = st.ring_rate;
         if (b.desc.kind == FluidBodyKind::Bowl) {
-            s.swell[0] = st.bowl_phase_x;
-            s.swell[1] = st.bowl_phase_z;
+            s.swell[0] = st.bowl_clock;
+            s.swell[1] = st.bowl_share;
         } else {
             std::copy(st.ring_wave.begin(), st.ring_wave.end(), s.swell);
         }
@@ -794,8 +794,8 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         c.eye[1] = eye.y;
         if (d.body < frame.bodies.size()) {
             const WaterBodyState& st = frame.bodies[d.body];
-            c.bowl_phase_x = st.bowl_phase_x;
-            c.bowl_phase_z = st.bowl_phase_z;
+            c.bowl_clock = st.bowl_clock;
+            c.bowl_share = st.bowl_share;
             std::copy(st.ring_wave.begin(), st.ring_wave.end(), c.ring_wave);
             c.ring_rate = st.ring_rate;
         }

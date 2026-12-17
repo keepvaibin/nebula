@@ -109,7 +109,7 @@ struct FluidBodyDesc {
     // height, radius. Ring, Road: x = the default width. Mesh bodies: half extents in the frame.
     Vec3 size{};
     float waves = 1.0f;              // the share of the open sea's spectrum (0 for a globe or a still pool)
-    float base_amplitude = 0.0f;     // the gameplay height function's largest amplitude (a bowl: 30 + 40 = 70)
+    float base_amplitude = 0.0f;     // the most its swell lifts it (a bowl: water_waves.h kSwellMost)
     bool icestep = false;            // Ice Mario's tiles can lie on it (§11.4)
     bool has_physics_owner = true;   // false for a visual body (Snow Cap's globe, T13)
     const DepthField* depth = nullptr;

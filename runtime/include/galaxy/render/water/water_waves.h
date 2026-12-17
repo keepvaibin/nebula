@@ -19,11 +19,30 @@ namespace galaxy::render::water {
 // ---------------------------------------------------------------------------------------------------------------
 // W0: the gameplay height functions, from the game's own constants.
 
-// OceanBowlPoint::calcHeightStatic (OceanBowlPoint.cpp): two sines, 30 high along x + z and 40 high along z, rates
-// 0.003; the bowl's phases mWaveX and mWaveZ each step by -0.04 per game step (OceanBowl.cpp). World x and z.
-[[nodiscard]] float bowl_height(float phase_x, float phase_z, float x, float z) noexcept;
+// The long swell under a bowl of sea's wind waves. The game has only OceanBowlPoint::calcHeightStatic: two sines, 30 and 40 high, that
+// both turn 0.04 a game step. It was the console's whole sea; laid under a full spectrum it stood 1.1 Marios from trough to crest (a
+// significant height of 180 units, the spectrum's 26), carried 97 % of the waves' energy and came back the same every 2.6 s. A bowl is a
+// sheltered sea: what reaches it from outside is low and long. Six waves of 10 to 33 m about one heading, each at the speed deep water
+// carries its length, no two in step: 14 units of significant height together, and no moment of them returns in a minute. The game
+// keeps its own height for Mario's slow bob (MarioSwim mSurfaceOffset); where he meets the water is the still plane, in both.
+struct SwellWave {
+    float kx = 0.0f, kz = 0.0f;   // its wave vector over the world's x and z
+    float height = 0.0f;          // units
+    float turns = 0.0f;           // in kWaveLoopSeconds, whole
+};
+inline constexpr std::array<SwellWave, 6> kSwell{{
+    {0.0014271f, 0.0012517f, 2.9f, 56.0f},
+    {0.0022678f, 0.0007515f, 2.5f, 62.0f},
+    {0.0015989f, 0.0025458f, 2.2f, 70.0f},
+    {0.0033034f, 0.0018478f, 1.7f, 79.0f},
+    {0.0016031f, 0.0045205f, 1.2f, 88.0f},
+    {0.0060340f, 0.0003020f, 0.9f, 99.0f},
+}};
+inline constexpr float kSwellMost = 11.4f;   // every wave's crest at one place
+// Its rise at the world's x and z, at the waves' clock (wave_clock), times `share`.
+[[nodiscard]] float bowl_height(float clock, float share, float x, float z) noexcept;
 // Its gradient (d/dx, d/dz), for the waterline bound of the cap (T4).
-[[nodiscard]] Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept;
+[[nodiscard]] Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept;
 // A bowl's share of its swell `off` units from its middle: whole kBowlRimFade units inside its rim, none at it
 // (OceanBowl::resetPoint, sPointWaveRateDistMax).
 inline constexpr float kBowlRimFade = 500.0f;
@@ -111,10 +130,10 @@ inline constexpr float kDetailCapDepth = 0.2f;     // x the water depth
 // the mesh's own error: ring 0's triangles (6.25 units) interpolate the curved gameplay surface within 0.01 units.
 inline constexpr float kWaterlineReserve = 0.995f;
 [[nodiscard]] Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) noexcept;
-// The bowl's slope bound for the cap: |grad h0| plus half its curvature bound (100 x 0.003^2) times the cap, so the
+// The bowl's slope bound for the cap: |grad h0| plus half its curvature bound times the cap, so the
 // waterline error stays within the cap to second order for any sideways shift up to the cap.
-inline constexpr float kBowlCurvature = 100.0f * 0.003f * 0.003f;
-[[nodiscard]] float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) noexcept;
+inline constexpr float kBowlCurvature = 1.4e-4f;   // kSwell: each height by its wave number squared, summed
+[[nodiscard]] float bowl_slope_bound(float clock, float share, float x, float z, float cap) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // O4: the ripple simulation, and its IceStep mask (T15).

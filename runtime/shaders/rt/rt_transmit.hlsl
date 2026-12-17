@@ -335,7 +335,7 @@ struct WaterMedium {
 WaterMedium water_medium() {
     const float4 a = g_pass_value[1], b = g_pass_value[2];
     const bool given = a.y > 0.0f && b.w >= 1.0f && all(isfinite(a)) && all(isfinite(b));
-    const ClearMedium c = clear_medium(a.xyz, b.xyz, rt_water_clear(), given);
+    const ClearMedium c = clear_medium(a.xyz, b.xyz, rt_water_clear(), given, rt_water_ratio(), rt_water_particle_ways());
     WaterMedium m;
     m.sigma_a = c.sigma_a;
     m.sigma_s = c.sigma_s;
@@ -369,7 +369,7 @@ float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) 
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
     const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun;
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
-                       diffuse, kWaterDeepBody, way);
+                       diffuse, rt_water_body(), way);
 }
 
 // `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
@@ -1376,7 +1376,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // a clear lens where the game shows a teal ball (RTAAA-024).
             const float3 keep_water = exp(log(clamp(colour, 1e-4f, 1.0f)) / max(thickness, 1.0f) * kGlassTint * inside);
             const float cover_water = 1.0f - dot(keep_water, float3(0.2126f, 0.7152f, 0.0722f));
-            t = seen * keep_water + cover_water * kWaterBody * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
+            t = seen * keep_water + cover_water * rt_water_body() * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
         } else {
             // Over its thickness, or its first chord where the record gives none (a crystal's shell row); a solid inside
             // a crystal through its cast at the tint keep (kGemInteriorKeep at least).

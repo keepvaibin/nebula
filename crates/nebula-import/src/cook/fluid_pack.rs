@@ -68,6 +68,19 @@ pub const WAVE_FETCH: f32 = 300_000.0;
 pub const WAVE_PEAK_ENHANCEMENT: f32 = 3.3;
 pub const WAVE_SPREAD: f32 = 8.0;
 pub const WAVE_CHOPPINESS: f32 = 0.8;
+/// A lagoon's (rt_stages.tsv water lagoon: Beach Bowl, Sea Slide, the surfing slides): a light breeze over a short reach of
+/// sheltered water, so its wind sea stands a little over a tenth of Mario from trough to crest (6 m/s over 1.5 km) where the
+/// open sea's is a sixth, and the swell a body draws (runtime water_waves.h kSwell) carries the rest of its motion.
+pub const LAGOON_WIND_SPEED: f32 = 600.0;
+pub const LAGOON_FETCH: f32 = 150_000.0;
+/// The wind and reach over a stage's water, by its kind.
+pub fn sea_state(stage: &str) -> (f32, f32) {
+    if super::rt_data::shipped_water(stage) == "lagoon" {
+        (LAGOON_WIND_SPEED, LAGOON_FETCH)
+    } else {
+        (WAVE_WIND_SPEED, WAVE_FETCH)
+    }
+}
 /// The cascades' tiles, incommensurate so no repeat lines up (water_types.h WaveSpectrum::kTiles).
 pub const WAVE_TILES: [f32; 3] = [1931.0, 397.0, 83.0];
 /// An IceStep tile's radius (IceStep.cpp: 90 x its scale, 1 for Ice Mario's steps).
@@ -354,6 +367,7 @@ pub fn from_stage(f: &StageFluids, tier: Tier) -> Result<FluidPack, PackError> {
             fall = PackFall { lip: d.lip, drop: d.drop, width: d.width, v0: d.v0, scroll: d.scroll, aeration_length: FALL_AERATION_LENGTH, down: d.down };
         }
         let share = b.waves.clamp(0.0, 1.0);
+        let (wind_speed, fetch) = sea_state(&f.stage);
         bodies.push(PackBody {
             kind: b.kind,
             class: b.class,
@@ -370,8 +384,8 @@ pub fn from_stage(f: &StageFluids, tier: Tier) -> Result<FluidPack, PackError> {
             sigma_s,
             g: b.medium.g,
             spectrum: PackWaves {
-                wind_speed: WAVE_WIND_SPEED,
-                fetch: WAVE_FETCH,
+                wind_speed,
+                fetch,
                 direction: 0.0,
                 peak_enhancement: WAVE_PEAK_ENHANCEMENT,
                 spread: WAVE_SPREAD,

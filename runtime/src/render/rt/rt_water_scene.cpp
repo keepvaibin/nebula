@@ -316,7 +316,7 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     state.anchors = {view.focus};
     state.bodies.assign(bodies_.size(), WaterBodyState{});
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        state.bodies[i] = rt_water_body_state(bodies_[i].compute.desc.kind, view.waves);
+        state.bodies[i] = rt_water_body_state(bodies_[i].compute.desc.kind, view.waves, state.time);
     }
     // The ripples lie on the plane of the body nearest Mario, and what moves through its surface since the last step stirs them.
     state.ripple_body = rt_ripple_body(descs_, view.focus);
@@ -328,7 +328,7 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
             const Vec3 d = p - body_surface(on);
             const Vec2 at{dot(d, on.side), dot(d, on.front)};
             const float h0 = on.kind == FluidBodyKind::Bowl
-                                 ? bowl_rate(length(at), on.size.x) * bowl_height(waves.bowl_phase_x, waves.bowl_phase_z, p.x, p.z)
+                                 ? bowl_rate(length(at), on.size.x) * bowl_height(waves.bowl_clock, waves.bowl_share, p.x, p.z)
                                  : 0.0f;
             return Vec3{at.x, dot(d, on.up) - h0, at.y};
         };
@@ -433,11 +433,6 @@ bool rt_take_sea_waves(FluidBodyKind kind, const float (*rows)[4], std::uint32_t
     if (rows == nullptr) {
         return false;
     }
-    if (kind == FluidBodyKind::Bowl && count > kRtBowlWavesRow && finite(rows[kRtBowlWavesRow], 2u)) {
-        waves.bowl_known = true;
-        waves.bowl_phase = {rows[kRtBowlWavesRow][0], rows[kRtBowlWavesRow][1]};
-        return true;
-    }
     if (kind == FluidBodyKind::Ring && count > kRtRingWavesRow && finite(rows[kRtRingWavesRow], 4u)) {
         waves.ring_known = true;
         waves.ring_wave = {rows[kRtRingWavesRow][0], rows[kRtRingWavesRow][1], rows[kRtRingWavesRow][2], rows[kRtRingWavesRow][3]};
@@ -446,11 +441,11 @@ bool rt_take_sea_waves(FluidBodyKind kind, const float (*rows)[4], std::uint32_t
     return false;
 }
 
-WaterBodyState rt_water_body_state(FluidBodyKind kind, const RtSeaWaves& waves) noexcept {
+WaterBodyState rt_water_body_state(FluidBodyKind kind, const RtSeaWaves& waves, float clock) noexcept {
     WaterBodyState s;
-    if (kind == FluidBodyKind::Bowl && waves.bowl_known) {
-        s.bowl_phase_x = waves.bowl_phase[0];
-        s.bowl_phase_z = waves.bowl_phase[1];
+    if (kind == FluidBodyKind::Bowl) {
+        s.bowl_clock = clock;
+        s.bowl_share = 1.0f;
     } else if (kind == FluidBodyKind::Ring && waves.ring_known) {
         s.ring_wave = waves.ring_wave;
         // The ring's whole rate: OceanRing fades its waves in and out over its rail's first and last segments only,

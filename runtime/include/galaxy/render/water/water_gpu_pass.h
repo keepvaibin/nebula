@@ -220,8 +220,8 @@ struct DisplaceConstantsC {
     float quad = 0.0f;
     std::uint32_t vertex_count = 0u;
     float eye[2]{};
-    float bowl_phase_x = 0.0f;
-    float bowl_phase_z = 0.0f;
+    float bowl_clock = 0.0f;
+    float bowl_share = 0.0f;
     float ring_wave[4]{};
     float ring_rate = 0.0f;
     std::uint32_t anchors = 0u;
@@ -254,7 +254,7 @@ struct SeaBodyC {
     float rippled = 0.0f;
     float front[3]{};
     float rate = 0.0f;
-    float swell[4]{};            // a bowl's phases, or a ring's thetas and heights
+    float swell[4]{};            // a bowl's clock and share, or a ring's thetas and heights
     float bed_origin[2]{};
     float bed_texel = 0.0f;
     std::uint32_t bed_size = 0u;
@@ -425,8 +425,8 @@ inline constexpr std::uint32_t kEnhancedCaustics = 1u << 2;
 // ---- What the game and the camera give each frame.
 
 struct WaterBodyState {
-    float bowl_phase_x = 0.0f;       // OceanBowl's phases (the game's own)
-    float bowl_phase_z = 0.0f;
+    float bowl_clock = 0.0f;         // a bowl's swell: its clock (the waves' own) and its share (0: a still sea)
+    float bowl_share = 0.0f;
     std::array<float, 4> ring_wave{};  // OceanRing: theta1, theta2, height1, height2
     float ring_rate = 0.0f;
 };

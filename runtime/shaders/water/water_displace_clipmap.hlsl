@@ -35,8 +35,8 @@ struct DisplaceConstants {
     float quad;           // the ring's quad, or a surface's mean edge: units
     uint vertex_count;
     float2 eye;           // the eye in the frame plane
-    float bowl_phase_x;   // OceanBowl's phases (the game's own, read each step)
-    float bowl_phase_z;
+    float bowl_clock;     // the swell's clock (the waves' own) and its share (0: a still sea)
+    float bowl_share;
     float4 ring_wave;     // OceanRing: theta1, theta2, height1, height2 (WaterPoint)
     float ring_rate;      // OceanRing: the point's mHeight
     uint anchors;         // Mario and the floaters, in g_anchor
@@ -152,7 +152,7 @@ void displace_clipmap(uint3 id : SV_DispatchThreadID) {
     const float3 plane = g_displace.origin + g_displace.side * p.x + g_displace.front * p.y;
     const float depth = depth_at(g_depth, g_displace.depth, p);
 
-    // W0: the gameplay surface. Beach Bowl's grid point moves along world Y by the game's function of world x and z.
+    // W0: the surface the waves lie on. A bowl's rises along world Y by its long swell (water_common.hlsli kSwell).
     float h0 = 0.0f;
     float2 h0_gradient = float2(0.0f, 0.0f);
     float low = 1.0f;                       // the share of the waves that is left so near the rim
@@ -161,9 +161,9 @@ void displace_clipmap(uint3 id : SV_DispatchThreadID) {
         float2 rate_rise;
         const float rate = bowl_rate(p, g_displace.bowl_radius, kBowlRimFade, rate_rise);
         low = bowl_rate(p, g_displace.bowl_radius, kWavesRimFade, low_rise);
-        const float swell = bowl_height(g_displace.bowl_phase_x, g_displace.bowl_phase_z, plane.x, plane.z);
+        const float swell = bowl_height(g_displace.bowl_clock, g_displace.bowl_share, plane.x, plane.z);
         h0 = rate * swell;
-        h0_gradient = rate * bowl_gradient(g_displace.bowl_phase_x, g_displace.bowl_phase_z, plane.x, plane.z) + swell * rate_rise;
+        h0_gradient = rate * bowl_gradient(g_displace.bowl_clock, g_displace.bowl_share, plane.x, plane.z) + swell * rate_rise;
     }
     const float3 surface = plane + float3(0.0f, h0, 0.0f);
 
@@ -172,7 +172,7 @@ void displace_clipmap(uint3 id : SV_DispatchThreadID) {
     const float4 ripple = ripples_at(surface);
     const float cap = detail_cap(anchor_distance(surface), depth, g_displace.open_cap);
     const float slope_bound = g_displace.kind == kKindBowl
-                                  ? bowl_slope_bound(g_displace.bowl_phase_x, g_displace.bowl_phase_z, plane.x, plane.z, cap)
+                                  ? bowl_slope_bound(g_displace.bowl_clock, g_displace.bowl_share, plane.x, plane.z, cap)
                                   : 0.0f;
     float3 d = capped_detail(detail.displacement, ripple.w, cap, slope_bound);
     float scale = abs(detail.displacement.y + ripple.w) > 1e-6f ? d.y / (detail.displacement.y + ripple.w) : 1.0f;

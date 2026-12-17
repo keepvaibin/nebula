@@ -544,6 +544,8 @@ struct RtFrameConstants {
     std::uint32_t sharc[4];
     float water[4];
     float lens[4][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none), the nearest first
+    float water_absorb[4];  // g_water_absorb: the stage's water kind's absorption to green's, the share of its colour kept
+    float water_body[4];    // g_water_body: what it sends back where deep, its particles' way
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -559,7 +561,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 34u * 16u);
+static_assert(sizeof(RtFrameConstants) == 36u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -881,7 +883,8 @@ struct RtFrameInput {
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
-    float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water.y)
+    float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water_absorb.w)
+    water::WaterKind water_kind = water::WaterKind::Sea;  // the stage's water (its row; g_water_absorb, g_water_body)
     // The stage's water medium from its fluid pak (water_pak.h rt_water_medium: sigma_a and g, sigma_s and the index,
     // per unit), the clear layer's passes' g_pass_value[1] and [2] (rt_transmit.hlsl water_medium; zero: the calibrated
     // water).

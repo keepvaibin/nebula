@@ -2067,14 +2067,21 @@ void test_shader_guard() {
               same1(shader_constant(optics, "kPanesHigh"), static_cast<float>(kPanesHigh)),
           "shader guard: the panes equal");
     check(same3(shader_constant(optics, "kClearAbsorbRatio"), kClearAbsorbRatio) &&
-              same3(shader_constant(common, "kWaterAbsorb"), kClearAbsorbRatio),
-          "shader guard: the calibrated absorption equal in water_optics, rt_common and the twin");
-    check(same1(shader_constant(optics, "kClearParticleWays"), kClearParticleWays) &&
-              same1(shader_constant(common, "kWaterScatterWay"), kClearParticleWays),
-          "shader guard: the calibrated particles' way equal");
-    check(same3(shader_constant(optics, "kWaterDeepBody"), kWaterDeepBody) &&
-              same3(shader_constant(common, "kWaterBody"), kWaterDeepBody),
-          "shader guard: the calibrated deep water equal");
+              same1(shader_constant(optics, "kClearParticleWays"), kClearParticleWays) &&
+              same3(shader_constant(optics, "kWaterDeepBody"), kWaterDeepBody),
+          "shader guard: the raster's water is the sea's (water_plan.h kWaterOptics)");
+    // The tracer's water is its stage's kind's, from its frame; with none sent, the sea's own numbers.
+    const std::string ratio = squash(function_body(common, "float3 rt_water_ratio("));
+    const std::string body = squash(function_body(common, "float3 rt_water_body("));
+    const std::string ways = squash(function_body(common, "float rt_water_particle_ways("));
+    check(ratio.find("g_water_absorb.xyz:float3(0.340f,0.0565f,0.038f)/0.0565f") != std::string::npos &&
+              body.find("g_water_body.rgb:float3(0.0300f,0.2960f,0.3560f)") != std::string::npos &&
+              ways.find("g_water_body.w:8.0f") != std::string::npos && kWaterOptics[0].absorb.x == 0.340f / 0.0565f &&
+              kWaterOptics[0].deep.y == 0.2960f && kWaterOptics[0].particle_ways == 8.0f,
+          "shader guard: the tracer's water is its frame's kind, the sea's where none is sent");
+    for (const char* stale : {"kWaterAbsorb", "kWaterBody", "kWaterScatterWay"}) {
+        check(common.find(stale) == std::string::npos, "shader guard: no fixed water colour is left in rt_common");
+    }
     check(same1(shader_constant(water_common, "kWaterIor"), kWaterIor), "shader guard: water's index equal");
     std::printf("shader guard: %zu files, %zu forbidden names, water/fall branches %zu/%zu/%zu chars\n", sources.size(),
                 std::size(forbidden), water_branch.size(), foam_branch.size(), clear_fall.size());
@@ -2083,6 +2090,39 @@ void test_shader_guard() {
 // ---------------------------------------------------------------------------------------------------------------
 // The optics' twins: total internal reflection, R1's never-zero fallback over the panes, the clear water's medium
 // (clearer, never bluer), the falls' two-phase flow and aeration, the view bent by the flow.
+
+// The owner's water by its place (12-17): a lagoon's clear shallows with a cyan-blue that grows with the way, a fresh
+// stream's clear with no sea colour; each from one table, named by rt_stages.tsv's word.
+void test_water_kinds() {
+    WaterKind kind = WaterKind::Sea;
+    check(water_kind_named("LAGOON", kind) && kind == WaterKind::Lagoon && water_kind_named("fresh", kind) && kind == WaterKind::Fresh &&
+              !water_kind_named("ocean", kind) && kind == WaterKind::Fresh && !water_kind_named("", kind),
+          "water kinds: named in any case, an unknown word refused");
+    const float clear_way = 1770.0f;
+    const auto through = [&](WaterKind k, float way) {
+        const ClearMedium m = clear_medium({}, {}, clear_way, false, water_optics(k));
+        return Vec3{std::exp(-(m.sigma_a.x + m.sigma_s.x) * way), std::exp(-(m.sigma_a.y + m.sigma_s.y) * way),
+                    std::exp(-(m.sigma_a.z + m.sigma_s.z) * way)};
+    };
+    const auto blue_over_green = [](Vec3 c) { return c.z / std::max(c.y, 1e-6f); };
+    // Knee-deep (40 units down and back): every kind nearly colourless. Three metres: a lagoon's blue over its green.
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Lagoon, WaterKind::Fresh}) {
+        const Vec3 shallow = through(k, 80.0f);
+        check(shallow.x > 0.70f && shallow.y > 0.94f && shallow.z > 0.94f, "water kinds: shallows stay clear");
+    }
+    const Vec3 lagoon = through(WaterKind::Lagoon, 600.0f), sea = through(WaterKind::Sea, 600.0f), fresh = through(WaterKind::Fresh, 600.0f);
+    std::printf("water kinds: 3 m down and back: lagoon %.3f %.3f %.3f, sea %.3f %.3f %.3f, fresh %.3f %.3f %.3f\n", lagoon.x, lagoon.y,
+                lagoon.z, sea.x, sea.y, sea.z, fresh.x, fresh.y, fresh.z);
+    check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(lagoon) > 1.0f && blue_over_green(fresh) < 1.0f,
+          "water kinds: a lagoon's blue grows with the way, a fresh stream's never passes its green");
+    const Vec3 lagoon_deep = water_optics(WaterKind::Lagoon).deep, fresh_deep = water_optics(WaterKind::Fresh).deep;
+    check(lagoon_deep.z > lagoon_deep.y && lagoon_deep.y > 4.0f * lagoon_deep.x &&
+              std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}) &&
+              fresh_deep.y < 0.25f * lagoon_deep.y,
+          "water kinds: a lagoon's deep water turquoise-blue, a fresh stream's dark and near grey");
+    check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
+          "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
+}
 
 void test_optics_twins() {
     // Snell's window and total internal reflection.
@@ -3557,6 +3597,57 @@ void test_bowl_rim() {
     check(worst < 9.0f, "bowl: at the curtain's head the sea stands within 9 units of it, not 70");
 }
 
+// The owner's calm lagoon (12-17): the swell against Mario, and no moment of it twice. Planted: the game's two sines, which fail both.
+void test_calm_swell() {
+    constexpr float kMario = 160.0f;
+    const auto measure = [](auto&& height, float& across, float& again) {
+        constexpr int kSteps = 60 * 30;
+        across = 0.0f, again = -1.0f;
+        for (const Vec2 p : {Vec2{0.0f, 0.0f}, Vec2{1800.0f, -900.0f}, Vec2{-2500.0f, 3100.0f}}) {
+            std::vector<double> h(kSteps);
+            for (int i = 0; i < kSteps; ++i) {
+                h[i] = height(static_cast<float>(i) / 30.0f, p);
+            }
+            const auto [low, high] = std::minmax_element(h.begin(), h.end());
+            across = std::max(across, static_cast<float>(*high - *low));
+            // How alike the next 20 seconds are to these, at their likest shift.
+            for (int lag = 45; lag < kSteps - 600; ++lag) {
+                double both = 0.0, one = 0.0, two = 0.0;
+                for (int i = 0; i < 600; ++i) {
+                    both += h[i] * h[i + lag], one += h[i] * h[i], two += h[i + lag] * h[i + lag];
+                }
+                again = std::max(again, static_cast<float>(both / std::sqrt(one * two)));
+            }
+        }
+    };
+    float across = 0.0f, again = 0.0f;
+    measure([](float t, Vec2 p) { return bowl_height(t, 1.0f, p.x, p.y); }, across, again);
+    std::printf("water: the bowl's swell %.1f units from trough to crest (%.2f Mario), likest itself %.2f within a minute\n", across, across / kMario, again);
+    check(across > 0.04f * kMario && across < 0.15f * kMario, "swell: low beside Mario, and not a still pond");
+    check(again < 0.95f, "swell: no 20 seconds of it come again within a minute");
+    measure([](float t, Vec2 p) {
+        const float turned = -2.4f * t;
+        return 30.0f * std::sin(turned + 0.003f * (p.x + p.y)) + 40.0f * std::sin(turned + 0.003f * p.y);
+    }, across, again);
+    check(across > 0.6f * kMario && again > 0.99f, "swell: the console's two sines are tall and come back (the planted fault)");
+    // The loop's end is its start, and the slope is the height's own.
+    float seam = 0.0f, off = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        const float x = 37.0f * static_cast<float>(i) - 3700.0f, z = 2100.0f - 29.0f * static_cast<float>(i), t = 1.27f * static_cast<float>(i);
+        seam = std::max(seam, std::fabs(bowl_height(0.0f, 1.0f, x, z) - bowl_height(static_cast<float>(kWaveLoopSeconds), 1.0f, x, z)));
+        const Vec2 g = bowl_gradient(t, 1.0f, x, z);
+        off = std::max(off, std::fabs(g.x - (bowl_height(t, 1.0f, x + 4.0f, z) - bowl_height(t, 1.0f, x - 4.0f, z)) / 8.0f));
+        off = std::max(off, std::fabs(g.y - (bowl_height(t, 1.0f, x, z + 4.0f) - bowl_height(t, 1.0f, x, z - 4.0f)) / 8.0f));
+    }
+    check(seam < 1e-3f && off < 1e-4f, "swell: the loop closes and its slope is its height's");
+    float crest = 0.0f, bend = 0.0f;
+    for (const SwellWave& w : kSwell) {
+        crest += w.height, bend += w.height * (w.kx * w.kx + w.kz * w.kz);
+        check(w.turns == wave_turns(std::sqrt(w.kx * w.kx + w.kz * w.kz)), "swell: each wave runs at deep water's speed for its length");
+    }
+    check(std::fabs(crest - kSwellMost) < 1e-4f && bend < kBowlCurvature, "swell: its most and its bend are within their bounds");
+}
+
 // A stage's first water frame makes resources, never waves, and a device that will not make them is asked once (RB-09).
 void test_water_start() {
     namespace rt = galaxy::render::rt;
@@ -3610,37 +3701,32 @@ void test_water_owner() {
 }
 
 // The game's own waves for the bodies it moves itself (rt_water_scene.h rt_take_sea_waves, rt_water_body_state; W4b):
-// OceanBowl's phases and OceanRing's phases and heights from their draws' `waves` rows reach the body's state, unwrapped,
-// a ring at its whole rate; a draw without the row, another kind or a row that is not finite leave the still state.
+// OceanRing's phases and heights from its draw's `waves` row reach the body's state, unwrapped, at their whole rate; a draw
+// without the row, another kind or a row that is not finite leave the still state. A bowl's swell runs by the waves' clock.
 void test_sea_waves() {
     namespace rt = galaxy::render::rt;
-    float bowl_rows[9][4]{};
-    bowl_rows[rt::kRtBowlWavesRow][0] = 1234.5f;  // past 2 pi many times: the game's running phase
-    bowl_rows[rt::kRtBowlWavesRow][1] = -77.25f;
     float ring_rows[16][4]{};
     ring_rows[rt::kRtRingWavesRow][0] = 31.0f;
     ring_rows[rt::kRtRingWavesRow][1] = 47.5f;
     ring_rows[rt::kRtRingWavesRow][2] = 80.0f;
     ring_rows[rt::kRtRingWavesRow][3] = 100.0f;
     rt::RtSeaWaves w;
-    check(rt::rt_take_sea_waves(FluidBodyKind::Bowl, bowl_rows, 9u, w) && w.bowl_known && w.bowl_phase[0] == 1234.5f && w.bowl_phase[1] == -77.25f,
-          "sea waves: the bowl's phases from its draw, unwrapped");
     check(rt::rt_take_sea_waves(FluidBodyKind::Ring, ring_rows, 16u, w) && w.ring_known && w.ring_wave[0] == 31.0f && w.ring_wave[3] == 100.0f,
           "sea waves: the ring's phases and heights from its draw");
-    const WaterBodyState bowl = rt::rt_water_body_state(FluidBodyKind::Bowl, w);
-    const WaterBodyState ring = rt::rt_water_body_state(FluidBodyKind::Ring, w);
-    const WaterBodyState sphere = rt::rt_water_body_state(FluidBodyKind::Sphere, w);
-    check(bowl.bowl_phase_x == 1234.5f && bowl.bowl_phase_z == -77.25f && bowl.ring_rate == 0.0f, "sea waves: a bowl's state holds its phases");
-    check(ring.ring_wave[1] == 47.5f && ring.ring_wave[2] == 80.0f && ring.ring_rate == 1.0f && ring.bowl_phase_x == 0.0f,
+    const WaterBodyState bowl = rt::rt_water_body_state(FluidBodyKind::Bowl, w, 12.5f);
+    const WaterBodyState ring = rt::rt_water_body_state(FluidBodyKind::Ring, w, 12.5f);
+    const WaterBodyState sphere = rt::rt_water_body_state(FluidBodyKind::Sphere, w, 12.5f);
+    check(bowl.bowl_clock == 12.5f && bowl.bowl_share == 1.0f && bowl.ring_rate == 0.0f, "sea waves: a bowl's swell runs by the waves' clock");
+    check(ring.ring_wave[1] == 47.5f && ring.ring_wave[2] == 80.0f && ring.ring_rate == 1.0f && ring.bowl_share == 0.0f,
           "sea waves: a ring's state holds its wave at its whole rate");
-    check(sphere.bowl_phase_x == 0.0f && sphere.ring_rate == 0.0f, "sea waves: another kind keeps the still state");
+    check(sphere.bowl_share == 0.0f && sphere.ring_rate == 0.0f, "sea waves: another kind keeps the still state");
     rt::RtSeaWaves none;
-    float short_rows[8][4]{};
-    float bad_rows[9][4]{};
-    bad_rows[rt::kRtBowlWavesRow][0] = std::numeric_limits<float>::quiet_NaN();
-    check(!rt::rt_take_sea_waves(FluidBodyKind::Bowl, short_rows, 8u, none) && !rt::rt_take_sea_waves(FluidBodyKind::Bowl, bad_rows, 9u, none) &&
-              !rt::rt_take_sea_waves(FluidBodyKind::Road, bowl_rows, 9u, none) && !none.bowl_known &&
-              rt::rt_water_body_state(FluidBodyKind::Bowl, none).bowl_phase_x == 0.0f,
+    float short_rows[15][4]{};
+    float bad_rows[16][4]{};
+    bad_rows[rt::kRtRingWavesRow][0] = std::numeric_limits<float>::quiet_NaN();
+    check(!rt::rt_take_sea_waves(FluidBodyKind::Ring, short_rows, 15u, none) && !rt::rt_take_sea_waves(FluidBodyKind::Ring, bad_rows, 16u, none) &&
+              !rt::rt_take_sea_waves(FluidBodyKind::Bowl, ring_rows, 16u, none) && !none.ring_known &&
+              rt::rt_water_body_state(FluidBodyKind::Ring, none, 12.5f).ring_rate == 0.0f,
           "sea waves: no row, a row that is not finite or another kind: the still state");
     // The scene hands them to the pass: the bowl's displacement constants carry the phases it was given.
     rt::fake::ScopedRtOn on;
@@ -3701,8 +3787,8 @@ void test_sea_waves() {
     (void)scene.record(dev, view);
     dev.end_frame();
     backend.end();
-    const bool carried = found(1234.5f, -77.25f);
-    check(carried, "sea waves: the bowl's displacement constants carry the game's phases");
+    const bool carried = found(wave_clock(2.0), 1.0f);
+    check(carried, "sea waves: the bowl's displacement constants carry its swell's clock");
     std::printf("sea waves: the bowl's phases %s the pass's constants (%zu bytes uploaded)\n", carried ? "reach" : "do not reach", used);
     scene.clear(dev);
 }
@@ -3832,6 +3918,7 @@ int main() {
     test_ring_blas_slots();
     test_shader_guard();
     test_optics_twins();
+    test_water_kinds();
     test_census_paks();
     test_gpu_stage();
     test_falls_slot();
@@ -3845,6 +3932,7 @@ int main() {
     test_water_owner();
     test_water_start();
     test_bowl_rim();
+    test_calm_swell();
 #endif
     if (failures != 0) {
         std::printf("%d failed\n", failures);

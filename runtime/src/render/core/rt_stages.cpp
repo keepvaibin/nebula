@@ -182,6 +182,10 @@ std::size_t RtStageTable::read(std::string_view text) {
         }
         if (number(cell("water clear"), v)) stage.water_clear = std::clamp(v, 1.0f, 100000.0f);
         if (number(cell("wave scale"), v)) stage.wave_scale = std::clamp(v, 0.01f, 1.0f);
+        if (!water::water_kind_named(cell("water"), stage.water_kind)) {
+            stage.water_kind = water::WaterKind::Sea;
+        }
+        stage.water_hue = water::water_optics(stage.water_kind).hue;
         if (number(cell("water hue"), v)) stage.water_hue = std::clamp(v, 0.0f, 1.0f);
         if (number(cell("sky hue"), v)) stage.sky_hue = std::clamp(v, 0.0f, 1.0f);
         stage.shadow_sets_kept = cell("shadow sets") == "keep";

@@ -30,7 +30,7 @@ struct SeaBody {
     float rippled;        // 1: the ripples lie on this body
     float3 front;
     float rate;           // a ring of water: its points' share of its swell
-    float4 swell;         // a bowl: its phases (xy); a ring: theta1, theta2, height1, height2
+    float4 swell;         // a bowl: its swell's clock and share (xy); a ring: theta1, theta2, height1, height2
     float2 bed_origin;    // frame plane: its bed's first texel's corner
     float bed_texel;
     uint bed_size;        // width | height << 16; 0: no bed
@@ -130,7 +130,7 @@ float sea_held(SeaField f, float3 up, float3 at, float4 shift, float ripple, flo
     return abs(whole) > 1e-6f ? capped_detail(shift.xyz, ripple, cap, slope_bound).y / whole : 1.0f;
 }
 
-// The swell the game itself moves the body by, as a rise along the world's axes at `at` (`n` the still surface's normal).
+// The swell under a body's waves (a bowl's own, kSwell; a ring's the game's), as a rise along the world's axes at `at` (`n` the still surface's normal).
 // A ring's runs by the place along its rail, which the rails' rows carry.
 float3 sea_swell(SeaWater w, uint triangle_, float3 at) {
     if (w.body == 0u) {

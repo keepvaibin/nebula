@@ -12,6 +12,7 @@
 // layout), so viewing the blob's bytes as them is defined (C++20 implicit object creation, P0593R6).
 
 #include "galaxy/render/water/water_types.h"
+#include "galaxy/render/water/water_waves.h"
 
 #include <array>
 #include <bit>
@@ -41,8 +42,8 @@ inline constexpr std::uint32_t kNfldBodyFall = 1u << 2;
 inline constexpr std::uint32_t kNfldBodyRail = 1u << 3;
 inline constexpr std::uint32_t kNfldBodyRailClosed = 1u << 4;
 
-// The gameplay height function's largest amplitude of a code-drawn bowl (OceanBowl: 30 + 40 units).
-inline constexpr float kBowlBaseAmplitude = 70.0f;
+// The most the swell lifts a code-drawn bowl.
+inline constexpr float kBowlBaseAmplitude = kSwellMost;
 
 struct NfldHeader {
     char magic[4];

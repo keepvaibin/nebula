@@ -301,26 +301,27 @@ Vec3 fall_refract(Vec3 look, Vec3 n, Vec3 sheet, float ior) noexcept {
     return normalize(out);
 }
 
-ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given) noexcept {
+ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given, const WaterOptics& optics) noexcept {
     ClearMedium m;
     const float clear = std::max(clear_way, 1e-3f);
-    const float green_t = 1.0f + 1.0f / kClearParticleWays;
+    const float ways = std::max(optics.particle_ways, 1e-3f);
+    const float green_t = 1.0f + 1.0f / ways;
     const bool usable = given && pak_a.y > 0.0f && pak_a.x >= 0.0f && pak_a.z >= 0.0f && pak_s.x >= 0.0f &&
                         pak_s.y >= 0.0f && pak_s.z >= 0.0f;
     if (usable) {
         const float scale = green_t / (1.0f + pak_s.y / pak_a.y);
         Vec3 a = pak_a * (scale / pak_a.y);
         Vec3 s = pak_s * (scale / pak_a.y);
-        const float red_most = kClearAbsorbRatio.x + 1.0f / kClearParticleWays;
-        const float blue_least = kClearAbsorbRatio.z + 1.0f / kClearParticleWays;
+        const float red_most = optics.absorb.x + 1.0f / ways;
+        const float blue_least = optics.absorb.z + 1.0f / ways;
         s.x = std::min(s.x, red_most);
         a.x = std::min(a.x, red_most - s.x);
         a.z = std::max(a.z, blue_least - s.z);
         m.sigma_a = a * (1.0f / clear);
         m.sigma_s = s * (1.0f / clear);
     } else {
-        m.sigma_a = kClearAbsorbRatio * (1.0f / clear);
-        const float s = 1.0f / kClearParticleWays / clear;
+        m.sigma_a = optics.absorb * (1.0f / clear);
+        const float s = 1.0f / ways / clear;
         m.sigma_s = {s, s, s};
     }
     return m;

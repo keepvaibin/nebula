@@ -38,7 +38,7 @@ static const float kPlayerZoneFade = 600.0f;
 static const float kDetailCapMax = 12.0f;
 static const float kDetailCapDepth = 0.2f;
 static const float kWaterlineReserve = 0.995f;
-static const float kBowlCurvature = 100.0f * 0.003f * 0.003f;
+static const float kBowlCurvature = 1.4e-4f;      // water_waves.h: the swell's own, all its waves at once
 static const float kNoBedDepth = 1.0e6f;
 static const float kDeepDepth = 4000.0f;             // the cook's 0xFFFF: no bed within reach
 static const uint kDepthDeep = 0xFFFFu;
@@ -61,14 +61,34 @@ float2 cis(float a) {
 
 // OceanBowlPoint::calcHeightStatic: sin((phaseX + 0.003 x) + 0.003 z) * 30 + sin(phaseZ + 0.003 z) * 40 (world x, z;
 // the game moves the bowl's grid point along world Y by it).
-float bowl_height(float phase_x, float phase_z, float x, float z) {
-    return sin((phase_x + 0.003f * x) + 0.003f * z) * 30.0f + sin(phase_z + 0.003f * z) * 40.0f;
+// The long swell that runs through a bowl of sea under its wind waves (water_waves.h kSwell, which says why it is not the game's two
+// sines): a wave a row, its wave vector over the world's x and z, its height, its turns in kWaveLoopSeconds. `clock` the waves' own.
+static const uint kSwellWaves = 6u;
+static const float4 kSwell[kSwellWaves] = {
+    float4(0.0014271f, 0.0012517f, 2.9f, 56.0f),
+    float4(0.0022678f, 0.0007515f, 2.5f, 62.0f),
+    float4(0.0015989f, 0.0025458f, 2.2f, 70.0f),
+    float4(0.0033034f, 0.0018478f, 1.7f, 79.0f),
+    float4(0.0016031f, 0.0045205f, 1.2f, 88.0f),
+    float4(0.0060340f, 0.0003020f, 0.9f, 99.0f),
+};
+float swell_phase(float4 wave, float clock, float x, float z) {
+    return wave.x * x + wave.y * z - 2.0f * kWaterPi * frac(wave.w * (clock / kWaveLoopSeconds));
+}
+float bowl_height(float clock, float share, float x, float z) {
+    float h = 0.0f;
+    [unroll] for (uint i = 0u; i < kSwellWaves; ++i) {
+        h += kSwell[i].z * sin(swell_phase(kSwell[i], clock, x, z));
+    }
+    return share * h;
 }
 
-float2 bowl_gradient(float phase_x, float phase_z, float x, float z) {
-    const float a = cos((phase_x + 0.003f * x) + 0.003f * z) * 30.0f * 0.003f;
-    const float b = cos(phase_z + 0.003f * z) * 40.0f * 0.003f;
-    return float2(a, a + b);
+float2 bowl_gradient(float clock, float share, float x, float z) {
+    float2 g = float2(0.0f, 0.0f);
+    [unroll] for (uint i = 0u; i < kSwellWaves; ++i) {
+        g += kSwell[i].xy * (kSwell[i].z * cos(swell_phase(kSwell[i], clock, x, z)));
+    }
+    return share * g;
 }
 
 // OceanBowl::resetPoint: a grid point's share of the swell, whole sPointWaveRateDistMax units inside the bowl's rim and none at it
@@ -82,8 +102,8 @@ float bowl_rate(float2 p, float radius, float fade, out float2 rise) {
     return rate;
 }
 
-float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) {
-    return length(bowl_gradient(phase_x, phase_z, x, z)) + 0.5f * kBowlCurvature * max(cap, 0.0f);
+float bowl_slope_bound(float clock, float share, float x, float z, float cap) {
+    return length(bowl_gradient(clock, share, x, z)) + 0.5f * kBowlCurvature * max(cap, 0.0f);
 }
 
 // WaterPoint::calcHeight: rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).

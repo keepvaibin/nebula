@@ -2646,12 +2646,13 @@ bool the_stage_rows_are_read() {
     bool ok = true;
     RtStageTable table;
     const std::size_t rows = table.read(
-        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\r\n"
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\twater\r\n"
         "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
-        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\tLagoon\r\n"
         "TestB\tkey\r\n"
+        "TestC\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tstill\r\n"
         "\tobject\r\n");
-    ok &= expect(rows == 3u && table.size() == 3u, "three named rows are read (a row without a name is not)");
+    ok &= expect(rows == 4u && table.size() == 4u, "three named rows are read (a row without a name is not)");
     const RtStage* library = table.find(rt_stage_hash("libraryroom"));
     ok &= expect(library != nullptr && library->sun == RtStage::Sun::None && library->sun_gain == 1.0f &&
                      library->water_clear == kRtStageDefaults.water_clear,
@@ -2662,13 +2663,16 @@ bool the_stage_rows_are_read() {
     ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
                      a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
                      a->wave_scale == 1.0f && a->air_colour[0] == 1.0f && a->air_colour[1] == 0.8f && a->air_colour[2] == 0.0f &&
-                     a->water_hue == 0.0f && a->sky_hue == 0.25f,
+                     a->water_hue == 0.0f && a->sky_hue == 0.25f && a->water_kind == water::WaterKind::Lagoon,
                  "a cell out of range is held to it; exposure high is never under low; every column is read");
     const RtStage* b = table.find(rt_stage_hash("TestB"));
-    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f &&
+    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f && b->water_kind == water::WaterKind::Sea &&
                      b->air_colour[0] == 1.0f &&
                      b->air_colour[1] == 1.0f && b->air_colour[2] == 1.0f,
                  "a short row keeps its cells' defaults");
+    const RtStage* still = table.find(rt_stage_hash("TestC"));
+    ok &= expect(still != nullptr && still->water_kind == water::WaterKind::Still && still->water_hue == 0.0f,
+                 "a ball of still water takes its kind's grey loss without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");

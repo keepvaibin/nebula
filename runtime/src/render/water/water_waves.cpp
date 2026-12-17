@@ -50,15 +50,29 @@ float wave_number(std::uint32_t index, float tile) {
 // ---------------------------------------------------------------------------------------------------------------
 // W0.
 
-float bowl_height(float phase_x, float phase_z, float x, float z) noexcept {
-    // OceanBowlPoint::calcHeightStatic: sin((phaseX + 0.003 x) + 0.003 z) * 30 + sin(phaseZ + 0.003 z) * 40.
-    return std::sin((phase_x + 0.003f * x) + 0.003f * z) * 30.0f + std::sin(phase_z + 0.003f * z) * 40.0f;
+namespace {
+float swell_phase(const SwellWave& w, float clock, float x, float z) noexcept {
+    const float turned = w.turns * (clock / static_cast<float>(kWaveLoopSeconds));
+    return w.kx * x + w.kz * z - 2.0f * kPi * (turned - std::floor(turned));
+}
+}  // namespace
+
+float bowl_height(float clock, float share, float x, float z) noexcept {
+    float h = 0.0f;
+    for (const SwellWave& w : kSwell) {
+        h += w.height * std::sin(swell_phase(w, clock, x, z));
+    }
+    return share * h;
 }
 
-Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept {
-    const float a = std::cos((phase_x + 0.003f * x) + 0.003f * z) * 30.0f * 0.003f;
-    const float b = std::cos(phase_z + 0.003f * z) * 40.0f * 0.003f;
-    return {a, a + b};
+Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept {
+    Vec2 g{};
+    for (const SwellWave& w : kSwell) {
+        const float rise = w.height * std::cos(swell_phase(w, clock, x, z));
+        g.x += w.kx * rise;
+        g.y += w.kz * rise;
+    }
+    return {share * g.x, share * g.y};
 }
 
 float bowl_rate(float off, float radius) noexcept { return std::clamp((radius - off) / kBowlRimFade, 0.0f, 1.0f); }
@@ -348,8 +362,8 @@ Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) n
     return d * scale;
 }
 
-float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) noexcept {
-    return length(bowl_gradient(phase_x, phase_z, x, z)) + 0.5f * kBowlCurvature * std::max(cap, 0.0f);
+float bowl_slope_bound(float clock, float share, float x, float z, float cap) noexcept {
+    return length(bowl_gradient(clock, share, x, z)) + 0.5f * kBowlCurvature * std::max(cap, 0.0f);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

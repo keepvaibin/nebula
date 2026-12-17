@@ -15,11 +15,14 @@
 //   air            the extinction of the air that scatters light toward the eye, per unit (0 to 0.01; none: space)
 //   air colour     three numbers 0 to 1: the share of red, green and blue its particles scatter, the rest they take
 //                  in (a desert's dust takes blue: its haze golden); empty white, 1 1 1
+//   water          the kind of water the stage has (water_plan.h WaterKind): sea, lagoon, fresh, cave or still
 //   water clear    green's 1/e way under water, units
 //   shadow sets    keep: the light sets' own shadows stay drawn
 #pragma once
 
 #include <cstdint>
+
+#include "galaxy/render/water/water_plan.h"
 #include <string_view>
 #include <unordered_map>
 
@@ -49,6 +52,9 @@ struct RtStage {
     // bed under a few metres of it cyan); 0 a grey loss, as the game draws its water balls with no absorption at all
     // (Bonefin's arena: its bones read sky blue under the sea's hue where the game shows them grey-green).
     float water_hue = 1.0f;
+    // The stage's water (water_plan.h kWaterOptics): its colour as it grows with the way through it. Its hue share is the
+    // kind's unless the row's water hue says otherwise.
+    water::WaterKind water_kind = water::WaterKind::Sea;
     // The code-drawn water's waves (OceanBowl, OceanRing, OceanSphere: no material row in rt_water.tsv), 0.01 to 1 of the
     // open sea's (rt_waves.hlsli sea_calm).
     float wave_scale = 1.0f;

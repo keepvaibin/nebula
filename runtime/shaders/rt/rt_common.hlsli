@@ -796,14 +796,17 @@ static const float kWaterLayer = 2.0f;  // water hits this near one another are 
 // from under its water, RTAAA-029); a tropical reef's blue, 0.038, keeps it sand under a turquoise cast, at twice the
 // clear way (kWaterClarity 7) a half of the old 0.035's shift toward blue. The way is in units of the stage's water
 // clear, green's 1/e way.
-static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
-// Water's colour: what its way absorbs, at the stage's share of its hue (g_water.y, rt_stages.tsv water hue). Whole (1): the way's own
+// That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_absorb).
+float3 rt_water_ratio() {
+    return g_water_absorb.y > 0.0f ? g_water_absorb.xyz : float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
+}
+// Water's colour: what its way absorbs, at the share of its hue its kind keeps (g_water_absorb.w). Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
 // half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
 // A stage whose water the game draws with no absorption (a water ball: Bonefin's arena) takes 0, a grey loss: by the
 // sea's hue its bones read sky blue in a cyan light where the game shows them grey-green (RTAAA-017).
 float rt_water_hue_share() {
-    return saturate(g_water.y);
+    return g_water_absorb.y > 0.0f ? saturate(g_water_absorb.w) : 1.0f;
 }
 float3 rt_water_hue(float3 c) {
     const float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
@@ -812,17 +815,19 @@ float3 rt_water_hue(float3 c) {
 // What `way` units under water let through of a light's beam (the sun's down to a bed, a lamp's, a shadow ray's): the
 // water's absorption alone, its particles scattering the beam forward and keeping it.
 float3 rt_water_absorb(float way) {
-    return rt_water_hue(exp(-way / rt_water_clear() * kWaterAbsorb));
+    return rt_water_hue(exp(-way / rt_water_clear() * rt_water_ratio()));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
 // shelf the pure water's absorption alone turned royal blue: green taken six times faster than blue). The way, in
 // clear ways, over which they leave 1/e of the bed's picture. At 3 Beach Bowl's lagoon read a milky mint over its
 // sand where the owner asks for clear water (12-08).
-static const float kWaterScatterWay = 8.0f;
+float rt_water_particle_ways() {
+    return g_water_body.w > 0.0f ? g_water_body.w : 8.0f;
+}
 // What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
 float3 rt_water_view(float way) {
-    return rt_water_absorb(way) * exp(-way / (rt_water_clear() * kWaterScatterWay));
+    return rt_water_absorb(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
 }
 // What the water itself scatters back over `way` units of it (what it takes from the bed's picture is what it sends
 // back in its own colour), as a share of its own colour: 1 - luminance(T); 1 where it has no bed (way infinite).
@@ -839,12 +844,16 @@ float rt_water_cover(float way) {
 // at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35. Its hue
 // turquoise, near the game's open water as it shows it (Beach Bowl's: 0.02 : 0.83 : 1 in linear light; red kept a little
 // over it): by the art's sky-blue 0x76D7FF the deep water read a royal blue beside the game's.
-static const float3 kWaterBody = float3(0.0300f, 0.2960f, 0.3560f);
+// That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_body: a lagoon's lighter and
+// bluer, a fresh stream's dark and near grey).
+float3 rt_water_body() {
+    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0300f, 0.2960f, 0.3560f);
+}
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
 // ball of water showed its facets), over `way` units of it.
 float3 rt_water_scattered(float way, float3 v) {
-    return rt_water_cover(way) * kWaterBody * (g_sky_light.rgb + g_sun_light.rgb * v);
+    return rt_water_cover(way) * rt_water_body() * (g_sky_light.rgb + g_sun_light.rgb * v);
 }
 // The water as a medium the eye is in (g_more.z bit 12). kWaterBody is what a sea sends back up through its surface
 // as the game shows it from above (luminance 0.24 of the stage's light); as the haze every way under water, every way
@@ -862,7 +871,7 @@ bool rt_eye_under() {
     return (g_more.z & 4096u) != 0u;
 }
 float3 rt_under_scattered(float way, float3 v) {
-    return rt_water_cover(way) * (kWaterBody * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v);
+    return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v);
 }
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);

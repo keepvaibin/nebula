@@ -65,10 +65,13 @@ cbuffer FrameConstants : register(b0) {
                             // bit 1 static points may write it this frame, bit 2 its cells age (the view moved); z: the update rays' stride (one pixel in
                             // z by z, 4: a sixteenth); w: the most samples a cell's mean holds (32)
     float4 g_water;         // x: the stage's calm (rt_water.tsv wave_scale: 1 the open sea, 0.25 to 0.45 a spring or
-                            // a pool; 0: 1); y: the share of the water's own hue in its loss (rt_stages.tsv water hue, 1 a sea's); z w: its current, units a second along the level plane (a river,
+                            // a pool; 0: 1); y: unused (g_water_absorb.w); z w: its current, units a second along the level plane (a river,
                             // a ring of water: WaterRoad, OceanRing; 0 still water)
     float4 g_lens[4];       // the four nearest black holes' cores, the nearest first (rt_apply.hlsl rt_lens): xyz the centre in the eye's
                             // space, w the radius (0: none)
+    float4 g_water_absorb;  // the stage's water (water_plan.h kWaterOptics, rt_stages.tsv water): xyz its absorption to green's,
+                            // w the share of its colour in its loss
+    float4 g_water_body;    // rgb what it sends back where deep; w its particles' way, in clear ways
 };
 
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).

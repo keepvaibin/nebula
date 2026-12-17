@@ -32,15 +32,11 @@ inline constexpr float kRtFallTexelUnits = 8.0f;
 inline constexpr std::uint32_t kRtFallAtlasLeast = 8u;
 inline constexpr std::uint32_t kRtFallAtlasMost = 1024u;
 
-// The game's own waves of the bodies it moves itself (W4b): OceanBowl's two phases and OceanRing's two phases and
-// heights, as its draws list them (their shaders' `waves` rows: row kRtBowlWavesRow of ocean_bowl.hlsl's constants,
-// kRtRingWavesRow of ocean_ring.hlsl's; outbox patch w4b-water-phases.patch). The phases run on unwrapped, as the game
-// keeps them: the clipmap's heights are the game's own (water_common.hlsli bowl_height, ring_height).
-inline constexpr std::uint32_t kRtBowlWavesRow = 8u;
+// The game's own waves of the ring of water it moves and Mario's ray rides (OceanRing: the ride's height and normal are theirs):
+// its two phases and heights, as its draw lists them (row kRtRingWavesRow of ocean_ring.hlsl's constants). The phases run on
+// unwrapped, as the game keeps them (water_common.hlsli ring_height). A bowl's swell is the water's own (water_waves.h kSwell).
 inline constexpr std::uint32_t kRtRingWavesRow = 15u;
 struct RtSeaWaves {
-    bool bowl_known = false;
-    std::array<float, 2> bowl_phase{};  // OceanBowl mWaveX, mWaveZ
     bool ring_known = false;
     std::array<float, 4> ring_wave{};   // OceanRing mWaveTheta0, mWaveTheta1, mWaveHeight1, mWaveHeight2
 };
@@ -80,13 +76,12 @@ struct RtWaterView {
     std::vector<RtWaterContact> contacts;   // what else moves near water: where its middle was a game step ago and is now
 };
 
-// A sea draw's `waves` row into `waves`: the bowl's from an OceanBowl draw of more than kRtBowlWavesRow rows, the ring's
-// from an OceanRing draw of more than kRtRingWavesRow; false for any other kind or too few rows (a draw without the row:
-// the waves stay unknown). Rows that are not finite are refused.
+// An OceanRing draw's `waves` row into `waves`, from a draw of more than kRtRingWavesRow rows; false for any other kind or too few
+// rows (a draw without the row: the waves stay unknown). Rows that are not finite are refused.
 bool rt_take_sea_waves(water::FluidBodyKind kind, const float (*rows)[4], std::uint32_t count, RtSeaWaves& waves) noexcept;
-// A body's state for the pass (water_gpu_pass.h WaterBodyState): a bowl's phases, a ring's phases and heights at its whole
-// rate where they are known; for every other kind, and for waves not known, the still state.
-[[nodiscard]] water::WaterBodyState rt_water_body_state(water::FluidBodyKind kind, const RtSeaWaves& waves) noexcept;
+// A body's state for the pass (water_gpu_pass.h WaterBodyState): a bowl's swell at the waves' `clock`, a ring's
+// phases and heights at its whole rate where they are known; for every other kind, and for waves not known, the still state.
+[[nodiscard]] water::WaterBodyState rt_water_body_state(water::FluidBodyKind kind, const RtSeaWaves& waves, float clock) noexcept;
 
 // A fall's atlas and plunge sampling from its ribbon (kRtFallTexelUnits).
 struct RtFallAtlas {

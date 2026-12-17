@@ -375,7 +375,7 @@ void water_enhanced(uint3 id : SV_DispatchThreadID) {
         medium.sigma_a = b.sigma_a;
         medium.sigma_s = b.sigma_s;
         if (clear_water) {
-            medium = clear_medium(b.sigma_a, b.sigma_s, g_enhanced.clear_way, true);
+            medium = clear_medium(b.sigma_a, b.sigma_s, g_enhanced.clear_way, true, kClearAbsorbRatio, kClearParticleWays);
         }
         const float3 sigma_t = medium.sigma_a + medium.sigma_s;
         const float3 deep_body = clear_water ? kWaterDeepBody : medium.sigma_s / max(sigma_t, 1e-8f);

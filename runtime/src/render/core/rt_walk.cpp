@@ -2046,7 +2046,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
     fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm
-    fc.water[1] = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : 1.0f;  // rt_common.hlsli rt_water_hue
+    {
+        const water::WaterOptics& o = water::water_optics(in.water_kind);  // rt_common.hlsli rt_water_ratio, rt_water_body
+        const float hue = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : o.hue;
+        const float absorb[4] = {o.absorb.x, o.absorb.y, o.absorb.z, hue};
+        const float body[4] = {o.deep.x, o.deep.y, o.deep.z, o.particle_ways};
+        std::copy(std::begin(absorb), std::end(absorb), fc.water_absorb);
+        std::copy(std::begin(body), std::end(body), fc.water_body);
+    }
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
     // cell's most samples; cleared first where its key (the stage, the anchor) is new.
