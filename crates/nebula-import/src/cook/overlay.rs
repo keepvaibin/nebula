@@ -8,7 +8,7 @@ use super::patch::Fact;
 use super::{archive, audio_data, cook_entry, cooks, place, store, Stats, StoreItem, ALIGN};
 use anyhow::{bail, Context, Result};
 use luma_validate::Finding;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -602,13 +602,27 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
     if let Some(bytes) = base.and_then(|base| store::read_file(base, WAVE_LAYOUT).ok()) {
         waves = audio_data::parse_layout_text(&String::from_utf8_lossy(&bytes)).context("the game's wave layout")?;
     }
-    for change in changes.iter().filter(|c| is_sound_archive(&c.path)) {
-        let _budget = super::budget::scope(super::budget::MOD_FILE);
-        let bytes = super::budget::read(&change.source)?;
-        waves = audio_data::wave_layout(&bytes).context("the mod's sound archive")?;
-    }
     let mut placed = Vec::new();
     let mut failed = Vec::new();
+    let mut refused = |change: &Change, error: &anyhow::Error| {
+        if let Some(finding) = super::refuse::refusal_of(error) {
+            super::refuse::record(super::refuse::CookFact::Refused { path: change.path.clone(), source: change.path.clone(), finding: finding.clone() });
+        }
+        failed.push((change.path.clone(), format!("{error:#}")));
+    };
+    // One whose wave systems do not read is left out as any other file that cannot be cooked: the game's own sounds stand, and the files of
+    // every other mod (C-07).
+    let mut no_waves = std::collections::HashSet::new();
+    for (i, change) in changes.iter().enumerate().filter(|(_, c)| !c.merge && is_sound_archive(&c.path)) {
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        match super::budget::read(&change.source).and_then(|bytes| mod_wave_layout(&bytes)) {
+            Ok(own) => waves = own,
+            Err(error) => {
+                refused(change, &error);
+                no_waves.insert(i);
+            }
+        }
+    }
     // The packs' own ray-tracing tables, in the plan's order (the later layer stands), read before any model cooks
     // (pack_tables.rs). A table with a fault is left out whole here; apply_merges says why (run_merges reads it the same way).
     let mut tables = super::pack_tables::PackTables::default();
@@ -623,15 +637,16 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
     // Two of the files may be one place in the game under two names (StageData/X.arc and StageData/S/X.arc, or two
     // mods' cases): the later one stands, the other is named, and the rest of the store is still written.
     let mut last_of: BTreeMap<String, usize> = BTreeMap::new();
-    for (i, change) in changes.iter().enumerate().filter(|(_, c)| !c.merge) {
+    let usable = |(i, c): &(usize, &Change)| !c.merge && !no_waves.contains(i);
+    for (i, change) in changes.iter().enumerate().filter(usable) {
         last_of.insert(store::store_path(change.path.trim_start_matches('/')).to_ascii_lowercase(), i);
     }
     let progress = PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for (done, change) in changes.iter().enumerate().filter(|(_, c)| !c.merge) {
+    for (done, change) in changes.iter().enumerate().filter(usable) {
         let key = store::store_path(change.path.trim_start_matches('/')).to_ascii_lowercase();
         if last_of.get(&key) != Some(&done) {
             let later = &changes[last_of[&key]].path;
-            failed.push((change.path.clone(), format!("the same file of the game as {later}, which is used instead")));
+            refused(change, &anyhow::anyhow!("the same file of the game as {later}, which is used instead"));
             continue;
         }
         if let Some(file) = &progress {
@@ -651,12 +666,7 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
                     placed.extend(place(&mut pak, &mut at, &path, items, stats)?);
                 }
             }
-            Err(error) => {
-                if let Some(finding) = super::refuse::refusal_of(&error) {
-                    super::refuse::record(super::refuse::CookFact::Refused { path: change.path.clone(), source: change.path.clone(), finding: finding.clone() });
-                }
-                failed.push((change.path.clone(), format!("{error:#}")));
-            }
+            Err(error) => refused(change, &error),
         }
         // What was said of the file, cooked or not (a refused file's notes say what came before).
         for finding in super::refuse::take_notes() {
@@ -667,13 +677,12 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
     let patches = effect_table_patches(patches, base, &mut pak, &temporary, &placed, &mut failed)?;
     apply_patches(&patches, base, &mut pak, &temporary, &mut at, &mut placed, &mut failed, facts, stats)?;
     complete_archives(changes, base, &mut pak, &mut at, &mut placed, &mut failed, stats)?;
-    if placed.is_empty() {
+    // Mods with no file for the store (texture pictures, the tables ray tracing reads while it cooks) make an empty one: the cook is done, and the
+    // next start finds it made (C-06).
+    if placed.is_empty() && !failed.is_empty() {
         let _ = fs::remove_file(&temporary);
         // Nothing is written beside the store now, so each file's reason goes with the error.
         let why: Vec<String> = failed.iter().map(|(path, reason)| format!("{path}: {reason}")).collect();
-        if why.is_empty() {
-            bail!("no file of the mods could be used");
-        }
         bail!("no file of the mods could be used: {}", why.join("; "));
     }
     let mut id = [0u8; 8];
@@ -925,16 +934,22 @@ fn apply_merges(changes: &[Change], base: Option<&Path>, pak: &mut File, tempora
         }
     }
     apply_effects(changes, base, pak, temporary, placed, &mut merged, &mut cased, failed)?;
-    // The cased path a mod's file or the first merge used.
+    // The cased path a mod's file or the first merge used. One walk over the files for all the merges (C-09).
+    let mut named: HashMap<String, String> = HashMap::new();
+    placed.retain(|p| {
+        let key = store::place_key(&p.path);
+        let replaced = merged.contains_key(&key);
+        if replaced {
+            named.entry(key).or_insert_with(|| p.path.clone());
+        }
+        !replaced
+    });
+    for change in changes.iter().filter(|c| c.merge) {
+        let path = change.path.trim_end_matches(".json");
+        named.entry(store::place_key(path)).or_insert_with(|| path.to_string());
+    }
     for (key, bytes) in merged {
-        let path = placed
-            .iter()
-            .find(|p| store::same_path(&p.path, &key))
-            .map(|p| p.path.clone())
-            .or_else(|| changes.iter().filter(|c| c.merge).map(|c| c.path.trim_end_matches(".json").to_string()).find(|p| store::same_path(p, &key)))
-            .or_else(|| cased.get(&key).cloned())
-            .unwrap_or(key);
-        placed.retain(|p| !store::same_path(&p.path, &path));
+        let path = named.remove(&key).or_else(|| cased.get(&key).cloned()).unwrap_or(key);
         placed.extend(place(pak, at, &path, vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }], stats)?);
     }
     Ok(())
@@ -1069,7 +1084,9 @@ fn complete_archives(changes: &[Change], base: Option<&Path>, pak: &mut File, at
     let whole: std::collections::BTreeSet<String> =
         changes.iter().filter(|c| !c.merge && c.path.to_ascii_lowercase().ends_with(".arc")).map(|c| c.path.to_ascii_lowercase()).collect();
     let mut partial = BTreeMap::new();
+    let mut held = std::collections::HashSet::with_capacity(placed.len());
     for item in placed.iter() {
+        held.insert(store::place_key(&item.path));
         if let Some(archive) = archive_of(&item.path) {
             if !whole.contains(&archive.to_ascii_lowercase()) {
                 partial.entry(archive.to_ascii_lowercase()).or_insert_with(|| archive.to_string());
@@ -1085,7 +1102,7 @@ fn complete_archives(changes: &[Change], base: Option<&Path>, pak: &mut File, at
         let Ok(members) = store::read_folder(base, &archive) else { continue };
         for (relative, bytes) in members {
             let path = format!("{archive}/{relative}");
-            if !placed.iter().any(|p| store::same_path(&p.path, &path)) {
+            if held.insert(store::place_key(&path)) {
                 placed.extend(place(pak, at, &path, vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }], stats)?);
             }
         }
@@ -1900,6 +1917,76 @@ mod tests {
         let with_base = "RMGE01\nbase\tD:/g/game.pak\nStageData/A.arc\t/m/A.arc\n";
         assert_eq!(plan_base(with_base), Some(PathBuf::from("D:/g/game.pak")));
         assert_eq!(read_plan(with_base).unwrap().1.len(), 1);
+    }
+
+    #[test]
+    fn mods_with_no_file_for_the_store_cook_once() {
+        // A pack of pictures alone: no file to place and nothing wrong. Its store is empty and whole, and no reason is left beside it.
+        let dir = tempfile::tempdir().unwrap();
+        let (plan, out) = (dir.path().join("mods.plan"), dir.path().join("mods.pak"));
+        fs::write(&plan, "RMGE01\n").unwrap();
+        let (_, failed) = cook_plan(&plan, &out).unwrap();
+        assert!(failed.is_empty() && !out.with_extension("why").exists());
+        let bytes = fs::read(&out).unwrap();
+        assert!(bytes.starts_with(store::MAGIC) && store::read_folder(&out, "StageData").is_err());
+    }
+
+    #[test]
+    fn a_damaged_sound_archive_leaves_out_its_own_mod_alone() {
+        let _reading = super::super::refuse::reading();
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let at = dir.path().join(name);
+            fs::write(&at, bytes).unwrap();
+            at
+        };
+        let place = |path: &str, source: PathBuf| Change { path: path.into(), source, merge: false };
+        let good = place("StageData/note.txt", file("note", b"hello"));
+        let out = dir.path().join("mods.pak");
+        for cut in [&b"AA_<"[..], b"not an archive", b""] {
+            let changes = [place("AudioRes/SMR.szs", file("cut", cut)), Change { path: good.path.clone(), source: good.source.clone(), merge: false }];
+            let failed = write_overlay("RMGE01", &changes, &PlanPatches::default(), None, &out, &mut Vec::new(), &mut Stats::default()).unwrap();
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert!(failed[0].0 == "AudioRes/SMR.szs" && failed[0].1.contains("the mod's sound archive"), "{failed:?}");
+            assert_eq!(store::read_file(&out, "StageData/note.txt").unwrap(), b"hello");
+            assert!(store::read_file(&out, "AudioRes/SMR").is_err());
+        }
+    }
+
+    #[test]
+    fn a_file_whose_bytes_are_not_what_its_name_says_is_refused() {
+        // The game ends when it loads one (C-08). The rest of the mod stays.
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("x");
+        for name in super::super::MUST_READ {
+            let path = format!("ObjectData/Thing.arc/Thing.{name}");
+            let error = cook_source(&path, &at, &[0u8; 16], None, None).unwrap_err();
+            let (phrase, args) = super::super::refuse::said(&error);
+            assert_eq!((phrase, args), ("Cook.NotItsKind", vec![("file", path), ("ending", name.to_string())]));
+        }
+        let whole = super::super::archive::tests::small_archive();
+        assert_eq!(cook_source("ObjectData/Thing.arc", &at, &whole, None, None).unwrap(), 1);
+        assert_eq!(cook_source("ObjectData/Thing.arc/notes.txt", &at, &[0u8; 16], None, None).unwrap(), 1);
+    }
+
+    #[test]
+    fn one_changed_member_of_a_large_archive_costs_by_its_size() {
+        // Every member was looked for among every member (C-09): the work of twice the members is twice, not four times. Counted, not timed.
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        fs::write(&own, b"new").unwrap();
+        let names: Vec<String> = (0..4000).map(|i| format!("ObjectData/Big.arc/m{i}.bin")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"old"[..])).collect();
+        let base = game_store(dir.path(), &files);
+        let out = dir.path().join("mods.pak");
+        store::STORE_PATHS.with(|n| n.set(0));
+        write_overlay("RMGE01", &[Change { path: "objectdata/big.arc/M7.bin".into(), source: own, merge: false }], &PlanPatches::default(), Some(&base), &out,
+                      &mut Vec::new(), &mut Stats::default()).unwrap();
+        let asked = store::STORE_PATHS.with(|n| n.get());
+        assert!(asked < 10 * 4000, "{asked} paths read for 4000 members");
+        assert_eq!(store::read_file(&out, "ObjectData/Big/m7.bin").unwrap(), b"new");
+        assert_eq!(store::read_file(&out, "ObjectData/Big/m3999.bin").unwrap(), b"old");
+        assert_eq!(store::read_folder(&out, "ObjectData/Big").unwrap().len(), 4000);
     }
 
     #[test]

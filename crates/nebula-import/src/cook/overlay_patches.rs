@@ -14,7 +14,7 @@ use super::{place, store, Stats, StoreItem};
 use crate::store_view::{table_view, PakStore};
 use anyhow::{bail, Context, Result};
 use luma_validate::{Store, Table};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -88,6 +88,8 @@ struct CookView<'a> {
     base: Option<&'a PakStore>,
     temporary: &'a Path,
     placed: &'a [store::Placed],
+    /// Each placed file's index by its place in the store (the first of two).
+    places: HashMap<String, usize>,
     /// Tables patched so far (the scenario tables), by lowercase store path: the store path in the game's case and the
     /// table.
     patched: BTreeMap<String, (String, TableIr)>,
@@ -95,7 +97,7 @@ struct CookView<'a> {
 
 impl CookView<'_> {
     fn mine(&self, path: &str) -> Option<&store::Placed> {
-        self.placed.iter().find(|p| !p.folder && store::same_path(&p.path, path))
+        self.places.get(&store::place_key(path)).map(|&i| &self.placed[i])
     }
 
     /// A mod's file in the store being written.
@@ -196,19 +198,24 @@ impl Store for CookView<'_> {
     }
 }
 
+/// The archives this store already has a member of, as the mod named each, by their place in the store, with the order they came in.
+fn placed_archives(placed: &[store::Placed]) -> HashMap<String, (usize, String)> {
+    let mut out = HashMap::new();
+    for (i, p) in placed.iter().enumerate() {
+        if let Some(at) = p.path.to_ascii_lowercase().find(".arc/") {
+            out.entry(store::place_key(&p.path[..at + 4])).or_insert_with(|| (i, p.path[..at + 4].to_string()));
+        }
+    }
+    out
+}
+
 /// The path to place a patched table under: inside its archive (`StageData/AstroGalaxy.arc/jmp/...`), so the store
 /// marks the archive and the rest of it comes from the game (overlay::complete_archives), as for a mod's file in one.
-fn placement_path(store_path: &str, base: Option<&PakStore>, placed: &[store::Placed]) -> String {
+fn placement_path(store_path: &str, base: Option<&PakStore>, archives: &HashMap<String, (usize, String)>) -> String {
     let lower = store_path.to_ascii_lowercase();
-    // An archive this store already has a member of, as the mod named it.
-    for p in placed {
-        let path_lower = p.path.to_ascii_lowercase();
-        let Some(at) = path_lower.find(".arc/") else { continue };
-        let archive = &p.path[..at + 4];
-        let folder = store::store_path(archive).to_ascii_lowercase();
-        if lower.starts_with(&format!("{folder}/")) {
-            return format!("{archive}{}", &store_path[folder.len()..]);
-        }
+    let known = lower.match_indices('/').filter_map(|(at, _)| archives.get(&lower[..at]).map(|found| (found, at))).min();
+    if let Some(((_, archive), at)) = known {
+        return format!("{archive}{}", &store_path[at..]);
     }
     match base.and_then(|b| b.archive_of(store_path)) {
         Some(folder) => format!("{folder}.arc{}", &store_path[folder.len()..]),
@@ -244,7 +251,11 @@ pub fn apply_patches(plan: &PlanPatches, base: Option<&Path>, pak: &mut File, te
     tables.sort_by_key(|(key, _)| luma_validate::scenario_table_galaxy(key).is_none());
     // Each patch file read once; one that is not JSON is a fact of its table.
     let mut json: BTreeMap<PathBuf, Option<serde_json::Value>> = BTreeMap::new();
-    let mut view = CookView { base: base_store.as_ref(), temporary, placed: placed.as_slice(), patched: BTreeMap::new() };
+    let mut places = HashMap::with_capacity(placed.len());
+    for (i, p) in placed.iter().enumerate().filter(|(_, p)| !p.folder) {
+        places.entry(store::place_key(&p.path)).or_insert(i);
+    }
+    let mut view = CookView { base: base_store.as_ref(), temporary, placed: placed.as_slice(), places, patched: BTreeMap::new() };
     for p in &plan.patches {
         if json.contains_key(&p.source) || is_layout(&p.path) {
             continue;
@@ -365,9 +376,12 @@ pub fn apply_patches(plan: &PlanPatches, base: Option<&Path>, pak: &mut File, te
         done.push((cased, layout));
     }
     drop(view);
+    // One walk over the files for all the patched tables (C-09).
+    let archives = placed_archives(placed);
+    let replaced: std::collections::HashSet<String> = done.iter().map(|(cased, _)| store::place_key(cased)).collect();
+    placed.retain(|p| !replaced.contains(&store::place_key(&p.path)));
     for (cased, bytes) in done {
-        let path = placement_path(&cased, base_store.as_ref(), placed);
-        placed.retain(|p| !store::same_path(&p.path, &path));
+        let path = placement_path(&cased, base_store.as_ref(), &archives);
         placed.extend(place(pak, at, &path, vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }], stats)?);
     }
     Ok(())

@@ -854,6 +854,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Movie.Subtitle` | {where}: the subtitle's time {value} is not inside the movie's {seconds} seconds, or ends before it starts |
 | `Cook.Movie.TooLong` | the movie lasts {seconds} seconds; a movie lasts at most {max} |
 | `Cook.NotArchive` | {file} is named as an archive (.arc) but is not one |
+| `Cook.NotItsKind` | {file} is named as a .{ending} file, but its contents are not |
 | `Cook.Post.Forbidden` | {file} line {line}: a screen pass may not write {word}; the scene, depth, motion, its parameters and the entry point come from the game |
 | `Cook.Post.Json` | {file}: {key} is not what a screen pass's interface takes (params with name, type float to float4 and default; reads depth and motion; draw contract 15) |
 | `Cook.Post.Missing` | {file} is a screen pass, but the mod has no {other} beside it |

@@ -345,6 +345,9 @@ fn surface_tables() -> Option<std::sync::Arc<census_invariants::Tables>> {
     SURFACE_TABLES.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The endings of the models, motions, particles, layouts, fonts and messages that cook_file knows by their first bytes.
+pub const MUST_READ: [&str; 18] = ["bdl", "bmd", "bck", "bca", "btk", "bpk", "btp", "blk", "brk", "bva", "jpc", "tpl", "brlyt", "brlan", "brfnt", "bmg", "thp", "ast"];
+
 /// One file cooked: Some(new bytes), or None when it stays as it is. An archive is not one file (cook_entry).
 pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option<Vec<u8>>> {
     let mut changed = false;
@@ -440,6 +443,11 @@ pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option
         };
         Some(native_data::bti_host(&textured).with_context(|| format!("{name}: texture (host order)"))?)
     } else {
+        // The game reads these kinds in the cook's form alone and ends at any other: a mod's file of such a name with other bytes is refused here (C-08).
+        let ending = extension(name);
+        if refuse::from_a_mod() && MUST_READ.contains(&ending.as_str()) {
+            return Err(refuse::refuse("Cook.NotItsKind", &[("file", name.to_string()), ("ending", ending)]));
+        }
         None
     };
     if cooked.is_some() {
