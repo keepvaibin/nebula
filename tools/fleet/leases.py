@@ -29,7 +29,7 @@ import lockholder
 import winproc
 
 # Every lock is taken in this order.
-ORDER = ("gpu", "quiet", "linux", "tablet", "macos", "ipad", "icarus")
+ORDER = ("gpu", "quiet", "build", "linux", "tablet", "macos", "ipad", "icarus")
 SHORT = 60.0        # seconds: what may use a machine that the first waiter cannot use yet
 REMOTE = ("linux", "macos", "ipad", "icarus")
 CLASSES = {"blocker": 0.0, "check": 30.0, "normal": 600.0, "long": 2700.0}
@@ -61,6 +61,7 @@ class Places:
         old = self.orchestrator / "locks"
         return {"gpu": [self.plan / "gate.lock"],
                 "quiet": [self.plan / "measure.lock"],
+                "build": [self.plan / "build.lock"],
                 "linux": [old / "linux.lock"],
                 "tablet": [self.plan / "tablet.lock", old / "tablet.lock"],
                 "macos": [old / "macos.lock"],
@@ -400,16 +401,17 @@ class Request:
         return True
 
     def measured(self):
-        """Whether another has the quiet machine: a game that starts now would wait for it with the card in its hand, or spoil its figures. One that
+        """Whether another has the quiet machine: a game or a compile that starts now would wait for it with its machine in its hand, or spoil its figures. One that
         was started by the measure itself does not wait for it."""
-        if "gpu" not in self.resources or "quiet" in self.resources:
+        mine = [r for r in ("gpu", "build") if r in self.resources]
+        if not mine or "quiet" in self.resources:
             return False
         if self.above is None:
             self.above = winproc.above(self.pid)
         for lock in self.places.locks("quiet"):
             held = read(lock)
             if held is not None and held.pid not in self.above:
-                self.blocked = "gpu: free, and kept so while the quiet machine is held by %s" % held.text
+                self.blocked = "%s: free, and kept so while the quiet machine is held by %s" % (mine[0], held.text)
                 self.try_recover("quiet", lock, held)
                 return True
         return False

@@ -49,7 +49,7 @@ OWN_LOCK = {"gpu": ("gate.py", "run_overhaul_gpu_verify.py", "orchestrator.py", 
             "tablet": ("--device-lock", "orchestrator.py", "hw_runner.py"),
             "icarus": ("icarus.py", "icarus_writer.py", "icarus_offload.py", "fast_pipeline.py"),
             "linux": ("orchestrator.py", "hw_runner.py"), "macos": ("orchestrator.py", "hw_runner.py"),
-            "ipad": ("orchestrator.py", "hw_runner.py"), "quiet": ("measure.py", "pace.py")}
+            "ipad": ("orchestrator.py", "hw_runner.py"), "quiet": ("measure.py", "pace.py"), "build": ()}
 
 
 def own_lock(resources, command):

@@ -194,6 +194,19 @@ class Order(Base):
         self.assertTrue(self.request(agent=2).acquire(5), "a dead measure is no measure")
         self.assertFalse(quiet.exists())
 
+    def test_one_compile_at_a_time_beside_games_and_never_beside_a_measure(self):
+        first = self.request(("build",), agent=1)
+        self.assertTrue(first.acquire(5))
+        self.assertFalse(self.request(("build",), agent=2).acquire(0.6))
+        game = self.request(agent=3)
+        self.assertTrue(game.acquire(5), "the card is free while another compiles")
+        self.assertEqual((game.release(), first.release()), ([], []))
+        self.start(*PY, "-c", "import time;time.sleep(60)", resources=("quiet",), agent=8)
+        wait_for(self.places.locks("quiet")[0].exists)
+        late = self.request(("build",), agent=4)
+        self.assertFalse(late.acquire(0.6))
+        self.assertIn("build: free, and kept so", late.blocked)
+
     def test_a_measure_gets_the_card_for_the_game_it_starts(self):
         """The measure holds `quiet`, another waits for the card, then the measure asks for the card for its own game."""
         quiet = self.places.locks("quiet")[0]
