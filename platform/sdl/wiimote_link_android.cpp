@@ -131,7 +131,10 @@ void each_remote(const std::function<bool(Link&)>& use) {
             s.gone = false;
             s.reports.clear();
         }
-        if (env->CallStaticBooleanMethod(java->cls, java->open, key) != JNI_TRUE || cleared(env)) continue;
+        // The fault is cleared whatever open answered: a throw answers false, and a pending one would stay on this thread
+        // into the next JNI call (C-30).
+        const jboolean opened = env->CallStaticBooleanMethod(java->cls, java->open, key);
+        if (cleared(env) || opened != JNI_TRUE) continue;
         Slot slot(key);
         const bool answered = use(slot);
         env->CallStaticVoidMethod(java->cls, java->close, key);

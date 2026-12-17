@@ -76,6 +76,16 @@ class ImportService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Android 15's limit for a data sync service (six hours in a day) is reached: the import stops as Cancel stops it
+     * (the game in place is kept), and the service ends now, as the system requires within seconds (C-30).
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Imports.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val uri = intent?.data
         if (uri == null || worker != null) {
@@ -102,7 +112,8 @@ class ImportService : Service() {
     private fun run(uri: Uri, gameId: String, title: String, format: String, source: String) {
         val wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nebula:setup")
-        wake.acquire(60 * 60 * 1000L)
+        // As long as the system lets the service run (onTimeout): a slow card's import may take more than an hour.
+        wake.acquire(6 * 60 * 60 * 1000L)
         val manager = getSystemService(NotificationManager::class.java)
         val folder = GameFiles.pak(this).parentFile!!
         try {

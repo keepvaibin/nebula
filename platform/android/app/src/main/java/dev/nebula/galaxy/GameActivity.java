@@ -121,6 +121,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static final int SAVE_COPY_REQUEST = 0x4E43;
 
     private int pickKind;
+    // A picker this activity opened and has not had the answer of. After Android ends the process behind the picker, the
+    // activity made again has none: the game that asked is gone, and the answer is dropped (C-30).
+    private boolean pickWaiting;
     private File saveCopyFile;
 
     private TouchControlsView controls;
@@ -729,6 +732,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     public void pickFiles(int kind) {
         runOnUiThread(() -> {
             pickKind = kind;
+            pickWaiting = true;
             final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
@@ -737,6 +741,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 startActivityForResult(intent, PICK_FILES_REQUEST);
             } catch (android.content.ActivityNotFoundException e) {
                 Log.e(TAG, "no document picker", e);
+                pickWaiting = false;
                 nativeFilesPicked(new byte[0][], 0, false);
             }
         });
@@ -773,6 +778,16 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         if (requestCode == SAVE_COPY_REQUEST) {
             final File file = saveCopyFile;
             saveCopyFile = null;
+            if (file == null && resultCode == RESULT_OK && data != null && data.getData() != null) {
+                // Made by a game this process no longer runs: the empty document it would have filled goes.
+                Log.w(TAG, "an export's answer came to a game that did not ask for it: its document is removed");
+                try {
+                    android.provider.DocumentsContract.deleteDocument(getContentResolver(), data.getData());
+                } catch (Exception e) {
+                    Log.w(TAG, "the unwritten export could not be removed", e);
+                }
+                return;
+            }
             if (resultCode != RESULT_OK || data == null || data.getData() == null || file == null) {
                 nativeCopySaved(1);
                 return;
@@ -809,6 +824,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             super.onActivityResult(requestCode, resultCode, data);
             return;
         }
+        if (!pickWaiting) {
+            Log.w(TAG, "a picker's answer came to a game that did not ask for it: dropped");
+            return;
+        }
+        pickWaiting = false;
         final java.util.ArrayList<android.net.Uri> uris = new java.util.ArrayList<>();
         if (resultCode == RESULT_OK && data != null) {
             if (data.getClipData() != null) {

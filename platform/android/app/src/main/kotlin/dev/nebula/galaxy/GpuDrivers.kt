@@ -123,8 +123,15 @@ object GpuDrivers {
                 .ifEmpty { library.removeSuffix(".so") }
             val id = label.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.', '_').ifEmpty { "driver" }.take(80)
             val folder = File(root, id)
-            folder.deleteRecursively()
-            if (!incoming.renameTo(folder)) throw IOException(context.getString(R.string.FileUnreadable))
+            // A driver of the same name is moved aside, not deleted, until the new one is in its place: a rename that
+            // fails puts it back (the aside folder is an import's, which Leftovers clears at the next start).
+            val aside = File(root, "${Leftovers.DRIVER_INCOMING}replaced-${System.nanoTime()}")
+            if (folder.exists() && !folder.renameTo(aside)) throw IOException(context.getString(R.string.FileUnreadable))
+            if (!incoming.renameTo(folder)) {
+                aside.renameTo(folder)
+                throw IOException(context.getString(R.string.FileUnreadable))
+            }
+            aside.deleteRecursively()
             val driver = read(folder) ?: throw IOException(context.getString(R.string.DriverNotPackage))
             select(context, driver)
             return driver

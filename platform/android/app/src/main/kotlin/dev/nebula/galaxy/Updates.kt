@@ -376,9 +376,13 @@ object Updates {
             }
             if (!resumed && code != HttpURLConnection.HTTP_OK) throw UpdateException(UpdateFailure.Download, "HTTP $code")
             if (!resumed) from = 0L
-            // What is still to come (a 206's length is the rest), with room to spare for the installer's copy.
+            // What is still to come (a 206's length is the rest), and room for the installer's copy: install() writes the
+            // whole package into its session (openWrite) before the system installs it, so a second copy of it, and
+            // 64 MiB to spare (C-30).
             val remaining = connection.contentLengthLong
-            if (remaining > 0L && context.cacheDir.usableSpace < remaining + (64L shl 20)) throw UpdateException(UpdateFailure.NoRoom, "room")
+            if (remaining > 0L && context.cacheDir.usableSpace < remaining + (from + remaining) + (64L shl 20)) {
+                throw UpdateException(UpdateFailure.NoRoom, "room")
+            }
             var written = from
             java.io.FileOutputStream(partial, resumed).use { out ->
                 connection.inputStream.use { input ->
