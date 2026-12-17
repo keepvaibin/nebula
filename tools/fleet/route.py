@@ -254,7 +254,7 @@ def untraced(build, reads, commit):
     try:
         moved = [f for f in changed_files(build.tree, commit) if f.endswith((".c", ".cpp", ".cc"))]
     except subprocess.CalledProcessError:
-        return ["all: this tree does not hold %s, where they were traced, so nobody can say which changed" % commit[:10]]
+        return sorted(reads)            # a tree without that commit cannot say which changed: any may have
     out = set()
     for f in moved:
         made = build.made_by([f])
@@ -496,7 +496,7 @@ def main(argv=None):
     for name, why in made["tests"].items() if not made["everything"] else ():
         print("%-60s %s" % (name, "; ".join(why)[:150]))
     if made["untraced"]:
-        print("not traced since they changed, so what they open is not known (run them all once before a release): %s" % ", ".join(made["untraced"]))
+        print("not traced since they changed, so what they open is not known (run them all once before a release): %d, %s" % (len(made["untraced"]), ", ".join(made["untraced"][:12])))
     print("route: %d of %d tests, %d programs, groups %s, %d cases" % (len(made["tests"]), made["of"], len(made["build"]), ",".join(made["groups"]), len(made["cases"])))
     return 0
 
