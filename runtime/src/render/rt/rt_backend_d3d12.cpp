@@ -5,9 +5,11 @@
 
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/renderer_d3d12.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
+#include "galaxy/render/rt/rt_transient_heap.h"
 #include "render/barriers_d3d12.h"
 #include "render/core/present_gate.h"
 #include "render/core/utility_pipeline_d3d12.h"
@@ -127,6 +129,7 @@ struct Backend::State {
         gpu::Use use = gpu::Use::ComputeRead;
         std::uint32_t depth = 1u;  // above 1: a volume
         bool prepared = false;     // put in its pass's use by prepare for this level: the dispatch changes nothing
+        std::uint64_t heap_at = 0u, heap_bytes = 0u;  // the part of its heap a placed one takes (image_heap)
     };
     std::vector<Image> images;
     // Heaps placed images share (make_heap), and the heap each placed image lies in (kNoHeap: committed on its own).
@@ -136,6 +139,8 @@ struct Backend::State {
     };
     std::vector<Heap> heaps;
     std::vector<std::uint32_t> image_heap;  // by image
+    HeapHolders holders;                    // alias's, and its barriers, kept so a frame allocates nothing new
+    std::vector<D3D12_TEXTURE_BARRIER> alias_barriers;
     // The async compute queue (begin_async): its commands a frame slot, one list, its timeline fence and the value each
     // slot last signalled (the slot's allocator is reset only once the queue has passed it).
     ComPtr<ID3D12CommandQueue> compute_queue;
@@ -188,7 +193,8 @@ struct Backend::State {
     struct OwnBuffer {
         ComPtr<ID3D12Resource> buffer;
         bool for_builds = false;
-        bool written = false;  // a pass wrote it as u10 or u11 since its last change of use
+        bool written = false;  // a pass wrote it since its last change of use
+        bool apart = false;    // that pass wrote a range of its own (PassBinds::write_apart)
     };
     std::vector<OwnBuffer> buffers;
     // Programs of their own layout (make_program): a root signature and pipeline each, and where each binding goes: a
@@ -252,6 +258,21 @@ struct Backend::State {
     }
 
     [[nodiscard]] bool make_passes();
+    // Waits for the async queue to pass `value`. False: it never did (gpu_wait.h). A removed device signals every fence.
+    [[nodiscard]] bool compute_reached(std::uint64_t value) const noexcept {
+        if (compute_fence == nullptr || compute_fence->GetCompletedValue() >= value) {
+            return true;
+        }
+        const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (done == nullptr) {
+            return false;
+        }
+        if (SUCCEEDED(compute_fence->SetEventOnCompletion(value, done))) {
+            WaitForSingleObject(done, kGpuLostAfterMs);
+        }
+        CloseHandle(done);
+        return compute_fence->GetCompletedValue() >= value;
+    }
     [[nodiscard]] std::uint64_t own_address(const TriangleInput& input) const {
         return input.own_buffer < buffers.size() && buffers[input.own_buffer].buffer != nullptr
                    ? buffers[input.own_buffer].buffer->GetGPUVirtualAddress()
@@ -719,14 +740,7 @@ void Backend::stop() noexcept {
     if (state_ != nullptr) {
         state_->maker.wait();  // nothing it writes goes before it is done
         // The async queue's last submissions finish before its objects go.
-        if (state_->compute_fence != nullptr && state_->compute_fence->GetCompletedValue() < state_->compute_value) {
-            if (const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
-                if (SUCCEEDED(state_->compute_fence->SetEventOnCompletion(state_->compute_value, done))) {
-                    WaitForSingleObject(done, INFINITE);
-                }
-                CloseHandle(done);
-            }
-        }
+        (void)state_->compute_reached(state_->compute_value);
         if (state_->running) {
             note_backend_stopped();
         }
@@ -952,6 +966,7 @@ void Backend::free_image(std::uint32_t image) noexcept {
         state_->images[image] = State::Image{};
         if (image < state_->image_heap.size()) {
             state_->image_heap[image] = kNoHeap;
+            state_->holders.forget(image);
         }
     }
 }
@@ -1031,6 +1046,8 @@ std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offse
     image.format = rd.Format;
     image.depth = depth > 1u ? depth : 1u;
     image.use = gpu::Use::ComputeWrite;  // alias() begins it in write use
+    image.heap_at = offset;
+    image.heap_bytes = footprint.bytes;
     if (FAILED(place_texture(state_->device.Get(), state_->heaps[heap].heap.Get(), offset, &rd, image.use, nullptr,
                              IID_PPV_ARGS(&image.texture)))) {
         return kNoImage;
@@ -1057,36 +1074,60 @@ std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offse
     return index;
 }
 
-void Backend::alias(std::uint32_t before, std::uint32_t after) {
+void Backend::alias(std::uint32_t image) {
     State& s = *state_;
-    if (s.commands == nullptr || after >= s.images.size() || s.images[after].texture == nullptr) {
+    if (s.commands == nullptr || image >= s.images.size() || s.images[image].texture == nullptr || s.image_heap[image] == kNoHeap) {
         return;
     }
-    ID3D12Resource* const before_texture =
-        before < s.images.size() && s.images[before].texture != nullptr ? s.images[before].texture.Get() : nullptr;
-    State::Image& next = s.images[after];
+    State::Image& next = s.images[image];
+    // Every image that held any of the memory: several, where it took the place of more than one.
+    const std::vector<std::uint32_t>& ended = s.holders.take(image, s.image_heap[image], next.heap_at, next.heap_bytes);
     ComPtr<ID3D12GraphicsCommandList7> enhanced;
     if (BarrierPath::enhanced() && SUCCEEDED(s.commands.As(&enhanced))) {
-        // Every earlier access to the memory finished; the new image's contents discarded, begun in write use.
-        D3D12_TEXTURE_BARRIER barrier{};
-        barrier.SyncBefore = D3D12_BARRIER_SYNC_ALL;
-        barrier.SyncAfter = D3D12_BARRIER_SYNC_COMPUTE_SHADING;
-        barrier.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
-        barrier.AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
-        barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
-        barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS;
-        barrier.pResource = next.texture.Get();
-        barrier.Subresources.IndexOrFirstMipLevel = 0xFFFFFFFFu;  // every subresource
-        barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+        // Each earlier holder closed from the use it is in (its writes out of the caches, then no access), then the new
+        // image opened in write use, its contents discarded (Direct3D 12's enhanced barriers: resource aliasing).
+        std::vector<D3D12_TEXTURE_BARRIER>& barriers = s.alias_barriers;
+        barriers.clear();
+        for (const std::uint32_t held : ended) {
+            const EnhancedUse use = enhanced_use(s.images[held].use);
+            D3D12_TEXTURE_BARRIER close{};
+            close.SyncBefore = use.sync;
+            close.SyncAfter = D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+            close.AccessBefore = use.access;
+            close.AccessAfter = D3D12_BARRIER_ACCESS_NO_ACCESS;
+            close.LayoutBefore = use.layout;
+            close.LayoutAfter = D3D12_BARRIER_LAYOUT_UNDEFINED;
+            close.pResource = s.images[held].texture.Get();
+            close.Subresources.IndexOrFirstMipLevel = 0xFFFFFFFFu;  // every subresource
+            barriers.push_back(close);
+        }
+        D3D12_TEXTURE_BARRIER open{};
+        open.SyncBefore = ended.empty() ? D3D12_BARRIER_SYNC_ALL : D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+        open.SyncAfter = D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+        open.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+        open.AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+        open.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
+        open.LayoutAfter = D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS;
+        open.pResource = next.texture.Get();
+        open.Subresources.IndexOrFirstMipLevel = 0xFFFFFFFFu;
+        open.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+        barriers.push_back(open);
+        // Two calls: the holders' end comes before the new image's beginning.
         D3D12_BARRIER_GROUP group{};
         group.Type = D3D12_BARRIER_TYPE_TEXTURE;
+        if (!ended.empty()) {
+            group.NumBarriers = static_cast<UINT32>(ended.size());
+            group.pTextureBarriers = barriers.data();
+            enhanced->Barrier(1u, &group);
+        }
         group.NumBarriers = 1u;
-        group.pTextureBarriers = &barrier;
+        group.pTextureBarriers = &barriers.back();
         enhanced->Barrier(1u, &group);
     } else {
         D3D12_RESOURCE_BARRIER barriers[2]{};
         barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
-        barriers[0].Aliasing.pResourceBefore = before_texture;
+        // One holder by name; with more, none named: any image of the heap may have held it.
+        barriers[0].Aliasing.pResourceBefore = ended.size() == 1u ? s.images[ended.front()].texture.Get() : nullptr;
         barriers[0].Aliasing.pResourceAfter = next.texture.Get();
         UINT count = 1u;
         if (next.use != gpu::Use::ComputeWrite) {
@@ -1115,13 +1156,8 @@ void* Backend::begin_async(unsigned frame_slot) {
     }
     const unsigned slot = frame_slot % kFramesInFlight;
     // The slot's allocator is reset only once the queue has passed what it last recorded there.
-    if (s.compute_fence->GetCompletedValue() < s.compute_slot_value[slot]) {
-        if (const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
-            if (SUCCEEDED(s.compute_fence->SetEventOnCompletion(s.compute_slot_value[slot], done))) {
-                WaitForSingleObject(done, INFINITE);
-            }
-            CloseHandle(done);
-        }
+    if (!s.compute_reached(s.compute_slot_value[slot])) {
+        throw std::runtime_error("device lost: the async compute queue never finished its work");
     }
     if (FAILED(s.compute_allocators[slot]->Reset()) || FAILED(s.compute_list->Reset(s.compute_allocators[slot].Get(), nullptr))) {
         return nullptr;
@@ -1435,11 +1471,24 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     if (binds.counters) {
         list->SetComputeRootUnorderedAccessView(8, s.counters->GetGPUVirtualAddress());
     }
+    // A write that follows another pass's write of a buffer in write use waits for it.
+    const auto written = [&](std::uint32_t buffer, bool apart) {
+        State::OwnBuffer& own = s.buffers[buffer];
+        if (own.written && !(own.apart && apart)) {
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            barrier.UAV.pResource = own.buffer.Get();
+            list->ResourceBarrier(1, &barrier);
+        }
+        own.written = true;
+        own.apart = apart;
+    };
     if (binds.write_buffer < s.buffers.size() && s.buffers[binds.write_buffer].buffer != nullptr) {
+        written(binds.write_buffer, binds.write_apart);
         list->SetComputeRootUnorderedAccessView(9, s.buffers[binds.write_buffer].buffer->GetGPUVirtualAddress());
     }
-    // The SHaRC cache: a buffer read is in read use (buffer_for), one written in write use, and a write that follows
-    // another pass's write waits for it (the cache's atomics are a pass's input to the next).
+    // The SHaRC cache: a buffer read is in read use (buffer_for), one written in write use (the cache's atomics are a
+    // pass's input to the next).
     const auto own_at = [&](std::uint32_t buffer) -> ID3D12Resource* {
         return buffer < s.buffers.size() ? s.buffers[buffer].buffer.Get() : nullptr;
     };
@@ -1450,14 +1499,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             list->SetComputeRootShaderResourceView(kSharcParam + i, resource->GetGPUVirtualAddress());
         }
         if (ID3D12Resource* const resource = own_at(sharc_writes[i])) {
-            State::OwnBuffer& own = s.buffers[sharc_writes[i]];
-            if (own.written) {
-                D3D12_RESOURCE_BARRIER barrier{};
-                barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-                barrier.UAV.pResource = resource;
-                list->ResourceBarrier(1, &barrier);
-            }
-            own.written = true;
+            written(sharc_writes[i], false);
             list->SetComputeRootUnorderedAccessView(kSharcParam + 2u + i, resource->GetGPUVirtualAddress());
         }
     }
@@ -2171,12 +2213,14 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
         if (layout[i].kind != ProgramBind::RwTexture || r.kind != ProgramRef::Kind::Image || r.layer == ProgramRef::kAllLayers) {
             continue;
         }
-        // The 2D image this layer is written through: one of this format and size, kept.
+        // The 2D image this layer is written through: one of this format and size, kept, and no other binding's of this
+        // dispatch (two outputs of one shape written through one image held only the last one's texels).
         const State::ProgramImage& image = s.program_images[r.handle];
         const std::uint32_t w = std::max(image.desc.width >> r.mip, 1u), h = std::max(image.desc.height >> r.mip, 1u);
         std::uint32_t at = 0u;
         while (at < s.layer_scratch.size() &&
-               (s.layer_scratch[at].format != image.format || s.layer_scratch[at].width != w || s.layer_scratch[at].height != h)) {
+               (std::find(scratch_of.begin(), scratch_of.begin() + static_cast<std::ptrdiff_t>(i), at) != scratch_of.begin() + static_cast<std::ptrdiff_t>(i) ||
+                s.layer_scratch[at].format != image.format || s.layer_scratch[at].width != w || s.layer_scratch[at].height != h)) {
             ++at;
         }
         if (at == s.layer_scratch.size()) {
@@ -2338,6 +2382,7 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
         const ProgramRef& r = binds.refs[i];
         if (r.kind == ProgramRef::Kind::Buffer && layout[i].kind == ProgramBind::RwBuffer) {
             s.buffers[r.handle].written = true;
+            s.buffers[r.handle].apart = false;
         }
         if (layout[i].kind != ProgramBind::RwTexture || r.kind != ProgramRef::Kind::Image) {
             continue;

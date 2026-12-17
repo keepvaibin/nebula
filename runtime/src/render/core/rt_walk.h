@@ -1476,7 +1476,7 @@ private:
     std::array<bool, kRtResCount> aliased_{};
     struct AliasAt {
         std::uint32_t level = 0u;
-        RtRes before = RtRes::None, after = RtRes::None;
+        RtRes image = RtRes::None;
     };
     std::vector<AliasAt> alias_at_;
     std::vector<RtImageLife> alias_lives_;

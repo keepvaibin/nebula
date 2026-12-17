@@ -8,6 +8,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/display_aspect.h"
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/device_memory.h"
 #include "galaxy/first_start_note.h"
@@ -658,10 +659,10 @@ void RendererMtl::wait_for_fence_value(std::uint64_t fence_value) {
         throw std::runtime_error("invalid frame-specific GPU fence wait");
     }
     // A GPU that is only slow (another program on it, a long shader compile) is waited for, in slices that say so, and
-    // the game's quit ends the wait; only a failed command buffer or a minute without an end is a lost device, which
+    // the game's quit ends the wait; only a failed command buffer or kGpuLostAfterMs without an end is a lost device, which
     // the render core recovers from (its text has to say so: crash_report.cpp gpu_lost reads it).
     mtl::Context& context = mtl::Context::get();
-    constexpr int kSlices = 6;
+    constexpr int kSlices = static_cast<int>(kGpuLostAfterMs / 10'000u);
     for (int slice = 1; !context.wait(fence_value, 10'000'000'000ull); ++slice) {
         std::string failure;
         if (context.take_failure(failure)) {

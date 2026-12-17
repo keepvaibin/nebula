@@ -925,7 +925,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                     aliased_[placed.image] = true;
                 }
                 for (const rt::AliasBarrier& barrier : alias_plan_.barriers) {
-                    alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.before), static_cast<RtRes>(barrier.after)});
+                    alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.image)});
                 }
                 // What the frame's transient images take shared, and what they took committed one by one.
                 ::galaxy::bench::note_transient_heap(alias_plan_.heap_bytes, alias_plan_.committed_bytes);
@@ -1153,12 +1153,16 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
         ++report.pose_skipped;
         return true;
     }
+    const auto lost = [&]() {
+        pose_schedule_.not_posed(skin.key);
+        return false;
+    };
     const std::size_t palette_bytes = pose_tracer_scratch_.size() * sizeof(float);
     const std::size_t binds_bytes = streams->binds.size() * sizeof(float);
     const RtUpload tables = in.allocate(palette_bytes + binds_bytes, 256u);
     const RtUpload constants = in.allocate(256u, 256u);
     if (tables.cpu == nullptr || constants.cpu == nullptr) {
-        return false;  // the upload memory is full: by its draw matrices this frame
+        return lost();  // the upload memory is full: by its draw matrices this frame
     }
     std::memcpy(tables.cpu, pose_tracer_scratch_.data(), palette_bytes);
     std::memcpy(static_cast<std::uint8_t*>(tables.cpu) + palette_bytes, streams->binds.data(), binds_bytes);
@@ -1174,6 +1178,7 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     binds.buffers[3] = backend_.view_of(tables.gpu, palette_bytes + binds_bytes, tables_at);
     binds.sharc_hash_read = streams->buffer;  // t30: the pass's tracer buffer read whole (rt_pose.hlsl g_streams)
     binds.write_buffer = posed_buffer_;
+    binds.write_apart = true;
     rt::PoseConstants pc{};
     pc.at[0] = positions_at;
     pc.at[1] = matrices_at;
@@ -1189,12 +1194,12 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     pc.tables_at[2] = streams->tangents_at;
     pc.tables_at[3] = streams->normals_at;
     if (skin.attributes == 0u && !bent) {
-        return false;  // no normal to pose: by its draw matrices
+        return lost();  // no normal to pose: by its draw matrices
     }
     std::memcpy(constants.cpu, &pc, sizeof(pc));
     binds.constants = {constants.gpu, 256u};
     if (!backend_.dispatch(RtShader::Pose, binds, ceil_div(skin.vertex_count, 64u), 1u)) {
-        return false;
+        return lost();
     }
     geometry_.move(skin.key, input);
     posed_[index] = 1u;
@@ -1304,6 +1309,7 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
                                                    : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
             binds.buffers[2] = rows;
             binds.write_buffer = skin_buffer_;
+            binds.write_apart = true;
             SkinConstants sc{};
             sc.at[0] = positions_at;
             sc.at[1] = matrices_at;
@@ -2378,7 +2384,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // the level's own barriers put them in the use its passes have.
             for (const AliasAt& at_level : alias_at_) {
                 if (at_level.level == this_level) {
-                    backend_.alias(images_[0][static_cast<std::size_t>(at_level.before)], images_[0][static_cast<std::size_t>(at_level.after)]);
+                    backend_.alias(images_[0][static_cast<std::size_t>(at_level.image)]);
                 }
             }
             backend_.prepare(level_binds.data(), count);

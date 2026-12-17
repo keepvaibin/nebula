@@ -271,6 +271,7 @@ private:
     unsigned descriptors_per_frame_ = 0;
     unsigned frame_base_ = 0;  // ring index of this frame's segment
     unsigned cursor_ = 0;
+    unsigned flushed_ = 0;  // this frame's tables below it are in the heap (flush)
     unsigned increment_ = 0;
     unsigned frames_in_flight_ = 0;
 };

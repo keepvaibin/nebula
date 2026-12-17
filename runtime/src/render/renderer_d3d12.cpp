@@ -1,4 +1,5 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
@@ -112,7 +113,6 @@ bool detail::ConversionRtvSlot::bind(
 namespace {
 
 // How long a GPU fence wait may take before the device is treated as lost.
-constexpr std::uint32_t kFenceWaitTimeoutMs = 30'000u;
 
 // Present-blit root signature; lives as long as the RendererD3D12.
 static ComPtr<ID3D12RootSignature> s_blit_root_sig;
@@ -174,17 +174,17 @@ static void d3d_check(HRESULT hr, const char* label) {
     }
 }
 
-// Once-per-process device-removal triage: removal reason, DRED auto
+// Once-a-device removal triage: removal reason, DRED auto
 // breadcrumbs (last executed op per command list), page-fault VA, and any
 // stored debug-layer messages.
+bool g_removal_told = false;  // cleared with each new device (initialize)
 static void dump_device_removal(ID3D12Device* dev) {
     if (dev == nullptr) return;
     const HRESULT reason = dev->GetDeviceRemovedReason();
     if (reason == S_OK) return;
 
-    static bool s_dumped = false;
-    if (s_dumped) return;
-    s_dumped = true;
+    if (g_removal_told) return;
+    g_removal_told = true;
 
     std::cerr << "[Renderer] DEVICE REMOVED reason=0x" << std::hex
               << std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(reason))
@@ -489,6 +489,7 @@ void DescriptorRing::begin_frame(unsigned frame_slot) {
     frame_slot_ = frame_slot;
     frame_base_ = persistent_descriptors_ + frame_slot * descriptors_per_frame_;
     cursor_     = frame_base_;
+    flushed_    = frame_base_;
     frame_ready_ = true;
     bound_list_ = nullptr;
 }
@@ -565,6 +566,7 @@ void DescriptorRing::grow_persistent(unsigned persistent) {
         cursor_ = frame_base_ + used;
     }
     copy_in(0u, persistent_cursor_);
+    flushed_ = frame_base_;  // the new heap has none of the frame's tables yet
     flush();
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
@@ -630,6 +632,7 @@ void DescriptorRing::grow_frames(unsigned per_frame) {
         cursor_ = frame_base_ + used;
     }
     copy_in(0u, persistent_cursor_);
+    flushed_ = frame_base_;  // the new heap has none of the frame's tables yet
     flush();
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
@@ -664,9 +667,12 @@ DescriptorRing::Table DescriptorRing::allocate(unsigned count) {
     return table;
 }
 
+// Only what no flush of the frame has copied: commands already sent may be reading the tables before it, which may not
+// change while they do.
 void DescriptorRing::flush() {
-    if (frame_ready_) {
-        copy_in(frame_base_, cursor_ - frame_base_);
+    if (frame_ready_ && cursor_ > flushed_) {
+        copy_in(flushed_, cursor_ - flushed_);
+        flushed_ = cursor_;
     }
 }
 
@@ -697,6 +703,7 @@ Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> DescriptorRing::resize_textures(uns
     heap_ = std::move(next);
     texture_descriptors_ = texture_descriptors;
     copy_in(0u, persistent_cursor_);
+    flushed_ = frame_base_;  // the new heap has none of the frame's tables yet
     flush();
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
@@ -2101,6 +2108,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             adapter = candidate;
             adapter_desc = description;
             device_ = std::move(candidate_device);
+            g_removal_told = false;
             return true;
         };
         // The GPU chosen in the settings (config.ini gpu) comes first, whatever Windows' GPU preference
@@ -4674,7 +4682,7 @@ void RendererD3D12::wait_for_fence_value(std::uint64_t fence_value) {
         return;
     }
     const auto deadline = std::chrono::steady_clock::now() +
-        std::chrono::milliseconds(kFenceWaitTimeoutMs);
+        std::chrono::milliseconds(kGpuLostAfterMs);
     const HRESULT event_hr =
         fence_->SetEventOnCompletion(fence_value, fence_event_);
     if (FAILED(event_hr)) {

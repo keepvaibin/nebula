@@ -79,6 +79,9 @@ public:
     // Draw `key` named this frame with `vertices` vertices and pose hash `hash`. False where the buffer has no room (the
     // caller grows it, reset(), and names every draw again).
     bool name(std::uint64_t key, std::uint32_t vertices, std::uint64_t hash, std::uint64_t frame, PoseStep& out);
+    // The pose name() asked for was not recorded (the upload memory full, the dispatch refused): the draw is as it was before,
+    // so the next frame's same pose is asked for again, not held over vertices nothing wrote.
+    void not_posed(std::uint64_t key) noexcept;
     // Once a frame, after every name(): a draw no frame named for Geometry::kFramesToForget frames gives its slots back
     // kFramesToRelease frames later (the GPU may still read them).
     void end_frame(std::uint64_t frame);
@@ -98,6 +101,9 @@ private:
         std::uint64_t named_frame = 0u;
         std::uint32_t current = 0u;  // the slot holding the newest pose
         bool posed = false;
+        std::uint64_t hash_before = 0u;  // as before the frame's name(): not_posed
+        std::uint32_t current_before = 0u;
+        bool posed_before = false;
     };
     RangePages pages_;
     std::uint64_t capacity_ = 0u, frame_ = ~0ull;

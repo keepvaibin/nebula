@@ -337,24 +337,27 @@ std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offse
     return image;
 }
 
-void Backend::alias(std::uint32_t before, std::uint32_t after) {
+void Backend::alias(std::uint32_t image) {
     if (state_ == nullptr || !state_->recording) {
         ++g_log.faults;  // outside a begin: nothing to record it into
         return;
     }
-    const auto next = state_->placed.find(after);
-    const auto last = state_->placed.find(before);
-    if (next == state_->placed.end() || last == state_->placed.end() || !state_->overlap(next->second, last->second)) {
-        ++g_log.faults;  // an aliasing barrier between images that share no memory
+    const auto next = state_->placed.find(image);
+    unsigned shared = 0u;
+    if (next != state_->placed.end()) {
+        for (auto& [other, placed] : state_->placed) {
+            if (other != image && state_->overlap(placed, next->second)) {
+                placed.valid = false;
+                ++shared;
+            }
+        }
+        next->second.valid = true;
+    }
+    if (shared == 0u) {
+        ++g_log.faults;  // an aliasing barrier for an image that shares no memory
         return;
     }
     ++g_log.aliases;
-    for (auto& [image, placed] : state_->placed) {
-        if (image != after && state_->overlap(placed, next->second)) {
-            placed.valid = false;
-        }
-    }
-    next->second.valid = true;
 }
 
 bool Backend::async_compute() const noexcept { return state_ != nullptr && g_log.async_queue; }

@@ -2,6 +2,7 @@
 // The Vulkan renderer's scene target (renderer_vk.h): its targets, draws, clears, copies and test captures.
 
 #include "galaxy/host_extension.h"
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/pbr/pbr_shaders.h"
@@ -343,7 +344,7 @@ void RendererVk::run_one_time(const std::function<void(VkCommandBuffer)>& record
     vk::check(vkBeginCommandBuffer(commands, &begin), "vkBeginCommandBuffer");
     record(commands);
     vk::check(vkEndCommandBuffer(commands), "vkEndCommandBuffer");
-    const bool done = context.wait(context.submit(commands), 10'000'000'000ull);
+    const bool done = context.wait(context.submit(commands), kGpuLostAfterNs);
     vkFreeCommandBuffers(device, utility_pool_, 1, &commands);
     if (!done) {
         throw std::runtime_error("one-time GPU work timed out or the device was lost");

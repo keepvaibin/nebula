@@ -1665,7 +1665,7 @@ std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offse
 
 // The encoder boundary orders `before`'s last writes ahead of `after`'s first (tracked heap); `after`'s contents begin
 // undefined, as every alias's.
-void Backend::alias(std::uint32_t, std::uint32_t) {
+void Backend::alias(std::uint32_t) {
     if (state_ != nullptr) {
         state_->close();
     }
@@ -2095,7 +2095,7 @@ void Backend::free_heap(std::uint32_t) noexcept {}
 std::uint32_t Backend::make_placed_image(std::uint32_t, std::uint64_t, ImageFormat, std::uint32_t, std::uint32_t, const char*, std::uint32_t) {
     return kNoImage;
 }
-void Backend::alias(std::uint32_t, std::uint32_t) {}
+void Backend::alias(std::uint32_t) {}
 bool Backend::async_compute() const noexcept { return false; }
 void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }

@@ -22,11 +22,27 @@ struct HeapPlacement {
     std::uint64_t bytes = 0u;
     std::uint64_t alignment = 0u;
 };
-// Before step `step`, `after` takes memory `before` held earlier in the frame.
+// Before step `step`, `image` takes memory other images held, earlier in the frame or at the end of the last one
+// (Backend::alias).
 struct AliasBarrier {
     std::uint32_t step = 0u;
-    std::uint32_t before = 0u;
-    std::uint32_t after = 0u;
+    std::uint32_t image = 0u;
+};
+
+// Who holds a heap's memory while the frame is recorded: an image taking its part ends every image that held any of it.
+class HeapHolders {
+public:
+    // The images ended, valid until the next call.
+    [[nodiscard]] const std::vector<std::uint32_t>& take(std::uint32_t image, std::uint32_t heap, std::uint64_t offset, std::uint64_t bytes);
+    void forget(std::uint32_t image) noexcept;  // freed
+
+private:
+    struct Held {
+        std::uint32_t image = 0u, heap = 0u;
+        std::uint64_t offset = 0u, bytes = 0u;
+    };
+    std::vector<Held> held_;
+    std::vector<std::uint32_t> ended_;
 };
 struct TransientHeapPlan {
     std::uint64_t heap_bytes = 0u;            // the one placed heap
