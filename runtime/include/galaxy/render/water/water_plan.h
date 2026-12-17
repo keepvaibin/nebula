@@ -58,7 +58,10 @@ struct BodyBounds {
 // ---------------------------------------------------------------------------------------------------------------
 // O9: the visible-amplitude gate.
 
-inline constexpr float kRefitPixels = 0.5f;
+// A body takes its waves' shape once they stand this high on the screen, and keeps it until they are half that: the change is under
+// a pixel's quarter, and an eye that stays about the limit does not turn it on and off.
+inline constexpr float kRefitPixels = 0.25f;
+inline constexpr float kRestPixels = 0.125f;
 
 // The body's largest wave amplitude projected at its nearest visible point (pixels).
 [[nodiscard]] float visible_amplitude_pixels(float amplitude, float distance, const WaterView& view) noexcept;
@@ -181,6 +184,7 @@ private:
     std::array<CascadeConstants, 3> cascades_;
     double waves_at_ = -1.0;   // the time the waves were last computed for
     double ripple_rest_since_ = -1.0;
+    std::vector<bool> moving_;  // by body: displaced when last seen
 };
 
 inline constexpr float kRippleStopDistance = 3000.0f;

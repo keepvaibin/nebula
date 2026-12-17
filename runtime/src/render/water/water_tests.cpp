@@ -875,6 +875,24 @@ void test_o9_o10_plan() {
     const WaterView beach = looking({5000.0f, 300.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
     check(visible_amplitude_pixels(body_amplitude(bowl, cascades), nearest_distance(bowl, beach), beach) >= kRefitPixels,
           "O9: Beach Bowl seen from its beach is displaced");
+    // An eye that rocks about the limit changes the body's form once, not at every pass (RB-13); one that goes far away lets it rest.
+    {
+        const float amplitude = body_amplitude(bowl, cascades), limit = amplitude * beach.pixels_per_radian() / kRefitPixels;
+        WaterPlanner planner(cascades);
+        std::uint32_t changes = 0u;
+        bool last = false, rests = false;
+        for (int f = 0; f <= 240; ++f) {
+            WaterView v = beach;
+            const float away = f < 240 ? limit * (1.0f + 0.3f * std::sin(0.2f * static_cast<float>(f))) : 3.0f * limit;
+            v.eye = bowl.origin + bowl.up * away;
+            v.frustum = Frustum{};
+            const bool now = planner.plan(WaterFrameInput{}, {bowl}, v, {false}).bodies[0].displaced;
+            changes += f < 240 && now != last ? 1u : 0u;
+            rests = !now;
+            last = now;
+        }
+        check(changes == 1u && rests, "O9: a body about the limit takes its waves' shape once, and rests when far away");
+    }
     // Behind the eye: culled; occluded last frame: culled; the eye inside: drawn whatever the view.
     const WaterView away = looking({5000.0f, 300.0f, 0.0f}, {20000.0f, 300.0f, 0.0f});
     FluidBodyDesc pool;

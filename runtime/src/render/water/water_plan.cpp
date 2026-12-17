@@ -333,6 +333,7 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
                                   const WaterView& view, const std::vector<bool>& occluded_last_frame) {
     WaterFramePlan out;
     out.bodies.resize(bodies.size());
+    moving_.resize(bodies.size(), false);
     bool any_waves = input.waves_wanted;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const FluidBodyDesc& b = bodies[i];
@@ -344,7 +345,8 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
             continue;
         }
         p.amplitude_px = visible_amplitude_pixels(body_amplitude(b, cascades_), nearest_distance(b, view), view);
-        p.displaced = p.amplitude_px >= kRefitPixels;
+        p.displaced = p.amplitude_px >= (moving_[i] ? kRestPixels : kRefitPixels);
+        moving_[i] = p.displaced;
         p.refit = p.displaced;
         any_waves = any_waves || b.waves > 0.0f;
     }
