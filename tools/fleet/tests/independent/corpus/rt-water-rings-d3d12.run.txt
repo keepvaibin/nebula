@@ -1,0 +1,75 @@
+[    1.153] host: started hidden
+[    1.156] extension: harness: plan read: 5 setup lines, 3 steps
+[    1.156] boot: main at 1173 ms
+[d3d12] runtime: the Agility SDK's from D3D12\ (device factory)
+[gpu] d3d12 debug-layer=0
+[d3d12] barriers: enhanced
+[gpu] adapter="NVIDIA GeForce RTX 5090" vram-mb=32187 shared-mb=46648 host-ram-mb=63032 software=0 vendor=0x10de device=0x2b85
+[gpu] driver=32.0.16.1088
+[rt] caps d3d12: ray-queries=1 acceleration-structures=1 bindless=1 null-descriptors=1 shaders=1 micromaps=1 unified-memory=0 enabled=1 setting=1: ray tracing can run
+[post-process] aa=0 smaa-quality=2 upscaler=0 sharpness=0
+[gpu] descriptor heap: resource binding tier 3, no named limit
+[    3.627] boot: renderer started at 3643 ms
+[    3.632] [power] display held on (playing)
+[    3.664] boot: first game frame at 3680 ms
+[rt] d3d12: raytracing tier 1.2; opacity micromaps off (the tracer's shaders are Shader Model 6.6)
+[rt] d3d12: async compute queue on
+[rt] the tracer's pipelines are being made: the raster draws until they are
+[display] output SDR, colour space 0, 8 bits, peak 1000 nits, full frame 400 nits, black 0.01 nits
+[rt] passes: 35 pipelines made after the start in 417.9 ms, 5 at their first use
+[rt] ray tracing started
+[display] refresh-hz=60
+[    4.200] boot: title screen at 4216 ms
+[    4.207] boot: first 3D scene at 4224 ms
+[rt] camera cut at game frame 21
+[rt] parts: preset high sun high lights high gi high reflections high clear high volume high (word 0x00fff)
+[rt] camera cut at game frame 23
+[    4.628] host: frame 92, file reads 70, save ops 5, sound blocks 606, sound subframes 606, renderer frames 184
+[rt] camera cut at game frame 89
+[    5.629] host: frame 133, file reads 70, save ops 5, sound blocks 880, sound subframes 880, renderer frames 266
+[    6.628] host: frame 159, file reads 70, save ops 5, sound blocks 1053, sound subframes 1053, renderer frames 318
+[    7.629] host: frame 172, file reads 70, save ops 5, sound blocks 1140, sound subframes 1140, renderer frames 344
+[    8.628] host: frame 185, file reads 70, save ops 5, sound blocks 1226, sound subframes 1226, renderer frames 370
+[    9.628] host: frame 198, file reads 70, save ops 5, sound blocks 1313, sound subframes 1313, renderer frames 396
+[   10.629] host: frame 210, file reads 70, save ops 5, sound blocks 1393, sound subframes 1393, renderer frames 420
+[   11.629] host: frame 223, file reads 70, save ops 5, sound blocks 1480, sound subframes 1480, renderer frames 446
+[   12.628] host: frame 256, file reads 70, save ops 5, sound blocks 1700, sound subframes 1700, renderer frames 512
+[   13.629] host: frame 284, file reads 70, save ops 5, sound blocks 1886, sound subframes 1886, renderer frames 568
+[   14.628] host: frame 308, file reads 70, save ops 5, sound blocks 2046, sound subframes 2046, renderer frames 616
+[rt] camera cut at game frame 315
+[   15.627] host: frame 331, file reads 70, save ops 5, sound blocks 2200, sound subframes 2200, renderer frames 662
+[   16.628] host: frame 359, file reads 70, save ops 5, sound blocks 2393, sound subframes 2393, renderer frames 719
+[   17.628] host: frame 390, file reads 70, save ops 5, sound blocks 2593, sound subframes 2593, renderer frames 780
+[   18.628] host: frame 418, file reads 70, save ops 5, sound blocks 2780, sound subframes 2780, renderer frames 836
+[   19.629] host: frame 439, file reads 70, save ops 5, sound blocks 2920, sound subframes 2920, renderer frames 878
+[   20.629] host: frame 462, file reads 70, save ops 5, sound blocks 3073, sound subframes 3073, renderer frames 924
+[rt] camera cut at game frame 568
+[   21.628] host: frame 572, file reads 70, save ops 5, sound blocks 3806, sound subframes 3806, renderer frames 1144
+[rt] camera cut at game frame 569
+[rt] camera cut at game frame 570
+[rt] camera cut at game frame 571
+[rt] camera cut at game frame 572
+[rt] camera cut at game frame 573
+[   22.629] host: frame 669, file reads 70, save ops 5, sound blocks 4453, sound subframes 4453, renderer frames 1338
+[   23.628] host: frame 703, file reads 70, save ops 5, sound blocks 4680, sound subframes 4680, renderer frames 1406
+[   24.628] host: frame 724, file reads 70, save ops 5, sound blocks 4820, sound subframes 4820, renderer frames 1448
+[   25.627] host: frame 753, file reads 70, save ops 5, sound blocks 5013, sound subframes 5013, renderer frames 1506
+[   26.628] host: frame 795, file reads 70, save ops 5, sound blocks 5294, sound subframes 5293, renderer frames 1591
+[   27.629] host: frame 830, file reads 70, save ops 5, sound blocks 5526, sound subframes 5526, renderer frames 1660
+[   28.628] host: frame 882, file reads 70, save ops 5, sound blocks 5873, sound subframes 5873, renderer frames 1764
+[   29.628] host: frame 921, file reads 70, save ops 5, sound blocks 6133, sound subframes 6133, renderer frames 1842
+[   30.208] extension: harness: frame 0 is game frame 962
+[   30.628] host: frame 1000, file reads 70, save ops 5, sound blocks 6660, sound subframes 6660, renderer frames 2000
+[   31.628] host: frame 1091, file reads 70, save ops 5, sound blocks 7266, sound subframes 7266, renderer frames 2182
+[   32.627] host: frame 1182, file reads 70, save ops 5, sound blocks 7873, sound subframes 7873, renderer frames 2364
+[rt] camera cut at game frame 1263
+[   33.628] host: frame 1272, file reads 70, save ops 5, sound blocks 8473, sound subframes 8473, renderer frames 2544
+[   34.628] host: frame 1358, file reads 70, save ops 5, sound blocks 9046, sound subframes 9046, renderer frames 2716
+[snapshot] X:/run qpc=4821416177369 kind=game
+[   35.629] host: frame 1448, file reads 70, save ops 5, sound blocks 9646, sound subframes 9646, renderer frames 2896
+[   36.628] host: frame 1537, file reads 70, save ops 5, sound blocks 10240, sound subframes 10240, renderer frames 3074
+[   36.898] host: the window was closed
+[   36.909] host: 3D scenes 1520
+[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0 sound-loops-empty=0 target-passes-lost=0 lists-refused=0
+[d3d12] GPU drains in play: 0 in frames 1 to 1563; waits between frames for a size or format change: 0
+[   36.919] host: the game ended

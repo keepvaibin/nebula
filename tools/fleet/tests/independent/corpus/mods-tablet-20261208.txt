@@ -1,0 +1,657 @@
+$ <home>\AppData\Local\Programs\Python\Python312\python.exe -X utf8 -I D:\NebulaWork\MarioGalaxyRecomp\Nebula-a2-perf\tools\lumacore\mod_tests.py --bin D:\NebulaWork\build\gate-Nebula-a2-perf\android\test-bin-arm64-v8a --work <run>\runs-mods-tablet-vulkan --renderer vulkan --lock <run>\harness-mods-tablet-vulkan.lock --commit 1a036e3742 --jobs 28 --parallel 1 --device <tablet>
+mod_tests: 538 mods built, 11 failed (logs in <run>\runs-mods-tablet-vulkan\build-logs)
+mod_tests: consent/6401-import left out on a device: a mod installed by the import start argument
+mod_tests: controls/6305a-list left out on a device: it runs on windows, linux, macos
+mod_tests: guard/1603-before-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1606-after-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1609-wrap-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1612-replace-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1615-start-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1618-stop-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1621-timer-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1621b-timer-divide-bare left out on a device: it runs on windows, linux
+mod_tests: guard/1624-made-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1627-override-divide left out on a device: it runs on windows, linux
+mod_tests: guard/1630-nested-divide left out on a device: it runs on windows, linux
+mod_tests: harness/11-import-matches-check left out on a device: a mod installed by the import start argument
+mod_tests: import/6101-import-good left out on a device: a mod installed by the import start argument
+mod_tests: import/6102-import-refused left out on a device: a mod installed by the import start argument
+mod_tests: import/6103-import-needs left out on a device: a mod installed by the import start argument
+mod_tests: import/6104-import-already left out on a device: a mod installed by the import start argument
+mod_tests: import/6105-import-takes-over left out on a device: a mod installed by the import start argument
+mod_tests: modules/1703-safe-start-asked left out on a device: a safe start asked by argument
+mod_tests: safestart/6601-asked left out on a device: a safe start asked by argument
+mod_tests: safestart/6604-notice-wide left out on a device: a safe start asked by argument
+aftercrash/6701-start-crash              vulkan  pass           
+aftercrash/6702-start-crash-next         vulkan  pass           
+aftercrash/6703-start-crash-again        vulkan  pass           
+aftercrash/6704-start-crash-twice        vulkan  pass           
+aftercrash/6705-twice-stays-off          vulkan  pass           
+aftercrash/6706-play-crash               vulkan  pass           
+aftercrash/6707-play-crash-next          vulkan  pass           
+aftercrash/6708-play-crash-again         vulkan  pass           
+aftercrash/6709-play-crash-not-twice     vulkan  pass           
+aftercrash/6710-code-crash               vulkan  pass           
+aftercrash/6711-code-crash-after         vulkan  pass           
+aftercrash/6712-stop-crash               vulkan  pass           
+aftercrash/6713-stop-crash-next          vulkan  pass           
+anim/3601-walk-replace                   vulkan  pass           
+anim/3602-walk-not-a-joint               vulkan  pass           
+anim/3603-walk-events                    vulkan  pass           
+anim/3604-walk-events-past-end           vulkan  pass           
+anim/3605-blink-shut                     vulkan  pass           
+anim/3606-blink-no-such-material         vulkan  pass           
+anim-play/3401-param-refusals            vulkan  pass           
+anim-play/3611-anim-once                 vulkan  pass           
+anim-play/3612-anim-loop                 vulkan  pass           
+anim-play/3613-anim-colour               vulkan  pass           
+anim-play/3614-anim-args                 vulkan  pass           
+anim-play/3615-anim-detach               vulkan  pass           
+anim-play/3616-anim-again                vulkan  pass           
+anim-play/3617-anim-game-walk            vulkan  pass           
+anim-play/3618-anim-replaced-walk        vulkan  pass           
+anim-play/3619-anim-events               vulkan  pass           
+anim-play/3620-anim-many                 vulkan  pass           
+assets/2801-assets-read                  vulkan  pass           
+assets/2802-assets-mistakes              vulkan  pass           
+assets/2803-assets-own                   vulkan  pass           
+assets/2804-assets-provide               vulkan  pass           
+assets/2805-assets-provide-mistakes      vulkan  pass           
+assets/2806-assets-provide-two           vulkan  pass           
+assets/2807-assets-cook                  vulkan  pass           
+assets/2808-bad-pointers                 vulkan  pass           
+assets/2809-assets-provide-session       vulkan  pass           
+assets/2810-assets-cook-held             vulkan  pass           
+audio/2601-audio-play                    vulkan  pass           
+audio/2602-audio-limit                   vulkan  pass           
+audio/2603-audio-stream                  vulkan  pass           
+audio/2604-audio-mistakes                vulkan  pass           
+audio/2605-audio-tap                     vulkan  pass           
+audio/2606-capture-mic                   vulkan  pass           
+audio/2607-capture-camera                vulkan  pass           
+audio/2608-audio-place                   vulkan  pass           
+audio/2609-audio-game                    vulkan  pass           
+audio/2610-audio-replace                 vulkan  pass           
+audio/2611-audio-placeholder             vulkan  pass           
+audio/2612-bad-pointers                  vulkan  pass           
+audio/2613-bad-pointers                  vulkan  pass           
+audio/2614-audio-game-reuse              vulkan  pass           
+blocklist/6604-block                     vulkan  pass           
+blocklist/6605-blocked-after             vulkan  pass           
+blocklist/6606-unblock                   vulkan  pass           
+classes/1401-made-taken-thrown           vulkan  pass           
+classes/1402-refusals                    vulkan  pass           
+classes/1403-taken-out                   vulkan  pass           
+classes/1404-scene-again                 vulkan  pass           
+classes/1408-slots                       vulkan  pass           
+classes/1409-late-take-out               vulkan  pass           
+classes/1410-make-off-thread             vulkan  pass           
+classes/1411-rows-again                  vulkan  pass           
+classes/1412-past-1024                   vulkan  pass           
+code/2281-code-entry                     vulkan  pass           
+code/2282-code-elsewhere                 vulkan  pass           
+consent/6401b-allow                      vulkan  pass           
+consent/6401c-import-loads               vulkan  setup-failed   continue_from 6401-import: that test did not pass earlier in this suite
+consent/6402-not-now                     vulkan  pass           
+consent/6402b-escape                     vulkan  pass           
+consent/6406-choose                      vulkan  pass           
+consent/6409-no-code                     vulkan  pass           
+consent/6410-why-french                  vulkan  pass           
+consent/6411-why-fallback                vulkan  pass           
+controls/6305b-bind                      vulkan  fail           step 35: its after (fact mod.in-follow.spin2_bound at_least - 1) did not hold within 1735 frames
+cook/1182-texture-only-named             vulkan  pass           
+cook/1183-merge-refused-named            vulkan  pass           
+docs/3301-c-alone-hook                   vulkan  pass           
+draw/2401-draw-shapes                    vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\draw\2401-draw-shapes\android-vulkan\2401-f90 is missing (luma_test.py refs writes it after you look)
+draw/2402-draw-args                      vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\draw\2402-draw-args\android-vulkan\2402-f90 is missing (luma_test.py refs writes it after you look)
+draw/2403-draw-points                    vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\draw\2403-draw-points\android-vulkan\2403-f100 is missing (luma_test.py refs writes it after you look)
+draw/2404-draw-text                      vulkan  pass           
+effects/3501-fx-hand                     vulkan  pass           
+effects/3502-fx-missing                  vulkan  pass           
+effects/3503-fx-joint                    vulkan  pass           
+effects/3504-fx-args                     vulkan  pass           
+effects/3505-fx-tint                     vulkan  pass           
+effects/3506-fx-keep                     vulkan  pass           
+effects/3507-fx-no-mod                   vulkan  pass           
+effects/3508-replace                     vulkan  pass           
+effects/3509-group                       vulkan  pass           
+effects/3510-fx-on-model                 vulkan  pass           
+effects/3511-table-missing-particle      vulkan  pass           
+effects/3512-fx-limit                    vulkan  pass           
+effects/3513-fx-dies                     vulkan  pass           
+events/6901-events-told                  vulkan  pass           
+events/6902-achievement-events           vulkan  pass           
+fs/2301-write-read                       vulkan  pass           
+fs/2302-list-case                        vulkan  pass           
+fs/2303-move-remove                      vulkan  pass           
+fs/2304-remove-all                       vulkan  pass           
+fs/2305-path-rule                        vulkan  pass           
+fs/2306-limit                            vulkan  pass           
+fs/2307-cancel                           vulkan  pass           
+fs/2308-package                          vulkan  pass           
+fs/2309-exchange                         vulkan  pass           
+fs/2310-exchange-declined                vulkan  pass           
+fs/2310b-exchange-undeclared             vulkan  pass           
+fs/2311-two-mods                         vulkan  pass           
+fs/2312-quota                            vulkan  pass           
+fs/2313-write-at-end                     vulkan  pass           
+fs/2314-written-at-end                   vulkan  pass           
+fs/2315-bad-pointers                     vulkan  pass           
+fs/2316-writes-held                      vulkan  pass           
+fs/2317-folders-beside                   vulkan  pass           
+gone/1405-gone                           vulkan  pass           
+gone/1406-gone-old                       vulkan  pass           
+guard/1601-before-access                 vulkan  pass           
+guard/1602-before-illegal                vulkan  pass           
+guard/1604-after-access                  vulkan  pass           
+guard/1605-after-illegal                 vulkan  pass           
+guard/1607-wrap-access                   vulkan  pass           
+guard/1608-wrap-illegal                  vulkan  pass           
+guard/1610-replace-access                vulkan  pass           
+guard/1611-replace-illegal               vulkan  pass           
+guard/1613-start-access                  vulkan  pass           
+guard/1614-start-illegal                 vulkan  pass           
+guard/1616-stop-access                   vulkan  pass           
+guard/1617-stop-illegal                  vulkan  pass           
+guard/1619-timer-access                  vulkan  pass           
+guard/1619b-timer-access-bare            vulkan  pass           
+guard/1620-timer-illegal                 vulkan  pass           
+guard/1620b-timer-illegal-bare           vulkan  pass           
+guard/1622-made-access                   vulkan  pass           
+guard/1623-made-illegal                  vulkan  pass           
+guard/1625-override-access               vulkan  pass           
+guard/1626-override-illegal              vulkan  pass           
+guard/1628-nested-access                 vulkan  pass           
+guard/1629-nested-illegal                vulkan  pass           
+guard/1631-cost-none                     vulkan  pass           
+guard/1634-code-time                     vulkan  pass           
+guard/1640-walk-after-host-call          vulkan  pass           
+guard/1641-walk-two-frames               vulkan  pass           
+guard/1642-walk-leaf                     vulkan  pass           
+guard/1643-library-fault                 vulkan  pass           
+guard/1644-callback-guarded              vulkan  pass           
+guard/1645-callback-direct               vulkan  pass           
+guard/1646-library-chain                 vulkan  pass           
+guard/1647-cut-two-step                  vulkan  pass           
+guard/1648-two-callers                   vulkan  pass           
+guard/1649-call-mod-cost                 vulkan  pass           
+guard/1650-crash-names-callback          vulkan  pass           
+guard/1651-crash-names-callback-next     vulkan  pass           
+guard/1652-common-place-page             vulkan  pass           
+guard/1653-callback-late-take-out        vulkan  pass           
+guard/1654-before-stuck                  vulkan  pass           
+guard/1655-before-stuck-calls            vulkan  pass           
+guard/1656-timer-stuck                   vulkan  pass           
+guard/1657-start-stuck                   vulkan  pass           
+guard/1658-worker-access                 vulkan  pass           
+guard/1659-worker-stuck                  vulkan  pass           
+guard/1660-draw-access                   vulkan  pass           
+guard/1661-draw-stuck                    vulkan  pass           
+guard/1662-audio-event-access            vulkan  pass           
+guard/1663-audio-event-stuck             vulkan  pass           
+guard/1664-paused-frame-access           vulkan  pass           
+guard/1665-paused-frame-stuck            vulkan  pass           
+guard-crash/1632-not-resumed-deep        vulkan  pass           
+guard-crash/1633-not-resumed-game        vulkan  pass           
+harness/01-fact-pass                     vulkan  pass           the runner answered pass, as expected.json says
+harness/02-fact-fail                     vulkan  pass           the runner answered fail, as expected.json says
+harness/03-stage-missing                 vulkan  pass           the runner answered setup-failed, as expected.json says
+harness/03b-scenario-missing             vulkan  pass           the runner answered setup-failed, as expected.json says
+harness/04a-spin-granted                 vulkan  pass           the runner answered pass, as expected.json says
+harness/04b-spin-withheld                vulkan  pass           the runner answered pass, as expected.json says
+harness/04d-spin-why                     vulkan  pass           
+harness/05-fault-unlisted                vulkan  pass           the runner answered fail, as expected.json says
+harness/06a-picture-self                 vulkan  fail           the runner answered harness-error (the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\harness\06a-picture-self\refs\android-vulkan\title.png is missing (luma_test.py refs writes it after you look)); verdict 'harness-error', the contract wants ['pass']
+harness/06b-picture-size                 vulkan  fail           the runner answered harness-error (the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\harness\06b-picture-size\refs\android-vulkan\small.png is missing (luma_test.py refs writes it after you look)); verdict 'harness-error', the contract wants ['fail']; the reason does not name '16x16': 'the reference D:\\NebulaWork\\build\\gate-runs\\20261208-033240-1a036e3742-final\\runs-mods-tablet-vulkan\\tree\\tests\\mods\\harness\\06b-picture-size\\refs\\android-vulkan\\small.png is missing (luma_test.py refs writes it after you look)'; the reason does not match '[0-9]+x[0-9]+.*16x16|16x16.*[0-9]+x[0-9]+': 'the reference D:\\NebulaWork\\build\\gate-runs\\20261208-033240-1a036e3742-final\\runs-mods-tablet-vulkan\\tree\\tests\\mods\\harness\\06b-picture-size\\refs\\android-vulkan\\small.png is missing (luma_test.py refs writes it after you look)'
+harness/07a-unknown-key                  vulkan  pass           the runner answered harness-error, as expected.json says
+harness/07b-call-unsupported             vulkan  pass           the runner answered harness-error, as expected.json says
+harness/07c-two-ends                     vulkan  pass           the runner answered harness-error, as expected.json says
+harness/07d-wrong-type                   vulkan  pass           the runner answered harness-error, as expected.json says
+harness/08-bare-boot                     vulkan  pass           the runner answered pass, as expected.json says
+harness/09-object-missing                vulkan  pass           the runner answered setup-failed, as expected.json says
+harness/10-same-twice                    vulkan  pass           the runner answered pass, as expected.json says
+harness/12a-save-write                   vulkan  pass           the runner answered pass, as expected.json says
+harness/12b-save-continue                vulkan  pass           the runner answered pass, as expected.json says
+harness/13-language                      vulkan  pass           the runner answered pass, as expected.json says
+harness/14-code-denied                   vulkan  pass           the runner answered fail, as expected.json says
+harness/15-code-denied-expected          vulkan  pass           the runner answered pass, as expected.json says
+harness/16-object-after-death            vulkan  pass           the runner answered pass, as expected.json says
+harness/17-cond-japanese                 vulkan  pass           the runner answered pass, as expected.json says
+harness/18-mod-fact-form                 vulkan  pass           the runner answered fail, as expected.json says
+harness/19-settings-step                 vulkan  pass           the runner answered pass, as expected.json says
+harness/20a-class-arg                    vulkan  pass           the runner answered pass, as expected.json says
+harness/20b-class-none-live              vulkan  pass           the runner answered setup-failed, as expected.json says
+harness/20c-class-unknown                vulkan  pass           the runner answered harness-error, as expected.json says
+input/2501-follow                        vulkan  pass           
+input/2502-own-handles                   vulkan  pass           
+input/2503-host-menu                     vulkan  pass           
+input/2504-controls-row                  vulkan  fail           step 10: its after (fact mod.in-follow.spin2_bound is - 1) did not hold within 1200 frames
+input/2505-game                          vulkan  fail           fact mod.in-game.game_device is 1 (last) (actual: 3)
+input/2506-inject                        vulkan  pass           
+input/2507-inject-declined               vulkan  pass           
+input/2508-inject-undeclared             vulkan  pass           
+input/2509-inject-takeout                vulkan  pass           
+input/2510-text                          vulkan  pass           
+input/2511-dev                           vulkan  pass           
+input/2512-dev-declined                  vulkan  pass           
+input/2513-rumble                        vulkan  pass           
+input/2514-bad-pointers                  vulkan  pass           
+input/2515-look-two-mods                 vulkan  pass           
+k1/1160-unhook-last-body                 vulkan  pass           
+k1/1161-stop-hook                        vulkan  pass           
+k1/1162-number-port-default              vulkan  pass           
+k1/1163-number-port-kept                 vulkan  pass           
+k1/1164-number-port-outside              vulkan  pass           
+k1/1165-number-port-off-step             vulkan  pass           
+k1/1166-number-screen                    vulkan  pass           
+k1/1167-fault-in-body                    vulkan  pass           
+k1/1169-runtime-layout                   vulkan  pass           
+kitdata/2901-kit-data                    vulkan  pass           
+kitdata/2902-kit-data-no-schema          vulkan  pass           
+layers/1170-choose-first                 vulkan  pass           
+layers/1171-choose-again                 vulkan  pass           
+layers/1172-option-first                 vulkan  pass           
+layers/1173-option-changed               vulkan  pass           
+layers/1174-unknown-name                 vulkan  pass           
+layers/1175-no-layers-call               vulkan  pass           
+layers/1176-layers-fault                 vulkan  pass           
+layers/1177-begin-fault                  vulkan  pass           
+layers/1178-need-not-begun               vulkan  pass           
+layers/1179-need-not-started             vulkan  pass           
+layers/1180-unstable                     vulkan  pass           
+layers/1181-hand-over                    vulkan  pass           
+layout/3851-layout-cooked                vulkan  pass           
+layout/3852-layout-no-texture            vulkan  pass           
+layout/3853-font-cooked                  vulkan  pass           
+layout/3854-font-too-large               vulkan  pass           
+light/2461-light                         vulkan  pass           
+light/2462-light-args                    vulkan  pass           
+light/2463-light-limit                   vulkan  pass           
+loader/1101-replace-top                  vulkan  pass           
+loader/1102-replace-top-reversed         vulkan  pass           
+loader/1103-order                        vulkan  pass           
+loader/1104-order-reversed               vulkan  pass           
+loader/1105-skip-zero                    vulkan  pass           
+loader/1106-noskip-wrap-refused          vulkan  pass           
+loader/1107-skip-refused-once            vulkan  pass           
+loader/1108-api0-refused                 vulkan  pass           
+loader/1109-service-present              vulkan  pass           
+loader/1110-service-absent               vulkan  pass           
+loader/1111-service-optional             vulkan  pass           
+loader/1112-service-newer                vulkan  pass           
+loader/1113-memory                       vulkan  pass           
+loader/1114-report                       vulkan  pass           
+loader/1115-unhook                       vulkan  pass           
+loader/1116-thread                       vulkan  pass           
+loader/1117-frame                        vulkan  pass           
+loader/1118-partial                      vulkan  pass           
+loader/1119-churn                        vulkan  pass           
+loader/1120-released                     vulkan  pass           
+loader/1121-cxx                          vulkan  pass           
+loader/1122-written-over                 vulkan  pass           
+loader/1123-memory-most                  vulkan  pass           
+loader/1124-handles-most                 vulkan  pass           
+loader/1130-noresult-before              vulkan  pass           
+loader/1131-noresult-wrap                vulkan  pass           
+loader/1140-many-mods                    vulkan  pass           
+loader5/1122-mod-function                vulkan  pass           
+loader5/1123-mod-function-reversed       vulkan  pass           
+loader5/1124-dependent-gone              vulkan  pass           
+loader5/1125-mod-function-missing        vulkan  pass           
+loader5/1126-mod-function-signature      vulkan  pass           
+loader5/1127-mod-function-optional       vulkan  pass           
+loader5/1128-needs-missing               vulkan  pass           
+loader5/1129-needs-cycle                 vulkan  pass           
+loader5/1130-signature-has               vulkan  pass           
+loader5/1131-signature-has-japanese      vulkan  pass           
+loader5/1132-method-has                  vulkan  pass           
+loader5/1133-signature-many              vulkan  pass           
+loader5/1134-quit-stops                  vulkan  pass           
+make/1407-make                           vulkan  pass           
+make/1409-limits                         vulkan  pass           
+materials/3301-material-spheres          vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\materials\3301-material-spheres\android-vulkan\3301-front is missing (luma_test.py refs writes it after you look)
+materials/3302-material-stripes          vulkan  pass           
+materials/3303-material-reused           vulkan  pass           
+models/3201-model-hand                   vulkan  pass           
+models/3202-model-missing                vulkan  pass           
+models/3203-model-joint                  vulkan  pass           
+models/3204-model-args                   vulkan  pass           
+models/3205-model-skeleton               vulkan  pass           
+models/3206-model-show                   vulkan  pass           
+models/3207-model-player-parts           vulkan  pass           
+models/3209-model-dies                   vulkan  pass           
+models/3210-model-limit                  vulkan  pass           
+models/3211-model-scene                  vulkan  pass           
+models-cook/3208-model-metre             vulkan  pass           
+models-cook/3212-model-level-refused     vulkan  pass           
+models-cook/3213-model-level-far         vulkan  pass           
+models-cook/3214-model-level-takeout     vulkan  pass           
+modlog/3121-no-mod                       vulkan  pass           
+modlog/3122-broken-manifest              vulkan  pass           
+modlog/3122-broken-manifest-ja           vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\modlog\3122-broken-manifest-ja\refs\android-vulkan\title-fr.png is missing (luma_test.py refs writes it after you look)
+modlog/3123-repeat                       vulkan  pass           
+modlog/3123-repeat-ja                    vulkan  pass           
+modlog/3124-notices                      vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\modlog\3124-notices\refs\android-vulkan\three.png is missing (luma_test.py refs writes it after you look)
+modlog/3125-cap                          vulkan  pass           
+modlog/3125-cap-five                     vulkan  pass           
+modlog/3127-page-keys                    vulkan  pass           
+modlog/3128-threads                      vulkan  pass           
+modlog/3129-entry-whole                  vulkan  pass           
+mods/2241-list                           vulkan  pass           
+mods/2242-states                         vulkan  pass           
+mods/2243-struct-size                    vulkan  pass           
+mods/2244-ids-get                        vulkan  pass           
+mods/2245b-ids-new-record                vulkan  pass           
+mods/2246-ids-meet                       vulkan  pass           
+mods/2245-ids-record                     vulkan  pass           
+mods/2247-ids-kept                       vulkan  pass           
+mods/2248-ids-of                         vulkan  pass           
+mods/2249-ids-mistakes                   vulkan  pass           
+mods/2251-install-no-file                vulkan  pass           
+mods/2253-of-mod                         vulkan  pass           
+mods/2254-watch-stopped                  vulkan  pass           
+mods/2290-state-taken-out                vulkan  pass           
+mods/2291a-forget-write                  vulkan  pass           
+mods/2291b-forget                        vulkan  pass           
+mods/2255-bad-pointers                   vulkan  pass           
+mods/2257a-dotted-ids                    vulkan  pass           
+mods/2257b-dotted-ids-next               vulkan  pass           
+mods/2257c-dotted-ids-forget             vulkan  pass           
+mods/2258a-dotted-data                   vulkan  pass           
+mods/2258b-dotted-data-next              vulkan  pass           
+mods/2258c-dotted-forget                 vulkan  pass           
+mods/2258d-dotted-after-forget           vulkan  fail           fact mod.dot.ids.gone_status is -7 (last) (actual: 0)
+modscreen/6201-list                      vulkan  pass           
+modscreen/6202-page                      vulkan  pass           
+modscreen/6703-code-time                 vulkan  pass           
+modules/1701-plain-bare                  vulkan  pass           
+modules/1702-rows-code                   vulkan  pass           
+modules/1704-safe-start-crash            vulkan  pass           
+movie/3101-movie-play                    vulkan  pass           
+movie/3102-movie-args                    vulkan  pass           
+movie/3103-movie-subtitles               vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\movie\3103-movie-subtitles\android-vulkan\3103-f100 is missing (luma_test.py refs writes it after you look)
+movie/3104-movie-skip                    vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\movie\3104-movie-skip\android-vulkan\3104-f330 is missing (luma_test.py refs writes it after you look)
+movie/3105-movie-sound-ends              vulkan  pass           
+movie/3106-movie-bad-pointers            vulkan  pass           
+needs/6801-call-not-now                  vulkan  pass           
+needs/6802-stage-start-holds             vulkan  pass           
+net/2701-tcp-echo                        vulkan  pass           
+net/2702-tcp-mistakes                    vulkan  pass           
+net/2703-internet-rules                  vulkan  pass           
+net/2704-udp                             vulkan  pass           
+net/2705-ipc                             vulkan  pass           
+net/2706-net-tls                         vulkan  pass           
+net/2707-net-http                        vulkan  pass           
+net/2708-net-ws                          vulkan  pass           
+net/2709-net-address                     vulkan  pass           
+net/2710-net-http-size                   vulkan  pass           
+net/2711-bad-pointers                    vulkan  pass           
+net/2712-net-ws-ping-flood               vulkan  pass           
+numbers/1501-set-by-name                 vulkan  pass           
+numbers/1502-taken-out                   vulkan  pass           
+numbers/1503-tables-by-name              vulkan  pass           
+numbers/1504-tables-taken-out            vulkan  pass           
+objects/1301-own-class                   vulkan  pass           
+objects/1302-as-class                    vulkan  pass           
+objects/1303-method                      vulkan  pass           
+objects/1304-overrider                   vulkan  pass           
+objects/1305-unit-record                 vulkan  pass           
+objects/1306-not-readable                vulkan  pass           
+objects/1307-call-method                 vulkan  pass           
+objects/1308-weak                        vulkan  pass           
+options/2253-option-read                 vulkan  pass           
+options/2255-option-mistakes             vulkan  pass           
+player/2961-player-extra                 vulkan  pass           
+player/2962-player-draw-time             vulkan  pass           
+player/2963-player-bad-pointers          vulkan  pass           
+player/2964-player-reuse                 vulkan  pass           
+player/2965-player-drawn-slots           vulkan  pass           
+refs/3131-missing-image                  vulkan  pass           
+refs/3132-missing-class                  vulkan  pass           
+refs/3138-no-mod                         vulkan  pass           
+refs/3139-check-before-scene             vulkan  pass           
+registry/2101-svc-exact                  vulkan  pass           
+registry/2102-svc-older-minor            vulkan  pass           
+registry/2103-svc-newer-minor            vulkan  pass           
+registry/2104-svc-other-major            vulkan  pass           
+registry/2105-permission-denied          vulkan  pass           
+registry/2106-permission-granted         vulkan  pass           
+registry/2107-optional-newer             vulkan  pass           
+registry/2108-ask-not-granted            vulkan  pass           
+registry/2109-off-thread                 vulkan  pass           
+registry/2110-events-limit               vulkan  pass           
+registry/2111-posted-twice               vulkan  pass           
+registry/2112-posted-from-delivery       vulkan  pass           
+registry/2113-two-mods-order             vulkan  pass           
+registry/2113-two-mods-order-reversed    vulkan  pass           
+registry/2114-taken-out-queued           vulkan  pass           
+registry/2116-struct-size                vulkan  pass           
+registry/2117-library-acts               vulkan  pass           
+registry/2118-many-services              vulkan  pass           
+reload/1140-take-out-held                vulkan  pass           
+reload/1141-take-out-none                vulkan  pass           
+reload/1142-take-out-dependents          vulkan  pass           
+reload/1143-take-out-cxx                 vulkan  pass           
+reload/1144-reloads-asked-together       vulkan  pass           
+safestart/6602-crash                     vulkan  pass           
+safestart/6603-after                     vulkan  pass           
+safestart/6605-notice-narrow             vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\safestart\6605-notice-narrow\refs\android-vulkan\mods.png is missing (luma_test.py refs writes it after you look)
+safestart/6606-notice-unspaced           vulkan  not-run        needs disc RMGJ01: the device's game is RMGE01
+safestart/6607-notice-long-words         vulkan  not-run        needs disc RMGP01: the device's game is RMGE01
+save/2261-file-values                    vulkan  pass           
+save/2262a-save                          vulkan  pass           
+save/2262b-save-next                     vulkan  pass           
+save/2263-copy-erase                     vulkan  pass           
+save/2265a-luigi                         vulkan  pass           
+save/2265b-mario                         vulkan  pass           
+save/2268a-limits                        vulkan  pass           
+save/2268b-limits-next                   vulkan  pass           
+save/2269a-global                        vulkan  pass           
+save/2269b-global-next                   vulkan  pass           
+save/2269c-global-stop-slow              vulkan  pass           
+save/2270a-export                        vulkan  pass           
+save/2270b-export-declined               vulkan  pass           
+save/2270c-export-undeclared             vulkan  pass           
+save/2270d-export-crowd                  vulkan  pass           
+save/2271-offer                          vulkan  pass           
+save/2272-export-at-boot                 vulkan  pass           
+sound/3871-sound-cooked                  vulkan  pass           
+sound/3872-sound-refused                 vulkan  pass           
+sound/3873-sound-replace                 vulkan  pass           
+stage/3891-stage-args                    vulkan  pass           
+stage/3892-stage-args-refused            vulkan  pass           
+stage/3901-stage-placed                  vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\stage\3901-stage-placed\android-vulkan\3901-f120 is missing (luma_test.py refs writes it after you look)
+startcheck/3145-no-mod                   vulkan  pass           
+startval/3130-start-good                 vulkan  pass           
+startval/3131-start-refused              vulkan  pass           
+startval/3132-start-kept                 vulkan  pass           
+startval/3134-start-needs                vulkan  pass           
+startval/3135-start-conflict             vulkan  pass           
+system/2221-facts                        vulkan  pass           
+system/2222-display                      vulkan  pass           
+system/2223-struct-size                  vulkan  pass           
+system/2224-clipboard-declined           vulkan  pass           
+system/2224b-clipboard-undeclared        vulkan  pass           
+system/2225-text                         vulkan  pass           
+system/2226-image                        vulkan  pass           
+system/2227-empty                        vulkan  pass           
+system/2228-text-mistakes                vulkan  pass           
+system/2229-limit                        vulkan  pass           
+system/2230-cancel                       vulkan  pass           
+system/2231-links                        vulkan  pass           
+system/2231b-links-refused               vulkan  pass           
+system/2232-links-declined               vulkan  pass           
+system/2232b-links-undeclared            vulkan  pass           
+system/2233-read-noted                   vulkan  pass           
+system/2234-taken-out                    vulkan  pass           
+system/2235-bad-pointers                 vulkan  pass           
+system/2236-live-pause                   vulkan  pass           
+system/2237-live-pause-crash             vulkan  pass           
+system/2238-live-pause-scene             vulkan  pass           
+system/2239-live-pause-off-held          vulkan  pass           
+system/2240-live-pause-title             vulkan  pass           
+system/2241-live-pause-benchmark         vulkan  pass           
+texts/7001-made-text-scratch             vulkan  not-reached    its end was not reached in 180.0 s although the game ran at full speed
+time/2201-now                            vulkan  pass           
+time/2202-rate-2000                      vulkan  pass           
+time/2203-rate-500                       vulkan  pass           
+time/2204-rates-three                    vulkan  pass           
+time/2204-rates-three-reordered          vulkan  pass           
+time/2204-rates-two                      vulkan  pass           
+time/2205-hold                           vulkan  pass           
+time/2206-step                           vulkan  pass           
+time/2207-step-not-held                  vulkan  pass           
+time/2208-step-two-holders               vulkan  pass           
+time/2209-arguments                      vulkan  pass           
+time/2210-timer-frames                   vulkan  pass           
+time/2210-timer-steps-rate               vulkan  pass           
+time/2211-timer-held                     vulkan  pass           
+time/2212-cancel                         vulkan  pass           
+time/2213-timer-limit                    vulkan  pass           
+time/2214-on-frame-order                 vulkan  pass           
+time/2214-on-frame-order-reversed        vulkan  pass           
+time/2215-holder-taken-out               vulkan  pass           
+time/2216-clocks                         vulkan  pass           
+time/2217-struct-size                    vulkan  pass           
+time/2218-let-go                         vulkan  pass           
+time/2219-calls-cost                     vulkan  pass           
+time/2220-bad-pointers                   vulkan  pass           
+types/1201-shape                         vulkan  pass           
+types/1202-bits                          vulkan  pass           
+types/1203-global                        vulkan  pass           
+types/1204-field-sig                     vulkan  pass           
+types/1205-global-sig                    vulkan  pass           
+types/1206-field-unbound                 vulkan  pass           
+types/1207-global-unbound                vulkan  pass           
+types/1208-type-unbound                  vulkan  pass           
+types/1209-field-optional                vulkan  pass           
+types/1210-same-twice                    vulkan  pass           
+ui/3801-ui-open                          vulkan  pass           
+ui/3802-ui-args                          vulkan  pass           
+ui/3803-ui-text                          vulkan  pass           
+ui/3804-ui-again                         vulkan  pass           
+ui/3805-ui-limit                         vulkan  pass           
+ui/3806-ui-anim                          vulkan  pass           
+ui/3807-ui-layout                        vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3807-ui-layout\android-vulkan\3807-f90 is missing (luma_test.py refs writes it after you look)
+ui/3808-ui-font                          vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3808-ui-font\android-vulkan\3808-f90 is missing (luma_test.py refs writes it after you look)
+ui/3809-ui-font-missing                  vulkan  pass           
+ui/3810-ui-scale-alive                   vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3810-ui-scale-alive\android-vulkan\3810-f90 is missing (luma_test.py refs writes it after you look)
+ui/3811-ui-menu                          vulkan  pass           
+ui/3812-ui-boot                          vulkan  pass           
+ui/3813-ui-paused                        vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3813-ui-paused\3813-android-vulkan-paused.png is missing (luma_test.py refs writes it after you look)
+ui/3814-ui-position                      vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3814-ui-position\android-vulkan\3814-f90 is missing (luma_test.py refs writes it after you look)
+ui/3815-ui-share                         vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3815-ui-share\3815-android-vulkan-rows.png is missing (luma_test.py refs writes it after you look)
+ui/3816-ui-label                         vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3816-ui-label\3816-android-vulkan-label.png is missing (luma_test.py refs writes it after you look)
+ui/3817-ui-play-pane                     vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\ui\3817-ui-play-pane\3817-android-vulkan-before.png is missing (luma_test.py refs writes it after you look)
+varargs/1901-va-call                     vulkan  pass           
+varargs/1902-va-before                   vulkan  pass           
+varargs/1903-va-after                    vulkan  pass           
+varargs/1904-cx-call                     vulkan  pass           
+varargs/1905-cx-hook                     vulkan  pass           
+varargs/1906-call-tell                   vulkan  pass           
+world/2450-world                         vulkan  pass           
+world/2451-world-args                    vulkan  pass           
+world/2452-inst-gold                     vulkan  pass           
+world/2453-inst-args                     vulkan  pass           
+world/2454-mesh                          vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\world\2454-mesh\refs\android-vulkan\f90.png is missing (luma_test.py refs writes it after you look)
+world/2455-many-meshes                   vulkan  pass           
+world/2456-inst-two-mods                 vulkan  pass           
+world/2471-view                          vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\world\2471-view\refs\android-vulkan\f110.png is missing (luma_test.py refs writes it after you look)
+world/2472-view-args                     vulkan  pass           
+world/2481-post                          vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\tests\mods\world\2481-post\refs\android-vulkan\f190.png is missing (luma_test.py refs writes it after you look)
+world/2482-post-many-mods                vulkan  pass           
+world/2492-native-declined               vulkan  pass           
+world/2493-native-late-take-out          vulkan  pass           
+world/2475-mirror-main                   vulkan  pass           
+lumalink/kit/k9-kit                      vulkan  pass           
+lumalink/kit/kit-actor                   vulkan  pass           
+lumalink/kit/kit-alias                   vulkan  pass           
+lumalink/kit/kit-any-time                vulkan  pass           
+lumalink/kit/kit-any-time-title          vulkan  pass           
+lumalink/kit/kit-area                    vulkan  pass           
+lumalink/kit/kit-boot                    vulkan  pass           
+lumalink/kit/kit-boot-menus              vulkan  pass           
+lumalink/kit/kit-camera                  vulkan  pass           
+lumalink/kit/kit-camera-fp               vulkan  pass           
+lumalink/kit/kit-cutscene                vulkan  pass           
+lumalink/kit/kit-extra                   vulkan  pass           
+lumalink/kit/kit-gravity                 vulkan  pass           
+lumalink/kit/kit-hud                     vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-hud\refs\hud-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/kit/kit-item                    vulkan  pass           
+lumalink/kit/kit-kept-a                  vulkan  pass           
+lumalink/kit/kit-kept-b                  vulkan  pass           
+lumalink/kit/kit-menu                    vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-menu\refs\entries-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/kit/kit-menu-key                vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-menu-key\refs\first-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/kit/kit-net-trust               vulkan  pass           
+lumalink/kit/kit-net.kit                 vulkan  pass           
+lumalink/kit/kit-owners                  vulkan  pass           
+lumalink/kit/kit-player.character        vulkan  pass           
+lumalink/kit/kit-player.form             vulkan  pass           
+lumalink/kit/kit-player.state            vulkan  pass           
+lumalink/kit/kit-pointer                 vulkan  pass           
+lumalink/kit/kit-progress                vulkan  pass           
+lumalink/kit/kit-projectile              vulkan  pass           
+lumalink/kit/kit-replay                  vulkan  pass           
+lumalink/kit/kit-ride                    vulkan  pass           
+lumalink/kit/kit-ride-stop               vulkan  pass           
+lumalink/kit/kit-screen                  vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-screen\refs\page2-before-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/kit/kit-shop                    vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-shop\refs\shop-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/kit/kit-shop-keeper             vulkan  pass           
+lumalink/kit/kit-stage                   vulkan  pass           
+lumalink/kit/kit-stage-more              vulkan  pass           
+lumalink/kit/kit-talk                    vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-talk\refs\balloon-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/kit/kit-ui-gone                 vulkan  pass           
+lumalink/kit/kit-ui.kit                  vulkan  harness-error  the reference <run>\runs-mods-tablet-vulkan\tree\lumalink\tests\game\kit\kit-ui.kit\refs\panel-android-vulkan.png is missing (luma_test.py refs writes it after you look)
+lumalink/script/1168-stage-of-sources    vulkan  pass           
+lumalink/script/c-tables-put-back        vulkan  pass           
+lumalink/script/k1-hook                  vulkan  pass           
+lumalink/script/k10-chain                vulkan  pass           
+lumalink/script/k11-callback             vulkan  pass           
+lumalink/script/k11-cut                  vulkan  pass           
+lumalink/script/k12-sets                 vulkan  pass           
+lumalink/script/k2-arrays                vulkan  pass           
+lumalink/script/k2-core                  vulkan  pass           
+lumalink/script/k2-frame                 vulkan  pass           
+lumalink/script/k2-game                  vulkan  pass           
+lumalink/script/k2-hooks                 vulkan  pass           
+lumalink/script/k3-containers            vulkan  pass           
+lumalink/script/k3-dtor-diag             vulkan  pass           
+lumalink/script/k3-json                  vulkan  pass           
+lumalink/script/k3-refs                  vulkan  pass           
+lumalink/script/k3-structs               vulkan  pass           
+lumalink/script/k3-text                  vulkan  pass           
+lumalink/script/k4-tasks                 vulkan  pass           
+lumalink/script/k5-c                     vulkan  pass           
+lumalink/script/k6-class                 vulkan  pass           
+lumalink/script/k7-states                vulkan  pass           
+lumalink/script/k8-gone                  vulkan  pass           
+lumalink/script/m13-sweep                vulkan  pass           
+lumalink/script/m7-sweep                 vulkan  pass           
+lumalink/script/s-events                 vulkan  pass           
+examples/a-new-galaxy/tests/boss         vulkan  fail           picture fight box [930, 228, 280, 8] mean [240, 192, 64] within 30 (actual: [80.42, 126.87, 109.12])
+examples/a-new-galaxy/tests/visit        vulkan  fail           picture start box [440, 480, 400, 160] mean [60, 100, 100] within 40 (actual: [0.0, 0.0, 0.0])
+examples/a-new-npc/tests/talk            vulkan  pass           
+examples/a-new-power-up/tests/gold       vulkan  pass           
+examples/a-small-tweak/tests/reloaded    vulkan  pass           
+examples/a-small-tweak/tests/six         vulkan  fail           picture life box [1050, 100, 60, 60] mean [109, 193, 56] within 40 (actual: [20.26, 29.26, 69.64])
+examples/a-small-tweak/tests/taken-out   vulkan  pass           
+examples/a-video-in-a-galaxy/tests/movie vulkan  pass           
+examples/balloon-world/tests/find        vulkan  harness-error  the runner raised KeyError: 'balloons'
+examples/balloon-world/tests/find-time-up vulkan  harness-error  the runner raised KeyError: 'balloons'
+examples/balloon-world/tests/hide        vulkan  harness-error  the runner raised KeyError: 'balloons'
+examples/balloon-world/tests/hide-time-up vulkan  harness-error  the runner raised KeyError: 'balloons'
+examples/first-mod/tests/jump            vulkan  pass           
+examples/ghost-time-trial/tests/run      vulkan  pass           
+examples/ghost-time-trial/tests/run-kept vulkan  pass           
+examples/ghost-time-trial/tests/viewer   vulkan  pass           
+examples/hide-the-hud/tests/hidden       vulkan  fail           picture hidden box [1085, 550, 130, 90] mean [252, 243, 99] within 25 (actual: [99.24, 137.26, 108.98])
+examples/hide-the-hud/tests/shown        vulkan  fail           picture shown box [1086, 125, 14, 30] mean [5, 250, 250] within 40 (actual: [20.32, 29.22, 69.53])
+examples/livesplit-link/tests/reset      vulkan  harness-error  the runner raised KeyError: 'livesplit'
+examples/livesplit-link/tests/run        vulkan  harness-error  the runner raised KeyError: 'livesplit'
+examples/online-leaderboard/tests/board  vulkan  harness-error  the runner raised KeyError: 'board'
+examples/online-leaderboard/tests/internet-declined vulkan  pass           
+examples/online-leaderboard/tests/local-declined vulkan  harness-error  the runner raised KeyError: 'board'
+examples/online-leaderboard/tests/no-name vulkan  harness-error  the runner raised KeyError: 'board'
+examples/online-leaderboard/tests/server-down vulkan  pass           
+examples/online-leaderboard/tests/unresolvable vulkan  pass           
+mod_tests: vulkan: 580 of 632 pass
