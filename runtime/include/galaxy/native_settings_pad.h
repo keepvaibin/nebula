@@ -59,6 +59,9 @@ inline constexpr std::uint16_t kRowsOn = 0x0040u;
 
 inline constexpr std::uint64_t kRepeatDelayMs = 400u;
 inline constexpr std::uint64_t kRepeatIntervalMs = 110u;
+// Held this long, a direction repeats faster: a long list is crossed in seconds, a short step stays exact (C-35).
+inline constexpr std::uint64_t kRepeatFastAfterMs = 1500u;
+inline constexpr std::uint64_t kRepeatFastIntervalMs = 40u;
 inline constexpr float kStickPress = 0.6f;
 }  // namespace settings_pad
 
@@ -67,6 +70,7 @@ struct NativeSettingsPadState {
     std::uint16_t hidden{};    // hidden from the game until released
     std::uint16_t repeat{};    // the held direction that auto-repeats
     std::uint64_t repeat_at_ms{};
+    std::uint64_t repeat_since_ms{};  // when the repeating direction was pressed
 };
 
 struct NativeSettingsPadStep {
@@ -145,11 +149,12 @@ struct NativeSettingsPadStep {
             if (direction != 0u) {
                 state.repeat = static_cast<std::uint16_t>(direction & (~direction + 1u));
                 state.repeat_at_ms = now_ms + kRepeatDelayMs;
+                state.repeat_since_ms = now_ms;
                 emit(native_settings_pad_direction_key(state.repeat));
             } else if (state.repeat != 0u && (held & state.repeat) != 0u) {
                 if (now_ms >= state.repeat_at_ms) {
                     emit(native_settings_pad_direction_key(state.repeat), true);
-                    state.repeat_at_ms = now_ms + kRepeatIntervalMs;
+                    state.repeat_at_ms = now_ms + (now_ms - state.repeat_since_ms >= kRepeatFastAfterMs ? kRepeatFastIntervalMs : kRepeatIntervalMs);
                 }
             } else {
                 state.repeat = 0u;

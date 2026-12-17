@@ -80,8 +80,24 @@ int main() {
     expect(stick(-1.0f, true, 20u).key_count == 0u, "held, it waits");
     step = stick(-1.0f, true, 10u + pad::kRepeatDelayMs);
     expect(step.key_count == 1u && step.keys[0] == pad::kKeyRowsOn && step.repeats == 1u, "then goes on");
-    (void)stick(0.0f, true, 1000u);
-    step = stick(1.0f, true, 1010u);
+    // Held on, the steps come faster: every 110 ms, then every 40 ms after 1.5 s.
+    std::uint64_t at = 10u + pad::kRepeatDelayMs;
+    unsigned slow = 0u, fast = 0u;
+    for (std::uint64_t ms = at + 1u; ms <= 10u + 3000u; ++ms) {
+        if (stick(-1.0f, true, ms).key_count == 1u) {
+            (ms - 10u < pad::kRepeatFastAfterMs ? slow : fast)++;
+            expect(ms - at == (at - 10u >= pad::kRepeatFastAfterMs ? pad::kRepeatFastIntervalMs : pad::kRepeatIntervalMs), "each step after its own wait");
+            at = ms;
+        }
+    }
+    expect(slow == 9u && fast == 38u, "9 steps 110 ms apart until 1.5 s from the press, then 38 steps 40 ms apart until 3 s");
+    (void)stick(0.0f, true, 5000u);
+    step = stick(-1.0f, true, 5010u);
+    expect(step.key_count == 1u && stick(-1.0f, true, 5010u + pad::kRepeatDelayMs).key_count == 1u &&
+               stick(-1.0f, true, 5010u + pad::kRepeatDelayMs + pad::kRepeatFastIntervalMs).key_count == 0u,
+           "a new press starts slow again");
+    (void)stick(0.0f, true, 6000u);
+    step = stick(1.0f, true, 6010u);
     expect(step.key_count == 1u && step.keys[0] == pad::kKeyRowsBack, "up is a screenful back");
     // A left stick's press is no right stick (XInput's word has it in the same bit).
     galaxy::input::NativeSettingsPadState other;
