@@ -32,10 +32,11 @@ def _tokens(text):
 
 
 class Edge:
-    __slots__ = ("outs", "ins", "order_only", "rule", "command")
+    __slots__ = ("outs", "ins", "order_only", "rule", "command", "tells")
 
     def __init__(self, outs, ins, order_only, rule):
         self.outs, self.ins, self.order_only, self.rule, self.command = outs, ins, order_only, rule, ""
+        self.tells = False       # its program writes a list of what it read (a depfile, or the compiler's own list)
 
 
 def read_ninja(path):
@@ -54,6 +55,8 @@ def read_ninja(path):
             edges.append(edge)
         elif edge is not None and line.startswith("  COMMAND = "):
             edge.command = re.sub(r"\$(.)", r"\1", line[len("  COMMAND = "):])
+        elif edge is not None and re.match(r"  (depfile|DEP_FILE) = \S|  deps = ", line):
+            edge.tells = True
         elif not line.startswith(" "):
             edge = None
     return edges
@@ -96,6 +99,15 @@ class Graph:
     def __init__(self, ninja, deps, source, build):
         self.source, self.build = slashes(str(source)).rstrip("/") + "/", slashes(str(build)).rstrip("/") + "/"
         self.edges = read_ninja(ninja)
+        rules = pathlib.Path(ninja).with_name("rules.ninja")      # CMake keeps the rules apart: a compiler's `deps = msvc` is there
+        if not rules.is_file():
+            raise ValueError("%s: copy CMakeFiles/rules.ninja beside it" % ninja)
+        telling = set()
+        for block in re.split(r"^(?=rule )", rules.read_text(encoding="utf-8", errors="replace"), flags=re.M):
+            if re.search(r"^  (deps|depfile) = ", block, re.M):
+                telling.add(block.split()[1])
+        for e in self.edges:
+            e.tells = e.tells or e.rule in telling
         self.readers = collections.defaultdict(set)       # file -> the edges that read it
         for i, e in enumerate(self.edges):
             for p in e.ins:
@@ -106,6 +118,9 @@ class Graph:
             i = self.maker.get(self.key(out))
             for p in reads if i is not None else ():
                 self.readers[self.key(p)].add(i)
+
+        told = {self.key(o) for o in self.logged}
+        self.silent = [e for e in self.edges if e.tells and not any(self.key(o) in told for o in e.outs)]     # never built here
 
     def key(self, path):
         """One name for one file: its path under the build folder, or the whole path, in small letters (Windows)."""

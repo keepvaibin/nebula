@@ -2,8 +2,9 @@
 
     python -X utf8 -I tools/fleet/tests/independent/selection_audit.py --tree TREE --build FOLDER [--build FOLDER ...] [--json OUT]
 
-FOLDER holds a configured build's own files: build.ninja, .ninja_deps and ctest.txt (its CTestTestfile.cmake files one after another); its
-name does not matter. --source FOLDER=PATH says which source tree it was configured from when it is not TREE (the paths under it are then read
+FOLDER holds copies of a finished build's own files: build.ninja, CMakeFiles/rules.ninja, .ninja_deps and ctest.txt (its CTestTestfile.cmake files
+one after another); its name does not matter. A statement the folder never built has no header list, so its readers are not all known: how many
+there are is said, and a folder with more than one in fifty of the tree's own is refused. --source FOLDER=PATH says which source tree it was configured from when it is not TREE (the paths under it are then read
 as TREE's).
 
 For every file git tracks: what the build and the unit tests really read (ninja's graph, the compiler's own header lists, the tests' commands),
@@ -75,6 +76,11 @@ def audit(tree, builds):
         tops = re.findall(r"^# Build directory: (.*)$", (folder / "ctest.txt").read_text(encoding="utf-8", errors="replace"), re.M)
         assert build and tops, folder
         g = graph.Graph(folder / "build.ninja", folder / ".ninja_deps", source, min(tops, key=len).strip())
+        tells = sum(e.tells for e in g.edges)
+        print("%s: %d statements, %d tell what they read, %d of them never built here" % (folder.name, len(g.edges), tells, len(g.silent)))
+        ours = [e for e in g.silent if not any("/third_party/" in graph.slashes(p) or "_deps/" in graph.slashes(p) for p in e.ins)]
+        if len(ours) * 50 > tells:
+            raise SystemExit("selection_audit: %s is not a finished build: its graph would call files unread that are read" % folder)
         tests = graph.read_ctest(folder / "ctest.txt")
         low = {name: graph.slashes(command).lower() for name, command in tests.items()}
         # Which test starts a built program: by its path in the test's command.

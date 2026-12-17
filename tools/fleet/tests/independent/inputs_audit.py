@@ -5,7 +5,10 @@
 For every build statement that starts a Python program of the tree: the program, every module of the tree it imports, followed to the end, and
 every data file of the tree these name in a string (by reading the source, nothing is started), against the statement's own inputs. One that is not among them is HIDDEN: after a change of it
 ninja says `no work to do` and the old generated file, shader or check result is used as if it were new.
-FOLDER is as selection_audit.py takes it. Exit 1 when anything is hidden.
+A program may also tell ninja itself, in a depfile: that is read from the folder's header log, so a statement with a depfile that this
+folder has never built cannot be judged and is named as such. (The first use of this program, on a folder that had never made the game's type
+table, called two of its inputs hidden. They are in the depfile.)
+FOLDER is as selection_audit.py takes it. Exit 1 when anything is hidden, 2 when nothing is and a statement could not be judged.
 """
 import argparse
 import ast
@@ -21,6 +24,14 @@ import graph  # noqa: E402
 DATA = re.compile(r"[A-Za-z0-9_./-]+\.(?:json|tsv|txt|hlsl|hlsli|h|commit)")
 # Read only when the program is asked for its own test: no part of what it makes.
 TEST_ONLY = ("tools/gate/selftest_guard.py",)
+# (program, file): why a change of the file needs no new run of that program. Each was read by hand; a name in a string is not yet a read.
+REVIEWED = {
+    ("tools/lumacore/instrument.py", "tools/lumacore/needs.json"): "gen_types.py's merge reads it, not the pass over one unit",
+    ("tools/lumacore/instrument.py", "tools/lumacore/guarantees.json"): "gen_types.py's merge reads it, not the pass over one unit",
+    ("tools/lumacore/compare_types.py", "tools/lumacore/needs.json"): "it compares luma_types.json, which is made again and is an input",
+    ("tools/lumacore/compare_types.py", "tools/lumacore/guarantees.json"): "it compares luma_types.json, which is made again and is an input",
+    ("tools/lumacore/compare_types.py", "tools/lumacore/instrument.py"): "imported by gen_types.py for its pass, which compare_types.py does not run",
+}
 
 
 def imports(path, tree):
@@ -66,11 +77,16 @@ def audit(tree, folder, source):
     tops = re.findall(r"^# Build directory: (.*)$", (pathlib.Path(folder) / "ctest.txt").read_text(encoding="utf-8", errors="replace"), re.M)
     g = graph.Graph(pathlib.Path(folder) / "build.ninja", pathlib.Path(folder) / ".ninja_deps", source, min(tops, key=len).strip())
     low = {g.of_source(p.relative_to(tree).as_posix()): p for p in (tree / "tools").rglob("*.py")}
-    rows, known = {}, {}
+    rows, known, unknown = {}, {}, 0
+    silent = {id(e) for e in g.silent}
+    logged = {g.key(o): reads for o, reads in g.logged.items()}
     for i, e in enumerate(g.edges):
         if ".py" not in e.command:
             continue
-        ins = {g.key(p) for p in e.ins}
+        if id(e) in silent:
+            unknown += 1
+            continue
+        ins = {g.key(p) for p in e.ins} | {g.key(p) for o in e.outs for p in logged.get(g.key(o), ())}
         for word in re.findall(r"[A-Za-z]:[/\\][^\"\s]+?\.py\b", e.command):
             script = low.get(g.key(word))
             if script is None:
@@ -80,11 +96,11 @@ def audit(tree, folder, source):
                 known[script] = {p for p in code | {d for c in code for d in data_files(c, tree)} if p.relative_to(tree).as_posix() not in TEST_ONLY}
             for needed in known[script]:
                 rel = needed.relative_to(tree).as_posix()
-                if g.of_source(rel) not in ins:
+                if g.of_source(rel) not in ins and (script.relative_to(tree).as_posix(), rel) not in REVIEWED:
                     row = rows.setdefault((script.relative_to(tree).as_posix(), rel), {"program": script.relative_to(tree).as_posix(), "hidden": rel,
                                                                                       "statements": 0, "example": e.outs[0]})
                     row["statements"] += 1
-    return sorted(rows.values(), key=lambda r: (-r["statements"], r["hidden"])), len(known)
+    return sorted(rows.values(), key=lambda r: (-r["statements"], r["hidden"])), len(known), unknown
 
 
 def main():
@@ -94,13 +110,14 @@ def main():
     p.add_argument("--source")
     p.add_argument("--json")
     a = p.parse_args()
-    rows, programs = audit(a.tree, a.build, a.source or a.tree)
-    print("%d Python programs are started by the build; %d hidden inputs" % (programs, len(rows)))
+    rows, programs, unknown = audit(a.tree, a.build, a.source or a.tree)
+    print("%d Python programs are started by the build; %d hidden inputs; %d statements cannot be judged (never built in this folder)"
+          % (programs, len(rows), unknown))
     for r in rows:
         print("HIDDEN %-42s read by %-42s in %4d statements, as %s" % (r["hidden"], r["program"], r["statements"], r["example"][-90:]))
     if a.json:
-        pathlib.Path(a.json).write_text(json.dumps({"schema": "nebula-hidden-inputs/1", "rows": rows}, indent=1) + "\n", encoding="utf-8", newline="\n")
-    return 1 if rows else 0
+        pathlib.Path(a.json).write_text(json.dumps({"schema": "nebula-hidden-inputs/1", "rows": rows, "not_judged": unknown}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    return 1 if rows else 2 if unknown else 0
 
 
 if __name__ == "__main__":
