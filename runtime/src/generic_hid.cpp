@@ -81,7 +81,12 @@ void map_report(const Layout& layout, const Raw& raw, switch_hid::DecodedState& 
             out.buttons |= 1u << static_cast<unsigned>(button_bit(number));
         }
     }
-    const auto range = [&](Axis axis) -> const ValueRange& { return layout.axes[static_cast<std::size_t>(axis)]; };
+    const ValueRange none{};
+    const auto read = [&](std::size_t at) { return (raw.unread & (1u << at)) == 0u; };
+    const auto range = [&](Axis axis) -> const ValueRange& {
+        const std::size_t at = static_cast<std::size_t>(axis);
+        return read(at) ? layout.axes[at] : none;
+    };
     const auto value = [&](Axis axis) { return raw.axes[static_cast<std::size_t>(axis)]; };
     out.axes[static_cast<std::size_t>(PadAxis::LeftX)] = centred(range(Axis::X), value(Axis::X));
     out.axes[static_cast<std::size_t>(PadAxis::LeftY)] = -centred(range(Axis::Y), value(Axis::Y));
@@ -100,7 +105,7 @@ void map_report(const Layout& layout, const Raw& raw, switch_hid::DecodedState& 
                                    : pulled(range(Axis::Accelerator), value(Axis::Accelerator));
     // Hat: eight directions clockwise from north over the logical range (four
     // when it has four values); anything outside is the null (centred) state.
-    if (layout.hat.present && layout.hat.max > layout.hat.min) {
+    if (layout.hat.present && read(kAxisCount) && layout.hat.max > layout.hat.min) {
         const std::int64_t at = static_cast<std::int64_t>(logical_value(layout.hat, raw.hat)) - layout.hat.min;
         const std::int64_t count = static_cast<std::int64_t>(layout.hat.max) - layout.hat.min + 1;
         if (at >= 0 && at < count && (count == 8 || count == 4)) {

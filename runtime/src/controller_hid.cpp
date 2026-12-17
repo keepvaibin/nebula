@@ -259,7 +259,7 @@ struct Device {
     // it and the last values (a device may spread them over several reports).
     UniquePreparsed preparsed;
     gh::Layout generic_layout{};
-    gh::Raw generic_raw{};
+    gh::Raw generic_raw{.unread = (1u << (gh::kAxisCount + 1u)) - 1u};
     std::array<USAGE, gh::kMaxButtons> generic_usages{};
     // Vibration last sent to this controller.
     bool rumble_on = false;
@@ -284,8 +284,14 @@ struct Device {
     bool post_pending = false;
     bool post_ready = false;     // its completion came to the port
     std::uint8_t post_get = 0;   // the feature report read in flight (its id), else 0
+    bool post_motor = false;     // a motor's report is in flight
+    // A motor report that did not reach the controller: if it was the one that stops the motor, it is sent again
+    // (resend_lost_stop), kMostStopResends times in a row at most.
+    bool motor_lost = false;
+    std::uint8_t stop_resends = 0;
     std::uint64_t post_started_us = 0;
     std::uint64_t post_limit_us = 0;  // past this it is cancelled
+    std::uint64_t reading_since_us = 0;
 
     input::PadBattery battery{};  // as its last report said it
     Device() = default;
@@ -574,10 +580,11 @@ bool decode_generic(Device& device, std::span<const std::uint8_t> report, sw::De
         device.generic_raw.buttons = mask;
         any = true;
     }
-    const auto read = [&](USAGE page, USAGE usage, std::uint32_t& out) {
+    const auto read = [&](USAGE page, USAGE usage, std::uint32_t& out, std::size_t at) {
         ULONG value = 0;
         if (HidP_GetUsageValue(HidP_Input, page, 0, usage, &value, preparsed, bytes, size) == HIDP_STATUS_SUCCESS) {
             out = value;
+            device.generic_raw.unread &= ~(1u << at);
             any = true;
         }
     };
@@ -592,9 +599,11 @@ bool decode_generic(Device& device, std::span<const std::uint8_t> report, sw::De
         {gh::kUsagePageSimulation, gh::kUsageBrake},
     }};
     for (std::size_t i = 0; i < gh::kAxisCount; ++i) {
-        if (device.generic_layout.axes[i].present) read(kAxisUsages[i].first, kAxisUsages[i].second, device.generic_raw.axes[i]);
+        if (device.generic_layout.axes[i].present) read(kAxisUsages[i].first, kAxisUsages[i].second, device.generic_raw.axes[i], i);
     }
-    if (device.generic_layout.hat.present) read(gh::kUsagePageGenericDesktop, gh::kUsageHatSwitch, device.generic_raw.hat);
+    if (device.generic_layout.hat.present) {
+        read(gh::kUsagePageGenericDesktop, gh::kUsageHatSwitch, device.generic_raw.hat, gh::kAxisCount);
+    }
     if (!any) return false;
     gh::map_report(device.generic_layout, device.generic_raw, decoded);
     return true;
@@ -1233,8 +1242,22 @@ constexpr std::uint64_t kPostStuckUs = 100'000;
 constexpr std::uint64_t kFeatureReadStuckUs = 200'000;
 constexpr DWORD kIoctlHidSetFeature = 0x000b0191;  // IOCTL_HID_SET_FEATURE
 constexpr std::size_t kMostQueued = 8;
+constexpr std::uint8_t kMostStopResends = 10;
 
 void take_playstation_feature(Device& device, std::uint8_t id, std::span<const std::uint8_t> reply);
+
+void motor_report_done(Device& device, bool ok) noexcept {
+    device.motor_lost = !ok;
+    if (ok) device.stop_resends = 0;
+}
+
+// Before a controller's motor is looked at: a stop that did not reach it leaves the motor running, so it counts as on.
+void resend_lost_stop(Device& device) noexcept {
+    if (!std::exchange(device.motor_lost, false) || device.rumble_on || device.failed) return;
+    if (device.stop_resends >= kMostStopResends) return;
+    ++device.stop_resends;
+    device.rumble_on = true;
+}
 
 // The write or read in flight: taken when done; cancelled when `wait`, or once past its limit.
 void finish_post(Device& device, bool wait) {
@@ -1247,6 +1270,7 @@ void finish_post(Device& device, bool wait) {
         ok = GetOverlappedResult(device.handle.get(), &device.post_ov, &done, TRUE) != FALSE;
     }
     device.post_pending = false;
+    if (std::exchange(device.post_motor, false)) motor_report_done(device, ok);
     if (const std::uint8_t get = std::exchange(device.post_get, std::uint8_t{0}); get != 0u) {
         const std::size_t got = ok ? std::min<std::size_t>(done, device.post_buffer.size()) : 0u;
         take_playstation_feature(device, get, std::span<const std::uint8_t>(device.post_buffer.data(), got));
@@ -1277,6 +1301,7 @@ void pump_output(Device& device) {
         if (!done && GetLastError() == ERROR_IO_PENDING) {
             device.post_pending = true;
             device.post_get = next.get;
+            device.post_motor = next.motor;
             device.post_started_us = steady_us();
             device.post_limit_us = next.get != 0u ? kFeatureReadStuckUs : kPostStuckUs;
         } else if (next.get != 0u) {
@@ -1285,8 +1310,17 @@ void pump_output(Device& device) {
             const bool ok = done && GetOverlappedResult(device.handle.get(), &device.post_ov, &got, FALSE);
             const std::size_t taken = ok ? std::min<std::size_t>(got, device.post_buffer.size()) : 0u;
             take_playstation_feature(device, next.get, std::span<const std::uint8_t>(device.post_buffer.data(), taken));
+        } else if (next.motor) {
+            motor_report_done(device, done != FALSE);
         }
     }
+}
+
+// Room for one more report: the oldest goes.
+void make_output_room(Device& device) {
+    if (device.outputs.size() < kMostQueued) return;
+    if (device.outputs.front().motor) device.motor_lost = true;
+    device.outputs.pop_front();
 }
 
 // `report` (`built` bytes; an output report goes out at the handle's full length) after the device's others; a motor
@@ -1303,7 +1337,7 @@ void queue_output(Device& device, const std::uint8_t* report, std::size_t built,
     queued.bytes.resize(length, 0u);
     queued.feature = feature;
     queued.motor = motor;
-    if (device.outputs.size() >= kMostQueued) device.outputs.pop_front();
+    make_output_room(device);
     device.outputs.push_back(std::move(queued));
     pump_output(device);
 }
@@ -1315,7 +1349,7 @@ void queue_feature_read(Device& device, std::uint8_t id, std::size_t size) {
     queued.bytes.assign(size, 0u);
     queued.bytes[0] = id;
     queued.get = id;
-    if (device.outputs.size() >= kMostQueued) device.outputs.pop_front();
+    make_output_room(device);
     device.outputs.push_back(std::move(queued));
     pump_output(device);
 }
@@ -1571,11 +1605,18 @@ private:
     void setup_main(HANDLE stop, HANDLE rescan) {
         std::vector<std::wstring> refused;      // could not be opened: reported once
         std::vector<std::wstring> empty_rails;  // a charging grip's interface with no Joy-Con: asked again
+        std::uint64_t paused_until_us = 0;      // a controller waits for its pause (note_read_failure)
         for (bool first = true;; first = false) {
             if (!first) {
                 const HANDLE waits[2] = {stop, rescan};
-                const DWORD result =
-                    WaitForMultipleObjects(2, waits, FALSE, empty_rails.empty() ? INFINITE : kGripProbeMs);
+                DWORD wait = empty_rails.empty() ? INFINITE : kGripProbeMs;
+                if (paused_until_us != 0u) {
+                    const std::uint64_t now = steady_us();
+                    const std::uint64_t left = paused_until_us > now ? paused_until_us - now : 0u;
+                    wait = std::min(wait, static_cast<DWORD>(left / 1000u + 1u));
+                }
+                paused_until_us = 0;
+                const DWORD result = WaitForMultipleObjects(2, waits, FALSE, wait);
                 if (result != WAIT_OBJECT_0 + 1 && result != WAIT_TIMEOUT) return;
             }
             const std::uint64_t scan_start = steady_us();
@@ -1597,11 +1638,19 @@ private:
                 if (WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) return;
                 bool known = false;
                 std::size_t open = 0;
+                std::uint64_t again_us = 0;
                 AcquireSRWLockShared(&setup_lock_);
+                for (const ReadFailure& failure : read_failures_) {
+                    if (failure.path == candidate.path) again_us = failure.again_us;
+                }
                 known = std::find(open_paths_.begin(), open_paths_.end(), candidate.path) != open_paths_.end();
                 open = open_paths_.size();
                 ReleaseSRWLockShared(&setup_lock_);
                 if (known) continue;
+                if (again_us > steady_us()) {
+                    paused_until_us = paused_until_us == 0u ? again_us : std::min(paused_until_us, again_us);
+                    continue;
+                }
                 if (open >= kMaxHidPads) {
                     static std::atomic<bool> told{false};
                     if (!told.exchange(true)) {
@@ -1629,6 +1678,7 @@ private:
             setup_seen_.clear();
             for (const HidCandidate& candidate : candidates) setup_seen_.push_back(candidate.path);
             setup_seen_fresh_ = true;
+            std::erase_if(read_failures_, [&](const ReadFailure& failure) { return !listed(failure.path); });
             ReleaseSRWLockExclusive(&setup_lock_);
             PostQueuedCompletionStatus(port_, 0, kKeySetup, nullptr);
         }
@@ -1679,6 +1729,7 @@ private:
             if (ref.joycon == sw::JoyConSide::None && !ref.puck && !ref.grip) {
                 publish_device(ref);
             }
+            ref.reading_since_us = steady_us();
             issue_read(ref);
         }
         update_joycon_pairs();
@@ -1696,6 +1747,7 @@ private:
                 continue;
             }
             again = again || !device.gone;
+            if (!device.gone) note_read_failure(device.path, device.reading_since_us);
             halves = halves || device.joycon != sw::JoyConSide::None;
             if (Device* partner = device.partner) {
                 unpublish_device(*partner);
@@ -1708,6 +1760,20 @@ private:
         }
         if (halves) update_joycon_pairs();
         if (again) SetEvent(rescan_handle_);
+    }
+
+    // A controller whose reads fail is opened again after a pause that grows while it goes on (kReopenPausesUs), and from
+    // the first one again once it has been read for kReadWellUs.
+    void note_read_failure(const std::wstring& path, std::uint64_t since_us) {
+        const std::uint64_t now = steady_us();
+        AcquireSRWLockExclusive(&setup_lock_);
+        auto it = std::find_if(read_failures_.begin(), read_failures_.end(),
+                               [&](const ReadFailure& failure) { return failure.path == path; });
+        if (it == read_failures_.end()) it = read_failures_.insert(it, ReadFailure{path});
+        if (since_us != 0u && now - since_us >= kReadWellUs) it->times = 0;
+        it->again_us = now + kReopenPausesUs[std::min<std::size_t>(it->times, kReopenPausesUs.size() - 1u)];
+        ++it->times;
+        ReleaseSRWLockExclusive(&setup_lock_);
     }
 
     void forget_path(const std::wstring& path) {
@@ -2413,6 +2479,13 @@ private:
     }
 
     bool service_hid_rumble(Device& device, std::uint8_t level, std::uint8_t strength, std::uint64_t now) {
+        resend_lost_stop(device);
+        const bool runs = service_scheme_rumble(device, level, strength, now);
+        // A stop refused at once is looked at again with the timer.
+        return runs || (device.motor_lost && !device.failed && device.stop_resends < kMostStopResends);
+    }
+
+    bool service_scheme_rumble(Device& device, std::uint8_t level, std::uint8_t strength, std::uint64_t now) {
         if (device.simple != simple::Layout::None) return service_simple_rumble(device, level, strength, now);
         switch (device.scheme) {
         case ControlScheme::PlayStation: return service_playstation_rumble(device, level, strength, now);
@@ -2688,6 +2761,8 @@ private:
     static constexpr unsigned kPlayStationModeAttempts = 5;
 
     static constexpr DWORD kGripProbeMs = 2000;
+    static constexpr std::array<std::uint64_t, 3> kReopenPausesUs{100'000, 1'000'000, 5'000'000};
+    static constexpr std::uint64_t kReadWellUs = 5'000'000;
     static constexpr std::uint64_t kExitDrainUs = 100'000;
 
     std::vector<std::unique_ptr<Device>> devices_;
@@ -2701,6 +2776,12 @@ private:
     std::vector<std::wstring> setup_seen_;
     bool setup_seen_fresh_ = false;
     std::vector<std::wstring> open_paths_;
+    struct ReadFailure {
+        std::wstring path;
+        std::uint32_t times = 0;
+        std::uint64_t again_us = 0;  // not opened before this
+    };
+    std::vector<ReadFailure> read_failures_;
     input::ControlsConfig config_ = input::default_controls_config();
     std::uint64_t config_generation_ = 0;
     DWORD rumble_timer_ms_ = 0;

@@ -937,6 +937,19 @@ void test_generic() {
     for (std::size_t i = 0; i < 4; ++i) expect(close_to(state.axes[i], 0.0f, 0.01f), "sticks centre at the middle of the range");
     expect(state.axes[4] == 0.0f && state.axes[5] == 0.0f, "no trigger axes: triggers rest");
 
+    // A pad whose buttons come in a report of their own: nothing else moves until its axes have come.
+    gh::Raw first{.unread = (1u << (gh::kAxisCount + 1u)) - 1u};
+    first.buttons = 1u;
+    gh::Layout split = layout;
+    split.axes[static_cast<std::size_t>(gh::Axis::Rx)] = {true, -128, 127, 8};
+    gh::map_report(split, first, state);
+    expect(state.buttons == bit(pad::kSouthBit), "a first report with buttons only: no d-pad direction");
+    for (std::size_t i = 0; i < 6; ++i) expect(state.axes[i] == 0.0f, "a first report with buttons only: every axis at rest");
+    first.unread = 0;
+    gh::map_report(split, first, state);
+    expect(close_to(state.axes[0], -1.0f) && state.axes[4] > 0.4f && (state.buttons & bit(pad::kDpadUpBit)) != 0u,
+           "the same values carried by a report are read");
+
     raw.axes[0] = 255;  // X right
     raw.axes[1] = 0;    // Y up
     raw.axes[2] = 0;    // Z: right stick left

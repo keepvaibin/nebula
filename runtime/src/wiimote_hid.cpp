@@ -77,14 +77,19 @@ public:
         wl::start();
         // Looked for when the input mode allows a remote: at once, when a device arrives, and again after a pause that
         // grows to a minute while none answers.
-        bool wanted = false;
+        // A remote switched on behind an adapter that is always listed makes no arrival: a change of the input mode looks
+        // at once, and with a Wii Remote mode chosen the pause stays at kChosenPauseMs at most.
         bool arrived = false;
         std::uint64_t next_scan_ms = 0;
-        std::uint64_t backoff_ms = 2'000;
+        std::uint64_t backoff_ms = kFirstPauseMs;
+        RuntimeInputMode mode = get_runtime_input_mode_state().mode;
         for (;;) {
-            const bool now_wanted = remote_wanted();
-            if (now_wanted && !wanted) next_scan_ms = 0;
-            wanted = now_wanted;
+            if (const RuntimeInputMode now = get_runtime_input_mode_state().mode; now != mode) {
+                mode = now;
+                next_scan_ms = 0;
+                backoff_ms = kFirstPauseMs;
+            }
+            const bool wanted = remote_wanted();
             arrived = wl::wait_arrival(0) || arrived;
             if (wanted && (arrived || steady_ms() >= next_scan_ms)) {
                 arrived = false;
@@ -102,12 +107,12 @@ public:
                     return answered;
                 });
                 if (answered) {
-                    backoff_ms = 2'000;
+                    backoff_ms = kFirstPauseMs;
                     next_scan_ms = 0;
                     continue;
                 }
                 next_scan_ms = steady_ms() + backoff_ms;
-                backoff_ms = std::min<std::uint64_t>(backoff_ms * 2u, 60'000);
+                backoff_ms = std::min(backoff_ms * 2u, is_wii_remote_mode(mode) ? kChosenPauseMs : kLongestPauseMs);
             }
             // The mode is looked at again within a second; an arrival wakes it at once (and is seen above).
             arrived = wl::wait_arrival(1000) || arrived;
@@ -115,6 +120,10 @@ public:
     }
 
 private:
+    static constexpr std::uint64_t kFirstPauseMs = 2'000;
+    static constexpr std::uint64_t kChosenPauseMs = 5'000;
+    static constexpr std::uint64_t kLongestPauseMs = 60'000;
+
     using Bytes = std::array<std::uint8_t, wm::kOutputBytes>;
 
     bool send(std::size_t used, const Bytes& out) {
@@ -336,6 +345,10 @@ private:
                                           connection_.extension_calibration.data());
     }
 
+    // The report mode after a command that did not go out: the remote may be silent until one does, so the serve loop
+    // sends it again.
+    static constexpr std::uint8_t kReportUnknown = 0xff;
+
     // The game's report, or the MotionPlus's while it is on.
     std::uint8_t wanted_report() const {
         return connection_.motion_plus ? wm::kMotionPlusReport : shared().report.load(std::memory_order_acquire);
@@ -343,8 +356,8 @@ private:
 
     void apply_report() {
         Bytes out{};
-        report_ = wanted_report();
-        (void)send(wm::build_report_mode(report_, true, motor_.on(), out), out);
+        const std::uint8_t report = wanted_report();
+        report_ = send(wm::build_report_mode(report, true, motor_.on(), out), out) ? report : kReportUnknown;
     }
 
     // The camera on in the mode the report carries, or off. A step that fails leaves the mode unknown, so the serve

@@ -66,6 +66,9 @@ struct Raw {
     std::array<std::uint32_t, kAxisCount> axes{};
     std::uint32_t hat = 0;
     std::uint32_t buttons = 0;  // bit n-1: button n held
+    // What no report has carried yet (a pad may split its state over several): bit n axis n, bit kAxisCount the hat. Read
+    // as at rest.
+    std::uint32_t unread = 0;
 };
 
 // The unified bit of 1-based button `number`, or -1 when it has none:
