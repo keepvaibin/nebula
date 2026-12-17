@@ -67,7 +67,8 @@ std::string text_error(std::string_view text, std::size_t max, bool quotes);
 std::string report_error(std::string_view report_json);
 std::string make_report(std::string_view benchmark_json, const std::vector<std::string>& log_lines, bool with_log);
 // One log line with every path, email address, user name and computer name replaced: bytes outside printable ASCII
-// become '?'; the user, home folder and computer names, in any case, become <user>; a token (a run between spaces,
+// become '?'; a known folder (a name with a slash in it) becomes <path>, whole; the user, home folder and computer names, in
+// any case, become <user>; the words of a path whose folders' names hold spaces go with it; a token (a run between spaces,
 // quotes, brackets, commas, semicolons, '=' and '|') becomes <path> when it holds a backslash, a slash and a letter,
 // or starts with '~' or a drive letter, <email> when it holds '@' with a dot after it, <address> when it is four
 // dot-separated numbers, an IPv6 address (with "::" or all eight groups, a dotted tail or a zone) or a hardware (MAC)

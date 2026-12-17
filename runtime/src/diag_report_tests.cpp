@@ -323,6 +323,20 @@ void stripping() {
           "five pairs, or mixed separators, are no MAC address");
     check(diag::strip_log_line("~/x and \\\\server\\share and file:///c", {}) == "<path> and <path> and <path>",
           "home, UNC and file URLs");
+    // Folder names with spaces in them: no word of one is left.
+    // release-check: allow
+    check(diag::strip_log_line("mod: D:\\Photos of Alice Smith and Bob\\mods\\a.luma not found", {}) == "mod: <path> <path> not found",
+          "a Windows folder of many words");
+    check(diag::strip_log_line("open /media/usb/Alice Smith passport scans/x.iso failed", {}) == "open <path> <path> failed",
+          "a POSIX folder of many words");
+    check(diag::strip_log_line("folder \"D:\\Alice's Old Games\" is read-only", {}) == "folder \"<path>\" is read-only",
+          "a quoted folder whose last name has many words");
+    // release-check: allow
+    check(diag::strip_log_line("data in c:/users/alice smith/My Old Games and ready", {"C:\\Users\\Alice Smith\\My Old Games", "Alice Smith"}) ==
+              "data in <path> and ready",
+          "a known folder, whole, with either slash and in any case");
+    check(diag::strip_log_line("from C:\\a b to C:\\c d\\e in 3 s", {}) == "from <path> b to <path> <path> in 3 s",
+          "two paths in a line stay two");
     check(diag::strip_log_line(std::string("a\x01\xc3\xa9z"), {}) == "a???z", "non-printable bytes");
     check(diag::strip_log_line(std::string(300u, 'x'), {}).size() == 200u, "the line is cut at 200 bytes");
     std::string log;

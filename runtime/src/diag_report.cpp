@@ -363,13 +363,23 @@ std::string environment(const char* name) {
 #endif
 }
 
-// The names a log can hold that identify the player or the machine (strip_log_line).
+// The names a log can hold that identify the player or the machine (strip_log_line), Nebula's own folders and the home
+// folder first: a folder is taken out whole before a name inside it is.
 std::vector<std::string> identifying_names() {
     std::vector<std::string> names;
     const auto add = [&names](std::string name) {
         while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
         if (name.size() >= 2u && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
     };
+    const LaunchArgs& launched = launch_args();
+    for (const std::filesystem::path& folder : {launched.settings, launched.data, launched.crash_dumps, nebula_data_directory(),
+                                                program_directory()}) {
+        const std::u8string name = folder.u8string();
+        if (name.size() >= 4u) add(std::string(name.begin(), name.end()));  // a drive alone is no name
+    }
+    for (const char* variable : {"USERPROFILE", "HOME"}) {
+        if (const std::string home = environment(variable); home.size() >= 4u) add(home);
+    }
     for (const char* variable : {"USERNAME", "USER", "LOGNAME", "COMPUTERNAME", "HOSTNAME"}) {
         add(environment(variable));
     }
@@ -775,8 +785,8 @@ bool hardware_address(std::string_view token) {
 
 }  // namespace
 
-// User and computer names are replaced first, anywhere, in any case, by <user> (so a name with a space inside a path
-// leaves the path one token). Then a token (a run between spaces, quotes, brackets, commas, semicolons, '=' and '|')
+// Known folders are replaced first, whole, by <path>, then user and computer names by <user>: anywhere, in any case (so a
+// name with a space inside a path leaves the path one token). Then a token (a run between spaces, quotes, brackets, commas, semicolons, '=' and '|')
 // becomes <path> when it holds a backslash, or a slash and any letter, or starts with '~' or a drive letter and
 // colon; <email> when it holds '@' with a dot after it; <address> when it is four dot-separated numbers, an IPv6
 // address or a hardware (MAC) address. Characters
@@ -791,20 +801,63 @@ std::string strip_log_line(std::string_view line, const std::vector<std::string>
         return out;
     };
     std::string text = printable(line);
-    std::string folded = lower(text);
+    const auto compared = [](std::string in) {  // any case, either kind of slash
+        in = lower(std::move(in));
+        std::replace(in.begin(), in.end(), '\\', '/');
+        return in;
+    };
+    std::string folded = compared(text);
     for (const std::string& name : names) {
-        const std::string needle = lower(printable(name));
+        const std::string needle = compared(printable(name));
         if (needle.size() < 2u) continue;
+        const char* const put = needle.find('/') != std::string::npos ? "<path>" : "<user>";
         for (std::size_t at = folded.find(needle); at != std::string::npos; at = folded.find(needle, at + 6u)) {
-            text.replace(at, needle.size(), "<user>");
-            folded.replace(at, needle.size(), "<user>");
+            text.replace(at, needle.size(), put);
+            folded.replace(at, needle.size(), put);
         }
     }
     const auto delimiter = [](char c) { return c != '\0' && std::strchr(" \t\"'`()[]{},;=|", c) != nullptr; };
+    // A folder's name may hold spaces, so a path's last part seen is not its end: words after a path are its own while its
+    // quotes are open, or while a later word before the next absolute path still holds a separator. Such words are dropped.
+    const auto absolute = [](std::string_view token) {
+        return token.starts_with("<path>") || token.front() == '/' || token.front() == '\\' || token.front() == '~' || token.find("://") != std::string_view::npos ||
+               (token.size() >= 2u && std::isalpha(static_cast<unsigned char>(token[0])) && token[1] == ':');
+    };
+    const auto path_goes_on = [&](std::size_t from) {
+        for (std::size_t at = from; at < text.size();) {
+            if (delimiter(text[at])) {
+                if (text[at] != ' ') return false;
+                ++at;
+                continue;
+            }
+            std::size_t end = at;
+            while (end < text.size() && !delimiter(text[end])) ++end;
+            const std::string_view token(text.data() + at, end - at);
+            if (absolute(token)) return false;
+            if (token.find('\\') != std::string_view::npos) return true;
+            if (token.find('/') != std::string_view::npos &&
+                std::any_of(token.begin(), token.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; })) {
+                return true;
+            }
+            at = end;
+        }
+        return false;
+    };
     std::string out;
     std::size_t i = 0;
+    char quote = '\0';       // the quote mark open now
+    bool in_path = false;    // an absolute path began, and only spaces came since
     while (i < text.size()) {
         if (delimiter(text[i])) {
+            if (text[i] == '"' || (quote == '\0' ? text[i] == '\'' && (i == 0u || delimiter(text[i - 1u])) : text[i] == quote)) {
+                quote = quote == '\0' ? text[i] : quote == text[i] ? '\0' : quote;
+                in_path = false;
+            } else if (text[i] != ' ' && quote == '\0') {
+                in_path = false;
+            } else if (text[i] != ' ' && in_path) {
+                ++i;  // a mark inside a quoted folder's name
+                continue;
+            }
             out.push_back(text[i++]);
             continue;
         }
@@ -821,14 +874,21 @@ std::string strip_log_line(std::string_view line, const std::vector<std::string>
         const bool address = std::count(token.begin(), token.end(), '.') == 3 &&
                              std::all_of(token.begin(), token.end(), [](char c) { return c == '.' || std::isdigit(static_cast<unsigned char>(c)); });
         const bool network_address = address || ipv6_address(token) || hardware_address(token);
-        if (path) {
+        if (!path && in_path && (quote != '\0' || path_goes_on(end))) {
+            // One space is left between what stands around it.
+            if (!out.empty() && out.back() == ' ') out.pop_back();
+        } else if (path) {
+            in_path = in_path || absolute(token);
             out += "<path>";
-        } else if (email) {
-            out += "<email>";
-        } else if (network_address) {
-            out += "<address>";
         } else {
-            out.append(token);
+            in_path = false;
+            if (email) {
+                out += "<email>";
+            } else if (network_address) {
+                out += "<address>";
+            } else {
+                out.append(token);
+            }
         }
         i = end;
     }

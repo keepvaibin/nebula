@@ -165,6 +165,10 @@ int main() {
     check(text.find("[crash] module 0x") != std::string::npos, "the modules, to read the addresses with");
 #else
     check(text.find("[crash] map ") != std::string::npos, "the modules, to read the addresses with");
+    for (std::size_t at = text.find("[crash] map "); at != std::string::npos; at = text.find("[crash] map ", at + 1u)) {
+        const std::string row = text.substr(at, text.find('\n', at) - at);
+        check(row.find('/') == std::string::npos && row.back() != ' ', "a module's file name, without its folder: " + row);
+    }
 #endif
 
     text = crash_child(log.c_str(), [] {
