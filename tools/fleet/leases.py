@@ -30,6 +30,7 @@ import winproc
 
 # Every lock is taken in this order.
 ORDER = ("gpu", "quiet", "linux", "tablet", "macos", "ipad", "icarus")
+SHORT = 60.0        # seconds: what may use a machine that the first waiter cannot use yet
 REMOTE = ("linux", "macos", "ipad", "icarus")
 CLASSES = {"blocker": 0.0, "check": 30.0, "normal": 600.0, "long": 2700.0}
 RANK = 1                # gate.queue_rank: 0 is a landing's gate
@@ -360,10 +361,31 @@ class Request:
             except OSError as error:
                 self.say("fleet: a place in the queue could not be given up, it holds up others until this process ends: %s" % error)
 
+    def stuck(self, waiter, here):
+        """Whether a waiter before us asks for a second machine too, which another holds for at least as long as we need this one. Such a
+        one cannot use this machine now, and a short job may. It is held up by one short job at the most: once its other machine is free,
+        nobody passes it."""
+        if self.estimate > SHORT:
+            return False
+        facts = waiter.about()[1]
+        for other in facts.get("resources") or ():
+            if other == here or other not in ORDER or other in self.resources:
+                continue
+            held = next((h for h in (read(lock) for lock in self.places.locks(other)) if h is not None), None)
+            if held is None:
+                continue
+            taken, estimate = held.info.get("taken"), held.info.get("estimate_s")
+            left = taken + estimate - self.clock() if taken and estimate else 0
+            if left <= 0 or left >= self.estimate:
+                return True
+        return False
+
     def first(self):
         """Whether this is the first waiter at every machine it asks for; else `blocked` says who is before it."""
         for resource, path in self.files:
             order = waiters(self.places.locks(resource)[0])
+            while order and order[0].path.name != path.name and self.stuck(order[0], resource):
+                order.pop(0)
             if not order or order[0].path.name != path.name:
                 self.blocked = "%s: %s is first" % (resource, order[0].about()[0] if order else "nobody (its place was lost)")
                 return False
