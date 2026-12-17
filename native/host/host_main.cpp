@@ -6405,12 +6405,14 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
                 // The player asked for a start again: told why there is none.
                 const DWORD why = GetLastError();
                 log_line("host:", ("the game could not start again: error " + std::to_string(why)).c_str());
+#if defined(NEBULA_HOST_RENDERER)
                 if (::galaxy::ordinary_start()) {
                     const std::string language = crash_dialog_language();
                     const std::wstring title = wide_of(galaxy::crash::translated("Nebula could not start again", language));
                     const std::wstring text = wide_of(galaxy::crash::translated("Start Nebula again yourself.", language));
                     MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_ICONWARNING | MB_OK | MB_SETFOREGROUND | MB_TOPMOST);
                 }
+#endif
             }
             if (startup.lpAttributeList != nullptr) DeleteProcThreadAttributeList(startup.lpAttributeList);
         }
