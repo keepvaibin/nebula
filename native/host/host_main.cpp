@@ -8736,6 +8736,17 @@ int main(int argc, char** argv) {
     // guarded code the stall waits this long in all: past the guard's stop and the next frame, and still a dump when
     // the guard never stops it.
     constexpr auto kGuardBackstop = std::chrono::milliseconds(LUMA_GUARD_STUCK_MS) + std::chrono::seconds(20);
+    // A hidden test's start held on purpose for the tracer's pipelines (rt_stage.h rt_start_hold_active): a cold shader
+    // cache is some seconds (vk-warm-q1: 12.5 s, read as a hang at kStall). The gap is that wait up to kStartHold; a
+    // wait past it is still dumped as a stall.
+    constexpr auto kStartHold = std::chrono::seconds(120);
+    const auto start_held = [] {
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::rt::rt_start_hold_active();
+#else
+        return false;
+#endif
+    };
     // A new graphics device after a loss is no stall while it is being made (a loaded PC's driver can take seconds,
     // N-1072), for up to kRebuild: a driver call that never returns is still one.
     constexpr auto kRebuild = std::chrono::seconds(60);
@@ -8911,7 +8922,9 @@ int main(int argc, char** argv) {
             stall_frames = frames;
             stall_since = tick;
         } else if (!stall_dumped && gCrashing.load() == 0 &&
-                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop : kStall)) {
+                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop
+                                          : start_held()                          ? kStartHold
+                                                                                  : kStall)) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
             static wchar_t hang[galaxy::crash::kCrashPathChars];
