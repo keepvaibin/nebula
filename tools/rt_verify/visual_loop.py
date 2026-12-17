@@ -874,6 +874,50 @@ def pictures_in(folder: pathlib.Path) -> pathlib.Path:
     return found[0]
 
 
+# Where two captures differ by more than two of the same program do: tiles of the still pictures, on the whole picture (the
+# judge's masks leave the HUD's corners and the player out). A tile's figure is its share of pixels off by over 2 levels.
+CHANGE_TILE, CHANGE_LEVELS, CHANGE_SHARE, CHANGE_TIMES = 128, 2, 0.005, 4.0
+
+
+def tile_shares(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    n = CHANGE_TILE
+    off = np.abs(a.astype(np.int16) - b.astype(np.int16)).max(2) > CHANGE_LEVELS
+    h, w = -(-off.shape[0] // n), -(-off.shape[1] // n)
+    return np.array([[off[y * n:(y + 1) * n, x * n:(x + 1) * n].mean() for x in range(w)] for y in range(h)])
+
+
+def changed_tiles(a, b, repeats) -> list:
+    """(share, the repeats' most, x, y) of each changed tile, the most changed first; `repeats`: more captures of `a`'s program."""
+    if not repeats or any(len(x) != len(a) for x in (b, *repeats)) or not len(a):
+        raise Fault("the captures have not the same pictures")
+    of = lambda p, q: np.mean([tile_shares(x, y) for x, y in zip(p, q)], axis=0)  # noqa: E731
+    noise, change = np.max([of(a, x) for x in repeats], axis=0), of(a, b)
+    limit = np.maximum(CHANGE_SHARE, CHANGE_TIMES * noise)
+    return sorted(((float(change[y, x]), float(noise[y, x]), int(x) * CHANGE_TILE, int(y) * CHANGE_TILE) for y, x in zip(*np.nonzero(change > limit))), reverse=True)
+
+
+def same_start(firsts: dict) -> None:
+    """A slow start can begin the tracer some frames later: every frame after it is then another phase of the upscaler's."""
+    if None in firsts.values() or len(set(firsts.values())) != 1:
+        raise Fault(f"not comparable pixel by pixel: the tracer's first frame is {firsts}")
+
+
+def cmd_changed(args) -> int:
+    folders = [pictures_in(p) for p in (args.a, args.b, *args.again)]
+    first = lambda f: next((int(n) for n in re.findall(r"^\[rt\] frame (\d+):", run_text(f.parent), re.M)), None)  # noqa: E731
+    same_start({p.name: first(f) for p, f in zip((args.a, args.b, *args.again), folders)})
+    names = [f"s{i}" for i in range(sj.FRAMES)]
+    if missing := [str(f / f"{n}.png") for f in folders for n in names if not (f / f"{n}.png").is_file()]:
+        raise Fault(f"no picture {missing[0]}")
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        sets = [list(pool.map(lambda n, f=f: rgb8(f / f"{n}.png"), names)) for f in folders]
+    tiles = changed_tiles(sets[0], sets[1], sets[2:])
+    for share, noise, x, y in tiles[:args.most]:
+        print(f"  changed at ({x}, {y}): {100 * share:.1f}% of the tile, {100 * noise:.2f}% between runs of one program")
+    print(f"{'CHANGED' if tiles else 'UNCHANGED'}: {len(tiles)} tiles of {CHANGE_TILE} pixels, still pictures (a difference, not a verdict)")
+    return 1 if tiles else 0
+
+
 def compare(a: pathlib.Path, b: pathlib.Path) -> dict:
     """Each picture both runs kept, pixel against pixel."""
     out = {}
@@ -1112,6 +1156,19 @@ def self_test() -> int:
     blank = history_of([np.full((400, 560), 100.0)] * 4, moved)
     expect(not blank.judged and not blank.passed, "a picture nothing of which is the reference's passes the history check")
     refused.append(f"history: {blank.line()}")
+    # Changed tiles: a repeat's noise is no change, a small thing in one place is found there.
+    flat = rng.integers(60, 190, (512, 768, 3)).astype(np.uint8)
+    noisy = lambda: [np.clip(flat + rng.integers(-1, 2, flat.shape), 0, 255).astype(np.uint8) for _ in range(2)]  # noqa: E731
+    one, two, again = noisy(), noisy(), noisy()
+    expect(not changed_tiles(one, two, [again]), "the noise of a repeat is a change")
+    for picture in two:
+        picture[300:312, 400:412] = 255
+    got = changed_tiles(one, two, [again])
+    expect([t[2:] for t in got] == [(384, 256)], f"a patch of 12 pixels is found at {got}")
+    refused.append(f"changed: a patch of 12 pixels, found in the tile at {got[0][2:]}")
+    refuses(lambda: changed_tiles(one, two[:1], [again]), "changed: captures of different lengths")
+    refuses(lambda: same_start({"a": 960, "b": 962}), "changed: a tracer that started two frames later")
+    refuses(lambda: same_start({"a": 960, "b": None}), "changed: a run that does not say its first frame")
     # The store: a changed picture, a changed record and another identity are no reference.
     with tempfile.TemporaryDirectory() as folder:
         store, pose = pathlib.Path(folder), 12
@@ -1219,6 +1276,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("compare")
     p.add_argument("a", type=folder)
     p.add_argument("b", type=folder)
+    p = sub.add_parser("changed", help="the tiles in which b's still pictures differ from a's by more than a repeat of a's does")
+    p.add_argument("a", type=folder)
+    p.add_argument("b", type=folder)
+    p.add_argument("--again", type=folder, required=True, nargs="+", help="more captures of a's program: three or more")
+    p.add_argument("--most", type=int, default=8)
     sub.add_parser("self-test")
     args = parser.parse_args(argv)
     try:
@@ -1235,7 +1297,7 @@ def main(argv=None) -> int:
             if not found:
                 raise Fault("the two captures have no picture in common")
             return 0 if all(d["same"] for d in found.values()) else 1
-        return {"candidate": cmd_candidate, "reference": cmd_reference, "look": cmd_look}[args.what](args)
+        return {"candidate": cmd_candidate, "reference": cmd_reference, "look": cmd_look, "changed": cmd_changed}[args.what](args)
     except Fault as fault:
         print(f"visual_loop: {fault}", file=sys.stderr)
         return 2
