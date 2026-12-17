@@ -611,13 +611,19 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
 }
 
 - (void)up:(UITouch*)touch {
+    [self up:touch cancelled:NO];
+}
+
+// A finger lifted, or taken back by the system (a call, a system gesture): a cancelled one on the picture is no tap
+// (action 3, ios_touch_pointer).
+- (void)up:(UITouch*)touch cancelled:(BOOL)cancelled {
     NSNumber* const target = [_targets objectForKey:touch];
     if (target == nil) {
         return;
     }
     [_targets removeObjectForKey:touch];
     if (target.intValue == kTargetPointer) {
-        [self pointer:2 touch:touch];
+        [self pointer:(cancelled ? 3 : 2) touch:touch];
         return;
     }
     [_bits removeObjectForKey:touch];
@@ -838,7 +844,13 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
 }
 
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    [self touchesEnded:touches withEvent:event];
+    for (UITouch* touch in touches) {
+        if (touch == _dragTouch) {
+            _dragTouch = nil;
+        } else {
+            [self up:touch cancelled:YES];
+        }
+    }
 }
 
 // ---- drawing (TouchControlsView.onDraw): Core Animation layers -------------------------------------------------------

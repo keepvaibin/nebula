@@ -8,6 +8,7 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
@@ -68,6 +69,9 @@ struct Shared {
     std::thread thread;
     // Tests: where the worker looks for Discord in place of its own pipe or socket names.
     std::string pipe_for_tests;
+    // The folders a socket may be in (Pipe::open), read at start on the caller's thread: getenv on the worker would race
+    // a setenv of another thread (the Vulkan start's, vk_context.cpp), which glibc does not make safe.
+    std::vector<std::string> folders;
 };
 
 Shared& shared() {
@@ -243,15 +247,18 @@ public:
         }
         // Where Discord makes it: the folder in TMPDIR on a Mac, XDG_RUNTIME_DIR on Linux (TMP and TEMP where those are
         // set), and on Linux the Flatpak and Snap builds' folders under it.
-        const char* const folders[] = {std::getenv("XDG_RUNTIME_DIR"), std::getenv("TMPDIR"), std::getenv("TMP"),
-                                       std::getenv("TEMP"), "/tmp"};
+        std::vector<std::string> folders;
+        {
+            const std::lock_guard<std::mutex> lock(shared().mutex);
+            folders = shared().folders;
+        }
 #if defined(__linux__)
         const char* const builds[] = {"", "/app/com.discordapp.Discord", "/snap.discord"};
 #else
         const char* const builds[] = {""};
 #endif
-        for (const char* folder : folders) {
-            if (folder == nullptr || folder[0] == 0) continue;
+        for (const std::string& folder : folders) {
+            if (folder.empty()) continue;
             std::string root = folder;
             while (root.size() > 1u && root.back() == '/') root.pop_back();
             for (const char* build : builds) {
@@ -475,6 +482,14 @@ void start(std::string client_id) {
     s.stopping = false;
     s.ended = false;
     s.dirty = true;
+    s.folders.clear();
+#if !defined(_WIN32)
+    for (const char* name : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"}) {
+        const char* const folder = std::getenv(name);
+        s.folders.emplace_back(folder != nullptr ? folder : "");
+    }
+    s.folders.emplace_back("/tmp");
+#endif
 #if defined(_WIN32)
     if (s.client_id.empty()) return;
     s.thread = std::thread(worker);

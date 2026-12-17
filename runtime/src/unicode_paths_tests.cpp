@@ -111,6 +111,14 @@ bool file_addresses() {
                               "/home/a/my%20mod.luma", "C:\\mods\\file.luma"}) {
         ok &= expect(file_address_path(other).empty(), "a text that is no file address here is none");
     }
+    // The other way (C-32: a folder with a space, a '#', a '?' or a '%' opened another or none): each comes back whole.
+    using galaxy::file_address;
+    ok &= expect(file_address("/home/a/100% #1?/mods") == "file:///home/a/100%25%20%231%3F/mods", "marks an address reads are escaped");
+    ok &= expect(file_address("C:\\Users\\a b\\Nebula") == "file:///C:/Users/a%20b/Nebula", "a Windows path");
+    for (const std::string path : {std::string("/home/a/100% #1?/mods"), std::string("/home/a/") + reinterpret_cast<const char*>(u8"キット") + "/x;y=z&w",
+                                   std::string("C:/a b/c")}) {
+        ok &= expect(file_address_path(file_address(path)) == path, "an address read back is the path");
+    }
     return ok;
 }
 

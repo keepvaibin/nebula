@@ -1217,6 +1217,8 @@ void open_gamepad(SDL_JoystickID id) {
             return;
         }
     }
+    std::fprintf(stderr, "[input] gamepad \"%s\" not used: %u are connected already, the most the game reads\n",
+                 SDL_GetGamepadNameForID(id), static_cast<unsigned>(kMaxPads));
 }
 
 void close_gamepad(SDL_JoystickID id) {
@@ -1226,13 +1228,25 @@ void close_gamepad(SDL_JoystickID id) {
             slot = nullptr;
         }
     }
+    // A controller left without a slot when it came takes the one freed.
+    int count = 0;
+    if (SDL_JoystickID* const ids = SDL_GetGamepads(&count)) {
+        for (int i = 0; i < count; ++i) {
+            if (ids[i] == id || SDL_GetGamepadFromID(ids[i]) != nullptr) continue;
+            open_gamepad(ids[i]);
+            break;
+        }
+        SDL_free(ids);
+    }
     if (g_last_pad.load(std::memory_order_relaxed) == id && g_last_input.load(std::memory_order_relaxed) >= kLastPad) {
         g_last_input.store(kLastNone, std::memory_order_relaxed);
     }
 }
 
 // The first finger on the picture is the pointer; x, y in window pixels. Called with g_input_mutex held.
-void finger_event(std::uint64_t id, float x, float y, bool down, bool up) {
+// `cancelled`: an up the system made (a call, a system gesture, SDL's FINGER_CANCELED): no tap, and the menu takes it as a
+// finger that moved, never as a press.
+void finger_event(std::uint64_t id, float x, float y, bool down, bool up, bool cancelled = false) {
     const std::uint64_t now = galaxy::steady_ms();
     if (down && !g_pointer_finger_valid) {
         g_pointer_finger = id;
@@ -1277,10 +1291,13 @@ void finger_event(std::uint64_t id, float x, float y, bool down, bool up) {
     g_input.finger_y = y;
     g_input.finger_ms = now;
     g_input.finger_down = !up;
+    if (up && cancelled) {
+        g_input.finger_moved = true;
+    }
     if (up) {
         g_pointer_finger_valid = false;
         finger_speed(now_us, g_input.finger_vx, g_input.finger_vy);
-        if (now - g_finger_down_ms <= kTapMs && g_finger_travel <= kTapTravel) {
+        if (!cancelled && now - g_finger_down_ms <= kTapMs && g_finger_travel <= kTapTravel) {
             ++g_input.taps;
             g_input.tap_x = x;
             g_input.tap_y = y;
@@ -1359,7 +1376,7 @@ void ios_touch_pointer(int action, std::uint64_t id, float x, float y) {
     if (action == 0) {
         g_last_input.store(kLastNone, std::memory_order_relaxed);
     }
-    finger_event(id, x, y, action == 0, action == 2);
+    finger_event(id, x, y, action == 0, action >= 2, action == 3);
 }
 #endif
 
@@ -2010,7 +2027,9 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             galaxy::render::g_display_recheck.store(true, std::memory_order_release);
             g_input.window_focused = false;
+            // Held and pressed alike: a key the window no longer sees come up is not given to the game after it.
             g_input.keys = {};
+            g_keys_pressed = {};
             galaxy::luma_input::text_focus_lost();
             break;
         case SDL_EVENT_FINGER_DOWN:
@@ -2023,7 +2042,8 @@ void pump_events(int timeout_ms) noexcept {
             finger_event(event.tfinger.fingerID, event.tfinger.x * static_cast<float>(g_input.window_width),
                          event.tfinger.y * static_cast<float>(g_input.window_height),
                          event.type == SDL_EVENT_FINGER_DOWN,
-                         event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED);
+                         event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED,
+                         event.type == SDL_EVENT_FINGER_CANCELED);
             break;
         case SDL_EVENT_MOUSE_MOTION: {
             if (g_mouse_look_held) {
@@ -2444,14 +2464,14 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeTouc
 }
 
 // A finger on the picture that is not on a control (the activity's controls take every touch): action 0 down, 1 moved,
-// 2 up or cancelled; x, y in the picture's pixels.
+// 2 up, 3 cancelled; x, y in the picture's pixels.
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePointer(
     JNIEnv*, jclass, jint action, jint id, jfloat x, jfloat y) {
     std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
     if (action == 0) {
         galaxy::sdl::g_last_input.store(galaxy::sdl::kLastNone, std::memory_order_relaxed);
     }
-    galaxy::sdl::finger_event(static_cast<std::uint64_t>(id), x, y, action == 0, action == 2);
+    galaxy::sdl::finger_event(static_cast<std::uint64_t>(id), x, y, action == 0, action >= 2, action == 3);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_nebula_galaxy_GameActivity_nativeTitleScreen(JNIEnv*, jclass) {
@@ -3105,7 +3125,7 @@ void save_copy(const std::filesystem::path& file, SaveKind kind, std::function<v
 void open_folder(const std::filesystem::path& folder) {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
-    const std::string url = "file://" + galaxy::path_text(std::filesystem::absolute(folder, error));
+    const std::string url = galaxy::file_address(galaxy::path_text(std::filesystem::absolute(folder, error)));
     if (!SDL_OpenURL(url.c_str())) {
         std::fprintf(stderr, "[sdl] open folder failed: %s\n", SDL_GetError());
     }

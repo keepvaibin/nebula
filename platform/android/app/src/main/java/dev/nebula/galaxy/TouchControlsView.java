@@ -34,7 +34,7 @@ final class TouchControlsView extends View {
         /** The held buttons and the stick (-1..1, up positive) changed. */
         void onControls(int buttons, float stickX, float stickY);
 
-        /** A finger on the picture: 0 down, 1 moved, 2 up; x, y in pixels. */
+        /** A finger on the picture: 0 down, 1 moved, 2 up, 3 cancelled (no tap); x, y in pixels. */
         void onPointer(int action, int id, float x, float y);
 
         /** The game is on a pointer screen: only the stick's own circle is the stick. */
@@ -717,13 +717,13 @@ final class TouchControlsView extends View {
             if (id == dragPointer) {
                 dragPointer = -1;
             } else {
-                up(id, event.getX(index), event.getY(index));
+                up(id, event.getX(index), event.getY(index), false);
             }
             return;
         case MotionEvent.ACTION_CANCEL:
             dragPointer = -1;
             for (int i = 0; i < event.getPointerCount(); ++i) {
-                up(event.getPointerId(i), event.getX(i), event.getY(i));
+                up(event.getPointerId(i), event.getX(i), event.getY(i), true);
             }
             return;
         default:
@@ -791,12 +791,12 @@ final class TouchControlsView extends View {
         case MotionEvent.ACTION_UP:
         case MotionEvent.ACTION_POINTER_UP: {
             final int index = event.getActionIndex();
-            up(event.getPointerId(index), event.getX(index), event.getY(index));
+            up(event.getPointerId(index), event.getX(index), event.getY(index), false);
             break;
         }
         case MotionEvent.ACTION_CANCEL:
             for (int i = 0; i < event.getPointerCount(); ++i) {
-                up(event.getPointerId(i), event.getX(i), event.getY(i));
+                up(event.getPointerId(i), event.getX(i), event.getY(i), true);
             }
             break;
         default:
@@ -854,14 +854,16 @@ final class TouchControlsView extends View {
         update(id, x, y);
     }
 
-    private void up(int id, float x, float y) {
+    // A finger lifted, or taken back by the system (cancelled: a call, a system gesture): a cancelled one on the
+    // picture is no tap, action 3 (nativePointer).
+    private void up(int id, float x, float y, boolean cancelled) {
         final int target = id >= 0 && id < MAX_POINTERS ? targets[id] : TARGET_NONE;
         if (target == TARGET_NONE) {
             return;
         }
         targets[id] = TARGET_NONE;
         if (target == TARGET_POINTER) {
-            listener.onPointer(2, id, x, y);
+            listener.onPointer(cancelled ? 3 : 2, id, x, y);
             return;
         }
         pointerBits[id] = 0;

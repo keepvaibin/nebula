@@ -54,6 +54,29 @@ namespace galaxy {
     return path;
 }
 
+// A path's file address, file_address_path's inverse: each byte but letters, digits, `-._~` and '/' as %XX, so a folder
+// named `100% #1?` opens that folder (a bare '#' or '?' would end its path, a '%' start an escape). A Windows path's
+// drive gets the '/' before it and its '\\' become '/'.
+[[nodiscard]] inline std::string file_address(std::string_view path) {
+    constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out = "file://";
+    if (path.size() > 1u && path[1] == ':') out += '/';
+    for (const char c : path) {
+        const auto b = static_cast<unsigned char>(c);
+        if ((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~' ||
+            b == '/' || (b == ':' && out.size() == 9u)) {
+            out += c;
+        } else if (b == '\\') {
+            out += '/';
+        } else {
+            out += '%';
+            out += kHex[b >> 4];
+            out += kHex[b & 15u];
+        }
+    }
+    return out;
+}
+
 [[nodiscard]] inline std::filesystem::path text_path(const std::string& text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }

@@ -15,7 +15,7 @@ namespace galaxy::ios {
 // The host's side, as GameActivity's native calls (host_window_sdl.cpp). Places are in the window's pixels.
 struct TouchHost {
     void (*controls)(std::uint32_t buttons, float stick_x, float stick_y);  // sdl_host.h TouchButton bits; up positive
-    void (*pointer)(int action, std::uint64_t id, float x, float y);       // 0 down, 1 moved, 2 up or cancelled
+    void (*pointer)(int action, std::uint64_t id, float x, float y);       // 0 down, 1 moved, 2 up, 3 cancelled
     bool (*menu_context)();                                                // a pointer screen
     bool (*title_screen)();
     bool (*touch_target)(float x, float y);  // a finger there grabs something: it points
