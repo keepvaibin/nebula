@@ -7,7 +7,6 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/luma_game_store.h"
-#include "galaxy/mod_import.h"
 #include "galaxy/mods.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/sha256.h"

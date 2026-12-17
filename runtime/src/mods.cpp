@@ -1532,6 +1532,26 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
 
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) { return scan(requested_game_id, nullptr); }
 
+fs::path next_start_folder(const fs::path& folder) {
+    // ".update-<name>": where mod_import.cpp leaves an update of a folder in use.
+    const auto waiting = [](const fs::path& of) { return of.parent_path() / galaxy::text_path(".update-" + utf8_name(of)); };
+    std::error_code error;
+    if (utf8_name(folder.parent_path()) == "members") {
+        const fs::path pack = waiting(folder.parent_path().parent_path());
+        return fs::is_directory(pack, error) ? pack / "members" / folder.filename() : folder;
+    }
+    const fs::path update = waiting(folder);
+    return fs::is_directory(update, error) ? update : folder;
+}
+
+bool placed_folder(const fs::path& mods_folder, const std::string& session_id) {
+    std::error_code error;
+    const std::size_t at = session_id.find('+');
+    if (at == std::string::npos) return fs::exists(mods_folder / galaxy::text_path(session_id), error);
+    return fs::exists(mods_folder / "packs" / galaxy::text_path(session_id.substr(0u, at)) / "members" / galaxy::text_path(session_id.substr(at + 1u)),
+                      error);
+}
+
 void name_folders_by_id(const fs::path& folder, const fs::path& file) {
     std::map<std::string, std::string> renamed;  // the old name -> the id
     for (const fs::directory_entry& entry : entries_of(folder)) {

@@ -181,10 +181,4 @@ bool remove_pack(const std::filesystem::path& mods_folder, const std::string& pa
 // are deleted.
 void apply_pending_updates(const std::filesystem::path& mods_folder);
 
-// The folder the next start plays in place of `folder` (a mod's, or a pack member's): the update that waits beside it, else
-// `folder` itself.
-[[nodiscard]] std::filesystem::path next_start_folder(const std::filesystem::path& folder);
-// Whether the mod of that session id ("<pack-id>+<mod-id>" for a pack's member) is in the mods folder now.
-[[nodiscard]] bool placed_folder(const std::filesystem::path& mods_folder, const std::string& session_id);
-
 }  // namespace galaxy::mods

@@ -248,6 +248,11 @@ void note_start_done(std::span<const std::string> code_mods);
 // The same list for the Mods page's reading beside the running menu: it writes nothing to mods.ini (the start's scan stores
 // answers kept in an older form), since a choice of the player's may be on its way to that file at the same moment.
 [[nodiscard]] std::vector<ModInfo> scan_mods_beside();
+// The folder the next start plays in place of `folder` (a mod's, or a pack member's): the update that waits beside it, else
+// `folder` itself.
+[[nodiscard]] std::filesystem::path next_start_folder(const std::filesystem::path& folder);
+// Whether the mod of that session id ("<pack-id>+<mod-id>" for a pack's member) is in the mods folder now.
+[[nodiscard]] bool placed_folder(const std::filesystem::path& mods_folder, const std::string& session_id);
 // At the start, before anything reads the mods: a .luma's folder that was copied in or renamed by hand takes its mod's id as
 // its name (and mods.ini's section with it). The name is the mod's id everywhere else, so one of another name was not found
 // by the mods that need it, found none of its own files and could not keep data.

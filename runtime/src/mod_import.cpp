@@ -1224,24 +1224,6 @@ void apply_pending_in(const fs::path& mods_folder);
 
 }  // namespace
 
-fs::path next_start_folder(const fs::path& folder) {
-    std::error_code error;
-    if (utf8(folder.parent_path().filename()) == "members") {
-        const fs::path pack = folder.parent_path().parent_path();
-        const fs::path waiting = pending_folder(pack.parent_path(), utf8(pack.filename()));
-        return fs::is_directory(waiting, error) ? waiting / "members" / folder.filename() : folder;
-    }
-    const fs::path waiting = pending_folder(folder.parent_path(), utf8(folder.filename()));
-    return fs::is_directory(waiting, error) ? waiting : folder;
-}
-
-bool placed_folder(const fs::path& mods_folder, const std::string& session_id) {
-    std::error_code error;
-    const std::size_t at = session_id.find('+');
-    if (at == std::string::npos) return fs::exists(mods_folder / from_utf8(session_id), error);
-    return fs::exists(packs_folder(mods_folder) / from_utf8(session_id.substr(0u, at)) / "members" / from_utf8(session_id.substr(at + 1u)), error);
-}
-
 void apply_pending_updates(const fs::path& mods_folder) {
     apply_pending_in(mods_folder);
     std::error_code error;
