@@ -546,6 +546,19 @@ typedef struct NebulaSurfaceDecal {
     float look[4];
 } NebulaSurfaceDecal;
 
+/* A body that moves through a water surface this step (RB-04, GAME-009: Game/Map/WaterContacts): the middle of its body
+   at the step before (`last`) and now (`now`), world space, and its radius, units. One whose sphere reaches both into
+   and out of the stage's water (MR::isInWater: the water areas and the oceans) is listed, the player not (the renderer
+   has him), nearest to the camera first, at most NEBULA_WATER_CONTACTS_MOST; a body just come is listed with `last`
+   one step's velocity back. Only a list made after a world step has any: none while the world is held. */
+#define NEBULA_WATER_CONTACTS_MOST 64u
+typedef struct NebulaWaterContact {
+    float last[3];
+    float now[3];
+    float radius;
+    uint32_t reserved;
+} NebulaWaterContact;
+
 /* The list. */
 typedef struct NebulaFrameList {
     const NebulaFramePass* passes;
@@ -604,6 +617,10 @@ typedef struct NebulaFrameList {
     const NebulaSurfaceDecal* surface_decals;
     uint32_t surface_decal_count;
     uint32_t reserved_decals;
+    /* The bodies moving through the water at the step that made the list (NebulaWaterContact). */
+    const NebulaWaterContact* water_contacts;
+    uint32_t water_contact_count;
+    uint32_t reserved_contacts;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

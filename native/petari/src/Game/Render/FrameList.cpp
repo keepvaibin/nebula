@@ -181,6 +181,10 @@ namespace PassStates {
 }  // namespace PassStates
 
 namespace {
+    // The world step's bodies in the water until the next list takes them (Frame::setWaterContacts).
+    NebulaWaterContact sWaterContacts[NEBULA_WATER_CONTACTS_MOST];
+    u32 sWaterContactCount;
+
     const NebulaHostServices* host() {
         return nebula_host();
     }
@@ -517,6 +521,7 @@ namespace {
         Grown< NebulaFrameMove > mMoves;
         Grown< u32 > mPassKeys;  // every pass's keys (passKeys)
         Grown< NebulaSurfaceDecal > mSurfaceDecals;  // the step's prints on the surfaces (addSurfaceDecal)
+        NebulaWaterContact mWaterContacts[NEBULA_WATER_CONTACTS_MOST];  // the bodies in the water (WaterContacts::take)
         Grown< NebulaFrameSortEntry > mSortEntries;
         Grown< NebulaFrameSortRun > mSortRuns;
         // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
@@ -1812,6 +1817,15 @@ namespace Frame {
         ScreenLens::clear(ScreenLens::record());
         rList.surface_decals = pStore->mSurfaceDecals.mData;
         rList.surface_decal_count = pStore->mSurfaceDecals.mCount;
+        // The bodies in the water at the last world step, in the first list made after it (setWaterContacts): copied, as
+        // the renderer reads the list after the game's next step.
+        rList.water_contact_count = 0;
+        for (; rList.water_contact_count < sWaterContactCount; rList.water_contact_count++) {
+            pStore->mWaterContacts[rList.water_contact_count] = sWaterContacts[rList.water_contact_count];
+        }
+        sWaterContactCount = 0;
+        rList.water_contacts = pStore->mWaterContacts;
+        rList.reserved_contacts = 0;
         rList.released = 0;
         host()->submit_frame(host()->user, &rList);
         R.mCurrent = nullptr;
@@ -2087,6 +2101,13 @@ namespace Frame {
         pStore->mMoves.add() = rMove;
         R.mMove = pStore->mMoves.mCount;
         R.mViewListed = false;
+    }
+
+    void setWaterContacts(const NebulaWaterContact* pContacts, u32 count) {
+        sWaterContactCount = count < NEBULA_WATER_CONTACTS_MOST ? count : NEBULA_WATER_CONTACTS_MOST;
+        for (u32 i = 0; i < sWaterContactCount; i++) {
+            sWaterContacts[i] = pContacts[i];
+        }
     }
 
     void addSurfaceDecal(const NebulaSurfaceDecal& rDecal) {

@@ -97,9 +97,7 @@ namespace {
         if (sReleaseAtOnce) {
             pList->released = 1;
         }
-        if (sSubmitCount < 8) {
-            sSubmitted[sSubmitCount] = pList;
-        }
+        sSubmitted[sSubmitCount % 8] = pList;  // the last eight (lastList)
         sSubmitCount++;
     }
 
@@ -380,6 +378,40 @@ int main() {
     expect(Frame::paths().mNew == RenderPath::defaultNew(), "the next list by main's defaults");
     Frame::addItem().mesh = 42;
     Frame::end();
+
+    // The world step's bodies in the water (RB-04): the next list carries a copy, the one after none; past the most, the
+    // nearest NEBULA_WATER_CONTACTS_MOST.
+    {
+        NebulaWaterContact contacts[NEBULA_WATER_CONTACTS_MOST + 3] = {};
+        for (u32 i = 0; i < NEBULA_WATER_CONTACTS_MOST + 3; i++) {
+            contacts[i].now[1] = static_cast< float >(i);
+            contacts[i].radius = 40.0f;
+        }
+        Frame::setWaterContacts(contacts, 2);
+        contacts[0].now[1] = -1.0f;  // the caller's buffer is its own again
+        Frame::begin();
+        Frame::addItem().mesh = 43;
+        Frame::end();
+        const NebulaFrameList* pList = lastList();
+        expect(pList->water_contact_count == 2 && pList->water_contacts != contacts && pList->water_contacts[0].now[1] == 0.0f &&
+                   pList->water_contacts[1].now[1] == 1.0f && pList->water_contacts[1].radius == 40.0f,
+               "a step's bodies in the water reach the next list, copied");
+        // The renderer reads a list after the game's next step: the list keeps its own bodies.
+        NebulaWaterContact moved[1] = {};
+        moved[0].now[1] = 99.0f;
+        Frame::setWaterContacts(moved, 1);
+        expect(pList->water_contacts[0].now[1] == 0.0f, "a list keeps its bodies when the next step's are set");
+        Frame::setWaterContacts(moved, 0);
+        Frame::begin();
+        Frame::addItem().mesh = 44;
+        Frame::end();
+        expect(lastList()->water_contact_count == 0, "a list after it has none (the world did not step)");
+        Frame::setWaterContacts(contacts, NEBULA_WATER_CONTACTS_MOST + 3);
+        Frame::begin();
+        Frame::addItem().mesh = 45;
+        Frame::end();
+        expect(lastList()->water_contact_count == NEBULA_WATER_CONTACTS_MOST, "at most NEBULA_WATER_CONTACTS_MOST bodies");
+    }
 
     // Pipelines.bin: whole; then claiming more records than it holds, cut inside a record and inside an input, and
     // claiming more inputs than are left. Each registers the whole records only and reads nothing past the end.
