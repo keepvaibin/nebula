@@ -223,20 +223,20 @@ def ctest_case(t, body, code=0):
         gate.run = real
 
 
-@probe("gate.unit.all-passed", "good", "gate.unit_tests", "three tests, three passed")
+@probe("gate.unit.all-passed", "good", "gate.unit_tests", "all 230 tests of today, all passed")
 def unit_good(t):
-    return ctest_case(t, CTEST % ("Passed    0.02 sec", "100% tests passed, 0 tests failed out of 3"))
+    return ctest_case(t, CTEST % ("Passed    0.02 sec", "100% tests passed, 0 tests failed out of 230"))
 
 
 @probe("gate.unit.skipped", "broken", "gate.unit_tests", "ctest says `100% tests passed` and lists one test as Skipped")
 def unit_skipped(t):
-    return ctest_case(t, CTEST % ("***Skipped   0.01 sec", "100% tests passed, 0 tests failed out of 3\n\nThe following tests did not run:\n"
+    return ctest_case(t, CTEST % ("***Skipped   0.01 sec", "100% tests passed, 0 tests failed out of 230\n\nThe following tests did not run:\n"
                                   "\t  2 - galaxy_b_tests (Skipped)"))
 
 
 @probe("gate.unit.disabled", "broken", "gate.unit_tests", "ctest says `100% tests passed` and one test is disabled")
 def unit_disabled(t):
-    return ctest_case(t, CTEST % ("***Not Run (Disabled)   0.00 sec", "100% tests passed, 0 tests failed out of 2\n\nThe following tests did not run:\n"
+    return ctest_case(t, CTEST % ("***Not Run (Disabled)   0.00 sec", "100% tests passed, 0 tests failed out of 229\n\nThe following tests did not run:\n"
                                   "\t  2 - galaxy_b_tests (Disabled)"))
 
 

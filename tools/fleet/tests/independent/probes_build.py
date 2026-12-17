@@ -1,15 +1,17 @@
 """Accelerated builds: the kept shaders of tools/dev/compile_rt_shaders.py, with the real compiler on a private copy of the shader folders.
 Truth is the same program with NEBULA_SHADER_CACHE=0 in a folder of its own, and the compiler's own list of the files it reads."""
+import argparse
 import glob
+import inspect
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
-
 import time
 import types
+
 from prove import Absent, probe
 
 SMALL = ("near_time", "clear", "accumulate", "pose", "sharc_clear", "water_fft_rows", "water_ripple_fused")
@@ -250,13 +252,13 @@ def fast(t):
 
 
 class Work:
-    """A git tree with one source, and what fast_build.py keeps of it. No ninja: an object is stale by ninja's own rule, a source no newer than it."""
+    """A git tree with one source, and whole calls of fast_build.run on it. The tools, the configure and ninja are stood in for: an object is made
+    again by ninja's own rule alone, when its source is newer than it."""
 
     def __init__(self, t):
         self.fast, self.tree, self.root = fast(t), t.work / "tree", t.work / "root"
         self.tree.mkdir()
-        self.root.mkdir()
-        self.source, self.object = self.tree / "a.cpp", self.root / "a.obj"
+        self.source, self.object = self.tree / "a.cpp", self.root / "msvc" / "Nebula.exe"
         self.at = time.time_ns() - 10 ** 12
         self.write("text A\n", 0)
         for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one"]):
@@ -268,14 +270,31 @@ class Work:
         os.utime(self.source, ns=(self.at + at * 10 ** 9,) * 2)
 
     def build(self, later, ok=True):
-        """One fast_build: the times are set, ninja compiles what is newer, and only a build that ended well is written down."""
-        _, inputs = self.fast.freshen(self.fast.Tree(self.tree), self.root)
-        if not self.object.exists() or self.source.stat().st_mtime_ns > self.object.stat().st_mtime_ns:
-            self.object.write_bytes(self.source.read_bytes())
-            at = max(self.at + later * 10 ** 9, self.source.stat().st_mtime_ns + 1)
-            os.utime(self.object, ns=(at, at))
-        if ok:
-            self.fast.write_json(self.root / "inputs.json", inputs)
+        f = self.fast
+
+        def ninja(folder, targets, jobs):
+            if not self.object.exists() or self.source.stat().st_mtime_ns > self.object.stat().st_mtime_ns:
+                self.object.write_bytes(self.source.read_bytes())
+                at = max(self.at + later * 10 ** 9, self.source.stat().st_mtime_ns + 1)
+                os.utime(self.object, ns=(at, at))
+            if not ok:
+                raise f.Failed("another file's fault")
+            return {"start": time.time(), "compiled": time.time(), "edges": [], "text": ""}
+        f.find_vs, f.build_environment, f.tool_ids = (lambda: self.root), (lambda *a: dict(os.environ)), (lambda *a: {})
+        f.Folder.configure, f.Folder.build = (lambda *a: False), ninja
+        args = argparse.Namespace(tree=str(self.tree), root=str(self.root), host=None, profile="release", targets=["Nebula"], bin=None, renderers="d3d12", pak=None, jobs=2,
+                                  deps=None, dxc=".", ninja="ninja")
+        result = {"spans": {}, "targets": {}}
+        kept = os.environ.get("NEBULA_NO_MEASURE_WAIT")
+        os.environ["NEBULA_NO_MEASURE_WAIT"] = "1"
+        try:
+            f.run(args, result)
+            assert ok
+        except f.Failed:
+            assert not ok
+        finally:
+            if kept is None:
+                del os.environ["NEBULA_NO_MEASURE_WAIT"]
 
     def stale(self):
         return self.object.read_bytes() != self.source.read_bytes(), "the object holds %r, the source %r" % (self.object.read_text(), self.source.read_text())
@@ -321,25 +340,27 @@ def deps_dropped(t):
     (t.work / "deps" / "sdl3-src").mkdir(parents=True)
     tree = types.SimpleNamespace(folder=t.work / "tree")
     tree.folder.mkdir()
-    ask = types.SimpleNamespace(profile="release", deps=str(t.work / "deps"))
-    _, first, why = f.settings_of(ask, tree)
-    assert why
-    at = t.work / "root" / "msvc"
-    at.mkdir(parents=True)
+    # A cmake that does what matters here: the named settings go into the cache beside what it holds.
+    script = t.work / "cmake.py"
+    script.write_text("import pathlib, sys\nat = pathlib.Path(sys.argv[sys.argv.index('-B') + 1])\ncache = at / 'CMakeCache.txt'\n"
+                      "held = dict(l.split('=', 1) for l in cache.read_text().splitlines()) if cache.is_file() else {}\n"
+                      "held.update(a[2:].replace('=', ':STRING=', 1).split('=', 1) for a in sys.argv if a.startswith('-D'))\n"
+                      "held['CMAKE_HOME_DIRECTORY:STRING'] = sys.argv[sys.argv.index('-S') + 1]\n"
+                      "cache.write_text(''.join('%s=%s\\n' % x for x in held.items()))\n(at / 'build.ninja').write_text('')\n")
+    cmake = t.work / "cmake.cmd"
+    cmake.write_text('@"%s" -I "%s" %%*\n' % (sys.executable, script))
     ninja = t.work / "ninja.exe"
     ninja.write_bytes(b"")
-    cache = {"CMAKE_HOME_DIRECTORY": tree.folder.as_posix(), "CMAKE_MAKE_PROGRAM": ninja.as_posix(), **first}
-    (at / "CMakeCache.txt").write_text("".join("%s:STRING=%s\n" % item for item in cache.items()))
-    (at / "build.ninja").write_text("")
-    ask.deps = None
-    _, second, why = f.settings_of(ask, tree)
-    folder = f.Folder("msvc", tree.folder, t.work / "root", second, "no-cmake", ninja.as_posix(), dict(os.environ), t.work)
-    try:
-        configured = folder.configure()
-    except (f.Env, f.Failed, OSError) as error:
-        return False, "refused or configured again: %s" % error
-    left = [k for k in f.cache_values(at) if k.startswith("FETCHCONTENT_SOURCE_DIR_") and k not in second]
-    return not configured and bool(left) and not why, "configured again: %s; still from the unchecked folder: %s; local_only %s" % (configured, left, bool(why))
+    for deps in (str(t.work / "deps"), None):
+        _, settings, why = f.settings_of(types.SimpleNamespace(profile="release", deps=deps), tree)
+        # The FidelityFX folder and the rest are the release's own; `NAME=VALUE` with a space would be split by cmd.exe.
+        settings = {k: v for k, v in settings.items() if " " not in v}
+        folder = f.Folder("msvc", tree.folder, t.work / "root", settings, str(cmake), ninja.as_posix(), dict(os.environ), t.work)
+        folder.configure(*["the rules"] * (len(inspect.signature(f.Folder.configure).parameters) - 1))
+        held = f.cache_values(folder.at)
+        assert bool(why) == bool(deps) and (not deps or "FETCHCONTENT_SOURCE_DIR_SDL3" in held), (why, held)
+    left = [k for k in held if k.startswith("FETCHCONTENT_SOURCE_DIR_") and k not in settings]
+    return bool(left), "still from the unchecked folder: %s; local_only %s" % (left, bool(why))
 
 
 def staged(name, what, spoil, kind="broken"):

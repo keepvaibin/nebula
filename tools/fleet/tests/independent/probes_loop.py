@@ -13,10 +13,16 @@ LOG = """[gpu] adapter="NVIDIA GeForce RTX 5090" vram-mb=32187 software=0
 [rt] ray tracing started
 [rt] scene built, 38 passes (0 refused)
 [rt] denoiser: DLSS Ray Reconstruction (preset E)
-[rt] parts: preset ultra sun ultra
+[rt] parts: preset high sun high
 [Renderer] DLSS 2560x1440 -> 3840x2160
 [   12.000] host: the game ended
 """
+
+
+def passed(name, program_sha, renderer="d3d12"):
+    """A result.json of a run that passed, as the harness writes it."""
+    return {"test": name, "renderer": renderer, "verdict": "pass", "kind": "pass", "exit": 0, "reason": "", "checks": [{"check": "end", "result": "pass"}],
+            "binaries": {"Nebula.exe": program_sha}}
 
 
 def loop_of(t):
@@ -25,7 +31,7 @@ def loop_of(t):
     return t.module("tools/rt_verify/visual_loop.py")
 
 
-def look(t, log=LOG, modes="still,moving", targets="x", result=None, change=None):
+def look(t, log=LOG, modes="still,moving", targets="x", result=None, change=None, moving=lambda shift, k, at: shift(k)):
     """`visual_loop.py look` over one sound made capture, changed."""
     loop = loop_of(t)
     import numpy as np
@@ -33,15 +39,16 @@ def look(t, log=LOG, modes="still,moving", targets="x", result=None, change=None
     scene, rng = world(np, 760, 1340), np.random.default_rng(9)
     h, w = 720, 1280       # the loop's own check of histories needs 50 blocks of 96 pixels
     shift = lambda k: sj.sample(scene, *[g.astype(np.float32) + o for g, o in zip(np.mgrid[0:h, 0:w][::-1], (4 + 2.6 * k, 4 + 1.1 * k))])
+    at = np.linspace(0, 1, w)[None, :, None]          # each pixel's place from left to right
     target = sj.Target("x", "made", "Stage", sj.Camera((0, 0, 0), (0, 0, -1), 45), ((0.1, 0.1, 0.9, 0.9),))
     run = t.work / "out" / "runs" / "x" / "runs" / "shimmer-x-traced" / "shimmer-x-traced" / "d3d12"
     for i in range(sj.FRAMES):
         save(np, run / "pictures" / ("s%d.png" % i), shift(0) + rng.normal(0, 0.0015, (h, w, 3)))
     for i, k in enumerate(sj.moving_places()):
-        save(np, run / "pictures" / ("m%d.png" % i), shift(k) + rng.normal(0, 0.0015, (h, w, 3)))
+        save(np, run / "pictures" / ("m%d.png" % i), moving(shift, k, at) + rng.normal(0, 0.0015, (h, w, 3)))
     (run / "facts.jsonl").write_text("".join(json.dumps({"key": "picture.m%d" % i, "value": {"game_frame": 1000 + i}}) + "\n" for i in range(sj.FRAMES)))
     (run / "run.log").write_text(log)
-    (run / "result.json").write_text(json.dumps({"verdict": "pass", "kind": "pass", "exit": 0, "binaries": {"Nebula.exe": loop.file_sha(program(t, "the program"))}, **(result or {})}))
+    (run / "result.json").write_text(json.dumps({**passed("shimmer-x-traced", loop.file_sha(program(t, "the program"))), **(result or {})}))
     there = {}
     for pose in [loop.HELD, *sj.moving_places()]:
         folder = t.work / "kept" / str(pose)
@@ -90,11 +97,28 @@ broken("look.run-failed", "the pictures are good and the run they come from fail
 broken("look.no-result", "the run left no result.json", change=lambda t, run, loop: (run / "result.json").unlink())
 broken("look.other-build", "the pictures are of an earlier build than the one named by --bin", change=lambda t, run, loop: program(t, "a later program"))
 broken("look.log-cut", "run.log stops in its middle", log=LOG.replace("[   12.000] host: the game ended\n", ""))
-broken("look.other-preset", "the tracer ran with the low preset", log=LOG.replace("preset ultra sun ultra", "preset low sun low"))
+broken("look.other-preset", "the tracer ran with the low preset", log=LOG.replace("preset high sun high", "preset low sun low"))
 broken("look.software", "a program drew the pictures, not a graphics card", log=LOG.replace("NVIDIA GeForce RTX 5090", "Microsoft Basic Render Driver").replace("software=0", "software=1"))
 broken("look.lost-in-vulkan", "the card was lost, in Vulkan's words", log=LOG + "[vulkan] VK_ERROR_DEVICE_LOST\n")
 broken("look.tracer-off", "the tracer did not start", log=LOG.replace("[rt] ray tracing started\n", ""))
 broken("look.passes-refused", "two of the tracer's passes were refused", log=LOG.replace("(0 refused)", "(2 refused)"))
+
+
+def trail(name, what, moving, kind="broken"):
+    @probe("loop.trail." + name, kind, "visual_loop.history_of", what)
+    def run(t):
+        said, detail = look(t, modes="moving", moving=moving)
+        return said, detail[detail.find("history") - 8:] if "history" in detail else detail
+    return run
+
+
+trail("none", "no trail, only the noise every picture has", lambda shift, k, at: shift(k), "good")
+trail("half", "each moving picture holds half of the one before", lambda shift, k, at: 0.5 * shift(k) + 0.5 * shift(k - 1))
+trail("long", "each holds what an average of eight pictures holds (an eighth new, the rest older)",
+      lambda shift, k, at: sum((0.125 * 0.875 ** n if n < 7 else 0.875 ** 7) * shift(k - n) for n in range(8)))
+trail("third-of-the-picture", "the left 35 hundredths show the picture before, the rest is right: a trail behind a character or on the water alone",
+      lambda shift, k, at: shift(k - 1) * (at < 0.35) + shift(k) * (at >= 0.35))
+trail("two-back", "each holds half of the picture two before", lambda shift, k, at: 0.5 * shift(k) + 0.5 * shift(k - 2))
 
 
 def capture(t, ended):
@@ -108,11 +132,12 @@ def capture(t, ended):
         folder = pathlib.Path(args.work) / "runs" / name / name / args.renderer
         folder.mkdir(parents=True)
         (folder / "run.log").write_text(LOG)
+        (folder / "result.json").write_text(json.dumps(passed(name, loop.file_sha(program(t, "the program")), args.renderer)))
         return ended
     fake.Place, fake.finish_pictures, fake.run_tests = type("Place", (), {}), None, run_tests
     sys.modules["luma_test"] = fake
     try:
-        code, lines = quiet(loop.cmd_candidate, argparse.Namespace(targets="shore", from_start=False, denoiser="dlss", bin=t.work, pak=t.work, warm=None, renderer="d3d12",
+        code, lines = quiet(loop.cmd_candidate, argparse.Namespace(targets="shore", from_start=False, denoiser="dlss", bin=t.work / "bin", pak=t.work, warm=None, renderer="d3d12",
                                                                    out=t.work / "out", agent=4))
     finally:
         del sys.modules["luma_test"]

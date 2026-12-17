@@ -32,7 +32,10 @@ def save(np, path, picture):
 def quiet(function, *args):
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        code = function(*args)
+        try:
+            code = function(*args)
+        except SystemExit as end:       # argparse's refusal: its exit code, as the program's own
+            code = end.code if isinstance(end.code, int) else 0 if end.code is None else 1
     return code, [l for l in out.getvalue().splitlines() if l.strip()]
 
 

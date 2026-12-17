@@ -136,3 +136,4 @@ route.second-make-fails	agent-1	defect	the state says the tree was seen after a 
 build.fast.older-copy-after-failure	agent-5	defect	inputs.json knows only builds that ended well: what a red build compiled is not in it
 build.fast.deps-dropped	agent-5	defect	the unchecked sources of an earlier --deps stay in the cache and the result says release
 build.fast.same-size-and-time	agent-5	gap	a file replaced with the same length and time is seen neither by git nor by ninja
+loop.trail.third-of-the-picture	agent-3	defect	the history check takes the median of the blocks: a trail in less than half of the picture reads 0

@@ -22,21 +22,16 @@ def reads(make_rule):
     return [x.replace("\\ ", " ") for x in re.split(r"(?<!\\)\s+", body) if x]
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--tree", required=True, type=pathlib.Path)
-    p.add_argument("--lumalink", required=True, type=pathlib.Path)
-    p.add_argument("--work", required=True, type=pathlib.Path)
-    p.add_argument("--clang", default="C:/Program Files/LLVM/bin/clang.exe" if os.name == "nt" else "clang")
-    args = p.parse_args()
-    sys.path.insert(0, str(args.tree.resolve() / "tools" / "lumacore"))
+def ask_compiler(tree_root, lumalink, work, clang):
+    """(mod_prepare's Prepared, {mod: files of the copy clang reads for it}, [(mod, why a source was refused)])."""
+    sys.path.insert(0, str(tree_root.resolve() / "tools" / "lumacore"))
     import mod_prepare
     import mod_tests
-    names, sdk = args.work / "names", args.tree.resolve() / "native" / "include"
+    names, sdk = work / "names", tree_root.resolve() / "native" / "include"
     names.mkdir(parents=True, exist_ok=True)
     (names / "luma_types.json").write_text("{}")
-    exe = args.lumalink / "target" / "release" / ("lumalink.exe" if os.name == "nt" else "lumalink")
-    ready = mod_prepare.Prepared(args.work, mod_tests.copies(args.lumalink), exe, sdk, names, lambda mod: ["windows-x64"], check_all=True)
+    exe = lumalink / "target" / "release" / ("lumalink.exe" if os.name == "nt" else "lumalink")
+    ready = mod_prepare.Prepared(work, mod_tests.copies(lumalink), exe, sdk, names, lambda mod: ["windows-x64"], check_all=True)
     ready.bring()
     tree = ready.tree.resolve()
 
@@ -45,25 +40,39 @@ def main():
         for source in sorted((tree / mod / "source").rglob("*")):
             if source.suffix.lower() not in CODE:
                 continue
-            cmd = [args.clang, "-MM", "-MG", "-w", "-I", str(sdk), "-I", str(tree / mod / "source"), str(source)]
+            cmd = [clang, "-MM", "-MG", "-w", "-I", str(sdk), "-I", str(tree / mod / "source"), str(source)]
             r = subprocess.run(cmd + (["-std=c++20"] if source.suffix != ".c" else []), capture_output=True, text=True, errors="replace")
             if r.returncode:
-                refused.append(r.stderr.strip()[:200])
+                refused.append((mod, r.stderr.strip()[:200]))
                 continue
             for name in reads(r.stdout):
                 path = pathlib.Path(os.path.abspath(name))
                 if path.is_file() and path.is_relative_to(tree):
                     found.add(path.relative_to(tree).as_posix())
         return mod, found, refused
-
-    count, files, missed, refused = 0, set(), [], []
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        for mod, found, bad in pool.map(truth, ready.sources.mods):
-            held = {name.lower() for name in ready.inputs_of(mod)}
-            count += len(found)
-            files |= found
-            missed += [(mod, name) for name in sorted(found) if name.lower() not in held]
-            refused += [(mod, why) for why in bad]
+        rows = list(pool.map(truth, ready.sources.mods))
+    return ready, {mod: found for mod, found, _ in rows}, [x for _, _, bad in rows for x in bad]
+
+
+def arguments(doc):
+    p = argparse.ArgumentParser(description=doc.splitlines()[0])
+    p.add_argument("--tree", required=True, type=pathlib.Path)
+    p.add_argument("--lumalink", required=True, type=pathlib.Path)
+    p.add_argument("--work", required=True, type=pathlib.Path)
+    p.add_argument("--clang", default="C:/Program Files/LLVM/bin/clang.exe" if os.name == "nt" else "clang")
+    return p
+
+
+def main():
+    args = arguments(__doc__).parse_args()
+    ready, truth, refused = ask_compiler(args.tree, args.lumalink, args.work, args.clang)
+    count, files, missed = 0, set(), []
+    for mod, found in truth.items():
+        held = {name.lower() for name in ready.inputs_of(mod)}
+        count += len(found)
+        files |= found
+        missed += [(mod, name) for name in sorted(found) if name.lower() not in held]
     print("%d mods, %d reads by the compiler, %d files, %d missed by a key, %d sources the compiler refused" % (
         len(ready.sources.mods), count, len(files), len(missed), len(refused)))
     for row in (missed + refused)[:20]:

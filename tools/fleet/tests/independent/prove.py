@@ -26,6 +26,7 @@ import argparse
 import collections
 import importlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -91,8 +92,24 @@ def outcome_of(kind, said):
     return RIGHT if said else FALSE_FAILURE
 
 
+FIRST_PATH = []
+
+
+def forget(tree):
+    """Each probe meets the tree's modules as a new process does: what an earlier one loaded or put on the path is gone (the tree holds two
+    verdict.py, and a module that a probe changed must not answer the next)."""
+    top = str(pathlib.Path(tree).resolve()).lower() + os.sep
+    FIRST_PATH[:] = FIRST_PATH or sys.path      # as main left it, before the first probe
+    sys.path[:] = FIRST_PATH
+    for name, module in list(sys.modules.items()):
+        made = getattr(module, "__file__", None)
+        if made and name != "__main__" and str(pathlib.Path(made).resolve()).lower().startswith(top) and not pathlib.Path(made).resolve().is_relative_to(HERE):
+            del sys.modules[name]
+
+
 def run_probe(row, tree):
     started = time.monotonic()
+    forget(tree)
     with tempfile.TemporaryDirectory(prefix="prove-", ignore_cleanup_errors=True) as folder:
         try:
             said, detail = row["run"](Tools(tree, pathlib.Path(folder)))
