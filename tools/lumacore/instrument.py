@@ -468,6 +468,10 @@ class Unit:
         api = self.api
         k = t.kind
         if k in (T_ELABORATED,):
+            # LLVM 21 and older wrap a name as written (`Operation` in a member of CustomTagProcessor) in an elaborated
+            # type, whose named type spells it qualified: the written spelling is this one's (GH/110).
+            u = api.unqualified(t)
+            named.setdefault(self.string(api.typeSpelling(u)), self.string(api.fullyQualified(u, policy, 0)))
             self.named_parts(api.namedType(t), named, policy)
         elif k == T_ATTRIBUTED:
             self.named_parts(api.modifiedType(t), named, policy)
