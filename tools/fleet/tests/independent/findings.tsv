@@ -8,13 +8,15 @@ A4-34	mended	w8-1 028523f03
 A4-43	mended	w8-1 028523f03	the three self-tests pass
 A4-44	mended	w8-1 7cce57771	the four tools have `unit` in their scope
 A4-45	accepted		two modules called `verdict`: written down as a limit
-A4-46	mended	w8-1 7cce57771	reads_audit.py compare: 0 of 274 pairs missed (11 before)
+A4-46	mended	w8-1 3e92fd425	the traced table covers them: route.py without it misses 10 of 274 pairs (11 before)
 A4-47	open		the test still judges 300 microseconds; route.py plays a failed test again alone and calls it unstable
 A4-52	mended	w8-3 586133793b	the stamp holds the compilers' bytes, the options and the cache's settings (read in the code, not planted)
 A4-58	open		36 pairs, all the test.json of an earlier test of the same chain; world/2494-native-metal is not in the map
-A4-59	open		
+A4-59	mended	w8-1 9bd79610f	shadow.py --from traced|all; the default is still `known`, and no new series is known to me
 A4-60	mended	w8-1 4c12bcf8c	quarantine_test.py: 19 tests pass
-A4-65	open		w8-2 ca585332c has --warm, and result.json does not say it
+A4-65	open		w8-2 ca585332c has --warm, and result.json does not say it; verdict.py of w8-1 9bd79610f is ready to refuse it
 A4-70	open		needs trials, not a program
-A4-72	open		
-A4-73	open		only in the merged tree
+A4-72	mended	w8-1 3e92fd425	`plan` names the tests that changed since the trace
+A4-73	mended	merge with w8-1 3e92fd425	select.unit-test-tools is right in the merged tree
+A4-75	open		a gate self-test that depends on the length of the temporary folder's path
+A4-17	mended	merge with w8-2 ca585332c	all 24 perf probes right (4 at the base)

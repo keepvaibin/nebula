@@ -225,3 +225,36 @@ def narrow_fail(t):
     m.failing = ("a_tests",)
     done = m.cycle(["runtime/src/a.cpp"], False, {"tests": {n: {"state": "pass", "at": 1} for n in m.tests}})
     return m.code == 0 or done["passed"], "exit %d, failed %s" % (m.code, done["failed"])
+
+
+def since_the_trace(name, kind, what, change, commit=None):
+    """The table of what tests open (reads.tsv) was traced on one commit; then the tree moved on. `plan` must name the tests it no longer speaks for."""
+    @probe("route." + name, kind, "route.untraced", what)
+    def run(t):
+        m = Made(t)
+        m.git("init", "-q")
+        m.git("add", "-A")
+        m.git("commit", "-q", "-m", "traced here")
+        head = subprocess.run(["git", "-C", str(m.tree), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        m.route.traced_at = lambda *_: commit or head
+        change(m)
+        named = m.plan(["runtime/src/b.cpp"]).get("untraced", [])
+        return ("a_tests" in named) if kind == "unrelated" else ("a_tests" not in named), "named: %s" % (named or "nothing")
+    return run
+
+
+def committed(m):
+    m.put("runtime/src/a.cpp", "two\n")
+    m.git("commit", "-q", "-a", "-m", "the test changes")
+
+
+def new_source(m):
+    m.put("runtime/src/added.cpp", "new\n")
+    m.deps["a.obj"].append(m.tree.as_posix() + "/runtime/src/added.cpp")
+
+
+since_the_trace("trace.test-changed", "broken", "a test's own source was committed since the trace: what it opens now is in no table", committed)
+since_the_trace("trace.test-edited", "broken", "the same, not committed yet", lambda m: m.put("runtime/src/a.cpp", "two\n"))
+since_the_trace("trace.new-source", "broken", "a source that did not exist at the trace is part of the test now", new_source)
+since_the_trace("trace.commit-gone", "broken", "the tree does not have the commit of the trace (a shallow or another clone): nothing can be said, and that must be said", lambda m: None, commit="1" * 40)
+since_the_trace("trace.other-test", "unrelated", "only another test's source changed", lambda m: m.put("runtime/src/b.cpp", "two\n"))

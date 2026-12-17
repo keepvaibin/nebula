@@ -35,7 +35,7 @@ def findings_of(text, ids):
         if line.startswith("## "):
             at = None
         if re.match(r"##+ (?:\w+, )?[Tt]o ", line):
-            owner = " and ".join(dict.fromkeys(re.findall(r"Agent \d|all", line))) or owner
+            owner = " and ".join(dict.fromkeys(re.findall(r"Agent \d", line))) or owner
         m = re.match(r"(?:### |\*\*)A4-(\d+)(?:, (defect|gap|policy)([^:]*)|, the [^:*]*)?(?::|$|, proven\**) ?(.*)", line)
         if m:
             at = "A4-%02d" % int(m.group(1))
@@ -79,6 +79,11 @@ def inventory(text, verdicts, base, now):
             "areas": areas, "findings": list(found.values()), "probes": probes}
 
 
+def scrubbed(text):
+    """Without the folder of this computer's user, in either kind of slash and also where the words were cut in the middle of it."""
+    return re.sub(r"(?i)[a-z]:[\\/]+users(?:[\\/]+[^\\/\"'\s]*){0,4}", "TEMP", text)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for name in ("findings", "verdicts", "base", "now", "out"):
@@ -88,7 +93,7 @@ def main():
     verdicts = {r["id"]: r for r in csv.DictReader(read(a.verdicts).splitlines(), delimiter="\t")}
     made = inventory(read(a.findings), verdicts, json.loads(read(a.base)), json.loads(read(a.now)))
     # Nothing of this computer's user is written: a probe's words may hold its folder.
-    text = re.sub(r"[A-Za-z]:\\{1,4}Users\\{1,4}[^\\\"]+\\{1,4}AppData\\{1,4}Local\\{1,4}Temp", "TEMP", json.dumps(made, indent=1))
+    text = scrubbed(json.dumps(made, indent=1))
     pathlib.Path(a.out).write_text(text + "\n", encoding="utf-8", newline="\n")
     states = collections.Counter("%s %s" % (f["class"], f["state"]) for f in made["findings"])
     print("%d findings (%s), %d probes" % (len(made["findings"]), ", ".join("%d %s" % (n, k) for k, n in sorted(states.items())), len(made["probes"])))

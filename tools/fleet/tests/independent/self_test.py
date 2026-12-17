@@ -192,6 +192,12 @@ class Inventory(unittest.TestCase):
         self.assertEqual({k: (v["state"], v["to"], v["probes"]) for k, v in got.items()},
                          {"A4-01": ("mended", "Agent 1", ["gate.a"]), "A4-02": ("open", "Agent 1", ["loop.look.b"]), "A4-03": ("mended", "Agent 3", [])})
 
+    def test_the_user_is_not_named(self):
+        import inventory
+        for text in (r"C:\\Users\\someone\\AppData\\Local\\Temp\\x", "c:/Users/someone/AppData/Local/Temp/x", r"'C:\\Users\\some", r"D:\Users\someone"):
+            self.assertNotIn("some", inventory.scrubbed(text))
+        self.assertEqual(inventory.scrubbed("three users of D:/work"), "three users of D:/work")
+
     def test_a_finding_nothing_decides_is_refused(self):
         with self.assertRaises(SystemExit):
             self.made({"gate.a": prove.RIGHT, "loop.look.b": prove.RIGHT}, {})
