@@ -7,7 +7,11 @@ update signature with the release key.
 The release workflow (.github/workflows/release.yml) builds every package into a draft release without a signature.
 The keys stay on this PC, so this script finishes the draft:
 
-  installer/sign-release.ps1 -Tag v2.1.0 -AndroidSigning <signing.properties>
+  installer/sign-release.ps1 -Tag v2.1.0 -Evidence <folder> -AndroidSigning <signing.properties>
+
+Nothing is signed that was not tested as it is: -Evidence holds a folder for each package, named as the package is, with the cases
+tools/release_verdict.py froze for it and their results, and its `check` has to be green for the tag's commit and the programs in the
+package. A package that is red, or that has no folder there, is named and left unsigned, and the script ends with an error.
 
 1. The Android app (Nebula-Android-unsigned.apk) is signed with the key signing.properties names (the file
    platform/android/app/build.gradle.kts reads: storeFile, storePassword, keyAlias, keyPassword), checked with
@@ -37,6 +41,8 @@ from ANDROID_HOME or the default SDK folder).
 param(
     [Parameter(Mandatory)][string]$Tag,
     [string]$Repository = 'keepvaibin/nebula',
+    # The folder of the packages' tests (tools/release_verdict.py).
+    [Parameter(Mandatory)][string]$Evidence,
     # The app signing key: a properties file as platform/android/app/build.gradle.kts's nebula.signing reads it.
     [string]$AndroidSigning = '',
     # The release key's private half (RSA XML).
@@ -108,6 +114,13 @@ function Write-Signature([string]$Path, [Security.Cryptography.RSACryptoServiceP
     Write-Host "Signed $(Split-Path -Leaf $Path) with the release key."
 }
 
+# Whether a package was tested as it is, from the commit the tag names; what is open is told.
+function Test-Package([string]$Path, [string]$Name, [string]$Commit) {
+    & python -X utf8 -I (Join-Path (Split-Path -Parent $installer) 'tools\release_verdict.py') check --package $Path --commit $Commit `
+        --evidence (Join-Path $Evidence $Name) | Out-Host
+    return $LASTEXITCODE -eq 0
+}
+
 if (-not (Test-Path -LiteralPath $SigningKey)) { throw "No release key at $SigningKey" }
 $publicKey = (Get-Content -LiteralPath (Join-Path $installer 'release-public-key.xml') -Raw).Trim()
 $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
@@ -129,13 +142,34 @@ try {
     $packages = @($setup, $apk, "$prefix-Linux-x64.tar.gz", $appImage, "$prefix-macOS.zip")
     $assets = @(Invoke-Checked gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'assets', '--jq', '.assets[].name'))
     $upload = @()
+    $commit = "$(Invoke-Checked gh @('api', "repos/$Repository/commits/$Tag", '--jq', '.sha'))".Trim()
+    # Every package on the release, tested as it is, before anything is signed. The app is tested by the programs in it: its unsigned file
+    # and its signed one hold the same.
+    $untested = @()
+    foreach ($name in @($packages | ForEach-Object { if ($_ -eq $apk -and $assets -notcontains $apk) { $unsignedApk } else { $_ } } | Where-Object { $assets -contains $_ })) {
+        Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', $name, '--dir', $folder) | Out-Null
+        $file = Join-Path $folder $name
+        if ($name -eq $unsignedApk) {
+            $file = Join-Path $folder "tested\$apk"
+            New-Item -ItemType Directory -Force (Split-Path -Parent $file) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $folder $name) -Destination $file
+        }
+        $known = $name -replace '-unsigned', ''
+        if (-not (Test-Package $file $known $commit)) { $untested += $known }
+        if ($assets -contains "$name.manifest") {
+            # The manifest is what an update takes the package by: it has to be this file's.
+            Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', "$name.manifest", '--dir', $folder) | Out-Null
+            $said = (Get-Content -LiteralPath (Join-Path $folder "$name.manifest") | Where-Object { $_ -like 'sha256=*' }) -replace '^sha256=', ''
+            if ($said -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()) { throw "$name.manifest names another file than $name" }
+        }
+    }
+    if ($untested.Count) { throw "Nothing was signed. Not tested as they are: $($untested -join ', ') (tools/release_verdict.py)" }
 
     # 1. The Android app.
     if ($assets -contains $apk) {
         Write-Host "$apk is signed already."
     } elseif ($assets -contains $unsignedApk) {
         if (-not $AndroidSigning) { throw "$unsignedApk needs the app signing key: pass -AndroidSigning <signing.properties>" }
-        Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', $unsignedApk, '--dir', $folder)
         Sign-Apk (Join-Path $folder $unsignedApk) (Join-Path $folder $apk) (Read-Properties $AndroidSigning)
         Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', (Join-Path $folder $apk))
         Invoke-Checked gh @('release', 'delete-asset', $Tag, $unsignedApk, '--repo', $Repository, '--yes')
@@ -147,7 +181,6 @@ try {
         if (($assets -contains "$setup.sig") -or ($assets -contains "$setup.manifest.sig")) {
             Write-Host "$setup has its release-key signature already: its Authenticode signature is left as it is."
         } else {
-            Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', $setup, '--dir', $folder) | Out-Null
             $local = Join-Path $folder $setup
             if ((Get-AuthenticodeSignature -LiteralPath $local).Status -eq 'Valid') {
                 Write-Host "$setup is signed with Authenticode already."

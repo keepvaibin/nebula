@@ -1,0 +1,46 @@
+{
+ "schema": "nebula-release-cases/1",
+ "about": "What each package of a release must have shown before installer/sign-release.ps1 signs it (tools/release_verdict.py). `programs`: the files of the package whose hashes every case that plays them names. A package that is not here is not signed.",
+ "packages": {
+  "Setup.exe": {
+   "programs": ["Nebula.exe", "NebulaVk.exe", "NebulaD11.exe", "smg_game.dll", "smg_game_plain.dll"],
+   "cases": [
+    {"id": "windows/gate", "target": "host", "runner": "command", "selector": "gate.py --final", "artifacts": ["gate-result.json", "verdict.txt"]},
+    {"id": "windows/setup", "target": "host", "runner": "command", "selector": "installer/tests/run-setup-update-e2e.ps1", "artifacts": ["setup.log"]},
+    {"id": "windows/start-d3d12", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "engine/boot", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/start-vulkan", "target": "pc", "renderer": "vulkan", "runner": "luma_test", "selector": "engine/boot", "plays": ["NebulaVk.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/start-d3d11", "target": "pc", "renderer": "d3d11", "runner": "luma_test", "selector": "engine/boot", "plays": ["NebulaD11.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}}
+   ],
+   "require": {"ids": ["windows/gate", "windows/setup"], "cells": [{"target": "pc", "renderer": "d3d12"}, {"target": "pc", "renderer": "vulkan"}, {"target": "pc", "renderer": "d3d11"}]}
+  },
+  "Linux-x64.tar.gz": {
+   "programs": ["nebula", "libsmg_game.so", "libsmg_game_plain.so"],
+   "cases": [
+    {"id": "linux/unit", "target": "host", "runner": "command", "selector": "tests/unit (Linux)", "artifacts": ["unit.log"]},
+    {"id": "linux/start", "target": "linux", "renderer": "vulkan", "runner": "command", "selector": "install.sh, then nebula --start-check", "plays": ["nebula", "libsmg_game_plain.so"], "artifacts": ["run.log", "observed.json"]}
+   ],
+   "require": {"ids": ["linux/unit"], "cells": [{"target": "linux", "renderer": "vulkan"}]}
+  },
+  "Linux-x86_64.AppImage": {
+   "programs": ["@package"],
+   "cases": [
+    {"id": "appimage/start", "target": "linux", "renderer": "vulkan", "runner": "command", "selector": "the AppImage, --start-check", "plays": ["@package"], "artifacts": ["run.log", "observed.json"]}
+   ],
+   "require": {"ids": [], "cells": [{"target": "linux", "renderer": "vulkan"}]}
+  },
+  "Android.apk": {
+   "programs": ["lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game.so", "lib/arm64-v8a/libsmg_game_plain.so"],
+   "cases": [
+    {"id": "android/start", "target": "tablet", "renderer": "vulkan", "runner": "luma_test", "selector": "engine/boot", "plays": ["lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game.so"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "Adreno (TM) 740"}}}
+   ],
+   "require": {"ids": [], "cells": [{"target": "tablet", "renderer": "vulkan"}]}
+  },
+  "macOS.zip": {
+   "programs": ["Nebula.app/Contents/MacOS/Nebula"],
+   "cases": [
+    {"id": "macos/start", "target": "mac", "renderer": "metal", "runner": "command", "selector": "Nebula.app, --start-check on the Mac", "plays": ["Nebula.app/Contents/MacOS/Nebula"], "artifacts": ["run.log", "observed.json"]}
+   ],
+   "require": {"ids": [], "cells": [{"target": "mac", "renderer": "metal"}]}
+  }
+ }
+}
