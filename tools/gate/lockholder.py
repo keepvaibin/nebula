@@ -6,6 +6,7 @@ the start of process N, in whole seconds since 1970 (written by this module's `n
 A holder is gone when its process is not running, or when it runs but started at another time than `since` says (the number was used
 again). A line with no `pid` is a lock taken by hand: it is never gone.
 """
+import contextlib
 import ctypes
 import os
 import pathlib
@@ -71,16 +72,47 @@ def drop(path):
     again(lambda: os.unlink(path))
 
 
+@contextlib.contextmanager
+def alone(lock, seconds=30.0):
+    """One process at a time looks at a dead holder's lock and takes it away: the system's own lock on a file beside it, which no ended process keeps.
+    While a dead holder's lock stands nobody can take it, so what was read under this stays true until the folder is moved."""
+    path = pathlib.Path(str(lock) + ".recover")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + seconds
+    with open(path, "a+b") as f:
+        f.seek(0)
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def remove(lock, text):
     """Takes away the lock folder whose holder line is `text`, whole and at once: it is renamed, read again, then deleted. False when the lock
     is another's by now (it gets its lock back), so that of two who find one dead holder only one takes the lock over."""
     lock = pathlib.Path(lock)
     away = lock.with_name("%s.gone-%d-%d" % (lock.name, os.getpid(), time.time_ns()))
-    if line(lock) != text or not again(lambda: os.rename(lock, away)):
-        return False
-    if line(away) != text:
-        again(lambda: os.rename(away, lock))
-        return False
+    with alone(lock):
+        if line(lock) != text or not again(lambda: os.rename(lock, away)):
+            return False
+        if line(away) != text:
+            again(lambda: os.rename(away, lock))
+            return False
     shutil.rmtree(away, ignore_errors=True)
     return True
 

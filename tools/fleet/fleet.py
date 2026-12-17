@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import signal
 import statistics
 import subprocess
@@ -52,6 +53,8 @@ OWN_LOCK = {"gpu": ("gate.py", "run_overhaul_gpu_verify.py", "orchestrator.py", 
 
 
 def own_lock(resources, command):
+    if command and pathlib.PurePath(command[0]).name.lower() in ("cmd", "cmd.exe") and not any(re.match(r"/[a-z]*[ckCK]", part) for part in command[1:]):
+        return "cmd.exe without /c does nothing and ends with 0 (Git Bash turns /c into a path: write //c)"
     names = [pathlib.PurePath(part).name for part in command]
     for resource in resources:
         for tool in OWN_LOCK[resource]:

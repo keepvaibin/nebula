@@ -232,16 +232,17 @@ def free(lock, token):
 
 
 def recover(resource, lock, held):
-    """Takes away the lock of a holder that is proven gone (why_not_gone gave ""). It is moved, then read again: if another took the lock
-    in between, it gets it back."""
+    """Takes away the lock of a holder that is proven gone (why_not_gone gave ""). Read again, moved and read once more, with every other
+    recovery kept out: another program's lock is never moved. One that a tool without lockholder.alone put there in between gets it back."""
     lock = pathlib.Path(lock)
     away = lock.with_name("%s.gone-%d-%d" % (lock.name, os.getpid(), time.time_ns()))
-    if not _move(lock, away):
-        return False
-    now = read(away)
-    if now is None or now.text != held.text or now.info.get("token") != held.info.get("token"):
-        _move(away, lock)
-        return False
+    same = lambda now: now is not None and now.text == held.text and now.info.get("token") == held.info.get("token")  # noqa: E731
+    with lockholder.alone(lock):
+        if not same(read(lock)) or not _move(lock, away):
+            return False
+        if not same(read(away)):
+            _move(away, lock)
+            return False
     shutil.rmtree(away, ignore_errors=True)
     return True
 

@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
 
     def nothing_held(self):
         left = [str(p.relative_to(self.root)) for p in [*(self.root / "plan").iterdir(), *(self.root / "orchestrator" / "locks").iterdir()]
-                if not p.name.endswith(".queue")]
+                if not p.name.endswith((".queue", ".recover"))]        # the file that recoveries lock stays
         left += [str(p) for p in self.root.glob("**/*.queue/*")]
         self.assertEqual(left, [])
 
@@ -158,6 +158,8 @@ class Exclusion(Base):
     def test_a_tool_that_takes_the_lock_itself_is_refused(self):
         for job in (["python", "tools/gate/gate.py", "--main"], ["x.py", "--gate-lock", "y"], ["x.py", "--gate-lock=y"]):
             self.assertIn("itself", self.go(*job).stderr)
+        self.assertIn("without /c", self.go("cmd.exe", "C:/d", "C:/", "x.bat").stderr)
+        self.assertEqual(fleet.own_lock(("gpu",), ["cmd.exe", "/d", "/c", "x.bat"]), "")
         self.env["NEBULA_FLEET_RESOURCES"] = "gpu"
         self.assertIn("already holds", self.go(*PY, "-c", "1").stderr)
         self.nothing_held()

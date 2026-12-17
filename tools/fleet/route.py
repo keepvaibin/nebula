@@ -42,7 +42,9 @@ import winproc  # noqa: E402
 
 WIDE = HERE / "wide.tsv"
 CONTROLS = 3
+LIMIT = 120        # seconds for one test; the slowest takes 43 s beside others
 AGAIN = 10         # so many failures are played again alone; more are no accident of the load
+READS = pathlib.Path(__file__).with_name("reads.tsv")
 SHIPPED = re.compile(r"(^|/)(Nebula\w*|smg_game\w*|nebula_import)\.(exe|dll)$", re.I)
 BUILT_GROUPS = ("build", "unit", "start", "pictures")       # what scope.tsv gives a change of the engine
 SHADER = (".hlsl", ".hlsli", ".glsl", ".comp", ".metal", ".inl")
@@ -162,7 +164,8 @@ class Build:
                 while at >= 0:
                     end = at + len(spelled)
                     raw = data[end:end + 600 * step][::step]
-                    found.add(sign + slashes(re.match(rb"[^\x00-\x1f\x7f-\xff\"<>|*?]*", raw)[0].decode("ascii")).strip("/"))
+                    path = slashes(re.match(rb"[^\x00-\x1f\x7f-\xff\"<>|*?]*", raw)[0].decode("ascii")).strip("/")
+                    found.add(sign + (slashes(os.path.normpath(path)) if "/../" in path else path))
                     at = data.find(spelled, end)
         kept[program] = [mark, sorted(found)]
         return kept[program][1]
@@ -228,7 +231,16 @@ def wide_lines(path=WIDE):
         return []
 
 
-def plan(build, files, state, cases=(), wide=None):
+def traced(path=READS):
+    """{file in small letters: {tests that opened it when they were traced}} of reads.tsv. A test may put a path together while it runs, and no
+    reading of its program shows that."""
+    out = collections.defaultdict(set)
+    for name, file in wide_lines(path):
+        out[file.lower()].add(name)
+    return out
+
+
+def plan(build, files, state, cases=(), wide=None, opened=None):
     """What to build and run for these changed files (paths of the tree)."""
     files = sorted({slashes(f) for f in files})
     table, why, all_of = scope.read_table(), collections.defaultdict(set), []
@@ -248,6 +260,11 @@ def plan(build, files, state, cases=(), wide=None):
             if made & set(programs):
                 why[name].add("built from " + f)
         all_of += ["%s: %s" % (f, reason) for pattern, reason in (wide_lines() if wide is None else wide) if scope.path_matches(f, pattern)]
+    opened = traced() if opened is None else opened
+    for f in files:
+        for name in opened.get(f.lower(), set()) & set(build.tests):
+            why[name].add("reads " + f)
+            reached_any.add(f)
     for name, (whole, paths, _) in reads.items():
         if whole:
             why[name].add("reads the tree")
@@ -340,7 +357,7 @@ def run_tests(build, names, out, jobs, state, name="ctest"):
     temp.mkdir(exist_ok=True)
     where = {**os.environ, "TEMP": str(temp.resolve()), "TMP": str(temp.resolve())}
     with open(out / (name + ".log"), "wb") as log:
-        subprocess.run([build.ctest(), "--test-dir", build.folder, "--tests-from-file", str(listed), "-j", str(jobs), "--timeout", "300",
+        subprocess.run([build.ctest(), "--test-dir", build.folder, "--tests-from-file", str(listed), "-j", str(jobs), "--timeout", str(LIMIT),
                         "--output-on-failure", "--no-tests=error", "--output-junit", str(report.resolve())], stdout=log, stderr=subprocess.STDOUT,
                        env=where)
     shutil.rmtree(temp, ignore_errors=True)
@@ -387,6 +404,8 @@ def cycle(args):
         names = sorted(build.tests) if args.full else chosen
         bad = run_tests(build, names, out, args.jobs, state) if code == 0 else {}
         mark("tested")
+        if code == 0:       # else these edits are still to be judged, also when they are committed before the next cycle
+            state["seen"] = {"commit": seen[0], "files": seen[1]}
         # Some tests judge the time they take and fail beside others: each failure is played again, one at a time. It is said either way, and
         # the state keeps it as failed, so it is chosen until it passes beside others.
         unstable = []
@@ -401,7 +420,6 @@ def cycle(args):
         done["shipped_not_linked"] = bool(second["shipped"] and targets)
         # Chosen for want of a record or as a control is no finding of the narrow choice.
         done["missed"] = sorted(n for n in bad if not set(second["tests"].get(n, ())) - {"never ran here", "control"}) if args.full else []
-        state["seen"] = {"commit": seen[0], "files": seen[1]}
         state["held"] = {k: v for k, v in state["held"].items() if os.path.exists(k)}
         verdict.write(pathlib.Path(args.build, SCRATCH), state)
         if done["missed"] and files:

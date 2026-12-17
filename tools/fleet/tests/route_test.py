@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -240,6 +241,45 @@ class Routed(unittest.TestCase):
         self.assertIn("UNSTABLE f_tests", said)
         self.assertFalse(self.wide.exists())
         self.assertEqual(self.chosen("docs/x.md")[0], ["f_tests"], "it stays chosen")
+
+    def test_a_second_build_that_failed_is_not_forgotten(self):
+        def git(*a):
+            subprocess.run(["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True,
+                           env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "a")
+        self.assertEqual(self.cycle("docs/x.md")[0], 0)
+        make, calls, ninja = route.subprocess.run, [], route.Build(self.build).ninja
+
+        def second_fails(command, *a, **k):
+            if command[0] == ninja and "-k" in command:
+                calls.append(command)
+                if len(calls) == 2:
+                    return subprocess.CompletedProcess(command, 1)
+            return make(command, *a, **k)
+        self.put("runtime/src/d.h", "BROKEN")
+        plan, plans = route.plan, []
+
+        def wider(*a, **k):         # the first build shows a new reader
+            out = plan(*a, **k)
+            plans.append(out["build"])
+            more = set(route.Build(self.build).names.values()) - set(plans[0]) if len(plans) == 2 else ()
+            return dict(out, build=sorted({*out["build"], *more}))
+        route.subprocess, route.plan = types.SimpleNamespace(**{**vars(subprocess), "run": second_fails}), wider
+        try:
+            self.assertEqual(self.cycle("runtime/src/d.h")[0], 1)
+        finally:
+            route.subprocess, route.plan = subprocess, plan
+        self.assertEqual(len(calls), 2)
+        git("add", "-A")
+        git("commit", "-q", "-m", "b")
+        self.assertIn("d_tests", self.cycle("docs/x.md")[1]["failed"])
+
+    def test_what_a_test_opened_when_it_was_traced_counts(self):
+        plan = route.plan(route.Build(self.build), ["runtime/src/Lonely.cpp"], route.load_state(self.build), wide=(), opened={"runtime/src/lonely.cpp": {"b_tests", "gone_tests"}})
+        self.assertEqual((sorted(n for n, w in plan["tests"].items() if "reads runtime/src/Lonely.cpp" in w), plan["everything"]), (["b_tests"], []))
+        self.assertIn("galaxy_rt_walk_tests", route.traced()["runtime/src/render/materials/program.hlsli"])
 
     def test_the_first_shadow_run_is_not_blind(self):
         (self.build / route.SCRATCH).unlink()
