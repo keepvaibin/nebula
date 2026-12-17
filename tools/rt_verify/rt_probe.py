@@ -11,11 +11,13 @@ python -X utf8 -I tools/rt_verify/rt_probe.py --self-test
   light       the traced light alone (rt-view-light), the mean of the box
   source      which part of the tracer draws the pixel (rt-view-source), the mean of the box
   cost        the card's time for each pass (rt-pass-times)
-  history     how far the box is from the same box traced with no history (rt-no-history): what the history adds there
+  history     how far the box is from the same box traced with no history (rt-no-history), and beside it how far two starts with nothing
+              changed are from each other: only what is over that is the history's
 
 The game is started by luma_test.py: hidden, with no sound, on saves and settings of its own. The caller holds the graphics card (fleet.py).
 The pictures are 1280 x 720 and the box is in their pixels (default: the whole picture, the player's counters included).
-Exit 0: answered. 2: no answer, said why; a run in which the tracer did not draw, or did not keep hidden and silent, is none.
+Exit 0: answered. 2: no answer, said why. A run is no answer when its tracer did not start, gave up, had a pass refused or never said that
+its passes ran; when the card was lost; when it did not keep hidden and silent; and when its census or its pass times are not whole.
 """
 import argparse
 import json
@@ -28,9 +30,14 @@ TREE = pathlib.Path(__file__).resolve().parents[2]
 ASKS = {"material": "rt-items", "reflection": "rt-view-specular", "light": "rt-view-light", "source": "rt-view-source", "cost": "rt-pass-times",
         "history": "rt-no-history"}
 PLAIN = "plain"
-ITEM = re.compile(r"\[rt\]   item (\d+): (\d+) pixels about (-?\d+) (-?\d+): (\S+) \(")
+# The whole line of an item, whatever its name is: "code-drawn water [...]" and "(no item: ...)" are items too (rt_glue.cpp rt_print_items).
+ITEM = re.compile(r"\[rt\]   item (\d+): (\d+) pixels about (-?\d+) (-?\d+): (.+)")
 CENSUS = re.compile(r"\[rt\] frame (\d+): items on screen \((\d+)x(\d+) render pixels\): (\d+)")
-PASSES = re.compile(r"\[rt\] pass times (\d+)x(\d+) parts 0x[0-9A-Fa-f]+, mean of (\d+) frames: walk ([\d.]+) ms \(\d+ passes in \d+ levels\); (.+)")
+PASSES = re.compile(r"\[rt\] pass times (\d+)x(\d+) parts 0x[0-9A-Fa-f]+, mean of (\d+) frames: walk ([\d.]+) ms \((\d+) passes in \d+ levels\); (.+)")
+WALK = re.compile(r"\[rt\].*scene (\w+), (\d+) passes \((\d+) refused\)")        # every 300 frames (rt_glue.cpp)
+# Words by which the tracer says, at once and not only every 300 frames, that some of its work was not done.
+UNDONE = re.compile(r"\[rt\] (?:frame \d+: )?(.*(?:the driver refused|was refused|were refused|could not all be recorded|no pass could be recorded|tracer gave up"
+                    r"|did not start the tracer|ray tracing is off).*)")
 
 
 class NoAnswer(Exception):
@@ -45,7 +52,20 @@ def checked(log):
         raise NoAnswer("the graphics card was lost")
     if "host: audio output" in log:
         raise NoAnswer("the run opened a sound device")
+    undone = UNDONE.search(log)
+    if undone:
+        raise NoAnswer("the tracer left work undone: %s" % undone.group(1)[:160])
+    walks = [(scene, int(passes), int(refused)) for scene, passes, refused in WALK.findall(log)]
+    if any(refused for _, _, refused in walks):
+        raise NoAnswer("%d of the tracer's passes were refused" % max(refused for _, _, refused in walks))
+    if not walks or walks[-1][0] != "built" or not walks[-1][1]:
+        raise NoAnswer("the run does not say that the tracer's passes ran")
     return log
+
+
+def named(text):
+    """An item's name: what stands before its "(set ...)" or "[...]"."""
+    return "(no item)" if text.startswith("(no item") else re.split(r" [(\[]", text, maxsplit=1)[0].strip()
 
 
 def materials(log):
@@ -54,10 +74,12 @@ def materials(log):
     if not heads:
         raise NoAnswer("the run wrote no census of its items")
     last = heads[-1]
-    rows = [{"material": m.group(5), "pixels": int(m.group(2)), "at": [int(m.group(3)), int(m.group(4))], "item": int(m.group(1))}
+    if not log.endswith("\n"):
+        raise NoAnswer("the log stops in the middle of a line")
+    rows = [{"material": named(m.group(5)), "pixels": int(m.group(2)), "at": [int(m.group(3)), int(m.group(4))], "item": int(m.group(1))}
             for m in ITEM.finditer(log, last.end())]
-    if not rows:
-        raise NoAnswer("the census of frame %s names no item" % last.group(1))
+    if not rows or len(rows) != int(last.group(4)) or len({r["item"] for r in rows}) != len(rows):
+        raise NoAnswer("the census of frame %s says %s items and %d lines name one" % (last.group(1), last.group(4), len({r["item"] for r in rows})))
     return {"frame": int(last.group(1)), "size": [int(last.group(2)), int(last.group(3))], "items": sorted(rows, key=lambda r: -r["pixels"])}
 
 
@@ -65,9 +87,14 @@ def cost(log):
     found = PASSES.findall(log)
     if not found:
         raise NoAnswer("the run wrote no pass times")
-    w, h, frames, walk, text = found[-1]
+    w, h, frames, walk, count, text = found[-1]
     words = text.split()
-    passes = dict(zip(words[::2], map(float, words[1::2])))
+    try:
+        passes = dict(zip(words[::2], map(float, words[1::2]), strict=True))
+    except ValueError:
+        raise NoAnswer("the pass times cannot be read: %s" % text[-60:]) from None
+    if len(passes) != int(count):
+        raise NoAnswer("the pass times say %s passes and name %d" % (count, len(passes)))
     return {"size": [int(w), int(h)], "frames": int(frames), "walk_ms": float(walk), "passes": dict(sorted(passes.items(), key=lambda p: -p[1]))}
 
 
@@ -121,6 +148,8 @@ def played(args, name, diagnostics):
     if told.returncode != 0 or len(logs) != 1 or len(pictures) != 1:
         raise NoAnswer("the run did not pass: %s" % (told.stdout.strip().splitlines() or ["no word"])[0][:200])
     log = logs[0].read_text(encoding="utf-8", errors="replace")
+    if "host: the game ended" not in log:
+        raise NoAnswer("the log stops before the game's own last line")
     if sys.platform == "win32" and "host: started hidden" not in log:
         raise NoAnswer("the run was not hidden")
     return checked(log), pictures[0]
@@ -128,7 +157,6 @@ def played(args, name, diagnostics):
 
 def answer(args):
     out = {"stage": args.stage, "scenario": args.scenario, "eye": args.eye, "at": args.at, "frame": args.frame, "renderer": args.renderer, "box": args.box}
-    base = None
     for ask in args.ask:
         log, picture = played(args, ask, [ASKS[ask]])
         if ask == "material":
@@ -141,8 +169,8 @@ def answer(args):
             if ask == "reflection":
                 out[ask]["spread"] = spread(pixels)
             if ask == "history":
-                base = base or box_of(played(args, PLAIN, [])[1], args.box)
-                out[ask]["rmse_to_play"] = apart(pixels, base)
+                first, again = (box_of(played(args, PLAIN + n, [])[1], args.box) for n in ("", "-again"))
+                out[ask].update(rmse_to_play=apart(pixels, first), rmse_of_two_plays=apart(first, again))
     (args.work / "answer.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out
 
@@ -160,19 +188,30 @@ def self_test():
         except NoAnswer as no:
             return why in str(no)
         return False
-    log = ("[rt] ray tracing started\n[rt] frame 32: items on screen (1280x720 render pixels): 1\n[rt]   item 4: 99 pixels about 1 2: old_v (set 1, 2 lights)\n"
-           "[rt] frame 64: items on screen (1280x720 render pixels): 2\n[rt]   item 7: 20 pixels about 640 300: rock2_v (set 1, 2 lights, unlit)\n"
-           "[rt]   item 9: 500 pixels about 10 20: sand_v (set 2)\n"
-           "[rt] pass times 1280x720 parts 0xFFF, mean of 300 frames: walk 2.678 ms (39 passes in 19 levels); sun 0.071 reflect 0.157\n")
+    ran = "[rt] frame 21: 9 instances, scene none, 0 passes (0 refused)\n[rt] frame 321: 9 instances, scene built, 38 passes (0 refused)\n"
+    log = ("[rt] ray tracing started\n" + ran + "[rt] frame 32: items on screen (1280x720 render pixels): 1\n[rt]   item 4: 99 pixels about 1 2: old_v (set 1, 2 lights)\n"
+           "[rt] frame 64: items on screen (1280x720 render pixels): 2\n[rt]   item 7: 20 pixels about 640 300: rock2_v (set 1, 2 lights, unlit)\n[rt]     lamp kind 1: 2 cd\n"
+           "[rt]   item 9: 500 pixels about 10 20: code-drawn water [sea kind 1 alpha 1]\n"
+           "[rt] pass times 1280x720 parts 0xFFF, mean of 300 frames: walk 2.678 ms (2 passes in 2 levels); sun 0.071 reflect 0.157\n")
     got = materials(checked(log))
-    check([r["material"] for r in got["items"]] == ["sand_v", "rock2_v"] and got["frame"] == 64, "the last census alone, the largest first")
+    check([r["material"] for r in got["items"]] == ["code-drawn water", "rock2_v"] and got["frame"] == 64, "the last census alone, the largest first")
     check(cost(log)["walk_ms"] == 2.678 and list(cost(log)["passes"]) == ["reflect", "sun"], "the passes, the dearest first")
     check(refused(lambda: checked(log.replace("ray tracing started", "x")), "did not start"), "a run without the tracer is no answer")
     check(refused(lambda: checked(log + "[    1.941] host: audio output 48000 Hz"), "sound"), "nor one with sound")
     check(refused(lambda: checked(log + "DEVICE REMOVED"), "lost"), "nor one that lost the card")
-    check(refused(lambda: materials("[rt] ray tracing started"), "no census"), "no census: no answer")
-    check(refused(lambda: materials(log.split("[rt]   item 7")[0]), "names no item"), "a census cut off does not fall back on the one before")
+    check(refused(lambda: materials("[rt] ray tracing started\n"), "no census"), "no census: no answer")
+    check(refused(lambda: materials(log.split("[rt]   item 7")[0]), "says 2 items and 0 "), "a census cut off does not fall back on the one before")
+    check(refused(lambda: materials("\n".join(l for l in log.splitlines() if "item 9" not in l) + "\n"), "says 2 items and 1 "), "nor does one that lost a line answer")
+    check(refused(lambda: materials(log.replace("item 9:", "item 7:")), "says 2 items and 1 "), "nor one that names an item twice")
+    check(refused(lambda: materials(log[:log.index("[sea") + 2]), "middle of a line"), "nor one cut in its last line")
+    check([named(t) for t in ("(no item: a traced pixel the item map names none)", "?", "rock_v(4) (set 1)")] == ["(no item)", "?", "rock_v(4)"], "the names an item may have")
+    check(refused(lambda: checked(log.replace("38 passes (0 refused)", "38 passes (2 refused)")), "2 of the tracer's passes"), "a refused pass is no answer")
+    check(refused(lambda: checked(log.replace(ran, "")), "does not say"), "nor a run that never says its passes ran")
+    check(refused(lambda: checked(log + "[rt] frame 621: 0 instances, scene none, 0 passes (0 refused)\n"), "does not say"), "nor one whose tracer stopped later")
+    check(refused(lambda: checked(log + "[rt] pass 12: the driver refused its pipeline (80070057)\n"), "left work undone"), "nor one told of between two summaries")
     check(refused(lambda: cost("[rt] ray tracing started"), "no pass times"), "no pass times: no answer")
+    check(refused(lambda: cost(log.replace(" reflect 0.157", "")), "say 2 passes and name 1"), "nor do times with a pass missing answer")
+    check(refused(lambda: cost(log.replace("reflect 0.157", "reflect")), "cannot be read"), "nor times that are cut")
     check(spread([(5, 5, 5)] * 3) == 0.0 and spread([(0, 0, 0), (10, 10, 10)]) == 5.0, "the spread of a box")
     check(apart([(0, 0, 0)], [(3, 3, 3)]) == 3.0 and refused(lambda: apart([(0, 0, 0)], []), "same size"), "the distance of two boxes")
     launch = (TREE / "runtime" / "include" / "galaxy" / "launch_args.h").read_text(encoding="utf-8")
