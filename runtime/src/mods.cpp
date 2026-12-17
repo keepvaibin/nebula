@@ -31,6 +31,7 @@
 #include <set>
 #include <sstream>
 #include <cstdint>
+#include <tuple>
 #include <unordered_map>
 
 // The crash record's write (mod_crash.h): only the system's own file calls; the harness run's mark (harness_half).
@@ -670,6 +671,8 @@ std::string own_saves_tag(const ModInfo& mod) {
 // The length of a digest stored before v2 (64-bit FNV-1a in hex). SHA-256's is 64.
 constexpr std::size_t kOldDigest = 16u;
 
+std::string scan_code_hash(const fs::path& library);
+
 // A mod's libraries for this device as they are, each with the files beside it (code_hash): changed files ask the
 // player again.
 std::string plugin_token(const fs::path& mod, const luma::Manifest& manifest) {
@@ -678,7 +681,7 @@ std::string plugin_token(const fs::path& mod, const luma::Manifest& manifest) {
     for (const luma::Plugin& plugin : manifest.plugins) {
         const auto binary = plugin.binaries.find(std::string(luma::plugin_target()));
         if (binary == plugin.binaries.end()) continue;
-        const std::string code = code_hash(mod / fs::path(from_utf8(binary->second)));
+        const std::string code = scan_code_hash(mod / fs::path(from_utf8(binary->second)));
         hash.part(code.empty() ? std::string_view("unreadable") : std::string_view(code));
         any = true;
     }
@@ -1189,6 +1192,47 @@ std::string code_hash(const fs::path& library) {
     }
     return hash.hex();
 }
+
+namespace {
+
+// The scans' code hashes (A-37): a start scans the mods more than once (the game module's choice, then the host), and
+// each scan hashed every mod's code again. A hash is kept for this process beside each file's size and time; a file
+// added, removed or written since is hashed again. The check before a library loads (mod_plugins.cpp) always hashes.
+using CodeStamps = std::vector<std::tuple<fs::path, std::uintmax_t, fs::file_time_type>>;
+struct KeptCode {
+    CodeStamps stamps;
+    std::string hash;
+};
+std::mutex g_kept_code_lock;
+std::map<fs::path, KeptCode> g_kept_code;
+
+std::string scan_code_hash(const fs::path& library) {
+    CodeStamps stamps;
+    for (const fs::path& file : code_files(library)) {
+        std::error_code error;
+        const std::uintmax_t size = fs::file_size(file, error);
+        const fs::file_time_type time = error ? fs::file_time_type{} : fs::last_write_time(file, error);
+        if (error) return code_hash(library);
+        stamps.emplace_back(file, size, time);
+    }
+    if (stamps.empty()) return {};
+    {
+        const std::lock_guard<std::mutex> hold(g_kept_code_lock);
+        const auto kept = g_kept_code.find(library);
+        if (kept != g_kept_code.end() && kept->second.stamps == stamps) return kept->second.hash;
+    }
+    // Stamped before the hash: a file written during it is stamped as before and hashed again at the next scan.
+    std::string hash = code_hash(library);
+    const std::lock_guard<std::mutex> hold(g_kept_code_lock);
+    if (hash.empty()) {
+        g_kept_code.erase(library);
+    } else {
+        g_kept_code[library] = {std::move(stamps), hash};
+    }
+    return hash;
+}
+
+}  // namespace
 
 std::string old_code_hash(const fs::path& library) {
     const std::vector<fs::path> files = code_files(library);

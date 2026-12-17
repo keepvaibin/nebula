@@ -2356,6 +2356,25 @@ bool mod_profiles_test() {
     const auto alpha = std::find_if(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "alpha"; });
     ok &= expect(alpha != mods.end() && !alpha->code_token.empty(), "a mod with code");
     if (alpha == mods.end()) return false;
+    {
+        // The scans keep a code hash for the process (A-37), not past a change: the same size written again is new code.
+        const fs::path code = root / "mods" / "alpha" / fs::path(galaxy::luma::code_entry(galaxy::luma::plugin_target()));
+        const auto token = [] {
+            for (const galaxy::mods::ModInfo& mod : galaxy::mods::scan_mods()) {
+                if (mod.id == "alpha") return mod.code_token;
+            }
+            return std::string();
+        };
+        const fs::file_time_type was = fs::last_write_time(code, ec);
+        ok &= expect(token() == alpha->code_token, "scanned again, the same code");
+        write(code, "kode");
+        fs::last_write_time(code, was + std::chrono::seconds(2), ec);
+        const std::string changed = token();
+        ok &= expect(!changed.empty() && changed != alpha->code_token, "written again at the same size, new code");
+        write(code, "code");
+        fs::last_write_time(code, was + std::chrono::seconds(4), ec);
+        ok &= expect(token() == alpha->code_token, "and back, the code it was");
+    }
     galaxy::mods::record_code_answer(*alpha, true);
     galaxy::mods::record_answer(*alpha, "net.internet", true);
     ok &= expect(galaxy::mods::save_mod_settings(mods), "its answers saved");
