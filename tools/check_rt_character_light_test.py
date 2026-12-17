@@ -1,6 +1,6 @@
 """check_rt_character_light.py's own checks, run by ctest (galaxy_rt_character_light_check_tests): the tree as it is
 passes, and each planted fault is refused (the camera key back as a floor in rt_apply, the lit colour multiplied for a
-character, a character's own light set in rt_item_light, the camera rig's fill back (rt_fill_light), a character boost
+character, rt_item_light back (a draw's own light), the camera rig's fill back (rt_fill_light), a character boost
 in the hit shading, the key read from the set table, the fill back at 64 bytes, the set's lights read or their reader back, an emission decoded twice, a character's emission at its light's strength, the lamps through a hit's sky
 share)."""
 import contextlib
@@ -18,9 +18,9 @@ import check_rt_character_light as checker  # noqa: E402
 
 APPLY = "runtime/shaders/rt/rt_apply.hlsl"
 COMMON = "runtime/shaders/rt/rt_common.hlsli"
-AMBIENT = "runtime/shaders/rt/rt_ambient.hlsli"
+MATERIAL = "runtime/shaders/rt/rt_material.hlsli"
 SHADE = "runtime/shaders/rt/rt_shade.hlsli"
-LIT = "    const float3 lit = colour * pbr_flesh_light(light * cue + lamps, scatter);"
+LIT = "    const float3 around = pbr_flesh_light(light * cue + lamps, made.scatter);"
 
 
 class Tree:
@@ -78,7 +78,7 @@ class CharacterLight(unittest.TestCase):
         self.refused(lambda t: t.replace(APPLY, LIT,
                                          LIT.replace("const float3", "float3") + "\n"
                                          "    if ((g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemSetCharacter) != 0u) {\n"
-                                         "        lit = min(lit * 4.59f, 1.0f);\n"
+                                         "        around = min(around * 4.59f, 1.0f);\n"
                                          "    }"),
                      "a character shaded apart from the ground")
 
@@ -86,7 +86,7 @@ class CharacterLight(unittest.TestCase):
         self.refused(lambda t: t.append(SHADE, "float3 rt_shown(RtHit h) { return rt_lin(h.emission); }"), "decoded twice")
 
     def test_a_character_glowing_at_its_lights_strength(self):
-        self.refused(lambda t: t.replace(SHADE, ": being ? 1.0f : strength;", ": strength;"), "no being clause")
+        self.refused(lambda t: t.replace(MATERIAL, ": being ? 1.0f : strength;", ": strength;"), "no being clause")
 
     def test_the_lamps_through_a_hits_sky_share(self):
         self.refused(lambda t: t.append(SHADE, "float3 rt_lamps_of(RtItemLight own, float3 d) { return rt_item_sky(own, d, rt_sky_mean(), 1.0f); }"), "sky share")
@@ -102,11 +102,9 @@ class CharacterLight(unittest.TestCase):
                             encoding="utf-8")
         self.refused(plant, "rt_shade.hlsli")
 
-    def test_its_own_light_set(self):
-        self.refused(lambda t: t.replace(AMBIENT, "RtItemLight rt_item_light(uint at) {\n    return rt_item_light_frame();",
-                                         "RtItemLight rt_item_light(uint at) {\n    RtItemLight own = rt_item_light_frame();\n"
-                                         "    own.ambient *= float(g_items.Load(at + 88u) & 255u) / 255.0f;\n    return own;"),
-                     "reads the draw's own light")
+    def test_its_own_light_back(self):
+        self.refused(lambda t: t.append(COMMON, "float3 rt_item_light(uint at) { return asfloat(g_items.Load3(at + 88u)); }"),
+                     "rt_item_light")
 
     def test_the_rig_fill_back(self):
         self.refused(lambda t: t.append(COMMON, "float3 rt_fill_light(uint at, float3 n) { return float3(0.1f, 0.1f, 0.1f); }"),

@@ -6,14 +6,15 @@ Refused:
 - a shader reading the character flag (kItemSetCharacter) to change light or colour: it may be read only by
   rt_frame.hlsli (its definition, the thin cut-out's rule) and to set g_ray_own_slot (a ray passes over its own
   body at its start: geometry, not light);
-- rt_item_light reading anything of the item or of a light set: every draw takes the frame's light, a character too;
+- rt_item_light back (a draw's own light: every draw takes the frame's light, a character too; it went with the per-draw
+  light of rt_ambient.hlsli);
 - a light set's fill read past its 32 bytes (kSetFillBytes: no camera key beside it), and the set's lights after it (the
   raster's rows) read anywhere, or their readers back (rt_set_light_alpha, rt_set_alpha);
 - the rig's helpers back: rt_eye_key, rt_base_over, kEyeKeyShare, rt_item_character, and its fill rt_fill_light (the
   camera rig's light 1, unshadowed: the traced sky, bounce and lamps fill a face turned from the sun);
 - what a ray meets: a glow's emission decoded twice (rt_lin(h.emission): its strength over 1 raised to the 2.4th
-  power, a glowing body flat white in glass and mirrors), a character's emission over its art's colour (rt_material
-  without its being clause), the local lamps' light through a draw's sky share (rt_item_sky(own, d...): lamps
+  power, a glowing body flat white in glass and mirrors), a character's emission over its art's colour (rt_material.hlsli's
+  rt_material without its being clause), the local lamps' light through a draw's sky share (rt_item_sky(own, d...): lamps
   dimmed on a dark-ambient draw, RTQA-026).
 """
 import argparse
@@ -23,9 +24,10 @@ import sys
 
 SHADERS = "runtime/shaders/rt"
 COMMON = "rt_common.hlsli"
-AMBIENT = "rt_ambient.hlsli"  # rt_item_light's file (a draw's own light and the floors, shared with rt_reflect_out)
+MATERIAL = "rt_material.hlsli"  # rt_material's file (what a ray meets: its emission's being clause)
 FLAG = "kItemSetCharacter"
-GONE = ("rt_eye_key", "rt_base_over", "kEyeKeyShare", "rt_item_character", "rt_fill_light", "rt_set_light_alpha", "rt_set_alpha")
+GONE = ("rt_eye_key", "rt_base_over", "kEyeKeyShare", "rt_item_character", "rt_fill_light", "rt_set_light_alpha", "rt_set_alpha",
+        "rt_item_light")
 FILL_BYTES = 32
 
 
@@ -53,14 +55,13 @@ def problems(root):
     if not files:
         return [f"{SHADERS}: no shaders found under {root}"]
     common = None
-    ambient = None
-    shade = None
+    material_text = None
     for path in files:
         text = strip_comments(path.read_text(encoding="utf-8"))
         if path.name == COMMON:
             common = text
-        if path.name == AMBIENT:
-            ambient = text
+        if path.name == MATERIAL:
+            material_text = text
         for word in GONE:
             for n, line in enumerate(text.splitlines(), 1):
                 if re.search(r"\b" + word + r"\b", line):
@@ -96,20 +97,15 @@ def problems(root):
         for m in re.finditer(r"rt_item_sky\(\s*own\s*,\s*(d|d_seen|rt_grid_light_as)\b", text):
             n = text.count("\n", 0, m.start()) + 1
             found.append(f"{SHADERS}/{path.name}:{n}: the lamps' light through the draw's sky share (rt_item_sky)")
-        if path.name == "rt_shade.hlsli":
-            shade = text
     if common is None:
         return found + [f"{SHADERS}/{COMMON}: missing"]
-    if ambient is None:
-        return found + [f"{SHADERS}/{AMBIENT}: missing"]
-    material = function_body(shade or "", "rt_material") or ""
-    if not re.search(r"\bbeing\s*\?\s*1\.0f?\s*:\s*strength\s*;", material):
-        found.append(f"{SHADERS}/rt_shade.hlsli: rt_material's emission has no being clause (a character shows its art's colour at most)")
-    body = function_body(ambient, "rt_item_light")
-    if body is None:
-        found.append(f"{SHADERS}/{AMBIENT}: rt_item_light not found")
-    elif re.search(r"\bg_(items|sets|rows)\b", body):
-        found.append(f"{SHADERS}/{AMBIENT}: rt_item_light reads the draw's own light (every draw takes the frame's)")
+    if material_text is None:
+        return found + [f"{SHADERS}/{MATERIAL}: missing"]
+    material = function_body(material_text, "rt_material")
+    if material is None:
+        found.append(f"{SHADERS}/{MATERIAL}: rt_material not found")
+    elif not re.search(r"\bbeing\s*\?\s*1\.0f?\s*:\s*strength\s*;", material):
+        found.append(f"{SHADERS}/{MATERIAL}: rt_material's emission has no being clause (a character shows its art's colour at most)")
     return found
 
 
