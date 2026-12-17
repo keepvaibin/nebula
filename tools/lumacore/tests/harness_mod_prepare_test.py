@@ -255,6 +255,8 @@ def cases(root):
         write(s / "mods" / "data" / "luma.json", '{"luma": 1, "id": "data"}')
         write(s / "mods" / "data" / "layers" / "base" / "a.png", "pixels")
         write(s / "t-a" / "test.json", json.dumps({"harness": 1, "name": "t-a", "mods": ["../mods/a", {"path": "../mods/data"}]}))
+        write(s / "t-after" / "test.json", json.dumps({"harness": 1, "name": "t-after", "continue_from": "t-a"}))
+        write(s / "suite.json", json.dumps({**json.loads((s / "suite.json").read_text(encoding="utf-8")), "tests": ["t-a", "t-after"]}))
         args = argparse.Namespace(only=[], bin=str(root / "bin"), jobs=2, target=mod_tests.HOST_PLATFORM, check_all=False, renderer="d3d12")
         told = io.StringIO()
         with contextlib.redirect_stdout(told):
@@ -262,7 +264,9 @@ def cases(root):
             mod_tests.list_tests(args, ready, mod_tests.origins_of(ready.tree, root / "runs", None))
         rows = {r["id"]: r for r in map(json.loads, (line for line in told.getvalue().splitlines() if line.startswith("{")))}
         users = sorted(i for i, r in rows.items() if any(f.endswith("data/layers/base/a.png") for f in r["inputs"]))
-        check(users == ["s/t-a"], "a data mod's file is an input of its test alone: %s" % users)
+        check(users == ["s/t-a", "s/t-after"], "a data mod's file is an input of its test and of the one that continues it, and of no other: %s" % users)
+        check(any(f.endswith("s/t-a/test.json") for f in rows["s/t-after"]["inputs"]), "the test a chain starts from is an input of the next")
+        check(not any(f.endswith("s/t-after/test.json") for f in rows["s/t-a"]["inputs"]), "and not the other way round")
         check(any(f.endswith("src/two/two.h") for f in rows["s/t-a"]["inputs"]), "and so is a header its other mod includes through another")
 
         # An earlier run's result never answers for this one.

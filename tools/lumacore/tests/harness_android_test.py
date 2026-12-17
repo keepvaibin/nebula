@@ -33,6 +33,7 @@ python -X utf8 -I tools/lumacore/tests/harness_android_test.py [--work <folder>]
   the runner fell over and remove said "not installed").
 - a test that names its window plays in a surface of that size (window.txt, "W H"); one that names none (the tablet's
   tour) has no window.txt and plays at the screen's size.
+- a run given an earlier start's pipeline library says so in its result ("warm"), and so does one that continues it;
 - run --warm on a device keeps the pipeline library of a start that had none that was good, and replaces no good one.
 Exit 0 when every case holds.
 """
@@ -403,6 +404,16 @@ def main():
         check(android.keep_warm(run, warm, "[pipelines] the cache is another build's programs': x\n 6570 prepared by 6 workers")
               and kept.read_bytes() == b"two" and [p.name for p in pathlib.Path(tmp).iterdir() if "part" in p.name] == [],
               "another build's is replaced, whole")
+        before = pathlib.Path(tmp) / "before"
+        before.mkdir()
+        said = []
+        for text in (None, "{", '{"warm": false}', '{"warm": true}'):
+            if text is not None:
+                (before / "result.json").write_text(text, encoding="utf-8")
+            said.append(luma_test.started_warm(False, before))
+        check(said == [False, False, False, True] and luma_test.started_warm(True, None) and not luma_test.started_warm(False, None),
+              "a warm start is told in the result, and by the runs that continue it: %s" % said)
+    check('"warm": lt.started_warm(given, previous)' in body, "and a device run's record says it")
     source = (HERE.parents[2] / "runtime" / "src" / "render" / "core" / "pipelines.cpp").read_text(encoding="utf-8")
     check(all(why in source for why in android.STALE_WARM), "the reasons it knows are the renderer's own words")
     granted = StartDevice(alive=2, record=RECORD % (1, 0))

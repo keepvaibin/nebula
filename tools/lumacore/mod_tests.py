@@ -1037,6 +1037,7 @@ def list_tests(args, ready, origins):
             label = prefix + unit["suite"].name
             listed = {n: json.loads((unit["suite"] / n / "test.json").read_text(encoding="utf-8"))
                       for n in json.loads((unit["suite"] / COPIED).read_text(encoding="utf-8"))["tests"]}
+            of_test = {}
             for place, name in enumerate(unit["tests"]):
                 folder, test = unit["suite"] / name, listed[name]
                 before = follows(listed, name)
@@ -1058,6 +1059,9 @@ def list_tests(args, ready, origins):
                     if at in ready.sources.of_mod:
                         mods.append(at)
                         inputs |= {ready.sources_path(p) for p in ready.inputs_of(at)}
+                # It starts from what the test before it left, so that test's files are its own too.
+                inputs |= of_test.get(before, set())
+                of_test[name] = inputs
                 print(json.dumps({"id": "%s/%s" % (label, name), "why": "asked" if chosen else "prerequisite", "chain": place,
                                   "needs": ["%s/%s" % (label, before)] if before else [], "renderers": test.get("renderers", []),
                                   "proves": test.get("proves", []), "mods": mods, "inputs": sorted(i for i in inputs if i)}))
@@ -1110,7 +1114,7 @@ def run_all(args, lumalink, work, ll_tree):
     for suite, name, verdict, reason in rows:
         print("%-40s %-7s %-14s %s" % ("%s/%s" % (suite, name), args.renderer, verdict, reason))
     passed = sum(1 for r in rows if r[2] == "pass")
-    print("mod_tests: %s: %d of %d pass" % (args.renderer, passed, len(rows)))
+    print("mod_tests: %s: %d of %d pass%s" % (args.renderer, passed, len(rows), " (started warm: no proof of a cold start)" if args.warm else ""))
     return 0 if rows and passed == len(rows) else 1
 
 

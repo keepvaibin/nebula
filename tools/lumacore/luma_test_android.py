@@ -763,7 +763,8 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
             shutil.copytree(previous / sub, run_folder / sub)
         carry_device_data(lt, previous, run_folder)
     warm = None if test["fresh"] or not getattr(args, "warm", None) else pathlib.Path(args.warm)
-    if warm and (warm / PIPELINES).is_dir():
+    given = bool(warm) and (warm / PIPELINES).is_dir()
+    if given:
         shutil.copytree(warm / PIPELINES, run_folder / "appdata" / PIPELINES, dirs_exist_ok=True)
     lt.place_saves(test, run_folder)
     # The libraries the app carries are the ones the run starts; their hashes are the bin folder's, built with them.
@@ -905,6 +906,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if warm and ended == 0 and starts == 1:
         keep_warm(run_folder, warm, log.decode("utf-8", "replace"))
     return {"code": ended, "seconds": seconds, "frozen": frozen, "mods": placed, "exe": "GameActivity", "starts": starts,
+            "warm": lt.started_warm(given, previous),
             "no_exit_record": no_record, **dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)}
 
 
