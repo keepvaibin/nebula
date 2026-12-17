@@ -152,13 +152,12 @@ namespace {
 
     // The quit question's window and text; the game's blue for what is chosen.
     const u32 cFrameRing = NEBULA_RGBA(0xC6, 0xD3, 0xEB, 0xFF);
-    const u32 cHighlightRing = 0x7EC8F4FF;
     const u32 cRule = 0xB4C2DEFF;
     const u32 cTrack = 0x4A527428;
     const u32 cSliderTrack = NEBULA_RGBA(0xCB, 0xD6, 0xEB, 0xFF);
     const u32 cSliderFill = 0x6FA6EAFF;
     const u32 cRowButtonRing = 0x5CC4F0FF;
-    const u32 cRowButtonLitRing = 0x2F9AEEFF;
+    const u32 cRowButtonLitRing = cHighlightRing;
     const u32 cRowButtonEdge = 0x3E86C8FF;
 
     enum { FooterApply, FooterBack, FooterNum };
@@ -3002,7 +3001,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         hideRichPage();
         if (NebulaRichPage::marked(page, pageLength)) {
             // Too many pieces for the panes: drawn plain, its marks left out.
-            char16_t* const pPlain = mRichScratch.room(pageLength + 1);
+            char16_t* const pPlain = mRichScratch.room(pageLength * 2 + 1);
             pageLength = NebulaRichPage::unmark(page, pageLength, pPlain);
             pPlain[pageLength] = 0;
             page = pPlain;
@@ -3012,8 +3011,9 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         mQuestionText->GrowTextRoom(pageLength);
         // Lines broken at the last space that fits, measured once for a page: the box alone would break inside a word.
         static u32 shownLength = 0;
+        static f32 shownRoom = 0.0f;  // the width they were broken for
         char16_t* const pShown = shown.room(static_cast< u32 >(pageLength) + 1);
-        bool samePage = shownLength == pageLength;
+        bool samePage = shownLength == pageLength && shownRoom == pageRoom;
         for (u32 i = 0; samePage && i < pageLength; i++) {
             samePage = page[i] == pShown[i] || (page[i] == u' ' && pShown[i] == u'\n');
         }
@@ -3021,6 +3021,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             memcpy(pShown, page, pageLength * sizeof(char16_t));
             pShown[pageLength] = 0;
             shownLength = pageLength;
+            shownRoom = pageRoom;
             u32 lineStart = 0;
             u32 lastSpace = 0;
             for (u32 i = 0; i <= pageLength; i++) {

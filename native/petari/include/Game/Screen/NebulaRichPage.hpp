@@ -647,7 +647,8 @@ namespace NebulaRichPage {
         builder.run(length);
     }
 
-    // text[0, length) without its marks, into pOut (room for `length`): a page drawn plain. Its length.
+    // text[0, length) without its marks, into pOut (room for twice `length`: a rule's two
+    // characters are three without it): a page drawn plain. Its length.
     inline u32 unmark(const char16_t* pText, u32 length, char16_t* pOut) {
         u32 out = 0;
         for (u32 i = 0; i < length; i++) {

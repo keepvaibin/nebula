@@ -151,6 +151,10 @@ int main() {
             {"an unavailable button's word", cButtonOffText, offPlate, 4.5},
             {"a changed row's mark", cChanged, row, 3.0},
             {"a changed fixed row's mark", cChanged, fixedRow, 3.0},
+            {"the ring round what is chosen, on its fill", cHighlightRing, cHighlightFill, 3.0},
+            {"the ring round what is chosen, on the window", cHighlightRing, cWindowArt, 3.0},
+            {"the ring round what is chosen, on a row", cHighlightRing, row, 3.0},
+            {"the ring round a chosen button", cHighlightRing, cRowButtonFill, 3.0},
             {"the scroll bar's thumb", cThumb, cWindowArt, 3.0},
             {"the thumb under the pointer", cThumbLit, cWindowArt, 3.0},
         };
