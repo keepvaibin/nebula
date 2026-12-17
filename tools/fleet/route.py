@@ -254,7 +254,7 @@ def untraced(build, reads, commit):
     try:
         moved = [f for f in changed_files(build.tree, commit) if f.endswith((".c", ".cpp", ".cc"))]
     except subprocess.CalledProcessError:
-        return []                       # a tree without that commit cannot say
+        return ["all: this tree does not hold %s, where they were traced, so nobody can say which changed" % commit[:10]]
     out = set()
     for f in moved:
         made = build.made_by([f])

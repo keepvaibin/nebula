@@ -217,6 +217,7 @@ class Routed(unittest.TestCase):
         self.put("runtime/src/f.cpp", "// opens another file now")
         self.put("runtime/src/d.h", "// no source of a test")
         self.assertEqual((route.untraced(build, reads, traced), route.untraced(build, reads, "")), (["f_tests"], []))
+        self.assertIn("all: this tree does not hold 0123", route.untraced(build, reads, "0123" * 10)[0])
         self.assertRegex(route.traced_at(), "^[0-9a-f]{40}$")
 
     def test_cases_follow_the_files_they_name(self):
