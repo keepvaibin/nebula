@@ -29,6 +29,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -41,6 +42,7 @@ import winproc  # noqa: E402
 
 WIDE = HERE / "wide.tsv"
 CONTROLS = 3
+AGAIN = 10         # so many failures are played again alone; more are no accident of the load
 SHIPPED = re.compile(r"(^|/)(Nebula\w*|smg_game\w*|nebula_import)\.(exe|dll)$", re.I)
 BUILT_GROUPS = ("build", "unit", "start", "pictures")       # what scope.tsv gives a change of the engine
 SHADER = (".hlsl", ".hlsli", ".glsl", ".comp", ".metal", ".inl")
@@ -328,14 +330,20 @@ def load_state(folder):
         return {}
 
 
-def run_tests(build, names, out, jobs, state):
+def run_tests(build, names, out, jobs, state, name="ctest"):
     """{test: why it is not good} of these tests, from CTest's report and from nothing CTest prints."""
-    report, listed = out / "ctest.xml", out / "tests.txt"
+    report, listed = out / (name + ".xml"), out / (name + "-tests.txt")
     report.unlink(missing_ok=True)
     listed.write_text("\n".join(names) + "\n", encoding="utf-8", newline="\n")
-    with open(out / "ctest.log", "wb") as log:
+    # Temporary files beside the build: the tests of settings and saves flush each file to the disk, and the system's drive takes six times as long.
+    temp = out / "temp"
+    temp.mkdir(exist_ok=True)
+    where = {**os.environ, "TEMP": str(temp.resolve()), "TMP": str(temp.resolve())}
+    with open(out / (name + ".log"), "wb") as log:
         subprocess.run([build.ctest(), "--test-dir", build.folder, "--tests-from-file", str(listed), "-j", str(jobs), "--timeout", "300",
-                        "--output-on-failure", "--no-tests=error", "--output-junit", str(report.resolve())], stdout=log, stderr=subprocess.STDOUT)
+                        "--output-on-failure", "--no-tests=error", "--output-junit", str(report.resolve())], stdout=log, stderr=subprocess.STDOUT,
+                       env=where)
+    shutil.rmtree(temp, ignore_errors=True)
     try:
         bad = verdict.ctest_faults(report, names)
     except verdict.Bad as e:
@@ -379,7 +387,17 @@ def cycle(args):
         names = sorted(build.tests) if args.full else chosen
         bad = run_tests(build, names, out, args.jobs, state) if code == 0 else {}
         mark("tested")
-        done.update(chosen=len(chosen), ran=len(names), failed=bad, everything=second["everything"], groups=second["groups"])
+        # Some tests judge the time they take and fail beside others: each failure is played again, one at a time. It is said either way, and
+        # the state keeps it as failed, so it is chosen until it passes beside others.
+        unstable = []
+        if bad and args.jobs > 1 and "(all)" not in bad and len(bad) <= AGAIN:
+            kept = {n: state["tests"][n] for n in bad}
+            alone = run_tests(build, sorted(bad), out, 1, state, "alone")
+            unstable = sorted(set(bad) - set(alone)) if "(all)" not in alone else []
+            state["tests"].update(kept)
+            bad = {n: why for n, why in bad.items() if n not in unstable}
+            mark("alone")
+        done.update(chosen=len(chosen), ran=len(names), failed=bad, unstable=unstable, everything=second["everything"], groups=second["groups"])
         done["shipped_not_linked"] = bool(second["shipped"] and targets)
         # Chosen for want of a record or as a control is no finding of the narrow choice.
         done["missed"] = sorted(n for n in bad if not set(second["tests"].get(n, ())) - {"never ran here", "control"}) if args.full else []
@@ -396,6 +414,8 @@ def cycle(args):
         print("\n".join([line for line in tail if "error" in line.lower() or line.startswith("FAILED")][:12]))
     for name, reason in sorted((done.get("failed") or {}).items()):
         print("route: FAILED %s: %s" % (name, reason))
+    for name in done.get("unstable", ()):
+        print("route: UNSTABLE %s: it failed beside others and passed alone" % name)
     for name in done["missed"]:
         print("route: MISSED by the narrow choice: %s" % name)
     print("route: %s, %s of %d tests, %s in %.1f s: %s" % ("PASS" if done["passed"] else "BUILD FAILED" if code else "FAIL", done.get("ran", 0), done["of"],

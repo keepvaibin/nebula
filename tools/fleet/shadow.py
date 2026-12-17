@@ -5,8 +5,8 @@
     shadow.py --build FOLDER --trials 20 --seed 1 --out RESULTS.jsonl [--kinds code header data]
 
 Each trial takes a file by chance among those some test is built from or reads, changes one thing in it (a comparison, a number, a truth
-value; in a data file a line is lost), and then runs the narrow cycle and the whole set on the same build. A test that only the whole set found red is
-played again alone: red again is a MISS, green is a test that fails under load. The file is put back, byte for byte, also after an error.
+value; in a data file a line is lost), and then runs the narrow cycle and the whole set on the same build. A test that only the whole set found red,
+also when it is played again alone, and green once the fault is taken back, is a MISS. The file is put back, byte for byte, also after an error.
 Every trial starts from the same record of earlier runs, so that no choice is helped by the trial before. Run it on a tree of its own.
 """
 import argparse
@@ -90,11 +90,12 @@ def main():
         done = json.loads((place / "cycle.json").read_text(encoding="utf-8"))
         return dict(done, wall=round(time.perf_counter() - began, 2), said=r.stdout[-600:])
     first = cycle(["docs/none.md"], "clean", "--full")
-    if not first["passed"]:
-        first = cycle(["docs/none.md"], "clean-again")
-        if not first["passed"]:
-            print("shadow: the tree is not green before any fault: %s" % first.get("failed"))
-            return 2
+    if first["build_exit"]:
+        print("shadow: the tree does not build before any fault")
+        return 2
+    red = set(first["failed"])          # red before any fault: said, and counted in no trial
+    if red:
+        print("shadow: red before any fault: %s" % ", ".join(sorted(red)))
     shutil.copyfile(state, clean)
     build = route.Build(folder)
     rng, files = random.Random(args.seed), population(build, route.load_state(folder).get("held", {}))
@@ -114,16 +115,25 @@ def main():
             narrow = cycle([name], "t%02d-narrow" % n)
             shutil.copyfile(clean, state)
             whole = cycle([name], "t%02d-whole" % n, "--full")
-            again = {}
-            if whole["missed"]:
-                tests = route.load_state(folder)
-                again = route.run_tests(route.Build(folder), whole["missed"], work / ("t%02d-whole" % n), 1, tests)
             for which, r in (("narrow", narrow), ("whole", whole)):
                 row[which] = {"wall_s": r["wall"], "seconds": r["seconds"], "build_exit": r["build_exit"], "ran": r.get("ran"), "chosen": r.get("chosen"),
                               "failed": r.get("failed"), "everything": bool(r.get("everything"))}
-            row["missed"] = sorted(again)
-            row["red_under_load_only"] = sorted(set(whole["missed"]) - set(again))
-            row["verdict"] = ("MISS" if again or (whole["build_exit"] and not narrow["build_exit"]) else "both red" if not whole["passed"] and not narrow["passed"]
+            for r in (narrow, whole):
+                r["failed"] = {t: why for t, why in (r.get("failed") or {}).items() if t not in red}
+                r["passed"] = not r["build_exit"] and not r["failed"]
+            missed = sorted(set(whole["missed"]) - red)
+            if missed:          # red without the fault as well? Then it is no miss: the fault is taken back, the programs are built again
+                path.write_bytes(before)
+                state_now = route.load_state(folder)
+                tree = route.Build(folder)
+                subprocess.run([tree.ninja, "-C", tree.folder, *sorted({tree.names[p] for t in missed for p in tree.read_at_run(t, {})[2]})],
+                               env=tree.environment(state_now), capture_output=True, check=True)
+                sound = route.run_tests(tree, missed, work / ("t%02d-whole" % n), 1, state_now, "without-the-fault")
+                row["red_without_the_fault"] = sorted(sound)
+                missed = sorted(set(missed) - set(sound))
+            row["missed"] = missed
+            row["unstable"] = sorted({*narrow.get("unstable", ()), *whole.get("unstable", ())})
+            row["verdict"] = ("MISS" if missed or (whole["build_exit"] and not narrow["build_exit"]) else "both red" if not whole["passed"] and not narrow["passed"]
                               else "both green" if narrow["passed"] else "narrow red alone")
         finally:
             path.write_bytes(before)
