@@ -96,10 +96,29 @@ bool shipped_mods_in_a_unicode_folder() {
     return ok;
 }
 
+// A file manager's file address is the path it names (C-18); any other text is left as it is.
+bool file_addresses() {
+    using galaxy::file_address_path;
+    bool ok = true;
+    ok &= expect(file_address_path("file:///home/a/my%20mod.luma") == "/home/a/my mod.luma", "a space");
+    ok &= expect(file_address_path("file:///home/a/100%25%20kit.luma") == "/home/a/100% kit.luma", "a percent sign");
+    ok &= expect(file_address_path("file:///home/a/%E3%82%AD%E3%83%83%E3%83%88.luma") == std::string("/home/a/") + reinterpret_cast<const char*>(u8"キット") + ".luma",
+                 "Japanese letters");
+    ok &= expect(file_address_path("FILE://localhost/home/a.luma") == "/home/a.luma" && file_address_path("file:/home/a.luma") == "/home/a.luma",
+                 "this computer by name, and the short form");
+    ok &= expect(file_address_path("file:///C:/mods/a%20b.luma") == "C:/mods/a b.luma", "a drive has no '/' before it");
+    for (const char* other : {"", "file:", "file://", "file://other/home/a.luma", "file:///a%2", "file:///a%zz", "file:///a%00b", "nebula://mod/kit",
+                              "/home/a/my%20mod.luma", "C:\\mods\\file.luma"}) {
+        ok &= expect(file_address_path(other).empty(), "a text that is no file address here is none");
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main() {
     bool ok = true;
+    ok &= file_addresses();
     ok &= text_round_trip();
     ok &= shipped_mods_in_a_unicode_folder();
     if (ok) std::cout << "unicode paths: all passed\n";

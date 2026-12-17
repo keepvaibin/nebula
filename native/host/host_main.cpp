@@ -7627,7 +7627,9 @@ void read_launch_args(int argc, char** argv) {
         } else if (key == "--achievement-hook") {
             args.achievement_hook = argv[i + 1];
         } else if (key == "--import") {
-            args.imports.push_back(path_at(i + 1));
+            // A file manager's file address (the Linux menu entry's %u) or a path as typed.
+            const std::string address = galaxy::file_address_path(galaxy::path_text(path_at(i + 1)));
+            args.imports.push_back(address.empty() ? path_at(i + 1) : galaxy::text_path(address));
         } else if (key == "--imports-taken") {
             imports_taken = argv[i + 1][0] == '1';
         } else if (key == "--safe-start") {
