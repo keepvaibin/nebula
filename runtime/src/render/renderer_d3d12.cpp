@@ -7224,6 +7224,8 @@ bool RendererD3D12::debug_copy_selected_display_to_readback(const DisplayTexture
     command_list_->CopyTextureRegion(&dst, 0, 0, 0, &src, &picture);
     uses.undo();
     readback.held = source.texture;
+    say_capture_sizes(live_->map.width, live_->map.height, source.width, source.height, host_window::backbuffer_width,
+                      host_window::backbuffer_height);
     captures_.recorded({std::move(readback), 0u, next_backbuffer_capture_path_ + ".display.ppm", source.width, source.height,
                         pitch, wide ? Captures::Form::Half : desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM
                                                                  ? Captures::Form::TenBit

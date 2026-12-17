@@ -1,11 +1,16 @@
 """rt_verify_test.py: rt_verify.py passes a picture equal to its reference or within a denoiser's noise, and refuses each
 fault its figures are for: light gained, a hue shift, a blur, fireflies, light moved between tiles, a wrong Snell's
 window, a missing, mis-sized or non-finite picture; and the stability gates: a still camera's flicker over the limit of
-its denoiser, a camera cut whose exposure or colour swings after it, frames missing. Then each figure is broken in turn (a
-planted fault in the tool) and the case it is for must stop being refused.
+its denoiser, a camera cut whose exposure or colour swings after it, frames missing; and pictures that are
+not what was asked: the reference a copy, a still frame kept twice, a picture held, rows cut off, a run that failed or drew
+the other look. Then each figure is broken in turn (a planted fault in the tool) and the case it is for must stop being
+refused.
 
     python -X utf8 -I tools/rt_verify/tests/rt_verify_test.py
 """
+import contextlib
+import io
+import json
 import math
 import pathlib
 import re
@@ -54,6 +59,11 @@ def write(folder, stop, img, ext=".pfm"):
     else:
         from PIL import Image
         Image.fromarray((metrics.linear_to_srgb(img) * 255 + 0.5).astype(np.uint8)).save(pathlib.Path(folder) / (stop + ext))
+
+
+def live(img, seed=21):
+    """The picture as a real run draws it: its own noise, so it is never its reference to the last bit."""
+    return np.clip(img * (1 + 0.004 * np.random.default_rng(seed).standard_normal(img.shape)), 0, None)
 
 
 def judge_pair(test, ref, check_kind="", ext=".pfm"):
@@ -159,7 +169,7 @@ def exit_codes():
         ref = scene()
         for s in "ab":
             write(rf, s, ref)
-            write(rt, s, ref)
+            write(rt, s, live(ref))
         report = pathlib.Path(d, "r.json")
         check(rt_verify.main(["--rt-dir", str(rt), "--ref-dir", str(rf), "--stops", str(table), "--report", str(report)]) == 0
               and report.is_file(), "every stop passing exits 0 and writes the report")
@@ -303,7 +313,7 @@ def exit_without_frames():
         table = pathlib.Path(d, "stops.tsv")
         table.write_text("stop\ttitle\ttests\treplay\tcheck\tgates\na\tA\tt\t-\t\tflicker,cut\n", encoding="utf-8")
         write(rf, "a", scene())
-        write(rt, "a", scene())
+        write(rt, "a", live(scene()))
         return rt_verify.main(["--rt-dir", str(rt), "--ref-dir", str(rf), "--stops", str(table)])
 
 
@@ -436,7 +446,7 @@ def stability_exit_codes():
         ref = scene()
         for s in "ab":
             write(rf, s, ref)
-            write(rt, s, ref)
+            write(rt, s, live(ref))
         argv = ["--rt-dir", str(rt), "--ref-dir", str(rf), "--stops", str(table)]
         put_frames(rt / "a" / "still", still_frames(0.2))
         put_frames(rt / "b" / "still", still_frames(0.2))
@@ -467,6 +477,123 @@ def stability_table():
     check(sorted(s for s, r in rows.items() if "cut" in r["gates"].split(",")) == ["04-honeyhive-falls", "07-sea-slide-cut"],
           "the cut gate is on stop 4 and the camera-cut stop 7")
     check(rt_verify.read_stops(HERE.parent / "stops.tsv")[0]["gates"] != "", "the table's gates column is read")
+
+
+# --- what the pictures and their runs are ---------------------------------------------------------------------------------
+
+LOG = ('[gpu] adapter="NVIDIA GeForce RTX 5090" vendor=0x10de software=0\n[rt] ray tracing started\n[rt] scene built, 38 passes (0 refused)\n'
+       "[rt] frame 300: 40 instances, 38 passes (0 refused), factor applied%s; pixels named 1\n[   12.000] host: the game ended\n")
+PASSED = {"verdict": "pass", "kind": "pass", "exit": 0, "checks": [{"check": "the run ended", "result": "pass"}], "renderer": "d3d12",
+          "binaries": {"Nebula.exe": "aa"}}
+
+
+def whole_stop(d, gates="flicker", change=None, runs=True, argv=()):
+    """The exit code and the words of the tool on one sound stop after `change(rt, ref)`."""
+    d = pathlib.Path(d)
+    rt, rf, table = d / "rt", d / "ref", d / "stops.tsv"
+    for folder in (rt, rf):
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+    table.write_text("a\tA\tt\t-\t\t%s\n" % gates, encoding="utf-8")
+    write(rf, "a", scene())
+    write(rt, "a", live(scene()))
+    put_frames(rt / "a" / "still", still_frames(0.2))
+    if "cut" in gates:
+        put_frames(rt / "a" / "cut", cut_frames(), name="f%03d", ext=".pfm")
+        (rt / "a" / "cut" / "cut.txt").write_text("%d" % CUT_AT, encoding="utf-8")
+        metrics.write_pfm(rt / "a" / "fresh.pfm", cut_frames()[CUT_AT])
+    if runs:
+        for folder, look in ((rt / "a" / "run", ""), (rf / "a" / "run", " (the reference: 1024 samples, no filter)"), (rt / "a" / "run-cut", ""), (rt / "a" / "run-fresh", "")):
+            folder.mkdir(parents=True)
+            (folder / "run.log").write_text(LOG % look, encoding="utf-8")
+            (folder / "result.json").write_text(json.dumps(PASSED), encoding="utf-8")
+    if change:
+        change(rt, rf)
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        code = rt_verify.main(["--rt-dir", str(rt), "--ref-dir", str(rf), "--stops", str(table), *argv])
+    return code, said.getvalue()
+
+
+def log_line(side, name, old, new):
+    def change(rt, rf):
+        path = (rt if side == "rt" else rf) / "a" / name / "run.log"
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        path.write_text(text.replace(old, new), encoding="utf-8")
+    return change
+
+
+def said_result(side, name, **facts):
+    return lambda rt, rf: ((rt if side == "rt" else rf) / "a" / name / "result.json").write_text(json.dumps({**PASSED, **facts}), encoding="utf-8")
+
+
+def copied_still(rt, rf):
+    shutil.copyfile(rt / "a" / "still" / "present_2.png", rt / "a" / "still" / "present_7.png")
+
+
+def held_cut(rt, rf):
+    shutil.copyfile(rt / "a" / "cut" / "f014.pfm", rt / "a" / "cut" / "f015.pfm")
+
+
+def cut_band(rt, rf):
+    write(rf, "a", scene(h=512))
+    picture = live(scene(h=512))
+    picture[-1:] = 0.0  # one row of 512: within every figure's limit
+    write(rt, "a", picture)
+
+
+def faults_of_input():
+    """(name, gates, the change, words the tool must say, the rule that finds it)."""
+    other = {"binaries": {"Nebula.exe": "bb"}}
+    return (
+        ("the reference is a copy of the live picture", "flicker", lambda rt, rf: shutil.copyfile(rt / "a.pfm", rf / "a.pfm"), "to the last bit", "what_pictures"),
+        ("the window cut off the lowest rows", "flicker", cut_band, "1 rows of the ray-traced picture are black", "what_pictures"),
+        ("one still frame is another", "flicker", copied_still, "are one picture", "alike"),
+        ("the picture was held after the cut", "flicker,cut", held_cut, "the picture was held", None),
+        ("the live run failed", "flicker", said_result("rt", "run", verdict="fail", kind="crash"), "the run ended fail", "what_runs"),
+        ("the live run lost the card", "flicker", log_line("rt", "run", "factor", "VK_ERROR_DEVICE_LOST factor"), "the graphics device was lost", "what_runs"),
+        ("the tracer never started", "flicker", log_line("rt", "run", "[rt] ray tracing started\n", ""), "the tracer did not draw", "what_runs"),
+        ("a pass of the tracer was refused", "flicker", log_line("rt", "run", "built, 38 passes (0", "built, 38 passes (2"), "2 of the tracer's passes", "what_runs"),
+        ("a program drew the pictures", "flicker", log_line("rt", "run", "software=0", "software=1"), "hardware adapter", "what_runs"),
+        ("the live log ends early", "flicker", log_line("rt", "run", "host: the game ended", ""), "run.log stops", "what_runs"),
+        ("the reference run drew the live look", "flicker", log_line("ref", "run", " (the reference: 1024 samples, no filter)", ""), "does not say that it drew the reference", "what_runs"),
+        ("the live run drew the reference", "flicker", log_line("rt", "run", "factor applied", "factor applied (the reference: 1024 samples, no filter)"), "says that it drew the reference", "what_runs"),
+        ("the reference is another program's", "flicker", said_result("ref", "run", **other), "two programs or renderers", "what_runs"),
+        ("the history-free run is another program's", "flicker,cut", said_result("rt", "run-fresh", **other), "two programs or renderers", "what_runs"),
+        ("the run left no log", "flicker", lambda rt, rf: (rf / "a" / "run" / "run.log").unlink(), "left no run.log", "what_runs"),
+    )
+
+
+def run_input_faults():
+    with tempfile.TemporaryDirectory() as d:
+        for gates in ("flicker", "flicker,cut"):
+            code, said = whole_stop(d, gates, argv=["--need-runs"])
+            check(code == 0, "a sound stop with its runs passes (%s)" % gates + ("" if code == 0 else said))
+        code, said = whole_stop(d, "flicker", change=lambda rt, rf: shutil.rmtree(rt / "a" / "run-cut"), argv=["--need-runs"])
+        check(code == 0, "a stop without a cut gate needs no run of a cut")
+        check(whole_stop(d, runs=False)[0] == 0, "pictures of no known run are judged as they are without --need-runs")
+        code, said = whole_stop(d, runs=False, argv=["--need-runs"])
+        check(code == 2 and "no record of its run (ref/a/run)" in said, "with --need-runs a picture of no known run is not judged")
+        for name, gates, change, words, _ in faults_of_input():
+            code, said = whole_stop(d, gates, change)
+            check(code == 2 and words in said, "%s: exit %d%s" % (name, code, "" if words in said else " " + said))
+        table = pathlib.Path(d, "empty.tsv")
+        table.write_text("# none\n", encoding="utf-8")
+        for what, argv in (("a table with no stop", ["--stops", str(table)]), ("--only with no name in it", ["--only", ","])):
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                code = rt_verify.main(["--rt-dir", str(pathlib.Path(d, "rt")), "--ref-dir", str(pathlib.Path(d, "ref")), "--stops", str(pathlib.Path(d, "stops.tsv")), *argv])
+            check(code == 2 and "no stop to judge" in said.getvalue(), "%s exits 2" % what)
+        # Each rule left out: its cases must pass the tool again, or they prove nothing about it.
+        for rule, nothing in (("what_pictures", lambda *a: []), ("alike", lambda frames: None), ("what_runs", lambda *a: [])):
+            real = getattr(rt_verify, rule)
+            setattr(rt_verify, rule, nothing)
+            try:
+                left = [name for name, gates, change, _, by in faults_of_input() if by == rule and whole_stop(d, gates, change)[0] != 0]
+            finally:
+                setattr(rt_verify, rule, real)
+            check(not left, "planted: without %s its cases pass%s" % (rule, "" if not left else ", but not " + "; ".join(left)))
 
 
 def planted():
@@ -543,6 +670,7 @@ def main():
     run_cut_cases()
     run_fresh_cases()
     stability_exit_codes()
+    run_input_faults()
     planted()
     print("rt_verify_test: %s" % ("all pass" if not FAILS else "%d failed" % len(FAILS)))
     return 1 if FAILS else 0

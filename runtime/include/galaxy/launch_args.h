@@ -165,7 +165,7 @@ enum RtDiagnostic : std::uint32_t {
     kRtDiagnoseNoHistory = 1u << 1u,
     // rt-paths (the ray tracer's ground truth): with ray tracing on, every frame's sun, lamps, sky and bounce light and
     // reflections are the path tracer's (rt_reference.hlsl, kRtPathsEach paths a pixel a frame kept over the frames while
-    // the view holds, every bounce traced, no cache, no filter), composed by the real-time composite (core/rt_walk.h)
+    // the view and the world hold, every bounce traced, no cache, no filter), composed by the real-time composite (core/rt_walk.h)
     kRtDiagnosePaths = 1u << 2u,
     // rt-view-* (a developer's view of the traced composite): three bits, the view's number (core::RtFrameInput::view,
     // rt_apply.hlsl): source 1 what each pixel is shaded from, colour 2, light 3, sun 4, specular 5 the specular
@@ -188,6 +188,12 @@ enum RtDiagnostic : std::uint32_t {
     // cache and, on NVIDIA and Mesa, with the driver's disk cache off for this process. The benchmark's result holds the
     // times (benchmark.h cold_compile)
     kRtDiagnoseColdPipelines = 1u << 9u,
+    // rt-from-zero (a test's capture; not a setting): with ray tracing on, the tracer starts at the test's frame 0, not
+    // while the harness brings the stage in (extensions::holds_menus): no picture is taken of those frames
+    kRtDiagnoseFromZero = 1u << 10u,
+    // rt-paths-held (with rt-paths): a frame in which the world moved traces one path a pixel, and the means start at the
+    // first frame it is held, at rt-paths' own count. The held means are rt-paths' own (the same seeds, the same paths)
+    kRtDiagnosePathsHeld = 1u << 11u,
 };
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
@@ -204,6 +210,8 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-items", kRtDiagnoseItems},
     {"rt-pass-times", kRtDiagnosePassTimes},
     {"rt-cold-pipelines", kRtDiagnoseColdPipelines},
+    {"rt-from-zero", kRtDiagnoseFromZero},
+    {"rt-paths-held", kRtDiagnosePathsHeld},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},

@@ -1719,6 +1719,44 @@ bool the_paths_trace_once_a_frame() {
     const RtFrameReport again = walk.frame(in);
     ok &= expect(again.recorded == 6u + cache_ran(again) && again.factor && walk.image(RtRes::PathV) != first && walk.image(RtRes::PathVBefore) == first,
                  "the next frame's paths go into the pair's other image, over the first's means");
+    // The means start again where the world moved, though the view held; rt-paths-held traces the least until it holds.
+    const auto pass_of = [&](bool held_only, float seconds) {
+        ++world.frame_index;
+        RtFrameInput at = world.input();
+        at.paths = true;
+        at.paths_held = held_only;
+        at.stage_seconds = seconds;
+        at.ray[0] = 0.001f;  // a pixel's angle, without which no view is held
+        std::vector<const void*> uploads;
+        const RtAllocate inner = at.allocate;
+        at.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+            const RtUpload given = inner(bytes, alignment);
+            if (given.cpu != nullptr && bytes >= sizeof(RtPassConstants) && bytes <= 256u) {
+                uploads.push_back(given.cpu);
+            }
+            return given;
+        };
+        (void)walk.frame(at);
+        // The path tracer's own pass names the most its means keep and asks for the dome's counts (g_pass.z bit 2).
+        RtPassConstants found{};
+        for (const void* const upload : uploads) {
+            RtPassConstants pc{};
+            std::memcpy(&pc, upload, sizeof(pc));
+            if (pc.value[0][1] == static_cast<float>(kRtPathsMost) && (pc.pass[2] & 4u) != 0u) {
+                found = pc;
+            }
+        }
+        return found;
+    };
+    ok &= expect((pass_of(false, 5.0f).pass[2] & 1u) != 0u, "a world that moved: the means start again");
+    ok &= expect((pass_of(false, 5.0f).pass[2] & 1u) == 0u, "the world held: they go on");
+    const RtPassConstants moving = pass_of(true, 6.0f);
+    ok &= expect((moving.pass[2] & 1u) != 0u && moving.value[0][0] == static_cast<float>(kRtPathsMoving), "held only: a moving world's least paths");
+    const RtPassConstants first_held = pass_of(true, 6.0f);
+    ok &= expect((first_held.pass[2] & 1u) != 0u && first_held.value[0][0] == static_cast<float>(kRtPathsEach),
+                 "held only: the first held frame starts the means, none of the moving world's in them");
+    const RtPassConstants next_held = pass_of(true, 6.0f);
+    ok &= expect((next_held.pass[2] & 1u) == 0u && next_held.value[0][0] == static_cast<float>(kRtPathsEach), "held only: then they go on");
     ++world.frame_index;
     const RtFrameReport back = walk.frame(world.input());
     ok &= expect(back.factor && walk.image(RtRes::PathV) == rt::kNoImage, "back to real time, its means go");

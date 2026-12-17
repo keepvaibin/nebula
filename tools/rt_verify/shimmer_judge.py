@@ -49,6 +49,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -227,7 +228,7 @@ def capture(out: pathlib.Path, bins: pathlib.Path, pak: pathlib.Path, renderer: 
         shutil.rmtree(target, ignore_errors=True)
         if pictures.is_dir():
             shutil.copytree(pictures, target)
-            for kept in ("run.log", "facts.jsonl"):
+            for kept in ("run.log", "facts.jsonl", "result.json"):
                 if (played / kept).is_file():
                     shutil.copy2(played / kept, target / kept)
         count = len(list(target.glob("*.png"))) if target.is_dir() else 0
@@ -578,6 +579,32 @@ def read_run(folder: pathlib.Path, names) -> list:
     return out
 
 
+def run_faults(folder: pathlib.Path) -> list:
+    """Why the run a folder's pictures come from is no passed run, from what was kept beside them."""
+    faults = []
+    log, result = folder / "run.log", folder / "result.json"
+    if log.is_file() and re.search(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|device was removed", log.read_text(encoding="utf-8", errors="replace"), re.I):
+        faults.append("its run lost the graphics device")
+    if result.is_file():
+        try:
+            said = json.loads(result.read_text(encoding="utf-8"))
+        except ValueError:
+            said = {}
+        if said.get("verdict") != "pass" or said.get("kind", "pass") != "pass":
+            faults.append(f"its run ended {said.get('verdict')} ({said.get('kind')})")
+    return faults
+
+
+def drawn_once_each(frames: list, reference: np.ndarray, target: str) -> None:
+    """A traced frame has noise of its own, so two alike are one picture kept twice; a band the window cut off is no picture."""
+    for a, b in zip(frames, frames[1:]):
+        if np.array_equal(a, b):
+            raise CannotJudge(f"{target}: two frames in a row are the same picture to the last bit")
+    cut = (frames[0].max(1) <= 0.5) & (reference.max(1) > 0.5) if frames[0].shape == reference.shape else np.zeros(1, bool)
+    if cut.any():
+        raise CannotJudge(f"{target}: {int(cut.sum())} rows of the traced picture are black and the reference's are not")
+
+
 def save_map(path: pathlib.Path, jitter: np.ndarray, scale: float = 4.0) -> None:
     from PIL import Image
     value = np.clip(jitter / scale, 0.0, 1.0)
@@ -593,6 +620,9 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
         try:
             still = read_run(traced_dir, [f"s{i}" for i in range(FRAMES)])
             held = read_run(reference_dir, [f"h{i}" for i in range(FRAMES)])
+            if faults := run_faults(traced_dir) + [f"the reference: {f}" for f in run_faults(reference_dir)]:
+                raise CannotJudge("; ".join(faults))
+            drawn_once_each(still, held[0], f"{target.key} still")
             mask = mask_of(still[0].shape, target.mask, target.hud)
             # The black bands of a clipped window are no part of the target.
             mask &= held[0] > 0.5
@@ -600,6 +630,7 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
             results.append(v)
             save_map(out / f"jitter-{renderer}-{target.key}-still.png", v.map)
             moving = read_run(traced_dir, [f"m{i}" for i in range(FRAMES)])
+            drawn_once_each(moving, held[0], f"{target.key} moving")
             places = {k: read_run(reference_dir, [f"r{k}"])[0] for k in reference_places()}
             v = judge_moving(moving, places, moving_places(), mask, target.key,
                              game_frames=picture_frames(traced_dir / "facts.jsonl", [f"m{i}" for i in range(FRAMES)]))
@@ -624,7 +655,7 @@ def judge(out: pathlib.Path, renderer: str, targets) -> int:
         print(r.line())
     for c in cannot:
         print(f"NOT JUDGED {c}")
-    if cannot:
+    if cannot or not results:
         return 2
     return 0 if all(r.passed for r in results) else 1
 
@@ -812,7 +843,10 @@ def main(argv=None) -> int:
     if args.what == "self-test":
         return self_test()
     out = pathlib.Path(args.out).resolve()
-    targets = [BY_KEY[k] for k in args.targets.split(",") if k]
+    keys = [k for k in args.targets.split(",") if k]
+    if not keys or any(k not in BY_KEY for k in keys):
+        parser.error(f"--targets {args.targets!r}: names of {', '.join(BY_KEY)} are needed")
+    targets = [BY_KEY[k] for k in keys]
     if args.what == "plan":
         for folder in plan(out, targets):
             print(folder)

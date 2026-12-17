@@ -13,6 +13,7 @@ core/rt_walk.h). The pictures go where rt_verify.py reads them:
     DIR/rt/<stop>/cut/NN.png       20 frames from 2 before a camera cut, and cut.txt (`cut`)
     DIR/rt/<stop>/fresh.png        the new shot's first frame with no history (`cut`)
     DIR/ref/<stop>.png             the same frame, the reference
+    DIR/rt|ref/<stop>/run*/        the result.json and run.log of the run each was taken from, which rt_verify.py reads
 
 A `cut` stop's camera cut is made in play by a third run: at the picture's frame it calls MR::resetCameraMan (the game
 camera set again behind Mario, without blending: one cut, a frame or two later) and takes a picture every frame. (A
@@ -22,7 +23,8 @@ frame is the first the run's log names from then on ("[rt] camera cut at game fr
 frame the test's frame 0 is: "harness: frame 0 is game frame N"); the frames from 2 before it are kept. A run that names
 none has no cut frames, and rt_verify.py says so. Pictures the same as the one before from that frame on are the old shot
 held, and the new shot starts after them. A fourth run, the third again under --diagnostics rt-no-history (no history at
-any frame), gives DIR/rt/<stop>/fresh.png: the new shot's first frame as it must be. A stop with no route is listed and
+any frame), gives DIR/rt/<stop>/fresh.png: the new shot's first frame as it must be. Its frames before the cut must not
+be the third run's: where they are, the switch did nothing and the run proves nothing. A stop with no route is listed and
 left out. Then rt_verify.py judges the stops captured (its exit is this tool's: 0 every stop passes, 1 one fails, 2 it
 could not judge).
 """
@@ -124,6 +126,14 @@ def picture(run_folder, name):
     return path if path.is_file() else None
 
 
+def keep_run(run, folder):
+    """What the run says of itself, beside the pictures taken from it."""
+    for name in ("result.json", "run.log"):
+        if run is not None and (run / name).is_file():
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(run / name, folder / name)
+
+
 def logged_cut(run):
     """The test frame of the first camera cut a run's log names from the call on (FRAME to FRAME + CUT_SLACK), or None."""
     text = (run / "run.log").read_text(encoding="utf-8", errors="replace") if run is not None else ""
@@ -182,6 +192,8 @@ def main():
 
     for stop in routed:
         run = live_runs.get(stop)
+        keep_run(run, rt_dir / stop / "run")
+        keep_run(ref_runs.get(stop), ref_dir / stop / "run")
         if run is not None:
             first = picture(run, "still00")
             if first is not None:
@@ -207,6 +219,8 @@ def main():
         fresh_runs = run_suite(args, scratch / "suite-cut", scratch / "fresh", "rt-no-history")
         for stop in cut_stops:
             run = cut_runs.get(stop)
+            keep_run(run, rt_dir / stop / "run-cut")
+            keep_run(fresh_runs.get(stop), rt_dir / stop / "run-fresh")
             logged = logged_cut(run)
             if logged is None:
                 print("capture: %s: its cut run names no camera cut after the call" % stop)
@@ -218,7 +232,10 @@ def main():
                 at += 1
             # The history-free run is the same play: its cut at the same frame, its picture of the new shot's first frame.
             fresh = fresh_runs.get(stop)
-            if fresh is not None and logged_cut(fresh) == logged and picture(fresh, "f%04d" % at) is not None:
+            early = "f%04d" % (FRAME - CUT_BEFORE)
+            if fresh is not None and same_picture(picture(run, early), picture(fresh, early)):
+                print("capture: %s: the history-free run draws the same picture before the cut: its switch did nothing" % stop)
+            elif fresh is not None and logged_cut(fresh) == logged and picture(fresh, "f%04d" % at) is not None:
                 (rt_dir / stop).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(picture(fresh, "f%04d" % at), rt_dir / stop / "fresh.png")
             else:
@@ -234,7 +251,7 @@ def main():
                                             encoding="utf-8")
 
     command = [sys.executable, "-X", "utf8", "-I", str(HERE / "rt_verify.py"), "--rt-dir", str(rt_dir), "--ref-dir",
-               str(ref_dir), "--report", str(out / "report.json"), "--only", ",".join(routed)]
+               str(ref_dir), "--report", str(out / "report.json"), "--need-runs", "--only", ",".join(routed)]
     print("capture: %s" % " ".join(command), flush=True)
     return subprocess.run(command, check=False).returncode
 

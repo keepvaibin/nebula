@@ -1130,6 +1130,8 @@ bool RendererD3D11::debug_copy_selected_display_to_readback(const DisplayTexture
     end_scene_pass();
     const D3D11_BOX box{0u, 0u, 0u, source.width, source.height, 1u};
     context()->CopySubresourceRegion(staging.Get(), 0u, 0u, 0u, 0u, texture.texture.Get(), 0u, &box);
+    say_capture_sizes(frame_map().width, frame_map().height, source.width, source.height, host_window::backbuffer_width,
+                      host_window::backbuffer_height);
     captures_.recorded({std::move(staging), 0u, backbuffer_capture_path_ + ".display.ppm", source.width, source.height, 0u,
                         texture.format == DXGI_FORMAT_R10G10B10A2_UNORM ? Captures::Form::TenBit : Captures::Form::Rgba8});
     return true;

@@ -31,6 +31,7 @@ import json
 import os
 import tempfile
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -193,8 +194,25 @@ GATE_OF_SCENE = {"shore": "3", "under-water": "3", "wooden-rim": "6", "pipe": "5
                  "observatory": "—", "lava": "—"}
 
 
+def run_faults(folder: pathlib.Path) -> list:
+    """Why the run a folder's pictures come from is no passed run (its result.json and run.log, kept by capture)."""
+    try:
+        said = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ["no result.json of its run"]
+    faults = [] if said.get("verdict") == "pass" and said.get("kind", "pass") == "pass" else [f"its run ended {said.get('verdict')} ({said.get('kind')})"]
+    log = folder / "run.log"
+    if log.is_file() and re.search(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|device was removed", log.read_text(encoding="utf-8", errors="replace"), re.I):
+        faults.append("its run lost the graphics device")
+    return faults
+
+
 def judge(out: pathlib.Path) -> int:
     rows = []
+    shot = [f for f in sorted((out / "shots").glob("*")) if f.is_dir()] if (out / "shots").is_dir() else []
+    for folder in shot:
+        for fault in run_faults(folder):
+            rows.append({"gate": "-", "run": folder.name, "check": "the run itself", "value": None, "limit": None, "unit": "", "verdict": "NOT JUDGED", "detail": fault})
     shots = out / "shots"
     for scene in scenes.SCENES:
         name = f"scene-{scene.number:02}-{scene.key}"
@@ -227,7 +245,7 @@ def judge(out: pathlib.Path) -> int:
     (out / "audit.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     counts = {v: sum(r["verdict"] == v for r in rows) for v in ("PASS", "FAIL", "NOT JUDGED")}
     print(f"w7_visual_audit: {counts}; {out / 'audit.md'}")
-    return 0 if counts["FAIL"] == 0 and counts["NOT JUDGED"] == 0 else 1
+    return 0 if counts["PASS"] and counts["FAIL"] == 0 and counts["NOT JUDGED"] == 0 else 1
 
 
 def twinkle_speed(name: str, frames: list) -> dict:
@@ -310,6 +328,8 @@ def main(argv=None) -> int:
         return self_test()
     out = pathlib.Path(args.out).resolve()
     only = {x for x in args.only.split(",") if x}
+    if unknown := only - {name for name, _ in runs()}:
+        parser.error(f"--only: no run is called {', '.join(sorted(unknown))}")
     if args.what == "plan":
         for folder in plan(out, only):
             print(folder)

@@ -825,6 +825,14 @@ static void apply_mouse_look(HWND hwnd, bool front_lost = false) noexcept {
 }
 
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_GETMINMAXINFO && hidden_window_mode_enabled()) {
+        // A window nobody sees is as large as its test asks: Windows holds a framed one to about the desktop's size, so a
+        // 3840x2160 picture on a 3840x2160 desktop lost its frame's 41 rows.
+        const LRESULT held = DefWindowProcW(hwnd, msg, wp, lp);
+        auto* const sizes = reinterpret_cast<MINMAXINFO*>(lp);
+        sizes->ptMaxTrackSize = {std::numeric_limits<SHORT>::max(), std::numeric_limits<SHORT>::max()};
+        return held;
+    }
     if (msg == WM_NCDESTROY) {
         (void)RemovePropW(hwnd, kInstanceProperty);
     }
