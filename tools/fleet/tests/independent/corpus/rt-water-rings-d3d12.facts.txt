@@ -1,0 +1,11 @@
+{"frame":-1,"key":"mod.luma-test.loaded","value":true}
+{"frame":-1,"key":"setup.file","value":"created"}
+{"frame":-1,"key":"setup.save.spin","value":true}
+{"frame":-1,"key":"setup.seed","value":0}
+{"frame":-1,"key":"setup.stage","value":{"name":"HeavenlyBeachGalaxy","scenario":1,"frame":-1}}
+{"frame":-1,"key":"stage.ready","value":{"name":"HeavenlyBeachGalaxy","scenario":1,"frame":-1}}
+{"frame":0,"key":"setup.done","value":true}
+{"frame":0,"key":"harness.clock","value":{"game_frame":962}}
+{"frame":301,"key":"camera.pos","value":[2600.000,700.000,-1200.000]}
+{"frame":423,"key":"picture.water","value":{"game_frame":1382,"asked_at":420}}
+{"frame":600,"key":"harness.end","value":{"frame":600}}

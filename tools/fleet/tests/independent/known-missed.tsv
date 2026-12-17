@@ -72,3 +72,13 @@ visual.audit.lost-card	agent-3	defect	judge reads the run.log for the scene's ow
 visual.audit.no-result	agent-3	gap	pictures of no known run are judged as if they were this one's
 visual.audit.no-scene	agent-3	gap	nothing judged gives exit 0
 visual.audit.only-misspelt	agent-3	defect	capture --only with a name no run has captures nothing and ends with 0
+harness.picture-cut	agent-1	defect	settle_outputs finds the picture incomplete, finish_pictures still makes a PNG of it and evaluate asks only that the file exists; missing_outputs is read only when another check failed
+harness.tracer-refused	agent-1	defect	both tracer tests (tests/engine/rt-arrival, rt-water-rings) take "not started (" as their proof, so a build without the tracer's shaders passes them on a card that can trace
+harness.card-lost-unsaid	agent-1	gap	only the recovery line is looked for, not DEVICE REMOVED itself
+harness.tracer-other-preset	agent-1	gap	the log's preset word is compared with nothing
+harness.software-adapter	agent-1	gap	software=1 in the log is not judged
+harness.other-renderer	agent-1	gap	the renderer the log names is never compared with the one asked for
+harness.picture-size	agent-1	gap	a picture's size is never compared with the test's window
+harness.picture-black	agent-1	gap	left to the approved pictures, which a new test or machine does not have
+harness.picture-late	agent-1	gap	the frame a picture was taken at is never compared with the frame it was asked at
+harness.few-pictures-shown	agent-1	gap	the count of pictures shown is never compared with the frames played

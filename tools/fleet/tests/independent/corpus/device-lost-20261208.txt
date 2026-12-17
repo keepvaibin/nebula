@@ -1,0 +1,35 @@
+[   13.702] host: frame 789, file reads 71, save ops 5, sound blocks 5260, sound subframes 5260, renderer frames 1579
+[   14.646] host: frame 796, file reads 71, save ops 5, sound blocks 5300, sound subframes 5300, renderer frames 1592
+[Renderer] DEVICE REMOVED reason=0x887a0006
+[   19.957] exception: thrown: C++ exception .?AVruntime_error@std@@: device removed while polling a GPU fence (thread 46684)
+[   19.957] thrown from: Nebula.exe+0x7f1916df6
+[   19.957] thrown from: Nebula.exe+0x7f1916595
+[   19.957] thrown from: Nebula.exe+0x7f1869f3d
+[   19.957] thrown from: Nebula.exe+0x7eec5569a
+[   19.957] thrown from: Nebula.exe+0x7cf0455a9
+[   19.957] thrown from: Nebula.exe+0x2fb578
+[   19.957] thrown from: Nebula.exe+0x2f5bd9
+[   19.957] thrown from: Nebula.exe+0x1f85e7
+[   19.957] thrown from: Nebula.exe+0x1fb8f2
+[   19.957] thrown from: Nebula.exe+0x1f3c7e
+[   19.957] thrown from: Nebula.exe+0x1f11d3
+[   19.957] thrown from: Nebula.exe+0x1ff932
+[   19.957] thrown from: Nebula.exe+0x7eefccd30
+[   19.957] thrown from: Nebula.exe+0x7f0b1dda7
+[   19.957] thrown from: Nebula.exe+0x7f1919c5c
+[   19.957] exception: thrown: C++ exception .?AVruntime_error@std@@: device removed while polling a GPU fence (thread 46684)
+[   19.957] thrown from: Nebula.exe+0x7f1916df6
+[   19.957] thrown from: Nebula.exe+0x7f1916595
+[   19.957] thrown from: Nebula.exe+0x7f1869f3d
+[   19.957] thrown from: Nebula.exe+0x7eec5569a
+[   19.957] thrown from: Nebula.exe+0x7cefa3cc1
+[   19.957] thrown from: Nebula.exe+0xf1b2f
+[   19.957] thrown from: Nebula.exe+0x1f1256
+[   19.957] thrown from: Nebula.exe+0x1f447f
+[   19.957] thrown from: Nebula.exe+0x8dc584
+[   19.957] thrown from: Nebula.exe+0x7d2e14560
+[   19.957] thrown from: Nebula.exe+0x7d2e12552
+[   19.957] thrown from: Nebula.exe+0x7f19771e6
+[   19.957] thrown from: Nebula.exe+0x1f3c7e
+[   19.957] thrown from: Nebula.exe+0x1f11d3
+[render] the graphics card was reset: device removed while polling a GPU fence
