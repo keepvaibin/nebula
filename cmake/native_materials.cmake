@@ -17,12 +17,15 @@ function(galaxy_program_blob out_var backend)
     # The program set may change only with the store version (compile_programs.py check_store_programs).
     list(APPEND sources "${galaxy_programs_root}/runtime/src/render/programs/table.tsv"
         "${galaxy_programs_root}/runtime/include/galaxy/store_version.inc"
-        "${galaxy_programs_root}/runtime/include/galaxy/store_programs.txt")
+        "${galaxy_programs_root}/runtime/include/galaxy/store_programs.txt"
+        "${galaxy_programs_root}/tools/dev/shader_cache.py")
+    # DEPFILE: what the sources include from other folders (fur.hlsl reads runtime/shaders/rt/rt_fur.hlsli).
     if(backend STREQUAL "dxil")
         add_custom_command(OUTPUT "${blob}"
             COMMAND ${CMAKE_COMMAND} -E env "GALAXY_DXC=${GALAXY_DXC}"
                 "${Python3_EXECUTABLE}" "${galaxy_programs_root}/tools/dev/compile_programs.py" dxil "${blob}"
             DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py"
+            DEPFILE "${blob}.d"
             VERBATIM)
     elseif(backend STREQUAL "dxbc")
         # Direct3D 11: shader model 5.0 by fxc (the Windows SDK's, GALAXY_FXC).
@@ -30,6 +33,7 @@ function(galaxy_program_blob out_var backend)
             COMMAND ${CMAKE_COMMAND} -E env "GALAXY_FXC=${GALAXY_FXC}"
                 "${Python3_EXECUTABLE}" "${galaxy_programs_root}/tools/dev/compile_programs.py" dxbc "${blob}"
             DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py"
+            DEPFILE "${blob}.d"
             VERBATIM)
     else()
         # On Apple systems the SPIR-V is the Metal renderer's source (programs_msl): its bound-table form carries the maps'
@@ -43,12 +47,14 @@ function(galaxy_program_blob out_var backend)
                 "${Python3_EXECUTABLE}" "${galaxy_programs_root}/tools/dev/compile_programs.py" spirv "${blob}"
                 "$<TARGET_FILE:galaxy_native_spirv>"
             DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py" galaxy_native_spirv
+            DEPFILE "${blob}.d"
             VERBATIM)
     endif()
     if(WIN32)
         set(holder "${dir}/programs_${backend}.rc")
         file(TO_CMAKE_PATH "${blob}" blob_path)
-        file(WRITE "${holder}" "101 RCDATA \"${blob_path}\"\n")
+        # Written only when it changes: a new time here links every program again after each configure.
+        file(CONFIGURE OUTPUT "${holder}" CONTENT "101 RCDATA \"${blob_path}\"\n" @ONLY)
         set_source_files_properties("${holder}" PROPERTIES OBJECT_DEPENDS "${blob}")
     else()
         set(holder "")
