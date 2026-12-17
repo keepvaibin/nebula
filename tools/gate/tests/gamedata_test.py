@@ -6,15 +6,15 @@ Everything is temporary: a git repository as the tree (crates/nebula-import and 
 folder as game-data, a stand-in importer that writes a tiny game.pak with the real header (the 64-byte header of cook/store.rs).
 
   key_found_then_made       a key not in the folder is made by the importer from the disc's image into <disc>-<store>-<12
-                            characters of the importer's tree hash>/game.pak and registered; asked again it is found and the
+                            characters of the importer's hash>/game.pak and registered; asked again it is found and the
                             importer does not run
   key_follows_the_importer  a changed crates/nebula-import or store version is another key: made again
   made_data_is_checked      the data's header must say the key's store version and disc; a stand-in that writes another
                             is a fail and leaves no folder
   kinds_of_not_had          no disc image is env, no importer tool, an importer that exits 3 fail (and leaves no part folder)
-  adopted_by_reading        older folders are registered under the importer tree hash of the newest commit whose store
-                            version they have (main, then the two branches); none is moved, changed or deleted; one that
-                            matches none is left where it is and reported; again changes nothing
+  adopted_by_its_key        a folder is registered under the key its key.txt says when its game.pak is that disc's and store's; one that says
+                            none is left where it is and reported; none is moved, changed or deleted; again changes nothing
+  every_input               a change of any file the data is made by gives another key, and the crates' sources build in no other file
   removed_when_old          below the free-space floor, a folder made here that no run used for 14 days is removed; an adopted
                             folder is only unregistered; above the floor nothing is touched
   header_read               the store version and the disc from the header; a file that is no store is refused
@@ -23,6 +23,7 @@ Exit 0 when every case holds.
 import datetime
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -84,7 +85,7 @@ class World:
         assert r.returncode == 0, "git %s: %s" % (" ".join(a), r.stderr)
         return r.stdout.strip()
 
-    def commit(self, message, store=None, importer=None):
+    def commit(self, message, store=None, importer=None, cooked="1_000"):
         if store is not None:
             p = self.tree / "runtime" / "include" / "galaxy" / "store_version.inc"
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +93,7 @@ class World:
         if importer is not None:
             p = self.tree / "crates" / "nebula-import" / "src" / "lib.rs"
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("// importer %s\n" % importer, encoding="utf-8")
+            p.write_text("// importer %s\npub const COOKED_GAME: u64 = %s;\n" % (importer, cooked), encoding="utf-8")
         (self.tree / "notes.txt").write_text(message + "\n", encoding="utf-8")
         self.sh("add", "-A")
         self.sh("commit", "-q", "-m", message)
@@ -110,7 +111,11 @@ class World:
         return data.ensure(disc, self.tree, importer or self.script, self.t / "make.log", now)
 
     def tree_hash(self):
-        return self.sh("rev-parse", "HEAD:crates/nebula-import")
+        return gamedata.importer_tree_hash(GIT, self.tree)
+
+
+# The files of other folders that no data is made by: the crates' tests read them, and the rule check of the surfaces' code (census_invariants.rs).
+TESTS_OWN = r"native/tests/.*|tests/mods/.*|runtime/src/render/pbr/.*|runtime/include/galaxy/render/pbr/.*|runtime/shaders/pbr/.*"
 
 
 class Cases(unittest.TestCase):
@@ -170,6 +175,16 @@ class Cases(unittest.TestCase):
         self.assertEqual([p.name for p in w.root.iterdir() if p.name != "registry.tsv" and not p.name.endswith(".lock")], [],
                          "no folder is left for data that is not the key's")
 
+    def test_data_larger_than_the_room_asked_for(self):
+        w = self.w
+        w.commit("c2", importer="B", cooked="67")
+        with self.assertRaises(gamedata.DataError) as caught:
+            w.ensure(w.data())
+        self.assertEqual(caught.exception.kind, "fail", "68 bytes made, 67 stated")
+        self.assertIn("COOKED_GAME", str(caught.exception))
+        w.commit("c3", importer="C", cooked="68")
+        self.assertEqual(w.ensure(w.data())[1], "made")
+
     def test_kinds_of_not_had(self):
         w = self.w
         with self.assertRaises(gamedata.DataError) as caught:
@@ -185,91 +200,86 @@ class Cases(unittest.TestCase):
         self.assertIn("exited 3", str(caught.exception))
         self.assertEqual([p.name for p in w.root.iterdir() if p.suffix == ".part"], [])
 
-    # --- the older folders -----------------------------------------------------------------------------------------------
-
-    def old_world(self):
-        """main: c1 (store 37, importer A), c2 (importer B); b39 = main + c3 (39, C); b40 = b39 + c4 (40, D)."""
+    def test_key_follows_every_input_of_the_importer(self):
         w = self.w
-        w.commit("c2", importer="B")
-        self.hash37 = w.tree_hash()
-        w.sh("checkout", "-q", "-b", "b39")
-        w.commit("c3", store="39", importer="C")
-        self.hash39 = w.tree_hash()
-        w.sh("checkout", "-q", "-b", "b40")
-        w.commit("c4", store="40", importer="D")
-        self.hash40 = w.tree_hash()
-        w.sh("checkout", "-q", "main")
-        build = w.t / "build"
-        folders = {}
-        for name, store, disc in (("us-pak-37", 37, "RMGE01"), ("us-pak-39", 39, "RMGE01"), ("us-pak-40", 40, "RMGE01"),
-                                  ("a1-pak-pal-37", 37, "RMGP01"), ("a1-pak-jp-40", 40, "RMGJ01"), ("us-pak-36", 36, "RMGE01")):
-            (build / name).mkdir(parents=True)
-            (build / name / "game.pak").write_bytes(header(store, disc) + name.encode())
-            folders[name] = build / name
-        (build / "us-pak-notstore").mkdir()
-        (build / "a1-pak-pal-37-other").mkdir()
-        (build / "us-pak-41").mkdir()
-        (build / "us-pak-41" / "game.pak").write_bytes(b"not a store")
-        return build, folders
+        keys = {w.tree_hash()}
+        for path in gamedata.IMPORTER_INPUTS:
+            p = w.tree / path
+            if path in ("crates/luma-validate", "crates/nebula-import", "data/placeholder"):
+                p = p / "src" / "more.txt"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("one\n", encoding="utf-8")
+            w.commit("%s changes" % path)
+            keys.add(w.tree_hash())
+        self.assertEqual(len(keys), len(gamedata.IMPORTER_INPUTS) + 1, "a change of any input gives another key")
+        (w.tree / "runtime" / "src" / "other.cpp").write_text("x\n", encoding="utf-8")
+        w.commit("another file")
+        self.assertIn(w.tree_hash(), keys)
 
-    def test_adopted_by_reading(self):
+    def test_every_file_the_crates_build_in_is_an_input(self):
+        """The sources of this repository: a file outside the crate that one builds in is in IMPORTER_INPUTS, or a test's own (TESTS_OWN)."""
+        root = HERE.parent.parent.parent
+        inputs = [root / p for p in gamedata.IMPORTER_INPUTS] + [root / gamedata.STORE_FILE]
+        found, missing = 0, []
+        for crate in ("nebula-import", "luma-validate"):
+            for source in sorted((root / "crates" / crate).rglob("*.rs")):
+                if source.name.endswith("_tests.rs") or "tests" in source.relative_to(root / "crates" / crate).parts:
+                    continue
+                text = source.read_text(encoding="utf-8")
+                for m in re.finditer(r'(?:include(?:_str|_bytes)?!\(\s*|#\[path\s*=\s*)"([^"]+)"', text):
+                    path = (source.parent / m.group(1)).resolve()
+                    name = path.relative_to(root.resolve()).as_posix()
+                    if any(path == i.resolve() or i.resolve() in path.parents for i in inputs):
+                        found += 1
+                    elif not re.fullmatch(TESTS_OWN, name):
+                        missing.append("%s: %s" % (source.relative_to(root).as_posix(), name))
+        self.assertEqual(missing, [])
+        self.assertGreater(found, 40, "the search finds the files that are built in")
+
+    # --- folders made elsewhere ------------------------------------------------------------------------------------------
+
+    def folder_of(self, disc):
+        folder = self.w.t / ("made-%s" % disc)
+        folder.mkdir()
+        (folder / "game.pak").write_bytes(header(37, disc))
+        (folder / "key.txt").write_text("%s-37-%s\n" % (disc, self.w.tree_hash()[:12]), encoding="utf-8")
+        return folder
+
+    def test_adopted_by_the_key_the_folder_says(self):
         w = self.w
-        build, folders = self.old_world()
-        before = {n: (f / "game.pak").read_bytes() for n, f in folders.items()}
-        stamps = {n: (f / "game.pak").stat().st_mtime_ns for n, f in folders.items()}
         data = w.data()
-        report = data.adopt(w.tree, data.legacy_folders(build), refs=("main", "b39", "b40"))
-        by = {pathlib.Path(f).name: (key, text) for f, key, text in report}
-        self.assertEqual(sorted(by), ["a1-pak-jp-40", "a1-pak-pal-37", "us-pak-36", "us-pak-37", "us-pak-39", "us-pak-40", "us-pak-41"],
-                         "the folders named like data folders (the ones with another name or no digits are not touched)")
-        self.assertEqual(by["us-pak-37"][0], "RMGE01-37-" + self.hash37[:12], "the newest commit of main with store 37")
-        self.assertEqual(by["a1-pak-pal-37"][0], "RMGP01-37-" + self.hash37[:12])
-        self.assertEqual(by["us-pak-39"][0], "RMGE01-39-" + self.hash39[:12], "found on the branch")
-        self.assertEqual(by["us-pak-40"][0], "RMGE01-40-" + self.hash40[:12])
-        self.assertEqual(by["a1-pak-jp-40"][0], "RMGJ01-40-" + self.hash40[:12])
-        self.assertIsNone(by["us-pak-36"][0])
-        self.assertIn("left where it is", by["us-pak-36"][1])
-        self.assertIn("no commit", by["us-pak-36"][1])
-        self.assertIsNone(by["us-pak-41"][0])
-        self.assertIn("not a game store", by["us-pak-41"][1])
-        for n, f in folders.items():
-            self.assertEqual((f / "game.pak").read_bytes(), before[n], n)
-            self.assertEqual((f / "game.pak").stat().st_mtime_ns, stamps[n], "%s is only read" % n)
-        rows = {r["key"]: r for r in data.registry.read()}
-        self.assertEqual(len(rows), 5)
-        self.assertEqual(pathlib.Path(rows[by["us-pak-37"][0]]["path"]), folders["us-pak-37"] / "game.pak")
-        self.assertEqual({r["how"] for r in rows.values()}, {"adopted"})
-        # the importer of main at that tree finds its data: no cook
-        pak, how, key = w.ensure(data)
-        self.assertEqual((how, key), ("found", "RMGE01-37-" + self.hash37[:12]))
-        self.assertEqual(pak, folders["us-pak-37"] / "game.pak")
-        self.assertEqual(w.runs, [])
-        again = data.adopt(w.tree, data.legacy_folders(build), refs=("main", "b39", "b40"))
-        self.assertTrue(all("already registered" in t for _, k, t in again if k), "adopting again changes nothing")
-        self.assertEqual(len(data.registry.read()), 5)
-
-    def test_a_store_version_that_is_not_the_newest_run_of_its_branch(self):
-        w = self.w
-        build, folders = self.old_world()
-        data = w.data()
-        report = data.adopt(w.tree, [folders["us-pak-37"]], refs=("b39",))
-        # on b39 the store 37 run ends before c3's bump: its last commit is main's c2
-        self.assertEqual(report[0][1], "RMGE01-37-" + self.hash37[:12])
-
-    def test_the_default_folders_are_the_builds_with_a_store_version_in_the_name(self):
-        w = self.w
-        build, folders = self.old_world()
-        names = [f.name for f in w.data().legacy_folders(build)]
-        self.assertEqual(names, ["a1-pak-jp-40", "a1-pak-pal-37", "us-pak-36", "us-pak-37", "us-pak-39", "us-pak-40", "us-pak-41"])
+        pak, _, key = w.ensure(data)
+        self.assertEqual((pak.parent / "key.txt").read_text(encoding="utf-8"), key + "\n")
+        other = gamedata.GameData(w.t / "other", images={}, git=GIT)
+        silent = w.t / "us-pak-37"
+        silent.mkdir()
+        (silent / "game.pak").write_bytes(header(37, "RMGE01"))
+        wrong = w.t / "wrong"
+        wrong.mkdir()
+        (wrong / "game.pak").write_bytes(header(37, "RMGP01"))
+        (wrong / "key.txt").write_text(key + "\n", encoding="utf-8")
+        broken = w.t / "us-pak-41"
+        broken.mkdir()
+        (broken / "game.pak").write_bytes(b"not a store")
+        report = {pathlib.Path(f).name: (k, t) for f, k, t in other.adopt([pak.parent, silent, wrong, broken])}
+        self.assertEqual(report[key][0], key)
+        self.assertEqual([report[n][0] for n in ("us-pak-37", "wrong", "us-pak-41")], [None] * 3)
+        self.assertIn("which importer made it", report["us-pak-37"][1])
+        self.assertIn("RMGP01", report["wrong"][1])
+        self.assertIn("not a game store", report["us-pak-41"][1])
+        rows = other.registry.read()
+        self.assertEqual([(r["key"], r["how"]) for r in rows], [(key, "adopted")])
+        self.assertEqual(other.ensure("RMGE01", w.tree, w.script, w.t / "log.txt")[1:], ("found", key), "no cook")
+        self.assertIn("already registered", other.adopt([pak.parent])[0][2])
 
     # --- removal ---------------------------------------------------------------------------------------------------------------
 
     def test_removed_when_old(self):
         w = self.w
-        build, folders = self.old_world()
         data = w.data()
         _, _, made_key = w.ensure(data)
-        data.adopt(w.tree, [folders["us-pak-39"]], refs=("main", "b39", "b40"))
+        folder = self.folder_of("RMGP01")
+        data.adopt([folder])
         old = datetime.datetime.now() - datetime.timedelta(days=20)
         data.registry.change(lambda rows: [dict(r, **{"last used": gamedata.stamp(old)}) for r in rows])
         enough = 400 * 10 ** 9
@@ -280,7 +290,7 @@ class Cases(unittest.TestCase):
         self.assertFalse((w.root / made_key).exists(), "the folder the gate made is removed")
         adopted_key = [k for k in done if k != made_key][0]
         self.assertIn("unregistered", done[adopted_key])
-        self.assertTrue((folders["us-pak-39"] / "game.pak").is_file(), "an adopted folder is never deleted")
+        self.assertTrue((folder / "game.pak").is_file(), "an adopted folder is never deleted")
         self.assertEqual(data.registry.read(), [])
 
     def test_a_folder_used_lately_stays(self):
@@ -306,14 +316,12 @@ class Cases(unittest.TestCase):
 
     def test_the_command_lists_and_adopts(self):
         w = self.w
-        build, folders = self.old_world()
         import contextlib
         import io
+        folder = self.folder_of("RMGE01")
         out = io.StringIO()
-        data = w.data()
-        for f, k, t in data.adopt(w.tree, [folders["us-pak-37"]], refs=("main",)):
-            pass
         with contextlib.redirect_stdout(out):
+            self.assertEqual(gamedata.main(["adopt", "--root", str(w.root), "--folders", str(folder)]), 0)
             self.assertEqual(gamedata.main(["list", "--root", str(w.root)]), 0)
         self.assertIn("RMGE01-37-", out.getvalue())
         self.assertIn("adopted", out.getvalue())

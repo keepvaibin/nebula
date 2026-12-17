@@ -1,27 +1,26 @@
 """gamedata.py: the game data the tests run on, found by key (package T4), without the game.
 
-    python -X utf8 -I tools/gate/gamedata.py list | adopt [--folders F ...] | path DISC | make DISC | clean [--min-free-gb N]
+    python -X utf8 -I tools/gate/gamedata.py list | adopt --folders F ... | path DISC | make DISC | clean [--min-free-gb N]
 
 One folder, D:/NebulaWork/build/game-data/, with one sub-folder per disc, store version and importer:
 
-    <disc>-<store version>-<first 12 characters of the git tree hash of crates/nebula-import>/game.pak
+    <disc>-<store version>-<first 12 characters of the importer's hash>/game.pak
 
-for example RMGE01-37-0f3a9c1d2b4e. The gate asks for a disc's data by that key (gate.py: the check data/<disc>): found, it is
-used; not found, it is made there with the tree's own importer (nebula-import import IMAGE --output FOLDER) from the disc
-image of that disc, never from a Downloads folder. The build refuses nothing for a wrong data version any more: the gate asks
-for the right data and writes the bin folder's pak.path itself.
+for example RMGE01-37-0f3a9c1d2b4e. The importer's hash is over the git objects of everything its data is made by (IMPORTER_INPUTS):
+its crate, the crates and the lock file it is built with, and the files of other folders it has in it. The gate asks for a disc's data by that key
+(gate.py: the check data/<disc>): found, it is used; not found, it is made there with the tree's own importer (nebula-import import
+IMAGE --output FOLDER) from the disc image of that disc, never from a Downloads folder. The build refuses nothing for a wrong data
+version any more: the gate asks for the right data and writes the bin folder's pak.path itself.
 
-registry.tsv (key, path, how, made, last used) lists every key the gate knows and where its game.pak is. The older folders of
-the agents' work (us-pak-37, a1-pak-pal-37, a1-pak-jp-37 and the 39 and 40 ones) are adopted once, by reading and registering,
-never moved or deleted here: each one's store version is read from its header (the 64-byte header of cook/store.rs: the magic
-NBSTORE, the version at byte 8, the disc's id at byte 48) and is registered under the importer tree hash of the newest commit,
-on origin/main or on the branches f4/e3-1c and f4/e3-2a, whose runtime/include/galaxy/store_version.inc says that version. A
-folder that matches none is left where it is and reported.
+registry.tsv (key, path, how, made, last used) lists every key the gate knows and where its game.pak is. The folder says its own key
+too (key.txt, written as the data is made): `adopt` registers a folder that another registry's run made by that word. A folder without one
+is left where it is and reported: which importer made it is not known, and a guess would be judged as the tree's own data.
 
 Folders the gate made here that no run has used for 14 days are removed when D: has under 300 GB free; a folder registered
 from outside (adopted) is only unregistered, never deleted.
 """
 import datetime
+import hashlib
 import os
 import pathlib
 import re
@@ -41,12 +40,15 @@ BUILD = pathlib.Path("D:/NebulaWork/build")
 DISC_IMAGES = {"RMGE01": pathlib.Path("D:/NebulaWork/testimg/SMG-rebuilt.iso"),
                "RMGP01": pathlib.Path("D:/NebulaWork/discs/RMGP01.rvz"),
                "RMGJ01": pathlib.Path("D:/NebulaWork/discs/RMGJ01.rvz")}
-# The older folders: name prefix, then the store version.
-LEGACY_PREFIX = {"us-pak-": "RMGE01", "a1-pak-pal-": "RMGP01", "a1-pak-jp-": "RMGJ01"}
-# origin/main, then the two branches of the E3 steps (on origin when pushed, else the repository's own branches)
-ADOPT_REFS = ("origin/main", "origin/f4/e3-1c", "f4/e3-1c", "origin/f4/e3-2a", "f4/e3-2a")
 STORE_FILE = "runtime/include/galaxy/store_version.inc"
 IMPORTER_DIR = "crates/nebula-import"
+# What the importer's data is made by. gamedata_test.py reads the crates' sources and fails when one builds in a file that is neither here
+# nor known to be a test's own.
+IMPORTER_INPUTS = (IMPORTER_DIR, "crates/luma-validate", "Cargo.toml", "Cargo.lock", "data/placeholder", "runtime/include/galaxy/store_minor.inc",
+                   "runtime/shaders/rt/shade_dfg.hlsli", "runtime/src/render/programs/table.tsv",
+                   "runtime/src/render/materials/nebula_limits.hlsli", "runtime/src/render/materials/program.hlsli",
+                   "runtime/src/render/materials/program_lit.hlsli", "runtime/src/render/materials/program_pbr.hlsli")
+KEY_FILE = "key.txt"
 UNUSED_DAYS = 14
 FREE_FLOOR_BYTES = 300 * 10 ** 9
 GIT = next((p for p in ("C:/Program Files/Git/cmd/git.exe",) if os.path.exists(p)), "git")
@@ -72,7 +74,7 @@ def stamp(now=None):
 
 
 def key_of(disc, store, importer_tree):
-    """<disc>-<store version>-<first 12 characters of the importer's tree hash>."""
+    """<disc>-<store version>-<first 12 characters of the importer's hash>."""
     return "%s-%d-%s" % (disc, int(store), importer_tree[:12])
 
 
@@ -87,14 +89,29 @@ def tree_store_version(tree):
     return store_version_text((pathlib.Path(tree) / STORE_FILE).read_text(encoding="utf-8"))
 
 
+def tree_cooked_game(tree):
+    """The size every setup asks room by (crates/nebula-import/src/lib.rs COOKED_GAME)."""
+    found = re.search(r"pub const COOKED_GAME: u64 = ([0-9_]+);", (pathlib.Path(tree) / IMPORTER_DIR / "src" / "lib.rs").read_text(encoding="utf-8"))
+    if not found:
+        raise DataError("%s/src/lib.rs names no COOKED_GAME: how much room the game needs cannot be compared" % IMPORTER_DIR, "tool")
+    return int(found.group(1).replace("_", ""))
+
+
 def git_out(git, tree, *args):
     r = subprocess.run([git, "-C", str(tree), *args], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def importer_tree_hash(git, tree, rev="HEAD"):
-    """The git tree hash of crates/nebula-import at `rev` ('' when there is none)."""
-    return git_out(git, tree, "rev-parse", "%s:%s" % (rev, IMPORTER_DIR))
+    """One hash of the git objects of IMPORTER_INPUTS at `rev` ('' when there is no importer). A path that is not in that commit counts
+    as not there."""
+    rows = {}
+    for line in git_out(git, tree, "ls-tree", "--full-tree", rev, "--", *IMPORTER_INPUTS).splitlines():
+        about, path = line.split("\t", 1)
+        rows[path] = about.split()[2]
+    if IMPORTER_DIR not in rows:
+        return ""
+    return hashlib.sha256("".join("%s\t%s\n" % (p, rows.get(p, "-")) for p in IMPORTER_INPUTS).encode()).hexdigest()
 
 
 def read_header(pak):
@@ -237,6 +254,12 @@ class GameData:
             shutil.rmtree(part, ignore_errors=True)
             raise DataError("the data made for %s says store %d of %s, not store %d of %s" % (key, got_store, got_disc, store, disc),
                             "fail")
+        (part / KEY_FILE).write_text(key + "\n", encoding="utf-8", newline="\n")
+        size, stated = made.stat().st_size, tree_cooked_game(tree)
+        if size > stated:
+            shutil.rmtree(part, ignore_errors=True)
+            raise DataError("the data made for %s is %d bytes, more than the %d of COOKED_GAME (%s/src/lib.rs): every setup would ask "
+                            "for too little room" % (key, size, stated, IMPORTER_DIR), "fail")
         final = self.root / key
         shutil.rmtree(final, ignore_errors=True)
         os.replace(part, final)
@@ -245,65 +268,34 @@ class GameData:
             f.write(("made %s in %.0f s\n" % (key, self.clock() - started)).encode())
         return final / "game.pak", "made", key
 
-    # --- the older folders -------------------------------------------------------------------------------------------------
+    # --- folders made elsewhere ------------------------------------------------------------------------------------------------
 
-    def importer_hash_for(self, tree, version, refs=ADOPT_REFS):
-        """(ref, commit, importer tree hash) of the newest commit on the first ref whose store_version.inc says `version`, or
-        None. The run of commits with one version ends before the next bump, or at the ref's tip."""
-        for ref in refs:
-            if not git_out(self.git, tree, "rev-parse", "--verify", "-q", ref):
-                continue
-            bumps = git_out(self.git, tree, "log", "--format=%H", ref, "--", STORE_FILE).split()
-            for i, commit in enumerate(bumps):
-                try:
-                    v = store_version_text(git_out(self.git, tree, "show", "%s:%s" % (commit, STORE_FILE)))
-                except ValueError:
-                    continue
-                if v != version:
-                    continue
-                end = ref if i == 0 else git_out(self.git, tree, "rev-parse", bumps[i - 1] + "^")
-                if not end:
-                    continue
-                h = importer_tree_hash(self.git, tree, end)
-                if h:
-                    return ref, git_out(self.git, tree, "rev-parse", end), h
-        return None
-
-    def adopt(self, tree, folders=None, refs=ADOPT_REFS, now=None):
-        """Registers the older data folders under their keys, by reading only. Returns [(folder, key or None, text)]: a folder
-        whose store version no commit of `refs` has is left where it is and reported (key None)."""
-        folders = [pathlib.Path(f) for f in (folders if folders is not None else self.legacy_folders())]
+    def adopt(self, folders, now=None):
+        """Registers data folders under the keys they say (key.txt), by reading only. Returns [(folder, key or None, text)]: a folder
+        that says none, or whose game.pak is not that key's, is left where it is and reported (key None)."""
         report = []
-        for folder in folders:
+        for folder in [pathlib.Path(f) for f in folders]:
             pak = folder / "game.pak"
             try:
                 store, disc = read_header(pak)
             except ValueError as error:
                 report.append((folder, None, "left where it is: %s" % error))
                 continue
-            found = self.importer_hash_for(tree, store, refs)
-            if found is None:
-                report.append((folder, None, "left where it is: no commit of %s has store version %d (%s)" % (
-                    ", ".join(refs), store, disc)))
+            try:
+                key = (folder / KEY_FILE).read_text(encoding="utf-8").strip()
+            except OSError:
+                report.append((folder, None, "left where it is: no %s says which importer made it" % KEY_FILE))
                 continue
-            ref, commit, importer_tree = found
-            key = key_of(disc, store, importer_tree)
+            if not re.fullmatch(r"%s-%d-[0-9a-f]{12}" % (re.escape(disc), store), key):
+                report.append((folder, None, "left where it is: %s says %s, its game.pak is store %d of %s" % (KEY_FILE, key[:40], store, disc)))
+                continue
             row = self.registry.find(key)
             if row is not None and pathlib.Path(row["path"]).is_file():
                 report.append((folder, key, "already registered as %s" % key))
                 continue
             self.registry.put(key, pak, "adopted", now)
-            report.append((folder, key, "registered as %s (store %d of %s, importer tree of %s on %s)" % (
-                key, store, disc, commit[:9], ref)))
+            report.append((folder, key, "registered as %s" % key))
         return report
-
-    def legacy_folders(self, build=None):
-        build = pathlib.Path(build or BUILD)
-        out = []
-        for folder in sorted(build.iterdir()) if build.is_dir() else []:
-            if folder.is_dir() and any(folder.name.startswith(p) and folder.name[len(p):].isdigit() for p in LEGACY_PREFIX):
-                out.append(folder)
-        return out
 
     # --- the old ones are removed ----------------------------------------------------------------------------------------------
 
@@ -343,7 +335,7 @@ def main(argv=None):
     p.add_argument("disc", nargs="?")
     p.add_argument("--root", default=str(ROOT))
     p.add_argument("--tree", default=str(HERE.parent.parent))
-    p.add_argument("--folders", nargs="*", default=None, help="adopt: these folders instead of the build folder's older ones")
+    p.add_argument("--folders", nargs="*", default=None, help="adopt: the folders to register")
     p.add_argument("--importer", default="", help="make: the nebula-import program (default: the tree's gate build)")
     p.add_argument("--min-free-gb", type=float, default=FREE_FLOOR_BYTES / 1e9)
     a = p.parse_args(argv)
@@ -353,7 +345,7 @@ def main(argv=None):
             print("%s\t%s\t%s\tlast used %s" % (r["key"], r["path"], r["how"], r["last used"]))
         return 0
     if a.command == "adopt":
-        for folder, key, text in data.adopt(a.tree, a.folders):
+        for folder, key, text in data.adopt(a.folders or []):
             print("%s: %s" % (folder, text))
         return 0
     if a.command == "clean":

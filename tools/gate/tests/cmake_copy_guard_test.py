@@ -78,7 +78,9 @@ def main():
                 if passes:
                     check(code == 0, "%s: the configure passes: %s" % (name, out[-300:]))
                 else:
-                    check(code != 0 and "a.cpp" in out and word in out and "its copy for the rows module" in out,
+                    # CMake breaks its message into lines by the length of the folder's path: the words are looked for without the breaks.
+                    flat = "".join(out.split())
+                    check(code != 0 and "a.cpp" in flat and word in flat and "itscopyfortherowsmodule" in flat,
                           "%s: the configure stops, naming the source and %s: %s" % (name, word, out[-400:]))
 
     if failures:
