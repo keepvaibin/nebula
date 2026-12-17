@@ -20,13 +20,20 @@ and cannot be replaced, a compiler that changed, a tree edited while it was buil
 not made is never `built`. This takes no machine lock: whoever starts it holds the machine (fleet.py), and a build started
 by hand waits while a speed measure runs (tools/gate/measure_wait.py), as build_windows.ps1 does.
 
-What ninja and cargo cannot see is checked here: a source put back with an older time (a copy that keeps times) is given
-the time of now, since both compare times alone; a compiler replaced in its place, a ROOT of another tree and a BIN holding
-files this did not put there are refused; the tree is hashed before and after. Two things stay unseen: a source changed by a
-program that gives it the same length and the same time (git does not see it either), and a source edited while a build runs
-that is then ended by force, and put back with its old time."""
+What ninja and cargo cannot see is checked here, since both compare times alone:
+- a source whose text changed under an older time (a copy that keeps times) is given the time of now;
+- a source edited while it was built, also when the edit was taken back: the drive's own change time tells, which a program
+  that puts a file's time back does not set. The result is `env`, and the next build reads the file again;
+- a build ended by force (building.json stays): what was edited since it began is read again; after a fault it cannot place
+  (the machine went down, a folder was swapped) all that build made is made again. Its compilers end with it;
+- a new file that stands before one an object read (the same name, an earlier folder): the object is made again;
+- a compiler replaced in its place, a ROOT of another tree, a second build in ROOT at the same time and a BIN holding files
+  this did not put there are refused.
+Unseen: a file git is told to ignore, and a whole folder swapped for another and back while a build runs that ends well."""
 import argparse
 import concurrent.futures
+import contextlib
+import ctypes
 import hashlib
 import json
 import os
@@ -34,6 +41,7 @@ import pathlib
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -58,12 +66,14 @@ KNOWN = {"smg_game": ("game", "smg_game.dll"), "smg_game_plain": ("game", "smg_g
          "nebula_test_extension": ("msvc", "nebula_test_extension.dll"), **{e: ("msvc", e + ".exe") for e in EXES.values()}}
 LUMA_FACTS = ("luma_types/luma_types.json", "luma_types/luma_functions.json", "luma_types/luma_numbers.json",
               "luma_types/luma_services.json", "smg_game.luma-placement.json", "smg_game.luma-self.json")
-# What a failed job says when the machine is at fault and not the source.
-MACHINE_FAULT = re.compile(
-    r"LNK1104|LNK1168|LNK1201|C1060|C1076|C1085|C1090|C1902|C3859|D8050|No space left|not enough space|disk full|out of memory|"
-    r"paging file|Permission denied|Access is denied|being used by another process|sccache: error|0xC0000142|-1073741502", re.I)
-# What only a source can cause: a compiler's or a linker's own diagnostic of the text it was given.
-SOURCE_FAULT = re.compile(r" error C(?!1060|1076|1085|1090|1902|3859)\d|error LNK(?!1104|1168|1201)\d|: error: ")
+# Whose fault a line of a failed job tells (whose). cl's and link's own numbers for a fault of the machine:
+MACHINE_CODES = {"LNK1168", "LNK1180", "LNK1201", "C1060", "C1076", "C1085", "C1090", "C1902", "C3859"}
+# What Windows and the tools say of one, in a line that names no place in a source: an author's own text may say these too.
+MACHINE_WORDS = re.compile(
+    r"D8050|No space left|no space on device|not enough space|disk full|out of memory|MemoryError|paging file|Permission denied|"
+    r"Access is denied|being used by another process|sccache: error|0xC0000142|-1073741502", re.I)
+# A diagnostic of a source or of what is linked. clang's last line after any fault of the linker says nothing of whose it is.
+SOURCE_FAULT = re.compile(r"^error\[E|: error: (?!linker command failed)")
 
 
 class Env(Exception):
@@ -86,7 +96,10 @@ def write_json(path, value):
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
-    temp.write_text(json.dumps(value, indent=1) + "\n", encoding="utf-8", newline="\n")
+    with open(temp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(value, indent=1) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(temp, path)
 
 
@@ -95,6 +108,53 @@ def read_json(path, otherwise):
         return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return otherwise
+
+
+# --- Files and their times ----------------------------------------------------------------------------------------------
+
+if os.name == "nt":
+    KERNEL = ctypes.WinDLL("kernel32", use_last_error=True)
+    KERNEL.CreateFileW.restype = ctypes.c_void_p
+    KERNEL.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    KERNEL.GetFileInformationByHandleEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    KERNEL.CloseHandle.argtypes = [ctypes.c_void_p]
+    KERNEL.CreateJobObjectW.restype = ctypes.c_void_p
+    KERNEL.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    KERNEL.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    KERNEL.GetCurrentProcess.restype = ctypes.c_void_p
+
+
+def file_times(path):
+    """(the time of its last write, the time of its last change of any kind) in ns, None for a file that is not there. The
+    second moves with every write, rename and setting of a time, and programs that keep a file's time do not set it."""
+    path = os.fsdecode(path)
+    if os.name != "nt":
+        try:
+            at = os.stat(path)
+        except OSError:
+            return None
+        return at.st_mtime_ns, at.st_ctime_ns
+    # Attributes alone are asked for, so nobody who writes or removes the file is in the way; a folder opens too.
+    handle = KERNEL.CreateFileW(path, 0x80, 7, None, 3, 0x02000000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        return None
+    try:
+        basic = (ctypes.c_longlong * 5)()       # FILE_BASIC_INFO: created, read, written, changed, attributes
+        if not KERNEL.GetFileInformationByHandleEx(handle, 0, basic, 40):
+            return None
+        return tuple((t - 116444736000000000) * 100 if t else 0 for t in basic[2:4])
+    finally:
+        KERNEL.CloseHandle(handle)
+
+
+def boot():
+    """A number Windows counts up at each start."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters") as key:
+            return winreg.QueryValueEx(key, "BootId")[0]
+    except (ImportError, OSError):
+        return None
 
 
 # --- The tree -----------------------------------------------------------------------------------------------------------
@@ -109,9 +169,10 @@ def git(tree, *args, data=None):
 
 class Tree:
     """The work tree as it is: the commit, what differs from it, and one hash of every file's content. Two trees with the
-    same files have the same hash, committed or not."""
+    same files have the same hash, committed or not. `seen`: what an earlier build noted of each file (freshen): one that the
+    drive says was changed since is read, whatever git thinks of its length and time."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, seen=None):
         self.folder = pathlib.Path(folder).resolve()
         top = pathlib.Path(git(self.folder, "rev-parse", "--show-toplevel").decode().strip()).resolve()
         if top != self.folder:
@@ -127,6 +188,15 @@ class Tree:
         hidden = [r[2:] for r in git(self.folder, "ls-files", "-v", "-z").split(b"\0") if r and (r[:1].islower() or r[:1] == b"S")]
         status = git(self.folder, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all").split(b"\0")
         names = [r[3:] for r in status if r] + hidden
+        # Asked before any file is read below: an edit that comes later has another change time than this.
+        self.times = {}
+        for name in set(blobs) | set(names):
+            at = file_times(os.path.join(os.fsencode(self.folder), name))
+            if at is not None:
+                self.times[name] = at
+        if seen:
+            known = set(names)
+            names += [n for n, at in self.times.items() if n not in known and seen.get(n.decode("utf-8", "replace"), [0, 0, at[1]])[2:] != [at[1]]]
         here = [n for n in names if os.path.isfile(os.path.join(os.fsencode(self.folder), n))]
         told = git(self.folder, "hash-object", "--stdin-paths", data=b"\n".join(here) + b"\n").split() if here else []
         if len(told) != len(here):
@@ -147,39 +217,245 @@ class Tree:
         self.blobs = blobs
 
 
-def freshen(tree, root):
-    """ninja and cargo compare times alone: a file whose content changed while its time went back (or stayed) would be built
-    as if it had not. Each such file gets the time of now. Returns their names, and what this build reads, which is kept
-    before anything compiles: a build that ends red has made objects of these texts too."""
+def compiled_before(root):
+    return any((root / folder / ".ninja_log").is_file() for folder in ("game", "msvc"))
+
+
+def freshen(tree, root, stopped=False):
+    """ninja and cargo compare times alone: a file whose content changed while its time is older than what was compiled from
+    it would be built as if it had not. Each such file gets the time of now. Returns their names, and what this build reads,
+    which is kept before anything compiles: a build that ends red has made objects of these texts too. `stopped`: the last
+    build was ended by force, and may have compiled any text a file held since it began."""
     before = read_json(root / "inputs.json", {})
+    # Objects whose sources nobody noted: every file is taken for changed.
+    unknown = not before and compiled_before(root)
+    # A file this new is newer than every object, and ninja sees it by itself.
+    ended = None if stopped else read_json(root / "ended.json", {}).get("at")
+    again = {os.fsencode(n) for n in asks_for_new(tree, added(tree, before))}
     now, touched = {}, []
     for name, blob in tree.blobs.items():
-        path = os.path.join(os.fsencode(tree.folder), name)
-        try:
-            at = os.stat(path)
-        except OSError:
+        at = tree.times.get(name)
+        if at is None:
             continue
         text = name.decode("utf-8", "replace")
         was = before.get(text)
-        if was is not None and was[0] != blob.decode() and at.st_mtime_ns <= was[1]:
+        moved = was is None or was[0] != blob.decode()
+        edited = unknown or before and (moved and (ended is None or at[0] <= ended) or name in again or stopped and was and was[2:] != [at[1]])
+        if edited and at[0] <= time.time_ns():      # a time still to come is newer than every object already
+            path = os.path.join(os.fsencode(tree.folder), name)
             os.utime(path)
-            at = os.stat(path)
+            at = tree.times[name] = file_times(path)
             touched.append(text)
-        now[text] = [blob.decode(), at.st_mtime_ns]
+        now[text] = [blob.decode(), at[0], at[1]]
     return touched, now
 
 
 def note_moved(tree, root, inputs):
-    """Whether the tree was edited while it was built. An object may then hold a text nobody wrote down: each such file is
-    noted as unknown, so that the next build reads it again whatever its time says."""
-    after = Tree(tree.folder)
-    if after.hash == tree.hash:
+    """Whether the tree was edited while it was built, an edit that was taken back included. An object may then hold a text
+    nobody wrote down: each such file is noted as unknown, so that the next build reads it again whatever its time says."""
+    after = Tree(tree.folder, inputs)
+    names = {n for n in set(tree.blobs) | set(after.blobs)
+             if tree.blobs.get(n) != after.blobs.get(n) or tree.times.get(n, (0, 0))[1] != after.times.get(n, (0, 0))[1]}
+    if not names:
         return False
-    for name in set(tree.blobs) | set(after.blobs):
-        if tree.blobs.get(name) != after.blobs.get(name):
-            inputs[name.decode("utf-8", "replace")] = ["", time.time_ns()]
+    for name in names:
+        if name in tree.blobs:
+            inputs[name.decode("utf-8", "replace")] = ["", time.time_ns(), 0]
+        # A file that came meanwhile stays unnoted: it is a new one to the next build.
+    forget(root)
     write_json(root / "inputs.json", inputs)
     return True
+
+
+def forget(root):
+    """The records that say what a step of this program read: the step is done again."""
+    for record in (root / "luma-test.json", root / "game" / CONFIGURED, root / "msvc" / CONFIGURED):
+        record.unlink(missing_ok=True)
+
+
+# --- New files that stand before old ones -------------------------------------------------------------------------------
+
+def added(tree, before):
+    """The names alone, in small letters, of the files no build of this root has seen."""
+    return {os.path.basename(n).decode("utf-8", "replace").lower() for n in tree.blobs
+            if before and n.decode("utf-8", "replace") not in before}
+
+
+def asks_for_new(tree, names):
+    """The sources that ask with __has_include for a file of one of these names: no list of what was read holds the answer no."""
+    if not names:
+        return []
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    said = subprocess.run(["git", "-C", str(tree.folder), "grep", "-I", "-z", "--untracked", "-e", "__has_include"], capture_output=True, env=env)
+    if said.returncode not in (0, 1):
+        raise Env("git grep: %s" % said.stderr.decode("utf-8", "replace").strip()[:300])
+    found = set()
+    for line in said.stdout.splitlines():
+        name, _, text = line.partition(b"\0")
+        if any(n.encode() in text.lower() for n in names):
+            found.add(os.fsdecode(name))
+    return sorted(found)
+
+
+def what_was_read(folder):
+    """{output: [each file it read]} as ninja noted it (.ninja_deps, version 4: the file of ninja 1.11 to 1.13). The last
+    list of an output counts."""
+    try:
+        data = (folder / ".ninja_deps").read_bytes()
+    except FileNotFoundError:
+        return {}
+    start = b"# ninjadeps\n"
+    if data[:12] != start or data[12:16] != struct.pack("<I", 4):
+        raise Env("%s: a list of what was read of another ninja than 1.11 to 1.13" % folder)
+    at, paths, lists = 16, [], {}
+    while at + 4 <= len(data):
+        size, = struct.unpack_from("<I", data, at)
+        size, deps, body = size & 0x7fffffff, size >> 31, at + 4
+        at = body + size
+        if at > len(data):
+            break       # the end of a build ended by force; ninja drops it too
+        if deps:
+            numbers = struct.unpack_from("<%dI" % (size // 4), data, body)
+            lists[numbers[0]] = numbers[3:]
+        else:
+            paths.append(data[body:at - 4].rstrip(b"\0").decode("utf-8", "replace"))
+    return {paths[o]: (paths, files) for o, files in lists.items()}
+
+
+def shadowed(tree, root):
+    """Removes each output that read a file named as one that is new in the tree, and returns them. The new one may stand in
+    a folder that is looked at first, and a list of what was read does not say where else was looked."""
+    names = added(tree, read_json(root / "inputs.json", {}))
+    gone = []
+    if not names:
+        return gone
+    for folder in (root / "game", root / "msvc"):
+        same = None
+        for output, (paths, files) in what_was_read(folder).items():
+            if same is None:
+                same = {i for i, p in enumerate(paths) if p.replace("\\", "/").rsplit("/", 1)[-1].lower() in names}
+            if same and not same.isdisjoint(files) and (folder / output).is_file():
+                remove(folder / output)
+                gone.append(str(folder / output))
+    return gone
+
+
+def remove(path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as error:
+        raise Env("%s must be made again and cannot be removed (a program that runs?): %s" % (path, error))
+
+
+# --- A build that was ended by force ------------------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def alone(root):
+    """ROOT for this process alone. The file is closed by Windows when the process ends, however it ends."""
+    path = root / "building.lock"
+    if os.name != "nt":
+        yield
+        return
+    handle = KERNEL.CreateFileW(str(path), 0xC0000000, 0, None, 4, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise Env("another build runs in %s" % root)
+    try:
+        yield
+    finally:
+        KERNEL.CloseHandle(handle)
+
+
+def folder_times(tree):
+    """{folder of the tree: the time of its last change}"""
+    folders = {b""}
+    for name in tree.blobs:
+        at = os.path.dirname(name)
+        while at and at not in folders:
+            folders.add(at)
+            at = os.path.dirname(at)
+    return {f.decode("utf-8", "replace"): (file_times(os.path.join(os.fsencode(tree.folder), f)) or (0, 0))[1] for f in folders}
+
+
+def unplaced(tree, root, marker):
+    """Why a build that was ended by force cannot be gone on with from the files that were edited since; "" when it can."""
+    if not marker.get("since") or "folders" not in marker:
+        return "its record is not whole"
+    if marker.get("boot") != boot():
+        return "the machine was started anew since: what was written last may not have reached the drive"
+    if any(at[1] == 0 for at in tree.times.values()):
+        return "this drive keeps no change times"
+    before = read_json(root / "inputs.json", {})
+    now = {n.decode("utf-8", "replace"): at for n, at in tree.times.items()}
+    edited = [n for n in set(before) | set(now) if n not in before or n not in now or before[n][2:] != [now[n][1]]]
+    for folder, at in folder_times(tree).items():
+        if marker["folders"].get(folder) == at:
+            continue
+        inside = folder + "/" if folder else ""
+        if any(n.startswith(inside) for n in edited):
+            continue
+        # The tree's Python tools may have put their compiled files there.
+        try:
+            if os.stat(tree.folder / folder / "__pycache__").st_ctime_ns >= marker["since"]:
+                continue
+        except OSError:
+            pass
+        return "the folder %s was changed, and no file in it" % (folder or ".")
+    return ""
+
+
+def make_again(root, since):
+    """Removes what was made since then, by the list ninja keeps and cargo's own records. How many."""
+    count = 0
+    for folder in (root / "game", root / "msvc"):
+        for output in ninja_log(folder):
+            path = folder / output
+            at = file_times(path)
+            if at and max(at) >= since and path.is_file():
+                remove(path)
+                count += 1
+    for record in (root / "cargo").glob("**/.fingerprint/*"):
+        if any(max(file_times(f) or (0,)) >= since for f in record.iterdir()):
+            shutil.rmtree(record)
+            count += 1
+    forget(root)
+    return count
+
+
+def begin(tree, root, marker, inputs):
+    """Notes that a build runs. It stands until the tree was looked at again after the last compile (end)."""
+    since = marker["since"] if marker and marker.get("since") else time.time_ns()
+    write_json(root / "building.json", {"since": since, "boot": boot(), "folders": folder_times(tree)})
+    write_json(root / "inputs.json", inputs)
+
+
+def end(tree, root, inputs):
+    """After the last compile, whether it went well or not. Whether the tree was edited meanwhile."""
+    moved = note_moved(tree, root, inputs)
+    write_json(root / "ended.json", {"at": time.time_ns()})
+    (root / "building.json").unlink(missing_ok=True)
+    return moved
+
+
+class Together:
+    """This process and all it starts, as one: when this one is ended by force, its compilers end too, and none writes an
+    object into a build that has begun since. A build that ends by itself leaves what it started alone (mspdbsrv)."""
+
+    def __init__(self):
+        self.job = None
+        if os.name == "nt":
+            job = KERNEL.CreateJobObjectW(None, None)
+            if job and self.limit(job, 0x2000) and KERNEL.AssignProcessToJobObject(job, KERNEL.GetCurrentProcess()):
+                self.job = job
+
+    @staticmethod
+    def limit(job, flags):      # JOBOBJECT_EXTENDED_LIMIT_INFORMATION: 144 bytes, LimitFlags at 16
+        wanted = ctypes.create_string_buffer(144)
+        struct.pack_into("<I", wanted, 16, flags)
+        return KERNEL.SetInformationJobObject(job, 9, wanted, 144)
+
+    def release(self):
+        if self.job:
+            self.limit(self.job, 0)
 
 
 # --- The tools ----------------------------------------------------------------------------------------------------------
@@ -244,6 +520,22 @@ def same_path(a, b):
 
 # --- Building -----------------------------------------------------------------------------------------------------------
 
+CONFIGURED = "fast-build-configured.json"
+
+
+def ninja_log(folder):
+    """{output: its last line} of the list ninja keeps of what it made."""
+    found = {}
+    try:
+        for line in (folder / ".ninja_log").read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
+            parts = line.split("\t")
+            if len(parts) == 5:
+                found[parts[3]] = parts
+    except OSError:
+        pass
+    return found
+
+
 class Folder:
     """One CMake folder of ROOT."""
 
@@ -257,7 +549,7 @@ class Folder:
         (an earlier --deps), or one whose default a commit changed, would otherwise stay as it was. The objects stay, and
         ninja makes again those whose command changed."""
         have = cache_values(self.at)
-        record = self.at / "fast-build-configured.json"
+        record = self.at / CONFIGURED
         if have and not same_path(have.get("CMAKE_HOME_DIRECTORY", ""), str(self.source)):
             raise Env("%s was configured for %s, not %s: give each tree its own --root" % (self.at, have.get("CMAKE_HOME_DIRECTORY"), self.source))
         if have.get("CMAKE_MAKE_PROGRAM"):
@@ -270,6 +562,7 @@ class Folder:
         if whole and was.get("settings") == self.settings and was.get("rules") == rules and \
                 all(have.get(k) == v for k, v in was.get("cache", {"": ""}).items()):
             return False
+        record.unlink(missing_ok=True)      # ended half way, this is done again, for the old rules too
         (self.at / "CMakeCache.txt").unlink(missing_ok=True)
         self.at.mkdir(parents=True, exist_ok=True)
         command = [self.cmake, "-S", str(self.source), "-B", str(self.at), "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + self.ninja]
@@ -293,24 +586,13 @@ class Folder:
             return self.at / files[0]
         raise Env("%s names no one program or library of %s" % (target, self.at))
 
-    def rows(self):
-        found = {}
-        try:
-            for line in (self.at / ".ninja_log").read_text(encoding="utf-8", errors="replace").splitlines()[1:]:
-                parts = line.split("\t")
-                if len(parts) == 5:
-                    found[parts[3]] = parts
-        except OSError:
-            pass
-        return found
-
     def build(self, targets, jobs):
         """Runs ninja. (seconds to the last compile's end, [(seconds, output)] of what ran, the log)"""
-        before, log, start = self.rows(), self.logs / (self.name + ".build.log"), time.time()
+        before, log, start = ninja_log(self.at), self.logs / (self.name + ".build.log"), time.time()
         with open(log, "w", encoding="utf-8") as f:
             done = subprocess.run([self.ninja, "-C", str(self.at), "-j", str(jobs)] + targets, env=self.env, stdout=f, stderr=subprocess.STDOUT)
         ran, edges, last = {}, [], 0.0
-        for output, row in self.rows().items():
+        for output, row in ninja_log(self.at).items():
             if before.get(output) != row:
                 ran.setdefault((row[0], row[1], row[4]), output)
         for (begin, end, _), output in ran.items():
@@ -329,11 +611,37 @@ def tail(log, lines=12):
     return " | ".join(line.strip()[:240] for line in (told or text)[:lines])
 
 
+def whose(line, outputs, at):
+    """"machine", "source", or "" for a line of a failed job that says nothing of whose fault it is. `outputs`: the files the
+    job makes; `at`: the folder it runs in."""
+    said = re.search(r"LNK1104: [^']*'([^']+)'", line)
+    if said:
+        # "Cannot open": a file the job makes, or one that is there, is held by somebody; any other was never made.
+        file = said.group(1).replace("\\", "/")
+        stem, ending = os.path.splitext(file.lower())
+        made = {o.replace("\\", "/").lower() for o in outputs}
+        beside = (".pdb", ".ilk", ".exp", ".manifest")
+        mine = stem + ending in made or any(stem == os.path.splitext(o)[0] and (ending in beside or ending == ".lib" and o.endswith(".dll")) for o in made)
+        # A linker reads no program, so it wanted to write one.
+        return "machine" if mine or ending in (".tmp", ".exe", ".dll") or (at / file).exists() else "source"
+    coded = re.search(r"error (C\d+|LNK\d+)", line)
+    if coded:
+        opened = coded.group(1) == "C1083" and MACHINE_WORDS.search(line)        # a header or an object that is held
+        return "machine" if coded.group(1) in MACHINE_CODES or opened else "source"
+    if re.search(r":\d+(?::\d+)?: (?:fatal )?error: ", line):
+        return "source"
+    if MACHINE_WORDS.search(line):
+        return "machine"
+    return "source" if SOURCE_FAULT.search(line) else ""
+
+
 def judge(name, code, text, log):
     """Whose fault a failed build is: the machine's when every failed job says so and none has a diagnostic of its source."""
     blocks = re.split(r"^FAILED:", text, flags=re.M)[1:]
-    blocks = [re.split(r"^\[\d+/\d+\]", b, maxsplit=1, flags=re.M)[0] for b in blocks] or [text]
-    machine = all(MACHINE_FAULT.search(b) and not SOURCE_FAULT.search(b) for b in blocks)
+    blocks = [re.split(r"^\[\d+/\d+\]", b, maxsplit=1, flags=re.M)[0] for b in blocks] or ["\n" + text]
+    at = pathlib.Path(log).parent.parent / name
+    said = [{whose(line, b.split("\n", 1)[0].split(), at) for line in b.splitlines()} for b in blocks]
+    machine = all("machine" in s and "source" not in s for s in said)
     return (Env if machine else Failed)("%s: exit %s, %d failed: %s" % (name, code, len(blocks), tail(log)))
 
 
@@ -351,6 +659,7 @@ def build_half(tree, root, logs):
 
     if kept.get("command") == command and out.is_file() and kept.get("out") == sha256(out) and kept.get("files") == state(kept.get("files", {})):
         return out
+    (root / "luma-test.json").unlink(missing_ok=True)
     log, deps = logs / "luma-test.log", root / "luma-test.d"
     with open(log, "w", encoding="utf-8") as f:
         done = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT)
@@ -495,37 +804,54 @@ def settings_of(args, tree):
 
 
 def run(args, result):
+    root = pathlib.Path(args.root).resolve()
+    tree = pathlib.Path(args.tree).resolve()
+    if root == tree or tree in root.parents:
+        raise Env("--root lies inside the tree")
+    root.mkdir(parents=True, exist_ok=True)
+    with alone(root):
+        build(args, result, root)
+
+
+def build(args, result, root):
     spans = result["spans"]
     spans["asked"] = time.time()
     if args.host and args.host.lower() != socket.gethostname().lower():
         raise Env("--host %s, and this machine is %s: start the build there (fleet.py run --on %s)" % (args.host, socket.gethostname(), args.host))
-    tree = Tree(args.tree)
+    if not os.environ.get("NEBULA_NO_MEASURE_WAIT"):
+        waited = subprocess.run([sys.executable, "-X", "utf8", "-I", str(pathlib.Path(args.tree) / "tools/gate/measure_wait.py"), "--lock",
+                                 "D:/NebulaWork/plan/measure.lock", "--minutes", "40", "--stop"])
+        if waited.returncode != 0:
+            raise Env("a speed measure still runs: nothing built")
+    tree = Tree(args.tree, read_json(root / "inputs.json", {}))
     result.update(commit=tree.commit, dirty=bool(tree.changed), tree_hash=tree.hash, changed=tree.changed[:200])
-    root = pathlib.Path(args.root).resolve()
-    if root == tree.folder or tree.folder in root.parents:
-        raise Env("--root lies inside the tree")
     logs = root / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     result["log"] = str(logs)
     owner = read_json(root / "owner.json", None)
     if owner is None:
-        if any(p.name != "logs" for p in root.iterdir()):
+        if any(p.name not in ("logs", "building.lock") for p in root.iterdir()):
             raise Env("%s holds something this did not make: name a new --root" % root)
         write_json(root / "owner.json", {"tree": tree.folder.as_posix(), "profile": args.profile})
     elif owner != {"tree": tree.folder.as_posix(), "profile": args.profile}:
         raise Env("%s is the %s folder of %s: name another --root" % (root, owner.get("profile"), owner.get("tree")))
-    if not os.environ.get("NEBULA_NO_MEASURE_WAIT"):
-        waited = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree.folder / "tools/gate/measure_wait.py"), "--lock",
-                                 "D:/NebulaWork/plan/measure.lock", "--minutes", "40", "--stop"])
-        if waited.returncode != 0:
-            raise Env("a speed measure still runs: nothing built")
-    touched, inputs = freshen(tree, root)
+    marker = None
+    if (root / "building.json").exists():
+        marker = read_json(root / "building.json", {})
+        why = unplaced(tree, root, marker)
+        result["after_a_stop"] = {"since": marker.get("since"), "made_again": make_again(root, marker.get("since") or 0) if why else 0, "because": why}
+        if why:
+            marker = None
+    result["shadowed"] = shadowed(tree, root)
+    touched, inputs = freshen(tree, root, marker is not None)
     result["times_set"] = touched
-    write_json(root / "inputs.json", inputs)
+    begin(tree, root, marker, inputs)
     spans["synced"] = time.time()
 
     vs = find_vs()
-    env = build_environment(root, vs)
+    # The compilers' debug information goes through a server that all builds of a user share: this folder has its own, since
+    # it ends with a build that is ended by force (Together).
+    env = dict(build_environment(root, vs), _MSPDBSRV_ENDPOINT_="nebula-" + hashlib.sha256(str(root).lower().encode()).hexdigest()[:16])
     tools = tool_ids(env, ["cl.exe", "link.exe", "rc.exe", "dxc.exe", "fxc.exe", LLVM + "/clang++.exe", LLVM + "/lld-link.exe", "rustc.exe"])
     known = read_json(root / "tools.json", None)
     if known is None:
@@ -599,7 +925,7 @@ def run(args, result):
         # Every step ends before any fault is told, and a fault of the source is told before one of the machine.
         faults = [f for f in (t.exception() for t in tasks + others) if f is not None]
     if faults:
-        note_moved(tree, root, inputs)
+        end(tree, root, inputs)
     for kind in (Failed, Env):
         for fault in faults:
             if isinstance(fault, kind):
@@ -621,7 +947,7 @@ def run(args, result):
         if not path.is_file():
             raise Failed("%s was asked for and %s is not there" % (target, path))
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        moved = pool.submit(note_moved, tree, root, inputs)
+        moved = pool.submit(end, tree, root, inputs)
         for (target, path), digest in zip(outputs.items(), pool.map(sha256, outputs.values())):
             result["targets"][target] = {"path": path.as_posix(), "sha256": digest, "rebuilt": os.stat(path).st_mtime_ns != before[target]}
     if moved.result():
@@ -655,6 +981,8 @@ def main():
     parser.add_argument("--dxc", default=DXC, help="the shader compiler a mod's shaders are built with")
     parser.add_argument("--ninja", help="for a new --root; a configured one keeps its own")
     args = parser.parse_args()
+    together = Together()
+    pathlib.Path(args.out).unlink(missing_ok=True)      # ended by force, this leaves no answer of an earlier build
     result = {"schema": SCHEMA, "commit": "", "dirty": None, "tree_hash": "", "host": socket.gethostname().lower(), "state": "env",
               "targets": {}, "spans": {}, "cache": {"hits": 0, "misses": 0}, "log": ""}
     code = 2
@@ -672,6 +1000,7 @@ def main():
     if code != 0:
         result["targets"] = {}
     write_json(args.out, result)
+    together.release()
     spans = result["spans"]
     parts, last = [], spans.get("asked", spans["end"])
     for name in ("synced", "configured", "compiled", "linked", "deployed"):

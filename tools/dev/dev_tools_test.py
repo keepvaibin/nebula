@@ -153,6 +153,26 @@ if "warn" in text:
             made, _ = shader_cache.compile_all(units, "dxc", shader_cache.Store(str(self.root / "kept")), sources, str(self.root))
         return sorted(pathlib.Path(r).stem for r in runs), made
 
+    def test_two_steps_that_keep_the_same_shader(self):
+        store = shader_cache.Store(str(self.root / "kept"))
+        path = self.root / "kept/key"
+        store.put("key", b"shader")
+        with mock.patch.object(shader_cache.time, "sleep", lambda _: None):
+            with open(path, "rb"):                          # the other step reads it: Windows lets nobody put a file there
+                store.put("key", b"shader")
+                if os.name == "nt":
+                    with self.assertRaises(PermissionError):
+                        store.put("key", b"other")
+        for left in (self.root / "kept").glob("*.tmp"):     # the refused one above
+            left.unlink()
+        self.assertEqual(store.get("key"), b"shader")
+        writing, rest = self.root / "kept/a.1.1.tmp", self.root / "kept/b.1.1.tmp"
+        writing.write_bytes(b"half")
+        rest.write_bytes(b"half")
+        os.utime(rest, (1, 1))
+        store.prune()
+        self.assertEqual((writing.exists(), rest.exists()), (True, False), "only the rests of builds long gone are taken away")
+
     def test_only_what_changed_is_compiled(self):
         self.assertEqual(self.make()[0], ["a", "b"])
         runs, first = self.make()

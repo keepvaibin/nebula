@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 
 FORMAT = b"nebula-shader-cache-2"
 INCLUDE = re.compile(r'#[ \t]*include(?![A-Za-z0-9_])[ \t]*([^\n]*)')
@@ -180,7 +181,19 @@ class Store:
         temp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
         with open(temp, "wb") as f:
             f.write(hashlib.sha256(data).digest() + data)
-        os.replace(temp, path)
+        for wait in (0.02, 0.1, 0.5, 2, None):
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                # Another shader step of this folder reads or writes the same shader. Its key names all that decides its
+                # bytes: what is there is as good, when it is whole.
+                if self.get(key) == data:
+                    os.remove(temp)
+                    return
+                if wait is None:
+                    raise
+                time.sleep(wait)
 
     def prune(self):
         """The oldest shaders no source of this tree compiles to now, past KEEP_BYTES of them, and the rests of stopped builds."""
@@ -190,7 +203,8 @@ class Store:
         for entry in os.scandir(self.folder):
             try:
                 if entry.name.endswith(".tmp"):
-                    if int(entry.name.split(".")[1]) != os.getpid():
+                    # Not a file another step is writing at this moment.
+                    if time.time() - entry.stat().st_mtime > 3600:
                         os.remove(entry.path)
                 elif entry.name not in self.used:
                     spare.append((entry.stat().st_mtime, entry.stat().st_size, entry.path))

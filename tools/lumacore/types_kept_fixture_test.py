@@ -99,6 +99,39 @@ def main():
     mine.write_text(json.dumps(rows), encoding="utf-8")
     case("another define in the command", True)
     case("and again", False)
+    # Files that were not there when the headers were read: no text that was read changes when they come.
+    first, second = out / "first", out / "second"
+    for folder in (first, second, header.parent / "asked"):
+        folder.mkdir()
+    for row in rows:
+        if "command" in row:
+            row["command"] += " -I%s -I%s" % (first.as_posix(), second.as_posix())
+        else:
+            row["arguments"] += ["-I" + first.as_posix(), "-I" + second.as_posix()]
+    mine.write_text(json.dumps(rows), encoding="utf-8")
+    (second / "fx_size.inc").write_text("#define FX_SIZE 2\n", encoding="utf-8")
+    (out / "outside.inc").write_text("#define FX_OUTSIDE 1\n", encoding="utf-8")
+    header.write_bytes(text + b"""
+#include <fx_size.inc>
+#include "asked/there.inc"
+#if __has_include("fx_asked.inc")
+struct FxKeptHas { char asked[3]; };
+#endif
+struct FxKeptSize { char sized[FX_SIZE]; };
+""")
+    (header.parent / "asked" / "there.inc").write_text('#include "../fx_far.inc"\n', encoding="utf-8")
+    (header.parent / "fx_far.inc").write_text("\n", encoding="utf-8")
+    case("a header that reads files of other endings", True)
+    case("and once more", False)
+    (first / "fx_size.inc").write_text("#define FX_SIZE 5\n", encoding="utf-8")
+    case("a new file in an earlier folder", True)
+    (header.parent / "fx_asked.inc").write_text("\n", encoding="utf-8")
+    case("the answer of a __has_include", True)
+    (header.parent / "fx_size.inc").write_text("#define FX_SIZE 7\n", encoding="utf-8")
+    case("a new file beside the header", True)
+    (first / "fx_size.inc").unlink()
+    case("the one in the earlier folder gone again", True)
+    case("and nothing more", False)
     tool.write_bytes(tool.read_bytes() + b"# another generator\n")
     case("an edited generator", True)
     if failed:

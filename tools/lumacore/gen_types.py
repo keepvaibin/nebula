@@ -344,9 +344,32 @@ def digest(path):
         return None
 
 
+def looked_in(raw):
+    """Every file's name in the folders the command looks for headers in. A file that was not there when the headers were
+    read is in no list of what was read, and may now stand before one that is, or answer a __has_include."""
+    folders, names = [], []
+    for i, word in enumerate(raw):
+        for flag in ("-I", "-iquote", "-isystem", "-idirafter", "-imsvc", "/I", "-external:I", "/external:I", "-iprefix", "-iwithprefix"):
+            if word == flag and i + 1 < len(raw):
+                folders.append(raw[i + 1])
+            elif word.startswith(flag) and len(word) > len(flag):
+                folders.append(word[len(flag):].lstrip("="))
+    for folder in folders:
+        for at, below, files in os.walk(folder):
+            below.sort()
+            names.append("%s: %s" % (at, "/".join(sorted(files))))
+    return names
+
+
+def beside(files):
+    """{folder: its files' names} of each folder a file was read from: an #include in quotes looks there first."""
+    return {d: sorted(os.listdir(d)) if os.path.isdir(d) else None for d in sorted({os.path.dirname(f) for f in files})}
+
+
 def read_key(args, raw, headers, tools):
-    """All a reading stands on but the text of the files it read (keep_reading writes those beside it)."""
+    """All a reading stands on but the text of the files it read and what lies beside them (keep_reading writes those)."""
     stands = [str(x) for x in (args, raw, headers, GAME_TREES, ROOT, LONG_BITS, os.getcwd(), sys.version)]
+    stands += looked_in(raw)
     for tool in tools:
         s = os.stat(tool)
         stands.append("%s %d %d" % (tool, s.st_size, s.st_mtime_ns))
@@ -364,7 +387,7 @@ def keep_reading(path, asked, reader, included):
     texts = {f: h for f, h in texts.items() if _norm(f) != _norm(OUT / "luma_types_unit.cpp")}
     if None in texts.values() or any(os.stat(f).st_mtime >= STARTED for f in texts):
         return
-    body = pickle.dumps({"asked": asked, "texts": texts, "included": included,
+    body = pickle.dumps({"asked": asked, "texts": texts, "beside": beside(texts), "included": included,
                          "reading": {k: getattr(reader, k) for k in READING}}, pickle.HIGHEST_PROTOCOL)
     part = path.with_name("%s.%d.part" % (path.name, os.getpid()))
     part.write_bytes(hashlib.sha256(body).digest() + body)
@@ -380,7 +403,7 @@ def take_reading(path, asked):
     if hashlib.sha256(data[32:]).digest() != data[:32]:
         return None, None
     had = pickle.loads(data[32:])
-    if had["asked"] != asked or any(digest(f) != h for f, h in had["texts"].items()):
+    if had["asked"] != asked or had["beside"] != beside(had["texts"]) or any(digest(f) != h for f, h in had["texts"].items()):
         return None, None
     reader = Reader.__new__(Reader)
     reader.unit_pass = False
