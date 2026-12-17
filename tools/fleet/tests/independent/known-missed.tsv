@@ -106,3 +106,9 @@ verdict.require-asks-nothing	agent-1	gap	an empty cell in the release's list mat
 verdict.spans-impossible	agent-1	gap	the order of the times is not looked at
 verdict.harness.device-lost-on-purpose	agent-1	defect	false failure: the tests that take the card away themselves
 verdict.harness.crash-on-purpose	agent-1	defect	false failure: the tests that must end in a crash, or before a frame
+select.mod-engine	agent-1	policy	a landing runs no mod suite (scope.tsv, the mods line): a change of the mod engine is tested by the test driver's own load only
+select.mod-test	agent-1	policy	the same: a changed mod test is not played, only mods/pages
+select.mod-runner	agent-1	policy	the same for the program that plays them
+select.tracer-shader-step	agent-1	defect	tools/** brings no start: what the program makes is built and never run
+select.type-maker	agent-1	defect	the same; harness/self and description/self see its fixtures only
+select.unit-test-tools	agent-1	defect	14 tools that CTest starts change under repo,tools, which has no unit test
