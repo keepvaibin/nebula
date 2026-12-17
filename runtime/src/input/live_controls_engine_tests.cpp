@@ -340,8 +340,46 @@ void gesture_pictures_by_device() {
     check(pengine.sample(pframe, host).gestures_by_motion, "a hand's turn of the motion controller takes the controls");
 }
 
+// Only a pointer the gyro hid in play waits for recenter (GH/87: on Linux no mouse owns the pointer at the start, so it
+// hid during the first seconds at rest and the gyro then never showed it).
+void gyro_shows_a_pointer_it_did_not_hide() {
+    auto config = default_controls_config();
+    const auto scheme = ControlScheme::PlayStation;
+    LivePad pad; pad.sample.connected = true; pad.sample.scheme = scheme; pad.imu_live = true; pad.gravity_valid = true;
+    LiveControlsFrame frame{config}; frame.use_pads = true; frame.window_focused = true; frame.pads = std::span(&pad, 1);
+    const auto hold = [&](LiveControlsEngine& engine, Host& host, float turn, int frames) {
+        pad.gyro_x = turn;
+        LiveControlsResult result;
+        for (int i = 0; i < frames; ++i) { host.advance(); result = engine.sample(frame, host); }
+        return result;
+    };
+    const int rest = static_cast<int>(kDefaultPointerHideSeconds * 60.0f) + 60;
+    for (const auto context : {PlayContext::Menu, PlayContext::Play}) {
+        LiveControlsEngine engine; Host host;
+        frame.context = context;
+        auto result = hold(engine, host, 0.0f, rest);
+        check(!result.input.pointer_on, "a pointer at rest from the start hides");
+        result = hold(engine, host, 0.02f, 30);
+        check(result.pointer_owner == PointerSource::Gyro && result.input.pointer_on && result.input.pointer_x > 0.2f,
+              "the gyro's first turn shows a pointer it did not hide");
+    }
+    LiveControlsEngine menu; Host host;
+    frame.context = PlayContext::Menu;
+    (void)hold(menu, host, 0.02f, 30);
+    check(!hold(menu, host, 0.0f, rest).input.pointer_on, "the gyro's pointer hides at rest in a menu");
+    check(hold(menu, host, -0.02f, 30).input.pointer_on, "in a menu a turn shows it again: there it is needed");
+    check(!hold(menu, host, 0.0f, rest).input.pointer_on, "and it hides at rest again");
+    frame.context = PlayContext::Play;
+    check(hold(menu, host, 0.02f, 30).input.pointer_on, "hidden in the menu, it shows with the first turn in play");
+    check(!hold(menu, host, 0.0f, rest).input.pointer_on, "the gyro's pointer hides at rest in play");
+    check(!hold(menu, host, -0.02f, 30).input.pointer_on, "hidden by the gyro in play it waits for recenter");
+    frame.context = PlayContext::Menu;
+    check(hold(menu, host, 0.02f, 30).input.pointer_on, "a menu opened then has its pointer");
+}
+
 int main() {
     try {
+        gyro_shows_a_pointer_it_did_not_hide();
         resting_gyro_keeps_icons();
         gesture_pictures_by_device();
         families_and_keyboard(); mouse_samples(); motion_context_and_instances(); host_controls_and_device_motion();

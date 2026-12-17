@@ -160,6 +160,7 @@ private:
     std::uint64_t s_pointer_clock_us = 0u;
     galaxy::input::RecenterHold s_recenter{};
     galaxy::input::PointerRestHide s_rest_hide{};
+    bool s_hidden_by_gyro_in_play = false;  // what hid it, while it is hidden
     galaxy::input::MouseRestHide s_mouse_rest_hide{};
     galaxy::input::tilt::Tilt s_tilt{};
     bool s_previous_shake = false;

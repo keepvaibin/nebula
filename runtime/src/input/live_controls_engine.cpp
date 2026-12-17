@@ -628,20 +628,26 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
         owner != galaxy::input::PointerSource::Gyro) {
         pointer_active = true;
     }
-    // Still-pointer hiding (pointer_control.h PointerRestHide): a hidden gyro
-    // pointer comes back only with recenter; a stick pointer also with a push
-    // or a move out of the radius.
+    // Still-pointer hiding (pointer_control.h PointerRestHide): a pointer the gyro hid in play comes back only with
+    // recenter; any other (a stick's, one that hid in a menu or before the gyro took it) also with a push or a move out
+    // of the radius. A menu needs its pointer, so nothing waits for recenter there.
     const bool controller_owned = owner == galaxy::input::PointerSource::Stick ||
                                   owner == galaxy::input::PointerSource::Gyro ||
                                   owner == galaxy::input::PointerSource::Touch ||
                                   (owner == galaxy::input::PointerSource::None && use_pads);
+    const bool by_gyro_in_play = owner == galaxy::input::PointerSource::Gyro &&
+                                 play_context == galaxy::input::PlayContext::Play && !frame.host_menu;
+    const bool was_hidden = s_rest_hide.hidden;
     const bool rest_hidden = s_rest_hide.update(
         s_pointer_x, s_pointer_y, now_us, controller_owned,
         recenter.pinned || recenter.released ||
             (owner == galaxy::input::PointerSource::Stick && activity.stick) ||
             (owner == galaxy::input::PointerSource::Touch && activity.touch),
-        owner == galaxy::input::PointerSource::Gyro,
+        by_gyro_in_play && s_hidden_by_gyro_in_play,
         pointer_hide_seconds, pointer_hide_radius);
+    if (rest_hidden && !was_hidden) {
+        s_hidden_by_gyro_in_play = by_gyro_in_play;
+    }
     if (rest_hidden) {
         pointer_active = false;
     }

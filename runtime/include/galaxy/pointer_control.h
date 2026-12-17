@@ -64,8 +64,8 @@ inline constexpr float kPointerVisibleLimit = 1.02f;
 // kPointerHideFilterSeconds so a one-report spike does not count, is compared with an
 // anchor: while it stays within `radius` of the anchor a timer runs, and after
 // `hide_seconds` the pointer hides. Hand tremor and small jerks inside the radius never
-// restart the timer; leaving the radius re-anchors and restarts it. A hidden gyro
-// pointer (`latch`) stays hidden until `reveal` (recenter). A hidden stick pointer also
+// restart the timer; leaving the radius re-anchors and restarts it. A pointer the gyro hid
+// in play (`latch`) stays hidden until `reveal` (recenter). Any other hidden pointer also
 // shows again when it leaves the radius or the stick is pushed. A mouse-owned pointer
 // hides by MouseRestHide instead.
 //
