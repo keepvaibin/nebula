@@ -2,10 +2,14 @@
 // render_queue.h: the game thread's place in the render queue while the render thread is held in any piece of work.
 #include "galaxy/render/render_queue.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <string>
+#include <vector>
 
+using galaxy::render::LateLists;
 using galaxy::render::NewestPictureHold;
 using galaxy::render::present_left_for_newer;
 using galaxy::render::queue_place;
@@ -15,9 +19,9 @@ namespace {
 
 int failures = 0;
 
-void check(bool condition, const char* what) {
+void check(bool condition, const std::string& what) {
     if (!condition) {
-        std::printf("FAIL: %s\n", what);
+        std::printf("FAIL: %s\n", what.c_str());
         ++failures;
     }
 }
@@ -53,6 +57,48 @@ Shown shown_of(std::int64_t walk, std::int64_t held, int frames) {
 constexpr std::size_t kDepth = 2;
 constexpr std::size_t kStalled = 8;
 constexpr std::uint64_t kStall = 20'000'000u;
+
+// Ten seconds of 60 steps over a card that takes `picture` us a picture: steps due every 16.7 ms, each 4 ms of the game
+// thread, waiting for a place in the queue (queue_place); the render thread takes the oldest list, waits for one of two pictures in
+// flight to end and hands its own over, or leaves the list (`leaves`).
+struct Paced {
+    int steps = 0, pictures = 0;
+    std::int64_t latest_us = 0;  // the oldest step a picture showed as its drawing began, after the first second
+};
+Paced paced_by(std::int64_t picture, bool leaves) {
+    constexpr std::int64_t kStep = 16'667, kEnd = 10'000'000;
+    LateLists late;
+    Paced out;
+    std::int64_t taken_until = 0;
+    std::vector<std::int64_t> queue;  // each waiting list's due moment
+    std::int64_t step_done = 4'000, card_free = 0, earlier = 0, began = 0;
+    for (std::int64_t now = 1; now < kEnd; now += 100) {
+        // The render thread's piece of work: the walk and the wait for its slot, until both are past.
+        const bool working = now < taken_until || now < earlier;
+        if (now >= step_done && queue_place(queue.size(), kDepth, kStalled, working ? static_cast<std::uint64_t>(began) * 1'000u : 0u,
+                                            static_cast<std::uint64_t>(now) * 1'000u, kStall).take) {
+            queue.push_back(std::int64_t{out.steps} * kStep + 1);
+            ++out.steps;
+            step_done = std::max(now, std::int64_t{out.steps} * kStep) + 4'000;
+        }
+        if (working || queue.empty()) {
+            continue;
+        }
+        began = now;
+        const std::int64_t due = queue.front();
+        queue.erase(queue.begin());
+        if (leaves && late.may_leave(!queue.empty(), due, now, kStep)) {
+            taken_until = now + 300;
+            continue;
+        }
+        out.latest_us = now > 1'000'000 ? std::max(out.latest_us, now - due) : 0;
+        taken_until = now + 2'000;  // the walk
+        earlier = card_free;        // the picture before ends: its slot is this thread's next
+        card_free = std::max(card_free, now + 2'000) + picture;
+        ++out.pictures;
+    }
+    return out;
+}
 
 // The producer's loop over a render thread whose work began at `started` (0: between pieces) and does not end: the
 // lists it queues by `until` (the moment it gives up looking), starting from `queued`.
@@ -145,6 +191,17 @@ int main() {
     late.presented(0, 33'333, 16'667);
     check(late.allowance() == 1u && !late.may_leave(33'333 + 2 * 16'667, 16'667) && late.allowance() == 1u,
           "two steps past the present's return: presented, the allowance kept");
+    // A card slower than the steps: the steps keep their 60 a second, the pictures come at the card's rate.
+    for (const std::int64_t picture : {5'000, 15'000, 22'000, 30'000, 45'000, 70'000}) {
+        const Paced paced = paced_by(picture, true);
+        const std::int64_t card = 1'000'000 / picture;
+        std::printf("pictures of %d us: %d steps, %d pictures, the oldest step shown %d us late\n", static_cast<int>(picture), paced.steps,
+                    paced.pictures, static_cast<int>(paced.latest_us));
+        check(paced.steps >= 598, "the steps keep 60 a second with pictures of " + std::to_string(picture) + " us");
+        check(paced.pictures >= (card < 60 ? card * 10 * 9 / 10 : 598), "and the pictures the card's rate");
+        check(paced.latest_us <= 3 * 16'667 + 2 * picture, "and no picture shows a step much older than the card makes it");
+    }
+    check(paced_by(30'000, false).steps < 350, "with every list drawn the same card slows the game to its pictures");
 #if defined(__linux__) && !defined(__ANDROID__)
     check(galaxy::render::kPresentNewestOnly, "desktop Linux follows the newest picture's rule");
 #else

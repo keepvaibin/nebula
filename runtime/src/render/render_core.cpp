@@ -1386,12 +1386,35 @@ bool RenderCore::newer_present_queued(const FrameChunk& chunk) {
     return newer;
 }
 
+void RenderCore::note_list_undrawn() {
+    if (++undrawn_lists_ % 1800u == 1u) {
+        std::cerr << "[frame-rate] lists left undrawn, at the present rate or for a newer one behind a late one: " << undrawn_lists_ << '\n';
+    }
+}
+
 bool RenderCore::list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list) {
-    if (interp_on_ || interp_stopping_ || chunk.black || calibration_.stage != 0u || native_settings_overlay_visible() ||
-        frame_generation_running() || galaxy::extensions::keeps_pictures()) {
+    if (interp_on_ || chunk.black || calibration_.stage != 0u || native_settings_overlay_visible() || frame_generation_running() ||
+        !core::may_go_undrawn(list)) {
         return false;
     }
-    return core::may_go_undrawn(list) && present_rate_leaves_out();
+    if (!interp_stopping_ && present_rate_leaves_out()) {
+        return !galaxy::extensions::keeps_pictures();  // an extension that keeps pictures names them by their steps
+    }
+    return late_for_newer(chunk);
+}
+
+// LateLists: a newer list that shows waits behind this one, whose step is past due. A run of fixed steps has no due
+// moments, so none of its lists is late: every picture is drawn.
+bool RenderCore::late_for_newer(const FrameChunk& chunk) {
+    bool newer = false;
+    {
+        const std::lock_guard<std::mutex> lock(queue_mutex_);
+        const std::uint64_t epoch = device_gate_.epoch();
+        newer = std::any_of(frame_queue_.begin(), frame_queue_.end(), [epoch](const FrameChunk& queued) {
+            return queued.list != nullptr && queued.shows && !queued.black && queued.device_epoch == epoch;
+        });
+    }
+    return late_lists_.may_leave(newer, chunk.list_step_qpc, galaxy::qpc_now(), game_step_ticks());
 }
 
 void RenderCore::present_cached_display(
@@ -1482,7 +1505,10 @@ bool RenderCore::bear_device_loss(std::exception_ptr error) {
         if (!galaxy::crash::is_gpu_lost(lost.what()) && !gpu::device_removed(renderer_.device())) {
             return false;
         }
-        std::cerr << "[render] the graphics card was reset: " << lost.what() << '\n';
+        // One line for every loss, on every renderer and however it was seen (a removed device, a fence that never came):
+        // what a log search and the harness look for.
+        std::cerr << "[render] the graphics card was reset (DEVICE REMOVED, loss " << ++device_losses_seen_ << " of this run): "
+                  << lost.what() << '\n';
     } catch (...) {
         return false;
     }
@@ -2643,6 +2669,18 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         }
     }
     if (interp_on_ && shows && !interp_stopping_ && chunk.shows && !(chunk.present_swap_chain && chunk.black)) {
+        // On a card slower than the steps the late list is left here too, while the sequence before it plays on: its own
+        // sequence would walk it whether or not a picture of it was shown. Its services' operations come after the playing
+        // list's, so that one has walked.
+        if (!schedule_.waiting() && interp_entry_ != nullptr && !interp_entry_->ops_waiting && calibration_.stage == 0u &&
+            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && late_for_newer(chunk)) {
+            entry.undrawn = true;
+            begin_walk_frame(entry);
+            (void)renderer_.end_frame(false, nullptr, nullptr);
+            ++frame_index_;
+            note_list_undrawn();
+            return;
+        }
         // It walks on the display's clock, after the frames between it and the list before: its sequence starts as it
         // arrives (I-004), on its own step's moment. A present already asked for it only feeds the cadence count.
         start_interp_sequence(entry, chunk.list_asked_qpc, chunk.list_step_qpc);
@@ -2673,7 +2711,8 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     render_still_run_ = entry.still_run;
     const std::int64_t frame_began = galaxy::qpc_now();
     // 2D: a list whose picture the present rate leaves unshown (under 60 a second: at 30 every other step's) is not drawn,
-    // so the GPU's time follows the pictures shown, not the steps. Its services' operations are applied all the same
+    // so the GPU's time follows the pictures shown, not the steps; nor a late one with a newer behind it (LateLists), so
+    // the steps keep their rate on a card that does not. Its services' operations are applied all the same
     // (begin_walk_frame); with no picture made nothing presents (frame_end_present), and an asked present repeats the shown
     // picture, which it skips. The next list pairs with the one drawn before it (list_arrived).
     entry.undrawn = shows && list_may_go_undrawn(chunk, list);
@@ -2688,8 +2727,8 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, time);
         galaxy::pacing::walk_ended();
         galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
-    } else if (++undrawn_lists_ % 1800u == 1u) {
-        std::cerr << "[frame-rate] lists left undrawn at the present rate: " << undrawn_lists_ << '\n';
+    } else {
+        note_list_undrawn();
     }
     if (calibration_.stage != 0u) [[unlikely]] {
         calibrate_first_start((list.flags & NEBULA_FRAME_HAS_SCENE) != 0u,

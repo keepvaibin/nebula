@@ -1084,7 +1084,11 @@ private:
     // 2D: whether a list that shows need not be drawn: its picture would go unshown at the present rate, and nothing the
     // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
+    [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
+    void note_list_undrawn();
     std::uint64_t undrawn_lists_ = 0u;  // since the start
+    std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
+    LateLists late_lists_;              // the render thread's
 
     // A temporal scene's texture level shift in 32nds, from its render scale to the output's (0 outside one).
     float scene_mip_bias_ = 0.0f;
