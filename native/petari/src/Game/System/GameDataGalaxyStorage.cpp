@@ -285,6 +285,7 @@ void GameDataAllGalaxyStorage::initializeData() {
     for (s32 idx = 0; idx < getGalaxyNum(); idx++) {
         getGalaxyStorage(idx)->resetAllData();
     }
+    mKept.clear();
 }
 
 s32 GameDataAllGalaxyStorage::findIndex(const char* pGalaxyName) const {
@@ -298,20 +299,21 @@ s32 GameDataAllGalaxyStorage::findIndex(u16 galaxyNameHash) const {
 }
 
 void GameDataSomeGalaxyStorage::writeRecord(SaveWriter& rWriter) const {
-    rWriter.writeU32(static_cast< u32 >(mSlots));
+    rWriter.writeU32(static_cast< u32 >(mSlots) + mKept.getCount());
     for (s32 scenarioNo = 0; scenarioNo < mSlots; scenarioNo++) {
         rWriter.writeU8((hasPowerStar(scenarioNo) ? MissionFlag_PowerStar : 0) | (isAlreadyVisited(scenarioNo) ? MissionFlag_Visited : 0));
         rWriter.writeU32(mMaxCoinNum[scenarioNo]);
     }
+    mKept.write(rWriter);
 }
 
-// Missions past this galaxy's room (a mod's that has fewer now) are skipped.
 ChunkRead GameDataSomeGalaxyStorage::readRecord(SaveReader& rReader) {
     const u32 missions = rReader.readU32();
     if (missions > static_cast< u32 >(rReader.getAvailable()) / 5) {
         return ChunkRead::Damaged;
     }
     for (u32 idx = 0; idx < missions; idx++) {
+        const u8* const pMission = rReader.getCursor();
         const u8 flags = rReader.readU8();
         const u32 coins = rReader.readU32();
         if ((flags & ~(MissionFlag_PowerStar | MissionFlag_Visited)) != 0 || coins > 0xFFFF) {
@@ -319,6 +321,9 @@ ChunkRead GameDataSomeGalaxyStorage::readRecord(SaveReader& rReader) {
         }
         const s32 scenarioNo = static_cast< s32 >(idx);
         if (!hasSlot(scenarioNo)) {
+            if (!mKept.add(pMission, static_cast< u32 >(rReader.getCursor() - pMission))) {
+                return ChunkRead::Damaged;
+            }
             continue;
         }
         if ((flags & MissionFlag_PowerStar) != 0) {
@@ -337,31 +342,37 @@ const char* GameDataAllGalaxyStorage::getRecordName() const {
 }
 
 void GameDataAllGalaxyStorage::writeRecord(SaveWriter& rWriter) const {
-    rWriter.writeU32(static_cast< u32 >(getGalaxyNum()));
+    rWriter.writeU32(static_cast< u32 >(getGalaxyNum()) + mKept.getCount());
     for (s32 idx = 0; idx < getGalaxyNum(); idx++) {
         const GameDataSomeGalaxyStorage* const pStorage = mSomeGalaxyStorages[idx];
         rWriter.writeName(pStorage->mGalaxyName);
         pStorage->writeRecord(rWriter);
     }
+    mKept.write(rWriter);
 }
 
-// A galaxy this game does not have (a removed mod's) is skipped.
+// A galaxy this game does not have (a removed mod's) is kept as it is.
 ChunkRead GameDataAllGalaxyStorage::readRecord(SaveReader& rReader) {
     bool isUnknown = false;
     const u32 count = rReader.readU32();
     for (u32 idx = 0; idx < count && !rReader.isOver(); idx++) {
+        const u8* const pEntry = rReader.getCursor();
         const char* const pName = rReader.readName();
         if (pName == nullptr) {
             return ChunkRead::Damaged;
         }
         const s32 galaxyIndex = findIndex(pName);
-        if (galaxyIndex < 0) {
-            isUnknown = true;
-        }
         // An unknown galaxy's missions are read past by the storage that keeps none.
         GameDataSomeGalaxyStorage* const pStorage = galaxyIndex >= 0 ? mSomeGalaxyStorages[galaxyIndex] : mNoGalaxy;
         if (pStorage->readRecord(rReader) == ChunkRead::Damaged) {
             return ChunkRead::Damaged;
+        }
+        if (galaxyIndex < 0) {
+            isUnknown = true;
+            mNoGalaxy->mKept.clear();
+            if (!mKept.add(pEntry, static_cast< u32 >(rReader.getCursor() - pEntry))) {
+                return ChunkRead::Damaged;
+            }
         }
     }
     return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;

@@ -231,7 +231,8 @@ bool SaveDataHandleSequence::isActive() const {
 }
 
 bool SaveDataHandleSequence::isPreparedReset() const {
-    return mSaveDataHandler == nullptr || mSaveDataHandler->isDone();
+    // A read the drive never answered, which the player chose to play on without, is not waited for (its buffer stays the handler's).
+    return mSaveDataHandler == nullptr || mSaveUnread || mSaveDataHandler->isDone();
 }
 
 void SaveDataHandleSequence::restoreFromReset() {
@@ -753,8 +754,10 @@ bool SaveDataHandleSequence::tryProcessDoneKeyWait(const char* pSystemMessageId)
     return false;
 }
 
+// Nothing is ever written over a newer Nebula's save, whatever asks (N-01: a file made, erased or copied at the file select did, after a
+// question about a damaged file). exeSave has said so before it comes here.
 bool SaveDataHandleSequence::tryNoSave() {
-    if (mIsNoSaveMode) {
+    if (mIsNoSaveMode || mSaveIsNewer) {
         setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
 
         mSucceeded = true;

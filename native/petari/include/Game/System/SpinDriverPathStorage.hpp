@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/BinaryDataChunkHolder.hpp"
+#include "Game/System/SaveKept.hpp"
 #include "Game/Util/Array.hpp"
 
 class GalaxyStatusAccessor;
@@ -64,6 +65,7 @@ public:
     SpinDriverPathStorageScenario* mScenarioStorage;
     s32 mNumScenarios;
     const char* mGalaxyName;
+    SaveKept mKept;  // the file's scenarios this galaxy does not have now, each as the record writes one
 };
 
 class SpinDriverPathStorage : public BinaryDataChunkBase {
@@ -84,4 +86,5 @@ public:
     SpinDriverPathStorageGalaxy* findFromHashCode(u16 galaxyNameHash);
 
     MR::Vector< MR::AssignableArray< SpinDriverPathStorageGalaxy* > > mGalaxyStorage;
+    SaveKept mKept;  // the galaxies this game does not have, each as the record writes one
 };

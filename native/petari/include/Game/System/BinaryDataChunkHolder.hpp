@@ -2,11 +2,12 @@
 
 #include "Game/System/SaveBinary.hpp"
 #include "Game/System/SaveBytes.hpp"
+#include "Game/System/SaveKept.hpp"
 
 // What a record's or an old chunk's read found.
 enum class ChunkRead {
     Ok,       // every entry read
-    Unknown,  // read, with entries of content this game does not have (a removed mod's galaxy, say) skipped
+    Unknown,  // read, with entries of content this game does not have (a removed mod's galaxy, say) kept as they are (an old chunk's: skipped)
     Damaged,  // the data does not hold together: the file's load fails
 };
 
@@ -64,6 +65,10 @@ public:
     // A file makeFileBinary made: every part first to its initial values, then each record read. False: the file
     // does not hold together, or a record of a version this game does not read or one that is damaged.
     bool loadFromFileBinary(const u8* pData, u32 dataSize);
+    // The records of the file read last that this game has no part for go: a new or an erased file has none.
+    void forgetOthers() {
+        mOthers.clear();
+    }
     // A file of the console's chunk layout, read once to convert it (SaveDataHandler).
     bool loadFromChunkBinary(const u8* pData, u32 dataSize);
     BinaryDataChunkBase* findFromSignature(u32 signature) const;
@@ -76,4 +81,5 @@ public:
     BinaryDataChunkBase** mChunks;
     s32 mChunkRoom;
     s32 mNumChunks;
+    SaveKept mOthers;  // the records this game has no part for, whole
 };

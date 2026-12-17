@@ -33,7 +33,7 @@ void GameEventFlagStorage::writeRecord(SaveWriter& rWriter) const {
             count++;
         }
     }
-    rWriter.writeU32(count);
+    rWriter.writeU32(count + mKept.getCount());
 
     for (GameEventFlagIter iter = GameEventFlagTable::getBeginIter(); !iter.isEnd(); iter.goNext()) {
         if ((iter.getFlag()->mSaveFlag & 0x1) != 0) {
@@ -42,13 +42,15 @@ void GameEventFlagStorage::writeRecord(SaveWriter& rWriter) const {
         rWriter.writeName(iter.getFlag()->mName);
         rWriter.writeU8(isOn(iter.getFlag()) ? 1 : 0);
     }
+    mKept.write(rWriter);
 }
 
-// A name this game has no saved flag of (a removed mod's galaxy) is skipped.
+// A name this game has no saved flag of (a removed mod's galaxy) is kept as it is.
 ChunkRead GameEventFlagStorage::readRecord(SaveReader& rReader) {
     bool isUnknown = false;
     const u32 count = rReader.readU32();
     for (u32 i = 0; i < count && !rReader.isOver(); i++) {
+        const u8* const pEntry = rReader.getCursor();
         const char* const pName = rReader.readName();
         const u8 state = rReader.readU8();
         if (pName == nullptr || state > 1) {
@@ -59,6 +61,9 @@ ChunkRead GameEventFlagStorage::readRecord(SaveReader& rReader) {
             set(pFlag, state != 0);
         } else {
             isUnknown = true;
+            if (!mKept.add(pEntry, static_cast< u32 >(rReader.getCursor() - pEntry))) {
+                return ChunkRead::Damaged;
+            }
         }
     }
     return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
@@ -93,6 +98,7 @@ void GameEventFlagStorage::initializeData() {
     for (s32 i = 0; i < mFlagBitArray->size(); i++) {
         mFlagBitArray->set(i, false);
     }
+    mKept.clear();
 }
 
 u32 GameEventFlagStorage::makeHeaderHashCode() const {

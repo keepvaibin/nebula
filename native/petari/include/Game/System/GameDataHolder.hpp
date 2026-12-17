@@ -10,6 +10,7 @@ class GameDataSomeScenarioAccessor;
 class GameEventFlagChecker;
 class GameEventValueChecker;
 class LumaSaveChunk;
+class ModGalaxyChunk;
 class Table;
 class SpinDriverPathStorage;
 class StarPieceAlmsStorage;
@@ -80,6 +81,8 @@ public:
     // Mods' values in this file (services/save.md): its record, and the bytes it adds to the file, head included.
     LumaSaveChunk* getLumaChunk() const { return mLumaChunk; }
     u32 getLumaChunkRoom() const;
+    // What the records keep of the mod's galaxies that are not there now goes (the mod's FORGET). Whether there was any.
+    bool forgetModGalaxies(const char* pModId);
     SaveFileId getFileId() const {
         return {mIsMario ? SaveFileId::Kind_Mario : SaveFileId::Kind_Luigi, mUser};
     }
@@ -98,4 +101,5 @@ public:
     s32 mUser;
     const UserFile* mUserFile;
     LumaSaveChunk* mLumaChunk;
+    ModGalaxyChunk* mModGalaxyChunk;
 };

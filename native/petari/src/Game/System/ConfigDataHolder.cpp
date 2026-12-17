@@ -107,6 +107,7 @@ void ConfigDataHolder::resetAllData() {
     mCreateChunk->initializeData();
     mMii->initializeData();
     mMisc->initializeData();
+    mChunkHolder->forgetOthers();
 }
 
 u32 ConfigDataHolder::makeFileBinary(u8* pBuffer, u32 size) {

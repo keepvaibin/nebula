@@ -174,6 +174,7 @@ void SpinDriverPathStorageGalaxy::resetAllData() {
     for (s32 idx = 0; idx < mNumScenarios; idx++) {
         mScenarioStorage[idx].resetAllData();
     }
+    mKept.clear();
 }
 
 void SpinDriverPathStorageGalaxy::updateValue(int scenarioNo, int spinDriverIndex, f32 drawRange) {
@@ -190,7 +191,7 @@ s32 SpinDriverPathStorageGalaxy::countSavedScenarios() const {
             count++;
         }
     }
-    return count;
+    return count + static_cast< s32 >(mKept.getCount());
 }
 
 // The old chunk's block: u16 name hash, u16 block size, u8 scenario count, u8 pad, then each scenario's block.
@@ -227,6 +228,7 @@ void SpinDriverPathStorage::initializeData() {
     for (s32 idx = 0; idx < mGalaxyStorage.size(); idx++) {
         mGalaxyStorage[idx]->resetAllData();
     }
+    mKept.clear();
 }
 
 // A galaxy or scenario the tables don't have keeps no path (-1: the launch star draws it from the start each time).
@@ -266,7 +268,7 @@ void SpinDriverPathStorage::writeRecord(SaveWriter& rWriter) const {
             galaxies++;
         }
     }
-    rWriter.writeU32(galaxies);
+    rWriter.writeU32(galaxies + mKept.getCount());
 
     for (s32 idx = 0; idx < mGalaxyStorage.size(); idx++) {
         const SpinDriverPathStorageGalaxy* const pGalaxy = mGalaxyStorage[idx];
@@ -295,14 +297,17 @@ void SpinDriverPathStorage::writeRecord(SaveWriter& rWriter) const {
                 rWriter.writeF32(rOne.mDrawRange < 1.0f ? rOne.mDrawRange : 1.0f);
             }
         }
+        pGalaxy->mKept.write(rWriter);
     }
+    mKept.write(rWriter);
 }
 
-// A galaxy or a scenario this game does not have (a removed mod's) is skipped.
+// A galaxy or a scenario this game does not have (a removed mod's) is kept as it is.
 ChunkRead SpinDriverPathStorage::readRecord(SaveReader& rReader) {
     bool isUnknown = false;
     const u32 galaxies = rReader.readU32();
     for (u32 galaxy = 0; galaxy < galaxies && !rReader.isOver(); galaxy++) {
+        const u8* const pEntry = rReader.getCursor();
         const char* const pName = rReader.readName();
         const u32 scenarios = rReader.readU32();
         if (pName == nullptr) {
@@ -310,6 +315,7 @@ ChunkRead SpinDriverPathStorage::readRecord(SaveReader& rReader) {
         }
         SpinDriverPathStorageGalaxy* const pGalaxy = findFromGalaxy(pName);
         for (u32 scenario = 0; scenario < scenarios && !rReader.isOver(); scenario++) {
+            const u8* const pScenarioEntry = rReader.getCursor();
             const u32 scenarioNo = rReader.readU32();
             const u32 paths = rReader.readU32();
             SpinDriverPathStorageScenario* const pScenario =
@@ -329,6 +335,16 @@ ChunkRead SpinDriverPathStorage::readRecord(SaveReader& rReader) {
                 if (pScenario != nullptr) {
                     pScenario->mOneStorage.push_back(one);
                 }
+            }
+            if (pGalaxy != nullptr && pScenario == nullptr &&
+                !pGalaxy->mKept.add(pScenarioEntry, static_cast< u32 >(rReader.getCursor() - pScenarioEntry))) {
+                return ChunkRead::Damaged;
+            }
+        }
+        if (pGalaxy == nullptr) {
+            isUnknown = true;
+            if (!mKept.add(pEntry, static_cast< u32 >(rReader.getCursor() - pEntry))) {
+                return ChunkRead::Damaged;
             }
         }
     }

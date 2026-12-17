@@ -1,3 +1,4 @@
+#include "Game/System/ModGalaxyChunk.hpp"
 #include "Game/System/LumaSave.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 #include "Game/System/NebulaHost.hpp"
@@ -837,6 +838,7 @@ namespace luma {
                 for (u32 i = sForgetApplied; i < count; i++) {
                     held = pSequence->mSaveDataHandler->forgetLumaMod(sForgetting.at(i)) || held;
                     if (pHolder != nullptr) {
+                        (void)pHolder->forgetModGalaxies(sForgetting.at(i));
                         pHolder->getLumaChunk()->forgetMod(sForgetting.at(i));
                     }
                 }
@@ -857,33 +859,36 @@ namespace luma {
             u32 sizeAt = 0;
             u32 dataAt = 0;
             u32 dataSize = 0;
-            if (LumaSaveChunk::findInFile(pFile, size, &sizeAt, &dataAt, &dataSize)) {
-                LumaSaveChunk values(nullptr);
-                if (values.parse(pFile + dataAt, dataSize) == LumaSaveChunk::Result_Ok) {
-                    // A row per mod with values, and per value another mod keeps for a mod ("<id>/" keys): the
-                    // REMOVED MODS line lists a mod whose only data is what a library keeps for it, and luma_save_kept
-                    // adds its rows up by id.
-                    const auto counted = [](void* pUser, const char*, u32, u32) { (*static_cast< u32* >(pUser))++; };
-                    values.forEachMod(counted, &count);
-                    values.forEachFor(counted, &count);
-                    pRows = count != 0 ? new KeptRow[count] : nullptr;
-                    if (pRows != nullptr) {
-                        RowsFill fill = {pRows, 0};
-                        const auto filled = [](void* pUser, const char* pId, u32 idLength, u32 bytes) {
-                            RowsFill& rFill = *static_cast< RowsFill* >(pUser);
-                            KeptRow& rRow = rFill.mRows[rFill.mCount++];
-                            for (u32 i = 0; i < idLength; i++) {
-                                rRow.mId[i] = pId[i];
-                            }
-                            rRow.mId[idLength] = '\0';
-                            rRow.mBytes = bytes;
-                        };
-                        values.forEachMod(filled, &fill);
-                        values.forEachFor(filled, &fill);
-                    } else {
-                        count = 0;  // no memory: this file's mods are not counted until it is stored again
+            // A file without mods' values may still hold a mod's galaxy.
+            LumaSaveChunk values(nullptr);
+            if (!LumaSaveChunk::findInFile(pFile, size, &sizeAt, &dataAt, &dataSize) ||
+                values.parse(pFile + dataAt, dataSize) != LumaSaveChunk::Result_Ok) {
+                values.initializeData();
+            }
+            // A row per mod with values, and per value another mod keeps for a mod ("<id>/" keys): the
+            // REMOVED MODS line lists a mod whose only data is what a library keeps for it, and luma_save_kept
+            // adds its rows up by id.
+            const auto counted = [](void* pUser, const char*, u32, u32) { (*static_cast< u32* >(pUser))++; };
+            values.forEachMod(counted, &count);
+            values.forEachFor(counted, &count);
+            ModGalaxyChunk::forEachOwned(pFile, size, counted, &count);
+            pRows = count != 0 ? new KeptRow[count] : nullptr;
+            if (pRows != nullptr) {
+                RowsFill fill = {pRows, 0};
+                const auto filled = [](void* pUser, const char* pId, u32 idLength, u32 bytes) {
+                    RowsFill& rFill = *static_cast< RowsFill* >(pUser);
+                    KeptRow& rRow = rFill.mRows[rFill.mCount++];
+                    for (u32 i = 0; i < idLength; i++) {
+                        rRow.mId[i] = pId[i];
                     }
-                }
+                    rRow.mId[idLength] = '\0';
+                    rRow.mBytes = bytes;
+                };
+                values.forEachMod(filled, &fill);
+                values.forEachFor(filled, &fill);
+                ModGalaxyChunk::forEachOwned(pFile, size, filled, &fill);
+            } else {
+                count = 0;  // no memory: this file's mods are not counted until it is stored again
             }
             lockKept();
             KeptRow* const pOld = sKeptFiles[index].mRows;
@@ -901,6 +906,7 @@ namespace luma {
             for (u32 i = 0; i < count; i++) {
                 pHandler->forgetLumaMod(sForgetting.at(i));
                 if (pHolder != nullptr) {
+                    (void)pHolder->forgetModGalaxies(sForgetting.at(i));
                     pHolder->getLumaChunk()->forgetMod(sForgetting.at(i));
                 }
             }

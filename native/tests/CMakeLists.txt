@@ -291,7 +291,7 @@ native_test(native_save_records_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_re
     "${game_src}/System/StarPieceAlmsStorage.cpp" "${game_src}/System/GameEventValueChecker.cpp"
     "${game_src}/System/GameEventFlagStorage.cpp" "${game_src}/System/GameEventFlagTable.cpp"
     "${game_src}/System/GameEventFlag.cpp" "${game_src}/System/GameDataGalaxyStorage.cpp"
-    "${game_src}/System/SpinDriverPathStorage.cpp" "${game_src}/System/LumaSaveChunk.cpp"
+    "${game_src}/System/SpinDriverPathStorage.cpp" "${game_src}/System/LumaSaveChunk.cpp" "${game_src}/System/ModGalaxyChunk.cpp"
     "${game_src}/System/BinaryDataChunkHolder.cpp" "${game_src}/System/BinaryDataContentAccessor.cpp"
     "${game_src}/System/SaveDataFileAccessor.cpp" "${game_src}/Util/BitArray.cpp" "${game_src}/Util/HashUtil.cpp"
     "${game_src}/Util/MemoryUtil.cpp" "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp"

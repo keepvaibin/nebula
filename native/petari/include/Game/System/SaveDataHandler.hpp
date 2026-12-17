@@ -75,6 +75,7 @@ public:
     // FORGET (services/save.md 5): `pId`'s values out of each game-data file in memory (written by the next save). True
     // when a file held some.
     bool forgetLumaMod(const char* pId);
+    bool forgetModGalaxies(const char* pId);
 
     // save.game's export (services/save.md 8): user file `user` (1 to 6) in the export form, cExportMagic, u16 version
     // 1, u16 parts 3, then Mario's game data, Luigi's and the config, each u32 length and its bytes; the frame's

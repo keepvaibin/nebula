@@ -169,12 +169,23 @@ namespace {
         {SaveWorld::cLong, 11, 11, 11},
         {SaveWorld::cNoStar, 2, 2, 0},
     };
-    const s32 cGalaxyNum = sizeof(cGalaxies) / sizeof(cGalaxies[0]);
+    // With a mod away that brought the garden and eight of the long galaxy's missions.
+    const TestGalaxy cFewer[] = {
+        {SaveWorld::cLong, 3, 3, 3},
+        {SaveWorld::cNoStar, 2, 2, 0},
+    };
+    const TestGalaxy* sGalaxies = cGalaxies;
+    s32 sGalaxyNum = sizeof(cGalaxies) / sizeof(cGalaxies[0]);
 
     const TestGalaxy* galaxyOf(const GalaxyStatusAccessor& rAccessor) {
         return reinterpret_cast< const TestGalaxy* >(rAccessor.mScenarioData);
     }
 }  // namespace
+
+void SaveWorld::setModAway(bool isAway) {
+    sGalaxies = isAway ? cFewer : cGalaxies;
+    sGalaxyNum = isAway ? sizeof(cFewer) / sizeof(cFewer[0]) : sizeof(cGalaxies) / sizeof(cGalaxies[0]);
+}
 
 GalaxyStatusAccessor::GalaxyStatusAccessor(const ScenarioData* pScenarioData) : mScenarioData(pScenarioData) {
 }
@@ -199,7 +210,7 @@ ScenarioDataIter::ScenarioDataIter(const ScenarioDataParser* pParser, int index)
 }
 
 bool ScenarioDataIter::isEnd() const {
-    return mCur >= cGalaxyNum;
+    return mCur >= sGalaxyNum;
 }
 
 void ScenarioDataIter::goNext() {
@@ -207,7 +218,7 @@ void ScenarioDataIter::goNext() {
 }
 
 GalaxyStatusAccessor ScenarioDataIter::makeAccessor() const {
-    return GalaxyStatusAccessor(reinterpret_cast< const ScenarioData* >(&cGalaxies[mCur]));
+    return GalaxyStatusAccessor(reinterpret_cast< const ScenarioData* >(&sGalaxies[mCur]));
 }
 
 ScenarioDataIter MR::makeBeginScenarioDataIter() {
@@ -215,9 +226,9 @@ ScenarioDataIter MR::makeBeginScenarioDataIter() {
 }
 
 GalaxyStatusAccessor MR::makeGalaxyStatusAccessor(const char* pName) {
-    for (s32 i = 0; i < cGalaxyNum; i++) {
-        if (strcmp(cGalaxies[i].mName, pName) == 0) {
-            return GalaxyStatusAccessor(reinterpret_cast< const ScenarioData* >(&cGalaxies[i]));
+    for (s32 i = 0; i < sGalaxyNum; i++) {
+        if (strcmp(sGalaxies[i].mName, pName) == 0) {
+            return GalaxyStatusAccessor(reinterpret_cast< const ScenarioData* >(&sGalaxies[i]));
         }
     }
     return GalaxyStatusAccessor();

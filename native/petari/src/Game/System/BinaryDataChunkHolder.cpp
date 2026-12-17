@@ -36,7 +36,7 @@ void BinaryDataChunkHolder::addChunk(BinaryDataChunkBase* pChunk) {
 u32 BinaryDataChunkHolder::makeFileBinary(u8* pData, u32 capacity) {
     SaveWriter writer(pData, static_cast< s32 >(capacity));
     writer.writeU32(SaveRecordFile::cMagic);
-    writer.writeU32(static_cast< u32 >(mNumChunks));
+    writer.writeU32(static_cast< u32 >(mNumChunks) + mOthers.getCount());
 
     for (s32 idx = 0; idx < mNumChunks && !writer.isOver(); idx++) {
         const BinaryDataChunkBase* const pChunk = mChunks[idx];
@@ -50,6 +50,8 @@ u32 BinaryDataChunkHolder::makeFileBinary(u8* pData, u32 capacity) {
         }
     }
 
+    mOthers.write(writer);
+
     return writer.isOver() ? 0 : static_cast< u32 >(writer.getPosition());
 }
 
@@ -57,6 +59,7 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
     for (s32 idx = 0; idx < mNumChunks; idx++) {
         mChunks[idx]->initializeData();
     }
+    mOthers.clear();
 
     SaveReader reader(pData, static_cast< s32 >(dataSize));
     const u32 magic = reader.readU32();
@@ -70,6 +73,7 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
         const char* pName;
         u32 version;
         u32 size;
+        const u8* const pRecord = reader.getCursor();
         if (!readRecordHead(reader, &pName, &version, &size)) {
             nebula_log("save: a record does not lie in its file\n");
             return false;
@@ -77,7 +81,10 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
 
         BinaryDataChunkBase* const pChunk = findFromRecordName(pName);
         if (pChunk == nullptr) {
-            nebula_log("save: record %s is not one this game has; it is skipped\n", pName);
+            nebula_log("save: record %s is not one this game has; it is kept as it is\n", pName);
+            if (!mOthers.add(pRecord, static_cast< u32 >(reader.getCursor() - pRecord) + size)) {
+                success = false;
+            }
         } else if (version != pChunk->getRecordVersion()) {
             nebula_log("save: record %s is version %u; this game reads %u\n", pName, version, pChunk->getRecordVersion());
             success = false;
@@ -92,7 +99,7 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
             case ChunkRead::Ok:
                 break;
             case ChunkRead::Unknown:
-                nebula_log("save: record %s holds entries of content this game does not have; they are skipped\n", pName);
+                nebula_log("save: record %s holds entries of content this game does not have; they are kept as they are\n", pName);
                 break;
             case ChunkRead::Damaged:
                 nebula_log("save: record %s is damaged\n", pName);

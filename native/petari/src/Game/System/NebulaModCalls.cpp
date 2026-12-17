@@ -103,9 +103,8 @@ extern "C" int32_t nebula_mod_set_player_character(int32_t luigi) {
     if (pHolder == nullptr) {
         return 0;
     }
-    // The file played is user 1's Mario or Luigi file; the stage built next reads it.
+    // The played file's Mario or Luigi file (its number stays: the next save goes where the game is saved); the stage built next reads it.
     pHolder->mIsMario = luigi == 0;
-    pHolder->mUser = 1;
     return 1;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/BinaryDataChunkHolder.hpp"
+#include "Game/System/SaveKept.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/Util/NameIndex.hpp"
 
@@ -51,6 +52,8 @@ public:
     u8* mPowerStarOwnedFlags;
     u8* mAlreadyVisitedFlags;
     u16* mMaxCoinNum;
+    // The missions the file has past those (a mod's galaxy that has fewer now), five bytes each.
+    SaveKept mKept;
 };
 
 class GameDataSomeScenarioAccessor {
@@ -98,4 +101,5 @@ public:
     MR::NameIndex mNames;       // galaxy name -> index in mSomeGalaxyStorages
     MR::NameIndex mSaveHashes;  // keyed by the 16-bit name hash an old chunk holds, first galaxy of a hash
     GameDataSomeGalaxyStorage* mNoGalaxy;  // makeAccessor's for a name it holds none for
+    SaveKept mKept;                        // the galaxies this game does not have, each as writeRecord writes one
 };

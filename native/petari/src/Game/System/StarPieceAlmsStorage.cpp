@@ -57,13 +57,14 @@ const char* StarPieceAlmsStorage::getRecordName() const {
 
 // The record: the slot count, then each slot's star bits given (u32 each): the game's sixteen and the ones mods add.
 void StarPieceAlmsStorage::writeRecord(SaveWriter& rWriter) const {
-    rWriter.writeU32(static_cast< u32 >(mValueNum));
+    rWriter.writeU32(static_cast< u32 >(mValueNum) + mKept.getCount());
     for (s32 idx = 0; idx < mValueNum; idx++) {
         rWriter.writeU32(mValueArray[idx]);
     }
+    mKept.write(rWriter);
 }
 
-// A slot past this game's (a removed mod's) is skipped.
+// A slot past this game's (a removed mod's) is kept as it is.
 ChunkRead StarPieceAlmsStorage::readRecord(SaveReader& rReader) {
     const u32 count = rReader.readU32();
     if (count > static_cast< u32 >(rReader.getAvailable()) / sizeof(u32)) {
@@ -76,6 +77,8 @@ ChunkRead StarPieceAlmsStorage::readRecord(SaveReader& rReader) {
         }
         if (idx < static_cast< u32 >(mValueNum)) {
             mValueArray[idx] = static_cast< u16 >(value);
+        } else if (!mKept.add(rReader.getCursor() - sizeof(u32), sizeof(u32))) {
+            return ChunkRead::Damaged;
         }
     }
     return count > static_cast< u32 >(mValueNum) ? ChunkRead::Unknown : ChunkRead::Ok;
@@ -96,4 +99,5 @@ void StarPieceAlmsStorage::initializeData() {
     for (s32 idx = 0; idx < mValueNum; idx++) {
         mValueArray[idx] = 0;
     }
+    mKept.clear();
 }

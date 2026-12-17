@@ -1,3 +1,4 @@
+#include "Game/System/ModGalaxyChunk.hpp"
 #include "Game/System/LumaGame.hpp"
 
 #include "Game/Player/MarioConst.hpp"
@@ -193,6 +194,8 @@ namespace luma {
                 if (added != 0) {
                     return badArgument(pMod, pWhere, "galaxy");
                 }
+                // Whose the save's entries of the galaxy are, once the mod is gone (REMOVED MODS, FORGET).
+                ModGalaxies::add(galaxy.name, sKernel->mod_id(pMod));
                 // Its name was free and is the galaxy's own: the Luma's row cannot clash now.
                 if (hungry) {
                     (void)NebulaMods::addHungryLuma(galaxy.name, galaxy.hungry_slot, static_cast< int32_t >(galaxy.hungry_star_bits));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/BinaryDataChunkHolder.hpp"
+#include "Game/System/SaveKept.hpp"
 
 class StarPieceAlmsStorage : public BinaryDataChunkBase {
 public:
@@ -22,4 +23,5 @@ private:
     u16* mValueArray;
     // The slots the array was made with; an index outside them reads 0 and adds nothing.
     s32 mValueNum;
+    SaveKept mKept;  // the file's slots past those (a removed mod's), four bytes each
 };

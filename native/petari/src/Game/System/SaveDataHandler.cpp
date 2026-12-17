@@ -3,6 +3,7 @@
 #include "Game/System/GameDataHolder.hpp"
 #include "Game/System/LumaSave.hpp"
 #include "Game/System/LumaSaveChunk.hpp"
+#include "Game/System/ModGalaxyChunk.hpp"
 #include "Game/System/SaveBinary.hpp"
 #include "Game/System/SaveDataFileAccessor.hpp"
 #include "Game/System/SaveFileFormat.hpp"
@@ -238,13 +239,15 @@ void SaveDataHandler::salvage(const u8* pBytes, u32 length, const char* pName) {
     if (length < cHeaderSize) {
         return;
     }
-    const u32 most = (length - cHeaderSize) / cRowSize;
     u32 count = readU32(pBytes + 12);
-    if (count > most) {
-        count = most;
+    if (count > (length - cHeaderSize) / cRowSize) {
+        nebula_log("save: %s is damaged: its table is cut off\n", pName);
+        return;
     }
     const u8* pCrcs = nullptr;
-    u32 place = cHeaderSize + count * cRowSize;
+    // The files lie after the whole table, also where the end of the save is cut off and the last of them are gone.
+    const u32 filesAt = cHeaderSize + count * cRowSize;
+    u32 place = filesAt;
     for (u32 i = 0; i < count; i++) {
         const u8* const pRow = pBytes + cHeaderSize + i * cRowSize;
         const u32 size = readU32(pRow + cRowNameSize);
@@ -263,7 +266,7 @@ void SaveDataHandler::salvage(const u8* pBytes, u32 length, const char* pName) {
         return;
     }
     u32 kept = 0;
-    place = cHeaderSize + count * cRowSize;
+    place = filesAt;
     for (u32 i = 0; i < count; i++) {
         const u8* const pRow = pBytes + cHeaderSize + i * cRowSize;
         const u32 size = readU32(pRow + cRowNameSize);
@@ -491,7 +494,7 @@ void SaveDataHandler::putFile(File* pFiles, SaveFileId file, const u8* pData, u3
 }
 
 bool SaveDataHandler::forgetLumaMod(const char* pId) {
-    bool held = false;
+    bool held = forgetModGalaxies(pId);
     for (u32 user = 1; user <= cUserFiles; user++) {
         for (u32 kind = 0; kind < SaveFileId::Kind_Config; kind++) {
             const SaveFileId id = {static_cast< SaveFileId::Kind >(kind), static_cast< s32 >(user)};
@@ -524,6 +527,44 @@ bool SaveDataHandler::forgetLumaMod(const char* pId) {
             memcpy(pNew + dataAt + dataSize, pFile->mData + dataAt + oldSize, tail);
             setFile(id, pNew, newSize);
             delete[] pNew;
+        }
+    }
+    return held;
+}
+
+// A file with galaxies of the mod that are not there now is read, freed of them and made again.
+bool SaveDataHandler::forgetModGalaxies(const char* pId) {
+    struct Search {
+        const char* mId;
+        bool mFound;
+    };
+    bool held = false;
+    for (u32 i = 0; i < cFileNum; i++) {
+        const SaveFileId id = fileOfIndex(i);
+        const File* const pFile = findFile(id);
+        if (id.mKind == SaveFileId::Kind_Config || pFile->mSize == 0) {
+            continue;
+        }
+        Search search = {pId, false};
+        ModGalaxyChunk::forEachOwned(
+            pFile->mData, pFile->mSize,
+            [](void* pUser, const char* pModId, u32, u32) {
+                Search& rSearch = *static_cast< Search* >(pUser);
+                rSearch.mFound = rSearch.mFound || strcmp(pModId, rSearch.mId) == 0;
+            },
+            &search);
+        if (!search.mFound) {
+            continue;
+        }
+        if (sConvertScratch == nullptr) {
+            sConvertScratch = new UserFile();
+        }
+        sConvertScratch->resetAllData();
+        sConvertScratch->loadFromGameDataBinary(id, pFile->mData, pFile->mSize);
+        if (!sConvertScratch->mIsGameDataCorrupted && sConvertScratch->mGameDataHolder->forgetModGalaxies(pId)) {
+            const u32 size = makeGameData(sConvertScratch);
+            setFile(id, mMake, size);
+            held = true;
         }
     }
     return held;
@@ -736,10 +777,11 @@ void SaveDataHandler::makeSaveInto(const File* pFiles, u8* pOut, u32 total) {
     writeU32(pOut, cMagic);
     writeU32(pOut + 4, cVersion);
     writeU32(pOut + 12, cFileNum + 1);
-    u32 place = cHeaderSize + (cFileNum + 1) * cRowSize;
+    // The files' checks first, so a save cut off at its end still has them (salvage); every reader goes by the rows' names.
+    u32 place = cHeaderSize + (cFileNum + 1) * cRowSize + cSlotCrcSize;
     u8 crcs[cSlotCrcSize];
     for (u32 i = 0; i < cFileNum; i++) {
-        u8* const pRow = pOut + cHeaderSize + i * cRowSize;
+        u8* const pRow = pOut + cHeaderSize + (i + 1) * cRowSize;
         char name[cRowNameSize];  // the file's fixed-width row name (makeFileName fits it)
         makeFileName(name, fileOfIndex(i));
         memset(pRow, 0, cRowNameSize);
@@ -752,11 +794,11 @@ void SaveDataHandler::makeSaveInto(const File* pFiles, u8* pOut, u32 total) {
         place += pFiles[i].mSize;
     }
     writeU32(crcs + cFileNum * 4, crc32(crcs, cFileNum * 4));
-    u8* const pCrcRow = pOut + cHeaderSize + cFileNum * cRowSize;
+    u8* const pCrcRow = pOut + cHeaderSize;
     memset(pCrcRow, 0, cRowNameSize);
     memcpy(pCrcRow, cSlotCrcName, sizeof(cSlotCrcName));
     writeU32(pCrcRow + cRowNameSize, cSlotCrcSize);
-    memcpy(pOut + place, crcs, cSlotCrcSize);
+    memcpy(pOut + cHeaderSize + (cFileNum + 1) * cRowSize, crcs, cSlotCrcSize);
     writeU32(pOut + 8, crc32(pOut + cHeaderSize, total - cHeaderSize));
 }
 
@@ -940,6 +982,7 @@ bool SaveDataHandler::isDone() {
     // files as they are now, before the game tells the player.
     if (mAskedWrite && !mWriteRetried && pLast->getResult() == SaveRequest::Result_Failed) {
         mWriteRetried = true;
+        mAskedNs = NebulaClock::nowNs();  // the second try has the whole time too
         nebula_log("save: the write was refused; tried once more before the player is told\n");
         startSave(mLastSlot);
         return false;

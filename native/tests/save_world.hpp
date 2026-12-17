@@ -15,6 +15,10 @@ namespace SaveWorld {
     extern const char cLong[];
     extern const char cNoStar[];
 
+    // The galaxies as they are with a mod away that brought the garden and the long one's missions past its third; what is made then has
+    // room for those alone.
+    void setModAway(bool isAway);
+
     // The users the set fills; the others stay as a blank user file is.
     const int cFilledUsers = 2;
 

@@ -504,7 +504,7 @@ No `mods.install` event carries `LUMA_E_CANCELLED`. `cancel`, your mod's stop an
 
 ## Removed mods
 
-A mod is removed when its folder is gone. Turning a mod off, or taking it out, does not remove it. A removed mod's numbers and saved values are kept, so they work again when it returns. The **Mods** page lists each removed mod with what it keeps, and **Forget** deletes all of it after the player confirms.
+A mod is removed when its folder is gone. Turning a mod off, or taking it out, does not remove it. A removed mod's numbers, its saved values and the progress in the galaxies it adds are kept, so they work again when it returns. While it is away, its stars do not count. The **Mods** page lists each removed mod with what it keeps, and **Forget** deletes all of it after the player confirms.
 
 ## Example
 

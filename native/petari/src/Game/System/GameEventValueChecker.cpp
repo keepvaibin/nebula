@@ -90,18 +90,20 @@ const char* GameEventValueChecker::getRecordName() const {
 
 // The record: the count, then each value by name (SaveWriter::writeName) and its value (u32).
 void GameEventValueChecker::writeRecord(SaveWriter& rWriter) const {
-    rWriter.writeU32(static_cast< u32 >(mNumValues));
+    rWriter.writeU32(static_cast< u32 >(mNumValues) + mKept.getCount());
     for (s32 idx = 0; idx < mNumValues; idx++) {
         rWriter.writeName(::cGameEventValueTable[idx].mName);
         rWriter.writeU32(mValues[idx]);
     }
+    mKept.write(rWriter);
 }
 
-// A name this game does not have is skipped.
+// A name this game does not have is kept as it is.
 ChunkRead GameEventValueChecker::readRecord(SaveReader& rReader) {
     bool isUnknown = false;
     const u32 count = rReader.readU32();
     for (u32 idx = 0; idx < count && !rReader.isOver(); idx++) {
+        const u8* const pEntry = rReader.getCursor();
         const char* const pName = rReader.readName();
         const u32 value = rReader.readU32();
         if (pName == nullptr || value > 0xFFFF) {
@@ -112,6 +114,9 @@ ChunkRead GameEventValueChecker::readRecord(SaveReader& rReader) {
             mValues[valueIndex] = static_cast< u16 >(value);
         } else {
             isUnknown = true;
+            if (!mKept.add(pEntry, static_cast< u32 >(rReader.getCursor() - pEntry))) {
+                return ChunkRead::Damaged;
+            }
         }
     }
     return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
@@ -145,6 +150,7 @@ void GameEventValueChecker::initializeData() {
     for (s32 idx = 0; idx < mNumValues; idx++) {
         mValues[idx] = ::cGameEventValueTable[idx].mDefaultValue;
     }
+    mKept.clear();
 }
 
 s32 GameEventValueChecker::findIndex(const char* pName) const {

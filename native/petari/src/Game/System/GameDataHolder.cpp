@@ -6,6 +6,7 @@
 #include "Game/System/GameEventFlagTable.hpp"
 #include "Game/System/GameEventValueChecker.hpp"
 #include "Game/System/LumaSaveChunk.hpp"
+#include "Game/System/ModGalaxyChunk.hpp"
 #include "Game/System/SpinDriverPathStorage.hpp"
 #include "Game/System/StarPieceAlmsStorage.hpp"
 #include "Game/System/StoryProgressTable.hpp"
@@ -20,7 +21,7 @@ namespace {
 
 GameDataHolder::GameDataHolder(const UserFile* pUserFile)
     : mEventFlagChecker(), mEventValueChecker(), mPlayerStatus(), mAllGalaxyStorage(), mSpinDriverPathStorage(), mStarPieceAlmsStorage(),
-      mMapInfo(), mStoryEvents(), mChunkHolder(), mUserFile(pUserFile), mLumaChunk() {
+      mMapInfo(), mStoryEvents(), mChunkHolder(), mUserFile(pUserFile), mLumaChunk(), mModGalaxyChunk() {
     mMapInfo = new Table();
     mMapInfo->attach(NebulaDataTables::getStoryProgressTable());
     mStoryEvents = new StoryEventTable(*mMapInfo);
@@ -42,6 +43,8 @@ GameDataHolder::GameDataHolder(const UserFile* pUserFile)
     // Last: an old file of a build without it reads as before.
     mLumaChunk = new LumaSaveChunk(this);
     mChunkHolder->addChunk(mLumaChunk);
+    mModGalaxyChunk = new ModGalaxyChunk();
+    mChunkHolder->addChunk(mModGalaxyChunk);
 
     resetAllData();
 
@@ -305,6 +308,19 @@ void GameDataHolder::resetAllData() {
     mSpinDriverPathStorage->initializeData();
     mStarPieceAlmsStorage->initializeData();
     mLumaChunk->initializeData();
+    mModGalaxyChunk->initializeData();
+    mChunkHolder->forgetOthers();
+}
+
+bool GameDataHolder::forgetModGalaxies(const char* pModId) {
+    bool held = false;
+    while (const char* const pGalaxy = mModGalaxyChunk->takeAway(pModId)) {
+        mAllGalaxyStorage->mKept.removeNamed(pGalaxy);
+        mSpinDriverPathStorage->mKept.removeNamed(pGalaxy);
+        mEventFlagChecker->getChunk()->mKept.removeNamed(pGalaxy);
+        held = true;
+    }
+    return held;
 }
 
 u32 GameDataHolder::makeFileBinary(u8* pData, u32 capacity) {

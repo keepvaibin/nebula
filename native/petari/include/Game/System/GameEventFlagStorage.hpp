@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/BinaryDataChunkHolder.hpp"
+#include "Game/System/SaveKept.hpp"
 
 struct GameEventFlag;
 
@@ -25,4 +26,5 @@ public:
     bool isOn(const GameEventFlag*) const;
 
     MR::BitArray* mFlagBitArray;
+    SaveKept mKept;  // the flags this game has none of, each as the record writes one
 };

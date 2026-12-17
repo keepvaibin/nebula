@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/BinaryDataChunkHolder.hpp"
+#include "Game/System/SaveKept.hpp"
 
 struct GameEventValue {
     const char* mName;
@@ -33,4 +34,5 @@ public:
 
     u16* mValues;
     s32 mNumValues;
+    SaveKept mKept;  // the values this game has none of (a later version's), each as the record writes one
 };
