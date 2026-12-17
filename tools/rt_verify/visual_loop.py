@@ -1192,6 +1192,23 @@ def find(args, target, poses) -> tuple:
     return idents, {p: f for p, f in there.items() if f[1] is not None}
 
 
+def of_other_sources(store: pathlib.Path, target, idents: dict) -> dict:
+    """For an early word alone: the newest set of one other program's sources that has every pose asked, the same in all else
+    (scene, steps, size, paths, machine). Nothing judged against it is a pass."""
+    sets = {}
+    for pose, ident in idents.items():
+        for record in pose_folder(store, target, pose, ident).parent.glob("*/pose.json"):
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                theirs = json.loads(record.read_text(encoding="utf-8"))["identity"]
+                if digest({**theirs, "algorithm": 0}) == digest({**ident, "algorithm": 0}) and record.parent.name == digest(theirs)[:24]:
+                    sets.setdefault(digest(theirs["algorithm"]), {})[pose] = (record.stat().st_mtime, record.parent, theirs)
+    for found in sorted((v for v in sets.values() if set(v) == set(idents)), key=lambda v: max(x[0] for x in v.values()), reverse=True):
+        there = {pose: (folder, load_pose(folder, theirs)) for pose, (_, folder, theirs) in found.items()}
+        if all(record is not None for _, record in there.values()):
+            return there
+    return {}
+
+
 def cmd_reference(args) -> int:
     poses, short = poses_of(args.poses), []
     for target in runs_of(targets_of(args.targets)):
@@ -1238,7 +1255,7 @@ def cmd_look(args) -> int:
     if not modes or any(m not in ("still", "moving") for m in modes):
         raise Fault(f"--modes {args.modes!r}: still, moving or both")
     poses = [HELD] + (sj.moving_places() if "moving" in modes else [])
-    results, cannot = [], []
+    results, cannot, borrowed = [], [], 0
     for target in targets_of(args.targets):
         began = time.time()
         try:
@@ -1247,7 +1264,11 @@ def cmd_look(args) -> int:
             faults = candidate_faults(seen, args.denoiser) + run_faults(folder, args.bin, f"shimmer-{target.run_key}-traced", args.renderer)
             if faults:
                 raise Fault("; ".join(faults))
-            _, there = find(args, target, poses)
+            idents, there = find(args, target, poses)
+            early = False
+            if getattr(args, "early", False) and len(there) < len(poses):
+                there = of_other_sources(args.store, target, idents)
+                early = bool(there)
             if missing := [p for p in poses if p not in there]:
                 raise Fault(f"no reference of {args.paths} paths for {missing} (visual_loop.py reference makes them)")
             verdicts = look_at(target, folder / "pictures", folder / "facts.jsonl", there, modes, args.store / "flows")
@@ -1259,19 +1280,22 @@ def cmd_look(args) -> int:
                 results.append(v)
                 if (light := getattr(v, "light", None)) is not None:
                     print(f"  light: {light:.2f} of the reference's over the mask (said, not judged)")
-                print(v.line() if args.paths == WHOLE_PATHS or not v.passed else v.line().replace("PASS", "PROVISIONAL", 1))
+                print(v.line() if not v.passed or (args.paths == WHOLE_PATHS and not early) else v.line().replace("PASS", "PROVISIONAL", 1))
+            borrowed += early
+            if early:
+                print("  against the references of other sources (--early): no pass; visual_loop.py reference makes this program's own")
             print(f"  drawn {seen['output']} from {seen['internal']}, {seen['denoiser']}; judged in {time.time() - began:.2f} s")
         except Fault as fault:
             cannot.append(f"{target.key}: {fault}")
             print(f"NOT JUDGED {target.key}: {fault}")
     left = [f"{t.key} {m}" for t in sj.TARGETS for m in ("still", "moving") if m not in modes or t.key not in args.targets.split(",")]
     write_whole(args.out / f"look-{args.renderer}.json", json.dumps(
-        {"paths": args.paths, "certifies": args.paths == WHOLE_PATHS and not left, "outstanding": left, "not_judged": cannot,
+        {"paths": args.paths, "certifies": args.paths == WHOLE_PATHS and not left and not borrowed, "early": bool(borrowed), "outstanding": left, "not_judged": cannot,
          "verdicts": [dataclasses.asdict(v) for v in results]}, indent=1).encode("utf-8"))
     print(f"outstanding ({len(left)}): {', '.join(left) or 'none'}")
     if any(not v.passed for v in results):
         return 1
-    return 2 if cannot else 0 if args.paths == WHOLE_PATHS else 3
+    return 2 if cannot else 0 if args.paths == WHOLE_PATHS and not borrowed else 3
 
 
 # ---- planted faults ------------------------------------------------------------------------------------------------------
@@ -1470,6 +1494,10 @@ def self_test() -> int:
 
         put()
         expect(load_pose(place, want) is not None, "a kept pose is not read")
+        edited, smaller = {**want, "algorithm": {"by": "sources", "sha256": "e"}}, {**want, "extent": {"window": [1280, 720]}}
+        expect(of_other_sources(store, shore, {pose: edited})[pose][0] == place, "the set of other sources is not found")
+        expect(not of_other_sources(store, shore, {pose: smaller}), "a set of another size is found")
+        expect(not of_other_sources(store, shore, {pose: edited, HELD: edited}), "a set without every place is found")
         expect(load_pose(place, {**want, "sampling": {}}) is None, "a pose of another identity is read")
         np.save(place / "r12.npy", np.ones((4, 4, 3), np.uint8))
         expect(load_pose(place, want) is None, "a pose whose picture changed is read")
@@ -1562,6 +1590,7 @@ def main(argv=None) -> int:
             p.add_argument("--each", type=int, default=1, help="places a launch")
         if name == "look":
             p.add_argument("--modes", default="still,moving")
+            p.add_argument("--early", action="store_true", help="with no reference of this program, judge against the newest of other sources: an early word, never a pass")
     p = sub.add_parser("compare")
     p.add_argument("a", type=folder)
     p.add_argument("b", type=folder)
