@@ -299,7 +299,7 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $linkFlags = @('/nologo', '/SUBSYSTEM:WINDOWS', '/DYNAMICBASE', '/NXCOMPAT', '/HIGHENTROPYVA', '/guard:cf', '/OPT:REF', '/OPT:ICF',
         '/INCREMENTAL:NO', '/MANIFEST:NO', '/Brepro', '/RELEASE')
     $objects = @{}
-    foreach ($name in 'common', 'archive', 'ui', 'text', 'setup', 'setup_engine', 'start') {
+    foreach ($name in 'common', 'archive', 'ui', 'text', 'setup', 'setup_engine', 'ownership', 'start') {
         $objects[$name] = Join-Path $obj "$name.obj"
         Invoke-Checked cl.exe ($cxx + @("/Fo$($objects[$name])", (Join-Path $native "$name.cpp")))
     }
@@ -345,7 +345,7 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $payloadLine = "PAYLOAD RCDATA `"$($payload.Replace('\', '\\'))`""
     $setupRes = Write-Resources 'Nebula-Setup' 'Nebula Setup' $SetupName $true @($payloadLine, $textLine)
     $setup = Join-Path $OutputDirectory $SetupName
-    Invoke-Checked link.exe ($linkFlags + @("/OUT:$setup", $setupRes, $objects['setup'], $objects['setup_engine'], $objects['text'], $objects['common'], $objects['archive'], $objects['ui'], $objects['miniz']))
+    Invoke-Checked link.exe ($linkFlags + @("/OUT:$setup", $setupRes, $objects['setup'], $objects['setup_engine'], $objects['ownership'], $objects['text'], $objects['common'], $objects['archive'], $objects['ui'], $objects['miniz']))
     Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path $repo 'tools\check_win7_imports.py'), $setup)
 
     # Setup's Authenticode signature comes before its hash and the release-key signature, which cover the signed file.

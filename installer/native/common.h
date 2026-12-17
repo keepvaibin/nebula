@@ -284,11 +284,15 @@ struct InstallLayout {
     wstring Versions() const { return PathCombine(root, L"versions"); }
     wstring Current() const { return PathCombine(root, L"current.json"); }
     wstring Content() const { return PathCombine(root, L"content"); }
-    // Content of another format, kept for the version that reads it or to cook from.
-    wstring KeptContent(long long format) const { return PathCombine(root, kKeptContentPrefix + Num(format)); }
-    // The compiler and the source of 1.x installs that compiled the game; an install removes them.
-    wstring Toolchains() const { return PathCombine(root, L"toolchain"); }
-    wstring Sources() const { return PathCombine(root, L"source"); }
+    // A packed game kept for the version that reads it or to cook from, named by its format and the version of its store (0: it has none).
+    // What such a folder holds is read from the folder, not from the name.
+    wstring KeptContent(long long format, unsigned store) const {
+        return PathCombine(root, kKeptContentPrefix + Num(format) + (store == 0 ? L"" : L"-store" + Num(store)));
+    }
+    // The compiler, the source and the disc's files of 1.x installs, which compiled the game; an install removes them.
+    std::vector<wstring> LegacyTools() const {
+        return {PathCombine(root, L"toolchain"), PathCombine(root, L"source"), PathCombine(root, L"game-inputs")};
+    }
     wstring Staging() const { return PathCombine(root, L"staging"); }
     wstring SetupCopy() const { return PathCombine(root, L"Nebula-Setup.exe"); }
     // The Start menu's Nebula: it starts the current version's game (installer/native/start.cpp).

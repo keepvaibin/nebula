@@ -192,6 +192,7 @@ unit/windows	galaxy_settings_refused_token_made_tests
 unit/windows	galaxy_settings_save_model_tests
 unit/windows	galaxy_settings_system_page_tests
 unit/windows	galaxy_settings_transaction_tests
+unit/windows	galaxy_setup_engine_tests
 unit/windows	galaxy_setup_helpers_tests
 unit/windows	galaxy_speaker_law_tests
 unit/windows	galaxy_spin_hold_tests

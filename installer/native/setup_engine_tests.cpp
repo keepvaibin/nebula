@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Windows Setup's engine on throwaway folders: what it installs, updates, restores and removes, and that a file of the player's is never
+// among it (D-02); that a version is only put back with the packed game it opens (D-03); and that a switch ended half way is mended.
+//
+// Built once for each of three packages (CMakeLists.txt): 2.0.0 and 2.0.1 read store 40, 2.1.0 store 64. The first runs the cases and
+// starts the others, as a player runs one Setup after another. %LOCALAPPDATA% names a folder of the test's, so the engine leaves the
+// shortcuts and the registry alone; each program refuses to run otherwise.
+#include "build_info.h"
+#include "ownership.h"
+#include "setup_engine.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+using namespace nebula;
+using namespace nebula::setup;
+namespace fs = std::filesystem;
+
+namespace {
+
+int failures = 0;
+const char* at = "";
+void expect(bool ok, const std::string& what) {
+    if (ok) return;
+    std::printf("FAILED: %s: %s\n", at, what.c_str());
+    ++failures;
+}
+
+class Quiet : public Progress {
+public:
+    void Report(double, const wstring&, double) override {}
+    void Log(const wstring& line) override { log += Narrow(line) + "\n"; }
+    bool AskToClose(const wstring&) override { return false; }
+    std::string log;
+};
+
+// install ROOT [GAME], rollback ROOT, uninstall ROOT: 0 done, 1 refused (the reason is printed).
+int Act(const wstring& command, const wstring& root, const wstring& game) {
+    const InstallLayout layout(root);
+    Quiet progress;
+    try {
+        if (command == L"install") {
+            CancelToken cancel;
+            InstallRequest request;
+            const auto current = InstalledInfo::Read(layout);
+            request.InstallRoot = root;
+            request.Mode = ForPackage(current ? std::optional<wstring>(current->Version) : std::nullopt, build::kVersion);
+            if (!game.empty()) request.GameInput = game;
+            InstallEngine engine(request, progress, cancel);
+            engine.Run();
+        } else if (command == L"rollback") {
+            integration::Rollback(layout);
+        } else if (command == L"uninstall") {
+            integration::Uninstall(layout, false);
+        } else {
+            return 2;
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::printf("  (%s %s: %s)\n", Narrow(build::kVersion).c_str(), Narrow(command).c_str(), Narrow(ErrorText(error)).c_str());
+        if (GetEnv(L"NEBULA_TEST_SETUP_LOG")) std::printf("%s", progress.log.c_str());
+        return 1;
+    }
+}
+
+struct World {
+    fs::path base, game;
+    wstring other, same;    // the 2.1.0 Setup (another store) and the 2.0.1 one (the same store)
+
+    int Run(const wstring& program, const wstring& command, const fs::path& root, bool withGame = false) const {
+        if (program.empty()) return Act(command, root.wstring(), withGame ? game.wstring() : L"");
+        wstring line = L"\"" + program + L"\" " + command + L" \"" + root.wstring() + L"\"" + (withGame ? L" \"" + game.wstring() + L"\"" : L"");
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION process{};
+        std::fflush(stdout);
+        if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) return 3;
+        WaitForSingleObject(process.hProcess, INFINITE);
+        DWORD code = 4;
+        GetExitCodeProcess(process.hProcess, &code);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return static_cast<int>(code);
+    }
+    fs::path Root(const char* name) const { return base / name; }
+};
+
+void Put(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+std::string Get(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+unsigned StoreOf(const fs::path& content) {
+    std::ifstream in(content / "game.pak", std::ios::binary);
+    unsigned char header[12] = {};
+    in.read(reinterpret_cast<char*>(header), sizeof(header));
+    return in ? unsigned(header[8]) | unsigned(header[9]) << 8 : 0u;
+}
+std::string Version(const fs::path& root) {
+    const auto info = InstalledInfo::Read(InstallLayout(root.wstring()));
+    return info ? Narrow(info->Version) : "";
+}
+// Every file under `root`, by its relative path, with what is in the small ones.
+std::map<std::string, std::string> Files(const fs::path& root) {
+    std::map<std::string, std::string> files;
+    if (!fs::exists(root)) return files;
+    for (const auto& entry : fs::recursive_directory_iterator(root))
+        if (entry.is_regular_file()) files[entry.path().lexically_relative(root).generic_string()] = entry.file_size() < 65536 ? Get(entry.path()) : std::to_string(entry.file_size());
+    return files;
+}
+
+void FreshAndGone(const World& w) {
+    at = "a first install and its uninstall";
+    const fs::path root = w.Root("fresh");
+    expect(w.Run(L"", L"install", root, true) == 0, "installed into a new folder");
+    expect(Version(root) == "2.0.0" && StoreOf(root / "content") == 40 && fs::exists(root / "Nebula.exe"), "the version, its packed game and the starter are there");
+    expect(w.Run(L"", L"uninstall", root) == 0 && !fs::exists(root), "nothing is left of it");
+    fs::create_directories(root);
+    expect(w.Run(L"", L"install", root, true) == 0, "installed into an empty folder");
+    expect(w.Run(L"", L"uninstall", root) == 0 && !fs::exists(root), "nothing is left of it either");
+}
+
+void ForeignFolder(const World& w) {
+    at = "a folder that holds the player's files";
+    const fs::path root = w.Root("Games");
+    for (const char* file : {"OtherGame/saves/slot1.sav", "notes.txt", "content/mine.txt", "source/mine.txt", "staging/mine.txt", "versions/mine/a.txt"})
+        Put(root / file, "mine");
+    const auto before = Files(root);
+    expect(w.Run(L"", L"install", root, true) == 1, "no install goes there");
+    expect(Files(root) == before, "the refusal leaves it as it was");
+    expect(w.Run(L"", L"uninstall", root) == 0 && Files(root) == before, "an uninstall of it removes nothing");
+}
+
+void PlayersFilesStay(const World& w) {
+    at = "the player's files in an install";
+    const fs::path root = w.Root("mixed");
+    expect(w.Run(L"", L"install", root, true) == 0, "installed");
+    const char* const mine[] = {"notes.txt", "source/mine.c", "toolchain/mine.txt", "backup/GameData.bin", "content/mine.txt",
+                                "versions/2.0.0/mine.txt", "versions/2.0.0/dxc/mine.txt", "versions/old/keep.txt", "staging/mine.txt"};
+    for (const char* file : mine) Put(root / file, std::string("mine ") + file);
+    const auto all = [&](const char* when) {
+        std::map<std::string, int> left;
+        for (const auto& [name, text] : Files(root)) ++left[text];
+        for (const char* file : mine) expect(left[std::string("mine ") + file] == 1, std::string(file) + " is still there " + when);
+    };
+    expect(w.Run(L"", L"install", root, true) == 0, "installed again over itself");
+    all("after a repair");
+    expect(w.Run(w.other, L"install", root, true) == 0 && Version(root) == "2.1.0", "updated");
+    all("after an update");
+    expect(w.Run(w.other, L"rollback", root) == 0 && Version(root) == "2.0.0", "restored");
+    all("after a restore");
+    expect(w.Run(L"", L"uninstall", root) == 0, "uninstalled");
+    all("after the uninstall");
+    bool program = false;
+    for (const auto& [name, text] : Files(root)) program = program || name.ends_with(".exe") || name.ends_with(".dll") || name.ends_with(".pak");
+    expect(!program, "every file of Nebula's is gone");
+    expect(w.Run(L"", L"install", root, true) == 0, "the folder takes an install again");
+}
+
+void OwnedNames(const World& w) {
+    at = "an install.json that names files of others";
+    const fs::path root = w.Root("names"), outside = w.Root("outside");
+    Put(outside / "dxc.exe", "mine");
+    Put(w.base / "above.txt", "mine");
+    expect(w.Run(L"", L"install", root, true) == 0, "installed");
+    const fs::path list = root / "versions/2.0.0/install.json";
+    std::string text = Get(list);
+    const std::string open = "\"files\": {";
+    const size_t where = text.find(open);
+    expect(where != std::string::npos, "the version lists its files");
+    if (where == std::string::npos) return;
+    const std::string absolute = Narrow(Replace((outside / "dxc.exe").wstring(), L"\\", L"\\\\"));
+    text.insert(where + open.size(), "\"..\\\\..\\\\..\\\\above.txt\": \"0\", \"..\\\\..\\\\..\\\\outside/dxc.exe\": \"0\", \"" + absolute + "\": \"0\", ");
+    Put(list, text);
+    // The folder of one of the version's files, put behind a link to the player's.
+    fs::remove_all(root / "versions/2.0.0/dxc");
+    const wstring link = L"/d /c mklink /J \"" + (root / "versions/2.0.0/dxc").make_preferred().wstring() + L"\" \"" + fs::path(outside).make_preferred().wstring() + L"\" >nul";
+    expect(_wsystem((L"cmd.exe " + link).c_str()) == 0 && fs::exists(root / "versions/2.0.0/dxc/dxc.exe"), "the link is in place");
+    expect(w.Run(L"", L"uninstall", root) == 0, "uninstalled");
+    expect(Get(outside / "dxc.exe") == "mine" && Get(w.base / "above.txt") == "mine", "what is outside the install is untouched");
+    for (const wchar_t* bad : {L"", L"..", L"a\\..\\b", L"C:\\a", L"\\a", L"a\\\\b", L"a:stream", L"a.", L"a \\b", L"a/b", L"."})
+        expect(!owned::SafeRelative(bad), "refused as a name: " + Narrow(bad));
+    expect(owned::SafeRelative(L"x86-64-v2\\smg_game.dll") && owned::SafeRelative(L".game.pak.importing"), "Setup's own names are taken");
+}
+
+void Restores(const World& w) {
+    at = "a restore after another store's update";
+    const fs::path root = w.Root("stores");
+    expect(w.Run(L"", L"install", root, true) == 0 && w.Run(w.other, L"install", root, true) == 0, "2.0.0, then 2.1.0");
+    expect(StoreOf(root / "content") == 64, "2.1.0 has its own packed game");
+    expect(w.Run(w.other, L"rollback", root) == 0 && Version(root) == "2.0.0" && StoreOf(root / "content") == 40, "2.0.0 is back with the one it opens");
+    expect(w.Run(w.other, L"rollback", root) == 0 && Version(root) == "2.1.0" && StoreOf(root / "content") == 64, "and 2.1.0 with its own again");
+
+    at = "a restore to a version an earlier Setup installed";
+    const fs::path list = root / "versions/2.0.0/install.json";
+    std::string text = Get(list);
+    const size_t where = text.find("\"storeVersion\"");
+    expect(where != std::string::npos, "a version says which store it reads");
+    if (where != std::string::npos) text.erase(where, text.find('\n', where) - where);
+    Put(list, text);
+    expect(w.Run(w.other, L"rollback", root) == 0 && StoreOf(root / "content") == 40, "its own library says which packed game it opens");
+    expect(w.Run(w.other, L"rollback", root) == 0 && StoreOf(root / "content") == 64, "and back");
+    Put(root / "versions/2.0.0/nebula_import.dll", "damaged");
+    const auto before = Files(root);
+    expect(w.Run(w.other, L"rollback", root) == 1 && Files(root) == before, "one that cannot say is refused, and nothing is changed");
+
+    at = "a restore whose packed game is gone";
+    const fs::path gone = w.Root("gone");
+    expect(w.Run(L"", L"install", gone, true) == 0 && w.Run(w.other, L"install", gone, true) == 0, "2.0.0, then 2.1.0");
+    for (const auto& entry : fs::directory_iterator(gone))
+        if (entry.path().filename().string().starts_with("content-format")) fs::remove_all(entry.path());
+    const auto whole = Files(gone);
+    expect(w.Run(w.other, L"rollback", gone) == 1 && Files(gone) == whole, "refused, and 2.1.0 stays as it was");
+
+    at = "a restore within one store";
+    const fs::path one = w.Root("one");
+    expect(w.Run(L"", L"install", one, true) == 0 && w.Run(w.same, L"install", one) == 0 && Version(one) == "2.0.1", "2.0.0, then 2.0.1 without the disc");
+    expect(w.Run(w.same, L"rollback", one) == 0 && Version(one) == "2.0.0" && StoreOf(one / "content") == 40, "2.0.0 is back with the packed game both open");
+}
+
+void HalfSwitched(const World& w) {
+    const char* const work = "staging/20260101-000000-0badcafe";
+    at = "an install ended after the old version moved aside";
+    const fs::path a = w.Root("half-a");
+    expect(w.Run(L"", L"install", a, true) == 0, "installed");
+    fs::rename(a / "versions/2.0.0", a / "versions/2.0.0.replaced-0badcafe");
+    expect(w.Run(L"", L"install", a) == 0 && Version(a) == "2.0.0" && !fs::exists(a / "versions/2.0.0.replaced-0badcafe"), "the next one needs no disc");
+
+    at = "an install ended after the packed game moved aside";
+    const fs::path b = w.Root("half-b");
+    expect(w.Run(L"", L"install", b, true) == 0, "installed");
+    Put(b / "content/mark.txt", "the first one");
+    fs::remove(b / "game-source.json");
+    fs::create_directories(b / work);
+    fs::rename(b / "content", b / work / "content-old");
+    expect(w.Run(L"", L"install", b) == 0 && StoreOf(b / "content") == 40 && Get(b / "content/mark.txt") == "the first one", "the packed game is back");
+
+    at = "an update ended before its record";
+    const fs::path c = w.Root("half-c"), spare = w.Root("half-spare");
+    expect(w.Run(L"", L"install", c, true) == 0 && w.Run(w.other, L"install", spare, true) == 0, "installed");
+    fs::create_directories(c / work);
+    fs::rename(c / "content", c / work / "content-old");
+    fs::rename(spare / "content", c / "content");
+    fs::rename(spare / "versions/2.1.0", c / "versions/2.1.0");
+    fs::remove(c / "game-source.json");
+    expect(w.Run(L"", L"install", c) == 0 && Version(c) == "2.0.0" && StoreOf(c / "content") == 40, "the version the record names has its own packed game again");
+
+    at = "an update ended after its record";
+    const fs::path d = w.Root("half-d");
+    expect(w.Run(L"", L"install", d, true) == 0 && w.Run(w.other, L"install", d, true) == 0, "2.0.0, then 2.1.0");
+    for (const auto& entry : fs::directory_iterator(d))
+        if (entry.path().filename().string().starts_with("content-format")) {
+            fs::create_directories(d / work);
+            fs::rename(entry.path(), d / work / "content-old");
+            break;
+        }
+    expect(w.Run(w.other, L"install", d) == 0 && w.Run(w.other, L"rollback", d) == 0 && StoreOf(d / "content") == 40, "the old packed game is kept for a restore");
+
+    at = "a first install ended at once";
+    const fs::path e = w.Root("half-e");
+    Put(e / work / "app/Nebula.exe", "half");
+    expect(w.Run(L"", L"install", e, true) == 0 && !fs::exists(e / work), "taken up, and its unfinished work removed");
+}
+
+void OldInstalls(const World& w) {
+    at = "a 1.x install";
+    const fs::path root = w.Root("old");
+    Put(root / "versions/1.0.2/install.json", "{\"version\":\"1.0.2\"}");
+    Put(root / "versions/1.0.2/NebulaRuntime.exe", "old");
+    Put(root / "versions/1.0.2/RMGE01_01.dll", "compiled");
+    Put(root / "current.json", "{\"version\":\"1.0.2\",\"previous\":null}");
+    for (const char* file : {"toolchain/cl.exe", "source/a.cpp", "game-inputs/disc.iso"}) Put(root / file, "old");
+    expect(w.Run(L"", L"install", root, true) == 0 && Version(root) == "2.0.0", "updated");
+    for (const char* gone : {"versions/1.0.2", "toolchain", "source", "game-inputs"}) expect(!fs::exists(root / gone), std::string(gone) + " is gone with it");
+    Put(root / "source/mine.c", "mine");
+    expect(w.Run(L"", L"install", root) == 0 && fs::exists(root / "source/mine.c"), "a folder of that name the player makes later is the player's");
+
+    at = "a 2.x install without the record";
+    const fs::path earlier = w.Root("earlier");
+    expect(w.Run(L"", L"install", earlier, true) == 0, "installed");
+    fs::remove(earlier / "nebula-setup.json");
+    Put(earlier / "mine.txt", "mine");
+    expect(w.Run(w.other, L"install", earlier, true) == 0 && fs::exists(earlier / "nebula-setup.json"), "updated, and the record written");
+    fs::remove(earlier / "nebula-setup.json");
+    Put(earlier / "current.json", "not a record");
+    expect(w.Run(w.other, L"install", earlier) == 0 && Version(earlier) == "2.1.0", "one with a damaged current.json is mended");
+    expect(w.Run(w.other, L"uninstall", earlier) == 0 && Get(earlier / "mine.txt") == "mine" && !fs::exists(earlier / "versions"), "and uninstalled around the player's file");
+}
+
+}  // namespace
+
+int wmain(int count, wchar_t** arguments) {
+    if (count >= 3 && std::wstring(arguments[1]) != L"--with") {
+        if (!paths::LocalAppDataRedirected()) return 9;
+        return Act(arguments[1], arguments[2], count > 3 ? arguments[3] : L"");
+    }
+    if (count != 4) {
+        std::puts("setup engine tests FAILED: give --with, the 2.1.0 program and the 2.0.1 program");
+        return 1;
+    }
+    World w;
+    w.base = fs::temp_directory_path() / ("nebula-setup-engine-" + std::to_string(GetCurrentProcessId()));
+    w.game = w.base / "disc";
+    w.other = arguments[2];
+    w.same = arguments[3];
+    std::error_code error;
+    fs::remove_all(w.base, error);
+    fs::create_directories(w.game);
+    fs::create_directories(w.base / "local");
+    SetEnvironmentVariableW(L"LOCALAPPDATA", (w.base / "local").c_str());
+    if (!paths::LocalAppDataRedirected()) {
+        std::puts("setup engine tests FAILED: %LOCALAPPDATA% is the player's own");
+        return 1;
+    }
+    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls}) {
+        try {
+            test(w);
+        } catch (const std::exception& thrown) {
+            expect(false, std::string("stopped: ") + thrown.what());
+        }
+    }
+    if (failures == 0) fs::remove_all(w.base, error);
+    std::printf("setup engine tests %s\n", failures == 0 ? "passed" : "FAILED");
+    return failures == 0 ? 0 : 1;
+}

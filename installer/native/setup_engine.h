@@ -76,8 +76,20 @@ public:
     static bool RetainedGameValid(const InstallLayout& layout);
     // A content folder's format; -1 without its marker or its game.pak.
     static long long ContentFormatOf(const wstring& content);
-    // The content format a version folder reads; 0 when it does not say, -1 when it cannot be read.
-    static long long VersionContentFormat(const wstring& versionDir);
+    // Which packed game a folder holds or a version reads. A version opens only its own store's version, so the format alone does not say
+    // whether the two go together; a store of 0 is a content without one (format 1), or a version that does not say.
+    struct ContentId {
+        long long format = -1;
+        unsigned store = 0;
+        bool operator==(const ContentId&) const = default;
+        bool Known() const { return format == kCookableContentFormatVersion || (format > 0 && store != 0); }
+    };
+    static ContentId CurrentContent();    // what this Setup's version reads
+    static ContentId ContentIdOf(const wstring& content);
+    // What a version folder reads, from its install.json; a version of an earlier Setup is asked through its own nebula_import.dll.
+    static ContentId VersionReads(const wstring& versionDir);
+    // The kept packed game that is `id`; none when there is none.
+    static std::optional<wstring> KeptContent(const InstallLayout& layout, const ContentId& id);
     // A version folder of the recompiled game (1.x): its runtime or its recompiled modules.
     static bool HoldsRecompiledGame(const wstring& versionDir);
 

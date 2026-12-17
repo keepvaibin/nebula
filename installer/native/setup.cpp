@@ -5,6 +5,7 @@
 // --update checks GitHub for a newer release, downloads its Setup, checks its signature and version and runs it with
 // --apply-update. --yes (the game's Update button, where the player already chose) asks nothing and starts Nebula again
 // once the update is in place, or when there is nothing to install.
+#include "ownership.h"
 #include "setup_engine.h"
 #include "text.h"
 #include "ui.h"
@@ -371,6 +372,9 @@ void SetupForm::OnStart() {
                 portableInstalled_ = true;
             } else if (!installed_ && paths::IsPortableRoot(layout_.root)) {
                 Warn(Of(L"{0} contains portable Nebula. Choose Portable to update it.", {layout_.root}));
+                return;
+            } else if (!paths::IsPortableRoot(layout_.root) && !owned::MayInstallInto(layout_)) {
+                Warn(Of(L"{0} is not empty. Choose an empty folder.", {layout_.root}));
                 return;
             }
         }

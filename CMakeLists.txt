@@ -732,6 +732,77 @@ galaxy_test(galaxy_setup_helpers_tests SOURCES installer/native/setup_helpers_te
 target_include_directories(galaxy_setup_helpers_tests PRIVATE installer/native "${setup_test_gen}")
 target_compile_definitions(galaxy_setup_helpers_tests PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_compile_options(galaxy_setup_helpers_tests PRIVATE /utf-8 /Zc:__cplusplus)
+# Setup's engine, installing, updating, restoring and uninstalling on throwaway folders (D-02, D-03): three programs, each with a package of
+# its own as Setup carries one (the files setup_engine.cpp requires, stand-ins but for the importer), and the first drives the others.
+if(MSVC)
+    enable_language(RC)
+    file(READ installer/native/setup_engine.cpp setup_engine_text)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS installer/native/setup_engine.cpp)
+    string(REGEX MATCH "kNativeFiles\\[\\] = {[^}]*}" setup_package_list "${setup_engine_text}")
+    string(REGEX MATCHALL "L\"[^\"]+\"" setup_package_names "${setup_package_list}")
+    list(LENGTH setup_package_names setup_package_count)
+    if(setup_package_count LESS 20)
+        message(FATAL_ERROR "installer/native/setup_engine.cpp: kNativeFiles was not found (${setup_package_count} names)")
+    endif()
+    foreach(setup_package "2.0.0 40" "2.1.0 64" "2.0.1 40")
+        string(REPLACE " " ";" setup_package "${setup_package}")
+        list(GET setup_package 0 setup_version)
+        list(GET setup_package 1 setup_store)
+        string(REPLACE "." "_" setup_tag "${setup_version}")
+        set(setup_gen "${setup_test_gen}/${setup_tag}")
+        file(CONFIGURE OUTPUT "${setup_gen}/build_info.h" @ONLY CONTENT [=[
+#pragma once
+namespace nebula::build {
+inline constexpr const wchar_t kVersion[] = L"@setup_version@";
+inline constexpr const wchar_t kFileVersion[] = L"@setup_version@.0";
+inline constexpr const wchar_t kCommit[] = L"test";
+inline constexpr const wchar_t kRepository[] = L"test/test";
+inline constexpr const wchar_t kReleasePublicKeyXml[] = L"";
+inline constexpr unsigned kStoreVersion = @setup_store@;
+}
+]=])
+        foreach(setup_name IN LISTS setup_package_names)
+            string(REGEX REPLACE "^L\"|\"$" "" setup_name "${setup_name}")
+            string(REGEX REPLACE "[\\]+" "/" setup_name "${setup_name}")
+            file(CONFIGURE OUTPUT "${setup_gen}/payload/app/${setup_name}" CONTENT "stand-in ${setup_version} ${setup_name}\n")
+        endforeach()
+        file(CONFIGURE OUTPUT "${setup_gen}/payload/start/Nebula.exe" CONTENT "stand-in starter\n")
+        add_executable(nebula_setup_test_importer_${setup_tag} installer/native/setup_test_importer.cpp)
+        add_library(nebula_setup_test_library_${setup_tag} SHARED installer/native/setup_test_importer.cpp)
+        target_compile_definitions(nebula_setup_test_library_${setup_tag} PRIVATE NEBULA_TEST_LIBRARY)
+        foreach(setup_part nebula_setup_test_importer_${setup_tag} nebula_setup_test_library_${setup_tag})
+            target_compile_definitions(${setup_part} PRIVATE NEBULA_TEST_STORE=${setup_store} UNICODE _UNICODE)
+            target_compile_features(${setup_part} PRIVATE cxx_std_20)
+            set_property(TARGET ${setup_part} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        endforeach()
+        add_custom_command(OUTPUT "${setup_gen}/payload.zip"
+            COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:nebula_setup_test_importer_${setup_tag}>" app/nebula-import.exe
+            COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:nebula_setup_test_library_${setup_tag}>" app/nebula_import.dll
+            COMMAND "${CMAKE_COMMAND}" -E tar cf ../payload.zip --format=zip app start
+            DEPENDS nebula_setup_test_importer_${setup_tag} nebula_setup_test_library_${setup_tag} installer/native/setup_engine.cpp
+            WORKING_DIRECTORY "${setup_gen}/payload" VERBATIM)
+        file(CONFIGURE OUTPUT "${setup_gen}/payload.rc" CONTENT "PAYLOAD RCDATA \"payload.zip\"\n")
+        set_source_files_properties("${setup_gen}/payload.rc" PROPERTIES OBJECT_DEPENDS "${setup_gen}/payload.zip")
+        set(setup_program nebula_setup_test_${setup_tag})
+        set(setup_sources installer/native/setup_engine_tests.cpp installer/native/setup_engine.cpp installer/native/ownership.cpp
+            installer/native/common.cpp installer/native/archive.cpp installer/native/text.cpp "${setup_gen}/payload.rc")
+        set(setup_libraries nebula_setup_test_miniz bcrypt shell32 ole32 advapi32 winhttp user32 uuid)
+        if(setup_version STREQUAL "2.0.0")
+            set(setup_program galaxy_setup_engine_tests)
+            galaxy_test(${setup_program} SOURCES ${setup_sources} LIBS ${setup_libraries}
+                ARGS --with "$<TARGET_FILE:nebula_setup_test_2_1_0>" "$<TARGET_FILE:nebula_setup_test_2_0_1>")
+        else()
+            add_executable(${setup_program} ${setup_sources})
+            target_compile_features(${setup_program} PRIVATE cxx_std_20)
+            target_link_libraries(${setup_program} PRIVATE ${setup_libraries})
+            target_compile_options(${setup_program} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> /EHsc)
+            add_dependencies(galaxy_setup_engine_tests ${setup_program})
+        endif()
+        target_include_directories(${setup_program} PRIVATE "${setup_gen}" installer/native)
+        target_compile_definitions(${setup_program} PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+        target_compile_options(${setup_program} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
+    endforeach()
+endif()
 # The x64 host's start of a program in its place, every call it makes checked (native/host/host_entry_win32.cpp
 # nebula_run_sibling, P-273).
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")

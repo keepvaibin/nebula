@@ -54,14 +54,14 @@ inline constexpr unsigned kStoreVersion = $store;
         (Join-Path $Native 'app.manifest').Replace('\', '\\'), $payload.Replace('\', '\\'), $table.Replace('\', '\\')), $utf8)
     $miniz = Join-Path $repo 'third_party\miniz'
     $Setup = Join-Path $Work 'Nebula-Setup.exe'
-    $sources = ('common', 'archive', 'ui', 'text', 'setup', 'setup_engine' | ForEach-Object { "`"$(Join-Path $Native "$_.cpp")`"" }) -join ' '
+    $sources = ('common', 'archive', 'ui', 'text', 'setup', 'setup_engine', 'ownership' | ForEach-Object { "`"$(Join-Path $Native "$_.cpp")`"" }) -join ' '
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
     $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
     $cmd = "call `"$vcvars`" >nul && cd /d `"$obj`" && " +
         "cl /nologo /c /std:c++20 /O2 /MT /DNDEBUG /EHsc /W4 /permissive- /utf-8 /Zc:__cplusplus /DUNICODE /D_UNICODE " +
         "/D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /I`"$gen`" /I`"$Native`" /I`"$miniz`" $sources && " +
         "cl /nologo /c /O2 /MT /DNDEBUG /W3 /utf-8 `"$(Join-Path $miniz 'miniz.c')`" && rc /nologo /fo setup.res `"$rc`" && " +
-        "link /nologo /SUBSYSTEM:WINDOWS /OUT:`"$Setup`" setup.res common.obj archive.obj ui.obj text.obj setup.obj setup_engine.obj miniz.obj"
+        "link /nologo /SUBSYSTEM:WINDOWS /OUT:`"$Setup`" setup.res common.obj archive.obj ui.obj text.obj setup.obj setup_engine.obj ownership.obj miniz.obj"
     cmd.exe /d /c "($cmd) > `"$Work\build.log`" 2>&1"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Setup)) { "FAIL: the test Setup did not build ($Work\build.log)"; exit 1 }
 }
@@ -72,7 +72,6 @@ $version = Join-Path $root 'versions\2.0.0'
 New-Item -ItemType Directory -Force $version, (Join-Path $root 'data\saves'), (Join-Path $root 'data\settings') | Out-Null
 [IO.File]::WriteAllText((Join-Path $root 'portable.txt'), 'portable')
 [IO.File]::WriteAllText((Join-Path $root 'current.json'), '{"version":"2.0.0"}')
-[IO.File]::WriteAllText((Join-Path $version 'install.json'), '{"version":"2.0.0","files":{}}')
 [IO.File]::WriteAllBytes((Join-Path $root 'data\saves\GameData.bin'), [byte[]](1..200))
 [IO.File]::WriteAllText((Join-Path $root 'data\settings\config.ini'), "bloom = 140`n")
 $bytes = [byte[]](1..64)
@@ -81,6 +80,9 @@ for ($d = 0; $d -lt [Math]::Ceiling($Files / 1000); $d++) {
     [void][IO.Directory]::CreateDirectory($dir)
     for ($i = 0; $i -lt 1000 -and $d * 1000 + $i -lt $Files; $i++) { [IO.File]::WriteAllBytes((Join-Path $dir "f$i.bin"), $bytes) }
 }
+# The version's own list of its files: an uninstall removes what it names.
+$names = for ($i = 0; $i -lt $Files; $i++) { '"part{0:D3}\\f{1}.bin":"0"' -f [Math]::Floor($i / 1000), ($i % 1000) }
+[IO.File]::WriteAllText((Join-Path $version 'install.json'), '{"version":"2.0.0","files":{' + ($names -join ',') + '}}')
 
 Add-Type @"
 using System;
