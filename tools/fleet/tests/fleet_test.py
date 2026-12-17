@@ -26,6 +26,7 @@ import leases  # noqa: E402
 import lockholder  # noqa: E402
 import winproc  # noqa: E402
 
+os.environ["NEBULA_SELF_TEST"] = "1"            # the same on a day when the background mode is on (background.py)
 PY = [sys.executable, "-X", "utf8", "-I"]
 OLD = pathlib.Path("D:/NebulaWork/v2-overhaul/orchestrator/orchestrator.py")     # the historical controller, read only
 # One job of the contended machine: it owns a file nobody else may have made, and says when two had it at once.
