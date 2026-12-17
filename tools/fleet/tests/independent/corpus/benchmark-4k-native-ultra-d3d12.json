@@ -1,0 +1,1653 @@
+{
+ "schema": 4,
+ "app": {
+  "version": "2.0.0",
+  "commit": null
+ },
+ "created_utc": "2026-12-15T21:17:41Z",
+ "status": "complete",
+ "failure": "",
+ "backend": "d3d12",
+ "device": {
+  "gpu": "NVIDIA GeForce RTX 5090",
+  "vendor_id": 4318,
+  "device_id": 11141,
+  "driver_version": "32.0.16.1088",
+  "shared_memory": false,
+  "gpu_budget_mb": 31419,
+  "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+  "logical_cores": 32,
+  "ram_mb": 63032,
+  "os": "Windows 10.0.26200",
+  "output": [
+   3840,
+   2160
+  ],
+  "refresh_hz": 59.998
+ },
+ "mods_loaded": false,
+ "settings": {
+  "internal_height": 0,
+  "aspect_mode": 0,
+  "upscaler": 0,
+  "msaa_samples": 1,
+  "aa": 0,
+  "smaa_quality": 2,
+  "ambient_occlusion": false,
+  "ambient_occlusion_ssao": false,
+  "enhanced_lighting": false,
+  "per_pixel_lighting": false,
+  "bloom": 100,
+  "vsync_interval": 0,
+  "max_fps": 0.0,
+  "frame_generation": 0,
+  "display_mode": 1
+ },
+ "limits": [
+  "frame times are the time between shown pictures, interpolated ones included, with frame pacing off: the frame rate is what the device can render, not the frame limit",
+  "game_steps are the game's own steps: the verdict fits only when both they and the pictures hold 60 a second, the steps judged over spans of six (a step woken late and the next early are the system's wake-up)",
+  "gpu_ms and the probes' prices count the frames that drew a game step's scene, not the pictures between",
+  "each stage's window holds its entry (intro camera, star name) without a split: the game does not report when the intro ends",
+  "a slow frame's gpu_ms is the longest GPU frame read back within 4 frames of it",
+  "thread CPU times are cycle counts scaled by the threads' scheduler time over the run"
+ ],
+ "runs": [
+  {
+   "part": "yours",
+   "measured_with": {
+    "internal_height": 0,
+    "aspect_mode": 0,
+    "upscaler": 0,
+    "msaa_samples": 1,
+    "aa": 0,
+    "smaa_quality": 2,
+    "ambient_occlusion": false,
+    "ambient_occlusion_ssao": false,
+    "enhanced_lighting": false,
+    "per_pixel_lighting": false,
+    "bloom": 100,
+    "vsync_interval": 0,
+    "max_fps": null,
+    "frame_generation": 0,
+    "display_mode": 1
+   },
+   "summary": {
+    "frames": 3236,
+    "seconds": 49.95,
+    "average_fps": 64.785,
+    "low_10_fps": 35.14,
+    "low_1_fps": 25.69,
+    "low_01_fps": 17.704,
+    "frame_ms": {
+     "average": 15.436,
+     "p50": 12.591,
+     "p95": 27.241,
+     "p99": 30.372,
+     "p999": 52.199,
+     "worst": 60.755
+    },
+    "stutters": 382,
+    "game_steps": {
+     "steps": 2614,
+     "average_per_s": 52.347,
+     "low_1_per_s": 20.061,
+     "worst_ms": 87.612
+    },
+    "limiter": "gpu",
+    "display_limited": false
+   },
+   "scenes": [
+    {
+     "stage": "AstroGalaxy",
+     "scenario": 1,
+     "grand_stars": 0,
+     "settings_held": true,
+     "output": [
+      3840,
+      2160
+     ],
+     "output_moved": false,
+     "pixels": 8294400.0,
+     "load": {
+      "ms": 716.732,
+      "read_mb": 0.024,
+      "pipelines": 0,
+      "textures": 403
+     },
+     "frames": 364,
+     "seconds": 9.985,
+     "average_fps": 36.456,
+     "low_10_fps": 29.827,
+     "low_1_fps": 21.081,
+     "low_01_fps": 18.947,
+     "frame_ms": {
+      "average": 27.43,
+      "p50": 27.052,
+      "p95": 32.209,
+      "p99": 39.3,
+      "p999": 52.778,
+      "worst": 52.778
+     },
+     "stutters": 357,
+     "game_steps": {
+      "steps": 364,
+      "average_per_s": 36.454,
+      "low_1_per_s": 18.16,
+      "worst_ms": 60.5
+     },
+     "limiter": "gpu",
+     "gpu_ms": {
+      "average": 27.399,
+      "p99": 37.862,
+      "worst": 48.209
+     },
+     "gpu_passes": {
+      "scene": {
+       "average": 27.203,
+       "p99": 37.666,
+       "share": 0.993
+      },
+      "scene ao": {
+       "average": 0.109,
+       "p99": 0.111,
+       "share": 0.004
+      },
+      "frame read": {
+       "average": 0.046,
+       "p99": 0.047,
+       "share": 0.002
+      },
+      "present": {
+       "average": 0.035,
+       "p99": 0.035,
+       "share": 0.001
+      },
+      "poses": {
+       "average": 0.007,
+       "p99": 0.008,
+       "share": 0.0
+      },
+      "display copy": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      },
+      "scene aa": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      }
+     },
+     "cpu_ms": {
+      "game": {
+       "average": 1.578,
+       "p99": 3.416,
+       "worst": 3.767
+      },
+      "render": {
+       "average": 5.241,
+       "p99": 6.93,
+       "worst": 7.27
+      },
+      "audio": 0.633
+     },
+     "work": {
+      "draw_items": 540.231,
+      "texture_uploads": 4,
+      "texture_mb": 0.026,
+      "pipelines_built": 0,
+      "read_mb": 0.0
+     },
+     "tracer_passes": {
+      "reflect": {
+       "average": 11.315,
+       "worst": 16.315
+      },
+      "indirect": {
+       "average": 1.596,
+       "worst": 2.31
+      },
+      "sun": {
+       "average": 1.353,
+       "worst": 7.595
+      },
+      "near": {
+       "average": 1.31,
+       "worst": 1.966
+      },
+      "lights": {
+       "average": 1.221,
+       "worst": 1.826
+      },
+      "transmit": {
+       "average": 0.725,
+       "worst": 1.471
+      },
+      "lights-time": {
+       "average": 0.696,
+       "worst": 1.36
+      },
+      "apply-lit": {
+       "average": 0.583,
+       "worst": 1.129
+      },
+      "near-time": {
+       "average": 0.535,
+       "worst": 1.083
+      },
+      "surface": {
+       "average": 0.505,
+       "worst": 1.259
+      },
+      "clear": {
+       "average": 0.491,
+       "worst": 1.201
+      },
+      "reflect-space-1": {
+       "average": 0.456,
+       "worst": 0.787
+      },
+      "reflect-space-2": {
+       "average": 0.44,
+       "worst": 0.931
+      },
+      "lights-space-4": {
+       "average": 0.421,
+       "worst": 0.799
+      },
+      "lights-space-2": {
+       "average": 0.404,
+       "worst": 0.942
+      },
+      "lights-space-1": {
+       "average": 0.403,
+       "worst": 0.801
+      },
+      "sharc-update": {
+       "average": 0.365,
+       "worst": 1.084
+      },
+      "primary-vis-clear": {
+       "average": 0.339,
+       "worst": 0.704
+      },
+      "reflect-time": {
+       "average": 0.263,
+       "worst": 0.508
+      },
+      "sun-clear": {
+       "average": 0.243,
+       "worst": 0.501
+      },
+      "sun-time": {
+       "average": 0.224,
+       "worst": 1.095
+      },
+      "indirect-up": {
+       "average": 0.223,
+       "worst": 0.834
+      },
+      "indirect-time": {
+       "average": 0.18,
+       "worst": 0.75
+      },
+      "indirect-space-4": {
+       "average": 0.149,
+       "worst": 0.568
+      },
+      "lights-variance": {
+       "average": 0.145,
+       "worst": 0.497
+      },
+      "primary-vis": {
+       "average": 0.141,
+       "worst": 0.672
+      },
+      "indirect-space-1": {
+       "average": 0.137,
+       "worst": 0.412
+      },
+      "indirect-space-2": {
+       "average": 0.136,
+       "worst": 0.555
+      },
+      "surface-clear": {
+       "average": 0.133,
+       "worst": 0.819
+      },
+      "reflect-out": {
+       "average": 0.128,
+       "worst": 0.531
+      },
+      "sun-blur": {
+       "average": 0.117,
+       "worst": 0.498
+      },
+      "sun-blur-last": {
+       "average": 0.111,
+       "worst": 0.735
+      },
+      "clear-time": {
+       "average": 0.074,
+       "worst": 0.362
+      },
+      "sun-tiles": {
+       "average": 0.047,
+       "worst": 0.276
+      },
+      "indirect-variance": {
+       "average": 0.046,
+       "worst": 0.271
+      },
+      "sharc-resolve": {
+       "average": 0.015,
+       "worst": 0.016
+      }
+     },
+     "measures": {
+      "missed_pictures": 359,
+      "missed_steps": 342,
+      "frame_breakdown": {
+       "frame_ms": 27.43,
+       "cpu_submit_ms": 0.118,
+       "gpu_active_ms": 27.399,
+       "gpu_wait_ms": 22.045,
+       "present_wait_ms": 0.382,
+       "swapchain_acquire_ms": 0.0,
+       "pacing_sleep_ms": 0.0,
+       "game_wait_ms": 0.001,
+       "other_calls_ms": 0.005,
+       "render_work_ms": 4.879,
+       "unexplained_ms": 0.0,
+       "explained": true
+      },
+      "gpu_buckets_ms": {
+       "async_simulation": 0.093,
+       "visibility": 1.592,
+       "top_level": null,
+       "surface": 0.505,
+       "world_cache": 0.38,
+       "direct_light": 2.574,
+       "paths": 14.444,
+       "water": 1.931,
+       "volume": null,
+       "finish": 0.711,
+       "denoise": 4.985,
+       "post": 0.081,
+       "untimed": 0.189,
+       "frame": 27.399,
+       "async": 0.086
+      },
+      "async_overlap": {
+       "graphics_ms": 26.799,
+       "async_ms": 0.086,
+       "hidden_ms": 0.0,
+       "exposed_ms": 0.086,
+       "frame_ms": 26.886,
+       "efficiency": 0.0
+      },
+      "memory": {
+       "dedicated_peak_mb": 4582.824,
+       "transient_heap_mb": 996.125,
+       "transient_unaliased_mb": 1833.875,
+       "transient_saved_mb": 837.75
+      },
+      "whole": true,
+      "faults": []
+     },
+     "gpu_memory_peak_mb": 4582,
+     "process_peak_mb": 3863,
+     "process_mb": 6212
+    },
+    {
+     "stage": "EggStarGalaxy",
+     "scenario": 1,
+     "grand_stars": 0,
+     "settings_held": true,
+     "output": [
+      3840,
+      2160
+     ],
+     "output_moved": false,
+     "pixels": 8294400.0,
+     "load": {
+      "ms": 998.074,
+      "read_mb": 0.018,
+      "pipelines": 0,
+      "textures": 381
+     },
+     "frames": 849,
+     "seconds": 9.996,
+     "average_fps": 84.935,
+     "low_10_fps": 73.803,
+     "low_1_fps": 55.109,
+     "low_01_fps": 38.149,
+     "frame_ms": {
+      "average": 11.774,
+      "p50": 11.7,
+      "p95": 12.953,
+      "p99": 14.324,
+      "p999": 26.213,
+      "worst": 26.213
+     },
+     "stutters": 1,
+     "game_steps": {
+      "steps": 599,
+      "average_per_s": 59.999,
+      "low_1_per_s": 57.987,
+      "worst_ms": 17.663
+     },
+     "limiter": "gpu",
+     "gpu_ms": {
+      "average": 11.714,
+      "p99": 12.649,
+      "worst": 13.291
+     },
+     "gpu_passes": {
+      "scene": {
+       "average": 11.514,
+       "p99": 12.451,
+       "share": 0.983
+      },
+      "frame read": {
+       "average": 0.08,
+       "p99": 0.083,
+       "share": 0.007
+      },
+      "scene ao": {
+       "average": 0.076,
+       "p99": 0.08,
+       "share": 0.007
+      },
+      "poses": {
+       "average": 0.025,
+       "p99": 0.032,
+       "share": 0.002
+      },
+      "present": {
+       "average": 0.019,
+       "p99": 0.034,
+       "share": 0.002
+      },
+      "display copy": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      },
+      "scene aa": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      }
+     },
+     "cpu_ms": {
+      "game": {
+       "average": 1.085,
+       "p99": 2.4,
+       "worst": 4.468
+      },
+      "render": {
+       "average": 3.642,
+       "p99": 5.38,
+       "worst": 5.989
+      },
+      "audio": 0.3
+     },
+     "work": {
+      "draw_items": 357.311,
+      "texture_uploads": 0,
+      "texture_mb": 0.0,
+      "pipelines_built": 0,
+      "read_mb": 0.0
+     },
+     "tracer_passes": {
+      "reflect": {
+       "average": 1.764,
+       "worst": 2.456
+      },
+      "indirect": {
+       "average": 1.437,
+       "worst": 2.1
+      },
+      "near": {
+       "average": 0.784,
+       "worst": 1.269
+      },
+      "sun": {
+       "average": 0.771,
+       "worst": 1.218
+      },
+      "lights-time": {
+       "average": 0.538,
+       "worst": 1.009
+      },
+      "lights": {
+       "average": 0.531,
+       "worst": 1.037
+      },
+      "near-time": {
+       "average": 0.526,
+       "worst": 1.155
+      },
+      "surface": {
+       "average": 0.49,
+       "worst": 0.92
+      },
+      "apply-lit": {
+       "average": 0.448,
+       "worst": 0.797
+      },
+      "transmit": {
+       "average": 0.369,
+       "worst": 0.725
+      },
+      "clear": {
+       "average": 0.269,
+       "worst": 0.793
+      },
+      "indirect-up": {
+       "average": 0.219,
+       "worst": 0.577
+      },
+      "sharc-update": {
+       "average": 0.204,
+       "worst": 0.604
+      },
+      "indirect-time": {
+       "average": 0.174,
+       "worst": 0.524
+      },
+      "sun-time": {
+       "average": 0.145,
+       "worst": 0.625
+      },
+      "lights-variance": {
+       "average": 0.143,
+       "worst": 0.473
+      },
+      "primary-vis": {
+       "average": 0.135,
+       "worst": 0.459
+      },
+      "indirect-space-4": {
+       "average": 0.134,
+       "worst": 0.478
+      },
+      "indirect-space-2": {
+       "average": 0.128,
+       "worst": 0.46
+      },
+      "indirect-space-1": {
+       "average": 0.125,
+       "worst": 0.449
+      },
+      "reflect-out": {
+       "average": 0.117,
+       "worst": 0.456
+      },
+      "reflect-space-1": {
+       "average": 0.109,
+       "worst": 0.425
+      },
+      "reflect-space-2": {
+       "average": 0.106,
+       "worst": 0.522
+      },
+      "surface-clear": {
+       "average": 0.1,
+       "worst": 0.406
+      },
+      "sun-blur": {
+       "average": 0.094,
+       "worst": 0.362
+      },
+      "sun-blur-last": {
+       "average": 0.087,
+       "worst": 0.35
+      },
+      "sun-clear": {
+       "average": 0.086,
+       "worst": 0.343
+      },
+      "lights-space-1": {
+       "average": 0.084,
+       "worst": 0.423
+      },
+      "lights-space-4": {
+       "average": 0.084,
+       "worst": 0.451
+      },
+      "reflect-time": {
+       "average": 0.083,
+       "worst": 0.419
+      },
+      "lights-space-2": {
+       "average": 0.08,
+       "worst": 0.337
+      },
+      "primary-vis-clear": {
+       "average": 0.069,
+       "worst": 0.404
+      },
+      "clear-time": {
+       "average": 0.068,
+       "worst": 0.377
+      },
+      "sun-tiles": {
+       "average": 0.045,
+       "worst": 0.284
+      },
+      "indirect-variance": {
+       "average": 0.045,
+       "worst": 0.302
+      },
+      "sharc-resolve": {
+       "average": 0.013,
+       "worst": 0.014
+      }
+     },
+     "measures": {
+      "missed_pictures": 1,
+      "missed_steps": 0,
+      "frame_breakdown": {
+       "frame_ms": 11.774,
+       "cpu_submit_ms": 0.106,
+       "gpu_active_ms": 11.714,
+       "gpu_wait_ms": 8.093,
+       "present_wait_ms": 0.237,
+       "swapchain_acquire_ms": 0.0,
+       "pacing_sleep_ms": 0.0,
+       "game_wait_ms": 0.0,
+       "other_calls_ms": 0.012,
+       "render_work_ms": 3.326,
+       "unexplained_ms": 0.0,
+       "explained": true
+      },
+      "gpu_buckets_ms": {
+       "async_simulation": 0.026,
+       "visibility": 0.961,
+       "top_level": null,
+       "surface": 0.49,
+       "world_cache": 0.216,
+       "direct_light": 1.303,
+       "paths": 4.204,
+       "water": 0.894,
+       "volume": null,
+       "finish": 0.565,
+       "denoise": 2.799,
+       "post": 0.099,
+       "untimed": 0.14,
+       "frame": 11.697,
+       "async": 0.0
+      },
+      "async_overlap": {
+       "graphics_ms": 11.132,
+       "async_ms": 0.0,
+       "hidden_ms": 0.0,
+       "exposed_ms": 0.0,
+       "frame_ms": 11.132,
+       "efficiency": 0.0
+      },
+      "memory": {
+       "dedicated_peak_mb": 4529.23,
+       "transient_heap_mb": 996.125,
+       "transient_unaliased_mb": 1833.875,
+       "transient_saved_mb": 837.75
+      },
+      "whole": true,
+      "faults": []
+     },
+     "gpu_memory_peak_mb": 4529,
+     "process_peak_mb": 4057,
+     "process_mb": 6131
+    },
+    {
+     "stage": "HeavenlyBeachGalaxy",
+     "scenario": 1,
+     "grand_stars": 0,
+     "settings_held": true,
+     "output": [
+      3840,
+      2160
+     ],
+     "output_moved": false,
+     "pixels": 8294400.0,
+     "load": {
+      "ms": 866.87,
+      "read_mb": 0.015,
+      "pipelines": 8,
+      "textures": 261
+     },
+     "frames": 795,
+     "seconds": 9.986,
+     "average_fps": 79.608,
+     "low_10_fps": 71.075,
+     "low_1_fps": 63.284,
+     "low_01_fps": 52.982,
+     "frame_ms": {
+      "average": 12.562,
+      "p50": 12.523,
+      "p95": 13.873,
+      "p99": 14.759,
+      "p999": 18.874,
+      "worst": 18.874
+     },
+     "stutters": 0,
+     "game_steps": {
+      "steps": 599,
+      "average_per_s": 59.997,
+      "low_1_per_s": 58.734,
+      "worst_ms": 17.112
+     },
+     "limiter": "gpu",
+     "gpu_ms": {
+      "average": 12.532,
+      "p99": 14.414,
+      "worst": 18.442
+     },
+     "gpu_passes": {
+      "scene": {
+       "average": 12.218,
+       "p99": 14.115,
+       "share": 0.975
+      },
+      "scene ao": {
+       "average": 0.114,
+       "p99": 0.116,
+       "share": 0.009
+      },
+      "bloom": {
+       "average": 0.11,
+       "p99": 0.386,
+       "share": 0.009
+      },
+      "frame read": {
+       "average": 0.048,
+       "p99": 0.049,
+       "share": 0.004
+      },
+      "present": {
+       "average": 0.035,
+       "p99": 0.035,
+       "share": 0.003
+      },
+      "poses": {
+       "average": 0.007,
+       "p99": 0.008,
+       "share": 0.001
+      },
+      "display copy": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      },
+      "scene aa": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      }
+     },
+     "cpu_ms": {
+      "game": {
+       "average": 1.601,
+       "p99": 3.053,
+       "worst": 7.783
+      },
+      "render": {
+       "average": 9.924,
+       "p99": 11.273,
+       "worst": 11.84
+      },
+      "audio": 0.351
+     },
+     "work": {
+      "draw_items": 680.408,
+      "texture_uploads": 1,
+      "texture_mb": 0.01,
+      "pipelines_built": 0,
+      "read_mb": 0.0
+     },
+     "tracer_passes": {
+      "indirect": {
+       "average": 1.553,
+       "worst": 2.23
+      },
+      "sun": {
+       "average": 1.01,
+       "worst": 1.664
+      },
+      "transmit": {
+       "average": 0.799,
+       "worst": 1.608
+      },
+      "near": {
+       "average": 0.736,
+       "worst": 1.335
+      },
+      "reflect": {
+       "average": 0.631,
+       "worst": 2.177
+      },
+      "apply-lit": {
+       "average": 0.608,
+       "worst": 1.152
+      },
+      "clear": {
+       "average": 0.539,
+       "worst": 1.362
+      },
+      "near-time": {
+       "average": 0.538,
+       "worst": 1.042
+      },
+      "lights-time": {
+       "average": 0.527,
+       "worst": 1.12
+      },
+      "surface": {
+       "average": 0.518,
+       "worst": 0.838
+      },
+      "lights": {
+       "average": 0.39,
+       "worst": 0.845
+      },
+      "primary-vis-clear": {
+       "average": 0.341,
+       "worst": 0.961
+      },
+      "sharc-update": {
+       "average": 0.246,
+       "worst": 0.758
+      },
+      "indirect-up": {
+       "average": 0.241,
+       "worst": 0.596
+      },
+      "indirect-time": {
+       "average": 0.188,
+       "worst": 0.703
+      },
+      "indirect-space-4": {
+       "average": 0.16,
+       "worst": 0.592
+      },
+      "indirect-space-2": {
+       "average": 0.151,
+       "worst": 0.624
+      },
+      "indirect-space-1": {
+       "average": 0.148,
+       "worst": 0.456
+      },
+      "sun-time": {
+       "average": 0.142,
+       "worst": 0.478
+      },
+      "lights-variance": {
+       "average": 0.141,
+       "worst": 0.662
+      },
+      "primary-vis": {
+       "average": 0.139,
+       "worst": 0.457
+      },
+      "reflect-out": {
+       "average": 0.138,
+       "worst": 0.471
+      },
+      "surface-clear": {
+       "average": 0.133,
+       "worst": 0.442
+      },
+      "sun-clear": {
+       "average": 0.099,
+       "worst": 0.426
+      },
+      "sun-blur-last": {
+       "average": 0.09,
+       "worst": 0.577
+      },
+      "sun-blur": {
+       "average": 0.088,
+       "worst": 0.34
+      },
+      "lights-space-4": {
+       "average": 0.082,
+       "worst": 0.333
+      },
+      "lights-space-1": {
+       "average": 0.072,
+       "worst": 0.394
+      },
+      "lights-space-2": {
+       "average": 0.071,
+       "worst": 0.407
+      },
+      "reflect-time": {
+       "average": 0.067,
+       "worst": 0.31
+      },
+      "reflect-space-2": {
+       "average": 0.067,
+       "worst": 0.491
+      },
+      "reflect-space-1": {
+       "average": 0.066,
+       "worst": 0.401
+      },
+      "clear-time": {
+       "average": 0.065,
+       "worst": 0.282
+      },
+      "volume": {
+       "average": 0.052,
+       "worst": 0.408
+      },
+      "sun-tiles": {
+       "average": 0.049,
+       "worst": 0.294
+      },
+      "indirect-variance": {
+       "average": 0.048,
+       "worst": 0.303
+      },
+      "sharc-resolve": {
+       "average": 0.014,
+       "worst": 0.276
+      },
+      "scatter": {
+       "average": 0.01,
+       "worst": 0.012
+      }
+     },
+     "measures": {
+      "missed_pictures": 0,
+      "missed_steps": 0,
+      "frame_breakdown": {
+       "frame_ms": 12.562,
+       "cpu_submit_ms": 0.095,
+       "gpu_active_ms": 12.532,
+       "gpu_wait_ms": 2.549,
+       "present_wait_ms": 0.224,
+       "swapchain_acquire_ms": 0.0,
+       "pacing_sleep_ms": 0.0,
+       "game_wait_ms": 0.0,
+       "other_calls_ms": 0.004,
+       "render_work_ms": 9.69,
+       "unexplained_ms": 0.0,
+       "explained": true
+      },
+      "gpu_buckets_ms": {
+       "async_simulation": 0.842,
+       "visibility": 1.308,
+       "top_level": null,
+       "surface": 0.518,
+       "world_cache": 0.26,
+       "direct_light": 1.399,
+       "paths": 3.161,
+       "water": 1.912,
+       "volume": 0.062,
+       "finish": 0.746,
+       "denoise": 2.76,
+       "post": 0.195,
+       "untimed": 0.202,
+       "frame": 12.533,
+       "async": 0.834
+      },
+      "async_overlap": {
+       "graphics_ms": 11.862,
+       "async_ms": 0.834,
+       "hidden_ms": 0.0,
+       "exposed_ms": 0.834,
+       "frame_ms": 12.697,
+       "efficiency": 0.0
+      },
+      "memory": {
+       "dedicated_peak_mb": 4799.18,
+       "transient_heap_mb": 998.375,
+       "transient_unaliased_mb": 1836.125,
+       "transient_saved_mb": 837.75
+      },
+      "whole": true,
+      "faults": []
+     },
+     "gpu_memory_peak_mb": 4799,
+     "process_peak_mb": 4057,
+     "process_mb": 6527
+    },
+    {
+     "stage": "OceanFloaterLandGalaxy",
+     "scenario": 1,
+     "grand_stars": 0,
+     "settings_held": true,
+     "output": [
+      3840,
+      2160
+     ],
+     "output_moved": false,
+     "pixels": 8294400.0,
+     "load": {
+      "ms": 733.578,
+      "read_mb": 0.023,
+      "pipelines": 4,
+      "textures": 237
+     },
+     "frames": 452,
+     "seconds": 9.985,
+     "average_fps": 45.269,
+     "low_10_fps": 37.635,
+     "low_1_fps": 24.141,
+     "low_01_fps": 19.157,
+     "frame_ms": {
+      "average": 22.09,
+      "p50": 21.716,
+      "p95": 23.777,
+      "p99": 30.372,
+      "p999": 52.199,
+      "worst": 52.199
+     },
+     "stutters": 17,
+     "game_steps": {
+      "steps": 452,
+      "average_per_s": 45.274,
+      "low_1_per_s": 14.772,
+      "worst_ms": 87.612
+     },
+     "limiter": "gpu",
+     "gpu_ms": {
+      "average": 22.057,
+      "p99": 30.232,
+      "worst": 52.213
+     },
+     "gpu_passes": {
+      "scene": {
+       "average": 21.827,
+       "p99": 30.003,
+       "share": 0.99
+      },
+      "scene ao": {
+       "average": 0.106,
+       "p99": 0.108,
+       "share": 0.005
+      },
+      "frame read": {
+       "average": 0.084,
+       "p99": 0.09,
+       "share": 0.004
+      },
+      "present": {
+       "average": 0.034,
+       "p99": 0.035,
+       "share": 0.002
+      },
+      "poses": {
+       "average": 0.007,
+       "p99": 0.008,
+       "share": 0.0
+      },
+      "display copy": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      },
+      "scene aa": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      }
+     },
+     "cpu_ms": {
+      "game": {
+       "average": 1.923,
+       "p99": 4.73,
+       "worst": 9.67
+      },
+      "render": {
+       "average": 5.913,
+       "p99": 7.48,
+       "worst": 10.994
+      },
+      "audio": 0.495
+     },
+     "work": {
+      "draw_items": 668.717,
+      "texture_uploads": 0,
+      "texture_mb": 0.0,
+      "pipelines_built": 0,
+      "read_mb": 0.0
+     },
+     "tracer_passes": {
+      "reflect": {
+       "average": 8.274,
+       "worst": 16.511
+      },
+      "transmit": {
+       "average": 1.609,
+       "worst": 3.149
+      },
+      "clear": {
+       "average": 1.311,
+       "worst": 2.081
+      },
+      "indirect": {
+       "average": 1.224,
+       "worst": 2.06
+      },
+      "near": {
+       "average": 0.718,
+       "worst": 1.336
+      },
+      "lights-time": {
+       "average": 0.553,
+       "worst": 1.083
+      },
+      "near-time": {
+       "average": 0.534,
+       "worst": 1.096
+      },
+      "surface": {
+       "average": 0.492,
+       "worst": 1.173
+      },
+      "lights": {
+       "average": 0.467,
+       "worst": 1.156
+      },
+      "apply-lit": {
+       "average": 0.463,
+       "worst": 1.392
+      },
+      "surface-clear": {
+       "average": 0.426,
+       "worst": 1.059
+      },
+      "sun-clear": {
+       "average": 0.4,
+       "worst": 1.064
+      },
+      "primary-vis-clear": {
+       "average": 0.345,
+       "worst": 0.61
+      },
+      "reflect-space-2": {
+       "average": 0.335,
+       "worst": 0.752
+      },
+      "reflect-space-1": {
+       "average": 0.332,
+       "worst": 0.772
+      },
+      "sun": {
+       "average": 0.296,
+       "worst": 0.712
+      },
+      "sharc-update": {
+       "average": 0.246,
+       "worst": 0.66
+      },
+      "indirect-up": {
+       "average": 0.218,
+       "worst": 0.818
+      },
+      "reflect-time": {
+       "average": 0.193,
+       "worst": 0.47
+      },
+      "indirect-time": {
+       "average": 0.169,
+       "worst": 0.455
+      },
+      "indirect-space-4": {
+       "average": 0.152,
+       "worst": 0.861
+      },
+      "indirect-space-2": {
+       "average": 0.142,
+       "worst": 0.993
+      },
+      "lights-variance": {
+       "average": 0.14,
+       "worst": 0.509
+      },
+      "primary-vis": {
+       "average": 0.137,
+       "worst": 0.674
+      },
+      "indirect-space-1": {
+       "average": 0.136,
+       "worst": 0.494
+      },
+      "sun-time": {
+       "average": 0.129,
+       "worst": 0.543
+      },
+      "lights-space-4": {
+       "average": 0.103,
+       "worst": 0.808
+      },
+      "reflect-out": {
+       "average": 0.1,
+       "worst": 0.325
+      },
+      "lights-space-2": {
+       "average": 0.089,
+       "worst": 0.429
+      },
+      "lights-space-1": {
+       "average": 0.089,
+       "worst": 0.779
+      },
+      "sun-blur": {
+       "average": 0.086,
+       "worst": 0.511
+      },
+      "sun-blur-last": {
+       "average": 0.086,
+       "worst": 0.405
+      },
+      "clear-time": {
+       "average": 0.085,
+       "worst": 0.292
+      },
+      "volume": {
+       "average": 0.054,
+       "worst": 0.252
+      },
+      "sun-tiles": {
+       "average": 0.047,
+       "worst": 0.3
+      },
+      "indirect-variance": {
+       "average": 0.047,
+       "worst": 0.362
+      },
+      "sharc-resolve": {
+       "average": 0.015,
+       "worst": 0.016
+      },
+      "scatter": {
+       "average": 0.01,
+       "worst": 0.012
+      }
+     },
+     "measures": {
+      "missed_pictures": 19,
+      "missed_steps": 79,
+      "frame_breakdown": {
+       "frame_ms": 22.09,
+       "cpu_submit_ms": 0.103,
+       "gpu_active_ms": 22.057,
+       "gpu_wait_ms": 16.111,
+       "present_wait_ms": 0.261,
+       "swapchain_acquire_ms": 0.0,
+       "pacing_sleep_ms": 0.0,
+       "game_wait_ms": 0.0,
+       "other_calls_ms": 0.013,
+       "render_work_ms": 5.602,
+       "unexplained_ms": 0.0,
+       "explained": true
+      },
+      "gpu_buckets_ms": {
+       "async_simulation": 0.123,
+       "visibility": 1.615,
+       "top_level": null,
+       "surface": 0.492,
+       "world_cache": 0.261,
+       "direct_light": 0.763,
+       "paths": 10.435,
+       "water": 4.091,
+       "volume": 0.063,
+       "finish": 0.564,
+       "denoise": 3.446,
+       "post": 0.118,
+       "untimed": 0.202,
+       "frame": 22.057,
+       "async": 0.116
+      },
+      "async_overlap": {
+       "graphics_ms": 21.417,
+       "async_ms": 0.116,
+       "hidden_ms": 0.0,
+       "exposed_ms": 0.116,
+       "frame_ms": 21.533,
+       "efficiency": 0.0
+      },
+      "memory": {
+       "dedicated_peak_mb": 4706.52,
+       "transient_heap_mb": 998.375,
+       "transient_unaliased_mb": 1836.125,
+       "transient_saved_mb": 837.75
+      },
+      "whole": true,
+      "faults": []
+     },
+     "gpu_memory_peak_mb": 4706,
+     "process_peak_mb": 4057,
+     "process_mb": 6512
+    },
+    {
+     "stage": "BattleShipGalaxy",
+     "scenario": 1,
+     "grand_stars": 0,
+     "settings_held": true,
+     "output": [
+      3840,
+      2160
+     ],
+     "output_moved": false,
+     "pixels": 8294400.0,
+     "load": {
+      "ms": 761.855,
+      "read_mb": 0.007,
+      "pipelines": 0,
+      "textures": 176
+     },
+     "frames": 776,
+     "seconds": 9.998,
+     "average_fps": 77.615,
+     "low_10_fps": 57.201,
+     "low_1_fps": 22.494,
+     "low_01_fps": 16.459,
+     "frame_ms": {
+      "average": 12.884,
+      "p50": 12.485,
+      "p95": 13.793,
+      "p99": 23.844,
+      "p999": 60.755,
+      "worst": 60.755
+     },
+     "stutters": 7,
+     "game_steps": {
+      "steps": 600,
+      "average_per_s": 59.998,
+      "low_1_per_s": 23.552,
+      "worst_ms": 63.318
+     },
+     "limiter": "gpu",
+     "gpu_ms": {
+      "average": 12.43,
+      "p99": 13.425,
+      "worst": 14.177
+     },
+     "gpu_passes": {
+      "scene": {
+       "average": 12.295,
+       "p99": 13.296,
+       "share": 0.989
+      },
+      "scene ao": {
+       "average": 0.069,
+       "p99": 0.108,
+       "share": 0.006
+      },
+      "poses": {
+       "average": 0.024,
+       "p99": 0.032,
+       "share": 0.002
+      },
+      "frame read": {
+       "average": 0.021,
+       "p99": 0.024,
+       "share": 0.002
+      },
+      "present": {
+       "average": 0.021,
+       "p99": 0.036,
+       "share": 0.002
+      },
+      "display copy": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      },
+      "scene aa": {
+       "average": 0.0,
+       "p99": 0.0,
+       "share": 0.0
+      }
+     },
+     "cpu_ms": {
+      "game": {
+       "average": 1.152,
+       "p99": 3.238,
+       "worst": 9.582
+      },
+      "render": {
+       "average": 3.444,
+       "p99": 4.598,
+       "worst": 5.317
+      },
+      "audio": 0.235
+     },
+     "work": {
+      "draw_items": 434.099,
+      "texture_uploads": 0,
+      "texture_mb": 0.0,
+      "pipelines_built": 0,
+      "read_mb": 0.0
+     },
+     "tracer_passes": {
+      "reflect": {
+       "average": 2.725,
+       "worst": 3.507
+      },
+      "indirect": {
+       "average": 1.007,
+       "worst": 1.869
+      },
+      "near": {
+       "average": 0.563,
+       "worst": 1.222
+      },
+      "lights-time": {
+       "average": 0.546,
+       "worst": 1.22
+      },
+      "near-time": {
+       "average": 0.536,
+       "worst": 1.228
+      },
+      "apply-lit": {
+       "average": 0.525,
+       "worst": 1.2
+      },
+      "sun": {
+       "average": 0.498,
+       "worst": 1.337
+      },
+      "surface": {
+       "average": 0.473,
+       "worst": 1.182
+      },
+      "lights": {
+       "average": 0.47,
+       "worst": 1.141
+      },
+      "reflect-space-1": {
+       "average": 0.326,
+       "worst": 0.932
+      },
+      "sun-time": {
+       "average": 0.319,
+       "worst": 1.155
+      },
+      "reflect-space-2": {
+       "average": 0.274,
+       "worst": 0.624
+      },
+      "sun-blur": {
+       "average": 0.264,
+       "worst": 0.931
+      },
+      "transmit": {
+       "average": 0.264,
+       "worst": 0.579
+      },
+      "indirect-up": {
+       "average": 0.219,
+       "worst": 0.593
+      },
+      "reflect-time": {
+       "average": 0.188,
+       "worst": 0.723
+      },
+      "indirect-time": {
+       "average": 0.174,
+       "worst": 0.536
+      },
+      "sun-blur-last": {
+       "average": 0.165,
+       "worst": 1.018
+      },
+      "clear": {
+       "average": 0.164,
+       "worst": 0.561
+      },
+      "sharc-update": {
+       "average": 0.151,
+       "worst": 0.73
+      },
+      "lights-variance": {
+       "average": 0.146,
+       "worst": 0.771
+      },
+      "primary-vis": {
+       "average": 0.136,
+       "worst": 0.461
+      },
+      "indirect-space-4": {
+       "average": 0.133,
+       "worst": 0.682
+      },
+      "indirect-space-1": {
+       "average": 0.129,
+       "worst": 0.801
+      },
+      "indirect-space-2": {
+       "average": 0.127,
+       "worst": 0.725
+      },
+      "lights-space-2": {
+       "average": 0.119,
+       "worst": 0.973
+      },
+      "lights-space-4": {
+       "average": 0.114,
+       "worst": 0.472
+      },
+      "lights-space-1": {
+       "average": 0.105,
+       "worst": 0.843
+      },
+      "reflect-out": {
+       "average": 0.105,
+       "worst": 0.454
+      },
+      "surface-clear": {
+       "average": 0.095,
+       "worst": 0.644
+      },
+      "clear-time": {
+       "average": 0.071,
+       "worst": 0.318
+      },
+      "sun-clear": {
+       "average": 0.07,
+       "worst": 0.762
+      },
+      "primary-vis-clear": {
+       "average": 0.069,
+       "worst": 0.729
+      },
+      "sun-tiles": {
+       "average": 0.047,
+       "worst": 0.297
+      },
+      "indirect-variance": {
+       "average": 0.043,
+       "worst": 0.237
+      },
+      "volume": {
+       "average": 0.042,
+       "worst": 0.3
+      },
+      "sharc-resolve": {
+       "average": 0.013,
+       "worst": 0.247
+      },
+      "scatter": {
+       "average": 0.003,
+       "worst": 0.01
+      }
+     },
+     "measures": {
+      "missed_pictures": 12,
+      "missed_steps": 14,
+      "frame_breakdown": {
+       "frame_ms": 12.884,
+       "cpu_submit_ms": 0.101,
+       "gpu_active_ms": 12.43,
+       "gpu_wait_ms": 9.413,
+       "present_wait_ms": 0.229,
+       "swapchain_acquire_ms": 0.0,
+       "pacing_sleep_ms": 0.0,
+       "game_wait_ms": 0.0,
+       "other_calls_ms": 0.004,
+       "render_work_ms": 3.137,
+       "unexplained_ms": 0.0,
+       "explained": true
+      },
+      "gpu_buckets_ms": {
+       "async_simulation": 0.025,
+       "visibility": 0.938,
+       "top_level": null,
+       "surface": 0.473,
+       "world_cache": 0.164,
+       "direct_light": 0.968,
+       "paths": 4.514,
+       "water": 0.661,
+       "volume": 0.045,
+       "finish": 0.63,
+       "denoise": 3.827,
+       "post": 0.042,
+       "untimed": 0.157,
+       "frame": 12.442,
+       "async": 0.0
+      },
+      "async_overlap": {
+       "graphics_ms": 12.031,
+       "async_ms": 0.0,
+       "hidden_ms": 0.0,
+       "exposed_ms": 0.0,
+       "frame_ms": 12.031,
+       "efficiency": 0.0
+      },
+      "memory": {
+       "dedicated_peak_mb": 4437.062,
+       "transient_heap_mb": 998.375,
+       "transient_unaliased_mb": 1836.125,
+       "transient_saved_mb": 837.75
+      },
+      "whole": true,
+      "faults": []
+     },
+     "gpu_memory_peak_mb": 4437,
+     "process_peak_mb": 4142,
+     "process_mb": 6163
+    }
+   ]
+  }
+ ],
+ "summary": {
+  "verdict": "below_target",
+  "average_fps": 64.785,
+  "low_10_fps": 35.14,
+  "low_1_fps": 25.69,
+  "game_steps_per_s": 52.347,
+  "game_steps_low_1_per_s": 20.061,
+  "spare_percent": -82.23,
+  "limiter": "gpu",
+  "worst_stage": "AstroGalaxy"
+ }
+}

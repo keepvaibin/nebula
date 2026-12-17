@@ -39,3 +39,23 @@ fleet.run.left-behind	agent-1	gap	a job whose programs had to be ended by force 
 fleet.lock.recover-beside-a-taker	agent-1	gap	recover moves a live lock aside and cannot put it back when a third takes the name: two holders
 gate.lock.two-newcomers	agent-1	defect	two gates that meet a dead holder: the second removes the first one's new lock and both hold it
 gate.alive.refused	agent-1	defect	measure_wait.process_alive calls a running process ended when the system refuses to open it
+perf.game-crashed-at-its-end	agent-2	defect	meta.json holds the game's exit code and no flag reads it: a game that crashed while it closed is a clean cell
+perf.game-timed-out	agent-2	defect	the same for a game ended at the limit
+perf.stages-missing	agent-2	defect	the number and names of the stages are never compared with the ones asked for
+perf.stage-twice	agent-2	gap	the same: one stage twice stands in for another
+perf.upscaled-native	agent-2	defect	the result's own settings (upscaler, frame generation) are never compared with the cell's
+perf.frame-generation	agent-2	defect	the same: frame generation on is not flagged
+perf.fewer-pixels	agent-2	defect	the result's drawn pixels are never read: a quarter of them shown at 4K is a native 4K figure
+perf.settings-not-held	agent-2	defect	the game's own settings_held false is not read
+perf.output-moved	agent-2	defect	the game's own output_moved true is not read
+perf.software-adapter	agent-2	defect	the adapter is shown and never judged
+perf.other-adapter	agent-2	defect	the adapter is shown and never judged: the processor's graphics stand for the RTX 5090
+perf.no-frame-time	agent-2	gap	a stage with frames and no frame time has no flag
+perf.no-tracer-pass	agent-2	defect	a ray-traced cell in which no tracer pass ran has no flag
+perf.no-cell	agent-2	defect	a matrix of no cell ends with 0
+perf.vulkan-not-built	agent-2	defect	a missing NebulaVk.exe is skipped without a word: asked for Vulkan, no cell, exit 0
+perf.keep-other-build	agent-2	defect	--keep takes a cell of other programs, and about.json names the new ones
+perf.stale-cell	agent-2	defect	the table has every cell folder that is there, asked for or not, from any run
+perf.pak-same-size	agent-2	defect	the data copy is kept when only the size matches, so a newly cooked pak of the same size is not the one measured
+perf.compare-slower	agent-2	policy	compare always ends with 0: a script cannot use it as a check
+perf.compare-nothing-before	agent-2	gap	compare ends with 0 when no cell has a counterpart
