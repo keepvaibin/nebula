@@ -3375,13 +3375,15 @@ def request_checks(test, renderer, run_folder, ran, log_lines, by_key, add):
         {k: n for k, n in late.items() if not 0 <= n <= PICTURE_LATE})
     blank, sizes, screen = [], [], ran.get("screen")
     asked = windows_asked(test, screen)
+    # A picture the test asks to be of one colour (a mean_rgb check: 2491's f70, which the mod clears green) may be.
+    coloured = {c["picture"] for c in test.get("expect", ()) if c.get("kind") == "mean_rgb"}
     for path in sorted((run_folder / "pictures").glob("*.png")):
         if path.stem not in asked or path.stem in (ran.get("missing_outputs") or ()):
             continue
         try:
             with path.open("rb") as file:
                 got = struct.unpack(">II", file.read(24)[16:24])
-            if one_colour(path):
+            if one_colour(path) and path.stem not in coloured:
                 blank.append(path.stem)
         except Exception as error:  # noqa: BLE001 - whatever is wrong with the file, it is no picture
             blank.append("%s cannot be read: %s" % (path.stem, error))

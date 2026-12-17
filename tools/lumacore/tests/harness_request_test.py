@@ -17,13 +17,13 @@ STEPS = [{"at": 60, "picture": "a"}, {"at": 70, "window": [640, 360]}, {"at": 90
 
 
 def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, sizes=((1280, 720), (640, 360)), colours=2, settings=(), software=False,
-         steps=STEPS, screen=(3840, 2160), system="windows"):
+         steps=STEPS, screen=(3840, 2160), system="windows", expect=()):
     """The checks of the run that fail."""
     folder = work / name
     (folder / "run" / "pictures").mkdir(parents=True)
     run = folder / "run"
     (folder / "test.json").write_text(json.dumps({"harness": 1, "name": name, "about": "request", "bare": True, "settings": list(settings), "steps": steps,
-                                                  "expect": []}), encoding="utf-8")
+                                                  "expect": list(expect)}), encoding="utf-8")
     lines = [card] + (["[rt] parts: preset %s" % preset] if preset else [])
     lines += ["[    1.700] host: frame 100, file reads 1, renderer frames %d" % shown,
               "[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0"]
@@ -44,6 +44,8 @@ def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, size
 
 
 SOFT = '[gpu] adapter="Microsoft Basic Render Driver" api=d3d12'
+BLACK_A = {"picture": "a", "box": [0, 0, 1280, 720], "mean_rgb": [0, 0, 0], "within": 3}
+BLACK_B = {"picture": "b", "box": [0, 0, 640, 360], "mean_rgb": [0, 0, 0], "within": 3}
 WHOLE = [{"at": 60, "picture": "a"}, {"at": 90, "picture": "b"}, {"at": 100, "end": True}]
 CASES = [       # name, the start of the one check that fails (None: the run passes), what is other than in the good run
     ("good", None, {}),
@@ -62,6 +64,9 @@ CASES = [       # name, the start of the one check that fails (None: the run pas
     ("late", "every picture was taken", {"late": 61}),
     ("early", "every picture was taken", {"late": -1}),
     ("one-colour", "no picture is one colour", {"colours": 1}),
+    # A picture whose colour the test asks (a mean_rgb check) may be one colour; the other may not.
+    ("one-colour-asked", None, {"colours": 1, "expect": [BLACK_A, BLACK_B]}),
+    ("one-colour-one-asked", "no picture is one colour", {"colours": 1, "expect": [BLACK_A]}),
     ("other-size", "every picture has its window's size", {"sizes": ((1280, 720), (1280, 720))}),
     ("as-large-as-the-screen", None, {"sizes": ((3840, 2130), (3840, 2130)), "steps": [{"at": 0, "window": [3840, 2160]}] + WHOLE}),
     ("half-of-the-screen", "every picture has its window's size", {"sizes": ((3840, 1080), (3840, 2130)), "steps": [{"at": 0, "window": [3840, 2160]}] + WHOLE}),

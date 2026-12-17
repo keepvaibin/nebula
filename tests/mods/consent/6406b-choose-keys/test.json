@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "6406b-choose-keys",
-  "about": "CHOOSE pressed with the keys: the focus goes to the first permission, so Space again does not press NOT NOW (it took CHOOSE's place); Right turns the internet to not allowed, DONE: code yes, net.internet no, system.clipboard yes",
+  "about": "CHOOSE pressed with the keys: the focus goes to the first permission, so Space again does not press NOT NOW (it took CHOOSE's place); Right turns the internet to not allowed (a menu step goes as soon as the step before it is sent, so the picture at 70 lets the key reach the menu first: on 12-17 DONE went in the key's own frame and answered yes), DONE: code yes, net.internet no, system.clipboard yes",
   "proves": [
     "consent.choose"
   ],
@@ -44,6 +44,10 @@
     {
       "at": 60,
       "key": "right"
+    },
+    {
+      "at": 70,
+      "picture": "turned"
     },
     {
       "press": "S.DONE"
