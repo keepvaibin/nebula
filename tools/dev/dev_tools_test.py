@@ -6,7 +6,9 @@ import contextlib
 import io
 import os
 import pathlib
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -269,6 +271,28 @@ if "warn" in text:
         self.assertEqual(readers["snow_core.hlsli"], {"snow_field.hlsl", "snow_surface.hlsl"})
         self.assertIn("fur.hlsl", readers["rt_fur.hlsli"])
         self.assertIn("big_bubble.hlsl", readers["bubble_film.hlsli"])
+
+    def test_a_stage_is_kept_for_its_compiler_and_options_alone(self):
+        """Another option, or a compiler of other bytes under the same name that says the same version, makes every stage again (D-46)."""
+        with tempfile.TemporaryDirectory() as t:
+            compiler = pathlib.Path(shutil.copy(sys.executable, t))
+            library = pathlib.Path(t) / "dxcompiler.dll"
+            kept = compile_programs.DXC, compile_programs.FXC, compile_programs.command_of, shader_cache.subprocess.run
+            try:
+                compile_programs.DXC = compile_programs.FXC = str(compiler)
+                shader_cache.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, b"dxcompiler 1.9", b"")
+                for backend in ("dxil", "dxbc"):
+                    library.write_bytes(b"one")
+                    first = compile_programs.tool_id_of(backend)
+                    self.assertEqual(compile_programs.tool_id_of(backend), first)
+                    library.write_bytes(b"two")
+                    self.assertNotEqual(compile_programs.tool_id_of(backend), first)
+                    library.write_bytes(b"one")
+                    compile_programs.command_of = lambda *a: [w.replace("O3", "O1") for w in kept[2](*a)]
+                    self.assertNotEqual(compile_programs.tool_id_of(backend), first)
+                    compile_programs.command_of = kept[2]
+            finally:
+                compile_programs.DXC, compile_programs.FXC, compile_programs.command_of, shader_cache.subprocess.run = kept
 
     def test_kept_stages(self):
         container = b"DXBC" + bytes(20) + struct.pack("<I", 40) + bytes(12)

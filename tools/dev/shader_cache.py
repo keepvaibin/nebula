@@ -27,7 +27,7 @@ QUOTED = re.compile(r'"([^"\n]+)"|<([^>\n]+)>')
 # A string (kept), or a comment (a blank to the compiler).
 COMMENT = re.compile(r'("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*.*?(?:\*/|\Z)', re.S)
 # What a compiler is made of, beside its own program.
-COMPILER_PARTS = ("dxcompiler.dll", "dxil.dll", "libdxcompiler.so", "libdxil.so", "libdxcompiler.dylib",
+COMPILER_PARTS = ("dxcompiler.dll", "dxil.dll", "libdxcompiler.so", "libdxil.so", "libdxcompiler.dylib", "d3dcompiler_47.dll",
                   "../lib/libdxcompiler.so", "../lib/libdxil.so", "../lib/libdxcompiler.dylib")
 KEEP_BYTES = 768 << 20  # shaders of earlier edits kept beside the ones in use, so that taking an edit back costs nothing
 

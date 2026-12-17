@@ -242,6 +242,28 @@ def check_store_programs(record=False):
     return False
 
 
+def command_of(backend, spirv_tool, source, stage, entry, out, defines):
+    """The command that compiles one stage. Its options are in the stage's key."""
+    if backend == "spirv":
+        return [spirv_tool, source, MATERIALS, stage, entry, out] + defines
+    if backend == "dxil":
+        return [DXC] + ["-D" + d + "=1" for d in reversed(defines)] + [
+            "-nologo", "-T", stage + "_6_0", "-E", entry, "-O3", "-WX", "-Qstrip_debug", "-Qstrip_reflect", "-I", MATERIALS, "-Fo", out, source]
+    # Warnings are errors here as with dxc: a stage fxc doubts stops the build.
+    return [FXC] + ["/D" + (d if "=" in d else d + "=1") for d in reversed(defines)] + [
+        "/nologo", "/WX", "/T", stage + "_5_0", "/E", entry, "/O3", "/Qstrip_debug", "/Qstrip_reflect", "/I", MATERIALS, "/Fo", out, source]
+
+
+def tool_id_of(backend):
+    """The compiler by its bytes and the options every stage gets: a stage folder kept between builds outlives both (D-46). The SPIR-V
+    tool's options are in its sources (spirv_tool_id)."""
+    if backend == "spirv":
+        return backend + hashlib.sha256(spirv_tool_id().encode()).hexdigest()
+    program = DXC if backend == "dxil" else FXC
+    options = [word for word in command_of(backend, None, "", "", "", "", []) if word not in (program, MATERIALS)]
+    return "\0".join([backend, shader_cache.compiler_id(program)] + options)
+
+
 def check_includes():
     """compile_programs.py includes: every source in every variant, dxc -M against shader_cache's reading (dxc stands
     in for fxc and galaxy_native_spirv: the same defines choose the includes)."""
@@ -280,14 +302,9 @@ def main():
     cache = os.path.join(stages, backend) if stages else out + ".stages"
     os.makedirs(cache, exist_ok=True)
     headers = "".join(read(os.path.join(MATERIALS, n)) for n in sorted(os.listdir(MATERIALS)) if n.endswith(".hlsli"))
-    # A stage's key: the compiler, the source with every file it includes (source_id), the stage, entry and defines; the
-    # compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id). DXC by its path and its own version line (a stage folder kept between builds, NEBULA_PROGRAM_STAGES, outlives a compiler); fxc
-    # by its path, which names the Windows SDK's version.
-    if backend == "dxil":
-        version = subprocess.run([DXC, "--version"], capture_output=True, text=True)
-        tool_id = backend + DXC + version.stdout.strip()
-    else:
-        tool_id = backend + (FXC if backend == "dxbc" else hashlib.sha256(spirv_tool_id().encode()).hexdigest())
+    # A stage's key: the compiler and its options (tool_id_of), the source with every file it includes (source_id), the stage, entry and
+    # defines.
+    tool_id = tool_id_of(backend)
 
     # (stage, id) -> {variant index: job}
     jobs = {}
@@ -378,20 +395,7 @@ def main():
         key, (source, stage, entry, defines) = item
         target = os.path.join(cache, key)
         temp = target + ".tmp"
-        if backend == "dxil":
-            command = [DXC, "-nologo", "-T", stage + "_6_0", "-E", entry, "-O3", "-WX", "-Qstrip_debug", "-Qstrip_reflect",
-                       "-I", MATERIALS, "-Fo", temp, source]
-            for d in defines:
-                command.insert(1, "-D" + d + "=1")
-        elif backend == "dxbc":
-            # Warnings are errors here as with dxc: a stage fxc doubts stops the build.
-            command = [FXC, "/nologo", "/WX", "/T", stage + "_5_0", "/E", entry, "/O3", "/Qstrip_debug", "/Qstrip_reflect",
-                       "/I", MATERIALS, "/Fo", temp, source]
-            for d in defines:
-                command.insert(1, "/D" + (d if "=" in d else d + "=1"))
-        else:
-            command = [spirv_tool, source, MATERIALS, stage, entry, temp] + defines
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command_of(backend, spirv_tool, source, stage, entry, temp, defines), capture_output=True, text=True)
         if result.returncode != 0 or not os.path.exists(temp):
             return f"{source} {stage} {' '.join(defines)}\n{result.stdout[:800]}{result.stderr[:1500]}"
         # The key is the text read above: a stage of another text must not be kept under it.
