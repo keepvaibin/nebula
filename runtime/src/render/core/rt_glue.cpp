@@ -3716,7 +3716,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     float glare_colour[3];
                     const float glare_strength = core::rt_live_glow(glare, nullptr, glare_colour);
                     core::RtLamp lamp;
-                    lamp.id = std::uint64_t{6} << 60u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    lamp.id = core::rt_lamp_id(list.blocks[item.block].slot, list.blocks[item.block].generation, item.mesh, 0x200u);
                     std::copy_n(glare_bound.data(), 3u, lamp.position);
                     lamp.radius = std::min(glare_bound[3], kRtGlowMostRadius);
                     std::copy_n(glare_colour, 3u, lamp.colour);
@@ -4314,7 +4314,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const std::vector<float> link_lengths = rt_glow_chain_lengths(site_chain);
                         for (std::size_t c = 0; c < site_chain.size(); ++c) {
                             core::RtLamp lamp;
-                            lamp.id = std::uint64_t{1} << 63u | std::uint64_t{c & 127u} << 56u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                            lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
                             std::copy_n(site_chain[c].at, 3u, lamp.position);
                             lamp.radius = site_chain[c].radius;
                             std::copy_n(glow_colour, 3u, lamp.colour);
@@ -4791,7 +4791,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 const std::vector<float> link_lengths = rt_glow_chain_lengths(chain);
                 for (std::size_t c = 0; c < chain.size(); ++c) {
                     core::RtLamp lamp;
-                    lamp.id = std::uint64_t{1} << 63u | std::uint64_t{c & 127u} << 56u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
                     std::copy_n(chain[c].at, 3u, lamp.position);
                     lamp.radius = chain[c].radius;
                     std::copy_n(colour, 3u, lamp.colour);
@@ -4809,7 +4809,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // axis and a lamp's falloff from there. As a beam as wide as the cone, its light spread over the cone's
                     // width, it washed the walls beside him as much as the pool ahead of him.
                     core::RtLamp lamp;
-                    lamp.id = std::uint64_t{5} << 60u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0x100u);
                     std::copy_n(cone.apex, 3u, lamp.position);
                     std::copy_n(cone.way, 3u, lamp.direction);
                     std::copy_n(colour, 3u, lamp.colour);
@@ -4826,7 +4826,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     ++rt_->frame_glow_cones;
                 } else if (rowed_spot) {
                     core::RtLamp lamp;
-                    lamp.id = std::uint64_t{5} << 60u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0x100u);
                     std::copy_n(bound.data(), 3u, lamp.position);
                     std::copy_n(spot_way, 3u, lamp.direction);
                     std::copy_n(colour, 3u, lamp.colour);
@@ -4845,7 +4845,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     glow_body = !second;
                     rt_->frame_glow_unshadowed += glow_body ? 1u : 0u;
                     core::RtLamp lamp;
-                    lamp.id = std::uint64_t{1} << 63u | std::uint64_t{item.block} << 32u | item.mesh;
+                    lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0u);
                     std::copy_n(bound.data(), 3u, lamp.position);
                     lamp.radius = bound[3];
                     std::copy_n(colour, 3u, lamp.colour);

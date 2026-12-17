@@ -633,12 +633,56 @@ bool test_observatory_load() {
 
 }  // namespace
 
+// Eight equal lamps of eight models behind another that leaves view: each keeps its own history (RB-17). Named by the block's place in
+// the list, as they were, seven took another's and one lost its own.
+void test_lamps_keep_their_names() {
+    const auto joined = [](bool by_place) {
+        RtEmitterList list;
+        std::vector<float> was;
+        unsigned own = 0u;
+        for (unsigned frame = 0; frame < 2u; ++frame) {
+            list.begin();
+            for (std::uint32_t n = frame; n < 9u; ++n) {   // the model ahead, n = 0, is gone in the second frame
+                const std::uint32_t place = n - frame, slot = 40u + n;
+                const std::uint64_t id = by_place ? std::uint64_t{place} << 32u | 7u : galaxy::render::core::rt_lamp_id(slot, 3u, 7u, 0u);
+                list.add_lamp(lamp_at(id, 300.0f * static_cast<float>(n) - 1200.0f, 0.0f, -2000.0f, 50.0f, 20.0f, 0u), kIdentityEye);
+            }
+            list.finish(100.0f);
+            list.link(true);
+            if (frame == 0u) {
+                for (const RtEmitter& e : list.emitters()) {
+                    was.push_back(e.centre[0]);
+                }
+            }
+        }
+        for (std::size_t n = 0; n < list.remap().size() && n < was.size(); ++n) {
+            const std::uint32_t to = list.remap()[n];
+            own += to < list.emitters().size() && list.emitters()[to].centre[0] == was[n] ? 1u : 0u;
+        }
+        return own;
+    };
+    expect(joined(false) == 8u, "lamps: every lamp keeps its own history when a model ahead leaves view");
+    expect(joined(true) == 0u, "lamps planted: named by their place in the list, none does");
+    // Names that differ by a bit or two in two fields stay apart, whole and folded to the list's 32 bits.
+    std::vector<std::uint64_t> names;
+    for (std::uint32_t slot = 0; slot < 64u; ++slot) {
+        for (std::uint32_t mesh = 0; mesh < 64u; ++mesh) {
+            for (std::uint32_t part : {0u, 1u, 0x100u, 0x200u}) {
+                names.push_back(galaxy::render::core::rt_lamp_id(slot, 1u, mesh, part));
+            }
+        }
+    }
+    std::sort(names.begin(), names.end());
+    expect(std::adjacent_find(names.begin(), names.end()) == names.end(), "lamps: 16384 near names, all apart");
+}
+
 int main() {
     test_same_as_the_sort();
     test_edges();
     test_not_a_number_and_black();
     test_ties_at_nothing();
     test_observatory_load();
+    test_lamps_keep_their_names();
     if (g_failures != 0) {
         std::printf("rt emitters: %d failed\n", g_failures);
         return 1;

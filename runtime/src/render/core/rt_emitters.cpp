@@ -32,6 +32,13 @@ void linear_colour(const float in[3], float out[3]) {
     }
 }
 
+// Every bit of `v` into every bit of the result (splitmix64's finish): names that differ in a bit or two stay apart when folded.
+std::uint64_t mixed(std::uint64_t v) noexcept {
+    v = (v ^ (v >> 30u)) * 0xBF58476D1CE4E5B9ull;
+    v = (v ^ (v >> 27u)) * 0x94D049BB133111EBull;
+    return v ^ (v >> 31u);
+}
+
 std::uint32_t emitter_id(std::uint64_t id) noexcept {
     const std::uint32_t folded = static_cast<std::uint32_t>(id ^ (id >> 32u));
     return folded != 0u ? folded : 1u;
@@ -70,6 +77,10 @@ void to_unit_luma(float c[3]) noexcept {
     }
 }
 }  // namespace
+
+std::uint64_t rt_lamp_id(std::uint32_t slot, std::uint32_t generation, std::uint32_t mesh, std::uint32_t part) noexcept {
+    return mixed(mixed(std::uint64_t{generation} << 32u | slot) ^ (std::uint64_t{part + 1u} << 32u | mesh));
+}
 
 void rt_sun_through_air(float rise, float out[3]) noexcept {
     // Rayleigh's optical depth of the whole air at sea level at the primaries' wavelengths (610, 550, 465 nm:

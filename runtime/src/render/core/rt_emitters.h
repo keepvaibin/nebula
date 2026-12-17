@@ -144,6 +144,11 @@ void rt_keep_strongest(std::vector<Lamp>& lamps, std::size_t room, Score score) 
 // limits (rt_stages.h exposure low, exposure high).
 [[nodiscard]] float rt_stage_exposure(float ambient, float key, float low = 40.0f, float high = 150.0f) noexcept;
 
+// A glowing draw's lamp, from one frame to the next: its object's lasting name (NebulaFrameBlock slot and generation), the mesh and
+// which lamp of it (`part`: a chain's link, a cone). Named by the block's place in the frame's list, every lamp behind a model
+// that came into view or left it took another lamp's light history.
+[[nodiscard]] std::uint64_t rt_lamp_id(std::uint32_t slot, std::uint32_t generation, std::uint32_t mesh, std::uint32_t part) noexcept;
+
 // The colour a sun takes through a day's air at a height over the ground (rise: the sine of that height, 0 to 1): the
 // air's Rayleigh scattering takes more blue than red out of its beam on the longer path of a low sun. Linear red,
 // green and blue at a luminance of 1; an overhead sun is white.
