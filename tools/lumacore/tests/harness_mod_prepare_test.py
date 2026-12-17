@@ -234,6 +234,20 @@ def cases(root):
         asked.by_name = set()
         check(mod_tests.plan_origin(asked, "", tree / "tests/mods", root / "runs", {})[0] == [], "and in a set it is left out as before")
 
+        # --list: a mod with nothing to build (a texture) is an input of the test that names it, and of no other.
+        write(s / "mods" / "data" / "luma.json", '{"luma": 1, "id": "data"}')
+        write(s / "mods" / "data" / "layers" / "base" / "a.png", "pixels")
+        write(s / "t-a" / "test.json", json.dumps({"harness": 1, "name": "t-a", "mods": ["../mods/a", {"path": "../mods/data"}]}))
+        args = argparse.Namespace(only=[], bin=str(root / "bin"), jobs=2, target=mod_tests.HOST_PLATFORM, check_all=False, renderer="d3d12")
+        told = io.StringIO()
+        with contextlib.redirect_stdout(told):
+            ready = mod_tests.bring_copy(args, root / "lumalink.exe", root / "work", None)
+            mod_tests.list_tests(args, ready, mod_tests.origins_of(ready.tree, root / "runs", None))
+        rows = {r["id"]: r for r in map(json.loads, (line for line in told.getvalue().splitlines() if line.startswith("{")))}
+        users = sorted(i for i, r in rows.items() if any(f.endswith("data/layers/base/a.png") for f in r["inputs"]))
+        check(users == ["s/t-a"], "a data mod's file is an input of its test alone: %s" % users)
+        check(any(f.endswith("src/two/two.h") for f in rows["s/t-a"]["inputs"]), "and so is a header its other mod includes through another")
+
         # An earlier run's result never answers for this one.
         test.write_text(json.dumps({"harness": 1, "name": "declared"}), encoding="utf-8")
         old = root / "runs" / "runs" / "s" / "declared" / "d3d12" / "result.json"

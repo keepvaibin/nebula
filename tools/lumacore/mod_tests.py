@@ -999,6 +999,15 @@ def main():
         lock.unlink()
 
 
+def named_in(value):
+    """Every text in a test.json, whatever key holds it."""
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in named_in(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in named_in(v)]
+    return [value] if isinstance(value, str) else []
+
+
 def list_tests(args, ready, origins):
     """--list: one JSON line for each test the run would play, in the order of its chain, or would leave out though it was asked for."""
     tree = ready.tree
@@ -1016,7 +1025,17 @@ def list_tests(args, ready, origins):
                 folder, test = unit["suite"] / name, listed[name]
                 before = follows(listed, name)
                 chosen = not args.only or label in args.only or "%s/%s" % (label, name) in args.only
-                inputs = {ready.sources_path(p) for p in ready.sources.files if p.startswith(folder.relative_to(tree).as_posix() + "/")}
+                # Its own folder, the list it is in, and every file or folder of the copy its test.json names: a mod with nothing to build
+                # (textures, layouts, sounds) is no less an input than one with code.
+                inputs = {unit["suite"].relative_to(tree).as_posix() + "/suite.json"} & set(ready.sources.files)
+                places = {folder} | {folder / text for text in named_in(test) if "\n" not in text and len(text) < 260}
+                for place_of in {os.path.normpath(p).replace("\\", "/")[len(tree.as_posix()) + 1:] for p in places
+                                 if os.path.normpath(p).replace("\\", "/").startswith(tree.as_posix() + "/tests/mods/") or "/tests/" in p.as_posix()}:
+                    if place_of in ready.sources.files:
+                        inputs.add(place_of)
+                    elif place_of in ready.sources.folders and place_of.count("/") > unit["suite"].relative_to(tree).as_posix().count("/"):
+                        inputs |= {p for p in ready.sources.files if p.startswith(place_of + "/")}
+                inputs = {ready.sources_path(p) for p in inputs}
                 mods = []
                 for mod in test_mods(folder, test):
                     at = mod.relative_to(tree).as_posix() if mod.is_relative_to(tree) else None
