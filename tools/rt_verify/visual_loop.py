@@ -732,8 +732,8 @@ def rgb8(path) -> np.ndarray:
 def levels8(picture: np.ndarray) -> np.ndarray:
     """shimmer_judge's own levels of an 8-bit picture."""
     out = np.empty(picture.shape[:2], np.float32)
-    for at in range(0, len(out), 64):   # a row is worked out alone: in strips the numbers are the same, without 200 MB between
-        out[at:at + 64] = sj.levels(picture[at:at + 64].astype(np.float32) / 255.0)
+    for at in range(0, len(out), STRIP):   # a row is worked out alone: in strips the numbers are the same, without 200 MB between
+        out[at:at + STRIP] = sj.levels(picture[at:at + STRIP].astype(np.float32) / 255.0)
     return out
 
 
@@ -744,8 +744,8 @@ def source_of(*functions) -> str:
 
 
 FLOW_SOURCE = source_of(sj.block_flow, sj._median3, sj._half, sj._box_sum, sj.sample, sj.dense, sj.levels, levels8)
-MAP_SOURCE = source_of(sj.jitter_map, sj.warp, sj.dense, sj.sample, sj.levels, levels8)
-STRIP, WORKERS = 64, 16
+# Rows at a time: what is worked out between stays under the size Windows gives back, and fetches again, at each step.
+STRIP, WORKERS = 8, 16
 
 
 def kept_arrays(path: pathlib.Path, names, make):
@@ -803,9 +803,9 @@ class Quick:
         self.read, self.made = self.read + read, self.made + (not read)
         return arrays
 
-    def strips(self, work, low=None, high=None):
+    def strips(self, work, low=None, high=None, rows=STRIP):
         low, high = self.box[0] if low is None else low, self.box[1] if high is None else high
-        list(self.pool.map(lambda at: work(at, min(at + STRIP, high)), range(low, high, STRIP)))
+        list(self.pool.map(lambda at: work(at, min(at + rows, high)), range(low, high, rows)))
 
     def block_flow(self, a, b, block: int = 16, **kw):
         if kw or id(a) not in self.names or id(b) not in self.names:
@@ -815,14 +815,24 @@ class Quick:
         return self.mark(flow, key), error
 
     def dense(self, flow, shape, block: int = 16):
-        _, _, x0, x1 = self.box
-        out = np.empty((2, self.box[1] - self.box[0], x1 - x0), np.float32)
+        """The field's value lies between four blocks', the same two columns for every pixel of a column and two rows for
+        every one of a row: sj.sample's own products in its own order, first along each row of blocks, then between rows."""
+        y0, y1, x0, x1 = self.box
+        rows, cols = flow.shape[:2]
+
+        def along(low, high, size):
+            at = np.clip((np.arange(low, high).astype(np.float32) - (block - 1) / 2.0) / block, 0, size - 1.001)
+            first = np.floor(at).astype(np.int64)
+            return first, at - first
+        (left, u), (top, v) = along(x0, x1, cols), along(y0, y1, rows)
+        v = v[:, None]
+        out = np.empty((2, y1 - y0, x1 - x0), np.float32)
+        across = [flow[..., i][:, left] * (1 - u) + flow[..., i][:, left + 1] * u for i in (0, 1)]
 
         def work(at, end):
-            y, x = np.mgrid[at:end, x0:x1].astype(np.float32)
-            bx, by = (x - (block - 1) / 2.0) / block, (y - (block - 1) / 2.0) / block
+            part = slice(at - y0, end - y0)
             for i in (0, 1):
-                out[i, at - self.box[0]:end - self.box[0]] = sj.sample(flow[..., i], bx, by)
+                out[i, part] = across[i][top[part]] * (1 - v[part]) + across[i][top[part] + 1] * v[part]
         self.strips(work)
         key = self.keys.get(id(flow))
         fx, fy = out[0], out[1]
@@ -883,7 +893,7 @@ class Quick:
 
         def work(at, end):
             out[at:end, x0:x1] = a[np.ix_(np.clip(np.arange(at, end) + dy, 0, a.shape[0] - 1), xs)]
-        self.strips(work)
+        self.strips(work, rows=64)   # one byte a pixel
         return out
 
     def __enter__(self):
@@ -897,6 +907,9 @@ class Quick:
         for n, plain in self.plain.items():
             setattr(sj, n, plain)
         self.pool.shutdown()
+
+
+MAP_SOURCE = source_of(sj.jitter_map, sj.warp, sj.dense, sj.sample, sj.levels, levels8, Quick)
 
 
 def mask_box(mask: np.ndarray) -> tuple:
@@ -989,7 +1002,7 @@ def history_of(frames: list, places: list, key: str = "") -> History:
 def look_at(target, shots: pathlib.Path, facts: pathlib.Path, references: dict, modes, flows: pathlib.Path) -> list:
     """shimmer_judge's verdicts of the modes asked, from the candidate's pictures and the kept poses (pose -> folder, record)."""
     names = {}
-    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
         def shot(name):
             path = shots / f"{name}.png"
             if not path.is_file():
@@ -1401,6 +1414,18 @@ def self_test() -> int:
             again = sj.judge_moving(frames, places, expected, mask, game_frames=list(range(100, 108)))
         expect(cache.made == 1 and dataclasses.asdict(again) == dataclasses.asdict(plain), "a cut-short kept flow is read")
     expect(sj.block_flow.__name__ == "block_flow" and sj.warp.__module__ == "shimmer_judge", "the judge is not put back as it was")
+    box = mask_box(mask)
+    inside, field = np.s_[box[0]:box[1], box[2]:box[3]], rng.normal(0, 3, (frames[0].shape[0] // 16, frames[0].shape[1] // 16, 2))
+    with tempfile.TemporaryDirectory() as folder, Quick(pathlib.Path(folder), {}, box) as quick:
+        fx, fy = quick.dense(field, frames[0].shape)
+        gx, gy = quick.plain["dense"](field, frames[0].shape)
+        moved_by = [sj.sample(frames[0], *(np.mgrid[:frames[0].shape[0], :frames[0].shape[1]][::-1].astype(np.float32) + np.stack([gx, gy]))), quick.warp(frames[0], fx, fy)]
+        steps_same = {"dense": np.array_equal(fx, gx[inside]) and np.array_equal(fy, gy[inside]), "warp": np.array_equal(moved_by[0][inside], moved_by[1][inside]),
+                      "jitter_map": np.array_equal(quick.jitter_map(frames)[inside], quick.plain["jitter_map"](frames)[inside]),
+                      "_half": np.array_equal(quick._half(frames[0]), quick.plain["_half"](frames[0])),
+                      "_shift": np.array_equal(quick._shift(frames[0], 3, -2)[inside], quick.plain["_shift"](frames[0], 3, -2)[inside])}
+    expect(all(steps_same.values()), f"a quick step is not the judge's own to the last bit: {steps_same}")
+    expect(sj.dense.__module__ == sj._half.__module__ == "shimmer_judge", "the judge is not put back as it was")
     shot = rng.integers(0, 256, (200, 333, 3)).astype(np.uint8)
     expect(np.array_equal(levels8(shot), sj.levels(shot.astype(np.float32) / 255.0)), "levels8 are not shimmer_judge's levels")
     # The history check: a place's own picture reads 0, half of the one before one half; too little to look at is no pass.
