@@ -2,6 +2,7 @@
 #include "Game/Map/OceanBowl.hpp"
 #include "Game/Map/OceanRing.hpp"
 #include "Game/Map/OceanSphere.hpp"
+#include "Game/Map/WaterContacts.hpp"
 #include "Game/Map/WaterInfo.hpp"
 #include "Game/Map/WhirlPoolAccelerator.hpp"
 #include "Game/MapObj/WhirlPool.hpp"
@@ -27,6 +28,8 @@ WaterAreaHolder::WaterAreaHolder()
       mCamInWater(false), mCameraFilter(nullptr), mUseBloom(false) {
     lumacore::setClass(this, lumacore::kClassId< WaterAreaHolder >);
     mWaterInfo.clear();
+    // A stage with water begins: no body of the last one is kept.
+    WaterContacts::clear();
 
     if (MR::isEqualStageName("HeavenlyBeachGalaxy") || MR::isEqualStageName("OceanRingGalaxy")) {
         MR::createNormalBloom();
@@ -64,6 +67,7 @@ void WaterAreaHolder::entryWhirlPoolAccelerator(WhirlPoolAccelerator* pWhirlPool
 }
 
 void WaterAreaHolder::movement() {
+    WaterContacts::gather();
     if (MR::getWaterAreaObj(&mWaterInfo, MR::getCamPos())) {
         if (!mCamInWater) {
             if (mUseBloom) {
