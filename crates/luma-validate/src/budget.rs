@@ -56,6 +56,10 @@ pub const MOD_FILE: Limits = Limits { bytes: 2 << 30, items: 1 << 26, depth: 64,
 #[cfg(nebula_fuzz)]
 pub const MOD_FILE: Limits = Limits { bytes: 128 << 20, items: 1 << 22, depth: 64, steps: 1 << 24 };
 
+/// What one library's own names may take, read without loading it (binary.rs): its sections may share one table of names many times over
+/// (C-42), so each name costs each time it is read. The largest library the tools make spends about a hundredth.
+pub const LIBRARY_NAMES: Limits = Limits { bytes: 64 << 20, items: 1 << 20, depth: 64, steps: 1 << 28 };
+
 /// A budget overrun: what ran out, and the limit it had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Over {
@@ -110,6 +114,14 @@ impl Budget {
     pub fn steps(&mut self, n: u64) -> Result<(), Over> {
         self.steps = self.steps.saturating_add(n);
         if self.steps > self.limits.steps { Err(Over { resource: Resource::Steps, limit: self.limits.steps }) } else { Ok(()) }
+    }
+
+    /// What has run out, when something has (the counts never fall).
+    pub fn over(&self) -> Option<Over> {
+        [(Resource::Bytes, self.bytes, self.limits.bytes), (Resource::Items, self.items, self.limits.items), (Resource::Steps, self.steps, self.limits.steps)]
+            .into_iter()
+            .find(|(_, spent, limit)| spent > limit)
+            .map(|(resource, _, limit)| Over { resource, limit })
     }
 
     /// One level deeper; `leave` comes back up.
@@ -190,6 +202,11 @@ impl Drop for Level {
 /// This thread's budget as spent so far.
 pub fn spent() -> Budget {
     CURRENT.with(Cell::get)
+}
+
+/// What of this thread's budget has run out, for a reader whose functions answer only that they stopped.
+pub fn over() -> Option<Over> {
+    spent().over()
 }
 
 /// The bytes of this thread's budget spent so far.

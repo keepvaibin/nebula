@@ -3,6 +3,9 @@
 //! No HTML, no scripts: anything the grammar does not name is plain text, and the few shapes that look like markup
 //! but are not allowed are refused by name, so an author sees why instead of a silent difference.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 /// The longest text the parser reads (a description file's limit; an inline description is 16 KiB).
 pub const MAX_TEXT: usize = 64 << 10;
 /// The longest inline description (luma.json `description` as text, not a path).
@@ -182,7 +185,20 @@ fn inline(p: &mut Parser, text: &str, columns: &[usize]) -> Vec<Inline> {
         }
     };
     let starts = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| chars.get(i + k) == Some(&c));
-    let find = |from: usize, s: &str| (from..chars.len()).find(|&j| starts(j, s));
+    // Each mark's next place is looked for once: the reading only goes forward, so a place found (or none) holds until it is passed.
+    // Without it a paragraph of open brackets searched its whole rest for each (C-43).
+    let found_at: RefCell<HashMap<&'static str, (usize, Option<usize>)>> = RefCell::new(HashMap::new());
+    let find = |from: usize, s: &'static str| {
+        let mut known = found_at.borrow_mut();
+        if let Some(&(since, at)) = known.get(s) {
+            if from >= since && at.is_none_or(|at| at >= from) {
+                return at;
+            }
+        }
+        let at = (from..chars.len()).find(|&j| starts(j, s));
+        known.insert(s, (from, at));
+        at
+    };
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -299,7 +315,8 @@ fn inline(p: &mut Parser, text: &str, columns: &[usize]) -> Vec<Inline> {
             }
             if starts(i, "[color:") {
                 let close = find(i, "]");
-                let value: String = close.map(|e| chars[i + 7..e].iter().collect()).unwrap_or_default();
+                // A color is 7 characters: a value longer than the message shows is not taken whole.
+                let value: String = close.map(|e| chars[i + 7..e].iter().take(64).collect()).unwrap_or_default();
                 let rgb = value.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|h| u32::from_str_radix(h, 16).ok());
                 match (close, rgb) {
                     (Some(close), Some(rgb)) => {
@@ -690,6 +707,37 @@ mod tests {
                 text.push_str(pieces[(seed >> 8) as usize % pieces.len()]);
             }
             let _ = parse(&text);
+        }
+    }
+
+    /// Random texts read as they did when each mark searched the rest of its paragraph: the number is that reading's.
+    #[test]
+    fn marks_found_once_read_as_marks_searched_for() {
+        let pieces = ["**", "*", "~~", "`", "[", "](", ")", "[badge:gold]", "[badge:", "[/badge]", "[color:#112233]", "[color:", "[/color]", "![", "\\", "]", "word", "é"];
+        let mut seed = 0x0bad_cafeu32;
+        let mut sum = 0xcbf2_9ce4_8422_2325u64;
+        for _ in 0..3000 {
+            let mut text = String::new();
+            for _ in 0..20 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                text.push_str(pieces[(seed >> 8) as usize % pieces.len()]);
+            }
+            for b in format!("{:?}", parse(&text)).bytes() {
+                sum = (sum ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        assert_eq!(format!("{sum:016x}"), "c9b900c3c9153dd0");
+    }
+
+    /// C-43: the longest text of open marks (a line's length does not bound a paragraph: its lines join).
+    #[test]
+    fn open_marks_do_not_search_the_rest_each_time() {
+        for mark in ["[", "![", "`", "[color:", "[badge:", "[a"] {
+            let line = format!("{}\n", mark.repeat(MAX_LINE / 8));
+            let text = line.repeat(MAX_TEXT / line.len());
+            let began = std::time::Instant::now();
+            let _ = parse(&text);
+            assert!(began.elapsed().as_millis() < 1500, "{mark}: {:?}", began.elapsed());
         }
     }
 }

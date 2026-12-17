@@ -205,6 +205,10 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
     let lib = match binary::read(&data) {
         Ok(lib) => lib,
         Err(why) => {
+            if let Some(o) = binary::too_much(why) {
+                ctx.add(808, &name, None, None, vec![("what", p(o.resource.phrase())), ("max", t(o.limit.to_string()))]);
+                return;
+            }
             ctx.add(502, &name, None, None, vec![("expected", t(expected)), ("found", p(why))]);
             return;
         }
@@ -281,6 +285,10 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
     let info = match binary::mod_info(&lib, info_at) {
         Ok(info) => info,
         Err(why) => {
+            if let Some(o) = binary::too_much(why) {
+                ctx.add(808, &name, None, None, vec![("what", p(o.resource.phrase())), ("max", t(o.limit.to_string()))]);
+                return;
+            }
             ctx.add(512, &name, None, None, vec![("why", p(why))]);
             return;
         }

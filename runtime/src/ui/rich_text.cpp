@@ -143,11 +143,26 @@ std::vector<Inline> read_inline(Parser& p, View chars, const std::vector<std::si
         }
         return true;
     };
+    // Each mark's next place is looked for once: the reading only goes forward, so a place found (or none) holds until it is passed.
+    // Without it a paragraph of open brackets searched its whole rest for each (C-43).
+    struct Mark {
+        View mark;
+        std::size_t since;
+        std::size_t at;  // npos: none
+    };
+    std::vector<Mark> marks;
     const auto find = [&](std::size_t from, View s) -> std::optional<std::size_t> {
-        for (std::size_t j = from; j < chars.size(); ++j) {
-            if (starts(j, s)) return j;
+        Mark* known = nullptr;
+        for (Mark& mark : marks) {
+            if (mark.mark == s) known = &mark;
         }
-        return std::nullopt;
+        if (known == nullptr) {
+            marks.push_back({s, from, chars.find(s, from)});
+            known = &marks.back();
+        } else if (from < known->since || (known->at != View::npos && known->at < from)) {
+            *known = {s, from, chars.find(s, from)};
+        }
+        return known->at == View::npos ? std::nullopt : std::optional<std::size_t>(known->at);
     };
     const auto at = [&chars](std::size_t i) -> char32_t { return i < chars.size() ? chars[i] : char32_t{0xFFFFFFFFu}; };
     std::size_t i = 0;
@@ -271,7 +286,8 @@ std::vector<Inline> read_inline(Parser& p, View chars, const std::vector<std::si
             }
             if (starts(i, U"[color:")) {
                 const std::optional<std::size_t> close = find(i, U"]");
-                const View value = close ? chars.substr(i + 7u, *close - i - 7u) : View{};
+                // A color is 7 characters: a value longer than the message shows is not taken whole.
+                const View value = close ? chars.substr(i + 7u, std::min<std::size_t>(*close - i - 7u, 64u)) : View{};
                 std::optional<std::uint32_t> rgb;
                 if (value.size() == 7u && value[0] == U'#' && std::all_of(value.begin() + 1, value.end(), ascii_hex)) {
                     rgb = static_cast<std::uint32_t>(std::stoul(encode(value.substr(1u)), nullptr, 16));

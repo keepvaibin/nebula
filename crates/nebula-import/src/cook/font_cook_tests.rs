@@ -443,3 +443,18 @@ fn a_font_of_version_3_still_reads_and_a_broken_one_does_not() {
         assert!(broken.is_err(), "{what} was read");
     }
 }
+
+/// C-48: ranges that name the same characters many times are one range; what is left is charged.
+#[test]
+fn repeated_ranges_are_merged_before_they_are_written_out() {
+    let asked = |text: &str| asked_codes(Some(&serde_json::from_str(text).unwrap()));
+    let (codes, all) = asked(r#"{"chars": "bac\nb", "ranges": [["U+0061", "U+0063"], ["U+0062", "U+0065"], ["U+0041", "U+0041"]]}"#).unwrap();
+    assert_eq!((codes, all), (vec![0x41, 0x61, 0x62, 0x63, 0x64, 0x65], false));
+    let whole = vec![r#"["U+0020", "U+10FFFF"]"#; 2_000].join(",");
+    let began = std::time::Instant::now();
+    let _small = crate::cook::budget::scope(crate::cook::budget::Limits { items: 1_150_000, ..crate::cook::budget::MOD_FILE });
+    let (codes, _) = asked(&format!(r#"{{"ranges": [{whole}]}}"#)).unwrap();
+    assert_eq!(codes.len(), 0x11_0000 - 0x20 - 0x800 - 33);
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+    assert!(asked(r#"{"ranges": [["U+0020", "U+FFFF"], ["U+0020", "U+FFFF"]]}"#).is_err(), "the characters written out are charged");
+}

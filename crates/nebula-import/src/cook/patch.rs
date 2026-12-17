@@ -12,7 +12,7 @@ use super::table_keys::{rule_for, Key};
 use anyhow::{Context, Result};
 use luma_validate::{Arg, ColumnType, Finding, Level};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// One mod's patch of the table.
 pub struct ModPatch<'a> {
@@ -120,7 +120,8 @@ struct Group {
 #[derive(Clone, Default)]
 struct Owners {
     rows: HashMap<String, String>,
-    cells: HashMap<(String, u32), String>,
+    /// By row, then by column.
+    cells: HashMap<String, BTreeMap<u32, String>>,
     removed: HashMap<String, String>,
     /// A mod gave the whole table.
     whole: Option<String>,
@@ -138,6 +139,9 @@ struct Applier<'t> {
     owners: Owners,
     facts: Vec<Fact>,
     group: Group,
+    /// Where each key's rows are, in the table's order; made when first asked, kept up as rows change (C-49: a patch made every row's key
+    /// again for each row it named).
+    places: Option<HashMap<String, BTreeSet<usize>>>,
 }
 
 /// The table with every patch applied, and the facts. A patch that cannot apply is left out whole (Fact::Failed, naming
@@ -193,6 +197,7 @@ pub fn apply_linked(path: &str, table: &mut TableIr, patches: &[ModPatch], links
         if let Err(e) = a.one(p) {
             *a.table = table;
             a.owners = owners;
+            a.places = None;
             a.facts.truncate(facts);
             let mut refusal = match e.downcast::<Refusal>() {
                 Ok(Refusal(f)) => f,
@@ -242,6 +247,7 @@ impl<'t> Applier<'t> {
             owners: Owners::default(),
             facts: Vec::new(),
             group: Group::default(),
+            places: None,
         })
     }
 }
@@ -272,6 +278,8 @@ impl Applier<'_> {
         if let Some(rows) = root.get("rows") {
             self.whole(p, rows.as_array().ok_or_else(|| shape("Patch.NotArray", "rows"))?)?;
         }
+        // Removed rows go together at the end: the places of the others hold until then.
+        let mut gone = Vec::new();
         for w in list(root, "remove")? {
             if self.positional {
                 return Err(refuse(402, vec![("why", Arg::Phrase("Patch.RemoveByPlace")), ("row", text("")), ("count", text(""))]));
@@ -279,13 +287,21 @@ impl Applier<'_> {
             let Some(at) = self.find(p, w)? else { continue };
             let id = self.row_id(at);
             self.conflict_row(&id, p.mod_id);
-            let mine = self.owners.cells.keys().filter(|(r, _)| *r == id).cloned().collect::<Vec<_>>();
-            for k in mine {
-                let lower = self.owners.cells.remove(&k).unwrap_or_default();
+            for lower in self.owners.cells.remove(&id).unwrap_or_default().into_values() {
                 self.push_conflict(&id, None, lower, p.mod_id);
             }
-            self.table.rows.remove(at);
+            self.unplace(&id, at);
+            gone.push(at);
             self.owners.removed.insert(id, p.mod_id.to_string());
+        }
+        if !gone.is_empty() {
+            gone.sort_unstable();
+            let mut at = 0;
+            self.table.rows.retain(|_| {
+                at += 1;
+                gone.binary_search(&(at - 1)).is_err()
+            });
+            self.places = None;
         }
         for (i, s) in list(root, "set")?.iter().enumerate() {
             let set_shape = || shape("Patch.SetShape", "");
@@ -337,14 +353,18 @@ impl Applier<'_> {
                     continue;
                 }
             }
-            match (0..self.table.rows.len()).find(|&r| self.row_id(r) == id) {
+            match self.place(&id) {
                 // A row of that key is there: another mod added it (the validator refuses one the game has).
                 Some(at) => {
                     let lower = self.owners.rows.get(&id).cloned().unwrap_or_else(|| "the game".to_string());
                     self.push_conflict(&id, None, lower, p.mod_id);
                     self.table.rows[at] = cells;
                 }
-                None => self.table.rows.push(cells),
+                None => {
+                    let at = self.table.rows.len();
+                    self.table.rows.push(cells);
+                    self.places().entry(id.clone()).or_default().insert(at);
+                }
             }
             self.owners.removed.remove(&id);
             self.owners.rows.insert(id, p.mod_id.to_string());
@@ -363,6 +383,7 @@ impl Applier<'_> {
                 tests.push((c, kind.clone(), value.clone()));
             }
             let mut count = 0;
+            super::budget::steps(self.table.rows.len() as u64)?;
             for r in 0..self.table.rows.len() {
                 let mut all = true;
                 for (c, kind, value) in &tests {
@@ -415,7 +436,7 @@ impl Applier<'_> {
         if !self.positional {
             return Err(refuse(402, vec![("why", Arg::Phrase("Patch.RowsNotByPlace")), ("row", text("")), ("count", text(""))]));
         }
-        let lower = self.owners.whole.clone().or_else(|| self.owners.rows.values().chain(self.owners.cells.values()).next().cloned());
+        let lower = self.owners.whole.clone().or_else(|| self.owners.rows.values().chain(self.owners.cells.values().flat_map(BTreeMap::values)).next().cloned());
         if let Some(lower) = lower {
             self.push_conflict("*", None, lower, p.mod_id);
         }
@@ -428,6 +449,7 @@ impl Applier<'_> {
             whole.push(cells);
         }
         self.table.rows = whole;
+        self.places = None;
         self.owners = Owners { whole: Some(p.mod_id.to_string()), ..Owners::default() };
         Ok(())
     }
@@ -480,7 +502,7 @@ impl Applier<'_> {
         let id = self.row_id(at);
         for (c, cell) in cells {
             let hash = self.table.columns[*c].hash;
-            if let Some(lower) = self.owners.cells.insert((id.clone(), hash), mod_id.to_string()) {
+            if let Some(lower) = self.owners.cells.entry(id.clone()).or_default().insert(hash, mod_id.to_string()) {
                 if lower != mod_id {
                     // `cells` holds only columns `values` names (`Applier::cells`).
                     let name = values.keys().find(|n| self.column(n) == Some(*c)).cloned().unwrap_or_else(|| format!("0x{hash:08x}"));
@@ -488,6 +510,36 @@ impl Applier<'_> {
                 }
             }
             self.table.rows[at][*c] = cell.clone();
+        }
+        // A patch may write a key's own column: the row is found by its new key from here.
+        if !self.positional && self.places.is_some() && cells.iter().any(|(c, _)| self.key.contains(c)) {
+            let now = self.row_id(at);
+            if now != id {
+                self.unplace(&id, at);
+                self.places().entry(now).or_default().insert(at);
+            }
+        }
+    }
+
+    fn places(&mut self) -> &mut HashMap<String, BTreeSet<usize>> {
+        if self.places.is_none() {
+            let mut places: HashMap<String, BTreeSet<usize>> = HashMap::with_capacity(self.table.rows.len());
+            for r in 0..self.table.rows.len() {
+                places.entry(self.row_id(r)).or_default().insert(r);
+            }
+            self.places = Some(places);
+        }
+        self.places.get_or_insert_default()
+    }
+
+    /// The first row of a key.
+    fn place(&mut self, id: &str) -> Option<usize> {
+        self.places().get(id).and_then(|rows| rows.first().copied())
+    }
+
+    fn unplace(&mut self, id: &str, at: usize) {
+        if let Some(rows) = self.places().get_mut(id) {
+            rows.remove(&at);
         }
     }
 
@@ -513,9 +565,8 @@ impl Applier<'_> {
                 parts.push(self.cell_text(c, &cell));
             }
             let id = self.fold(parts.join("\u{1f}"));
-            let found: Vec<usize> = (0..self.table.rows.len()).filter(|&r| self.row_id(r) == id).collect();
             // The game repeats a few keys (table-keys.md 4); a where then means the first, as the game reads it.
-            if let Some(&at) = found.first() {
+            if let Some(at) = self.place(&id) {
                 return Ok(Some(at));
             }
             id
@@ -899,5 +950,64 @@ mod tests {
         // A table its rule cannot read is an error for the caller.
         let mut t = TableIr { columns: before.columns[1..].to_vec(), rows: before.rows.iter().map(|r| r[1..].to_vec()).collect() };
         assert!(apply(OBJINFO, &mut t, &[ModPatch { mod_id: "g", file: "pg", patch: &good }]).is_err());
+    }
+
+    /// Random patches over few keys (repeated rows of the game's, keys written by a set, rows removed and added again) give the same table and
+    /// facts as the reading that looked through every row for each key did: the number is that reading's.
+    #[test]
+    fn random_patches_give_the_same_table_as_a_search_of_every_row() {
+        let mut seed = 0x2545_F491u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 8) % n
+        };
+        let mut sum = 0xcbf2_9ce4_8422_2325u64;
+        for _ in 0..300 {
+            let mut t = objinfo();
+            for _ in 0..next(8) {
+                let id = next(12);
+                t.add_rows(&[json!({"l_id": id, "name": "Game", "speed": 1.0})]).unwrap();
+            }
+            let patches: Vec<Value> = (0..3)
+                .map(|_| {
+                    let mut lists: Vec<Vec<Value>> = vec![vec![], vec![], vec![]];
+                    for _ in 0..next(14) {
+                        let (kind, id, to, speed) = (next(3), next(12), next(12), next(100));
+                        lists[kind as usize].push(match kind {
+                            0 => json!({"l_id": id}),
+                            1 if speed < 30 => json!({"where": {"l_id": id}, "values": {"l_id": to}}),
+                            1 => json!({"where": {"l_id": id}, "values": {"speed": speed}}),
+                            _ => json!({"l_id": id, "name": "New", "speed": speed}),
+                        });
+                    }
+                    json!({"patch": 1, "key": ["l_id"], "remove": lists[0], "set": lists[1], "add": lists[2]})
+                })
+                .collect();
+            let given: Vec<ModPatch> = patches.iter().zip(["a", "b", "c"]).map(|(patch, mod_id)| ModPatch { mod_id, file: "patches/x.json", patch }).collect();
+            let facts = apply(OBJINFO, &mut t, &given).unwrap();
+            let mut said: Vec<String> = facts.iter().map(|f| format!("{f:?}")).collect();
+            said.sort();
+            for b in format!("{:?}{said:?}", t.rows).bytes() {
+                sum = (sum ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        assert_eq!(format!("{sum:016x}"), "5fe3b4be6f027f01");
+    }
+
+    /// C-49: 16,000 rows added, set and removed; a search of every row for each took minutes here.
+    #[test]
+    fn many_rows_take_no_longer_each() {
+        let mut t = objinfo();
+        let rows: Vec<Value> = (10..16_010).map(|i| json!({"l_id": i, "name": "New", "speed": 1.0})).collect();
+        let set: Vec<Value> = (10..16_010).map(|i| json!({"where": {"l_id": i}, "values": {"speed": 2.0}})).collect();
+        let remove: Vec<Value> = (10..16_010).map(|i| json!({"l_id": i})).collect();
+        let (add, change) = (json!({"patch": 1, "key": ["l_id"], "add": rows}), json!({"patch": 1, "key": ["l_id"], "set": set}));
+        let away = json!({"patch": 1, "key": ["l_id"], "remove": remove});
+        let began = std::time::Instant::now();
+        let facts = apply(OBJINFO, &mut t, &[ModPatch { mod_id: "a", file: "a.json", patch: &add }, ModPatch { mod_id: "a", file: "b.json", patch: &change }]).unwrap();
+        assert!(facts.is_empty() && t.rows.len() == 16_003 && speed(&t, 16_002) == 2.0);
+        apply(OBJINFO, &mut t, &[ModPatch { mod_id: "b", file: "c.json", patch: &away }]).unwrap();
+        assert_eq!(t.rows.len(), 3);
+        assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
     }
 }

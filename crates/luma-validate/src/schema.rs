@@ -21,7 +21,7 @@
 use crate::budget::Over;
 use crate::json::{Kind, Pos, Value};
 use crate::Arg;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const NOTES: [&str; 6] = ["$schema", "$id", "$comment", "title", "description", "default"];
 const TYPES: [&str; 7] = ["object", "array", "string", "number", "integer", "boolean", "null"];
@@ -41,7 +41,7 @@ enum Extra {
 #[derive(Default)]
 struct Node {
     types: Option<Vec<&'static str>>,
-    properties: Vec<(String, usize)>,
+    properties: HashMap<String, usize>,
     required: Vec<String>,
     extra: Extra,
     property_names: Option<usize>,
@@ -172,11 +172,13 @@ impl Schema {
         if walk.over.is_some() {
             return;
         }
-        if let Err(o) = crate::budget::steps(1) {
+        let node = &self.nodes[index];
+        // What this value costs here: the words the schema names, each looked for in it, and the text of its place.
+        let words = node.required.len() + node.allowed.as_ref().map_or(0, Vec::len);
+        if let Err(o) = crate::budget::steps(1 + words as u64 + ptr.len() as u64 / 64) {
             walk.over = Some(o);
             return;
         }
-        let node = &self.nodes[index];
         let shown_ptr = if ptr.is_empty() { "/".to_string() } else { ptr.to_string() };
         let say = |out: &mut Vec<Problem>, phrase: &'static str, mut args: Vec<(&'static str, Arg)>| {
             args.insert(0, ("key", Arg::Text(shown_ptr.clone())));
@@ -191,6 +193,10 @@ impl Schema {
         if let Some(allowed) = &node.allowed {
             if !allowed.iter().any(|a| same(a, value)) {
                 let list: Vec<String> = allowed.iter().map(show).collect();
+                if let Err(o) = crate::budget::bytes(list.iter().map(|s| s.len() as u64 + 2).sum()) {
+                    walk.over = Some(o);
+                    return;
+                }
                 say(out, "Kit.Enum", vec![("found", Arg::Text(show(value))), ("expected", Arg::Text(list.join(", ")))]);
             }
         }
@@ -199,8 +205,9 @@ impl Schema {
         };
         match &value.kind {
             Kind::Object(members) => {
+                let keys: HashSet<&str> = if node.required.is_empty() { HashSet::new() } else { members.iter().map(|m| m.key.as_str()).collect() };
                 for name in &node.required {
-                    if !members.iter().any(|m| &m.key == name) {
+                    if !keys.contains(name.as_str()) {
                         say(out, "Kit.Required", vec![("name", Arg::Text(name.clone()))]);
                     }
                 }
@@ -220,8 +227,8 @@ impl Schema {
                         let as_value = Value { kind: Kind::String(m.key.clone()), pos: m.key_pos };
                         self.at(names, &as_value, &child, out, walk);
                     }
-                    match node.properties.iter().find(|(k, _)| *k == m.key) {
-                        Some((_, schema)) => self.at(*schema, &m.value, &child, out, walk),
+                    match node.properties.get(&m.key) {
+                        Some(schema) => self.at(*schema, &m.value, &child, out, walk),
                         None => match node.extra {
                             Extra::Any => {}
                             Extra::No => out.push(Problem {
@@ -247,8 +254,19 @@ impl Schema {
                     say(out, ph, a);
                 }
                 if node.unique {
-                    if let Some(j) = (1..items.len()).find(|&j| items[..j].iter().any(|x| same(x, &items[j]))) {
-                        say(out, "Kit.Repeated", vec![("found", Arg::Text(show(&items[j])))]);
+                    // Each item as one text two items share only when they are the same (C-47: every pair compared took minutes).
+                    let mut met = HashSet::with_capacity(items.len());
+                    for item in items {
+                        let mut text = Vec::new();
+                        identity(item, &mut text);
+                        if let Err(o) = crate::budget::items(1).and_then(|()| crate::budget::bytes(text.len() as u64 + 32)) {
+                            walk.over = Some(o);
+                            return;
+                        }
+                        if !met.insert(text) {
+                            say(out, "Kit.Repeated", vec![("found", Arg::Text(show(item)))]);
+                            break;
+                        }
                     }
                 }
                 if let Some(schema) = node.items {
@@ -344,8 +362,51 @@ fn same(a: &Value, b: &Value) -> bool {
         (Kind::Number(x, _), Kind::Number(y, _)) => x == y,
         (Kind::String(x), Kind::String(y)) => x == y,
         (Kind::Array(x), Kind::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
-        (Kind::Object(x), Kind::Object(y)) => x.len() == y.len() && x.iter().all(|m| y.iter().any(|n| n.key == m.key && same(&m.value, &n.value))),
+        (Kind::Object(x), Kind::Object(y)) => {
+            x.len() == y.len() && {
+                let theirs: HashMap<&str, &Value> = y.iter().map(|n| (n.key.as_str(), &n.value)).collect();
+                x.iter().all(|m| theirs.get(m.key.as_str()).is_some_and(|n| same(&m.value, n)))
+            }
+        }
         _ => false,
+    }
+}
+
+/// A value as bytes that are equal for two values exactly when `same` is true of them: each kind marked, texts and lists by their length,
+/// an object's members in the order of their keys, a number by its bits with one zero.
+fn identity(v: &Value, out: &mut Vec<u8>) {
+    let text = |s: &str, out: &mut Vec<u8>| {
+        out.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        out.extend_from_slice(s.as_bytes());
+    };
+    match &v.kind {
+        Kind::Null => out.push(0),
+        Kind::Bool(b) => out.extend_from_slice(&[1, u8::from(*b)]),
+        Kind::Number(x, _) => {
+            out.push(2);
+            out.extend_from_slice(&(if *x == 0.0 { 0.0 } else { *x }).to_bits().to_le_bytes());
+        }
+        Kind::String(s) => {
+            out.push(3);
+            text(s, out);
+        }
+        Kind::Array(items) => {
+            out.push(4);
+            out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+            for item in items {
+                identity(item, out);
+            }
+        }
+        Kind::Object(members) => {
+            out.push(5);
+            out.extend_from_slice(&(members.len() as u64).to_le_bytes());
+            let mut sorted: Vec<_> = members.iter().collect();
+            sorted.sort_by(|a, b| a.key.cmp(&b.key));
+            for m in sorted {
+                text(&m.key, out);
+                identity(&m.value, out);
+            }
+        }
     }
 }
 
@@ -455,14 +516,15 @@ impl Reader {
                     let Kind::Object(props) = &v.kind else { return Err(bad()) };
                     for p in props {
                         let child = self.child(&p.value, &format!("{here}/{}", esc(&p.key)))?;
-                        node.properties.push((p.key.clone(), child));
+                        node.properties.entry(p.key.clone()).or_insert(child);
                     }
                 }
                 "required" => {
                     let Kind::Array(list) = &v.kind else { return Err(bad()) };
+                    let mut met = HashSet::new();
                     for x in list {
                         let name = x.as_str().ok_or_else(bad)?.to_string();
-                        if node.required.contains(&name) {
+                        if !met.insert(name.clone()) {
                             return Err(bad());
                         }
                         node.required.push(name);
@@ -831,5 +893,46 @@ mod tests {
         assert!(schema(r##"{"$ref": "#/$defs/a", "$defs": {"a": {"oneOf": [{"$ref": "#/$defs/a"}]}}}"##).is_err());
         // A tree is no loop: each step reads a value inside.
         assert!(schema(r##"{"$ref": "#/$defs/n", "$defs": {"n": {"type": "object", "additionalProperties": {"$ref": "#/$defs/n"}}}}"##).is_ok());
+    }
+
+    fn texts(schema: &str, data: &str) -> Vec<&'static str> {
+        let schema = Schema::read(&crate::json::parse(schema.as_bytes()).unwrap()).unwrap();
+        schema.check(&crate::json::parse(data.as_bytes()).unwrap()).unwrap().iter().map(|p| p.phrase).collect()
+    }
+
+    /// Two items are repeated when they are the same value, however written; and no others are.
+    #[test]
+    fn unique_items_compare_values() {
+        let unique = r#"{"type": "array", "uniqueItems": true}"#;
+        for same in ["[1, 1.0]", "[0, -0.0]", r#"[{"a": 1, "b": [2]}, {"b": [2], "a": 1}]"#, "[null, 3, null]", r#"["a", "a"]"#, "[[], []]"] {
+            assert_eq!(texts(unique, same), ["Kit.Repeated"], "{same}");
+        }
+        for different in [r#"[1, "1", true, null, [1], {"1": 1}]"#, "[[1], [[1]], [1, 1]]", r#"["ab", "a", ["a", "b"], ["ab"]]"#, "[[], {}, 0, false, null, \"\"]"] {
+            assert!(texts(unique, different).is_empty(), "{different}");
+        }
+    }
+
+    /// C-47: a list of 160,000 numbers against a schema of the mod's own; every pair compared took 16 seconds in a release build.
+    #[test]
+    fn long_lists_and_objects_cost_by_their_length() {
+        let began = std::time::Instant::now();
+        let list = format!("[{}]", (0..160_000).map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+        assert!(texts(r#"{"type": "array", "uniqueItems": true}"#, &list).is_empty());
+        let names: Vec<String> = (0..20_000).map(|i| format!("k{i}")).collect();
+        let properties = names.iter().map(|n| format!(r#""{n}": {{"type": "integer"}}"#)).collect::<Vec<_>>().join(",");
+        let required = names.iter().map(|n| format!(r#""{n}""#)).collect::<Vec<_>>().join(",");
+        let data = names.iter().map(|n| format!(r#""{n}": 1"#)).collect::<Vec<_>>().join(",");
+        assert!(texts(&format!(r#"{{"properties": {{{properties}}}, "required": [{required}], "additionalProperties": false}}"#), &format!("{{{data}}}")).is_empty());
+        assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+    }
+
+    /// Words a schema names cost each value they are looked for in: many short values against a long list end at the budget, not after hours.
+    #[test]
+    fn many_values_against_many_words_end_at_the_budget() {
+        let _small = crate::budget::scope(crate::budget::Limits { steps: 1 << 20, ..crate::budget::MOD_FILE });
+        let words = (0..5_000).map(|i| format!("{i}")).collect::<Vec<_>>().join(",");
+        let schema = Schema::read(&crate::json::parse(format!(r#"{{"items": {{"enum": [{words}]}}}}"#).as_bytes()).unwrap()).unwrap();
+        let data = crate::json::parse(format!("[{}]", vec!["4999"; 5_000].join(",")).as_bytes()).unwrap();
+        assert_eq!(schema.check(&data).unwrap_err().resource, crate::budget::Resource::Steps);
     }
 }

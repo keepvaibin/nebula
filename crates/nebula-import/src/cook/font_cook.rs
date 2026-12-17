@@ -198,12 +198,13 @@ fn asked_codes(glyphs: Option<&Value>) -> Result<(Vec<u32>, bool)> {
     let at = "/glyphs";
     let map = object(glyphs, at)?;
     only(map, at, &GLYPH_PARTS)?;
-    let mut codes = Vec::new();
+    // Ranges of characters, merged before any is written out: many ranges may name the same ones (C-48).
+    let mut spans: Vec<(u32, u32)> = Vec::new();
     if let Some(chars) = map.get("chars") {
         let where_ = at_key(at, "chars");
         for c in text(chars, &where_)?.chars() {
             if !c.is_control() {
-                codes.push(c as u32);
+                spans.push((c as u32, c as u32));
             }
         }
     }
@@ -220,15 +221,25 @@ fn asked_codes(glyphs: Option<&Value>) -> Result<(Vec<u32>, bool)> {
             if first > last {
                 return Err(refuse("Cook.Font.RangeOrder", &[("where", at_range)]));
             }
-            codes.extend((first..=last).filter(|&c| !is_surrogate(c) && !char::from_u32(c).is_some_and(char::is_control)));
+            spans.push((first, last));
         }
     }
     let all = match map.get("all") {
         Some(v) => v.as_bool().ok_or_else(|| super::particle_json::not_kind(&at_key(at, "all"), "Cook.Effect.Is.Bool"))?,
         None => false,
     };
-    codes.sort_unstable();
-    codes.dedup();
+    spans.sort_unstable();
+    let mut codes = Vec::new();
+    let mut next = 0u32;  // past the last character taken
+    for (first, last) in spans {
+        let first = first.max(next);
+        if first > last {
+            continue;
+        }
+        super::budget::items(u64::from(last - first) + 1)?;
+        codes.extend((first..=last).filter(|&c| !is_surrogate(c) && !char::from_u32(c).is_some_and(char::is_control)));
+        next = last + 1;
+    }
     Ok((codes, all))
 }
 

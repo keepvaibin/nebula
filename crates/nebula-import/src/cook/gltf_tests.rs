@@ -1468,3 +1468,27 @@ fn a_model_is_drawn_under_the_replacing_passes_its_content_declares() {
     let bad = cook(&declared(serde_json::json!("player")), None).err().expect("refused");
     assert_eq!(refused(&bad), ("Cook.Model.Invalid", vec![("where", "/extras/nebula/passes".to_string())]));
 }
+
+/// C-45: a small file may hold a large picture: its pixels are charged from its header, before they are made.
+#[test]
+fn a_picture_costs_its_pixels() {
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 512, 512);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header().unwrap().write_image_data(&vec![7u8; 512 * 512 * 4]).unwrap();
+    }
+    let over_budget = || {
+        let error = decode_image(&png, "a.png").unwrap_err();
+        let why = ("why", luma_validate::Arg::Phrase("Cook.Budget"));
+        super::super::refuse::refusal_of(&error).is_some_and(|f| f.args.first() == Some(&why))
+    };
+    let limits = |bytes| crate::cook::budget::Limits { bytes, ..crate::cook::budget::MOD_FILE };
+    {
+        let _room = crate::cook::budget::scope(limits(512 * 512 * 4));
+        assert_eq!(decode_image(&png, "a.png").unwrap().2, vec![7u8; 512 * 512 * 4]);
+        assert!(over_budget(), "a second picture is charged too");
+    }
+    let _none = crate::cook::budget::scope(limits(512 * 512 * 4 - 1));
+    assert!(over_budget());
+}

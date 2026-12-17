@@ -385,7 +385,7 @@ const MAX_IMAGE_SIDE: u32 = 16384;
 pub fn decode_image(bytes: &[u8], image: &str) -> Result<(u32, u32, Vec<u8>)> {
     let unreadable = || refuse("Cook.Image.Unreadable", &[("image", image.to_string())]);
     let (width, height, rgba) = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        decode_jpeg(bytes).map_err(|_| unreadable())?
+        decode_jpeg(bytes).map_err(|e| if super::refuse::refusal_of(&e).is_some() { e } else { unreadable() })?
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         decode_png(bytes, image).map_err(|e| if super::refuse::refusal_of(&e).is_some() { e } else { unreadable() })?
     } else {
@@ -401,6 +401,11 @@ fn image_side(image: &str, width: u32, height: u32) -> anyhow::Error {
     refuse("Cook.Image.Side", &[("image", image.to_string()), ("width", width.to_string()), ("height", height.to_string()), ("max", MAX_IMAGE_SIDE.to_string())])
 }
 
+/// One picture's pixels as RGBA, charged to the mod's budget.
+fn pixels_taken(width: u32, height: u32) -> Result<()> {
+    super::budget::bytes(u64::from(width) * u64::from(height) * 4)
+}
+
 fn decode_png(bytes: &[u8], image: &str) -> Result<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(bytes);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA);
@@ -410,12 +415,18 @@ fn decode_png(bytes: &[u8], image: &str) -> Result<(u32, u32, Vec<u8>)> {
     if width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE {
         return Err(image_side(image, width, height));
     }
+    // A small file may hold a large picture: what its pixels take is charged before they are made (C-45).
+    pixels_taken(width, height)?;
     let mut pixels = vec![0u8; reader.output_buffer_size()];
     let info = reader.next_frame(&mut pixels).context("the PNG can't be read")?;
-    let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
+    let mut rgba = Vec::new();
     match info.color_type {
-        png::ColorType::Rgba => rgba.extend_from_slice(&pixels[..info.buffer_size()]),
+        png::ColorType::Rgba => {
+            pixels.truncate(info.buffer_size());
+            rgba = pixels;
+        }
         png::ColorType::GrayscaleAlpha => {
+            rgba.reserve_exact(info.width as usize * info.height as usize * 4);
             for p in pixels[..info.buffer_size()].chunks_exact(2) {
                 rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
             }
@@ -430,6 +441,9 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA).set_max_width(MAX_IMAGE_SIDE as usize).set_max_height(MAX_IMAGE_SIDE as usize);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().map_err(|e| anyhow::anyhow!("the JPEG can't be read: {e:?}"))?;
+    let (width, height) = decoder.dimensions().context("the JPEG can't be read")?;
+    pixels_taken(u32::try_from(width)?, u32::try_from(height)?)?;
     let rgba = decoder.decode().map_err(|e| anyhow::anyhow!("the JPEG can't be read: {e:?}"))?;
     let info = decoder.info().context("the JPEG can't be read")?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));

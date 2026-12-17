@@ -3,6 +3,8 @@
 // the same text and the same answer, so the validator and the game cannot read a description two ways.
 #include "galaxy/ui/rich_text.h"
 
+#include <chrono>
+#include <iterator>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -200,12 +202,59 @@ void links_and_pictures() {
 }
 }  // namespace
 
+void write(const std::vector<Inline>& runs, std::string* out) {
+    for (const Inline& run : runs) {
+        *out += std::to_string(static_cast<int>(run.kind)) + "|" + run.text + "|" + run.url + "|" + std::to_string(run.value) + "{";
+        write(run.children, out);
+        *out += "}";
+    }
+}
+
+// Random texts read as they did when each mark searched the rest of its paragraph: the number is that reading's.
+void marks_found_once_read_as_marks_searched_for() {
+    constexpr const char* kPieces[] = {"**",      "*",       "~~",       "`",  "[",    "](", ")",    "[badge:gold]", "[badge:", "[/badge]", "[color:#112233]",
+                                       "[color:", "[/color]", "![", "\\", "]", "word", "\xC3\xA9"};
+    std::uint32_t seed = 0x0badcafeu;
+    std::uint64_t sum = 0xcbf29ce484222325ull;
+    for (int i = 0; i < 3000; ++i) {
+        std::string text;
+        for (int k = 0; k < 20; ++k) {
+            seed = seed * 1103515245u + 12345u;
+            text += kPieces[(seed >> 8u) % std::size(kPieces)];
+        }
+        const Doc doc = parse(text);
+        std::string said;
+        for (const auto& block : doc.blocks) write(block.text, &said);
+        for (const auto& problem : doc.problems) said += std::string(problem.why) + std::to_string(problem.column) + problem.found;
+        for (const char c : said) sum = (sum ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+    }
+    char found[17];
+    std::snprintf(found, sizeof(found), "%016llx", static_cast<unsigned long long>(sum));
+    expect(std::string(found) == "8dbe05c9732eee2e", found);
+}
+
+// C-43: the longest text of open marks.
+void open_marks_do_not_search_the_rest_each_time() {
+    for (const char* const mark : {"[", "![", "`", "[color:", "[badge:", "[a"}) {
+        std::string text;
+        while (text.size() < kMaxText - 300u) {
+            for (int i = 0; i < 30; ++i) text += mark;
+            text += '\n';
+        }
+        const auto began = std::chrono::steady_clock::now();
+        (void)parse(text);
+        expect(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(300), mark);
+    }
+}
+
 int main() {
     every_form_reads();
     markup_that_is_not_the_language_is_refused_by_name();
     a_problem_names_its_line_and_column();
     crlf_and_lf_read_alike();
     no_input_makes_it_fail();
+    marks_found_once_read_as_marks_searched_for();
+    open_marks_do_not_search_the_rest_each_time();
     links_and_pictures();
     as_a_page();
     as_a_styled_page();
