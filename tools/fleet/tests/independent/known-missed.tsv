@@ -1,0 +1,22 @@
+id	owner	class	finding
+gate.quarantine.real-580-of-632	agent-1	defect	one failing test beside 37 harness errors: Gate.check turns the whole check into pass and empties its records
+gate.quarantine.tool-fault-beside-a-fail	agent-1	defect	the smallest form of the same: a harness error is refused alone and hidden beside an ordinary failure
+gate.quarantine.record-kept	agent-1	defect	a quarantined failure keeps no record: the result's `records` is empty and only the cut detail line names a test
+gate.mods.one-row-of-632	agent-1	gap	the gate never says how many mod tests it asked for, so any number that passes is all of them
+gate.mods.rows-cut-short	agent-1	gap	the rows counted and the runner's own total are never compared
+gate.mods.duplicate-row	agent-1	gap	a test reported twice: the later row erases the earlier failure
+gate.results.kind-against-verdict	agent-1	gap	kinds.read_result trusts `kind` over `verdict`
+gate.results.failed-check-inside-a-pass	agent-1	gap	a pass with a failed check in its own list is a pass
+gate.results.no-check-inside-a-pass	agent-1	gap	a pass that made no check is a pass
+gate.results.other-renderer	agent-1	gap	the result's own renderer is not compared with the folder's
+gate.results.other-test	agent-1	gap	the result's own test name is not compared with the folder's
+gate.results.other-commit	agent-1	gap	the result's own commit is not compared with the run's
+gate.unit.skipped	agent-1	gap	ctest's `100% tests passed` counts skipped tests; their lines are not read
+gate.unit.disabled	agent-1	gap	ctest's `100% tests passed` leaves disabled tests out of its total; their lines are not read
+gate.unit.far-fewer	agent-1	gap	no expected number of unit tests: a configure that loses most of them passes
+gate.scripts.never-started	agent-1	gap	a self-test file that starts no case ends with 0 and is a pass
+gate.scripts.all-skipped	agent-1	gap	a self-test whose every case is skipped is a pass
+gate.start.no-line	agent-1	gap	the start check passes on exit 0 without its own `start check` line
+gate.run.only-is-not-final	agent-1	policy	`--final --only X` writes mode final, verdict pass: a reader of verdict.json alone takes it for the level
+gate.run.owed-tablet	agent-1	policy	a run that owes the tablet's checks has verdict pass: right for a development landing, not for a release
+gate.run.tablet-left-after-a-fail	agent-1	defect	owe_last turns a finished, failed check into owed and drops its records when the tablet leaves adb afterwards
