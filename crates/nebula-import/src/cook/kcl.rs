@@ -446,9 +446,14 @@ enum Node {
     Split(Box<[Node; 8]>),
 }
 
-// A block splits while it holds more than this and is wider than the smallest.
+// A block splits while it holds more than this, is wider than the smallest and its parts would hold less than it does.
 const MOST_IN_BLOCK: usize = 24;
 const SMALLEST_SHIFT: u32 = 4;
+// The model's box is two to this many blocks along its longest side, whatever its shape: a flat floor's are as wide as it needs, not as
+// thin as it is.
+const ROOT_BITS: u32 = 2;
+// The octree stops splitting here (words): what it holds then stays in wider blocks.
+const MOST_OCTREE: usize = 4 << 20;
 
 struct Shape {
     corners: [[f32; 3]; 3],
@@ -470,21 +475,34 @@ fn touches(shape: &Shape, low: [f32; 3], width: f32, margin: f32) -> bool {
     dot(sub(centre, shape.corners[0]), shape.normal).abs() <= reach + margin
 }
 
-fn build(shapes: &[Shape], inside: &[u32], low: [f32; 3], shift: u32, margin: f32) -> Node {
-    if inside.len() <= MOST_IN_BLOCK || shift <= SMALLEST_SHIFT {
-        return Node::Leaf(inside.to_vec());
+fn held_by(shapes: &[Shape], from: &[u32], low: [f32; 3], width: f32, margin: f32) -> Vec<u32> {
+    from.iter().copied().filter(|p| touches(&shapes[*p as usize - 1], low, width, margin)).collect()
+}
+
+fn build(shapes: &[Shape], inside: Vec<u32>, low: [f32; 3], shift: u32, margin: f32, words: &mut usize) -> Node {
+    if inside.len() <= MOST_IN_BLOCK || shift <= SMALLEST_SHIFT || *words >= MOST_OCTREE {
+        return Node::Leaf(inside);
     }
     let width = (1u32 << (shift - 1)) as f32;
-    let child = |index: usize| {
-        let at = [
+    let at = |index: usize| {
+        [
             low[0] + if index & 1 != 0 { width } else { 0.0 },
             low[1] + if index & 2 != 0 { width } else { 0.0 },
             low[2] + if index & 4 != 0 { width } else { 0.0 },
-        ];
-        let held: Vec<u32> = inside.iter().copied().filter(|p| touches(&shapes[*p as usize - 1], at, width, margin)).collect();
-        build(shapes, &held, at, shift - 1, margin)
+        ]
     };
-    Node::Split(Box::new([child(0), child(1), child(2), child(3), child(4), child(5), child(6), child(7)]))
+    let held: [Vec<u32>; 8] = std::array::from_fn(|index| held_by(shapes, &inside, at(index), width, margin));
+    // Triangles closer together than the margin reach every part alike: more blocks would find no fewer of them.
+    if held.iter().all(|part| part.is_empty() || part.len() == inside.len()) && held.iter().filter(|part| !part.is_empty()).count() > 4 {
+        return Node::Leaf(inside);
+    }
+    *words += 8;
+    let mut index = 0;
+    Node::Split(Box::new(held.map(|part| {
+        let node = build(shapes, part, at(index), shift - 1, margin, words);
+        index += 1;
+        node
+    })))
 }
 
 /// A node's word, its blocks after the octree's end and its list after the lists'.
@@ -563,12 +581,14 @@ pub fn from_triangles(triangles: &[Triangle]) -> Result<Vec<u8>> {
     }
     let margin = THICKNESS;
     let origin = [(low[0] - margin * 2.0).floor(), (low[1] - margin * 2.0).floor(), (low[2] - margin * 2.0).floor()];
-    let bits = [
+    let mut bits = [
         bits_for(high[0] + margin * 2.0 - origin[0] + 1.0),
         bits_for(high[1] + margin * 2.0 - origin[1] + 1.0),
         bits_for(high[2] + margin * 2.0 - origin[2] + 1.0),
     ];
-    let shift = bits[0].min(bits[1]).min(bits[2]).max(SMALLEST_SHIFT);
+    let shift = bits[0].max(bits[1]).max(bits[2]).saturating_sub(ROOT_BITS).max(SMALLEST_SHIFT);
+    // The box is as tall as a block at least: a low room of it stays empty.
+    bits = bits.map(|b| b.max(shift));
     let side = |axis: usize| 1usize << bits[axis].saturating_sub(shift);
     let every: Vec<u32> = (1..=prisms.len() as u32).collect();
 
@@ -576,13 +596,13 @@ pub fn from_triangles(triangles: &[Triangle]) -> Result<Vec<u8>> {
     let mut octree = vec![0u32; roots];
     let mut lists = Vec::new();
     let mut slot = 0;
+    let mut words = roots;
     for z in 0..side(2) {
         for y in 0..side(1) {
             for x in 0..side(0) {
                 let width = (1u32 << shift) as f32;
                 let at = [origin[0] + x as f32 * width, origin[1] + y as f32 * width, origin[2] + z as f32 * width];
-                let held: Vec<u32> = every.iter().copied().filter(|p| touches(&shapes[*p as usize - 1], at, width, margin)).collect();
-                let node = build(&shapes, &held, at, shift, margin);
+                let node = build(&shapes, held_by(&shapes, &every, at, width, margin), at, shift, margin, &mut words);
                 put_node(&mut octree, &mut lists, &node, 0, slot);
                 slot += 1;
             }
@@ -724,6 +744,92 @@ mod tests {
         }
         let list = ncol_list(&ncol, root, &path).unwrap();
         assert!(list.contains(&1) || list.contains(&2));
+    }
+
+    /// The list a point of the world reaches, as the game's walk does: none outside the model's box.
+    fn reached(ncol: &Ncol, point: [f32; 3]) -> Option<Vec<u32>> {
+        let at: [i64; 3] = std::array::from_fn(|axis| (point[axis] - ncol.low[axis]).floor() as i64);
+        if at.iter().zip(ncol.masks).any(|(v, mask)| *v < 0 || *v > i64::from(u32::MAX) || *v as u32 & mask != 0) {
+            return None;
+        }
+        let [x, y, z] = at.map(|v| v as u32);
+        let root = (((z >> ncol.shift) << ncol.xy_shift) | ((y >> ncol.shift) << ncol.x_shift) | (x >> ncol.shift)) as usize;
+        let (mut path, mut level) = (Vec::new(), ncol.shift);
+        loop {
+            if let Some(list) = ncol_list(ncol, root, &path) {
+                return Some(list);
+            }
+            level -= 1;
+            path.push((((z >> level) & 1) << 2 | ((y >> level) & 1) << 1 | ((x >> level) & 1)) as usize);
+        }
+    }
+
+    /// A rolling floor `side` units across of 2048 triangles, `rise` units high.
+    fn floor(side: f32, rise: f32) -> Vec<Triangle> {
+        let step = side / 32.0;
+        let corner = |i: u32, j: u32| [i as f32 * step, rise * ((i * 7 + j * 13) % 5) as f32 / 4.0, j as f32 * step];
+        (0..32)
+            .flat_map(|i| (0..32).map(move |j| (i, j)))
+            .flat_map(|(i, j)| {
+                [[corner(i, j), corner(i, j + 1), corner(i + 1, j)], [corner(i + 1, j), corner(i, j + 1), corner(i + 1, j + 1)]]
+                    .map(|corners| Triangle { corners, attribute: 0 })
+            })
+            .collect()
+    }
+
+    /// C-46: a ground costs what its triangles do, not its area, and every point near a triangle reaches it.
+    #[test]
+    fn a_wide_flat_ground_is_no_dearer_than_a_small_one() {
+        let sizes: Vec<usize> = [5_000.0, 20_000.0, 320_000.0].into_iter().map(|side| from_triangles(&floor(side, 0.0)).unwrap().len()).collect();
+        assert!(sizes.iter().all(|s| *s < 2 << 20), "{sizes:?}");
+        assert!(sizes[2] < sizes[1] * 2, "{sizes:?}");
+        for (side, rise) in [(320_000.0, 0.0), (320_000.0, 900.0), (8_000.0, 2_000.0), (600.0, 10.0)] {
+            let triangles = floor(side, rise);
+            let ncol = Ncol::from_ncol(&from_triangles(&triangles).unwrap()).unwrap();
+            let shapes: Vec<Shape> = triangles
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.corners;
+                    Shape {
+                        corners: t.corners,
+                        normal: unit(cross(sub(b, a), sub(c, a))).unwrap(),
+                        low: std::array::from_fn(|n| a[n].min(b[n]).min(c[n])),
+                        high: std::array::from_fn(|n| a[n].max(b[n]).max(c[n])),
+                    }
+                })
+                .collect();
+            let mut seed = 1u32;
+            let mut next = || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / 16_777_216.0
+            };
+            let mut near = 0;
+            for _ in 0..10_000 {
+                let point = [next() * side, next() * (rise + 78.0) - 39.0, next() * side];
+                let list = reached(&ncol, point).expect("inside the model's box");
+                for (n, shape) in shapes.iter().enumerate() {
+                    if touches(shape, point, 0.0, THICKNESS - 1.0) {
+                        near += 1;
+                        assert!(list.contains(&(n as u32 + 1)), "{side} {rise}: {point:?} misses triangle {n}");
+                    }
+                }
+            }
+            assert!(near > 1_000, "{side} {rise}: {near}");
+        }
+    }
+
+    /// Triangles piled closer than the margin split into no blocks that find no fewer of them.
+    #[test]
+    fn a_dense_heap_of_triangles_stays_small() {
+        let heap: Vec<Triangle> = (0..4_000)
+            .map(|n| {
+                let (x, y, z) = ((n % 16) as f32, (n / 256) as f32, (n / 16 % 16) as f32);
+                Triangle { corners: [[x, y, z], [x, y, z + 1.0], [x + 1.0, y, z]], attribute: 0 }
+            })
+            .collect();
+        let file = from_triangles(&heap).unwrap();
+        assert!(Ncol::from_ncol(&file).unwrap().octree.len() < 4096);
+        assert!(file.len() < 4 << 20, "{}", file.len());
     }
 
     /// A disc KCL: two positions, normals, one prism, one root leaf list naming it.
