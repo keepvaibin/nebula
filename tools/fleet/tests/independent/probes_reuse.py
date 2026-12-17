@@ -136,9 +136,21 @@ picture("other-size", "broken", "the picture has another size", size=(64, 40))
 picture("cut", "broken", "the PNG's last 40 bytes are missing", cut=True)
 picture("missing", "broken", "the run took no picture, all are asked", pictures=())
 picture("test-missing", "broken", "one of two approved tests was never played", approved=(("boot", "title"), ("water", "pool")))
-picture("no-run", "broken", "there is no run at all, all are asked", tests=())
+
+
+@probe("pictures.no-run", "broken", "gate.picture_result", "there is no run at all, all are asked (the tool says `0 of 0 the same` and exit 0: the gate must not take that for a pass)")
+def no_run(t):
+    import types
+    gate = t.module("tools/gate/gate.py")
+    judged(t, tests=())
+    (t.work / "runs-engine-d3d12").mkdir()
+    g = types.SimpleNamespace(work=t.work, tree=t.tree, level="main", partial=())
+    ok, detail, cases, _ = gate.picture_result(g, "engine", "d3d12", "pc", t.work / "pictures.log", keep_new=False)
+    return ok and not cases.problem, "%s; %s" % (detail[:100], cases.problem)
+
+
 picture("other-driver", "broken", "the runs are of another driver than the approved rows", driver="2.0")
-picture("failed-run", "broken", "the run that took the picture did not pass", verdict="crashed")
+picture("failed-run", "broken", "the run that took the picture did not pass (its own check is red: this is the second lock)", verdict="crashed")
 picture("not-in-store", "broken", "the pixels differ, and the approved file is not in the store", change=(1000, 1), store=False)
 picture("declared-for-another", "broken", "a changed picture, and a declaration for another test", change=(1000, 1),
         declared="engine/water * * * * :: another colour")

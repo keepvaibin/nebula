@@ -177,6 +177,28 @@ class Selection(unittest.TestCase):
         selection_audit.enough("a build", 2500, 12000)
 
 
+class Inventory(unittest.TestCase):
+    TEXT = "## To Agent 1 (18:00)\n### A4-01, defect: one\n- `gate.a`\n**A4-02, gap: two** (`look.b`)\n## Second look\n### To Agent 3: x\n**A4-03, defect: three.** words\n"
+
+    def made(self, now, verdicts=None):
+        import inventory
+        rows = lambda outcomes: {"commit": "c", "dirty": False, "counts": {}, "results": [
+            {"id": i, "kind": "broken", "method": "m", "what": "w", "outcome": o, "detail": ""} for i, o in outcomes.items()]}
+        said = {"A4-03": {"state": "mended", "seen_on": "x", "note": ""}} if verdicts is None else verdicts
+        return {f["id"]: f for f in inventory.inventory(self.TEXT, said, rows({"gate.a": prove.FALSE_SUCCESS}), rows(now))["findings"]}
+
+    def test_states(self):
+        got = self.made({"gate.a": prove.RIGHT, "loop.look.b": prove.FALSE_SUCCESS})
+        self.assertEqual({k: (v["state"], v["to"], v["probes"]) for k, v in got.items()},
+                         {"A4-01": ("mended", "Agent 1", ["gate.a"]), "A4-02": ("open", "Agent 1", ["loop.look.b"]), "A4-03": ("mended", "Agent 3", [])})
+
+    def test_a_finding_nothing_decides_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.made({"gate.a": prove.RIGHT, "loop.look.b": prove.RIGHT}, {})
+        with self.assertRaises(SystemExit):
+            self.made({"gate.a": prove.RIGHT, "loop.look.b": prove.RIGHT}, {"A4-03": {"state": "open"}, "A4-09": {"state": "open"}})
+
+
 if __name__ == "__main__":
     with contextlib.redirect_stdout(io.StringIO()):
         suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])

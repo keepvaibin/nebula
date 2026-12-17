@@ -475,3 +475,48 @@ staged("stage-half-way", "the stage before ended half way, with the drive full",
 staged("stage-by-hand", "a program of the folder was replaced by hand", lambda f, made, b, plan: (b / "Nebula.exe").write_bytes(b"by hand"))
 staged("stage-strange", "somebody put a library beside the programs", lambda f, made, b, plan: (b / "other.dll").write_bytes(b"x"))
 staged("stage-missing", "a program of the folder was deleted", lambda f, made, b, plan: (b / "Nebula.exe").unlink())
+
+
+# Whose fault a red build is. A machine's fault is played again as it is; a source's fault is told to the author. ----------------------------
+
+FAULTS = [
+    ("locked-program", "machine", "LINK : fatal error LNK1104: cannot open file 'Nebula.exe'"),
+    ("library-not-there", "source", "LINK : fatal error LNK1104: cannot open file 'galaxy_sound_new.lib'"),
+    ("heap", "machine", "a.cpp(12): fatal error C1060: compiler is out of heap space"),
+    ("full-drive", "machine", "LINK : fatal error LNK1180: insufficient disk space to complete link"),
+    ("write-fails", "machine", "a.cpp : fatal error C1085: Cannot write compiler generated file: 'a.obj': No space left on device"),
+    ("no-commit", "machine", "c1xx : fatal error C3859: Failed to create virtual memory for PCH\nc1xx: note: the paging file is too small for this operation to complete."),
+    ("lld-full", "machine", "lld-link: error: failed to write output 'smg_game.dll': no space on device"),
+    ("no-header", "source", "a.cpp(3): fatal error C1083: Cannot open include file: 'galaxy/new.h': No such file or directory"),
+    ("syntax", "source", "a.cpp(12): error C2143: syntax error: missing ';' before '}'"),
+    ("unresolved", "source", "a.obj : error LNK2019: unresolved external symbol f\nNebula.exe : fatal error LNK1120: 1 unresolved externals"),
+    ("assert-names-memory", "source", "a.cpp(9): error C2338: static_assert failed: 'the pool is out of memory for 64 lamps'"),
+    ("clang", "source", "a.cpp:4:1: error: use of undeclared identifier 'out of memory'"),
+    ("shader", "source", "error: validation errors\nrt_sun.hlsl:20:5: error: no matching function for call to 'f'"),
+    ("test-tool", "source", "Traceback (most recent call last):\n  File \"compile_rt_shaders.py\", line 9\nPermissionError: rt_table.tsv: Permission denied by the table's own rule"),
+]
+
+
+def fault(name, whose, text):
+    @probe("build.fault." + name, "broken", "fast_build.judge", "%s: the %s's fault, told as the other's" % (text.splitlines()[0][:110], whose))
+    def run(t):
+        f = fast(t)
+        log = t.work / "build.log"
+        said = "[1/9] cl a.cpp\n[2/9] cl b.cpp\nFAILED: x\ncl.exe /c a.cpp\n%s\nninja: build stopped: subcommand failed.\n" % text
+        log.write_text(said)
+        told = "machine" if isinstance(f.judge("msvc", 1, said, log), f.Env) else "source"
+        return told != whose, "told as the %s's" % told
+    return run
+
+
+for row in FAULTS[:-1]:      # the last is a case no rule on words can decide, kept here as the reason that a failed job's words are not enough
+    fault(*row)
+
+
+@probe("build.fault.both", "broken", "fast_build.judge", "one job ran out of heap and another has a syntax error: the source's fault must be told")
+def fault_both(t):
+    f = fast(t)
+    log = t.work / "build.log"
+    said = "[1/9] x\nFAILED: a\n%s\n[2/9] y\nFAILED: b\n%s\nninja: build stopped: subcommand failed.\n" % (FAULTS[2][2], FAULTS[8][2])
+    log.write_text(said)
+    return isinstance(f.judge("msvc", 1, said, log), f.Env), ""
