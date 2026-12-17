@@ -37,6 +37,8 @@ STORE_DAYS = 21
 VARIABLES = ("LUMALINK_CLANG", "LUMALINK_TARGET", "LUMALINK_TARGETS", "LUMALINK_NEBULA", "LUMA_INCLUDE", "LUMA_LIBRARIES",
              "NEBULA_INSTALL_ROOT", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "INCLUDE", "CL", "CCC_OVERRIDE_OPTIONS")
 INCLUDE = re.compile(rb'^[ \t]*#[ \t]*(?:include|include_next|import|embed)\b[ \t]*(.*?)[ \t\r]*$', re.M)
+# The same wherever it stands: an include this finds and INCLUDE does not (after a comment on its line) is one written another way.
+ANY_INCLUDE = re.compile(rb'(?:#|%:|\?\?=)(?:[ \t]|/\*[^\n]*?\*/)*(?:include|include_next|import|embed)\b')
 PLAIN = re.compile(rb'^(?:"([^"]+)"|<([^>]+)>)')
 CODE = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".inc", ".inl")
 
@@ -201,8 +203,9 @@ class Sources:
         if name not in self.included:
             with open(self.files[name], "rb") as f:
                 text = f.read().replace(b"\\\r\n", b"").replace(b"\\\n", b"")
-            names, odd = [], False
-            for m in INCLUDE.finditer(text):
+            names, found = [], list(INCLUDE.finditer(text))
+            odd = len(ANY_INCLUDE.findall(text)) != len(found)
+            for m in found:
                 plain = PLAIN.match(m.group(1))
                 if plain is None:
                     odd = True
@@ -253,7 +256,7 @@ class Sources:
             parts += [name[len(mod):], self.hashes.of(self.files[name])]
         outside, unknown = self.reached(mod, sdk_names)
         if unknown:
-            outside = sorted(set(outside) | {n for n in self.files if self.owner(n) is None and n.lower().endswith(CODE)})
+            outside = sorted(set(outside) | {n for n in self.files if self.owner(n) is None})
         for name in outside:
             # Where it lies from the mod is part of it: the same include reads another file from another place.
             parts += [os.path.relpath(name, mod).replace("\\", "/"), self.hashes.of(self.files[name])]
