@@ -673,6 +673,17 @@ enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
     return metal_byte != 0u || framed ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
 }
 
+// A draw of the second layer the clear layer traces in its place (frame_clear_draws: its raster draw left out, its pixels
+// the clear layer's first interface, rt_water_vis): water, falling water or glass of the clear classes that is blended,
+// water drawn opaque, glass drawn opaque after the point that is the layer's (rt_later_glass Clear), or glass the game
+// draws opaque over a copy of the frame. Without that last, a crystal cage's IndTex (the coin cages and Star Bit boxes)
+// stayed the game's draw, the frame copy under its teal constant, before the tracer's point: no shader of the clear
+// layer reached a pixel of it, and every cage read green (owner 12-17).
+[[nodiscard]] constexpr bool rt_clear_layer_draw(bool second, bool blended, bool later_clear, bool water_body, bool framed,
+                                                 bool clear_class) noexcept {
+    return second && clear_class && (blended || later_clear || water_body || framed);
+}
+
 // A raster draw while the tracer draws (RenderCore::rt_review_hidden), by what the game draws it for:
 //   MirrorView:    the game's own picture of the world from its mirror camera (GameScene::drawMirror: the mirror
 //                  layer's draws into the "Indirect" capture, any draw under the mirror camera, a mirror object). The

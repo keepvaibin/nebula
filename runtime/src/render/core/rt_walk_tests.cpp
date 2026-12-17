@@ -1532,6 +1532,16 @@ bool the_cache_traces_1440ps_paths_at_4k() {
 // bare glass the game's art over the picture.
 bool silvered_glass_after_the_point_is_the_clear_layers() {
     bool ok = true;
+    // A crystal cage's IndTex: glass the game draws opaque over the frame's copy, before the point (rt_clear_layer_draw).
+    ok &= expect(rt_clear_layer_draw(true, false, false, false, true, true),
+                 "glass drawn opaque over a copy of the frame is traced as the clear layer's, its raster draw left out");
+    ok &= expect(!rt_clear_layer_draw(true, false, false, false, false, true),
+                 "opaque glass of no frame copy before the point is no draw of the clear layer");
+    ok &= expect(!rt_clear_layer_draw(false, false, false, false, true, true) && !rt_clear_layer_draw(true, true, false, false, true, false),
+                 "a draw outside the second layer, or of no clear class, never");
+    ok &= expect(rt_clear_layer_draw(true, true, false, false, false, true) && rt_clear_layer_draw(true, false, false, true, false, true) &&
+                     rt_clear_layer_draw(true, false, true, false, false, true),
+                 "blended, water drawn opaque, and glass after the point that is the layer's, as before");
     // Freezeflame's lake: BackFaceMat, glass, metal 0.32 (82 of 255), drawn opaque after the point.
     ok &= expect(rt_later_glass(true, false, false, true, 82u, false) == RtLaterGlass::Clear,
                  "a silvered lake after the point is traced as the clear layer's, its raster draw left out (RTAAA-022)");
