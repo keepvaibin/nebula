@@ -18,6 +18,7 @@
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/key_positions_win32.h"
 #include "galaxy/input/keyboard_state.h"
+#include "galaxy/menu_pads.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/pointer_control.h"
 #include "galaxy/input/rumble_route.h"
@@ -718,9 +719,9 @@ galaxy::input::PadSample pad_sample_from_xinput(const NativeHidControllerState& 
     return sample;
 }
 
-std::size_t collect_hid_pads(const galaxy::input::ControlsConfig& config, std::vector<LivePad>& out) {
+std::size_t collect_hid_pads(const galaxy::input::ControlsConfig& config, HidRead how, std::vector<LivePad>& out) {
     static std::vector<HidPadState> pads;  // the game thread's, reused each frame
-    const std::size_t count = read_hid_pads(pads, true);
+    const std::size_t count = read_hid_pads(pads, how);
     out.assign(count, LivePad{});
     const std::uint64_t now_us = controller_hid_now_us();
     for (std::size_t i = 0; i < count; ++i) {
@@ -755,42 +756,34 @@ std::size_t collect_hid_pads(const galaxy::input::ControlsConfig& config, std::v
     return count;
 }
 
-bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) {
-    static std::uint16_t s_capture_hold = 0u;
-    std::uint16_t word = 0u;
-    float stick_x = 0.0f;
-    float stick_y = 0.0f;
-    float right_y = 0.0f;
+// The menu's side of the pads (menu_pads.h): one step for every host.
+galaxy::input::MenuPads g_menu_pads;  // the game thread's
+std::span<const galaxy::input::MenuPad> menu_pads_of(std::span<const LivePad> pads) {
+    static std::vector<galaxy::input::MenuPad> s_pads;  // the game thread's, reused each frame
+    s_pads.clear();
     for (const LivePad& pad : pads) {
-        if (!pad.sample.connected) {
-            continue;
-        }
-        word = static_cast<std::uint16_t>(
-            word | galaxy::input::settings_pad_buttons(pad.sample.scheme, pad.sample.buttons));
-        if (std::fabs(pad.sample.axes[0]) > std::fabs(stick_x)) stick_x = pad.sample.axes[0];
-        if (std::fabs(pad.sample.axes[1]) > std::fabs(stick_y)) stick_y = pad.sample.axes[1];
-        if (std::fabs(pad.sample.axes[3]) > std::fabs(right_y)) right_y = pad.sample.axes[3];
+        s_pads.push_back({pad.sample, pad.device_slot});
     }
-    // A capture's press stays away from the overlay's navigation until it is
-    // released, and while capturing the pad reaches neither overlay nor game.
-    if (capture_finished || g_binding_capture_armed.load(std::memory_order_acquire) != 0u) {
-        s_capture_hold = word;
+    return s_pads;
+}
+
+bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) {
+    // A capture's press stays away from the overlay's navigation until it is released, and while capturing the pads reach
+    // neither overlay nor game.
+    const bool waiting = capture_finished || g_binding_capture_armed.load(std::memory_order_acquire) != 0u;
+    const galaxy::input::MenuPadWord all = g_menu_pads.word(waiting, menu_pads_of(pads));
+    if (waiting) {
         for (LivePad& pad : pads) {
             pad.sample.buttons = 0u;
             pad.sample.axes = {};
         }
         return true;
     }
-    s_capture_hold = static_cast<std::uint16_t>(s_capture_hold & word);
-    word = static_cast<std::uint16_t>(word & ~s_capture_hold);
-    const bool hold_neutral = s_capture_hold != 0u;
-    const bool any_connected = std::any_of(pads.begin(), pads.end(),
-        [](const LivePad& pad) { return pad.sample.connected; });
-    if (!any_connected) {
+    if (!all.connected) {
         return false;
     }
-    std::uint16_t game_word = word;
-    const bool neutral = route_native_settings_pad(game_word, stick_x, stick_y, right_y) || hold_neutral;
+    std::uint16_t game_word = all.buttons;
+    const bool neutral = route_native_settings_pad(game_word, all.stick_x, all.stick_y, all.right_y) || all.withheld;
     for (LivePad& pad : pads) {
         if (!pad.sample.connected) {
             continue;
@@ -812,33 +805,12 @@ bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) 
 
 // Returns true on the sample that completes a capture.
 bool service_binding_capture(std::span<const LivePad> pads) {
-    static galaxy::input::PadSample s_baseline{};
-    static std::uint64_t s_baseline_for = 0u;
     const std::uint64_t armed = g_binding_capture_armed.load(std::memory_order_acquire);
-    if (armed == 0u) {
-        s_baseline_for = 0u;
-        return false;
+    std::optional<galaxy::input::MenuPadWait> wait;
+    if (armed != 0u) {
+        wait = galaxy::input::MenuPadWait{{capture_scheme_of(armed), static_cast<std::uint32_t>(armed >> 8u)}, armed};
     }
-    const auto scheme = capture_scheme_of(armed);
-    const auto slot = static_cast<std::uint32_t>(armed >> 8u);
-    const LivePad* match = nullptr;
-    for (const LivePad& pad : pads) {
-        if (pad.sample.connected && pad.sample.scheme == scheme &&
-            (slot == galaxy::input::kKeyboardSlot || pad.device_slot == slot)) {
-            match = &pad;
-            break;
-        }
-    }
-    if (match == nullptr) {
-        return false;
-    }
-    if (s_baseline_for != armed) {
-        s_baseline = match->sample;
-        s_baseline_for = armed;
-        return false;
-    }
-    const auto source = galaxy::input::detect_pad_capture(s_baseline, match->sample);
-    s_baseline = match->sample;
+    const auto source = g_menu_pads.capture(wait, menu_pads_of(pads));
     if (!source) {
         return false;
     }
@@ -849,7 +821,6 @@ bool service_binding_capture(std::span<const LivePad> pads) {
     g_binding_capture_result.store(
         0x10000u | (static_cast<std::uint32_t>(source->kind) << 8u) | source->code,
         std::memory_order_release);
-    s_baseline_for = 0u;
     const NativeSettingsKeySink sink = g_native_settings_key_sink.load(std::memory_order_acquire);
     if (sink != nullptr) {
         sink(kBindingCaptureKey);
@@ -1141,20 +1112,27 @@ galaxy::input::PlayerInput build_live_input(
             i < xinput_count ? xinput_pads[i] : NativeHidControllerState{},
             xinput_pointer_deadzone_fraction);
     }
-    if (controller_mode_polls || (capturing && galaxy::input::scheme_uses_hid(capture_scheme))) {
+    // The worker keeps the presses made since the last read; those made while the game did not listen are nobody's.
+    static bool hid_was_read = false;
+    const bool read_hid = controller_mode_polls || (capturing && galaxy::input::scheme_uses_hid(capture_scheme));
+    if (read_hid) {
         ensure_controller_hid_started();
         static std::vector<LivePad> hid_pads;
-        collect_hid_pads(controls.config, hid_pads);
+        collect_hid_pads(controls.config, hid_was_read ? HidRead::Take : HidRead::Restart, hid_pads);
         pads.insert(pads.end(), hid_pads.begin(), hid_pads.end());
     }
+    hid_was_read = read_hid;
     const std::span<LivePad> live_pads(pads.data(), pads.size());
-    // Player 2 (co-star mode): the controller attached last, the last connected one in this host's list (XInput's
-    // users, then the controllers read over HID, each in the order it came).
-    std::size_t newest = live_pads.size();
-    for (std::size_t i = 0; i < live_pads.size(); ++i) {
-        if (live_pads[i].sample.connected) newest = i;
+    // A binding row takes its press from any controller, player 2's too, so before player 2 takes its own away.
+    const bool capture_finished = service_binding_capture(live_pads);
+    // Player 2 (co-star mode): the controller attached last. The list's own order says nothing (XInput's users, then the
+    // HID slots, and a slot let go is used again).
+    if (controller_mode_polls && !capturing) {
+        static PadArrivals arrivals;
+        update_co_star(live_pads, arrivals.newest(live_pads), controls.config);
+    } else {
+        rest_co_star();
     }
-    update_co_star(live_pads, newest, controls.config);
     // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page. A gyro counts at a
     // hand's turn (gyro_takes_icons: 1 rad/s), not a resting pad's drift; its motion is summed since the last read.
     static std::uint64_t last_icon_read_us = 0u;
@@ -1174,7 +1152,6 @@ galaxy::input::PlayerInput build_live_input(
                                std::memory_order_relaxed);
         }
     }
-    const bool capture_finished = service_binding_capture(live_pads);
     (void)route_native_settings_pads(live_pads, capture_finished);
     if (!controller_mode_polls) {
         for (LivePad& pad : live_pads) {
@@ -1331,7 +1308,7 @@ bool present_gyro(float& x, float& y) noexcept {
         return room;
     }();
     pads.clear();
-    (void)read_hid_pads(pads, false);
+    (void)read_hid_pads(pads, HidRead::Look);
     bool any = false;
     x = 0.0f;
     y = 0.0f;

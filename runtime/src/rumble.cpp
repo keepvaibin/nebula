@@ -147,4 +147,20 @@ bool motor_should_run(const GateInputs& in) noexcept {
            in.now_us >= in.published_us && in.now_us - in.published_us <= kStallUs;
 }
 
+bool MotorLevels::publish(std::size_t player, std::uint32_t pad, float strength, std::uint64_t now_us) noexcept {
+    const auto level = static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f);
+    const std::uint64_t value = (static_cast<std::uint64_t>(pad) << 32u) | level;
+    players_[player].published_us.store(now_us, std::memory_order_relaxed);
+    return players_[player].value.exchange(value, std::memory_order_release) != value;
+}
+
+MotorLevels::Level MotorLevels::now(std::size_t player, bool in_front, std::uint64_t now_us) const noexcept {
+    const std::uint64_t value = players_[player].value.load(std::memory_order_acquire);
+    const auto level = static_cast<std::uint32_t>(value);
+    const std::uint64_t published = players_[player].published_us.load(std::memory_order_relaxed);
+    // Published after `now_us` was read is fresh.
+    const bool run = motor_should_run({level != 0u, std::max(now_us, published), published, in_front, false, kMaxStrength});
+    return {static_cast<std::uint32_t>(value >> 32u), run ? level : 0u};
+}
+
 }  // namespace galaxy::input::rumble

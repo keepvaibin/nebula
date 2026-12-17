@@ -2305,6 +2305,7 @@ private:
         published.connected = true;
         HidPadState& state = published.state;
         state.connected = true;
+        state.reported = true;
         state.scheme = target->scheme;
         state.decoded = decoded;
         state.pressed |= decoded.buttons;
@@ -2749,31 +2750,17 @@ void ensure_controller_hid_started() noexcept {
     }
 }
 
-std::size_t read_hid_pads(std::vector<HidPadState>& out, bool consume_gyro) noexcept {
+std::size_t read_hid_pads(std::vector<HidPadState>& out, HidRead how) noexcept {
     Hub& h = hub();
     out.clear();
     if (!h.started.load(std::memory_order_acquire)) return 0;
-    std::size_t count = 0;
-    if (consume_gyro) AcquireSRWLockExclusive(&h.lock); else AcquireSRWLockShared(&h.lock);
+    const bool looks = how == HidRead::Look;
+    if (looks) AcquireSRWLockShared(&h.lock); else AcquireSRWLockExclusive(&h.lock);
     for (Published& published : h.pads) {
-        if (!published.connected) continue;
-        out.push_back(published.state);
-        // A press that came and went between two reads is down for this one (P-075); a trigger pulled meanwhile too (CT7).
-        out.back().decoded.buttons |= published.state.pressed;
-        apply_trigger_latch(out.back());
-        ++count;
-        if (consume_gyro) {
-            published.state.pressed = 0u;
-            published.state.trigger_pulled = {};
-            published.state.trigger_peak = {};
-            published.state.gyro_x = 0.0f;
-            published.state.gyro_y = 0.0f;
-            published.state.touch_dx = 0.0f;
-            published.state.touch_dy = 0.0f;
-        }
+        if (published.connected && published.state.reported) out.push_back(read_hid_pad(published.state, how));
     }
-    if (consume_gyro) ReleaseSRWLockExclusive(&h.lock); else ReleaseSRWLockShared(&h.lock);
-    return count;
+    if (looks) ReleaseSRWLockShared(&h.lock); else ReleaseSRWLockExclusive(&h.lock);
+    return out.size();
 }
 
 std::uint64_t controller_hid_now_us() noexcept {

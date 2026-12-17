@@ -29,6 +29,8 @@ inline constexpr std::size_t kMaxHidPads = 256;
 
 struct HidPadState {
     bool connected = false;
+    // A report has been read: until then there is nothing to play with (a raw stick's 0 is its far corner).
+    bool reported = false;
     input::ControlScheme scheme = input::ControlScheme::SwitchPro;
     input::switch_hid::DecodedState decoded{};
     // Switch sticks are raw and calibrated here; the other families arrive
@@ -110,9 +112,35 @@ void stop_all_rumble() noexcept;
 
 // Starts the worker on first use; later calls are free.
 void ensure_controller_hid_started() noexcept;
-// Replaces `out` with every connected pad; `consume_gyro` clears the gyro and
-// touch accumulators. Returns the number written. Never blocks on device I/O.
-std::size_t read_hid_pads(std::vector<HidPadState>& out, bool consume_gyro) noexcept;
+// How the pads are read.
+enum class HidRead : std::uint8_t {
+    Take,     // with every press, trigger pull and movement since the last taking read, which start again
+    Restart,  // the first one after a time not read (another window was in front): what was kept meanwhile is dropped
+    Look,     // as they are in their last reports; nothing is taken
+};
+// One pad read so: the state to play with; `kept` starts again where `how` takes.
+[[nodiscard]] inline HidPadState read_hid_pad(HidPadState& kept, HidRead how) noexcept {
+    const auto clear = [&kept] {
+        kept.pressed = 0u;
+        kept.trigger_pulled = {};
+        kept.trigger_peak = {};
+        kept.gyro_x = 0.0f;
+        kept.gyro_y = 0.0f;
+        kept.touch_dx = 0.0f;
+        kept.touch_dy = 0.0f;
+    };
+    if (how == HidRead::Restart) clear();
+    HidPadState read = kept;
+    if (how == HidRead::Take) {
+        // A press that came and went between two reads is down for this one (P-075); a trigger pulled meanwhile too (CT7).
+        read.decoded.buttons |= kept.pressed;
+        apply_trigger_latch(read);
+        clear();
+    }
+    return read;
+}
+// Replaces `out` with every pad that has sent a report. Returns the number written. Never blocks on device I/O.
+std::size_t read_hid_pads(std::vector<HidPadState>& out, HidRead how) noexcept;
 // Steady-clock microseconds, the time base of shake_until_us.
 [[nodiscard]] std::uint64_t controller_hid_now_us() noexcept;
 

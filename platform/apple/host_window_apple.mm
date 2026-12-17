@@ -25,7 +25,9 @@
 #include "galaxy/luma_input_service.h"
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/mod_import.h"
+#include "galaxy/menu_pads.h"
 #include "galaxy/native_settings_pad.h"
+#include "galaxy/rumble.h"
 #include "galaxy/path_text.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/platform_time.h"
@@ -137,9 +139,8 @@ std::atomic<float> g_edr_headroom{1.0f};
 std::mutex g_menu_keys_mutex;
 std::deque<std::uintptr_t> g_menu_keys;
 galaxy::input::NativeSettingsPadState g_menu_pad{};
-std::optional<galaxy::input::DeviceKey> g_capture_device;
-std::optional<galaxy::input::InputSource> g_capture_result;
-std::uint32_t g_capture_previous = 0u;
+galaxy::input::MenuPads g_menu_pads;       // the pump's thread
+galaxy::input::BindingWait g_binding_wait;  // g_input_mutex
 
 // A controller in a slot: the system's object, the id the game knows it by, and its haptics.
 struct Pad {
@@ -168,14 +169,8 @@ galaxy::input::KeyboardMouseLevels g_keys_pressed{};
 std::array<std::uint32_t, kMaxPads> g_pad_pressed{};
 std::uint32_t g_next_pad_id = 1u;
 std::array<galaxy::input::switch_hid::SwitchMotion, kMaxPads> g_motion{};
-std::atomic<std::uint32_t> g_rumble_pad{0};
-std::atomic<std::uint32_t> g_rumble_level{0};
-std::uint32_t g_rumble_sent_pad = 0;
-std::uint32_t g_rumble_sent_level = 0;
-std::atomic<std::uint32_t> g_rumble2_pad{0};  // player 2's (co-star mode)
-std::atomic<std::uint32_t> g_rumble2_level{0};
-std::uint32_t g_rumble2_sent_pad = 0;
-std::uint32_t g_rumble2_sent_level = 0;
+galaxy::input::rumble::MotorLevels g_motors;  // the two players' (the second in co-star mode)
+std::array<galaxy::input::rumble::MotorLevels::Level, galaxy::input::rumble::MotorLevels::kPlayers> g_motors_sent{};
 // A pad's haptic engine the system reset (sleep and wake, an audio route change), by slot (P-109). Its reset handler,
 // on a system queue, only marks it; the main thread starts the engine again and sends the rumble anew (run_requests).
 std::array<std::atomic<bool>, kMaxPads> g_haptics_reset{};
@@ -283,6 +278,7 @@ void mouse_at(NSEvent* event) {
     g_input.finger_ms = galaxy::steady_ms();
     g_input.mouse_pointer = true;
     g_input.mouse_inside = inside;
+    galaxy::render::host_window::mod_mouse_at(g_input.finger_x, g_input.finger_y, inside);
 }
 
 // The system's pointer is hidden while it is over the game's picture and the game has the keyboard: the game draws
@@ -476,6 +472,29 @@ std::uint32_t pad_buttons(const Pad& pad, GCExtendedGamepad* gamepad) {
 }
 
 // Called with g_input_mutex held.
+// A mouse button pressed while a keyboard row waits is that row's, and neither the menu's click nor the game's. Never with
+// g_input_mutex held: the menu asks this file for it with its own lock held.
+void take_bound_mouse(unsigned pressed) {
+    for (unsigned bit = 0u; bit < 5u; ++bit) {
+        if (((pressed >> bit) & 1u) == 0u || !galaxy::render::native_settings_capture_mouse(static_cast<galaxy::input::MouseButton>(bit))) {
+            continue;
+        }
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        g_input.keys.mouse = static_cast<std::uint8_t>(g_input.keys.mouse & ~(1u << bit));
+        g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse & ~(1u << bit));
+        galaxy::render::host_window::mod_mouse_button(bit, false);
+    }
+}
+
+// The controllers as the menu's step reads them, each by its place in the list of controllers.
+std::array<galaxy::input::MenuPad, kMaxPads> menu_pads_of(const InputState& state) noexcept {
+    std::array<galaxy::input::MenuPad, kMaxPads> pads{};
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        pads[i] = {state.pads[i], static_cast<std::uint32_t>(i)};
+    }
+    return pads;
+}
+
 void sample_gamepads() {
     namespace pad_bits = galaxy::input::pad;
     for (std::size_t i = 0; i < kMaxPads; ++i) {
@@ -520,32 +539,11 @@ void sample_gamepads() {
             g_pad_input_ms.store(galaxy::steady_ms(), std::memory_order_relaxed);
         }
         sample_pad_motion(i);
-        if (g_capture_device.has_value() && g_capture_device->scheme == sample.scheme && !g_capture_result.has_value()) {
-            const std::uint32_t fresh = bits & ~g_capture_previous;
-            if (fresh != 0u) {
-                g_capture_result = galaxy::input::InputSource{galaxy::input::SourceKind::Button,
-                                                              static_cast<std::uint8_t>(std::countr_zero(fresh))};
-            } else {
-                for (std::size_t axis = 0; axis < std::size(sample.axes); ++axis) {
-                    if (sample.axes[axis] >= 0.6f) {
-                        g_capture_result = galaxy::input::InputSource{galaxy::input::SourceKind::AxisPositive,
-                                                                      static_cast<std::uint8_t>(axis)};
-                        break;
-                    }
-                    if (sample.axes[axis] <= -0.6f) {
-                        g_capture_result = galaxy::input::InputSource{galaxy::input::SourceKind::AxisNegative,
-                                                                      static_cast<std::uint8_t>(axis)};
-                        break;
-                    }
-                }
-            }
-            // The menu waits for the press: told as the Windows host tells it, it takes the input and binds it.
-            if (g_capture_result.has_value()) {
-                const std::lock_guard<std::mutex> keys(g_menu_keys_mutex);
-                g_menu_keys.push_back(galaxy::host::kBindingCaptureKey);
-            }
-        }
-        g_capture_previous = bits;
+    }
+    // A binding row that waits takes its press here; the menu is told as the Windows host tells it.
+    if (g_binding_wait.sample(g_menu_pads, menu_pads_of(g_input))) {
+        const std::lock_guard<std::mutex> keys(g_menu_keys_mutex);
+        g_menu_keys.push_back(galaxy::host::kBindingCaptureKey);
     }
 }
 
@@ -722,26 +720,26 @@ void run_requests() {
             pad.player = nil;
             pad.rumbling = false;
         }
-        g_rumble_sent_level = ~0u;
-        g_rumble2_sent_level = ~0u;
+        for (auto& sent : g_motors_sent) {
+            sent.level = ~0u;
+        }
     }
-    const std::uint32_t pad_id = g_rumble_pad.load(std::memory_order_relaxed);
-    const std::uint32_t level = g_rumble_level.load(std::memory_order_relaxed);
-    const std::uint32_t pad2_id = g_rumble2_pad.load(std::memory_order_relaxed);
-    const std::uint32_t level2 = g_rumble2_level.load(std::memory_order_relaxed);
+    // Off out of sight, without the focus and when the game stops.
+    bool in_front = !g_background.load(std::memory_order_acquire);
+    {
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        in_front = in_front && g_input.window_focused;
+    }
+    const std::array motors{g_motors.now(0u, in_front, galaxy::steady_us()), g_motors.now(1u, in_front, galaxy::steady_us())};
     // Each player's controller at its player's level (co-star mode's player 2 too); one both name at the stronger.
-    if (pad_id != g_rumble_sent_pad || level != g_rumble_sent_level || pad2_id != g_rumble2_sent_pad ||
-        level2 != g_rumble2_sent_level) {
+    if (motors != g_motors_sent) {
         for (Pad& pad : g_pads) {
-            if (pad.controller != nil && (pad.number == pad_id || pad.number == g_rumble_sent_pad ||
-                                          pad.number == pad2_id || pad.number == g_rumble2_sent_pad)) {
-                set_rumble(pad, std::max(pad.number == pad_id ? level : 0u, pad.number == pad2_id ? level2 : 0u));
+            if (pad.controller != nil && (pad.number == motors[0].pad || pad.number == g_motors_sent[0].pad ||
+                                          pad.number == motors[1].pad || pad.number == g_motors_sent[1].pad)) {
+                set_rumble(pad, std::max(pad.number == motors[0].pad ? motors[0].level : 0u, pad.number == motors[1].pad ? motors[1].level : 0u));
             }
         }
-        g_rumble_sent_pad = pad_id;
-        g_rumble_sent_level = level;
-        g_rumble2_sent_pad = pad2_id;
-        g_rumble2_sent_level = level2;
+        g_motors_sent = motors;
     }
     // DISPLAY MODE: windowed, or the window on a space of its own (the system's full screen) for the other two.
     if (g_window != nil) {
@@ -1279,13 +1277,13 @@ void make_menus() {
 }
 
 // A key's event: the game's, unless Command is held (the menus' shortcuts).
-// A key event's key in the runtime's numbering. A letter key is named by the letter the keyboard's layout gives it (an
-// AZERTY keyboard's A is the key a US keyboard calls Q), so a binding by name follows what is printed on the key; a
-// layout without Latin letters names it by its place. The name a key went down with is the one it comes up with.
+// A key event's key in the runtime's numbering, named as on every host (logical_key_of): by the letter or mark the keyboard's
+// layout prints on it (an AZERTY keyboard's A is the key a US keyboard calls Q, and its M the one a US keyboard calls ;), else
+// by its place. The name a key went down with is the one it comes up with.
 int layout_key(NSEvent* event, int position) {
     static std::array<std::uint8_t, 128> s_down{};
     const unsigned short code = event.keyCode;
-    if (position < 'A' || position > 'Z' || code >= s_down.size()) {
+    if (code >= s_down.size()) {
         return position;
     }
     if (event.type == NSEventTypeKeyUp && s_down[code] != 0u) {
@@ -1295,12 +1293,7 @@ int layout_key(NSEvent* event, int position) {
     if (@available(macOS 10.15, *)) {
         NSString* const plain = [event charactersByApplyingModifiers:0];
         if (plain.length == 1u) {
-            const unichar letter = [plain characterAtIndex:0];
-            if (letter >= 'a' && letter <= 'z') {
-                key = letter - 'a' + 'A';
-            } else if (letter >= 'A' && letter <= 'Z') {
-                key = letter;
-            }
+            key = galaxy::input::logical_key_of(position, [plain characterAtIndex:0]);
         }
     }
     if (event.type == NSEventTypeKeyDown) {
@@ -1506,6 +1499,7 @@ static bool request_text_key(NSEvent* event) {
 void pump_events(int timeout_ms) noexcept {
     std::vector<std::tuple<int, bool, bool, int>> menu_keys;  // key, down, repeat, the letter at its place
     int menu_wheel = 0;
+    unsigned menu_mouse = 0u;  // the mouse buttons pressed in this pump, for a binding row
     @autoreleasepool {
         NSDate* const until = [NSDate dateWithTimeIntervalSinceNow:static_cast<double>(std::max(timeout_ms, 0)) / 1000.0];
         NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
@@ -1558,7 +1552,9 @@ void pump_events(int timeout_ms) noexcept {
                     if (down) {
                         g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
                         g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
+                        menu_mouse |= 1u << bit;
                     }
+                    galaxy::render::host_window::mod_mouse_button(bit, down);
                 }
                 break;
             }
@@ -1586,29 +1582,32 @@ void pump_events(int timeout_ms) noexcept {
             sample_gamepads();
         }
     }
-    // Pad 0 of the connected ones drives the menu as a controller does on Windows.
+    // The controllers drive the menu, all of them as one, as on Windows; not while a binding row waits for a press.
     {
-        const InputState state = input_state();
-        for (const galaxy::input::PadSample& sample : state.pads) {
-            if (!sample.connected) {
-                continue;
-            }
-            // The unified buttons are the menu's, by their labels (Nintendo's A is the right face button).
-            const std::uint16_t buttons = galaxy::input::settings_pad_buttons(sample.scheme, sample.buttons);
+        bool waiting = false;
+        {
+            const std::lock_guard<std::mutex> lock(g_input_mutex);
+            waiting = g_binding_wait.waiting();
+        }
+        // The unified buttons are the menu's, by their labels (Nintendo's A is the right face button).
+        const galaxy::input::MenuPadWord pads = g_menu_pads.word(waiting, menu_pads_of(input_state()));
+        if (pads.connected) {
             const galaxy::input::NativeSettingsPadStep step = galaxy::input::native_settings_pad_step(
-                g_menu_pad, buttons, sample.axes[0], sample.axes[1],
+                g_menu_pad, pads.buttons, pads.stick_x, pads.stick_y,
                 galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible() ||
                     galaxy::ui::launcher_visible() || galaxy::bench::running(),
-                galaxy::steady_ms());
+                galaxy::steady_ms(), pads.right_y);
             for (std::size_t i = 0; i < step.key_count; ++i) {
                 galaxy::render::native_settings_post_key(step.keys[i] | (((step.repeats >> i) & 1u) != 0u ? galaxy::render::kMenuKeyRepeat : 0u));
             }
-            break;
         }
     }
     hold_display_for_pads();
+    take_bound_mouse(menu_mouse);
     if (menu_wheel != 0 && !galaxy::render::native_settings_wheel(menu_wheel)) {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        galaxy::render::host_window::mod_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }
     for (const auto& [key, down, repeat, position] : menu_keys) {
         const bool taken = down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key), repeat,
@@ -1722,13 +1721,11 @@ void set_mouse_look(bool hold) noexcept {
 }
 
 void rumble(std::uint32_t pad_id, float strength) noexcept {
-    g_rumble_level.store(static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f), std::memory_order_relaxed);
-    g_rumble_pad.store(pad_id, std::memory_order_relaxed);
+    (void)g_motors.publish(0u, pad_id, strength, galaxy::steady_us());
 }
 
 void rumble_second(std::uint32_t pad_id, float strength) noexcept {
-    g_rumble2_level.store(static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f), std::memory_order_relaxed);
-    g_rumble2_pad.store(pad_id, std::memory_order_relaxed);
+    (void)g_motors.publish(1u, pad_id, strength, galaxy::steady_us());
 }
 
 void start_thread_sampler() noexcept {}
@@ -2226,24 +2223,17 @@ std::optional<input::DeviceKey> last_input_device() noexcept {
 
 void arm_controller_binding_capture(input::ControlScheme scheme, std::uint32_t slot) noexcept {
     const std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
-    galaxy::sdl::g_capture_result.reset();
-    galaxy::sdl::g_capture_device = input::DeviceKey{scheme, slot};
+    galaxy::sdl::g_binding_wait.arm(input::DeviceKey{scheme, slot});
 }
 
 void cancel_controller_binding_capture() noexcept {
     const std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
-    galaxy::sdl::g_capture_device.reset();
-    galaxy::sdl::g_capture_result.reset();
+    galaxy::sdl::g_binding_wait.cancel();
 }
 
 std::optional<input::InputSource> take_controller_binding_capture() noexcept {
     const std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
-    std::optional<input::InputSource> result = galaxy::sdl::g_capture_result;
-    if (result.has_value()) {
-        galaxy::sdl::g_capture_device.reset();
-        galaxy::sdl::g_capture_result.reset();
-    }
-    return result;
+    return galaxy::sdl::g_binding_wait.take();
 }
 
 // The style Auto shows now (button_icons sets it, the settings menu reads it).

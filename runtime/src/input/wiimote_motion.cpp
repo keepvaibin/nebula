@@ -53,6 +53,13 @@ void Motion::reset() {
     valid_samples_ = invalid_samples_ = 0;
 }
 
+void Motion::restart() {
+    reset();
+    const std::lock_guard<std::mutex> lock(lock_);
+    newest_ = PlayerInput{};
+    pressed_ = ButtonState{};
+}
+
 void Motion::push(Hand& hand, const std::array<float, 3>& value) {
     hand.newest = (hand.newest + 1) % kHistory;
     hand.history[static_cast<std::size_t>(hand.newest)] = value;

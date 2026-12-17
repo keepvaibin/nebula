@@ -124,6 +124,44 @@ int main() {
     const galaxy::host::CoStarRumble nobody = galaxy::host::co_star_rumble();
     expect(!nobody.on && nobody.level == 0u, "no player 2: no second vibration", nobody.level);
 
+    // The controller that came last, whatever the list's order (an XInput user is listed before every HID slot), and a
+    // window away for a while keeps player 2's controller and place.
+    {
+        settings.co_star = true;
+        galaxy::set_runtime_settings(settings);
+        galaxy::host::controls::update_co_star(std::span<LivePad>(), 0u, config);
+        galaxy::host::controls::PadArrivals arrivals;
+        const auto sony = [](std::uint32_t slot) { return pad(in::ControlScheme::PlayStation, slot, 1.0f); };
+        std::vector<LivePad> list = {sony(0u)};
+        expect(arrivals.newest(list) == 0u, "one controller is the newest");
+        list = {pad(scheme, 0u, 1.0f), sony(0u)};
+        expect(arrivals.newest(list) == 0u, "an Xbox controller that joins is the newest, though it is listed first");
+        (void)pointer_after(list, arrivals.newest(list), config);
+        expect(galaxy::host::co_star_rumble().device == in::DeviceKey{scheme, 0u}, "so it is player 2");
+        list = {pad(scheme, 0u, 1.0f), sony(0u), sony(1u)};
+        expect(arrivals.newest(list) == 2u, "a third is the newest");
+        list = {pad(scheme, 0u, 1.0f), sony(1u)};
+        expect(arrivals.newest(list) == 1u, "one that leaves changes nothing for the others");
+        list = {pad(scheme, 0u, 1.0f), sony(0u), sony(1u)};
+        expect(arrivals.newest(list) == 1u, "a freed slot taken again is the newest");
+        (void)pointer_after(list, arrivals.newest(list), config);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const float before = pointer_after(list, 1u, config);
+        expect(before > 0.0f, "player 2 moves its pointer", before);
+        galaxy::host::controls::rest_co_star();
+        in::PlayerInput none;
+        expect(!galaxy::host::native_game_co_star(&none) && !galaxy::host::co_star_rumble().on, "the window away: player 2 gives nothing");
+        for (LivePad& each : list) each.sample.axes = {};
+        const float back = pointer_after(list, 1u, config);
+        expect(back == before && galaxy::host::co_star_rumble().device == in::DeviceKey{scheme, 0u},
+               "the window back: the same controller, its pointer where it was", back);
+        settings.co_star = false;
+        galaxy::set_runtime_settings(settings);
+        galaxy::host::controls::update_co_star(std::span<LivePad>(), 0u, config);
+        std::vector<LivePad> nobody_here(2u);
+        expect(arrivals.newest(nobody_here) == 2u, "no controller: none is the newest");
+    }
+
     // IN3: one controller and a mouse: the mouse is player 2 (its pointer where the cursor is, left button A, right B),
     // never with the setting off, two controllers, no mouse or a host menu open.
     settings.co_star = true;

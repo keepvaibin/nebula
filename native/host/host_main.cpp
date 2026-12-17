@@ -2343,7 +2343,7 @@ int pad_message_box(const wchar_t* text, const wchar_t* caption, UINT flags) {
                     // XInput's buttons are the overlay's word as they come.
                     if (XInputGetState(slot, &state) == ERROR_SUCCESS) buttons |= state.Gamepad.wButtons;
                 }
-                const std::size_t count = galaxy::host::read_hid_pads(hid, false);
+                const std::size_t count = galaxy::host::read_hid_pads(hid, galaxy::host::HidRead::Look);
                 for (std::size_t i = 0; i < count; ++i) {
                     buttons |= galaxy::input::settings_pad_buttons(hid[i].scheme, hid[i].decoded.buttons);
                 }
@@ -5133,8 +5133,9 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
                 device->battery = 4;
                 if (sample != nullptr) {
                     *sample = local_input_held() ? rest_input_sample() : input_sample(co_star);
-                    // Player 2 is always a controller (the last one attached); the worker drives no motor for it.
-                    galaxy::luma_input::game_read(1u, sample, LUMA_INPUT_DEVICE_PAD, false);
+                    // A controller, whose motor is player 2's (co_star_rumble), or the mouse beside player 1's only one.
+                    const uint32_t kind = galaxy::host::co_star_rumble().on ? LUMA_INPUT_DEVICE_PAD : LUMA_INPUT_DEVICE_KEYBOARD_MOUSE;
+                    galaxy::luma_input::game_read(1u, sample, kind, main_motor(kind));
                     return 1;
                 }
             }
@@ -5294,6 +5295,7 @@ void input_thread() {
         const bool wii_remote_mode = galaxy::is_wii_remote_mode(galaxy::get_runtime_input_mode_state().mode);
         if (event == galaxy::host::RealWiimoteEvent::Connected) {
             remote = real_connection;
+            gRemoteMotion.restart();
             gRemoteConnected.store(true, std::memory_order_relaxed);
             reader.connect(real_connection.eeprom, real_connection.extension_calibration, real_connection.nunchuk,
                            real_connection.motion_plus
@@ -5312,6 +5314,7 @@ void input_thread() {
         if (event == galaxy::host::RealWiimoteEvent::Disconnected) {
             use_remote(false);
             remote.reset();
+            gRemoteMotion.restart();
             gRemoteConnected.store(false, std::memory_order_relaxed);
             continue;
         }

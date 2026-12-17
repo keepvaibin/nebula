@@ -87,6 +87,20 @@ int main() {
         on = pointer.read(Section::None, frame).pointer_on;
     }
     expect(reports == 6, "the pointer comes on after five reports");
+    {
+        // The remote goes with A held and comes back: nobody presses A until a report says so.
+        Motion again;
+        auto held = at_rest();
+        held.buttons.a = true;
+        again.add(held);
+        again.restart();
+        expect(!again.read(Section::None, frame).buttons.a, "a remote that comes back does not press what it held as it went");
+        again.add(held);
+        expect(again.read(Section::None, frame).buttons.a, "its first report does");
+        // The game's own reset is no reconnection: a button held through it stays down.
+        again.reset();
+        expect(again.read(Section::None, frame).buttons.a, "the game's reset lets no held button go");
+    }
     for (int i = 0; i < 3; ++i) {
         auto lost = at_rest();
         lost.pointer_on = false;

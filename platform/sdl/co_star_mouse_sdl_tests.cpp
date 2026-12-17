@@ -2,6 +2,7 @@
 // 1P gamepad + 2P mouse on the SDL hosts (co_star_mouse_sdl.h): with co-star taking the mouse, a mouse's pointer and
 // buttons are player 2's and player 1 has neither; a finger stays player 1's; without co-star nothing changes.
 #include "co_star_mouse_sdl.h"
+#include "input_mode_sdl.h"
 
 #include <cstdio>
 
@@ -62,6 +63,23 @@ int main() {
     check(alone.player_one_buttons == (kLeft | kRight), "and player 1's bindings see its buttons");
     check(!alone.player_two.left_button && !alone.player_two.right_button && !alone.player_two.projected.visible,
           "and player 2 gets nothing from it");
+
+    // The input mode's devices (input_mode_sdl.h): the system's HOME is every mode's, the on-screen buttons are not.
+    using Mode = galaxy::RuntimeInputMode;
+    for (const Mode mode : {Mode::Auto, Mode::KeyboardMouse, Mode::Controller, Mode::Phone}) {
+        galaxy::sdl::InputState state;
+        state.touch_buttons = galaxy::sdl::kTouchHome | galaxy::sdl::kTouchA;
+        state.keys.mouse = kLeft;
+        state.keys.set_key(0x20u, true);
+        state.pads[0].connected = true;
+        galaxy::sdl::keep_input_mode_devices(state, mode);
+        check((state.touch_buttons & galaxy::sdl::kTouchHome) != 0u, "the system's HOME request reaches the game in every input mode");
+        check(((state.touch_buttons & galaxy::sdl::kTouchA) != 0u) == (mode == Mode::Auto || mode == Mode::Phone),
+              "the on-screen buttons are the phone mode's and Auto's");
+        check(state.keys.mouse == kLeft, "the mouse's buttons stay");
+        check(state.keys.key(0x20u) == (mode == Mode::Auto || mode == Mode::KeyboardMouse), "the keys are the keyboard mode's and Auto's");
+        check(state.pads[0].connected == (mode == Mode::Auto || mode == Mode::Controller), "the controllers are the controller mode's and Auto's");
+    }
 
     if (g_failures == 0) std::puts("co_star_mouse_sdl: all passed");
     return g_failures == 0 ? 0 : 1;

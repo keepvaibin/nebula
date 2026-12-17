@@ -46,10 +46,34 @@ void test_trigger_latch() {
            "CT7: a trigger held deeper than its latch reads as held");
 }
 
+// The three ways to read a pad.
+void test_reads() {
+    using galaxy::host::HidRead;
+    namespace pad = galaxy::input::pad;
+    galaxy::host::HidPadState kept;
+    kept.pressed = pad::bit(pad::kSouthBit);
+    kept.trigger_pulled = {true, false};
+    kept.gyro_x = 0.5f;
+    const galaxy::host::HidPadState looked = galaxy::host::read_hid_pad(kept, HidRead::Look);
+    expect(looked.decoded.buttons == 0u && !looked.decoded.left_trigger, "a look gives what is down now, not what was");
+    expect(kept.pressed != 0u && kept.gyro_x == 0.5f, "a look takes nothing");
+    galaxy::host::HidPadState played = kept;
+    const galaxy::host::HidPadState taken = galaxy::host::read_hid_pad(played, HidRead::Take);
+    expect(taken.decoded.buttons == pad::bit(pad::kSouthBit) && taken.decoded.left_trigger && taken.gyro_x == 0.5f,
+           "P-075: a press between two reads is down for the next");
+    expect(galaxy::host::read_hid_pad(played, HidRead::Take).decoded.buttons == 0u, "and once only");
+    kept.decoded.buttons = pad::bit(pad::kEastBit);  // still held as the window comes back
+    const galaxy::host::HidPadState back = galaxy::host::read_hid_pad(kept, HidRead::Restart);
+    expect(back.decoded.buttons == pad::bit(pad::kEastBit) && !back.decoded.left_trigger && back.gyro_x == 0.0f,
+           "a press made for another window is nobody's; one still held is held");
+    expect(kept.pressed == 0u, "and it does not come later");
+}
+
 }  // namespace
 
 int main() {
     test_trigger_latch();
+    test_reads();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;

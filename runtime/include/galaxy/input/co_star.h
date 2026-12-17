@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace galaxy::host::controls {
 
@@ -19,6 +20,20 @@ namespace galaxy::host::controls {
 // inversion and trigger level), and starts at the middle whenever player 2 begins (co-star turned on, another
 // controller).
 void update_co_star(std::span<LivePad> pads, std::size_t newest, const galaxy::input::ControlsConfig& config);
+// In its place for a sample whose controllers are not read (another window in front) or are a binding row's: player 2
+// gives nothing and keeps its controller and its pointer's place.
+void rest_co_star() noexcept;
+
+// The order the controllers came in, for a host whose list does not say it. Asked once for each sample that reads them.
+class PadArrivals {
+public:
+    // The index in `pads` of the connected controller that came last (of several new at once, the last in the list);
+    // pads.size() with none.
+    [[nodiscard]] std::size_t newest(std::span<const LivePad> pads);
+
+private:
+    std::vector<galaxy::input::DeviceKey> order_;
+};
 
 // IN3: co-star mode with one controller and a mouse (player 1 on the controller, player 2 on the mouse). True while the
 // setting is on, exactly one controller is connected, a mouse is attached and no menu of the host is open (the mouse is

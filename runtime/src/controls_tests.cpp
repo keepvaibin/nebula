@@ -6,6 +6,7 @@
 #include "galaxy/display_aspect.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/input/key_positions.h"
+#include "galaxy/menu_pads.h"
 #include "galaxy/native_input.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/pointer_control.h"
@@ -30,6 +31,7 @@ constexpr int XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE = 7849;
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -1182,6 +1184,20 @@ void test_rumble_gate() {
     auto motor_off = in;
     motor_off.game_motor_on = false;
     expect(!rb::motor_should_run(motor_off), "game motor off: off");
+    {
+        // The hosts that send a level (SDL, Apple): the game stops publishing when it is suspended or stalls.
+        rb::MotorLevels motors;
+        expect(motors.publish(0, 7u, 1.0f, 1'000'000u), "a level that is new wakes the window's thread");
+        expect(!motors.publish(0, 7u, 1.0f, 1'016'000u), "the same level again does not");
+        expect(motors.publish(1, 9u, 0.5f, 1'016'000u), "player 2's has its own");
+        expect(motors.now(0, true, 1'020'000u) == rb::MotorLevels::Level{7u, 65535u}, "in front and fresh: the motor runs");
+        expect(motors.now(1, true, 1'020'000u) == rb::MotorLevels::Level{9u, 32767u}, "player 2's runs at its level");
+        expect(motors.now(0, false, 1'020'000u) == rb::MotorLevels::Level{7u, 0u}, "out of sight or without the focus: off");
+        expect(motors.now(0, true, 1'016'000u + rb::kStallUs) == rb::MotorLevels::Level{7u, 65535u}, "on while the game renews it");
+        expect(motors.now(0, true, 1'016'001u + rb::kStallUs) == rb::MotorLevels::Level{7u, 0u}, "no frame for over 100 ms: off");
+        (void)motors.publish(0, 7u, 0.0f, 2'000'000u);
+        expect(motors.now(0, true, 2'000'000u) == rb::MotorLevels::Level{7u, 0u}, "the game's off is off");
+    }
     auto clock_back = in;
     clock_back.published_us = in.now_us + 1;
     expect(!rb::motor_should_run(clock_back), "a publication from the future is not trusted");
@@ -1651,6 +1667,97 @@ void test_playstation_and_steam_schemes() {
            "Cross is Wii A and L1 is Wii B");
 }
 
+// Every host's controllers on the CONTROLS page, played a sample at a time: the row that waits, the menu's keys.
+struct MenuPlay {
+    MenuPads pads;
+    BindingWait wait;
+    NativeSettingsPadState menu;
+    std::uint64_t ms = 1000u;
+    std::optional<InputSource> bound;
+    std::vector<std::uint8_t> keys;
+
+    void sample(std::span<const MenuPad> now) {
+        ms += 16u;
+        (void)wait.sample(pads, now);
+        const MenuPadWord word = pads.word(wait.waiting(), now);
+        if (word.connected) {
+            const NativeSettingsPadStep step =
+                native_settings_pad_step(menu, word.buttons, word.stick_x, word.stick_y, true, ms, word.right_y);
+            keys.insert(keys.end(), step.keys.begin(), step.keys.begin() + static_cast<std::ptrdiff_t>(step.key_count));
+        }
+        // The menu takes the press when it runs its queue, after the sample that brought it.
+        if (const auto source = wait.take()) {
+            bound = source;
+        }
+    }
+};
+
+void test_menu_pads() {
+    const auto pad_of = [](std::uint32_t slot, unsigned bit = pad::kButtonBitCount, ControlScheme scheme = ControlScheme::Xbox) {
+        MenuPad p{};
+        p.slot = slot;
+        p.sample.connected = true;
+        p.sample.scheme = scheme;
+        p.sample.buttons = bit < pad::kButtonBitCount ? pad::bit(bit) : 0u;
+        return p;
+    };
+    // The press of A that asks, then each button the menu has a use for: bound once, and no key of it reaches the menu.
+    for (const unsigned button : {unsigned{pad::kWestBit}, unsigned{pad::kSouthBit}, unsigned{pad::kEastBit}, unsigned{pad::kNorthBit},
+                                  unsigned{pad::kDpadUpBit}, unsigned{pad::kLeftShoulderBit}}) {
+        MenuPlay play;
+        const std::array idle{pad_of(0)}, asks{pad_of(0, pad::kSouthBit)}, pressed{pad_of(0, button)};
+        play.sample(idle);
+        play.sample(asks);
+        expect(play.keys.size() == 1u && play.keys[0] == settings_pad::kKeyAccept, "A asks for a press");
+        play.keys.clear();
+        play.wait.arm({ControlScheme::Xbox, 0u});
+        play.sample(asks);
+        play.sample(asks);
+        expect(!play.bound.has_value(), "the A that asked, still held, is not the press");
+        play.sample(idle);
+        play.sample(pressed);
+        play.sample(pressed);
+        play.sample(pressed);
+        expect(play.bound == InputSource{SourceKind::Button, static_cast<std::uint8_t>(button)}, "the press is bound");
+        play.sample(idle);
+        expect(play.keys.empty(), "the press that was bound moves nothing in the menu, held or let go");
+        play.sample(pressed);
+        expect(!play.keys.empty(), "its next press is the menu's again");
+    }
+    {
+        // Two controllers: what one holds is no press of the other, and only the row's own controller is asked.
+        MenuPlay play;
+        const std::array first_held{pad_of(0, pad::kSouthBit), pad_of(1)};
+        const std::array both{pad_of(0, pad::kSouthBit), pad_of(1, pad::kWestBit)};
+        play.sample(first_held);
+        play.wait.arm({ControlScheme::Xbox, 1u});
+        play.sample(first_held);
+        play.sample(first_held);
+        expect(!play.bound.has_value(), "the first controller's held button is not the second's press");
+        const std::array first_presses{pad_of(0, pad::kNorthBit), pad_of(1)};
+        play.sample(first_presses);
+        expect(!play.bound.has_value(), "another controller's press is not the row's");
+        play.sample(both);
+        expect(play.bound == InputSource{SourceKind::Button, pad::kWestBit}, "the row's controller gives its press");
+    }
+    {
+        // The second controller moves the menu while the first lies idle, and a trigger or stick can be bound.
+        MenuPlay play;
+        const std::array idle{pad_of(0), pad_of(1)}, down{pad_of(0), pad_of(1, pad::kDpadDownBit)};
+        play.sample(idle);
+        play.sample(down);
+        expect(play.keys.size() == 1u && play.keys[0] == settings_pad::kKeyDown, "any controller moves the menu");
+        play.sample(idle);
+        play.keys.clear();
+        play.wait.arm({ControlScheme::Xbox, kKeyboardSlot});
+        play.sample(idle);
+        std::array stick = idle;
+        stick[0].sample.axes[1] = -1.0f;
+        play.sample(stick);
+        expect(play.bound == InputSource{SourceKind::AxisNegative, static_cast<std::uint8_t>(PadAxis::LeftY)}, "a stick's direction is bound");
+    }
+}
+
 // The game's button icons: each Wii button's first controller input in the style asked; B in menus the button that
 // goes back there; the Wii's own icons where nothing on the controller is bound.
 void test_button_icons() {
@@ -1961,6 +2068,7 @@ int main(int argc, char** argv) {
     test_tilt();
     test_defaults_and_migration();
     test_playstation_and_steam_schemes();
+    test_menu_pads();
     test_button_icons();
     test_keyboard_icons();
     test_shared_bindings();

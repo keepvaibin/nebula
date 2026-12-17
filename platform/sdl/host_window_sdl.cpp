@@ -17,7 +17,10 @@
 #include "galaxy/input/mouse_look_hold.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/one_game.h"
+#include "galaxy/menu_pads.h"
+#include "galaxy/desktop_window.h"
 #include "galaxy/native_settings_pad.h"
+#include "galaxy/rumble.h"
 #include "galaxy/render_api.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/luma_system_platform.h"
@@ -182,9 +185,8 @@ void wake_pump() noexcept {
 std::mutex g_menu_keys_mutex;
 std::deque<std::uintptr_t> g_menu_keys;
 galaxy::input::NativeSettingsPadState g_menu_pad{};
-std::optional<galaxy::input::DeviceKey> g_capture_device;
-std::optional<galaxy::input::InputSource> g_capture_result;
-std::uint32_t g_capture_previous = 0u;
+galaxy::input::MenuPads g_menu_pads;       // the pump's thread
+galaxy::input::BindingWait g_binding_wait;  // g_input_mutex
 // Each pad's motion integrator, its last gyro sample's sensor time and its last accelerometer sample, touch surface
 // state: SDL's thread.
 std::array<galaxy::input::switch_hid::SwitchMotion, kMaxPads> g_motion{};
@@ -213,16 +215,10 @@ std::array<PadMotionSource, kMaxPads> g_motion_source{};
 std::array<bool, kMaxPads> g_touch_down{};
 std::array<float, kMaxPads> g_touch_x{};
 std::array<float, kMaxPads> g_touch_y{};
-std::atomic<std::uint32_t> g_rumble_pad{0};
-std::atomic<std::uint32_t> g_rumble_level{0};
-std::atomic<std::uint32_t> g_rumble2_pad{0};  // player 2's (co-star mode)
-std::atomic<std::uint32_t> g_rumble2_level{0};
+galaxy::input::rumble::MotorLevels g_motors;  // the two players' (the second in co-star mode)
 // What SDL's thread last sent, and when (it renews a rumble that lasts).
-std::uint32_t g_rumble_sent_pad = 0;
-std::uint32_t g_rumble_sent_level = 0;
+std::array<galaxy::input::rumble::MotorLevels::Level, galaxy::input::rumble::MotorLevels::kPlayers> g_motors_sent{};
 std::uint64_t g_rumble_sent_ms = 0;
-std::uint32_t g_rumble2_sent_pad = 0;
-std::uint32_t g_rumble2_sent_level = 0;
 
 // A finger's travel on a pointer screen, in pixels, not yet turned into the wheel's steps. Guarded by g_input_mutex.
 float g_menu_swipe_px = 0.0f;
@@ -1099,6 +1095,29 @@ std::array<std::uint64_t, kMaxPads> g_battery_due_ms{};
 std::array<SDL_JoystickID, kMaxPads> g_battery_pad{};
 static_assert(SDL_POWERSTATE_ON_BATTERY == 1 && SDL_POWERSTATE_CHARGING == 3 && SDL_POWERSTATE_CHARGED == 4);
 
+// A mouse button pressed while a keyboard row waits is that row's, and neither the menu's click nor the game's. Never with
+// g_input_mutex held: the menu asks this file for it with its own lock held.
+void take_bound_mouse(unsigned pressed) {
+    for (unsigned bit = 0u; bit < 5u; ++bit) {
+        if (((pressed >> bit) & 1u) == 0u || !galaxy::render::native_settings_capture_mouse(static_cast<galaxy::input::MouseButton>(bit))) {
+            continue;
+        }
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        g_input.keys.mouse = static_cast<std::uint8_t>(g_input.keys.mouse & ~(1u << bit));
+        g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse & ~(1u << bit));
+        galaxy::render::host_window::mod_mouse_button(bit, false);
+    }
+}
+
+// The controllers as the menu's step reads them, each by its place in the list of controllers.
+std::array<galaxy::input::MenuPad, kMaxPads> menu_pads_of(const InputState& state) noexcept {
+    std::array<galaxy::input::MenuPad, kMaxPads> pads{};
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        pads[i] = {state.pads[i], static_cast<std::uint32_t>(i)};
+    }
+    return pads;
+}
+
 void sample_gamepads() {
     namespace pad = galaxy::input::pad;
     for (std::size_t i = 0; i < kMaxPads; ++i) {
@@ -1143,29 +1162,11 @@ void sample_gamepads() {
         sample_pad_motion(i, gamepad);
         poll_pad_motion(i, gamepad);
         report_pad_motion(i);
-        if (g_capture_device.has_value() && g_capture_device->scheme == sample.scheme && !g_capture_result.has_value()) {
-            const std::uint32_t fresh = bits & ~g_capture_previous;
-            if (fresh != 0u) {
-                g_capture_result = galaxy::input::InputSource{galaxy::input::SourceKind::Button, static_cast<std::uint8_t>(std::countr_zero(fresh))};
-            } else {
-                for (std::size_t axis_index = 0; axis_index < std::size(sample.axes); ++axis_index) {
-                    if (sample.axes[axis_index] >= 0.6f) {
-                        g_capture_result = galaxy::input::InputSource{galaxy::input::SourceKind::AxisPositive, static_cast<std::uint8_t>(axis_index)};
-                        break;
-                    }
-                    if (sample.axes[axis_index] <= -0.6f) {
-                        g_capture_result = galaxy::input::InputSource{galaxy::input::SourceKind::AxisNegative, static_cast<std::uint8_t>(axis_index)};
-                        break;
-                    }
-                }
-            }
-            // The menu waits for the press: told as the Windows host tells it, it takes the input and binds it.
-            if (g_capture_result.has_value()) {
-                const std::lock_guard<std::mutex> keys(g_menu_keys_mutex);
-                g_menu_keys.push_back(galaxy::host::kBindingCaptureKey);
-            }
-        }
-        g_capture_previous = bits;
+    }
+    // A binding row that waits takes its press here; the menu is told as the Windows host tells it.
+    if (g_binding_wait.sample(g_menu_pads, menu_pads_of(g_input))) {
+        const std::lock_guard<std::mutex> keys(g_menu_keys_mutex);
+        g_menu_keys.push_back(galaxy::host::kBindingCaptureKey);
     }
 }
 
@@ -1600,6 +1601,17 @@ void update_os_cursor() {
 }
 #endif
 
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+// The HOME button pressed once, as Android's back gesture does: the game stops at its HOME Menu (the sound's output is gone,
+// or another app took the sound). Nothing while that menu or Nebula's is open.
+void stop_at_home_menu() noexcept {
+    const std::lock_guard<std::mutex> lock(g_input_mutex);
+    if (!galaxy::render::home_menu_visible() && !galaxy::render::native_window_input_captured()) {
+        g_touch_pressed |= kTouchHome;
+    }
+}
+#endif
+
 void update_window_size() {
     int width = 0;
     int height = 0;
@@ -1640,12 +1652,7 @@ bool start() noexcept {
     galaxy::ios::watch_opened_files();
     // The game's sound in the audio session as a game's (ios_host.h set_audio_session); headphones taken out press
     // the HOME button once, as Android's back gesture does, so that the game stops at its HOME Menu.
-    galaxy::ios::set_audio_session([] {
-        std::lock_guard<std::mutex> lock(g_input_mutex);
-        if (!galaxy::render::home_menu_visible() && !galaxy::render::native_window_input_captured()) {
-            g_touch_pressed |= kTouchHome;
-        }
-    });
+    galaxy::ios::set_audio_session(&stop_at_home_menu);
 #endif
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     // The host stops the game's clocks itself while the app is out of sight (in_background, from the activity);
@@ -1780,29 +1787,29 @@ void run_requests() {
         }
     }
 #endif
-    const std::uint32_t pad = g_rumble_pad.load(std::memory_order_relaxed);
-    const std::uint32_t level = g_rumble_level.load(std::memory_order_relaxed);
-    const std::uint32_t pad2 = g_rumble2_pad.load(std::memory_order_relaxed);
-    const std::uint32_t level2 = g_rumble2_level.load(std::memory_order_relaxed);
+    // Off out of sight, without the focus (a phone's game keeps its own while it is in sight) and when the game stops.
+    bool in_front = !g_background.load(std::memory_order_acquire);
+    if constexpr (galaxy::kDesktopWindow) {
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        in_front = in_front && g_input.window_focused;
+    }
     const std::uint64_t now = galaxy::steady_ms();
+    const std::array motors{g_motors.now(0u, in_front, galaxy::steady_us()), g_motors.now(1u, in_front, galaxy::steady_us())};
     // Renewed while it lasts: 100 ms outlasts the next renewal, so it never gaps. Each player's gamepad at its player's
     // level (co-star mode's player 2 too); one both name at the stronger; one let go stops.
-    if (pad != g_rumble_sent_pad || level != g_rumble_sent_level || pad2 != g_rumble2_sent_pad ||
-        level2 != g_rumble2_sent_level || ((level != 0u || level2 != 0u) && now - g_rumble_sent_ms >= 50u)) {
+    if (motors != g_motors_sent || ((motors[0].level != 0u || motors[1].level != 0u) && now - g_rumble_sent_ms >= 50u)) {
         for (SDL_Gamepad* gamepad : g_gamepads) {
             if (gamepad == nullptr) {
                 continue;
             }
             const SDL_JoystickID id = SDL_GetGamepadID(gamepad);
-            if (id == pad || id == g_rumble_sent_pad || id == pad2 || id == g_rumble2_sent_pad) {
-                const auto strength = static_cast<Uint16>(std::max(id == pad ? level : 0u, id == pad2 ? level2 : 0u));
+            if (id == motors[0].pad || id == g_motors_sent[0].pad || id == motors[1].pad || id == g_motors_sent[1].pad) {
+                const auto strength =
+                    static_cast<Uint16>(std::max(id == motors[0].pad ? motors[0].level : 0u, id == motors[1].pad ? motors[1].level : 0u));
                 (void)SDL_RumbleGamepad(gamepad, strength, strength, strength != 0u ? 100u : 0u);
             }
         }
-        g_rumble_sent_pad = pad;
-        g_rumble_sent_level = level;
-        g_rumble2_sent_pad = pad2;
-        g_rumble2_sent_level = level2;
+        g_motors_sent = motors;
         g_rumble_sent_ms = now;
     }
 }
@@ -1901,6 +1908,7 @@ void pump_events(int timeout_ms) noexcept {
     static std::array<int, SDL_SCANCODE_COUNT> s_down_as{};
     std::vector<MenuKey> menu_keys;
     int menu_wheel = 0;
+    unsigned menu_mouse = 0u;  // the mouse buttons pressed in this pump, for a binding row
     std::vector<std::filesystem::path> dropped;
 #if !defined(__ANDROID__)
     // What the system opened Nebula with (--import; the desktop entry's %u), at the first pump: a
@@ -2074,6 +2082,7 @@ void pump_events(int timeout_ms) noexcept {
                 down ? (g_input.keys.mouse | (1u << bit)) : (g_input.keys.mouse & ~(1u << bit)));
             if (event.button.which != SDL_TOUCH_MOUSEID) {
                 galaxy::render::host_window::mod_mouse_button(bit, down);
+                if (down) menu_mouse |= 1u << bit;
             }
             if (down) {
                 g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
@@ -2192,23 +2201,24 @@ void pump_events(int timeout_ms) noexcept {
     if (luma_display) {
         galaxy::luma_system::sdl_window_changed(g_window);
     }
-    // Pad 0 of the connected ones drives the menu as a controller does on Windows.
+    // The controllers drive the menu, all of them as one, as on Windows; not while a binding row waits for a press.
     {
-        const InputState state = input_state();
-        for (const galaxy::input::PadSample& sample : state.pads) {
-            if (!sample.connected) {
-                continue;
-            }
-            // The unified buttons are the menu's, by their labels (Nintendo's A is the right face button), as on Windows.
-            const std::uint16_t buttons = galaxy::input::settings_pad_buttons(sample.scheme, sample.buttons);
+        bool waiting = false;
+        {
+            const std::lock_guard<std::mutex> lock(g_input_mutex);
+            waiting = g_binding_wait.waiting();
+        }
+        // The unified buttons are the menu's, by their labels (Nintendo's A is the right face button).
+        const galaxy::input::MenuPadWord pads = g_menu_pads.word(waiting, menu_pads_of(input_state()));
+        if (pads.connected) {
             const galaxy::input::NativeSettingsPadStep step = galaxy::input::native_settings_pad_step(
-                g_menu_pad, buttons, sample.axes[0], sample.axes[1],
+                g_menu_pad, pads.buttons, pads.stick_x, pads.stick_y,
                 galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible() ||
-                    galaxy::ui::launcher_visible() || galaxy::bench::running(), galaxy::steady_ms());
+                    galaxy::ui::launcher_visible() || galaxy::bench::running(),
+                galaxy::steady_ms(), pads.right_y);
             for (std::size_t i = 0; i < step.key_count; ++i) {
                 galaxy::render::native_settings_post_key(step.keys[i] | (((step.repeats >> i) & 1u) != 0u ? galaxy::render::kMenuKeyRepeat : 0u));
             }
-            break;
         }
     }
     {
@@ -2221,6 +2231,7 @@ void pump_events(int timeout_ms) noexcept {
             galaxy::render::host_window::pointer_wheel.fetch_add(steps, std::memory_order_relaxed);
         }
     }
+    take_bound_mouse(menu_mouse);
     if (menu_wheel != 0 && !galaxy::render::native_settings_wheel(menu_wheel)) {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
         galaxy::render::host_window::mod_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
@@ -2327,17 +2338,13 @@ void set_mouse_look(bool hold) noexcept {
 }
 
 void rumble(std::uint32_t pad_id, float strength) noexcept {
-    const std::uint32_t level = static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f);
-    const bool changed = g_rumble_level.exchange(level, std::memory_order_relaxed) != level;
-    if (g_rumble_pad.exchange(pad_id, std::memory_order_relaxed) != pad_id || changed) {
+    if (g_motors.publish(0u, pad_id, strength, galaxy::steady_us())) {
         wake_pump();  // a new rumble is sent at once (run_requests), not at the pump's bound
     }
 }
 
 void rumble_second(std::uint32_t pad_id, float strength) noexcept {
-    const std::uint32_t level = static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f);
-    const bool changed = g_rumble2_level.exchange(level, std::memory_order_relaxed) != level;
-    if (g_rumble2_pad.exchange(pad_id, std::memory_order_relaxed) != pad_id || changed) {
+    if (g_motors.publish(1u, pad_id, strength, galaxy::steady_us())) {
         wake_pump();
     }
 }
@@ -2500,6 +2507,18 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeSurf
 // A new surface is ready (after SDL took it in surfaceChanged): the renderer makes its own for it.
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeSurfaceReturned(JNIEnv*, jclass) {
     galaxy::render::host_window::surface_withdrawn.store(false, std::memory_order_release);
+}
+
+// Another app has the phone's sound (a call, an alarm, its own music), or the game has it again (SoundFocus).
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeSoundSilent(JNIEnv*, jclass, jboolean silent) {
+    std::fprintf(stderr, "[sound] %s\n", silent ? "another app's: the game is silent" : "the game's");
+    galaxy::set_background_muted(silent != JNI_FALSE);
+}
+
+// The sound was taken, or the headphones are out: the game stops at its HOME Menu.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeSoundStops(JNIEnv*, jclass) {
+    std::fprintf(stderr, "[sound] the output is gone or another's: the game stops at its HOME Menu\n");
+    galaxy::sdl::stop_at_home_menu();
 }
 
 // The panel's fastest refresh rate at its resolution (on start and whenever the display changes).
@@ -3373,24 +3392,17 @@ std::optional<input::DeviceKey> last_input_device() noexcept {
 
 void arm_controller_binding_capture(input::ControlScheme scheme, std::uint32_t slot) noexcept {
     const std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
-    galaxy::sdl::g_capture_result.reset();
-    galaxy::sdl::g_capture_device = input::DeviceKey{scheme, slot};
+    galaxy::sdl::g_binding_wait.arm(input::DeviceKey{scheme, slot});
 }
 
 void cancel_controller_binding_capture() noexcept {
     const std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
-    galaxy::sdl::g_capture_device.reset();
-    galaxy::sdl::g_capture_result.reset();
+    galaxy::sdl::g_binding_wait.cancel();
 }
 
 std::optional<input::InputSource> take_controller_binding_capture() noexcept {
     const std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
-    std::optional<input::InputSource> result = galaxy::sdl::g_capture_result;
-    if (result.has_value()) {
-        galaxy::sdl::g_capture_device.reset();
-        galaxy::sdl::g_capture_result.reset();
-    }
-    return result;
+    return galaxy::sdl::g_binding_wait.take();
 }
 
 // The style Auto shows now (button_icons sets it, the settings menu reads it).

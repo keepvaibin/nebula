@@ -110,6 +110,27 @@ void update_co_star(std::span<LivePad> pads, std::size_t newest, const galaxy::i
     g_co_star_rumble = rumble;
 }
 
+void rest_co_star() noexcept {
+    const std::lock_guard<std::mutex> lock(g_co_star_lock);
+    g_co_star_on = false;
+    g_co_star_input = {};
+    g_co_star_rumble = {};
+}
+
+std::size_t PadArrivals::newest(std::span<const LivePad> pads) {
+    const auto key_of = [](const LivePad& pad) { return galaxy::input::DeviceKey{pad.sample.scheme, pad.device_slot}; };
+    std::erase_if(order_, [&](const galaxy::input::DeviceKey& key) {
+        return std::none_of(pads.begin(), pads.end(), [&](const LivePad& pad) { return pad.sample.connected && key_of(pad) == key; });
+    });
+    for (const LivePad& pad : pads) {
+        if (pad.sample.connected && std::find(order_.begin(), order_.end(), key_of(pad)) == order_.end()) order_.push_back(key_of(pad));
+    }
+    for (std::size_t i = 0; i < pads.size(); ++i) {
+        if (pads[i].sample.connected && key_of(pads[i]) == order_.back()) return i;
+    }
+    return pads.size();
+}
+
 bool co_star_takes_mouse(std::span<const LivePad> pads, bool mouse_attached, bool host_menu) noexcept {
     const auto connected = std::count_if(pads.begin(), pads.end(), [](const LivePad& pad) { return pad.sample.connected; });
     return galaxy::get_runtime_settings().co_star && connected == 1 && mouse_attached && !host_menu;

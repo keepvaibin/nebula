@@ -6,6 +6,7 @@
 #include "galaxy/render_api.h"
 #include "sdl_host.h"
 #include "co_star_mouse_sdl.h"
+#include "input_mode_sdl.h"
 #include "rumble_level_sdl.h"
 
 #include "galaxy/content_viewport.h"
@@ -429,22 +430,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     const galaxy::RuntimeInputMode input_mode = galaxy::get_runtime_input_mode_state().mode;
     const bool use_keyboard =
         input_mode == galaxy::RuntimeInputMode::Auto || input_mode == galaxy::RuntimeInputMode::KeyboardMouse;
-    if (!use_keyboard) {
-        const auto mouse = state.keys.mouse;
-        state.keys = {};
-        state.keys.mouse = mouse;
-    }
-    if (input_mode != galaxy::RuntimeInputMode::Auto && input_mode != galaxy::RuntimeInputMode::Phone) {
-        state.touch_buttons = 0u;
-        state.touch_stick_x = 0.0f;
-        state.touch_stick_y = 0.0f;
-    }
-    if (input_mode != galaxy::RuntimeInputMode::Auto && input_mode != galaxy::RuntimeInputMode::Controller) {
-        for (std::size_t i = 0; i < sdl::kMaxPads; ++i) {
-            state.pads[i] = {};
-            state.motion[i] = {};
-        }
-    }
+    sdl::keep_input_mode_devices(state, input_mode);
     const in::ControlsConfig& config = live_controls();
     const std::uint64_t now = galaxy::steady_ms();
     const std::uint64_t now_us = galaxy::steady_us();
@@ -674,13 +660,16 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     return snapshot;
 }
 
-void native_game_rumble(std::uint8_t strength, std::int32_t) noexcept {
+void native_game_rumble(std::uint8_t strength, std::int32_t star_pointer_mode) noexcept {
+    // A pause, the HOME menu or the settings hold both motors, as on Windows (host_input.cpp publish_rumble_for_mode).
+    const bool held = star_pointer_mode == 0 || star_pointer_mode == 2 || star_pointer_mode == 7 ||
+                      galaxy::render::native_settings_overlay_visible();
     if (g_rumble_pad != 0) {
-        sdl::rumble(g_rumble_pad, sdl::motor_level(strength, g_rumble_percent));
+        sdl::rumble(g_rumble_pad, sdl::motor_level(held ? std::uint8_t{0} : strength, g_rumble_percent));
     }
     // Player 2's at the same moment: the game's second channel (native_game_co_star_rumble), 0 with nobody playing it.
     const std::uint8_t second = galaxy::host::co_star_rumble().level;
-    sdl::rumble_second(g_co_star_pad, sdl::motor_level(second, g_co_star_percent));
+    sdl::rumble_second(g_co_star_pad, sdl::motor_level(held ? std::uint8_t{0} : second, g_co_star_percent));
 }
 
 GamePaths locate_game(const std::filesystem::path& input) {

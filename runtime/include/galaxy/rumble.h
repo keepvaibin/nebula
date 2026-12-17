@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -111,5 +112,29 @@ struct GateInputs {
     std::uint8_t strength = 0;
 };
 [[nodiscard]] bool motor_should_run(const GateInputs& inputs) noexcept;
+
+// What the window's thread sends the two players' motors, of a host that sends a level by a controller's number (SDL,
+// Apple): the game's thread publishes each player's, and the same gate lets it through.
+class MotorLevels {
+public:
+    static constexpr std::size_t kPlayers = 2u;
+    struct Level {
+        std::uint32_t pad = 0u;    // the controller's number, 0 for none
+        std::uint32_t level = 0u;  // 0 to 65535
+        friend bool operator==(const Level&, const Level&) = default;
+    };
+
+    // True when it differs from the last one: the window's thread is woken for it.
+    bool publish(std::size_t player, std::uint32_t pad, float strength, std::uint64_t now_us) noexcept;
+    // `in_front`: the game is in sight and has the focus.
+    [[nodiscard]] Level now(std::size_t player, bool in_front, std::uint64_t now_us) const noexcept;
+
+private:
+    struct Player {
+        std::atomic<std::uint64_t> value{0u};  // the pad above the level
+        std::atomic<std::uint64_t> published_us{0u};
+    };
+    std::array<Player, kPlayers> players_{};
+};
 
 }  // namespace galaxy::input::rumble

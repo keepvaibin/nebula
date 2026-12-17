@@ -26,6 +26,8 @@ public:
     Motion();
 
     void reset();
+    // Another remote, or the same one connected again: nothing of the last one's reports is left (a button it held as it went).
+    void restart();
     // A report, read (wiimote_input.h Reader).
     void add(const PlayerInput& report);
     // This frame, in the game's tilt section `section`: the newest report, with the pointer as it should be used, and
