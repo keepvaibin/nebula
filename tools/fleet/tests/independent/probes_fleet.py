@@ -428,3 +428,128 @@ def refused(t):
     wrong = [p for p in shut if not wait.process_alive(p)]
     return bool(wrong), "%d running processes refuse to be opened; measure_wait calls %d of them ended, gate.py calls %d ended" % (
         len(shut), len(wrong), sum(not gate.process_alive(p) for p in shut))
+
+
+# The queue's order --------------------------------------------------------------------------------------------------------------------
+
+
+def places_of(t, leases):
+    return leases.Places(t.work / "plan", t.work / "orchestrator", t.work / "state")
+
+
+def asking(leases, places, resources, task, **more):
+    return leases.Request(places, resources, "4", task, say=lambda *a: None, sleep=lambda s: time.sleep(min(s, 0.05)), **more)
+
+
+@probe("fleet.queue.quiet-holder-wants-card", "good", "leases.Request.acquire",
+       "a job holds the quiet machine alone and a game it starts asks for the card, behind another job's request for the card: one of the two must get it")
+def quiet_holder(t):
+    import threading
+    leases = t.module("tools/fleet/leases.py")
+    places = places_of(t, leases)
+    timed = asking(leases, places, ["quiet"], "timed", kind="check", estimate=5)
+    assert timed.acquire(wait=5)
+    other, inner, got = asking(leases, places, ["gpu"], "other", kind="check", estimate=1), asking(leases, places, ["gpu"], "inner", kind="check", estimate=20), {}
+
+    def run(name, request):
+        got[name] = request.acquire(wait=6)
+        if got[name]:
+            request.release()
+    threads = [threading.Thread(target=run, args=a) for a in (("other", other), ("inner", inner))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    timed.release()
+    return bool(got.get("inner")), "in 6 s: the other job %s, the game of the quiet machine's own holder %s; %s" % (got.get("other"), got.get("inner"), inner.blocked[:110])
+
+
+@probe("fleet.queue.negative-estimate", "broken", "leases.Request.enter", "--estimate -600: a job that says it takes less than no time stands before all that asked 20 minutes earlier")
+def negative(t):
+    leases = t.module("tools/fleet/leases.py")
+    places = places_of(t, leases)
+    first = asking(leases, places, ["tablet"], "first", estimate=30, clock=lambda: time.time() - 600)
+    first.enter()
+    try:
+        late = asking(leases, places, ["tablet"], "late", estimate=-600)
+    except (ValueError, SystemExit) as error:
+        first.leave()
+        return False, "refused: %s" % error
+    late.enter()
+    ahead = late.first()
+    late.leave()
+    first.leave()
+    return ahead, "the later one is first: %s" % ahead
+
+
+@probe("fleet.queue.long-is-served", "good", "leases.Request.enter", "a long job waits while a new short job comes every 30 s: after its allowance it is before all that come later")
+def long_served(t):
+    leases = t.module("tools/fleet/leases.py")
+    places, now = places_of(t, leases), [1_800_000_000.0]
+    long = asking(leases, places, ["tablet"], "long", kind="long", estimate=3600, clock=lambda: now[0])
+    long.enter()
+    passed = 0
+    for _ in range(400):
+        now[0] += 30
+        short = asking(leases, places, ["tablet"], "short", kind="check", estimate=20, clock=lambda: now[0])
+        short.enter()
+        ahead = short.first()
+        short.leave()
+        if not ahead:
+            break
+        passed += 1
+    served = long.first()
+    long.leave()
+    return served and passed * 30 <= 2700 + 1200, "%d short jobs passed it, %.0f minutes" % (passed, passed * 0.5)
+
+
+# The proof of the narrow choice ----------------------------------------------------------------------------------------------------------
+
+
+def trial(t, narrow, whole):
+    """The verdict shadow.py files for one planted fault, of which the narrow cycle and the whole one say what is given. No build: route.py's cycle,
+    ninja and git are stood in for."""
+    import types
+    shadow = t.module("tools/fleet/shadow.py")
+    tree, build = t.work / "tree", t.work / "build"
+    (tree / "runtime").mkdir(parents=True)
+    (tree / "runtime" / "a.cpp").write_text("int a = 1;\n")
+    build.mkdir()
+    (build / shadow.route.SCRATCH).write_text("{}")
+    sound = {"build_exit": 0, "seconds": {}, "ran": 2, "chosen": ["a_tests", "b_tests"], "failed": {}, "missed": [], "everything": False, "unstable": []}
+    answers = [sound, dict(sound, **narrow), dict(sound, **whole)]
+
+    def run(command, **more):
+        if "--out" in command:
+            place = pathlib.Path(command[command.index("--out") + 1])
+            place.mkdir(parents=True, exist_ok=True)
+            (place / "cycle.json").write_text(json.dumps(answers.pop(0)))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    shadow.subprocess = types.SimpleNamespace(run=run)
+    shadow.measure_wait = types.SimpleNamespace(wait=lambda *a, **k: None)
+    shadow.population = lambda *a: {"code": ["runtime/a.cpp"], "header": [], "data": []}
+    shadow.route.Build = lambda folder: types.SimpleNamespace(tree=str(tree), folder=str(folder), tests={}, names={}, ninja="ninja", read_at_run=lambda *a: (0, 0, ()), environment=lambda s: {})
+    shadow.route.load_state = lambda folder: {}
+    shadow.route.run_tests = lambda *a, **k: {}
+    out, argv = t.work / "out.jsonl", sys.argv
+    sys.argv = ["shadow.py", "--build", str(build), "--trials", "1", "--kinds", "code", "--out", str(out)]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            shadow.main()
+    finally:
+        sys.argv = argv
+    row = json.loads(out.read_text().splitlines()[0])
+    return row["verdict"]
+
+
+@probe("shadow.miss", "broken", "shadow.py", "the whole set finds a red test that the narrow choice left out")
+def shadow_miss(t):
+    said = trial(t, {"chosen": ["a_tests"], "ran": 1}, {"failed": {"b_tests": "fail"}, "missed": ["b_tests"]})
+    return said != "MISS", said
+
+
+@probe("shadow.miss-unsaid", "broken", "shadow.py",
+       "the narrow run chose a_tests and is green, the whole run is red with b_tests, and by then b_tests is among the chosen (the narrow run's build has told the graph more)")
+def shadow_unsaid(t):
+    said = trial(t, {"chosen": ["a_tests"], "ran": 1}, {"failed": {"b_tests": "fail"}})
+    return said != "MISS", said

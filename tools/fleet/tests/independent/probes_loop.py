@@ -157,3 +157,54 @@ def capture_failed(t):
 @probe("loop.capture.no-answer", "broken", "visual_loop.candidate", "the harness gives no answer")
 def capture_none(t):
     return capture(t, None)
+
+
+# `visual_loop.py changed`: where the still pictures of two builds differ ------------------------------------------------------------------
+
+def tiles(t, b=None, patch=None, noisy=0.0, again=3, ended="pass", swap=None):
+    """`changed A B --again R...` on made captures: B is A's scene with `patch` (a colour in one tile), `noisy`: the share of that tile's pixels that
+    differ between two runs of one program."""
+    loop = loop_of(t)
+    if not hasattr(loop, "cmd_changed"):
+        raise FileNotFoundError("visual_loop.py has no `changed`")
+    import numpy as np
+    rng, flat = np.random.default_rng(5), np.random.default_rng(6).integers(60, 190, (384, 512, 3)).astype(np.uint8)
+
+    def run(name, colour=None, verdict="pass"):
+        folder = t.work / name / "runs" / "x" / "d3d12"
+        for i in range(loop.sj.FRAMES):
+            picture = np.clip(flat.astype(np.int16) + rng.integers(-1, 2, flat.shape), 0, 255)
+            if noisy:
+                tile = picture[128:256, 256:384]
+                tile[rng.random(tile.shape[:2]) < noisy] += 12
+            if colour is not None:
+                picture[128:256, 256:384] = colour
+            save(np, folder / "pictures" / ("s%d.png" % i), np.clip(picture, 0, 255) / 255.0)
+        (folder / "run.log").write_text(LOG.replace("[rt] scene built", "[rt] frame 960: traced\\n[rt] scene built"))
+        (folder / "result.json").write_text(json.dumps({**passed("x", "0" * 64), "verdict": verdict, "kind": verdict, "exit": 0 if verdict == "pass" else 4}))
+        return t.work / name
+    folders = {"a": run("a"), "b": run("b", patch, ended)}
+    more = [run("r%d" % i) for i in range(again)]
+    if swap:
+        folders, more = swap(folders, more)
+    try:
+        code, lines = quiet(loop.cmd_changed, argparse.Namespace(a=folders["a"], b=folders["b"], again=more, most=8))
+    except Exception as error:  # noqa: BLE001 - main turns the loop's own Fault into exit 2
+        return False, "%s: %s" % (type(error).__name__, str(error)[:150])
+    return code == 0, "exit %s: %s" % (code, " | ".join(l[:90] for l in lines))
+
+
+def unchanged(name, kind, what, **how):
+    @probe("loop.changed." + name, kind, "visual_loop.changed", what)
+    def run(t):
+        return tiles(t, **how)
+    return run
+
+
+unchanged("sound", "good", "two builds that draw the same, three repeats")
+unchanged("tile", "broken", "one tile of 128 pixels has another colour", patch=(255, 0, 255))
+unchanged("noisy-tile", "broken", "one tile has another colour, and 3 in 10 of its pixels differ between two runs of one program", patch=(255, 0, 255), noisy=0.17)
+unchanged("same-folder", "broken", "the capture is compared with itself", swap=lambda f, m: ({"a": f["a"], "b": f["a"]}, m))
+unchanged("its-own-repeat", "broken", "a tile has another colour, and the changed build's own capture is given as the repeat", patch=(255, 0, 255), swap=lambda f, m: (f, m[:1] + [f["b"]]))
+unchanged("one-repeat", "broken", "one repeat is given where the program asks for three or more", again=1)
+unchanged("failed-run", "broken", "the run behind the second capture failed", ended="fail")

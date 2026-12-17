@@ -223,14 +223,27 @@ def killed(t):
     return s.same()
 
 
-@probe("build.shader.two-at-once", "broken", "compile_rt_shaders.py", "two builds in one folder at the same time: one of them fails, or the header is wrong")
+@probe("build.shader.two-at-once", "broken", "compile_rt_shaders.py", "two builds in one folder at the same time: both end, and the header is wrong")
 def two(t):
     s = Shaders(t)
     both = [s.start() for _ in range(2)]
     ends = [(p.communicate(), p.returncode) for p in both]
     bad, words = s.same()
-    codes = [c for _, c in ends]
-    return bad or any(codes), "exits %s; then %s %s" % (codes, words, " ".join((o[1] or "")[-160:] for o, c in ends if c).replace("\n", " "))
+    codes = [c for _, c in ends]        # an exit that is not 0 is no false success: build.shader.kept-file-open asks for it
+    return bad, "exits %s; then %s %s" % (codes, words, " ".join((o[1] or "")[-160:] for o, c in ends if c).replace("\n", " "))
+
+
+@probe("build.shader.kept-file-open", "good", "shader_cache.Store.put", "another build reads the same kept shader while this one puts it there: the bytes are the same, so the build goes on")
+def kept_file_open(t):
+    m = t.module("tools/dev/shader_cache.py")
+    store = m.Store(str(t.work / "kept"))
+    store.put("key", b"shader")
+    with open(t.work / "kept" / "key", "rb"):
+        try:
+            store.put("key", b"shader")
+        except OSError as error:
+            return False, "%s: %s" % (type(error).__name__, str(error)[:60])
+    return store.get("key") == b"shader", ""
 
 
 @probe("build.shader.step-inputs", "broken", "runtime/src/render/rt/rt_sources.cmake",
@@ -240,7 +253,7 @@ def step_inputs(t):
     cmake = t.need("runtime/src/render/rt/rt_sources.cmake").read_text(encoding="utf-8")
     source = t.need("tools/dev/compile_rt_shaders.py").read_text(encoding="utf-8")
     uses = ["compile_rt_shaders.py"] + [n + ".py" for n in re.findall(r"^import (\w+)", source, re.M) if (t.tree / "tools/dev" / (n + ".py")).is_file()]
-    inputs = "\n".join(l for l in cmake.splitlines() if "galaxy_rt_shader_inputs" in l or "DEPENDS" in l)
+    inputs = " ".join(c for c in re.findall(r"^\s*\w+\([^()]*(?:\([^()]*\)[^()]*)*\)", re.sub(r"(?m)^\s*#.*$", "", cmake), re.M) if "galaxy_rt_shader_inputs" in c)
     left = [n for n in uses if n not in inputs]
     return bool(left), "uses %s, not named as inputs: %s" % (uses, left)
 
@@ -269,14 +282,24 @@ class Work:
         self.source.write_text(text, newline="\n")
         os.utime(self.source, ns=(self.at + at * 10 ** 9,) * 2)
 
-    def build(self, later, ok=True):
+    def build(self, later, ok=True, meanwhile=None, killed=False):
+        """`meanwhile`: done after the build has read the tree and before ninja compiles; `killed`: the process ends when ninja has compiled."""
         f = self.fast
 
+        class Killed(BaseException):
+            pass
+
         def ninja(folder, targets, jobs):
+            if meanwhile:
+                meanwhile()
             if not self.object.exists() or self.source.stat().st_mtime_ns > self.object.stat().st_mtime_ns:
                 self.object.write_bytes(self.source.read_bytes())
                 at = max(self.at + later * 10 ** 9, self.source.stat().st_mtime_ns + 1)
                 os.utime(self.object, ns=(at, at))
+            if killed:
+                # What a killed process does: nothing more. No fault is told and nothing is written down after it.
+                f.note_moved = lambda *a, **k: (_ for _ in ()).throw(Killed())
+                raise Killed()
             if not ok:
                 raise f.Failed("another file's fault")
             return {"start": time.time(), "compiled": time.time(), "edges": [], "text": ""}
@@ -289,7 +312,9 @@ class Work:
         os.environ["NEBULA_NO_MEASURE_WAIT"] = "1"
         try:
             f.run(args, result)
-            assert ok
+            assert ok and not killed
+        except Killed:
+            assert killed
         except f.Failed:
             assert not ok
         finally:
@@ -321,6 +346,53 @@ def older_after_failure(t):
     w.write("text A\n", 0)
     w.build(40)
     return w.stale()
+
+
+@probe("build.fast.killed", "broken", "fast_build.run", "the build of an edit was killed after it had compiled this file; then the earlier file is put back with its older time")
+def killed_build(t):
+    w = Work(t)
+    w.build(10)
+    w.write("text B\n", 20)
+    w.build(30, killed=True)
+    w.write("text A\n", 0)
+    again(w)
+    w.build(40)
+    return w.stale()
+
+
+@probe("build.fast.killed-while-edited", "broken", "fast_build.run",
+       "the file was edited while a build ran, that build compiled the edit and was killed; then the earlier file is put back with its older time")
+def killed_while_edited(t):
+    w = Work(t)
+    w.build(10)
+    (w.tree / "b.cpp").write_text("another edit\n", newline="\n")
+    w.build(30, killed=True, meanwhile=lambda: w.write("text B\n", 25))
+    w.write("text A\n", 0)
+    again(w)
+    w.build(40)
+    return w.stale()
+
+
+@probe("build.fast.branch-and-back", "broken", "fast_build.run", "another branch is built and the first one is checked out again, its file with the time of before (a copy of the folder, a restored backup)")
+def branch_and_back(t):
+    w = Work(t)
+    git = lambda *a: subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(w.tree), *a],
+                                    check=True, capture_output=True, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    w.build(10)
+    git("checkout", "-qb", "other")
+    w.write("text B\n", 20)
+    git("commit", "-qam", "two")
+    w.build(30)
+    git("checkout", "-q", "-")
+    os.utime(w.source, ns=(w.at, w.at))
+    w.build(40)
+    return w.stale()
+
+
+def again(w):
+    """A new process: the program's own module, as it is on the disk."""
+    import importlib
+    w.fast = importlib.reload(w.fast)
 
 
 @probe("build.fast.same-size-and-time", "broken", "fast_build.Tree", "a file is replaced by another text of the same length that carries the same time")
