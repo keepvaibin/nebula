@@ -22,7 +22,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // vertex; else a uint a vertex names the matrix, six rows each from the item's first row); what a ray that meets it
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
-// word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 its own light (rt_item_light); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
+// word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 read by no shader; word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
 // 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare.
 ByteAddressBuffer g_items : register(t1);
@@ -221,12 +221,6 @@ void rt_count_occluder(bool water, uint bin) {
 
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 // sRGB's decode: rt_lin (rt_frame.hlsli).
-
-// What multiplies the vertex's colour on a hit record's base: the cooker read the material with the vertex's colour mid
-// grey (hit_record.rs raster_colour) and undoes only the colour map's grey (`read`: twice where a stage samples a
-// colour map, once where none does), so the vertex's grey is undone here, map or none. Both the hit (rt_hit_read) and
-// the surface (rt_surface.hlsl S.base).
-static const float kVertexGrey = 2.0f;
 
 // sRGB's encode, unclamped above 1 (rt_lin's inverse).
 float3 rt_enc(float3 c) {

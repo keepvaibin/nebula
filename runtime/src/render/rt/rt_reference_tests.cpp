@@ -3,9 +3,9 @@
 // one model: what is wrong in that model, in the directions drawn or in the way a path is weighed looks right in every such
 // comparison. Here the reference's own text (shaders/rt/rt_reference_paths.hlsli, rt_sampling.hlsli, shade_core.hlsli, the
 // closure under it) walks small scenes on the processor, whose answer is worked out beside each by the laws of light alone.
-// Within 1 % (kMost), by fixed random numbers: the same on every machine. Each case is then run with a fault planted, which
-// must be refused. The scenes' rays and records are this file's: the pak's records are held by rt_records_tests.cpp and the
-// importer's census, the rays by the live checks.
+// Within 1 % (kMost; 3 % for lamps mirrored in rough metal), by fixed random numbers: the same on every machine. Each case is
+// then run with a fault planted, which must be refused. The scenes' rays and records are this file's: the pak's records are held
+// by rt_records_tests.cpp and the importer's census, the rays by the live checks.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -13,48 +13,14 @@
 #include <functional>
 #include <vector>
 
-#include "galaxy/render/pbr/surface_closure.h"
+#include "rt_shader_words.h"
 
 namespace galaxy::pbr {
 
-// The words of HLSL the paths use past shader_words.h's.
-struct int2 {
-    int x = 0, y = 0;
-};
-struct int3 {
-    int2 xy;
-    int z = 0;
-    constexpr int3(int2 a, int b) : xy(a), z(b) {}
-};
-inline float3& operator+=(float3& a, float3 b) { return a = a + b; }
-inline float3& operator*=(float3& a, float3 b) { return a = a * b; }
-inline float3& operator*=(float3& a, float b) { return a = a * b; }
-inline float3& operator/=(float3& a, float b) { return a = a / b; }
-inline float length(float3 a) { return sqrt(dot(a, a)); }
-inline float3 reflect(float3 i, float3 n) { return i - n * (2.0f * dot(i, n)); }
-inline float3 sqrt(float3 a) { return {sqrt(a.x), sqrt(a.y), sqrt(a.z)}; }
-inline float3 exp(float3 a) { return {exp(a.x), exp(a.y), exp(a.z)}; }
-inline float smoothstep(float a, float b, float v) {
-    const float t = saturate((v - a) / (b - a));
-    return t * t * (3.0f - 2.0f * t);
-}
-inline uint rt_hash(uint x) {  // rt_bindings.hlsli's
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-inline float rt_lum(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }  // rt_shade.hlsli's
-
-#define RT_INOUT(type) type&
-#define RT_OUT(type) type&
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4100)  // a shader's parameter that its form no longer reads
 #endif
-#include "../../../shaders/rt/shade_core.hlsli"
 
 // ---- The scenes.
 constexpr uint kRtOpaque = 1u, kRtGlass = 4u, kKindSphere = 0u, kKindInside = 1u, kKindRect = 2u, kKindDisc = 3u;
@@ -70,11 +36,16 @@ struct Body {
     uint klass = kRtOpaque;
     float3 through{1.0f, 1.0f, 1.0f};
     bool unseen = false;  // a shadow alone
+    bool listed = false;  // its light is a lamp of the list's too (Lamp::body)
+    float coat = 0.0f, coat_rough = 0.1f;
+    uint transport = kPbrOpaque;  // a thin sheet lets `through` by, every way behind it
+    float3 scatter;       // how far light wanders inside, units
 };
 struct Lamp {
     float3 at;
     float radius;
     float3 light;  // its radiance
+    bool body = false;  // a glowing body stands there
 };
 struct Scene {
     std::vector<Body> bodies;
@@ -86,7 +57,7 @@ Scene g_scene;
 
 struct RtHit {
     float3 at, ns, ng, view, base, emission;
-    float roughness = 0.0f, metal = 0.0f, ior = 1.0f;
+    float roughness = 0.0f, metal = 0.0f, ior = 1.0f, thickness = 0.0f, bend = 1.0e6f;
     uint klass = 0u, item = 0u, slot = 0u;
     bool glows = false, glow_body = false, listed = false;
 };
@@ -161,6 +132,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float, uint, bool) {
             h.item = h.slot = i;
             h.glows = b.emit.x + b.emit.y + b.emit.z > 0.0f;
             h.glow_body = h.glows && !b.light;
+            h.listed = b.listed;
         }
     }
     return look;
@@ -183,20 +155,20 @@ float3 rt_water_way(float3, float3, float) { return {1.0f, 1.0f, 1.0f}; }
 bool rt_sun_traced() { return true; }
 float3 rt_sun_light() { return g_scene.sun_light; }
 float3 rt_sun_about(float3) { return g_scene.sun; }
-float3 rt_sun_facing(float facing) { return g_scene.sun_light * saturate(facing); }
-float rt_hit_facing(const RtHit& h) { return max(dot(h.ns, g_scene.sun), 0.0f); }
-ShadeMaterial rt_hit_material(const RtHit& h, bool) {
-    const bool own = h.glows && !h.glow_body;
-    return shade_material(own ? float3(0.0f, 0.0f, 0.0f) : h.base, h.roughness, h.metal, h.ior, h.emission,
-                          h.klass == kRtGlass ? kShadeBehindSheet : kShadeBehindOpaque);
+PbrSurface rt_hit_surface(const RtHit& h, bool) {
+    const Body& b = g_scene.bodies[h.item];
+    PbrSurface s = shade_surface_of(shade_material(h.base, h.roughness, h.metal, h.ior, h.emission, kShadeBehindOpaque));
+    s.albedo = h.base;
+    s.emission = h.emission;
+    s.coat = b.coat;
+    s.coat_roughness = b.coat_rough;
+    s.transport = b.transport;
+    s.through = b.through;
+    s.thin_spread = 1.0f;
+    s.scatter = b.scatter;
+    return s;
 }
-struct RtItemLight {
-    float3 sky{1.0f, 1.0f, 1.0f};
-    float sun = 1.0f;
-};
-RtItemLight rt_item_light(uint) { return {}; }
-float3 rt_item_sky(RtItemLight, float3 held, float3, float) { return held; }
-float3 rt_ambient_floor(RtItemLight, float3 seen, float3, float, float, bool) { return seen; }
+float rt_hit_sun_soft(const RtHit&, float3) { return 1.0f; }
 static const uint kItemBytes = 1u;
 static const uint4 g_at{0u, 0u, 0u, 0u};
 float3 rt_clear_through(uint at) { return g_scene.bodies[at].through; }
@@ -206,7 +178,11 @@ static uint4 g_glow{0u, 0u, 0u, 0u};
 struct Words {
     uint Load(uint) const { return 0u; }
 };
-static const Words g_items, g_drops;
+static const Words g_items;
+struct LampWords {  // RtEmitter: 48 bytes each, its kind at 36 (1: a glowing body's)
+    uint Load(uint at) const { return g_scene.lamps[at / 48u].body ? 1u : 0u; }
+};
+static const LampWords g_drops;
 struct ItemMap {
     uint2 Load(int3) const { return {}; }
 };
@@ -240,7 +216,7 @@ float3 rt_toward_light(float4 place, float3 from, float2 u, float& reach) {
 }
 float3 rt_hit_sun(const RtHit& h, bool disc, float2 u) {
     const float3 toward = disc ? rt_within(g_scene.sun, g_scene.sun_spread, u) : g_scene.sun;
-    return rt_through(rt_off(h.at, h.ng), toward, 1e6f, 0u, {});
+    return rt_through(rt_off(h.at, dot(h.ng, toward) >= 0.0f ? h.ng : -h.ng), toward, 1e6f, 0u, {});
 }
 
 }  // namespace galaxy::pbr
@@ -251,10 +227,10 @@ using namespace galaxy::pbr;
 
 constexpr double kMost = 0.01;
 bool g_ok = true;
-bool g_expect_off = false;  // a planted fault: the case must be off by more than kMost
+bool g_expect_off = false;  // a planted fault: the case must be off by more than it may be
 
 // The mean of so many paths, against what the light must be. The error is a share of it, channel by channel.
-void holds(const char* what, float3 truth, const std::function<float3(uint&)>& path, int paths = 1 << 18) {
+void holds(const char* what, float3 truth, const std::function<float3(uint&)>& path, int paths = 1 << 18, double most = kMost) {
     double sum[3] = {};
     for (int i = 0; i < paths; ++i) {
         uint seed = rt_hash(static_cast<uint>(i) * 26699u + 17u);
@@ -269,7 +245,7 @@ void holds(const char* what, float3 truth, const std::function<float3(uint&)>& p
         const double t = c == 0 ? truth.x : c == 1 ? truth.y : truth.z;
         off = std::max(off, t > 0.0 ? std::fabs(mean[c] / t - 1.0) : std::fabs(mean[c]));
     }
-    const bool good = std::isfinite(off) && (g_expect_off ? off > kMost : off <= kMost);
+    const bool good = std::isfinite(off) && (g_expect_off ? off > most : off <= most);
     std::printf("%s %-64s %.4f %.4f %.4f, must be %.4f %.4f %.4f: %.2f %% off\n", good ? (g_expect_off ? "refused" : "ok") : "FAIL", what, mean[0], mean[1],
                 mean[2], static_cast<double>(truth.x), static_cast<double>(truth.y), static_cast<double>(truth.z), off * 100.0);
     g_ok &= good;
@@ -300,7 +276,7 @@ constexpr float3 kBlack{0.0f, 0.0f, 0.0f}, kUp{0.0f, 0.0f, 1.0f}, kDown{0.0f, 0.
 // `fault`: what the scene's light or stuff is multiplied by behind the answer's back (1: nothing planted).
 void cases(float fault) {
     const auto gather = [](uint& seed) { return ref_irradiance(floor_point(), kUp, seed); };
-    const auto look = [](float3 from, float3 dir) { return [from, dir](uint& seed) { RefEye eye; return ref_mirror_eye(from, dir, 0.0f, seed, eye); }; };
+    const auto look = [](float3 from, float3 dir) { return [from, dir](uint& seed) { return ref_path(from, dir, 0.0f, false, 1.0f, seed); }; };
 
     // Under the open sky a white face shows the sky.
     const float3 sky(0.7f, 1.1f, 1.9f);
@@ -358,7 +334,8 @@ void cases(float fault) {
         set(s);
         const float share = 0.5f * 60.0f * 60.0f / (400.0f * 400.0f) + lays(s.lamps[1]);
         holds("three lamps: half of one, one whole, one shut off", lamp * share, [](uint& seed) {
-            return ref_light({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1e-3f}, kUp, 0xFFFFFFFFu, seed);
+            const PbrSurface white = shade_surface_of(shade_material({1.0f, 1.0f, 1.0f}, 1.0f, 0.0f, 1.0f, kBlack, kShadeBehindOpaque));
+            return ref_lamp(white, pbr_look(white, 1.0f, 0.0f, 1.0e6f), {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1e-3f}, kUp, kUp, 0xFFFFFFFFu, seed).light;
         });
     }
 
@@ -417,6 +394,104 @@ void cases(float fault) {
         ball.rough = rough;
         set({.bodies = {ball}, .sky = sky * fault});
         holds("a white metal ball in an even room", sky, look({-300.0f, 0.0f, 50.0f}, {1.0f, 0.0f, 0.0f}), 1 << 16);
+    }
+
+    // The same ball, its shine under a clear coat's: the coat's share and the metal's under it are all there is.
+    {
+        Body ball;
+        ball.size = 100.0f;
+        ball.base = {1.0f, 1.0f, 1.0f};
+        ball.metal = 1.0f;
+        ball.rough = 0.4f;
+        ball.coat = 1.0f;
+        set({.bodies = {ball}, .sky = sky * fault});
+        holds("a white metal ball under a clear coat", sky, look({-300.0f, 0.0f, 50.0f}, {1.0f, 0.0f, 0.0f}), 1 << 16);
+    }
+
+    // A white metal ball among small lamps, spread evenly all round it: seen over its whole face a ball mirrors every way
+    // alike, so on average it shows what share of the sky the lamps cover times their light, whatever its roughness. Lamps with
+    // no body are highlights alone; bodies of the list are met by the mirror's ray on a smooth ball, are highlights on a rough
+    // one, and both by halves between: never lost, never twice. (A reference that gave a surface met on a path no highlight of
+    // the lamps showed the rough ball black.)
+    for (const bool body : {false, true}) {
+        for (const float rough : {0.02f, 0.12f, 0.5f}) {
+            if (!body && rough < 0.1f) {
+                continue;  // a lamp no ray meets in a face this smooth is all in a few paths
+            }
+            constexpr int kRound = 200;
+            Scene s;
+            Body ball;
+            ball.size = 1.0f;
+            ball.base = {1.0f, 1.0f, 1.0f};
+            ball.metal = 1.0f;
+            ball.rough = rough;
+            s.bodies = {ball};
+            const float wide = 2.0f * std::sqrt(0.1f / kRound);  // its sine: 200 caps of pi s^2 over 4 pi, a tenth in all
+            for (int k = 0; k < kRound; ++k) {
+                const float z = 1.0f - (2.0f * static_cast<float>(k) + 1.0f) / kRound, turn = 2.39996323f * static_cast<float>(k);
+                const float flat_ = std::sqrt(1.0f - z * z);
+                const float3 at = float3(flat_ * std::cos(turn), flat_ * std::sin(turn), z) * 1000.0f;
+                s.lamps.push_back({at, 1000.0f * wide, lamp * fault, body});
+                if (body) {
+                    Body glow_;
+                    glow_.at = at;
+                    glow_.size = 1000.0f * wide;
+                    glow_.emit = lamp * fault;
+                    glow_.light = glow_.listed = true;
+                    s.bodies.push_back(glow_);
+                }
+            }
+            set(s);
+            char what[96];
+            std::snprintf(what, sizeof(what), "a metal ball (%.2f) among lamps %s", static_cast<double>(rough), body ? "with bodies" : "with none");
+            holds(what, lamp * 0.1f, [](uint& seed) {
+                // Straight on, over the ball's face.
+                const float2 u = rt_random2(seed);
+                const float r = std::sqrt(u.x) * 0.9999f, turn = 2.0f * kRtPi * u.y;
+                return ref_path({r * std::cos(turn), r * std::sin(turn), 10.0f}, kDown, 0.0f, false, 1.0f, seed);
+            }, 1 << 19, 0.03);  // one widened lobe stands for the lamp's whole face (Karis 2013): near, not exact
+        }
+    }
+
+    // A sheet that lets light by every way behind it, white: in an even room nothing is lost on either side.
+    {
+        Body leaf = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, {1.0f, 1.0f, 1.0f});
+        leaf.transport = kPbrThin;
+        leaf.through = {0.3f, 0.6f, 0.1f};
+        set({.bodies = {leaf}, .sky = sky * fault});
+        holds("a white leaf in an even room", sky, look({0.0f, 0.0f, 50.0f}, kDown), 1 << 16);
+        // Backlit by the sun alone: its `through` share of it, by the cosine.
+        Scene lit;
+        lit.sun_light = sun * fault;
+        lit.sun = toward;
+        lit.bodies = {leaf};
+        set(lit);
+        holds("a leaf with the sun behind it", leaf.through * sun * toward.z, look({0.0f, 0.0f, -50.0f}, kUp), 1 << 12);
+        // And by a lamp behind it.
+        Scene lamp_behind;
+        lamp_behind.lamps = {{{0.0f, 0.0f, 400.0f}, 20.0f, lamp * fault}};
+        lamp_behind.bodies = {leaf};
+        set(lamp_behind);
+        holds("a leaf with a lamp behind it", leaf.through * lamp * (20.0f * 20.0f / (400.0f * 400.0f)), look({0.0f, 0.0f, -50.0f}, kUp), 1 << 12);
+    }
+
+    // Flesh that keeps the light's brightness and none of its hue, white: grey light back under a blue sky; and a closed
+    // room of it, glowing green, sums to its own glow and the rest of the series in grey.
+    {
+        Body skin = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, {0.8f, 0.5f, 0.4f});
+        skin.scatter = {1.0f, 0.3f, 0.0f};
+        set({.bodies = {skin}, .sky = sky * fault});
+        holds("flesh under a blue sky", skin.base * dot(sky, float3(0.2126f, 0.7152f, 0.0722f)), look({0.0f, 0.0f, 50.0f}, kDown), 1 << 17);
+        Body room;
+        room.kind = kKindInside;
+        room.size = 500.0f;
+        room.base = {0.5f, 0.5f, 0.5f};
+        room.emit = float3(0.1f, 0.4f, 0.1f) * fault;
+        room.scatter = {0.001f, 0.0f, 0.0f};
+        set({.bodies = {room}});
+        const float3 own(0.1f, 0.4f, 0.1f);
+        const float even = dot(own, float3(0.2126f, 0.7152f, 0.0722f));
+        holds("a closed room of flesh: its glow, then grey", own + float3(even, even, even), look({0.0f, 0.0f, 0.0f}, kUp), 1 << 18);
     }
 
     // A pane at 60 degrees: its exact reflectance of the sky, the rest of the glow behind it through its colour.

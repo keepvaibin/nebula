@@ -2,14 +2,13 @@
 // The guides an outside denoiser that takes the composited picture reads (DLSS Ray
 // Reconstruction through Streamline), written only while the tracer hands its signals over raw (g_more.z bit 2048),
 // from the surface pass's images of this frame, at the picture's size:
-//   diffuse albedo: lobes.diffuse, the base the diffuse light is shown on (the composite's base x keep: S.base in
-//     linear light, (1 - metal)(1 - lobes.mirror)); white where the sky is and on a surface that shows itself;
-//   specular albedo: lobes.mirror, the split sum's F0 A + B with the multiple-scattering lobe (shade_core.hlsli
-//     shade_lobes on the pixel's material, rt_mirror.hlsli mirror_material), the weight the composite puts on R
-//     (rt_reflect_out.hlsl); 0 at the sky;
+//   diffuse albedo: what the body sends back (the closure's diffuse, sheen and through shares); white where the sky is and
+//     on a surface that shows itself;
+//   specular albedo: what its faces mirror, its own and its clear coat's (pbr_mirrors of rt_mirror.hlsli mirror_surface), the
+//     weight the composite puts on R (rt_reflect_out.hlsl); 0 at the sky;
 //   normal and roughness: the shading normal in the world (S.normal's, whole, where g_pass.w bit 1 says it is bound at
-//     t13; else the guide's packed one; rows of the eye-to-world turn in g_pass_value), roughness in w (Streamline's
-//     packed mode);
+//     t13; else the guide's packed one; rows of the eye-to-world turn in g_pass_value), the roughness of the faces that
+//     mirror (pbr_mirrors_rough) in w (Streamline's packed mode);
 //   the reflection ray's length (R raw's a; 0 where nothing reflects or the reflections pass did not run: g_pass.w
 //     bit 0 says it ran; 65504 where it met nothing and where no surface is, the guide's sky value);
 //   the bounce ray's length (I raw's g at half size, rt_indirect.hlsl, where g_pass.w bit 2 says it ran and is bound at t14;
@@ -47,7 +46,6 @@
 //   R8 while these guides are written no built-in filter filters (rt_denoiser.h raw_signals).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
-#include "rt_mirror.hlsli"  // mirror_material: the composite's own lobes
 #include "../pbr/display_transform.hlsli"
 
 Texture2D<float4> g_material : register(t9);   // S.material: r roughness, b the class and its flags (bytes)
@@ -66,6 +64,7 @@ RT_FORMAT(rg16f) RWTexture2D<float2> g_specular_motion : register(u5);
 RT_FORMAT(r16f) RWTexture2D<float> g_roughness : register(u6);
 #endif
 ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's): word 15 bits 12-19 the index
+#include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of, as the composite has it
 Texture2D<uint2> g_item_map : register(t6);    // the pixel's item, from 1
 Texture2D<float4> g_guide2 : register(t15);    // the clear layer's guide (a 0: none), where g_pass.w bit 3
 Texture2D<float4> g_normals2 : register(t16);  // its shading normal (rg rt_oct, the waves')
@@ -170,21 +169,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (guide.a != 0.0f) {
         const float4 material = g_material.Load(here);
         const float3 base = g_base.Load(here).rgb;
-        const float roughness = material.r;
         // The shading normal whole (the water's ripple too), else the guide's packed one.
         const float3 eye_normal = (g_pass.w & 2u) != 0u ? rt_unoct(g_normals.Load(here).rg) : rt_unpack_normal(guide.a);
         const uint bits = uint(material.b * 255.0f + 0.5f);
-        const uint item = g_item_map.Load(here).x;
-        const uint word15 = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 60u) : 0u;
-        const ShadeMaterial m = mirror_material(bits, roughness, material.g, base, word15);
-        const ShadeLobes lobes = shade_lobes(m, max(dot(eye_normal, -look), kShadeNvLeast));
+        const PbrSurface made = mirror_surface(g_item_map.Load(here).x, material, base);
+        const PbrLook shares = pbr_look(made, dot(eye_normal, -look), 0.0f, kRtFlat);
         const bool lit = mirror_lit(bits);
         hit = (g_pass.w & 1u) != 0u ? max(g_reflect_raw.Load(here).a, 0.0f) : 0.0f;
-        diffuse = lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f);
-        specular = lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f);
+        diffuse = lit ? saturate(shares.diffuse + shares.sheen + shares.behind) : float3(1.0f, 1.0f, 1.0f);
+        specular = lit ? saturate(pbr_mirrors(shares)) : float3(0.0f, 0.0f, 0.0f);
         guide_normal = normalize(float3(dot(g_pass_value[0].xyz, eye_normal), dot(g_pass_value[1].xyz, eye_normal),
                                         dot(g_pass_value[2].xyz, eye_normal)));
-        guide_roughness = roughness;
+        guide_roughness = pbr_mirrors_rough(made, shares);
         // R2: a ray that met nothing (kNoOccluder) has an image at infinity, moving with the camera's turn.
         image_at = hit >= kNoOccluder ? kRrFarImage : hit;
         mirror_moves = true;

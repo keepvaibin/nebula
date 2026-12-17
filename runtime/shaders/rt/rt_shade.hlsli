@@ -16,6 +16,7 @@
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
 #include "../pbr/surface_record.hlsli"
+#include "rt_material.hlsli"
 
 // The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
 struct RtShadeFrame {
@@ -58,13 +59,6 @@ void rt_shade_begin(uint at) {
 // nebula_model.h NEBULA_HIT_* (the item table's word 11, low byte) and its flags (the next byte).
 static const uint kRtDielectric = 0u, kRtGloss = 1u, kRtMetal = 2u, kRtGlass = 3u, kRtCutoutClass = 4u, kRtRamp = 5u,
                   kRtEmissive = 6u, kRtPainted = 7u, kRtTranslucent = 8u, kRtWater = 9u;
-static const uint kRtHitVertexColour = 8u, kRtHitEnvironment = 16u;
-// Item word 1 (rt_glue.cpp): an area light (a glowing part no emitter stands for: wider than one, or with no bound).
-static const uint kRtItemArea = 32u;
-static const uint kRtItemBeing = 1u << 30u;  // a being's glowing body (a character's, or skinned): lit, its glow over that
-static const uint kRtItemHot = 1u << 31u;    // a hot body by its name (lava, a sun): shows its colour whatever light reaches it
-// Item word 14 bits 0-23: the record's emission, a channel's square root over this (rt_record.h kRtEmissionMost).
-static const float kRtEmissionMost = 4.0f;
 static const float kRtFarAway = 200000.0f;
 
 // How many frames a history holds, as a share of what it holds at 60 a second (rt_history_scale, rt_frame.hlsli:
@@ -275,10 +269,6 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
 }
 
 // ---- What a hit or a pixel reads of its mesh.
-float3 rt_bytes3(uint w) {
-    return float3(float(w & 255u), float(w >> 8u & 255u), float(w >> 16u & 255u)) / 255.0f;
-}
-
 // A triangle's three vertices, each with the matrix that places it. The arenas are eight buffers and the rows a ninth:
 // the one that holds the mesh is chosen once for the indices and once for the vertices, by halves.
 struct RtCorners {
@@ -358,7 +348,6 @@ RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint triangle_
 
 // The radius of the bend a triangle stands for, units: how far its corners lie apart for how far their normals turn (its
 // sharpest side). 1e6 (flat) where they do not turn.
-static const float kRtFlat = 1.0e6f;
 float rt_bend(RtCorners c) {
     const float3 n0 = rt_safe_normalize(c.normal[0], float3(0.0f, 0.0f, 0.0f)), n1 = rt_safe_normalize(c.normal[1], float3(0.0f, 0.0f, 0.0f)),
                  n2 = rt_safe_normalize(c.normal[2], float3(0.0f, 0.0f, 0.0f));
@@ -445,105 +434,6 @@ float4 rt_footprint(RtFace f, float3 look, float width) {
     const float2 a = float2(dot(f.along_u, along), dot(f.along_v, along)) * (width / max(abs(facing), 0.05f));
     const float4 steps = float4(g11 * s.x - g01 * s.y, g00 * s.y - g01 * s.x, g11 * a.x - g01 * a.y, g00 * a.y - g01 * a.x);
     return gram > 1e-24f * max(g00 * g11, 1e-30f) ? steps / max(gram, 1e-38f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-}
-
-// ---- What a surface is: its cooked record (pbr/surface_record.h), sixteen words by four loads.
-// An item's word 18: bit 31 and the record's number, its first byte in g_items over 64 (the step's copy of the
-// material's record, its tint and its light as the game animates them this step). A draw nothing cooked a record for (a
-// mod's mesh, code-drawn water) has none, and is what its item's own words say: a colour, a roughness, a metalness, an
-// index and an emission. Both give one RtMaterial; nothing after this asks which it was.
-static const float kRtSceneNits = 100.0f;  // the scene's 1.0, cd/m2
-
-struct RtMaterial {
-    PbrSurface s;         // its emission in the scene's light
-    uint4 maps;           // albedo, mask (roughness, metalness or wetness, cavity), normal, emission
-    PbrArt art;           // its colour, and the colour its emission is times
-    PbrArt light;
-    bool art_f0;          // a metal whose reflectance is its art's colour
-    bool wet;             // the mask map's green is wetness
-    float grey;           // rt_face's
-    uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
-    float cavity;         // how much of its mask map's cavity counts
-};
-
-// A map times one encoded colour, times the vertices' where `vertex` is 1.
-PbrArt rt_plain_art(float3 gain, float vertex) {
-    PbrArt a;
-    a.gain = gain;
-    a.base = float3(0.0f, 0.0f, 0.0f);
-    a.vertex_on_map = vertex;
-    a.vertex_on_base = 0.0f;
-    return a;
-}
-
-RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
-    RtMaterial m;
-    const uint named = g_items.Load(at + 72u);
-    const uint class_ = w2.w & 255u;
-    if ((named & kRtRecordFlag) != 0u) {
-        const PbrRecord r = pbr_load_record(g_items, named & ~kRtRecordFlag);
-        m.s = pbr_open(r);
-        m.maps = pbr_textures(r);
-        m.art = pbr_open_art(r);
-        m.light = rt_plain_art(float3(1.0f, 1.0f, 1.0f), 0.0f);
-        if (pbr_light_is_art(r)) {
-            m.light = m.art;
-        }
-        m.s.emission /= kRtSceneNits;
-        m.art_f0 = pbr_f0_is_art(r);
-        m.wet = pbr_wet_mask(r);
-        m.grey = 1.0f;
-        m.height = r.d.w;
-        m.cavity = pbr_cavity_share(r);
-    } else {
-        const float3 colour = rt_bytes3(w3.x);  // encoded, as its map and its vertices' colour are
-        const uint ior_bits = w3.w >> 12u & 255u;
-        const bool clear = class_ == kClassGlass || class_ == kClassWater || class_ == kClassWaterFoam;
-        // Its emission: a root of the display's value over kRtEmissionMost, its strength past 1 times the light.
-        const float3 root = rt_bytes3(w3.z);
-        const float3 own = root * root * kRtEmissionMost;
-        const float strength = max(max(own.r, max(own.g, own.b)), 1.0f);
-        const bool area = (w0.y & kRtItemArea) != 0u;
-        const bool body = (w3.z >> 25u & 1u) != 0u;
-        const bool being = (body || area) && (w0.y & kRtItemBeing) != 0u;  // shows its art's colour at most
-        const bool shines = class_ == kClassEmissive || (w0.y & kRtItemHot) != 0u;
-        const bool dark = max(own.r, max(own.g, own.b)) <= 0.002f;
-        // A glowing body or an area light shines over its own surface; any other class's word is a light of the lamps' list.
-        const bool glows = shines || body || area;
-        const float vertex = (w2.w >> 8u & kRtHitVertexColour) != 0u ? 1.0f : 0.0f;
-        m.art = rt_plain_art(shines ? float3(0.0f, 0.0f, 0.0f) : colour, vertex);
-        m.light = rt_plain_art(dark ? colour : own / strength, vertex);
-        m.s.albedo = pbr_srgb_decode(m.art.gain);
-        m.s.roughness = float(w2.w >> 16u & 255u) / 255.0f;
-        m.s.metalness = float(w2.w >> 24u) / 255.0f;
-        m.s.ior = clear && ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : class_ == kClassWater || class_ == kClassWaterFoam ? kShadeIorWater : kShadeIorDefault;
-        m.s.f0 = float3(0.0f, 0.0f, 0.0f);
-        m.s.edge_tint = float3(1.0f, 1.0f, 1.0f);
-        m.s.anisotropy = 0.0f;
-        m.s.coat = 0.0f;
-        m.s.coat_roughness = 0.0f;
-        m.s.coat_ior = kShadeIorDefault;
-        m.s.sheen = float3(0.0f, 0.0f, 0.0f);
-        m.s.sheen_roughness = 0.0f;
-        // A crown of leaves, a cloud: what its far side lets through (word 14 bits 26 up).
-        const float through = float(w3.z >> 26u) / 63.0f;
-        m.s.transport = through > 0.0f ? kPbrThin : kPbrOpaque;
-        m.s.through = pbr_srgb_decode(colour) * through;
-        m.s.thin_spread = 1.0f;
-        m.s.depth = 0.0f;
-        m.s.scatter = float3(0.0f, 0.0f, 0.0f);
-        m.s.film_nm = 0.0f;
-        const float lit = !glows || (dark && !shines) ? 0.0f : being ? 1.0f : strength;
-        m.s.emission = float3(lit, lit, lit);
-        const uint map = w2.x == 0xFFFFFFFFu ? kPbrNoTexture : (w2.x & kPbrNoTexture) | 1u << 23u | 1u << 25u;
-        m.maps = uint4(map, kPbrNoTexture, kPbrNoTexture, map);
-        m.art_f0 = true;
-        m.wet = false;
-        m.grey = kVertexGrey;
-        m.height = kPbrNoHeight;
-        m.cavity = 0.0f;
-    }
-    return m;
 }
 
 // The share of the sun a surface passes to its far side: its cooked record's, where the record is a thin sheet's (its
@@ -917,7 +807,7 @@ float3 rt_toward_light(float4 place, float3 from, float2 u, out float reach) {
     const float3 to = place.xyz - from;
     const float far_ = length(to);
     const float3 dir = to / max(far_, 1e-3f);
-    const float3 aim = place.w > 50.0f ? rt_within(dir, place.w / max(far_, place.w), u) : dir;
+    const float3 aim = rt_within(dir, place.w / max(far_, max(place.w, 1e-3f)), u);
     reach = rt_short_of_light(from, aim, far_, place);
     return aim;
 }
@@ -936,26 +826,11 @@ float3 rt_air_share(float s, float3 v) {
 float3 rt_hit_emission(RtHit h, bool lighting) {
     return lighting && h.listed ? float3(0.0f, 0.0f, 0.0f) : h.emission;
 }
-// Its plain form (shade_core.hlsli), for a pass that keeps no record: one that only glows sends back nothing else.
-ShadeMaterial rt_hit_material(RtHit h, bool lighting) {
-    const uint behind = h.klass == kRtWater ? kShadeBehindWater : h.klass == kRtGlass ? kShadeBehindSheet : kShadeBehindOpaque;
-    const bool own = h.glows && !h.glow_body;
-    const float3 colour = own ? float3(0.0f, 0.0f, 0.0f) : rt_lin(h.base);
-    return shade_material(colour, h.roughness, h.metal, h.ior, rt_hit_emission(h, lighting), behind);
-}
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
     const uint at = g_at.x + h.item * kItemBytes;
     const RtMaterial m = rt_material(at, uint4(h.slot, h.item_flags, 0u, 0u), g_items.Load4(at + 32u), g_items.Load4(at + 48u));
-    PbrSurface s = m.s;
-    const float3 colour = rt_lin(h.base);
-    s.albedo = pbr_within(colour, kShadeBaseMost);
-    s.f0 = m.art_f0 ? colour : s.f0;
-    s.roughness = h.roughness;
-    s.metalness = h.metal;
-    s.anisotropy = 0.0f;  // a ray's hit keeps no tangent: the brushed lobe's mean
-    s.emission = rt_hit_emission(h, lighting);
-    return s;
+    return rt_surface_at(m, rt_lin(h.base), h.roughness, h.metal, rt_hit_emission(h, lighting));
 }
 
 // From just off a surface, on the side its geometric normal points to (rt_start).
@@ -1302,9 +1177,10 @@ bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, Texture2
     return true;
 }
 
-// How open a hit is to the sky and the bounce: what it takes (`o`) over the sky's mean, 0 to 1.
-float rt_hit_open(float3 o) {
-    return rt_open_share(o);
+// Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
+// (rt_offset.hlsli chiang_factor), not at the shadow's straight edge.
+float rt_hit_sun_soft(RtHit h, float3 toward) {
+    return dot(h.ns, toward) > 0.0f ? chiang_factor(h.ng, h.ns, toward) : 1.0f;
 }
 
 // What a hit sends back toward the ray, radiance: its record through the closure (pbr_look, pbr_light, pbr_gather), with
@@ -1316,17 +1192,13 @@ float rt_hit_open(float3 o) {
 float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, float3 o) {
     const PbrSurface s = rt_hit_surface(h, lighting);
     const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
-    float3 t, b;
-    rt_basis(h.ns, t, b);
-    const float3 v = float3(dot(h.view, t), dot(h.view, b), max(dot(h.view, h.ns), kPbrNvLeast));
-    const float3 l = float3(dot(toward, t), dot(toward, b), dot(toward, h.ns));
-    // The lobe and the sun's disc folded together.
-    PbrSurface lit = s;
-    lit.roughness = sqrt(shade_widened(s.roughness, rt_sun_spread()));
-    // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
-    // (rt_offset.hlsli chiang_factor), not at the shadow's straight edge.
-    const float soft = l.z > 0.0f ? chiang_factor(h.ng, h.ns, toward) : 1.0f;
-    const float3 lights = pbr_light(lit, look, v, l) * pbr_flesh_light(kPbrPi * soft * sun, s.scatter);
+    float3 v, l;
+    rt_in_frame(h.ns, h.view, toward, v, l);
+    const PbrSurface lit = pbr_lit_by(s, rt_sun_spread());
+    const PbrLook wide = pbr_look_lit(lit, look);
+    const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
+    const float3 lights = pbr_light_body(lit, look, l) * pbr_flesh_light(square, s.scatter) +
+                          (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
     const float3 seen = d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = pbr_flesh_light(d + o, s.scatter);
     return pbr_gather(s, look, light, light, seen, seen, o, lights);

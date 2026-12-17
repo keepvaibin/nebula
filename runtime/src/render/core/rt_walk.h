@@ -540,9 +540,6 @@ struct RtFrameConstants {
     std::uint32_t sharc[4];
     float water[4];
     float lens[4][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none), the nearest first
-    // g_sun_curve: the raster's ambient and key the sun's light follows (rt_frame.hlsli rt_sun_facing); [0][3] 1 where
-    // they are known, [1][3] the art's fill (luminance, before the sky's floor: rt_common.hlsli rt_item_sky).
-    float sun_curve[2][4];
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -558,7 +555,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 36u * 16u);
+static_assert(sizeof(RtFrameConstants) == 34u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -888,9 +885,6 @@ struct RtFrameInput {
     float wave_origin[3]{};
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
     float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
-    // The raster's light for the sun's curve (rt_frame.hlsli rt_sun_facing): [0] rgb the ambient A and [1] rgb the key K
-    // in the display's encoding, [0] w 1 when known (0: the sun's light by n.l alone).
-    float sun_curve[2][4]{};
     float air = 0.0f;                      // the stage's air: its extinction per unit (the stage's row; 0 none: no light in the air)
     float air_colour[3] = {1.0f, 1.0f, 1.0f};  // the share of each colour its particles scatter (the stage's row)
     bool clear = false;                    // the scene holds water or glass of the second layer (the clear layer's nodes)

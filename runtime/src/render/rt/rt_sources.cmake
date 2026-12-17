@@ -197,6 +197,9 @@ galaxy_test(galaxy_rt_shader_rules_tests SOURCES "${galaxy_rt_dir}/rt_shader_rul
 # The path-traced reference's own paths, on the processor, in scenes whose light has a closed form (a furnace, a lamp and a
 # wall, mirrors, a pane), each refused again with a fault planted.
 galaxy_test(galaxy_rt_reference_tests SOURCES "${galaxy_rt_dir}/rt_reference_tests.cpp" LIBS galaxy_pbr)
+# How reservoirs are shared, the shaders' own text: bounce light round a wall and lamps past a plate, frame after frame, against
+# their light worked out whole; refused when what a neighbour sees is left out.
+galaxy_test(galaxy_rt_reuse_tests SOURCES "${galaxy_rt_dir}/rt_reuse_tests.cpp" LIBS galaxy_pbr)
 # The denoiser's tiers, the built-in denoiser's passes and shot rule, the retired tier gone from the sources (the tree's
 # root its argument).
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"

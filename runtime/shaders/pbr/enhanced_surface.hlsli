@@ -176,8 +176,8 @@ PbrAxes pbr_axes(PbrPixel p) {
 // One light of `light` on a face square to it along `toward`, `spread` its radius over its distance.
 float3 pbr_one_light(PbrPixel p, PbrLook look, PbrAxes a, float3 toward, float spread, float3 light) {
     PbrSurface s = p.s;
-    s.roughness = pbr_wide_rough(p.s.roughness, spread);
-    s.coat_roughness = pbr_wide_rough(p.s.coat_roughness, spread);
+    s.roughness = pbr_widened(p.s.roughness, spread);
+    s.coat_roughness = pbr_widened(p.s.coat_roughness, spread);
     const float3 l = a.in_(toward);
     const float soft = l.z > 0.0f ? chiang_factor(p.face, p.n, toward) : 1.0f;
     return pbr_light(s, look, a.v, l) * pbr_flesh_light(light * soft, s.scatter);

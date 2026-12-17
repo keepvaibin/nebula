@@ -396,17 +396,13 @@ float3 transmit_light(RtHit h, bool screen) {
 #endif
 float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed) {
 #if RT_TRANSMIT_REFERENCE
-    // The mean of the walk's paths (its light traced on, mirrors traced on), the surface the eye sees through the layer
-    // with its floors (rt_reference_paths.hlsli RefEye), as the real time's below gives it.
+    // The mean of the walk's paths: its light traced on, mirrors traced on (rt_reference_paths.hlsli).
     const uint paths = max(uint(g_pass_value[0].x), 1u);
     float3 sum = float3(0.0f, 0.0f, 0.0f);
-    RefEyeSum eyes = (RefEyeSum)0;
     for (uint p = 0u; p < paths; ++p) {
-        RefEye eye;
-        sum += ref_mirror_eye(k.from, k.dir, 0.0f, seed, eye);
-        ref_eye_add(eyes, eye);
+        sum += ref_path(k.from, k.dir, 0.0f, false, 1.0f, seed);
     }
-    return (sum + ref_eye_floor(eyes)) / float(paths);
+    return sum / float(paths);
 #else
     // What the thing met takes of the light around it: the screen's I where the screen shows it (`screen`), else the
     // radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open

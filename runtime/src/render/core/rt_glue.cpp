@@ -1690,12 +1690,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                                      static_cast<double>(lamp.colour[2]));
                     }
                 }
-                // The light the raster lights by: the frame's ambient and key (g_sun_curve, display values), and each
-                // light set's fill and the key that follows the camera (rt_set_fills: places in the eye's space).
-                std::fprintf(stderr, "[rt]   frame light: ambient %.3f %.3f %.3f, key %.3f %.3f %.3f\n",
-                             static_cast<double>(in.sun_curve[0][0]), static_cast<double>(in.sun_curve[0][1]),
-                             static_cast<double>(in.sun_curve[0][2]), static_cast<double>(in.sun_curve[1][0]),
-                             static_cast<double>(in.sun_curve[1][1]), static_cast<double>(in.sun_curve[1][2]));
+                std::fprintf(stderr, "[rt]   frame light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f\n",
+                             static_cast<double>(in.sun_light[0]), static_cast<double>(in.sun_light[1]),
+                             static_cast<double>(in.sun_light[2]), static_cast<double>(in.sky_light[0]),
+                             static_cast<double>(in.sky_light[1]), static_cast<double>(in.sky_light[2]));
                 std::fprintf(stderr, "[rt]   lens: %zu cores last frame, the nearest at %.0f %.0f %.0f radius %.1f, %u pixels bent or swallowed\n",
                              rt_->frame_lenses.size(), static_cast<double>(rt_->frame_lens_told[0]),
                              static_cast<double>(rt_->frame_lens_told[1]), static_cast<double>(rt_->frame_lens_told[2]),
@@ -1849,9 +1847,6 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             for (unsigned c = 0; c < 3u; ++c) {
                 in.sky_light[c] = std::max(hue[c] * fill_luma, kRtStarlight);
             }
-            // The art's fill before any floor, for a draw's own ambient (rt_common.hlsli rt_item_sky): its light is the
-            // art's fill by its ratio, not the floored sky by it.
-            in.sun_curve[1][3] = art_fill;
         }
         // Black holes' cores in the eye's space (world_from_eye is a turn and a move: its turn's transpose takes a
         // world offset to the eye), the nearest first.
@@ -5941,7 +5936,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
     // ratio is that light with the traced visibility over it without. A set without both keeps the even shares. The
     // raster sums them in the display's encoding and multiplies the colour there: in linear light a white face square
     // to its key shows lin(A + K) and one in shade lin(A), so the sun's light is the difference (rt_key_share, at
-    // white as the raster clamps it; along n.l the same curve: rt_frame.hlsli rt_sun_facing) and no exposure stands between the
+    // white as the raster clamps it) times n.l, as light falls on a face, and no exposure stands between the
     // two (rt_tone.hlsli): a dim key stays dim.
     float key_light[3]{}, ambient_light[3]{};
     bool stage_named = false;
@@ -5966,10 +5961,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
     for (int c = 0; c < 3; ++c) {
         in.sun_light[c] = (stage_named ? rt_key_share(ambient_light[c], key_light[c]) : kRtSunShare * body_tint[c]) * stage.sun_gain * sun_level;
         in.sky_light[c] = (stage_named ? ambient_light[c] : 1.0f - kRtSunShare) * stage.ambient_gain;
-        in.sun_curve[0][c] = stage_named ? std::min(ambient_light[c], 1.0f) : 0.0f;
-        in.sun_curve[1][c] = stage_named ? key_light[c] : 0.0f;
     }
-    in.sun_curve[0][3] = stage_named ? 1.0f : 0.0f;
     rt_set_fills(list, view_now, in);
     // A stage with air (its row's, rt_stages.tsv) sees its sun through it: lower, warmer, at the same brightness (a
     // white sun 19 degrees up over a painted gold sand under a blue sky lit it sage). Space keeps the key's colour.

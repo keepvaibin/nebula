@@ -8,20 +8,19 @@
 //   the reservoirs of the frame before at the pixel's own point (found by its motion) and at two points near it, where
 //   the surface there is the pixel's own kind (in its plane, facing its way): each stands for all the candidates it
 //   was itself chosen among, so a pixel sees what hundreds of tries would find.
-// ONE ray then asks whether the kept light reaches the surface (aimed at a point of its disc where the source is large,
-// so a lamp's shadow is as soft as the lamp is wide), and what is written is its light times its weight: the reuse is
-// pairwise MIS (Bitterli 2022; Wyman et al. 2023): this frame's candidates the canonical reservoir, each of the frame
-// before's paired with it by the balance heuristic over confidence times target, the pairs weighed 1/k, so no light's
-// edge darkens and a light that moved in is not counted against. On average the sum of every light with its
-// shadow, at a cost that does not grow with the lights. A light found in shadow is kept with no weight, so it is not
-// handed on. The filter after the pass (rt_lights_time, rt_lights_space) takes what noise is left. Not on itself.
-// The kept light also gives its highlight on every lit surface (the shared model's GGX lobe; widened by the source's
-// size as it is seen, Karis 2013), by the same weight: LightsSpec, which the reflection's raw image takes, over the
-// pixel's specular albedo, before its filter.
+// What a light adds is what the pixel would SHOW of it: its light on the body and its highlight on the faces, both unshadowed
+// (lamp_shows). Chosen by the light on the body alone, a smooth floor seldom drew the lamp whose highlight it shows.
+// The reservoirs are shared by what each of the two could have kept of a light, shadow and all (rt_lights_reuse.hlsli), so on
+// average a pixel gets the sum of every light with its shadow, at a cost that does not grow with the lights: a ray for this
+// frame's sample, one from each neighbour that sample might have come from, one more where the kept light is another's. The
+// filter after the pass (rt_lights_time, rt_lights_space) takes what noise is left. Not on itself.
+// The kept light also gives its highlight on every lit surface (the surface's own lobes, its coat's too, widened by the
+// source's size as it is seen, Karis 2013), by the same weight: LightsSpec, which the reflection's raw image takes, over
+// the pixel's specular albedo, before its filter.
 // The second layer (g_pass.x 1: the nearest blended surface a pixel) is done the same way, with its own reservoirs; its
 // filter is the lights' time pass and one step over space.
 #include "rt_common.hlsli"
-#include "rt_mirror.hlsli"  // mirror_material: the pixel's material on the shared model
+#include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -34,14 +33,79 @@ Texture2D<float4> g_base : register(t15);               // S.base: a metal's F0 
 // programs read them.
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights : register(u0);
 // The pixel's reservoir: r, g the kept light's number in this frame's list, from 1, in two parts (each whole in a half
-// float; 0: none); b its weight (what its unshadowed light is multiplied by; 0 where it was found in shadow); a how
-// many candidates stand behind it (no more than 20).
+// float; 0: none), g the point of its disc too (kLampPoints, times 8); b its weight (what its unshadowed light is
+// multiplied by; 0 where it was found in shadow); a how many candidates stand behind it (no more than 20).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_reservoirs : register(u1);
 // The kept light's highlight, rgb.
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights_spec : register(u2);
 
 // The candidates a reservoir carries at most, at 60 frames a second (times rt_history_scale).
 static const float kMostLightM = 20.0f;
+
+// ---- A sample: a light and one of kLampPoints points of its disc as a surface sees it (Roberts' R2 set over the disc).
+static const uint kLampPoints = 256u;
+float2 lamp_point(uint point_) {
+    return frac(float2(0.5f, 0.5f) + float2(0.7548776662f, 0.5698402910f) * float(point_));
+}
+float4 lamp_kept(uint index, uint point_, float weight, float counted) {
+    const uint n = index == 0xFFFFFFFFu ? 0u : index + 1u;
+    return rt_finite(float4(float(n & 1023u), float((n >> 10u) + point_ * 8u), weight, counted));
+}
+void lamp_read(float4 kept, out uint number, out uint point_) {
+    const uint high = uint(kept.g);
+    number = uint(kept.r) + (high & 7u) * 1024u;
+    point_ = high >> 3u;
+}
+
+// The pixel's surface as the lamps find it.
+struct LampSurface {
+    PbrSurface s;
+    PbrLook look;
+    float body;   // how bright its body shows light
+    bool shines;  // it has faces that mirror, and the preset gives them the lamps' highlights
+};
+// A light's highlight on the pixel's faces at `at`, `n`: `light` what it lays on the body there. `whole`: with what a wide
+// light's lobe loses made good (pbr_look_lit); without, near enough to choose by.
+float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, float3 at, float3 n, bool whole) {
+    const float3 to = place.xyz - at;
+    const float far_ = max(length(to), 1e-3f);
+    const float facing = dot(n, to) / far_;
+    if (!on.shines || facing <= 1e-3f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const bool body = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;  // RtEmitter kind 1, a glowing mesh
+    const PbrSurface lit = pbr_lit_by(on.s, place.w / far_);
+    float3 v, l;
+    rt_in_frame(n, -rt_safe_normalize(at, float3(0.0f, 0.0f, -1.0f)), to / far_, v, l);
+    PbrLook wide = on.look;
+    if (whole) {
+        wide = pbr_look_lit(lit, on.look);
+    }
+    return (pbr_light_mirror(lit, wide, v, l) * shade_lamp_share(body, on.s.roughness) +
+            pbr_light_coat(lit, wide, v, l) * shade_lamp_share(body, on.s.coat_roughness)) *
+           (light * (kPbrPi / facing));
+}
+// How bright the pixel would show a light at `at`, `n` (its own place, or a neighbour's, as if made of the same stuff); `light`
+// what it lays on a body there.
+static LampSurface g_lamp_on;
+static uint g_lamp_self = 0xFFFFFFFFu;
+float lamp_shows(uint index, float3 at, float3 n, out float3 light, out float4 place, out uint slot) {
+    light = emitter_light(g_glow.x + index * 48u, at, n, g_lamp_self, place, slot);
+    const float lays = dot(light, kLuminance);
+    return lays > 0.0f ? lays * g_lamp_on.body + dot(lamp_highlight(g_lamp_on, index, light, place, at, n, false), kLuminance) : 0.0f;
+}
+// Whether the light's point reaches a surface from `from` (just off it): one ray, stopping short of the source's own body.
+// Cutouts too: a railing, a card, leaves cast the lamp's shadow, their holes not. The light's own body (its model's glowing
+// parts) is passed over, the model's other parts shadow beyond the light's radius (inside it they are the source itself).
+bool lamp_reaches(float3 from, float4 place, uint slot, uint point_) {
+    const float3 to = place.xyz - from;
+    const float far_ = length(to);
+    const float3 aim = rt_within(to / max(far_, 1e-3f), place.w / max(far_, max(place.w, 1e-3f)), lamp_point(point_));
+    const float reach = rt_short_of_light(from, aim, far_, place);
+    return !(reach > 1.0f) || !blocked_but(from, aim, reach, kMaskSolid | kMaskCutout | kMaskShadowOnly, slot, true, place);
+}
+
+#include "rt_lights_reuse.hlsli"
 
 // One pixel's lamps (main).
 void lights_at(uint3 id) {
@@ -73,11 +137,12 @@ void lights_at(uint3 id) {
             const int2 from = int2(floor(float2(id.xy) + 0.5f + motion.xy));
             if (motion.z > 1.0f && from.x >= 0 && from.y >= 0 && from.x < int(wide) && from.y < int(high)) {
                 const float4 theirs = g_reservoirs_before.Load(int3(from, 0));
-                const uint was_index = uint(theirs.r) + uint(theirs.g) * 1024u;
+                uint was_index, point_;
+                lamp_read(theirs, was_index, point_);
                 if (was_index != 0u && was_index <= g_kept.y) {
                     const uint index = g_drops.Load(g_kept.x + (was_index - 1u) * 4u);
                     if (index < g_glow.w) {
-                        g_reservoirs[id.xy] = rt_finite(float4(float((index + 1u) & 1023u), float((index + 1u) >> 10u), theirs.b, theirs.a));
+                        g_reservoirs[id.xy] = lamp_kept(index, point_, theirs.b, theirs.a);
                     }
                 }
             }
@@ -103,236 +168,145 @@ void lights_at(uint3 id) {
         // Its other parts are lit by those lamps but one inside its body (a being's own glow: kSelfOnlyOwnBody).
         const uint self = here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? s.slot
                                                                                                                    : s.slot | kSelfOnlyOwnBody;
-        float4 place;
-        uint slot;
-        {
-            uint seed = rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 4099u);
-            float sum = 0.0f;      // of the weights: what each would add here, over its chance of being tried
-            float counted = 0.0f;  // the candidates behind what is combined
-            uint kept = 0xFFFFFFFFu, kept_slot = 0u;
-            float3 kept_light = float3(0.0f, 0.0f, 0.0f);
-            float kept_target = 0.0f;
-            float4 kept_at = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            // This frame's candidates.
-            const uint tries = min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u);
-            const uint strong = lights > tries ? tries / 2u : 0u;  // the list's first, the tile's strongest: each for certain
-            const float each = float(lights - strong) / float(max(tries - strong, 1u));  // what one of the others stands for
-            const float tried = rt_sample(id.xy, g_more.y, kSampleLightTry).x;  // where in its run each candidate is
-            for (uint k = 0u; k < tries; ++k) {
-                seed = rt_hash(seed + k * 7919u + 1u);
-                uint in_list = k;
-                float stands = 1.0f;
-                if (k >= strong) {
-                    const float inside = lights <= tries ? 0.0f : frac(tried + float(k) * 0.618034f);
-                    in_list = strong + min(uint((float(k - strong) + inside) * each), lights - strong - 1u);
-                    stands = each;
+        // What the pixel shows of a light. From Medium up its highlight counts too: below, the lamps light bodies alone.
+        LampSurface on;
+        const float4 material = g_material.Load(int3(pixel, 0));
+        on.s = mirror_surface(here, material, g_base.Load(int3(pixel, 0)).rgb);
+        on.look = pbr_look(on.s, dot(s.smooth_, -rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f))), 0.0f, kRtFlat);
+        on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);  // (a hit in a mirror reads a metal's light too)
+        on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
+        uint seed = rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 4099u);
+        // This frame's candidates: the canonical reservoir (RIS: its contribution weight W, the sum of the candidates'
+        // weights over their count and its light's target here).
+        const uint tries = min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u);
+        const uint strong = lights > tries ? tries / 2u : 0u;  // the list's first, the tile's strongest: each for certain
+        const float each = float(lights - strong) / float(max(tries - strong, 1u));  // what one of the others stands for
+        const float tried = rt_sample(id.xy, g_more.y, kSampleLightTry).x;  // where in its run each candidate is
+        float sum = 0.0f;
+        LampSample canon;
+        canon.index = 0xFFFFFFFFu;
+        canon.point_ = min(uint(rt_sample(id.xy, g_more.y, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
+        canon.weight = canon.shows = 0.0f;
+        canon.count = float(tries);
+        canon.light = float3(0.0f, 0.0f, 0.0f);
+        canon.place = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        canon.slot = 0u;
+        g_lamp_on = on;
+        g_lamp_self = self;
+        for (uint k = 0u; k < tries; ++k) {
+            uint in_list = k;
+            float stands = 1.0f;
+            if (k >= strong) {
+                const float inside = lights <= tries ? 0.0f : frac(tried + float(k) * 0.618034f);
+                in_list = strong + min(uint((float(k - strong) + inside) * each), lights - strong - 1u);
+                stands = each;
+            }
+            const uint index = g_tiles.Load(g_glow.z + (run.x + in_list) * 4u);
+            float4 place;
+            uint slot;
+            float3 light;
+            const float mine = lamp_shows(index, s.at, s.smooth_, light, place, slot);
+            if (!(mine > 0.0f)) {
+                continue;
+            }
+            // Its weight: what it shows here by how many of the list it stands for, as a share of the candidates.
+            const float w = mine * stands * canon.count;
+            sum += w;
+            seed = rt_hash(seed + k * 7919u + 1u);
+            if (rt_unit(seed) * sum < w) {
+                canon.index = index;
+                canon.light = light;
+                canon.shows = mine;
+                canon.place = place;
+                canon.slot = slot;
+            }
+        }
+        canon.weight = canon.index != 0xFFFFFFFFu ? sum / (canon.count * canon.shows) : 0.0f;
+        // The frame before's reservoirs at the pixel's point and near it, where the surface there is the pixel's own kind:
+        // each its light (this frame's number; none where it kept none, its light is gone, or it found it in shadow), its
+        // contribution weight, its confidence (the candidates behind it) and its surface, taken into this frame's eye space
+        // (the frame before's from this one's is the camera's move: its inverse is its rotation's transpose).
+        LampOther others[kLampOthers];
+        uint count = 0u;
+        for (uint k = 0u; k < kLampOthers; ++k) {
+            others[k].index = 0xFFFFFFFFu;
+            others[k].point_ = 0u;
+            others[k].weight = others[k].count = 0.0f;
+            others[k].at = others[k].n = others[k].from = float3(0.0f, 0.0f, 0.0f);
+            others[k].own = false;
+        }
+        if (rt_history() && motion.z > 1.0f) {
+            uint wide, high;
+            g_reservoirs_before.GetDimensions(wide, high);
+            const float away_before = motion.z;
+            const float2 was = float2(id.xy) + 0.5f + motion.xy;
+            const float3 before = rt_eye_ray(g_ray_before, was) * away_before;
+            const float3 facing_before = float3(dot(g_before[0].xyz, s.smooth_), dot(g_before[1].xyz, s.smooth_), dot(g_before[2].xyz, s.smooth_));
+            const float3 move = float3(g_before[0].w, g_before[1].w, g_before[2].w);
+            const uint asked = level >= 2u ? (rt_part_ultra(kPartLights) ? 3u : 2u) : 1u;
+            for (uint j = 0u; j < asked; ++j) {
+                float2 from_at = was;
+                if (j != 0u) {
+                    const float2 near_ = rt_sample(id.xy, g_more.y, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
+                    const float turn = near_.x * 6.2831853f;
+                    from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
                 }
-                const uint index = g_tiles.Load(g_glow.z + (run.x + in_list) * 4u);
-                const float3 light = emitter_light(g_glow.x + index * 48u, s.at, s.smooth_, self, place, slot);
-                const float mine = dot(light, kLuminance);
-                if (!(mine > 0.0f)) {
+                const int2 from = int2(floor(from_at));
+                if (from.x < 0 || from.y < 0 || from.x >= int(wide) || from.y >= int(high)) {
                     continue;
                 }
-                // Its weight: what it adds here by how many of the list it stands for, as a share of the candidates.
-                const float w = mine * stands * float(tries);
-                sum += w;
-                seed = rt_hash(seed);
-                if (rt_unit(seed) * sum < w) {
-                    kept = index;
-                    kept_light = light;
-                    kept_target = mine;
-                    kept_at = place;
-                    kept_slot = slot;
+                const float4 there = g_guide_before.Load(int3(from, 0));
+                if (there.a == 0.0f) {
+                    continue;
                 }
+                const float3 place_before = rt_eye_ray(g_ray_before, float2(from) + 0.5f) * there.r;
+                const float3 normal_before = rt_unpack_normal(there.a);
+                if (abs(dot(facing_before, place_before - before)) > 0.02f * away_before + 2.0f ||
+                    dot(facing_before, normal_before) < 0.85f) {
+                    continue;
+                }
+                const float4 theirs = g_reservoirs_before.Load(int3(from, 0));
+                const float behind = min(theirs.a, kMostLightM * rt_history_scale());
+                if (!(behind > 0.0f)) {
+                    continue;
+                }
+                const float3 b = place_before - move;
+                const float3 there_at = g_before[0].xyz * b.x + g_before[1].xyz * b.y + g_before[2].xyz * b.z;
+                const float3 there_n = normalize(g_before[0].xyz * normal_before.x + g_before[1].xyz * normal_before.y +
+                                                 g_before[2].xyz * normal_before.z);
+                others[count].at = there_at;
+                others[count].n = there_n;
+                others[count].from = there_at + there_n * max(0.003f * length(there_at), 0.5f);
+                others[count].count = behind;
+                others[count].own = j == 0u;
+                uint was_index;
+                lamp_read(theirs, was_index, others[count].point_);
+                if (was_index != 0u && was_index <= g_kept.y && theirs.b > 0.0f) {
+                    const uint index = g_drops.Load(g_kept.x + (was_index - 1u) * 4u);
+                    if (index < g_glow.w) {
+                        others[count].index = index;
+                        others[count].weight = theirs.b;
+                    }
+                }
+                ++count;
             }
-            counted = float(tries);
-            // The canonical reservoir: this frame's candidates (RIS: its contribution weight W_c, the sum of the
-            // candidates' weights over their count and its light's target here).
-            const float canon_m = float(tries);
-            const uint canon = kept;
-            const float3 canon_light = kept_light;
-            const float canon_target = kept_target;
-            const float4 canon_at = kept_at;
-            const uint canon_slot = kept_slot;
-            const float canon_w = canon != 0xFFFFFFFFu && kept_target > 0.0f ? sum / (canon_m * kept_target) : 0.0f;
-            // The frame before's reservoirs at the pixel's point and near it, where the surface there is the pixel's own
-            // kind: each its light (this frame's number; none where it kept none, its light is gone, or it found it in
-            // shadow: visibility reuse), its contribution weight, its confidence (the candidates behind it) and its
-            // surface, taken into this frame's eye space (the frame before's from this one's is the camera's move:
-            // its inverse is its rotation's transpose).
-            uint other[3] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-            float other_w[3] = {0.0f, 0.0f, 0.0f};
-            float other_m[3] = {0.0f, 0.0f, 0.0f};
-            float3 other_at[3] = {float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f)};
-            float3 other_n[3] = {float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f)};
-            uint others = 0u;
-            if (rt_history() && motion.z > 1.0f) {
-                uint wide, high;
-                g_reservoirs_before.GetDimensions(wide, high);
-                const float away_before = motion.z;
-                const float2 was = float2(id.xy) + 0.5f + motion.xy;
-                const float3 before = rt_eye_ray(g_ray_before, was) * away_before;
-                const float3 facing_before = float3(dot(g_before[0].xyz, s.smooth_), dot(g_before[1].xyz, s.smooth_), dot(g_before[2].xyz, s.smooth_));
-                const float3 move = float3(g_before[0].w, g_before[1].w, g_before[2].w);
-                for (uint j = 0u; j < (level >= 2u ? 3u : 1u); ++j) {
-                    float2 from_at = was;
-                    if (j != 0u) {
-                        seed = rt_hash(seed + 977u);
-                        const float2 near_ = rt_sample(id.xy, g_more.y, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
-                        const float turn = near_.x * 6.2831853f;
-                        from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
-                    }
-                    const int2 from = int2(floor(from_at));
-                    if (from.x < 0 || from.y < 0 || from.x >= int(wide) || from.y >= int(high)) {
-                        continue;
-                    }
-                    const float4 there = g_guide_before.Load(int3(from, 0));
-                    if (there.a == 0.0f) {
-                        continue;
-                    }
-                    const float3 place_before = rt_eye_ray(g_ray_before, float2(from) + 0.5f) * there.r;
-                    const float3 normal_before = rt_unpack_normal(there.a);
-                    if (abs(dot(facing_before, place_before - before)) > 0.02f * away_before + 2.0f ||
-                        dot(facing_before, normal_before) < 0.85f) {
-                        continue;
-                    }
-                    const float4 theirs = g_reservoirs_before.Load(int3(from, 0));
-                    const float behind = min(theirs.a, kMostLightM * rt_history_scale());
-                    if (!(behind > 0.0f)) {
-                        continue;
-                    }
-                    const float3 b = place_before - move;
-                    other_at[others] = g_before[0].xyz * b.x + g_before[1].xyz * b.y + g_before[2].xyz * b.z;
-                    other_n[others] = normalize(g_before[0].xyz * normal_before.x + g_before[1].xyz * normal_before.y +
-                                                g_before[2].xyz * normal_before.z);
-                    other_m[others] = behind;
-                    counted += behind;
-                    const uint was_index = uint(theirs.r) + uint(theirs.g) * 1024u;
-                    if (was_index != 0u && was_index <= g_kept.y && theirs.b > 0.0f) {
-                        const uint index = g_drops.Load(g_kept.x + (was_index - 1u) * 4u);
-                        if (index < g_glow.w) {
-                            other[others] = index;
-                            other_w[others] = theirs.b;
-                        }
-                    }
-                    ++others;
-                }
-            }
-            float weight = 0.0f;
-            if (others != 0u) {
-                // Pairwise MIS: the canonical reservoir and each other one weighed by the balance heuristic over
-                // confidence times target (the other's target at its own surface, the light as it stood the frame
-                // before: a light new this frame was none of its tries, target 0), each pair 1/k.
-                const float pair = 1.0f / float(others);
-                sum = 0.0f;
-                kept = 0xFFFFFFFFu;
-                if (canon != 0xFFFFFFFFu && canon_w > 0.0f) {
-                    float m = 0.0f;
-                    const float mine = canon_m * canon_target;
-                    const float4 was_light = asfloat(g_drops.Load4(g_kept.x + max(g_kept.y, 1u) * 4u + canon * 16u));
-                    for (uint j = 0u; j < others; ++j) {
-                        float4 p_;
-                        uint q_;
-                        const float theirs_t = was_light.w > 0.0f
-                            ? dot(emitter_light(g_glow.x + canon * 48u, other_at[j], other_n[j], self, p_, q_), kLuminance) : 0.0f;
-                        m += mine / max(mine + other_m[j] * theirs_t, 1e-20f);
-                    }
-                    const float w = pair * m * canon_target * canon_w;
-                    sum += w;
-                    kept = canon;
-                    kept_light = canon_light;
-                    kept_target = canon_target;
-                    kept_at = canon_at;
-                    kept_slot = canon_slot;
-                }
-                for (uint j = 0u; j < others; ++j) {
-                    if (other[j] == 0xFFFFFFFFu) {
-                        continue;
-                    }
-                    const uint index = other[j];
-                    const float3 light = emitter_light(g_glow.x + index * 48u, s.at, s.smooth_, self, place, slot);
-                    const float mine_t = dot(light, kLuminance);
-                    if (!(mine_t > 0.0f)) {
-                        continue;
-                    }
-                    float4 p_;
-                    uint q_;
-                    const float theirs_t = dot(emitter_light(g_glow.x + index * 48u, other_at[j], other_n[j], self, p_, q_), kLuminance);
-                    const float theirs = other_m[j] * theirs_t;
-                    const float m = theirs / max(theirs + canon_m * mine_t, 1e-20f);
-                    const float w = pair * m * mine_t * other_w[j];
-                    if (!(w > 0.0f)) {
-                        continue;
-                    }
-                    sum += w;
-                    seed = rt_hash(seed);
-                    if (rt_unit(seed) * sum < w) {
-                        kept = index;
-                        kept_light = light;
-                        kept_target = mine_t;
-                        kept_at = place;
-                        kept_slot = slot;
-                    }
-                }
-            }
-            if (kept != 0xFFFFFFFFu) {
-                weight = others != 0u ? min(sum / max(kept_target, 1e-20f), 60000.0f) : min(canon_w, 60000.0f);
-                // Its shadow: one ray, stopping short of the source's own body. A source over 50 units across is aimed
-                // at a point of its disc as the surface sees it, so its shadow is as soft as it is wide.
-                float3 aim = kept_at.xyz;
-                const float3 off = s.at - kept_at.xyz;
-                if (kept_at.w > 50.0f && dot(off, off) > 1.0f) {  // (a surface at the centre: no disc to turn)
-                    const float3 axis = off * rsqrt(dot(off, off));
-                    const float3 side = normalize(abs(axis.y) < 0.9f ? cross(axis, float3(0.0f, 1.0f, 0.0f)) : cross(axis, float3(1.0f, 0.0f, 0.0f)));
-                    const float3 up_ = cross(axis, side);
-                    const float2 u = rt_sample(id.xy, g_more.y, kSampleLightDisc);
-                    const float turn = u.y * 6.2831853f;
-                    aim += (side * cos(turn) + up_ * sin(turn)) * (sqrt(u.x) * kept_at.w);
-                }
-                const float3 to = aim - s.at;
-                const float far_ = length(to);
-                const float short_of = rt_short_of_light(s.origin, to / max(far_, 1e-3f), far_, kept_at);
-                // Cutouts too: a railing, a card, leaves cast the lamp's shadow, their holes not.
-                // The light's own body (its model's glowing parts) is passed over, the model's other parts shadow beyond
-                // the light's radius (inside it they are the source itself).
-                if (short_of > 1.0f &&
-                    blocked_but(s.origin, to / max(far_, 1e-3f), short_of, kMaskSolid | kMaskCutout | kMaskShadowOnly, kept_slot, true,
-                                kept_at)) {
-                    weight = 0.0f;
-                }
-                // The camera under water (g_more.z bit 12): what it sees lies in the water, and a lamp's light reaches it
-                // through as much water as the way from the lamp (rt_water_absorb, as the sun's rays under water take).
-                if ((g_more.z & 4096u) != 0u) {
-                    kept_light *= rt_water_absorb(far_);
-                }
-                // Far over what a picture shows is cut: the filter's moments stay finite.
-                added = min(kept_light * weight, float3(32.0f, 32.0f, 32.0f));
-                // Its highlight: the kept light's GGX lobe on the pixel's material (rt_mirror.hlsli mirror_material, the
-                // shared model's shade_highlight: every lit class has its lobe at its roughness, F0 0.04 for a plain
-                // dielectric), by the same weight; the lobe widened by the source's size as it is seen (Karis 2013).
-                // The light on a face square to it is kept_light over its facing. A glowing mesh (RtEmitter kind 1: a
-                // rail, a fence) a mirror's ray meets and shows sharp on a smooth surface; on a rough one that ray seldom
-                // finds a thin lamp, so the light's sample carries it, from none at roughness 0.05 to all at 0.2.
-                const float4 material = g_material.Load(int3(pixel, 0));
-                const uint bits = uint(material.b * 255.0f + 0.5f);
-                const bool mesh_lamp = kept < g_glow.w && g_drops.Load(g_glow.x + kept * 48u + 36u) == 1u;
-                const float lamp_share = mesh_lamp ? smoothstep(0.05f, 0.2f, material.r) : 1.0f;
-                const float3 l = (kept_at.xyz - s.at) / max(length(kept_at.xyz - s.at), 1e-3f);
-                const float facing_l = dot(s.smooth_, l);
-                // From Medium up: by High alone a Medium picture's lamps lit the floor but left no highlight on it.
-                if (weight > 0.0f && level >= 2u && lamp_share > 0.0f && mirror_lit(bits) && facing_l > 1e-3f) {
-                    const uint item_ = g_item_map.Load(int3(pixel, 0)).x;
-                    const uint word = item_ != 0u ? g_items.Load(g_at.x + (item_ - 1u) * kItemBytes + 60u) : 0u;
-                    const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(int3(pixel, 0)).rgb, word);
-                    const float3 v = -normalize(s.at);
-                    const ShadeLobes lobes = shade_lobes(m, max(dot(s.smooth_, v), kShadeNvLeast));
-                    const float3 spec = shade_highlight(m, lobes, s.smooth_, v, l, kept_at.w / max(far_, 1e-3f)) *
-                                        (kept_light / facing_l) * (weight * lamp_share);
-                    g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)), 0.0f));
-                }
-            }
-            g_reservoirs[id.xy] = rt_finite(float4(float((kept + 1u) & 1023u), float((kept + 1u) >> 10u), weight, min(counted, kMostLightM * rt_history_scale())));
         }
+        // (A light new this frame was none of the others' tries: its light a frame ago is 0.)
+        const bool known = canon.index != 0xFFFFFFFFu && asfloat(g_drops.Load(g_kept.x + max(g_kept.y, 1u) * 4u + canon.index * 16u + 12u)) > 0.0f;
+        LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, kMostLightM * rt_history_scale(), seed);
+        kept.weight = min(kept.weight, 60000.0f);
+        if (kept.weight > 0.0f) {
+            // The camera under water (g_more.z bit 12): what it sees lies in the water, and a lamp's light reaches it
+            // through as much water as the way from the lamp (rt_water_absorb, as the sun's rays under water take).
+            if ((g_more.z & 4096u) != 0u) {
+                kept.light *= rt_water_absorb(length(kept.place.xyz - s.at));
+            }
+            // Far over what a picture shows is cut: the filter's moments stay finite.
+            added = min(kept.light * kept.weight, float3(32.0f, 32.0f, 32.0f));
+            const float3 spec = lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight;
+            g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)), 0.0f));
+        }
+        g_reservoirs[id.xy] = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
     }
     g_lights[id.xy] = rt_finite(float4(added.r, 0.0f, added.g, added.b));
 }

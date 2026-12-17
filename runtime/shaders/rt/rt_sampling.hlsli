@@ -5,6 +5,8 @@
 #ifndef NEBULA_RT_SAMPLING_HLSLI
 #define NEBULA_RT_SAMPLING_HLSLI
 
+#include "shade_core.hlsli"
+
 #if !defined(RT_INOUT)  // C++ gives its own: a reference
 #define RT_INOUT(type) inout type
 #define RT_OUT(type) out type
@@ -35,6 +37,14 @@ void rt_basis(float3 n, RT_OUT(float3) t, RT_OUT(float3) b) {
     const float k = n.x * n.y * a;
     t = float3(1.0f + s * n.x * n.x * a, s * k, -s * n.x);
     b = float3(k, s + n.y * n.y * a, -n.y);
+}
+
+// The way to the eye and the way to a light in a surface's own frame, as the closure takes them (z the normal).
+void rt_in_frame(float3 n, float3 to_eye, float3 to_light, RT_OUT(float3) v, RT_OUT(float3) l) {
+    float3 t, b;
+    rt_basis(n, t, b);
+    v = float3(dot(to_eye, t), dot(to_eye, b), max(dot(to_eye, n), kPbrNvLeast));
+    l = float3(dot(to_light, t), dot(to_light, b), dot(to_light, n));
 }
 
 // Over the half-space n faces, by the cosine (the chance of a direction is cos / pi).

@@ -69,15 +69,8 @@ cbuffer FrameConstants : register(b0) {
                             // a ring of water: WaterRoad, OceanRing; 0 still water)
     float4 g_lens[4];       // the four nearest black holes' cores, the nearest first (rt_apply.hlsl rt_lens): xyz the centre in the eye's
                             // space, w the radius (0: none)
-    float4 g_sun_curve[2];  // the raster's light the sun's follows (rt_sun_facing): [0] rgb A, [1] rgb K (the display's
-                            // encoding), [0] w 1 when known
 };
 
-// The sun's diffuse light on a face at `facing` (its n.l, or the share of the sun a leaf passes) as the raster lights
-// it: GX sums the ambient and the key by n.l in the display's encoding and clamps at white (program.hlsli light_term),
-// so in linear light a face takes lin(sat(A + K n.l)) - lin(A) of the sun, concave in n.l and never past white; this
-// over the same at n.l 1 times g_sun_light (lin(sat(A + K)) - lin(A), the stage's gains and air on it). The sun's
-// visibility multiplies it. Unknown A and K (no key light named): n.l alone.
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).
 // Unclamped above 1, as traced_lin.
 float3 rt_lin(float3 c) {
@@ -93,21 +86,6 @@ float3 rt_lin(float3 c) {
 static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
 float3 rt_sun_about(float3 n) {
     return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
-}
-
-float3 rt_sun_facing(float facing) {
-    facing = saturate(facing);
-    const float3 sun = max(g_sun_light.rgb, 0.0f);
-    if (g_sun_curve[0].w == 0.0f) {
-        return sun * facing;
-    }
-    const float3 a = saturate(g_sun_curve[0].rgb), k = max(g_sun_curve[1].rgb, 0.0f);
-    // By sRGB's decode, as every colour of the raster's is taken (C8: by a 2.2 power the curve's foot, the shade's
-    // ambient, read a tenth of what the same colour reads on a surface).
-    const float3 shade = rt_lin(a);
-    const float3 whole = rt_lin(saturate(a + k)) - shade;
-    const float3 part = rt_lin(saturate(a + k * facing)) - shade;
-    return sun * select(whole > 1e-6f, saturate(part / max(whole, 1e-6f)), facing.xxx);
 }
 
 // I, the sky and bounce light at a surface, as a surface takes it: as traced (a corner, a ship's underside, a cave as
@@ -140,7 +118,7 @@ cbuffer PassConstants : register(b1) {
 
 // The item table (rt_walk.cpp rt_tables: thirty-two uints an item, kItemBytes; word 28 its cutout states (rt_common.hlsli
 // cutout_state); word 27 its colour map's level bias (a
-// float: rt_map_bias); word 26 its fog (rt_fogged); word 22 its own light (rt_item_light); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
+// float: rt_map_bias); word 26 its fog (rt_fogged); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
 static const uint kItemBytes = 128u;  // rt_walk.h kRtItemWords

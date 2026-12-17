@@ -128,7 +128,7 @@ float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) 
         return float3(1.0f, 1.0f, 1.0f);
     }
     const float wrapped = (dot(n, rt_sun_about(n)) + kGlazeWrap) / (1.0f + kGlazeWrap);
-    return (sun_traced ? rt_sun_facing(saturate(wrapped)) * lerp(kGlazeShade.xxx, 1.0f.xxx, v) : float3(0.0f, 0.0f, 0.0f)) + sky;
+    return (sun_traced ? rt_sun_on(wrapped) * lerp(kGlazeShade.xxx, 1.0f.xxx, v) : float3(0.0f, 0.0f, 0.0f)) + sky;
 }
 
 // The index a clear face shows against the medium about it: under water every glass and bubble by its index over
