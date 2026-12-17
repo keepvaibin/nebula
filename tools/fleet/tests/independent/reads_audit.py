@@ -106,8 +106,10 @@ def route_build(args):
             return types.SimpleNamespace(returncode=0, stdout="".join("%s: #deps %d, deps mtime 1 (VALID)\n%s\n" % (o, len(v), "".join("    %s\n" % p for p in v)) for o, v in logged.items()))
         if "--show-only=json-v1" in command:
             return types.SimpleNamespace(returncode=0, stdout=json.dumps({"tests": tests}))
+        if command[0] == "git" and {"diff", "ls-files"} & set(command):
+            return types.SimpleNamespace(returncode=0, stdout="")           # no source has changed since the trace
         raise AssertionError("route.py would start %s" % command)
-    route.subprocess, route.CONTROLS = types.SimpleNamespace(run=run, STDOUT=subprocess.STDOUT), 0
+    route.subprocess, route.CONTROLS = types.SimpleNamespace(run=run, STDOUT=subprocess.STDOUT, CalledProcessError=subprocess.CalledProcessError), 0
     return route, route.Build(args.build)
 
 
@@ -123,7 +125,7 @@ def compare(args):
         return 1
     missed, all_of = [], 0
     for path, tests in sorted(readers.items()):
-        made = route.plan(build, [path], state, wide=[])
+        made = route.plan(build, [path], state, wide=[], **({"opened": {}} if args.without_table else {}))
         all_of += bool(made["everything"])
         missed += [(test, path) for test in sorted(tests - set(made["tests"]))]
     print("%d files, %d pairs of test and file, %d files choose everything, %d MISSED" % (len(readers), sum(map(len, readers.values())), all_of, len(missed)))
@@ -148,6 +150,7 @@ def main():
         else:
             s.add_argument("--tree", required=True)
             s.add_argument("--reads", required=True)
+            s.add_argument("--without-table", action="store_true", help="route.py without its own reads.tsv. That table was made by this trace, so with it the answer is 0 by construction")
     args = p.parse_args()
     return trace(args) if args.what == "trace" else compare(args)
 

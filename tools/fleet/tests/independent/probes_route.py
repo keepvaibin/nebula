@@ -81,7 +81,7 @@ class Made:
         kept = self.route.subprocess, self.route.CONTROLS
         self.route.subprocess, self.route.CONTROLS = self.stand_in(), controls
         try:
-            self.code = self.route.cycle(types.SimpleNamespace(build=str(self.folder), files=files, base="HEAD", full=full, jobs=1, out=str(self.t.work / "out"), wide=str(self.t.work / "wide.tsv")))
+            self.code = self.route.cycle(types.SimpleNamespace(build=str(self.folder), files=files, base="HEAD", full=full, jobs=1, out=str(self.t.work / "out"), wide=str(self.t.work / "wide.tsv"), without_traces=False))
         finally:
             self.route.subprocess, self.route.CONTROLS = kept
         return json.loads((self.t.work / "out" / "cycle.json").read_text(encoding="utf-8"))

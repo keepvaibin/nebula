@@ -523,7 +523,9 @@ def trial(t, narrow, whole):
         if "--out" in command:
             place = pathlib.Path(command[command.index("--out") + 1])
             place.mkdir(parents=True, exist_ok=True)
-            (place / "cycle.json").write_text(json.dumps(answers.pop(0)))
+            said = answers.pop(0)
+            (place / "cycle.json").write_text(json.dumps(said))
+            (place / "ctest-tests.txt").write_text("\n".join(said["chosen"]) + "\n")
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
     shadow.subprocess = types.SimpleNamespace(run=run)
     shadow.measure_wait = types.SimpleNamespace(wait=lambda *a, **k: None)
