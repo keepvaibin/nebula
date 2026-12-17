@@ -38,6 +38,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 for folder in (HERE, HERE.parent / "gate"):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
+import background  # noqa: E402
 import hosts  # noqa: E402
 import leases  # noqa: E402
 import winproc  # noqa: E402
@@ -169,7 +170,7 @@ def play(args, asked, record, folder, command, env, echo, stopped):
     try:
         job = winproc.Job()
         with open(folder / "output.log", "wb") as out:
-            job.start(command, stdout=out, stderr=out, env=env, stdin=subprocess.DEVNULL,
+            job.start(background.wrap(command, env), stdout=out, stderr=out, env=env, stdin=subprocess.DEVNULL,
                       cwd=args.cwd or None)
         record.mark("started", outcome="running", child=job.child.pid)
         outcome, detail = watch(job, folder / "output.log", record, args.limit, args.stall, args.progress, echo, stopped)
