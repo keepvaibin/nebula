@@ -20,3 +20,10 @@ gate.start.no-line	agent-1	gap	the start check passes on exit 0 without its own 
 gate.run.only-is-not-final	agent-1	policy	`--final --only X` writes mode final, verdict pass: a reader of verdict.json alone takes it for the level
 gate.run.owed-tablet	agent-1	policy	a run that owes the tablet's checks has verdict pass: right for a development landing, not for a release
 gate.run.tablet-left-after-a-fail	agent-1	defect	owe_last turns a finished, failed check into owed and drops its records when the tablet leaves adb afterwards
+mods.runner-died-after-its-result	agent-2	gap	run_units drops each runner's exit code: a runner that ends with a fault beside passing results is a pass
+mods.only-misspelt	agent-2	defect	a misspelt --only beside a right one is dropped without a word, exit 0
+mods.only-other-renderer	agent-2	defect	an asked test that its `renderers` list leaves out is dropped without a word, exit 0
+mods.stale-declared-name	agent-2	defect	27 example tests have a declared name that is not their folder's: their old results are never removed and answer for a runner that died
+mods.stale-held-open	agent-2	gap	an old result that cannot be removed (rmtree ignore_errors) answers for the new run
+mods.copy-lost-a-suite	agent-2	gap	a reused copy that lost a suite's folder still matches its stamp: the suite leaves the run without a word
+mods.build-failed-once	agent-2	defect	a failed mod build is kept with the stamp, so a build ended by the machine stays failed until a file changes

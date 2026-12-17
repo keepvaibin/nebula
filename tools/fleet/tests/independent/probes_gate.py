@@ -7,7 +7,7 @@ import types
 
 from prove import probe
 
-REAL_LOG = "mods-tablet-20261208.log"
+REAL_LOG = "mods-tablet-20261208.txt"
 
 
 def a_gate(t, *more, real_quarantine=True):
