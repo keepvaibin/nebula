@@ -1237,16 +1237,28 @@ def unit_tests(g):
                     "-Dir", pathlib.Path(g.args.build_root) / "msvc"], log)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         summary = next((l.strip() for l in text.splitlines() if "tests passed" in l), last_line(text))
-        return counted(code, summary, text)
+        return counted(code, summary, text, LEAST["unit/windows"])
     return fn
 
 
-def counted(code, summary, text):
-    """(passed, summary[, None, kind]) of a ctest run: one that ran no test is tool, never a pass. ctest's summary says
-    'N tests failed out of M'."""
+# The fewest cases a whole check may have: fewer is a configure or a selection that lost them, whatever the rest says. Raise a number with
+# the tests; one that is lowered is seen in review. (2026-12-12: 175; the mod tests 632 on the tablet and 663 on the PC.)
+LEAST = {"unit/windows": 175, "mods": 600}
+
+
+def counted(code, summary, text, least=1):
+    """(passed, summary[, None, kind]) of a ctest run: one that ran no test is tool, never a pass, and so is one that skipped or left out a
+    test (ctest's `100% tests passed` counts the first as passed and does not count the second) or that has fewer than `least`. ctest's
+    summary says 'N tests failed out of M'."""
     m = re.search(r"out of (\d+)", text)
     if m is None or int(m.group(1)) == 0:
         return False, "no test ran: " + summary, None, "tool"
+    if code == 0:
+        unplayed = re.findall(r"^\s*\d+ - (\S+) \((Skipped|Disabled|Not Run)\)", text, re.M)
+        if unplayed:
+            return False, "%s, and %d did not run: %s" % (summary, len(unplayed), ", ".join(n for n, _ in unplayed[:6])), None, "tool"
+        if int(m.group(1)) < least:
+            return False, "%s: at least %d are expected" % (summary, least), None, "tool"
     return code == 0, summary
 
 
@@ -1368,7 +1380,8 @@ def start_check(g, renderer, extra=(), env=None):
                 code = 124
         said = [l for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
                 if l.startswith("start check")]
-        return code == 0, "exit %d: %s" % (code, said[-1] if said else "(no start check line)")
+        drawn = re.search(r"^start check: 300 frames drawn, [1-9]\d* pictures shown", "\n".join(said), re.M)
+        return code == 0 and bool(drawn), "exit %d: %s" % (code, said[-1] if said else "(no start check line)")
     return fn
 
 
@@ -1404,10 +1417,11 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
             guard_log.write_text("", encoding="utf-8")
             args = [a.replace("{out}", str(out)) for a in extra]
             env = {"NEBULA_SELF_TEST": "1", "NEBULA_SELF_TEST_LOG": str(guard_log)}
-            own, temp = log, None
+            own, temp, before = log, None, pathlib.Path(log).stat().st_size if pathlib.Path(log).is_file() else 0
             if workers > 1:
                 own = g.work / ("self-%s.log" % path.stem)
                 own.write_bytes(b"")
+                before = 0
                 if path.stem not in alone:
                     temp = tempfile.mkdtemp(prefix="self-")
                     env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
@@ -1425,6 +1439,11 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
             touched = next((l.strip() for l in guard_log.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()), "")
             if touched:
                 return False, "%s reached the live state: %s" % (path.stem, touched)
+            if code == 0 and "TestCase" in path.read_text(encoding="utf-8", errors="replace"):
+                said = pathlib.Path(own).read_bytes()[before:].decode("utf-8", "replace")
+                ran, skipped = (sum(map(int, re.findall(p, said, re.M))) for p in (r"^Ran (\d+) tests?", r"^OK \(.*\bskipped=(\d+)"))
+                if ran <= skipped:
+                    return False, "%s ran no case (%d found, %d skipped)" % (path.stem, ran, skipped)
             return code == 0, ""
 
         results = {}
@@ -1630,6 +1649,12 @@ class HarnessSource:
 
     def read(self, work, names):
         results, declared, problem = kinds.read_cases(work, self.suite_dir, names, self.renderer, kind_of_verdict)
+        # A file of another commit in this run's folder is left over or was put there: it must not answer for this one.
+        for f in kinds.result_files(work, self.suite_dir, self.renderer).values():
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                made_of = json.loads(f.read_text(encoding="utf-8")).get("commit")
+                if made_of and self.g.commit and not (made_of.startswith(self.g.commit) or self.g.commit.startswith(made_of)):
+                    problem = problem or "%s is a result of commit %s, not of %s" % (f.parent.parent.name, made_of[:10], self.g.commit[:10])
         if self.judge is not None and not problem:
             results = self.judge(self, work, results)
         return results, declared, problem
@@ -3342,8 +3367,11 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
             return False, "", cases
         if getattr(g, "history", None) is not None and not device:
             g.history.add(check, {t: (s, seen[t] == "pass") for t, s in mod_seconds(log).items() if t in seen})
+        whole = not only and not ((g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick)
         if not seen:
             cases.problem = "ran no case"
+        elif code == 0 and mod_rows_fault(log, renderer, LEAST["mods"] if whole else 1):
+            cases.problem = mod_rows_fault(log, renderer, LEAST["mods"] if whole else 1)
         elif code != 0 and all(v == "pass" for v in seen.values()):
             cases.problem = "the mod tests exited %d though every test passed" % code
         return code == 0 and not cases.problem, summarize(log, renderer), cases
@@ -3404,6 +3432,20 @@ def mod_seconds(log):
     lines = [l.split() for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
              if l.startswith("mod_tests: seconds ")]
     return {words[2]: float(words[3]) for words in lines if len(words) == 4}
+
+
+def mod_rows_fault(log, renderer, least):
+    """Why the rows of a mod run that ended with 0 cannot be all of it ("" for nothing): a test told twice, rows that are not as many as the
+    runner's own last line says, or fewer than `least`."""
+    text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+    rows = [l.split() for l in text.splitlines() if len(l.split()) >= 3 and l.split()[1] == renderer]
+    names = [r[0] for r in rows]
+    told = re.findall(r"^mod_tests: %s: (\d+) of (\d+) pass" % re.escape(renderer), text, re.M)
+    if len(set(names)) != len(names):
+        return "%s is told twice" % next(n for n in names if names.count(n) > 1)
+    if told and int(told[-1][1]) != len(names):
+        return "%d rows, and the runner says %s tests" % (len(names), told[-1][1])
+    return "%d mod tests: at least %d are expected" % (len(names), least) if len(names) < least else ""
 
 
 def verdicts(log, renderer):

@@ -20,6 +20,7 @@ Exit 0 when every case holds.
 """
 import argparse
 import contextlib
+import datetime
 import io
 import json
 import os
