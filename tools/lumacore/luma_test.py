@@ -34,6 +34,7 @@ an app reads from its own folder; libnebula_test_extension.so and luma-test.dyli
 importer is linked into the program (platform/apple/metal.cmake). The mods' code is code/macos-arm64/mod.dylib.
 """
 import argparse
+import concurrent.futures
 import datetime
 import decimal
 import hashlib
@@ -3609,13 +3610,15 @@ def settle_outputs(test, run_folder, ran, limit=OUTPUT_SECONDS, clock=time.monot
 
 
 def finish_pictures(run_folder):
-    kept = []
-    for ppm in sorted((run_folder / "pictures").glob("*.ppm")):
+    """Each picture of the run as a PNG, side by side: zlib lets the other threads run, and the machine is held until they are written. The files
+    are the same bytes in any order of work."""
+    def one(ppm):
         w, h, rgb = read_ppm(ppm)
         write_png(ppm.with_suffix(".png"), w, h, rgb)
         ppm.unlink()
-        kept.append(ppm.stem)
-    return kept
+        return ppm.stem
+    with concurrent.futures.ThreadPoolExecutor(min(16, os.cpu_count() or 4)) as pool:
+        return list(pool.map(one, sorted((run_folder / "pictures").glob("*.ppm"))))
 
 
 # "near": one renderer's pictures judged to within a bound of a stored picture, not bit for bit by the gate
