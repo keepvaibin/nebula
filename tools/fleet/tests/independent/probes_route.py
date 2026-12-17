@@ -51,6 +51,7 @@ class Made:
             return types.SimpleNamespace(returncode=0, stdout=json.dumps({"tests": [{"name": n, "command": c} for n, c in self.tests.items()]}))
         if "--output-junit" in command:
             names = open(command[command.index("--tests-from-file") + 1], encoding="utf-8").read().split()
+            self.ran = names
             rows = "".join('<testcase name="%s" classname="%s" time="0" status="%s">%s</testcase>\n' % (
                 n, n, *(("fail", '<failure message=""/>') if n in self.failing else ("run", ""))) for n in names)
             with open(command[command.index("--output-junit") + 1], "w", encoding="utf-8") as f:
@@ -58,17 +59,27 @@ class Made:
                     len(names), len(set(names) & set(self.failing)), rows))
             return types.SimpleNamespace(returncode=0)
         if command[0] == "ninja":
+            self.makes = getattr(self, "makes", 0) + 1
+            if self.after_make:
+                self.after_make()
+            if self.makes in self.ninja_fails:
+                return types.SimpleNamespace(returncode=1)
             return types.SimpleNamespace(returncode=0)
         return subprocess.run(command, **kwargs)
 
-    failing = ()
+    failing, ran, ninja_fails = (), (), ()
+
+    after_make = None
+
+    def stand_in(self):
+        return types.SimpleNamespace(run=self.answer, STDOUT=subprocess.STDOUT, CalledProcessError=subprocess.CalledProcessError, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL)
 
     def cycle(self, files, full, state=None, controls=0):
         """cycle.json of one `route.py cycle`, whose build and tests are answered here."""
         if state is not None:
             (self.folder / self.route.SCRATCH).write_text(json.dumps(state))
         kept = self.route.subprocess, self.route.CONTROLS
-        self.route.subprocess, self.route.CONTROLS = types.SimpleNamespace(run=self.answer, STDOUT=subprocess.STDOUT), controls
+        self.route.subprocess, self.route.CONTROLS = self.stand_in(), controls
         try:
             self.code = self.route.cycle(types.SimpleNamespace(build=str(self.folder), files=files, base="HEAD", full=full, jobs=1, out=str(self.t.work / "out"), wide=str(self.t.work / "wide.tsv")))
         finally:
@@ -78,7 +89,7 @@ class Made:
     def plan(self, files=None, state=None, controls=0):
         """The plan for these files (None: what route.py itself finds changed since HEAD)."""
         kept = self.route.subprocess, self.route.CONTROLS
-        self.route.subprocess = types.SimpleNamespace(run=self.answer, STDOUT=subprocess.STDOUT)
+        self.route.subprocess = self.stand_in()
         self.route.CONTROLS = controls
         try:
             build = self.route.Build(self.folder)
@@ -123,30 +134,65 @@ def outside_all(t):
 
 def in_git(t):
     m = Made(t)
+    # Tests of nothing here: what a cycle draws its control from.
+    for n in range(8):
+        name = "Other%d_tests" % n          # sorted first: the control must not be the test a probe asks for
+        m.tests[name] = [m.folder.as_posix() + "/" + name + ".exe"]
+        (m.folder / (name + ".exe")).write_bytes(b"MZ other")
     m.git("init", "-q")
     m.git("add", "-A")
     m.git("commit", "-qm", "one")
     return m
 
 
-@probe("route.committed-since", "broken", "route.changed_files", "a source was changed and committed since the tests last ran: nothing differs from HEAD, and the test is not run")
+def again(m):
+    """The tests a second `cycle` runs, which is asked of no file."""
+    m.ran = ()
+    done = m.cycle(None, False, controls=1)
+    return done["passed"] and "a_tests" not in m.ran, "files %s, ran %s, %s" % (done["files"], sorted(m.ran), "PASS" if done["passed"] else "no pass")
+
+
+@probe("route.committed-since", "broken", "route.cycle", "a source was changed and committed since the tests last ran: nothing differs from HEAD, and its test is not run")
 def committed(t):
     m = in_git(t)
+    assert "a_tests" in (m.cycle(None, False), m.ran)[1], "a first cycle runs every test"
     m.put("runtime/src/a.cpp", "a fault\n")
     m.git("commit", "-qam", "two")
-    p = m.plan()
-    return "a_tests" not in p["tests"], "changed files %s, chosen %s" % (p["files"], sorted(p["tests"]))
+    return again(m)
 
 
-@probe("route.taken-back-since", "broken", "route.changed_files", "the tests passed over an edit; the edit is taken back, so the source is another than the one that passed, and the test is not run")
+@probe("route.taken-back-since", "broken", "route.cycle", "the tests passed over an edit; the edit is taken back, so the source is another than the one that passed, and its test is not run")
 def taken_back(t):
     m = in_git(t)
     m.put("runtime/src/a.cpp", "the mend\n")
-    state = {"tests": {n: {"state": "pass", "at": 2} for n in m.tests}}
-    assert "a_tests" in m.plan(state=state)["tests"]
+    assert "a_tests" in (m.cycle(None, False), m.ran)[1]
     m.git("checkout", "-q", "--", "runtime/src/a.cpp")
-    p = m.plan(state=state)
-    return "a_tests" not in p["tests"], "changed files %s, chosen %s" % (p["files"], sorted(p["tests"]))
+    return again(m)
+
+
+@probe("route.nothing-since", "unrelated", "route.cycle", "nothing changed since the last cycle: its tests do not run again")
+def nothing(t):
+    m = in_git(t)
+    m.cycle(None, False)
+    _, words = again(m)
+    return "a_tests" in m.ran and "b_tests" in m.ran, words
+
+
+@probe("route.second-make-fails", "broken", "route.cycle",
+       "the first make shows a new reader of the changed header, the make of that reader fails, no test runs; the edit is committed and the next cycle passes without one")
+def second_make(t):
+    m = in_git(t)
+    m.cycle(None, False)
+    m.put("runtime/include/a.h", "a fault\n")
+
+    def listed():
+        m.deps["b.obj"] = [*m.deps["b.obj"], m.tree.as_posix() + "/runtime/include/a.h"]
+    m.after_make, m.makes, m.ninja_fails, m.ran = listed, 0, (2,), ()
+    done = m.cycle(None, False)
+    assert m.makes == 2 and not done["passed"] and not m.ran, (m.makes, done, m.ran)
+    m.after_make, m.ninja_fails = None, ()
+    m.git("commit", "-qam", "two")
+    return again(m)
 
 
 @probe("route.edited-in-place", "broken", "route.changed_files", "the same with an edit that is neither committed nor taken back")

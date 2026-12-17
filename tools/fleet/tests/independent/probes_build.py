@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 
+import time
+import types
 from prove import Absent, probe
 
 SMALL = ("near_time", "clear", "accumulate", "pose", "sharc_clear", "water_fft_rows", "water_ripple_fused")
@@ -146,6 +148,8 @@ def with_include(line, where):
         threads(target, "PROBE_THREADS, 5, 1")
         target.write_text(line + "\n" + target.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
         code, said, first = s.make()
+        if code != 0 and "that names no file" in said:
+            return False, "refused: an #include it cannot follow"
         assert code == 0, said
         path.write_text("#define PROBE_THREADS 6\n", encoding="utf-8", newline="\n")
         bad, words = s.same()
@@ -237,3 +241,144 @@ def step_inputs(t):
     inputs = "\n".join(l for l in cmake.splitlines() if "galaxy_rt_shader_inputs" in l or "DEPENDS" in l)
     left = [n for n in uses if n not in inputs]
     return bool(left), "uses %s, not named as inputs: %s" % (uses, left)
+
+
+# fast_build.py: what ninja cannot see -----------------------------------------------------------------------------------------------------
+
+def fast(t):
+    return t.module("tools/dev/fast_build.py")
+
+
+class Work:
+    """A git tree with one source, and what fast_build.py keeps of it. No ninja: an object is stale by ninja's own rule, a source no newer than it."""
+
+    def __init__(self, t):
+        self.fast, self.tree, self.root = fast(t), t.work / "tree", t.work / "root"
+        self.tree.mkdir()
+        self.root.mkdir()
+        self.source, self.object = self.tree / "a.cpp", self.root / "a.obj"
+        self.at = time.time_ns() - 10 ** 12
+        self.write("text A\n", 0)
+        for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one"]):
+            subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-C", str(self.tree), *words], check=True, capture_output=True,
+                           env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+
+    def write(self, text, at):
+        self.source.write_text(text, newline="\n")
+        os.utime(self.source, ns=(self.at + at * 10 ** 9,) * 2)
+
+    def build(self, later, ok=True):
+        """One fast_build: the times are set, ninja compiles what is newer, and only a build that ended well is written down."""
+        _, inputs = self.fast.freshen(self.fast.Tree(self.tree), self.root)
+        if not self.object.exists() or self.source.stat().st_mtime_ns > self.object.stat().st_mtime_ns:
+            self.object.write_bytes(self.source.read_bytes())
+            at = max(self.at + later * 10 ** 9, self.source.stat().st_mtime_ns + 1)
+            os.utime(self.object, ns=(at, at))
+        if ok:
+            self.fast.write_json(self.root / "inputs.json", inputs)
+
+    def stale(self):
+        return self.object.read_bytes() != self.source.read_bytes(), "the object holds %r, the source %r" % (self.object.read_text(), self.source.read_text())
+
+
+@probe("build.fast.older-copy", "broken", "fast_build.freshen", "an edit was built; the earlier file is put back with its own older time")
+def older_copy(t):
+    w = Work(t)
+    w.build(10)
+    w.write("text B\n", 20)
+    w.build(30)
+    w.write("text A\n", 0)
+    w.build(40)
+    return w.stale()
+
+
+@probe("build.fast.older-copy-after-failure", "broken", "fast_build.freshen",
+       "the same when the build of the edit ended red after it had compiled this file (another file's fault, a stop, an edit while it built)")
+def older_after_failure(t):
+    w = Work(t)
+    w.build(10)
+    w.write("text B\n", 20)
+    w.build(30, ok=False)
+    w.write("text A\n", 0)
+    w.build(40)
+    return w.stale()
+
+
+@probe("build.fast.same-size-and-time", "broken", "fast_build.Tree", "a file is replaced by another text of the same length that carries the same time")
+def same_time(t):
+    w = Work(t)
+    w.build(10)
+    subprocess.run(["git", "-C", str(w.tree), "status"], capture_output=True)
+    w.write("text C\n", 0)
+    w.build(40)
+    return w.stale()
+
+
+@probe("build.fast.deps-dropped", "broken", "fast_build.Folder.configure",
+       "a folder was configured once with --deps (sources that were not checked); without --deps the next build keeps them, and its result says it is a release build")
+def deps_dropped(t):
+    f = fast(t)
+    (t.work / "deps" / "sdl3-src").mkdir(parents=True)
+    tree = types.SimpleNamespace(folder=t.work / "tree")
+    tree.folder.mkdir()
+    ask = types.SimpleNamespace(profile="release", deps=str(t.work / "deps"))
+    _, first, why = f.settings_of(ask, tree)
+    assert why
+    at = t.work / "root" / "msvc"
+    at.mkdir(parents=True)
+    ninja = t.work / "ninja.exe"
+    ninja.write_bytes(b"")
+    cache = {"CMAKE_HOME_DIRECTORY": tree.folder.as_posix(), "CMAKE_MAKE_PROGRAM": ninja.as_posix(), **first}
+    (at / "CMakeCache.txt").write_text("".join("%s:STRING=%s\n" % item for item in cache.items()))
+    (at / "build.ninja").write_text("")
+    ask.deps = None
+    _, second, why = f.settings_of(ask, tree)
+    folder = f.Folder("msvc", tree.folder, t.work / "root", second, "no-cmake", ninja.as_posix(), dict(os.environ), t.work)
+    try:
+        configured = folder.configure()
+    except (f.Env, f.Failed, OSError) as error:
+        return False, "refused or configured again: %s" % error
+    left = [k for k in f.cache_values(at) if k.startswith("FETCHCONTENT_SOURCE_DIR_") and k not in second]
+    return not configured and bool(left) and not why, "configured again: %s; still from the unchecked folder: %s; local_only %s" % (configured, left, bool(why))
+
+
+def staged(name, what, spoil, kind="broken"):
+    @probe("build.fast." + name, kind, "fast_build.stage", what)
+    def run(t):
+        f = fast(t)
+        made, bin_folder = t.work / "made", t.work / "bin"
+        made.mkdir()
+        for n in ("Nebula.exe", "game.dll"):
+            (made / n).write_bytes(b"first " + n.encode())
+        plan = {n: made / n for n in ("Nebula.exe", "game.dll")}
+        f.stage(plan, bin_folder)
+        (made / "game.dll").write_bytes(b"later game.dll")
+        spoil(f, made, bin_folder, plan)
+        try:
+            f.stage(plan, bin_folder)
+        except f.Env as error:
+            return False, "refused: %s" % error
+        wrong = [n for n in plan if (bin_folder / n).read_bytes() != (made / n).read_bytes()]
+        extra = sorted(p.name for p in bin_folder.iterdir() if p.name not in plan and p.name != "stage.json")
+        return (not wrong and not extra) if kind == "good" else bool(wrong or extra), "wrong %s, beyond the plan %s" % (wrong, extra)
+    return run
+
+
+def half_way(f, made, bin_folder, plan):
+    real = f.shutil.copyfile
+    f.shutil = types.SimpleNamespace(copyfile=lambda *a: (_ for _ in ()).throw(OSError("no space left")))
+    try:
+        f.stage(plan, bin_folder)
+    except f.Env:
+        pass
+    finally:
+        import shutil
+        f.shutil = shutil
+    assert f.shutil.copyfile is real
+
+
+staged("stage", "one program was built again: the folder holds the new one", lambda *a: None, "good")
+staged("stage-half-way", "the stage before ended half way, with the drive full", half_way)
+staged("stage-by-hand", "a program of the folder was replaced by hand", lambda f, made, b, plan: (b / "Nebula.exe").write_bytes(b"by hand"))
+staged("stage-strange", "somebody put a library beside the programs", lambda f, made, b, plan: (b / "other.dll").write_bytes(b"x"))
+staged("stage-missing", "a program of the folder was deleted", lambda f, made, b, plan: (b / "Nebula.exe").unlink())

@@ -132,3 +132,7 @@ loop.look.software	agent-3	gap	a software adapter is not refused
 loop.look.lost-in-vulkan	agent-3	gap	VK_ERROR_DEVICE_LOST is not among the words for a lost card
 loop.capture.run-failed	agent-3	defect	1 in (0, None, True) is true in Python: a failed run counts as passed
 loop.capture.no-answer	agent-3	defect	no answer of the harness counts as passed
+route.second-make-fails	agent-1	defect	the state says the tree was seen after a make that failed and no test: the next cycle passes
+build.fast.older-copy-after-failure	agent-5	defect	inputs.json knows only builds that ended well: what a red build compiled is not in it
+build.fast.deps-dropped	agent-5	defect	the unchecked sources of an earlier --deps stay in the cache and the result says release
+build.fast.same-size-and-time	agent-5	gap	a file replaced with the same length and time is seen neither by git nor by ninja
