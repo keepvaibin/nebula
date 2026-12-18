@@ -1,3 +1,2 @@
 id	owner	class	finding
-visual.shimmer.half-the-light	agent-3	policy	the mean level may be half of the reference's (MEAN_LEVEL_LIMIT 0.5)
 pictures.failed-run	agent-1	policy	the picture check does not ask how its run ended: the run's own check is red for that, so this is a second lock only

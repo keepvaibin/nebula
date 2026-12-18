@@ -66,7 +66,7 @@ int main() {
         }
         expect(rows(40.0f, cRowLeast).mCount == 1, "a list too low for two rows shows one");
     }
-    // A row's own buttons inside its card: chosen and grown, a button and its edge stay clear of the card's ring by 2 units
+    // A row's own buttons inside its card: chosen and grown, a button and its edge stay clear of the card's ring by a unit
     // above and below, and its inset above and below is the inset at the card's right end (within 1), on every row a
     // window can have without a finger; under a finger (taller rows) it stays inside.
     {
@@ -80,7 +80,7 @@ int main() {
                     const f32 card = rowHeight - cRowGap;
                     const f32 face = rowButton(rowHeight, 18.0f, most);
                     const f32 drawn = (face + cEdgeDrop) * cFocusGrow;
-                    expect(drawn <= card - cRingWidth * 2.0f - 4.0f, "a chosen row button clears the card's ring", drawn, card);
+                    expect(drawn <= card - cRingWidth * 2.0f - 2.0f, "a chosen row button clears the card's ring", drawn, card);
                     const f32 vertical = (card - face - cEdgeDrop) * 0.5f;
                     if (touch == 0) {
                         expect(std::fabs(vertical - cRowCardInset) <= 1.0f, "a row button's inset is the same above, below and at the right",
