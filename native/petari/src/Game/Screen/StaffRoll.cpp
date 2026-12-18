@@ -1,6 +1,7 @@
 #include "Game/Screen/StaffRoll.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/Nerve.hpp"
+#include "Game/Scene/GameSceneFunction.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/InformationMessage.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
@@ -737,6 +738,18 @@ StaffRollLine* StaffRoll::addLineLayout() {
 namespace MR {
     StaffRoll* getStaffRoll() {
         return MR::getSceneObj< StaffRoll >(SceneObj_StaffRoll);
+    }
+
+    bool startStaffRoll() {
+        if (!MR::isExistSceneObj(SceneObj_StaffRoll)) {
+            return false;
+        }
+        GameSceneFunction::requestStaffRoll();
+        MR::deactivateDefaultGameLayout();
+        MR::offPlayerControl();
+        MR::openWipeFade();
+        getStaffRoll()->appear();
+        return true;
     }
 };  // namespace MR
 

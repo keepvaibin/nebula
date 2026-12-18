@@ -124,4 +124,8 @@ private:
 
 namespace MR {
     StaffRoll* getStaffRoll();
+    // The credits test (tests/engine/credits-without-music): the credits begun in the ending stage as the story's credits
+    // step begins them (the scene in its credits nerve, the game's layout off, the player held, the roll shown). False,
+    // and nothing done, where the stage holds no credits.
+    bool startStaffRoll();
 };  // namespace MR

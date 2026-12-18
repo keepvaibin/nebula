@@ -1,0 +1,60 @@
+{
+  "harness": 1,
+  "name": "credits-without-music",
+  "about": "The credits in the ending stage with no stream of music the game can read (GALAXY_TEST_UNREADABLE=.ast): they do not wait for their music, the title logo comes and the lines scroll on the game's steps (N-40). Before 36be6228bf the roll waited for the music to be prepared and the screen stayed empty for ever.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EpilogueDemoStage",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_TEST_UNREADABLE=.ast"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::startStaffRoll",
+      "signature": "bool()",
+      "args": [],
+      "fact": "credits.started"
+    },
+    {
+      "at": 300,
+      "picture": "logo"
+    },
+    {
+      "at": 2400,
+      "picture": "lines"
+    },
+    {
+      "at": 2460,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "credits.started",
+      "is": true
+    },
+    {
+      "log": "host: test: a read of \\S+\\.ast fails \\(GALAXY_TEST_UNREADABLE\\)"
+    },
+    {
+      "picture": "logo",
+      "like": "refs/{renderer}/logo.png",
+      "within": {
+        "rmse": 1.0
+      }
+    },
+    {
+      "picture": "lines",
+      "like": "refs/{renderer}/lines.png",
+      "within": {
+        "rmse": 1.0
+      }
+    }
+  ]
+}
