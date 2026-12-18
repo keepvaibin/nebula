@@ -1216,9 +1216,15 @@ void settle_settings_apply(bool wait) {
             s_display_confirm_deadline_ms = galaxy::steady_ms() + kDisplayConfirmMs;
         }
         s_settings_applied_ms = galaxy::steady_ms();
-        std::cerr << "[settings] applied " << s_applying_changes << " change" << (s_applying_changes == 1u ? "" : "s") << '\n';
+        // Also to the extensions' log (a test's "cond log" waits on it): the Apply lands frames after its key, when the
+        // worker has written the files.
+        const std::string applied =
+            "applied " + std::to_string(s_applying_changes) + " change" + (s_applying_changes == 1u ? "" : "s");
+        std::cerr << "[settings] " << applied << '\n';
+        galaxy::extensions::log_line("settings:", applied.c_str());
     } else if (outcome == Outcome::WriteFailed) {
         std::cerr << "[settings] not applied: the settings files could not be written\n";
+        galaxy::extensions::log_line("settings:", "not applied: the settings files could not be written");
         show_controls_message("COULD NOT SAVE THE SETTINGS. NOTHING WAS CHANGED");
     }
     if (s_save_after_apply.exchange(false, std::memory_order_acq_rel)) {
