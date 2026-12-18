@@ -1,11 +1,13 @@
-# The finished Setup run the way a player's PC runs it, where there is no game (D-11): a first install into an empty
-# folder, the installed programs' start checks, an update from an older install (run-setup-update-e2e.ps1 -StartCheck:
-# interrupted half way, completed, rolled back, forward again, refused while Nebula runs) and the uninstall.
+# The finished Setup run the way a player's PC runs it, where there is no game (D-11): the install (the programs put
+# around a kept packed game), the installed programs' start checks, an update from an older install
+# (run-setup-update-e2e.ps1 -StartCheck: interrupted half way, completed, rolled back, forward again, refused while Nebula
+# runs) and the uninstall.
 # The packed game is a stand-in: content\ holds this tree's content marker and a game.pak that is a store header of this
-# tree's version, which Setup keeps as the packed game it has (setup_engine.cpp ContentValid), so no disc is read.
-# Its own folders (-Work) and LOCALAPPDATA: the PC's own install, saves and settings stay as they are. Setup still adds
-# and removes its Apps and Features entry and Start menu shortcut for the test install: run it on a CI runner or a PC
-# that is ours to change.
+# tree's version, which Setup keeps as the packed game it has (setup_engine.cpp ContentValid), so no disc is read. The
+# folder starts as one of Setup's roots (its nebula-setup.json, ownership.cpp IsInstallRoot) whose program folders are gone:
+# Setup installs only into an empty folder or its own, and from its own it puts the programs back around the kept game.
+# Its own folders (-Work) and its own LOCALAPPDATA for Setup, by which Setup leaves the PC's shortcuts, Apps and Features
+# entry and registry alone (setup_engine.cpp Register and Uninstall): the PC's own install, saves and settings stay as they are.
 #   run-setup-ci.ps1 -Setup <Nebula-Setup-X.exe> -Version <X> -Work <folder> [-Loader <folder with vulkan-1.dll>] [-NoMods]
 # -Loader: the Vulkan loader for NebulaVk's start check (a runner has none installed; the start check action builds one).
 param([Parameter(Mandatory = $true)][string]$Setup, [Parameter(Mandatory = $true)][string]$Version,
@@ -28,6 +30,7 @@ function Hash-Tree([string]$dir) {
 }
 function Version-Intact([string]$version) {
     $dir = Join-Path $root "versions\$version"
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'install.json'))) { return $false }
     $manifest = Get-Content -Raw (Join-Path $dir 'install.json') | ConvertFrom-Json
     $count = 0
     foreach ($p in $manifest.files.PSObject.Properties) {
@@ -59,6 +62,7 @@ $content = Join-Path $root 'content'
 New-Item -ItemType Directory -Force $content, (Join-Path $data 'saves\title\00010000\524d4745\data'), (Join-Path $data 'settings') | Out-Null
 # The stand-in packed game: the marker, and a store header ("NBSTORE\0", the version) padded past the 1 MB a packed game
 # must have (setup_engine.cpp StoreOpens).
+[IO.File]::WriteAllText((Join-Path $root 'nebula-setup.json'), "{`"schema`": `"nebula.root.v1`", `"legacyTools`": false}`n")
 [IO.File]::WriteAllText((Join-Path $content 'content.json'), "{`"formatVersion`": $format}`n")
 $pak = New-Object byte[] (1280 * 1024)
 [Text.Encoding]::ASCII.GetBytes("NBSTORE`0").CopyTo($pak, 0)
@@ -70,9 +74,9 @@ $pakHash = (Get-FileHash -LiteralPath (Join-Path $content 'game.pak')).Hash
 $dataBefore = (Hash-Tree (Join-Path $data 'saves')) + (Hash-Tree (Join-Path $data 'settings'))
 "Setup $Version into $root (content format $format, store $store)"
 
-# 1. A first install into a folder that holds only the packed game.
+# 1. The install into Setup's root that holds only the packed game.
 $result = Run-Setup @()
-Check ($result -eq 0) "the first install completes (exit $result)"
+Check ($result -eq 0) "the install completes (exit $result)"
 if ($result -ne 0) { Setup-Errors; "$failures failure(s)"; exit 1 }
 $current = Get-Content -Raw (Join-Path $root 'current.json') | ConvertFrom-Json
 Check ($current.version -eq $Version) "current.json names $($current.version)"
@@ -86,6 +90,8 @@ $parts = @('nebula_test_extension.dll', 'luma-test.dll') | Where-Object { Test-P
 Check ($parts.Count -eq 0) "no test part is installed$(if ($parts.Count) { ' (' + ($parts -join ', ') + ')' })"
 Check (Test-Path -LiteralPath (Join-Path $root 'Nebula.exe')) "the install root has its Nebula.exe"
 Check ((Get-FileHash -LiteralPath (Join-Path $content 'game.pak')).Hash -eq $pakHash) "the packed game is kept as it was"
+# The steps below start, relabel and update this install: with it wrong they would only fail again.
+if ($failures -ne 0) { Setup-Errors; "$failures failure(s)"; exit 1 }
 
 # 2. Each installed program passes its start check, run from a copy of the installed folder (the loader a runner needs is
 # put beside the copy, not into the install).

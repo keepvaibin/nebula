@@ -436,9 +436,9 @@ jobs:
         with:
           folder: ${{ runner.temp }}\bin
           programs: Nebula NebulaVk NebulaD11 Nebula-x86-64-v2 NebulaVk-x86-64-v2 NebulaD11-x86-64-v2
-      # The finished Setup as a player runs it (D-11): a first install, the installed programs' start checks, an update from
-      # an older install (interrupted, completed, rolled back, refused while Nebula runs) and the uninstall, with a stand-in
-      # packed game (no disc on a runner). The Vulkan loader and driver are the start check's, above.
+      # The finished Setup as a player runs it (D-11): the install around a kept packed game, the installed programs' start
+      # checks, an update from an older install (interrupted, completed, rolled back, refused while Nebula runs) and the
+      # uninstall, with a stand-in packed game (no disc on a runner). The Vulkan loader and driver are the start check's, above.
       - name: Install, update, roll back and uninstall (the Setup)
         shell: pwsh
         env:
