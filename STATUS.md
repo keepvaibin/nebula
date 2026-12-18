@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-17 02:34. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-17 20:33. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -546,7 +546,7 @@ No tool was mended.
 - 2026-12-05 N-1017: the full-screen switch is also proved by one visible run, with the owner's leave of 12-05: tests/visible/borderless-switch, played by hand under the gate lock, never by the gate (because windowed -> borderless (3840x2160, the monitor) -> windowed from the settings' DISPLAY MODE row, each applied and kept, passed on Direct3D 12 (D:/NebulaWork/build/n1017-visible); the gate's runs stay hidden)
 - 2026-12-05 N-1083: the game scene's layout folders are read ahead whole (23 MB of the US disc's, 1.6 MB of its language's) when a scene change is asked, not a list of the layouts a scene opens: no table of the game names them (each class opens its own), and a list kept by hand goes stale (because the read-ahead thread reads them during the scenario select, before the scene's first load; pages already in the file cache cost no drive read at the next ask, and the system may drop them; the tablet's cold load gained with it (initAfterScenarioChosen 346 -> 234 ms))
 
-## Checks changed during the run (406)
+## Checks changed during the run (438)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -954,6 +954,38 @@ No tool was mended.
 - 2026-12-13 W1-A6 tools/lumacore/harness_settings_test.py: the check of the ray tracing keys alone is replaced by one of every key of both files (allowed by audit 06 section 1 and the task w1-settings-sec-gate, deliverable 2)
 - 2026-12-14 W4F-A6 tools/gate/tests/nebula_text_test.py: three cases more: pieces joined with a number, the reasons anti-aliasing does not run, texts joined with "; " (allowed by the task w4f-ipad-pro-ios-sim-14lang-ui-fit-and-prepush-audit, pillar 1)
 - 2026-12-14 W4F-A6 tools/gate/tests/tier0_rules_test.py: the rule text-fit in the cases and in the scratch tree (allowed by the task w4f-ipad-pro-ios-sim-14lang-ui-fit-and-prepush-audit, pillar 1)
+- 2026-12-17 D-44 cmake/unit_tests.cmake: the shader test's argument names the repository by galaxy_root (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-38 tools/fleet/tests/independent/known-missed.tsv: 31 lines go: each of those probes is right now (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-38 tools/fleet/tests/independent/probes_background.py: the blind desktop is blind to both ways of opening it (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-17 tools/fleet/tests/independent/probes_gate.py: a ctest case says which tests are asked of it; a probe more, one test in another's place (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13,D-17 tools/gate/gate.py: a ctest check asks for each test by name (unit-tests.tsv) where it asked for a least count; a failure of main itself fails the run (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-17 tools/gate/icarus_remote.py: the second PC's unit tests are asked for by name too (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13,D-14 tools/gate/kinds.py: a test that fails on main too, and a flake, fail the run; a result that says two things is no pass (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-48 tools/gate/strictness.py: a block may be a function (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-48 tools/gate/strictness.tsv: kinds.py is watched whole, and eight judging files and lists more (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13 tools/gate/tests/early_stop_test.py: main's own failure and a flake end the run red (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13 tools/gate/tests/gate_levels_test.py: a history line of a known failure says fail (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-17 tools/gate/tests/gate_line_test.py: the stand-in ctest names the tests (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-17 tools/gate/tests/icarus_test.py: the stand-in ctest names the tests (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-17 tools/gate/tests/icarus_writer_test.py: the stand-in ctest names the tests (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13 tools/gate/tests/landing_test.py: a landing result carries what was left aside (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-15 tools/gate/tests/push_checks_test.py: a ratchet script that is missing refuses the push (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-08 tools/gate/tests/release_guard_test.py: the newest whole Check run decides, with each wanted job green (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13 tools/gate/tests/replays_software_test.py: a crash that passes alone fails the run (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-13,D-14,D-17 tools/gate/tests/result_kinds_test.py: flakes and failures of main are fails; names of unit tests; a result against itself (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-48 tools/gate/tests/strictness_test.py: the block case plays gate.py, a number and a function, as kinds.py is watched whole (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-38 tools/lumacore/luma_test.py: a run is a pass only on the renderer, card, tracer preset and picture size asked, with pictures in time, of more than one colour and at the game's pace; a picture cut inside its header no longer holds the runner for ever (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-38 tools/lumacore/tests/harness_clock_test.py: the stand-in runs name their card and take pictures of the window's size; pictures cut at 7 places (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-38 tools/lumacore/tests/harness_constants_watch_test.py: the stand-in runs name their card (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-08 tools/release_guard.py: the newest Check run that is not cancelled decides, and each job of github_jobs.tsv must have run (allowed by the assignment of 2026-12-17, group S0)
+- 2026-12-17 D-41 tools/gate/tests/linux_apprun_moves_test.py: the planted install folders hold nebula-game.sh, the scripts' shared part; the planted faults are in it (allowed by the assignment of 2026-12-17)
+- 2026-12-17 D-41 tools/gate/tests/linux_install_test.py: another file is taken away for the failure with no word of its own (allowed by the assignment of 2026-12-17)
+- 2026-12-17 D-45 tools/gate/tests/gamedata_test.py: the older folders are registered by the key they say, not by a guess from the branches; those cases went with the guess (allowed by the assignment of 2026-12-17)
+- 2026-12-17 A4-75 tools/gate/tests/cmake_copy_guard_test.py: CMake's message is read without its line breaks (allowed by the assignment of 2026-12-17)
+- 2026-12-17 D-15 tools/release_verdict.py: new: it decides from the tested package whether it may be signed (allowed by the assignment of 2026-12-17)
+- 2026-12-17 D-15 tools/fleet/attempt.py: new: it decides from the tested package whether it may be signed (allowed by the assignment of 2026-12-17)
+- 2026-12-17 D-15 tools/release_cases.json: new: it decides from the tested package whether it may be signed (allowed by the assignment of 2026-12-17)
+- 2026-12-17 C-12 tools/lumacore/harness_copies_test.py: the header's third point names the new fourth one; no check removed (allowed by the assignment of 2026-12-17)
 
 ## Tool faults
 
