@@ -1,30 +1,33 @@
 ---
 title: "Chapter 7: Hooks and your own objects"
 shortTitle: 7. Hooks and objects
-intro: Run your code before, after or around the game's own functions, and make a Goomba of your own that moves from state to state.
+intro: Intercept game functions with hooks, subclass an existing enemy into a custom actor, and drive its behavior with a state machine.
 contentType: get-started
 ---
 
 ## What you make
 
-Two changes to the game. Every star bit Mario collects counts twice. And in every stage, a Sleepy Goomba appears near Mario: a Goomba that walks for five seconds, naps for three, and wakes up again.
+You will modify real Super Mario Galaxy gameplay in two ways:
+
+1. **Double Star Bits:** Every Star Bit Mario collects counts for two.
+2. **Sleepy Goomba:** A custom enemy subclassed from `Kuribo` (Goomba) that spawns near Mario in every stage, walks for 5 seconds, takes a 3-second nap, and wakes right back up.
 
 ## How it works
 
-The game is made of functions, such as `Mario::tryJump` and `MR::addStarPiece`. A hook puts your code where the game calls one of them:
+Super Mario Galaxy's gameplay is built out of C++ functions like `Mario::tryJump` and `MR::addStarPiece`. **Hooks** attach your LumaScript code directly to those functions:
 
 ```text
- the game calls MR::addStarPiece(1)
+ game calls MR::addStarPiece(1)
         │
-        ├── hook before ...   your code first; it may skip the game's function
+        ├── hook before ...   runs first; can call skip to cancel the original call
         │
-        ├── wrap ...          your code around it: change the arguments,
-        │     proceed() ────► the game's own MR::addStarPiece runs here
+        ├── wrap ...          surrounds the call: inspect/modify arguments, then call
+        │     proceed() ────► original MR::addStarPiece runs here
         │
-        └── hook after ...    your code last; it can read and change the result
+        └── hook after ...    runs last; can inspect or modify the return value
 ```
 
-A class of your own can start from one of the game's classes, such as `Kuribo` (the Goomba), and change what it does. A state machine gives it a few named states and moves between them, the way the game's own objects work.
+To create a new actor, you subclass any game class (like `Kuribo`), override methods such as `control()`, and attach a **state machine** (`states`) that transitions between timed or condition-driven states:
 
 ```text
  states Nap for SleepyGoomba:   Awake ──5 s──► Asleep ──3 s──► Awake ...
@@ -32,91 +35,130 @@ A class of your own can start from one of the game's classes, such as `Kuribo` (
 
 ## The script
 
-1. Make the mod and add LumaKit:
+### Step 1: Create the mod
 
-   ```shell
-   lumalink new sleepy-goombas --id sleepy-goombas --name "Sleepy Goombas" --summary "Goombas nap now and then, and star bits count twice." --author YOUR-NAME
-   lumalink add need lumakit sleepy-goombas
-   ```
+```shell
+lumalink new sleepy-goombas --id sleepy-goombas --name "Sleepy Goombas" --summary "Goombas nap now and then, and star bits count twice." --author YOUR-NAME
+lumalink add need lumakit sleepy-goombas
+```
 
-1. Create `sleepy-goombas/source/main.lum`:
+### Step 2: Hook Star Bit collection and jumps
 
-   <!-- sample file: source/main.lum -->
-   ```lumascript source/main.lum
-   use kit.actor
-   use kit.player
+Create `sleepy-goombas/source/main.lum`. Use `wrap` on `MR::addStarPiece(num)` so you can double `num` before calling `proceed()`, and add a `hook before` on `Mario::tryJump()` to log progress:
 
-   var doubled: u32 = 0
+```lumascript
+use kit.actor
+use kit.player
 
-   // Each star bit Mario collects counts twice.
-   wrap MR::addStarPiece(num) {
-       num *= 2
-       doubled += 1
-       proceed()
-   }
+var doubled: u32 = 0
 
-   hook before Mario::tryJump() {
-       log "jump ({doubled} star bits doubled so far)"
-   }
+wrap MR::addStarPiece(num) {
+    num *= 2
+    doubled += 1
+    proceed()
+}
 
-   // A Goomba that naps: placed in a stage as SleepyGoomba, or made from code.
-   class SleepyGoomba : Kuribo {
-       var naps: int = 0
+hook before Mario::tryJump() {
+    log "jump ({doubled} star bits doubled so far)"
+}
+```
 
-       override fn control() {
-           if is_state(Nap.Asleep) {
-               return                          // asleep: the Goomba does not move
-           }
-           base.control()
-       }
-   }
+### Step 3: Subclass `Kuribo`, attach a state machine, and spawn it
 
-   states Nap for SleepyGoomba {
-       state Awake {
-           wait 5 seconds
-           go Asleep
-       }
-       state Asleep {
-           enter {
-               naps += 1
-               log "nap {naps}"
-           }
-           wait 3 seconds
-           go Awake
-       }
-       start Awake
-   }
+Extend `Kuribo` into `SleepyGoomba`, override `control()` to freeze movement while `is_state(Nap.Asleep)` is true (and delegate to `base.control()` otherwise), define `states Nap for SleepyGoomba`, and spawn one beside Mario in `on player ready`.
 
-   // One SleepyGoomba a little way from Mario in each stage you enter.
-   on player ready {
-       guard let at = player.pos() else { return }
-       if actor.spawn_game("SleepyGoomba", at + vec3(300.0, 0.0, 0.0)) == none {
-           log "no SleepyGoomba here"
-       }
-   }
-   ```
+Here is the complete `sleepy-goombas/source/main.lum`:
 
-* `wrap MR::addStarPiece(num)` names the game function's argument `num`. The wrap doubles it, then `proceed()` runs the game's own function with the new value.
-* `hook before Mario::tryJump()` runs before each jump. It changes nothing; it only writes to the mod log.
-* `class SleepyGoomba : Kuribo` makes a new kind of object that starts as a Goomba. `var naps` is a field each Sleepy Goomba has for itself.
-* `override fn control()` replaces the Goomba's `control`, which the game calls on every step to move it. `base.control()` runs the Goomba's own. While the Goomba is asleep, the override returns without it, so the Goomba stands still.
-* `states Nap for SleepyGoomba` gives every Sleepy Goomba its own state machine. A state's body can wait, like a task. `enter` runs each time the machine enters the state, and `go` moves to another state.
-* `actor.spawn_game` makes an object by its class name, here your own. Stages can also place it by name, like any of the game's objects.
+<!-- sample file: source/main.lum -->
+```lumascript source/main.lum
+use kit.actor
+use kit.player
 
-LumaLink checks every game name you use, such as `Kuribo`, `control` and `MR::addStarPiece`, against the game when it builds. A name that doesn't exist, or a function you can't hook, stops the build and says which. For every class and its functions, see [Classes](../../reference/classes.md).
+var doubled: u32 = 0
+
+// Double every Star Bit Mario collects.
+wrap MR::addStarPiece(num) {
+    num *= 2
+    doubled += 1
+    proceed()
+}
+
+hook before Mario::tryJump() {
+    log "jump ({doubled} star bits doubled so far)"
+}
+
+// Custom Goomba subclass that pauses every few seconds to nap.
+class SleepyGoomba : Kuribo {
+    var naps: int = 0
+
+    override fn control() {
+        if is_state(Nap.Asleep) {
+            return                          // asleep: skip normal movement
+        }
+        base.control()
+    }
+}
+
+states Nap for SleepyGoomba {
+    state Awake {
+        wait 5 seconds
+        go Asleep
+    }
+    state Asleep {
+        enter {
+            naps += 1
+            log "nap {naps}"
+        }
+        wait 3 seconds
+        go Awake
+    }
+    start Awake
+}
+
+// Spawn one SleepyGoomba beside Mario in every stage.
+on player ready {
+    guard let at = player.pos() else { return }
+    if actor.spawn_game("SleepyGoomba", at + vec3(300.0, 0.0, 0.0)) == none {
+        log "no SleepyGoomba here"
+    }
+}
+```
+
+> [!TIP]
+> LumaLink verifies every game symbol (`Kuribo`, `control`, `MR::addStarPiece`) against the game description at compile time. Browse all available classes and methods in [Classes](../../reference/classes.md).
 
 ## Try it
 
-1. Run the mod with `lumalink run sleepy-goombas`, and enter Good Egg Galaxy.
-1. Find the Sleepy Goomba to the side of Mario. Watch it walk, stop, and walk again. The mod log counts its naps.
-1. Collect a star bit. The star bit counter goes up by two.
-1. While the game runs, change `wait 3 seconds` in `Asleep` to `wait 10 seconds`, save, and leave and enter the stage. The Goomba sleeps longer.
+1. Launch with `lumalink run sleepy-goombas` and enter Good Egg Galaxy.
+2. Spot your Sleepy Goomba standing near Mario: watch it march for 5 seconds, stop dead for a 3-second nap, then resume walking. Check **Settings** > **Mods** > **Log** to see each `nap` entry.
+3. Grab a Star Bit—the HUD counter jumps by 2 instead of 1!
+4. **Live-edit experiment:** Change `wait 3 seconds` inside `Asleep` to `wait 10 seconds`, save, and re-enter the stage to give your Goomba a longer nap.
+
+## Quick check
+
+What happens if you delete `base.control()` from `SleepyGoomba`'s `override fn control()`?
+
+* **A.** LumaLink automatically calls `base.control()` at the end of the override.
+* **B.** The Goomba never runs `Kuribo::control()`, so it freezes in place even while `Awake`.
+* **C.** The game crashes with a script error.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** Overriding `control()` replaces the base class behavior unless you explicitly call `base.control()`. Returning early while `Asleep` skips movement on purpose; omitting `base.control()` entirely skips it all the time.
+
+</details>
 
 ## Challenge
 
-Make a Goomba that naps only when Mario comes within 1000 units of it. Use `wait until` in `Awake`, and compare `player.pos()` with the Goomba's own position, `self.mPosition`.
+Turn Sleepy Goomba into a **Dozy Goomba** that only falls asleep when Mario walks within `1000.0` units of it. Use `wait until` inside `Awake` and compare `player.pos()` against the Goomba's position (`self.mPosition`).
 
-<details><summary>Show a solution</summary>
+<details><summary>Need a hint?</summary>
+
+Write a helper `fn near_mario(at: vec3) -> bool` that unwraps `player.pos()` and returns `length(mario - at) < 1000.0`. Inside `state Awake`, replace `wait 5 seconds` with `wait until near_mario(self.mPosition)`.
+
+</details>
+
+<details><summary>Show solution</summary>
 
 ```lumascript
 use kit.player
@@ -148,13 +190,15 @@ states Doze for DozyGoomba {
 }
 ```
 
-`self` is the Goomba the machine belongs to, and `mPosition` is the position field every game object has.
+Inside a state machine attached to a class, `self` refers to the actor instance running that state machine, and `mPosition` is the world-space position field inherited from `LiveActor`.
 
 </details>
 
 ## Watch out
 
-**`proceed()` twice.** A wrap runs the game's function at most once on any path:
+### Calling `proceed()` more than once in a `wrap`
+
+A `wrap` hook may invoke `proceed()` at most once along any execution path:
 
 <!-- sample: S0122 -->
 ```lumascript
@@ -168,10 +212,10 @@ wrap MR::addStarPiece(num) {
 error S0122: `proceed()` may run a second time on one path (the first is on line 2), and the game function would run twice (source/main.lum:3:5)
 ```
 
-**`proceed()` in a `before` hook.** Only a `wrap` runs the game's function itself. In a `hook before`, the game runs it after your code anyway, unless you `skip` it. The build stops with S0121.
+### Calling `proceed()` inside `hook before`
 
-**A Goomba that never moves.** If an override forgets `base.control()`, the game's own movement never runs. That is what you want while it naps, and a surprise the rest of the time.
+Only `wrap` controls when the original function executes via `proceed()`. In `hook before`, the original function runs automatically afterward unless you execute `skip`. Calling `proceed()` in `hook before` stops the build with `S0121`.
 
 ## Next
 
-In [Chapter 8: Final project](08-final-project.md), you put it all together in a photo mode, with a test that checks it for you.
+In [Chapter 8: Final project: photo mode](08-final-project.md), you will combine inputs, hooks, tasks, panels, and LumaKit's free camera into a polished Photo Mode—and write an automated in-game test to verify it.

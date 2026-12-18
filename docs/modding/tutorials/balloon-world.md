@@ -1,36 +1,35 @@
 ---
 title: 'Making a game mode: Balloon World'
 shortTitle: Balloon World
-intro: Make a game mode with two halves, hiding a balloon for other players and finding the balloons they hid.
+intro: Build a two-part multiplayer game mode where players hide balloons with custom hints and race the clock to find balloons hidden by others.
 contentType: tutorials
 example: balloon-world
 ---
 
 ## Introduction
 
-In this tutorial, you make Balloon World, a game mode with two halves:
+In this tutorial, you will build Balloon World, a complete two-part game mode backed by an HTTP server:
 
-* **Hide a balloon.** A clock starts, and the player runs somewhere in the stage and places a balloon on the ground under Mario. The player types a hint, and the mod sends the balloon to a balloon server with its stage, star and position.
-* **Find a balloon.** The mod lists the server's balloons for the current stage and star by their hints. The balloon the player chooses appears in the stage, and the player races the clock to touch it. The mod sends the time to the server.
+* **Hide a balloon**: Start a countdown clock from the pause menu, run to a hiding spot, press your place button to drop a balloon on the ground beneath Mario, type a short hint, and upload the stage, star, coordinates, and hint to your server.
+* **Find a balloon**: Open the server's list of hints for the current stage and star, pick one to spawn its balloon in the level, and race the clock to touch it and submit your clear time.
 
-You learn how to:
+You will learn how to:
 
-* Ask for network permissions and choose between the local network and the internet at run time.
-* Add entries to the pause menu, and show lists and messages with LumaKit's `menu` and `screen` modules.
-* Read text that the player types.
-* Send HTTP requests and read JSON answers.
-* Test a mod that talks to a server, without reaching the internet.
+* Request both `net.local` and `net.internet` permissions and route HTTP traffic by server address at runtime.
+* Add custom entries to the pause menu (`kit.menu`) and display modal lists and result screens (`kit.screen`).
+* Capture live text input from the system keyboard (`svc.input`).
+* Encode and decode JSON payloads over HTTP and test networked mods offline with a mock server mod.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* Python 3, to run the script that generates the balloon model. The script needs no extra packages.
-* We recommend that you complete [Hiding the HUD](hide-the-hud.md) and [Adding a new character to talk to](a-new-npc.md) first.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* Python 3 to run the balloon model generator script (no third-party packages required).
+* Completion of [Hiding the HUD](hide-the-hud.md) and [Adding a new character to talk to](a-new-npc.md) is recommended.
 
-## Creating the mod
+## Step 1: Create the mod, permissions, and options
 
-Create the mod folder, and add the mod's needs, permissions and options.
+Scaffold the project, add LumaKit, declare both network permissions, and register the player-configurable options:
 
 ```sh
 lumalink new balloon-world --id balloon-world --name "Balloon World" --summary "Hide a balloon in a stage for others to find, or find one another player hid, against the clock." --author YOUR-NAME
@@ -43,34 +42,50 @@ lumalink add option find_seconds balloon-world --kind number --default 60 --min 
 lumalink add option place balloon-world --kind key --default dpad_down --name "Place the balloon"
 ```
 
-* `net.local` reaches this computer and the local network, and `net.internet` reaches any other host. The server address is an option, so its host is `*`. The player is asked to allow both.
-* `server` is the server's address without a trailing `/`, for example `http://192.168.1.20:18741` or `https://balloons.example.org`. The two number options are the time limits. `place` is a button the player can bind in **Controls**. Until it is bound, it is down on the D-pad.
-* To add the name and summary in another language, run `lumalink add text LANGUAGE balloon-world --name NAME --summary SUMMARY`. Option names go under `text.LANGUAGE.options` in `luma.json`.
+Replace `YOUR-NAME` with your name or handle.
 
-## Generating the balloon model
+Here is what each permission and option configures:
 
-The finished mod includes `source/make_balloon.py`, which builds the model from shapes in code. Copy it into your mod, then run it from the mod folder:
+* `net.local` permits connections to localhost and private LAN addresses, while `net.internet` with `--host "*"` permits any public host because the player supplies the server URL. Nebula prompts the player to approve both permissions.
+* `server` stores the server base URL without a trailing `/` (for example, `http://192.168.1.20:18741` or `https://balloons.example.org`).
+* `hide_seconds` and `find_seconds` set the countdown duration for each mode.
+* `place` defines a bindable input action in **Controls**, defaulting to D-pad Down (`dpad_down`).
+
+> [!TIP]
+> To localize the mod's name and summary for another language, run `lumalink add text LANGUAGE balloon-world --name NAME --summary SUMMARY`, then add localized option labels under `text.LANGUAGE.options` in `luma.json`.
+
+## Step 2: Generate the balloon model
+
+Copy `source/make_balloon.py` from the finished mod download into `balloon-world/source/` and run it from the mod root:
 
 ```sh
 python source/make_balloon.py
 ```
 
-The script writes `layers/base/assets/Balloon.glb`: a red balloon 80 units across on a string, 130 units tall in total, with its origin at the end of the string. It has a two-joint skin and a looping animation named `Float` that makes it bob. The code refers to the model as `model "Balloon"` and plays the animation while the balloon is idle.
+The script generates `layers/base/assets/Balloon.glb`: a red balloon 80 units wide on a string (130 units tall total, origin at the bottom of the string) with a two-joint rig and a looping `Float` animation.
 
-## Adding the mod's text
+## Step 3: Add localized UI text
 
-Every line the mod shows is a row in `layers/base/merge/MessageData/messages.json`, in English and the game's other languages (`fr`, `es`, `de`, `it`, `nl`, `pt`, `ja`, `ko`, `zh-Hans` and `zh-Hant`):
+Copy `layers/base/merge/MessageData/messages.json` from the finished mod into your project. It defines every menu label, prompt, and result message in English (`default`) plus all other supported game languages (`fr`, `es`, `de`, `it`, `nl`, `pt`, `ja`, `ko`, `zh-Hans`, `zh-Hant`):
 
-| Rows | Where they appear |
+| Message keys | Where they appear |
 |---|---|
-| `Balloon_Hide`, `Balloon_Find` | The two pause menu entries. |
-| `Balloon_HideHow`, `Balloon_AskHint`, `Balloon_NoGround` | The line at the top of the screen while hiding, and the lines under it. |
-| `Balloon_Pick`, `Balloon_NoHint`, `Balloon_Hint` | The list of hints, and the line at the top of the screen while finding. |
-| `Balloon_Sent`, `Balloon_NotSent`, `Balloon_HideTimeUp` | The result screens after hiding. |
-| `Balloon_Found`, `Balloon_FindTimeUp`, `Balloon_NoneHere`, `Balloon_NoAnswer` | The result screens after finding. |
-| `Balloon_NoServer` | Shown when the player chooses either entry and no server is set. |
+| `Balloon_Hide`, `Balloon_Find` | The two entries added to the pause menu. |
+| `Balloon_HideHow`, `Balloon_AskHint`, `Balloon_NoGround` | HUD instructions while hiding and placing a balloon. |
+| `Balloon_Pick`, `Balloon_NoHint`, `Balloon_Hint` | The hint picker modal and the top-of-screen hint banner while searching. |
+| `Balloon_Sent`, `Balloon_NotSent`, `Balloon_HideTimeUp` | Result dialogs after a hide round. |
+| `Balloon_Found`, `Balloon_FindTimeUp`, `Balloon_NoneHere`, `Balloon_NoAnswer` | Result dialogs after a find round. |
+| `Balloon_NoServer` | Warning shown if the player starts a round without configuring **Balloon server**. |
 
-## Writing the code
+## Step 4: Implement the game mode in `source/main.lum`
+
+`balloon-world/source/main.lum` is organized into five cohesive sections:
+
+1. **Setup and HUD helpers**: Defines the `Balloon` actor, binds the `place` action, adds pause menu entries, and manages the HUD timer and text lines.
+2. **Hiding flow (`hide`, `put_balloon`, `hint_given`, `send_task`)**: Raycasts downward to find solid ground under Mario, spawns the balloon, opens the platform text keyboard for a hint, and `POST`s the JSON payload to `/balloons`.
+3. **Finding flow (`find`, `find_task`, `touched`, `report`)**: Fetches balloons for the current stage and star, displays hints with `screen.choose`, spawns the selected balloon, and reports the step count to `/found` on contact.
+4. **Deterministic clock and frame loop (`on step`, `on frame`)**: Counts down in 60 Hz world steps (pausing automatically when menus or dialogs are open), polls live keyboard input with `input.text_peek`, checks the `place` input, and aborts cleanly if the stage unloads.
+5. **Dual-scope HTTP client (`request`, `is_local`, `escape`)**: Serializes one HTTP request at a time, routing local/LAN URLs through `svc.net.local` and public URLs through `svc.net.internet`.
 
 Create `balloon-world/source/main.lum` with this code:
 
@@ -315,7 +330,7 @@ task find_task() {
 }
 
 fn touched(b: LiveActor) {
-    if mode != Mode.Finding or not holds("stage") {   // a function given as a value proves nothing: ask
+    if mode != Mode.Finding or not holds("stage") {   // callback values do not prove stage preconditions
         return
     }
     guard let h = hunted else {
@@ -359,7 +374,7 @@ on step {
         log fact "time_up" "hide"
         start outcome(text "Balloon_HideTimeUp")
     } else {
-        if holds("stage") { remove_balloon() }   // `on step` proves nothing: ask
+        if holds("stage") { remove_balloon() }   // `on step` does not prove stage preconditions
         hunted = none
         log fact "time_up" "find"
         start outcome(text "Balloon_FindTimeUp")
@@ -393,7 +408,7 @@ on frame {
     }
     if mode == Mode.Hiding and now.steps > 0 {
         if let a = place {
-            if input.read(a).pressed != 0 and holds("stage") {   // `on frame` proves nothing: ask
+            if input.read(a).pressed != 0 and holds("stage") {   // `on frame` does not prove stage preconditions
                 put_balloon()
             }
         }
@@ -525,52 +540,82 @@ fn escape(t: text) -> text {
 }
 ```
 
-* `actor.define` defines the balloon as a kind of object: its model, its animation, a body 60 units across that the player can touch, and `touched`, which runs when the player touches it. `actor.spawn` places a balloon in the running stage: on the ground under Mario when hiding, and at the position from the server when finding. The balloon falls onto the ground and stays upright relative to the stage's gravity.
-* `MR::getFirstPolyOnLineToMap` finds the ground under Mario along a line that starts 50 units above his feet and runs 1000 units in the direction of his gravity. If there is no ground, for example over a pit, the balloon is not placed and the clock keeps running.
-* `menu.add_pause_entry` adds the two entries to the pause menu, and `menu.close_pause` closes the menu when the player chooses one. The clock counts world steps with `on step`, which stop while a screen is open.
-* `input.text_request` opens the system keyboard for the hint. <kbd>Enter</kbd> sends the balloon with the hint, and <kbd>Esc</kbd> sends it without one.
-* `screen.choose` lists the hints, and `screen.message` shows each result until the player presses <kbd>A</kbd> or <kbd>B</kbd>.
-* `request` sends one HTTP request at a time. It uses `net.local` when the server is on this computer or the local network, and `net.internet` otherwise. It returns the body of an answer with status 200.
-* Leaving the stage while hiding or finding ends the round.
+### How the key mechanics work
 
-## Setting up a balloon server
+* **Ground raycasting (`put_balloon`)**: `MR::getFirstPolyOnLineToMap` casts a ray starting 50 units above Mario's feet (`feet - down * 50.0`) and extending 1000 units along his gravity vector (`down * 1000.0`). If Mario is over a bottomless pit with no terrain below, the mod shows `Balloon_NoGround` and leaves the timer running so the player can keep moving.
+* **Hint entry (`input.text_request`)**: Opens the OS keyboard or IME. Pressing <kbd>Enter</kbd> submits the typed hint; pressing <kbd>Esc</kbd> submits an empty hint (`""`). Meanwhile, `on frame` calls `input.text_peek` to mirror typed characters on the HUD in real time.
+* **World-step timer (`on step`)**: Counting down in `on step` instead of `on frame` ensures the clock pauses while the pause menu or result screens are open and runs at a deterministic 60 steps per second regardless of display refresh rate.
+* **Safe stage cleanup**: `on frame` watches for `time.State.Loading` and cancels any open text prompt, HUD elements, and round state if the player exits or reloads the stage mid-round.
 
-The mod sends JSON over HTTP to the address in the `server` option. A balloon server must answer these requests:
+## Step 5: Set up a balloon server
 
-| Request | Body | Answer with status 200 |
+Balloon World communicates using JSON over HTTP against the base URL configured in **Balloon server**. Any server implementing these three endpoints works:
+
+| Request | Request body | Expected `200 OK` response |
 |---|---|---|
-| `POST /balloons` | `{"id": "", "stage": "EggStarGalaxy", "scenario": 1, "at": [x, y, z], "hint": "..."}` | The stored balloon, with its `id`. |
-| `GET /balloons?stage=STAGE&scenario=STAR` | None | A list of balloons in the same form. |
-| `POST /found` | `{"id": "ID", "steps": STEPS}`, where `STEPS` is the time in world steps at 60 per second | Any body. |
+| `POST /balloons` | `{"id": "", "stage": "EggStarGalaxy", "scenario": 1, "at": [x, y, z], "hint": "..."}` | The stored balloon object with its server-assigned `id`. |
+| `GET /balloons?stage=STAGE&scenario=STAR` | None | JSON array of hidden balloons in the same schema. |
+| `POST /found` | `{"id": "ID", "steps": STEPS}` (`STEPS` at 60 world steps/sec) | Any response body. |
 
-The mod treats any other answer as a failure, and the result screen tells the player.
+Any non-200 status code or network timeout (10 seconds) displays an error screen to the player.
 
-## Testing the mod
+## Step 6: Build and validate the mod
 
-The finished mod's `tests/server/` folder contains a second mod that acts as a balloon server on this computer, on the port its `port` option names. It starts with one balloon ahead of the starting point of Good Egg Galaxy, keeps what it receives while the game runs, and writes each request as facts that the tests check. Each test gives the server a free port and sets the `server` option to `http://127.0.0.1:` and that port (`{"free_port": "balloons", "text": "http://127.0.0.1:{port}"}`), so tests run side by side and no test reaches the internet.
+```sh
+lumalink build balloon-world
+lumalink check balloon-world
+```
 
-* `tests/hide`: Mario walks ahead, the player chooses **Hide a balloon**, walks on and presses the place button. The test passes when the balloon stands on the ground under Mario, the server receives Good Egg Galaxy, star 1, a position on the path from the starting point and the typed hint, the mod receives the balloon's ID, and the result screen says the balloon is hidden.
-* `tests/hide-time-up`: the time limit is 10 seconds and the place button is never pressed. The test passes when the result screen says time is up and the server receives nothing.
-* `tests/find`: the player chooses **Find a balloon**, the mod asks for this stage and star, and the player chooses the hint. The balloon appears where the server said, and Mario walks into it. The test passes when the balloon is gone, the server receives its ID and the time, and the result screen shows the time.
-* `tests/find-time-up`: the time limit is 10 seconds and Mario stays at the starting point. The test passes when the balloon disappears, the result screen says time is up, and no time is sent.
+Confirm that `lumalink check` finishes with `Errors: 0`.
 
-To run the tests, copy the `tests` folder from the finished mod into `balloon-world`, then run:
+## Step 7: Run the automated tests
+
+The finished mod includes a companion mock-server mod in `tests/server/` that listens locally on a dynamically assigned free port (`{"free_port": "balloons", "text": "http://127.0.0.1:{port}"}`). Each test runs in parallel without touching the internet:
+
+| Test | What it verifies |
+|---|---|
+| `tests/hide` | Walks Mario forward, chooses **Hide a balloon**, places the balloon, types a hint, and confirms the server receives the stage, star, ground position, and hint. |
+| `tests/hide-time-up` | Runs a 10-second hide round without pressing `place`, confirming the timeout screen appears and nothing is sent to the server. |
+| `tests/find` | Lists hints from the mock server, picks the test balloon, walks Mario into it, and confirms the balloon disappears and the elapsed step count is posted to `/found`. |
+| `tests/find-time-up` | Lets a 10-second find round expire, confirming the balloon despawns, the timeout screen appears, and `/found` is not called. |
+
+Copy the `tests/` folder from the finished mod into `balloon-world/`, then run:
 
 ```sh
 lumalink test balloon-world
 ```
 
-## Playing the mod
+Confirm that all four tests print `pass`.
 
-1. Pack the mod.
+## Step 8: Pack and play Balloon World
+
+1. Package the mod:
 
    ```sh
    lumalink pack balloon-world
    ```
 
-1. Drag the `.luma` file onto the game's window, and turn the mod on in the **Mods** page.
-1. Allow the permissions the mod asks for, and set **Balloon server** on the **Mods** page.
-1. In a stage, press <kbd>+</kbd> and choose **Hide a balloon** or **Find a balloon**. The pause menu closes and the clock starts.
+1. Drag the `.luma` file onto the Nebula window and enable **Balloon World** on the **Mods** page.
+1. Approve the requested network permissions and enter your server URL in **Balloon server**.
+1. Enter any galaxy, press <kbd>+</kbd> to open the pause menu, and select **Hide a balloon** or **Find a balloon**.
+
+## Quick check
+
+Why does Balloon World decrement the round clock inside `on step` rather than `on frame`?
+
+- **A.** `on frame` cannot call `hud.set_timer`.
+- **B.** `on step` runs once per simulation world step (60 Hz) and pauses automatically while menus or dialog screens are open, keeping timers fair across different framerates.
+- **C.** `on step` is the only callback permitted to make HTTP requests.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** World steps advance at a fixed 60 Hz simulation rate and pause whenever a menu or modal screen halts gameplay, making `on step` ideal for fair gameplay timers.
+
+</details>
+
+### Try it yourself
+
+Rebind **Place the balloon** on Nebula's **Controls** page to another button, then start a **Hide a balloon** round to verify that `input.action("place")` automatically honors player remappings.
 
 ## Next steps
 

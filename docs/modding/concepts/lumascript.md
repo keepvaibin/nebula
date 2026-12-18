@@ -1,13 +1,15 @@
 ---
 title: About LumaScript
 shortTitle: LumaScript
-intro: LumaScript is the language for Nebula mod code. It is simple to write, it is checked against the game when you build, and it compiles to native machine code.
+intro: LumaScript is the scripting language for Nebula mods. It validates game symbols at build time and compiles to native machine code.
 contentType: concepts
 ---
 
 ## About LumaScript
 
-LumaScript is a small language made for game mods. You write it in `.lum` files in your mod's `source` folder. LumaLink translates it to C, and the platform's compiler turns the C into machine code inside your mod's library. The game contains nothing of LumaScript, and nothing interprets it while the game runs.
+LumaScript is a compiled language designed specifically for Nebula mods. You write LumaScript in `.lum` files under your mod's `source/` directory.
+
+During a build, LumaLink translates your `.lum` files to C and invokes the platform compiler to produce native machine code inside your mod's library. Nebula does not embed a LumaScript interpreter, so mod code runs natively with zero interpretation overhead.
 
 ```lumascript
 use kit.hud
@@ -20,33 +22,38 @@ hook before Mario::tryJump() {
 }
 ```
 
-## The game by name
+## Accessing game symbols by name
 
-Every function, field, class, enum and global of the game is in scope by its own name, such as `MR::getPlayerPos` or `Kuribo::exeWander`. You do not import them. When you build, LumaLink checks each name you use against the game's description of itself, and writes your mod's import list from what your code uses. A name the game does not have is a compile error, not a crash in the game.
+Every game function, field, class, enum, and global—such as `MR::getPlayerPos` or `Kuribo::exeWander`—is directly in scope without manual imports.
+
+When you build, LumaLink validates every symbol you reference against the game description file and generates your mod's import table automatically. Misspelled symbols or mismatched signatures fail at compile time instead of crashing in-game.
 
 For more information, see [About the game description](the-game-description.md).
 
-## Memory and errors
+## Memory safety and error handling
 
-LumaScript has no raw pointers and no manual freeing. A handle to a game object gives `none` once the object is gone, so a script never reads an object that is gone. When a mistake can only show while the game runs, such as an index outside a list, an empty handle, a division by zero or an overflow, it is a script error. Nebula reports the mod, the file and the line, and the game goes on with its own behavior.
+LumaScript removes raw pointers and manual memory management while keeping predictable frame timing:
 
-A script that calls one of the game's own functions runs the game's code, with the game's rules. Nebula does not make a call whose scene objects are missing: the call gives its empty value, and the mod log says `Call.NotNow`. A fault inside the game's code still ends the game. For more information, see [When a mod fails](when-a-mod-fails.md).
+* **Safe object handles:** A handle to a game object evaluates to `none` as soon as that object is destroyed, preventing use-after-free reads.
+* **Deterministic memory lifetime:** LumaScript has no garbage collector. Values are owned and freed when their owner ends, and temporary values are reclaimed at the end of each frame, avoiding GC pauses.
+* **Contained script errors:** Runtime mistakes—such as out-of-bounds indexing, dereferencing an empty handle, integer overflow, or division by zero—trigger a script error. Nebula logs your mod ID, file, and line number, then resumes normal game execution.
 
-LumaScript has no garbage collector. Values belong to their owner and are freed when the owner ends, and temporary values are freed every frame. Nothing pauses the game.
+> [!WARNING]
+> Calling a native game function executes engine code directly. Nebula guards against calls whose required scene objects do not exist—returning an empty value and logging `Call.NotNow`—but a fault inside the engine's native code still terminates the game. For more information, see [When a mod fails](when-a-mod-fails.md).
 
-## What you can write
+## Core language features
 
-* Hooks run your code before, after or instead of a game function: `hook before`, `hook after`, `hook wrap` and `hook replace`.
-* Events run your code at moments such as the start, each frame, or a service's answer: `on start`, `on frame`, `on stop`.
-* Tasks run over several frames and wait for time, for a condition or for an answer: `task`, `wait`, `frames`, `seconds`.
-* Classes derive from the game's own classes and override their functions, to make new kinds of objects.
-* States describe what an object is doing, frame by frame.
-* Services are reached with `use svc.NAME`, such as `use svc.net.local` or `use svc.save`.
-* Modules split a mod into several files, and `use kit.NAME` brings in a LumaKit module.
+* **Hooks:** Run code before, after, around, or in place of a game function with `hook before`, `hook after`, `hook wrap`, and `hook replace`.
+* **Events:** Respond to lifecycle and runtime events such as startup, per-frame ticks, shutdown, or asynchronous service replies with `on start`, `on frame`, and `on stop`.
+* **Tasks:** Write multi-frame coroutines that suspend for durations, frame counts, conditions, or async replies using `task`, `wait`, `frames`, and `seconds`.
+* **Classes:** Subclass game classes and override virtual functions to create new object types.
+* **States:** Define frame-by-frame object behavior using state machines.
+* **Services:** Import Nebula host APIs with `use svc.NAME`, such as `use svc.net.local` or `use svc.save`.
+* **Modules:** Split your mod across multiple source files, and import LumaKit modules with `use kit.NAME`.
 
-## LumaScript and C
+## Interoperating with C and C++
 
-Part of a mod can be written in C or C++, beside its LumaScript. LumaScript calls your C functions through `use c "FILE.h"`, and your C calls LumaScript functions marked `export c fn`. For more information, see [Writing code in C](../how-tos/writing-code-in-c.md).
+You can combine LumaScript with C or C++ in the same mod. Call C functions from LumaScript using `use c "FILE.h"`, and expose LumaScript functions to C with `export c fn`. For more information, see [Writing code in C](../how-tos/writing-code-in-c.md).
 
 ## Further reading
 

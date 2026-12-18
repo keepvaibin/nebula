@@ -1,52 +1,63 @@
 ---
 title: Installing LumaLink
 shortTitle: Install LumaLink
-intro: Install LumaLink, the tool that makes, checks, builds, tests and packs Nebula mods, on Windows, Linux or macOS, on x64 or ARM.
+intro: Install LumaLink on Windows, Linux, or macOS (x64 or ARM64) to create, validate, build, test, and pack Nebula mods.
 contentType: get-started
 ---
 
 ## About LumaLink
 
-LumaLink runs on Windows, Linux and macOS. It has two parts:
+LumaLink is the official modding toolkit for Nebula on Windows, Linux, and macOS. It includes:
 
-* The LumaLink window.
+* The **LumaLink** desktop app.
 * The `lumalink` command-line tool.
 
-LumaLink Setup installs both, with the C compiler that builds mod code (clang and lld) and LumaKit. Setup installs LumaLink for your own account only, and never asks for an administrator password.
+LumaLink Setup installs both tools along with the bundled C toolchain (`clang` and `lld`) and LumaKit. Setup installs per-user and does not require administrator privileges.
 
-Phones and tablets (Android and iOS) have no LumaLink. Nebula on these devices loads `.luma` files, so make and pack a mod on a computer, then copy the `.luma` file to the device.
+> [!NOTE]
+> LumaLink is a desktop authoring tool and does not run on Android or iOS. Build and pack your `.luma` file on a computer, then transfer it to your phone or tablet.
 
 ## Choosing a Setup
 
-| System | Setup |
-|---|---|
-| Windows on x64 | `LumaLink-Setup.exe` |
-| Windows on ARM | `LumaLink-Setup-windows-arm64.exe` |
-| Linux on x64 | `LumaLink-Setup-linux-x64` |
-| Linux on ARM64 | `LumaLink-Setup-linux-arm64` |
-| macOS on Apple silicon | `LumaLink-Setup-macos-arm64` |
-| macOS on Intel | `LumaLink-Setup-macos-x64` |
+Download the installer that matches your operating system and CPU architecture:
 
-On Windows on ARM, `lumalink test` is not available, because its test parts are built for Windows x64 and Linux x64 only. Every other command works.
+| Operating system | Installer |
+|---|---|
+| Windows (x64) | `LumaLink-Setup.exe` |
+| Windows (ARM64) | `LumaLink-Setup-windows-arm64.exe` |
+| Linux (x64) | `LumaLink-Setup-linux-x64` |
+| Linux (ARM64) | `LumaLink-Setup-linux-arm64` |
+| macOS (Apple silicon) | `LumaLink-Setup-macos-arm64` |
+| macOS (Intel) | `LumaLink-Setup-macos-x64` |
+
+> [!NOTE]
+> On Windows on ARM, `lumalink test` is unavailable because the automated test harness targets Windows x64 and Linux x64. All other commands (`new`, `build`, `check`, `pack`, and `run`) work normally.
 
 ## Installing LumaLink on Windows
 
-1. Download `LumaLink-Setup.exe` from the [latest LumaLink release](https://github.com/keepvaibin/lumalink/releases/latest). On Windows on ARM, download `LumaLink-Setup-windows-arm64.exe`.
+1. Download `LumaLink-Setup.exe` from the [latest LumaLink release](https://github.com/keepvaibin/lumalink/releases/latest) (or `LumaLink-Setup-windows-arm64.exe` on Windows on ARM).
 
-   To download it from PowerShell instead, run one of these commands:
+   To download with PowerShell instead, run the command for your architecture:
 
    ```shell
    curl.exe -fLO https://github.com/keepvaibin/lumalink/releases/latest/download/LumaLink-Setup.exe
    curl.exe -fLO https://github.com/keepvaibin/lumalink/releases/latest/download/LumaLink-Setup-windows-arm64.exe
    ```
 
-1. Run it, choose your options, and click **Install**.
+2. Run the downloaded executable, review your setup options, and click **Install**.
+3. Open a new terminal and verify the installation:
+
+   ```shell
+   lumalink --version
+   ```
 
 ## Installing LumaLink on Linux
 
-LumaLink Setup works on systems with glibc 2.35 or later, such as Ubuntu 22.04, Debian 12, Fedora 36 and newer.
+LumaLink Setup requires glibc 2.35 or later (for example, Ubuntu 22.04+, Debian 12+, or Fedora 36+).
 
-1. In a terminal, download Setup and run it. On x64:
+1. Download and run the installer for your architecture.
+
+   On x64:
 
    ```shell
    curl -fLO https://github.com/keepvaibin/lumalink/releases/latest/download/LumaLink-Setup-linux-x64
@@ -62,11 +73,13 @@ LumaLink Setup works on systems with glibc 2.35 or later, such as Ubuntu 22.04, 
    ./LumaLink-Setup-linux-arm64
    ```
 
-1. Choose your options, and click **Install**.
+2. Choose your setup options and click **Install**.
 
 ## Installing LumaLink on macOS
 
-1. In Terminal, download Setup and run it. On a Mac with Apple silicon:
+1. Open **Terminal**, then download and run the installer for your Mac.
+
+   On Apple silicon:
 
    ```shell
    curl -fLO https://github.com/keepvaibin/lumalink/releases/latest/download/LumaLink-Setup-macos-arm64
@@ -74,7 +87,7 @@ LumaLink Setup works on systems with glibc 2.35 or later, such as Ubuntu 22.04, 
    ./LumaLink-Setup-macos-arm64
    ```
 
-   On a Mac with an Intel processor:
+   On Intel:
 
    ```shell
    curl -fLO https://github.com/keepvaibin/lumalink/releases/latest/download/LumaLink-Setup-macos-x64
@@ -82,48 +95,48 @@ LumaLink Setup works on systems with glibc 2.35 or later, such as Ubuntu 22.04, 
    ./LumaLink-Setup-macos-x64
    ```
 
-1. Choose your options, and click **Install**.
+2. Choose your setup options and click **Install**.
 
 > [!NOTE]
-> LumaLink is not signed by Apple. Download it with `curl` as shown, because macOS stops a copy downloaded with a browser when it starts.
+> LumaLink is not notarized with Apple. Download it with `curl` as shown above so macOS Gatekeeper does not quarantine the installer.
 
 ## Setup options
 
 | Option | Default | Effect |
 |---|---|---|
-| **Add LumaLink to PATH** | On | `lumalink` works in any new terminal. |
-| **Start menu shortcut** (Windows), **Applications menu entry** (Linux) or **Add to Applications** (macOS) | On | Lists the LumaLink window with your other programs. |
-| **Desktop shortcut** | Off | Puts the LumaLink window on your desktop. |
-| **Check for updates when LumaLink starts** | On | Offers new versions. For more information, see [Updating LumaLink](#updating-lumalink). |
+| **Add LumaLink to PATH** | On | Makes `lumalink` available in every new terminal window. |
+| **Start menu shortcut** (Windows), **Applications menu entry** (Linux), or **Add to Applications** (macOS) | On | Adds the LumaLink desktop app to your application launcher. |
+| **Desktop shortcut** | Off | Creates a shortcut to LumaLink on your desktop. |
+| **Check for updates when LumaLink starts** | On | Prompts when a newer release is available. See [Updating LumaLink](#updating-lumalink). |
 
-You can also change the folder LumaLink is installed in. When you run Setup again, it keeps your last choices.
+You can also customize the install directory. Re-running Setup remembers your previous selections.
 
 ### Where LumaLink is installed
 
 | Item | Windows | Linux | macOS |
 |---|---|---|---|
-| Program folder | `%LOCALAPPDATA%\Programs\LumaLink` | `~/.local/share/lumalink` | `~/Library/LumaLink` |
-| The window | Start menu: **LumaLink** | Applications menu: **LumaLink** | `~/Applications/LumaLink.app` |
-| Uninstalling | **Settings** > **Apps** > **Installed apps** | `~/.local/share/lumalink/LumaLink-Setup --uninstall` | `~/Library/LumaLink/LumaLink-Setup --uninstall` |
+| Install folder | `%LOCALAPPDATA%\Programs\LumaLink` | `~/.local/share/lumalink` | `~/Library/LumaLink` |
+| Desktop app | Start menu: **LumaLink** | Applications menu: **LumaLink** | `~/Applications/LumaLink.app` |
+| Uninstall | **Settings** > **Apps** > **Installed apps** | `~/.local/share/lumalink/LumaLink-Setup --uninstall` | `~/Library/LumaLink/LumaLink-Setup --uninstall` |
 
-Uninstalling LumaLink leaves your mods where they are. It removes the targets you added and the game files you imported with LumaLink.
+Uninstalling LumaLink does not delete your mod projects. It removes installed SDK targets and game files imported through LumaLink.
 
 ### How Setup changes PATH
 
-With **Add LumaLink to PATH** on, a new terminal runs `lumalink` from any folder. Terminals that are already open do not see the change, so open a new one.
+When **Add LumaLink to PATH** is enabled, any new terminal session can run `lumalink` from any directory. Existing terminals must be restarted to pick up the change.
 
-* On Windows, Setup adds LumaLink's folder to your own PATH, not the system's.
-* On Linux and macOS, Setup writes `env` and `env.fish` in LumaLink's folder, and adds one line that reads it to each shell's startup file: `~/.profile`, `~/.bashrc` and `~/.bash_profile` for bash, `~/.zshenv` for zsh, and `~/.config/fish/conf.d/lumalink.fish` for fish. Each line ends with `# LumaLink Setup`, and uninstalling LumaLink removes them.
+* **Windows:** Adds LumaLink's folder to your user `PATH` variable (leaving the system `PATH` untouched).
+* **Linux and macOS:** Writes `env` and `env.fish` inside the install folder and appends one sourced line ending with `# LumaLink Setup` to `~/.profile`, `~/.bashrc`, `~/.bash_profile`, `~/.zshenv`, and `~/.config/fish/conf.d/lumalink.fish`. Uninstalling removes these lines automatically.
 
-Without PATH, run LumaLink by its full path, for example `~/.local/share/lumalink/lumalink --help`.
+If you opt out of modifying `PATH`, invoke LumaLink by its full path (for example, `~/.local/share/lumalink/lumalink --help`).
 
 ### Opening .luma files
 
-On Windows and Linux, Setup adds LumaLink to the **Open with** list for `.luma` files. When Nebula is installed, opening a `.luma` file still starts Nebula.
+On Windows and Linux, Setup registers LumaLink in the **Open with** menu for `.luma` files. If Nebula is installed, double-clicking a `.luma` file still launches Nebula.
 
 ## Installing LumaLink from a script
 
-To install without a window, run Setup with `--silent`. Setup prints the result.
+For headless machines or CI environments, pass `--silent` to install without a GUI:
 
 ```shell
 LumaLink-Setup --silent
@@ -131,46 +144,47 @@ LumaLink-Setup --silent
 
 | Option | Effect |
 |---|---|
-| `--desktop-shortcut` | Adds the desktop shortcut. |
-| `--folder FOLDER` | Installs in FOLDER, given as a full path. |
-| `--no-menu` | Adds no Start menu shortcut, Applications menu entry or Applications entry. On Windows, `--no-start-menu` also works. |
-| `--no-path` | Does not add LumaLink to PATH. |
-| `--no-update-check` | Turns off the update check. |
-| `--uninstall` | Uninstalls LumaLink. With `--silent`, uninstalls without a window. |
+| `--desktop-shortcut` | Creates a desktop shortcut. |
+| `--folder FOLDER` | Installs to `FOLDER` (must be an absolute path). |
+| `--no-menu` | Skips creating Start menu or Applications menu entries (`--no-start-menu` is also accepted on Windows). |
+| `--no-path` | Skips adding LumaLink to `PATH`. |
+| `--no-update-check` | Disables automatic update checks. |
+| `--uninstall` | Uninstalls LumaLink (combine with `--silent` for headless removal). |
 
-On Linux, Setup needs `--silent` when there is no display, for example over SSH.
+> [!TIP]
+> On Linux over SSH or without an active display server, always pass `--silent`.
 
 ## Updating LumaLink
 
-With **Check for updates when LumaLink starts** on, the window checks for a new version when it opens, at most once an hour, and the command line checks at most once a day. When a new version is out, LumaLink offers it.
+When automatic update checks are enabled, the desktop app checks at most once per hour and the CLI checks at most once per day.
 
-To install a new version now, run:
+To update manually at any time:
 
 ```shell
 lumalink update
 ```
 
-LumaLink runs a downloaded Setup only when it is signed with the LumaLink release key and is the version the release names. It deletes anything else without running it.
+LumaLink verifies that the downloaded installer matches the release version and is signed with the official LumaLink release key before running it. Anything that fails verification is deleted immediately.
 
 ## Connecting LumaLink to the game
 
-LumaLink comes with the mod SDK of the Nebula release it was made with: the game's self-description, the headers for C mods and LumaKit. This is its target. With it, `new`, `build`, `check` and `pack` work on a computer with no Nebula installed. To see the targets LumaLink has, run:
+LumaLink bundles the mod SDK for its matching Nebula release—including the game description, C SDK headers, and LumaKit. Because this target is bundled, `new`, `build`, `check`, and `pack` work even on machines where Nebula is not installed.
+
+List your installed SDK targets:
 
 ```shell
 lumalink target list
 ```
 
-LumaLink finds the SDK it comes with in the `targets` folder beside its program. If you copy the programs somewhere else, copy that folder with them. Without it, `target list` shows no SDK of LumaLink's own: add one from the release's `Nebula-<version>-ModSDK.zip` with `lumalink target add` (see [lumalink target](../reference/lumalink-commands/target.md)).
+LumaLink looks for its bundled SDK in the `targets` folder next to the executable. If you relocate the binary manually, move `targets` alongside it; otherwise, add an SDK manually from `Nebula-<version>-ModSDK.zip` with `lumalink target add`.
 
-The rules that read the game's own files need your game files. When the installed Nebula is the target's release, LumaLink reads its files. Otherwise, import them once from your own disc image:
+Validation rules that inspect original game assets require access to your game files. If the matching version of Nebula is installed on your machine, LumaLink reads those files automatically. Otherwise, import them once from your Super Mario Galaxy disc image:
 
 ```shell
 lumalink import "Super Mario Galaxy.iso"
 ```
 
-`lumalink run` and `lumalink test` start the installed Nebula only when it is the target's release. With another release installed, they stop and name the release to install.
-
-To make mods for another Nebula release, add its mod SDK with `lumalink target add`. For more information, see [lumalink target](../reference/lumalink-commands/target.md) and [lumalink import](../reference/lumalink-commands/import.md).
+`lumalink run` and `lumalink test` require the installed version of Nebula to match the active SDK target. To target a different Nebula release, install its SDK with `lumalink target add`. For more information, see [lumalink target](../reference/lumalink-commands/target.md) and [lumalink import](../reference/lumalink-commands/import.md).
 
 ## Next steps
 

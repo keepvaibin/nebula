@@ -1,40 +1,40 @@
 ---
 title: Adding particle effects
 shortTitle: Add particle effects
-intro: Make new particle effects, change the game's own, and start effects on objects from code.
+intro: Create custom particle effects, override base game particles, and spawn effects on actors and joints from code.
 contentType: how-tos
 ---
 
 ## About particle effects
 
-Sparkles, smoke, glows and trails are particle effects. An effect is one or more emitters, and each emitter makes particles: small pictures that move, grow, fade and change color.
+Sparkles, smoke, glows, and trails are driven by particle effects. Each effect consists of one or more emitters that spawn textured particles with animated motion, scale, alpha, and color.
 
-A mod's effects are written in one JSON file. Nebula cooks them into the game's own particle data, so the game's particle code draws them, on every renderer, at no extra cost.
+You define all particle effects for a mod layer in a single `effects.json` file. Nebula cooks this file into the native particle format so custom effects run through the game's particle system across all graphics backends with no runtime overhead.
 
-A mod can:
+With `effects.json`, you can:
 
-* Make a new effect, starting from one of the game's particles or from nothing.
-* Change one of the game's particles. Every place the game starts it shows your version.
-* Start an effect from code, on any object, at any joint.
+* Create new particle effects from scratch or by inheriting from an existing game particle.
+* Override base game particles so every instance in the game uses your modified appearance.
+* Trigger custom or game effects from LumaScript on any actor or joint.
 
 ## Prerequisites
 
-* LumaLink and an installed Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A mod folder. For more information, see [Creating a mod](creating-a-mod.md).
+* LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* An existing mod folder. For more information, see [Creating a mod](creating-a-mod.md).
 
 ## Looking at the game's particles
 
-Every particle of the game has a name, such as `CommonGlow00`, and the same set of values. To read them all, extract them:
+Every base game particle has a unique name (such as `CommonGlow00`) and shares the same JSON schema used by mods. Extract the game's particle bank to inspect existing settings or use them as a starting point:
 
 ```shell
 lumalink extract ParticleData/Effect.arc/Particles.jpc --output game-particles
 ```
 
-LumaLink writes `Particles.jpc.json` beside the game's file. It holds every particle under its name, with every value, in the form your mod writes. Copy a particle from it to start your own.
+LumaLink writes `Particles.jpc.json` next to the extracted archive file, containing every base game particle and all of its properties in the exact format accepted by `effects.json`.
 
 ## Writing the effects file
 
-A mod's effects are in `layers/base/assets/effects.json`:
+Create `layers/base/assets/effects.json`:
 
 ```json
 {
@@ -58,35 +58,35 @@ A mod's effects are in `layers/base/assets/effects.json`:
 }
 ```
 
-The file has three parts. Each is optional.
+The file has three optional top-level sections:
 
-| Part | What it holds |
+| Section | Purpose |
 |---|---|
-| `textures` | The mod's own textures: a name for each, and its PNG or JPEG file, by its path in `assets/`. |
-| `effects` | The mod's new effects, by name. |
-| `replace` | Changes to the game's particles, by the game's particle name. |
+| `textures` | Maps custom texture names to PNG or JPEG paths relative to `assets/` |
+| `effects` | Defines new named effects owned by your mod |
+| `replace` | Overrides properties of existing base game particles by name |
 
 ### New effects
 
-Each new effect has a name of lowercase letters, digits and `_`, starting with a letter. Its parts:
+Effect names must start with a lowercase letter and use only lowercase letters, digits, and `_` (up to 64 characters, and not ending in two digits). Each effect object defines:
 
-* `particles`: its emitters, 1 to 16, in order. Each is a particle, as described below.
-* `draw`: where it is drawn. One of:
+* `particles`: An ordered array of 1 to 16 particle emitter definitions.
+* `draw`: The render pass where the effect draws.
 
-| Value | Where |
+| `draw` value | Render pass |
 |---|---|
-| `3D` | In the scene. Pauses with the game. The default. |
-| `PAUSE_IGNORE` | In the scene, and keeps moving while the game is paused. |
-| `INDIRECT` | In the screen-warp pass, like heat haze. |
-| `AFTER_INDIRECT` | After the screen-warp pass, over warped water. |
-| `BLOOM_EFFECT` | Into the bloom, so it glows. |
-| `AFTER_IMAGE_EFFECT` | Into the after-image pass. |
+| `3D` | Standard 3D scene pass; pauses with gameplay (default) |
+| `PAUSE_IGNORE` | 3D scene pass that continues animating while the game is paused |
+| `INDIRECT` | Screen-warp refraction pass (such as heat haze) |
+| `AFTER_INDIRECT` | Drawn after screen-warp passes, over refracted water |
+| `BLOOM_EFFECT` | Drawn into the bloom buffer for additive glow |
+| `AFTER_IMAGE_EFFECT` | Drawn into the after-image trail pass |
 
-The game knows the effect as `MOD-ID:NAME`, so it never collides with the game's effects or another mod's.
+Nebula namespaces custom effects as `MOD-ID:NAME`, preventing collisions with base game effects or other mods.
 
 ### A particle
 
-A particle starts from a game particle named by `like`, or from a plain glowing dot. Then each value you give replaces that value only:
+Each particle entry either inherits from a base game particle specified by `like`, or starts from a plain glowing dot if `like` is omitted. Only the properties you specify are overridden:
 
 ```json
 {
@@ -96,39 +96,39 @@ A particle starts from a game particle named by `like`, or from a plain glowing 
 }
 ```
 
-The values are grouped as in the extracted file:
+Particle properties are organized into the same groups shown in the extracted `Particles.jpc.json`:
 
-| Group | What it controls |
+| Group | Controls |
 |---|---|
-| `emitter` | How particles are made: how many (`rate`), how long they live (`life`), where (`volume`), their speed and spread. |
-| `shape` | How each particle looks: its size, colors (`primary`, `environment`), blending, facing and texture animation. |
-| `extra` | How each particle changes over its life: fade in and out, grow, spin. |
-| `child` | Particles each particle makes in turn. |
-| `second_texture` | A second texture over the first, and a screen-warp texture. |
-| `fields` | Forces on the particles. Each has a `type`: `gravity`, `air`, `magnet`, `newton`, `vortex`, `random`, `drag`, `convection` or `spin`. |
-| `keys` | Values that change over time. Each track names a `value`, its `keys`, and whether it loops. |
-| `primary_colors`, `environment_colors` | Colors over a particle's life. |
+| `emitter` | Emission `rate`, particle `life`, spawn `volume`, velocity, and spread |
+| `shape` | Particle `size`, `primary` and `environment` colors, blend mode, billboard facing, and texture animation |
+| `extra` | Over-lifetime fade-in, fade-out, scaling, and rotation |
+| `child` | Secondary child particles emitted by each parent particle |
+| `second_texture` | Secondary texture overlay and indirect screen-warp texture flags |
+| `fields` | Physical forces (`type`: `gravity`, `air`, `magnet`, `newton`, `vortex`, `random`, `drag`, `convection`, or `spin`) |
+| `keys` | Keyframe animation tracks specifying a target `value`, `keys`, and loop flag |
+| `primary_colors`, `environment_colors` | Color gradients over each particle's lifetime |
 
-Colors are written `rrggbbaa`, such as `ffd040ff`. To take away the `extra`, `child` or `second_texture` group, set it to `null`. A value that isn't one of the group's names is refused, with the list of names it can be.
+Write colors as 8-digit lowercase or uppercase hex strings in `rrggbbaa` order (for example, `ffd040ff`). To strip an inherited `extra`, `child`, or `second_texture` block, set it to `null`. Unknown keys are rejected with a list of valid field names.
 
 ### Textures
 
-Name a particle's textures by their role:
+Assign textures to a particle by role:
 
 ```json
 "textures": { "sprite": "Spark", "second": "mr_noise00_i" }
 ```
 
-| Role | What it is |
+| Role | Purpose |
 |---|---|
-| `sprite` | The particle's picture. |
-| `child` | The picture of its child particles. |
-| `second` | The second texture, drawn over the first. Turn it on with `second_texture.second_on`. |
-| `indirect` | The screen-warp texture. Turn it on with `second_texture.indirect_on`. |
+| `sprite` | Primary particle sprite texture |
+| `child` | Sprite texture for child particles |
+| `second` | Secondary blended texture (enable via `second_texture.second_on`) |
+| `indirect` | Screen-warp distortion texture (enable via `second_texture.indirect_on`) |
 
-A texture is one of the file's own, by its name in `textures`, or one of the game's particle textures, by its name. Over `like`, a role you name replaces only that role.
+Each texture value can reference either a custom texture declared in `textures` or a base game particle texture name. When inheriting via `like`, specifying a role overrides only that role.
 
-To animate the picture, list its frames. The sprite starts on the first:
+To animate a particle's sprite across multiple frames, list them in `texture_frames` (playback starts at the first entry):
 
 ```json
 "texture_frames": ["Spark0", "Spark1", "Spark2"]
@@ -136,7 +136,7 @@ To animate the picture, list its frames. The sprite starts on the first:
 
 ## Changing a game particle
 
-Under `replace`, name the game's particle and give the values to change:
+To modify an existing game particle everywhere it appears, list it under `replace` with only the fields you want to change:
 
 ```json
 "replace": {
@@ -144,11 +144,11 @@ Under `replace`, name the game's particle and give the values to change:
 }
 ```
 
-Each place the game starts that particle shows your version. The particle keeps its number, so the game's own tables still start it. A replacement starts from the game's particle, not from another mod's version. When two mods replace the same particle, the mod higher in the load order wins, and the mod log names both.
+The overridden particle retains its internal ID so all base game tables continue referencing it. Replacements always apply against the original base game particle rather than stacking across mods. If two mods replace the same particle, the mod higher in the load order wins and Nebula logs both mod IDs.
 
 ## Starting an effect from code
 
-The `content.fx` service starts an effect on an object. It needs no permission. Name a mod's effect with `effect "NAME"`; the build checks that the effects file has it.
+Use the `svc.content.fx` service to spawn effects on actors. No special permissions are required. Reference your mod's effects with `effect "NAME"` so the compiler verifies at build time that the effect exists in `effects.json`.
 
 ```lumascript
 use svc.content.fx
@@ -162,36 +162,43 @@ on stage "EggStarGalaxy" {
 }
 ```
 
-`fx.start` takes:
+`fx.start` accepts five arguments:
 
-1. The object.
-1. The effect: a mod's effect, or one of the game's effects by its name.
-1. The joint to start it at, or `none` for the object's base.
-1. A place, `none` or a `LumaPlace` with an offset in game units and a turn in degrees, in the joint's space.
-1. `true` to follow the joint every frame, `false` to stay where it started.
+1. The target actor.
+1. The effect reference (`effect "NAME"` for your mod's effects, or a string name for base game effects).
+1. The joint name to spawn at, or `none` to spawn at the actor's root.
+1. An optional `LumaPlace` specifying an offset (in game units) and rotation (in degrees) in joint space, or `none`.
+1. A boolean: `true` to follow the joint every frame, or `false` to remain at the spawn position.
 
-It returns a handle. The effect stops at `fx.stop(effect, now)`, or when the object is gone, the stage changes, or your mod stops. With `now` set to `false`, particles that are alive fade out as the effect says. With `true`, they go at once.
+`fx.start` returns an effect handle. The effect stops when you call `fx.stop(handle, now)`, or automatically when the actor is destroyed, the stage unloads, or the mod stops. Passing `false` for `now` lets existing particles fade out naturally; passing `true` clears them immediately.
 
-`fx.tint(effect, scale, colour)` scales and colors the effect on top of its own values.
+Call `fx.tint(handle, scale, colour)` to multiply an active effect's scale and tint color at runtime.
 
-To start an effect at a joint or socket of a model your mod attached, use `fx.start_on_model`. For more information on sockets, see [Adding models](adding-models.md#sockets).
+To spawn effects on joints or sockets of an attached custom model, use `fx.start_on_model`. For details on defining sockets, see [Adding models](adding-models.md#sockets).
 
-LumaKit starts effects for you on its objects, items and forms: give the effect as their `aura`, `shine` or `trail`. For more information, see [About LumaKit](../concepts/lumakit.md).
+> [!TIP]
+> LumaKit manages effect lifecycles automatically for custom actors, items, and power-up forms through their `aura`, `shine`, and `trail` fields. For more information, see [About LumaKit](../concepts/lumakit.md).
 
 ## Troubleshooting
 
-`lumalink check` refuses the whole file at the first problem, and names the effect and emitter by the value's place in the file, such as `/effects/sparkle/particles/0/emitter/rate`.
+`lumalink check` halts on the first error in `effects.json` and prints the exact JSON pointer to the offending field (for example, `/effects/sparkle/particles/0/emitter/rate`).
 
-| Message | What to do |
+| Error or note | Resolution |
 |---|---|
-| A value that is not one of its group's names | Use a name from the list the message gives, or from the extracted file. |
-| A value out of its range, or not one of its choices | Use a value in the range, or one of the choices listed. |
-| A color that is not `rrggbbaa` | Write the color as eight hex digits. |
-| A texture that is neither the file's nor the game's | Add it under `textures`, or check the game texture's name. |
-| A game particle to start from, or to replace, that the game doesn't have | Check the name in the extracted file. |
-| A role is named but the record does not draw it | A note: turn on `second_texture.second_on` or `indirect_on`, or remove the role. |
+| `A value that is not one of its group's names` | Use a valid property name listed in the error message or in `Particles.jpc.json`. |
+| `A value out of its range, or not one of its choices` | Adjust the value to fall within the allowed range or enum options. |
+| `A color that is not rrggbbaa` | Format colors as 8 hexadecimal digits (`rrggbbaa`). |
+| `A texture that is neither the file's nor the game's` | Declare the texture under `textures`, or verify the base game texture name. |
+| `A game particle to start from, or to replace, that the game doesn't have` | Check the exact spelling against the extracted `Particles.jpc.json`. |
+| `A role is named but the record does not draw it` | Informational note: enable `second_texture.second_on` or `indirect_on`, or remove the unused role. |
 
-While the game runs, the mod log says when an effect started but showed no particle for a second (`Content.EffectEmpty`), when an effect name is in no store (`Content.MissingEffect`), and when a joint isn't on the object (`Content.MissingJoint`). For more information, see [Reading the mod log](reading-the-mod-log.md).
+At runtime, check the mod log for particle diagnostics:
+
+* `Content.EffectEmpty`: An effect started but emitted no particles for one second.
+* `Content.MissingEffect`: The requested effect name does not exist.
+* `Content.MissingJoint`: The specified joint was not found on the actor.
+
+For more information, see [Reading the mod log](reading-the-mod-log.md).
 
 ## Further reading
 

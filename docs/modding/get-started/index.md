@@ -1,13 +1,13 @@
 ---
 title: Get started with modding Nebula
 shortTitle: Get started
-intro: Learn what a Nebula mod can do, install LumaLink, and make your first mod.
+intro: Learn how Nebula mods work, install LumaLink, and build your first working mod.
 contentType: landing
 ---
 
 ## About getting started
 
-If you are new to modding Nebula, read these articles in order. When you finish the quickstart, you have a working mod and the tools to build more. If you only want to play mods, read [Installing mods](installing-mods.md).
+If you are new to modding Nebula, follow these articles in order. By the end of the quickstart, you will have LumaLink installed and a tested `.luma` mod running in the game. If you only want to install and play existing mods, start with [Installing mods](installing-mods.md).
 
 | Article | Description |
 |---|---|

@@ -1,150 +1,182 @@
 ---
 title: "Chapter 3: Events and time"
 shortTitle: 3. Events and time
-intro: Choose between frames and steps, react to one stage by name, and let players turn a part of your mod on and off.
+intro: Understand world steps versus display frames, react to specific stages by name, and add a live toggle option to Nebula's Mods menu.
 contentType: get-started
 ---
 
 ## What you make
 
-A stage clock in the top-right corner that shows how long you have been in the stage, and how many frames the game drew in that time. Players can hide it from the game's **Mods** page.
+You will build a **Stage Clock** in the top-right corner that displays both elapsed stage time (in seconds) and how many frames Nebula has rendered since the stage loaded. Players can toggle the clock on or off directly from **Settings** > **Mods** without restarting the game.
 
 ## How it works
 
-The game world moves in steps, always 60 a second. Nebula draws 60 frames a second by default, one for each step, but players can raise the frame rate to match a faster screen: 120, 144 or more. At 120, the game draws two frames for each step. On a slow computer it can take two steps in one frame.
+Super Mario Galaxy's simulation always advances in fixed **world steps** at exactly **60 steps per second**. Meanwhile, Nebula can render at any display refresh rate—60, 120, 144, or 360 FPS—using frame interpolation or frame generation:
 
 ```text
- time ─────────────────────────────────────────────►
- steps   │         │         │         │            60 a second, always
- frames  │    │    │    │    │    │    │    │       as many as the screen shows
+ time    ─────────────────────────────────────────────►
+ steps   │         │         │         │               60 per second (always)
+ frames  │    │    │    │    │    │    │    │          matches display / frame limit
 ```
 
-* `on step` runs once for each step. Use it for anything about the game's time: timers, speeds, counting.
-* `on frame` runs once for each frame. Use it for what you draw and for reading buttons.
-* `on play` runs on each frame of play, but not in the pause menu or a cutscene.
+Pick the right event handler for the job:
 
-A timer that counts frames runs twice as fast at 120 frames a second. A timer that counts steps is right everywhere.
+| Handler | When it runs | Best used for |
+| --- | --- | --- |
+| `on step` | Every simulation tick (60/sec, pauses with the game) | Timers, physics, cooldowns, gameplay counters |
+| `on frame` | Every rendered frame | HUD updates, reading player inputs |
+| `on play` | Every rendered frame of active gameplay (skipped in menus/cutscenes) | Live HUD readouts tied to Mario |
+
+> [!WARNING]
+> Never build a gameplay timer by counting `on frame` calls—on a 120 Hz display, it will run twice as fast! Always count `on step` (or use a `task` with `wait`, covered in Chapter 5).
 
 ## The script
 
-1. Make the mod, add LumaKit, and add an option that players can switch on the **Mods** page:
+### Step 1: Scaffold the mod and declare a toggle option
 
-   ```shell
-   lumalink new stage-clock --id stage-clock --name "Stage Clock" --summary "Shows how long you have been in a stage." --author YOUR-NAME
-   lumalink add need lumakit stage-clock
-   lumalink add option show_clock stage-clock --kind toggle --default true --name "Show the clock"
-   ```
+Create the mod, add LumaKit, and register a `toggle` option named `show_clock`:
 
-   The option is added to `luma.json`:
+```shell
+lumalink new stage-clock --id stage-clock --name "Stage Clock" --summary "Shows how long you have been in a stage." --author YOUR-NAME
+lumalink add need lumakit stage-clock
+lumalink add option show_clock stage-clock --kind toggle --default true --name "Show the clock"
+```
 
-   <!-- sample file: luma.json -->
-   ```json luma.json
-   {
-     "format": "1.1",
-     "id": "stage-clock",
-     "version": "0.1.0",
-     "name": "Stage Clock",
-     "summary": "Shows how long you have been in a stage.",
-     "authors": [
-       "YOUR-NAME"
-     ],
-     "game": {
-       "id": "RMG",
-       "regions": [
-         "RMGE01",
-         "RMGP01",
-         "RMGJ01",
-         "RMGK01"
-       ]
-     },
-     "nebula": ">=2.0.0",
-     "needs": [
-       {
-         "id": "lumakit",
-         "version": "*"
-       }
-     ],
-     "options": [
-       {
-         "default": true,
-         "key": "show_clock",
-         "kind": "toggle",
-         "name": "Show the clock"
-       }
-     ]
-   }
-   ```
+LumaLink adds the option to `stage-clock/luma.json`:
 
-1. Create `stage-clock/source/main.lum`:
+<!-- sample file: luma.json -->
+```json luma.json
+{
+  "format": "1.1",
+  "id": "stage-clock",
+  "version": "0.1.0",
+  "name": "Stage Clock",
+  "summary": "Shows how long you have been in a stage.",
+  "authors": [
+    "YOUR-NAME"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "nebula": ">=2.0.0",
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": "*"
+    }
+  ],
+  "options": [
+    {
+      "default": true,
+      "key": "show_clock",
+      "kind": "toggle",
+      "name": "Show the clock"
+    }
+  ]
+}
+```
 
-   <!-- sample file: source/main.lum -->
-   ```lumascript source/main.lum
-   use kit.hud
+### Step 2: Write `source/main.lum`
 
-   option show_clock: bool
+Create `stage-clock/source/main.lum`. The script is organized into three parts:
 
-   var steps: u64 = 0              // world steps in this stage: 60 a second at any frame rate
-   var frames: u64 = 0             // frames drawn in this stage: more each second on a faster screen
-   var clock: hud.Text? = none
+1. **Declare state and the option:** `option show_clock: bool` binds directly to the `toggle` option in `luma.json` (verified at compile time), alongside `steps`, `frames`, and the optional `clock` HUD handle.
+2. **Add a `show(shown: bool)` helper:** Creates the top-right HUD label when turned on, and removes it cleanly when turned off.
+3. **Wire up the event handlers:** Reset counters in `on stage ready`, log when entering Good Egg Galaxy in `on stage "EggStarGalaxy"`, count simulation ticks in `on step`, update the HUD in `on frame`, and react live in `on option show_clock`.
 
-   fn show(shown: bool) {
-       if shown and clock == none {
-           clock = hud.text(hud.Corner.TopRight, "")
-       }
-       if not shown {
-           if let c = clock {
-               hud.remove_text(c)
-           }
-           clock = none
-       }
-   }
+<!-- sample file: source/main.lum -->
+```lumascript source/main.lum
+use kit.hud
 
-   on start {
-       show(show_clock)
-   }
+option show_clock: bool
 
-   on stage ready {
-       steps = 0
-       frames = 0
-   }
+var steps: u64 = 0              // world steps: always 60 per second
+var frames: u64 = 0             // rendered frames: scales with refresh rate
+var clock: hud.Text? = none
 
-   on stage "EggStarGalaxy" {
-       log "Good Egg Galaxy is ready"
-   }
+fn show(shown: bool) {
+    if shown and clock == none {
+        clock = hud.text(hud.Corner.TopRight, "")
+    }
+    if not shown {
+        if let c = clock {
+            hud.remove_text(c)
+        }
+        clock = none
+    }
+}
 
-   on step {
-       steps += 1
-   }
+on start {
+    show(show_clock)
+}
 
-   on frame {
-       frames += 1
-       if let c = clock {
-           hud.set_text(c, "{steps / 60} s, {frames} frames")
-       }
-   }
+on stage ready {
+    steps = 0
+    frames = 0
+}
 
-   on option show_clock {
-       show(show_clock)
-   }
-   ```
+on stage "EggStarGalaxy" {
+    log "Good Egg Galaxy is ready"
+}
 
-* `option show_clock: bool` reads the option you added. LumaLink checks that `luma.json` has an option of that name and kind.
-* `fn show` is a function of your own. Both `on start` and `on option show_clock` call it.
-* `on stage "EggStarGalaxy"` runs only when that stage is ready. Stages are named by their files, not their titles. To find a stage's name, enter it with the mod from [Chapter 1](01-hello-observatory.md) and read its `entered` line in the mod log.
-* `on option show_clock` runs when the player changes the option, while the game runs.
-* `steps / 60` divides two whole numbers, so it gives whole seconds.
+on step {
+    steps += 1
+}
+
+on frame {
+    frames += 1
+    if let c = clock {
+        hud.set_text(c, "{steps / 60} s, {frames} frames")
+    }
+}
+
+on option show_clock {
+    show(show_clock)
+}
+```
+
+Notice how cleanly everything fits together:
+
+* **`on stage "EggStarGalaxy"`** targets one specific galaxy by its internal stage name (the `s.name` value you logged in [Chapter 1](01-hello-observatory.md)).
+* **`on option show_clock`** fires live the instant the player toggles **Show the clock** in **Settings** > **Mods**—no restart required.
+* **`steps / 60`** uses integer division, giving whole seconds cleanly.
 
 ## Try it
 
-1. Run the mod with `lumalink run stage-clock`, and enter Good Egg Galaxy.
-1. Watch the clock. The seconds go up by one each second, and the frames by 60. If you raised the game's frame rate, the frames go up faster, and the seconds stay right.
-1. Open **Settings**, select **Mods**, then your mod, and turn **Show the clock** off. When you go back to the game, the clock is gone.
+1. Launch the mod with `lumalink run stage-clock` and enter Good Egg Galaxy.
+2. Watch the top-right readout: seconds tick up once every 60 steps. If you enable 120 FPS or higher in **Settings** > **Graphics**, the frame count climbs faster while seconds remain exact.
+3. Open **Settings** > **Mods** > **Stage Clock** and toggle **Show the clock** off. Return to the game—the clock disappears immediately.
+
+## Quick check
+
+Suppose a player enables Frame Interpolation and plays at 180 FPS for 10 seconds without pausing. Roughly what will the Stage Clock display?
+
+* **A.** `10 s, 600 frames`
+* **B.** `30 s, 1800 frames`
+* **C.** `10 s, 1800 frames`
+
+<details><summary>Check your answer</summary>
+
+**Answer: C.** `on step` always ticks 60 times per second (600 steps = 10 seconds), while `on frame` runs once per rendered frame (180 × 10 = 1,800 frames).
+
+</details>
 
 ## Challenge
 
-Show tenths of a second: "12.3 s". There are 6 steps in a tenth of a second.
+Format the timer to show tenths of a second—for example, `"12.3 s"` (remember: 6 world steps equal 0.1 seconds).
 
-<details><summary>Show a solution</summary>
+<details><summary>Need a hint?</summary>
+
+Write a helper `fn seconds(steps: u64) -> text`. Whole seconds are `steps / 60`, remaining steps are `steps % 60`, and tenths of a second are `(steps % 60) / 6`.
+
+</details>
+
+<details><summary>Show solution</summary>
 
 ```lumascript
 fn seconds(steps: u64) -> text {
@@ -152,13 +184,15 @@ fn seconds(steps: u64) -> text {
 }
 ```
 
-In `on frame`, use it as `hud.set_text(c, seconds(steps))`. `%` gives what is left after a division: 75 steps are 1 second and 15 steps, and 15 steps are 2 tenths.
+Then update `on frame` to call `hud.set_text(c, seconds(steps))`. The modulo operator `%` gives the remainder after division: 75 steps is `1` second with `15` steps left over, and `15 / 6` is `2` tenths (`1.2 s`).
 
 </details>
 
 ## Watch out
 
-**Waiting where you can't.** `on step` and `on frame` must finish in one go. A `wait` there stops the build:
+### Calling `wait` inside `on frame` or `on step`
+
+`on frame` and `on step` must complete immediately on the current tick. Placing `wait` inside either fails at compile time:
 
 <!-- sample: S0105 -->
 ```lumascript
@@ -174,10 +208,12 @@ on frame {
 error S0105: `wait` cannot be here: only a task, a state's body or `enter`, a handler of start, a stage, an option or an event, and a game test can wait; make this a task (source/main.lum:5:5)
 ```
 
-[Chapter 5](05-tasks-and-waiting.md) shows how to wait in a task.
+**Fix:** Move timed sequences into a `task`—you will build one in [Chapter 5](05-tasks-and-waiting.md).
 
-**Two of the same `on step`.** A mod has one `on step`. A second one, in the same file or another, stops the build with S0109 and names the line of the first. Put both bits of code in one block.
+### Defining duplicate `on step` handlers
+
+A mod can have only one `on step` handler across its files. Adding a second fails with `S0109` and points to the first definition. Combine both pieces of logic inside one `on step` block (or extract helper functions and call them from it).
 
 ## Next
 
-In [Chapter 4: Services and the HUD](04-services-and-hud.md), you read a button and build a speedometer panel.
+In [Chapter 4: Services and the HUD](04-services-and-hud.md), you will add a rebindable custom control, read button presses through the `input` service, and build a live speedometer panel.

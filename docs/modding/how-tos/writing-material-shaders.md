@@ -1,33 +1,33 @@
 ---
 title: Writing material shaders
 shortTitle: Write material shaders
-intro: Give a model's material a look of its own with a short HLSL function, with values your code can change while the game runs.
+intro: Write a custom HLSL surface function for a model material with runtime-tunable parameters that compiles across Direct3D 12, Vulkan, and Metal.
 contentType: how-tos
 ---
 
 ## About material shaders
 
-Most materials need no code: a glTF material's colors and maps are enough. For more information, see [Adding models](adding-models.md#materials).
+Most custom models do not need custom shader code—standard glTF PBR properties and textures are sufficient. For more information, see [Adding models](adding-models.md#materials).
 
-A material shader is for a look that changes with time, position or view, such as moving stripes, a glow at the edges, or water. You write one HLSL function, `surface`, that sets the material's color, normal, roughness, metal, glow and alpha. Nebula does the rest: lighting, shadows and fog work on your material as on the game's own.
+Write a material shader when a surface needs procedural or dynamic behavior driven by time, world position, or view angle—such as scrolling stripes, Fresnel edge glow, or animated surface patterns. You author a single HLSL `surface` function that outputs albedo, normal, roughness, metalness, emission, and alpha. Nebula integrates your output into its lighting, shadow, and fog pipelines automatically.
 
-You write the shader once. Nebula builds it for every renderer: Direct3D 12, Vulkan and Metal.
+You write the shader once, and LumaLink compiles it for all Nebula graphics backends: Direct3D 12, Vulkan, and Metal.
 
 ## Prerequisites
 
-* LumaLink and an installed Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A mod with a model. For more information, see [Adding models](adding-models.md).
+* LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* A mod containing a glTF model. For more information, see [Adding models](adding-models.md).
 
 ## Writing the shader
 
-A shader is two files in the mod's assets, with the same name:
+Each material shader consists of two files with matching base names under `assets/`:
 
 ```text
 layers/base/assets/shaders/Stripes.shader.json
 layers/base/assets/shaders/Stripes.hlsl
 ```
 
-1. Describe the shader in its `.shader.json` file: its values, its textures, and what it reads.
+1. Declare the shader's parameters, texture slots, and required inputs in `.shader.json`:
 
    ```json
    {
@@ -41,7 +41,7 @@ layers/base/assets/shaders/Stripes.hlsl
    }
    ```
 
-1. Write the `surface` function in the `.hlsl` file:
+1. Implement `surface` in the companion `.hlsl` file:
 
    ```hlsl
    void surface(in SurfaceIn i, inout Surface s) {
@@ -53,51 +53,77 @@ layers/base/assets/shaders/Stripes.hlsl
 
 ### The shader's description
 
-| Field | What it holds |
+| Field | Description |
 |---|---|
-| `stage` | Always `"material"`. |
-| `params` | The shader's values. Each has a `name`, a `type` (`float` or `float4`) and a `default`. |
-| `textures` | Up to 8 textures. Each has a `slot` from 0 to 7 and a `name`. |
-| `reads` | What the shader reads besides texture coordinates and vertex color: `normal`, `world_position`, `view` and `time`. |
+| `stage` | Must be `"material"` |
+| `params` | Array of shader parameters, each defining `name`, `type` (`float` or `float4`), and `default` |
+| `textures` | Up to 8 texture bindings, each specifying `slot` (`0`–`7`) and `name` |
+| `reads` | Optional extra inputs required by the shader: `normal`, `world_position`, `view`, and `time` |
 
 ### What the function reads
 
-`SurfaceIn i` holds:
+`SurfaceIn i` provides the following per-pixel inputs:
 
-| Field | What it is |
+| Field | Description |
 |---|---|
-| `uv0`, `uv1` | The mesh's first and second texture coordinates. 0 where the mesh has none. |
-| `color` | The mesh's vertex color. |
-| `normal` | The surface's normal, in view space, unit length. Only if `reads` lists it. |
-| `world_position` | The point's position in the world, in game units. Only if `reads` lists it. |
-| `view` | The direction toward the camera, in view space, unit length. Only if `reads` lists it. |
-| `time` | Time in seconds. Only if `reads` lists it. |
+| `uv0`, `uv1` | Primary and secondary texture coordinates (`0` if absent on the mesh) |
+| `color` | Interpolated vertex color |
+| `normal` | Unit-length surface normal in view space (available only when `reads` includes `"normal"`) |
+| `world_position` | Surface position in world space, in game units (available only when `reads` includes `"world_position"`) |
+| `view` | Unit-length direction toward the camera in view space (available only when `reads` includes `"view"`) |
+| `time` | Elapsed time in seconds (available only when `reads` includes `"time"`) |
 
-Each value in `params` is a global of its name: `speed` is a `float` and `tint` is a `float4`. Each texture is two functions of its name: `paint(uv)` reads it, and `paint_level(uv, level)` reads one level of its detail.
+Each entry in `params` is exposed as a global variable of its declared type (for example, `float speed` and `float4 tint`). Each entry in `textures` generates two sampling helpers: `NAME(uv)` for standard sampling and `NAME_level(uv, level)` for explicit mip-level sampling.
 
 ### What the function sets
 
-`Surface s` starts as the glTF material would look, and the function changes what it needs:
+`Surface s` arrives pre-populated from the host glTF material so you only need to modify the fields your shader overrides:
 
-| Field | Starts as |
+| Field | Initial value |
 |---|---|
-| `base` | The material's base color factor, times the vertex color if the mesh has one. |
-| `alpha` | The base color factor's alpha. |
-| `normal` | The surface's normal, turned by the material's normal map if it has one. |
-| `roughness`, `metal` | The material's factors, times its metallic-roughness map. |
-| `emission` | The material's emissive factor: a glow that light doesn't change. |
+| `base` | `baseColorFactor` multiplied by vertex color (if present) |
+| `alpha` | Alpha component of `baseColorFactor` |
+| `normal` | Surface normal perturbed by the material's normal map (if present) |
+| `roughness`, `metal` | Material factors multiplied by the metallic-roughness map |
+| `emission` | `emissiveFactor` (unlit self-illumination) |
 
-Colors are 0 to 1, in the same color space as the game's colors. The glTF base color and emissive textures are not read for a material with a shader. Read what you need through `textures`.
+Colors use the `[0, 1]` range in Nebula's working color space.
+
+> [!NOTE]
+> When a material uses a custom shader, Nebula does not sample the glTF `baseColorTexture` or `emissiveTexture` automatically. Bind and sample any textures you need through the shader's `textures` list.
 
 ### What a shader can't do
 
-A shader is one function and its helpers. It can't bind anything of its own, so these words are refused, with the line they are on: `register`, `cbuffer`, `tbuffer`, `ConstantBuffer`, texture, sampler and buffer types, `groupshared`, `globallycoherent`, `#include`, `#pragma`, `#line` and `[[`. A shader file is at most 64 KB.
+To keep shaders portable across backends and prevent GPU hangs, `lumalink check` enforces strict resource and loop-bounding rules before compilation.
 
-Loops are counted before the shader is compiled, because the GPU runs it for every pixel and a loop that never ends stops the game. A loop is a `for` that counts its own counter from a whole number written in it to another, by a written step: `for (int i = 0; i < 16; i++)`, or with `<=`, `>`, `>=`, `--`, `+= 2`, `-= 2`. Nothing else in the loop may change the counter, and it is never given alone as an `out` or `inout` argument. The counter's type must hold every value it takes, one past the end too: `for (uint i = 3; i >= 0; i--)` never ends, so it is refused, and so is a counter declared before the loop that would go past 2048 (a `half` stops counting there). `while` and `do` are refused, and so is a loop in a `#define` or a `#define`d name in a loop or its head. `##` and the marks `%:`, `<%` and `%>` are refused anywhere: they build words the check can't read. A loop turns at most 256 times, and all the loops of a program together, counting the loops around each one and the functions it calls, at most 1024 times a pixel.
+#### File size and disallowed keywords
+
+A shader file is limited to **64 KB** and may only define `surface` and helper functions. Because Nebula manages all resource bindings, the validator rejects the following keywords, directives, and tokens with their exact line number:
+
+* **Resource declarations:** `register`, `cbuffer`, `tbuffer`, `ConstantBuffer`, and any texture, sampler, or buffer types
+* **Compute/memory qualifiers:** `groupshared`, `globallycoherent`
+* **Preprocessor directives & attributes:** `#include`, `#pragma`, `#line`, `[[`
+* **Token-pasting & digraphs:** `##`, `%:`, `<%`, and `%>` (rejected anywhere so the static loop analyzer can parse all tokens reliably)
+
+#### Bounded loop rules
+
+Because pixel shaders execute for every fragment, an unbounded loop can freeze the GPU. `lumalink check` statically counts loop iterations before compiling and enforces the following constraints:
+
+| Rule | Requirement |
+|---|---|
+| Loop construct | Only `for` loops are allowed. `while` and `do` loops are rejected. |
+| Counter bounds & step | The loop header must initialize its counter to an integer literal, compare it against an integer literal (`<`, `<=`, `>`, `>=`), and update it by a constant step (`++`, `--`, `+= k`, `-= k`). Example: `for (int i = 0; i < 16; i++)`. |
+| Counter immutability | The loop body must never reassign the counter or pass it alone to an `out` or `inout` parameter. |
+| Counter range safety | The counter's type must represent every value through one step past termination. Underflowing unsigned loops (such as `for (uint i = 3; i >= 0; i--)`) and pre-declared counters exceeding `2048` (where `half` loses integer precision) are rejected. |
+| Macros | Loops inside `#define` macros—and `#define` identifiers inside a loop header or body—are rejected. |
+| Iteration budget | Maximum **256 iterations** per individual loop, and **1,024 total iterations** per pixel across all loops (including nested loops and helper function calls). |
+
+> [!TIP]
+> You cannot bound a `for` loop directly by a shader `param`. Instead, loop up to a fixed compile-time maximum and exit early or skip extra iterations with an `if` check against your parameter.
 
 ## Using the shader on a material
 
-In your 3D tool, set the material's custom properties (glTF `extras`). Name the shader by its path in `assets/`, without the ending. Give values for its params, and a texture of the glTF file for each of its textures:
+Bind your shader to a glTF material via its custom properties (`extras`). Reference the shader by its path under `assets/` without the extension, provide parameter overrides, and map each shader texture name to a glTF texture index:
 
 ```json
 "extras": {
@@ -109,19 +135,21 @@ In your 3D tool, set the material's custom properties (glTF `extras`). Name the 
 }
 ```
 
-A param you leave out takes its default. Every texture of the shader must be given. A material with `KHR_materials_unlit` can't use a shader.
+* Omitted `params` use their defaults from `.shader.json`.
+* Every texture declared in `.shader.json` must be mapped in `textures`.
+* Materials using `KHR_materials_unlit` cannot use a material shader.
 
-Then check the mod:
+Validate and compile the shader across all backends:
 
 ```shell
 lumalink check my-mod
 ```
 
-LumaLink compiles the shader for Direct3D 12 with `dxc`, and for Vulkan and Metal with `glslang`. Each error names the file and line, and the renderer that refused it. A shader must compile for all of them: some HLSL, such as templates, compiles for Direct3D 12 and not for Vulkan.
+LumaLink compiles the shader for Direct3D 12 (`dxc`) and for Vulkan and Metal (`glslang`), reporting any errors with the file, line number, and target backend. Shaders must compile cleanly on all backends—avoid Direct3D-only HLSL extensions such as templates.
 
 ## Changing a value while the game runs
 
-Your code changes a param on one model it attached, through the `content.model` service. The value lasts until you set it again, or until an animation that moves that color plays.
+Update shader parameters dynamically on an attached model using the `svc.content.model` service. Updated values persist until you call `set_param` again or a material color animation overrides that slot.
 
 ```lumascript
 use svc.content.model as cm
@@ -135,25 +163,25 @@ on stage "EggStarGalaxy" {
 }
 ```
 
-`set_param` takes the material's name, the param's name and four numbers. A `float` param reads the first. A material or param the model doesn't have is a line in the mod log: `Content.MissingParam`.
+`cm.set_param` takes the model handle, material name, parameter name, and a `vec4` value (`float` parameters read the `.x` component). Targeting an unknown material or parameter logs `Content.MissingParam` in the mod log.
 
 ### Where a value is kept
 
-A param is kept in one of the material's seven places, fewer if the material's own colors use some. Its values are kept as given, as floats: any number, not rounded. More params than fit are refused, by name.
+Material parameters are stored in the material's 7 available float4 parameter slots (fewer if base material color registers already occupy slots). Values are stored at full floating-point precision without quantization. Exceeding the available slots fails validation and lists the overflowing parameters by name.
 
 ## Troubleshooting
 
-| Message | What to do |
+| Error or note | Resolution |
 |---|---|
-| Line LINE does not compile for RENDERER | Fix the code at that line. The message is the compiler's. |
-| The shader was not compiled for RENDERER: no compiler was found | A note: the check found no compiler for that renderer. Install Nebula with Nebula Setup, which brings both. |
-| A word the shader may not use | Remove it. Read values through `params` and textures through `textures`. |
-| The shader has no surface() | Define `void surface(in SurfaceIn i, inout Surface s)`. |
-| A loop must be a for that counts its own counter | Write the loop as a `for` with written numbers, as above. A count read from a param can't bound a loop: loop to the most and skip the turns past it with `if`. |
-| A shader may not write ## | Write the name out in full. |
-| The loop turns too many times | Take fewer samples, or larger steps. |
-| The material and the shader disagree | A param or texture of the material isn't in the shader's description, or one the shader needs is missing. |
-| More parameters than fit | Use fewer params, or pack several values into one `float4`. |
+| `Line LINE does not compile for RENDERER` | Fix the HLSL error reported by that backend's compiler at the indicated line. |
+| `The shader was not compiled for RENDERER: no compiler was found` | Informational note: install Nebula via Nebula Setup so both `dxc` and `glslang` are available. |
+| `A word the shader may not use` | Remove the disallowed HLSL keyword or directive; pass data via `params` and `textures`. |
+| `The shader has no surface()` | Define `void surface(in SurfaceIn i, inout Surface s)`. |
+| `A loop must be a for that counts its own counter` | Rewrite the loop as a constant-bounded `for` loop. If driven by a `param`, loop to a fixed cap and guard with `if`. |
+| `A shader may not write ##` | Write identifiers out explicitly instead of using macro token pasting. |
+| `The loop turns too many times` | Reduce sample counts or increase step size to stay within 256 iterations per loop and 1,024 per pixel. |
+| `The material and the shader disagree` | Ensure every texture in `.shader.json` is bound and every material `params`/`textures` key matches the shader declaration. |
+| `More parameters than fit` | Remove unused parameters or pack multiple scalar values into a single `float4`. |
 
 ## Further reading
 

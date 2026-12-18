@@ -1,42 +1,46 @@
 ---
 title: About the game description
 shortTitle: Game description
-intro: Every build of Nebula describes itself in one file that lists every name a mod can use. LumaLink checks your mod against it.
+intro: Every Nebula build publishes a game description file listing every valid game symbol. LumaLink validates your mod against it at build time.
 contentType: concepts
 ---
 
 ## About the game description
 
-The game description is a file named `smg_game.luma-self.json`. Every build of the game module writes it from the game's source. It lists everything a mod can name:
+The game description is a JSON metadata file named `smg_game.luma-self.json`, generated directly from the game's source code during every build. It serves as the single source of truth for every game symbol available to mods:
 
-* Functions, with their signatures and which hooks they take.
-* Classes, structs and enums, with their fields, sizes and values.
-* Globals and the game's data in code.
-* The game's data names: nerves, messages, and the keys of its tables.
+* Functions, including exact signatures and supported hook types.
+* Classes, structs, and enums, including field layouts, sizes, and enumerator values.
+* Global variables and read-only game data symbols.
+* Engine data identifiers: nerves, message IDs, and table keys.
 
-Nebula Setup installs the file beside the game. LumaLink, the LumaScript compiler and the editor support read it. Nothing else is a source of names.
+Nebula Setup installs `smg_game.luma-self.json` alongside Nebula. LumaLink, the LumaScript compiler, and the language server all read this file directly.
 
-## Why it matters for your mod
+## Build-time validation and cross-platform binding
 
-When you build a mod, LumaLink checks every name your code uses against the game description. A name the game does not have, or a function called with the wrong signature, is a build error with the name and the place in your source. You find the mistake before a player does.
+When you build a mod, LumaLink checks every game symbol your code references against `smg_game.luma-self.json`. Unknown symbols and signature mismatches fail immediately at compile time with the exact file and line number, catching errors before you launch the game.
 
-When the game loads your mod, it binds each name again against the running game. A field of a game class is reached through the offset the running game gives, not an offset stored in your mod, so one mod works on every platform even when a class is laid out differently.
+At runtime, Nebula resolves every symbol again against the running binary. Struct and class field accesses use offsets supplied by the running build rather than hardcoded offsets baked into your mod, allowing a single compiled mod to work across platforms even when memory layouts differ.
 
-## Stable names
+## Symbol stability
 
-A name and signature in a released game description keeps its meaning in later versions. A mod built against one version of Nebula keeps working with later versions, unless it uses something a later version removed. In that case the mod does not start, and the **Mods** page names what is missing.
+Once a symbol name and signature ship in a released game description, Nebula preserves their meaning in subsequent releases. A mod built against one Nebula version continues working on newer versions unless it references a symbol that was explicitly removed—in which case Nebula disables the mod at startup and names the missing symbol on the **Mods** page.
 
-## Finding names
+## Discovering game symbols
 
-To find the name of a function, a class or a table key, use one of these:
+You can look up function signatures, class fields, and data names in three ways:
 
-* The reference pages for [classes](../reference/classes.md), [events](../reference/events.md), [nerves](../reference/nerves.md) and [tables](../reference/tables.md).
-* `lumalink list tables`, `models`, `messages` or `files`, which lists those in your imported game, with a filter such as `Kuribo`. For more information, see [lumalink list](../reference/lumalink-commands/list.md).
-* An editor with LumaLink's language server, which completes game names as you type. For more information, see [Setting up an editor](../how-tos/setting-up-an-editor.md).
+* Browse the reference pages for [classes](../reference/classes.md), [events](../reference/events.md), [nerves](../reference/nerves.md), and [tables](../reference/tables.md).
+* Run `lumalink list` (`tables`, `models`, `messages`, or `files`) with a filter such as `Kuribo` to inspect your imported game data. See [lumalink list](../reference/lumalink-commands/list.md).
+* Configure an editor with LumaLink's language server for inline autocomplete and hover documentation. See [Setting up an editor](../how-tos/setting-up-an-editor.md).
 
-## Using another game description
+## Targeting a custom game description
 
-By default, LumaLink uses the game description of the installed Nebula. To build against another one, such as a newer build, pass its folder with `--names`.
+By default, LumaLink reads the game description from your installed Nebula directory. To build against a different game description—such as a preview or custom build—pass its directory using `--names`:
+
+```shell
+lumalink build MOD-FOLDER --names PATH-TO-NAMES-DIR
+```
 
 ## Further reading
 

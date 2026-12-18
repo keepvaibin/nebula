@@ -1,25 +1,25 @@
 ---
 title: pack.json
 shortTitle: pack.json
-intro: Every key of a modpack's manifest, pack.json, with the rules the pack check applies.
+intro: Complete schema and validation rules for pack.json, the modpack manifest.
 contentType: reference
 ---
 
 ## About pack.json
 
-`pack.json` is the manifest of a modpack. A modpack is a `.lumas` file that holds finished mods and installs as one row of the player's list. `pack.json` says what the pack is, which mods it holds, in which order they load, and how each starts.
+`pack.json` is the manifest for a Nebula modpack (`.lumas`), which bundles multiple finished mods into a single installable entry in the player's mod list. It defines pack metadata, member mods, load order, default enable states, and option presets.
 
-A modpack folder holds:
+A modpack directory contains:
 
-| Path | What it is |
-| ---- | ---------- |
-| `pack.json` | The manifest. `lumalink pack-modpack` writes it as the first entry of the `.lumas`, as the game requires (L900). |
-| `mods/` | The members' `.luma` files, each directly in `mods/`. Every file there must be a member (L901). |
-| `media/` | The pack's icon, banner, pictures and description file, each directly in `media/`. Every file there must be named by a key (L215). |
+| Path | Purpose |
+| ---- | ------- |
+| `pack.json` | The modpack manifest. `lumalink pack-modpack` writes it as the first ZIP entry in the `.lumas` archive, as required by Nebula (`L900`). |
+| `mods/` | Bundled member `.luma` archives stored directly under `mods/`. Every file in `mods/` must be listed in `mods` (`L901`). |
+| `media/` | Pack icon, banner, gallery images, and optional description file stored directly under `media/`. Every file in `media/` must be referenced by a manifest key (`L215`). |
 
-`pack.json` is UTF-8 JSON with no comments and no duplicate keys. The keys it shares with `luma.json` follow the same rules, which are linked from the table below.
+`pack.json` must be valid UTF-8 JSON without comments or duplicate keys. Metadata keys shared with `luma.json` follow the same rules (linked below).
 
-For how to make a modpack, see [Packing and sharing a mod](../how-tos/packing-and-sharing-a-mod.md).
+For a walkthrough on creating and sharing modpacks, see [Packing and sharing a mod](../how-tos/packing-and-sharing-a-mod.md).
 
 ## Example of a full pack.json
 
@@ -63,66 +63,67 @@ For how to make a modpack, see [Packing and sharing a mod](../how-tos/packing-an
 }
 ```
 
-`lumalink pack-modpack` writes each bundled member's `sha256` from its file. It also writes the member's `id` and `version` from the member's own `luma.json` when `pack.json` leaves them out. In your folder you can write just `{ "file": "mods/cosmic-hd.luma" }`.
+> [!TIP]
+> `lumalink pack-modpack` automatically computes `sha256` for each bundled `.luma` file and fills in `id` and `version` from each member's `luma.json` if omitted. In your source `pack.json`, you can write `{ "file": "mods/cosmic-hd.luma" }`.
 
 ## Keys
 
 | Key | Required | Rules |
 | --- | -------- | ----- |
-| `format` | Yes | `"1.1"` or `"1.0"`. A game older than that refuses the pack (L205). In `pack.json`, either one takes the format 1.1 keys and forms below. |
-| `id` | Yes | 3 to 64 characters: lowercase letters, digits, `-` and `.`, starting with a letter (L206). |
-| `version` | Yes | A semantic version, `MAJOR.MINOR.PATCH`. |
-| `name` | Yes | 1 to 64 characters on one line. |
-| `summary` | Yes | 1 to 200 characters on one line. |
-| `description` | No | The pack's longer description, in [Nebula Rich Text](rich-text.md): the text itself, or the path of a `.md` file directly in `media/`. |
-| `text` | No | The pack's `name`, `summary` and `description` in other languages, by language folder, as in [luma.json](luma-json.md#text). An unknown language is L214. |
-| `authors` | Yes | 1 to 16 names, each 1 to 64 characters. |
-| `credits` | No | Up to 32 people, each `{ "name": ..., "role": ... }`, 1 to 64 characters each. |
-| `license` | No | An SPDX license expression. |
-| `links` | No | `home`, `source`, `issues`, `donate` and `discord`: each an `https` URL. |
-| `categories` | No | Up to 3, each once, from the list in [luma.json](luma-json.md#keys). |
-| `tags` | No | Up to 8 words of your own, each once, as in [luma.json](luma-json.md#keys). |
-| `icon` | No | A square picture directly in `media/`, 64 to 1024 pixels. PNG, JPEG or WebP. |
-| `banner` | No | A wide picture directly in `media/` for the top of the pack's page, as in [luma.json](luma-json.md#keys). |
-| `pictures` | No | Up to 12 pictures directly in `media/`: each a path, or `{ "path": ..., "caption": ... }` with a caption of 1 to 120 characters. |
-| `nebula` | No | A semantic version range of Nebula releases. A game outside it is L803 (too old) or L809 (newer than the range). |
-| `game` | Yes | `id`: `"RMG"`. `regions`: the discs the pack works with, as in [luma.json](luma-json.md#keys). |
-| `saves` | No | `"shared"` (the default): the pack plays on the player's own save. `"own"`: the pack plays on a save of its own, kept apart from the player's. |
+| `format` | Yes | `"1.1"` or `"1.0"`. Older Nebula versions reject unsupported formats (`L205`). In `pack.json`, both values accept all format 1.1 keys below. |
+| `id` | Yes | 3–64 characters: lowercase ASCII letters, digits, `-`, and `.`, starting with a letter (`L206`). |
+| `version` | Yes | Semantic version (`MAJOR.MINOR.PATCH`). |
+| `name` | Yes | Single-line display name, 1–64 characters. |
+| `summary` | Yes | Single-line short summary, 1–200 characters. |
+| `description` | No | Long description in [Nebula Rich Text](rich-text.md): inline string or path to a `.md` file directly under `media/`. |
+| `text` | No | Localized `name`, `summary`, and `description` keyed by language name, as in [luma.json](luma-json.md#text). Unknown language keys trigger `L214`. |
+| `authors` | Yes | 1–16 author names, 1–64 characters each. |
+| `credits` | No | Up to 32 `{ "name": ..., "role": ... }` entries, 1–64 characters per field. |
+| `license` | No | SPDX license expression. |
+| `links` | No | `https` URLs for `home`, `source`, `issues`, `donate`, and `discord`. |
+| `categories` | No | Up to 3 unique categories from [luma.json](luma-json.md#keys). |
+| `tags` | No | Up to 8 unique custom tags following [luma.json](luma-json.md#keys). |
+| `icon` | No | Square PNG, JPEG, or still WebP directly under `media/`, 64–1024 px per side. |
+| `banner` | No | Wide header image directly under `media/`, as in [luma.json](luma-json.md#keys). |
+| `pictures` | No | Up to 12 images directly under `media/`: paths or `{ "path": ..., "caption": ... }` objects (captions 1–120 characters). |
+| `nebula` | No | SemVer range of compatible Nebula versions. Out-of-range versions trigger `L803` (too old) or `L809` (too new). |
+| `game` | Yes | `id`: `"RMG"`. `regions`: supported disc regions, as in [luma.json](luma-json.md#keys). |
+| `saves` | No | `"shared"` (default; uses the player's regular save) or `"own"` (isolated save dedicated to the modpack). |
 | `library` | No | `true` or `false`, as in [luma.json](luma-json.md#keys). |
-| `mods` | Yes | The members, 1 to 64, in load order. For more information, see [mods](#mods). |
-| `options` | No | The values the pack gives its members' options. For more information, see [options](#options). |
+| `mods` | Yes | Array of 1–64 member mods in priority order. See [mods](#mods). |
+| `options` | No | Default option overrides for member mods. See [options](#options). |
 
-Any other key is L202. A missing required key is L203, and a value that breaks its rule is L204.
+Unknown keys trigger `L202`, missing required keys trigger `L203`, and invalid values trigger `L204`.
 
 ### mods
 
-Each member is an object. The first member is at the top of the pack: when two members change the same thing, the higher one wins, as in the player's list.
+Each object in `mods` declares one pack member. Priority runs top-to-bottom: when two members modify the same asset or cell, the earlier entry wins, matching the in-game mod list.
 
 | Key | Required | Rules |
 | --- | -------- | ----- |
-| `id` | Yes | The member's id. It must be the id in the member's own `luma.json` (L903), and appear once in `mods` (L912). |
-| `version` | Yes | The member's version. It must be the version in the member's own `luma.json` (L903). |
-| `file` | One of `file` and `external` | A bundled member: `"mods/NAME.luma"`, directly in `mods/` (L901). The file must be stored in the `.lumas` without compression; `lumalink pack-modpack` does this. |
-| `sha256` | With `file` | The SHA-256 of the member's file: 64 lowercase hex digits. A file that doesn't match it is L902. |
-| `external` | One of `file` and `external` | A member the pack doesn't carry: `url`, the `https` address of its `.luma` file, and `sha256`, the SHA-256 that file must have. Both are required. An address that isn't `https`, or a `sha256` that isn't 64 lowercase hex digits, is L910. |
-| `required` | No | `true` (the default): the pack needs the member, and its line in the pack's contents says "Required by" and the pack's name. `false`: the line says "Optional in" and the pack's name. |
-| `enabled_by_default` | No | `true` (the default) or `false`: whether the member is on until the player chooses. A required member must be on by default (L204). |
-| `role` | No | One line of 1 to 32 characters, shown on the member's line in the pack's contents in the game, for example `"Optional"`. |
-| `note` | No | One line of 1 to 200 characters, shown on the member's line in the same place. |
+| `id` | Yes | Must match the member's `luma.json` `id` (`L903`) and appear only once in `mods` (`L912`). |
+| `version` | Yes | Must match the member's `luma.json` `version` (`L903`). |
+| `file` | Either `file` or `external` | Bundled member path formatted as `"mods/NAME.luma"` directly inside `mods/` (`L901`). Must be stored uncompressed in the `.lumas` ZIP (`lumalink pack-modpack` handles this automatically). |
+| `sha256` | Required with `file` | 64 lowercase hex digits matching the bundled `.luma` file's SHA-256 (`L902` on mismatch). |
+| `external` | Either `file` or `external` | Unbundled download reference containing `url` (`https://` URL to a `.luma` file) and `sha256` (64 lowercase hex digits). Both are required; invalid URLs or hashes trigger `L910`. |
+| `required` | No | `true` (default) marks the member as required ("Required by PACK" in the UI). `false` marks it optional ("Optional in PACK"). |
+| `enabled_by_default` | No | `true` (default) or `false`. Required members must be enabled by default (`L204`). |
+| `role` | No | Single-line label (1–32 characters) shown beside the member in the pack contents view (for example, `"Optional"`). |
+| `note` | No | Single-line note (1–200 characters) shown beside the member in the pack contents view. |
 
-The pack check also checks the members together:
+Cross-member validation checks the entire pack as a unit:
 
-* Each bundled member is checked as a mod on its own. Its own errors are listed under its name, and the pack gets one L904 for it.
-* A member's `needs` can be met by another member, in any order, or by a mod the game already has, such as LumaKit. A member's calls to another member's functions are checked against that member.
-* Members that load in a circle through their `load` keys are L905.
-* A member that is on by default and needs a member the pack leaves off is L906.
-* Two members that are on by default and conflict are L907.
-* Members that replace the same game file give the note L908, which names the one that wins.
-* The permissions the members ask for are listed together, one note L911 for each permission.
+* Every bundled member is validated individually; member errors are listed under its name and roll up to one `L904` error on the pack.
+* Member `needs` can be satisfied by another pack member (in any order) or by built-in mods such as LumaKit. Cross-mod function imports are validated against the exporting member.
+* Circular `load` ordering across members triggers `L905`.
+* An enabled-by-default member depending on a disabled-by-default member triggers `L906`.
+* Two conflicting members both enabled by default trigger `L907`.
+* Two members replacing the same game file emit an informational note (`L908`) identifying the winning member.
+* All permissions requested across members are aggregated and reported as one `L911` note per permission.
 
 ### options
 
-`options` gives a member's options the values the pack wants, by member id and then option key:
+`options` presets option values for member mods, keyed by member ID and then option key:
 
 ```json
 "options": {
@@ -130,19 +131,19 @@ The pack check also checks the members together:
 }
 ```
 
-Each member's option starts at the pack's value, as if it were the member's own default. A choice the player makes still wins, and resetting the pack on its page goes back to the pack's values.
+Member options initialize to the pack's values instead of the member's defaults. Player customizations still take precedence, and resetting the pack on its in-game page restores the pack's preset values.
 
-Write each value as that kind of option takes its default in `luma.json`:
+Preset values follow the same formats as option defaults in `luma.json`:
 
-| Kind | Value |
-| ---- | ----- |
-| `toggle` | `true` or `false`. |
-| `choice` | One of the option's `values`. |
-| `number` | A number from the option's `min` to its `max`, on its `step`. |
-| `text` | Text of at most the option's `max_length` (256 when it has none), with no newline or other control character. |
-| `key` | A key or a control, as a key option's default: `"key:j"` or `"b"`. |
+| Kind | Allowed value |
+| ---- | ------------- |
+| `toggle` | `true` or `false` |
+| `choice` | One of the option's `values` |
+| `number` | Number in `[min, max]` aligned to `step` |
+| `text` | String up to `max_length` (default `256`), with no newlines or control characters |
+| `key` | Control name or key binding string (for example, `"key:j"` or `"b"`) |
 
-A member id the pack doesn't have, an option key the member doesn't have, or a value the option doesn't take is L909. The finding names which one it is.
+Referencing an unknown member ID, unknown option key, or invalid option value triggers `L909` with the specific mismatch identified.
 
 ## Further reading
 

@@ -1,17 +1,22 @@
 ---
 title: Not in LumaScript
 shortTitle: Not in LumaScript
-intro: Features LumaScript does not have.
+intro: Language features intentionally omitted from LumaScript 1 and how to handle those use cases.
 contentType: reference
 ---
 
 ## About features LumaScript does not have
 
-This page lists features that LumaScript does not have.
+LumaScript 1 intentionally omits the following features to keep compilation predictable and safe:
 
-User generics; inheritance between the mod's own structs (only `class X : GameClass`); operator overloading; threads
-(services that need them do the work on their own threads and deliver events); unsafe blocks (C in the same mod is the
-way out); macros. Each can be added in a later version without changing the meaning of a valid LumaScript 1 program.
+- **User-defined generics**
+- **Struct inheritance** (inheritance is supported only via `class X : GameClass` for derivable game classes)
+- **Operator overloading**
+- **Direct multithreading** (SDK services that perform background work manage worker threads internally and deliver results as game-thread events)
+- **`unsafe` blocks** (write low-level code in C or C++ within the same mod instead; see [C and C++ in the same mod](c-and-cpp.md))
+- **Macros**
+
+Any of these features can be added in a future language revision without changing the semantics of existing valid LumaScript 1 programs.
 
 ---
 

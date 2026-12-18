@@ -1,13 +1,13 @@
 ---
 title: Lifecycle, options, frames and content
 shortTitle: Lifecycle, options, frames and content
-intro: The on handlers, options and content names of a LumaScript mod.
+intro: Lifecycle `on` handlers, mod options, runtime availability proofs, and content lookups in LumaScript.
 contentType: reference
 ---
 
 ## About lifecycle, options, frames and content
 
-This page describes the `on` handlers that run at points of your mod's life, the options the player sets, and how code names content.
+This page explains how LumaScript mods respond to game lifecycle events with `on` handlers, bind player-configurable options from `luma.json`, prove runtime preconditions for game calls, and reference bundled mod assets.
 
 ```lumascript
 option speed: f32           // declared in luma.json "options"; the compiler checks the name and type
@@ -27,77 +27,42 @@ on draw draw.Point.HudAfter { }                 // a drawing point of the frame 
 on layers -> list<text> { return [] }           // which `when.code` layers are on; once a start, before content
 ```
 
-- `on layers` names which of the mod's layers with `"when": {"code": true}` are on. It runs once a start, after every
-  mod is loaded and before any `on start`: it can read the mod's options and its own assets, and no mod has started.
-  A name that is not one of those layers is left out and said in the mod log. The game prepares its files with the
-  answer; when the answer differs from the one the files were prepared with (the first time, or after an option
-  changed it), the game starts again once, by itself, before it shows anything. If the answer changes again in that
-  start, the prepared layers stay until the next start and the mod log says so. A fault in `on layers` turns the mod
-  off, as one in `on start` does. It is not run again when the mod is reloaded while the game runs. A mod without
-  `on layers` has none of these layers on. A mod has one `on layers`, and its result is a `list<text>`. A mod in C
-  chooses these layers with the `layers` function of its `luma_mod` table (`luma.h`).
+- **Dynamic layer selection (`on layers`):** Returns the list of conditional layers marked `"when": {"code": true}` that should be enabled. It runs once per launch after all mods load and before any `on start` handler; it can read the mod's options and local assets, but no game systems or other mods have started yet. Unknown layer names are ignored and logged. Nebula prepares its virtual filesystem using the returned list; if the active layer set differs from the prepared cache (on first run or after an option change), Nebula automatically restarts once before rendering to apply the new layers. If the returned list changes again during that restart, the prepared layers remain active until the next launch and a note is logged. A fault in `on layers` disables the mod (just like `on start`). `on layers` does not re-run during live hot-reload. A mod without `on layers` enables none of its `when.code` layers. Each mod may define at most one `on layers` handler returning `list<text>`. C mods implement the same behavior via the `layers` callback in `luma_mod` (`luma.h`).
 
-- What of the game exists when each event runs:
+- **Game state available during each event:**
 
-  | Event | Runs | What exists |
+  | Event | When it runs | Available game state |
   |---|---|---|
-  | `on layers` | once a start, after every mod is loaded, before any `on start` | the mod's options and its own files; nothing of the game |
-  | `on load` | at the mod's start, just before its `on start` | the same as `on start` |
-  | `on start` | at the first line of the game's start | the mod's options and files, and every service; not the game's messages, archives, layouts, scene or objects |
-  | `on frame` | every frame from the first, the boot frames too | the game's messages a few frames in, once it has read its system files; a scene, but no stage until one loads |
-  | `on stage "NAME"` | once a stage, when the stage NAME is ready (its scene is made and its opening is over) | the set `stage` |
-  | `on stage ready` | once a stage, when any stage is ready, as `on stage "NAME"` | the set `stage` |
-  | `on player ready` | once a stage, the first frame after it is ready that the player is there | the set `player` |
-  | `on play` | every frame of play (not the pause menu, a movie or a skip) on which the player is there | the set `player` |
-  | `on stage ended` | once, the first frame after a ready stage on which its scene is gone or going | the set `system` |
+  | `on layers` | Once per launch, after all mods load and before any `on start` | Mod options and local mod files only; no game state. |
+  | `on load` | At mod startup, immediately before `on start` | Same as `on start`. |
+  | `on start` | At the beginning of game startup | Mod options, mod files, and all SDK services; game messages, archives, layouts, scenes, and objects are not yet loaded. |
+  | `on frame` | Every frame from frame 1, including boot frames | Game messages become available a few frames in once system files load; a scene exists, but no gameplay stage until one loads. |
+  | `on stage "NAME"` | Once per stage load, when stage `NAME` is ready (scene created and intro finished) | Guarantee set `stage`. |
+  | `on stage ready` | Once per stage load, when any stage becomes ready | Guarantee set `stage`. |
+  | `on player ready` | Once per stage load, on the first frame after stage ready when the player actor exists | Guarantee set `player`. |
+  | `on play` | Every active gameplay frame (excluding pause menus, cutscenes, and skips) while the player exists | Guarantee set `player`. |
+  | `on stage ended` | Once per stage unload, on the first frame after a ready stage begins leaving or ends | Guarantee set `system`. |
 
-  The sets are lists of what game functions need, in the game's `luma_functions.json` (`guarantees`): `system` the
-  save files and the comet scheduler (read some frames after boot, never undone); `stage` that, the scene and the scene
-  objects every game scene makes; `player` that and the player's actor. The game checks each need of a set before it
-  runs a handler of it, so a handler never runs without them.
+  Guarantee sets correspond to the `guarantees` groups in `luma_functions.json`: `system` covers save files and the comet scheduler (initialized shortly after boot and persistent thereafter); `stage` adds the active scene and standard scene objects; `player` adds the live player actor. Nebula verifies every requirement in a guarantee set before dispatching a handler.
 
-  In `on start` a mod defines things (kinds, galaxies, hooks, its tables), reads its options and data and starts its
-  tasks. A `text "Key"` made there reads as the game's line when it is used later. Read before the game's messages
-  exist (logged, compared, built into another text, given to the game), it reads as its key there, and the mod log
-  says so once. Code that needs the running game (its objects, its scene, the player) belongs in `on stage`, or in a
-  hook on the game function that makes the thing it needs.
+  Use `on start` to register types, galaxies, hooks, and tables, read options and mod data, and start background tasks. A `text "Key"` reference created in `on start` resolves to localized game text when evaluated later; if evaluated before game messages finish loading (for example, logged, compared, interpolated, or passed to the game), it falls back to its key string and logs a one-time notice. Logic that accesses live game objects, the scene, or the player belongs in `on stage`, `on player ready`, `on play`, or a hook on the game function that creates the target object.
 
-- Many game functions need something to be there: the scene, a scene object, the player, the save files
-  (`luma_functions.json` `needs`; the function's reference page lists them). LumaLink refuses a call (S0154) unless
-  each need is proved where the call is, and names the needs and what would prove them. Proofs:
+- **Precondition proofs (`S0154`):** Many game functions require specific runtime objects to exist (such as the active scene, a scene object, the player, or save data), declared under `needs` in `luma_functions.json` and documented on each function's reference page. LumaLink rejects a call (`S0154`) unless every precondition is statically proved at the call site, listing both the missing prerequisites and valid ways to prove them. Valid proof sources include:
 
-  - a handler's set, in its body up to its first `wait` (after a wait the stage may have ended);
-  - a hook's body proves what its game function needs (the game is calling it), an `override fn` what the virtual it
-    replaces needs and the set `stage` (the game makes a mod's object while a stage is made, and calls it while it
-    lives);
-  - `if can(F) { }` proves what F needs in its block; `guard can(F) else { return }` after it; `if not can(F) { return }`
-    after the `if`; `and` joins them. `can(F)` asks the game whether F's needs are there now (`LumaCore.can_call`);
-    `can` of a quoted row (`` can(`MR::f(int)`) ``) asks for that row, else for every row of the name;
-  - `if holds("player") { }` proves a set's needs as `can` does a function's: `"system"`, `"stage"` or `"player"`
-    (`LumaCore.holds`);
-  - `if let x = G() { }` proves what G's result is null without (`null_when`);
-  - the right side of `a and b` has what `a` proves (`holds("player") and MR::isOnGroundPlayer()`), of `a or b` what
-    `not a` proves;
-  - a call proves what it makes after it (`makes`: `MR::declareCoin` makes the CoinHolder `MR::appearCoinPop` needs);
-  - a function of the mod proves nothing of its own: what its body needs and does not prove is its callers' to prove.
-    A function named as a value, a closure that runs later, a task, an export and a state's body have no caller the
-    build sees, so each proves its own. A closure a built-in runs at once (`any`, `map`, `filter` ...) keeps what is
-    proved around it.
+  - The enclosing lifecycle handler's guarantee set, up to the first `wait` (because a stage may unload across a `wait`).
+  - Inside a hook, the prerequisites of the hooked game function (since the game is actively invoking it); inside an `override fn`, both the virtual method's prerequisites and the `stage` guarantee set (since Nebula constructs and updates mod actors while a stage is live).
+  - Conditional guards: `if can(F) { }` proves `F`'s requirements inside the block; `guard can(F) else { return }` and `if not can(F) { return }` prove them for the remainder of the scope; `and` combines proofs. `can(F)` queries `LumaCore.can_call` at runtime (passing a backtick-quoted overload such as `` can(`MR::f(int)`) `` checks that specific signature; otherwise all overloads of that name are checked).
+  - Guarantee-set guards: `if holds("player") { }` proves all requirements of `"system"`, `"stage"`, or `"player"` via `LumaCore.holds`.
+  - Null-check guards: `if let x = G() { }` proves any requirement listed under `G`'s `null_when` metadata.
+  - Short-circuit logic: the right-hand side of `a and b` inherits proofs established by `a` (for example, `holds("player") and MR::isOnGroundPlayer()`); the right-hand side of `a or b` inherits proofs established by `not a`.
+  - Postconditions: calling a function with `makes` metadata proves the created object for subsequent statements (for example, `MR::declareCoin` proves the `CoinHolder` required by `MR::appearCoinPop`).
+  - Caller propagation: ordinary mod functions carry no implicit proofs—any unproved requirement in a function body propagates to its callers. Function values, deferred closures, tasks, exported functions, and state-machine bodies have no statically visible caller and must prove their own requirements. Immediate built-in closures (such as `any`, `map`, and `filter`) inherit proofs from the enclosing scope.
 
-  A loop that waits proves nothing it did not prove itself the next time round. `on frame`, `on start`, `on step`,
-  the events and a task prove nothing: test `holds` or `can` there. The game still checks each call when it is made: a call whose
-  needs are missing is not made, gives its type's empty value (0, `none`, an empty record), and the mod log says
-  `Call.NotNow` once, naming the function and what it needs. C mods have `LumaCore.can_call` and `LumaCore.holds`.
-  LumaKit is safe at any time for the same reason: in the boot frames and the title screen its calls return empty values.
+  Any loop containing a `wait` resets loop-carried proofs on subsequent iterations. `on frame`, `on start`, `on step`, service event callbacks, and tasks start with no active proofs—check `holds` or `can` explicitly. Nebula also enforces prerequisites at runtime: if a requirement is missing when called, the game function is not invoked, returns the zero/empty value for its return type (`0`, `none`, or an empty struct), and logs `Call.NotNow` once with the function name and missing prerequisite. C mods can query the same checks with `LumaCore.can_call` and `LumaCore.holds`. LumaKit applies the same guards, returning empty values safely during boot frames and on the title screen.
 
-- Content of the mod is named by its path in `layers/` or its key, checked when building against the mod's own
-  files and resolved when the mod loads: `model "GoldBall"`, `effect "Burst"`, `sound "Throw"`,
-  `layout "Timer"`, `text "Timer.Title"`, `font "Lyrics"`, `movie "Trailer"`, `data "lyrics.json"` (a data file of
-  the mod, its bytes; `json.decode` reads it). A name that is not there is a compile error naming it.
-- `sound_named(name)`, `model_named(name)`, ...: the same lookup with a name made while running; `none` when the mod
-  has no such content. The only content names the build cannot check, so each use is listed in the build's report.
-- `log "..."` writes to the game's log as the mod; `log fact "key" value` writes a fact for the harness
- .
+- **Compile-time content literals:** Reference bundled mod assets by path under `layers/` or by message key: `model "GoldBall"`, `effect "Burst"`, `sound "Throw"`, `layout "Timer"`, `text "Timer.Title"`, `font "Lyrics"`, `movie "Trailer"`, and `data "lyrics.json"` (returns raw bytes for use with APIs such as `json.decode`). LumaLink validates every literal against the mod's files at build time and reports a compile error if an asset is missing.
+- **Dynamic content lookups:** `sound_named(name)`, `model_named(name)`, and sibling functions perform runtime lookup from a computed string, returning `none` if no matching asset exists. Because dynamic lookups cannot be verified at compile time, LumaLink lists every dynamic lookup in the build report.
+- **Logging:** `log "..."` writes a message to the Nebula log attributed to your mod; `log fact "key" value` emits a structured assertion fact for the test harness.
 
 ## Further reading
 

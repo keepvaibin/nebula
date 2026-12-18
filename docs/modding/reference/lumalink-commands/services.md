@@ -1,13 +1,13 @@
 ---
 title: lumalink services
 shortTitle: services
-intro: List every service function of the game's SDK and whether scripts can call it: script, native (C mods only, by design) or c (C mods only).
+intro: List every SDK service function and whether it is callable from LumaScript or restricted to C mods.
 contentType: reference
 ---
 
 ## About lumalink services
 
-List every service function of the game's SDK and whether scripts can call it: script, native (C mods only, by design) or c (C mods only).
+`lumalink services` lists every service function exposed by the Nebula SDK and reports its availability tier: `script` (callable from LumaScript), `native` (restricted to C mods by design), or `c` (C mods only).
 
 ## Example
 
@@ -25,11 +25,11 @@ lumalink services [OPTIONS]
 
 | Option | Description |
 |---|---|
-| `--sdk <FOLDER>` | The folder with the game's luma.h. Default: LUMA_INCLUDE, then the installed game's sdk. |
-| `--unreachable` | Only what scripts cannot reach. |
-| `--forms` | Each function's form as a script calls it: `form`, the service, the function, then the form, or `-` for one a script does not call by name; a `wait` line after it for a request a task may wait. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--sdk <FOLDER>` | Path to the directory containing `luma.h`. Resolution order: `--sdk`, `LUMA_INCLUDE`, then the installed Nebula's `sdk` folder. |
+| `--unreachable` | Show only service functions that LumaScript cannot call. |
+| `--forms` | Print the LumaScript call form for each function: `form`, service name, function name, and syntax form (or `-` when not callable by name), followed by a `wait` line for async requests that a task can await. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.

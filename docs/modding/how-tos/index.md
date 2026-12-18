@@ -1,18 +1,18 @@
 ---
 title: How-tos
 shortTitle: How-tos
-intro: Complete one modding task at a time, from creating a mod to adding models, sounds and code.
+intro: Follow step-by-step guides for individual modding tasks, from scaffolding a mod and hot-reloading code to adding models, audio, and shaders.
 contentType: landing
 ---
 
 ## About how-tos
 
-Each article walks you through one task. For complete mods built from start to finish, see [Tutorials](../tutorials/index.md).
+Each guide walks you through a single task. If you want to build complete mods from start to finish, see [Tutorials](../tutorials/index.md).
 
 ## Working on a mod
 
 | Article | Description |
-|---|---|
+| --- | --- |
 | [Creating a mod](creating-a-mod.md) | |
 | [Setting up an editor](setting-up-an-editor.md) | |
 | [Testing a mod](testing-a-mod.md) | |
@@ -24,24 +24,25 @@ Each article walks you through one task. For complete mods built from start to f
 ## Adding content
 
 | Article | Description |
-|---|---|
+| --- | --- |
 | [Adding models](adding-models.md) | |
 | [Adding animations](adding-animations.md) | |
 | [Writing material shaders](writing-material-shaders.md) | |
+| [Customizing ray tracing](customizing-ray-tracing.md) | |
 | [Adding particle effects](adding-particle-effects.md) | |
 | [Adding sounds and music](adding-sounds-and-music.md) | |
 | [Adding screens and fonts](adding-screens-and-fonts.md) | |
 | [Changing Nebula's text and graphics](changing-nebulas-text.md) | |
 
-## Changing the game's data
+## Changing game data
 
 | Article | Description |
-|---|---|
+| --- | --- |
 | [Patching game tables](patching-game-tables.md) | |
 | [Placing objects in stages](placing-objects-in-stages.md) | |
 
 ## Writing code
 
 | Article | Description |
-|---|---|
+| --- | --- |
 | [Writing code in C](writing-code-in-c.md) | |

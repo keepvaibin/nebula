@@ -1,17 +1,19 @@
 ---
 title: "Chapter 5: Tasks and waiting"
 shortTitle: 5. Tasks and waiting
-intro: Write code that runs over many frames, waits for time to pass, and cleans up after itself.
+intro: Run multi-frame sequences cleanly with tasks, pause-aware timers, and automatic defer cleanup.
 contentType: get-started
 ---
 
 ## What you make
 
-Coin Rush. Each time you enter a stage, the screen counts down 3, 2, 1, then gives you 30 seconds to collect as many coins as you can. A timer runs in the corner, and at the end you see how many coins you got.
+You will build **Coin Rush**, a 30-second minigame that starts every time you enter a galaxy. A `3, 2, 1, Go!` countdown kicks things off, a live timer ticks in the top-right corner while you grab coins, and your final score pops up when time expires—even if you pause mid-run or exit early.
 
 ## How it works
 
-`on` blocks finish in one go: the frame waits for them. To do something over time, you could count frames in `on step` and keep track of where you are with a few variables. A task does that for you. It runs until it reaches a `wait`, and the next frame it carries on from that line, with its values as it left them:
+Event handlers like `on step` and `on frame` must return immediately on the same tick. Writing multi-step sequences by juggling manual state variables and frame counters quickly gets messy.
+
+A **task** solves this directly. You write straight-line code from top to bottom and pause whenever you want with `wait`. Nebula suspends the task at that line, remembers every local variable, and resumes right where it left off on the game thread:
 
 ```text
  start coin_rush()
@@ -20,88 +22,145 @@ Coin Rush. Each time you enter a stage, the screen counts down 3, 2, 1, then giv
    │
    ├─ "Go!" ── wait 30 seconds ─────────────────────────────────►
    │
-   └─ "12 coins" ── wait 3 seconds ── the task ends, its defer statements run
+   └─ "12 coins" ── wait 3 seconds ── task ends, all defer cleanups run
 ```
 
-A task runs on the game's thread at the start of a frame, so it is as safe as an `on` block. `wait N seconds` counts game time: it stops while the game is paused.
+Because `wait N seconds` tracks simulation time (world steps), it pauses automatically whenever the player opens the pause menu.
 
 ## The script
 
-1. Make the mod and add LumaKit:
+### Step 1: Create the mod
 
-   ```shell
-   lumalink new coin-rush --id coin-rush --name "Coin Rush" --summary "Collect as many coins as you can in 30 seconds." --author YOUR-NAME
-   lumalink add need lumakit coin-rush
-   ```
+```shell
+lumalink new coin-rush --id coin-rush --name "Coin Rush" --summary "Collect as many coins as you can in 30 seconds." --author YOUR-NAME
+lumalink add need lumakit coin-rush
+```
 
-1. Create `coin-rush/source/main.lum`:
+### Step 2: Write the `coin_rush` task with `defer` cleanup
 
-   <!-- sample file: source/main.lum -->
-   ```lumascript source/main.lum
-   use kit.hud
-   use kit.player
+Create `coin-rush/source/main.lum`. Start by defining `task coin_rush()` with a `3, 2, 1` loop and a `defer` statement right after creating each HUD element.
 
-   var rush: task? = none
+`defer` guarantees that cleanup runs when the task exits—whether it finishes naturally *or* gets canceled early when you leave the stage:
 
-   task coin_rush() {
-       let line = hud.text(hud.Corner.Top, "Get ready")
-       defer hud.remove_text(line)
-       for n in 0..3 {
-           hud.set_text(line, "{3 - n}")
-           wait 1 seconds
-       }
-       let first = player.coins()
-       let clock = hud.timer(hud.Corner.TopRight)
-       defer hud.remove_timer(clock)
-       hud.set_text(line, "Go!")
-       wait 30 seconds
-       hud.run_timer(clock, false)
-       let now = player.coins()
-       var got: u32 = 0
-       if now > first {
-           got = now - first           // a u32 below 0 would be a script error
-       }
-       hud.set_text(line, "{got} coins")
-       log fact "coins" got
-       wait 3 seconds
-   }
+```lumascript
+use kit.hud
+use kit.player
 
-   on player ready {
-       if let r = rush {
-           r.stop()
-       }
-       rush = start coin_rush()
-   }
+var rush: task? = none
 
-   on stage ended {
-       if let r = rush {
-           r.stop()
-       }
-       rush = none
-   }
-   ```
+task coin_rush() {
+    let line = hud.text(hud.Corner.Top, "Get ready")
+    defer hud.remove_text(line)
+    for n in 0..3 {
+        hud.set_text(line, "{3 - n}")
+        wait 1 seconds
+    }
+    let first = player.coins()
+    let clock = hud.timer(hud.Corner.TopRight)
+    defer hud.remove_timer(clock)
+    hud.set_text(line, "Go!")
+    wait 30 seconds
+    hud.run_timer(clock, false)
+    let now = player.coins()
+    var got: u32 = 0
+    if now > first {
+        got = now - first           // guard against underflow on u32
+    }
+    hud.set_text(line, "{got} coins")
+    log fact "coins" got
+    wait 3 seconds
+}
+```
 
-* `task coin_rush()` is written like a function, but it can `wait`. `start coin_rush()` starts it and gives back a handle of type `task`, which you can keep and stop.
-* `defer` runs its statement when the task ends, however it ends: at its last line, or stopped from outside. Here it takes the text and the timer off the screen even when you leave the stage in the middle.
-* `for n in 0..3` runs with `n` at 0, 1 and 2. `0..3` doesn't include 3.
-* `hud.timer` counts up from 0, and `hud.run_timer(clock, false)` holds it.
-* `log fact "coins" got` writes a value that a test can check. [Chapter 8](08-final-project.md) uses one.
-* A stage that ends stops the rush, and a new stage starts a new one.
+### Step 3: Start and cancel the task on stage transitions
+
+Keep the running task handle in `var rush: task? = none`. Start a fresh rush in `on player ready` (stopping any previous one first) and cancel it cleanly in `on stage ended` so HUD widgets never linger on the Observatory map.
+
+Here is the complete `coin-rush/source/main.lum`:
+
+<!-- sample file: source/main.lum -->
+```lumascript source/main.lum
+use kit.hud
+use kit.player
+
+var rush: task? = none
+
+task coin_rush() {
+    let line = hud.text(hud.Corner.Top, "Get ready")
+    defer hud.remove_text(line)
+    for n in 0..3 {
+        hud.set_text(line, "{3 - n}")
+        wait 1 seconds
+    }
+    let first = player.coins()
+    let clock = hud.timer(hud.Corner.TopRight)
+    defer hud.remove_timer(clock)
+    hud.set_text(line, "Go!")
+    wait 30 seconds
+    hud.run_timer(clock, false)
+    let now = player.coins()
+    var got: u32 = 0
+    if now > first {
+        got = now - first           // guard against underflow on u32
+    }
+    hud.set_text(line, "{got} coins")
+    log fact "coins" got
+    wait 3 seconds
+}
+
+on player ready {
+    if let r = rush {
+        r.stop()
+    }
+    rush = start coin_rush()
+}
+
+on stage ended {
+    if let r = rush {
+        r.stop()
+    }
+    rush = none
+}
+```
+
+Key pieces to notice:
+
+* **`start coin_rush()`** launches the task and returns a `task` handle you can cancel with `.stop()`.
+* **`0..3`** is a half-open range producing `0`, `1`, and `2` (so `3 - n` counts down `3`, `2`, `1`).
+* **`log fact "coins" got`** emits a structured test fact that `lumalink test` can assert on—you will write your own fact assertions in [Chapter 8](08-final-project.md).
 
 ## Try it
 
-1. Run the mod with `lumalink run coin-rush`, and enter a galaxy with coins.
-1. Collect coins until the timer reaches 30 seconds, and read your score.
-1. Pause during the rush. The countdown waits for you.
-1. While the game runs, change `wait 30 seconds` to `wait 10 seconds` and save. Leave the stage and enter it again to play the shorter rush.
+1. Launch with `lumalink run coin-rush` and enter a coin-rich stage like Good Egg Galaxy or Honeyhive Galaxy.
+2. Wait for `Go!`, race to collect as many coins as possible before 30 seconds are up, and see your score.
+3. Pause mid-run and wait ten real-world seconds—notice the countdown stays frozen until you resume.
+4. **Live-edit experiment:** Change `wait 30 seconds` to `wait 10 seconds`, save, and re-enter the stage to play a 10-second blitz!
+
+## Quick check
+
+If the player quits back to the Observatory 12 seconds into Coin Rush, what happens to `line` and `clock` on the HUD?
+
+* **A.** They stay stuck on screen until you restart Nebula.
+* **B.** `on stage ended` calls `r.stop()`, which runs both `defer` statements and removes `line` and `clock` automatically.
+* **C.** Only `line` is removed because `clock` was declared later.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** Stopping a task runs every `defer` that has already been reached (in reverse order), so both `hud.remove_timer(clock)` and `hud.remove_text(line)` execute cleanly.
+
+</details>
 
 ## Challenge
 
-Wait for the player to collect the first coin before the clock starts, so the time doesn't run while you look for coins. `wait until CONDITION` waits until the condition is true, checking once a frame.
+Hold off on starting the 30-second clock until Mario grabs his **first coin**, so exploration time before you find coins does not eat into your run. Use `wait until CONDITION` to suspend until an expression becomes true.
 
-<details><summary>Show a solution</summary>
+<details><summary>Need a hint?</summary>
 
-The task, with the two new lines after "Go!":
+Right after `hud.set_text(line, "Go!")`, add `wait until player.coins() > first`, then update the text to `"Collect!"` and create `hud.timer(...)` *after* that wait finishes.
+
+</details>
+
+<details><summary>Show solution</summary>
 
 ```lumascript
 use kit.hud
@@ -116,7 +175,7 @@ task coin_rush() {
     }
     let first = player.coins()
     hud.set_text(line, "Go!")
-    wait until player.coins() > first        // the first coin
+    wait until player.coins() > first        // wait for the first coin
     hud.set_text(line, "Collect!")
     let clock = hud.timer(hud.Corner.TopRight)
     defer hud.remove_timer(clock)
@@ -129,16 +188,20 @@ task coin_rush() {
 }
 ```
 
-`player.coins() - first` is safe here without the `if`: the wait made sure there are more coins than at the start.
+Because `wait until player.coins() > first` guarantees `player.coins()` is strictly greater than `first`, you can subtract without risking `u32` underflow (assuming no coins were spent in between).
 
 </details>
 
 ## Watch out
 
-**Waiting outside a task.** `wait` works only in a task, a state machine, and the `on` blocks that run once, such as `on start` and `on stage ready`. In `on frame`, `on step` or a function it stops the build with S0105. Move the code into a task and `start` it.
+### Using `wait` outside a task or one-shot handler
 
-**A task that outlives its stage.** After a `wait`, the stage may be gone. LumaKit's functions are safe then and give empty answers, but the game's own functions are not, and LumaLink makes you check before you call them after a wait. Stop a stage's tasks in `on stage ended`, as this script does, and `if holds("stage") { ... }` before you call the game in a task.
+`wait` is valid inside tasks, state machines, game tests, and one-shot handlers (`on start`, `on stage ready`, `on option`). Writing `wait` inside `on frame`, `on step`, or a plain `fn` fails with `S0105`. Move the logic into a `task` and launch it with `start`.
+
+### Calling game functions after a `wait`
+
+After a `wait`, the player may have left the stage. LumaKit functions handle this safely by returning empty/optional results, whereas raw game functions require an active stage. Always stop stage-bound tasks in `on stage ended`, and wrap direct game calls after a `wait` in `if holds("stage") { ... }`.
 
 ## Next
 
-In [Chapter 6: Data that lasts](06-data-and-reloads.md), you keep a diary of your stages in structs and maps, and keep it when your code reloads.
+In [Chapter 6: Data that lasts](06-data-and-reloads.md), you will organize mod state with structs, enums, `match`, and maps—and keep it intact across live code reloads.

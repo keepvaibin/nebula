@@ -1,34 +1,32 @@
 ---
 title: Changing Nebula's text and graphics
 shortTitle: Change Nebula's text
-intro: Translate or reword the text Nebula adds to the game's screens, and change how those screens look.
+intro: Translate or customize Nebula's added UI strings—including the settings menu, HOME Menu, and achievement screens—and override their layouts and textures.
 contentType: how-tos
 ---
 
-## About Nebula's text
+## About Nebula's UI elements
 
-Nebula adds a few things to the game's screens: the **Quit** button, the quit and cutscene questions, the achievement pop-up, the achievement board, the Observatory's Achievement Luma, the HOME Menu and the settings menu. Nebula builds them from the game's own layouts, fonts and textures, and their text comes from one table with every language the game was released in.
+Nebula adds several interface elements on top of Super Mario Galaxy: the **Quit** button, quit and cutscene-skip prompts, achievement pop-ups, the achievement board, the Observatory's Achievement Luma, the HOME Menu, and the settings overlay.
 
-A mod can change any of this text, and a translation into a language the game never had can bring its own.
+Nebula builds these screens using the game's native layouts, fonts, and textures, pulling localized text from a central string table (`localization/NebulaText.tsv`). Mods can override individual strings, switch built-in languages, or supply full translations for languages the original game did not support.
 
-## Where each element comes from
+## UI elements, text IDs, and assets
 
-| Element | Text IDs | Layout and art (game files) |
-|---|---|---|
-| **Quit** button on file select | `Quit` | `LayoutData/FileSelect.arc`, its **Start** button |
-| Quit question | `QuitQuestion` | The game's question window, `LayoutData/SysInfoWindow.arc`, with its own **Yes** and **No** |
-| Cutscene question | `SkipCutsceneQuestion` | The game's question window, `LayoutData/SysInfoWindow.arc` |
-| Achievement pop-up | `AchievementGet`; `Achievement.ID`, or `Achievement.ID.Luigi` on a Luigi file when it exists; `AchievementsUnlocked` for three or more at once, with `{n}` as their number | `LayoutData/InformationWindow.arc`: window `InfoWinC`, text `ConfirmC` and picture-font icons `ConfirmU`. For the icons, see [Achievement icons](#achievement-icons). |
-| Achievement board | `BoardTitle`, `TabAll`, `TabStory`, `TabChallenges`, `TabExtras`, `TabStats`, `FilterAll`, `FilterUnlocked`, `FilterLocked`, `BoardCount`, `BoardPercent`, `BoardEmptyUnlocked`, `BoardEmptyLocked`, `Achievement.ID`, `AchievementHint.ID` (shown once unlocked), `AchievementLocked`, `StatsFile`, `StatsAllTime`, the `Stat` IDs, `PlayTime`, `DateFormat`, `DigitGroup`, `HintTabs`, `HintMove`, `BoardBack` | `LayoutData/InformationWindow.arc` (text), `SysInfoWindowMini.arc` (windows), `BackButton.arc` (buttons), `MapGalaxyBg.arc` (the galaxy map's background, without its frame) |
-| Achievement Luma in the Observatory | `LumaGreeting`, then `LumaBoard` on the next page | The game's talk balloon, `LayoutData/TalkBalloonEvent.arc` |
-| HOME Menu | `HomeMenuTitle`, `HomeMenuReturn`, `HomeMenuReset`, `Quit`. Its questions: `ResetQuestion` or `QuitQuestion`, then `UnsavedLost`, answered with `HomeMenuNo` and `HomeMenuYes` (the game's own **No** and **Yes**). | The settings menu's question window and buttons |
-| Settings menu | `SettingsTitle`, `SettingsApply`, `SettingsBack`, the `SettingsHint` IDs, the `Key` IDs, the `Settings` IDs (the line under the page, the questions and their answers), the `SettingsJoin` IDs, and `S.TEXT` for each page and row | `LayoutData/SysInfoWindow.arc` (the dimmer and window), `InformationWindow.arc` (text), `SysInfoWindowMini.arc` (the highlight), `BackButton.arc` (buttons), `PauseMenu.arc` (its **Settings** button) |
+| Element | Text IDs | Game layouts and art |
+| --- | --- | --- |
+| **Quit** button on file select | `Quit` | `LayoutData/FileSelect.arc` (**Start** button style) |
+| Quit confirmation prompt | `QuitQuestion` | `LayoutData/SysInfoWindow.arc` (**Yes** and **No** buttons) |
+| Cutscene-skip prompt | `SkipCutsceneQuestion` | `LayoutData/SysInfoWindow.arc` |
+| Achievement pop-up | `AchievementGet`; `Achievement.ID` (or `Achievement.ID.Luigi` on a Luigi file when defined); `AchievementsUnlocked` for 3+ simultaneous unlocks (`{n}` is the count) | `LayoutData/InformationWindow.arc` (window `InfoWinC`, text `ConfirmC`, picture-font icons `ConfirmU`). See [Achievement icons](#achievement-icons). |
+| Achievement board | `BoardTitle`, `TabAll`, `TabStory`, `TabChallenges`, `TabExtras`, `TabStats`, `FilterAll`, `FilterUnlocked`, `FilterLocked`, `BoardCount`, `BoardPercent`, `BoardEmptyUnlocked`, `BoardEmptyLocked`, `Achievement.ID`, `AchievementHint.ID` (shown once unlocked), `AchievementLocked`, `StatsFile`, `StatsAllTime`, `Stat` IDs, `PlayTime`, `DateFormat`, `DigitGroup`, `HintTabs`, `HintMove`, `BoardBack` | `LayoutData/InformationWindow.arc` (text), `SysInfoWindowMini.arc` (windows), `BackButton.arc` (buttons), `MapGalaxyBg.arc` (galaxy map background without frame) |
+| Observatory Achievement Luma | `LumaGreeting`, followed by `LumaBoard` on the next page | `LayoutData/TalkBalloonEvent.arc` |
+| HOME Menu | `HomeMenuTitle`, `HomeMenuReturn`, `HomeMenuReset`, `Quit`; prompts `ResetQuestion` or `QuitQuestion` plus `UnsavedLost`, answered with `HomeMenuNo` and `HomeMenuYes` | Settings menu prompt window and buttons |
+| Settings menu | `SettingsTitle`, `SettingsApply`, `SettingsBack`, `SettingsHint` IDs, `Key` IDs, `Settings` IDs (footer text, prompts, and answers), `SettingsJoin` IDs, and `S.TEXT` per page/row | `LayoutData/SysInfoWindow.arc` (dimmer and window), `InformationWindow.arc` (text), `SysInfoWindowMini.arc` (highlight), `BackButton.arc` (buttons), `PauseMenu.arc` (**Settings** button) |
 
-The IDs and every built-in translation are in `localization/NebulaText.tsv`.
+### Settings menu string keys
 
-### Settings menu text
-
-The settings menu's pages and rows are written in English capitals. Each one's ID is `S.` followed by the text, with each space written as `_` and each number as `#`. Its translation names the numbers `{0}`, `{1}` and so on, in order.
+Settings pages and rows are keyed from their uppercase English labels: prefix with `S.`, replace spaces with `_`, and replace numbers with `#`. Translations reference those numeric placeholders in order as `{0}`, `{1}`, and so on:
 
 ```text
 S.DISPLAY_MODE = Anzeigemodus
@@ -36,23 +34,21 @@ S.#_FPS = {0} FPS
 S.#X_#X# = {0}× · {1}×{2}
 ```
 
-A text with no entry of its own is translated in pieces:
+If a composite label has no dedicated entry, Nebula translates its components recursively and reassembles them:
 
-* The words before a closing `(...)`, and the words inside it.
-* Each sentence.
-* The words before and after `: `.
-* Each item of a list. For example, `8X (OFF WITH MSAA)` is `S.#X` and `S.OFF_WITH_MSAA`.
+* Text before and inside a trailing `(...)`.
+* Individual sentences.
+* Text before and after `: `.
+* Individual list items (for example, `8X (OFF WITH MSAA)` splits into `S.#X` and `S.OFF_WITH_MSAA`).
 
-The pieces are joined with `SettingsJoinAside`, `SettingsJoinSentence`, `SettingsJoinLabel` and `SettingsJoinList`, for example `{0} ({1})`, or `{0}。{1}` in Japanese.
-
-Names, such as a monitor, a graphics card, a controller or a mod, show as they are unless the table has the whole name, for example `S.Keyboard_and_mouse`.
+Nebula joins translated segments using `SettingsJoinAside`, `SettingsJoinSentence`, `SettingsJoinLabel`, and `SettingsJoinList` (for example, `{0} ({1})`, or `{0}。{1}` in Japanese). Proper names—such as monitors, GPUs, controllers, or mods—display verbatim unless an exact entry exists (such as `S.Keyboard_and_mouse`).
 
 ## Languages
 
-Each language is one of the game's language folders. The Wii releases have the first twelve. Portuguese and Traditional Chinese come from the Nintendo Switch release and have no Wii folder.
+Nebula keys built-in translations by game language folder. Nebula v2 supports verified Wii disc languages across US, PAL, JP, and KR releases (Korean `RMGK01` is currently experimental). The first twelve folders correspond to Wii/original releases; `UsPortuguese` and `TwTradChinese` originate from the Nintendo Switch release and have no Wii disc folder.
 
 | Folder | Language |
-|---|---|
+| --- | --- |
 | `UsEnglish` | English (United States) |
 | `EuEnglish` | English (United Kingdom) |
 | `UsFrench` | French (Canada) |
@@ -68,12 +64,12 @@ Each language is one of the game's language folders. The Wii releases have the f
 | `UsPortuguese` | Portuguese (Brazil) |
 | `TwTradChinese` | Chinese (Traditional) |
 
-A text missing in one language falls back to the same language in the other region (for example `UsFrench` and `EuFrench`), then to American English.
+Missing entries fall back to the same language in the alternate region (for example, between `UsFrench` and `EuFrench`), then to `UsEnglish`.
 
-## Changing the text
+## Overriding Nebula text
 
-1. Create a UTF-8 file named `NebulaText.txt` in the played language's `MessageData` folder, next to the game's `Message.arc`. For example, `/UsEnglish/MessageData/NebulaText.txt`.
-1. Add one text on each line, as `ID = TEXT`.
+1. Create a UTF-8 file named `NebulaText.txt` inside the active language's `MessageData` directory beside `Message.arc` (for example, `/UsEnglish/MessageData/NebulaText.txt`).
+1. Add one `ID = TEXT` override per line:
 
    ```text
    # Lines that start with # are comments.
@@ -83,35 +79,35 @@ A text missing in one language falls back to the same language in the other regi
    Achievement.first_star = Your First Power Star
    ```
 
-1. Start the game. Nebula reads the file once, when it first shows its text. The log line `game: NebulaText: ...` names the folder it used and how many texts it read.
+1. Launch Nebula. Nebula loads `NebulaText.txt` once when it first renders UI text and logs `game: NebulaText: ...` with the active folder and entry count.
 
-IDs that are not in the file keep Nebula's own text.
+Any ID omitted from `NebulaText.txt` retains Nebula's built-in text.
 
-### Text rules
+### Formatting and line-wrapping rules
 
-* `\n` is a line break, and `\\` is a backslash.
-* The questions and the pop-up keep their lines as written, so break long questions yourself.
-* The board's descriptions and the Luma's talk break to fit their box, measured with the box's own font. Lines are as even as possible. Nebula never breaks before a French space that comes before `!`, `?`, `:`, `;` or `»`, or after `«`. Japanese and Chinese break between characters, but never before closing punctuation or a small kana.
+* Use `\n` for explicit line breaks and `\\` for a literal backslash.
+* Confirmation prompts and pop-ups preserve your explicit line breaks, so wrap long lines manually.
+* Achievement board descriptions and Achievement Luma dialogue auto-wrap to fit their layout box using the box's active font for balanced line widths. Nebula avoids breaking before French spacing preceding `!`, `?`, `:`, `;`, or `»`, or after `«`. Japanese and Chinese wrap between characters without stranding closing punctuation or small kana at line starts.
 
-### Tokens
+### Dynamic tokens
 
-| Token | Result |
-|---|---|
-| `{galaxy:INTERNAL-NAME}` | That galaxy's name from the game's own text. For example, `{galaxy:HeavensDoorGalaxy}` is Gateway Galaxy. The internal names are the folder names in `StageData`. |
-| `{message:ID}` | One of the game's own messages, without its tags. `{message:Layout_MapGrandGalaxyOne}` to `{message:Layout_MapGrandGalaxySix}` are the domes, from the Terrace to the Garden. `{message:CometName_Red}` is the Speedy Comet. |
-| `{player}` | The player's name as the game writes it: Mario, or Luigi on a Luigi file. |
+| Token | Expansion |
+| --- | --- |
+| `{galaxy:INTERNAL-NAME}` | Localized galaxy name from the game's message table (for example, `{galaxy:HeavensDoorGalaxy}` expands to Gateway Galaxy). Use the folder names from `StageData`. |
+| `{message:ID}` | Plain text of any built-in game message with formatting tags stripped (for example, `{message:Layout_MapGrandGalaxyOne}` through `{message:Layout_MapGrandGalaxySix}` for the six domes, or `{message:CometName_Red}` for Speedy Comet). |
+| `{player}` | Active character name (`Mario`, or `Luigi` on a Luigi save file). |
 
-### Using another built-in language
+### Switching the base built-in language
 
-Add `language = FOLDER`, with any folder from the [Languages](#languages) table, to use Nebula's built-in text in that language for every ID the file does not list. For example, a German translation mod that replaces the files in `UsEnglish` needs only this line:
+Include `language = FOLDER` (using any folder from [Languages](#languages)) to inherit Nebula's built-in translation for all unspecified IDs. For example, a German translation mod replacing files under `UsEnglish` needs only:
 
 ```text
 language = EuGerman
 ```
 
-## Shipping the text in a mod
+## Packaging text overrides in a mod
 
-Put `NebulaText.txt` in the mod's `files` folder, under the language folder:
+Place `NebulaText.txt` under your mod's `files/` directory matching the target language path:
 
 ```text
 My Translation/
@@ -121,13 +117,13 @@ My Translation/
         NebulaText.txt
 ```
 
-Import the folder, or a ZIP file of it, from the **MODS** page of the settings menu.
+Import the folder (or a ZIP archive of it) via **MODS** in the settings menu.
 
-A mod whose text covers languages other than the one being played can stand in for it: choose it with the mod's **Text** option on the **MODS** page. Nebula's text then follows the mod, and the mod's own `NebulaText.txt`, if it has one, comes with it.
+If a mod provides text for languages other than the active disc language, players can select it with the mod's **Text** option on the **MODS** page. Nebula switches both game text and the mod's matching `NebulaText.txt` accordingly.
 
-### Shipping the text in a Riivolution patch
+### Shipping `NebulaText.txt` in a Riivolution patch
 
-Use `create="true"`, because the disc has no `NebulaText.txt`.
+Set `create="true"` because the retail disc contains no `NebulaText.txt`:
 
 ```xml
 <wiidisc version="1">
@@ -146,39 +142,39 @@ Use `create="true"`, because the disc has no `NebulaText.txt`.
 </wiidisc>
 ```
 
-## Translating into a new language
+## Translating into an unsupported language
 
-A translation into a language the game never had replaces the game's text in a folder the disc has, usually `UsEnglish/MessageData/Message.arc`. For letters that the game's font lacks, it also replaces `LayoutData/Font.arc`.
+Translation mods for languages absent from the retail disc replace an existing language folder—typically `UsEnglish/MessageData/Message.arc`—and optionally replace `LayoutData/Font.arc` to add missing glyphs:
 
-1. Translate the game's text in `Message.arc`, and replace `Font.arc` if you need more letters.
-1. Add a `NebulaText.txt` beside `Message.arc` with every ID translated, so nothing falls back to English. The list of IDs is the first column of `localization/NebulaText.tsv`.
+1. Translate game strings inside `Message.arc` (and update `Font.arc` if additional characters are required).
+1. Place a complete `NebulaText.txt` beside `Message.arc` covering every ID from the first column of `localization/NebulaText.tsv` so no UI elements fall back to English.
 
-## Changing the graphics
+## Customizing Nebula's graphics
 
-Nebula's elements use the game's layouts and textures, so a texture pack that replaces those textures changes Nebula's elements too.
+Because Nebula renders its UI using native layouts and textures, texture packs and layout replacements apply automatically:
 
-1. On the **GRAPHICS** page of the settings menu, set **DUMP TEXTURES** to **ON**.
-1. Open the screen with the element: file select for the **Quit** button, or any stage for the pop-up. Nebula saves every texture the game shows under its texture pack name.
-1. On the **GRAPHICS** page, select **OPEN** in the **TEXTURE DUMPS FOLDER** row. The pop-up's window is the information window's frame texture, and the icons are the picture font's sheets.
-1. Edit the PNG file, keep its name, and put it in a mod's `textures` folder.
+1. In the settings menu, open **GRAPHICS** and enable **DUMP TEXTURES** (**ON**).
+1. Navigate to the screen containing the element you want to reskin (such as file select for **Quit**, or gameplay for achievement pop-ups). Nebula dumps every displayed texture using its texture-pack filename.
+1. On the **GRAPHICS** page, select **OPEN** on the **TEXTURE DUMPS FOLDER** row. The pop-up window uses the information window frame texture, and icons come from the picture-font sheets.
+1. Edit the exported PNG while preserving its filename, and place it in your mod's `textures/` directory.
 
-A mod can also replace the layout archives themselves, for example `files/LayoutData/InformationWindow.arc`. The pop-up finds its panes by name (`InfoWindowCenter`, `InfoWinC`, `ConfirmC` and `ConfirmU`), so a replacement layout must keep them.
+You can also replace entire layout archives (such as `files/LayoutData/InformationWindow.arc`). Keep the required pane names intact (`InfoWindowCenter`, `InfoWinC`, `ConfirmC`, and `ConfirmU`) so Nebula's achievement pop-up can bind to them.
 
 ### Achievement icons
 
-Each achievement shows a picture from the game's own files: a texture, or a character of the picture font. A texture pack that replaces one of these textures, or the picture font's sheet, changes the icon too. When a mod's files lack the texture, the Power Star shows instead.
+Every achievement displays either a game texture or a character from the picture font. Replacing the underlying texture or font sheet updates the achievement icon automatically; if a texture is missing, Nebula falls back to the Power Star icon.
 
-| Icon | Source | Achievements |
-|---|---|---|
-| The Terrace, Fountain, Kitchen, Bedroom, Engine Room and Garden domes | `LayoutData/MapDomeIcon.arc`, `mymapdome1.tpl` to `mymapdome6.tpl` | Welcome Aboard, Mega Takedown, Reactor Overload, Sink the Fleet, Anti-Matter? I Barely Know Her! and Too Hot to Handle, each with the dome its Grand Star opens |
-| Luigi's face | `LayoutData/MiiIcon.arc`, `mymiiluigi.tpl` | Found You, Luigi! (Another... Me?), Super Luigi Galaxy and Green Means Go |
-| Mario's face | `LayoutData/MiiIcon.arc`, `mymiimario.tpl` | Light-Years Ahead |
-| Peach's face | `LayoutData/MiiIcon.arc`, `mymiipeach.tpl` | The Universe Reborn |
-| The storybook's front cover | `ObjectData/PictureBookTexture.arc`, the right half of `PictureBookCoverFront.bti` | The Mother of Stars |
+| Icon | Asset source | Achievements |
+| --- | --- | --- |
+| Terrace, Fountain, Kitchen, Bedroom, Engine Room, and Garden domes | `LayoutData/MapDomeIcon.arc` (`mymapdome1.tpl`–`mymapdome6.tpl`) | Welcome Aboard, Mega Takedown, Reactor Overload, Sink the Fleet, Anti-Matter? I Barely Know Her!, and Too Hot to Handle |
+| Luigi's face | `LayoutData/MiiIcon.arc` (`mymiiluigi.tpl`) | Found You, Luigi! (Another... Me?), Super Luigi Galaxy, and Green Means Go |
+| Mario's face | `LayoutData/MiiIcon.arc` (`mymiimario.tpl`) | Light-Years Ahead |
+| Peach's face | `LayoutData/MiiIcon.arc` (`mymiipeach.tpl`) | The Universe Reborn |
+| Storybook front cover | `ObjectData/PictureBookTexture.arc` (right half of `PictureBookCoverFront.bti`) | The Mother of Stars |
 | Power Star | Picture font `7` | A Star Is Born and Halfway There |
-| Crown | Picture font `P` | Super Mario Galaxy, and the pop-up for several at once |
+| Crown | Picture font `P` | Super Mario Galaxy, and the multi-unlock pop-up |
 | Rainbow star | Picture font `W` | Grand Finale |
-| Shooting star | Picture font `e` | Comet Chaser, One-Hit Wonder, Beat the Clock and Wish Upon A Star |
+| Shooting star | Picture font `e` | Comet Chaser, One-Hit Wonder, Beat the Clock, and Wish Upon A Star |
 | Purple coin | Picture font `N` | Purple Reign |
 | Question mark | Picture font `Z` | Hidden Treasures |
 | Green Star | Picture font `O` | Going Green |
@@ -192,16 +188,16 @@ Each achievement shows a picture from the game's own files: a texture, or a char
 | Life Mushroom | Picture font `b` | Cosmic Immortal |
 | Red Star | Picture font `S` | All Aboard Air Mario! |
 
-## Adding a translation to Nebula itself
+## Contributing a built-in translation to Nebula
 
-1. Edit `localization/NebulaText.tsv`. It is UTF-8 and tab-separated: an ID column, then one column for each language folder. An empty cell falls back as described in [Languages](#languages).
-1. Use each release's own words for the game's things, such as its names for Power Stars, Lumas, comets and Rosalina. Leave galaxy names as `{galaxy:...}` tokens.
-1. Generate the table that the game compiles:
+1. Edit `localization/NebulaText.tsv` (UTF-8, tab-separated: an ID column followed by one column per language folder). Empty cells inherit fallback behavior described in [Languages](#languages).
+1. Match each official release's terminology for Power Stars, Lumas, comets, and Rosalina, and preserve `{galaxy:...}` tokens for galaxy names.
+1. Regenerate the compiled C++ string table:
 
    ```shell
    python tools/nebula_text.py
    ```
 
-1. To check that the table matches the TSV file, run the script with `--check`. It fails when the two differ.
+1. Verify the generated table is in sync by running `python tools/nebula_text.py --check` (exits non-zero if out of date).
 
-A test, `galaxy_native_settings_overlay_tests`, steps every row of every settings page through its values, and fails on any text the table cannot name.
+The `galaxy_native_settings_overlay_tests` test suite iterates every row and value across all settings pages and fails if any string is missing from the table.

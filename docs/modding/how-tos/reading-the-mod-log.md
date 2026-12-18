@@ -1,58 +1,58 @@
 ---
 title: Reading the mod log
 shortTitle: Read the mod log
-intro: Find out why a mod did not start or did not do what it should, from the notices in the game, the mod log page and the game's log.
+intro: Diagnose mod startup failures, runtime errors, and load-order warnings using in-game notices, the mod log screen, and the game log file.
 contentType: how-tos
 ---
 
 ## About the mod log
 
-Nebula keeps one log of mod problems for each session. Every entry names the mod, says what went wrong in the player's language, and gives the place: a file of the mod and a line, or a game function.
+Nebula maintains a per-session mod log recording every validation, preparation, and runtime diagnostic. Each entry identifies the mod, describes the issue in the player's language, and points to a source file and line or a game function.
 
-Each entry is an **error** or a **note**:
+Entries have two severity levels:
 
-* Error: Something the mod meant does not happen. The mod was refused or turned off, a placeholder stands in for a missing file, or a call did nothing.
-* Note: Nothing was lost, but something is worth knowing. For example, two mods changed the same file and the load order settled which one is used.
+* **Error:** Something the mod intended failed—for example, Nebula rejected or disabled the mod, substituted a placeholder for a missing asset, or skipped an invalid call.
+* **Note:** No functionality broke, but the event is worth knowing—for example, two mods modified the same file and load order decided the winner.
 
-Entries come from six places, and the mod log says which one:
+Nebula tags every entry with one of six origins:
 
-| Source | Shown as |
-|---|---|
-| The check of the mod | "Found when checking the mod" |
-| Starting the mod's code | "Found when starting the mod's code" |
-| Preparing the mod's files | "Found when preparing the mod's files" |
-| The mod's code, or a service it called | "Reported by the mod's code" |
-| The game, while playing | "Found while playing" |
-| The guard, when the mod's code failed | "The mod's code failed and was stopped" |
+| Origin | Label in the mod log |
+| --- | --- |
+| Mod validation | `"Found when checking the mod"` |
+| Code initialization | `"Found when starting the mod's code"` |
+| Asset cooking/preparation | `"Found when preparing the mod's files"` |
+| Mod code or a service call | `"Reported by the mod's code"` |
+| Runtime gameplay check | `"Found while playing"` |
+| Fault guard recovery | `"The mod's code failed and was stopped"` |
 
-## Notices while playing
+## In-game notices
 
-When a new error happens while you play, a one-line notice shows at the bottom left of the screen for six seconds. It shows the mod's ID and the problem. At most three notices show at once. The notices never pause the game or take input.
+When a new error occurs during gameplay, Nebula displays a single-line notice in the bottom-left corner for 6 seconds showing the mod ID and summary. Up to three notices appear simultaneously without pausing the game or capturing input.
 
-Problems found while the game starts are not shown one by one. When the title screen appears, one notice gives their count.
+Startup diagnostics do not appear individually; instead, Nebula displays a single summary count when the title screen loads.
 
-## Reading the mod log page
+## Viewing the mod log in Nebula
 
-1. Open **Settings**, then select **Mods**.
-1. Select **Log**, then **Open**. The entries are grouped under each mod's name.
-1. Select an entry. The line under the page gives its source, its code, and its text.
-1. To read the whole entry, press <kbd>A</kbd> or <kbd>Space</kbd>. Long entries, such as a list of the signatures the game has for a function, show here in full.
+1. Open **Settings** and select **Mods**.
+1. Select **Log**, then **Open** to view entries grouped by mod.
+1. Highlight an entry to see its origin, diagnostic code, and summary at the bottom of the screen.
+1. Press <kbd>A</kbd> or <kbd>Space</kbd> to expand the full entry (useful for long diagnostics such as candidate game function signatures).
 
-A mod's own page on the **Mods** page shows that mod's entries under its options.
+You can also view a single mod's entries directly below its options on its detail screen in **Mods**.
 
-An entry that happened more than once shows its count, such as "×12". The log keeps at most 256 entries for each mod. When a mod has more, the last line says how many were not kept.
+Repeated entries collapse with a counter (such as `"×12"`). Nebula retains up to 256 entries per mod per session; if a mod exceeds that limit, the final line reports how many entries were dropped.
 
-## Reading the game's log
+## Reading the game log file
 
-Every entry is also written in English to the game's log, with everything else the game reports. Your mod's `log` lines go there too, as `[mod MOD-ID] TEXT`.
+Nebula mirrors every mod log entry in English to the main game log alongside engine diagnostics. Output from your mod's `log` statements also appears there prefixed with `[mod MOD-ID] TEXT`.
 
-On Windows, Nebula started from the Start menu writes the log to `logs\latest.log` in Nebula's settings folder. The previous start's log is `logs\previous.log`. Nebula started from a terminal prints the log there instead.
+* **Windows (launched from Start menu):** Written to `logs\latest.log` inside Nebula's settings directory, with the prior session saved as `logs\previous.log`.
+* **Launched from a terminal:** Printed directly to the terminal output.
+* **Automated tests:** Saved as `run.log` inside each test run's output directory. See [Testing a mod](testing-a-mod.md).
 
-In a test run, the game's log is `run.log` in the run's folder. For more information, see [Testing a mod](testing-a-mod.md).
+## Writing to the log from LumaScript
 
-## Writing to the log from your mod
-
-In LumaScript, `log` writes any text to the game's log:
+Use `log` to write diagnostic lines to the game log:
 
 ```lumascript
 on start {
@@ -60,17 +60,17 @@ on start {
 }
 ```
 
-`log fact NAME VALUE` also records a value that a test can check. For more information, see [Testing a mod](testing-a-mod.md).
+Use `log fact NAME VALUE` to record structured values that automated tests can assert against. For more information, see [Testing a mod](testing-a-mod.md).
 
-## Looking up a code
+## Looking up validator codes
 
-Entries from the check of a mod have a code such as `L505`. LumaLink explains any code:
+Validation diagnostics include a code such as `L505`. Run `lumalink explain` to read the detailed explanation and fix guidance:
 
 ```shell
 lumalink explain L505
 ```
 
-For the list of codes, see [Validator rules](../reference/validator-rules.md).
+For the full reference of diagnostic codes, see [Validator rules](../reference/validator-rules.md).
 
 ## Further reading
 

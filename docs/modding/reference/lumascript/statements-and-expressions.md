@@ -1,13 +1,13 @@
 ---
 title: Statements and expressions
 shortTitle: Statements and expressions
-intro: Declarations, control flow and operators in LumaScript.
+intro: Variable bindings, control flow, pattern matching, `guard`, `defer`, and expression semantics in LumaScript.
 contentType: reference
 ---
 
 ## About statements and expressions
 
-This page describes declarations, control flow and expressions in LumaScript.
+This page covers variable declarations, control flow statements, pattern matching, and expression rules in LumaScript.
 
 ```lumascript
 let speed = 12.0                 // a constant local
@@ -27,11 +27,9 @@ defer log "left"                 // runs when the block ends, however it ends
 return value
 ```
 
-- `match` must cover every case or have `else`; a missing case is a compile error naming it.
-- `guard <condition or let> else { ... }`: the `else` block must leave the function, task or loop (`return`, `stop`,
-  `break`, `continue`); after it, names bound by `guard let` are in scope. `guard let a = x, let b = y, a > 0 else`
-  checks each in order.
-- `if` and `match` are expressions when every branch gives a value: `let s = if big { 2.0 } else { 1.0 }`.
+- **Exhaustive `match`:** Every `match` must handle all variants of the matched type or include an `else` arm. Missing cases fail compilation and name the uncovered variant.
+- **Early-exit `guard`:** In `guard <condition or let> else { ... }`, the `else` block must exit the enclosing function, task, or loop via `return`, `stop`, `break`, or `continue`. Any bindings introduced by `guard let` remain in scope after the `guard` statement. Compound conditions such as `guard let a = x, let b = y, a > 0 else` evaluate left to right.
+- **Conditional expressions:** Both `if` and `match` can be used as expressions when every branch yields a compatible value (for example, `let s = if big { 2.0 } else { 1.0 }`).
 
 ## Further reading
 

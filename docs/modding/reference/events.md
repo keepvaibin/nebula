@@ -1,60 +1,55 @@
 ---
 title: Events
 shortTitle: Events
-intro: The game events an achievement can name, with what each carries.
+intro: Reference of game events, their payloads, source functions, actor messages, and player actions.
 contentType: reference
 ---
 
 ## About the game's events
 
-This page lists the events the game raises, with what each one carries. An achievement can wait for one, and a mod's code can hook the function that raises it.
+This page lists every runtime event emitted by Nebula, the payload each event carries, and the game function that raises it. Achievements can trigger on these events, and mod code can subscribe to them or hook their source functions directly.
 
-An achievement's `when` (luma.json `pre_standard.achievements`) names one of these events by its lower-case name
-(`star_get`), with the `name` and `value` it must carry.
+* **Achievements:** In `luma.json` (`pre_standard.achievements`), an achievement's `when` clause matches an event by lowercase short name (for example, `star_get`) along with optional `name` and `value` filters.
+* **Event subscriptions:** Mod code can listen asynchronously via the [events service](services/events.md), receiving notifications at the start of the next frame where all API calls are safe.
+* **Synchronous hooks:** To intercept an event at the exact moment it occurs—such as canceling damage, altering a count, or swapping a sound—hook the function listed under **Raised in** using `hook before` or `hook after` in LumaScript (see [Hooks](lumascript/hooks.md)) or `luma.h` in C.
 
-A mod's code watches them with the events service: it is told at the start of the next frame, where it may do
-anything (see [events](services/events.md)). To act at the moment itself (cancel a hit, change a count, play
-another sound), it hooks the function that raises the event, named below (LumaScript `hook before` or
-`hook after`; see [Hooks](lumascript/hooks.md); in C, `luma.h`). An event nothing waits for costs the game one
-load and one branch.
+An event with no active subscribers costs only a single load and branch.
 
-| Event | When, and what it carries | Raised in |
+| Event | Trigger and payload | Raised in |
 |---|---|---|
-| `NEBULA_MOD_EVENT_FRAME` | Every frame, in every scene including menus. | `GameSystem::update` |
-| `NEBULA_MOD_EVENT_STAGE_FRAME` | Every frame of a stage, before objects move. | `NebulaMods::stageFrame` |
-| `NEBULA_MOD_EVENT_STAGE_START` | A stage started. name: the stage. value: the mission. | `GameScene::start` |
-| `NEBULA_MOD_EVENT_PLAYER_DAMAGE` | The player lost one health. | `MarioActor::decLife` |
-| `NEBULA_MOD_EVENT_PLAYER_MISS` | The player lost a life. value: the cause (0 is falling out of the level). | `MarioActor::forceKill` |
-| `NEBULA_MOD_EVENT_POWER_UP` | The player's power-up changed. value: the new one (NEBULA_POWER_UP_*). | `MarioActor::setPlayerMode` |
-| `NEBULA_MOD_EVENT_COIN` | Coins were added. value: how many. | `MR::incCoin` |
-| `NEBULA_MOD_EVENT_STAR_BIT` | Star bits were added. value: how many. | `MR::addStarPiece` |
-| `NEBULA_MOD_EVENT_STAR_GET` | A star was collected. name: the galaxy. value: the star number. | `GameDataFunction::setGameFlagPowerStarSuccess` |
-| `NEBULA_MOD_EVENT_CUTSCENE_START` | A cutscene started or ended. name: the cutscene. | `DemoDirector::startDemoProgrammable`, `DemoDirector::startDemoRequested` |
-| `NEBULA_MOD_EVENT_CUTSCENE_END` | A cutscene started or ended. name: the cutscene. | `AstroDomeGalaxySelector::exeDemoJumpOut`, `DemoDirector::endDemo` |
-| `NEBULA_MOD_EVENT_ACTOR_APPEAR` | An object appeared or was killed. actor: the object. name: its name. Costs one call per object. | `LiveActor::makeActorAppeared` |
-| `NEBULA_MOD_EVENT_ACTOR_KILL` | An object appeared or was killed. actor: the object. name: its name. Costs one call per object. | `LiveActor::makeActorDead` |
+| `NEBULA_MOD_EVENT_FRAME` | Every frame, across all scenes including menus. | `GameSystem::update` |
+| `NEBULA_MOD_EVENT_STAGE_FRAME` | Every stage frame before actors update. | `NebulaMods::stageFrame` |
+| `NEBULA_MOD_EVENT_STAGE_START` | A stage started. `name`: stage name; `value`: mission number. | `GameScene::start` |
+| `NEBULA_MOD_EVENT_PLAYER_DAMAGE` | The player lost 1 health point. | `MarioActor::decLife` |
+| `NEBULA_MOD_EVENT_PLAYER_MISS` | The player lost a life. `value`: cause (`0` = fell out of bounds). | `MarioActor::forceKill` |
+| `NEBULA_MOD_EVENT_POWER_UP` | The player's power-up changed. `value`: new form (`NEBULA_POWER_UP_*`). | `MarioActor::setPlayerMode` |
+| `NEBULA_MOD_EVENT_COIN` | Coins were added. `value`: delta count. | `MR::incCoin` |
+| `NEBULA_MOD_EVENT_STAR_BIT` | Star Bits were added. `value`: delta count. | `MR::addStarPiece` |
+| `NEBULA_MOD_EVENT_STAR_GET` | A Power Star was collected. `name`: galaxy name; `value`: star number. | `GameDataFunction::setGameFlagPowerStarSuccess` |
+| `NEBULA_MOD_EVENT_CUTSCENE_START` | A cutscene started. `name`: cutscene name. | `DemoDirector::startDemoProgrammable`, `DemoDirector::startDemoRequested` |
+| `NEBULA_MOD_EVENT_CUTSCENE_END` | A cutscene ended. `name`: cutscene name. | `AstroDomeGalaxySelector::exeDemoJumpOut`, `DemoDirector::endDemo` |
+| `NEBULA_MOD_EVENT_ACTOR_APPEAR` | An actor appeared. `actor`: object pointer; `name`: actor name. (Costs one call per actor.) | `LiveActor::makeActorAppeared` |
+| `NEBULA_MOD_EVENT_ACTOR_KILL` | An actor was killed. `actor`: object pointer; `name`: actor name. (Costs one call per actor.) | `LiveActor::makeActorDead` |
 | `NEBULA_MOD_EVENT_PLAYER_SPIN` | The player started a spin. | `NebulaMods::stageFrame` |
-| `NEBULA_MOD_EVENT_PLAYER_JUMP` | The player jumped off the ground, or landed. | `NebulaMods::stageFrame` |
-| `NEBULA_MOD_EVENT_PLAYER_LAND` | The player jumped off the ground, or landed. | `NebulaMods::stageFrame` |
-| `NEBULA_MOD_EVENT_PAUSE` | The pause menu opened (value 1) or closed (value 0). | `GamePauseSequence::deactivate`, `GamePauseSequence::startPause` |
-| `NEBULA_MOD_EVENT_STAGE_END` | The stage is ending; all its actors and layouts are destroyed after this. name: the stage. | `GameScene::~GameScene` |
-| `NEBULA_MOD_EVENT_GAME_SAVE` | The game wrote the save. | `GameSequenceFunction::startGameDataSaveSequence` |
-| `NEBULA_MOD_EVENT_POWER_STAR_APPEAR` | A power star appeared in the stage. value: its number. | `PowerStarHolder::requestAppearPowerStar` |
-| `NEBULA_MOD_EVENT_TALK_LINE` | A line of dialogue opened in its balloon. actor: the speaker. name: the message id, as luma.json "text" uses it (null for a line without an id). | `TalkDirector::exeTalk` |
-| `NEBULA_MOD_EVENT_TALK_CHOICE` | The player answered a yes/no question. value: 1 yes, 0 no. actor: who asked. name: the question's message id. | `TalkDirector::exeSlct` |
-| `NEBULA_MOD_EVENT_CUTSCENE_PART` | A part of a cutscene started. value: the part's index, from 0. name: the part's name in the cutscene's time sheet. | `DemoTimeKeeper::setCurrentPart`, `DemoTimeKeeper::start`, `DemoTimeKeeper::update` |
-| `NEBULA_MOD_EVENT_CAMERA_CHANGE` | The camera changed. value: 0 for an area camera (also when the last event camera ends), 1 for an event camera. name: its id in the stage's camera table. | `CameraDirector::endEvent`, `CameraDirector::startEvent`, `CameraManGame::setChunk` |
-| `NEBULA_MOD_EVENT_SOUND_START` | A sound effect started. value: its number in the disc's form (0xSSGGWWWW), -1 for one past it (a mod's own). name: its name. Costs one call per sound. | `AudSystem::startLevelSound`, `AudSystem::startSound` |
-| `NEBULA_MOD_EVENT_EFFECT_START` | An object started an effect. actor: the object. name: the effect's name in the object's effect table. | `MR::emitEffect`, `MR::emitEffectWithEmitterCallBack` |
-| `NEBULA_MOD_EVENT_SCREEN` | A screen layout (a counter, a menu, a message box) was shown (value 1) or removed (value 0). name: its name in the game's code. | `LayoutActor::appear`, `LayoutActor::kill` |
-| `NEBULA_MOD_EVENT_ACTOR_MESSAGE` | An object received a message from another: an attack, a stomp, a push, a grab (numbers in docs/modding/reference/events.md). actor: the receiver. name: its name. value: the message. | `HitSensor::receiveMessage` |
-| `NEBULA_MOD_EVENT_PLAYER_ACTION` | The player started an action: swimming, hanging, sliding, falling (numbers in docs/modding/reference/events.md). value: the action. | `Mario::changeStatus` |
+| `NEBULA_MOD_EVENT_PLAYER_JUMP` | The player jumped off the ground. | `NebulaMods::stageFrame` |
+| `NEBULA_MOD_EVENT_PLAYER_LAND` | The player landed on the ground. | `NebulaMods::stageFrame` |
+| `NEBULA_MOD_EVENT_PAUSE` | Pause menu toggled. `value`: `1` (opened) or `0` (closed). | `GamePauseSequence::deactivate`, `GamePauseSequence::startPause` |
+| `NEBULA_MOD_EVENT_STAGE_END` | The stage is unloading; actors and layouts are destroyed immediately after. `name`: stage name. | `GameScene::~GameScene` |
+| `NEBULA_MOD_EVENT_GAME_SAVE` | Save data was written. | `GameSequenceFunction::startGameDataSaveSequence` |
+| `NEBULA_MOD_EVENT_POWER_STAR_APPEAR` | A Power Star spawned in the stage. `value`: star number. | `PowerStarHolder::requestAppearPowerStar` |
+| `NEBULA_MOD_EVENT_TALK_LINE` | A dialogue line opened in a speech balloon. `actor`: speaker; `name`: message ID (as used in `luma.json` `text`, or `null` if unnamed). | `TalkDirector::exeTalk` |
+| `NEBULA_MOD_EVENT_TALK_CHOICE` | The player answered a yes/no prompt. `value`: `1` (yes) or `0` (no); `actor`: speaker; `name`: question message ID. | `TalkDirector::exeSlct` |
+| `NEBULA_MOD_EVENT_CUTSCENE_PART` | A cutscene segment started. `value`: 0-based part index; `name`: part name in the time sheet. | `DemoTimeKeeper::setCurrentPart`, `DemoTimeKeeper::start`, `DemoTimeKeeper::update` |
+| `NEBULA_MOD_EVENT_CAMERA_CHANGE` | The active camera changed. `value`: `0` (area camera or exit from last event camera) or `1` (event camera); `name`: camera ID in the stage table. | `CameraDirector::endEvent`, `CameraDirector::startEvent`, `CameraManGame::setChunk` |
+| `NEBULA_MOD_EVENT_SOUND_START` | A sound effect started. `value`: disc sound ID (`0xSSGGWWWW`), or `-1` for custom mod sounds; `name`: sound name. (Costs one call per sound.) | `AudSystem::startLevelSound`, `AudSystem::startSound` |
+| `NEBULA_MOD_EVENT_EFFECT_START` | An actor emitted a particle effect. `actor`: emitter; `name`: effect name in the actor's effect table. | `MR::emitEffect`, `MR::emitEffectWithEmitterCallBack` |
+| `NEBULA_MOD_EVENT_SCREEN` | A UI layout (HUD counter, menu, or message box) was shown (`value: 1`) or hidden (`value: 0`). `name`: internal layout name. | `LayoutActor::appear`, `LayoutActor::kill` |
+| `NEBULA_MOD_EVENT_ACTOR_MESSAGE` | An actor received a hit-sensor message (attack, stomp, push, grab). `actor`: receiver; `name`: receiver name; `value`: message ID (see [Messages](#messages-nebula_mod_event_actor_message)). | `HitSensor::receiveMessage` |
+| `NEBULA_MOD_EVENT_PLAYER_ACTION` | The player entered a special status (swimming, hanging, sliding, falling). `value`: status ID (see [Player actions](#player-actions-nebula_mod_event_player_action)). | `Mario::changeStatus` |
 
 ## Messages (NEBULA_MOD_EVENT_ACTOR_MESSAGE)
 
-The game's objects talk through messages: the player's stomp on a Goomba is `ACTMES_PLAYER_TRAMPLE` sent to it.
-Ranges: the player's attacks lie between `ACTMES_PLAYER_ATTACK_START` and `ACTMES_PLAYER_ATTACK_END`, enemies'
-between `ACTMES_ENEMY_ATTACK_START` and `ACTMES_ENEMY_ATTACK_END`.
+Actors communicate through `HitSensor` message IDs—for example, stomping a Goomba sends `ACTMES_PLAYER_TRAMPLE`. Player attack messages fall between `ACTMES_PLAYER_ATTACK_START` and `ACTMES_PLAYER_ATTACK_END`; enemy attack messages fall between `ACTMES_ENEMY_ATTACK_START` and `ACTMES_ENEMY_ATTACK_END`.
 
 | Message | Number |
 |---|---|
@@ -244,8 +239,7 @@ between `ACTMES_ENEMY_ATTACK_START` and `ACTMES_ENEMY_ATTACK_END`.
 
 ## Player actions (NEBULA_MOD_EVENT_PLAYER_ACTION)
 
-Actions the player's code runs on its own (the ordinary moves, running and jumping, are not actions here: they
-come as PLAYER_JUMP, PLAYER_LAND and PLAYER_SPIN). Names sharing a number are one action.
+These IDs correspond to Mario's dedicated status modules (standard running, jumping, landing, and spinning emit `PLAYER_JUMP`, `PLAYER_LAND`, and `PLAYER_SPIN` instead). Names sharing a number are aliases for the same status.
 
 | Action | Number |
 |---|---|

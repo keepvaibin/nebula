@@ -1,63 +1,63 @@
 ---
 title: 'Racing a ghost: a time trial with a replay viewer'
 shortTitle: Ghost time trial
-intro: Time and record every attempt at a star, race a ghost of your best run, and watch saved runs from the pause menu.
+intro: Time every star attempt deterministically, save your fastest run to disk, race a Cosmic Mario ghost, and inspect replays with a free camera.
 contentType: tutorials
 example: ghost-time-trial
 ---
 
 ## Introduction
 
-In this tutorial, you make a time trial mod. Every attempt at a star is timed and recorded: Mario's position, rotation and animation at each step of the world.
+In this tutorial, you will build a complete time trial mod that records and replays Mario's runs on every star:
 
-* A timer in the top-right corner counts from the moment play begins in a stage until Mario collects the star.
-* The fastest run for each star is saved in the mod's own files, so it is kept after the game restarts.
-* On the next attempt at that star, a ghost follows the saved run beside the player, step for step. The ghost is the game's own Cosmic Mario model, drawn solid and in a single pose with its arms out, because it does not play animations.
-* A new **Replays** entry in the pause menu lists every saved run and plays the one you choose with a free camera, at speeds from 1/8x to 8x.
+* **Deterministic timer**: A top-right timer starts when gameplay begins and stops the moment Mario collects the Power Star.
+* **Persistent personal bests**: The fastest run for each star is saved inside the mod's private data folder so it persists across restarts.
+* **Ghost racing**: On every subsequent attempt at that star, a Cosmic Mario ghost (`ObjectData/GhostMario`) traces your personal-best route step by step beside you.
+* **Pause-menu replay viewer**: A **Replays** entry in the pause menu lists all saved runs and lets you watch any run with a free camera at speeds from `1/8x` to `8x`.
 
-You learn how to:
+You will learn how to:
 
-* Time an attempt with world steps, so the time is the same on any computer and stops while the game is paused.
-* Record and play back the player's movement with LumaKit's `replay` module.
-* Save and read files in the mod's own data folder with the `fs` service.
-* Take control of the camera with the `camera` module.
+* Time attempts using simulation world steps (`on step`) so pause menus and differing monitor refresh rates never skew results.
+* Record, encode, decode, and pose player tracks with `kit.replay`.
+* Persist binary replay files and JSON metadata with `svc.fs`.
+* Take over the camera with `kit.camera` and build playback controls.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* We recommend that you complete [Making a game mode: Balloon World](balloon-world.md) first.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* Completion of [Making a game mode: Balloon World](balloon-world.md) is recommended.
 
-## Mod folder layout
+## Target folder layout
 
-When you finish, the mod folder contains these files:
+When finished, your mod folder will contain these files:
 
 ```text
 ghost-time-trial/
   luma.json
   source/main.lum
-  layers/base/merge/MessageData/messages.json   the four lines it shows, in the game's 14 languages
-  tests/run/test.json                           a timed run, kept, then raced by its ghost
-  tests/run-kept/test.json                      the kept run raced after the game starts again
-  tests/viewer/test.json                        the pause menu's Replays, played and left
+  layers/base/merge/MessageData/messages.json   four UI lines across all 14 game languages
+  tests/run/test.json                           records a run, saves best, and races the ghost
+  tests/run-kept/test.json                      verifies the saved ghost persists after restart
+  tests/viewer/test.json                        opens Replays from pause menu, changes speed, exits
 ```
 
-The mod has no model of its own. The ghost uses the game's Cosmic Mario model.
+This mod requires no custom models—it reuses the base game's `GhostMario` model directly.
 
-## Creating the mod
+## Step 1: Create the mod and add LumaKit
 
-Create the mod folder, and add LumaKit to the mod's needs.
+Create the project folder and add LumaKit to `needs`:
 
 ```sh
 lumalink new ghost-time-trial --id ghost-time-trial --name "Ghost Time Trial" --summary "Times each star; a ghost runs your best time beside you. Replays in the pause menu." --author YOUR-NAME
 lumalink add need lumakit ghost-time-trial
 ```
 
-To add the name and summary in another language, run `lumalink add text LANGUAGE ghost-time-trial --name NAME --summary SUMMARY`.
+Replace `YOUR-NAME` with your name or handle. Optionally, add localized names and summaries for other languages with `lumalink add text LANGUAGE ghost-time-trial --name NAME --summary SUMMARY`.
 
-## Adding the mod's text
+## Step 2: Add localized UI text
 
-Create `layers/base/merge/MessageData/messages.json`. It adds four lines to the game's text: the pause menu entry, the title of the list of runs, and the two messages the list can show. `default` is English, and the other keys are the game's languages. `fr` and `es` are used for both regions of each language.
+Create `ghost-time-trial/layers/base/merge/MessageData/messages.json` (or copy the full 14-language file from the finished mod):
 
 ```json
 {
@@ -70,9 +70,16 @@ Create `layers/base/merge/MessageData/messages.json`. It adds four lines to the 
 }
 ```
 
-The code refers to each line by name, for example `text "GhostTrial_Replays"`, and the game shows it in the player's language.
+In LumaScript, expressions such as `text "GhostTrial_Replays"` automatically resolve to the player's active game language (`fr` and `es` cover both North American and European regions).
 
-## Writing the code
+## Step 3: Implement the time trial and replay viewer
+
+`ghost-time-trial/source/main.lum` combines four subsystems:
+
+1. **Attempt timing**: Hooks `startStagePlayFirst`, `startStagePlayRetry`, `exeSceneAction`, `requestPowerStarGetDemo`, and `requestStartGameOverDemo` to measure only active star gameplay.
+2. **Recording and persistence**: Records Mario's pose via `replay.record(replay.What.Player)`, encodes finished tracks to `runs/<stage> <scenario>/<timestamp> <steps>.replay`, and updates `bests.json` whenever you beat a personal best.
+3. **Ghost playback**: Loads the saved personal-best track at the start of an attempt and updates a `GhostMario` puppet on every `on step`.
+4. **Interactive replay viewer**: Lists saved `.replay` files from the pause menu, hides Mario, activates `camera.free()`, and steps playback forward with D-pad speed controls.
 
 Create `ghost-time-trial/source/main.lum` with this code:
 
@@ -216,7 +223,7 @@ task load_ghost(file: text) {
 }
 
 // One step of the world's play: the ghost at the step the player is at, the timer on by one. The steps the game runs
-// with its own pause menu open are not counted.
+// with the pause menu open are not counted.
 on step(now: time.Now) {
     if not running or now.state != time.State.Play {
         return
@@ -245,7 +252,7 @@ hook before GameScene::requestStartGameOverDemo() {
     end_attempt()
 }
 
-// The finished run written to its own file; the star's best when it is faster than the one kept.
+// The finished run written to disk; updates the star's best when faster than the stored record.
 task keep(of: text, track: replay.Track, taken: u32) {
     let w = time.wall()
     let file = "runs/{of}/{w.year}-{two(w.month as u32)}-{two(w.day as u32)} {two(w.hour as u32)}.{two(w.minute as u32)}.{two(w.second as u32)} {taken}.replay"
@@ -337,7 +344,7 @@ task watch(track: replay.Track) {
     watch_no += 1
     let mine = watch_no
     watching = true
-    if holds("player") {   // a task proves nothing: ask
+    if holds("player") {   // a task does not statically prove player preconditions
         MR::offPlayerControl()
         MR::hidePlayer()
     }
@@ -397,7 +404,7 @@ fn end_watch() {
         replay.free(t)
     }
     view_track = none
-    if holds("player") {   // asked here, so every caller may end a playback
+    if holds("player") {   // verified here so any caller can end playback safely
         MR::showPlayer()
         MR::onPlayerControl(true)
     }
@@ -407,65 +414,89 @@ fn end_watch() {
 
 ### Timing an attempt
 
-`startStagePlayFirst` and `startStagePlayRetry` run when a stage starts, and when it starts again after Mario loses a life. They prepare the attempt, which begins at the first call to `GameScene::exeSceneAction`, when play begins. An opening camera or a star's introduction is not timed, so skipping one does not change the time. The file select screen and the observatory are not timed.
+`startStagePlayFirst` and `startStagePlayRetry` arm a new attempt whenever Mario enters a galaxy or retries after losing a life—ignoring the file select screen and Comet Observatory. Actual timing begins on the first call to `GameScene::exeSceneAction()`, after any opening camera flyover, so skipping intro cameras does not affect your time.
 
-`on step` runs once for each step of the world. The timer stops while the game is paused, and the time is the same on any computer. The timer is created with `hud.timer`, stopped with `hud.run_timer(t, false)`, and set to the attempt's step count at each step. The game's star cutscene (`requestPowerStarGetDemo`) ends the attempt. A game over discards it.
+`on step(now: time.Now)` ticks only when `now.state == time.State.Play`, excluding pause time and keeping step counts identical across hardware. Collecting the star (`requestPowerStarGetDemo`) stops recording and saves the track, whereas `requestStartGameOverDemo` discards the attempt.
 
 ### Recording and saving runs
 
-`replay.record(replay.What.Player)` records Mario's pose at each step. `replay.stop_recording` returns the recorded track, and `replay.encode` returns its bytes, which read the same on every platform.
+`replay.record(replay.What.Player)` captures Mario's transform every world step. When the run completes, `replay.stop_recording` yields a `replay.Track` and `replay.encode` serializes it into portable bytes. `fs.write` stores every completed run under `runs/STAGE STAR/DATE TIME STEPS.replay` and updates `bests.json` whenever a new record is set.
 
-`fs.write` writes to the mod's own data folder. Each finished run is saved as `runs/STAGE STAR/DATE TIME STEPS.replay`, and `bests.json` names the fastest run for each star. `on start` reads `bests.json`, so the best runs are kept when the game restarts.
+> [!NOTE]
+> `svc.fs` operates exclusively inside your mod's isolated data directory, so this mod requires no user permissions.
 
 ### Showing the ghost
 
-`replay.puppet(look)` creates a figure from a model. Here the model is the game's Cosmic Mario (`ObjectData/GhostMario`), referred to as `model "GhostMario"`. `replay.pose(p, track, step)` moves the figure to where the player was at that step, facing the same way. The figure does not play Mario's animations, so it moves along the run in a single pose. After the end of the track, the figure is hidden.
+`replay.puppet(model "GhostMario")` spawns the base game's Cosmic Mario model as a puppet, and `replay.pose(p, track, steps)` places it at the recorded position and orientation for each step. Note that `replay.puppet` renders the model in a fixed static pose without playing Mario's animation clips, and automatically hides the puppet once `steps` passes the end of the track.
 
 ### Watching saved runs
 
-`menu.add_pause_entry` adds **Replays** to the pause menu. `fs.list` lists the saved runs, and `screen.choose` shows them. The player moves through the list with up and down, chooses a run with <kbd>A</kbd>, and goes back with <kbd>B</kbd>.
+Selecting **Replays** from the pause menu lists saved `.replay` files via `fs.list` and opens a modal picker (`screen.choose`). Choosing a run closes the pause menu, locks and hides Mario, spawns a free camera (`camera.free()`), and displays a playback bar at the bottom of the screen.
 
-`menu.close_pause()` closes the pause menu in the same way as its own **Continue** entry, and the run plays. `camera.free()` takes control of the camera, and the player character is held still and hidden. Right on the D-pad doubles the speed, left halves it, and <kbd>B</kbd> stops the playback. A bar at the bottom of the screen shows the speed and the position in the run.
+| Control | Action |
+|---|---|
+| Control stick | Move and turn the free camera |
+| <kbd>1</kbd> / <kbd>2</kbd> | Raise or lower the free camera |
+| D-pad Right / Left | Double or halve playback speed (`1/8x` through `8x`) |
+| <kbd>B</kbd> | Stop replay playback and restore player control |
 
-Playback pauses while the pause menu is open. Choosing another run or starting a stage ends it (`end_watch`). Watching a run also ends the attempt in progress, and the next attempt begins when a stage starts.
-
-## Building and checking the mod
+## Step 4: Build and validate the mod
 
 ```sh
 lumalink build ghost-time-trial
 lumalink check ghost-time-trial
 ```
 
-The last line of the `check` output is `Errors: 0`. The mod asks for no permissions, because its data folder belongs to the mod.
+Confirm that `lumalink check` finishes with `Errors: 0`.
 
-## Testing the mod
+## Step 5: Run the automated tests
 
-The finished mod includes three tests:
+The finished mod includes three automated tests:
 
-* `tests/run` plays Good Egg Galaxy, star 1. The control stick walks Mario, and at frame 300 the test calls the star cutscene. The test passes when the time is 389 steps (the attempt began 89 frames before the test's frame 0), the timer reads 0:01.48 at frame 0 and stops at 0:06.48, and the run is saved as the best run. Then the test enters the stage again and passes when the ghost is within 20 units of Mario's position at three steps of the first run.
-* `tests/run-kept` starts the game again with the files that `tests/run` saved. The test passes when the first attempt shows the ghost of the saved run.
-* `tests/viewer` records a run, enters the stage again, opens the pause menu, chooses **Replays**, and chooses the run in the list. The test passes when the run plays, pressing right, right and left gives speeds of 2x, 4x and 2x, and <kbd>B</kbd> stops the playback.
+| Test | What it verifies |
+|---|---|
+| `tests/run` | Walks Mario in Good Egg Galaxy Star 1, triggers the star cutscene at frame 300, verifies the saved time (`389` steps, `0:06.48`) and `bests.json`, then re-enters the galaxy and verifies the ghost tracks within 20 units of the recorded path. |
+| `tests/run-kept` | Restarts Nebula with the files generated by `tests/run` and confirms the saved ghost loads on the first attempt. |
+| `tests/viewer` | Opens **Replays** from the pause menu, plays the saved run, steps speed to `2x`, `4x`, and back to `2x`, and confirms <kbd>B</kbd> exits playback cleanly. |
 
-To run the tests, copy the `tests` folder from the finished mod into `ghost-time-trial`, then run:
+Copy the `tests/` folder from the finished mod into `ghost-time-trial/`, then run:
 
 ```sh
 lumalink test ghost-time-trial
 ```
 
-Each test runs the game hidden and silent, and ends with `pass` or `fail` and the path of its run folder.
+Confirm that all three tests print `pass`.
 
-## Playing the mod
+## Step 6: Pack and play the mod
 
-1. Pack the mod.
+1. Package the mod:
 
    ```sh
    lumalink pack ghost-time-trial
    ```
 
-1. Drag the `.luma` file onto the game's window, and turn the mod on in the **Mods** page.
-1. Enter a galaxy. The timer starts when play begins.
-1. Collect the star, then enter the galaxy again. The ghost runs beside you.
-1. To watch a saved run, pause the game and choose **Replays**.
+1. Drag the `.luma` file onto the Nebula window and enable **Ghost Time Trial** on the **Mods** page.
+1. Enter any galaxy and complete a star. Notice the top-right timer running from the moment you gain control.
+1. Re-enter the same star and race alongside your Cosmic Mario ghost.
+1. Press <kbd>+</kbd> and choose **Replays** to inspect your saved runs with the free camera.
+
+## Quick check
+
+Why does `ghost-time-trial` wait for `GameScene::exeSceneAction()` instead of starting the timer immediately inside `GameScene::startStagePlayFirst()`?
+
+- **A.** `hud.timer` cannot be created inside `startStagePlayFirst()`.
+- **B.** `exeSceneAction()` fires after the opening flyover and star intro, so skipping or watching the opening camera never changes a player's recorded time.
+- **C.** `replay.record` only records while `in_pause` is `true`.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** Arming in `startStagePlayFirst()` and starting the clock on the first `exeSceneAction()` excludes intro cameras, making every attempt directly comparable whether or not the player skips the opening.
+
+</details>
+
+### Try it yourself
+
+Add `"16x"` (`16.0`) to both `speeds` and `speed_names` in `source/main.lum`, rebuild the mod, and fast-forward through a saved replay in the viewer.
 
 ## Next steps
 

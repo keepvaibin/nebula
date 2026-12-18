@@ -1,13 +1,13 @@
 ---
 title: lumalink explain
 shortTitle: explain
-intro: Say what a validator code (L203, or 203) means, in a language.
+intro: Display the explanation for a validator error code in the selected language.
 contentType: reference
 ---
 
 ## About lumalink explain
 
-Say what a validator code (L203, or 203) means, in a language.
+`lumalink explain` prints the detailed explanation for a validator code (such as `L203` or `203`) in the active language.
 
 ## Example
 
@@ -25,18 +25,18 @@ lumalink explain [OPTIONS] <CODE>
 
 | Argument | Description |
 |---|---|
-| `<CODE>` | The code: L203 or 203. |
+| `<CODE>` | Validator code to look up (for example, `L203` or `203`). |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
-Findings carry the validator's codes, the same ones the game shows.
+All output and help text support the game's 14 languages via `--language`.
+Diagnostic findings report the same validator codes shown in Nebula.
 
 ## Further reading
 

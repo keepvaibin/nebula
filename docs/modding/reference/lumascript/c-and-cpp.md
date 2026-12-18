@@ -1,13 +1,13 @@
 ---
 title: C and C++ in the same mod
 shortTitle: C and C++ in the same mod
-intro: Mixing LumaScript with C and C++ code.
+intro: Interoperating between LumaScript and C or C++ source files within the same mod.
 contentType: reference
 ---
 
 ## About C and C++ in the same mod
 
-A mod can mix LumaScript with C and C++ code. This page lists how the two call each other and which values cross between them.
+A single mod can combine LumaScript with C and C++ source files. This page explains how to import C functions into LumaScript, export LumaScript functions to C, share struct layouts, and pass values safely across the boundary.
 
 ```lumascript
 use c "fastmath.h"                         // declarations from the mod's source/ C or C++ files
@@ -19,7 +19,7 @@ c struct Spot { at: vec3, radius: f32, lit: bool }   // C's layout, under its ow
 extern c fn spot_glow(s: Spot, from: vec3) -> color
 ```
 
-The C side of that mod, in its `source/` folder:
+The matching C header and implementation in the mod's `source/` folder:
 
 <!-- sample file: source/fastmath.h -->
 ```c
@@ -49,17 +49,12 @@ lm_color spot_glow(Spot s, lm_vec3 from) {
 }
 ```
 
-- Types across, by value: integers, floats, `bool`, `vec2` to `vec4`, `quat`, `mat34` and `color` (`lumart.h`'s
-  `lm_vec3` and the rest), a `c struct` (the C struct of its name, in `lm_exports.h`; its fields any of these),
-  and `ref<C>` (a `lumart_ref`, which C may keep; `lm_ref_get_C(r)` gives the object, or null once it is gone, on
-  the game thread). `text`, `bytes` and a `list` of any of the by-value types cross as (pointer, length) for the
-  call's duration (`const int32_t*, uint64_t`; a `list<bool>` as `const bool*`); an `export c fn` gets its own
-  copy. A result is any of the by-value types. A map, a set and a list of texts or lists do not cross: LumaLink
-  says S0800.
-- A `var` parameter of a by-value type crosses as a pointer to the variable (`int32_t*`, `lm_vec3*`, `bool*`). An
-  `extern c fn` writes the script's variable (called `f(var n)`); an `export c fn` writes the C's, and a null
-  pointer runs nothing and gives the result's zero.
-- The C side links the same `luma.h` and may hook, call and read by name itself; its faults go to the guard.
+- **Supported boundary types:**
+  - **By value:** Integers, floats, `bool`, `vec2`, `vec3`, `vec4`, `quat`, `mat34`, and `color` (mapped to `lm_vec3` and sibling types in `lumart.h`); `c struct` types composed of these fields (emitted with their declared name in `lm_exports.h`); and `ref<C>` handles (passed as `lumart_ref`, which C code may store and dereference on the game thread with `lm_ref_get_C(r)`, returning `NULL` after object destruction). Return values may be any by-value type.
+  - **Slices (pointer + length):** `text`, `bytes`, and `list<T>` (where `T` is a by-value type) pass across the boundary as `(pointer, length)` for the duration of the call (for example, `const int32_t *, uint64_t`, or `const bool *` for `list<bool>`). When C calls an `export c fn`, LumaScript copies the slice into an owned value.
+  - **Unsupported types:** `map`, `set`, and nested lists (such as `list<text>` or `list<list<T>>`) cannot cross the C boundary and produce compile error `S0800`.
+- **Mutable `var` parameters:** A `var` parameter of any by-value type maps to a C pointer (`int32_t *`, `lm_vec3 *`, `bool *`). Calling an `extern c fn` with `f(var n)` lets C mutate the script variable; calling an `export c fn` from C mutates the caller's C variable, and passing `NULL` skips execution and returns the zero value for the return type.
+- **SDK access and isolation:** C and C++ files in the mod link against the same `luma.h` SDK and can install hooks or access game symbols directly. Native faults inside C/C++ code are caught by Nebula's mod fault guard.
 
 ## Further reading
 

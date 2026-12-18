@@ -1,35 +1,22 @@
 ---
 title: The game by name
 shortTitle: The game by name
-intro: How LumaScript names the game's functions, fields, classes and enums, and checks them.
+intro: Accessing game functions, fields, classes, enums, and globals directly by name in LumaScript.
 contentType: reference
 ---
 
 ## About the game by name
 
-Every function, field, class, enum and global of the game is in scope by its own name. This page describes how names are written, which types cross between your code and the game, and how LumaLink checks each use.
+Every function, field, class, enum, and global declared in the game metadata is in scope by name. This page explains symbol resolution syntax, type marshaling across the game boundary, and build-time symbol validation.
 
 ## Names
 
-- Every function in the self-description: `MR::getPlayerPos`, `GameDataFunction::setGameEventValue("Name", 3)`. An
-  overloaded name with several signatures is written with its parameter types when the arguments do not choose:
-  `MR::startAction(self, "Walk")` is chosen by its arguments; `` `MR::isNear(const LiveActor *, const Vec3f &, f32)`
-  `` names one exactly. An ambiguous call is a compile error listing each signature.
-- On a view: fields `self.mVelocity`, functions `self.exeWander`, `self.getSensor("body")`. Base class members are
-  reached through the view as in C++. In a `class` body or a hook on a member function, the class's own members may be
-  written without `self.` (`kill`, `makeActorAppeared`).
-- Globals: `game.sInstance` style statics by their qualified name.
-- Enums of the game: `MarioStatus_Swim`, `ACTMES_SPIN_ATTACK`; constant game data in code by name:
-  `Mario::kReactionDecay` (read only: the game's code folds a `const` at every use, so nothing written at run time
-  reaches it; change what reads it with a hook). Game data the game reads at run time, a global that is not `const`
-  (`gIsLuigi`) or a table (`set_table`), is written by name.
-- `set_table(name, steps..., value) -> bool` writes one place of a game table for the mod: the table's name as
-  `luma_numbers.json` lists it, then each field by its name (text) or element by its index, then the value in the
-  place's type. The name and each field are written as text in the call, not passed in a variable (S0151). It gives
-  `true` when the place was written. The game's own bytes come back when the mod is taken out.
-  `table(name, steps...)` reads the place as it is now, in the place's type (or `none`).
-- `as_class<T>(x)` gives `x` as the game class or mod class `T`, or `none` when the object is not a `T`. An upcast
-  needs no call: a `Kuribo` is a `LiveActor` where one is wanted.
+- **Game functions:** Call any function listed in the game metadata directly (for example, `MR::getPlayerPos` or `GameDataFunction::setGameEventValue("Name", 3)`). When an overloaded function cannot be resolved from the argument types alone, qualify the exact signature in backticks—for example, `` `MR::isNear(const LiveActor *, const Vec3f &, f32)` `` instead of `MR::startAction(self, "Walk")`. Ambiguous calls fail compilation and list every matching overload.
+- **Fields and methods on views:** Access members on a view using dot notation (`self.mVelocity`, `self.exeWander`, `self.getSensor("body")`). Inherited base-class members resolve automatically as in C++. Inside a `class` body or a member-function hook, you may omit `self.` when referencing members of the current class (for example, `kill` or `makeActorAppeared`).
+- **Globals:** Reference static and global variables by their qualified name (such as `game.sInstance`).
+- **Enums and constants:** Game enum values (`MarioStatus_Swim`, `ACTMES_SPIN_ATTACK`) and constant data (`Mario::kReactionDecay`) are directly readable by name. Compile-time `const` game data is read-only because the game's compiled code inlines constant values at each use site; to alter behavior that reads a constant, hook the calling function instead. Mutable runtime globals (`gIsLuigi`) and runtime tables (`set_table`) can be modified directly.
+- **Game tables:** `set_table(name, steps..., value) -> bool` modifies a field or element inside a runtime game table for the active mod. Pass the table name as listed in `luma_numbers.json`, followed by string field names or integer array indices, and finally the typed replacement value. The table name and field names must be string literals rather than variables (`S0151`). Returns `true` if the write succeeded; original game bytes are restored automatically when the mod is unloaded. Use `table(name, steps...)` to read the current typed value (or `none` if unavailable).
+- **Safe downcasting:** `as_class<T>(x)` casts `x` to a game class or mod-defined class `T`, returning `none` if the object is not an instance of `T`. Upcasts are implicit—a `Kuribo` is accepted wherever a `LiveActor` is expected.
 
 ```lumascript
 on start {
@@ -47,23 +34,20 @@ fn is_goomba(a: LiveActor) -> bool {
 
 ## Types across the boundary
 
-| Game type | In LumaScript |
+| Game type | LumaScript equivalent |
 |---|---|
-| `bool`, integer and float types, `s32 u16 f32` ... | the same |
-| `TVec3f`, `Vec3f`, `TVec2f`, `TPos3f`, `Mtx` by value or `const &` | `vec3`, `vec2`, `mat34` (copied in and out) |
-| `T &` / `T *` to one of those, written by the game | `var` argument: `MR::calcGravityVector(self, var g)` |
-| A result `Vec3f *`, `const TVec3f &` (`MR::getPlayerPos`) | a `vec3` copy, taken when the call returns |
+| `bool`, integer, and floating-point types (`s32`, `u16`, `f32`, ...) | Matching LumaScript primitive type |
+| `TVec3f`, `Vec3f`, `TVec2f`, `TPos3f`, `Mtx` (by value or `const &`) | `vec3`, `vec2`, `mat34` (copied across the call boundary) |
+| Mutable `T &` or `T *` to a vector or matrix written by the game | `var` argument (for example, `MR::calcGravityVector(self, var g)`) |
+| Returned `Vec3f *` or `const TVec3f &` (such as `MR::getPlayerPos`) | `vec3` value copied when the call returns |
 | `const char *` | `text` |
-| `s32 *`, `f32 *` out parameters | `var` argument |
-| A game class pointer or reference (`LiveActor *`, `const Kuribo &`) | a view; `none` for null where the game may give null (`LiveActor?`) |
-| Anything else (a raw buffer, a function pointer, a `void *`) | not callable from LumaScript; compile error naming the parameter. Reach it from C in the same mod |
+| Output parameters (`s32 *`, `f32 *`) | `var` argument |
+| Game class pointer or reference (`LiveActor *`, `const Kuribo &`) | Object view; optional (`LiveActor?`) when the game may return null |
+| Raw buffers, function pointers, `void *`, or other unmanaged pointers | Not callable from LumaScript (compile error naming the parameter); wrap in C within the same mod |
 
 ## Checks
 
-Each game use is bound by name when the mod loads (kernel loader: whole or not at all). The compiler checks every
-use against the self-description of the game version(s) named in `luma.json`'s `nebula` range; a name missing in
-any of them is a compile error naming the version, or, written `optional MR::foo`, a handle that is `none` on
-versions without it.
+The kernel loader binds all game symbol imports by name atomically when the mod loads (either all symbols resolve or the mod does not load). At compile time, LumaLink checks every referenced symbol against the game metadata for all Nebula versions matched by `luma.json`'s `nebula` range. Referencing a symbol missing from any targeted version fails compilation and names the affected version—unless marked `optional MR::foo`, which produces an optional handle that evaluates to `none` on versions without that symbol.
 
 ## Further reading
 

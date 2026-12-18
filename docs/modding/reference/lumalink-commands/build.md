@@ -1,15 +1,20 @@
 ---
 title: lumalink build
 shortTitle: build
-intro: Build a mod's code (LumaScript and C) for every platform the game runs on.
+intro: Compile a mod's LumaScript and C source code for every platform Nebula supports.
 contentType: reference
 ---
 
 ## About lumalink build
 
-Build a mod's code (LumaScript and C) for every platform the game runs on.
+`lumalink build` compiles a mod's LumaScript and C source code for every platform that executes mod code.
 
-Nebula runs a mod's code on seven platforms: Windows x64, Linux x64 and ARM64, macOS ARM64 and x64, and Android ARM64 and x64. A build that names no platform makes these, and every other one the mod already lists, and then names the platforms it left out and why: Windows on ARM runs Nebula's x64 build, which loads the mod's `windows-x64` code, and on iPhone and iPad iOS lets no app load code it did not come with, so a mod with code or scripts is off there. Both are built when you name them with `--platform`. LumaKit has code for all nine, so a mod that uses it builds for them too.
+Nebula runs mod code on seven platforms: Windows x64, Linux x64, Linux ARM64, macOS ARM64, macOS x64, Android ARM64, and Android x64. When you omit `--platform`, `lumalink build` targets all seven platforms plus any additional platforms already declared by the mod, and reports why the remaining platforms were skipped:
+
+* **Windows on ARM**: runs Nebula's x64 build, which loads the mod's `windows-x64` binary.
+* **iOS (iPhone and iPad)**: prohibits apps from dynamically loading external code, so mods containing scripts or native code are disabled on iOS.
+
+You can still compile for either platform explicitly by passing `--platform`. LumaKit ships binaries for all nine platforms, so mods that depend on LumaKit can build for them as well.
 
 ## Example
 
@@ -27,24 +32,24 @@ lumalink build [OPTIONS] <FOLDER>
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | The mod folder. |
+| `<FOLDER>` | Path to the mod folder. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |
-| `--sdk <FOLDER>` | The folder with the game's luma.h. Default: LUMA_INCLUDE, then the self-description folder's sdk. |
-| `--clang <FILE>` | The clang to build with. Default: LUMALINK_CLANG, then the clang that comes with LumaLink, then LLVM's own folder, then the system's search path. |
-| `--work <FOLDER>` | Keep the generated C in this folder. Default: a temporary folder, removed after. |
-| `--platform <PLATFORM>` | A platform to build for (repeat for several). Default: every platform the game runs on, and every one the mod lists already. |
-| `--mods <FOLDER>` | Your mod folder: the mods (folders and .luma files) a mod's needs are found in. Without it, they are looked for beside the mod, in the installed game's mods and in the mods that come with the game. |
-| `--no-installed` | Leave out the installed game: --names names the self-description, and no needed mod is taken from the installed game's mods. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release, otherwise the target's bundled metadata. |
+| `--sdk <FOLDER>` | Path to the directory containing `luma.h`. Resolution order: `--sdk`, `LUMA_INCLUDE`, then the metadata directory's `sdk` folder. |
+| `--clang <FILE>` | Path to the `clang` executable. Resolution order: `--clang`, `LUMALINK_CLANG`, the `clang` bundled with LumaLink, the standard LLVM installation directory, then `PATH`. |
+| `--work <FOLDER>` | Directory to retain generated C intermediate files. Default: a temporary directory that is deleted after the build finishes. |
+| `--platform <PLATFORM>` | Target platform to build for (repeatable). Default: the seven platforms that run mod code, plus any platforms already listed by the mod. |
+| `--mods <FOLDER>` | Directory containing dependency mods (mod folders and `.luma` files). If omitted, LumaLink searches beside the mod folder, in the installed Nebula's mods directory, and in bundled mods. |
+| `--no-installed` | Ignore the installed copy of Nebula. Reads metadata from `--names` and does not resolve dependencies from Nebula's installed mods directory. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.
 
 ## Further reading
 

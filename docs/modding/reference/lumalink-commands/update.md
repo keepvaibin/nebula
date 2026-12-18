@@ -1,13 +1,13 @@
 ---
 title: lumalink update
 shortTitle: update
-intro: Look for a newer LumaLink and install it. On Linux and macOS, print where to download it.
+intro: Check for a newer LumaLink release and install it on Windows, or display the download URL on Linux and macOS.
 contentType: reference
 ---
 
 ## About lumalink update
 
-Look for a newer LumaLink and install it. On Linux and macOS, print where to download it.
+`lumalink update` checks for a newer release of LumaLink and installs it automatically on Windows. On Linux and macOS, it prints the download link for the latest release.
 
 ## Example
 
@@ -25,10 +25,10 @@ lumalink update [OPTIONS]
 
 | Option | Description |
 |---|---|
-| `--check` | Only say whether a newer version is out. |
-| `--check-at-start <KEY=VALUE>` | Whether LumaLink looks for updates by itself (the window when it opens, a command at most once a day): on or off. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--check` | Report whether a newer version is available without downloading or installing it. |
+| `--check-at-start <KEY=VALUE>` | Enable or disable automatic update checks (`on` or `off`). When enabled, the desktop window checks on launch and CLI commands check at most once per day. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.

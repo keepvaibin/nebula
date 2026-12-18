@@ -1,15 +1,13 @@
 ---
 title: Text and service values
 shortTitle: Text and service values
-intro: How a script reads a service's structs, enums and constants, shows them in text, and uses the mod's own text rows.
+intro: Working with SDK service structs, enums, constants, string formatting, and localized mod message rows in LumaScript.
 contentType: reference
 ---
 
 ## About text and service values
 
-This page describes how a script reads a service's structs, enums and constants, shows them in text, and uses the mod's own text rows.
-
-How a script reads a service's structs, enums and constants, shows them in text, and uses the mod's own text rows.
+This page explains how LumaScript maps C service structs, enums, and constants into script values, formats them in interpolated strings, and resolves localized text rows from your mod's message files.
 
 ## Smallest example
 
@@ -22,22 +20,19 @@ on start {
 }
 ```
 
-The game's log gets `pad CoStar, name kind 2`.
+This writes `pad CoStar, name kind 2` to the Nebula log.
 
 ## A service struct with pointer fields
 
-A field of a service struct that is a pointer in C is a value in LumaScript. The compiler writes the pointer and the
-count or size beside it for the call, and the script never sees the count or size field.
+Pointer fields in C service structs are represented as safe value types in LumaScript. The compiler populates the underlying pointer and paired length or count fields automatically at call time, so scripts omit the length/count field altogether.
 
 | C field | LumaScript field |
 |---|---|
 | `const char *x` | `text` |
-| `const void *x` (or `const uint8_t *`), then `uint64_t` size | `bytes`; the size field is not written |
-| `const <Prefix><T> *x`, then `uint32_t` count | a list of `<name>.<T>`; the count field is not written |
+| `const void *x` (or `const uint8_t *`) paired with `uint64_t` size | `bytes` (size field omitted) |
+| `const <Prefix><T> *x` paired with `uint32_t` count | `list<<name>.<T>>` (count field omitted) |
 
-A pointer field left out of the literal is null in C (a count or size of 0). Every other field must be written
-(S0075). `size` is set by the compiler. A struct of the header that no service table owns is named by the table it
-is grouped with: `LumaNetHeader` is `net.internet.Header`.
+Omitting a pointer-backed field in a struct literal passes `NULL` (with count or size `0`) in C. Every non-pointer field is required (`S0075`), and the compiler sets `size` automatically. Helper structs not directly owned by a service table are scoped under their associated service (for example, `LumaNetHeader` is exposed as `net.internet.Header`).
 
 <!-- sample: S0075 -->
 ```lumascript
@@ -50,7 +45,7 @@ on start {
 }
 ```
 
-`timeout_ms` and `flags` are not pointers, so they cannot be left out.
+Because `timeout_ms` and `flags` are non-pointer fields, omitting them triggers `S0075`.
 
 ```lumascript
 use svc.net.internet as internet
@@ -74,21 +69,15 @@ on start {
 }
 ```
 
-`method` and `body` are left out: the request is a `GET` with no body. A mod that makes this call needs the
-`net.internet` permission naming the host (`lumalink add permission net.internet <folder> --host example.com`).
+Here `method` and `body` are omitted, producing a `GET` request with an empty body. Calling this endpoint requires declaring the `net.internet` permission for the target host (`lumalink add permission net.internet <folder> --host example.com`).
 
 ## Enums and constants of a service
 
-- A named enum `<Prefix><T>` of the header is `<name>.<T>`. Its cases drop the enum's common prefix and are written
-  in CamelCase: `LUMA_INPUT_PAD_CO_STAR` is `input.Pad.CoStar`.
-- The cases of an unnamed `enum { }` are constants of the service, upper case as written, like a `#define` of a whole
-  number: `LUMA_INPUT_TEXT_NAME` is `input.TEXT_NAME`, `LUMA_INPUT_BUTTON_A` is `input.BUTTON_A`. The cases of the
-  event enum are events, not constants.
-- `svc.Answer` is one enum for every service: `Denied`, `Absent`, `NotFound`, `Exists`, `Io`, `Timeout`, `Closed`,
-  `Memory`, `Busy`, `Format`, `TooLarge`, `Unreachable`. An event's `status` is `svc.Answer?`: `none` when the
-  request succeeded. As a type it is written through a service the module uses: `internet.Answer`.
+- **Named enums:** A C enum `<Prefix><T>` becomes `<name>.<T>`. Variant names strip the shared enum prefix and convert to CamelCase (for example, `LUMA_INPUT_PAD_CO_STAR` becomes `input.Pad.CoStar`).
+- **Unnamed enum constants:** Entries in an unnamed `enum { }` become uppercase numeric constants on the service, just like integer `#define` macros (for example, `LUMA_INPUT_TEXT_NAME` becomes `input.TEXT_NAME`, and `LUMA_INPUT_BUTTON_A` becomes `input.BUTTON_A`). Event enum values are exposed as events rather than constants.
+- **Shared status enum (`svc.Answer`):** All services share the status enum `svc.Answer` with variants `Denied`, `Absent`, `NotFound`, `Exists`, `Io`, `Timeout`, `Closed`, `Memory`, `Busy`, `Format`, `TooLarge`, and `Unreachable`. Event `status` fields have type `svc.Answer?`, where `none` indicates success. Reference the type through any imported service (for example, `internet.Answer`).
 
-A service enum, a game enum and `svc.Answer` are shown in text by the case's name. A constant is a number.
+Service enums, game enums, and `svc.Answer` format as their variant names when interpolated into strings, whereas constants format as integers.
 
 ```lumascript
 use svc.net.internet as internet
@@ -101,16 +90,13 @@ fn said(answer: internet.Answer?) -> text {
 }
 ```
 
-`said` of a request refused for its host gives `failed: Denied`.
+Passing a host-permission refusal to `said` returns `failed: Denied`.
 
 ## The mod's text rows
 
-`text "Key"` is the mod's line `Key` in the player's language, as `text`. The lines are in
-`layers/<layer>/merge/MessageData/messages.json`; the game adds them to its messages when the mod is imported. A line
-is a string, or an object with `default` and a line per language, keyed by code (`fr`, `fr-CA`) or by the game's name
-for the language (`EuGerman`). The player's language takes its own line, else its base language's, else `default`.
-A key with no line at all gives the key itself. A `{name}` in a line is filled by the argument `name:` given after
-the key.
+`text "Key"` looks up message entry `Key` in the player's active language and returns a `text` value. Define localized entries in `layers/<layer>/merge/MessageData/messages.json`; Nebula merges them into the game's message tables on import.
+
+Each entry may be a plain string or an object containing `default` plus per-language overrides keyed by BCP-47 code (`fr`, `fr-CA`) or Nebula language name (`EuGerman`). Resolution checks the exact player locale first, then its base language, then `default`, and finally falls back to the raw key string. Named `{name}` placeholders are substituted using matching `name:` keyword arguments after the key.
 
 ```json
 {
@@ -127,13 +113,11 @@ on start {
 }
 ```
 
-Each placeholder of the line is given by name. Against the mod's text rows the checker refuses a missing one (S0137),
-a name the line does not have (S0138) and an argument without a name (S0139).
+Every placeholder in a message row must be passed by name. When checking against your mod's message files, the validator rejects missing placeholders (`S0137`), unknown placeholder names (`S0138`), and unnamed positional arguments (`S0139`).
 
 ## Logging text
 
-`log` writes any value of type `text` to the game's log as the mod: a literal, a string with values placed in it, a
-`text "Key"` row, a variable or a function's result. `fail` takes the same.
+`log` accepts any `text` expression—including literals, interpolated strings, `text "Key"` lookups, variables, and function return values—and writes it to the Nebula log under your mod's name. `fail` accepts the same expressions.
 
 ```lumascript
 fn greeting(name: text) -> text {
@@ -149,20 +133,15 @@ on start {
 
 ## Text of the game
 
-A game function's `const char16_t *` result is `text?`: the game's UTF-16 converted to UTF-8. The game's message
-tags are written as words in brackets (for every word, see [Message tags](message-tags.md)), a `[` of the text as `[[`, and a
-lone surrogate as U+FFFD. A text given back to the game as `const char16_t *` has its words made into tags again.
+Game functions returning `const char16_t *` map to `text?`, converting the game's UTF-16 encoding to UTF-8. Binary message tags are decoded into bracketed tag syntax (see [Message tags](message-tags.md)), literal `[` characters escape to `[[`, and lone UTF-16 surrogates become `U+FFFD`. Passing `text` back to a game function expecting `const char16_t *` re-encodes bracketed tags into binary tags.
 
-`text "Key"` made before the game has read its messages (in `on start`) holds the key and reads as the game's line
-when it is used. Read before then, it is its key there, and the mod log says so once.
+A `text "Key"` created during `on start` (before game message tables finish loading) stores the key and resolves dynamically when evaluated later. If evaluated before game messages exist, it returns the raw key string and logs a one-time notice.
 
 ## Limits
 
-- `text "Key"` takes a key written as a plain string, without values placed in it (S0015).
-- A text row's placeholders are checked only when the build is given the mod's text rows; `lumalink build` does not
-  read `messages.json`, so a missing key builds and shows the key at run time.
-- A struct field that is a pointer of any other form (a pointer to a number, a `char *` the service writes) makes
-  the struct unusable from LumaScript; C mods still use it.
+- `text "Key"` requires a plain string literal with no interpolation (`S0015`).
+- Message placeholder validation runs only when the checker has access to the mod's message files. `lumalink build` does not read `messages.json`, so an undefined key compiles and falls back to displaying the raw key at runtime.
+- Service structs containing non-slice pointer fields (such as a pointer to a scalar or a writable `char *` output buffer) cannot be used from LumaScript, though they remain usable from C mods.
 
 ## Further reading
 

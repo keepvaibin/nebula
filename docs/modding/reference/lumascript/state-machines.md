@@ -1,13 +1,13 @@
 ---
 title: State machines
 shortTitle: State machines
-intro: States and nerves in LumaScript.
+intro: Declarative state machines modeled on game nerves for custom actors and tasks in LumaScript.
 contentType: reference
 ---
 
 ## About state machines
 
-A state machine runs one state at a time and moves between states, the way the game's objects use nerves.
+A state machine runs one active state at a time and transitions explicitly between states, mirroring how game actors use nerves.
 
 ```lumascript
 states Phases for GoldBall {               // one machine per GoldBall object, stored with its fields
@@ -24,9 +24,7 @@ states Phases for GoldBall {               // one machine per GoldBall object, s
 }
 ```
 
-A machine is the same generated code as a task, with `go` jumping to a state's start and `enter`/`update`/`exit`
-blocks run as their names say. On a derived class it runs from the class's `control` by default. LumaKit's `actor`
-uses the same machines; the game's own nerves are reached as functions and hooks, not through `states`.
+Under the hood, a `states` block compiles to the same state-machine code as a task: `go` transitions to the start of the target state, and `enter`, `update`, and `exit` blocks run at the corresponding lifecycle points. On a derived class, the state machine advances automatically inside `control` by default. LumaKit's `actor` module uses the same mechanism; built-in game nerves are accessed through normal function calls and hooks rather than `states`.
 
 ## Further reading
 

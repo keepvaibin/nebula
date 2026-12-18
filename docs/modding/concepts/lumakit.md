@@ -1,74 +1,76 @@
 ---
 title: About LumaKit
 shortTitle: LumaKit
-intro: LumaKit is a library mod that ships with Nebula. It gives your mod ready-made parts such as new enemies, power-ups, cutscenes, HUD elements, menus and galaxies.
+intro: LumaKit is a built-in library mod that ships with Nebula, providing high-level modules for custom enemies, power-ups, cutscenes, HUD elements, menus, and galaxies.
 contentType: concepts
 ---
 
 ## About LumaKit
 
-LumaKit is a mod with the ID `lumakit`, written in LumaScript and built like any other mod. Nebula installs it as `lumakit.luma`, and LumaLink installs its source so your builds find it.
+LumaKit is a library mod (`lumakit`) written in LumaScript and packaged like any other mod. Nebula installs it as `lumakit.luma`, and LumaLink installs its source definitions so your builds resolve LumaKit modules automatically.
 
-LumaKit loads only when a mod that is on needs it. One copy serves every mod that uses it, and a mod pays only for the modules it uses.
+Nebula loads LumaKit only when at least one enabled mod depends on it. A single shared instance serves all mods that use it, and your mod incurs runtime cost only for the modules it actively calls.
 
 ## Using LumaKit
 
-1. Add LumaKit to your mod's needs.
+1. Add LumaKit as a dependency in your mod's `luma.json`:
 
    ```shell
    lumalink add need lumakit MOD-FOLDER --version ^1.0.0
    ```
 
-   Replace MOD-FOLDER with your mod's folder. This adds `{ "id": "lumakit", "version": "^1.0.0" }` to `needs` in `luma.json`: any LumaKit 1 from 1.0.0 on. Without `--version` the need takes any version (`*`).
+   Replace `MOD-FOLDER` with your mod's directory path. This adds `{ "id": "lumakit", "version": "^1.0.0" }` to `needs` in `luma.json`, matching any LumaKit 1.x release from `1.0.0` onward. Omit `--version` to accept any version (`*`).
 
-1. In your code, bring in each module you use with `use kit.MODULE`.
+1. Import each module you need in your LumaScript files with `use kit.MODULE`:
 
    ```lumascript
    use kit.hud
    use kit.actor
    ```
 
-A call to a LumaKit function is a direct native call into LumaKit's library, bound when the game loads your mod.
+Calls to LumaKit functions compile to direct native calls into LumaKit's library, bound when Nebula loads your mod.
 
 ## Modules
 
-| Module | What it gives you |
-|---|---|
-| `actor` | New kinds of objects and enemies, with sensors, attacks, defeats and drops. |
-| `area` | Areas of a stage with their own effects, such as slow motion, wind or a side camera. |
-| `camera` | Taking the camera: following, first person, side view, mirror, field of view and shake. |
-| `cutscene` | Scenes of camera shots, lines and actions, with the game's letterbox, skippable with the pause button. |
-| `gravity` | Gravity fields: parallel, toward a point, away from a point, and shapes of your own. |
-| `hud` | Text, counters, meters, timers and a popup in the screen's corners. |
-| `item` | New items and what they give: coins, lives, forms and items of your own. |
-| `menu` | Entries in the pause menu. |
-| `net.kit` | Ordered messages between players, peers joining and leaving, a shared clock, and web pages served by your mod. |
-| `player.character` | New playable characters with their own models, animations and sounds. |
-| `player.form` | New forms for the player, like the game's Fire Mario or Bee Mario. |
-| `player.state` | New moves and actions, such as a double jump, a glide or a dive. |
-| `pointer` | The Wii Remote pointer: what it throws, grabs and points at. |
-| `progress` | The player's stars and flags, beyond the game's 120 stars. |
-| `projectile` | Things that fly, bounce and hit: balls, shots and thrown objects. |
-| `replay` | Recording and playing back the player's run, for ghosts and replays. |
-| `ride` | Objects the player can ride. |
-| `screen` | Whole screens: messages, choices, lists and loading screens. |
-| `shop` | Shops where the player buys items. |
-| `stage` | New galaxies and stages, built from data or from code, with their own music and stars. |
-| `talk` | Lines and choices in the game's speech balloon, and dialogue trees. |
-| `ui.kit` | Widgets for your own panels: buttons, sliders, toggles, color pickers, lists and text fields. |
+| Module | Capabilities |
+| --- | --- |
+| `actor` | Custom objects and enemies with sensors, attacks, defeat behaviors, and item drops. |
+| `area` | Stage volumes with custom effects such as slow motion, wind, or a side-scrolling camera. |
+| `camera` | Camera control including follow modes, first-person view, side view, mirroring, field of view, and screen shake. |
+| `cutscene` | Choreographed camera shots, dialogue lines, and actions with letterboxing and pause-button skipping. |
+| `gravity` | Gravity fields: parallel, point attraction, point repulsion, and custom shapes. |
+| `hud` | Text, counters, meters, timers, and corner pop-up notifications. |
+| `item` | Collectible items that grant coins, lives, player forms, or custom rewards. |
+| `menu` | Custom entries in the pause menu. |
+| `net.kit` | Ordered multiplayer messaging, peer join/leave handling, shared clock synchronization, and embedded mod web pages. |
+| `player.character` | Playable characters with custom models, animations, and sounds. |
+| `player.form` | Player power-up forms similar to Fire Mario or Bee Mario. |
+| `player.state` | Custom player actions and movement states such as double jumps, gliding, or diving. |
+| `pointer` | Wii Remote pointer behavior, including throwing, grabbing, and targeting. |
+| `progress` | Custom stars and progress flags beyond the base game's 120 stars. |
+| `projectile` | Projectiles that fly, bounce, and collide, including balls, shots, and thrown objects. |
+| `replay` | Recording and replaying player runs for ghosts and playback. |
+| `ride` | Rideable objects. |
+| `screen` | Full-screen interfaces for messages, choices, lists, and loading screens. |
+| `shop` | In-game shops where players spend currency on items. |
+| `stage` | Custom galaxies and stages defined in data or code, with custom music and stars. |
+| `talk` | Speech-balloon dialogue lines, player choices, and branching dialogue trees. |
+| `ui.kit` | Interactive UI widgets for custom panels: buttons, sliders, toggles, color pickers, lists, and text fields. |
 
-## Rules every module keeps
+## Shared module rules
 
-* Everything belongs to the mod that made it. A form, a kind of object, a HUD element or a menu entry is recorded under your mod. When your mod stops, LumaKit undoes all of it, newest first, so nothing of your mod is left behind.
-* One owner, many mods. When two mods ask for the same single thing, such as the player's form or the main camera, the newest request holds it. When the newer request ends, the earlier one holds it again.
-* Names never clash. LumaKit names your kinds, items and forms `MOD-ID/NAME` to the game, so two mods can use the same short name.
-* Permissions are yours. A module function that uses the network, files or the camera says so. Your mod declares the permission, and the player sees it on your mod.
-* Failures are named. A wrong call is a script error at your line, naming the module, the function and what it expected. A function that can fail to do what you asked returns `none` or `false`, as its reference says.
-* Game thread only. Call module functions on the game thread, where LumaScript code always runs. A call from another thread, such as a C mod's own thread, is a script error, and the function does nothing.
+Every LumaKit module follows six runtime guarantees:
 
-## Data or code
+* **Automatic ownership and cleanup:** Every registered form, actor type, HUD element, or menu entry is tracked under your mod. When your mod stops, LumaKit tears down all of its resources in reverse order (newest first), leaving no stale state behind.
+* **Stacked exclusive ownership:** When two mods claim an exclusive resource—such as the player's active form or the main camera—the most recent request takes control. When that request ends, control automatically returns to the previous owner.
+* **Collision-free naming:** LumaKit namespaces your actor types, items, and forms as `MOD-ID/NAME`, preventing naming collisions between mods.
+* **Explicit permissions:** Any module function that accesses protected capabilities (such as the network, files, or camera) documents the required permission. Your mod declares that permission in `luma.json`, and Nebula attributes it to your mod when prompting the player.
+* **Structured error handling:** Invalid arguments raise a script error pointing to your call site with the module, function, and expected inputs. Operations that can fail at runtime return `none` or `false`, as documented in each module's reference.
+* **Game-thread affinity:** Always call LumaKit functions on the game thread (where LumaScript always runs). Calling a module function from another thread—such as a background thread created in C—raises a script error and performs no action.
 
-Many things a module defines can be written as data in `kit/MODULE/` files of your mod, with no code at all. A mod of content and data alone can add a form, an item, a galaxy or a dialogue. LumaLink checks those files when you check or pack the mod.
+## Data-driven definitions
+
+Many LumaKit features can be declared purely as data files under `kit/MODULE/` without writing code. A content-and-data mod can define custom forms, items, galaxies, or dialogue trees, and `lumalink check` and `lumalink pack` validate those files automatically.
 
 ## Further reading
 

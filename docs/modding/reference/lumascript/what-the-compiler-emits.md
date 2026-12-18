@@ -1,29 +1,27 @@
 ---
 title: What the compiler emits
 shortTitle: What the compiler emits
-intro: A summary of the C code LumaLink writes from LumaScript.
+intro: High-level summary of the C source files, runtime library, and integration points generated from LumaScript.
 contentType: reference
 ---
 
 ## About the compiler output
 
-This page summarizes what LumaLink builds from LumaScript. For the details, see [The compiled form](compiled-form.md).
+This page summarizes the C code and runtime artifacts LumaLink generates from LumaScript source files. For the full technical specification, see [The compiled form](compiled-form.md).
 
-- One C file per module, with `#line` markers; one generated `imports.c` holding the `LumaImport` list built from
-  every game name used, with signatures from the self-description; the mod's `luma_mod` with `start` and `stop`.
-- The run-time support library is linked statically into the mod: containers, text, bytes, scratch,
-  handles, tasks, the error report. Freestanding (no C library), the same source on every platform.
-- No construct produces code that runs outside the game thread unless a service says it does.
+- **Generated C units:** One C file per LumaScript module (annotated with `#line` directives mapping back to `.lum` lines), one generated `imports.c` containing the `LumaImport` table built from every referenced game symbol and its metadata signature, and the mod's `luma_mod` descriptor with `start` and `stop` entry points.
+- **Static runtime library:** Linked statically into the mod binary to provide copy-on-write containers, `text`, `bytes`, the per-frame scratch arena, generation-checked handles, tasks, and script error reporting. The runtime is freestanding (no C standard library dependency) and uses identical source across all platforms.
+- **Threading model:** Generated code runs exclusively on the game thread unless explicitly documented otherwise by an SDK service.
 
-| To | What the language needs |
+| Component | Compiler and runtime contract |
 |---|---|
-| kernel / luma.h | A way to report a script error that the on-screen mod log shows with its file and line (`LumaCore.report(mod, file, line, code, text)` or a `mods` service call); destructor rows on every class (done: `LUMA_TELL`); a mod with no imports |
-| self-description | Overloads, `const`, which classes are derivable, which functions are virtual and their overrides (B3), enums and their values, game structs' layouts, constant data names, per version |
-| `time` | A frame event at the frame's start, game time that stops when the game pauses, the load and pause state |
-| `mods` | The mod's options and their change events |
-| `K.derive` | Fields stored beside a derived object; overrides as hooks limited to the class |
-| `luma.json` | `source/` layout (`main.lum`), options declared once in `luma.json` and read by the compiler |
-| validator | The same checks of option names, content names and permissions the compiler makes, when a `.luma` is installed |
+| Kernel / `luma.h` | Structured script error reporting to the on-screen mod log with file and line (`LumaCore.report(mod, file, line, code, text)` or a `mods` service call); class destructor notifications via `LUMA_TELL`; support for mods with zero game imports. |
+| Game metadata | Function overloads, `const` qualifiers, derivable class list, virtual methods and their overrides (B3), enum values, game struct layouts, and versioned constant data symbols. |
+| `time` service | Per-frame start event, pause-aware game time, and load/pause state queries. |
+| `mods` service | Access to mod options and option-change notifications. |
+| `K.derive` | Auxiliary field storage attached to derived actor instances and class-scoped virtual overrides. |
+| `luma.json` | Standard `source/` layout (`main.lum`) and single-source-of-truth option declarations validated by the compiler. |
+| Validator | Enforces the same option-name, content-name, and permission checks at `.luma` installation time that the compiler enforces at build time. |
 
 ## Further reading
 

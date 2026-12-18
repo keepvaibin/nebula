@@ -1,33 +1,36 @@
 ---
 title: Sharing code between mods
 shortTitle: Sharing code
-intro: Write a library mod with functions for other mods, and a mod that uses it.
+intro: Build a reusable library mod that exports public LumaScript functions, and call them from a dependent mod.
 contentType: tutorials
 example: sharing-code
 ---
 
 ## Introduction
 
-In this tutorial, you make two mods. The first, Tally, is a library: it adds nothing to the game by itself, and gives functions to other mods. The second, Jump Tally, uses one of them to write Mario's jumps in words: "1 jump", "2 jumps".
+In this tutorial, you will build two mods that work together:
 
-LumaKit works the same way. Every `use kit.<module>` line uses a library mod.
+* **Tally** (`tally`): A library mod that makes no changes to the game on its own, but exports reusable helper functions for formatting counts and tracking maximum values.
+* **Jump Tally** (`jump-tally`): A gameplay mod that depends on Tally and uses its `count` helper to log Mario's jumps in natural language (`"1 jump"`, `"2 jumps"`).
 
-You learn how to:
+LumaKit uses this exact same mechanism—every `use kit.<module>` statement imports a module from the LumaKit library mod.
 
-* Make a library mod and give its functions to other mods with `pub`.
-* Use another mod's functions with `needs` and `use`.
-* Build two mods that depend on each other.
-* Test a mod together with the library it needs.
+You will learn how to:
+
+* Create a library mod from the `library` template and export functions with `pub fn`.
+* Declare a versioned mod dependency with `lumalink add need` and import it with `use`.
+* Build dependent mods in the right order using generated `.lumi` interface files.
+* Run automated tests that load both a library mod and its consumer.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* We recommend that you complete [Hiding the HUD](hide-the-hud.md) first.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* Completion of [Hiding the HUD](hide-the-hud.md) is recommended.
 
-## Making the library
+## Step 1: Create the library mod
 
-Make both mods in the same folder, so that LumaLink finds the library beside the mod that uses it. Start the library from LumaLink's library template:
+Place both mods inside the same parent directory so LumaLink can discover the library next to any mod that depends on it. Create the workspace folder and scaffold `tally` using the `library` template:
 
 ```sh
 mkdir sharing-code
@@ -35,9 +38,13 @@ cd sharing-code
 lumalink new tally --id tally --name "Tally" --summary "Words for counts, for other mods to use." --author YOUR-NAME --template library
 ```
 
-The template sets `"library": true` in `tally/luma.json`. A library runs only while a mod that is on needs it, so a player who installs Tally alone sees no change in the game.
+Replace `YOUR-NAME` with your name or handle.
 
-The template's code is in `tally/source/tools.lum`. Replace it with:
+The `library` template sets `"library": true` in `tally/luma.json`. Nebula activates a library mod only while at least one enabled mod lists it in `needs`, so installing Tally by itself does not affect the game.
+
+## Step 2: Export public functions from Tally
+
+Replace the starter code in `tally/source/tools.lum` with:
 
 ```lumascript
 // "1 jump", "2 jumps": the count, then the word that fits it.
@@ -57,28 +64,29 @@ pub fn best(a: i64, b: i64) -> i64 {
 }
 ```
 
-`pub` makes a function visible to the mods that use the module. A function without it stays private to the library.
+Here is how visibility and module naming work:
 
-The module's name is its file's name, `tools`. Another mod uses it as `tally.tools`: the library's id, then the module.
+* `pub fn` exports a function to dependent mods. Functions without `pub` remain private to the library.
+* A module's name comes from its filename (`tools.lum` becomes `tools`). Dependent mods import it as `<library-id>.<module>`—here, `tally.tools`.
 
-Build the library:
+Build the library now:
 
 ```sh
 lumalink build tally
 ```
 
-Besides the code, the build writes `tally/code/tally.lumi`. It describes the library's `pub` functions, and LumaLink reads it when it builds a mod that uses them.
+Along with the compiled binary, LumaLink writes `tally/code/tally.lumi`, an interface descriptor listing every `pub` declaration so downstream mods can type-check calls against Tally.
 
-## Making the mod that uses it
+## Step 3: Create the dependent mod
 
-Create the second mod beside the first, and add Tally to its needs:
+Create `jump-tally` beside `tally` and add Tally as a versioned dependency:
 
 ```sh
 lumalink new jump-tally --id jump-tally --name "Jump Tally" --summary "Logs Mario's jumps in words, with the Tally library." --author YOUR-NAME
 lumalink add need tally jump-tally --version ">=0.1.0"
 ```
 
-`--version ">=0.1.0"` says which versions of Tally the mod works with: 0.1.0 or newer. These are the parts of `jump-tally/luma.json` that matter here:
+The `--version ">=0.1.0"` constraint accepts Tally `0.1.0` or newer. The key manifest fields in `jump-tally/luma.json` look like this:
 
 <!-- sample file: luma.json -->
 ```json
@@ -92,6 +100,8 @@ lumalink add need tally jump-tally --version ">=0.1.0"
   "needs": [{ "id": "tally", "version": ">=0.1.0" }]
 }
 ```
+
+## Step 4: Call Tally from `jump-tally`
 
 Create `jump-tally/source/main.lum`:
 
@@ -107,12 +117,12 @@ hook before Mario::tryJump() {
 }
 ```
 
-* `use tally.tools` brings in the library's module. After it, the module is called by its last part, `tools`.
-* `tools.count(...)` runs Tally's code. It is called like a function of your own mod, and LumaLink checks its arguments against the library's `pub fn` the same way.
+* `use tally.tools` imports the `tools` module from the `tally` library, binding it locally as `tools`.
+* `tools.count(jumps, "jump", "jumps")` calls into Tally with full compile-time type checking against `tally/code/tally.lumi`.
 
-## Building and checking the mods
+## Step 5: Build and validate both mods
 
-Build the library first, then the mod that uses it:
+Always build the library before building any mod that imports it:
 
 ```sh
 lumalink build tally
@@ -120,39 +130,63 @@ lumalink build jump-tally
 lumalink check jump-tally
 ```
 
-The last line of the `check` output is `Errors: 0`.
+Confirm that `lumalink check jump-tally` ends with `Errors: 0`.
 
-LumaLink looks for a needed mod in a folder named after its id beside the mod, then in the installed game's mods. When you change the library, build it again before you build the mods that use it.
+> [!NOTE]
+> LumaLink resolves each entry in `needs` first by looking for a sibling folder matching the dependency's ID (such as `../tally`), and then by checking installed mods in Nebula. Whenever you modify Tally's `pub` API, rebuild `tally` before rebuilding `jump-tally`.
 
-## Testing the mods
+## Step 6: Run the automated test
 
-The finished mod includes one test, `jump-tally/tests/jumps`. It installs both mods, Tally first, enters Good Egg Galaxy and jumps twice. It passes when the mod log has `so far: 1 jump` and `so far: 2 jumps`. Its `mods` list names both folders:
+The finished mod includes `jump-tally/tests/jumps`, which installs Tally first and Jump Tally second, enters Good Egg Galaxy, performs two jumps, and verifies that the mod log contains `so far: 1 jump` and `so far: 2 jumps`. Its `test.json` loads both mods via relative paths:
 
 ```json
 "mods": ["../../../tally", "../.."]
 ```
 
-To run the test, copy the `tests` folder from the finished mod into `jump-tally`, then run:
+Copy the `tests/` folder from the finished mod into `jump-tally/`, then run:
 
 ```sh
 lumalink test jump-tally
 ```
 
-## Sharing the mods
+Confirm that `tests/jumps` reports `pass`.
 
-Pack each mod:
+## Step 7: Pack and distribute both mods
+
+Package each mod into its own `.luma` file:
 
 ```sh
 lumalink pack tally
 lumalink pack jump-tally
 ```
 
-Players need both files. A mod whose needs are missing or off stays off, and the **Mods** page gives the reason. To hand players one file with both mods in it, pack a modpack. For more information, see [Packing and sharing a mod](../how-tos/packing-and-sharing-a-mod.md#packing-a-modpack).
+Players need both `.luma` files installed. If a required dependency is missing or disabled, Nebula keeps `jump-tally` disabled and explains which dependency is missing on the **Mods** page.
+
+> [!TIP]
+> To distribute both mods together as a single download, bundle them into a modpack. See [Packing and sharing a mod](../how-tos/packing-and-sharing-a-mod.md#packing-a-modpack).
 
 ## Troubleshooting
 
-* **`use tally.tools`: there is no such module**: LumaLink found no built Tally. Check that the folder is named `tally` and sits beside `jump-tally`, and build Tally first.
-* **`count` is not in the module `tally.tools`**: the function is missing, misspelled, or not marked `pub`. Build the library again after you fix it.
+* **`use tally.tools`: there is no such module**: LumaLink could not locate a built `tally` library. Verify that the sibling directory is named `tally` beside `jump-tally` and run `lumalink build tally` first.
+* **`count` is not in the module `tally.tools`**: The function name is misspelled or missing the `pub` keyword in `tally/source/tools.lum`. Fix the declaration and rebuild `tally`.
+
+## Quick check
+
+What file does `lumalink build tally` generate so `jump-tally` can type-check calls to `tools.count`?
+
+- **A.** `tally/source/tools.h`
+- **B.** `tally/code/tally.lumi`
+- **C.** `jump-tally/luma.lock`
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** Building a library mod writes `code/<id>.lumi`, which records the library's exported `pub` declarations for downstream mods to check against at compile time.
+
+</details>
+
+### Try it yourself
+
+Track the highest number of jumps reached in a single stage inside `jump-tally/source/main.lum` using `tools.best`, and log the updated best whenever Mario jumps.
 
 ## Next steps
 

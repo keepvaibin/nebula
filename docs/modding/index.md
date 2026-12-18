@@ -1,17 +1,17 @@
 ---
 title: Nebula modding documentation
 shortTitle: Modding Nebula
-intro: Make mods for Nebula with LumaScript, LumaKit, LumaCore services and LumaLink, and share them as a single .luma file.
+intro: Build mods for Nebula with LumaScript, LumaKit, LumaCore services, and LumaLink, then package them as a single cross-platform .luma file.
 contentType: landing
 ---
 
 ## About modding Nebula
 
-A Nebula mod can change the game's content, patch its tables, and run code. You write code in LumaScript or C, build and pack the mod with LumaLink, and share it as a `.luma` file.
+Nebula mods can replace or add game assets, patch data tables, customize ray-traced materials, and run native code. Write scripts in LumaScript or C, compile and validate them with LumaLink, and distribute everything in a single `.luma` package.
 
 ## Players
 
-Add mods and modpacks to the game, choose which are on, and keep lists of them.
+Install mods and modpacks, manage load order, and switch between saved mod profiles.
 
 * [Installing mods](get-started/installing-mods.md)
 * [About permissions](concepts/permissions.md)
@@ -19,17 +19,18 @@ Add mods and modpacks to the game, choose which are on, and keep lists of them.
 
 ## Artists and mappers
 
-Change models, textures, stages, sounds and the game's tables, with no code, or bring over a Wii mod.
+Replace models, textures, stages, audio, ray-traced materials, and game tables—or convert existing Wii mods—without writing code.
 
 * [Converting existing mods](how-tos/converting-existing-mods.md)
 * [Adding models](how-tos/adding-models.md)
 * [Placing objects in stages](how-tos/placing-objects-in-stages.md)
 * [Adding sounds and music](how-tos/adding-sounds-and-music.md)
 * [Patching game tables](how-tos/patching-game-tables.md)
+* [Customizing ray tracing](how-tos/customizing-ray-tracing.md)
 
 ## Coders
 
-Make the game do new things with LumaScript or C, and test it the way the game plays.
+Extend gameplay with native LumaScript or C code and test your changes automatically inside Nebula.
 
 * [Quickstart for Nebula mods](get-started/quickstart.md)
 * [Learn LumaScript](get-started/learn-lumascript/index.md)
@@ -39,7 +40,7 @@ Make the game do new things with LumaScript or C, and test it the way the game p
 
 ## Reference
 
-Look up every key, command, service and rule.
+Look up manifest fields, CLI commands, language syntax, services, and validator rules.
 
 * [luma.json](reference/luma-json.md)
 * [LumaLink commands](reference/lumalink-commands/index.md)

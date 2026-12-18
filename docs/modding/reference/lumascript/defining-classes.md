@@ -1,138 +1,114 @@
 ---
 title: Defining classes
 shortTitle: Defining classes
-intro: How a mod defines classes the game can place and run.
+intro: Low-level `define_class`, `make`, `alias_class`, placement lookup, and custom gravity APIs in LumaCore.
 contentType: reference
 ---
 
 ## About defining classes
 
-A mod can define new classes of objects that the game places and runs like its own. This page describes `define_class` and the related LumaCore calls that LumaScript classes and LumaKit kinds use.
+Mods can define custom subclasses that the game's actor factory constructs and executes alongside built-in classes. This page documents `define_class` and the related LumaCore functions underlying LumaScript `class` declarations and LumaKit actor kinds.
 
 ## What a mod does
 
-`define_class(mod, &def)` on the game thread, usually in `start`. `def` names the class (the name a stage places it
-by), the game class it derives from (`base`), the factory row that makes the base (`maker`, default the base's name; `LumaObj` makes a plain `LiveActor`; `LumaAreaCube`, `LumaAreaSphere` and `LumaAreaCylinder` a plain `AreaObj` that no game code reads),
-optionally a name the game's stages already place whose objects become this class instead (`replaces`), the size and
-alignment of its own data per object, a `made` callback, and its overrides (a virtual of the base by `method`'s name and
-signature, and a wrap hook).
+Call `define_class(mod, &def)` on the game thread (typically during `start`). The `LumaClassDef` structure specifies:
 
-| Call | Does | Refuses |
+- `name`: the class name used to place instances in stages.
+- `base`: the game base class to inherit from.
+- `maker`: the factory entry that constructs the base class (defaults to `base`; `LumaObj` creates a bare `LiveActor`, while `LumaAreaCube`, `LumaAreaSphere`, and `LumaAreaCylinder` create bare `AreaObj` instances ignored by built-in game systems).
+- `replaces` (optional): an existing stage placement name whose instances should be constructed as this class instead.
+- Per-instance auxiliary data size and alignment.
+- `made` (and optionally `gone`) lifecycle callbacks.
+- Virtual method overrides, each identifying a base virtual by name and signature together with a wrap hook.
+
+| Call | Behavior | Error codes |
 |---|---|---|
-| `define_class` | Takes each override's slot in the class's own table (below); makes the factory answer the class's name (and `replaces`) with the kernel's maker. Returns the class's number, at or above the game's record count. Logs `class <name>: from <base> (made by the factory's <maker>[; in place of <replaces>]), <n> bytes of its own, <k> overrides`. | -1 the definition is not whole: null, `size` below luma.h's, name empty or over 63 bytes, base not a polymorphic class with a row or without NameObj at its start, data_align not a power of two up to 4096, no memory for one more class; -2 the name is a game class's, a factory row's or a live class's, or `replaces` is replaced already; -3 not the game thread; -4 an override names no virtual, one not of the base (or the base's twice), one declared by a class the factory does not make, one of a base not at the base's start, has no hook, returns a class with a destructor or no default constructor, names one slot twice, or the build gives no layout of the base's table (a template's instance) or its slot; -5 no factory row named `maker`, or `replaces` names nothing the factory makes. Each is logged `define_class <name>: <why>`; nothing of the class is left. |
-| `class_data` | The object's own data (from the object or any subobject) when it is one of that class's, else null. Any thread. | |
-| `class_of`, `own_class`, `as_class`, `is_a` | Know the class: `class_of(name)` its number (a game record of the name wins: such names are refused); `own_class` of one of its objects is the class's number; `as_class(object, class)` the whole object; `is_a` true for the class and every game class of the base's. | |
+| `define_class` | Reserves override slots in a dedicated vtable copy (see below) and redirects `NameObjFactory` lookups for `name` (and optional `replaces`) to the kernel creator. Returns a class ID at or above the game's built-in type count, and logs the registered class, base, factory creator, replacement target, data size, and override count. | `-1`: incomplete or invalid definition (`NULL` pointer, `size` smaller than `luma.h`, empty or >63-byte name, non-polymorphic base or base without `NameObj` at offset 0, `data_align` not a power of two up to 4096, or class table full). `-2`: name collides with a game class, factory entry, or live mod class, or `replaces` is already replaced. `-3`: called off the game thread. `-4`: invalid override (unknown virtual, not on `base` or ambiguous on `base`, declared on a non-factory class, non-zero base offset, missing hook, returns a type with a destructor or no default constructor, duplicate slot, or missing vtable layout metadata such as a template instantiation). `-5`: `maker` or `replaces` does not match a factory entry. Failures log `define_class <name>: <why>` and leave no partial state. |
+| `class_data` | Returns the per-instance auxiliary data pointer for an object (or any subobject) belonging to that class, or `NULL` otherwise. Safe to call from any thread. | |
+| `class_of`, `own_class`, `as_class`, `is_a` | Runtime type queries: `class_of(name)` returns the class ID (built-in game names take precedence and cannot be shadowed); `own_class` returns the custom class ID for an instance; `as_class(object, class)` returns the complete object pointer; `is_a` returns true for the custom class and every ancestor of its base class. | |
 
 ## How an object is made
 
-The stage asks `NameObjFactory::getCreator(name)`; a kernel after hook gives the kernel's maker for a live class's name
-or `replaces`. The maker calls the base's maker with the maker row's own name, checks the object's own class is the base
-(else it logs once `class <name>: the factory's <maker> made a <class>, not a <base>; its objects are the game's` and the
-objects stay the game's), gives it zeroed data from the mod's memory (`alloc`; none left: logged, the object is a plain
-base object), records it, gives a class with overrides its own table, and calls `made(object, data, user)` before the
-stage calls its init, on the thread that makes the stage's objects.
+When a stage requests a creator via `NameObjFactory::getCreator(name)`, a kernel `after` hook substitutes the kernel creator for any live custom class `name` or `replaces` target. The kernel creator:
 
-A class's data is zero-filled before `made`: every byte of it is 0 when `made` (or any override) first reads it.
+1. Invokes the base factory entry (`maker`) using its original name and verifies the resulting object's concrete type matches `base` (if not, logs a one-time warning and returns the unmodified base object).
+2. Allocates zero-initialized auxiliary data from the mod's allocator (if allocation fails, logs an error and leaves the object as a plain base instance).
+3. Registers the instance, installs the custom vtable when overrides are present, and invokes `made(object, data, user)` on the stage-loading thread before the stage runs the actor's `init`.
+
+Auxiliary data is always zero-filled before `made` or any override runs.
 
 ## What an override is
 
-A slot of the class's own table. The build gives every virtual of a class the factory makes, inline ones
-too, an entry: code with the virtual's own parameters and result that hands the call to the kernel (gen_types.py
-slot_code), and the layout of each such class's table at its start (the compiler's -fdump-vtable-layouts; TypeRow
-vtablePrefix and vtableCount). The class's first object has its table copied whole (the prefix and RTTI with it, so
-typeid and the kernel's own_class read the base), each overridden slot taking its entry; every object of the class gets
-that table before `made`. A virtual call on one of them runs the mod's hook with the call (`function` is the virtual's
-name and signature, args[0] the object); `core->proceed(call)` runs what the base's table held in the slot, so other
-mods' hooks on that function still run. A hook that faults (or whose mod is off) before it proceeded is proceeded for.
-Only the class's objects reach its entries: no other call pays anything. A virtual of a second base (not at the base's
-start) is refused for now. The game's own tables are never written.
+Each override replaces one slot in a per-class copy of the base vtable. At build time, `gen_types.py` generates a typed trampoline (`slot_code`) for every virtual method on factory-creatable classes (including inline virtuals) and extracts vtable layout metadata (`-fdump-vtable-layouts`, recorded in `TypeRow::vtablePrefix` and `vtableCount`).
+
+When the first instance of a custom class is created, the kernel copies the entire base vtable—including its prefix and RTTI pointer, so `typeid` and base-class checks keep recognizing the base—and patches each overridden slot with its trampoline. Every subsequent instance receives that patched vtable before `made`.
+
+Invoking an overridden virtual dispatches the mod's wrap hook (`function` identifies the virtual's name and signature; `args[0]` is the receiver). Calling `core->proceed(call)` invokes the original function pointer from the base vtable, preserving hooks installed by other mods. If a hook faults or its mod is disabled before proceeding, the kernel automatically calls `proceed`. Because only instances of the custom class use the patched vtable, non-overridden instances incur zero overhead. Virtuals on secondary bases (non-zero offset) are not currently supported, and the game's original vtables are never mutated.
 
 ## When objects and classes end
 
-- NameObj's destructor (a kernel before hook) forgets the object and frees its data; the scene's destruction
-  (`GameSystemSceneController::destroyScene` calls `luma::classes::sceneGone`) forgets the rest.
-- The mod goes (taken out, start refused, unloaded): after its hooks, its classes end and
-  their objects are the base's again (each gets the base's table back; a call already in an entry runs the base's code). Logged `its <n> classes ended; their <m> objects are the game's own now`. The
-  objects' data is the mod's memory, freed with it after the grace (counted in `takeout.<id>`).
-- An override running on another thread when its mod goes finishes: its proceed runs the base's code, and the mod's
-  library closes only after the call has left (every mod's end waits for the grace).
-- A class's objects are made on the game thread only (the game's memory takes no lock): its creator, called on another
-  thread, makes nothing and says so in the log once.
-- A class number is never reused in a session. A class whose mod has finished frees its place for a new class when a
-  new scene begins, so a mod reloaded again and again (dev mode) defines its classes every time, each with a new
-  number.
-- gone (LumaClassDef's last field): `void (*gone)(void* object, void* data, void* user)`, called once for each object the class kept (whose `made` ran), before the kernel frees its data, through the guard as `made` is: in NameObj's destructor (object: its address, only its NameObj part still whole: read `data`), at the scene's destruction (object null: the scene's memory went with it), and when an object is made at an address one of the class's had without its destructor seen (object null). On the thread that runs them. Not called when the mod goes (its memory goes whole). A definition whose `size` ends before `gone` (offsetof) is taken as before, with none; smaller than that is refused as before.
+- **Normal destruction:** A kernel `before` hook on `NameObj::~NameObj` unregisters the instance and frees its auxiliary data. On scene teardown, `GameSystemSceneController::destroyScene` calls `luma::classes::sceneGone` to release any remaining scene records.
+- **Mod unload or disable:** After the mod's hooks detach, all classes registered by the mod end and their live instances revert to the base vtable (any in-flight override call proceeds to the base implementation). Nebula logs the count of ended classes and reverted objects, then frees the mod's auxiliary data memory after the grace period (tracked in `takeout.<id>`).
+- **Cross-thread safety:** An override already executing on another thread when the mod unloads finishes safely by proceeding to the base implementation, and the mod's shared library unloads only after the grace period elapses.
+- **Game-thread creation:** Custom objects must be constructed on the game thread (game heap allocators are not thread-safe). Calling a custom class creator from another thread creates nothing and logs a one-time warning.
+- **Class ID recycling:** Class IDs are never reused within a session. Once a mod ends, its table slot becomes available again at the start of the next scene, allowing Dev Mode hot-reloads to re-register classes with fresh IDs.
+- **`gone` callback:** The final `LumaClassDef` field (`void (*gone)(void* object, void* data, void* user)`) runs once per tracked object (whose `made` ran) through the mod fault guard immediately before auxiliary data is freed. It runs in three situations: inside `NameObj::~NameObj` (`object` points to the object with only its `NameObj` base intact; read `data`), at scene teardown (`object` is `NULL` because scene memory is already released), and when a new object is allocated at an address previously tracked without observing its destructor (`object` is `NULL`). It does not run when the entire mod unloads. Definitions whose `size` ends before `offsetof(LumaClassDef, gone)` remain valid with `gone = NULL`.
 
 ## make
 
-`int32_t (*make)(const LumaMod* mod, const char* name, uint32_t count, const LumaPlace* place, uint32_t flags, void objects)`,
-the last field of LumaCore. `count` (1 to 29826104) objects by a name the factory makes, made as PlacementInfoOrdered makes a
-placed one: NameObjFactory::getCreator (a game object, a mod class, a mod's object, a mod's change of the name), the
-creator given the mod object's name or the Japanese name, initStep to the end with a placement row, then the old
-object_classes attach. The row is a table the kernel writes in the scene's memory (one per call, a row per object):
-name, pos_x/y/z, dir_x/y/z (degrees), scale_x/y/z, Obj_arg0 to 7 from `place[i]` (`LumaPlace` {size, pos[3], rot[3],
-scale[3], args[8]}; an array of `count` with the first's size as the stride; null: the origin, unturned, scale 1, every
-argument -1). Every other column reads as absent (no switch, link, rail, view group), as for an object made with no
-placement; the placement file (self-description, 1.8 places) names what each class reads. Its two reserved words mark
-it, and StageDataHolder::findPlacedStageDataHolder answers the main stage for it: made objects stand in zone 0, the
-placement zone set to 0 for their init and the caller's put back after. While the scene makes its objects
-(isInitializeStatePlacementSomething: after initPlacementMario, during the placements) or once it is made
-(isInitializeStateEnd: during play, the scene's arena current for the table and the objects, each object's
-initAfterPlacement run in the call, as LumaPlayer runs an extra player's; NameObjExecuteHolder and DrawBufferExecuter
-take objects made after the scene connected). No scene, or the scene between the two (running the after-placement
-steps): -3, said, as off the game thread. Clipping system info: when no placement has actors waiting for theirs, ours are taken as given none; made inside
-another placement's init they get that placement's, as the objects it makes. LUMA_MAKE_DEAD: makeActorDead after init
-(actors only; another object is made alive and that is said). Returns the count made (fewer when a creator makes
-nothing, said); -1 no factory row by the name; -2 its files are not in this game (NebulaMods::isMissingFiles); -4 a bad
-argument (count, a place smaller than LumaPlace or not finite, an unknown flag) or no scene memory.
+`int32_t (*make)(const LumaMod* mod, const char* name, uint32_t count, const LumaPlace* place, uint32_t flags, void objects)` (the final field of `LumaCore`) dynamically spawns `count` (`1` to `29826104`) objects by factory name, following the same lifecycle as `PlacementInfoOrdered`:
+
+1. Looks up `NameObjFactory::getCreator` (matching game actors, custom mod classes, or replaced names), passing the custom or Japanese actor name to the creator.
+2. Builds a temporary placement table in scene memory with one row per object containing `name`, `pos_x`/`y`/`z`, `dir_x`/`y`/`z` (degrees), `scale_x`/`y`/`z`, and `Obj_arg0`–`Obj_arg7` from `place[i]` (`LumaPlace { size, pos[3], rot[3], scale[3], args[8] }`, strided by `place[0].size`; passing `NULL` defaults to origin, zero rotation, scale `1`, and `-1` for all args). Omitted columns behave as absent (no switches, links, rails, or view groups).
+3. Runs `initStep` to completion in zone `0` (preserving and restoring the caller's active placement zone) and attaches legacy `object_classes`.
+
+`make` may be called either during stage placement (`isInitializeStatePlacementSomething`, after `initPlacementMario`) or during active gameplay (`isInitializeStateEnd`, where the kernel activates the scene arena, runs `initAfterPlacement` on each spawned object, and registers objects with `NameObjExecuteHolder` and `DrawBufferExecuter`). Calling `make` when no scene exists, during the intermediate after-placement phase, or off the game thread returns `-3` and logs the reason.
+
+- **Clipping:** When no active placement has pending clipping info, spawned objects receive none; when called inside another placement's `init`, they inherit that placement's clipping info.
+- **Flags:** `LUMA_MAKE_DEAD` calls `makeActorDead` immediately after `init` (for `LiveActor` instances; non-actors remain alive and log a notice).
+- **Return values:** Returns the number of created objects (fewer if a creator returns null, logged), or a negative error code: `-1` (unknown factory name), `-2` (required game files missing per `NebulaMods::isMissingFiles`), `-3` (invalid scene phase or wrong thread), or `-4` (invalid count, short `LumaPlace`, non-finite float, unknown flag, or out of scene memory).
 
 ## alias
 
-`int32_t (*alias_class)(const LumaMod* mod, const char* name, const char* class_name, const int32_t args[8])`, after
-`make`. Another name for a live mod class (any mod's): the factory answers `name` with the class's maker, so a stage
-that places `name` and `make` by it make an object of the class. While that object initialises (PlacementInfoOrdered's
-initStep, make's), its placement row's Obj_argN read as args[N] where args[N] is not -1; -1 leaves the row's own. The
-override is in PlacementUtil's one Obj_arg reader (getPlacementArgNoInit), on the thread that places, for that row only
-(nested placements each their own); the stage's tables are never written (they may be read-only file mappings). The
-alias is the calling mod's; it goes when that mod goes or the class does; the same mod calling again for the name
-changes it. 0 stands; -1 a bad argument (null, a name empty or over 63 bytes, null args, no memory); -2 the name is a
-game class's, a factory row's, a mod class's or another mod's alias; -3 not on the game thread; -5 no live mod class
-`class_name`. Each said `alias_class <name>: <why>`; a standing one `alias <name>: places <class> (arguments ...)`.
+`int32_t (*alias_class)(const LumaMod* mod, const char* name, const char* class_name, const int32_t args[8])` (following `make`) registers an alternate factory name `name` for any live custom mod class `class_name`.
+
+When a stage placement or `make` call constructs `name`, the factory invokes `class_name`'s creator. During initialization (`PlacementInfoOrdered::initStep` and `make`), `PlacementUtil::getPlacementArgNoInit` substitutes `args[N]` for any `Obj_argN` where `args[N] != -1`, leaving the placement row's original value whenever `args[N] == -1`. Overrides are thread-local and scoped per placement row (supporting nested placements) without mutating potentially read-only stage tables.
+
+Aliases belong to the registering mod and expire when either the registering mod or target class ends; calling `alias_class` again from the same mod updates the alias.
+
+- **Return values:** `0` on success; `-1` (null pointer, empty or >63-byte name, null `args`, or out of memory); `-2` (`name` collides with a game class, factory entry, mod class, or another mod's alias); `-3` (wrong thread); `-5` (`class_name` is not a live mod class). Failures log `alias_class <name>: <why>`, and active aliases log their target class and argument overrides.
 
 ## placement
 
-`LumaPlacement` {size, stage, zone, layer, index}: the scene's main stage, the zone (a stage name; the main stage's
-own), the layer ("Common", "LayerA" to "LayerAE"), the index among that zone's placements of that layer (its
-Placement files, then its MapParts files, in the archive's order, each file's rows in order); the same on every
-machine with the same game and mods. `placement_of(mod, object, out)`: 0 and *out (names valid while the scene
-lives), -1 none (no scene, made by code or `make`, not a placement's object), -3 not the game thread, -4 null object
-or out, or out smaller than LumaPlacement (said). `placed_at(mod, place)`: the object the scene made from that
-placement (stage null or the main stage), or null (none in this scene, nothing made there,
-not made yet, not the game thread, a bad place said). Each placement (PlacementInfoOrdered::Index) keeps the object
-its creator made (one pointer); the key is worked out on demand from the layer masks each zone read its files with.
-The scene's objects live as long as the scene.
+`LumaPlacement { size, stage, zone, layer, index }` uniquely identifies a stage placement across machines with the same game and mod set:
+
+- `stage`: the scene's main stage name.
+- `zone`: the zone stage name (or main stage name for the root zone).
+- `layer`: `"Common"` or `"LayerA"` through `"LayerAE"`.
+- `index`: zero-based index across that zone and layer's `Placement` files followed by `MapParts` files in archive and row order.
+
+Two lookup functions operate on `LumaPlacement`:
+
+- `placement_of(mod, object, out)`: populates `*out` (string pointers remain valid for the lifetime of the scene) and returns `0`. Returns `-1` if no scene exists or the object was created procedurally (including via `make`), `-3` off the game thread, or `-4` if `object`/`out` is null or `out->size` is too small.
+- `placed_at(mod, place)`: returns the live object created from `place` (`stage` may be `NULL` or the main stage name), or `NULL` if no matching object exists yet, the scene does not match, or the call is off the game thread (invalid `place` structs are logged).
+
+Internally, each `PlacementInfoOrdered::Index` stores a pointer to its created object, and keys are computed lazily from each zone's active layer masks.
 
 ## gravity
 
-A class whose `base` is "PlanetGravity" is a gravity class (maker and replaces null, else -1): no stage places it and no
-alias names it (-5). `void* (*make_gravity)(const LumaMod* mod, const char* class_name, const LumaGravityPlace* place)`,
-after `placed_at`, makes one: `new PlanetGravity`, then `place`'s range (mRange, below 0 everywhere), priority
-(mPriority), types (mGravityType bits 1 normal, 2 shadow, 4 magnet, 8 launcher; 0 is 1) and inverse (mIsInverse), the
-class's data zeroed, its table (its overrides) and `made`, then MR::registerGravity: the scene's gravity manager asks
-its calcOwnGravityVector (pDest the direction, pScalar the distance the pull falls off with, 4000000 / distance²) at
-every point anything asks its gravity at; the highest priority that answers wins, equal ones add. Range is not tested
-for the class: an override that wants one calls isInRangeDistance, as the game's gravities do. It lives as long as the
-scene (no destructor: `gone` with a null object at the scene's end); when its mod goes its table is the base's again
-and it answers nowhere. Null: not the game thread, or said `make_gravity <class>: <why>` (no live class of the name, its
-base is not PlanetGravity, no scene with gravities, no memory, a null or short place, a range that is no number, a type
-bit above 8). gen_types.py lays PlanetGravity's table out (a pointer to one of its virtuals in the vtables unit) and
-gives its virtuals slot entries, as NameObj's line has.
+A class whose `base` is `"PlanetGravity"` defines a custom gravity field (`maker` and `replaces` must be `NULL`, otherwise `define_class` returns `-1`). Gravity classes cannot be placed in stages or aliased (`-5`).
+
+Call `void* (*make_gravity)(const LumaMod* mod, const char* class_name, const LumaGravityPlace* place)` (following `placed_at`) to instantiate one:
+
+1. Allocates a `PlanetGravity` and applies `place`'s `mRange` (negative means infinite range), `mPriority`, `mGravityType` bitmask (`1` normal, `2` shadow, `4` magnet, `8` launcher; `0` defaults to `1`), and `mIsInverse`.
+2. Zeroes auxiliary data, installs the class's overridden vtable, invokes `made`, and registers the field via `MR::registerGravity`.
+3. Whenever the gravity manager queries a point, it calls `calcOwnGravityVector` (`pDest` receives the direction vector and `pScalar` receives the falloff distance used in `4000000 / distance²`). Highest priority wins; equal priorities sum. The engine does not pre-filter by range—overrides that want range clamping should call `isInRangeDistance`, matching built-in gravity fields.
+
+Gravity instances live until scene teardown (`gone` runs with `object = NULL` when the scene ends). If the defining mod unloads early, the instance reverts to the base vtable and stops contributing gravity. `make_gravity` returns `NULL` off the game thread or logs `make_gravity <class>: <why>` on error (unknown class, base not `PlanetGravity`, no active gravity scene, out of memory, invalid `place`, NaN range, or type bits above `8`). `gen_types.py` generates `PlanetGravity` vtable metadata and trampolines using the same pipeline as `NameObj`.
 
 ## Costs
 
-Nothing until a mod defines a class. Then: the factory's lookup by name (at a stage's load), NameObj's destructor (one
-load when no object lives), and each overridden row (one vtable read per call; a locked table lookup only for objects of
-the base class).
+Defining no custom classes incurs zero runtime cost. Once a mod defines a class, overhead is limited to factory name lookup during stage load, a single load in `NameObj::~NameObj` when no custom instances exist, and one vtable indirection per overridden virtual call (with a locked table lookup only for instances of the base class).
 
 ## Further reading
 

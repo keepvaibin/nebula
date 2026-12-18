@@ -1,86 +1,86 @@
 ---
 title: Setting up an editor
 shortTitle: Set up an editor
-intro: See errors, completion, and help for your mod's LumaScript as you type, in Visual Studio Code or any editor with a language server client.
+intro: Configure Visual Studio Code or any LSP-compatible editor to get real-time diagnostics, autocomplete, hover docs, and formatting for LumaScript.
 contentType: how-tos
 ---
 
 ## About the LumaScript language server
 
-`lumalink lsp` is LumaScript's language server. Your editor starts it and shows, as you type, what `lumalink build` would report: the same check and the same messages, in the language LumaLink uses.
+`lumalink lsp` runs the LumaScript Language Server Protocol (LSP) server. It runs the same validation engine as `lumalink build` and surfaces diagnostics live as you type, localized to LumaLink's configured language.
 
-| Feature | What you see |
-| ------- | ------------ |
-| Errors and warnings | Underlines as you type. Problems in `luma.json` show on `luma.json`. |
-| Completion | The game's classes, functions, fields, tables, sounds, and content names, and your own functions and types. Completion opens after `.`, `::`, `` ` ``, and `/`. |
-| Hover | A name's declaration, what it does, and a link to its reference page. |
-| Signature help | A call's parameters while you type its arguments. |
-| Go to definition and references | Your own names across your mod's modules, and the modules of mods it needs. |
-| Rename | A name and every use of it in your mod. |
-| Symbols | The file's outline, and your mod's names by search. |
-| Formatting | The layout `lumalink format` writes. |
+| Feature | Behavior |
+| --- | --- |
+| Errors and warnings | Inline squiggles as you type; manifest issues highlight directly in `luma.json`. |
+| Autocomplete | Suggests game classes, functions, fields, tables, sounds, asset names, and your mod's own symbols. Triggers after `.`, `::`, `` ` ``, and `/`. |
+| Hover info | Displays a symbol's declaration, summary, and reference link. |
+| Signature help | Shows function parameters while you enter call arguments. |
+| Go to definition and references | Jumps across your mod's modules and any dependencies declared in `needs`. |
+| Rename symbol | Updates a symbol and every reference to it across your mod. |
+| Document and workspace symbols | Populates the file outline and workspace symbol search. |
+| Formatting | Formats `.lum` files identically to `lumalink format`. |
 
 ## Prerequisites
 
-* LumaLink, installed with LumaLink Setup. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* Nebula, installed with Nebula Setup. Without an installed game, the server checks the language only, and names from the game are unknown.
+* LumaLink installed via LumaLink Setup. See [Installing LumaLink](../get-started/installing-lumalink.md).
+* Nebula installed via Nebula Setup. Without an installed game description, the server checks LumaScript syntax only and reports all game symbols as unknown.
 
 ## Setting up Visual Studio Code
 
 1. Install Visual Studio Code from [code.visualstudio.com](https://code.visualstudio.com/).
-1. Open LumaLink.
-1. Click **Settings**.
-1. Click **Add LumaScript to Visual Studio Code**. LumaLink shows "Added." when the extension is installed.
-1. In Visual Studio Code, open your mod folder, the folder that holds `luma.json`.
-1. Open a `.lum` file. The server starts, and its messages appear in the **LumaScript** output panel.
+1. Open the LumaLink desktop app and click **Settings**.
+1. Click **Add LumaScript to Visual Studio Code**. Wait until LumaLink displays "Added.".
+1. In Visual Studio Code, open your mod directory (the directory containing `luma.json`).
+1. Open any `.lum` file. The language server starts automatically and writes status messages to the **LumaScript** output channel.
 
-To update the extension after you update LumaLink, click **Add LumaScript to Visual Studio Code** again.
+> [!TIP]
+> After updating LumaLink, click **Add LumaScript to Visual Studio Code** again to upgrade the extension.
 
 ### Visual Studio Code settings
 
-To change a setting, open **File** > **Preferences** > **Settings** and search for "LumaScript".
+Open **File** > **Preferences** > **Settings** and search for `LumaScript` to customize the extension:
 
 | Setting | Default | Description |
-| ------- | ------- | ----------- |
-| `lumascript.lumalink` | `lumalink` | LumaLink's program. The default uses the copy LumaLink Setup installed, then the one on your `PATH`. To use another copy, enter its full path. |
-| `lumascript.names` | Empty | The game's self-description folder, the `luma` folder beside Nebula's program. When empty, the server uses the installed game's. |
-| `lumascript.sdk` | Empty | The folder with the game's `luma.h`, for service functions. When empty, the server uses `LUMA_INCLUDE`, then the `sdk` folder in the self-description folder. |
+| --- | --- | --- |
+| `lumascript.lumalink` | `lumalink` | Path to the LumaLink executable. Defaults to the LumaLink Setup installation, then searches `PATH`. Set an explicit full path to use another build. |
+| `lumascript.names` | Empty | Path to the game description directory (the `luma` folder beside Nebula). Leave empty to use the installed Nebula copy. |
+| `lumascript.sdk` | Empty | Path to the directory containing `luma.h` for service declarations. Leave empty to check `LUMA_INCLUDE`, then the `sdk` folder inside the game description directory. |
 
-Changing a setting restarts the server. To restart it yourself, open the Command Palette and run **LumaScript: Restart the language server**.
+Changing any setting restarts the server automatically. To restart it manually, open the Command Palette and run **LumaScript: Restart the language server**.
 
-### Installing the extension without LumaLink's window
+### Installing the extension from the command line
 
-LumaLink Setup installs the extension file as `editors/lumascript.vsix` in LumaLink's folder. To install it from a terminal, run:
+LumaLink Setup bundles the VSIX package at `editors/lumascript.vsix` inside LumaLink's install directory. Install it directly with:
 
 ```shell
 code --install-extension PATH-TO-LUMALINK/editors/lumascript.vsix
 ```
 
-Replace PATH-TO-LUMALINK with LumaLink's folder:
+Replace `PATH-TO-LUMALINK` with your platform's install location:
 
-| System | LumaLink's folder |
-| ------ | ----------------- |
+| Platform | Default LumaLink directory |
+| --- | --- |
 | Windows | `%LOCALAPPDATA%\Programs\LumaLink` |
 | macOS | `~/Library/LumaLink` |
 | Linux | `~/.local/share/lumalink` |
 
-## Setting up another editor
+## Setting up other LSP editors
 
-Any editor with a Language Server Protocol client runs the same server, for example Neovim, Helix, Emacs, Sublime Text, Zed, or Kate. Register the server for `.lum` files with these values:
+Any editor with an LSP client—including Neovim, Helix, Emacs, Sublime Text, Zed, and Kate—can run `lumalink lsp` for `.lum` files using these parameters:
 
-| Value | Setting |
-| ----- | ------- |
-| Command | `lumalink lsp` |
-| Options | `--names FOLDER`, `--sdk FOLDER`, `--no-installed`, `--language LANGUAGE` |
-| Transport | Standard input and output |
-| Positions | UTF-16, the protocol's default |
-| Root | The mod folder, the folder that holds `luma.json` |
+| Parameter | Configuration |
+| --- | --- |
+| Command | `lumalink lsp` (use the full path if `lumalink` is not on `PATH`) |
+| Optional flags | `--names FOLDER`, `--sdk FOLDER`, `--no-installed`, `--language LANGUAGE` |
+| Transport | Standard input and output (`stdio`) |
+| Position encoding | UTF-16 (LSP default) |
+| Workspace root | Directory containing `luma.json` |
 
-If `lumalink` is not on your `PATH`, use the full path to LumaLink's program. For more information on the options, see [lumalink lsp](../reference/lumalink-commands/lsp.md).
+For full flag details, see [lumalink lsp](../reference/lumalink-commands/lsp.md).
 
-### Example for Neovim
+### Neovim example
 
-Add this to `init.lua`:
+Add the following configuration to `init.lua`:
 
 ```lua
 vim.filetype.add({ extension = { lum = "lumascript" } })
@@ -96,9 +96,9 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 ```
 
-### Example for Helix
+### Helix example
 
-Add this to `languages.toml`:
+Add the following entries to `languages.toml`:
 
 ```toml
 [language-server.lumalink]
@@ -113,17 +113,17 @@ roots = ["luma.json"]
 language-servers = ["lumalink"]
 ```
 
-### Syntax colors
+### Syntax highlighting
 
-The Visual Studio Code extension colors LumaScript with its own grammar. Other editors color by their own rules, or with the TextMate grammar in LumaLink's source, `editors/vscode/syntaxes/lumascript.tmLanguage.json`.
+The Visual Studio Code extension bundles a TextMate grammar for LumaScript syntax highlighting. For other editors that support TextMate grammars, use `editors/vscode/syntaxes/lumascript.tmLanguage.json` from the LumaLink source repository.
 
 ## Troubleshooting
 
-* "Visual Studio Code was not found." LumaLink looks for the `code` command on your `PATH` and in Visual Studio Code's usual install folders. Install Visual Studio Code, or add its `code` command to your `PATH`, then click **Add LumaScript to Visual Studio Code** again.
-* "This copy of LumaLink has no LumaScript extension." Your LumaLink was not installed with LumaLink Setup. Install LumaLink with LumaLink Setup.
-* "LumaLink could not start." in Visual Studio Code. Set `lumascript.lumalink` to the full path of LumaLink's program.
-* Names from the game are unknown. The server found no installed game. Install Nebula with Nebula Setup, or set `lumascript.names`.
-* A file changed outside the editor shows old errors. The server reads open files from the editor and other files from disk. Save or reopen the file.
+* **"Visual Studio Code was not found."** — LumaLink checks `PATH` and standard VS Code installation paths for the `code` CLI. Install Visual Studio Code or add `code` to `PATH`, then retry **Add LumaScript to Visual Studio Code**.
+* **"This copy of LumaLink has no LumaScript extension."** — Your LumaLink binary was not installed with LumaLink Setup. Reinstall via LumaLink Setup.
+* **"LumaLink could not start." in Visual Studio Code** — Set `lumascript.lumalink` to the full path of your `lumalink` executable.
+* **Game symbols show as unknown** — The language server could not locate an installed Nebula build. Install Nebula with Nebula Setup, or configure `lumascript.names`.
+* **External edits show stale diagnostics** — The server reads open buffers from the editor and closed files from disk. Save or reopen the externally modified file to refresh diagnostics.
 
 ## Further reading
 

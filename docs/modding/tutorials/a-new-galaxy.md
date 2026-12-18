@@ -1,84 +1,84 @@
 ---
 title: Adding a new galaxy
 shortTitle: A new galaxy
-intro: Add a galaxy of your own, with its stage, enemies, a boss with its own cutscene and music, and text in every language.
+intro: Build an original galaxy—Orb King Galaxy—complete with generated models, collision, enemies, a multi-phase boss, a cutscene, custom music, and localized text.
 contentType: tutorials
 example: a-new-galaxy
 ---
 
 ## Introduction
 
-In this tutorial, you add Orb King Galaxy, a galaxy the game never had. It is a small mossy planet with three Spikerolls that roll toward Mario, and the Orb King, a boss that wakes with its own cutscene, shows a life meter and plays its own music. Stomping the Orb King three times makes the galaxy's star appear.
+In this tutorial, you will create Orb King Galaxy from scratch—a custom stage with no assets copied from the base game. It features a mossy planet with spherical gravity, three rolling Spikeroll enemies, and the Orb King boss, which wakes with a custom cutscene, switches to boss music, displays a top-right health meter, and spawns a Power Star after three stomps.
 
-Every model, sound and table in this mod is made for it. Nothing is copied from the game.
+You will learn how to:
 
-You learn how to:
-
-* Generate models and music with a script.
-* Build a stage from the game's tables.
-* Define a galaxy with LumaKit's `stage` module, and enemies and a boss with the `actor` module.
-* Play a cutscene with the `cutscene` module, and show a meter with the `hud` module.
+* Generate glTF models, collision meshes, and looping music tracks programmatically with Python.
+* Assemble a minimal standalone galaxy from stage data tables.
+* Register a galaxy, planet, gravity field, and enemies with `kit.stage`, `kit.gravity`, and `kit.actor`.
+* Direct a boss introduction cutscene (`kit.cutscene`), render a boss health meter (`kit.hud`), and crossfade music (`svc.audio`).
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* Python 3, to run the script that generates the mod's models and sounds. The script needs no extra packages.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* Python 3 to run the content generator script (uses only the Python standard library—no extra packages required).
 
-## Creating the mod
+## Step 1: Create the mod and add LumaKit
 
-Create the mod folder, and add LumaKit to the mod's needs.
+Create the `orb-galaxy` project and declare a dependency on LumaKit:
 
 ```sh
 lumalink new orb-galaxy --id orb-galaxy --name "Orb King Galaxy" --summary "A new galaxy: a mossy planet, rolling Spikerolls and the Orb King, who guards its star." --author YOUR-NAME
 lumalink add need lumakit orb-galaxy
 ```
 
-The galaxy, the enemies, the cutscene and the meter use LumaKit's `kit.stage`, `kit.actor`, `kit.cutscene` and `kit.hud` modules.
+Replace `YOUR-NAME` with your name or handle.
 
-## Generating the content
+## Step 2: Generate the models, collision, and music
 
-The finished mod includes `source/content/make_content.py`, which generates every model and sound from code. Copy it into your mod, then run it from the mod folder:
+The finished mod download includes `source/content/make_content.py`, which procedurally generates every model, collision mesh, and audio track for the galaxy. Copy `source/content/make_content.py` into `orb-galaxy/source/content/` and run it from the mod root:
 
 ```sh
 python source/content/make_content.py
 ```
 
-The script writes these files to `layers/base/assets/`:
+The script writes these assets into `orb-galaxy/layers/base/assets/`:
 
 | File | Description |
 |---|---|
-| `NebulaPlanet.glb` | The planet: a sphere 20 m across with gentle bumps, normals, UVs and a generated moss texture. |
-| `NebulaPlanet.kcl.glb` | The ground Mario walks on: the same surface at a lower resolution. A `.kcl.glb` file is converted into collision. |
-| `Spikeroll.glb` | The enemy: a purple ball with gold spikes and eyes, skinned to a two-joint skeleton, with the animations `Wait`, `Roll` and `Down`. |
-| `OrbKing.glb` | The boss: a blue sphere with red eyes and a gold crown on its own joint, with the animations `Wait`, `Slam`, `Dizzy`, `Hurt` and `Down`. |
-| `NebulaTheme.wav`, `BossTheme.wav` | The music: a calm loop in a major key and a driving loop in a minor key, at 32 kHz stereo. |
-| `NebulaTheme.sound.json` | The galaxy's music as a stream. A stream is read from disk as it plays, so it can be several minutes long: `{"kind": "stream", "loop": true, ...}`. |
-| `BossTheme.sound.json` | The boss music as a sound held in memory, which can be at most 60 seconds long: `{"kind": "effect", "bus": "music", "loop": true, ...}`. |
+| `NebulaPlanet.glb` | Visual planet mesh: a 20 m diameter bumpy sphere with normals, UVs, and a generated moss texture. |
+| `NebulaPlanet.kcl.glb` | Walkable collision surface: a lower-resolution sphere converted automatically into KCL collision on import. |
+| `Spikeroll.glb` | Enemy model: purple body with gold spikes and eyes on a two-joint skeleton, with `Wait`, `Roll`, and `Down` animations. |
+| `OrbKing.glb` | Boss model: blue sphere with red eyes and a separately rigged gold crown, with `Wait`, `Slam`, `Dizzy`, `Hurt`, and `Down` animations. |
+| `NebulaTheme.wav`, `BossTheme.wav` | Stereo 32 kHz looping tracks: a calm major-key planet theme and a minor-key boss theme. |
+| `NebulaTheme.sound.json` | Streamed background track (`"kind": "stream"`, `"loop": true`), read from disk during playback so tracks can be several minutes long. |
+| `BossTheme.sound.json` | In-memory music loop (`"kind": "effect"`, `"bus": "music"`, `"loop": true`), suitable for tracks up to 60 seconds. |
 
-glTF lengths are in meters, and the game uses 100 of its units for each meter. An animation's name is the name of the action your code starts. The game converts each file when the player imports the mod.
+> [!NOTE]
+> glTF uses meters and Nebula converts 1 meter to 100 game units, so the 20 m sphere becomes a 2000-unit-diameter planet (radius 1000). Animation clip names in the `.glb` match the action strings passed to `MR::tryStartAction`.
 
-## Building the stage
+## Step 3: Build the stage tables and localized text
 
-A galaxy is a stage made of tables in `layers/base/files/StageData/`:
+A custom galaxy lives under `layers/base/files/StageData/` as JSON representations of the game's stage archives. Copy the stage tables from the finished mod into `orb-galaxy/layers/base/files/StageData/`:
 
-| File | Contents |
+| File | Purpose |
 |---|---|
-| `OrbKingGalaxyScenario.arc/zonelist.bcsv.json` | The galaxy's zones. This galaxy has one zone, the galaxy itself. |
-| `OrbKingGalaxyScenario.arc/scenariodata.bcsv.json` | The galaxy's single scenario, with the star's name. |
-| `OrbKingGalaxy.arc/jmp/start/common/startinfo.json` | Where Mario starts: 1150 units above the center, on top of the planet. |
-| `OrbKingGalaxy.arc/jmp/placement/common/planetobjinfo.json` | A `GlobalPointGravity` at the center, so everything falls toward the planet. |
-| `OrbKingGalaxy.arc/jmp/placement/common/objinfo.json` | Empty. The code places the planet, the enemies and the boss. |
-| `OrbKingGalaxy.arc/camera/cameraparam.bcam.json` | The cameras. The galaxy has none of its own, so the game uses its default camera. |
-| The other tables in `jmp/` | Empty. `path/commonpathinfo` has no rail, so the stage has no opening flight and no `ScenarioStarter`, which needs a rail named by its `CommonPath_ID`. |
+| `OrbKingGalaxyScenario.arc/zonelist.bcsv.json` | Lists the galaxy's zones (one zone: `OrbKingGalaxy`). |
+| `OrbKingGalaxyScenario.arc/scenariodata.bcsv.json` | Defines Scenario 1 and links it to the star's message key. |
+| `OrbKingGalaxy.arc/jmp/start/common/startinfo.json` | Places Mario's spawn point at `(0, 1150, 0)`, right above the north pole of the planet. |
+| `OrbKingGalaxy.arc/jmp/placement/common/planetobjinfo.json` | Adds a `GlobalPointGravity` centered at `(0, 0, 0)` so Mario and actors fall toward the planet center. |
+| `OrbKingGalaxy.arc/jmp/placement/common/objinfo.json` | Empty—our LumaScript `stage.build` callback places the planet, Spikerolls, and Orb King at load time. |
+| `OrbKingGalaxy.arc/camera/cameraparam.bcam.json` | Empty camera table so Nebula uses the default spherical planet camera. |
+| Other tables under `jmp/` | Empty. Omitting a rail in `path/commonpathinfo` skips the opening flight cutscene (no `ScenarioStarter` needed). |
 
-Each row names its columns: `name`, `l_id`, `pos_x` to `pos_z`, `dir_x` to `dir_z`, `scale_x` to `scale_z`, and `Obj_arg0` to `Obj_arg7`. To see how the game's own stages are built, extract one in the same form with `lumalink extract --game GAME-PAK -o OUTPUT-FOLDER StageData/GALAXY-NAME`. For more information, see [lumalink extract](../reference/lumalink-commands/extract.md).
+> [!TIP]
+> To inspect how base-game galaxies structure these tables, extract any galaxy with `lumalink extract --game GAME-PAK -o OUTPUT-FOLDER StageData/GALAXY-NAME`. See [lumalink extract](../reference/lumalink-commands/extract.md).
 
-The galaxy's name and the star's name, in all 14 languages, are in `layers/base/merge/MessageData/messages.json`.
+Copy `layers/base/merge/MessageData/messages.json` from the finished mod to provide `OrbKingGalaxy` and `OrbKingGalaxy_Star1` in all 14 supported languages.
 
-## Writing the code
+## Step 4: Script the galaxy, enemies, and Orb King boss
 
-Create `orb-galaxy/source/main.lum` with this code:
+Create `orb-galaxy/source/main.lum` with the complete galaxy and boss script:
 
 ```lumascript
 use kit.stage
@@ -122,7 +122,7 @@ on start {
 
 // A Spikeroll rolls at Mario once he is near.
 fn roll(a: LiveActor) {
-    if not holds("stage") { return }   // a function given as a value proves nothing: ask
+    if not holds("stage") { return }   // callback values do not prove stage preconditions
     if actor.near_player(a, 900.0) {
         MR::tryStartAction(a, "Roll")
         actor.move_toward_player(a, 0.4)
@@ -209,42 +209,70 @@ fn king_hit(k: LiveActor, attack: actor.Attack) -> bool {
 }
 ```
 
-* `stage.define_galaxy` makes the stage a galaxy with one star. `text "..."` refers to a line in `messages.json`, shown in the player's language. `stage.music` plays `NebulaTheme` in the stage instead of the game's music.
-* `actor.define` defines a kind of object from a model: its sensors (`Body` for what touches it and `Attack` for what hurts Mario), the attacks that defeat it, what it drops, and a function that runs every frame. A kind is placed in a stage as `MOD-ID/NAME`. A function given as a value proves nothing to LumaLink, so `roll`, `king_step` and `king_hit` first ask `holds("stage")`: the game's actor functions they call need the stage, and a call nothing proves is refused (S0154).
-* `stage.build` runs each time the stage loads. It places the planet with its model and ground, three Spikerolls on its upper half, and the Orb King upside down on the far side so that it stands on the planet. To place other objects when a stage starts, use `on stage "NAME" { }`. It runs once the stage is ready and Mario is at its starting point.
-* The Orb King waits until Mario is within 1500 units. Then it plays its cutscene (the camera turns to it, it slams the ground, and there is a short pause), shows a meter of 3 at the top right of the screen, under the life meter, and switches the music to `BossTheme`. It then walks, charges and sits dizzy in turn. Only a stomp while it is dizzy counts. The third stomp makes the star appear where the Orb King stood, and the galaxy's music returns.
+### How the code works
 
-## Building and checking the mod
+* **Galaxy registration and builder (`on start`)**: `stage.define_galaxy` registers Orb King Galaxy in the Terrace dome with one star and assigns `NebulaTheme`. Each time the stage loads, `stage.build` spawns `NebulaPlanet` with both its visual model and collision mesh, attaches a point gravity field at the origin, places three Spikerolls on the northern hemisphere, and places the Orb King inverted (`dir = (180, 0, 0)`) at the south pole `(0, -1000, 0)` so it stands upright on the far side of the planet.
+* **Spikeroll AI (`roll`)**: Checks `holds("stage")` (required because `roll` is passed as a callback value, preventing `S0154`), then rolls toward Mario whenever he comes within 900 units.
+* **Boss wake sequence (`wake`)**: When Mario approaches within 1500 units, `king_step` starts the `wake` task. `cutscene.play` pans the camera to the Orb King for 90 frames, triggers its `Slam` animation, waits 40 frames, creates a 3-segment meter in `hud.Corner.TopRight`, and crossfades to `BossTheme` over 500 ms.
+* **Attack cycle (`king_step`)**: While awake and outside cutscenes, the boss cycles through three timed states: stalking (`Wait`, 180 frames at speed `0.3`), charging (`Slam`, 60 frames at speed `1.6`), and vulnerable (`Dizzy`, 150 frames).
+* **Damage and victory (`king_hit`)**: Returning `true` from `on_attacked` tells LumaKit that the hit was handled without defeating the actor yet. Any attack outside `Dizzy` is ignored. Stomping during `Dizzy` decrements `health`, updates the HUD meter, and transitions to `Hurt`. On the third stomp, the script removes the meter, fades back to `NebulaTheme`, calls `stage.appear_star(k.mPosition, 1)`, and returns `false` so LumaKit plays the Orb King's `Down` defeat sequence.
+
+## Step 5: Build and validate the mod
+
+Compile and run LumaLink's full content validator:
 
 ```sh
 lumalink build orb-galaxy
 lumalink check orb-galaxy
 ```
 
-`lumalink check` reads every content file the way the game's importer does, including models, collision, sounds, tables and text. The last line of the output is `Errors: 0`.
+`lumalink check` validates every `.glb` model, `.kcl.glb` collision mesh, `.sound.json` audio asset, BCSV/JMP stage table, and `messages.json` file using the same pipeline Nebula runs at import time. Confirm that the output ends with `Errors: 0`.
 
-## Testing the mod
+## Step 6: Run the automated tests
 
 The finished mod includes two tests:
 
-* `tests/visit` enters the galaxy and takes a picture. The test passes when the stage is ready, the galaxy's music is playing as a stream, and the ground under Mario is the moss green of the planet.
-* `tests/boss` starts Mario near the Orb King. The test passes when the Orb King wakes and, after its cutscene, its meter appears at the top right, under the life meter.
+| Test | What it verifies |
+|---|---|
+| `tests/visit` | Enters Orb King Galaxy and captures a screenshot. Passes when the stage loads, `NebulaTheme` streams, and the ground beneath Mario matches the planet's moss-green surface. |
+| `tests/boss` | Starts Mario near the Orb King on the south pole. Passes when the Orb King wakes, plays its cutscene, and displays its top-right health meter. |
 
-To run the tests, copy the `tests` folder from the finished mod into `orb-galaxy`, then run:
+Copy the `tests/` folder from the finished mod into `orb-galaxy/`, then run:
 
 ```sh
 lumalink test orb-galaxy
 ```
 
-## Playing the mod
+Confirm that both tests report `pass`.
 
-1. Pack the mod.
+## Step 7: Pack and explore your galaxy
+
+1. Package the mod:
 
    ```sh
    lumalink pack orb-galaxy
    ```
 
-1. Drag the `.luma` file onto the game's window, and turn the mod on in the **Mods** page.
+1. Drag the `.luma` file onto the Nebula window and enable **Orb King Galaxy** on the **Mods** page.
+1. Visit the Terrace dome in the Comet Observatory, enter Orb King Galaxy, defeat the Spikerolls, walk around to the south pole to wake the Orb King, and stomp it three times while dizzy to spawn the Power Star.
+
+## Quick check
+
+Why does `king_hit` return `true` on the first two dizzy stomps and `false` on the third stomp?
+
+- **A.** Returning `true` increases the boss's speed; returning `false` resets it.
+- **B.** Returning `true` tells LumaKit the attack was handled and keeps the boss alive; returning `false` lets LumaKit finish defeating the actor with its `Down` animation.
+- **C.** Returning `false` skips `stage.appear_star`.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** In `kit.actor`, an `on_attacked` callback returns `true` when the actor absorbs or handles the hit without dying, and `false` when LumaKit should run its standard defeat sequence.
+
+</details>
+
+### Try it yourself
+
+Increase `king_most` and `health` from `3` to `5` in `source/main.lum`, rebuild, and verify that the top-right boss meter automatically displays five segments.
 
 ## Next steps
 

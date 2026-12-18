@@ -1,41 +1,39 @@
 ---
 title: Files and modules
 shortTitle: Files and modules
-intro: How LumaScript source files, modules and use declarations work.
+intro: How LumaScript source files, modules, `use` imports, and library mods work.
 contentType: reference
 ---
 
 ## About files and modules
 
-Each `.lum` file in your mod's `source` folder is one module. This page describes how modules, `use` lines and library mods work.
+Each `.lum` file inside a mod's `source/` directory defines one LumaScript module. This page covers module naming, `use` declarations, visibility rules, and library mods.
 
-- A source file is UTF-8 text with the extension `.lum`. One file is one module; its name is its path in the mod's
-  `source/` folder without the extension, with `/` between parts (`source/ball/fly.lum` is `ball/fly`).
-- `use` brings a module into scope:
+- Source files are UTF-8 text files ending in `.lum`. A module's path is its relative path under `source/` without the `.lum` extension, using `/` separators (for example, `source/ball/fly.lum` has the module path `ball/fly`).
+- `use` imports symbols from another module, service, library, or C header:
 
-  | Form | What |
+  | Form | Description |
   |---|---|
-  | `use ./ball/fly` | another module of the same mod (path from `source/`) |
-  | `use kit.actor` | a LumaKit module (or any library mod's module, `use <mod id>.<module>`, which must be a `needs` of the mod) |
-  | `use svc.net.local` | a service: its functions and events |
-  | `use c "helpers.h"` | C declarations from the mod's own C sources |
+  | `use ./ball/fly` | Another module in the same mod (relative to `source/`). |
+  | `use kit.actor` | A LumaKit module, or a module from any library mod (`use <mod id>.<module>`). The library must be listed under `needs` in `luma.json`. |
+  | `use svc.net.local` | An SDK service, bringing its functions and events into scope. |
+  | `use c "helpers.h"` | C declarations from headers in the mod's `source/` directory. |
 
-  The game is always in scope; it is not `use`d. `use x as y` renames; `use x.{a, b}` takes names.
-- A name declared `pub` is visible to modules that `use` this one; anything else is private to its file.
-- The mod's entry is the module `main` (`source/main.lum`). Its top-level `on start`, hooks and states are the mod's
-  own; other modules' top-level hooks are the mod's too (a hook is never private).
+  Game symbols are always in scope and do not require `use`. You can alias an import with `use x as y` or import specific symbols with `use x.{a, b}`.
+- Declarations marked `pub` are visible to other modules that import this module; all other declarations are private to the defining file.
+- The mod entry point is `main` (`source/main.lum`). Top-level `on start` handlers, hooks, and state machines in `main` apply to the mod, and top-level hooks declared in any other module are active across the mod as well (hooks are never file-private).
 
 ## Library mods
 
-A library mod offers modules to other mods. A mod uses one with `use <mod id>.<module>`, and the library must be in the `needs` of the mod's `luma.json`. LumaKit is such a library: its modules are used as `use kit.<module>`.
+A library mod exposes reusable modules to other mods. Consumer mods import a library module with `use <mod id>.<module>` and declare the library under `needs` in `luma.json`. LumaKit is a standard library mod whose modules are imported as `use kit.<module>`.
 
-* A name the library declares `pub` is visible to the mods that use the module.
-* A library's `pub task` is exported. The caller gets the task's handle, and `wait` copies the result into the caller's memory.
-* The library's service calls are its own. A request made inside an export is answered to the library.
-* A function value a mod passes to a library (a callback) is called by the library through a boundary of that mod. When its code fails, that mod is turned off, the call gives the empty value of its result type, and the library goes on.
-* `on mods.cut(name)`, with its parameter untyped or `text`, runs in the library when a fault in another mod's code ended a call of its exports and it stays on. `name` is the export that was cut, or `""`. Use it to put back what that call was changing. For more information, see [When a mod fails](../../concepts/when-a-mod-fails.md).
-* `on mods.stopped(gone)`, with its parameter untyped or `u64`, runs in the library when a mod that called its exports stops. Use it to end what that mod started. The `mods` service's own STOPPED event is written `on mods.stopped(e: mods.StoppedEvent)`.
-* A library that reads data from the mods that use it (their `kit/<module>/<name>.json` files, read with `mods.kit_names` and `mods.kit_read`) gives that data's schema in its own folder at `code/<library id>.kit/<module>/<version>.json`. The validator checks each mod's data against the version its `luma.json` names in `kit`. For more information, see [luma.json](../luma-json.md).
+* Declarations marked `pub` in a library module are visible to consumer mods.
+* A library's `pub task` is exported across the module boundary. The caller receives a task handle, and awaiting it copies the return value into the caller's memory.
+* Service calls made inside a library export execute under the library's context, and asynchronous responses are delivered back to the library.
+* Function values (callbacks) passed from a consumer mod to a library execute across an isolation boundary belonging to the consumer mod. If the callback faults, the consumer mod is disabled, the call returns the zero/empty value for its return type, and the library continues running.
+* `on mods.cut(name)` (with parameter untyped or `text`) runs in the library if a fault in a caller mod aborts a call into one of the library's exports while the library remains active. `name` holds the aborted export name (or `""`). Use this handler to roll back partial state changes. See [When a mod fails](../../concepts/when-a-mod-fails.md).
+* `on mods.stopped(gone)` (with parameter untyped or `u64`) runs in the library when a consumer mod that called its exports stops, allowing the library to clean up resources created for that mod. To handle the `mods` service's `STOPPED` event instead, write `on mods.stopped(e: mods.StoppedEvent)`.
+* A library that reads consumer data files (`kit/<module>/<name>.json`, accessed via `mods.kit_names` and `mods.kit_read`) provides its JSON schema at `code/<library id>.kit/<module>/<version>.json`. The validator checks each consumer mod's data against the schema version specified in `luma.json` under `kit`. See [luma.json](../luma-json.md).
 
 ## Further reading
 
