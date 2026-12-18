@@ -6382,8 +6382,10 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     }
     // HIGH CONTRAST switched (the Accessibility page, at once): every text and mark in the other inks, those made once
     // first, then the whole page filled from nothing (a fill against the page shown skips the rows that did not change).
+    // Asked of the host now, not of the frame's PlayOptions: an Apply publishes during the frame, after those were read,
+    // and the frame that first says "Applied." drew the old inks.
     bool inked = false;
-    if (PlayOptionsOf::now().mHighContrast != sHighInks) {
+    if (((NebulaHost::option(NEBULA_OPTION_PLAY_AIDS) & NEBULA_AID_HIGH_CONTRAST) != 0u) != sHighInks) {
         sHighInks = !sHighInks;
         inkTexts();
         if (mHome) {
