@@ -29,7 +29,7 @@ load and one branch.
 | `NEBULA_MOD_EVENT_COIN` | Coins were added. value: how many. | `MR::incCoin` |
 | `NEBULA_MOD_EVENT_STAR_BIT` | Star bits were added. value: how many. | `MR::addStarPiece` |
 | `NEBULA_MOD_EVENT_STAR_GET` | A star was collected. name: the galaxy. value: the star number. | `GameDataFunction::setGameFlagPowerStarSuccess` |
-| `NEBULA_MOD_EVENT_CUTSCENE_START` | A cutscene started or ended. name: the cutscene. | `DemoDirector::startDemoProgrammable` |
+| `NEBULA_MOD_EVENT_CUTSCENE_START` | A cutscene started or ended. name: the cutscene. | `DemoDirector::startDemoProgrammable`, `DemoDirector::startDemoRequested` |
 | `NEBULA_MOD_EVENT_CUTSCENE_END` | A cutscene started or ended. name: the cutscene. | `AstroDomeGalaxySelector::exeDemoJumpOut`, `DemoDirector::endDemo` |
 | `NEBULA_MOD_EVENT_ACTOR_APPEAR` | An object appeared or was killed. actor: the object. name: its name. Costs one call per object. | `LiveActor::makeActorAppeared` |
 | `NEBULA_MOD_EVENT_ACTOR_KILL` | An object appeared or was killed. actor: the object. name: its name. Costs one call per object. | `LiveActor::makeActorDead` |
