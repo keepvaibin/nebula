@@ -1,7 +1,8 @@
 """package_notices_test.py: tools/package_notices.py on a small tree made here (D-35, D-37).
 
 Every package carries the notices with the license texts under third_party/ they name, and the license lists under
-docs/licenses/ they link to; --check refuses a package that does not hold one of them. No build, no network.
+docs/licenses/ they link to; --check refuses a package that does not hold one of them; the first form refuses notices that
+lag a pinned version. No build, no network.
 
     python -X utf8 -I tools/gate/tests/package_notices_test.py
 """
@@ -82,6 +83,55 @@ class PackageNoticesTest(unittest.TestCase):
         self.assertEqual(package_notices.check(self.out), ["LICENSE"])
         (self.out / "THIRD-PARTY-NOTICES.md").unlink()
         self.assertEqual(package_notices.check(self.out), ["THIRD-PARTY-NOTICES.md"])
+
+    def pinned_tree(self, vendor_version="1.4", notice="## libfoo 1.4 (MIT)\n\nlibfoo 1.4 reads things.\n", sdl=None):
+        (self.tree / "third_party").mkdir(exist_ok=True)
+        (self.tree / "third_party/vendor.tsv").write_text(
+            "path\tlibrary\tversion\tsha256\nthird_party/libfoo\tlibfoo (reader)\t%s\tab\n" % vendor_version, encoding="utf-8")
+        (self.tree / "THIRD-PARTY-NOTICES.md").write_text(NOTICES + "\n" + notice + "\n## SDL (Zlib)\n\nSDL 3.4.18.\n", encoding="utf-8")
+        if sdl is not None:
+            (self.tree / "tools").mkdir(exist_ok=True)
+            (self.tree / "tools/fetch_build_deps.sh").write_text("#!/bin/sh\n%s\n" % sdl, encoding="utf-8")
+
+    def test_notices_that_give_every_pinned_version_pass(self):
+        self.pinned_tree(sdl="SDL=3.4.18")
+        self.assertEqual(package_notices.pins(self.tree), [("libfoo", "1.4", "third_party/vendor.tsv"),
+                                                           ("SDL", "3.4.18", "tools/fetch_build_deps.sh")])
+        self.assertEqual(package_notices.stale_pins(self.tree), [])
+
+    def test_planted_a_vendored_library_updated_without_its_notice_is_refused(self):
+        self.pinned_tree(vendor_version="1.5")
+        self.assertEqual(package_notices.stale_pins(self.tree),
+                         ["third_party/vendor.tsv pins libfoo 1.5; the notices' section on libfoo does not give 1.5"])
+
+    def test_planted_a_build_pin_moved_without_its_notice_is_refused(self):
+        self.pinned_tree(sdl="SDL=3.5.0")
+        self.assertEqual(package_notices.stale_pins(self.tree),
+                         ["tools/fetch_build_deps.sh pins SDL 3.5.0; the notices' section on SDL does not give 3.5.0"])
+
+    def test_planted_a_longer_version_in_the_notice_does_not_meet_the_pin(self):
+        self.pinned_tree(notice="## libfoo 1.4.1 (MIT)\n\nlibfoo 1.4.1, see 1.4x.\n")
+        self.assertEqual(package_notices.stale_pins(self.tree),
+                         ["third_party/vendor.tsv pins libfoo 1.4; the notices' section on libfoo does not give 1.4"])
+
+    def test_planted_a_pin_file_whose_version_line_changed_form_is_refused(self):
+        self.pinned_tree(sdl="SDL_VERSION=3.4.18")
+        self.assertEqual(package_notices.stale_pins(self.tree),
+                         ["tools/fetch_build_deps.sh: no version found where SDL used to pin it"])
+
+    def test_planted_stale_notices_stop_the_command_before_a_package_is_written(self):
+        real = package_notices.stale_pins
+        package_notices.stale_pins = lambda root=package_notices.ROOT: ["x pins libfoo 2; the notices' section on libfoo does not give 2"]
+        self.addCleanup(setattr, package_notices, "stale_pins", real)
+        self.assertEqual(package_notices.main(["package_notices.py", str(self.out)]), 1)
+        self.assertFalse(self.out.exists())
+
+    def test_the_repository_notices_give_every_pinned_version(self):
+        found = package_notices.pins()
+        self.assertEqual(package_notices.stale_pins(), [])
+        for name in ("libarchive", "xz", "zlib", "libwebp", "dav1d", "FidelityFX SDK", "Agility SDK", "BoringSSL", "Streamline",
+                     "XeSS", "SDL", "bcdec"):
+            self.assertTrue(any(n == name and v for n, v, _ in found), name)
 
     def test_the_repository_notices_name_only_files_it_holds(self):
         text, missing = package_notices.notices_text()
