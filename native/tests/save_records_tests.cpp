@@ -33,6 +33,16 @@
 namespace {
     int sFailures;
 
+    // The game makes its save handler and the users' files once and never frees them (a handler's buffers are the
+    // permanent arena's, and it has no destructor). The tests make more of each; every one is kept for the process the
+    // same way, so the leak checker of the address sanitizer build sees them held, not lost.
+    std::vector< void* > sKept;
+
+    template < typename T > T* kept(T* p) {
+        sKept.push_back(p);
+        return p;
+    }
+
     void expect(bool ok, const char* pWhat) {
         if (!ok) {
             printf("FAIL %s\n", pWhat);
@@ -60,7 +70,7 @@ namespace {
     void testGalaxyRoom() {
         expect(static_cast< u16 >(MR::getHashCode(SaveWorld::cGarden)) != static_cast< u16 >(MR::getHashCode(SaveWorld::cLong)),
                "galaxies: the test's two galaxies have their own 16-bit hashes (as the old chunk keys them)");
-        sWritten = new GameDataAllGalaxyStorage();
+        sWritten = kept(new GameDataAllGalaxyStorage());
         sWritten->makeAccessor(SaveWorld::cGarden, 2).setPowerStarFlag(true);
         sWritten->makeAccessor(SaveWorld::cLong, 11).setFlagAlreadyVisited(true);
         sWritten->makeAccessor(SaveWorld::cLong, 9).updateMaxCoinNum(321);
@@ -90,7 +100,7 @@ namespace {
         expect(bounded, "galaxies: the record is bounded by its room (G8.1's proof 4)");
 
         // Read back whole, by name.
-        sRead = new GameDataAllGalaxyStorage();
+        sRead = kept(new GameDataAllGalaxyStorage());
         SaveReader reader(sRoom, size);
         expect(sRead->readRecord(reader) == ChunkRead::Ok && reader.getAvailable() == 0, "galaxies: the record reads whole");
         expect(sRead->makeAccessor(SaveWorld::cGarden, 2).hasPowerStar() && !sRead->makeAccessor(SaveWorld::cGarden, 1).hasPowerStar() &&
@@ -112,7 +122,7 @@ namespace {
                "player: a story progress past 255 reads back whole");
 
         // A whole file: none made past a room too small for it.
-        sFilled = new UserFile();
+        sFilled = kept(new UserFile());
         SaveWorld::fill(sFilled, 1);
         static u8 sFile[1 << 16];
         const u32 fileSize = sFilled->makeGameDataBinary(sFile, sizeof(sFile));
@@ -195,7 +205,7 @@ namespace {
         if (!isVersion4) {
             return;
         }
-        sLoaded = new UserFile();
+        sLoaded = kept(new UserFile());
         char where[64];
 
         // The file holds the set as the base wrote it, in the console's chunk layout.
@@ -209,8 +219,8 @@ namespace {
         }
 
         // Converted once: every file made again as records.
-        sBlank = new UserFile();
-        sHandler = new SaveDataHandler(sBlank);
+        sBlank = kept(new UserFile());
+        sHandler = kept(new SaveDataHandler(sBlank));
         (void)SaveWorld::takeLog();
         std::vector< u8 > copy = fixture;
         u8* pConverted = nullptr;
@@ -285,11 +295,11 @@ namespace {
             return;
         }
         if (sLoaded == nullptr) {
-            sLoaded = new UserFile();
+            sLoaded = kept(new UserFile());
         }
         if (sHandler == nullptr) {
-            sBlank = new UserFile();
-            sHandler = new SaveDataHandler(sBlank);
+            sBlank = kept(new UserFile());
+            sHandler = kept(new SaveDataHandler(sBlank));
         }
 
         // The per-file import: the module's conversion of a picked file.
@@ -309,7 +319,7 @@ namespace {
 
         // The start: the host's bytes, converted by the first load into memory, and taken once.
         if (sStart == nullptr) {
-            sStart = new SaveDataHandler(sBlank);
+            sStart = kept(new SaveDataHandler(sBlank));
         }
         SaveDataHandler* const pStart = sStart;
         SaveDataHandler::setStartImport(fixture.data(), static_cast< u32 >(fixture.size()));
@@ -500,14 +510,14 @@ namespace {
         damaged[static_cast< size_t >(parts[marioOne] - save.data()) + sizes[marioOne] / 2] ^= 0x5A;
 
         // An older copy: the blank save of a new handler.
-        SaveDataHandler* const pBlank = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pBlank = kept(new SaveDataHandler(sBlank));
         u8* pOlder = nullptr;
         u32 olderLength = 0;
         expect(pBlank->makeSave(&pOlder, &olderLength), "SV3: a blank older copy");
         const std::vector< u8 > older(pOlder, pOlder + olderLength);
         delete[] pOlder;
 
-        SaveDataHandler* const pHandler = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pHandler = kept(new SaveDataHandler(sBlank));
         (void)SaveWorld::takeLog();
         expect(readCopy(pHandler, 0, damaged) && !pHandler->acceptLoaded(), "SV3: the damaged save does not load whole");
         expect(strstr(SaveWorld::takeLog(), "17 of its files' own checks hold") != nullptr,
@@ -525,7 +535,7 @@ namespace {
                "SV3: user 1's Mario file, whose check failed, is the older copy's");
 
         // No copy loads: the salvaged files alone.
-        SaveDataHandler* const pAlone = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pAlone = kept(new SaveDataHandler(sBlank));
         std::vector< u8 > notSave(64, 0xEE);
         expect(readCopy(pAlone, 0, damaged) && !pAlone->acceptLoaded(), "SV3: alone: the damaged save does not load");
         expect(readCopy(pAlone, 1, notSave) && !pAlone->acceptLoaded(), "SV3: alone: nor does the first copy");
@@ -537,7 +547,7 @@ namespace {
         // Planted: the slotcrc row itself damaged too: nothing is salvaged by it.
         std::vector< u8 > noChecks = damaged;
         noChecks[16 + readU32(save.data() + 12) * 20 + 18 * 4 + 2] ^= 0x33;  // the checks' last bytes: the CRC of the CRCs
-        SaveDataHandler* const pNone = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pNone = kept(new SaveDataHandler(sBlank));
         (void)SaveWorld::takeLog();
         expect(readCopy(pNone, 0, noChecks) && !pNone->acceptLoaded() && !pNone->acceptSalvage(),
                "SV3: a damaged slotcrc row salvages nothing");
@@ -559,12 +569,12 @@ namespace {
         expect(SaveDataHandler::splitSave(cut.data(), length, parts, sizes), "N-10: it splits");
         const u32 last = SaveDataHandler::cFileNum - 1;
         cut.resize(static_cast< size_t >(parts[last] - cut.data()) + sizes[last] - 1);
-        SaveDataHandler* const pHandler = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pHandler = kept(new SaveDataHandler(sBlank));
         (void)SaveWorld::takeLog();
         expect(readCopy(pHandler, 0, cut) && !pHandler->acceptLoaded(), "N-10: a save cut off does not load whole");
         expect(strstr(SaveWorld::takeLog(), "17 of its files' own checks hold") != nullptr, "N-10: its 17 whole files are kept");
         cut.resize(16 + 20 * 5);
-        SaveDataHandler* const pNone = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pNone = kept(new SaveDataHandler(sBlank));
         expect(readCopy(pNone, 0, cut) && !pNone->acceptLoaded() && !pNone->acceptSalvage(), "N-10: cut off in its table, none");
     }
 
@@ -628,7 +638,7 @@ namespace {
 
     void testKept() {
         const SaveFileId mario = {SaveFileId::Kind_Mario, 1};
-        UserFile* const pFull = new UserFile();
+        UserFile* const pFull = kept(new UserFile());
         SaveWorld::fill(pFull, 1);
         const std::vector< u8 > full = fileOf(pFull);
         // A loaded file starts with the lives a session starts with: set to the saved ones, so the files compare.
@@ -639,12 +649,12 @@ namespace {
 
         // The mod away: the file loads, is saved twice, and with the mod back holds every value it had.
         SaveWorld::setModAway(true);
-        UserFile* const pAway = new UserFile();
+        UserFile* const pAway = kept(new UserFile());
         pAway->loadFromGameDataBinary(mario, full.data(), static_cast< u32 >(full.size()));
         expect(!pAway->mIsGameDataCorrupted, "N-09: a file with a removed mod's galaxy loads");
         const s32 starsAway = pAway->getPowerStarNum();
         const std::vector< u8 > away = again(pAway);
-        UserFile* const pAgain = new UserFile();
+        UserFile* const pAgain = kept(new UserFile());
         pAgain->loadFromGameDataBinary(mario, away.data(), static_cast< u32 >(away.size()));
         const std::vector< u8 > twice = again(pAgain);
         expect(twice == away, "N-09: saved again, the same bytes");
@@ -745,7 +755,7 @@ namespace {
             },
             &rows);
         expect(rows.mNum == 1 && rows.mBytes == 4 + sizeof("GoneGalaxy") + 4 + 2 * 5, "N-09: the mod's galaxy counts as the mod's data");
-        SaveDataHandler* const pHandler = new SaveDataHandler(sBlank);
+        SaveDataHandler* const pHandler = kept(new SaveDataHandler(sBlank));
         const std::vector< u8 > blank = fileOf(sBlank);
         const u8* const parts[] = {known.data(), blank.data(), fullConfig.data()};
         const u32 partSizes[] = {static_cast< u32 >(known.size()), static_cast< u32 >(blank.size()), static_cast< u32 >(fullConfig.size())};
