@@ -607,9 +607,10 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
 //           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
-//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): two
-//           reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal), two rays to the sun's disc,
-//           16 lamp candidates, five bounce neighbours, four segments inside a crystal, two sun rays in the air.
+//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): a second
+//           reflection ray where the average over time is short of frames (kRtPartsTwoRays: rt_reflect.hlsl
+//           second_ray_wanted), two rays to the sun's disc, 16 lamp candidates, five bounce neighbours, four segments
+//           inside a crystal, two sun rays in the air.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
@@ -1119,16 +1120,21 @@ public:
     [[nodiscard]] bool ready() noexcept { return backend_.poll(); }
     // The clear layer's passes made too (Backend::clear_ready): until then the frame's parts take it as off.
     [[nodiscard]] bool clear_ready() noexcept { return backend_.clear_ready(); }
-    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
-    // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
-    // traced as a player's, the clear layer the raster's until they are made.
+    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed). Where
+    // pipeline creations hold every Present (Direct3D 12: rt_prepares_ahead, core/present_gate.h), until the clear
+    // layer's passes are made too (clear_ready): left to finish in play, their creations held the first Present in play
+    // for as long as they took (Beach Bowl at Ultra after a shader change, a cold driver cache: transmit 18.4 s, the
+    // Present 16.9 s, the game thread stopped and read as NEB-N05), the frames no sooner traced for it. Elsewhere not
+    // for them (a cold driver cache takes some 20 s, RTQA-051): the first frames traced as a player's, the clear layer the
+    // raster's until they are made beside the frames.
     // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up. False at once when a
     // pass is left for a time out of play (Direct3D 12 in play makes only what the cache holds): nothing would end it.
     [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
         RtHoldWatch watch;
         watch.since = std::chrono::steady_clock::now();
         watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
-        while (!backend_.poll() && !backend_.failed()) {
+        const bool with_clear = rt::rt_prepares_ahead();
+        while (!(with_clear ? backend_.clear_ready() : backend_.poll()) && !backend_.failed()) {
             if (backend_.passes_left_for_later() != 0u) {
                 return false;
             }
