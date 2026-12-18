@@ -304,6 +304,68 @@ def reasons(root=ROOT, patterns=None):
 NOT_THE_GAMES = ('L.', 'C.', 'Validator.')
 
 
+# The code that asks the crash table for its words, by their English (galaxy::crash::translated): a "C." row whose
+# English none of it holds is shown in no language, the code's own English instead (the editorial pass of 12-18 changed
+# four rows' English and not the code's, so the stall dialog stayed English everywhere).
+CRASH_ASKERS = ('native/host/*.cpp', 'platform/apple/*.mm', 'platform/ios/*.mm', 'platform/sdl/host_window_sdl.cpp',
+                'runtime/src/luma_net.cpp', 'runtime/src/render/host_window_win32.cpp', 'runtime/src/crash_report.cpp')
+
+
+def c_strings(source):
+    """Every string a C or C++ source holds, adjacent literals joined as the compiler joins them, escapes read."""
+    found = []
+    literal = re.compile(r'(?<![\w\'])(?:u8)?"((?:[^"\\\n]|\\.)*)"')
+    simple = {'n': b'\n', 't': b'\t', 'r': b'\r', '"': b'"', "'": b"'", '\\': b'\\', '0': b'\0', '?': b'?'}
+
+    def read(body):
+        out, i = bytearray(), 0
+        while i < len(body):
+            if body[i] != '\\':
+                out += body[i].encode('utf-8')
+                i += 1
+                continue
+            kind = body[i + 1]
+            if kind == 'x':
+                digits = re.match(r'[0-9A-Fa-f]{1,2}', body[i + 2:]).group(0)
+                out.append(int(digits, 16))
+                i += 2 + len(digits)
+            elif kind in 'uU':
+                width = 4 if kind == 'u' else 8
+                out += chr(int(body[i + 2:i + 2 + width], 16)).encode('utf-8')
+                i += 2 + width
+            else:
+                out += simple.get(kind, kind.encode('utf-8'))
+                i += 2
+        return out.decode('utf-8', 'replace')
+
+    last_end, current = None, None
+    for match in literal.finditer(source):
+        text = read(match.group(1))
+        if current is not None and source[last_end:match.start()].strip() == '':
+            current += text
+        else:
+            if current is not None:
+                found.append(current)
+            current = text
+        last_end = match.end()
+    if current is not None:
+        found.append(current)
+    return found
+
+
+def crash_unasked():
+    """The crash table's rows whose English no code asks for."""
+    asked = set()
+    for pattern in CRASH_ASKERS:
+        for path in glob.glob(os.path.join(ROOT, pattern)):
+            if path.endswith('_tests.cpp'):
+                continue
+            with open(path, encoding='utf-8') as f:
+                asked.update(c_strings(f.read()))
+    return ['crash text no code asks for (the code still holds other English): %s: %s' % (cells[0], cells[1])
+            for cells in table_rows() if cells[0].startswith('C.') and unescape(cells[1]) not in asked]
+
+
 def coverage():
     """What the table lacks: the host's texts, the installer's NebulaText.Of words, a cell that drops a {0}."""
     rows = table_rows()
@@ -317,6 +379,7 @@ def coverage():
     for text in reasons():
         missing.update('host, why anti-aliasing does not run: ' + piece for piece in host_missing(text, ids))
     missing.update('host, joined with "; ", where the menu does not split: ' + place for place in unsplit_joins())
+    missing.update(crash_unasked())
     for path in glob.glob(os.path.join(ROOT, INSTALLER_TEXT), recursive=True):
         with open(path, encoding='utf-8-sig') as f:
             for match in re.finditer(r'\bOf\(L"((?:[^"\\]|\\.)*)"', f.read()):
