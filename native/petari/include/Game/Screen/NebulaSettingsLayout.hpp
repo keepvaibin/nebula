@@ -21,12 +21,12 @@ namespace NebulaSettingsLayout {
     // A row's card (its frame, mRowHeight - cRowGap high) and what sits on it. The card's own buttons (a setting's
     // arrows, a slider's knob, IMPORT, OPEN) keep cRowCardInset from its top, its bottom and its right end alike, and
     // their corners are the card's drawn that much inside it (concentric). Chosen, a button grows by cFocusGrow; the
-    // chosen card's ring (cRingWidth, measured in the art: 2 pixels of 720) is inside the card.
+    // chosen card's ring (cRingWidth, measured in the art: 5.5 pixels of 720) is inside the card.
     const f32 cRowCardInset = 6.0f;
     const f32 cRowCardRadius = 12.0f;
     const f32 cEdgeDrop = 1.5f;  // a row button's darker edge under it; the two centred together on the row
     const f32 cFocusGrow = 1.05f;
-    const f32 cRingWidth = 1.5f;
+    const f32 cRingWidth = 3.5f;
     // The benchmark's run panel (NebulaRunPanel.hpp), those of its measures tools/settings_fit.py reads.
     const f32 cRunWidth = 344.0f;
     const f32 cRunPad = 16.0f;
