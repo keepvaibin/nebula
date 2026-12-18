@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "settings-high-contrast",
-  "about": "HIGH CONTRAST (Accessibility, C-35) switched on while the menu is open: every text and mark at once in the darker inks (NebulaSettingsPalette cHighInks), also those the menu colours only when it builds. 'chosen' is the Accessibility page in the standard inks with the switch chosen; 'switched', taken once the Apply's files are written (\"settings: applied 1 change\" in the extensions' log: the write is a worker's, so a step count after ENTER raced it on a fast GPU, Jamun's RTX 4070 12-18); the end waits for the picture's fact, not the line again (a step that runs clears the lines seen), must match 'high.png', the same page opened with the switch already on (settings-high-contrast-start), and differ from 'chosen', above the line under the list (that line says 'Applied.' here, the row's help there).",
+  "about": "HIGH CONTRAST (Accessibility, C-35) switched on while the menu is open: every text and mark at once in the darker inks (NebulaSettingsPalette cHighInks), also those the menu colours only when it builds. 'chosen' is the Accessibility page in the standard inks with the switch chosen; 'switched', taken once the Apply's files are written (\"settings: applied 1 change\" in the extensions' log: the write is a worker's, so a step count after ENTER raced it on a fast GPU, Jamun's RTX 4070 12-18); the end waits for the picture's fact, not the line again (a step that runs clears the lines seen), must match 'high.png', the same page opened with the switch already on (settings-high-contrast-start), and differ from 'chosen', above the line under the list (that line says 'Applied.' here, the row's help there). 'drafted', 40 steps after RIGHT has turned the switch on in the menu's draft and before ENTER, is still in the standard inks, unlike 'high.png': a row changes nothing before Apply (apply-only, LIVE/2).",
   "bare": true,
   "limit_seconds": 180,
   "steps": [
@@ -9,7 +9,8 @@
     {"at": 440, "row": "HIGH CONTRAST"},
     {"at": 470, "picture": "chosen"},
     {"at": 480, "key": "right"},
-    {"at": 490, "key": "enter"},
+    {"at": 520, "picture": "drafted"},
+    {"at": 530, "key": "enter"},
     {"after": {"log": "^settings: applied 1 change\\b"}, "picture": "switched", "timeout": 600},
     {"after": {"fact": "picture.switched", "exists": true}, "end": true, "timeout": 600}
   ],
@@ -18,6 +19,7 @@
     {"log": "\\[settings\\] applied 1 change\\b"},
     {"picture": "chosen", "like": "refs/{renderer}/chosen.png", "within": {"rmse": 3.0}},
     {"picture": "switched", "like": "refs/{renderer}/high.png", "box": [0, 0, 1280, 590], "within": {"rmse": 0.5}},
-    {"picture": "switched", "unlike": "refs/{renderer}/chosen.png", "box": [0, 0, 1280, 590], "beyond": {"rmse": 4.0}}
+    {"picture": "switched", "unlike": "refs/{renderer}/chosen.png", "box": [0, 0, 1280, 590], "beyond": {"rmse": 4.0}},
+    {"picture": "drafted", "unlike": "refs/{renderer}/high.png", "box": [0, 0, 1280, 590], "beyond": {"rmse": 4.0}}
   ]
 }
