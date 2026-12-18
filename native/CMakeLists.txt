@@ -490,9 +490,11 @@ message(STATUS "Nebula game module CPU level: ${NEBULA_CPU_LEVEL}")
 # Sanitizer builds (tests only): e.g. -DNEBULA_SANITIZE=address for the module and the host.
 set(NEBULA_SANITIZE "" CACHE STRING "Sanitizers for a test build (clang -fsanitize=...)")
 if(NEBULA_SANITIZE)
-    # A finding ends the run (no recovery): the harness and ctest see it as the crash it is.
+    # A finding ends the run (no recovery): the harness and ctest see it as the crash it is. sanitize-ignore.txt names the
+    # one check left out in one place (UBSan's alignment check in the Windows SDK's headers).
+    set(NEBULA_SANITIZE_IGNORE "-fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/sanitize-ignore.txt")
     target_compile_options(smg_game_common INTERFACE -fsanitize=${NEBULA_SANITIZE} -fno-sanitize-recover=all
-                           -fno-omit-frame-pointer)
+                           -fno-omit-frame-pointer ${NEBULA_SANITIZE_IGNORE})
     # The module's operator new/delete are NebulaArena's; the sanitizer runtime's own definitions give way.
     target_link_options(smg_game_common INTERFACE -fsanitize=${NEBULA_SANITIZE} $<$<PLATFORM_ID:Windows>:LINKER:/force:multiple>)
     if(WIN32 AND NEBULA_SANITIZE MATCHES "address")
@@ -583,7 +585,7 @@ if(NEBULA_SANITIZE)
     # them (lld-link's /failifmismatch 'annotate_string'), and their code is checked too (N-1062).
     foreach(target nebula_native_host nebula_bssl_crypto nebula_bssl_ssl nebula_zinflate)
         target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=${NEBULA_SANITIZE}
-                               -fno-sanitize-recover=all -fno-omit-frame-pointer>)
+                               -fno-sanitize-recover=all -fno-omit-frame-pointer ${NEBULA_SANITIZE_IGNORE}>)
     endforeach()
     target_link_options(nebula_native_host PRIVATE -fsanitize=${NEBULA_SANITIZE})
 endif()
