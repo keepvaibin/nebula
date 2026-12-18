@@ -1631,6 +1631,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // many times a frame); the slot's last finished frame's times into the window first.
     timing_ = (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) || ::galaxy::bench::tracer_timed()) && !in.reference && !in.paths;
     if (timing_) {
+        cpu_parts_.start();
         read_pass_times(slot, in.width, in.height, in.parts, in.graphics_queue);
         // The tracer's whole graphics work from here (its builds) to its last pass: the graphics side of the queues'
         // spans (Backend::queue_times), beside the water's async submission.
@@ -1641,12 +1642,18 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
     // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
+    if (timing_) {
+        cpu_parts_.mark(0u);
+    }
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
     // The cook's micromaps of meshes built by now: copied into the tracer's buffers here, built by the geometry's next
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
     pose_skins(in, report);
+    if (timing_) {
+        cpu_parts_.mark(1u);
+    }
     // The stage's water (rt_water_scene.h): its compute in the async queue's commands beside the visibility (serial in
     // these on a device without the queue, or a frame that filled the stage's resources into them), its falls and
     // medium for the clear layer below.
@@ -1707,6 +1714,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
+    if (timing_) {
+        cpu_parts_.mark(2u);
+    }
     scene_.begin();
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
@@ -1819,6 +1829,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.guides = in.guides;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
+    if (timing_) {
+        cpu_parts_.mark(3u);
+    }
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
@@ -2114,6 +2127,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         noise_filled_ = fill_noise(in, common);
     }
 
+    if (timing_) {
+        cpu_parts_.mark(4u);
+    }
     // Every pass in its order. A pass whose inputs an earlier pass of this frame did not write (no shader in this build,
     // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them. `step` is g_pass.y;
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
@@ -2597,7 +2613,28 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     } else {
         told_ = nullptr;
     }
+    if (timing_) {
+        cpu_parts_.mark(5u);
+        cpu_parts_.end();
+    }
     return report;
+}
+
+void RtWalk::CpuParts::mark(std::size_t part) noexcept {
+    const auto now = std::chrono::steady_clock::now();
+    ms[part] += std::chrono::duration<double, std::milli>(now - last).count();
+    last = now;
+}
+
+void RtWalk::CpuParts::end() noexcept {
+    if (++frames == kFrames) {
+        std::fprintf(stderr,
+                     "[rt] walk cpu a frame over %u: structures %.3f ms, skins %.3f ms, water %.3f ms, instances %.3f ms, "
+                     "tables %.3f ms, passes %.3f ms\n",
+                     kFrames, ms[0] / kFrames, ms[1] / kFrames, ms[2] / kFrames, ms[3] / kFrames, ms[4] / kFrames,
+                     ms[5] / kFrames);
+        *this = CpuParts{};
+    }
 }
 
 void rt_smooth_corner_normals(const std::uint32_t* places, std::uint32_t corners, float* normals) {

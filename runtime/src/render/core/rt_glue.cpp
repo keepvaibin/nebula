@@ -1339,7 +1339,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
                                                   list.world_steps, walk_.time.t);
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
+        const auto items_from = std::chrono::steady_clock::now();
         rt_scene_items(pass, in);
+        const auto items_to = std::chrono::steady_clock::now();
         // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).
         rt_water_vis();
         // Matter Splatter's blurred edge picture, as the game drew it this frame, for the glow rt_apply lays.
@@ -1802,7 +1804,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // The raster's visibility buffer and first interface, read by the tracer's passes recorded now (none: no pixel
         // is named, RtWalk::frame tells it once).
         const bool vis_read = renderer_.rt_vis_begin(in.vis, in.water_vis);
+        const auto frame_from = std::chrono::steady_clock::now();
         report = rt_->frame(in);
+        if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes)) {
+            // The render thread's share of the walk beside the GPU's pass times (RB-18): its means every kFrames frames.
+            rt_cpu_times_.add(items_from, items_to, frame_from, std::chrono::steady_clock::now());
+        }
         if (vis_read) {
             renderer_.rt_vis_end();
         }
@@ -2444,6 +2451,19 @@ gpu::Pipeline* RenderCore::rt_zero_pipeline(std::uint32_t id, const core::Pipeli
         return nullptr;  // registered this list: the next takes it
     }
     return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+}
+
+void RenderCore::RtCpuTimes::add(std::chrono::steady_clock::time_point items_from, std::chrono::steady_clock::time_point items_to,
+                                 std::chrono::steady_clock::time_point frame_from, std::chrono::steady_clock::time_point frame_to) {
+    const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    items_ms += ms(items_from, items_to);
+    setup_ms += ms(items_to, frame_from);
+    frame_ms += ms(frame_from, frame_to);
+    if (++frames == kFrames) {
+        std::fprintf(stderr, "[rt] cpu a frame over %u: scene items %.3f ms, setup %.3f ms, tracer record %.3f ms\n", kFrames,
+                     items_ms / kFrames, setup_ms / kFrames, frame_ms / kFrames);
+        *this = RtCpuTimes{};
+    }
 }
 
 std::uint64_t RenderCore::rt_replay_state() const noexcept {

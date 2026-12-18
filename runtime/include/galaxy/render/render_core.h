@@ -449,6 +449,17 @@ private:
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
+    // The render thread's time in the tracer's frame build (RB-18): naming the scene's items (rt_scene_items), the rest
+    // of the frame's setup up to the tracer, and the tracer's recording (RtWalk::frame), told every kFrames frames as a
+    // mean per frame, so a log measures where the traced frame's CPU goes.
+    struct RtCpuTimes {
+        static constexpr std::uint32_t kFrames = 600u;
+        double items_ms = 0.0, setup_ms = 0.0, frame_ms = 0.0;
+        std::uint32_t frames = 0u;
+        void add(std::chrono::steady_clock::time_point items_from, std::chrono::steady_clock::time_point items_to,
+                 std::chrono::steady_clock::time_point frame_from, std::chrono::steady_clock::time_point frame_to);
+    };
+    RtCpuTimes rt_cpu_times_;
     void rt_draw_held_overlays();
     // The game's fill (its SilhouetteAndFillShadow phase), held: at its place the form that parks the stencil's bit, held
     // its colour where that bit stands (core::kStateFillPark, kStateFillHeld); the game's own at its place, and none

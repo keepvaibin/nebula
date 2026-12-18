@@ -1552,6 +1552,17 @@ private:
     // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame
     // slot's last finished frame's into the window and logs a full window.
     bool timing_ = false;
+    // The walk's frame on the CPU by its parts (rt-pass-times, RB-18): the structures' builds, the skins, the water, the
+    // scene's instances, the tables, the passes recorded; their means every kFrames frames.
+    struct CpuParts {
+        static constexpr std::uint32_t kFrames = 600u;
+        std::array<double, 6> ms{};
+        std::uint32_t frames = 0u;
+        std::chrono::steady_clock::time_point last{};
+        void start() noexcept { last = std::chrono::steady_clock::now(); }
+        void mark(std::size_t part) noexcept;
+        void end() noexcept;
+    } cpu_parts_;
     RtPassTimes pass_times_{};
     void read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts, void* graphics_queue);
     std::uint64_t queue_spans_told_ = 0u;  // frames whose queues' spans went to the benchmark
