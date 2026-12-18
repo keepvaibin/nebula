@@ -1,0 +1,32 @@
+{
+  "harness": 1,
+  "name": "title-without-music",
+  "about": "The game starts with no stream of music it can read (GALAXY_TEST_UNREADABLE=.ast: every read of a .ast file fails, as a failing drive's): the title does not wait for its music, it fades in and shows (N-40). Before 36be6228bf the title waited for the music to be prepared and stayed black for ever.",
+  "bare": true,
+  "limit_seconds": 120,
+  "settings": [
+    "GALAXY_TEST_UNREADABLE=.ast"
+  ],
+  "steps": [
+    {
+      "at": 600,
+      "picture": "title"
+    },
+    {
+      "at": 660,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "host: test: a read of \\S+\\.ast fails \\(GALAXY_TEST_UNREADABLE\\)"
+    },
+    {
+      "picture": "title",
+      "like": "refs/{renderer}/title.png",
+      "within": {
+        "rmse": 1.0
+      }
+    }
+  ]
+}

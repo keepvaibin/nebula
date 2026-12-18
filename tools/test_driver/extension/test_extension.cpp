@@ -6,7 +6,7 @@
 // them when it starts (GALAXY_TEST_VRAM_BUDGET_MB, GALAXY_TEST_DISC_DELAY_US, GALAXY_TEST_READ_DELAY_STEPS,
 // GALAXY_TEST_SAVE_DELAY_US,
 // GALAXY_TEST_MODS_SCREEN, GALAXY_TEST_MODS_CHANGED, GALAXY_TEST_REMAKE_TARGETS, GALAXY_TEST_REBUILD_DELAY_MS,
-// GALAXY_TEST_WORKERS, GALAXY_TEST_RUN_ALL), and
+// GALAXY_TEST_WORKERS, GALAXY_TEST_RUN_ALL, GALAXY_TEST_UNREADABLE), and
 // GALAXY_TEST_CPU_LOAD is the extension's own; luma_test.py's TEST_HOOKS lists them.
 #include <nebula_host_extension.h>
 
@@ -437,6 +437,9 @@ NEBULA_EXTENSION_EXPORT const NebulaHostExtension* nebula_extension_attach(const
     e.read_ahead_delay_steps = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_READ_DELAY_STEPS", 0u));
     e.save_write_delay_us = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_SAVE_DELAY_US", 0u));
     e.device_rebuild_delay_ms = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_REBUILD_DELAY_MS", 0u));
+    // The files a failing drive cannot read (the host keeps its own copy of the list while extensions attach).
+    static const std::string unreadable = env("GALAXY_TEST_UNREADABLE").value_or(std::string());
+    e.unreadable_files = unreadable.empty() ? nullptr : unreadable.c_str();
     // The worker threads a run plays with (0: every pass on its caller), the field one more.
     if (env("GALAXY_TEST_WORKERS").has_value()) {
         e.worker_threads = static_cast<std::uint32_t>(std::min<std::uint64_t>(env_u64("GALAXY_TEST_WORKERS", 0u), 1024u)) + 1u;

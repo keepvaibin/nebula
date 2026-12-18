@@ -2,6 +2,7 @@
   "harness": 1,
   "tests": [
     "boot",
+    "title-without-music",
     "platforms-turn-both-ways",
     "joints-kept-when-clipped",
     "remote-sounds-on-tv",

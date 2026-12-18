@@ -223,6 +223,11 @@ typedef struct NebulaHostExtension {
     void (*on_achievement_unlocked)(void* user, const char* event_json);
     /* Every achievement and what is unlocked: the "catalog" event, at the start (once the store is read). */
     void (*on_achievements_catalog)(void* user, const char* catalog_json);
+    /* Nonnull: the game's files whose reads fail as a failing drive's do (each read of them, waiting or ahead, returns -1;
+       the host logs the first of each): names separated by ';', each matched at the end of a file's name, letters in any
+       case (".ast": every stream of music). Any extension's. A test run's GALAXY_TEST_UNREADABLE: what the game does
+       with content it cannot read (it goes on without it, never waits for it, never crashes). */
+    const char* unreadable_files;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

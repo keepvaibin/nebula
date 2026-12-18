@@ -66,11 +66,19 @@ bool attach_plan() {
         plan << "out " << out.generic_string() << "\n" << kPlan;
     }
     _putenv_s("LUMA_HARNESS_PLAN", (out / "plan.txt").string().c_str());
+    _putenv_s("GALAXY_TEST_UNREADABLE", ".ast;;broken.ARC");
     error.clear();
     if (!galaxy::extensions::attach({&file, 1u}, host, error)) {
         std::cerr << "FAILED: the test extension: " << error << '\n';
         return false;
     }
+    // GALAXY_TEST_UNREADABLE: the files a failing drive cannot read, by the ends of their names in any case; nothing else.
+    namespace ext = galaxy::extensions;
+    expect(ext::unreadable("/AudioRes/Stream/STM_TITLE.AST") && ext::unreadable("y.ast") && ext::unreadable("Data/Broken.arc"),
+           "a name that ends as the hook says is unreadable, in any case");
+    expect(!ext::unreadable("/AudioRes/Stream/STM_TITLE.ast.bak") && !ext::unreadable("ObjectData/Kuribo.arc") &&
+               !ext::unreadable("ast") && !ext::unreadable("") && !ext::unreadable(nullptr),
+           "and no other: not a name it is inside of, not a shorter one, not an empty entry's every name");
     return true;
 }
 
