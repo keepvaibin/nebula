@@ -40,7 +40,7 @@
       "is": true
     },
     {
-      "log": "host: test: a read of \\S+\\.ast fails \\(GALAXY_TEST_UNREADABLE\\)"
+      "log": "host: test: a read of \\S+\\.ast fails \\(a test's unreadable file\\)"
     },
     {
       "picture": "logo",
