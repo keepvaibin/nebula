@@ -17,7 +17,7 @@
     {"log": "\\[settings\\] overlay open"},
     {"log": "\\[settings\\] applied 1 change\\b"},
     {"picture": "chosen", "like": "refs/{renderer}/chosen.png", "within": {"rmse": 3.0}},
-    {"picture": "switched", "like": "refs/{renderer}/high.png", "box": [0, 0, 1280, 590], "within": {"rmse": 2.0}},
+    {"picture": "switched", "like": "refs/{renderer}/high.png", "box": [0, 0, 1280, 590], "within": {"rmse": 0.5}},
     {"picture": "switched", "unlike": "refs/{renderer}/chosen.png", "box": [0, 0, 1280, 590], "beyond": {"rmse": 4.0}}
   ]
 }
