@@ -108,6 +108,7 @@ comet_badges	runtime	access.comet_badges	bool	0|1	0	Accessibility	CometBadges	no
 clear_pointer	runtime	access.clear_pointer	bool	0|1	0	Accessibility	ClearPointer	now	-	y	y	-	High-contrast pointer
 screen_shake	runtime	access.screen_shake	int	0..100/10	100	Accessibility	ScreenShake	now	-	y	y	-	Screen shake
 reduce_motion	runtime	access.reduce_motion	bool	0|1	0	Accessibility	ReduceMotion	now	-	y	y	-	Reduce motion
+high_contrast	runtime	access.high_contrast	bool	0|1	0	Accessibility	HighContrast	now	-	y	y	-	High contrast
 subtitle_scale	runtime	access.subtitle_scale	int	80..180/10	100	Accessibility	SubtitleScale	now	-	y	y	-	Dialogue size
 subtitle_backing	runtime	access.subtitle_backing	int	0..100/10	0	Accessibility	SubtitleBacking	now	-	y	y	-	Dialogue background
 speaker_names	runtime	access.speaker_names	bool	0|1	0	Accessibility	SpeakerNames	now	-	y	y	-	Speaker names

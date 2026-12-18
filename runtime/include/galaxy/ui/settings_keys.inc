@@ -169,6 +169,7 @@ SETTING_RUNTIME(CometBadges, access.comet_badges, "comet_badges", Bool(), Access
 SETTING_RUNTIME(ClearPointer, access.clear_pointer, "clear_pointer", Bool(), Accessibility, ClearPointer, Now, "-yy", "High-contrast pointer", "")
 SETTING_RUNTIME(ScreenShake, access.screen_shake, "screen_shake", Whole(0u, 100u, 10u), Accessibility, ScreenShake, Now, "-yy", "Screen shake", "")
 SETTING_RUNTIME(ReduceMotion, access.reduce_motion, "reduce_motion", Bool(), Accessibility, ReduceMotion, Now, "-yy", "Reduce motion", "")
+SETTING_RUNTIME(HighContrast, access.high_contrast, "high_contrast", Bool(), Accessibility, HighContrast, Now, "-yy", "High contrast", "")
 SETTING_RUNTIME(SubtitleScale, access.subtitle_scale, "subtitle_scale", Whole(80u, 180u, 10u), Accessibility, SubtitleScale, Now, "-yy", "Dialogue size", "")
 SETTING_RUNTIME(SubtitleBacking, access.subtitle_backing, "subtitle_backing", Whole(0u, 100u, 10u), Accessibility, SubtitleBacking, Now, "-yy", "Dialogue background", "")
 SETTING_RUNTIME(SpeakerNames, access.speaker_names, "speaker_names", Bool(), Accessibility, SpeakerNames, Now, "-yy", "Speaker names", "")

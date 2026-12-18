@@ -4605,7 +4605,8 @@ uint32_t svc_option(void*, uint32_t what) {
         return NEBULA_AID_GIVEN | (access.speaker_names ? NEBULA_AID_SPEAKER_NAMES : 0u) |
                (access.toggle_crouch ? NEBULA_AID_TOGGLE_CROUCH : 0u) | (access.hold_to_spin ? NEBULA_AID_HOLD_TO_SPIN : 0u) |
                (access.early_spin ? NEBULA_AID_EARLY_SPIN : 0u) | (access.comet_badges ? NEBULA_AID_COMET_BADGES : 0u) |
-               (access.clear_pointer ? NEBULA_AID_CLEAR_POINTER : 0u) | (access.reduce_motion ? NEBULA_AID_REDUCE_MOTION : 0u);
+               (access.clear_pointer ? NEBULA_AID_CLEAR_POINTER : 0u) | (access.reduce_motion ? NEBULA_AID_REDUCE_MOTION : 0u) |
+               (access.high_contrast ? NEBULA_AID_HIGH_CONTRAST : 0u);
     }
 #else
         return 0u;

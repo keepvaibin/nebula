@@ -62,6 +62,8 @@ int main() {
         expect(stepped(access, draft, "MONO SOUND", 1, 1) == "ON" && draft.access.mono_audio, "mono");
         expect(stepped(access, draft, "REDUCE MOTION", 1, 1) == "ON" && draft.access.reduce_motion && draft.access.screen_shake == 0u,
                "reduced motion is its own switch, the shake left as it was");
+        expect(stepped(access, draft, "HIGH CONTRAST", 1, 1) == "ON" && draft.access.high_contrast && draft.access.reduce_motion,
+               "high contrast is its own switch, reduced motion left as it was");
         expect(stepped(access, draft, "SPIN WHILE HELD", 1, 1) == "ON" && draft.access.hold_to_spin && !draft.access.early_spin,
                "holding a spin is its own switch");
         // A value written by hand past its ends shows its end and steps back inside.
