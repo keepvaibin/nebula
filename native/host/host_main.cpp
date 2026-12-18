@@ -8808,6 +8808,11 @@ int main(int argc, char** argv) {
     uint32_t stall_frames = 0;
     auto stall_since = Clock::now();
     auto rebuild_since = Clock::time_point{};
+    // The tracer's start holds the game's thread on purpose while its pipelines are made (rt_stage.h rt_start_hold_active: a
+    // cold shader cache, some seconds; a hidden test's fixed steps wait the whole of it). While the count it has made moved
+    // within kStall the gap is that wait, as kRebuild's is a device's; a count that stood still for kStall is a stall.
+    uint32_t hold_made = 0;
+    auto hold_moved = Clock::time_point{};
     bool stall_dumped = false;
 #endif
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER) && !defined(NEBULA_HOST_SDL)
@@ -8958,8 +8963,12 @@ int main(int argc, char** argv) {
 #if defined(_WIN32)
 #if defined(NEBULA_HOST_RENDERER)
         const bool rebuilding = galaxy::render::device_rebuilding();
+        const bool holding = galaxy::render::rt::rt_start_hold_active();
+        const uint32_t made = holding ? galaxy::render::rt::rt_pipelines_made() : 0u;
 #else
         constexpr bool rebuilding = false;
+        constexpr bool holding = false;
+        constexpr uint32_t made = 0u;
 #endif
         if (!rebuilding) {
             rebuild_since = Clock::time_point{};
@@ -8969,8 +8978,14 @@ int main(int argc, char** argv) {
         const auto tick = Clock::now();
         const bool slept = tick - last_tick >= kAsleep;
         last_tick = tick;
+        if (!holding) {
+            hold_moved = Clock::time_point{};
+        } else if (hold_moved == Clock::time_point{} || made != hold_made) {
+            hold_made = made;
+            hold_moved = tick;
+        }
         if (frames != stall_frames || frames == 0u || gSuspended || slept || IsDebuggerPresent() ||
-            (rebuilding && tick - rebuild_since < kRebuild)) {
+            (rebuilding && tick - rebuild_since < kRebuild) || (holding && tick - hold_moved < kStall)) {
             stall_frames = frames;
             stall_since = tick;
         } else if (!stall_dumped && gCrashing.load() == 0 &&
