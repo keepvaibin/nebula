@@ -250,13 +250,14 @@ class Routed(unittest.TestCase):
         self.assertTrue(made["shipped"] and set(route.BUILT_GROUPS) <= set(made["groups"]), made)
         self.assertEqual(self.chosen("CMakeLists.txt")[1]["groups"], ["full"])
 
-    def test_a_test_that_fails_beside_others_only_is_said_and_is_no_miss(self):
+    def test_a_test_that_fails_beside_others_only_is_red_and_no_miss(self):
         flag = self.build / "once"
         (self.build / "f_tests.exe.cmd").write_text("@if exist \"%s\" (del \"%s\" & exit /b 1)\r\n" % (flag, flag))
         flag.write_text("")
         code, done, said = self.cycle("docs/x.md", full=True)
-        self.assertEqual((code, done["unstable"], done["failed"], done["missed"]), (0, ["f_tests"], {}, []))
+        self.assertEqual((code, done["passed"], done["unstable"], done["failed"], done["missed"]), (1, False, ["f_tests"], {}, []))
         self.assertIn("UNSTABLE f_tests", said)
+        self.assertIn("route: UNSTABLE, ", said)
         self.assertFalse(self.wide.exists())
         self.assertEqual(self.chosen("docs/x.md")[0], ["f_tests"], "it stays chosen")
 

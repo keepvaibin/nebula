@@ -431,8 +431,9 @@ def cycle(args):
         mark("tested")
         if code == 0:       # else these edits are still to be judged, also when they are committed before the next cycle
             state["seen"] = {"commit": seen[0], "files": seen[1]}
-        # Some tests judge the time they take and fail beside others: each failure is played again, one at a time. It is said either way, and
-        # the state keeps it as failed, so it is chosen until it passes beside others.
+        # A test that fails beside others and passes alone (a race, a time it judges, a file it shares) is played again, one at a time, to tell it
+        # from a plain failure. It is no pass: the cycle is UNSTABLE, red, and the state keeps it as failed, so it is chosen until it passes
+        # beside others. Only a plain failure counts as a miss of the narrow choice.
         unstable = []
         if bad and args.jobs > 1 and "(all)" not in bad and len(bad) <= AGAIN:
             kept = {n: state["tests"][n] for n in bad}
@@ -450,7 +451,7 @@ def cycle(args):
         if done["missed"] and files:
             with open(args.wide, "a", encoding="utf-8", newline="\n") as f:
                 f.writelines("%s\tmissed %s on %s\n" % (name, ", ".join(done["missed"])[:300], time.strftime("%Y-%m-%d")) for name in files)
-    done["seconds"], done["passed"] = marks, code == 0 and not done.get("failed")
+    done["seconds"], done["passed"] = marks, code == 0 and not done.get("failed") and not done.get("unstable")
     verdict.write(out / "cycle.json", done)
     if code:
         tail = (out / "build.log").read_text(encoding="utf-8", errors="replace").splitlines()
@@ -458,10 +459,11 @@ def cycle(args):
     for name, reason in sorted((done.get("failed") or {}).items()):
         print("route: FAILED %s: %s" % (name, reason))
     for name in done.get("unstable", ()):
-        print("route: UNSTABLE %s: it failed beside others and passed alone" % name)
+        print("route: UNSTABLE %s: it failed beside others and passed alone: red until it passes beside others" % name)
     for name in done["missed"]:
         print("route: MISSED by the narrow choice: %s" % name)
-    print("route: %s, %s of %d tests, %s in %.1f s: %s" % ("PASS" if done["passed"] else "BUILD FAILED" if code else "FAIL", done.get("ran", 0), done["of"],
+    print("route: %s, %s of %d tests, %s in %.1f s: %s" % ("PASS" if done["passed"] else "BUILD FAILED" if code else
+                                                       "FAIL" if done.get("failed") else "UNSTABLE", done.get("ran", 0), done["of"],
                                                        ", ".join("%s %.1f" % m for m in marks.items()), time.perf_counter() - began, out))
     return 0 if done["passed"] else 1
 

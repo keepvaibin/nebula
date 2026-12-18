@@ -10,6 +10,8 @@
     "device-lost-building",
     "device-lost-busy-cpu",
     "device-lost-slow-driver",
+    "device-lost-menu",
+    "settings-pointer-release",
     "camera-step",
     "low-vram-budget",
     "window-small",

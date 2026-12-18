@@ -1829,7 +1829,12 @@ private:
     // where the star pointer is, or a finger (NebulaHost::menuFinger) as itself.
     bool mPressed = false;  // came down this step
     bool mHeld = false;     // down
-    bool mTapped = false;   // what the buttons answer: A pressed, or a finger lifted this step without having moved
+    bool mTapped = false;   // what the buttons answer: A or a finger let go this step where it went down (within the slop)
+    // A (the pointer's) down since this menu saw it go down, and where: let go within cDragStart of there, it taps. A press
+    // that opened the menu, or one made before the pointer came onto the picture, taps nothing.
+    bool mPointerDown = false;
+    f32 mPointerDownX = 0.0f;
+    f32 mPointerDownY = 0.0f;
     // The finger, while it is the pointer: the touch taken last, whether this menu has it down, whether it was lifted
     // before this menu saw it down (it is lifted at the next step), whether it went past the touch slop (a drag, never a
     // tap), whether it came down on a gliding list (it stops the list and does nothing else), its speed as it was lifted
@@ -4305,13 +4310,15 @@ bool NebulaSettingsScreen::dragMove(NebulaFrameMove* pMove, u32 axis, f32 at, f3
 // touched however fast it moves on; past the display's touch slop it drags and never taps, however short the drag; let
 // go, the buttons answer only a finger that never moved (a tap), and a flick's speed is the list's glide. A touch that
 // came and went between two steps is pressed at this one and lifted at the next. A finger that lands on a gliding list
-// only stops it.
+// only stops it. The pointer's A acts as a finger does, as buttons on every desktop do: what it is let go on is chosen,
+// so a press can still be taken back by moving off before letting go (C-35); an arrow held down still steps as it is.
 bool NebulaSettingsScreen::readInput(f32* pX, f32* pY) {
     mPressed = false;
     mTapped = false;
     NebulaMenuFinger finger;
     mTouch = NebulaHost::menuFinger(&finger);
     if (mTouch) {
+        mPointerDown = false;
         f32 fingerX = finger.x;
         f32 fingerY = finger.y;
         if (finger.touch != mTouchSeen) {
@@ -4346,6 +4353,7 @@ bool NebulaSettingsScreen::readInput(f32* pX, f32* pY) {
     mTouchLiftDue = false;
     if (!MR::isPointerInScreen(PLAYER_1)) {
         mHeld = false;
+        mPointerDown = false;
         return false;
     }
     // The player's pointer as StarPointerController maps it to the screen.
@@ -4354,7 +4362,14 @@ bool NebulaSettingsScreen::readInput(f32* pX, f32* pY) {
     toMenu(pointer.x, pointer.y, pX, pY);
     mPressed = MR::isPressedJump(PLAYER_1);
     mHeld = MR::isHeldJump(PLAYER_1);
-    mTapped = mPressed;
+    if (mPressed) {
+        mPointerDown = true;
+        mPointerDownX = *pX;
+        mPointerDownY = *pY;
+    } else if (mPointerDown && !mHeld) {
+        mPointerDown = false;
+        mTapped = __builtin_fabsf(*pX - mPointerDownX) <= cDragStart && __builtin_fabsf(*pY - mPointerDownY) <= cDragStart;
+    }
     return true;
 }
 
@@ -5028,7 +5043,7 @@ void NebulaSettingsScreen::edgeScroll(s32 list, f32 y) {
 }
 
 // The pointer over the HOME Menu's answers: a mouse or a remote moving onto one selects it (the host's selection, as the
-// keys move it), A chooses it; a finger's tap chooses it. The host's menu plays its sounds.
+// keys move it), A let go on it chooses it; a finger's tap chooses it. The host's menu plays its sounds.
 void NebulaSettingsScreen::readHomePointer(f32 x, f32 y) {
     if (mTouch && !mHeld && !mTapped) {
         return;  // a finger lifted points at nothing
@@ -6214,6 +6229,7 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mHomePointed = -1;
             mPointerRow = -1;
             mPressing = false;
+            mPointerDown = false;
             mScrollDrag = false;
             mDraggedAt = -1;
             // The menu opening on a screen of its own shows its top (MODQA-072); on a page, the selection.
