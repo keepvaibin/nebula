@@ -607,7 +607,8 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string original = code_of(text, "void fur_light(float3 eye");
     const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
-    expect(original.size() == 759u && fnv1a(original) == 0xd2de0fa01d7510a2ull, "the original look's fur channels are the code it shipped with");
+    // 731 and 0x9f164769a8a01f4c since the ambient's AMBIENT_TERM(x), (x) everywhere, left the text (P-368): the same sums.
+    expect(original.size() == 731u && fnv1a(original) == 0x9f164769a8a01f4cull, "the original look's fur channels are the code it shipped with");
     expect(pixel.size() == 506u && fnv1a(pixel) == 0x17effc87b3ad065full && pixel.find("native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color)") != std::string::npos,
            "the fur's pixel stage is the code it shipped with, the radial fog's eye handed in");
     const std::string vertex = code_of(text, "void material_vertex(NativeVertex v, inout NativeVaryings o) {");

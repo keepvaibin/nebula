@@ -16,7 +16,7 @@ struct MaterialConstants {
 
 // Channel 0's colour at a place: light 0 over the ambient.
 float3 trample_light(float3 eye, float3 nrm) {
-    return material.mat_color.rgb * saturate((AMBIENT_TERM(material.amb_color.rgb) * 255.0 + channel_light(0u, 3u, 2u, eye, nrm).rgb) / 255.0);
+    return material.mat_color.rgb * saturate((material.amb_color.rgb * 255.0 + channel_light(0u, 3u, 2u, eye, nrm).rgb) / 255.0);
 }
 
 
