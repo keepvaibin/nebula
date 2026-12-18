@@ -57,6 +57,7 @@ float4 rt_grey_metal_hue(uint kind) {
     return kind == 2u ? float4(1.0132f, 1.0007f, 0.9538f, 1.0f)    // silver 0.972 0.960 0.915
          : kind == 4u ? float4(0.9942f, 0.9995f, 1.0225f, 1.0f)    // iron 0.562 0.565 0.578
          : kind == 5u ? float4(0.9917f, 1.0025f, 0.9989f, 1.0f)    // chrome 0.550 0.556 0.554
+         : kind == 8u ? float4(0.9935f, 0.9995f, 1.0238f, 1.0f)    // weathered steel 0.328 0.330 0.338
          : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 

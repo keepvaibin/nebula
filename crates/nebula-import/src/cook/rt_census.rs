@@ -408,12 +408,13 @@ pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
 /// deck (12-17: darker metallic grey, its roughness and highlights), which polished mirrored its bright sky as cream.
 pub const OWNER_FINISHES: [(&str, &str, f32); 6] = [
     ("hugebattleshipplanet", "partsY_v", 0.30),
-    // Battlerock's saucers: iron as the decks (owner 12-17: pale mirror chrome read wrong beside them).
-    ("ufonormalb", "MetalMat", 0.30),
-    ("ufonormalb", "MetalMat(2)", 0.30),
-    ("ufonormalb", "MetalMat(3)", 0.30),
-    ("ufonormald", "MetalMat", 0.30),
-    ("ufostronga", "MetalMat", 0.30),
+    // Battlerock's saucers: dark weathered steel (owner 12-17: roughness 0.35 to 0.45; at 0.30 their tops mirrored the
+    // yellow nebula as cream).
+    ("ufonormalb", "MetalMat", 0.40),
+    ("ufonormalb", "MetalMat(2)", 0.40),
+    ("ufonormalb", "MetalMat(3)", 0.40),
+    ("ufonormald", "MetalMat", 0.40),
+    ("ufostronga", "MetalMat", 0.40),
 ];
 pub const TIER_A_WEATHERED_RANGE: (f32, f32) = (0.20, 0.24);
 /// A metal the game paints as a mirror (a painted reflection of this share or more of its look, census column 10) is
