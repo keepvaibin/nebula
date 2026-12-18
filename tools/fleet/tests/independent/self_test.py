@@ -194,7 +194,7 @@ class Inventory(unittest.TestCase):
 
     def test_the_user_is_not_named(self):
         import inventory
-        for text in (r"C:\\Users\\someone\\AppData\\Local\\Temp\\x", "c:/Users/someone/AppData/Local/Temp/x", r"'C:\\Users\\some", r"D:\Users\someone"):
+        for text in (r"C:\\Users\\someone\\AppData\\Local\\Temp\\x", "c:/Users/someone/AppData/Local/Temp/x", r"'C:\\Users\\some", r"D:\Users\someone"):  # release-check: allow
             self.assertNotIn("some", inventory.scrubbed(text))
         self.assertEqual(inventory.scrubbed("three users of D:/work"), "three users of D:/work")
 

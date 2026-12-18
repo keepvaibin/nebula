@@ -101,7 +101,7 @@ class Made:
 
     def git(self, *words):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(self.tree), *words], check=True,
+        subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(self.tree), *words], check=True,  # release-check: allow
                        capture_output=True, env=env)
 
 
