@@ -33,8 +33,8 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 - **Platforms and renderers:** Windows 7 SP1–11 (Direct3D 12, Direct3D 11 and Vulkan in one install), Linux (x86-64 and
   ARM64, Vulkan), macOS 12+ (Apple Silicon and Intel, Metal) and Android 8+ (Vulkan, including custom Turnip drivers).
-- **Regions and languages:** North America (RMGE01), Europe (RMGP01), Japan (RMGJ01) and Korea (RMGK01) discs,
-  with Nebula's menus translated into all 14 of the game's languages.
+- **Regions and languages:** North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01) discs, each in its own
+  languages, with Nebula's menus in the game's language. Korea (RMGK01) is experimental: not yet tested on a real disc.
 - **Graphics:** Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader pipelines, arbitrary
   aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface smoothing, Dolphin-format
   texture packs and replacement movies (MP4, MKV, WebM).
@@ -75,13 +75,15 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 ## Requirements
 
-- Super Mario Galaxy (revision 0; Korea also revision 1) as a disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ) or extracted folder:
-  North America (RMGE01), Europe (RMGP01), Japan (RMGJ01) or Korea (RMGK01)
+- Super Mario Galaxy (revision 0) as a disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ) or extracted folder: North America
+  (RMGE01), Europe (RMGP01) or Japan (RMGJ01). Korea (RMGK01, revision 0 or 1) is experimental: not yet tested on a real
+  disc.
 - Windows 7 SP1 or later, 64-bit (Direct3D 12 needs Windows 10); a CPU with SSE4.2; 4 GB of RAM; a GPU with Direct3D 12 or
   Direct3D 11
 - Linux on x86-64 with glibc 2.39 or later (for example Ubuntu 24.04 or Fedora 40) and a Vulkan 1.1 driver
 - macOS 12 or later, on Apple silicon or Intel
-- Android 8 or later, 64-bit ARM, with Vulkan 1.1
+- Android 8 or later, 64-bit ARM, with Vulkan 1.1. Tested on Qualcomm Adreno graphics; Arm Mali graphics (for example
+  Mali-G57 and Mali-G720) are experimental, and the game can stop during the opening there (issues 82 and 83).
 
 ## Install
 
@@ -121,15 +123,16 @@ To import a Dolphin save, right-click Super Mario Galaxy in Dolphin, choose **Op
 
 ## Languages
 
-Each disc plays in its own languages. Nebula's menus use the game's language and are available in all 14 of the
-game's languages.
+Each disc plays in its own languages, and Nebula's menus use the game's language. The North American, European and
+Japanese discs hold ten language versions between them (English, French and Spanish each in a North American and a
+European version).
 
 | Disc | Languages |
 |---|---|
 | North America (RMGE01) | English, French, Spanish |
 | Europe (RMGP01) | English, French, German, Spanish, Italian, Dutch |
 | Japan (RMGJ01) | Japanese |
-| Korea (RMGK01) | Korean |
+| Korea (RMGK01) | Korean (experimental: not yet tested on a real disc) |
 
 ## Mods
 

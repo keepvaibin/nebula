@@ -42,7 +42,7 @@
       "question_1": "Is Nebula an emulator or a native PC port?",
       "paragraph_1": "Nebula is a native port, not an emulator. Nebula v2 builds Super Mario Galaxy from SMGCommunity’s Petari decompilation into native code for each system, and draws it with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game.",
       "question_2": "What changed from Nebula v1 to Nebula v2?",
-      "paragraph_2": "Nebula v1 was a static recompilation of the game’s Wii program, for Windows only. Nebula v2 is built from the Petari decompilation and replaces the console-era graphics, audio, loading, menus and input with native ones. The gameplay, physics and 60 Hz game logic stay as they were. Nebula v2 adds Linux, macOS and Android, menus in all 14 of the game’s languages, mods and achievements.",
+      "paragraph_2": "Nebula v1 was a static recompilation of the game’s Wii program, for Windows only. Nebula v2 is built from the Petari decompilation and replaces the console-era graphics, audio, loading, menus and input with native ones. The gameplay, physics and 60 Hz game logic stay as they were. Nebula v2 adds Linux, macOS and Android, menus in the game’s language, mods and achievements.",
       "question_3": "Which platforms does Nebula support?",
       "paragraph_3": "Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with 64-bit ARM. On iPhone and iPad with iOS 16 or later, you build Nebula on a Mac and install it yourself: there is no App Store version. Nebula v1.0.2 runs on Windows."
     },
@@ -53,7 +53,7 @@
       "placeholder_1": "Try controller, DLSS or saves",
       "paragraph_1": "No matching topics. Try another word or report the problem below.",
       "question_1": "Setup rejects my game",
-      "paragraph_2": "Nebula v2 reads the North American (RMGE01), European (RMGP01), Japanese (RMGJ01) and Korean (RMGK01) releases. Nebula v1.0.2 needs the North American release, RMGE01, revision 0. Modified or patched disc images fail the check.",
+      "paragraph_2": "Nebula v2 reads the North American (RMGE01), European (RMGP01) and Japanese (RMGJ01) releases, and experimentally the Korean release (RMGK01), which has not yet been tested on a real disc. Nebula v1.0.2 needs the North American release, RMGE01, revision 0. Modified or patched disc images fail the check.",
       "question_2": "The game is slow",
       "paragraph_3": "Lower the internal resolution or the interpolation target, use an upscaler, or choose the Performance preset.",
       "link_1": "See performance settings",

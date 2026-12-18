@@ -57,7 +57,7 @@
       "paragraph_3": "macOS 12 or newer, on Apple silicon and Intel Macs. Download it from the GitHub releases page and open Nebula.app.",
       "label_4": "v2",
       "subheading_4": "Android",
-      "paragraph_4": "Android 8 or newer, 64-bit ARM, Vulkan 1.1. Touch controls and controllers.",
+      "paragraph_4": "Android 8 or newer, 64-bit ARM, Vulkan 1.1. Touch controls and controllers. Tested on Qualcomm Adreno graphics; Arm Mali graphics are experimental.",
       "label_5": "Build it yourself",
       "subheading_5": "iPhone and iPad",
       "paragraph_5": "Not on the App Store. Build Nebula on a Mac and install it with a sideloading tool.",
@@ -66,7 +66,7 @@
     "before": {
       "div_1": "YOUR GAME",
       "heading_1": "Game files",
-      "paragraph_1": "Nebula includes no game files. You need Super Mario Galaxy for Wii from North America (RMGE01), Europe (RMGP01), Japan (RMGJ01) or Korea (RMGK01), as a disc image (ISO, RVZ, WIA, WBFS, CISO or GCZ) or an extracted folder.",
+      "paragraph_1": "Nebula includes no game files. You need Super Mario Galaxy for Wii from North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01), as a disc image (ISO, RVZ, WIA, WBFS, CISO or GCZ) or an extracted folder. The Korean disc (RMGK01) is experimental: not yet tested on a real disc.",
       "link_1": "System requirements"
     },
     "footer": {

@@ -93,7 +93,7 @@ Some of this has been in the works for a while and I never fully updated you on 
 
 Nebula v2 runs on **Windows**, **Linux** (including the Steam Deck), **macOS**, and **Android**. On Windows you get three renderers in one install, Direct3D 12, Direct3D 11 (for older GPUs that don't support 12) and Vulkan, and you can switch between them in the settings. Linux uses Vulkan on both x86-64 and ARM64, macOS uses Metal, and Android uses Vulkan, with support for custom drivers like Turnip on Adreno GPUs.
 
-The **European and Japanese discs** are supported now too, not just the North American one, along with all 14 of the game's languages. Nebula's own menus are translated into all 14 as well.
+The **European and Japanese discs** are supported now too, not just the North American one, along with every language they hold. Nebula's own menus follow the game's language. The Korean disc is experimental: it has not yet been tested on a real disc.
 
 ![The Super Mario Galaxy title screen from the Japanese disc](japanese-title.jpg 'The Japanese disc, running in Nebula v2.')
 
