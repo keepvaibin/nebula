@@ -79,16 +79,43 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         std::move(help)});
     }
     if (traced) {
-        static constexpr const char* kPresets[] = {"LOW", "MEDIUM", "HIGH", "ULTRA"};
-        rows.push_back({"RAY TRACING PRESET", kPresets[static_cast<std::size_t>(render.chosen.rt_preset)],
-                        [&host](RenderConfig& draft, int delta) {
-                            draft.chosen.rt_preset = static_cast<RtPreset>(
-                                settings_step(static_cast<unsigned>(draft.chosen.rt_preset), 4u, delta));
+        // Low to Ultra, then Custom: the player's own six levels, as they were last set (kept while a named preset is
+        // chosen). The six parts follow at once under it, always the same rows, so the focus stays where it is.
+        static constexpr const char* kPresets[] = {"LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
+        static constexpr unsigned kPresetSteps = kRtNamedPresets + 1u;
+        const auto preset_at = [](const GraphicsChoices& chosen) {
+            return std::min(static_cast<unsigned>(chosen.rt_preset), kPresetSteps - 1u);
+        };
+        rows.push_back({"RAY TRACING PRESET", kPresets[preset_at(render.chosen)],
+                        [&host, preset_at](RenderConfig& draft, int delta) {
+                            draft.chosen.rt_preset = static_cast<RtPreset>(settings_step(preset_at(draft.chosen), kPresetSteps, delta));
                             settle(draft, host.query(draft));
                         },
-                        state.ray_tracing_rounded
-                            ? "YOUR CUSTOM LEVELS FROM THE LAST VERSION WERE CHANGED TO THE NEAREST PRESET"
-                            : "HIGHER PRESETS TRACE MORE LIGHT AND LOWER THE FRAME RATE"});
+                        "HIGHER PRESETS TRACE MORE LIGHT AND LOWER THE FRAME RATE. CHANGING A PART BELOW MAKES IT CUSTOM"});
+        // Each part's own level (kRtParts' order). One changed makes the preset Custom from the levels shown, the other
+        // five kept; a step past the ends changes nothing, and so does not make it Custom either.
+        static constexpr const char* kLevels[kRtPartLevels] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"};
+        static constexpr const char* kParts[kRtParts] = {"  SUN SHADOWS", "  LOCAL AND EMISSIVE LIGHTS", "  SKY AND INDIRECT LIGHTING",
+                                                         "  REFLECTIONS", "  WATER, GLASS AND CRYSTALS", "  VOLUMETRICS"};
+        static constexpr const char* kPartHelp[kRtParts] = {
+            "SHADOWS FROM THE SUN WITH SOFT EDGES",
+            "LAMPS, FIRE, STARS AND GLOWING OBJECTS LIGHT AND SHADOW WHAT IS AROUND THEM",
+            "SKY LIGHT AND LIGHT BOUNCING OFF SURFACES SOFTLY FILL SHADED AREAS",
+            "TRACED REFLECTIONS ON METAL, WATER AND POLISHED FLOORS",
+            "WAVES, REFRACTION AND CLEAR DEPTHS IN WATER, GLASS, ICE AND CRYSTALS",
+            "LIGHT SHAFTS THROUGH HAZE, SPOTLIGHT BEAMS AND GLOW UNDER WATER"};
+        const RtLevels levels = rt_levels_chosen(render.chosen);
+        for (unsigned p = 0; p < kRtParts; ++p) {
+            rows.push_back({kParts[p], kLevels[std::min<unsigned>(levels[p], kRtPartLevels - 1u)],
+                            [&host, p](RenderConfig& draft, int delta) {
+                                const unsigned now = rt_levels_chosen(draft.chosen)[p];
+                                const unsigned next = settings_step(now, kRtPartLevels, delta);
+                                if (next == now) return;
+                                set_rt_part_level(draft.chosen, p, next);
+                                settle(draft, host.query(draft));
+                            },
+                            kPartHelp[p]});
+        }
         // What cleans the traced light's noise. A choice this device does not run says why, and steps from there.
         static constexpr const char* kDenoisers[] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN"};
         std::string value = kDenoisers[static_cast<std::size_t>(render.chosen.rt_denoiser)];

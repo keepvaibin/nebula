@@ -27,7 +27,6 @@ struct GraphicsPageState {
     bool temporal_upscaling = false;
     bool curved_surfaces_offered = false;
     bool dynamic_resolution_offered = false;
-    bool ray_tracing_rounded = false;  // the settings file's own ray tracing levels became the nearest preset
     // The most MSAA samples the renderer's scene target takes (RenderFeatureCaps::msaa_max_samples), 1 for none: the
     // MSAA row offers no more. 8 before a renderer reports one.
     unsigned msaa_max_samples = 8;

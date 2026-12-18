@@ -51,6 +51,41 @@ def events(header):
     return rows
 
 
+# What each event's row says to a reader (the header's comment says it to a programmer): one entry for every event of
+# nebula_mod_api.h, and none for another; the tool stops on either.
+WORDS = {
+    'NEBULA_MOD_EVENT_FRAME': 'Every frame, across all scenes including menus.',
+    'NEBULA_MOD_EVENT_STAGE_FRAME': 'Every stage frame before actors update.',
+    'NEBULA_MOD_EVENT_STAGE_START': 'A stage started. `name`: stage name; `value`: mission number.',
+    'NEBULA_MOD_EVENT_PLAYER_DAMAGE': 'The player lost 1 health point.',
+    'NEBULA_MOD_EVENT_PLAYER_MISS': 'The player lost a life. `value`: cause (`0` = fell out of bounds).',
+    'NEBULA_MOD_EVENT_POWER_UP': "The player's power-up changed. `value`: new form (`NEBULA_POWER_UP_*`).",
+    'NEBULA_MOD_EVENT_COIN': 'Coins were added. `value`: delta count.',
+    'NEBULA_MOD_EVENT_STAR_BIT': 'Star Bits were added. `value`: delta count.',
+    'NEBULA_MOD_EVENT_STAR_GET': 'A Power Star was collected. `name`: galaxy name; `value`: star number.',
+    'NEBULA_MOD_EVENT_CUTSCENE_START': 'A cutscene started. `name`: cutscene name.',
+    'NEBULA_MOD_EVENT_CUTSCENE_END': 'A cutscene ended. `name`: cutscene name.',
+    'NEBULA_MOD_EVENT_ACTOR_APPEAR': 'An actor appeared. `actor`: object pointer; `name`: actor name. (Costs one call per actor.)',
+    'NEBULA_MOD_EVENT_ACTOR_KILL': 'An actor was killed. `actor`: object pointer; `name`: actor name. (Costs one call per actor.)',
+    'NEBULA_MOD_EVENT_PLAYER_SPIN': 'The player started a spin.',
+    'NEBULA_MOD_EVENT_PLAYER_JUMP': 'The player jumped off the ground.',
+    'NEBULA_MOD_EVENT_PLAYER_LAND': 'The player landed on the ground.',
+    'NEBULA_MOD_EVENT_PAUSE': 'Pause menu toggled. `value`: `1` (opened) or `0` (closed).',
+    'NEBULA_MOD_EVENT_STAGE_END': 'The stage is unloading; actors and layouts are destroyed immediately after. `name`: stage name.',
+    'NEBULA_MOD_EVENT_GAME_SAVE': 'Save data was written.',
+    'NEBULA_MOD_EVENT_POWER_STAR_APPEAR': 'A Power Star spawned in the stage. `value`: star number.',
+    'NEBULA_MOD_EVENT_TALK_LINE': 'A dialogue line opened in a speech balloon. `actor`: speaker; `name`: message ID (as used in `luma.json` `text`, or `null` if unnamed).',
+    'NEBULA_MOD_EVENT_TALK_CHOICE': 'The player answered a yes/no prompt. `value`: `1` (yes) or `0` (no); `actor`: speaker; `name`: question message ID.',
+    'NEBULA_MOD_EVENT_CUTSCENE_PART': 'A cutscene segment started. `value`: 0-based part index; `name`: part name in the time sheet.',
+    'NEBULA_MOD_EVENT_CAMERA_CHANGE': 'The active camera changed. `value`: `0` (area camera or exit from last event camera) or `1` (event camera); `name`: camera ID in the stage table.',
+    'NEBULA_MOD_EVENT_SOUND_START': 'A sound effect started. `value`: disc sound ID (`0xSSGGWWWW`), or `-1` for custom mod sounds; `name`: sound name. (Costs one call per sound.)',
+    'NEBULA_MOD_EVENT_EFFECT_START': "An actor emitted a particle effect. `actor`: emitter; `name`: effect name in the actor's effect table.",
+    'NEBULA_MOD_EVENT_SCREEN': 'A UI layout (HUD counter, menu, or message box) was shown (`value: 1`) or hidden (`value: 0`). `name`: internal layout name.',
+    'NEBULA_MOD_EVENT_ACTOR_MESSAGE': 'An actor received a hit-sensor message (attack, stomp, push, grab). `actor`: receiver; `name`: receiver name; `value`: message ID (see [Messages](#messages-nebula_mod_event_actor_message)).',
+    'NEBULA_MOD_EVENT_PLAYER_ACTION': 'The player entered a special status (swimming, hanging, sliding, falling). `value`: status ID (see [Player actions](#player-actions-nebula_mod_event_player_action)).',
+}
+
+
 HEAD = re.compile(r"^(?P<indent> {0,4})(?:[\w:<>*&]+\s+)*?(?P<name>[\w:~]+)\s*\([^;{}]*\)\s*(?:const\s*)?\{\s*$")
 NAMESPACE = re.compile(r"^namespace (\w+) \{")
 
@@ -107,30 +142,29 @@ def main():
     actions = enum_values((src / "Player/MarioState.hpp").read_text(encoding="utf-8"), "enum MarioStatus", "MarioStatus_")
     raised = raisers(tree / "native/petari/src")
     lines = [
-        "An achievement's `when` (luma.json `pre_standard.achievements`) names one of these events by its lower-case name",
-        "(`star_get`), with the `name` and `value` it must carry.",
+        "* **Achievements:** In `luma.json` (`pre_standard.achievements`), an achievement's `when` clause matches an event by lowercase short name (for example, `star_get`) along with optional `name` and `value` filters.",
+        '* **Event subscriptions:** Mod code can listen asynchronously via the [events service](services/events.md), receiving notifications at the start of the next frame where all API calls are safe.',
+        '* **Synchronous hooks:** To intercept an event at the exact moment it occurs—such as canceling damage, altering a count, or swapping a sound—hook the function listed under **Raised in** using `hook before` or `hook after` in LumaScript (see [Hooks](lumascript/hooks.md)) or `luma.h` in C.',
+        '',
+        'An event with no active subscribers costs only a single load and branch.',
         "",
-        "A mod's code watches them with the events service: it is told at the start of the next frame, where it may do",
-        "anything (see [events](services/events.md)). To act at the moment itself (cancel a hit, change a count, play",
-        "another sound), it hooks the function that raises the event, named below (LumaScript `hook before` or",
-        "`hook after`; see [Hooks](lumascript/hooks.md); in C, `luma.h`). An event nothing waits for costs the game one",
-        "load and one branch.",
-        "",
-        "| Event | When, and what it carries | Raised in |",
+        '| Event | Trigger and payload | Raised in |',
         "|---|---|---|",
     ]
-    for name, words in events(tree / "native/include/nebula_mod_api.h"):
+    named = [name for name, _ in events(tree / "native/include/nebula_mod_api.h")]
+    if sorted(named) != sorted(WORDS):
+        raise SystemExit("events_list.py WORDS: no words for %s; words for no event: %s"
+                         % (sorted(set(named) - set(WORDS)) or "none", sorted(set(WORDS) - set(named)) or "none"))
+    for name in named:
         where = ", ".join(f"`{f}`" for f in raised.get(name, []))
         if not where:
             raise SystemExit(f"{name}: raised by no function of the game's source")
-        lines.append(f"| `{name}` | {words.replace('|', '/')} | {where} |")
+        lines.append(f"| `{name}` | {WORDS[name].replace('|', '/')} | {where} |")
     lines += [
         "",
         "## Messages (NEBULA_MOD_EVENT_ACTOR_MESSAGE)",
         "",
-        "The game's objects talk through messages: the player's stomp on a Goomba is `ACTMES_PLAYER_TRAMPLE` sent to it.",
-        "Ranges: the player's attacks lie between `ACTMES_PLAYER_ATTACK_START` and `ACTMES_PLAYER_ATTACK_END`, enemies'",
-        "between `ACTMES_ENEMY_ATTACK_START` and `ACTMES_ENEMY_ATTACK_END`.",
+        'Actors communicate through `HitSensor` message IDs—for example, stomping a Goomba sends `ACTMES_PLAYER_TRAMPLE`. Player attack messages fall between `ACTMES_PLAYER_ATTACK_START` and `ACTMES_PLAYER_ATTACK_END`; enemy attack messages fall between `ACTMES_ENEMY_ATTACK_START` and `ACTMES_ENEMY_ATTACK_END`.',
         "",
         "| Message | Number |",
         "|---|---|",
@@ -140,8 +174,7 @@ def main():
         "",
         "## Player actions (NEBULA_MOD_EVENT_PLAYER_ACTION)",
         "",
-        "Actions the player's code runs on its own (the ordinary moves, running and jumping, are not actions here: they",
-        "come as PLAYER_JUMP, PLAYER_LAND and PLAYER_SPIN). Names sharing a number are one action.",
+        "These IDs correspond to Mario's dedicated status modules (standard running, jumping, landing, and spinning emit `PLAYER_JUMP`, `PLAYER_LAND`, and `PLAYER_SPIN` instead). Names sharing a number are aliases for the same status.",
         "",
         "| Action | Number |",
         "|---|---|",

@@ -1318,6 +1318,15 @@ ButtonIconSpec keyboard_icon_spec(const BindingTable& table, bool menu) noexcept
         any = any || icon.has_value();
     }
     spec.glyphs[static_cast<std::size_t>(ButtonIcon::Pad)] = any ? ButtonGlyph::Dpad : ButtonGlyph::Keep;
+    // The spin: its first key or mouse button with an icon of its own (a named key has no cell of its own to show).
+    for (const InputSource source : table[GameInput::Shake]) {
+        const std::optional<std::uint8_t> icon = key_icon(source);
+        if (icon.has_value() && *icon != kKeyIconOther) {
+            spec.spin_glyph = ButtonGlyph::Key;
+            spec.spin_place = *icon;
+            break;
+        }
+    }
     return spec;
 }
 
@@ -1363,6 +1372,9 @@ ButtonIconSpec button_icon_spec(ButtonIconStyle style, const BindingTable& table
         spec.glyphs[static_cast<std::size_t>(ButtonIcon::Home)] = home.glyph;
         spec.places[static_cast<std::size_t>(ButtonIcon::Home)] = home.place;
     }
+    const GlyphPlace spin = first(GameInput::Shake);
+    spec.spin_glyph = spin.glyph;
+    spec.spin_place = spin.place;
     return spec;
 }
 

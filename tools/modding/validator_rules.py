@@ -47,6 +47,7 @@ PHRASES = [
     ("Select", "Selectors"), ("Column", "Columns"), ("Type", "Value types"), ("Code", "Code"), ("Lib", "Libraries"),
     ("Hook", "Hooks"), ("LeftOut", "Names the game's self-description leaves out"), ("Kit", "Library data"),
     ("Missing", "Rules not checked"), ("Open", "Opening a file"), ("Cook", "Preparing files"), ("Pack", "Modpacks"),
+    ("Rt", "Tables of surfaces, lamps, water and skies"),
 ]
 
 

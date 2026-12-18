@@ -972,17 +972,15 @@ impl Partition {
 }
 
 /// The largest game.pak a release makes, in bytes: the four differ by some 15 MB. Measured again when store::VERSION changes
-/// (cook/store.rs), by the disc tests and by every import that is larger (write_cooked_pak says so). Store 66: 4 236 915 704
-/// (RMGP01; RMGE01 4 229 516 967, RMGJ01 4 224 524 946), 991 MB less than store 65 now that no sky's texels or stage's baked
-/// light are cooked.
-pub const COOKED_GAME: u64 = 4_270_000_000;
+/// (cook/store.rs), by the disc tests and by every import that is larger (write_cooked_pak says so).
+pub const COOKED_GAME: u64 = 5_260_000_000;
 
 /// The free room an import is asked to have, in bytes: every shell asks this one number (c_api.rs, jni.rs) before it starts, and
 /// the importer itself before it writes.
 pub const ROOM_NEEDED: u64 = COOKED_GAME + (256 << 20);
 
-/// The room asked for a disc whose files are `files` bytes: ROOM_NEEDED for a release, whose surfaces and fluids come to
-/// more than its files; a small disc (a test's) in proportion.
+/// The room asked for a disc whose files are `files` bytes: ROOM_NEEDED for a release, whose surfaces, skies and baked light come to
+/// its files; a small disc (a test's) in proportion.
 fn cooked_size(files: u64) -> u64 {
     files.saturating_mul(2).saturating_add(64 << 20).min(ROOM_NEEDED.max(files.saturating_add(files / 4)))
 }

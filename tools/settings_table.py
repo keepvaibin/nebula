@@ -129,7 +129,7 @@ def table_rows(root, errors):
 def named_keys(root):
     """The keys the two readers name themselves, beside the ones they take from the list."""
     render = strip_comments(read(root, 'runtime/src/render/render_config.cpp'))
-    take = render[render.index('bool take('):render.index('static RtPreset nearest_preset(')]
+    take = render[render.index('bool take('):render.index('static Look look_of(')]
     keys = {('config', key) for key in re.findall(r'\bkey == "([a-z0-9_]+)"', take)}
     levels = re.search(r'kOldLevelKeys\[\w*\]\s*=\s*\{([^}]*)\}', render)
     keys |= {('config', key) for key in re.findall(r'"([a-z0-9_]+)"', levels[1] if levels else '')}

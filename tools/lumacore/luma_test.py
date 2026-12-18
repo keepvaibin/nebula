@@ -2204,14 +2204,26 @@ def build_store_version(bin_folder):
 
 
 def run_pause(args):
-    """The pauses of a run for --yield-lock (tools/gate/yielding.py), or None: no lock named, or not Windows."""
+    """The pauses of a run (tools/gate/yielding.py): for --yield-lock, and on this PC for an interactive session, which holds the card
+    before any scheduled game (tools/gate/interactive.py: the owner's reservation, or a Nebula game on the player's desktop that nobody
+    scheduled; this run's own processes are not one). None when not Windows, or when a test kit without the gate's tools names no lock."""
     lock = getattr(args, "yield_lock", None)
-    if not lock or platform.system() != "Windows":
+    if platform.system() != "Windows":
         return None
     yielding = gate_module("yielding")
     if yielding is None:
-        raise EnvRefused("--yield-lock needs tools/gate/yielding.py, which this test kit does not have")
-    return yielding.Pause(lock, say=lambda text: print(text, flush=True))
+        if lock:
+            raise EnvRefused("--yield-lock needs tools/gate/yielding.py, which this test kit does not have")
+        return None
+    interactive = gate_module("interactive")
+    session = None
+    if interactive is not None:
+        def session():
+            return interactive.owner_session(interactive.PLAN, exclude=own)
+
+        def own():
+            return yielding.tree_pids([os.getpid()])
+    return yielding.Pause(lock or None, say=lambda text: print(text, flush=True), session=session)
 
 
 def started_warm(given, previous):
@@ -3289,7 +3301,9 @@ RAN_RENDERER = re.compile(r"^\[gpu\] (?:adapter=.* api=|(?=d3d12 debug-layer))(d
 RAN_SOFTWARE = re.compile(r'^\[gpu\] adapter="(?:[^"]*(?:Microsoft Basic Render|llvmpipe|lavapipe|SwiftShader)[^"]*"|.*" .*\bsoftware=1\b)', re.I)
 RAN_PRESET = re.compile(r"^\[rt\] parts: preset (\S+)")
 RAN_SHOWN = re.compile(r"\bhost: frame (\d+),.* renderer frames (\d+)$")
-PRESETS = ("low", "medium", "high", "ultra")      # render_config.h RtPreset; High where a test names none
+# render_config.h RtPreset: the four named ones by name or id, custom by name; any other value, and none, High.
+PRESETS = ("low", "medium", "high", "ultra", "custom")
+NAMED_PRESETS = 4
 # A picture is taken within a second of the game from the step that asked it (0 to 37 frames in the 4,000 kept ones of December 2026).
 PICTURE_LATE = 60
 # The host shows two pictures a game step on every renderer and device; under one, whole steps were never drawn.
@@ -3331,11 +3345,18 @@ def preset_asked(test):
     given = dict(a.partition("=")[::2] for a in test.get("settings", []))
     if any(k.startswith("GALAXY_RAY_TRACING_") and k not in ("GALAXY_RAY_TRACING_QUALITY", "GALAXY_RAY_TRACING_DENOISER", "GALAXY_RAY_TRACING_RECONSTRUCTION",
                                                              "GALAXY_RAY_TRACING_LANDING_SHADOW") for k in given):
-        return None
+        return None   # 2.0.0's own levels: Custom or not as the old keys settle it
     if any(s["action"] in ("settings", "row", "key", "text") for s in test["steps"]) or "rt-toggle" in str(test.get("diagnostics")):
         return None
-    value = given.get("GALAXY_RT_PRESET", given.get("GALAXY_RAY_TRACING_QUALITY", "high"))
-    return PRESETS[int(value)] if value in ("0", "1", "2", "3") else value
+    if "GALAXY_RT_PRESET" in given:
+        value = given["GALAXY_RT_PRESET"]
+        if value.isdigit() and int(value) < NAMED_PRESETS:
+            return PRESETS[int(value)]
+        return value if value in PRESETS else "high"   # a value that is no preset reads as High, whatever the old key says
+    value = given.get("GALAXY_RAY_TRACING_QUALITY", "high")
+    if value.isdigit() and int(value) < NAMED_PRESETS:
+        return PRESETS[int(value)]
+    return value if value in PRESETS[:NAMED_PRESETS] else "high"
 
 
 def one_colour(path):

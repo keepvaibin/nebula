@@ -54,7 +54,6 @@ public:
     bool clock_missing = false;
     bool missed = false;
     bool dynamic_offered = false;
-    bool rounded = false;
     unsigned msaa_max = 8;
     unsigned refresh_hz = 144;
     bool generated = false;
@@ -74,7 +73,6 @@ public:
         state.frame_rates.fsr_generation_offered = generated;
         state.target_missed = missed;
         state.dynamic_resolution_offered = dynamic_offered;
-        state.ray_tracing_rounded = rounded;
         state.temporal_upscaling = temporal;
         state.folders_open = folders;
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
@@ -147,20 +145,53 @@ void look_rows() {
     check(value_of(host, config, "LOOK") == "RAY TRACED", "with the device that traces it runs");
     check(!has(rows, "MSAA") && !has(rows, "AMBIENT OCCLUSION") && has(rows, "ANTI-ALIASING"),
           "ray traced: no MSAA and no screen-space occlusion (the renderers take neither under it)");
-    check(at(rows, "RAY TRACING PRESET") == at(rows, "LOOK") + 1u && at(rows, "  DENOISER") == at(rows, "LOOK") + 2u &&
-              at(rows, "  LANDING SHADOW") == at(rows, "LOOK") + 3u,
-          "ray tracing's three rows under the look");
+    static constexpr const char* kParts[] = {"  SUN SHADOWS", "  LOCAL AND EMISSIVE LIGHTS", "  SKY AND INDIRECT LIGHTING",
+                                             "  REFLECTIONS", "  WATER, GLASS AND CRYSTALS", "  VOLUMETRICS"};
+    bool in_order = at(rows, "RAY TRACING PRESET") == at(rows, "LOOK") + 1u;
+    for (std::size_t p = 0; p < std::size(kParts); ++p) in_order = in_order && at(rows, kParts[p]) == at(rows, "RAY TRACING PRESET") + 1u + p;
+    check(in_order && at(rows, "  DENOISER") == at(rows, "LOOK") + 8u && at(rows, "  LANDING SHADOW") == at(rows, "LOOK") + 9u,
+          "under the look: the preset, its six parts in order, then the denoiser and the landing shadow");
     check(value_of(host, config, "RAY TRACING PRESET") == "HIGH", "High by default");
+    for (const char* part : kParts) check(value_of(host, config, part) == "HIGH", std::string(part) + " shows High's level");
     step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::Ultra && config.ray_tracing_quality == 3u && config.ray_tracing_levels[2] == 4u &&
+              value_of(host, config, "  VOLUMETRICS") == "ULTRA",
+          "Ultra sets every part to Ultra");
+    // Up past Ultra is Custom: the levels kept, High's to start with; up past Custom stays.
     step(host, config, "RAY TRACING PRESET", 1);
-    check(config.chosen.rt_preset == RtPreset::Ultra && config.ray_tracing_quality == 3u && config.ray_tracing_levels[2] == 4u,
-          "up past Ultra stays Ultra, every part with it");
-    for (int s = 0; s < 5; ++s) step(host, config, "RAY TRACING PRESET", -1);
-    check(config.chosen.rt_preset == RtPreset::Low && config.ray_tracing_enabled, "and down past Low stays Low, still ray traced");
-    host.rounded = true;
-    check(help_of(host, config, "RAY TRACING PRESET") == "YOUR CUSTOM LEVELS FROM THE LAST VERSION WERE CHANGED TO THE NEAREST PRESET",
-          "levels of 2.0.0 that became a preset are said");
-    host.rounded = false;
+    check(config.chosen.rt_preset == RtPreset::Custom && value_of(host, config, "RAY TRACING PRESET") == "CUSTOM" &&
+              config.ray_tracing_custom && config.ray_tracing_levels[0] == 3u,
+          "up past Ultra is Custom, its levels High's until changed");
+    step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::Custom, "and up past Custom stays there");
+    // A part changed from Low: Custom, Low's other five kept.
+    for (int s = 0; s < 6; ++s) step(host, config, "RAY TRACING PRESET", -1);
+    check(config.chosen.rt_preset == RtPreset::Low && config.ray_tracing_enabled, "down past Low stays Low, still ray traced");
+    check(value_of(host, config, "  SUN SHADOWS") == "MEDIUM" && value_of(host, config, "  VOLUMETRICS") == "OFF", "Low's parts shown");
+    step(host, config, "  REFLECTIONS", 1);
+    check(config.chosen.rt_preset == RtPreset::Custom && value_of(host, config, "RAY TRACING PRESET") == "CUSTOM" &&
+              value_of(host, config, "  REFLECTIONS") == "MEDIUM" && value_of(host, config, "  SUN SHADOWS") == "MEDIUM" &&
+              value_of(host, config, "  LOCAL AND EMISSIVE LIGHTS") == "LOW" && value_of(host, config, "  VOLUMETRICS") == "OFF",
+          "a part changed makes Custom, the other five as they were");
+    check(config.ray_tracing_custom && config.ray_tracing_levels[3] == 2u && config.ray_tracing_levels[5] == 0u, "and Custom's levels run");
+    step(host, config, "  REFLECTIONS", -1);
+    check(config.chosen.rt_preset == RtPreset::Custom, "set back to Low's levels it stays Custom");
+    step(host, config, "  VOLUMETRICS", -1);
+    check(config.chosen.rt_preset == RtPreset::Custom && config.chosen.rt_custom_levels[5] == 0u, "a step past the end changes nothing");
+    step(host, config, "  VOLUMETRICS", 1);
+    step(host, config, "RAY TRACING PRESET", -1);
+    check(config.chosen.rt_preset == RtPreset::Ultra && value_of(host, config, "  VOLUMETRICS") == "ULTRA", "a named preset shows its own levels");
+    step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::Custom && value_of(host, config, "  VOLUMETRICS") == "LOW" &&
+              value_of(host, config, "  LOCAL AND EMISSIVE LIGHTS") == "LOW",
+          "and Custom again brings its levels back");
+    // A named preset over a profile, a part changed: from the preset's levels, not the old profile.
+    step(host, config, "RAY TRACING PRESET", -1);
+    step(host, config, "  SUN SHADOWS", -1);
+    check(config.chosen.rt_preset == RtPreset::Custom && value_of(host, config, "  SUN SHADOWS") == "HIGH" &&
+              value_of(host, config, "  VOLUMETRICS") == "ULTRA",
+          "a part changed from Ultra starts from Ultra's levels");
+    for (const char* part : kParts) check(!help_of(host, config, part).empty(), std::string(part) + " says what it does");
 }
 
 void denoiser_and_landing() {

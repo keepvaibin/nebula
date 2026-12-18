@@ -3520,6 +3520,8 @@ void svc_button_icons(void*, NebulaButtonIcons* icons) {
         std::memcpy(icons->other[i], spec.other[i].data(), NEBULA_KEY_NAME_CHARS);
         icons->other[i][NEBULA_KEY_NAME_CHARS - 1] = '\0';
     }
+    icons->spin_glyph = static_cast<uint8_t>(spec.spin_glyph);
+    icons->spin_place = spec.spin_place;
 #endif
     // The game's pictures of the Wii Remote's gestures (how to shake it to spin, tilt it to steer) show where they teach
     // what the player does (A3.4): a real remote in hand, or a controller (or a phone) that makes the gesture by its own

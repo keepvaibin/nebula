@@ -20,6 +20,8 @@ class PerfMatrix(unittest.TestCase):
         keys = [c.key for c in matrix.CONFIGS]
         for preset in ("low", "medium", "high", "ultra"):
             self.assertIn(f"4k-native-{preset}", keys)
+        # Real-time ray tracing only for v2: no path traced cell
+        self.assertFalse(any("path" in c.key or "path_traced" in " ".join(c.settings) for c in matrix.CONFIGS))
         for key in ("4k-dlss-quality", "4k-dlss-performance", "1440p-native-high", "1080p-native-high", "4k-enhanced-rt-off"):
             self.assertIn(key, keys)
         for c in matrix.CONFIGS:

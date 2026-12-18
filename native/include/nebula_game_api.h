@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 185u
+#define NEBULA_GAME_API_VERSION 186u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -709,6 +709,10 @@ typedef struct NebulaButtonIcons {
     uint16_t layout[NEBULA_KEY_LAYOUT_KEYS];
     /* KEYBOARD: each icon on NEBULA_KEY_OTHER, its key's name in capitals (ASCII, at most 6), else empty */
     char other[NEBULA_BUTTON_ICONS][NEBULA_KEY_NAME_CHARS];
+    /* The spin's input (the Wii Remote's shake), as glyphs[] and places[] name an icon's: what the game's text that teaches
+       a shake ("Shake [remote] to skate") shows where no remote is in use. NEBULA_ICON_KEEP: the remote's own picture. */
+    uint8_t spin_glyph;
+    uint8_t spin_place;
 } NebulaButtonIcons;
 
 /* What the line under the page says (with `status_number` or `status_text` where it has one). */

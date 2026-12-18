@@ -23,6 +23,12 @@ namespace NebulaIcons {
     // asked for. keyCode: its code, 0 while the icons cannot be drawn (the menu names the key in words).
     const u16 cKeyCodeFirst = 0xE000;
     u16 keyCode(s32 key);
+    // The spin's input in the picture font (F-001), for the game's text that teaches a shake of the Wii Remote ("Shake
+    // [remote] to skate", CustomTagProcessor::exePictureGroup): the controller's spin button or the spin key. spinCode:
+    // its code, 0 while a remote is in use, the game's own pictures are chosen, nothing shown spins, or the icons cannot
+    // be drawn (the remote's picture stays).
+    const u16 cSpinCode = 0xE100;
+    u16 spinCode();
     // The Pair Joy-Con picture: each half (0 left, 1 right) in each look, textures of Nebula's own covering cJoyConBox
     // units of the reference drawing (a half's body, cJoyConBody, in its middle). setJoyConDensity asks for them at
     // the screen's pixels per unit on each axis; paintJoyConAhead paints toward that for about `budgetMicros` (true

@@ -500,13 +500,17 @@ struct ButtonIconSpec {
     std::array<std::uint16_t, kKeyIconLayoutCount> layout{};
     // Keyboard: an icon on kKeyIconOther: its key's name as keyboards print it (capitals, at most 6), else empty.
     std::array<std::array<char, 8>, kButtonIconCount> other{};
+    // The spin's input (GameInput::Shake), for the game's text that teaches a shake of the Wii Remote ("Shake [remote] to
+    // skate") where no remote is in use (F-001): Keep where nothing on this controller spins, or a key without its own icon.
+    ButtonGlyph spin_glyph = ButtonGlyph::Keep;
+    std::uint8_t spin_place = 0u;
     friend bool operator==(const ButtonIconSpec&, const ButtonIconSpec&) = default;
 };
 // The icons in `style` for a controller's `table`: each game button's first controller input (the keyboard's: its first
 // key or mouse button). In menus B is the button that goes back there (JumpBack's), in play the game's B. HOME shows
 // its input, but on the controller's own home button the game's HOME (the Steam model's Steam button its own); the
 // Control Pad keeps the game's on a controller; the keyboard shows HOME's key and the Control Pad's four. `model` counts
-// only in its family's style.
+// only in its family's style. The spin shows the Shake input's first (the keyboard's: its first key with an icon of its own).
 [[nodiscard]] ButtonIconSpec button_icon_spec(ButtonIconStyle style, const BindingTable& table, bool menu,
                                               ButtonIconModel model = ButtonIconModel::Standard) noexcept;
 

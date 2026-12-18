@@ -13,10 +13,9 @@ PAGES = {
                 "## About the game's classes",
                 "This page lists every class of the game that derives from `NameObj`, with its parent class and its "
                 "header. Use it to find a class for a `like` row or a hook."),
-    "events": ("Events", "The game events an achievement can name, with what each carries.",
+    "events": ("Events", 'Reference of game events, their payloads, source functions, actor messages, and player actions.',
                "## About the game's events",
-               "This page lists the events the game raises, with what each one carries. An achievement can wait for "
-               "one, and a mod's code can hook the function that raises it."),
+               'This page lists every runtime event emitted by Nebula, the payload each event carries, and the game function that raises it. Achievements can trigger on these events, and mod code can subscribe to them or hook their source functions directly.'),
     "tables": ("Tables", "Every table of the game, its kinds and columns, for patches and merge files.",
                "## About the game's tables",
                "This page lists every table of the game, with its path, its kind and its columns. Use it to write "

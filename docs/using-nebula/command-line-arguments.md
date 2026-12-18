@@ -44,6 +44,26 @@ To select a GPU, use **Settings** or set `gpu=` in `config.ini`. Leaving `gpu=` 
 
 To select a renderer persistently on Windows, open **Settings** > **System** > **Renderer** or set `renderer=` in `config.ini` to `d3d12`, `vulkan`, or `d3d11`. When set to `auto` or empty, Nebula tries Direct3D 12, then Vulkan, then Direct3D 11 in order. Switching GPUs resets the renderer to the newest backend supported by that GPU. If no GPU supports the chosen renderer, Nebula restarts with the next available backend and resets the saved setting to `auto`.
 
+### About ray tracing presets
+
+With the **Ray Traced** look, **Settings** > **Graphics** > **Ray tracing preset** chooses how much light is traced. The six parts of the tracer are listed right below it, each with its own level: **Sun shadows**, **Local and emissive lights**, **Sky and indirect lighting**, **Reflections**, **Water, glass and crystals** and **Volumetrics**. Each part can be Off, Low, Medium, High or Ultra.
+
+In `config.ini`, `rt_preset=` takes a name, or a number for the four named presets:
+
+| Number | Name | Sun | Lights | Sky | Reflections | Water and glass | Volumetrics |
+|---|---|---|---|---|---|---|---|
+| 0 | `low` | Medium | Low | Low | Low | Low | Off |
+| 1 | `medium` | Medium | Medium | Medium | Medium | Medium | Medium |
+| 2 | `high` | High | High | High | High | High | High |
+| 3 | `ultra` | Ultra | Ultra | Ultra | Ultra | Ultra | Ultra |
+| — | `custom` | `rt_sun` | `rt_lights` | `rt_sky` | `rt_reflections` | `rt_clear` | `rt_volumetrics` |
+
+High is the default. Changing any part on the menu switches the preset to **Custom**, starting from the levels shown, and keeps the other five parts as they were. The preset stays Custom until you choose a named preset, even when the levels match one. The six `rt_` keys (`off`, `low`, `medium`, `high` or `ultra`) hold your custom levels. They are kept while a named preset is chosen, so choosing Custom again brings them back.
+
+Any other `rt_preset=` value, including a number above 3, reads as High. A part level that is not one of the five names is ignored, and the part keeps its previous level. If a key appears twice, the last line Nebula can read wins.
+
+Custom levels saved by Nebula 2.0.0 (`ray_tracing_custom=1` with `ray_tracing_sun=`, `ray_tracing_lights=`, `ray_tracing_gi=`, `ray_tracing_reflections=`, `ray_tracing_clear=` and `ray_tracing_volume=`) load as Custom, with each level kept exactly. A part with no line loads as High, as it did in 2.0.0. Nebula still writes those keys and `ray_tracing_quality=`, so an earlier version that reads the file runs the same levels.
+
 ### About safe starts
 
 If Nebula crashes while mods are enabled, the next launch enters safe start automatically. If only mod code was active, only mod code is disabled. A safe start loads the plain game module without mod-code hooks and logs `game module: plain (safe start: REASON)`.

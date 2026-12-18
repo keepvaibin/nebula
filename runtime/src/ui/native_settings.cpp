@@ -2192,7 +2192,6 @@ public:
         state.temporal_upscaling = temporal_upscaler(render) != 0u;
         state.curved_surfaces_offered = curved_surfaces_offered();
         state.dynamic_resolution_offered = dynamic_resolution_offered();
-        state.ray_tracing_rounded = ray_tracing_levels_rounded();
         state.folders_open = host_window::folders_open();
         state.measured_fps = host_window::measured_present_hz.load(std::memory_order_relaxed) *
                              (frame_generation_running() ? static_cast<double>(host_window::upscaler_caps().frames_presented) : 1.0);

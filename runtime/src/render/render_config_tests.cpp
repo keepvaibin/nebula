@@ -71,14 +71,14 @@ struct OldFile {
     bool m19;             // else the beta's
     const char* changes;  // "key=value" lines over the file above
     const char* now;      // what differs from look=original, render_scale=100, upscaler=off, ... (kPlain)
-    bool rounded = false;
 };
 
 // The settings whose keys changed, as a plain file of 2.0.0 loads.
 constexpr const char* kPlain =
     "look=original\nrender_scale=100\ninternal_height=0\nupscaler=off\nframe_generation=0\nrt_preset=high\n"
     "rt_denoiser=auto\npresent_mode=immediate\nreflex=off\naa=1\ndisplay_mode=0\naspect=21:9\nmax_fps=144\nrenderer=vulkan\n"
-    "ray_tracing_landing_shadow=airborne\n";
+    "ray_tracing_landing_shadow=airborne\nrt_sun=high\nrt_lights=high\nrt_sky=high\nrt_reflections=high\nrt_clear=high\n"
+    "rt_volumetrics=high\n";
 
 constexpr OldFile kOldFiles[] = {
     // How the picture is made.
@@ -126,15 +126,23 @@ constexpr OldFile kOldFiles[] = {
     {"m19, own levels near medium", true,
      "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=medium\nray_tracing_lights=medium\nray_tracing_gi=medium\n"
      "ray_tracing_reflections=low\nray_tracing_clear=medium\nray_tracing_volume=medium\n",
-     "look=ray_traced\nrt_preset=medium\n", true},
+     "look=ray_traced\nrt_preset=custom\nrt_sun=medium\nrt_lights=medium\nrt_sky=medium\nrt_reflections=low\nrt_clear=medium\n"
+     "rt_volumetrics=medium\n"},
     {"m19, own levels near ultra", true,
      "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=ultra\nray_tracing_lights=ultra\nray_tracing_gi=ultra\n"
      "ray_tracing_reflections=ultra\nray_tracing_clear=high\nray_tracing_volume=ultra\n",
-     "look=ray_traced\nrt_preset=ultra\n", true},
+     "look=ray_traced\nrt_preset=custom\nrt_sun=ultra\nrt_lights=ultra\nrt_sky=ultra\nrt_reflections=ultra\nrt_clear=high\n"
+     "rt_volumetrics=ultra\n"},
     {"m19, every part off but the sun", true,
      "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=low\nray_tracing_lights=off\nray_tracing_gi=off\n"
      "ray_tracing_reflections=off\nray_tracing_clear=off\nray_tracing_volume=off\n",
-     "look=ray_traced\nrt_preset=low\n", true},
+     "look=ray_traced\nrt_preset=custom\nrt_sun=low\nrt_lights=off\nrt_sky=off\nrt_reflections=off\nrt_clear=off\n"
+     "rt_volumetrics=off\n"},
+    {"beta with 2.0.0's levels by hand, lines missing", false,
+     "ray_tracing_enabled=1\nray_tracing_custom=1\nray_tracing_sun=low\n",
+     "look=ray_traced\nrt_preset=custom\nrt_sun=low\n"},
+    {"m19, own levels exactly High's", true,
+     "ray_tracing_enabled=1\nray_tracing_custom=1\n", "look=ray_traced\nrt_preset=custom\n"},
     {"m19, Ray Reconstruction", true, "ray_tracing_enabled=1\nupscaler=3\nray_tracing_denoiser=dlss\n",
      "look=ray_traced\nupscaler=dlss\nrender_scale=67\nrt_denoiser=ray_reconstruction\n"},
     {"m19, the game's own filters", true, "ray_tracing_enabled=1\nray_tracing_denoiser=built-in\n",
@@ -146,7 +154,7 @@ constexpr OldFile kOldFiles[] = {
     {"beta, half the refresh rate, FXAA, full screen, an aspect by its old place", false,
      "vsync_interval=2\naa=3\ndisplay_mode=2\naspect=4\n", "present_mode=half\naa=1\ndisplay_mode=1\naspect=21:9\n"},
 };
-static_assert(std::size(kOldFiles) == 40u);
+static_assert(std::size(kOldFiles) == 42u);
 
 using Lines = std::map<std::string, std::string>;
 Lines lines_of(std::string_view text) {
@@ -180,8 +188,7 @@ bool old_files() {
         Lines was = lines_of(kBetaFile);
         if (old.m19) over(was, kM19Keys);
         over(was, old.changes);
-        bool rounded = false;
-        const ConfigFile file = read_config_text(text_of(was), {}, &rounded);
+        const ConfigFile file = read_config_text(text_of(was), {});
         const Lines now = settings_of(file);
         const auto fault = [&](const std::string& what) {
             passed = false;
@@ -192,7 +199,6 @@ bool old_files() {
         for (const auto& [key, value] : expected) {
             if (now.at(key) != value) fault(key + " is " + now.at(key) + ", not " + value);
         }
-        if (rounded != old.rounded) fault("the page would say its levels were rounded, or not say so");
         // Every other setting as the file has it.
         for (const auto& [key, value] : was) {
             if (expected.contains(key) || !now.contains(key)) continue;
@@ -218,7 +224,8 @@ bool old_files() {
         const Lines back = lines_of(config_text(file));
         const bool traced = was.contains("ray_tracing_enabled") && was["ray_tracing_enabled"] == "1";
         const auto same = [&](const char* key) {
-            if (back.at(key) != was.at(key)) fault(std::string("2.0.0 would read ") + key + "=" + back.at(key) + ", not " + was.at(key));
+            const std::string read = back.contains(key) ? back.at(key) : std::string("(none)");
+            if (read != was.at(key)) fault(std::string("2.0.0 would read ") + key + "=" + read + ", not " + was.at(key));
         };
         same("vsync_interval");
         if (back.at("ray_tracing_enabled") != (traced ? "1" : "0")) fault("2.0.0 would read ray tracing otherwise");
@@ -230,8 +237,18 @@ bool old_files() {
         if (upscaler == 0u) same("internal_height");
         if (upscaler == 1u) same("spatial_quality");
         if (upscaler > 1u) same("temporal_quality");
-        if (old.m19 && !old.rounded) same("ray_tracing_quality");
-        if (back.contains("hud_output_resolution") || back.contains("ray_tracing_custom")) fault("a removed setting is written");
+        const bool custom = was.contains("ray_tracing_custom") && was["ray_tracing_custom"] == "1";
+        const auto written = [&back](const char* key) { return back.contains(key) ? back.at(key) : std::string("(none)"); };
+        if (old.m19 && !custom) same("ray_tracing_quality");
+        if (written("ray_tracing_custom") != (custom ? "1" : "0")) fault("2.0.0 would read its own levels otherwise");
+        static constexpr const char* kLevelKeys[] = {"ray_tracing_sun", "ray_tracing_lights", "ray_tracing_gi",
+                                                     "ray_tracing_reflections", "ray_tracing_clear", "ray_tracing_volume"};
+        for (const char* key : kLevelKeys) {
+            if (custom && written(key) != (was.contains(key) ? was.at(key) : std::string("high"))) {
+                fault(std::string("2.0.0 would read ") + key + "=" + written(key));
+            }
+        }
+        if (back.contains("hud_output_resolution")) fault("a removed setting is written");
     }
     // A file this Nebula wrote that an older one, or the player, changed by its old keys since: the old key is the newer
     // choice, and every other setting stays.
@@ -245,6 +262,11 @@ bool old_files() {
         {"look=enhanced\n", "enhanced_lighting=0\n", "look", "original"},
         {"look=original\n", "ray_tracing_enabled=1\n", "look", "ray_traced"},
         {"look=ray_traced\nrt_preset=low\n", "ray_tracing_quality=ultra\n", "rt_preset", "ultra"},
+        {"look=ray_traced\nrt_preset=high\n", "ray_tracing_custom=1\nray_tracing_sun=off\n", "rt_preset", "custom"},
+        {"look=ray_traced\nrt_preset=high\n", "ray_tracing_custom=1\nray_tracing_sun=off\n", "rt_sun", "off"},
+        {"look=ray_traced\nrt_preset=custom\nrt_sun=low\n", "ray_tracing_sun=ultra\n", "rt_sun", "ultra"},
+        {"look=ray_traced\nrt_preset=custom\nrt_sun=low\n", "ray_tracing_custom=0\nray_tracing_quality=medium\n", "rt_preset", "medium"},
+        {"look=ray_traced\nrt_preset=custom\nrt_sun=low\n", "ray_tracing_custom=0\nray_tracing_quality=medium\n", "rt_sun", "low"},
         {"rt_denoiser=built_in\n", "ray_tracing_denoiser=auto\n", "rt_denoiser", "auto"},
         {"present_mode=fast\n", "vsync_interval=1\n", "present_mode", "vsync"},
         {"upscaler=dlss\nrender_scale=50\n", "temporal_quality=1\n", "render_scale", "67"},
@@ -287,8 +309,142 @@ bool old_files() {
 
 }  // namespace
 
+// The ray tracing presets (render_config.h RtPreset): Low to Ultra by name or id, Custom by name with its six levels; any
+// other value High. A part changed makes Custom, kept until a named preset is chosen; Custom's levels last.
+bool presets_and_custom() {
+    using namespace galaxy::render;
+    bool passed = true;
+    const auto preset_of = [](std::string_view text) { return read_config_text(text, {}).render.chosen.rt_preset; };
+    const auto key_of = [](const ConfigFile& file, const char* key) {
+        const Lines lines = lines_of(config_text(file));
+        return lines.contains(key) ? lines.at(key) : std::string("(none)");
+    };
+    const auto check = [&passed](bool condition, const std::string& what) { passed &= expect(condition, what.c_str()); };
+    // The one table.
+    check(kRtPresetTableVersion == 1u && kRtPresetLevels[0] == RtLevels{2, 1, 1, 1, 1, 0} && kRtPresetLevels[1] == RtLevels{2, 2, 2, 2, 2, 2} &&
+              kRtPresetLevels[2] == RtLevels{3, 3, 3, 3, 3, 3} && kRtPresetLevels[3] == RtLevels{4, 4, 4, 4, 4, 4},
+          "the preset table is version 1: Low 2,1,1,1,1,0, Medium all 2, High all 3, Ultra all 4");
+    check(rt_preset_levels(static_cast<RtPreset>(4)) == kRtPresetLevels[2] && rt_preset_levels(static_cast<RtPreset>(200)) == kRtPresetLevels[2],
+          "a preset with no row of its own sets High's levels");
+    // Each named one by name and id, written by name, the old key beside it the same.
+    const char* const names[] = {"low", "medium", "high", "ultra"};
+    for (unsigned id = 0; id < kRtNamedPresets; ++id) {
+        const ConfigFile by_name = read_config_text(std::string("look=ray_traced\nrt_preset=") + names[id] + "\n", {});
+        const ConfigFile by_id = read_config_text("look=ray_traced\nrt_preset=" + std::to_string(id) + "\n", {});
+        check(static_cast<unsigned>(by_name.render.chosen.rt_preset) == id && by_id.render.chosen.rt_preset == by_name.render.chosen.rt_preset,
+              std::string("rt_preset ") + names[id] + " and its id read as that preset");
+        check(key_of(by_name, "rt_preset") == names[id] && key_of(by_name, "ray_tracing_quality") == names[id] &&
+                  key_of(by_name, "ray_tracing_custom") == "0",
+              std::string("rt_preset ") + names[id] + " is written by name, the old keys the same");
+        RenderConfig cfg = by_name.render;
+        derive_engine_fields(cfg, 0u);
+        bool levels = !cfg.ray_tracing_custom && cfg.ray_tracing_quality == id;
+        for (unsigned p = 0; p < kRtParts; ++p) levels = levels && cfg.ray_tracing_levels[p] == kRtPresetLevels[id][p];
+        check(levels, std::string("rt_preset ") + names[id] + " runs its own row of the table");
+    }
+    // Custom by name only; never a number; any other value High, whatever the old keys beside it say.
+    check(preset_of("rt_preset=custom\n") == RtPreset::Custom, "rt_preset=custom reads as Custom");
+    for (const char* bad : {"4", "5", "9", "255", "4294967300", "-1", "path_traced", "pathtraced", "path traced", "max", "reference", ""}) {
+        check(preset_of(std::string("rt_preset=") + bad + "\n") == RtPreset::High, std::string("rt_preset=") + bad + " reads as High");
+        check(preset_of(std::string("rt_preset=") + bad + "\nray_tracing_quality=ultra\n") == RtPreset::High,
+              std::string("rt_preset=") + bad + " beside the old key's Ultra is still High");
+        check(preset_of(std::string("rt_preset=low\nrt_preset=") + bad + "\n") == RtPreset::High,
+              std::string("rt_preset=") + bad + " as the last line is High, not the line before");
+    }
+    check(preset_of("rt_preset=ultra\nrt_preset=low\n") == RtPreset::Low && preset_of("rt_preset=custom\nrt_preset=2\n") == RtPreset::High,
+          "a key twice: the last value read stands");
+    check(preset_of("ray_tracing_quality=path_traced\n") == RtPreset::High && preset_of("ray_tracing_quality=4\n") == RtPreset::High,
+          "the old key never names more than the four");
+    // A value out of range in memory becomes High.
+    {
+        ConfigFile file{};
+        file.render.chosen.rt_preset = static_cast<RtPreset>(7);
+        file.render.chosen.rt_custom_levels[2] = 9u;
+        for (const galaxy::settings::Descriptor& setting : config_descriptors()) setting.clamp(&file);
+        check(file.render.chosen.rt_preset == RtPreset::High && file.render.chosen.rt_custom_levels[2] == 4u,
+              "a preset out of range becomes High, a level out of range Ultra");
+        RenderConfig cfg{};
+        cfg.chosen.rt_preset = static_cast<RtPreset>(7);
+        derive_engine_fields(cfg, 0u);
+        check(cfg.ray_tracing_quality == 2u && !cfg.ray_tracing_custom && cfg.ray_tracing_levels[0] == 3u, "and runs as High unclamped");
+    }
+    // A part changed: Custom from the levels shown, the other five kept, and Custom while the levels match a preset.
+    {
+        GraphicsChoices chosen{};
+        chosen.rt_preset = RtPreset::Low;
+        set_rt_part_level(chosen, 3u, 4u);
+        check(chosen.rt_preset == RtPreset::Custom && rt_levels_chosen(chosen) == RtLevels{2, 1, 1, 4, 1, 0},
+              "Low with reflections at Ultra is Custom 2,1,1,4,1,0");
+        set_rt_part_level(chosen, 3u, 1u);
+        check(chosen.rt_preset == RtPreset::Custom && rt_levels_chosen(chosen) == kRtPresetLevels[0],
+              "set back to Low's levels it stays Custom");
+        chosen.rt_preset = RtPreset::Ultra;
+        check(rt_levels_chosen(chosen) == kRtPresetLevels[3] && chosen.rt_custom_levels[5] == 0u, "a named preset keeps Custom's levels");
+        chosen.rt_preset = RtPreset::Custom;
+        check(rt_levels_chosen(chosen) == kRtPresetLevels[0], "Custom chosen again brings them back");
+        chosen.rt_preset = RtPreset::Medium;
+        set_rt_part_level(chosen, 0u, 0u);
+        check(rt_levels_chosen(chosen) == RtLevels{0, 2, 2, 2, 2, 2}, "a part changed from Medium starts from Medium's levels");
+        set_rt_part_level(chosen, 6u, 4u);
+        check(rt_levels_chosen(chosen) == RtLevels{0, 2, 2, 2, 2, 2}, "a part there is not changes nothing");
+        RenderConfig cfg{};
+        cfg.chosen = chosen;
+        derive_engine_fields(cfg, 0u);
+        check(cfg.ray_tracing_custom && cfg.ray_tracing_levels[0] == 0u && cfg.ray_tracing_levels[5] == 2u && cfg.ray_tracing_quality == 1u,
+              "Custom runs its own levels, the nearest preset named beside them");
+    }
+    // Written, read and written again: the same text, Custom and a named preset over a profile alike.
+    for (const char* chosen : {"look=ray_traced\nrt_preset=custom\nrt_sun=off\nrt_lights=ultra\nrt_sky=low\nrt_reflections=medium\nrt_clear=high\nrt_volumetrics=off\n",
+                               "look=ray_traced\nrt_preset=ultra\nrt_sun=off\nrt_lights=low\n", "rt_preset=custom\n",
+                               "look=ray_traced\nrt_preset=custom\nrt_sun=high\nrt_lights=high\nrt_sky=high\nrt_reflections=high\nrt_clear=high\nrt_volumetrics=high\n"}) {
+        const ConfigFile first = read_config_text(chosen, {});
+        const std::string once = config_text(first);
+        const ConfigFile second = read_config_text(once, {});
+        const std::string twice = config_text(second);
+        check(once == twice, std::string("saved twice the same: ") + chosen);
+        for (const auto& [key, value] : lines_of(chosen)) check(lines_of(once).at(key) == value, std::string(chosen) + " keeps " + key);
+        // And over another file: the file's own values, not the one before.
+        const ConfigFile over_low = read_config_text(once, read_config_text("rt_preset=low\nrt_sun=off\n", {}));
+        check(config_text(over_low) == once, std::string("read over another choice it is itself: ") + chosen);
+    }
+    // A partial file: a missing part keeps what it had; an unreadable level keeps it too.
+    {
+        const ConfigFile before = read_config_text("rt_preset=custom\nrt_sun=low\nrt_sky=off\n", {});
+        const ConfigFile partial = read_config_text("rt_sun=ultra\nrt_sky=bright\n", before);
+        check(partial.render.chosen.rt_preset == RtPreset::Custom && partial.render.chosen.rt_custom_levels[0] == 4u &&
+                  partial.render.chosen.rt_custom_levels[2] == 0u && partial.render.chosen.rt_custom_levels[1] == 3u,
+              "a partial file changes only what it has");
+        check(read_config_text("rt_sun=5\nrt_sun=custom\n", {}).render.chosen.rt_custom_levels[0] == 3u, "a part's level is off to ultra only");
+    }
+    // Through the renderer's fields and back (choices_from_engine): Custom stays Custom, a preset keeps the profile.
+    {
+        RenderConfig cfg{};
+        cfg.chosen.look = Look::RayTraced;
+        cfg.chosen.rt_preset = RtPreset::Custom;
+        for (unsigned p = 0; p < kRtParts; ++p) cfg.chosen.rt_custom_levels[p] = static_cast<std::uint8_t>(p % 5u);
+        derive_engine_fields(cfg, 0u);
+        RenderConfig back = cfg;
+        choices_from_engine(back, 0u);
+        check(back.chosen == cfg.chosen, "the fields of Custom give Custom back, each level kept");
+        RenderConfig named = cfg;
+        named.ray_tracing_custom = false;
+        named.ray_tracing_quality = 0u;
+        choices_from_engine(named, 0u);
+        check(named.chosen.rt_preset == RtPreset::Low && named.chosen.rt_custom_levels[4] == 4u, "a preset set in the fields keeps Custom's levels");
+        RenderConfig custom = named;
+        derive_engine_fields(custom, 0u);
+        custom.ray_tracing_custom = true;
+        custom.ray_tracing_levels[1] = 0u;
+        choices_from_engine(custom, 0u);
+        check(custom.chosen.rt_preset == RtPreset::Custom && rt_levels_chosen(custom.chosen) == RtLevels{2, 0, 1, 1, 1, 0},
+              "levels set in the fields are Custom, as set");
+    }
+    return passed;
+}
+
 int main() {
     bool passed = old_files();
+    passed &= presets_and_custom();
 
     {
         // GH/45: frame generation chosen holds presents to 60 only while frames are generated; while the game does not
