@@ -13,7 +13,7 @@
   ],
   "expect": [
     {"log": "\\[settings\\] overlay open"},
-    {"picture": "on", "like": "refs/{renderer}/high.png", "within": {"rmse": 3.0}},
-    {"picture": "on", "unlike": "refs/{renderer}/chosen.png", "beyond": {"rmse": 1.0}}
+    {"picture": "on", "like": "refs/{renderer}/high.png", "box": [0, 0, 1280, 590], "within": {"rmse": 2.0}},
+    {"picture": "on", "unlike": "refs/{renderer}/chosen.png", "box": [0, 0, 1280, 590], "beyond": {"rmse": 4.0}}
   ]
 }

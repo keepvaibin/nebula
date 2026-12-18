@@ -2508,7 +2508,7 @@ bool NebulaSettingsScreen::build() {
 
 // The next box of the pool the results window's cells are drawn with, hidden until a page needs it.
 // The inks of what build() makes and fill or place never colours again, set once more when HIGH CONTRAST is switched.
-// Chips, tabs, row words, hints, captions and table cells take theirs as they are filled or placed.
+// Chips, tabs, row words, hints, key caps and table cells take theirs as they are filled or placed.
 void NebulaSettingsScreen::inkTexts() {
     const Inks& k = ink();
     setTextColor(mTitle, k.mText, k.mText);
@@ -2543,6 +2543,13 @@ void NebulaSettingsScreen::inkTexts() {
     }
     for (s32 i = 0; i < mRowsMade; i++) {
         paint(mRows[i].mMark, k.mChanged, k.mChanged);
+    }
+    // A pooled row button keeps its style while it shows the same button of the same row (useRowChip): its word is
+    // coloured again where it is placed, an arrow only here.
+    for (s32 i = 0; i < mRowChipCount; i++) {
+        if (mRowChips[i].mButton == ChipLess || mRowChips[i].mButton == ChipMore) {
+            setTextColor(mRowChips[i].mChip.mText, k.mAccent, k.mAccent);
+        }
     }
 }
 
