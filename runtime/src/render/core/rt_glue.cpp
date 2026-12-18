@@ -1423,6 +1423,16 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             w.game_step = list.game_frame != rt_->water_game_frame && water_moved;
             w.game_step_index = list.game_frame;
             rt_->water_game_frame = list.game_frame;
+            // What else moves through the water this step (the game's list: API 184), and the zones the scenario placed
+            // (API 185): the falls' table holds only the placed bodies' falls (rt_water_scene.h).
+            static_assert(sizeof(NebulaWaterContact) == 8u * sizeof(float) && offsetof(NebulaWaterContact, radius) == 24u);
+            w.contacts = rt::rt_take_water_contacts(reinterpret_cast<const float(*)[8]>(list.water_contacts),
+                                                    list.water_contacts != nullptr ? list.water_contact_count : 0u, w.game_step);
+            w.zones.clear();
+            for (std::uint32_t z = 0; list.zones != nullptr && z < std::min(list.zone_count, NEBULA_ZONES_MOST); ++z) {
+                w.zones.push_back(water::NfldZonePlaced{list.zones[z].zone_hash, list.zones[z].layers});
+            }
+            w.zones_stamp = list.zones_stamp;
             w.frame = frame_index_;
             w.fence_value = frame_index_ + 1u;
             // The game's own waves (rt_take_sea_waves): an OceanRing's draw lists its phases, which its surface follows (still

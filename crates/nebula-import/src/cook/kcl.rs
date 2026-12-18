@@ -508,7 +508,13 @@ fn build(shapes: &[Shape], inside: Vec<u32>, low: [f32; 3], shift: u32, margin: 
     if held.iter().all(|part| part.is_empty() || part.len() == inside.len()) && held.iter().filter(|part| !part.is_empty()).count() > 4 {
         return leaf(inside, words);
     }
-    if held.iter().map(Vec::len).sum::<usize>() > MOST_SPREAD * inside.len() {
+    // Spread past MOST_SPREAD stops it only where the split also leaves one part with three quarters of the block or more
+    // (Agent 1's review of 75854376d2): triangles round one edge or spine are in every part along it, so the split finds
+    // no fewer of them; a mod's flat terrain whose mid-size triangles straddle the middle planes is spread as much but
+    // its parts each hold far fewer, and it splits as it did. Stock stages keep the disc's own octree (Ncol::from_disc)
+    // and never come here.
+    let largest = held.iter().map(Vec::len).max().unwrap_or(0);
+    if held.iter().map(Vec::len).sum::<usize>() > MOST_SPREAD * inside.len() && largest * 4 >= inside.len() * 3 {
         return leaf(inside, words);
     }
     *words += 8;
@@ -765,6 +771,32 @@ mod tests {
                 assert!(list.contains(&(i as u32 + 1)), "fin {i} of {count} not listed beside it");
             }
         }
+    }
+
+    /// Agent 1's review (12-17): flat terrain whose mid-size triangles straddle a block's middle planes is spread past
+    /// MOST_SPREAD too, but each part holds far fewer of them, so it splits on: no point's list is long. Triangles 300
+    /// units across over a 6000-unit floor on the model's middle plane (every triangle in both halves up and down).
+    #[test]
+    fn flat_terrain_across_the_middle_planes_still_splits() {
+        let (cells, size) = (20usize, 300.0f32);
+        let mut floor = Vec::new();
+        for i in 0..cells {
+            for j in 0..cells {
+                let (x, z) = (i as f32 * size + 7.0, j as f32 * size + 11.0);
+                floor.push(Triangle { corners: [[x, 0.0, z], [x, 0.0, z + size], [x + size, 0.0, z]], attribute: 0 });
+                floor.push(Triangle { corners: [[x + size, 0.0, z], [x, 0.0, z + size], [x + size, 0.0, z + size]], attribute: 0 });
+            }
+        }
+        let ncol = Ncol::from_ncol(&from_triangles(&floor).unwrap()).unwrap();
+        let mut longest = 0usize;
+        for i in 0..cells {
+            for j in 0..cells {
+                let point = [i as f32 * size + 120.0, 30.0, j as f32 * size + 130.0];
+                longest = longest.max(reached(&ncol, point).unwrap_or_default().len());
+            }
+        }
+        eprintln!("flat terrain: longest list {longest} of {} triangles", floor.len());
+        assert!(longest <= 48, "a point of flat terrain reaches {longest} triangles");
     }
 
     #[test]

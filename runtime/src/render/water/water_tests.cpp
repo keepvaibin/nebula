@@ -960,7 +960,7 @@ void test_o9_o10_plan() {
 
 
 // ---------------------------------------------------------------------------------------------------------------
-// NFLD v1: the cook's golden bytes (crates/nebula-import/tests/fluid_pack_tests.rs golden()) read in place.
+// NFLD v2: the cook's golden bytes (crates/nebula-import/tests/fluid_pack_tests.rs golden()) read in place.
 
 const unsigned char kGolden[] = {
 #include "water_pak_golden.inc"
@@ -1006,7 +1006,7 @@ PakError load(const Blob& b) {
 
 void test_pak_golden() {
     constexpr std::size_t n = sizeof kGolden;
-    check(n == 1312, "NFLD: the golden file is 1312 bytes (96 + 3 x 240 + 3 x 80 + 96 + the field's 160)");
+    check(n == 1360, "NFLD: the golden file is 1360 bytes (96 + 3 x 256 + 3 x 80 + 96 + the field's 160)");
     const char digits[] = "123456789";
     check(crc32(std::as_bytes(std::span(digits, 9))) == 0xCBF43926u, "NFLD: CRC-32's check value");
     const Blob golden = blob_of(kGolden, n);
@@ -1057,6 +1057,17 @@ void test_pak_golden() {
               fall.aeration_length == 400.0f && fall.lip[0].x == -200.0f && fall.lip[1].x == 200.0f && fall.lip[1].y == 2350.0f,
           "NFLD: the fall's ribbon");
     check(d.bodies()[2].triangles == 96 && d.bodies()[2].l_id == -1, "NFLD: the fall's mesh");
+    // The scenario key (v2): each body's zone hash (FNV-1a 32 of the lower-cased zone name) and its layer folder.
+    const auto fnv = [](const char* s) {
+        std::uint32_t h = 2166136261u;
+        for (; *s != 0; ++s) {
+            h = (h ^ static_cast<std::uint32_t>(*s >= 'A' && *s <= 'Z' ? *s - 'A' + 'a' : *s)) * 16777619u;
+        }
+        return h;
+    };
+    check(d.bodies()[0].zone_hash == fnv("GoldenGalaxy") && d.bodies()[0].layer == 0u && d.bodies()[1].zone_hash == fnv("goldenzone") &&
+              d.bodies()[1].layer == 1u && d.bodies()[2].zone_hash == fnv("GOLDENZONE") && d.bodies()[2].layer == 31u,
+          "NFLD: each body's scenario key, its zone and its layer");
 
     // What the tracer takes from the pak (rt_walk's water_medium and falls, patch w2-02): the largest water body's
     // medium as the pak gives it, and four texels a fall.
@@ -1069,12 +1080,32 @@ void test_pak_golden() {
     const NfldBody& fall_body = d.bodies()[2];
     check(texels.size() == kRtFallTexels && texels[0][0] == -200.0f && texels[0][3] == 1300.0f && texels[1][0] == 200.0f &&
               texels[1][1] == 2350.0f && texels[1][3] == 400.0f && texels[2][1] == -1.0f && texels[3][0] == fall_body.v0 &&
-              texels[3][1] == rt_fall_breakup(fall_body.v0),
-          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow), (v0, breakup length)");
-    // The breakup length (Horeni's nappe): Beach Bowl's cliff fall and Honeyhive's as their paks give them.
-    check(std::fabs(rt_fall_breakup(208.0f) - 437.0f) < 5.0f && std::fabs(rt_fall_breakup(846.0f) - 686.0f) < 5.0f &&
-              rt_fall_breakup(0.0f) > 0.0f && rt_fall_breakup(2000.0f) > rt_fall_breakup(1000.0f),
-          "a fall breaks into strands further down the faster it leaves its lip (Horeni: 6 q^0.32 m)");
+              texels[3][2] == rt_fall_thickness(fall_body.v0, fall_body.width) &&
+              texels[3][1] == rt_fall_breakup(fall_body.v0, texels[3][2]),
+          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow), (v0, breakup length, thickness)");
+    // The scenario key: a fall is the table's only where the chosen scenario places its zone's layer (the golden fall
+    // is GoldenZone's LayerAE); with no zones named every fall is.
+    {
+        const std::uint32_t zone = fall_body.zone_hash, other = d.bodies()[0].zone_hash;
+        const NfldZonePlaced placed[] = {{other, 1u}, {zone, 1u << 31u}};
+        const NfldZonePlaced not_its_layer[] = {{zone, 0x7FFFFFFFu}};
+        const NfldZonePlaced not_its_zone[] = {{other, 0xFFFFFFFFu}};
+        check(rt_fall_texels(d, placed) == texels && rt_fall_texels(d, not_its_layer).empty() && rt_fall_texels(d, not_its_zone).empty() &&
+                  nfld_body_placed(fall_body, {}) && nfld_body_placed(d.bodies()[1], std::span(not_its_layer)) &&
+                  !nfld_body_placed(d.bodies()[1], std::span(not_its_zone)),
+              "NFLD: the falls' table holds the falls of the zones' placed layers, every fall with no zones named");
+    }
+    // A sheet's thickness at its lip (critical depth, a stream's width over 12 at most) and its breakup length (Horeni's
+    // nappe): Beach Bowl's cliff fall, Honeyhive's and the Astro Dome's well as their paks give them.
+    const float bb = rt_fall_thickness(208.0f, 1990.0f), hh = rt_fall_thickness(846.0f, 842.0f), well = rt_fall_thickness(154.0f, 168.0f);
+    std::printf("falls: thickness %.1f %.1f %.1f, breakup %.0f %.0f %.0f\n", bb, hh, well, rt_fall_breakup(208.0f, bb),
+                rt_fall_breakup(846.0f, hh), rt_fall_breakup(154.0f, well));
+    check(std::fabs(bb - 44.1f) < 0.5f && std::fabs(hh - 842.0f / 12.0f) < 0.5f && well == kRtFallSheet &&
+              rt_fall_thickness(0.0f, 5000.0f) == kRtFallSheet,
+          "a fall's sheet is its critical depth at its lip, a stream's width over 12 at most, a strand's at least");
+    check(std::fabs(rt_fall_breakup(208.0f, bb) - 584.0f) < 8.0f && rt_fall_breakup(0.0f, 0.0f) > 0.0f &&
+              rt_fall_breakup(2000.0f, 50.0f) > rt_fall_breakup(1000.0f, 50.0f) && rt_fall_breakup(500.0f, 80.0f) > rt_fall_breakup(500.0f, 20.0f),
+          "a fall breaks into strands further down the more water crosses its lip (Horeni: 6 q^0.32 m)");
     // The golden fall's lip runs along x at z 900, down -y: its plane's normal is z, and the bow is the box's farthest z.
     float far_z = std::fabs(fall_body.origin[2] - 900.0f);
     far_z += std::fabs(fall_body.side[2]) * fall_body.size[0] + std::fabs(fall_body.up[2]) * fall_body.size[1] + std::fabs(fall_body.front[2]) * fall_body.size[2];
@@ -1085,7 +1116,7 @@ void test_pak_golden() {
     // the larger's medium each time (the golden file holds one water body, so this is where the choice is met).
     for (const bool ring_larger : {true, false}) {
         Blob b = blob_of(kGolden, n);
-        const std::size_t ring_at = 96 + 240;
+        const std::size_t ring_at = 96 + 256;
         put_u32(b, ring_at + offsetof(NfldBody, fluid_class), static_cast<std::uint32_t>(FluidClass::Water));
         put_f32(b, ring_at + offsetof(NfldBody, area), ring_larger ? 2.0f * bowl.area : 0.5f * bowl.area);
         put_f32(b, ring_at + offsetof(NfldBody, sigma_a) + 4, 0.0123f / 100.0f);
@@ -1121,8 +1152,8 @@ void test_pak_golden() {
     }
     {
         Blob b = blob_of(kGolden, n);
-        put_u32(b, 4, 2);
-        check(load(b) == PakError::BadVersion, "NFLD: another version is refused");
+        put_u32(b, 4, 1);
+        check(load(b) == PakError::BadVersion, "NFLD: another version (v1, 240-byte bodies) is refused");
     }
     {
         Blob b = blob_of(kGolden, n);
@@ -1144,7 +1175,7 @@ void test_pak_golden() {
     }
     {
         Blob b = blob_of(kGolden, n);
-        put_u32(b, 96 + 3 * 240 + 3 * 80 + 4, 11);   // the field one texel wider than its data
+        put_u32(b, 96 + 3 * 256 + 3 * 80 + 4, 11);   // the field one texel wider than its data
         reseal(b);
         check(load(b) != PakError::None, "NFLD: a field wider than its texels is refused");
     }
@@ -1162,13 +1193,13 @@ void test_pak_golden() {
     }
     {
         Blob b = blob_of(kGolden, n);
-        put_u32(b, 96 + 240 + 124, 4);   // the ring's rail past the rail points
+        put_u32(b, 96 + 256 + 124, 4);   // the ring's rail past the rail points
         reseal(b);
         check(load(b) != PakError::None, "NFLD: a rail past the rail points is refused");
     }
     {
         Blob b = blob_of(kGolden, n);
-        const std::size_t coarse = 96 + 3 * 240 + 3 * 80 + 96 + 144;   // the coarse run: its first texel no longer the deepest
+        const std::size_t coarse = 96 + 3 * 256 + 3 * 80 + 96 + 144;   // the coarse run: its first texel no longer the deepest
         b.data()[coarse] = std::byte{0};
         b.data()[coarse + 1] = std::byte{0};
         reseal(b);
@@ -1182,9 +1213,15 @@ void test_pak_golden() {
     }
     {
         Blob b = blob_of(kGolden, n);
-        put_u32(b, 96 + 240 + 236, 1);   // the ring record's padding
+        put_u32(b, 96 + 256 + 244, 1);   // the ring record's padding
         reseal(b);
         check(load(b) == PakError::BadPadding, "NFLD: non-zero padding is refused");
+    }
+    {
+        Blob b = blob_of(kGolden, n);
+        b.data()[96 + 256 + 240] = std::byte{32};   // the ring's layer one past LayerAE
+        reseal(b);
+        check(load(b) == PakError::BadBody, "NFLD: a layer past LayerAE is refused");
     }
 }
 
@@ -2029,9 +2066,9 @@ void test_shader_guard() {
           "shader guard: a point within a sheet's bow is on it");
     const std::string place = squash(function_body(code("rt/rt_waves.hlsli"), "FallPlace fall_place("));
     check(place.find("if(count==0u||width<4u){") != std::string::npos &&
-              place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;returnf;}") != std::string::npos &&
-              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos,
-          "shader guard: with no falls bound a fall takes a free speed, breakup and drop; bound, its own fourth texel");
+              place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;f.thick=kFallFreeThick;returnf;}") != std::string::npos &&
+              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos && place.find("f.thick=max(d.z,kFallFreeThick);") != std::string::npos,
+          "shader guard: with no falls bound a fall takes a free speed, breakup, drop and sheet; bound, its own fourth texel");
     const std::string e = squash(code("water/water_enhanced.hlsl"));
     for (const char* need : {"clear_medium(", "water_light(", "meniscus_fresnel(", "decide_paths(", "bed_with_caustics(",
                              "wet_bed_factor(", "shore_foam(", "g_fall_normal", "g_planar", "screen_march(",
@@ -3717,6 +3754,33 @@ void test_water_owner() {
 // The game's own waves for the bodies it moves itself (rt_water_scene.h rt_take_sea_waves, rt_water_body_state; W4b):
 // OceanRing's phases and heights from its draw's `waves` row reach the body's state, unwrapped, at their whole rate; a draw
 // without the row, another kind or a row that is not finite leave the still state. A bowl's swell runs by the waves' clock.
+// The game's bodies moving through water (rt_water_scene.h rt_take_water_contacts; RB-04): none, one, the most and one
+// past it; none between steps (a held world, a frame the step did not reach); none not finite or with no size. Each keeps
+// its world places as the list gives them, so a camera cut changes nothing of them; the player is never among them (the
+// ripples take him from the view's focus, once).
+void test_water_contacts() {
+    namespace rt = galaxy::render::rt;
+    std::vector<std::array<float, 8>> rows(rt::kRtWaterContactsMost + 1u);
+    for (std::uint32_t i = 0; i < rows.size(); ++i) {
+        const float x = 10.0f * static_cast<float>(i);
+        rows[i] = {x, 5.0f, -3.0f, x + 1.0f, -5.0f, -3.0f, 30.0f + static_cast<float>(i), 0.0f};
+    }
+    const auto take = [&](std::uint32_t n, bool step) {
+        return rt::rt_take_water_contacts(reinterpret_cast<const float(*)[8]>(rows.data()), n, step);
+    };
+    check(take(0u, true).empty() && rt::rt_take_water_contacts(nullptr, 5u, true).empty(), "contacts: none listed, none taken");
+    const auto one = take(1u, true);
+    check(one.size() == 1u && one[0].last.x == 0.0f && one[0].last.y == 5.0f && one[0].now.x == 1.0f && one[0].now.y == -5.0f &&
+              one[0].radius == 30.0f,
+          "contacts: one, its last and now places and radius as the list gives them");
+    const auto most = take(rt::kRtWaterContactsMost, true), past = take(rt::kRtWaterContactsMost + 1u, true);
+    check(most.size() == 64u && past.size() == 64u && past.back().radius == 93.0f, "contacts: 64 taken, a 65th left");
+    check(take(rt::kRtWaterContactsMost, false).empty(), "contacts: a frame without a game step (held, between steps) stirs nothing");
+    rows[1][3] = std::numeric_limits<float>::quiet_NaN();
+    rows[2][6] = 0.0f;
+    check(take(4u, true).size() == 2u, "contacts: one not finite and one with no size are left");
+}
+
 void test_sea_waves() {
     namespace rt = galaxy::render::rt;
     float ring_rows[16][4]{};
@@ -3943,6 +4007,7 @@ int main() {
     test_rt_device();
     test_rt_scene();
     test_sea_waves();
+    test_water_contacts();
     test_water_owner();
     test_water_start();
     test_bowl_rim();

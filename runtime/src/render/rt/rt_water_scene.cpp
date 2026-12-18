@@ -250,6 +250,15 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
             return {"the stage's water resources were refused: it keeps its drawn water"};
         }
         begun_ = true;
+        zones_stamp_.reset();
+    }
+    // The chosen scenario's falls, once the game names its zones (and again if they change): the table begin_stage made
+    // holds every fall of the pak.
+    if (!view.zones.empty() && zones_stamp_ != view.zones_stamp) {
+        zones_stamp_ = view.zones_stamp;
+        if (!pass_.set_falls(device, rt_fall_texels(stage_->data(), view.zones))) {
+            return {"the scenario's falls' table was refused"};
+        }
     }
     WaterView wv;
     wv.eye = view.eye;
@@ -349,6 +358,27 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
         focus_known_ = true;
     }
     return pass_.record_async(device, plan_, compute_, input, geometry_, state);
+}
+
+std::vector<RtWaterContact> rt_take_water_contacts(const float (*rows)[8], std::uint32_t count, bool game_step) {
+    std::vector<RtWaterContact> out;
+    if (!game_step || rows == nullptr) {
+        return out;
+    }
+    const std::uint32_t n = std::min(count, kRtWaterContactsMost);
+    out.reserve(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const float* r = rows[i];
+        bool finite = true;
+        for (std::uint32_t k = 0; k < 7u; ++k) {
+            finite = finite && std::isfinite(r[k]);
+        }
+        if (!finite || !(r[6] > 0.0f)) {
+            continue;
+        }
+        out.push_back(RtWaterContact{Vec3{r[0], r[1], r[2]}, Vec3{r[3], r[4], r[5]}, r[6]});
+    }
+    return out;
 }
 
 std::uint32_t rt_ripple_body(const std::vector<FluidBodyDesc>& bodies, Vec3 at) noexcept {
@@ -476,7 +506,7 @@ bool RtWaterScene::sea_views(WaterGpuDevice& device, std::array<View, 4>& views)
 
 const void* RtWaterScene::falls_view(WaterGpuDevice& device, std::uint32_t& format) const {
     format = 0u;
-    return begun_ && stage_ != nullptr && stage_->falls() != 0u ? pass_.falls_view(device, format) : nullptr;
+    return begun_ && stage_ != nullptr ? pass_.falls_view(device, format) : nullptr;
 }
 
 }  // namespace galaxy::render::rt

@@ -29,7 +29,10 @@ namespace galaxy::render::water {
 
 static_assert(std::endian::native == std::endian::little, "NFLD is little-endian and read in place");
 
-inline constexpr std::uint32_t kNfldVersion = 1;
+// 2: each body names its scenario key, its zone's hash and its layer (fluid_pack.rs VERSION, agreed with Agent 1 12-17).
+inline constexpr std::uint32_t kNfldVersion = 2;
+// The last layer a body may name: LayerAE (fluid_pack.rs LAYER_MOST).
+inline constexpr std::uint32_t kNfldLayerMost = 31u;
 inline constexpr std::size_t kNfldAlign = 16;
 inline constexpr std::uint32_t kNfldFlagMobile = 1u;
 inline constexpr std::uint32_t kNfldNoField = 0xFFFFFFFFu;
@@ -104,7 +107,11 @@ struct NfldBody {
     float scroll[2];
     float aeration_length;
     float down[3];
-    std::uint32_t zero;
+    // The scenario key (fluid_pack.rs zone_hash, layer_index): FNV-1a 32 of the zone's lower-cased StageObjInfo name,
+    // and the layer folder the body came from (0 Common, 1 LayerA ... 26 LayerZ, 27 LayerAA ... 31 LayerAE).
+    std::uint32_t zone_hash;
+    std::uint8_t layer;
+    std::uint8_t zero[15];
 };
 
 struct NfldRailPoint {
@@ -135,7 +142,7 @@ struct NfldField {
 
 // The file's layout (fluid_pack.rs's header, put_body, put_rail and field record).
 static_assert(sizeof(NfldHeader) == 96 && offsetof(NfldHeader, crc32) == 56 && offsetof(NfldHeader, stage) == 64);
-static_assert(sizeof(NfldBody) == 240);
+static_assert(sizeof(NfldBody) == 256 && offsetof(NfldBody, zone_hash) == 236 && offsetof(NfldBody, layer) == 240);
 static_assert(offsetof(NfldBody, rail_first) == 108 && offsetof(NfldBody, rail_count) == 124);
 static_assert(offsetof(NfldBody, wind_speed) == 128 && offsetof(NfldBody, physics_count) == 156);
 static_assert(offsetof(NfldBody, tiles) == 160 && offsetof(NfldBody, l_id) == 172);
@@ -233,24 +240,45 @@ private:
 // sigma_s and the index, per unit, the pak's own numbers: the pass holds them to the stage's clear way), from the
 // stage's largest body of the water class by its surface's area, zero where it has none (the pass then takes the
 // calibrated water); and the falls' texels (rt_waves.hlsli g_falls at t8: four RGBA32F texels a fall, (lip0, drop),
-// (lip1, aeration length), (down, bow), (v0, breakup length, 0, 0), at most kRtFallsMost rows). The bow is how far the
+// (lip1, aeration length), (down, bow), (v0, breakup length, thickness at the lip, 0), at most kRtFallsMost rows). The bow is how far the
 // sheet's bounds stand out from its lip's plane: 0 for a flat sheet, a radius for a curtain round a planet's rim.
 inline constexpr std::size_t kRtFallsMost = 32;     // rt_waves.hlsli kFallsMost
 inline constexpr std::size_t kRtFallTexels = 4;
-// A falling sheet's thickness, units (rt_common.hlsli kFoamVeil: the way a look takes through it straight on).
+// A torn strand's thickness and a fall's thinnest sheet, units (rt_common.hlsli kFoamVeil).
 inline constexpr float kRtFallSheet = 18.0f;
+// A fall's sheet at its lip, units: the water crosses its brink at the critical depth, v0^2 / g (a free overfall's
+// brink, Rouse 1936), never thinner than a strand, and no deeper than a stream of its width runs (kRtFallWidthPerDepth:
+// Rosgen 1994, a channel's width over its depth 12 or more for all but entrenched streams). Beach Bowl's cliff fall
+// (v0 208, 1990 wide) is 44 units at its lip; Honeyhive's (846, 842 wide) 70, where its scroll's speed alone gave 730; the
+// Astro Dome's well (154, 168 wide) 18, a stream. Every fall had one 18-unit sheet, and every curtain tore into the
+// same few strands as a trickle (owner 12-17: falls substantial, large ones apart from narrow streams).
+inline constexpr float kRtFallGravity = 981.0f, kRtFallWidthPerDepth = 12.0f;
+[[nodiscard]] inline float rt_fall_thickness(float v0, float width) noexcept {
+    const float critical = v0 * v0 / kRtFallGravity;
+    return std::clamp(critical, kRtFallSheet, std::max(width / kRtFallWidthPerDepth, kRtFallSheet));
+}
 // How far a fall's sheet falls whole before it is broken into strands, units: Horeni's free nappe, L_b = 6 q^0.32 m for a
-// unit discharge q in m^2/s (Horeni 1956, as Ervine and Falvey 1987 give it), q = v0 x the sheet's thickness. Beach Bowl's
-// cliff fall (v0 208 units/s) breaks at some 440 units, Honeyhive's (846) at 690: one length for every fall, 400 units,
-// had the tall falls white from a tenth of their way down (owner 12-17).
-[[nodiscard]] inline float rt_fall_breakup(float v0) noexcept {
-    const float q = std::max(v0, 1.0f) / 100.0f * (kRtFallSheet / 100.0f);
+// unit discharge q in m^2/s (Horeni 1956, as Ervine and Falvey 1987 give it), q = v0 x the sheet's thickness at its lip.
+// Beach Bowl's cliff fall breaks at some 580 units, Honeyhive's at some 1100.
+[[nodiscard]] inline float rt_fall_breakup(float v0, float thickness) noexcept {
+    const float q = std::max(v0, 1.0f) / 100.0f * (std::max(thickness, kRtFallSheet) / 100.0f);
     return 600.0f * std::pow(q, 0.32f);
 }
 struct RtWaterMedium {
     float values[2][4]{};
 };
 [[nodiscard]] RtWaterMedium rt_water_medium(const WaterStageData& stage) noexcept;
-[[nodiscard]] std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage);
+// A zone of the stage and the layers of it the chosen scenario placed (nebula_frame_list.h NebulaZoneLayers): bit i set
+// for its layer i, as NfldBody layer counts them.
+struct NfldZonePlaced {
+    std::uint32_t zone_hash = 0u;
+    std::uint32_t layers = 0u;
+};
+// Whether the chosen scenario places a body: its zone is among `zones` with its layer's bit set. With no zones given (the
+// game has named none: outside a stage, before the scenario is chosen) every body is, as before the scenario key.
+[[nodiscard]] bool nfld_body_placed(const NfldBody& body, std::span<const NfldZonePlaced> zones) noexcept;
+// The falls' texels of the bodies the scenario places (nfld_body_placed): a fall of another scenario's layer (a
+// galaxy's later star that brings its water) is no fall of this one's.
+[[nodiscard]] std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage, std::span<const NfldZonePlaced> zones = {});
 
 }  // namespace galaxy::render::water

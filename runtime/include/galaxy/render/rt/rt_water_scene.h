@@ -74,7 +74,19 @@ struct RtWaterView {
     RtSeaWaves waves;                       // the game's own waves this step (none known: still water)
     bool water_drawn = false;               // the frame draws water (a body of the stage's or not): it is lit by the sea's waves
     std::vector<RtWaterContact> contacts;   // what else moves near water: where its middle was a game step ago and is now
+    // The stage's zones and the layers the chosen scenario placed (nebula_frame_list.h zones; none: not named yet), and
+    // the stamp that moves when they do: the falls' table holds the placed bodies' falls (water_pak.h nfld_body_placed).
+    std::vector<water::NfldZonePlaced> zones;
+    std::uint32_t zones_stamp = 0u;
 };
+
+// The frame list's bodies moving through water (nebula_frame_list.h NebulaWaterContact: last[3], now[3], radius,
+// reserved: eight 32-bit words each) as the ripples take them: none but at a game step (the list's contacts are the
+// step's; a held world or a frame between steps stirs nothing again), at most kRtWaterContactsMost (the game's own
+// NEBULA_WATER_CONTACTS_MOST: past it the list is at fault and the rest is left), and none that is not finite or has no
+// size. The player is not among them (the ripples take him from the view's focus).
+inline constexpr std::uint32_t kRtWaterContactsMost = 64u;
+[[nodiscard]] std::vector<RtWaterContact> rt_take_water_contacts(const float (*rows)[8], std::uint32_t count, bool game_step);
 
 // An OceanRing draw's `waves` row into `waves`, from a draw of more than kRtRingWavesRow rows; false for any other kind or too few
 // rows (a draw without the row: the waves stay unknown). Rows that are not finite are refused.
@@ -198,6 +210,7 @@ private:
     std::vector<bool> occluded_;
     water::WaterComputePlan plan_{};
     bool begun_ = false;
+    std::optional<std::uint32_t> zones_stamp_;   // the zones the falls' table was last made for (none: every fall's)
     std::uint32_t rebuilt_ = 0u;
     bool told_ = false;  // the stage's first plan logged (its dispatches, and that it has no caustics pass)
 };

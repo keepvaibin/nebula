@@ -79,6 +79,8 @@ fn golden() -> FluidPack {
         icestep_radius: ICESTEP_RADIUS,
         physics_count: 1,
         l_id: 7,
+        zone_hash: zone_hash("GoldenGalaxy"),
+        layer: 0,
         rail_first: 0,
         rail_count: 0,
         fall: NO_FALL,
@@ -94,6 +96,8 @@ fn golden() -> FluidPack {
         spectrum: spectrum(0.5),
         icestep_radius: 0.0,
         l_id: 8,
+        zone_hash: zone_hash("GoldenZone"),
+        layer: 1,
         rail_first: 0,
         rail_count: 3,
         ..bowl.clone()
@@ -111,6 +115,8 @@ fn golden() -> FluidPack {
         icestep_radius: 0.0,
         physics_count: 0,
         l_id: -1,
+        zone_hash: zone_hash("GoldenZone"),
+        layer: 31,
         fall: PackFall { lip: [[-200.0, 2350.0, 900.0], [200.0, 2350.0, 900.0]], drop: 1300.0, width: 400.0, v0: 120.0, scroll: [0.0, -0.0125], aeration_length: FALL_AERATION_LENGTH, down: [0.0, -1.0, 0.0] },
         ..bowl.clone()
     };
@@ -126,7 +132,7 @@ fn golden() -> FluidPack {
 }
 
 fn hex_inc(bytes: &[u8]) -> String {
-    let mut s = String::from("// SPDX-License-Identifier: GPL-3.0-only\n// NFLD v1 golden file, made by crates/nebula-import/tests/fluid_pack_tests.rs (NEBULA_NFLD_BLESS=1); do not edit.\n");
+    let mut s = String::from("// SPDX-License-Identifier: GPL-3.0-only\n// NFLD v2 golden file, made by crates/nebula-import/tests/fluid_pack_tests.rs (NEBULA_NFLD_BLESS=1); do not edit.\n");
     for line in bytes.chunks(16) {
         let cells: Vec<String> = line.iter().map(|b| format!("0x{b:02x},")).collect();
         s.push_str(&cells.join(" "));
@@ -179,14 +185,14 @@ fn the_golden_header_is_where_the_format_puts_it() {
     let b = write(&golden()).unwrap();
     let u = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
     assert_eq!(&b[..4], b"NFLD");
-    assert_eq!(u(4), 1, "version");
+    assert_eq!(u(4), 2, "version");
     assert_eq!(u(8), 0, "desktop");
     assert_eq!(u(12), 96);
     assert_eq!(u(16) as usize, b.len());
     assert_eq!((u(20), u(24), u(28)), (3, 3, 1), "bodies, rail points, fields");
     assert_eq!(f32::from_bits(u(32)), 2200.0);
     assert_eq!(u(36), 2 * (70 + 2), "the depth texels' bytes");
-    assert_eq!((u(40), u(44), u(48), u(52)), (96, 96 + 3 * 240, 96 + 3 * 240 + 3 * 80, 96 + 3 * 240 + 3 * 80 + 96));
+    assert_eq!((u(40), u(44), u(48), u(52)), (96, 96 + 3 * 256, 96 + 3 * 256 + 3 * 80, 96 + 3 * 256 + 3 * 80 + 96));
     assert_eq!(u(56), pack_crc(&b));
     assert_eq!(&b[64..76], b"GoldenGalaxy");
     assert!(b[76..96].iter().all(|&x| x == 0));
@@ -195,7 +201,7 @@ fn the_golden_header_is_where_the_format_puts_it() {
     }
     assert_eq!(b.len() % 16, 0);
     // The fall's ribbon at its record's place (body 2, offset 176): lip[0].x and the aeration length.
-    let fall = 96 + 2 * 240;
+    let fall = 96 + 2 * 256;
     assert_eq!(f32::from_bits(u(fall + 176)), -200.0);
     assert_eq!(f32::from_bits(u(fall + 220)), FALL_AERATION_LENGTH);
     assert_eq!(u(fall), kind_code(BodyKind::Fall));
@@ -253,8 +259,8 @@ fn the_header_faults_are_named() {
     m[0] = b'X';
     assert_eq!(read(&m), Err(PackError::BadMagic));
     let mut v = b.clone();
-    put_u32(&mut v, 4, 2);
-    assert_eq!(read(&v), Err(PackError::BadVersion(2)));
+    put_u32(&mut v, 4, 1);
+    assert_eq!(read(&v), Err(PackError::BadVersion(1)), "v1, its bodies without the scenario key");
     let mut h = b.clone();
     put_u32(&mut h, 12, 64);
     assert_eq!(read(&h), Err(PackError::BadHeaderSize(64)));
@@ -287,18 +293,18 @@ fn the_layout_faults_are_refused() {
     }
     // A section moved.
     let mut o = b.clone();
-    put_u32(&mut o, 44, 96 + 3 * 240 + 16);
+    put_u32(&mut o, 44, 96 + 3 * 256 + 16);
     assert!(matches!(read(&reseal(o)), Err(PackError::BadLayout(_))));
     // The header's depth bytes not the fields'.
     let mut d = b.clone();
     put_u32(&mut d, 36, 2);
     assert!(matches!(read(&reseal(d)), Err(PackError::BadLayout(_))));
     // A non-zero byte in a rail point's padding and in a field's padding.
-    let rail_pad = 96 + 3 * 240 + 70;
+    let rail_pad = 96 + 3 * 256 + 70;
     let mut r = b.clone();
     r[rail_pad] = 1;
     assert_eq!(read(&reseal(r)), Err(PackError::BadPadding(rail_pad)));
-    let field_pad = 96 + 3 * 240 + 3 * 80 + 90;
+    let field_pad = 96 + 3 * 256 + 3 * 80 + 90;
     let mut fp = b.clone();
     fp[field_pad] = 1;
     assert_eq!(read(&reseal(fp)), Err(PackError::BadPadding(field_pad)));
@@ -307,8 +313,8 @@ fn the_layout_faults_are_refused() {
 #[test]
 fn the_record_faults_are_refused() {
     let b = write(&golden()).unwrap();
-    let body = |i: usize| 96 + i * 240;
-    let field = 96 + 3 * 240 + 3 * 80;
+    let body = |i: usize| 96 + i * 256;
+    let field = 96 + 3 * 256 + 3 * 80;
     let plant = |at: usize, v: u32| {
         let mut x = b.clone();
         put_u32(&mut x, at, v);
@@ -326,7 +332,8 @@ fn the_record_faults_are_refused() {
     assert!(matches!(plant(body(2) + 8, 0), Err(PackError::BadBody { index: 2, .. })), "a fall without its ribbon flag");
     assert!(matches!(plant(body(0) + 152, 0), Err(PackError::BadBody { index: 0, .. })), "an IceStep host of no radius");
     assert!(matches!(plant(body(2) + 228, 0), Err(PackError::BadBody { index: 2, what: "a fall's way down that is not unit" })));
-    assert_eq!(plant(body(1) + 236, 1), Err(PackError::BadPadding(body(1) + 236)), "a body record's padding");
+    assert_eq!(plant(body(1) + 244, 1), Err(PackError::BadPadding(body(1) + 244)), "a body record's padding");
+    assert!(matches!(plant(body(1) + 240, 32), Err(PackError::BadBody { index: 1, what: "a layer past LayerAE" })), "a layer past LayerAE");
     assert!(matches!(plant(body(0) + 32, 2.0f32.to_bits()), Err(PackError::BadBody { index: 0, what: "an axis that is not unit" })));
     // The field: its body, a coarse texel that is not its block's deepest, its quantum, its size.
     assert!(matches!(plant(field, 1), Err(PackError::BadField { index: 0, .. }) | Err(PackError::BadBody { .. })));
@@ -458,4 +465,22 @@ fn a_flipped_byte_or_a_swapped_tier_is_refused() {
     // The right bytes pass.
     fluid_embed::verify_pack(&rows[0], &paks[0].bytes).unwrap();
     fluid_embed::verify_pack(&rows[1], &paks[1].bytes).unwrap();
+}
+
+/// The scenario key's parts (agreed with Agent 1, 12-17): FNV-1a 32 of the zone's name, ASCII lower-cased; the layer
+/// folders' indices; each body keeps both through the pack.
+#[test]
+fn bodies_carry_their_scenario_key() {
+    assert_eq!(zone_hash(""), 2_166_136_261);
+    assert_eq!(zone_hash("a"), 0xe40c_292c);
+    assert_eq!(zone_hash("HeavenlyBeachGalaxy"), zone_hash("heavenlybeachgalaxy"));
+    assert_ne!(zone_hash("HeavenlyBeachGalaxy"), zone_hash("HeavenlyBeachGalaxz"));
+    let index: Vec<Option<u8>> = ["common", "LayerA", "layerp", "layerz", "layeraa", "LayerAE", "layeraf", "layer", "layerab1", "other"]
+        .iter()
+        .map(|l| layer_index(l))
+        .collect();
+    assert_eq!(index, [Some(0), Some(1), Some(16), Some(26), Some(27), Some(31), None, None, None, None]);
+    let back = read(&write(&golden()).unwrap()).unwrap();
+    let keys: Vec<(u32, u8)> = back.bodies.iter().map(|b| (b.zone_hash, b.layer)).collect();
+    assert_eq!(keys, [(zone_hash("goldengalaxy"), 0), (zone_hash("goldenzone"), 1), (zone_hash("goldenzone"), 31)]);
 }
