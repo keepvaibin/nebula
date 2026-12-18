@@ -75,7 +75,7 @@ RUNTIME = [
     ("GALAXY_COLOUR_STRENGTH", "colour_strength"), ("GALAXY_COMET_BADGES", "comet_badges"),
     ("GALAXY_EARLY_SPIN", "early_spin"), ("GALAXY_HOLD_TO_SPIN", "hold_to_spin"), ("GALAXY_HUD_MARGIN", "hud_margin"),
     ("GALAXY_HUD_SCALE", "hud_scale"), ("GALAXY_HUD_SHAPE", "hud_shape"), ("GALAXY_MONO_AUDIO", "mono_audio"),
-    ("GALAXY_SCREEN_SHAKE", "screen_shake"), ("GALAXY_SPEAKER_NAMES", "speaker_names"),
+    ("GALAXY_REDUCE_MOTION", "reduce_motion"), ("GALAXY_SCREEN_SHAKE", "screen_shake"), ("GALAXY_SPEAKER_NAMES", "speaker_names"),
     ("GALAXY_SUBTITLE_BACKING", "subtitle_backing"), ("GALAXY_SUBTITLE_SCALE", "subtitle_scale"),
     ("GALAXY_TOGGLE_CROUCH", "toggle_crouch"),
 ]

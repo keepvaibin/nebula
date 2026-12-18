@@ -30,6 +30,7 @@ struct PlayOptions {
     bool mEarlySpin = false;
     bool mCometBadges = false;
     bool mClearPointer = false;
+    bool mReduceMotion = false;
 };
 
 namespace PlayOptionsOf {
@@ -79,5 +80,6 @@ namespace PlayOptionsOf {
         pOut->mEarlySpin = (bits & NEBULA_AID_EARLY_SPIN) != 0u;
         pOut->mCometBadges = (bits & NEBULA_AID_COMET_BADGES) != 0u;
         pOut->mClearPointer = (bits & NEBULA_AID_CLEAR_POINTER) != 0u;
+        pOut->mReduceMotion = (bits & NEBULA_AID_REDUCE_MOTION) != 0u;
     }
 }  // namespace PlayOptionsOf
