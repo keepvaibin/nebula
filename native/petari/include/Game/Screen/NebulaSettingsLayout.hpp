@@ -14,10 +14,19 @@ namespace NebulaSettingsLayout {
     const f32 cStatusHeight = 28.0f;  // the line under the list: two lines of it
     const f32 cStatusGap = 4.0f;     // above and below it
     const f32 cFooterHeight = 30.0f;
-    const f32 cRowLeast = 31.5f;      // a row
+    const f32 cRowLeast = 35.0f;      // a row
     const f32 cRowTouchDp = 44.0f;    // a row under a finger, in density-independent units
     const f32 cRowsLeast = 3.0f;      // rows that stay whatever the text's size
-    const f32 cRowGap = 3.0f;         // between two rows' frames
+    const f32 cRowGap = 4.5f;         // between two rows' frames
+    // A row's card (its frame, mRowHeight - cRowGap high) and what sits on it. The card's own buttons (a setting's
+    // arrows, a slider's knob, IMPORT, OPEN) keep cRowCardInset from its top, its bottom and its right end alike, and
+    // their corners are the card's drawn that much inside it (concentric). Chosen, a button grows by cFocusGrow; the
+    // chosen card's ring (cRingWidth, measured in the art: 2 pixels of 720) is inside the card.
+    const f32 cRowCardInset = 6.0f;
+    const f32 cRowCardRadius = 12.0f;
+    const f32 cEdgeDrop = 1.5f;  // a row button's darker edge under it; the two centred together on the row
+    const f32 cFocusGrow = 1.05f;
+    const f32 cRingWidth = 1.5f;
     // The benchmark's run panel (NebulaRunPanel.hpp), those of its measures tools/settings_fit.py reads.
     const f32 cRunWidth = 344.0f;
     const f32 cRunPad = 16.0f;
@@ -53,6 +62,13 @@ namespace NebulaSettingsLayout {
             least = cRowTouchDp / dpUnit;
         }
         return least * cRowsLeast > room && room / cRowsLeast > cRowLeast ? room / cRowsLeast : least;
+    }
+
+    // A row button's face height (its edge under it adds cEdgeDrop) on a row `rowHeight` high: the card less its inset
+    // above and below, between `least` and `most`.
+    inline f32 rowButton(f32 rowHeight, f32 least, f32 most) {
+        const f32 face = rowHeight - cRowGap - cRowCardInset * 2.0f - cEdgeDrop;
+        return face < least ? least : face > most ? most : face;
     }
 
     // Which page buttons show when all do not fit at the width their words need: those around the open page, with room

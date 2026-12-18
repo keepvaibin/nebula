@@ -98,7 +98,7 @@ def places(k, screen):
     inner = min(screen, k["cMaxWidth"]) - k["cMargin"] * 0.0 - k["cPadX"] * 2.0
     box = min(max(inner * 0.3, k["cValueMin"]), k["cValueMax"])
     row = k["cRowLeast"] - k["cRowGap"]
-    label = inner - 6.0 - k["cArrowWidth"] * 2.0 - k["cRowButtonGap"] * 2.0 - box - 16.0 - 12.0
+    label = inner - k["cRowCardInset"] - k["cArrowWidth"] * 2.0 - k["cRowButtonGap"] * 2.0 - box - 16.0 - 12.0
     # A row without arrows: its value has up to 0.55 of what the name's start and the gap leave.
     shared = (inner - 16.0 - 16.0 - 24.0) * 0.55
     return {"name": (k["cTextSize"], label, row), "value": (k["cTextSize"], box - 6.0, row), "shared": (k["cTextSize"], shared, row),
@@ -218,7 +218,7 @@ def check_buttons(k, rows, header, faces, region_of):
                 for words in buttons:
                     word = max(width(host(w), column, at) for w in words) / size * k["cRowButtonSize"]
                     span += (k["cGap"] if span > 0.0 else 0.0) + max(word + k["cPads"], k["cLeast"])
-                room = inner - 8.0 - span - k["cLabelGap"] - 16.0
+                room = inner - k["cRowCardInset"] - span - k["cLabelGap"] - 16.0
                 text = rows[host(name)][at] or rows[host(name)][1]
                 if room <= 0.0 or fit(face, text, k["cTextSize"], room, k["cRowLeast"] - k["cRowGap"], k) is None:
                     failed += say("the name of the row %s before its buttons" % name, screen, column, [text])
