@@ -122,6 +122,7 @@ GameScene::GameScene()
 
 GameScene::~GameScene() {
     NebulaMods::fire(NEBULA_MOD_EVENT_STAGE_END, 0, nullptr, MR::getCurrentStageName());
+    Frame::setZones(nullptr, 0, 0);  // no zone of this stage outlives it in a list
     MR::destroySceneMessage();
     NPCFunction::deleteNPCData();
     MR::onStarPointerSceneOut();

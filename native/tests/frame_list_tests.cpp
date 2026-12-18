@@ -413,6 +413,52 @@ int main() {
         expect(lastList()->water_contact_count == NEBULA_WATER_CONTACTS_MOST, "at most NEBULA_WATER_CONTACTS_MOST bodies");
     }
 
+    // The stage's zones (RB-28): set once the scenario is chosen, carried by every list until the stage ends.
+    {
+        static NebulaZoneLayers zones[NEBULA_ZONES_MOST + 2] = {};
+        for (u32 i = 0; i < NEBULA_ZONES_MOST + 2; i++) {
+            zones[i].zone_hash = 1000u + i;
+            zones[i].layers = 1u | (2u << i % 16u);
+            zones[i].zone_id = static_cast< s32 >(i);
+            zones[i].placement[0][3] = static_cast< float >(i) * 10.0f;
+        }
+        Frame::begin();
+        Frame::addItem().mesh = 46;
+        Frame::end();
+        const NebulaFrameList* pBefore = lastList();
+        expect(pBefore->zone_count == 0 && pBefore->scenario == 0, "no zones before a stage sets them");
+        Frame::setZones(zones, 2, 3);
+        zones[1].layers = 0;  // the caller's array is its own again
+        Frame::begin();
+        Frame::addItem().mesh = 47;
+        Frame::end();
+        const NebulaFrameList* pFirst = lastList();
+        expect(pFirst->zone_count == 2 && pFirst->zones != zones && pFirst->scenario == 3 && pFirst->zones[1].zone_hash == 1001u &&
+                   pFirst->zones[1].layers == (1u | 4u) && pFirst->zones[1].placement[0][3] == 10.0f,
+               "the zones reach the next list, copied, with the scenario");
+        const u32 stamp = pFirst->zones_stamp;
+        expect(stamp != pBefore->zones_stamp, "the stamp moves when the zones are set");
+        Frame::begin();
+        Frame::addItem().mesh = 48;
+        Frame::end();
+        expect(lastList()->zone_count == 2 && lastList()->zones_stamp == stamp && lastList()->zones[0].zone_hash == 1000u,
+               "a later list carries the same zones and stamp (they last the stage)");
+        const NebulaZoneLayers* pKept = pFirst->zones;
+        Frame::setZones(zones + 5, 1, 4);
+        expect(pKept[0].zone_hash == 1000u, "a list keeps its zones when new ones are set");
+        Frame::setZones(nullptr, 0, 0);
+        Frame::begin();
+        Frame::addItem().mesh = 49;
+        Frame::end();
+        expect(lastList()->zone_count == 0 && lastList()->scenario == 0 && lastList()->zones_stamp != stamp, "none once the stage ends");
+        Frame::setZones(zones, NEBULA_ZONES_MOST + 2, 1);
+        Frame::begin();
+        Frame::addItem().mesh = 50;
+        Frame::end();
+        expect(lastList()->zone_count == NEBULA_ZONES_MOST, "at most NEBULA_ZONES_MOST zones");
+        Frame::setZones(nullptr, 0, 0);
+    }
+
     // Pipelines.bin: whole; then claiming more records than it holds, cut inside a record and inside an input, and
     // claiming more inputs than are left. Each registers the whole records only and reads nothing past the end.
     makePipelineFile(3, 3, 100000);

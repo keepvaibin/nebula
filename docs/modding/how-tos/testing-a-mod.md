@@ -115,6 +115,9 @@ A `picture` step saves the frame. Compare it with a reference picture, or check 
 { "picture": "after", "box": [40, 40, 120, 60], "mean_rgb": [240, 200, 60], "within": 30 }
 ```
 
+A picture of one colour from edge to edge fails the test (the frame was not drawn), unless a `mean_rgb` check of it says
+`"one_colour": true`: then the test means it to be.
+
 Pictures are 1280×720. A reference path can hold `{renderer}`, as in `refs/{renderer}/after.png`, so each renderer has its own references.
 
 To make the references, run the test once, look at the pictures in the run folder, and copy the right ones into `refs/`.

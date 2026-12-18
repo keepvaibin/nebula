@@ -559,6 +559,22 @@ typedef struct NebulaWaterContact {
     uint32_t reserved;
 } NebulaWaterContact;
 
+/* A zone the stage holds in the chosen scenario, and the layers of it the game placed (RB-28: what a cooked record of a
+   zone's layer, a water body first, belongs to). `zone_hash`: FNV-1a (32 bits, offset 2166136261, prime 16777619) of
+   the zone's name as the stage's StageObjInfo names it (its archive, "HeavensDoorGalaxy"), ASCII letters lower-cased.
+   `layers`: bit i set when the zone's layer i was placed: 0 Common, 1 LayerA, 2 LayerB ... 16 LayerP ... 31 LayerAE
+   (the scenario's ScenarioData row for the zone, and Common). `zone_id`: the game's number of the zone (0 the stage
+   itself). `placement`: the zone's frame in the world, row-major 3x4, game units (the stage's own: identity). Set once
+   the scenario is chosen and kept until the stage ends: every list in between carries the same zones. */
+#define NEBULA_ZONES_MOST 64u
+typedef struct NebulaZoneLayers {
+    uint32_t zone_hash;
+    uint32_t layers;
+    int32_t zone_id;
+    uint32_t reserved;
+    float placement[3][4];
+} NebulaZoneLayers;
+
 /* The list. */
 typedef struct NebulaFrameList {
     const NebulaFramePass* passes;
@@ -621,6 +637,14 @@ typedef struct NebulaFrameList {
     const NebulaWaterContact* water_contacts;
     uint32_t water_contact_count;
     uint32_t reserved_contacts;
+    /* The stage's zones and their placed layers in this scenario (NebulaZoneLayers), none outside a stage. `scenario`:
+       the chosen scenario's number (1 the first; 0 none). `zones_stamp` moves only when the zones or the scenario do:
+       a reader keeps what it made of them while it stands. */
+    const NebulaZoneLayers* zones;
+    uint32_t zone_count;
+    uint32_t scenario;
+    uint32_t zones_stamp;
+    uint32_t reserved_zones;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

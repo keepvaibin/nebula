@@ -1442,7 +1442,7 @@ def read_expect(t, bare, steps, folder):
                 raise HarnessError("%s.%s is not a regular expression" % (path, key))
             out.append({"kind": key, "pattern": pattern, "times": times, "source": c})
         elif "picture" in c:
-            keys_known(c, path, {"picture", "like", "unlike", "within", "beyond", "box", "mean_rgb"})
+            keys_known(c, path, {"picture", "like", "unlike", "within", "beyond", "box", "mean_rgb", "one_colour"})
             name = text(c, "picture", path)
             if name not in pictures:
                 raise HarnessError("%s: no step takes a picture named %s" % (path, name))
@@ -1457,8 +1457,13 @@ def read_expect(t, bare, steps, folder):
                     raise HarnessError("%s: mean_rgb takes box and within, nothing else" % path)
                 if not (isinstance(rgb, list) and len(rgb) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in rgb)):
                     raise HarnessError("%s.mean_rgb must be three numbers" % path)
-                out.append({"kind": "mean_rgb", "picture": name, "box": box, "rgb": rgb, "within": number(c, "within", path), "source": c})
+                if "one_colour" in c and c["one_colour"] is not True:
+                    raise HarnessError("%s.one_colour is true or absent" % path)
+                out.append({"kind": "mean_rgb", "picture": name, "box": box, "rgb": rgb, "within": number(c, "within", path),
+                            "one_colour": c.get("one_colour") is True, "source": c})
                 continue
+            if "one_colour" in c:
+                raise HarnessError("%s: one_colour goes with mean_rgb" % path)
             if ("like" in c) == ("unlike" in c):
                 raise HarnessError("%s needs like or unlike" % path)
             mode = "like" if "like" in c else "unlike"
@@ -3375,8 +3380,9 @@ def request_checks(test, renderer, run_folder, ran, log_lines, by_key, add):
         {k: n for k, n in late.items() if not 0 <= n <= PICTURE_LATE})
     blank, sizes, screen = [], [], ran.get("screen")
     asked = windows_asked(test, screen)
-    # A picture the test asks to be of one colour (a mean_rgb check: 2491's f70, which the mod clears green) may be.
-    coloured = {c["picture"] for c in test.get("expect", ()) if c.get("kind") == "mean_rgb"}
+    # Only a picture the test says is of one colour (a mean_rgb check with "one_colour": true: 2491's f70, which the mod
+    # clears green) may be: an average alone does not say so, and a blank frame of the right average shows no structure.
+    coloured = {c["picture"] for c in test.get("expect", ()) if c.get("kind") == "mean_rgb" and c.get("one_colour")}
     for path in sorted((run_folder / "pictures").glob("*.png")):
         if path.stem not in asked or path.stem in (ran.get("missing_outputs") or ()):
             continue

@@ -44,8 +44,11 @@ def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, size
 
 
 SOFT = '[gpu] adapter="Microsoft Basic Render Driver" api=d3d12'
-BLACK_A = {"picture": "a", "box": [0, 0, 1280, 720], "mean_rgb": [0, 0, 0], "within": 3}
-BLACK_B = {"picture": "b", "box": [0, 0, 640, 360], "mean_rgb": [0, 0, 0], "within": 3}
+BLACK_A = {"picture": "a", "box": [0, 0, 1280, 720], "mean_rgb": [0, 0, 0], "within": 3, "one_colour": True}
+BLACK_B = {"picture": "b", "box": [0, 0, 640, 360], "mean_rgb": [0, 0, 0], "within": 3, "one_colour": True}
+# The same averages with nothing saying the pictures are of one colour: a blank frame that only matches an average.
+AVERAGE_A = {k: v for k, v in BLACK_A.items() if k != "one_colour"}
+AVERAGE_B = {k: v for k, v in BLACK_B.items() if k != "one_colour"}
 WHOLE = [{"at": 60, "picture": "a"}, {"at": 90, "picture": "b"}, {"at": 100, "end": True}]
 CASES = [       # name, the start of the one check that fails (None: the run passes), what is other than in the good run
     ("good", None, {}),
@@ -64,9 +67,12 @@ CASES = [       # name, the start of the one check that fails (None: the run pas
     ("late", "every picture was taken", {"late": 61}),
     ("early", "every picture was taken", {"late": -1}),
     ("one-colour", "no picture is one colour", {"colours": 1}),
-    # A picture whose colour the test asks (a mean_rgb check) may be one colour; the other may not.
+    # A picture a mean_rgb check says is of one colour ("one_colour": true) may be; the other may not, nor one whose
+    # average alone is checked (a blank frame of the right average shows none of the structure the scene has).
     ("one-colour-asked", None, {"colours": 1, "expect": [BLACK_A, BLACK_B]}),
     ("one-colour-one-asked", "no picture is one colour", {"colours": 1, "expect": [BLACK_A]}),
+    ("one-colour-average-only", "no picture is one colour", {"colours": 1, "expect": [AVERAGE_A, AVERAGE_B]}),
+    ("one-colour-one-average-only", "no picture is one colour", {"colours": 1, "expect": [BLACK_A, AVERAGE_B]}),
     ("other-size", "every picture has its window's size", {"sizes": ((1280, 720), (1280, 720))}),
     ("as-large-as-the-screen", None, {"sizes": ((3840, 2130), (3840, 2130)), "steps": [{"at": 0, "window": [3840, 2160]}] + WHOLE}),
     ("half-of-the-screen", "every picture has its window's size", {"sizes": ((3840, 1080), (3840, 2130)), "steps": [{"at": 0, "window": [3840, 2160]}] + WHOLE}),

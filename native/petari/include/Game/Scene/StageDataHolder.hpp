@@ -6,6 +6,7 @@
 #include "Game/Util/Array.hpp"
 #include "Game/Util/NameIndex.hpp"
 #include <nebula_geometry.hpp>
+#include <nebula_frame_list.h>
 
 class AssetFolder;
 class PlacementId;
@@ -64,6 +65,8 @@ public:
     TableIter getStartTableIterFromStartDataIndex(int index) const;
 
     void calcPlacementMtx(const TableIter& rIter);
+    // This zone, then each it places, as NebulaZoneLayers, from pOut[*pCount] on (no more than NEBULA_ZONES_MOST in all).
+    void addZoneLayers(NebulaZoneLayers* pOut, u32* pCount) const;
 
     Table* attachJmpInfoToArray(Table* pInfo, const char* pDirectory);
 
