@@ -26,7 +26,8 @@ void export_copy(const std::filesystem::path& file, std::function<void(int)> don
 // reads, or a folder with a luma.json), looked for off the main thread at the first call and each time the app comes
 // back to the front: each is moved into Documents/Imported and handed over (at a later call, once ready) as a copy in
 // the app's tmp folder, to go where a dropped file goes (native_settings_files_dropped: the importer, with its consent
-// screens). One that cannot be moved stays in Documents and is not taken. Main thread.
+// screens). One that cannot be moved stays in Documents and is not taken. The copy in Imported goes once the import has
+// taken the mod (galaxy::imported_file); one the import did not take stays there. Main thread.
 [[nodiscard]] std::vector<std::filesystem::path> files_folder_imports();
 
 // Before SDL's delegate gets a file other apps open Nebula with (Open in Nebula, share, launch URL): a file lent from

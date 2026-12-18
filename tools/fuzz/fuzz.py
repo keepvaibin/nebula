@@ -1,7 +1,7 @@
 """fuzz.py: every fuzz target of tools/fuzz built and run for a fixed time from its stored corpus (N-2046; docs/plan/04-GATE-AND-MAIN.md
 section 3.3, "Fuzzing"). The long run's part `fuzz` (tools/gate/gate.py fuzz_part) runs it.
 
-  python -X utf8 -I tools/fuzz/fuzz.py run --work DIR [--seconds 300] [--llvm DIR] [--only NAME,...]
+  python -X utf8 -I tools/fuzz/fuzz.py run --work DIR [--seconds 300] [--llvm DIR] [--only NAME,...] [--keep DIR]
 
 A target is a libFuzzer program, tools/fuzz/<name>.cpp. Each C++ target's second line is its build (`// clang++ ...`), run from the
 tree's root; cook_fuzz links the importer (crates/nebula-import) as a static library built with coverage counters, so libFuzzer is
@@ -10,6 +10,11 @@ game's own cmake/archive_deps.cmake (tools/fuzz/archive) with coverage counters 
 tests/fuzz/<name>/ (the inputs that once failed: they must pass now; for mod_import_fuzz also its seed-* archives) and, for
 cook_fuzz, every file of tests/hostile with its kind's byte first, for mod_import_fuzz every zip, 7z and rar of tests/hostile. An input that crashes, hangs (-timeout) or takes more memory than
 -rss_limit_mb is a failure: it is copied into tests/fuzz/<name>/ of the tree, so the corpus keeps it, and the run fails naming it.
+
+--keep DIR: the corpus a target grows is kept in DIR/<name> (D-47): the next run starts from it with the stored inputs and
+seeds added, and adds what it finds. After a run that found no failure the folder is merged (libFuzzer -merge=1) to the
+inputs that still add coverage, so it does not grow without end. Without --keep each run starts from the stored inputs
+and seeds alone, in WORK/corpus. A failing input is replayed by every later run, from tests/fuzz/<name>/.
 
 Each target ends with one line `TARGET <name> pass|fail <detail>`; the run ends with `VERDICT pass|fail`.
 """
@@ -228,10 +233,36 @@ def seeds(name, folder):
     return count
 
 
-def fuzz(name, exe, work, seconds, log):
-    """Runs the target for `seconds`: (passed, detail). Its failing inputs go into tests/fuzz/<name>/."""
-    corpus = work / "corpus" / name
-    shutil.rmtree(corpus, ignore_errors=True)
+def merge(exe, corpus, work, log):
+    """The kept corpus cut to the inputs that add coverage (libFuzzer -merge=1): the number kept, or None when the merge
+    failed (the folder is then left as the run grew it)."""
+    merged = corpus.with_name(corpus.name + ".merging")
+    shutil.rmtree(merged, ignore_errors=True)
+    merged.mkdir(parents=True)
+    code = run([exe, "-merge=1", "-timeout=%d" % INPUT_SECONDS, "-rss_limit_mb=%d" % RSS_LIMIT_MB, merged, corpus], log, cwd=work,
+               timeout=30 * INPUT_SECONDS)
+    kept = [f for f in merged.iterdir() if f.is_file()]
+    if code != 0 or not kept:
+        shutil.rmtree(merged, ignore_errors=True)
+        return None
+    old = corpus.with_name(corpus.name + ".old")
+    shutil.rmtree(old, ignore_errors=True)
+    corpus.rename(old)
+    merged.rename(corpus)
+    shutil.rmtree(old, ignore_errors=True)
+    return len(kept)
+
+
+def fuzz(name, exe, work, seconds, log, keep=None):
+    """Runs the target for `seconds`: (passed, detail). Its failing inputs go into tests/fuzz/<name>/; with `keep`, the corpus it
+    grows stays in keep/<name> for the next run."""
+    if keep is not None:
+        corpus = keep / name
+        corpus.mkdir(parents=True, exist_ok=True)
+        before = sum(1 for f in corpus.iterdir() if f.is_file())
+    else:
+        corpus = work / "corpus" / name
+        shutil.rmtree(corpus, ignore_errors=True)
     started_with = seeds(name, corpus)
     found = work / "found" / name
     shutil.rmtree(found, ignore_errors=True)
@@ -248,6 +279,10 @@ def fuzz(name, exe, work, seconds, log):
     text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
     runs = re.findall(r"stat::number_of_executed_units:\s*(\d+)", text)
     detail = "%s inputs in %.0f s from %d seeds" % (runs[-1] if runs else "?", took, started_with)
+    if keep is not None:
+        grown = sum(1 for f in corpus.iterdir() if f.is_file())
+        kept = merge(exe, corpus, work, log) if not failing and code == 0 else None
+        detail += "; kept corpus %d before, %d after the run%s" % (before, grown, "" if kept is None else ", %d merged" % kept)
     if failing:
         return False, "%s; failing inputs kept in tests/fuzz/%s: %s" % (detail, name, ", ".join(f.name for f in failing))
     if code != 0:
@@ -271,6 +306,7 @@ def main(argv=None):
     r.add_argument("--seconds", type=int, default=300, help="each target's time")
     r.add_argument("--llvm", type=pathlib.Path)
     r.add_argument("--only", default="")
+    r.add_argument("--keep", type=pathlib.Path, help="where each target's grown corpus is kept between runs")
     args = parser.parse_args(argv)
     args.work.mkdir(parents=True, exist_ok=True)
     llvm = find_llvm(args.llvm)
@@ -283,7 +319,7 @@ def main(argv=None):
         log.write_bytes(b"")
         try:
             exe = build(name, llvm, args.work, log)
-            ok, detail = fuzz(name, exe, args.work, args.seconds, log)
+            ok, detail = fuzz(name, exe, args.work, args.seconds, log, args.keep)
         except RuntimeError as e:
             ok, detail = False, str(e)
         passed &= ok

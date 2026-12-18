@@ -9,6 +9,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 #include "galaxy/native_settings_pad.h"
+#include "galaxy/picked_files.h"
 #include "galaxy/render/renderer_check.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
@@ -27,8 +28,10 @@
 #include <luma_capture.h>
 #include <luma_modlog.h>
 #include <luma_service_provider.h>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -490,11 +493,26 @@ void forget_asks_first() {
     galaxy::luma_mods::set_save_half({});
 }
 
+// What the import told the host of each file handed to it (galaxy::imported_file): iOS lets its copy in Documents/Imported
+// go only for a mod the import took.
+std::mutex s_ended_mutex;
+std::vector<std::pair<std::filesystem::path, bool>> s_ended;  // under s_ended_mutex
+void import_ended(const std::filesystem::path& handed, bool imported) {
+    const std::lock_guard<std::mutex> lock(s_ended_mutex);
+    s_ended.emplace_back(handed, imported);
+}
+
 // An import's result page (MODQA-012): a finding's row has OPEN, which shows the whole of it, its file first. A mod
-// dropped here is refused with a finding (no mod checker beside the tests), on the import's own thread.
+// dropped here is refused with a finding (no mod checker beside the tests), on the import's own thread. The host is told
+// once, with the path it handed over, that the import did not take it (C-32: iOS keeps such a mod in Imported).
 void import_finding_open(const std::filesystem::path& folder) {
     write(folder / "luma.json", R"({"format":"1.0","id":"drop-mod","name":"Drop Mod","version":"1.0.0","game":{"id":"RMG"}})");
     std::filesystem::create_directories(folder / "layers" / "layer");
+    {
+        const std::lock_guard<std::mutex> lock(s_ended_mutex);
+        s_ended.clear();
+    }
+    galaxy::set_imported_file_hook(&import_ended);
     galaxy::render::native_settings_files_dropped({folder});
     NativeSettingsView v;
     int found = -1;
@@ -509,6 +527,13 @@ void import_finding_open(const std::filesystem::path& folder) {
         }
     }
     expect(found >= 0, "an import's finding has OPEN");
+    {
+        const std::lock_guard<std::mutex> lock(s_ended_mutex);
+        expect(s_ended.size() == 1u && s_ended.front().first == folder && !s_ended.front().second,
+               "the host is told once, with the path it handed, that the refused mod was not imported");
+        if (s_ended.size() != 1u) std::fprintf(stderr, "  told %zu times\n", s_ended.size());
+    }
+    galaxy::set_imported_file_hook(nullptr);
     if (found < 0) {
         dump(v);
         return;

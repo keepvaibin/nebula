@@ -927,17 +927,56 @@ bool text_wanted() {
 
 // The window's view: a Metal layer the size of the window in pixels. It is also the text the system's input methods
 // type into (NSTextInputClient): while a field takes text, key presses go through interpretKeyEvents (pump_events), and
-// a composition (Japanese, Chinese, accents held down) is kept here until the input method commits it.
+// a composition (Japanese, Chinese, accents held down) is kept here until the input method commits it. The input method
+// draws no composition for a view that takes marked text, so the view shows it (underlined, as the system's own text
+// fields do) where the candidate window opens; the field gets the text when it is committed.
 @interface NebulaView : NSView <NSTextInputClient>
+// The field closed while a composition was under way: it is dropped untyped, and no longer shown.
+- (void)dropComposition;
 @end
 
 @implementation NebulaView {
     NSString* _marked;  // the input method's composition, not yet typed
+    NSTextField* _composing;  // _marked shown over the picture while there is one
+}
+
+// Where a composition is shown and the candidate window opens: the bottom middle of the picture, where the settings'
+// fields sit (view coordinates).
+- (NSRect)compositionRect {
+    const NSRect bounds = self.bounds;
+    return NSMakeRect(NSMidX(bounds), NSMinY(bounds) + bounds.size.height * 0.25, 1.0, 20.0);
+}
+
+- (void)showComposition {
+    if (_marked == nil) {
+        _composing.hidden = YES;
+        return;
+    }
+    if (_composing == nil) {
+        _composing = [NSTextField labelWithString:@""];
+        _composing.font = [NSFont systemFontOfSize:18.0];
+        _composing.textColor = NSColor.whiteColor;
+        _composing.drawsBackground = YES;
+        _composing.backgroundColor = [NSColor colorWithWhite:0.0 alpha:0.75];
+        _composing.wantsLayer = YES;
+        [self addSubview:_composing];
+    }
+    _composing.attributedStringValue = [[NSAttributedString alloc]
+        initWithString:_marked
+            attributes:@{NSUnderlineStyleAttributeName : @(NSUnderlineStyleSingle), NSForegroundColorAttributeName : NSColor.whiteColor,
+                         NSFontAttributeName : _composing.font}];
+    [_composing sizeToFit];
+    const NSRect at = [self compositionRect];
+    NSSize size = _composing.frame.size;
+    size.width = std::min<CGFloat>(size.width + 8.0, self.bounds.size.width);
+    _composing.frame = NSMakeRect(std::max<CGFloat>(NSMinX(self.bounds), NSMidX(at) - size.width / 2.0), NSMinY(at), size.width, size.height);
+    _composing.hidden = NO;
 }
 
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
     NSString* const text = [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString*)string string] : (NSString*)string;
     _marked = nil;
+    [self showComposition];
     galaxy::sdl::typed_text(text.UTF8String);
 }
 // The editing commands (Return, Delete, the arrows) are taken by their keys in pump_events; nothing beeps.
@@ -946,10 +985,20 @@ bool text_wanted() {
 - (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
     NSString* const text = [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString*)string string] : (NSString*)string;
     _marked = text.length != 0u ? [text copy] : nil;
+    [self showComposition];
+}
+- (void)dropComposition {
+    if (_marked == nil) {
+        return;
+    }
+    _marked = nil;
+    [self.inputContext discardMarkedText];
+    [self showComposition];
 }
 - (void)unmarkText {
     NSString* const text = _marked;
     _marked = nil;
+    [self showComposition];
     galaxy::sdl::typed_text(text.UTF8String);
 }
 - (NSRange)selectedRange {
@@ -967,10 +1016,9 @@ bool text_wanted() {
 - (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText {
     return @[];
 }
-// The input method's candidate window opens at the bottom middle of the picture, where the settings' fields sit.
+// The input method's candidate window opens just under the composition shown.
 - (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
-    const NSRect bounds = self.bounds;
-    const NSRect in_view = NSMakeRect(NSMidX(bounds), NSMinY(bounds) + bounds.size.height * 0.25, 1.0, 20.0);
+    const NSRect in_view = [self compositionRect];
     return self.window != nil ? [self.window convertRectToScreen:[self convertRect:in_view toView:nil]] : NSZeroRect;
 }
 - (NSUInteger)characterIndexForPoint:(NSPoint)point {
@@ -1500,6 +1548,9 @@ void pump_events(int timeout_ms) noexcept {
     std::vector<std::tuple<int, bool, bool, int>> menu_keys;  // key, down, repeat, the letter at its place
     int menu_wheel = 0;
     unsigned menu_mouse = 0u;  // the mouse buttons pressed in this pump, for a binding row
+    if (g_view != nil && [g_view hasMarkedText] && !text_wanted()) {
+        [g_view dropComposition];
+    }
     @autoreleasepool {
         NSDate* const until = [NSDate dateWithTimeIntervalSinceNow:static_cast<double>(std::max(timeout_ms, 0)) / 1000.0];
         NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];

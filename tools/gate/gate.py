@@ -5961,6 +5961,10 @@ def replays_rates_check(g):
 # Each fuzz target's time in a long run: a piece of its own, within the seven minutes a piece holds the machine (long_parts.PIECE_SECONDS)
 # with its build; the importer's instrumented build, the first time in a run's folder, is the run's own.
 FUZZ_SECONDS = 300
+# Each target's grown corpus, kept between long runs on this machine (D-47; fuzz.py --keep): outside the run's folder, which the
+# next long run wipes. NEBULA_FUZZ_CORPUS names another.
+FUZZ_CORPUS = pathlib.Path(os.environ.get("NEBULA_FUZZ_CORPUS") or
+                           ("D:/NebulaWork/fuzz-corpus" if os.name == "nt" else os.path.expanduser("~/nebula-fuzz-corpus")))
 
 
 def fuzz_targets():
@@ -5970,8 +5974,8 @@ def fuzz_targets():
 
 def fuzz_part(g):
     """The fuzz targets (N-2046; file 04 section 3.3), one piece each under the gate lock: built and run for FUZZ_SECONDS from their stored
-    corpus (tests/fuzz/<name>, and tests/hostile for the cook's). A check `fuzz/<name>` each; an input that fails is kept in the tree's
-    tests/fuzz/<name>, so the corpus has it."""
+    corpus (tests/fuzz/<name>, and tests/hostile for the cook's) and the corpus the earlier runs grew (FUZZ_CORPUS). A check
+    `fuzz/<name>` each; an input that fails is kept in the tree's tests/fuzz/<name>, so every later run replays it."""
     for name in fuzz_targets():
         check = "fuzz/%s" % name
         if not g.wanted(check) or g.dry:
@@ -5982,7 +5986,7 @@ def fuzz_part(g):
 def fuzz_check(g, name):
     def fn(log):
         code = run([sys.executable, "-X", "utf8", "-I", TREE / "tools" / "fuzz" / "fuzz.py", "run", "--work", g.work / "fuzz",
-                    "--seconds", str(FUZZ_SECONDS), "--only", name], log, cwd=TREE)
+                    "--seconds", str(FUZZ_SECONDS), "--only", name, "--keep", FUZZ_CORPUS], log, cwd=TREE)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         said = re.findall(r"^TARGET %s (pass|fail|skip) (.*)$" % re.escape(name), text, re.M)
         if not said:
