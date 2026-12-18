@@ -90,6 +90,7 @@
 #include "galaxy/display_aspect.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
 #include "galaxy/render/rt/rt_stage.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/ui/benchmark_menu.h"
@@ -8799,6 +8800,31 @@ int main(int argc, char** argv) {
     // guarded code the stall waits this long in all: past the guard's stop and the next frame, and still a dump when
     // the guard never stops it.
     constexpr auto kGuardBackstop = std::chrono::milliseconds(LUMA_GUARD_STUCK_MS) + std::chrono::seconds(20);
+    // A hidden test's start held on purpose for the tracer's pipelines (rt_stage.h rt_start_hold_active): a cold shader
+    // cache is some seconds (vk-warm-q1: 12.5 s, read as a hang at kStall), one cold reference pass alone 20.6 s
+    // (gold-ref-q1). Each pipeline the hold's threads make (rt_pipelines_made) is progress, as a frame is: the gap starts
+    // again. The renderer ends a hold that has made none for kRtStartStillMost (rt_shaders.h, 60 s); the gap may be that
+    // and kStall more, so a hold the renderer did not end is still dumped, and a moving one never is, however long a cold
+    // cache takes (a fixed 120 s would dump a slow machine's).
+#if defined(NEBULA_HOST_RENDERER)
+    constexpr auto kStartStill = galaxy::render::kRtStartStillMost + kStall;
+#else
+    constexpr auto kStartStill = kStall;
+#endif
+    const auto start_held = [] {
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::rt::rt_start_hold_active();
+#else
+        return false;
+#endif
+    };
+    const auto start_made = []() -> std::uint32_t {
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::rt::rt_pipelines_made();
+#else
+        return 0u;
+#endif
+    };
     // A new graphics device after a loss is no stall while it is being made (a loaded PC's driver can take seconds,
     // N-1072), for up to kRebuild: a driver call that never returns is still one.
     constexpr auto kRebuild = std::chrono::seconds(60);
@@ -8806,6 +8832,7 @@ int main(int argc, char** argv) {
     constexpr auto kAsleep = std::chrono::seconds(3);
     auto last_tick = Clock::now();
     uint32_t stall_frames = 0;
+    std::uint32_t stall_made = 0;  // rt_pipelines_made at the last tick, while a start's hold lasts
     auto stall_since = Clock::now();
     auto rebuild_since = Clock::time_point{};
     bool stall_dumped = false;
@@ -8969,12 +8996,18 @@ int main(int argc, char** argv) {
         const auto tick = Clock::now();
         const bool slept = tick - last_tick >= kAsleep;
         last_tick = tick;
+        const bool held = start_held();
+        const std::uint32_t made = held ? start_made() : 0u;
+        const bool hold_moved = held && made != stall_made;
+        stall_made = made;
         if (frames != stall_frames || frames == 0u || gSuspended || slept || IsDebuggerPresent() ||
-            (rebuilding && tick - rebuild_since < kRebuild)) {
+            (rebuilding && tick - rebuild_since < kRebuild) || hold_moved) {
             stall_frames = frames;
             stall_since = tick;
         } else if (!stall_dumped && gCrashing.load() == 0 &&
-                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop : kStall)) {
+                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop
+                                          : held                                  ? kStartStill
+                                                                                  : kStall)) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
             // Said now, with what the stall is now; the dump is the watcher's, on a thread of its own (StallDump), so
