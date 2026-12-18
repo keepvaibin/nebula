@@ -2647,7 +2647,7 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
 #if defined(NEBULA_SDL_DESKTOP)
     // The displays, the mode and the display the settings name: the window is made at the configured size on that display,
     // and made borderless full screen on it before it is shown (a start with the default setting is full screen, as on
-    // Windows). A hidden test window is made as before.
+    // Windows). A hidden test window is made at its asked pixels on the primary display.
     galaxy::sdl::DesktopDisplays displays;
     galaxy::sdl::desktop::Choice wanted;
     std::optional<galaxy::sdl::desktop::Placement> placement;
@@ -2674,6 +2674,14 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
             window_height = static_cast<int>(galaxy::sdl::desktop::window_points(windowed->client_height, density));
         }
         placement = galaxy::sdl::desktop::place_window(wanted, displays.ids, displays.list, 0, 0);
+    } else {
+        // A hidden test window is asked for in pixels, as on Windows, so a test's pictures have the size it names on every
+        // screen. SDL sizes a window in the system's points: on a display of more than one pixel to a point (KDE's Wayland
+        // at 150 %, a Mac's Retina screen) the points are the pixels over that density, as for a placed window above.
+        const SDL_DisplayMode* const mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        const double density = mode != nullptr && mode->pixel_density > 0.0f ? static_cast<double>(mode->pixel_density) : 1.0;
+        window_width = static_cast<int>(galaxy::sdl::desktop::window_points(static_cast<unsigned>(std::max(window_width, 1)), density));
+        window_height = static_cast<int>(galaxy::sdl::desktop::window_points(static_cast<unsigned>(std::max(window_height, 1)), density));
     }
 #endif
 #if defined(NEBULA_GPU_METAL)

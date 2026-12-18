@@ -3,7 +3,7 @@
     python -X utf8 -I tools/gate/tests/tier0_rules_test.py
 
 Each fault is planted alone in a scratch tree that passes without it: the removed denoiser's name in a shader, a setting and a text
-row; a license file without a section, a section without its file, a fetched source and a downloaded library nobody names, a font
+row; a license file without a section, a section without its file, a stated version the vendored file does not say, a fetched source and a downloaded library nobody names, a font
 without its license, and a language whose font lacks a character. Exit 0 when every case holds.
 """
 import pathlib
@@ -39,9 +39,10 @@ def write(tree, name, text):
 
 
 GOOD = {
-    "THIRD-PARTY-NOTICES.md": "## stb (MIT)\n`third_party/stb/LICENSE`\n\n## Widget\n<https://github.com/maker/widget>\n\n"
+    "THIRD-PARTY-NOTICES.md": "## stb (MIT)\n`third_party/stb/LICENSE`, `stb_image.h` v2.30\n\n## Widget\n<https://github.com/maker/widget>\n\n"
                               "## Streams\n<https://github.com/Maker/Streams>\n\n## Face\n`assets/fonts/face/` (OFL)\n",
     "third_party/stb/LICENSE": "MIT\n",
+    "third_party/stb/stb_image.h": "/* stb_image - v2.30 - public domain image loader */\n",
     "CMakeLists.txt": 'FetchContent_Declare(widget\n  URL https://github.com/maker/widget/archive/v1.zip\n  URL_HASH SHA256=00)\n',
     "runtime/src/vendor_download.cpp": 'part.path = L"/Maker/Streams/releases/download/v1/a.zip";\n',
     "runtime/src/render/rt/rt_denoiser.cpp": "// the denoisers\nint standard = 1;\n",
@@ -63,6 +64,10 @@ FAULTS = (
     ("a license file without a section", "third_party/xess/LICENSE.txt", "Intel\n", "third_party/xess/LICENSE.txt"),
     ("a section that names a file that is not there", "THIRD-PARTY-NOTICES.md",
      GOOD["THIRD-PARTY-NOTICES.md"] + "`third_party/gone/LICENSE`\n", "third_party/gone/LICENSE"),
+    ("a stated version the vendored file does not say", "third_party/stb/stb_image.h",
+     "/* stb_image - v2.31 - public domain image loader */\n", "says stb_image 2.30, third_party/stb/stb_image.h says 2.31"),
+    ("a vendored file whose version the notices do not state", "THIRD-PARTY-NOTICES.md",
+     GOOD["THIRD-PARTY-NOTICES.md"].replace(", `stb_image.h` v2.30", ""), "states no version of stb_image"),
     ("a fetched source nobody names", "CMakeLists.txt",
      GOOD["CMakeLists.txt"] + "  URL https://github.com/maker/gadget/archive/v1.zip\n", "gadget"),
     ("a downloaded library nobody names", "runtime/src/vendor_download.cpp",

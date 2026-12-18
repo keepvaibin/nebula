@@ -10,8 +10,12 @@ each project contributed to.
 
 - Upstream: <https://code.videolan.org/videolan/dav1d>, version 1.5.1, in `third_party/dav1d` (its C sources and
   headers, its 8-bit x86-64 and aarch64 assembly and its checkasm test; built by `cmake/dav1d.cmake`). Decodes AV1
-  movies. `src/ext/x86/x86inc.asm`, which the x86-64 assembly is written with, is the x264 project's, under the
-  ISC license (below the BSD text).
+  movies. `third_party/dav1d/src/ext/x86/x86inc.asm`, which the x86-64 assembly is written with, is the x264
+  project's, under the ISC license (below the BSD text).
+- Changed by Nebula: two files of the checkasm test, each change marked with a `Nebula:` comment.
+  `third_party/dav1d/tests/checkasm/msac.c` builds its compare mask without a shift by the window's full width
+  (undefined in C), and `third_party/dav1d/tests/checkasm/refmvs.c` makes its temporal motion vectors in the range the
+  decoder stores (below 4096), where the old range overflowed the C reference. The decoder itself is unchanged.
 
 License: `third_party/dav1d/COPYING`.
 
@@ -133,8 +137,11 @@ Belen Masia, Fernando Navarro and Diego Gutierrez. License: `third_party/smaa/LI
 
 ## AMD FidelityFX Super Resolution 1.0 (MIT)
 
-`third_party/fidelityfx-fsr1/` holds the unmodified `ffx_a.h` and `ffx_fsr1.h` from
-<https://github.com/GPUOpen-Effects/FidelityFX-FSR>. Copyright (c) 2021 Advanced Micro Devices, Inc.
+`third_party/fidelityfx-fsr1/` holds `ffx_a.h` and `ffx_fsr1.h` from
+<https://github.com/GPUOpen-Effects/FidelityFX-FSR>. Copyright (c) 2021 Advanced Micro Devices, Inc. `ffx_fsr1.h` is
+unmodified. In `ffx_a.h` Nebula renamed the three half-precision cube root functions `AToThreeF1`, `AToThreeF2` and
+`AToThreeF3` to `AToThreeH1`, `AToThreeH2` and `AToThreeH3`, as the file's other half-precision functions are named:
+upstream gives them the names of the single-precision ones. Nothing else is changed.
 License: `third_party/fidelityfx-fsr1/LICENSE.txt`.
 
 ## Snapdragon Game Super Resolution 2 (BSD 3-clause)
@@ -145,8 +152,9 @@ Inc. License: `third_party/snapdragon-gsr/LICENSE.txt`.
 
 ## NVIDIA Streamline 2.14.1 headers (MIT)
 
-`third_party/streamline/include/` holds unmodified headers from
-<https://github.com/NVIDIA-RTX/Streamline> (tag v2.14.1). Copyright (c) 2022-2023 NVIDIA CORPORATION.
+`third_party/streamline/include/` holds headers from <https://github.com/NVIDIA-RTX/Streamline> (tag v2.14.1).
+Copyright (c) 2022-2023 NVIDIA CORPORATION. They are unmodified but for one line: `sl_helpers_vk.h` gains
+`#include <assert.h>`, for the `assert` calls it makes.
 License: `third_party/streamline/LICENSE.txt`. The Streamline and DLSS binaries are not part of
 Nebula: Setup or the settings download them from NVIDIA's release when the player asks for DLSS and
 accepts the NVIDIA RTX SDKs license.
@@ -173,8 +181,10 @@ Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious 
 
 ## bcdec (MIT or Unlicense)
 
-`third_party/bcdec/bcdec.h` (v0.98) from <https://github.com/iOrange/bcdec> decodes texture packs' BC1-BC5 and BC7
-DDS files. Copyright (c) 2022 Sergii Kudlai, used under the MIT alternative: `third_party/bcdec/LICENSE`.
+`third_party/bcdec/bcdec.h` from <https://github.com/iOrange/bcdec> decodes texture packs' BC1-BC5 and BC7 DDS
+files. Its first line says v0.97 and its version macros 0.98; it is unchanged since it was added on 2026-10-20 and is
+older than upstream's current file. Copyright (c) 2022 Sergii Kudlai, used under the MIT alternative:
+`third_party/bcdec/LICENSE`.
 
 ## libwebp 1.6.0 decoder (BSD-3-Clause)
 

@@ -17,10 +17,12 @@ x86_64 and arm64 must be there):
 The app holds the plain game module (libsmg_game_plain.dylib) and, with --mods, the rows module (libsmg_game.dylib); with
 --no-mods the rows module is not there. The zip holds no "__MACOSX" folder or "._" file (an unpacking tool writes those into the
 app and breaks its signature) and has "How to open Nebula.txt". Contents/Resources holds LICENSE and THIRD-PARTY-NOTICES.md
-with the full texts of BoringSSL's and FidelityFX FSR 1's licenses (tools/package_notices.py).
+with the full texts of BoringSSL's and FidelityFX FSR 1's licenses, and every license list under docs/licenses/ the notices
+link to (tools/package_notices.py).
 
 Prints what it found, one line each; exit 0 when the app is as asked, 1 when not, 2 when it cannot be read.
 """
+import importlib.util
 import os
 import pathlib
 import plistlib
@@ -45,6 +47,14 @@ LIBRARY_VALIDATION_KEY = "com.apple.security.cs.disable-library-validation"
 NOTICES = "Contents/Resources/THIRD-PARTY-NOTICES.md"
 # License texts the app's notices must carry whole: the libraries in every Mac app whose terms ask for their text.
 NOTICE_TEXTS = ("third_party/boringssl/LICENSE", "third_party/fidelityfx-fsr1/LICENSE.txt")
+
+
+def package_notices():
+    """tools/package_notices.py as a module: what the notices link to is read where it is written."""
+    spec = importlib.util.spec_from_file_location("package_notices", pathlib.Path(__file__).resolve().parent / "package_notices.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class Unreadable(Exception):
@@ -213,6 +223,9 @@ def check(path, mods, minos):
         for text in NOTICE_TEXTS:
             if "\n### %s\n" % text not in notices:
                 fault("the app's THIRD-PARTY-NOTICES.md has no text of %s" % text)
+        for listed in package_notices().linked(notices):
+            if "Contents/Resources/" + listed not in files:
+                fault("the app has no Contents/Resources/%s, which its THIRD-PARTY-NOTICES.md links to" % listed)
     rows_there = "Contents/Frameworks/libsmg_game.dylib" in files
     if mods is True and not rows_there:
         fault("the app has no Contents/Frameworks/libsmg_game.dylib (the game module with the mod rows)")
