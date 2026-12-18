@@ -111,7 +111,9 @@ namespace LayoutFit {
         {"PointerGuidance", "WinGuide2", FitTop},
         {"PointerGuidance", "Guide1", FitTop},
         {"PointerGuidance", "Guide2", FitTop},
-        {"PointerGuidance", "NPointerGuide", FitTop},
+        // The guide line under the files ("Please choose a file.") sits low in the 16:9 frame: on a canvas taller than 16:9
+        // (4:3, 3:2, 16:10) it follows the bottom edge, or it rises onto the files.
+        {"PointerGuidance", "NPointerGuide", FitBottom},
         {"PrologueStarSteward", "FrameUp", FitWidth | FitExtendUp},
         {"PrologueStarSteward", "FrameDown", FitWidth | FitExtendDown},
         {"PrologueStarSteward", "FadeOut", FitWidth | FitHeight},

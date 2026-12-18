@@ -253,6 +253,9 @@ namespace {
         expect(fitOf("FileSelect", "P2ManualButton") == Ui::AnchorRight, pAt, "the second player's button follows the right side");
         expect(fitOf("NebulaQuitButton", "StartButton") == (Ui::AnchorLeft | Ui::AnchorTop), pAt, "Quit is in the top-left corner");
         expect(fitOf("NebulaSettingsButton", "StartButton") == (Ui::AnchorRight | Ui::AnchorTop), pAt, "Settings is in the top-right corner");
+        // The guide line under the files is authored low: on a canvas taller than 16:9 a top anchor would lift it onto them.
+        expect(fitOf("PointerGuidance", "NPointerGuide") == Ui::AnchorBottom, pAt, "the guide line under the files follows the bottom edge");
+        expect(fitOf("PointerGuidance", "Guide1") == Ui::AnchorTop, pAt, "the pointer frame's line follows the top edge");
     }
 
     std::string source(const char* pPath) {
