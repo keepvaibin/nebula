@@ -1,4 +1,5 @@
 #include "Game/Screen/CustomTagProcessor.hpp"
+#include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Screen/ReplaceTagProcessor.hpp"
 #include "Game/System/Language.hpp"
 #include "Game/Util/ByteView.hpp"
@@ -22,6 +23,42 @@ namespace {
 
 
     u8 clampU8(s32 value);
+
+    // The picture tag of the Wii Remote (the picture font's 0x33). Most of the game's lines with it teach a shake ("Shake
+    // [remote] to skate"): with no remote in hand they show the spin's input (F-001, NebulaIcons::spinCode). These lines
+    // name it for something else and keep it: the remote itself (the co-op tip, the connection errors), pointing it at the
+    // screen, and tilting or twisting it (the Star Ball and the Ray). Ids, not words: the same in every language, and a
+    // mod's words for one of these lines keep its id.
+    const u16 cRemotePicture = 3;
+    const char* const cRemoteNotShaken[] = {
+        "2PGuidance001", "CONT_01", "CONT_10", "CONT_10_2",                                                    // the remote
+        "AstroDome_Butler012", "Common_SurfingTutorial001", "DiskGardenZone_Tico001", "Layout_PointerGuidanceFrame1",
+        "Layout_PointerGuidanceFrame2", "PeachCastleGardenGalaxy_Kinopio013",                                   // point it
+        "Common_SurfingTutorial003", "Common_SurfingTutorial005", "Common_TamakoroTutorial004", "Common_TamakoroTutorial006",
+        "HellBallZone_SignBoard001", "HellBallZone_SignBoard002", "SurfingLv2Galaxy_Penguin007", "TamakoroExBZone_SignBoard001",
+        "TamakoroExBZone_SignBoard002",                                                                         // tilt it
+    };
+
+    // Whether `rText` shows the remote's picture to teach a shake: it has the picture, and it is none of the lines above.
+    bool teachesShake(const TextRuns& rText) {
+        bool remote = false;
+        for (u32 r = 0; r < rText.mRunNum && !remote; r++) {
+            const MessageRun& rRun = rText.mRuns[r];
+            if (rRun.mKind != MessageRunKind_Text) {
+                const MessageTagRecord& rTag = rText.getTag(rRun);
+                remote = rTag.mGroup == MessageTagGroup_Picture && rTag.mTag == cRemotePicture;
+            }
+        }
+        if (!remote) {
+            return false;
+        }
+        for (const char* pId : cRemoteNotShaken) {
+            if (MR::getGameMessageDirect(pId).mRuns == rText.mRuns) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     NebulaColor8 toColor8(const Ui::StageColor& color) {
         NebulaColor8 result;
@@ -145,6 +182,7 @@ CustomTagProcessor::CustomTagProcessor(Ui::TextBox* textBox)
 
     mNoCharSpace = true;
     mIsSoundPass = false;
+    mSpinCode = 0;
 
     mTextBox = textBox;
 }
@@ -159,6 +197,10 @@ void CustomTagProcessor::BeginPrintRuns(const TextRuns* pText) {
     mColorIndex = 0;
     mAlphaCtrl.mWaitTime = 0;
     mAlphaCtrl.mCharIndex = 0;
+    mSpinCode = NebulaIcons::spinCode();
+    if (mSpinCode != 0 && !::teachesShake(*pText)) {
+        mSpinCode = 0;
+    }
 }
 
 bool CustomTagProcessor::NextCharAlpha(u8* pAlpha) {
@@ -310,8 +352,10 @@ CustomTagProcessor::Operation CustomTagProcessor::exeSoundGroup(Ui::Rect* rect, 
 CustomTagProcessor::Operation CustomTagProcessor::exePictureGroup(Ui::Rect* rect, const MessageTagView& tag, ContextType* context) {
     Ui::TextWriterBase< char16_t > writer = *context->writer;
     writer.SetFont(*MR::getPictureFont());
-    // The picture font's character for the tag, a text of its own.
-    const char32_t picture = static_cast< char32_t >(tag.getTag() + u'0');
+    // The picture font's character for the tag, a text of its own: in a line that teaches a shake, the spin's input for
+    // the remote (BeginPrintRuns).
+    const char32_t picture = tag.getTag() == ::cRemotePicture && mSpinCode != 0 ? static_cast< char32_t >(mSpinCode)
+                                                                                : static_cast< char32_t >(tag.getTag() + u'0');
     PlainRuns pictureRuns;
     const TextRuns pictureText = pictureRuns.view(&picture, 1);
     f32 width = writer.CalcRunsWidth(pictureText, TextRunReader::begin(), TextRunReader::end(pictureText)) + writer.GetCharSpace();

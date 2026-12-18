@@ -68,6 +68,7 @@ In-game button prompts (<kbd>A</kbd>, <kbd>B</kbd>, <kbd>C</kbd>, <kbd>Z</kbd>, 
 * Shoulder buttons, triggers, and stick clicks display by label.
 * Generic controllers display Xbox-style icons by button position.
 * DualShock 3 displays **Select** and **Start**; GameCube controllers display **L**, **R**, **ZL**, **Z**, and **Start**.
+* Text that teaches a shake of the Wii Remote ("Shake ... to skate") shows your spin button or spin key. Text about pointing or tilting the remote, or about the remote itself, keeps the remote's picture. With a real Wii Remote, or a controller that spins by its own motion, every message shows the remote.
 
 To force a single icon style regardless of device, open **Settings** > **GENERAL** and set **Button icons** to **Wii**, **Xbox**, **Nintendo Switch**, or **PlayStation**. Choosing **Xbox**, **Nintendo Switch**, or **PlayStation** also applies that style to the Settings menu hints, while **Wii** and **Auto** follow the most recently used device.
 

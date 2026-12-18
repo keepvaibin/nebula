@@ -84,6 +84,9 @@ public:
     // True while the step walks the text (MR::nextStepTagProcessorRecursive, TextBox::PrintSilent): the sound tags are
     // played there, never from the draw (P-214).
     bool mIsSoundPass;
+    // The spin's input's picture code for the Wii Remote's picture tag in the box's text, 0 for the remote's own
+    // (BeginPrintRuns: a line that teaches a shake, with no remote in hand; F-001).
+    u16 mSpinCode;
     CustomTagAlphaCtrl mAlphaCtrl;
     Ui::TextBox* mTextBox;
     // Which of the message's sound tags have played, one entry a tag (P-201): sized to the box's sound tags at

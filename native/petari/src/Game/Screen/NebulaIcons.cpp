@@ -280,11 +280,13 @@ namespace {
         u8 mKeyPad[4];
         char mKeyNames[NEBULA_BUTTON_ICONS][NEBULA_KEY_NAME_CHARS];
         Ui::GlyphIndex mOriginal[cMapLast - cMapFirst + 1];  // each code's own glyph
+        Ui::GlyphIndex* mSpinSlot;                           // NebulaIcons::cSpinCode's entry
     };
     Font sFont;
     enum { FontUnread, FontReady, FontUnusable };
     s32 sFontState = FontUnread;
     NebulaButtonIcons sShown;  // zero: the game's own
+    bool sSpinShown = false;   // cSpinCode names the spin's input, not the remote
 
     Ui::GlyphIndex originalGlyph(s32 icon) {
         return sFont.mOriginal[cCodes[icon] - cMapFirst];
@@ -300,6 +302,12 @@ namespace {
 
     Ui::GlyphIndex glyphOf(s32 icon) {
         return static_cast< Ui::GlyphIndex >(sFont.mFirst + static_cast< u32 >(icon));
+    }
+
+    // The picture font's Wii Remote (its code 0x33, the game's text's picture tag 3).
+    const u16 cRemoteCode = 0x33;
+    Ui::GlyphIndex remoteGlyph() {
+        return sFont.mOriginal[cRemoteCode - cMapFirst];
     }
 
     void makeKey(s32 slot, const u16* pLayout, const u8* pPadKeys, const char* pName) {
@@ -337,12 +345,15 @@ namespace {
         }
         // The codes ours need an entry for, whether or not the font has them: the icons' (cMapFirst on) and the keys'
         // (cKeyCodeFirst on).
-        const Ui::ResFont::CodeSpan spans[2] = {{cMapFirst, cMapLast},
-                                                {NebulaIcons::cKeyCodeFirst, NebulaIcons::cKeyCodeFirst + IconShapes::cKeyCells - 1}};
+        // And the spin's (cSpinCode): the Wii Remote's own glyph until a spin input shows.
+        static_assert(NebulaIcons::cSpinCode >= NebulaIcons::cKeyCodeFirst + IconShapes::cKeyCells, "the spin's code is past the keys'");
+        const Ui::ResFont::CodeSpan spans[3] = {{cMapFirst, cMapLast},
+                                                {NebulaIcons::cKeyCodeFirst, NebulaIcons::cKeyCodeFirst + IconShapes::cKeyCells - 1},
+                                                {NebulaIcons::cSpinCode, NebulaIcons::cSpinCode}};
         // What lasts the game (the permanent arena): the glyphs, the code ranges and their entries, and the icons.
         const u32 glyphs = f.mFirst + cIcons;
         const u32 glyphBytes = (glyphs * static_cast< u32 >(sizeof(Ui::FontGlyph)) + 3u) & ~3u;
-        u8* const pBlock = static_cast< u8* >(NebulaArena::alloc(glyphBytes + pFont->WidenedCodeBytes(spans, 2), 16, Arenas::permanent()));
+        u8* const pBlock = static_cast< u8* >(NebulaArena::alloc(glyphBytes + pFont->WidenedCodeBytes(spans, 3), 16, Arenas::permanent()));
         Ui::FontGlyph* const pGlyphs = reinterpret_cast< Ui::FontGlyph* >(pBlock);
         memcpy(pGlyphs, rOld.pGlyphs, rOld.glyphNum * sizeof(Ui::FontGlyph));
         for (u32 index = f.mFirst; index < glyphs; index++) {
@@ -367,7 +378,7 @@ namespace {
             }
         }
         // The code ranges first, from the font's own: then the glyphs it reads are handed over.
-        pFont->WidenCodes(spans, 2, pBlock + glyphBytes);
+        pFont->WidenCodes(spans, 3, pBlock + glyphBytes);
         Ui::ResFont::Tables tables = pFont->GetTables();
         tables.pGlyphs = pGlyphs;
         tables.glyphNum = glyphs;
@@ -381,6 +392,8 @@ namespace {
             f.mSlot[i] = pFont->GlyphSlot(cCodes[i]);
             *f.mSlot[i] = originalGlyph(i);
         }
+        f.mSpinSlot = pFont->GlyphSlot(NebulaIcons::cSpinCode);
+        *f.mSpinSlot = remoteGlyph();
         return FontReady;
     }
 
@@ -812,6 +825,20 @@ namespace NebulaIcons {
             *sFont.mSlot[i] =
                 keyboard ? keyboardGlyph(i, now.glyphs[i], now.places[i]) : shownGlyph(family, i, now.glyphs[i], now.places[i], now.model);
         }
+        // The spin's input (F-001): a key with a cell of its own, or a button with this family's icon; else the remote.
+        sSpinShown = false;
+        Ui::GlyphIndex spin = remoteGlyph();
+        if (keyboard && now.spin_glyph == NEBULA_ICON_KEY && now.spin_place < NEBULA_KEYS && keyHasCell(now.spin_place)) {
+            spin = glyphOf(keyIcon(now.spin_place));
+            sSpinShown = true;
+        } else if (!keyboard && family >= 0 && now.spin_glyph != NEBULA_ICON_KEEP) {
+            const s32 slot = atlasSlot(now.spin_glyph, now.spin_place, now.model);
+            if (slot >= 0 && sFont.mIcons[familyIcon(family, slot)].rowNum != 0) {
+                spin = glyphOf(familyIcon(family, slot));
+                sSpinShown = true;
+            }
+        }
+        *sFont.mSpinSlot = spin;
         // The A bubble's two frames, as the font's A.
         sPicturesShown = family >= 0 && (keyboard ? now.glyphs[0] == NEBULA_ICON_KEY : now.glyphs[0] != NEBULA_ICON_KEEP);
         for (s32 k = 0; k < 2 && sPicturesShown; k++) {
@@ -822,6 +849,10 @@ namespace NebulaIcons {
 
     bool wiiRemoteInUse() {
         return sShown.wii_remote != 0;
+    }
+
+    u16 spinCode() {
+        return sFontState == FontReady && sSpinShown && sShown.wii_remote == 0 ? cSpinCode : 0;
     }
 
     u16 keyCode(s32 key) {

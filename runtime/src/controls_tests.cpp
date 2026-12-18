@@ -1786,7 +1786,12 @@ void test_button_icons() {
     const ButtonIconSpec wii = button_icon_spec(ButtonIconStyle::Game, xbox, false);
     bool kept = true;
     for (const ButtonGlyph glyph : wii.glyphs) kept = kept && glyph == ButtonGlyph::Keep;
-    expect(kept, "the Wii style keeps every icon");
+    expect(kept && wii.spin_glyph == ButtonGlyph::Keep, "the Wii style keeps every icon");
+    expect(play.spin_glyph == ButtonGlyph::Face && play.spin_place == 2u, "Xbox: the spin is the west button (X)");
+    BindingTable no_spin = xbox;
+    no_spin[GameInput::Shake] = {};
+    expect(button_icon_spec(ButtonIconStyle::Xbox, no_spin, false).spin_glyph == ButtonGlyph::Keep,
+           "nothing bound to the spin: the Wii's own picture");
     BindingTable remapped = xbox;
     remapped[GameInput::A] = {};
     remapped[GameInput::A][0] = InputSource{SourceKind::Button, static_cast<std::uint8_t>(pad::kNorthBit)};
@@ -1935,6 +1940,16 @@ void test_keyboard_icons() {
     expect(play.glyphs[static_cast<std::size_t>(ButtonIcon::Pad)] == ButtonGlyph::Dpad && play.pad_keys[0] == 89u &&
                play.pad_keys[1] == 90u && play.pad_keys[2] == 91u && play.pad_keys[3] == 92u,
            "the Control Pad is the arrows");
+    expect(play.spin_glyph == ButtonGlyph::Key && play.spin_place == 16u, "the spin is Q");
+    BindingTable named_spin = keyboard;
+    named_spin[GameInput::Shake] = {};
+    named_spin[GameInput::Shake][0] = InputSource{SourceKind::Key, VK_VOLUME_UP};
+    named_spin[GameInput::Shake][1] = InputSource{SourceKind::Key, 'E'};
+    const ButtonIconSpec spin_e = button_icon_spec(ButtonIconStyle::Keyboard, named_spin, false);
+    expect(spin_e.spin_glyph == ButtonGlyph::Key && spin_e.spin_place == 4u, "a spin key without its own icon gives way to the next");
+    named_spin[GameInput::Shake][1] = {};
+    expect(button_icon_spec(ButtonIconStyle::Keyboard, named_spin, false).spin_glyph == ButtonGlyph::Keep,
+           "a spin on named keys alone: the Wii's own picture");
     const ButtonIconSpec menu = button_icon_spec(ButtonIconStyle::Keyboard, keyboard, true);
     expect(icon(menu, ButtonIcon::A) == Glyph{ButtonGlyph::Key, kKeyIconMouseLeft}, "in menus A is the left click");
     expect(icon(menu, ButtonIcon::B) == Glyph{ButtonGlyph::Key, kKeyIconMouseLeft + 1u}, "and B the right click");

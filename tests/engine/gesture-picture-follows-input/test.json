@@ -1,0 +1,41 @@
+{
+  "harness": 1,
+  "name": "gesture-picture-follows-input",
+  "about": "A message that teaches a shake draws the spin's own key or button for the device the player uses, not the Wii Remote (DUO1/F-001). In HeavenlyBeachGalaxy 1 on a new file, MR::explainIceMarioIfAtFirst opens Ice Mario's window (\"Shake [remote] to skate!\"); the harness plays on the keyboard, whose spin is Q, so the picture in the text is the Q key, as the window's own button is SPACE. The box is the picture's place in the text: the Q key against its reference is 0 on all three renderers, the Wii Remote 85 (the build before the fix); the window is translucent, so the limit, 25, leaves room for the scenery behind it.",
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::explainIceMarioIfAtFirst",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 240,
+      "picture": "ice"
+    },
+    {
+      "at": 260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "picture": "ice",
+      "like": "refs/{renderer}/ice.png",
+      "box": [
+        360,
+        158,
+        56,
+        56
+      ],
+      "within": {
+        "rmse": 25.0
+      }
+    }
+  ]
+}
