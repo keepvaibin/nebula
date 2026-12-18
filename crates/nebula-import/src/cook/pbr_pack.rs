@@ -722,6 +722,14 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
+        // A leaf-family sheet the game draws one-sided is a lawn, a hedge's face or a canopy's skin, not a sheet seen from
+        // both sides: no light comes through it from behind (the ground, the hedge's body), and its blades send light back
+        // from many deep. Cooked thin, its front took (1 - through) of its colour, a lawn's green halved against its red
+        // and blue, and the light behind it came back grey: Beach Bowl's and Honeyhive's lawns grey-olive (owner 12-17).
+        // A sheet drawn from both sides (a tuft, a leaf card: cull none) stays thin.
+        if !s.two_sided && s.transport == Transport::Thin && substance.family == Family::Leaf {
+            s.transport = Transport::Opaque;
+        }
         s.cover = match split.cover {
             Cover::Opaque => 0,
             Cover::Cutout => 1,

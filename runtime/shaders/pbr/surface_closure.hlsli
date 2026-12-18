@@ -159,8 +159,10 @@ inline float2 pbr_dfg(float nv, float rough) {
 // Matter this rough has no face to mirror with: felt, wool and earth send light back off fibres and grains that it meets
 // more than once, so what they mirror has their own colour, as what their body sends back has. With a mirror of no colour
 // a violet sky lay over Mario's red cap and made it pink.
-static const float kPbrMattFrom = 0.75f;
-static const float kPbrMattWhole = 0.95f;
+// From 0.55, whole by 0.85 (owner 12-17): from 0.75 a lawn (0.75) and dry wood (0.70) mirrored the sky colourless over
+// their art, a grey-blue veil that took their green and brown down toward grey.
+static const float kPbrMattFrom = 0.55f;
+static const float kPbrMattWhole = 0.85f;
 // A colour's hue: its strongest channel 1. White, grey and black have none.
 inline float3 pbr_hue(float3 colour) {
     const float strongest = max(colour.x, max(colour.y, colour.z));
