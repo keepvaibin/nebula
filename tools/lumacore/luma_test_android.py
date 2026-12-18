@@ -270,11 +270,13 @@ class Device:
         r = self.adb("logcat", "-d", "-v", "raw", "--pid=%s" % pid, "-t", "200", "-s", "Nebula")
         return r.stdout.decode("utf-8", "replace").replace("\r\n", "\n") if r.returncode == 0 else ""
 
-    def crash_log(self, pid):
-        """The Java crash of the game process `pid` from the device's crash log ("FATAL EXCEPTION" and its stack, tag
-        AndroidRuntime), "" when it has none. A process that crashed in Java can stay listed by pidof while Android shows
-        its crash: it took no step, so neither the hang rule nor its end ends the run, and only this says it crashed."""
-        r = self.adb("logcat", "-d", "-b", "crash", "-v", "raw", "--pid=%s" % pid, "-t", "60")
+    def crash_log(self, pid=""):
+        """The game process's Java crash from the device's crash log ("FATAL EXCEPTION" and its stack, tag AndroidRuntime),
+        "" when it has none: of process `pid`, or with no pid of whichever game process crashed (the runner clears the log
+        before each start, so it is the run's). A process that crashed in Java can stay listed by pidof while Android
+        shows its crash, and one that crashed at once may never be seen by pidof at all: it took no step, so neither the
+        hang rule nor its end ends the run, and only this says it crashed."""
+        r = self.adb("logcat", "-d", "-b", "crash", "-v", "raw", *(["--pid=%s" % pid] if pid else []), "-t", "60")
         text = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n") if r.returncode == 0 else ""
         return java_crash(text)
 
@@ -489,9 +491,12 @@ def life_events(device):
 
 
 def java_crash(text):
-    """The crash a crash log holds, from its "FATAL EXCEPTION" line to its end; "" when it holds none."""
-    at = text.find("FATAL EXCEPTION")
-    return text[at:].strip() if at >= 0 else ""
+    """The game process's crash a crash log holds, from its "FATAL EXCEPTION" line to the next one or the end; "" when it
+    holds none (another process's crash is not the game's)."""
+    for part in re.split(r"(?=FATAL EXCEPTION)", text):
+        if part.startswith("FATAL EXCEPTION") and ("Process: %s," % GAME_PROCESS) in part:
+            return part.strip()
+    return ""
 
 
 def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
@@ -825,6 +830,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     grant_permissions(device)
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
+    device.adb("logcat", "-b", "crash", "-c")  # a crash in it after this is the run's (crash_log with no pid)
     began = clock()
     code, out = device.start_activity("--es nebula.harness %s --ei nebula.seconds %d" % (
         name, limit + int(lt.HANG_SECONDS) + 30))
@@ -883,6 +889,15 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
                 if past and not (quiet is not None and quiet > lt.STALL_SECONDS):
                     limit_hit = True
                     break
+        elif not game_pid and (looked is None or past or clock() - looked >= PROGRESS_POLL_SECONDS):
+            # No game process seen yet: one that crashed at once is in the crash log, its process maybe never listed.
+            looked = clock()
+            crash = device.crash_log()
+            if crash:
+                (run_folder / "java-crash.txt").write_text(crash + "\n", encoding="utf-8")
+                device.shell("am force-stop " + PACKAGE)
+                ended, gone = 134, True
+                break
         elif game_pid:
             found, ended = device.exit_record(game_pid, clock, sleep)
             (run_folder / "exit-info.txt").write_text(device.exit_seen, encoding="utf-8")

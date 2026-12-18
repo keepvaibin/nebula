@@ -574,9 +574,16 @@ def main():
           "the crash log is read from the crash buffer for the game's process only")
     check(CrashLogDevice("--------- beginning of crash\nFatal signal 6 (SIGABRT)\n").crash_log("1") == ""
           and android.java_crash("") == "", "a crash log with no Java crash is none")
+    other = crashed.replace("dev.nebula.galaxy.test:game", "com.example.other")
+    check(android.java_crash(other) == "" and android.java_crash(other + crashed).startswith("FATAL EXCEPTION: SDLThread\nProcess: dev.nebula.galaxy.test:game"),
+          "another process's crash is not the game's; the game's is found after it")
+    unseen = CrashLogDevice(crashed)
+    check(unseen.crash_log().startswith("FATAL EXCEPTION") and not any(a.startswith("--pid") for a in unseen.asked[0]),
+          "with no game pid seen the whole crash log is read")
     body = inspect.getsource(android.run_on_device)
-    check("device.crash_log(now_pid)" in body and "ended, gone = 134, True" in body and '"java-crash.txt"' in body,
-          "a run whose game crashed in Java ends there as a crash, its stack kept")
+    check("device.crash_log(now_pid)" in body and body.count("ended, gone = 134, True") == 2 and "device.crash_log()" in body
+          and '"java-crash.txt"' in body and '"logcat", "-b", "crash", "-c"' in body,
+          "a run whose game crashed in Java ends there as a crash, seen or not by pidof, its stack kept")
 
     print("\n".join(failed) if failed else "harness android: every case holds")
     return 1 if failed else 0
