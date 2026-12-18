@@ -18,14 +18,14 @@ pub(crate) fn static_id(id: &str) -> Option<&'static str> {
 
 /// The names a finding's parameters have (every `("name", ...)` the rules write; the round trip of every broken mod's
 /// report through a kept report proves the list whole).
-const ARG_NAMES: [&str; 81] = [
+const ARG_NAMES: [&str; 82] = [
     "accessor", "animation", "archive", "camera", "chain", "char", "chars", "clip", "column", "count", "detail",
-    "entry", "event", "expected", "factor", "fallback", "feature", "file", "first", "found", "frame", "has", "height", "image",
-    "joint", "key", "kind", "last", "layer", "length", "library", "line", "lines", "map", "material", "materials", "max",
-    "mesh", "method", "min", "mode", "model", "models", "module", "most", "name", "node", "other", "param", "parent",
-    "path", "permission", "platform", "pointer", "read", "role", "row", "seconds", "service", "set", "shader", "sig",
-    "size", "stage", "syntax", "target", "text", "texture", "textures", "uri", "value", "version", "vertex", "vertices",
-    "view", "what", "where", "why", "width", "winner", "word",
+    "ending", "entry", "event", "expected", "factor", "fallback", "feature", "file", "first", "found", "frame", "has",
+    "height", "image", "joint", "key", "kind", "last", "layer", "length", "library", "line", "lines", "map", "material",
+    "materials", "max", "mesh", "method", "min", "mode", "model", "models", "module", "most", "name", "node", "other",
+    "param", "parent", "path", "permission", "platform", "pointer", "read", "role", "row", "seconds", "service", "set",
+    "shader", "sig", "size", "stage", "syntax", "target", "text", "texture", "textures", "uri", "value", "version",
+    "vertex", "vertices", "view", "what", "where", "why", "width", "winner", "word",
 ];
 
 pub(crate) fn static_name(name: &str) -> Option<&'static str> {
