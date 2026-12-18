@@ -54,6 +54,9 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/pace_fault.h"
+#if !defined(NEBULA_RT_HOST)
+#include "rt_game_bridge.h"  // the picture's occlusion told to the game (begin_walk_frame)
+#endif
 
 #include <algorithm>
 #include <array>
@@ -2362,6 +2365,11 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // Not under the tracer: its sky and bounce light is the occlusion, and the screen's over it darkened every corner
     // twice and cost its time for nothing (C14). Until the tracer has started (its staged start) the screen's stays.
     ambient_occlusion_ = render.ambient_occlusion && !rt::rt_active() && renderer_.ambient_occlusion_ready();
+#if !defined(NEBULA_RT_HOST)
+    // No tracer on this renderer (rt_glue.cpp's picture_takes tells it where there is): the game leaves out the player's
+    // wall shade while the screen's occlusion runs, and draws it while it does not (P0-4).
+    galaxy::rt_game_set_picture_takes(ambient_occlusion_ ? galaxy::kPictureTakesOcclusion : 0u);
+#endif
     // The complete native list is available before begin_frame can resize a
     // ring. Include all eye/world rows, even rows a particular program omits.
     const NebulaFrameList& list = *entry.data.list;

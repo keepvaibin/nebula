@@ -1013,7 +1013,19 @@ std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, con
     return pbr::with_maps(record, maps);
 }
 
+
 }  // namespace
+
+// What the picture takes from the frame list (rt_game_set_picture_takes): with the tracer drawing, the footprints' decals
+// (rt_surface.hlsl) and the occlusion (its sky and bounce light); without it, the occlusion where the enhanced look's
+// screen pass runs (begin_walk_frame's ambient_occlusion_, the same test).
+std::uint32_t RenderCore::picture_takes(bool tracing) const {
+    if (tracing) {
+        return NEBULA_PICTURE_TAKES_DECALS | galaxy::kPictureTakesOcclusion;
+    }
+    const RenderConfig render = get_render_config();
+    return render.ambient_occlusion && !rt::rt_active() && renderer_.ambient_occlusion_ready() ? galaxy::kPictureTakesOcclusion : 0u;
+}
 
 // The flag is read at the start of every render chunk: a change in config.ini, or the device gone and come back, starts or
 // stops the tracer here, between frames.
@@ -1022,13 +1034,13 @@ void RenderCore::rt_follow_setting() {
     // tracer shows itself (the ocean sphere's inner wall, Mario's drawn shadow). Untold, the game drew the water ball's
     // inner wall under the trace, and the traced surface met it just under the water: Bonefin's ball a milky shell with
     // Kingfin and the sunken ship gone, where the game shows them through the water.
-    // And what the picture takes from the list (P0-5): the tracer puts the footprints' decals on its surfaces
-    // (rt_surface.hlsl); a picture without it gets the game's own quads. The screen effects' record no live picture takes
+    // And what the picture takes from the list (P0-5, picture_takes): the tracer puts the footprints' decals on its
+    // surfaces (rt_surface.hlsl); a picture without it gets the game's own quads. The occlusion too (P0-4). The screen effects' record no live picture takes
     // (hdr_lens.hlsl runs in the enhanced deferred list alone, sky_post_gpu.cpp): the game draws its own effects.
     const auto tell_game = [this] {
         const bool tracing = rt_ != nullptr && rt_ready_ && rt::rt_active();
         galaxy::rt_game_set_tracing(tracing);
-        galaxy::rt_game_set_picture_takes(tracing ? NEBULA_PICTURE_TAKES_DECALS : 0u);
+        galaxy::rt_game_set_picture_takes(picture_takes(tracing));
     };
     struct TellAtEnd {
         const decltype(tell_game)& tell;
@@ -1156,7 +1168,7 @@ void RenderCore::rt_hold_for_start() {
     }
     rt_ready_told();
     galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
-    galaxy::rt_game_set_picture_takes(rt_ready_ && rt::rt_active() ? NEBULA_PICTURE_TAKES_DECALS : 0u);
+    galaxy::rt_game_set_picture_takes(picture_takes(rt_ready_ && rt::rt_active()));
 }
 
 // The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.

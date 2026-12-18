@@ -11,6 +11,15 @@
 
 namespace galaxy {
 
+// The picture darkens what stands close to a surface itself: the enhanced look's ambient occlusion running, or the traced
+// light. The game then leaves out the player's wall shade (ScreenLens::drawsWallShade), which stands in for it. RtSignals.h's
+// NEBULA_PICTURE_TAKES_OCCLUSION (review/duo-1 40d88cff0b), the same bit.
+#ifdef NEBULA_PICTURE_TAKES_OCCLUSION
+inline constexpr std::uint32_t kPictureTakesOcclusion = NEBULA_PICTURE_TAKES_OCCLUSION;
+#else
+inline constexpr std::uint32_t kPictureTakesOcclusion = 4u;
+#endif
+
 // A way to find a symbol of the loaded game module by name; null when it has none. The host already has one for the module
 // it loaded (host_main.cpp: GetProcAddress / dlsym on the module's handle); it is the same kind as the mod log's and the
 // audio replacements'.
