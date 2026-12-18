@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-17 21:10. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-18 04:20. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (479)
+## Decisions (481)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -545,6 +545,8 @@ No tool was mended.
 - 2026-12-05 N-1017: the full-screen switch is proved by its decisions' unit tests and window-resize's sizes, not by a harness run: a run that switches the window to borderless full screen needs a visible window over the owner's display, which is the owner's to allow (because test windows stay hidden (the owner's rule); a hidden window stays windowed by design (desktop_display.h choice_of))
 - 2026-12-05 N-1017: the full-screen switch is also proved by one visible run, with the owner's leave of 12-05: tests/visible/borderless-switch, played by hand under the gate lock, never by the gate (because windowed -> borderless (3840x2160, the monitor) -> windowed from the settings' DISPLAY MODE row, each applied and kept, passed on Direct3D 12 (D:/NebulaWork/build/n1017-visible); the gate's runs stay hidden)
 - 2026-12-05 N-1083: the game scene's layout folders are read ahead whole (23 MB of the US disc's, 1.6 MB of its language's) when a scene change is asked, not a list of the layouts a scene opens: no table of the game names them (each class opens its own), and a list kept by hand goes stale (because the read-ahead thread reads them during the scenario select, before the scene's first load; pages already in the file cache cost no drive read at the next ask, and the system may drop them; the tablet's cold load gained with it (initAfterScenarioChosen 346 -> 234 ms))
+- 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
+- 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
 ## Checks changed during the run (438)
 
