@@ -353,9 +353,6 @@ LOG_FACTS = (       # (name in `observed`, line, how to read it). What the log d
     ("aa", re.compile(r"^\[post-process\] aa=(\d+)", re.M), int),
     ("upscaler", re.compile(r"^\[post-process\] .*\bupscaler=(\d+)", re.M), int),
     ("quality", re.compile(r"^\[rt\] parts: preset (\S+)", re.M), str),
-    # The ray tracing mode that ran (render_config.cpp log_rt_mode): path traced keeps the parts at Ultra's, so a cell that asks for
-    # path traced names {"quality": "ultra", "rt_mode": "path_traced"}; where Ultra ran instead this reads "ultra".
-    ("rt_mode", re.compile(r"^\[rt\] mode: asked \S+, runs (\S+) ", re.M), str),
     ("software", re.compile(r"^\[gpu\] adapter=.* software=(\d)", re.M), int),
     ("renderer", re.compile(r"^\[(?:gpu|rt)\] (?:adapter=.* api=|caps )(d3d12|d3d11|vulkan|metal)\b", re.M), str),
 )

@@ -275,6 +275,13 @@ struct NamesCodec {
         copy.fallback = value < N ? value : static_cast<unsigned>(N - 1u);
         return copy;
     }
+    // The places a file may hold as a number: all of them, unless the later names are read by name alone (numbers_below).
+    unsigned numbered = static_cast<unsigned>(N);
+    [[nodiscard]] constexpr NamesCodec numbers_below(unsigned count) const noexcept {
+        NamesCodec copy = *this;
+        copy.numbered = count < N ? count : static_cast<unsigned>(N);
+        return copy;
+    }
     [[nodiscard]] constexpr const char* kind() const noexcept { return "enum"; }
     template <class T>
     [[nodiscard]] bool read(std::string_view text, T& out) const noexcept {
@@ -285,14 +292,14 @@ struct NamesCodec {
             if (detail::same_text(text, names[i])) return out = static_cast<T>(i), true;
         }
         unsigned value = 0u;
-        if (!detail::read_whole(text, value) || value >= N) return false;
+        if (!detail::read_whole(text, value) || value >= numbered) return false;
         out = static_cast<T>(value);
         return true;
     }
     template <class T>
     [[nodiscard]] std::string write(T value) const {
         clamp(value);
-        return numbers ? std::to_string(static_cast<unsigned>(value)) : std::string(names[static_cast<std::size_t>(value)]);
+        return numbers && static_cast<unsigned>(value) < numbered ? std::to_string(static_cast<unsigned>(value)) : std::string(names[static_cast<std::size_t>(value)]);
     }
     template <class T>
     void clamp(T& value) const noexcept {
@@ -300,7 +307,7 @@ struct NamesCodec {
     }
     [[nodiscard]] std::vector<std::string> values() const {
         std::vector<std::string> texts;
-        for (std::size_t i = 0; i < N; ++i) texts.push_back(numbers ? std::to_string(i) : std::string(names[i]));
+        for (std::size_t i = 0; i < N; ++i) texts.push_back(numbers && i < numbered ? std::to_string(i) : std::string(names[i]));
         return texts;
     }
     [[nodiscard]] std::string domain() const {

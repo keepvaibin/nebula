@@ -66,7 +66,6 @@ static std::atomic<bool> s_first_start{false};
 static std::atomic<unsigned> s_file_output_lines{0u};
 static std::atomic<unsigned> s_output_lines{0u};
 // What UpscalerChoice::Auto is on this device (set_auto_upscaler).
-static std::atomic<bool> s_levels_rounded{false};
 
 static std::uint64_t file_write_time(const std::filesystem::path& path) noexcept {
 #if defined(_WIN32)
@@ -261,7 +260,7 @@ static constexpr const char* kOldTemporalNames[] = {"native", "quality", "balanc
 static constexpr const char* kOldSpatialNames[] = {"manual", "quality", "balanced", "performance", "ultra_performance",
                                                    "ultra_quality"};
 static constexpr const char* kOldLevelNames[] = {"off", "low", "medium", "high", "ultra"};
-// 2.0.0's ray_tracing_quality: the four real-time presets, never path traced (that id is rt_preset's alone).
+// 2.0.0's ray_tracing_quality: the four named presets (Custom is its ray_tracing_custom and the six levels).
 static constexpr const char* kOldQualityNames[] = {"low", "medium", "high", "ultra"};
 static constexpr const char* kOldDenoiserNames[] = {"auto", "dlss", "built-in"};
 static constexpr const char* kOldReconstructionNames[] = {"auto", "on", "off"};
@@ -275,8 +274,8 @@ struct OldKeys {
     std::optional<bool> ray_tracing_enabled, enhanced_lighting, per_pixel_lighting;
     std::optional<unsigned> temporal_quality, spatial_quality;
     std::optional<unsigned> ray_tracing_quality, denoiser;
-    bool custom = false;
-    unsigned levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};
+    std::optional<bool> custom;
+    unsigned levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};  // 2.0.0's own for a part it had no line for: High
 
     // Whether `key` is one of them (its value taken where it is one).
     bool take(std::string_view key, std::string_view text) {
@@ -309,7 +308,7 @@ struct OldKeys {
         }
         if (key == "ray_tracing_custom") {
             bool value = false;
-            custom = Bool().read(text, value) && value;
+            if (Bool().read(text, value)) custom = value;
             return true;
         }
         for (unsigned part = 0; part < 6u; ++part) {
@@ -321,26 +320,6 @@ struct OldKeys {
     }
 };
 
-// The preset whose parts are nearest to `levels`, the lower one of two as near.
-static RtPreset nearest_preset(const unsigned (&levels)[6]) noexcept {
-    unsigned best = 0u;
-    unsigned nearest = ~0u;
-    for (unsigned preset = 0; preset < kRtRealTimePresets; ++preset) {  // custom levels never become path traced
-        unsigned parts[6]{};
-        RenderConfig::ray_tracing_preset_levels(preset, parts);
-        unsigned distance = 0u;
-        for (unsigned p = 0; p < 6u; ++p) {
-            const unsigned level = std::min(levels[p], 4u);
-            distance += level > parts[p] ? level - parts[p] : parts[p] - level;
-        }
-        if (distance < nearest) {
-            nearest = distance;
-            best = preset;
-        }
-    }
-    return static_cast<RtPreset>(best);
-}
-
 static Look look_of(bool traced, bool enhanced, bool per_pixel) noexcept {
     return traced ? Look::RayTraced : enhanced || per_pixel ? Look::Enhanced : Look::Original;
 }
@@ -348,7 +327,7 @@ static Look look_of(bool traced, bool enhanced, bool per_pixel) noexcept {
 // Puts what a file said together: `seen` the settings it had a key for, `old` its keys of 2.0.0. A file without a new key
 // takes the old ones. With both, the old keys say what the new ones made of them unless an older Nebula wrote the file
 // since: then they are the newer choice.
-static void settle_old_keys(ConfigFile& file, const std::set<std::string_view>& seen, const OldKeys& old, bool* levels_rounded) {
+static void settle_old_keys(ConfigFile& file, const std::set<std::string_view>& seen, const OldKeys& old, bool preset_unknown) {
     GraphicsChoices& chosen = file.render.chosen;
     RenderConfig now = file.render;
     derive_engine_fields(now, 0u);
@@ -360,10 +339,20 @@ static void settle_old_keys(ConfigFile& file, const std::set<std::string_view>& 
                                   old.per_pixel_lighting.value_or(now.per_pixel_lighting));
         if (newer("Look", said != chosen.look)) chosen.look = said;
     }
-    if (old.custom) {
-        chosen.rt_preset = nearest_preset(old.levels);
-        if (levels_rounded != nullptr) *levels_rounded = true;
-    } else if (old.ray_tracing_quality && newer("RtPreset", *old.ray_tracing_quality != now.ray_tracing_quality)) {
+    // The preset: 2.0.0's own levels (ray_tracing_custom) are Custom, each level as it saved it; its preset a named one.
+    // Nebula writes these keys too (config_text), from the same choice, so they are newer only where they say another.
+    bool levels_differ = false;
+    for (unsigned p = 0; p < kRtParts; ++p) levels_differ = levels_differ || std::min(old.levels[p], 4u) != now.ray_tracing_levels[p];
+    if (preset_unknown) {
+        // A preset this Nebula does not have (a later one's, or none): High, whatever the old keys say.
+    } else if (old.custom.value_or(false) && newer("RtPreset", !now.ray_tracing_custom || levels_differ)) {
+        chosen.rt_preset = RtPreset::Custom;
+        for (unsigned p = 0; p < kRtParts; ++p) chosen.rt_custom_levels[p] = static_cast<std::uint8_t>(std::min(old.levels[p], 4u));
+    } else if (old.custom && !*old.custom && now.ray_tracing_custom && seen.contains("RtPreset")) {
+        // Custom left in 2.0.0 for its preset; the levels stay Custom's for later.
+        chosen.rt_preset = static_cast<RtPreset>(old.ray_tracing_quality.value_or(now.ray_tracing_quality));
+    } else if (!old.custom.value_or(false) && old.ray_tracing_quality &&
+               newer("RtPreset", *old.ray_tracing_quality != now.ray_tracing_quality)) {
         chosen.rt_preset = static_cast<RtPreset>(*old.ray_tracing_quality);
     }
     if (old.denoiser && newer("RtDenoiser", *old.denoiser != now.ray_tracing_denoiser)) {
@@ -412,9 +401,7 @@ static void clamp_render_config(RenderConfig& cfg) {
     cfg.spatial_quality = std::min(cfg.spatial_quality, 5u);
     cfg.ray_tracing_quality = std::min(cfg.ray_tracing_quality, 3u);
     cfg.ray_tracing_denoiser = std::min(cfg.ray_tracing_denoiser, 2u);
-    cfg.ray_tracing_mode = std::min(cfg.ray_tracing_mode, 4u);
-    cfg.ray_tracing_integrator = std::min(cfg.ray_tracing_integrator, 1u);
-    cfg.ray_tracing_mode_fallback = std::min(cfg.ray_tracing_mode_fallback, 1u);
+    for (unsigned& level : cfg.ray_tracing_levels) level = std::min(level, 4u);
     cfg.gpu.back() = '\0';
 }
 
@@ -483,12 +470,13 @@ unsigned old_internal_height(unsigned render_scale, unsigned lines) noexcept {
     return best;
 }
 
-ConfigFile read_config_text(std::string_view text, const ConfigFile& before, bool* levels_rounded) {
+ConfigFile read_config_text(std::string_view text, const ConfigFile& before) {
     ConfigFile file = before;
     file.start = {};  // without the keys: the automatic choice
     file.output_lines = 0u;
     OldKeys old;
     std::set<std::string_view> seen;
+    bool preset_unknown = false;
     while (!text.empty()) {
         const std::size_t end = text.find('\n');
         const std::string_view line = text.substr(0u, end);
@@ -502,11 +490,16 @@ ConfigFile read_config_text(std::string_view text, const ConfigFile& before, boo
         if (key.empty() || key[0] == '#' || key[0] == ';' || old.take(key, value)) continue;
         for (const Descriptor& setting : kConfigSettings) {
             if (key != setting.key) continue;
-            if (setting.read(&file, value)) seen.insert(setting.id);
+            const bool read = setting.read(&file, value);
+            if (read) seen.insert(setting.id);
+            // A preset this Nebula does not have (a later version's, or no preset at all) is High, never the heaviest; the
+            // last line of the key decides.
+            if (std::string_view(setting.id) == "RtPreset") preset_unknown = !read;
             break;
         }
     }
-    settle_old_keys(file, seen, old, levels_rounded);
+    if (preset_unknown) file.render.chosen.rt_preset = static_cast<RtPreset>(kRtPresetUnknownAs);
+    settle_old_keys(file, seen, old, preset_unknown);
     clamp_config(file);
     // Choices that cannot stand together, whatever the device (2.0.0 kept SGSR 2 beside ray tracing, and AMD's frames beside
     // DLSS, and ran neither).
@@ -548,6 +541,9 @@ std::string config_text(const ConfigFile& file) {
     line("temporal_quality", std::to_string(old.temporal_quality));
     line("spatial_quality", std::to_string(old.spatial_quality));
     line("ray_tracing_quality", kOldQualityNames[std::min(old.ray_tracing_quality, 3u)]);
+    // Custom's levels as 2.0.0 reads them, so that going back keeps them; with a named preset its levels, unused there.
+    line("ray_tracing_custom", old.ray_tracing_custom ? "1" : "0");
+    for (unsigned p = 0; p < kRtParts; ++p) line(kOldLevelKeys[p], kOldLevelNames[std::min(old.ray_tracing_levels[p], 4u)]);
     line("ray_tracing_denoiser", kOldDenoiserNames[old.ray_tracing_denoiser]);
     return text;
 }
@@ -560,10 +556,16 @@ void choices_from_engine(RenderConfig& cfg, unsigned auto_upscaler) noexcept {
         cfg.ray_tracing_enabled != derived.ray_tracing_enabled) {
         chosen.look = look_of(cfg.ray_tracing_enabled, cfg.enhanced_lighting, cfg.per_pixel_lighting);
     }
-    if (cfg.ray_tracing_custom) {
-        chosen.rt_preset = nearest_preset(cfg.ray_tracing_levels);
-    } else if (cfg.ray_tracing_quality != derived.ray_tracing_quality) {
-        chosen.rt_preset = static_cast<RtPreset>(std::min(cfg.ray_tracing_quality, 3u));
+    // Custom levels set in the fields are Custom, each level kept; a named preset set there keeps Custom's levels for later.
+    const bool levels_differ = !std::equal(std::begin(cfg.ray_tracing_levels), std::end(cfg.ray_tracing_levels),
+                                           std::begin(derived.ray_tracing_levels));
+    if (cfg.ray_tracing_custom && (!derived.ray_tracing_custom || levels_differ)) {
+        chosen.rt_preset = RtPreset::Custom;
+        for (unsigned p = 0; p < kRtParts; ++p) {
+            chosen.rt_custom_levels[p] = static_cast<std::uint8_t>(std::min(cfg.ray_tracing_levels[p], 4u));
+        }
+    } else if (!cfg.ray_tracing_custom && (derived.ray_tracing_custom || cfg.ray_tracing_quality != derived.ray_tracing_quality)) {
+        chosen.rt_preset = static_cast<RtPreset>(std::min(cfg.ray_tracing_quality, kRtNamedPresets - 1u));
     }
     if (cfg.ray_tracing_denoiser != derived.ray_tracing_denoiser) {
         chosen.rt_denoiser = static_cast<RtDenoiser>(std::min(cfg.ray_tracing_denoiser, 2u));
@@ -616,8 +618,6 @@ unsigned render_scale_shown(const RenderConfig& cfg, unsigned lines) noexcept {
     if (height == 0u || lines == 0u) return cfg.chosen.render_scale;
     return std::clamp((height * 100u + lines / 2u) / lines, kRenderScaleMin, kRenderScaleMax);
 }
-
-bool ray_tracing_levels_rounded() noexcept { return s_levels_rounded.load(std::memory_order_relaxed); }
 
 namespace {
 std::atomic<bool> s_present_waits_for_refresh{false};
@@ -742,35 +742,11 @@ bool curved_surfaces_offered() noexcept {
 }
 
 namespace {
-// The mode the preset chosen runs as on this renderer (ray_tracing_mode, _integrator, _mode_fallback), for a config whose
-// other derived fields its caller set.
-void settle_rt_mode(RenderConfig& cfg) noexcept {
-    const RtModeRun run = rt_mode_run(cfg.chosen.rt_preset, path_traced_runs());
-    cfg.ray_tracing_mode = run.mode;
-    cfg.ray_tracing_mode_fallback = run.fallback;
-    cfg.ray_tracing_integrator = run.mode == static_cast<unsigned>(RtPreset::PathTraced) ? RenderConfig::kRtIntegratorPath
-                                                                                         : RenderConfig::kRtIntegratorRealTime;
-}
-
-// The log says the preset asked for and the mode that runs, and why they differ, each time either changes while traced.
-void log_rt_mode(const RenderConfig& cfg) {
-    static std::atomic<unsigned> s_logged{~0u};
-    const unsigned asked = static_cast<unsigned>(cfg.chosen.rt_preset);
-    const unsigned key = cfg.ray_tracing_enabled ? (asked << 8u) | (cfg.ray_tracing_mode << 4u) | cfg.ray_tracing_mode_fallback : ~1u;
-    if (s_logged.exchange(key, std::memory_order_relaxed) == key || !cfg.ray_tracing_enabled) return;
-    std::fprintf(stderr, "[rt] mode: asked %s, runs %s (integrator %s)%s\n", rt_mode_name(asked), rt_mode_name(cfg.ray_tracing_mode),
-                 cfg.ray_tracing_integrator == RenderConfig::kRtIntegratorPath ? "path" : "real-time",
-                 cfg.ray_tracing_mode_fallback == RenderConfig::kRtFallbackNoPathTracer
-                     ? ": this renderer does not path trace, Ultra runs"
-                     : "");
-}
-
 void publish_render_config(const RenderConfig& cfg) {
     s_lock.lock();
     s_config = cfg;
     s_config_generation.fetch_add(1u, std::memory_order_release);
     s_lock.unlock();
-    log_rt_mode(cfg);
 }
 
 // config.ini whole; nothing when it is not there or cannot be read.
@@ -802,22 +778,8 @@ void set_render_config(const RenderConfig& cfg, ui::EngineCaller) {
     RenderConfig next = cfg;
     clamp_render_config(next);
     choices_from_engine(next, auto_upscaler());
-    settle_rt_mode(next);
     publish_render_config(next);
 }
-
-void note_path_traced_runs(bool runs) noexcept {
-    if (detail::path_traced_running.exchange(runs, std::memory_order_relaxed) == runs) return;
-    // What runs follows at once: the published config's mode is settled again, its choices untouched.
-    s_lock.lock();
-    settle_rt_mode(s_config);
-    s_config.ray_tracing_quality = std::min(s_config.ray_tracing_mode, 3u);
-    s_config_generation.fetch_add(1u, std::memory_order_release);
-    const RenderConfig now = s_config;
-    s_lock.unlock();
-    log_rt_mode(now);
-}
-
 
 RenderFeatureCaps get_render_feature_caps() {
     s_lock.lock_shared();
@@ -841,9 +803,7 @@ void load_render_config_from_file() {
     std::error_code missing;
     s_first_start.store(!path.empty() && !std::filesystem::exists(path, missing) && !missing, std::memory_order_relaxed);
     ConfigFile file{get_render_config_chosen(), {}, 0u};
-    bool rounded = false;
-    file = read_config_text(read_config_file(path).value_or(std::string()), file, &rounded);
-    s_levels_rounded.store(rounded, std::memory_order_relaxed);
+    file = read_config_text(read_config_file(path).value_or(std::string()), file);
     s_file_output_lines.store(file.output_lines, std::memory_order_relaxed);
     // This start runs on what the file names.
     file.render.gpu = file.start.gpu;

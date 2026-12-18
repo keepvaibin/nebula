@@ -17,7 +17,7 @@ STEPS = [{"at": 60, "picture": "a"}, {"at": 70, "window": [640, 360]}, {"at": 90
 
 
 def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, sizes=((1280, 720), (640, 360)), colours=2, settings=(), software=False,
-         steps=STEPS, screen=(3840, 2160), system="windows", expect=(), mode=None):
+         steps=STEPS, screen=(3840, 2160), system="windows", expect=()):
     """The checks of the run that fail."""
     folder = work / name
     (folder / "run" / "pictures").mkdir(parents=True)
@@ -25,8 +25,6 @@ def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, size
     (folder / "test.json").write_text(json.dumps({"harness": 1, "name": name, "about": "request", "bare": True, "settings": list(settings), "steps": steps,
                                                   "expect": list(expect)}), encoding="utf-8")
     lines = [card] + (["[rt] parts: preset %s" % preset] if preset else [])
-    if mode:   # render_config.cpp log_rt_mode
-        lines.append("[rt] mode: asked %s, runs %s (integrator %s)%s" % (mode[0], mode[1], mode[2], ": " + mode[3] if mode[3] else ""))
     lines += ["[    1.700] host: frame 100, file reads 1, renderer frames %d" % shown,
               "[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0"]
     (run / "run.log").write_text("\n".join(l for l in lines if l) + "\n", encoding="utf-8")
@@ -65,16 +63,15 @@ CASES = [       # name, the start of the one check that fails (None: the run pas
     ("preset-asked", None, {"preset": "low", "settings": ["GALAXY_RT_PRESET=low"]}),
     ("preset-not-had", "the tracer's preset is ultra", {"settings": ["GALAXY_RAY_TRACING_QUALITY=3"]}),
     ("no-tracer", None, {"preset": None}),
-    # The fifth preset (render_config.h RtPreset 4): asked by name or id; it holds only where it ran, not where Ultra ran instead.
-    ("path-traced-ran", None, {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=path_traced"], "mode": ("path_traced", "path_traced", "path", None)}),
-    ("path-traced-by-id", None, {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=4"], "mode": ("path_traced", "path_traced", "path", None)}),
-    ("path-traced-fell-back", "the tracer runs path_traced", {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=path_traced"],
-                                                                "mode": ("path_traced", "ultra", "real-time", "this renderer does not path trace, Ultra runs")}),
-    ("path-traced-parts-high", "the tracer's preset is path_traced", {"preset": "high", "settings": ["GALAXY_RT_PRESET=path_traced"],
-                                                                        "mode": ("path_traced", "path_traced", "path", None)}),
-    ("mode-asked-other", "the preset asked is low", {"preset": "low", "settings": ["GALAXY_RT_PRESET=low"], "mode": ("high", "low", "real-time", None)}),
-    ("ultra-ran", None, {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=ultra"], "mode": ("ultra", "ultra", "real-time", None)}),
+    # Custom by name only (render_config.h RtPreset); 4, path_traced and any other value are High, whatever the old key says.
+    ("custom-asked", None, {"preset": "custom", "settings": ["GALAXY_RT_PRESET=custom", "GALAXY_RT_SUN=off"]}),
+    ("custom-not-had", "the tracer's preset is custom", {"preset": "high", "settings": ["GALAXY_RT_PRESET=custom"]}),
+    ("four-is-high", None, {"preset": "high", "settings": ["GALAXY_RT_PRESET=4"]}),
+    ("four-is-not-ultra", "the tracer's preset is high", {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=4"]}),
+    ("path-traced-is-high", None, {"preset": "high", "settings": ["GALAXY_RT_PRESET=path_traced", "GALAXY_RAY_TRACING_QUALITY=ultra"]}),
+    ("ultra-ran", None, {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=ultra"]}),
     ("no-preset-id", None, {"preset": "high", "settings": ["GALAXY_RT_PRESET=9"]}),
+    ("old-levels-own", None, {"preset": "custom", "settings": ["GALAXY_RAY_TRACING_CUSTOM=1"]}),
     ("few-shown", "a picture was shown", {"shown": 99}),
     ("late", "every picture was taken", {"late": 61}),
     ("early", "every picture was taken", {"late": -1}),

@@ -45,6 +45,8 @@ RENDER = [
     ("GALAXY_RAY_TRACING_RECONSTRUCTION", "ray_tracing_reconstruction"),
     ("GALAXY_LOOK", "look"), ("GALAXY_RENDER_SCALE", "render_scale"), ("GALAXY_INTERNAL_HEIGHT", "internal_height"),
     ("GALAXY_PRESENT_MODE", "present_mode"), ("GALAXY_REFLEX", "reflex"), ("GALAXY_RT_PRESET", "rt_preset"),
+    ("GALAXY_RT_SUN", "rt_sun"), ("GALAXY_RT_LIGHTS", "rt_lights"), ("GALAXY_RT_SKY", "rt_sky"),
+    ("GALAXY_RT_REFLECTIONS", "rt_reflections"), ("GALAXY_RT_CLEAR", "rt_clear"), ("GALAXY_RT_VOLUMETRICS", "rt_volumetrics"),
     ("GALAXY_RT_DENOISER", "rt_denoiser"), ("GALAXY_RENDERER", "renderer"), ("GALAXY_HDR_PEAK", "hdr_peak"),
     ("GALAXY_HDR_BLACK", "hdr_black"),
 ]
@@ -53,9 +55,9 @@ RENDER = [
 OLD = {
     "vsync_interval": "present_mode", "ray_tracing_enabled": "look", "enhanced_lighting": "look", "per_pixel_lighting": "look",
     "temporal_quality": "render_scale", "spatial_quality": "render_scale", "ray_tracing_quality": "rt_preset",
-    "ray_tracing_custom": "rt_preset", "ray_tracing_sun": "rt_preset", "ray_tracing_lights": "rt_preset",
-    "ray_tracing_gi": "rt_preset", "ray_tracing_reflections": "rt_preset", "ray_tracing_clear": "rt_preset",
-    "ray_tracing_volume": "rt_preset", "ray_tracing_denoiser": "rt_denoiser", "ray_tracing_reconstruction": "rt_denoiser",
+    "ray_tracing_custom": "rt_preset", "ray_tracing_sun": "rt_sun", "ray_tracing_lights": "rt_lights",
+    "ray_tracing_gi": "rt_sky", "ray_tracing_reflections": "rt_reflections", "ray_tracing_clear": "rt_clear",
+    "ray_tracing_volume": "rt_volumetrics", "ray_tracing_denoiser": "rt_denoiser", "ray_tracing_reconstruction": "rt_denoiser",
     "audio_sound_output": "audio_speakers",
 }
 RUNTIME = [

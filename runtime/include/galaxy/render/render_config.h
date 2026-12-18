@@ -49,15 +49,53 @@ inline constexpr const char* kLookNames[] = {"original", "enhanced", "ray_traced
 // What enlarges the scene to the output. Auto: the best one the device runs (set_auto_upscaler). Off: a plain resample.
 enum class UpscalerChoice : std::uint8_t { Auto, Off, Dlss, Fsr3, Xess, MetalFx, Sgsr2, Fsr1 };
 inline constexpr unsigned kUpscalerChoices = 8u;
-// The ray tracing presets by their stable ids, as config.ini's rt_preset holds them (by name, or by id): 0 to 3 the
-// real-time tracer at four levels, High by default; 4 path traced, its own integrator (ray_tracing_integrator). Path
-// traced runs only where the renderer says it does (path_traced_runs); elsewhere it stays chosen and Ultra runs, and the
-// menu says why. An id the file holds that is none of these is not read (the setting keeps what it had), and a value out
-// of range in memory becomes High, never path traced (settings_keys.inc).
-enum class RtPreset : std::uint8_t { Low, Medium, High, Ultra, PathTraced };
-inline constexpr const char* kRtPresetNames[] = {"low", "medium", "high", "ultra", "path_traced"};
-inline constexpr unsigned kRtRealTimePresets = 4u;  // Low to Ultra
+// The ray tracing presets by their stable ids, as config.ini's rt_preset holds them: 0 to 3 the tracer at four levels (by
+// name or id), High by default; and Custom, the player's own six levels (GraphicsChoices::rt_custom_levels), by its name
+// alone. Custom is a choice of the preset row and never a part's level: a named preset sets the six parts from
+// kRtPresetLevels, Custom from the levels kept. A value the file holds that is none of these reads as High, and a value
+// out of range in memory becomes High (settings_keys.inc): never the heaviest.
+enum class RtPreset : std::uint8_t { Low, Medium, High, Ultra, Custom };
+inline constexpr const char* kRtPresetNames[] = {"low", "medium", "high", "ultra", "custom"};
+inline constexpr unsigned kRtNamedPresets = 4u;      // Low to Ultra: the ids a file may hold as a number
 inline constexpr unsigned kRtPresetUnknownAs = 2u;   // High
+// The six parts the menu sets one by one, in the order of RenderConfig::ray_tracing_levels and the tracer's (core/rt_walk.h
+// rt_parts_of_levels): the sun's shadows; the local and glowing lights; the sky and bounce light; the reflections; water,
+// glass and crystals; the light in the air. Each 0 off, 1 low, 2 medium, 3 high, 4 ultra.
+inline constexpr unsigned kRtParts = 6u;
+inline constexpr unsigned kRtPartLevels = 5u;
+inline constexpr const char* kRtLevelNames[] = {"off", "low", "medium", "high", "ultra"};
+using RtLevels = std::array<std::uint8_t, kRtParts>;
+// The one table of what each named preset sets, read by the menu, the files, the renderer's fields and the tests (version
+// 1, December 2026): Low the sun at medium, the other parts at low and no light in the air; Medium, High and Ultra every
+// part at that level. The tracer's preset words are the same (core/rt_walk.h rt_parts_of_quality).
+inline constexpr unsigned kRtPresetTableVersion = 1u;
+inline constexpr std::array<RtLevels, kRtNamedPresets> kRtPresetLevels{{
+    {2u, 1u, 1u, 1u, 1u, 0u}, {2u, 2u, 2u, 2u, 2u, 2u}, {3u, 3u, 3u, 3u, 3u, 3u}, {4u, 4u, 4u, 4u, 4u, 4u}}};
+// The levels a named preset sets; High's for any other value (Custom's are its own: rt_levels_chosen).
+[[nodiscard]] constexpr const RtLevels& rt_preset_levels(RtPreset preset) noexcept {
+    const unsigned id = static_cast<unsigned>(preset);
+    return kRtPresetLevels[id < kRtNamedPresets ? id : kRtPresetUnknownAs];
+}
+// The named preset whose levels are nearest to `levels`, the lower of two as near: what a log and 2.0.0's
+// ray_tracing_quality name for Custom. Never what runs.
+template <class Levels>
+[[nodiscard]] constexpr RtPreset nearest_rt_preset(const Levels& levels) noexcept {
+    unsigned best = 0u;
+    unsigned nearest = ~0u;
+    for (unsigned preset = 0; preset < kRtNamedPresets; ++preset) {
+        unsigned distance = 0u;
+        for (unsigned p = 0; p < kRtParts; ++p) {
+            const unsigned level = levels[p] < kRtPartLevels ? static_cast<unsigned>(levels[p]) : kRtPartLevels - 1u;
+            const unsigned set = kRtPresetLevels[preset][p];
+            distance += level > set ? level - set : set - level;
+        }
+        if (distance < nearest) {
+            nearest = distance;
+            best = preset;
+        }
+    }
+    return static_cast<RtPreset>(best);
+}
 // What cleans the traced light's noise. Auto: DLSS Ray Reconstruction where it runs with DLSS, MetalFX's on Apple's
 // systems, else the tracer's own filters.
 enum class RtDenoiser : std::uint8_t { Auto, RayReconstruction, BuiltIn };
@@ -83,6 +121,10 @@ struct GraphicsChoices {
     unsigned render_scale = 100u;
     UpscalerChoice upscaler = UpscalerChoice::Off;
     RtPreset rt_preset = RtPreset::High;
+    // The six parts' levels Custom runs (kRtParts' order, kRtLevelNames' values): the last custom profile. Kept while a
+    // named preset is chosen, so that choosing Custom again brings them back; a part changed on the menu makes the preset
+    // Custom from the levels shown, the other five kept (set_rt_part_level).
+    std::uint8_t rt_custom_levels[kRtParts] = {3u, 3u, 3u, 3u, 3u, 3u};
     RtDenoiser rt_denoiser = RtDenoiser::Auto;
     FrameGeneration frame_generation = FrameGeneration::Off;
     ReflexMode reflex = ReflexMode::Off;
@@ -93,6 +135,25 @@ struct GraphicsChoices {
 #endif
     friend bool operator==(const GraphicsChoices&, const GraphicsChoices&) = default;
 };
+
+// The six levels the preset chosen asks for: a named preset's from the table, Custom's own.
+[[nodiscard]] constexpr RtLevels rt_levels_chosen(const GraphicsChoices& chosen) noexcept {
+    if (chosen.rt_preset != RtPreset::Custom) return rt_preset_levels(chosen.rt_preset);
+    RtLevels levels{};
+    for (unsigned p = 0; p < kRtParts; ++p) {
+        levels[p] = static_cast<std::uint8_t>(chosen.rt_custom_levels[p] < kRtPartLevels ? chosen.rt_custom_levels[p] : kRtPartLevels - 1u);
+    }
+    return levels;
+}
+// One part's level changed on its own: the preset becomes Custom, from the levels the preset chosen asked for, the other
+// five kept. It stays Custom until a named preset is chosen, whatever the levels come to.
+constexpr void set_rt_part_level(GraphicsChoices& chosen, unsigned part, unsigned level) noexcept {
+    if (part >= kRtParts) return;
+    const RtLevels from = rt_levels_chosen(chosen);
+    for (unsigned p = 0; p < kRtParts; ++p) chosen.rt_custom_levels[p] = from[p];
+    chosen.rt_custom_levels[part] = static_cast<std::uint8_t>(level < kRtPartLevels ? level : kRtPartLevels - 1u);
+    chosen.rt_preset = RtPreset::Custom;
+}
 
 // A render scale as the part of the output each way: the steps are the upscalers' exact ratios (67 is 1/1.5, 58 1/1.7,
 // 77 1/1.3, 33 1/3), every other value itself.
@@ -155,26 +216,21 @@ struct RenderConfig {
     // Derived (look). Ray tracing (render/rt, core/rt_walk.h). Off, or on a
     // device that cannot trace, nothing of the tracer is made (rt/rt_active.h).
     bool     ray_tracing_enabled = false;
-    // Derived (rt_preset). Its quality (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High, 3 Ultra. High by
-    // default: a device that traces at all traces every part well.
+    // Derived (rt_preset). The named preset that runs (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High,
+    // 3 Ultra; High by default, a device that traces at all traces every part well. For Custom the nearest named one, what
+    // a log and 2.0.0's file name: Custom's parts run from ray_tracing_levels.
     unsigned ray_tracing_quality = 2;
-    // Derived (rt_preset and path_traced_runs). The mode that runs, by the preset ids: 0-3 as chosen; 4 only where the
-    // renderer path traces, else 3 with ray_tracing_mode_fallback saying why. ray_tracing_quality stays 0-3 (the parts'
-    // levels and the old key); what mode 4 runs is the tracer's (core/rt_walk.h, rt_glue.cpp).
-    unsigned ray_tracing_mode = 2;
-    // Derived (ray_tracing_mode). Which integrator traces: 0 the real-time tracer (Low to Ultra), 1 the path tracer.
-    unsigned ray_tracing_integrator = 0;
-    static constexpr unsigned kRtIntegratorRealTime = 0u, kRtIntegratorPath = 1u;
-    // Derived. Why ray_tracing_mode is not the preset chosen: 0 it is; 1 path traced was chosen and this renderer does
-    // not path trace (Ultra runs).
-    unsigned ray_tracing_mode_fallback = 0;
-    static constexpr unsigned kRtFallbackNone = 0u, kRtFallbackNoPathTracer = 1u;
-    // Derived (rt_preset). Each part's own level: the sun's shadows, the local and glowing lights, the sky and bounce
-    // light, the reflections, water and glass, the light in the air; each 0 off, 1 low, 2 medium, 3 high, 4 ultra
-    // (core/rt_walk.h rt_parts_of_levels). The presets are the four sets there are: a file that named its own levels
-    // (ray_tracing_custom) loads as the nearest one (ray_tracing_levels_rounded).
+    // Derived (rt_preset, rt_custom_levels). Whether the parts run from their own levels (Custom), and each part's level
+    // (kRtParts' order, 0 off to 4 ultra; core/rt_walk.h rt_parts_of_levels): for a named preset its row of
+    // kRtPresetLevels, the same parts as its quality's.
     bool     ray_tracing_custom = false;
     unsigned ray_tracing_levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};
+    // The levels a named preset's quality sets, from the one table (kRtPresetLevels; High's past Ultra), as the tracer's
+    // tests read them (core/rt_walk_tests.cpp).
+    static constexpr void ray_tracing_preset_levels(unsigned quality, unsigned (&levels)[6]) noexcept {
+        const RtLevels& set = rt_preset_levels(static_cast<RtPreset>(quality < kRtNamedPresets ? quality : kRtPresetUnknownAs));
+        for (unsigned p = 0; p < kRtParts; ++p) levels[p] = set[p];
+    }
     // Derived (rt_denoiser). What cleans the traced light's noise (the menu's DENOISER; rt/rt_denoiser.h select_denoiser_tier): 0 auto (DLSS
     // Ray Reconstruction with DLSS upscaling where it is installed and supported, else the tracer's own filters), 1 DLSS
     // Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it cannot run), 2 the tracer's own filters
@@ -189,15 +245,6 @@ struct RenderConfig {
     // the tracer running and the plug-in's support).
     [[nodiscard]] bool ray_tracing_denoiser_allows_rr() const noexcept {
         return ray_tracing_denoiser == kRtDenoiserAuto || ray_tracing_denoiser == kRtDenoiserDlss;
-    }
-    // The parts' levels a quality's preset sets (what the menu shows under it, RenderConfig::ray_tracing_levels'
-    // order): Low the sun at medium, the lights, the bounce, the reflections and water and glass at low, no light in the
-    // air; Medium, High and Ultra every part at that level (core/rt_walk.h rt_parts_of_levels gives each the quality's
-    // own parts).
-    static constexpr void ray_tracing_preset_levels(unsigned quality, unsigned (&levels)[6]) noexcept {
-        for (unsigned p = 0; p < 6u; ++p) {
-            levels[p] = quality == 0u ? (p == 0u ? 2u : p == 5u ? 0u : 1u) : quality == 1u ? 2u : quality == 2u ? 3u : 4u;
-        }
     }
     // The game's bloom (game_bloom.h) at `bloom` percent of its strength (0 off, up to kMaxBloom).
     unsigned bloom               = 100;
@@ -333,31 +380,6 @@ void note_output_lines(unsigned lines) noexcept;
 [[nodiscard]] unsigned output_lines() noexcept;
 // The render scale the menu shows: the exact height as its part of `lines` while one stands in for it, else the scale chosen.
 [[nodiscard]] unsigned render_scale_shown(const RenderConfig& cfg, unsigned lines) noexcept;
-// The settings file read last named its own ray tracing levels and they became the nearest preset: the GRAPHICS page says
-// so until the player applies or the next start.
-[[nodiscard]] bool ray_tracing_levels_rounded() noexcept;
-
-// Whether the running renderer path traces (RtPreset::PathTraced runs): the renderer says so once its tracer is made
-// (core/rt_glue.cpp); false until then and on every renderer that does not. Ultra runs in its place.
-void note_path_traced_runs(bool runs) noexcept;
-[[nodiscard]] inline bool path_traced_runs() noexcept;
-// The mode that runs for a preset chosen, and why it is another (RenderConfig::ray_tracing_mode, _mode_fallback).
-struct RtModeRun {
-    unsigned mode;
-    unsigned fallback;
-};
-[[nodiscard]] constexpr RtModeRun rt_mode_run(RtPreset chosen, bool path_traced) noexcept {
-    const unsigned id = static_cast<unsigned>(chosen);
-    if (id < kRtRealTimePresets) return {id, RenderConfig::kRtFallbackNone};
-    if (chosen == RtPreset::PathTraced) {
-        return path_traced ? RtModeRun{id, RenderConfig::kRtFallbackNone} : RtModeRun{3u, RenderConfig::kRtFallbackNoPathTracer};
-    }
-    return {kRtPresetUnknownAs, RenderConfig::kRtFallbackNone};  // never the heaviest for a value that is no preset
-}
-[[nodiscard]] constexpr const char* rt_mode_name(unsigned mode) noexcept {
-    return mode < 5u ? kRtPresetNames[mode] : "unknown";
-}
-
 // Whether the lit colour channels are summed at the pixel: asked for, or needed by the enhanced lighting.
 [[nodiscard]] inline bool lights_at_pixel(const RenderConfig& config) noexcept {
     return config.per_pixel_lighting || config.enhanced_lighting;
@@ -654,9 +676,10 @@ struct ConfigFile {
 // Its settings, in the order the file has them (galaxy/ui/settings_keys.inc, SETTING_CONFIG), of a ConfigFile.
 [[nodiscard]] std::span<const settings::Descriptor> config_descriptors();
 // config.ini's text read over `before`: a key that is missing or no value keeps what `before` has, but for the next start's
-// choices, which are then automatic. The keys of 2.0.0 are taken in as settings_keys.inc says; `levels_rounded` (may be
-// null) is set when the file had its own ray tracing levels and they became the nearest preset.
-[[nodiscard]] ConfigFile read_config_text(std::string_view text, const ConfigFile& before, bool* levels_rounded = nullptr);
+// choices, which are then automatic. A key the file has twice is read twice: the last value it can read stands. The keys
+// of 2.0.0 are taken in as settings_keys.inc says: its own ray tracing levels (ray_tracing_custom) load as Custom, each
+// level as it was.
+[[nodiscard]] ConfigFile read_config_text(std::string_view text, const ConfigFile& before);
 [[nodiscard]] std::string config_text(const ConfigFile& file);
 // The height 2.0.0 reads as a render scale: the nearest it offers to that part of `lines`; 0 at 100 % or with `lines` not
 // known.
@@ -770,8 +793,6 @@ namespace detail {
 
 inline std::atomic<unsigned> auto_upscaler_running{0u};
 
-// Whether the running renderer path traces (note_path_traced_runs sets it; path_traced_runs reads it).
-inline std::atomic<bool> path_traced_running{false};
 
 // The scale each mode of 2.0.0 stood for, by its number there.
 inline constexpr unsigned kOldModeScales[6] = {100u, 67u, 58u, 50u, 33u, 77u};
@@ -834,22 +855,18 @@ inline void note_temporal_upscaler_running(unsigned engine) noexcept {
     return engine == 2u ? "FSR 3.1" : engine == 3u ? "DLSS" : engine == 4u ? "XeSS" : engine == 5u ? "SGSR 2" : engine == 6u ? "MetalFX" : "none";
 }
 
-inline bool path_traced_runs() noexcept { return detail::path_traced_running.load(std::memory_order_relaxed); }
-
 inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noexcept {
     const GraphicsChoices& chosen = cfg.chosen;
     // Ray traced is its own picture: the raster lighting under it is the plain one, whatever was chosen before it.
     cfg.enhanced_lighting = chosen.look == Look::Enhanced;
     cfg.per_pixel_lighting = false;
     cfg.ray_tracing_enabled = chosen.look == Look::RayTraced;
-    const RtModeRun run = rt_mode_run(chosen.rt_preset, path_traced_runs());
-    cfg.ray_tracing_mode = run.mode;
-    cfg.ray_tracing_mode_fallback = run.fallback;
-    cfg.ray_tracing_integrator = run.mode == static_cast<unsigned>(RtPreset::PathTraced) ? RenderConfig::kRtIntegratorPath
-                                                                                         : RenderConfig::kRtIntegratorRealTime;
-    cfg.ray_tracing_quality = std::min(run.mode, 3u);
-    cfg.ray_tracing_custom = false;
-    RenderConfig::ray_tracing_preset_levels(cfg.ray_tracing_quality, cfg.ray_tracing_levels);
+    const RtLevels levels = rt_levels_chosen(chosen);
+    cfg.ray_tracing_custom = chosen.rt_preset == RtPreset::Custom;
+    for (unsigned p = 0; p < kRtParts; ++p) cfg.ray_tracing_levels[p] = levels[p];
+    const unsigned named = static_cast<unsigned>(chosen.rt_preset);
+    cfg.ray_tracing_quality = cfg.ray_tracing_custom ? static_cast<unsigned>(nearest_rt_preset(levels))
+                                                     : named < kRtNamedPresets ? named : kRtPresetUnknownAs;
     cfg.ray_tracing_denoiser = static_cast<unsigned>(chosen.rt_denoiser);
     switch (chosen.present_mode) {
     case PresentMode::Vsync: cfg.vsync_interval = 1u; break;

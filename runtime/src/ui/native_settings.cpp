@@ -282,7 +282,6 @@ ui::Capabilities graphics_capabilities() {
     return {
         .enhanced = {true, nullptr},  // the core every renderer shares lights it
         .ray_traced = offer(ray_tracing_offered(), d3d11 ? "NEEDS DIRECT3D 12 OR VULKAN" : "NEEDS A GRAPHICS CARD THAT TRACES RAYS"),
-        .path_traced = offer(ray_tracing_offered() && path_traced_runs(), "NOT WITH THIS RENDERER"),
         .upscalers = {ui::Offer{true, nullptr}, ui::Offer{true, nullptr}, upscaler(2u, fsr3_available()), upscaler(3u, window.dlss),
                       upscaler(4u, window.xess), upscaler(5u, sgsr2_available()), upscaler(6u, metalfx_available())},
         .ray_reconstruction = offer(window.dlss_rr, rtx ? "NEEDS ITS DLSS FILES" : "NEEDS AN NVIDIA RTX GPU"),
@@ -2193,7 +2192,6 @@ public:
         state.temporal_upscaling = temporal_upscaler(render) != 0u;
         state.curved_surfaces_offered = curved_surfaces_offered();
         state.dynamic_resolution_offered = dynamic_resolution_offered();
-        state.ray_tracing_rounded = ray_tracing_levels_rounded();
         state.folders_open = host_window::folders_open();
         state.measured_fps = host_window::measured_present_hz.load(std::memory_order_relaxed) *
                              (frame_generation_running() ? static_cast<double>(host_window::upscaler_caps().frames_presented) : 1.0);

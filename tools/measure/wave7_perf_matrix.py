@@ -91,9 +91,6 @@ _NATIVE = ("GALAXY_UPSCALER=off", "GALAXY_RAY_TRACING_DENOISER=built-in")
 
 
 def _traced(preset: str) -> tuple:
-    # The fifth preset (render_config.h RtPreset 4) has only rt_preset's name: 2.0.0's ray_tracing_quality never names it.
-    if preset == "path_traced":
-        return ("GALAXY_RAY_TRACING=1", "GALAXY_RT_PRESET=path_traced")
     return ("GALAXY_RAY_TRACING=1", f"GALAXY_RAY_TRACING_QUALITY={preset}")
 
 
@@ -114,8 +111,6 @@ CONFIGS = (
     Config("4k-native-medium", "4K native, Medium", _4K + _traced("medium") + _NATIVE, (3840, 2160)),
     Config("4k-native-high", "4K native, High", _4K + _traced("high") + _NATIVE, (3840, 2160)),
     Config("4k-native-ultra", "4K native, Ultra", _4K + _traced("ultra") + _NATIVE, (3840, 2160)),
-    # Path traced where the renderer path traces; elsewhere the game runs Ultra and says so, and the cell is flagged (mode).
-    Config("4k-native-path-traced", "4K native, Path traced", _4K + _traced("path_traced") + _NATIVE, (3840, 2160)),
     Config("4k-dlss-quality", "4K DLSS Quality, RR, High", _4K + _traced("high") + ("GALAXY_UPSCALER=dlss", "GALAXY_TEMPORAL_QUALITY=quality",
                                                                                     "GALAXY_RAY_TRACING_DENOISER=dlss"), (3840, 2160)),
     Config("4k-dlss-performance", "4K DLSS Performance, RR, High", _4K + _traced("high") + ("GALAXY_UPSCALER=dlss", "GALAXY_TEMPORAL_QUALITY=performance",
@@ -136,6 +131,10 @@ def setting_of(config: Config, name: str, default: str = "") -> str:
     return next((v.split("=", 1)[1] for v in _ALWAYS + config.settings if v.split("=", 1)[0] == name), default)
 
 
+# render_config.h kRtPresetLevels (version 1), each part's level by its name in the tracer's parts line.
+PRESET_LEVELS = {"low": ("medium", "low", "low", "low", "low", "off"), "medium": ("medium",) * 6, "high": ("high",) * 6, "ultra": ("ultra",) * 6}
+
+
 def preset_asked(config: Config) -> str:
     """The ray tracing preset a cell asks for by name ('' where it names none)."""
     return setting_of(config, "GALAXY_RT_PRESET") or setting_of(config, "GALAXY_RAY_TRACING_QUALITY")
@@ -144,15 +143,16 @@ def preset_asked(config: Config) -> str:
 # ---- what the log says ran, in each measured window -------------------------------------------------------------------
 # benchmark.cpp progress_line starts each item of the run: "[benchmark] 3/13 EggStarGalaxy your settings". Only the items
 # labelled "your settings" are measured windows; the start, the probes (calibration) and "again" (thermal) are not. A state
-# the log says once (the preset, the denoiser, the mode, the tracer's plan) holds from its line until the next: a window's
+# the log says once (the preset, the parts' levels, the denoiser, the tracer's plan) holds from its line until the next: a window's
 # states are the last said before it begins and each said inside it.
 PROGRESS = re.compile(r"^\[benchmark\] (\d+)/(\d+) (\S+) (.+)$")
 MEASURED_LABEL = "your settings"
 STATES = {
     "preset": re.compile(r"^\[rt\] parts: preset (\w+)"),
     "denoiser": re.compile(r"^\[rt\] denoiser: (.*)$"),
-    # render_config.cpp log_rt_mode
-    "mode": re.compile(r"^\[rt\] mode: asked (\S+), runs (\S+) \(integrator ([\w-]+)\)(?:: (.*))?$"),
+    # The tracer's own line of what each part runs at (core/rt_glue.cpp, Agent 2's), with its part word.
+    "parts": re.compile(r"^\[rt\] parts: preset (\w+) sun (\w+) lights (\w+) gi (\w+) reflections (\w+) clear (\w+) volume (\w+) "
+                        r"\(word 0x([0-9a-fA-F]+)\)"),
     # The tracer's plan (core/rt_glue.cpp, Agent 2's): one JSON object of what the mode asked maps to, said on each change:
     # {"mode", "integrator", "part_word", "internal": [w, h], "output": [w, h], "reconstruction", "samples": {...},
     #  "frame_generation"}.
@@ -161,9 +161,9 @@ STATES = {
 
 
 def _state_value(name: str, match: re.Match):
-    if name == "mode":
-        asked, runs, integrator, why = match.groups()
-        return {"asked": asked, "runs": runs, "integrator": integrator, "fallback": why or ""}
+    if name == "parts":
+        preset, *levels, word = match.groups()
+        return {"preset": preset, "levels": levels, "word": "0x" + word.lower()}
     if name == "plan":
         try:
             value = json.loads(match.group(1))
@@ -199,15 +199,14 @@ def window_flags(states: dict, config: Config) -> list:
     preset, denoiser = preset_asked(config), setting_of(config, "GALAXY_RAY_TRACING_DENOISER")
     if preset:
         found = sorted(set(states["preset"]))
-        parts = ("ultra", "path_traced") if preset == "path_traced" else (preset,)   # path traced keeps the parts at Ultra's
+        parts = (preset,)
         if not found or any(f.lower() not in parts for f in found):
             flags.append(f"preset: the log says {'; '.join(found) or 'nothing'} in the window, asked for {preset}")
-        for mode in states["mode"]:
-            if mode["asked"] != preset:
-                flags.append(f"mode: asked {mode['asked']} in the window, the cell asked for {preset}")
-            elif mode["runs"] != preset:
-                flags.append(f"mode: runs {mode['runs']} (integrator {mode['integrator']}), asked for {preset}"
-                             + (f": {mode['fallback']}" if mode["fallback"] else ""))
+        # A named preset runs its own row of the table (render_config.h kRtPresetLevels): every part at its level.
+        want = PRESET_LEVELS.get(preset)
+        for said in states["parts"]:
+            if want and said["levels"] != list(want):
+                flags.append(f"parts: {' '.join(said['levels'])} (word {said['word']}) in the window, {preset} is {' '.join(want)}")
     if denoiser:
         found = sorted(set(states["denoiser"]))
         if not found or any(("own filters" in f) != (denoiser == "built-in") for f in found):
@@ -227,7 +226,7 @@ def window_flags(states: dict, config: Config) -> list:
 def attribution(states: dict) -> dict:
     """What ran in one window, for the table: the last of each state said by its end."""
     last = {name: (values[-1] if values else None) for name, values in states.items()}
-    return {"preset": last["preset"], "denoiser": last["denoiser"], "mode": last["mode"], "plan": last["plan"]}
+    return {"preset": last["preset"], "denoiser": last["denoiser"], "parts": last["parts"], "plan": last["plan"]}
 
 
 def stage_names(stages: str) -> list:
@@ -605,14 +604,15 @@ def table_md(matrix: dict) -> str:
                 lines.append(f"| {cell['config']} | {cell['renderer']} | {STAGE_TITLES.get(row['stage'], row['stage'])} | "
                              + " | ".join(_f(b.get(k)) for k in order) + " |")
     lines += ["", "## What ran, by stage (the log in each measured window)", "",
-              "| config | renderer | stage | preset | mode asked | mode run | integrator | fallback | denoiser | plan |", "|---|---|---|---|---|---|---|---|---|---|"]
+              "| config | renderer | stage | preset | parts (sun lights gi reflections clear volume) | part word | denoiser | plan |",
+              "|---|---|---|---|---|---|---|---|"]
     for cell in matrix["cells"]:
         for row in cell["rows"]:
             ran = row.get("ran") or {}
-            mode = ran.get("mode") or {}
+            parts = ran.get("parts") or {}
             plan = ran.get("plan")
             lines.append(f"| {cell['config']} | {cell['renderer']} | {STAGE_TITLES.get(row['stage'], row['stage'])} | {ran.get('preset') or '—'} | "
-                         f"{mode.get('asked', '—')} | {mode.get('runs', '—')} | {mode.get('integrator', '—')} | {mode.get('fallback') or '—'} | "
+                         f"{' '.join(parts.get('levels', [])) or '—'} | {parts.get('word', '—')} | "
                          f"{ran.get('denoiser') or '—'} | {json.dumps(plan, sort_keys=True) if plan else 'not stated'} |")
     lines += ["", "## Tracer passes (ms, average)", ""]
     for cell in matrix["cells"]:
@@ -773,18 +773,18 @@ def self_test() -> int:
             return text + "[benchmark] complete: result written\n"
 
         good = "[rt] parts: preset high (x)\n[rt] denoiser: the tracer's own filters\n"
-        mode = "[rt] mode: asked high, runs high (integrator real-time)\n"
+        parts_ok = "[rt] parts: preset high sun high lights high gi high reflections high clear high volume high (word 0x00fff)\n"
         plan_ok = '[rt] plan: {"mode": "high", "integrator": "real-time", "reconstruction": "built-in", "frame_generation": "off"}\n'
         cases = (
             (run_log(good), None),
-            (run_log(good + mode + plan_ok), None),
+            (run_log(good + parts_ok + plan_ok), None),
             # calibration says another preset and DLSS RR: not what was measured, so no flag (the whole-log check flagged it)
             (run_log(good, calibration="[rt] parts: preset low (x)\n[rt] denoiser: DLSS RR\n" + good), None),
             (run_log(good.replace("high", "ultra")), "preset"),
             (run_log(good, inside="[rt] parts: preset low (x)\n"), "preset"),
             (run_log(good.replace("the tracer's own filters", "DLSS RR")), "denoiser"),
             (run_log(good, inside="[rt] denoiser: DLSS RR\n"), "denoiser"),
-            (run_log(good + "[rt] mode: asked high, runs ultra (integrator real-time)\n"), "mode"),
+            (run_log(good + parts_ok.replace("reflections high", "reflections low")), "parts"),
             (run_log(good + plan_ok.replace('"off"', '"dlss"')), "plan"),
             (run_log(good + plan_ok.replace('"built-in"', '"dlss-rr"')), "plan"),
             (run_log(good + "[rt] plan: {not json}\n"), "plan"),
@@ -798,24 +798,12 @@ def self_test() -> int:
                 print(f"self-test: the log {log!r} gives {flags}, expected {flag}")
                 return 1
         refused += sum(1 for _, flag in cases if flag)
-        # Path traced asked: where Ultra ran instead the stage is flagged with the reason; where it ran, not.
-        pt = BY_KEY["4k-native-path-traced"]
-        pt_work = root / "pt"
-        pt_work.mkdir()
-        (pt_work / "benchmark.json").write_text(json.dumps(made_result(pt, "d3d12")), encoding="utf-8")
-        (pt_work / "meta.json").write_text('{"exit": 0}', encoding="utf-8")
-        pt_good = "[rt] parts: preset ultra (x)\n[rt] denoiser: the tracer's own filters\n"
-        for said, flag in (("[rt] mode: asked path_traced, runs path_traced (integrator path)\n", None),
-                           ("[rt] mode: asked path_traced, runs ultra (integrator real-time): this renderer does not path trace, Ultra runs\n", "mode: runs ultra")):
-            (pt_work / "run.log").write_text(run_log(pt_good + said), encoding="utf-8")
-            cell = read_cell(pt_work, pt, "d3d12")
-            flags = [f for r in cell["rows"] for f in r["flags"]] + cell["flags"]
-            if (flag is None and flags) or (flag and not any(f.startswith(flag) for f in flags)):
-                print(f"self-test: path traced {said!r} gives {flags}, expected {flag}")
-                return 1
-            if flag is None and cell["rows"][0].get("ran", {}).get("mode", {}).get("integrator") != "path":
-                print("self-test: the stage's own mode is not attributed")
-                return 1
+        # The stage's own parts line is attributed to it: its levels and word.
+        attributed = cell_for("", run_log(good + parts_ok))
+        ran = attributed["rows"][0].get("ran", {}) if attributed["rows"] else {}
+        if (ran.get("parts") or {}).get("word") != "0x00fff":
+            print("self-test: the stage's own parts line is not attributed")
+            return 1
         refused += 1
         lost = cell_for("", "[d3d12] DXGI_ERROR_DEVICE_REMOVED 0x887a0006\n")
         if not any(f.startswith("device") for f in lost["flags"]):

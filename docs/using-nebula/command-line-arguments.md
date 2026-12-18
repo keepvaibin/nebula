@@ -46,19 +46,23 @@ To select a renderer persistently on Windows, open **Settings** > **System** > *
 
 ### About ray tracing presets
 
-With the **Ray Traced** look, **Settings** > **Graphics** > **Ray tracing preset** chooses how much light is traced. In `config.ini`, `rt_preset=` takes a name or its number:
+With the **Ray Traced** look, **Settings** > **Graphics** > **Ray tracing preset** chooses how much light is traced. The six parts of the tracer are listed right below it, each with its own level: **Sun shadows**, **Local and emissive lights**, **Sky and indirect lighting**, **Reflections**, **Water, glass and crystals** and **Volumetrics**. Each part can be Off, Low, Medium, High or Ultra.
 
-| Number | Name | Behavior |
-|---|---|---|
-| 0 | `low` | The real-time tracer at its lowest level. |
-| 1 | `medium` | The real-time tracer at medium. |
-| 2 | `high` | The real-time tracer at high. This is the default. |
-| 3 | `ultra` | The real-time tracer at its highest level. |
-| 4 | `path_traced` | The path tracer. Offered only where the renderer path traces. |
+In `config.ini`, `rt_preset=` takes a name, or a number for the four named presets:
 
-Where the renderer cannot path trace, the menu stops at Ultra. A saved `path_traced` stays chosen, but Ultra runs and the row shows **Path traced (not with this renderer)**. The log records the preset asked for, the mode that runs and the reason, for example `[rt] mode: asked path_traced, runs ultra (integrator real-time): this renderer does not path trace, Ultra runs`.
+| Number | Name | Sun | Lights | Sky | Reflections | Water and glass | Volumetrics |
+|---|---|---|---|---|---|---|---|
+| 0 | `low` | Medium | Low | Low | Low | Low | Off |
+| 1 | `medium` | Medium | Medium | Medium | Medium | Medium | Medium |
+| 2 | `high` | High | High | High | High | High | High |
+| 3 | `ultra` | Ultra | Ultra | Ultra | Ultra | Ultra | Ultra |
+| — | `custom` | `rt_sun` | `rt_lights` | `rt_sky` | `rt_reflections` | `rt_clear` | `rt_volumetrics` |
 
-A value that is not one of these names or numbers is ignored, and the setting keeps its previous value. Custom per-part levels saved by Nebula 2.0.0 become the nearest preset from Low to Ultra, never Path traced. Nebula also writes the older `ray_tracing_quality=` key with the real-time level that runs (`ultra` for Path traced), so an earlier version that reads the file runs Ultra.
+High is the default. Changing any part on the menu switches the preset to **Custom**, starting from the levels shown, and keeps the other five parts as they were. The preset stays Custom until you choose a named preset, even when the levels match one. The six `rt_` keys (`off`, `low`, `medium`, `high` or `ultra`) hold your custom levels. They are kept while a named preset is chosen, so choosing Custom again brings them back.
+
+Any other `rt_preset=` value, including a number above 3, reads as High. A part level that is not one of the five names is ignored, and the part keeps its previous level. If a key appears twice, the last line Nebula can read wins.
+
+Custom levels saved by Nebula 2.0.0 (`ray_tracing_custom=1` with `ray_tracing_sun=`, `ray_tracing_lights=`, `ray_tracing_gi=`, `ray_tracing_reflections=`, `ray_tracing_clear=` and `ray_tracing_volume=`) load as Custom, with each level kept exactly. A part with no line loads as High, as it did in 2.0.0. Nebula still writes those keys and `ray_tracing_quality=`, so an earlier version that reads the file runs the same levels.
 
 ### About safe starts
 
