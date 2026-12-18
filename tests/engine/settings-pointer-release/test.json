@@ -1,0 +1,22 @@
+{
+  "harness": 1,
+  "name": "settings-pointer-release",
+  "about": "The settings menu's tabs and buttons act when the pointer's A is let go on them, as desktop buttons do (C-35): at the title, the settings open at the Display page; A goes down on the Graphics tab and the pointer moves off it before A is let go, and the page stays Display (picture 'kept', like the Display page's reference); then A goes down and up on the Graphics tab, and the page turns (picture 'turned', like the Graphics page's). Acting on the press, as before, turned the page at the first press. The left half of each picture is compared: the right names this computer's display.",
+  "limit_seconds": 240,
+  "steps": [
+    {"at": 400, "settings": "display"},
+    {"at": 520, "pointer": [0.211, 0.085], "frames": 40},
+    {"at": 540, "hold": ["A"], "frames": 40},
+    {"at": 560, "pointer": [0.6, 0.135], "frames": 60},
+    {"at": 660, "picture": "kept"},
+    {"at": 680, "pointer": [0.211, 0.085], "frames": 60},
+    {"at": 700, "hold": ["A"], "frames": 6},
+    {"at": 800, "picture": "turned"},
+    {"at": 840, "end": true}
+  ],
+  "expect": [
+    {"log": "\\[settings\\] overlay open"},
+    {"picture": "kept", "like": "refs/{renderer}/display.png", "box": [0, 0, 640, 720], "within": {"rmse": 3.0}},
+    {"picture": "turned", "like": "refs/{renderer}/graphics.png", "box": [0, 0, 640, 720], "within": {"rmse": 3.0}}
+  ]
+}
