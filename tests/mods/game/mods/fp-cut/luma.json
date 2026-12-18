@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "fp-cut",
+  "name": "fp-cut",
+  "version": "1.0.0",
+  "summary": "fp-cut (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

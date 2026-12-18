@@ -89,8 +89,15 @@ namespace {
         return static_cast< u32 >(v ^ (v >> 21)) * 2654435761u;
     }
 
+    // The table made again: at the same room when its live entries fill under a quarter of it (the rest tombstones, cGone,
+    // which sUsed counts until now), else at twice the room. Doubled every time, a table whose images come and go (each
+    // stage's) grew without bound though it held no more at once (W9/N-46).
     void grow() {
-        const u32 room = sRoom != 0 ? sRoom * 2 : 8192;
+        u32 live = 0;
+        for (u32 i = 0; i < sRoom; i++) {
+            live += sTable[i].mImage != nullptr && sTable[i].mImage != cGone ? 1u : 0u;
+        }
+        const u32 room = sRoom == 0 ? 8192 : live * 4 < sRoom ? sRoom : sRoom * 2;
         const NebulaHostServices* pHost = nebula_host();
         Entry* pNew = static_cast< Entry* >(pHost->heap_alloc(pHost->user, room * sizeof(Entry)));
         if (pNew == nullptr) {

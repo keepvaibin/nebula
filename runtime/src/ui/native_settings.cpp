@@ -224,14 +224,11 @@ std::vector<SettingsRow> settings_page(unsigned tab, const RenderConfig& draft, 
                                        const RenderFeatureCaps& caps);
 bool settings_page_tab(unsigned tab) { return tab != 2u && tab != 3u; }
 
-// The temporal upscaler this configuration runs (2 FSR 3, 3 DLSS, 4 XeSS, 5 SGSR 2, 6 MetalFX's temporal scaler), 0 none.
+// The temporal upscaler this configuration runs here, FSR 3.1 where it stands in for DLSS or XeSS (ui::temporal_upscaler_runs).
 unsigned temporal_upscaler(const RenderConfig& render) {
-    if (render.upscaler == 5u && sgsr2_available()) return 5u;
-    if (render.upscaler == 6u && metalfx_temporal_available()) return 6u;
-    if (render.upscaler == 2u && fsr3_available()) return 2u;
-    if (render.upscaler == 3u && host_window::upscaler_caps().dlss) return 3u;
-    if (render.upscaler == 4u && host_window::upscaler_caps().xess) return 4u;
-    return 0u;
+    const host_window::UpscalerCaps caps = host_window::upscaler_caps();
+    return ui::temporal_upscaler_runs(render.upscaler, sgsr2_available(), metalfx_temporal_available(), fsr3_available(), caps.dlss,
+                                      caps.xess);
 }
 
 // Why an upscaler this build holds cannot run on the device (P-362): FSR 3 and MetalFX by the renderer's device
@@ -265,7 +262,7 @@ std::vector<unsigned> available_upscalers() {
 float upscaler_render_fraction(const RenderConfig& render, unsigned output_width, unsigned output_height) {
     if (render_internal_height(render) != 0u) return 1.0f;
     const unsigned temporal = temporal_upscaler(render);
-    const unsigned engine = temporal != 0u ? temporal : render.upscaler;
+    const unsigned engine = ui::render_scale_engine(render.upscaler, temporal);
     float fraction = render_scale_fraction(render_scale_run(render.chosen.render_scale, engine));
     if (temporal == 3u && output_width != 0u) {
         const unsigned narrowest = host_window::dlss_min_width(render.temporal_quality, output_width, output_height);

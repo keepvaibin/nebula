@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "fp-motion",
+  "name": "fp-motion",
+  "version": "1.0.0",
+  "summary": "fp-motion (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

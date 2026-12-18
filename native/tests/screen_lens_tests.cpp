@@ -22,9 +22,16 @@ bool near(f32 a, f32 b, f32 off) {
 // VolumeModelDrawer's beams (ScreenLens.hpp): the stencil by the look, the beam's frame and radii from its model, which
 // way it runs, and the record's rows taking the eye's space to the beam's own units.
 void beams() {
-    expect(ScreenLens::beamStencil(0u, false) && ScreenLens::beamStencil(0u, true), "beams: the original look draws its stencil volumes");
-    expect(!ScreenLens::beamStencil(1u, false) && !ScreenLens::beamStencil(1u, true), "beams: the enhanced look lights them in the lens");
-    expect(ScreenLens::beamStencil(2u, false) && !ScreenLens::beamStencil(2u, true), "beams: the traced look traces one that shines down, lights one across in the lens");
+    const u32 lens = NEBULA_PICTURE_TAKES_LENS;
+    expect(ScreenLens::beamStencil(0u, false, 0u) && ScreenLens::beamStencil(0u, true, lens), "beams: the original look draws its stencil volumes");
+    expect(!ScreenLens::beamStencil(1u, false, lens) && !ScreenLens::beamStencil(1u, true, lens), "beams: an enhanced picture that takes the lens lights them in it");
+    expect(ScreenLens::beamStencil(2u, false, lens) && !ScreenLens::beamStencil(2u, true, lens), "beams: the traced look traces one that shines down, lights one across in the lens");
+    // W5/P0-4: a picture that takes no lens (every renderer's today: rt_glue.cpp tell_game) has the game draw the beam.
+    expect(ScreenLens::beamStencil(1u, false, 0u) && ScreenLens::beamStencil(1u, true, NEBULA_PICTURE_TAKES_DECALS), "beams: no lens taken, the enhanced look draws them");
+    expect(ScreenLens::beamStencil(2u, true, 0u), "beams: no lens taken, the traced look draws one across");
+    // The wall shade (MarioActorDraw.cpp): drawn unless the picture darkens the wall itself.
+    expect(ScreenLens::drawsWallShade(0u, NEBULA_PICTURE_TAKES_OCCLUSION) && ScreenLens::drawsWallShade(1u, 0u), "wall shade: the original look, and an enhanced one without occlusion");
+    expect(!ScreenLens::drawsWallShade(1u, NEBULA_PICTURE_TAKES_OCCLUSION) && !ScreenLens::drawsWallShade(2u, 0u), "wall shade: not under occlusion or the traced light");
     // A cut cone along y from 0 (radius 10) to 100 (radius 30), with a ring at its middle.
     float positions[3 * 24];
     for (int i = 0; i < 24; i++) {

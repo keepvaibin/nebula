@@ -42,6 +42,11 @@ namespace ScreenLens {
     inline bool fallOutFieldMask(u32 look, u32 takes) {
         return drawsOwn(look, takes);
     }
+    // The player's wall shade (MarioActorDraw.cpp) stands in for the light a wall loses beside him: drawn unless the picture
+    // darkens the wall itself, the traced light always, the enhanced look where its ambient occlusion runs.
+    inline bool drawsWallShade(u32 look, u32 takes) {
+        return look == 0u || (look == 1u && (takes & NEBULA_PICTURE_TAKES_OCCLUSION) == 0u);
+    }
 
     // This step's record: zeroed after the frame list takes it. Constant-initialised (the game module has no statics
     // made at run time).
@@ -191,10 +196,12 @@ namespace ScreenLens {
     }
 
     // ---- VolumeModelDrawer's beams.
-    // Its stencil volumes: the original look's always; the traced look's for a lamp's beam that shines down (the tracer
-    // traces it, its draws giving way: rt_glue.cpp rt_light_volumes), never for one that runs across.
-    inline bool beamStencil(u32 look, bool across) {
-        return look == 0u || (look == 2u && !across);
+    // Its stencil volumes: wherever the game draws its own effects (drawsOwn: the original look, and any look whose picture
+    // does not take the lens), and the traced look's for a lamp's beam that shines down (the tracer traces it, its draws
+    // giving way: rt_glue.cpp rt_light_volumes). Else the lens lights it. Routed by the look alone, an enhanced picture that
+    // did not take the lens drew the beam by neither (W5/P0-4).
+    inline bool beamStencil(u32 look, bool across, u32 takes) {
+        return drawsOwn(look, takes) || (look == 2u && !across);
     }
 
     // A beam's shape in its model's units: from `origin` along the model's axis `axis` (0 x, 1 y, 2 z) by `sign`, `length`

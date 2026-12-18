@@ -1,4 +1,6 @@
 #include "Game/Util/DrawUtil.hpp"
+#include "Game/Screen/ScreenLens.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/LiveActor/MaterialUpdater.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -752,9 +754,10 @@ void MarioActor::draw() const {
     }
 
     if (!isHidden() && !mPreWipeOn && !mDarkMaskOn) {
-        // The wall shade stands in for the light a wall loses beside him: the enhanced look's ambient occlusion and the
-        // traced light darken the wall themselves, so only the original look draws it (NEBULA_OPTION_LOOK).
-        if (mWallShadeOn && NebulaHost::option(NEBULA_OPTION_LOOK) == 0u) {
+        // The wall shade stands in for the light a wall loses beside him: the traced light darkens the wall itself, and so
+        // does the enhanced look's ambient occlusion where the picture says it runs (NEBULA_PICTURE_TAKES_OCCLUSION). By
+        // the look alone an enhanced picture without the occlusion (its default) lost it.
+        if (mWallShadeOn && ScreenLens::drawsWallShade(NebulaHost::option(NEBULA_OPTION_LOOK), GameLightSignal::pictureTakes())) {
             drawWallShade(mWallShadePos, mWallShadeNormal, mWallShadeDist);
         }
 

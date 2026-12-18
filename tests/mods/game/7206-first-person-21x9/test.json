@@ -1,0 +1,103 @@
+{
+  "harness": 1,
+  "name": "7206-first-person-21x9",
+  "about": "LIVE/13, first person in motion on EggStarGalaxy 1 (F1, F2, E2E P1-11): the harness starts first person (MR::startSubjectiveCamera) and leaves it the player's way (MR::endSubjectiveCamera(2), eased; 0 and 1 are the forced cuts); the mod fp-motion reads the eye at every world step through each way. At 21:9 (1680x720): the same eased ways as at 16:9, and the drawn view keeps 16:9's height, 45 degrees, so it is 88 degrees across: wider, not stretched.",
+  "proves": [
+    "kernel.field",
+    "kernel.hook.after",
+    "services.time"
+  ],
+  "mods": [
+    "../mods/fp-motion"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1680,
+    720
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 600,
+      "call": "MR::startSubjectiveCamera",
+      "signature": "void(s32)",
+      "args": [
+        0
+      ]
+    },
+    {
+      "at": 700,
+      "call": "MR::endSubjectiveCamera",
+      "signature": "void(s32)",
+      "args": [
+        2
+      ]
+    },
+    {
+      "at": 780,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7204
+      ]
+    },
+    {
+      "at": 800,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fp-motion.in_steps",
+      "at_least": 15
+    },
+    {
+      "fact": "mod.fp-motion.in_steps",
+      "at_most": 25
+    },
+    {
+      "fact": "mod.fp-motion.in_most_pct10",
+      "at_most": 100
+    },
+    {
+      "fact": "mod.fp-motion.in_first_pct10",
+      "at_most": 30
+    },
+    {
+      "fact": "mod.fp-motion.in_last_pct10",
+      "at_most": 30
+    },
+    {
+      "fact": "mod.fp-motion.out_steps",
+      "at_least": 15
+    },
+    {
+      "fact": "mod.fp-motion.out_steps",
+      "at_most": 25
+    },
+    {
+      "fact": "mod.fp-motion.out_most_pct10",
+      "at_most": 100
+    },
+    {
+      "fact": "mod.fp-motion.out_first_pct10",
+      "at_most": 30
+    },
+    {
+      "fact": "mod.fp-motion.out_last_pct10",
+      "at_most": 30
+    },
+    {
+      "fact": "mod.fp-motion.hfov_milli",
+      "at_least": 87000
+    },
+    {
+      "fact": "mod.fp-motion.hfov_milli",
+      "at_most": 89000
+    }
+  ]
+}

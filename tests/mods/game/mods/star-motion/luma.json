@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "star-motion",
+  "name": "star-motion",
+  "version": "1.0.0",
+  "summary": "star-motion (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

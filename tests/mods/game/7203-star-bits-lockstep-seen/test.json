@@ -1,0 +1,42 @@
+{
+  "harness": 1,
+  "name": "7203-star-bits-lockstep-seen",
+  "about": "The measure of 7202-star-bits-motion on a field planted in lockstep: the mod star-lockstep gives every Star Bit of EggStarGalaxy 1 the console's phase before every spin (sparkle period 90, start 0, spin 15 degrees a step), as before F4. The same facts must say so: the pieces spin at 15 degrees, most of the sparkling pieces start on one step and every piece holds the one period, 90 steps, or 7202 would pass a strobing field.",
+  "proves": [
+    "kernel.field",
+    "kernel.hook.after",
+    "kernel.hook.before",
+    "services.time"
+  ],
+  "mods": [
+    "../mods/star-lockstep"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7202
+      ]
+    },
+    {
+      "at": 720,
+      "end": true
+    }
+  ],
+  "expect": [
+    {"fact": "mod.star-lockstep.pieces", "at_least": 16},
+    {"fact": "mod.star-lockstep.spin_slow_milli", "is": 15000},
+    {"fact": "mod.star-lockstep.spin_fast_milli", "is": 15000},
+    {"fact": "mod.star-lockstep.sparkle_pieces", "at_least": 16},
+    {"fact": "mod.star-lockstep.most_together_pct", "at_least": 50},
+    {"fact": "mod.star-lockstep.period_kinds", "is": 1}
+  ]
+}

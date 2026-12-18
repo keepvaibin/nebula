@@ -1,0 +1,43 @@
+{
+  "harness": 1,
+  "name": "7202-star-bits-motion",
+  "about": "LIVE/12, Star Bits in motion on EggStarGalaxy 1 (F4 d382f974b7, E2E P1-10 0216ad6a2e): the mod star-motion notes every Star Bit that spins and the world step each one's sparkle starts, over the live stage's first steps. Each piece spins at its own speed, 50% to 70% of the console's 15 degrees a step, and the pieces sparkle apart: no step starts more than a quarter of the sparkling pieces' sparkles (F4's bound, 8 of 32), and the pieces hold different sparkle periods. A run with every piece given the console's phase (star-lockstep, planted) fails here.",
+  "proves": [
+    "kernel.field",
+    "kernel.hook.after",
+    "kernel.hook.before",
+    "services.time"
+  ],
+  "mods": [
+    "../mods/star-motion"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7202
+      ]
+    },
+    {
+      "at": 720,
+      "end": true
+    }
+  ],
+  "expect": [
+    {"fact": "mod.star-motion.pieces", "at_least": 16},
+    {"fact": "mod.star-motion.spin_slow_milli", "at_least": 7500},
+    {"fact": "mod.star-motion.spin_fast_milli", "at_most": 10500},
+    {"fact": "mod.star-motion.spin_kinds", "at_least": 8},
+    {"fact": "mod.star-motion.sparkle_pieces", "at_least": 16},
+    {"fact": "mod.star-motion.most_together_pct", "at_most": 25},
+    {"fact": "mod.star-motion.period_kinds", "at_least": 4}
+  ]
+}

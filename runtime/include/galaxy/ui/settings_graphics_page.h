@@ -53,4 +53,20 @@ public:
 
 std::vector<SettingsRow> graphics_page(const RenderConfig& render, const GraphicsPageHost& host);
 
+// The temporal upscaler a configuration runs (engine numbering: 2 FSR 3, 3 DLSS, 4 XeSS, 5 SGSR 2, 6 MetalFX's temporal
+// scaler; 0 none), given which of them run here: DLSS or XeSS that cannot gives way to FSR 3.1, as the renderers do
+// (render_config.h temporal_upscaler_run), so the page that hides anti-aliasing under a temporal upscaler hides it then too
+// (D-29: it showed the rows, and said no temporal upscaler ran, while FSR 3.1 ran in DLSS's place).
+[[nodiscard]] constexpr unsigned temporal_upscaler_runs(unsigned upscaler, bool sgsr2, bool metalfx, bool fsr3, bool dlss,
+                                                        bool xess) noexcept {
+    if (upscaler == 5u) return sgsr2 ? 5u : 0u;
+    if (upscaler == 6u) return metalfx ? 6u : 0u;
+    return render::temporal_upscaler_run(upscaler, fsr3, dlss, xess);
+}
+// The engine whose render-scale rule sizes the scene: the one configured where FSR 3.1 stands in for it ("at the same render
+// size"), the one that runs otherwise, the configured one where none runs.
+[[nodiscard]] constexpr unsigned render_scale_engine(unsigned upscaler, unsigned runs) noexcept {
+    return runs == 0u || (runs == 2u && upscaler != 2u) ? upscaler : runs;
+}
+
 }  // namespace galaxy::ui
