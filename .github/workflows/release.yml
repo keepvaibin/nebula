@@ -436,6 +436,20 @@ jobs:
         with:
           folder: ${{ runner.temp }}\bin
           programs: Nebula NebulaVk NebulaD11 Nebula-x86-64-v2 NebulaVk-x86-64-v2 NebulaD11-x86-64-v2
+      # The finished Setup as a player runs it (D-11): a first install, the installed programs' start checks, an update from
+      # an older install (interrupted, completed, rolled back, refused while Nebula runs) and the uninstall, with a stand-in
+      # packed game (no disc on a runner). The Vulkan loader and driver are the start check's, above.
+      - name: Install, update, roll back and uninstall (the Setup)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          $setup = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'dist') -Filter '*Setup.exe')
+          if ($setup.Count -ne 1) { Write-Output "dist holds $($setup.Count) Setups, not one"; exit 1 }
+          $mods = if ($env:NEBULA_MODS -eq 'OFF') { @{ NoMods = $true } } else { @{} }
+          .\installer\tests\run-setup-ci.ps1 -Setup $setup[0].FullName -Version $env:VERSION -Work (Join-Path $env:RUNNER_TEMP 'setup-ci') `
+            -Loader (Join-Path $env:RUNNER_TEMP 'bin') @mods
+          exit $LASTEXITCODE
       - name: FSR 3 (the programs the Setup packed hold it)
         shell: bash
         run: python -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/bin/Nebula.exe" "$RUNNER_TEMP/bin/NebulaVk.exe" "$RUNNER_TEMP/bin/Nebula-x86-64-v2.exe" "$RUNNER_TEMP/bin/NebulaVk-x86-64-v2.exe"
