@@ -226,37 +226,63 @@ for job in ("windows-setup", "linux", "macos", "android"):
     check("bash tools/release_upload.sh \"$TAG\"" in job_text(job), "the %s job uploads through release_upload.sh" % job)
 
 
-def with_gh(script, state, args=()):
-    """Runs a script with a stand-in gh on PATH: state is 'draft', 'published' or 'none'. (exit code, gh's log)."""
+FAKE_GH = r"""#!/bin/sh
+echo "$*" >> '@LOG@'
+case "$1 $2" in
+'release view')
+  case "$*" in
+  *assets*) printf '%s\n' @ASSETS@ ;;
+  *) case '@STATE@' in draft) echo true ;; published) echo false ;; *) exit 1 ;; esac ;;
+  esac ;;
+esac
+exit 0
+"""
+
+
+def with_gh(script, state, assets=()):
+    """Runs a script with a stand-in gh on PATH: state is 'draft', 'published' or 'none', assets the release's files.
+    (exit code, gh's log, output)."""
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
         log = folder / "gh.log"
-        (folder / "gh").write_text(
-            "#!/bin/sh\necho \"$*\" >> '%s'\n" % log.as_posix() +
-            "case \"$1 $2\" in\n'release view')\n  case '%s' in draft) echo true ;; published) echo false ;; *) exit 1 ;; esac ;;\n"
-            "esac\nexit 0\n" % state, encoding="utf-8", newline="\n")
+        text = FAKE_GH.replace("@LOG@", log.as_posix()).replace("@STATE@", state).replace("@ASSETS@", " ".join(assets) or "''")
+        (folder / "gh").write_text(text, encoding="utf-8", newline="\n")
         (folder / "gh").chmod(0o755)
+        # The stand-in first on PATH (bash takes a Windows PATH from its environment); a script that would reach the real gh
+        # stops first, so no test talks to GitHub.
         env = dict(os.environ, GITHUB_REPOSITORY="owner/repo", GH_TOKEN="x", TAG="v2.0.0", VERSION="2.0.0",
-                   PATH=pathlib.Path(folder).as_posix() + os.pathsep + os.environ.get("PATH", ""))
-        done = subprocess.run([bash(), "-c", 'export PATH="%s:$PATH"; %s' % (pathlib.Path(folder).as_posix(), script), "x", *args],
+                   PATH=str(folder) + os.pathsep + os.environ.get("PATH", ""))
+        guard = 'case "$(command -v gh)" in */%s/gh) ;; *) echo "the stand-in gh is not the one found: $(command -v gh)"; exit 99 ;; esac; '
+        done = subprocess.run([bash(), "-c", guard % folder.name + script],
                               cwd=TREE, env=env, capture_output=True, text=True)
-        return done.returncode, log.read_text(encoding="utf-8") if log.is_file() else ""
+        return done.returncode, log.read_text(encoding="utf-8") if log.is_file() else "", done.stdout + done.stderr
 
 
 upload = 'sh tools/release_upload.sh "$TAG" dist/Nebula-Setup.exe'
-code, asked = with_gh(upload, "draft")
-check(code == 0 and "release upload v2.0.0 dist/Nebula-Setup.exe --repo owner/repo --clobber" in asked,
+code, asked, _ = with_gh(upload, "draft")
+check(code == 0 and "release upload v2.0.0 dist/Nebula-Setup.exe --repo owner/repo --clobber" in asked and "delete-asset" not in asked,
       "release_upload.sh adds files to a draft: %d %r" % (code, asked))
-code, asked = with_gh(upload, "published")
+code, asked, _ = with_gh(upload, "published")
 check(code == 1 and "release upload" not in asked, "planted: release_upload.sh refuses a published release: %d %r" % (code, asked))
-code, asked = with_gh(upload, "none")
+code, asked, _ = with_gh(upload, "none")
 check(code == 1 and "release upload" not in asked, "planted: release_upload.sh refuses a release that is not there: %d %r" % (code, asked))
+# A draft signed before: what was signed over the files put there again goes first, the rest stays.
+signed = ("Nebula-Setup.exe", "Nebula-Setup.exe.sig", "Nebula-Setup.exe.manifest", "Nebula-Setup.exe.manifest.sig", "Nebula-Android.apk",
+          "Nebula-Android.apk.sig", "Nebula-macOS.zip.manifest.sig", "SHA256SUMS")
+code, asked, out = with_gh('sh tools/release_upload.sh "$TAG" dist/Nebula-Setup.exe dist/Nebula-Setup.exe.manifest', "draft", signed)
+gone = sorted(line.split()[3] for line in asked.splitlines() if line.startswith("release delete-asset"))
+check(code == 0 and gone == ["Nebula-Setup.exe.manifest.sig", "Nebula-Setup.exe.sig", "SHA256SUMS"] and asked.rstrip().endswith("--clobber"),
+      "planted: a Setup put in a signed draft again takes its stale signatures away first: %d %s %r" % (code, gone, out[-300:]))
+code, asked, out = with_gh('sh tools/release_upload.sh "$TAG" dist/Nebula-Android-unsigned.apk', "draft", signed)
+gone = sorted(line.split()[3] for line in asked.splitlines() if line.startswith("release delete-asset"))
+check(code == 0 and gone == ["Nebula-Android.apk", "Nebula-Android.apk.sig", "SHA256SUMS"],
+      "planted: a new unsigned app takes the signed app made from the old one away: %d %s %r" % (code, gone, out[-300:]))
 draft_step = step_script("The draft release")
-code, asked = with_gh(draft_step, "none")
+code, asked, _ = with_gh(draft_step, "none")
 check(code == 0 and "release create v2.0.0" in asked, "the draft step creates a missing release as a draft: %d %r" % (code, asked))
-code, asked = with_gh(draft_step, "draft")
+code, asked, _ = with_gh(draft_step, "draft")
 check(code == 0 and "release create" not in asked, "the draft step uses a draft that is there: %d %r" % (code, asked))
-code, asked = with_gh(draft_step, "published")
+code, asked, _ = with_gh(draft_step, "published")
 check(code == 1 and "release create" not in asked, "planted: the draft step refuses a published release: %d %r" % (code, asked))
 
 if failures:

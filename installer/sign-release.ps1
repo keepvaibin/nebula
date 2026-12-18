@@ -30,9 +30,10 @@ as it is: signing it now would break that signature. The programs inside Setup a
    the game's update check, runtime/src/update, takes a package only with its signed manifest).
 3. SHA256SUMS lists the SHA-256 of every package.
 
-What the release already has signed is left as it is, and the script names what the release does not have yet: run it
-again once the workflow adds it. The release stays a draft: publish it on GitHub, or with
-gh release edit <tag> --repo keepvaibin/nebula --draft=false. A beta's files are named Nebula-Beta-...
+What the release already has signed is checked: a signature that is not its file's as it is now (the workflow put a package
+there again after an earlier signing) is made again, and an unsigned app beside a signed one replaces it. A release that
+lacks a package or manifest is named and the script ends with an error: run it again once the workflow adds it. The
+release stays a draft: publish it on GitHub, or with gh release edit <tag> --repo keepvaibin/nebula --draft=false. A beta's files are named Nebula-Beta-...
 
 Requires PowerShell 5.1 or later, the GitHub CLI (gh, signed in to GitHub) and the Android SDK's build-tools (apksigner,
 from ANDROID_HOME or the default SDK folder).
@@ -114,6 +115,17 @@ function Write-Signature([string]$Path, [Security.Cryptography.RSACryptoServiceP
     Write-Host "Signed $(Split-Path -Leaf $Path) with the release key."
 }
 
+# Whether <file>.sig is the release key's signature over the file as it is now (a draft the workflow put a package in again
+# keeps no signature made for the old one: tools/release_upload.sh; this is the check that holds when it did not).
+function Test-Signature([string]$Path, [Security.Cryptography.RSACryptoServiceProvider]$Rsa) {
+    try {
+        $signature = [Convert]::FromBase64String([IO.File]::ReadAllText("$Path.sig").Trim())
+    } catch {
+        return $false
+    }
+    return $Rsa.VerifyData([IO.File]::ReadAllBytes($Path), [Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), $signature)
+}
+
 # Whether a package was tested as it is, from the commit the tag names; what is open is told.
 function Test-Package([string]$Path, [string]$Name, [string]$Commit) {
     & python -X utf8 -I (Join-Path (Split-Path -Parent $installer) 'tools\release_verdict.py') check --package $Path --commit $Commit `
@@ -144,9 +156,9 @@ try {
     $upload = @()
     $commit = "$(Invoke-Checked gh @('api', "repos/$Repository/commits/$Tag", '--jq', '.sha'))".Trim()
     # Every package on the release, tested as it is, before anything is signed. The app is tested by the programs in it: its unsigned file
-    # and its signed one hold the same.
+    # and its signed one hold the same. An unsigned app beside a signed one is the newer (the workflow ran again): it is the one taken.
     $untested = @()
-    foreach ($name in @($packages | ForEach-Object { if ($_ -eq $apk -and $assets -notcontains $apk) { $unsignedApk } else { $_ } } | Where-Object { $assets -contains $_ })) {
+    foreach ($name in @($packages | ForEach-Object { if ($_ -eq $apk -and $assets -contains $unsignedApk) { $unsignedApk } else { $_ } } | Where-Object { $assets -contains $_ })) {
         Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', $name, '--dir', $folder) | Out-Null
         $file = Join-Path $folder $name
         if ($name -eq $unsignedApk) {
@@ -159,21 +171,27 @@ try {
         if ($assets -contains "$name.manifest") {
             # The manifest is what an update takes the package by: it has to be this file's.
             Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', "$name.manifest", '--dir', $folder) | Out-Null
-            $said = (Get-Content -LiteralPath (Join-Path $folder "$name.manifest") | Where-Object { $_ -like 'sha256=*' }) -replace '^sha256=', ''
-            if ($said -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()) { throw "$name.manifest names another file than $name" }
+            $lines = @(Get-Content -LiteralPath (Join-Path $folder "$name.manifest"))
+            $said = ($lines | Where-Object { $_ -like 'sha256=*' }) -replace '^sha256=', ''
+            $size = ($lines | Where-Object { $_ -like 'size=*' }) -replace '^size=', ''
+            $asset = ($lines | Where-Object { $_ -like 'asset=*' }) -replace '^asset=', ''
+            if ($said -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -or $size -ne "$((Get-Item -LiteralPath $file).Length)" -or
+                $asset -ne $name) { throw "$name.manifest names another file than $name (asset $asset, size $size, sha256 $said)" }
         }
     }
     if ($untested.Count) { throw "Nothing was signed. Not tested as they are: $($untested -join ', ') (tools/release_verdict.py)" }
 
-    # 1. The Android app.
-    if ($assets -contains $apk) {
-        Write-Host "$apk is signed already."
-    } elseif ($assets -contains $unsignedApk) {
+    # 1. The Android app. An unsigned one is signed, and replaces a signed app made from an older build.
+    if ($assets -contains $unsignedApk) {
         if (-not $AndroidSigning) { throw "$unsignedApk needs the app signing key: pass -AndroidSigning <signing.properties>" }
+        if ($assets -contains $apk) { Write-Host "$unsignedApk is newer than $apk (the workflow ran again): it replaces it." }
         Sign-Apk (Join-Path $folder $unsignedApk) (Join-Path $folder $apk) (Read-Properties $AndroidSigning)
         Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', (Join-Path $folder $apk))
         Invoke-Checked gh @('release', 'delete-asset', $Tag, $unsignedApk, '--repo', $Repository, '--yes')
-        $assets = @($assets | Where-Object { $_ -ne $unsignedApk }) + $apk
+        $assets = @($assets | Where-Object { $_ -ne $unsignedApk -and $_ -ne $apk }) + $apk
+    } elseif ($assets -contains $apk) {
+        Invoke-Checked (Find-ApkSigner) @('verify', (Join-Path $folder $apk))
+        Write-Host "$apk is signed already (apksigner verifies it)."
     }
 
     # 1b. Setup's Authenticode signature, before the release-key signatures over Setup and its manifest.
@@ -195,13 +213,19 @@ try {
         }
     }
 
-    # 2. The release-key signatures.
+    # 2. The release-key signatures. One there already is checked against the file as it is now, and made again if it is
+    # another file's (a package the workflow put there again after an earlier signing).
+    $missing = @()
     foreach ($name in @($setup, $apk) + $manifests) {
-        if ($assets -notcontains $name) { Write-Host "Not on $Tag yet (run this again once the release workflow adds it): $name"; continue }
-        if ($assets -contains "$name.sig") { Write-Host "$name.sig is there already."; continue }
+        if ($assets -notcontains $name) { Write-Host "Not on $Tag yet (run this again once the release workflow adds it): $name"; $missing += $name; continue }
         $local = Join-Path $folder $name
         if (-not (Test-Path -LiteralPath $local)) {
             Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', $name, '--dir', $folder) | Out-Null
+        }
+        if ($assets -contains "$name.sig") {
+            Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', "$name.sig", '--dir', $folder, '--clobber') | Out-Null
+            if (Test-Signature $local $rsa) { Write-Host "$name.sig is there already and is this file's."; continue }
+            Write-Host "$name.sig there is not this file's (it was made for an older $name): signed again."
         }
         if ($name.EndsWith('.manifest')) {
             # A manifest names this release's version: one for another release would be refused by every update.
@@ -231,6 +255,8 @@ try {
         Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', $sumsFile)
         Write-Host "SHA256SUMS lists $($present.Count) packages."
     }
+    # Not ready while a package or its manifest is not there: the draft is not to be published yet.
+    if ($missing.Count) { throw "Not ready to publish: $Tag has no $($missing -join ', ') yet. Run this again once the release workflow adds them." }
     Write-Host "The release is still a draft: gh release edit $Tag --repo $Repository --draft=false publishes it."
 }
 finally {
