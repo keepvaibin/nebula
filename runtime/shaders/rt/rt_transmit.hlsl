@@ -32,6 +32,9 @@
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
 // bit 0 the opaque layer's I is there to read (t16), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
+// Its hits' thin sheets keep their near side's light (rt_shade.hlsli rt_rear_light): the cache's read at each hit's
+// shading put the pass over the start's DXIL bound, for leaves seen through water or glass.
+#define RT_REAR_NEAR 1
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #if !RT_TRANSMIT_REFERENCE && RT_TRANSMIT_PIXELS != 2
 // The walk's looks read the shape of what they meet; the hit a walk shades is read whole by one

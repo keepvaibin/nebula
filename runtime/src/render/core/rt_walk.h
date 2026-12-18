@@ -321,11 +321,11 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Apply, "apply",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::None, RtRes::Base, RtRes::Indirect,
       RtRes::Mirror, RtRes::Scatter},
-     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::Apply, "apply-lit",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::LightsOut, RtRes::Base, RtRes::Indirect,
       RtRes::Mirror, RtRes::Scatter},
-     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     // The reference picture's (RtPlan::reference): after the sun pass of each sample, its mean; the first starts it in A,
     // then B and A by turns, so the last of an even count of samples is in B.
     {RtShader::Accumulate, "accumulate-first", {RtRes::SunRaw}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
@@ -333,7 +333,7 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Accumulate, "accumulate-back", {RtRes::SunRaw, RtRes::MeanB}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
     {RtShader::Apply, "apply-reference",
      {RtRes::Guide, RtRes::Normals, RtRes::MeanB, RtRes::Material, RtRes::None, RtRes::None, RtRes::Base}, {RtRes::Factor, RtRes::Added},
-     RtCache::None, RtGrid::Pixels, 0u, 0u, true},
+     RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
