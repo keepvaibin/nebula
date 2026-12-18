@@ -84,7 +84,7 @@ COOK = "cook"
 IN_PAK = (("NebulaData/Surfaces.npbr", "", b"NPBR", 1, "the surfaces"), ("NebulaData/Fluid/", "/Fluid.nfld", b"NFLD", 48, "stages' fluids"),
           ("NebulaData/Fluid/", "/FluidMobile.nfld", b"NFLD", 48, "stages' fluids for a phone"), ("NebulaData/Pipelines.bin", "", b"NBPI", 1, "the pipelines"))
 # What it no longer holds: the skies' texels and the stages' baked light, which no renderer read (the traced picture takes a sky's
-# fill from Surfaces.npbr), retired at store 65 (some 991 MB). A pak that still has them is an older importer's.
+# fill from Surfaces.npbr), retired at store 66 (some 991 MB). A pak that still has them is an older importer's.
 RETIRED = (("NebulaData/Sky/", "skies' texels"), ("NebulaData/Probes/", "stages' baked light"))
 
 _STILL = ("GALAXY_DYNAMIC_RESOLUTION=0", "GALAXY_FRAME_GENERATION=0", "GALAXY_MAX_FPS=60")
