@@ -205,11 +205,16 @@ struct UpscalerCaps {
 };
 [[nodiscard]] UpscalerCaps upscaler_caps() noexcept;
 [[nodiscard]] unsigned dlss_min_width(unsigned quality, unsigned width, unsigned height) noexcept;
+// The files of each part of DLSS, each the pinned one (vendor_download::installed: hashed once for each size and change
+// time). A folder installed before Ray Reconstruction, or with DLSS alone, has upscaling's and not the others'.
 [[nodiscard]] bool dlss_files_present();
+[[nodiscard]] bool dlss_rr_files_present();
 [[nodiscard]] bool xess_files_present();
 [[nodiscard]] bool frame_generation_files_present();
-// DLSS (upscaler 3) or XeSS (upscaler 4) from its maker's release, on a thread of its own.
+// DLSS (upscaler 3) or XeSS (upscaler 4) from its maker's release, on a thread of its own: what the whole package reads
+// (0 where no download is offered), and what a download now still has to read, only the files missing or damaged.
 [[nodiscard]] unsigned vendor_megabytes(unsigned upscaler);
+[[nodiscard]] unsigned vendor_missing_megabytes(unsigned upscaler);
 [[nodiscard]] bool start_vendor_install(unsigned upscaler);
 void cancel_vendor_install();
 enum class VendorInstall { Running, Done, Canceled, Failed };

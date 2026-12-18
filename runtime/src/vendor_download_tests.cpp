@@ -246,6 +246,12 @@ void pinned_files() {
         }
     }
     check(vd::download_megabytes(Package::Dlss) == 58u, "DLSS with Ray Reconstruction reads 58 MB, not " + std::to_string(vd::download_megabytes(Package::Dlss)));
+    // What a folder of before Ray Reconstruction is asked to download: its two files, 22 MB of the 58.
+    std::uint64_t reconstruction_bytes = 0u;
+    for (const vd::detail::TestPart& part : dlss) {
+        if (part.feature == Feature::DlssRayReconstruction) reconstruction_bytes += part.compressed;
+    }
+    check((reconstruction_bytes + 500000u) / 1000000u == 22u, "Ray Reconstruction alone reads 22 MB");
 }
 
 }  // namespace
@@ -299,6 +305,17 @@ int main() {
         const std::uint64_t before = line.served;
         vd::start(Package::Dlss, folder);
         check(wait_for_end().state == State::Done && line.served - before < reconstruction.size() + 100000u, "and only it is read");
+        vd::acknowledge();
+        // A folder with DLSS alone and Ray Reconstruction, no Frame Generation: only Frame Generation's file is offered and read.
+        std::filesystem::remove(folder / "sl.dlss_g.dll");
+        check(vd::installed(Feature::DlssUpscaling, folder) && vd::installed(Feature::DlssRayReconstruction, folder) &&
+                  !vd::installed(Feature::DlssFrameGeneration, folder) && vd::missing_megabytes(Package::Dlss, folder) == 1u,
+              "without Frame Generation's file, DLSS and Ray Reconstruction run and only it is offered");
+        const std::uint64_t before_frames = line.served;
+        vd::start(Package::Dlss, folder);
+        check(wait_for_end().state == State::Done && line.served - before_frames < generation.size() + 100000u &&
+                  vd::installed(Package::Dlss, folder) && vd::missing_megabytes(Package::Dlss, folder) == 0u,
+              "and only it is read: the package is whole");
         vd::acknowledge();
         // A damaged file of the right size is not taken for the pinned one (I-17).
         std::string damaged = upscaler;

@@ -121,15 +121,28 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             },
                             kPartHelp[p]});
         }
-        // What cleans the traced light's noise. A choice this device does not run says why, and steps from there.
+        // What cleans the traced light's noise. A choice this device does not run says why, and steps from there. Ray
+        // Reconstruction whose files are missing on an RTX GPU is offered for download; AUTO, which would run it with DLSS
+        // upscaling, says the built-in denoiser runs instead and how to get it, never leaving it missing unsaid.
         static constexpr const char* kDenoisers[] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN"};
         std::string value = kDenoisers[static_cast<std::size_t>(render.chosen.rt_denoiser)];
-        if (const char* needs = denoiser_needs(render, state.can)) value += std::string(" (") + needs + ")";
+        std::string help = "REMOVES NOISE FROM RAY TRACING. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING AND THE "
+                           "BUILT-IN DENOISER OTHERWISE";
+        const bool rr_waits = !state.can.ray_reconstruction.runs && state.rr_download;
+        if (rr_waits && render.chosen.rt_denoiser == RtDenoiser::RayReconstruction) {
+            value += state.dlss_downloaded ? " (AFTER RESTART)" : " (DOWNLOAD)";
+        } else if (rr_waits && render.chosen.rt_denoiser == RtDenoiser::Auto && upscaler_run(render, state.can) == kEngineDlss) {
+            value += " (BUILT-IN)";
+            help += state.dlss_downloaded ? ". RAY RECONSTRUCTION STARTS AFTER A RESTART"
+                                          : ". RAY RECONSTRUCTION NEEDS ITS DLSS FILES: CHOOSE IT TO DOWNLOAD THEM";
+        } else if (const char* needs = denoiser_needs(render, state.can)) {
+            value += std::string(" (") + needs + ")";
+        }
         rows.push_back({"  DENOISER", std::move(value),
                         [&host](RenderConfig& draft, int delta) {
                             const GraphicsPageState now = host.query(draft);
                             std::vector<RtDenoiser> offered{RtDenoiser::Auto};
-                            if (now.can.ray_reconstruction.runs) offered.push_back(RtDenoiser::RayReconstruction);
+                            if (now.can.ray_reconstruction.runs || now.rr_download) offered.push_back(RtDenoiser::RayReconstruction);
                             offered.push_back(RtDenoiser::BuiltIn);
                             unsigned index = 0u;
                             for (std::size_t i = 0; i < offered.size(); ++i) {
@@ -139,8 +152,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                 offered[settings_step(index, static_cast<unsigned>(offered.size()), delta)];
                             settle(draft, now);
                         },
-                        "REMOVES NOISE FROM RAY TRACING. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING AND THE "
-                        "BUILT-IN DENOISER OTHERWISE"});
+                        std::move(help)});
         // The mark under the player to judge a landing, in RenderConfig::ray_tracing_landing_shadow's order.
         static constexpr const char* kLanding[3] = {"OFF", "AIRBORNE", "CLASSIC"};
         rows.push_back({"  LANDING SHADOW", kLanding[std::min(render.ray_tracing_landing_shadow, 2u)],
@@ -273,7 +285,8 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             : mode == Interpolation::kFsrGeneration ? "FSR FRAME GENERATION"
                                                              : "DLSS FRAME GENERATION";
         if (mode == Interpolation::kFrameGeneration && !state.frame_rates.generated_supported) {
-            value += " (AFTER RESTART)";
+            // Its files are installed and load at the next start, or (an older DLSS folder) still to download.
+            value += state.dlss_frames_download && !state.dlss_downloaded ? " (DOWNLOAD)" : " (AFTER RESTART)";
         } else if (mode == Interpolation::kFrameGeneration || mode == Interpolation::kFsrGeneration) {
             if (const char* needs = frames_need(render, state.can)) value += std::string(" (") + needs + ")";
         }

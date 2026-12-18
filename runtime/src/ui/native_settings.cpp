@@ -184,7 +184,11 @@ bool vendor_prompting();
 bool saves_import_holds_menu();
 unsigned vendor_upscaler();
 bool frame_generation_offered();
+bool rr_download_offered();
+bool dlss_frames_download_offered();
+bool dlss_downloaded_now();
 void hold_back_vendor_upscaler(RenderConfig& next, const RenderConfig& now);
+void ask_dlss_part_download(const RenderConfig& next, const RenderConfig& now);
 void ask_vendor_restart(const RenderConfig& applied);
 bool dlss_prompt_key(std::uintptr_t key, bool was_down);
 bool restart_ask_key(std::uintptr_t key, bool was_down);
@@ -1072,6 +1076,7 @@ public:
     }
     void hold_back(ui::SettingsValues& next, const ui::SettingsValues& now) override {
         hold_back_vendor_upscaler(next.config.render, now.config.render);
+        ask_dlss_part_download(next.config.render, now.config.render);
     }
     bool rebuild(const ui::SettingsValues& next, std::string& why) override {
         auto* const make_again = s_device_rebuild.load(std::memory_order_acquire);
@@ -2190,6 +2195,9 @@ public:
         state.dlss_installed = dlss_installed_now();
         state.xess_supported = host_window::upscaler_caps().xess;
         state.xess_installed = xess_installed_now();
+        state.rr_download = rr_download_offered();
+        state.dlss_frames_download = dlss_frames_download_offered();
+        state.dlss_downloaded = dlss_downloaded_now();
         state.temporal_upscaling = temporal_upscaler(render) != 0u;
         state.curved_surfaces_offered = curved_surfaces_offered();
         state.dynamic_resolution_offered = dynamic_resolution_offered();
@@ -6683,6 +6691,9 @@ enum class VendorOffer : std::uint8_t { None, Ask, License, Downloading, Ready, 
 // The question's state: the menu's (under s_native_settings_mutex), read by the render thread's poll with no lock.
 std::atomic<VendorOffer> s_vendor_offer{VendorOffer::None};
 unsigned s_vendor_upscaler = 3u;  // what it is about: 3 DLSS, 4 XeSS
+// The question came from Ray Reconstruction or DLSS Frame Generation (ask_dlss_part_download): their choice is already
+// applied, so the download's end asks for the restart that starts them.
+bool s_vendor_for_part = false;
 std::atomic<bool> s_vendor_downloading{false};
 std::atomic<unsigned> s_vendor_percent{0u};
 // The download's end, from the render thread's poll to the menu (take_vendor_install); Running: none waiting.
@@ -6710,6 +6721,37 @@ bool dlss_offered() {
 
 bool dlss_installed_now() {
     return s_dlss_installed_now && !host_window::upscaler_caps().dlss;
+}
+
+bool dlss_downloaded_now() { return s_dlss_installed_now; }
+
+// A part of DLSS that does not run on this NVIDIA RTX GPU because its files are not all there (a folder installed before
+// Ray Reconstruction came, or with DLSS alone): offered for download, only what is missing being read (the question shows
+// host_window::vendor_missing_megabytes). Once downloaded this session it starts with the next launch. Where no download
+// is offered (Direct3D 11: vendor_megabytes 0) or the build has no Streamline, never.
+bool dlss_part_files_missing(bool (*files_present)(), const char* part) {
+    if constexpr (!kStreamlineBuilt) {
+        (void)files_present, (void)part;
+        return false;
+    } else {
+        if (!host_window::rtx_adapter.load(std::memory_order_relaxed) || host_window::vendor_megabytes(3u) == 0u) return false;
+        if (files_present()) return false;
+        std::cerr << "[download] " << part << ": its DLSS files are missing (" << host_window::vendor_missing_megabytes(3u)
+                  << " MB to download); offered in GRAPHICS\n";
+        return true;
+    }
+}
+
+bool rr_download_offered() {
+    static const bool missing = dlss_part_files_missing(&host_window::dlss_rr_files_present, "Ray Reconstruction");
+    return !host_window::upscaler_caps().dlss_rr && (missing || s_dlss_installed_now);
+}
+
+// NVIDIA's frames go with DLSS upscaling: offered for download where DLSS runs and their files are missing.
+bool dlss_frames_download_offered() {
+    static const bool missing = dlss_part_files_missing(&host_window::frame_generation_files_present, "DLSS Frame Generation");
+    const host_window::UpscalerCaps caps = host_window::upscaler_caps();
+    return !caps.frame_generation && caps.dlss && (missing || s_dlss_installed_now);
 }
 
 // Where the machine has a download for it (host_window::vendor_megabytes); it runs on any GPU that takes its shaders.
@@ -6743,7 +6785,7 @@ bool frame_generation_offered() {
         return true;
     }
     static const bool installed = host_window::frame_generation_files_present();
-    return installed && host_window::upscaler_caps().dlss;
+    return (installed && host_window::upscaler_caps().dlss) || dlss_frames_download_offered();
 }
 
 // DLSS or XeSS chosen before it is installed is not applied: it stays a change of the draft's, and the menu asks to
@@ -6758,7 +6800,23 @@ void hold_back_vendor_upscaler(RenderConfig& next, const RenderConfig& now) {
     if (s_vendor_offer != VendorOffer::Downloading) {
         s_vendor_offer = VendorOffer::Ask;
         s_vendor_upscaler = dlss ? 3u : 4u;
+        s_vendor_for_part = false;
     }
+}
+
+// Ray Reconstruction or DLSS Frame Generation chosen where its files are missing: the choice is applied as it is (the
+// built-in denoiser, or no generated frames, run until its files are in and the game starts again, and its row says
+// DOWNLOAD), and the menu asks to download only what the DLSS folder lacks.
+void ask_dlss_part_download(const RenderConfig& next, const RenderConfig& now) {
+    if (s_dlss_installed_now || vendor_prompting()) return;
+    const bool rr = next.chosen.rt_denoiser == RtDenoiser::RayReconstruction &&
+                    now.chosen.rt_denoiser != RtDenoiser::RayReconstruction && rr_download_offered();
+    const bool frames = next.chosen.frame_generation == FrameGeneration::Dlss && now.chosen.frame_generation != FrameGeneration::Dlss &&
+                        dlss_frames_download_offered();
+    if (!rr && !frames) return;
+    s_vendor_upscaler = 3u;
+    s_vendor_for_part = true;
+    s_vendor_offer = VendorOffer::Ask;
 }
 
 // One downloaded this session was applied: it runs after a restart (the next one at the same scale until then), offered
@@ -7049,9 +7107,23 @@ void take_vendor_install() {
         return;
     }
     (s_vendor_upscaler == 3u ? s_dlss_installed_now : s_xess_installed_now) = true;
+    if (s_vendor_for_part) {
+        // Ray Reconstruction or Frame Generation is chosen already: it starts with the game.
+        s_vendor_for_part = false;
+        s_vendor_offer = VendorOffer::Ready;
+        std::cerr << "[download] installed; it starts with the next launch\n";
+        return;
+    }
     s_vendor_offer = VendorOffer::None;
     show_controls_message(s_vendor_upscaler == 3u ? "DLSS IS INSTALLED. APPLY TO USE IT" : "XESS IS INSTALLED. APPLY TO USE IT");
     std::cerr << "[download] installed; it starts with the next launch once applied\n";
+}
+
+// What the question's download reads: the files missing from the folder (an older DLSS folder: Ray Reconstruction's
+// alone), the whole package when none is there yet.
+unsigned vendor_question_megabytes() {
+    const unsigned missing = host_window::vendor_missing_megabytes(s_vendor_upscaler);
+    return missing != 0u ? missing : host_window::vendor_megabytes(s_vendor_upscaler);
 }
 
 // The overlay's line for these questions.
@@ -7059,7 +7131,7 @@ std::string dlss_footer(std::uint64_t now_ms, bool& error) {
     const std::string name = s_vendor_upscaler == 3u ? "NVIDIA DLSS" : "INTEL XESS";
     switch (s_vendor_offer) {
     case VendorOffer::Ask:
-        return "DOWNLOAD " + name + " (" + std::to_string(host_window::vendor_megabytes(s_vendor_upscaler)) + " MB)? ENTER/Y YES  ESC/B NO";
+        return "DOWNLOAD " + name + " (" + std::to_string(vendor_question_megabytes()) + " MB)? ENTER/Y YES  ESC/B NO";
     case VendorOffer::License:
         return name + " LICENSE";
     case VendorOffer::Downloading:
@@ -7098,7 +7170,7 @@ NativeSettingsStatus dlss_status(std::uint64_t now_ms) {
 void fill_vendor_view(NativeSettingsView& view) {
     switch (s_vendor_offer) {
     case VendorOffer::Ask:
-        view.status_number = static_cast<int>(host_window::vendor_megabytes(s_vendor_upscaler));
+        view.status_number = static_cast<int>(vendor_question_megabytes());
         break;
     case VendorOffer::Downloading:
         view.status_number = static_cast<int>(s_vendor_percent.load(std::memory_order_relaxed));
