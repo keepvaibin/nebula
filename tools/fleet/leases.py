@@ -15,6 +15,9 @@ A holder that cannot be read, or that names no process, is waited for and never 
 Order: a waiter's place is the time it asked plus its class's allowance (CLASSES). Short work passes long work, and long work, once its
 allowance is over, passes whatever is asked later: nothing waits for ever. The allowance is written into the queue file's time, so
 gate.py's own waiters read the same order. A landing's gate (rank 0) still goes first.
+
+The graphics card is the interactive session's while one holds it (tools/gate/interactive.py: the owner's reservation, or a Nebula game
+on the player's desktop that nobody scheduled): no `gpu` lock is granted then, whatever the queue says. The place in the queue is kept.
 """
 import datetime
 import json
@@ -25,6 +28,7 @@ import shutil
 import time
 
 import hosts
+import interactive
 import lockholder
 import winproc
 
@@ -37,6 +41,7 @@ RANK = 1                # gate.queue_rank: 0 is a landing's gate
 POLL = 0.25
 PROBE_EVERY = 30.0      # how often a waiter asks another machine about a dead holder's job
 MOVE_SECONDS = 10.0     # a folder someone reads cannot be renamed on Windows: tried again for this long
+OWNER_EVERY = 2.0       # how often a gpu waiter asks whether an interactive session holds the card
 GAMES = ("nebula.exe", "nebulatest.exe", "nebulavk.exe", "nebulad11.exe")
 
 
@@ -300,7 +305,7 @@ class Request:
     """One ask for some machines: its place in each queue, then its locks."""
 
     def __init__(self, places, resources, agent, task, kind="normal", estimate=60.0, limit=1800.0, clock=time.time, sleep=time.sleep,
-                 say=print, judge=why_not_gone):
+                 say=print, judge=why_not_gone, owner=None):
         if not 0 <= float(estimate) < float("inf"):
             raise ValueError("an estimate is the seconds a job expects to take, not %s" % estimate)
         unknown = [r for r in resources if r not in ORDER]
@@ -312,6 +317,9 @@ class Request:
             say("fleet: a check takes 60 s at the most: this one asks as `normal`. Cut it into cases (`fleet.py batch`)")
         self.agent, self.task, self.kind, self.estimate, self.limit = agent, plain(task), kind, float(estimate), float(limit)
         self.clock, self.sleep, self.say, self.judge = clock, sleep, say, judge
+        # Why the card is an interactive session's now ("" when none holds it): tools/gate/interactive.py for this plan folder.
+        self.owner = owner if owner is not None else (lambda: interactive.owner_session(self.places.plan))
+        self.owner_seen, self.owner_why = None, ""
         self.asked = clock()
         self.pid = os.getpid()
         self.token = "fleet-a%s-%d-%d-%s" % (agent, self.pid, time.time_ns(), os.urandom(4).hex())
@@ -416,6 +424,18 @@ class Request:
                 return True
         return False
 
+    def kept_for_session(self):
+        """Whether an interactive session holds the card this request asks for: then nothing is taken (`blocked` says whose it is)."""
+        if "gpu" not in self.resources:
+            return False
+        now = self.clock()
+        if self.owner_seen is None or now - self.owner_seen >= OWNER_EVERY:
+            self.owner_seen, self.owner_why = now, self.owner()
+        if self.owner_why:
+            self.blocked = "gpu: kept for %s; scheduled work waits until it ends" % self.owner_why
+            return True
+        return False
+
     def take(self):
         """Every lock folder of every machine, or none."""
         for resource in self.resources:
@@ -463,7 +483,7 @@ class Request:
                 elif not self.files or not all(path.exists() for _, path in self.files):     # the last: removed by hand or by a tool
                     self.leave()
                     self.enter()
-                if self.files and self.first() and self.take():
+                if self.files and not self.kept_for_session() and self.first() and self.take():
                     self.granted = self.clock()
                     return True
                 now = self.clock()

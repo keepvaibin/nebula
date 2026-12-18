@@ -2204,14 +2204,26 @@ def build_store_version(bin_folder):
 
 
 def run_pause(args):
-    """The pauses of a run for --yield-lock (tools/gate/yielding.py), or None: no lock named, or not Windows."""
+    """The pauses of a run (tools/gate/yielding.py): for --yield-lock, and on this PC for an interactive session, which holds the card
+    before any scheduled game (tools/gate/interactive.py: the owner's reservation, or a Nebula game on the player's desktop that nobody
+    scheduled; this run's own processes are not one). None when not Windows, or when a test kit without the gate's tools names no lock."""
     lock = getattr(args, "yield_lock", None)
-    if not lock or platform.system() != "Windows":
+    if platform.system() != "Windows":
         return None
     yielding = gate_module("yielding")
     if yielding is None:
-        raise EnvRefused("--yield-lock needs tools/gate/yielding.py, which this test kit does not have")
-    return yielding.Pause(lock, say=lambda text: print(text, flush=True))
+        if lock:
+            raise EnvRefused("--yield-lock needs tools/gate/yielding.py, which this test kit does not have")
+        return None
+    interactive = gate_module("interactive")
+    session = None
+    if interactive is not None:
+        def session():
+            return interactive.owner_session(interactive.PLAN, exclude=own)
+
+        def own():
+            return yielding.tree_pids([os.getpid()])
+    return yielding.Pause(lock or None, say=lambda text: print(text, flush=True), session=session)
 
 
 def started_warm(given, previous):

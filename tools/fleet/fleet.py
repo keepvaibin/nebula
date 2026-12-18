@@ -17,6 +17,10 @@ A batch gives the machine up after every case, so a short job never waits for a 
 "inputs": [files]}. A case is kept from an earlier RESULTS.json only when it ended with 0 and its command and the content of every input
 are the same; a case that failed, was lost or names no input is played again. The batch ends with 0 only when every case did.
 
+A `gpu` run stands aside for an interactive session (tools/gate/interactive.py: the owner's reservation, or a Nebula game on the player's
+desktop that nobody scheduled): none is granted the card while one holds it (leases.py), and a run already holding it has its processes
+suspended until the session ends, never ended; that time is not the run's (its limit and stall clocks wait; attempt.json spans.yielded_s).
+
 Each run has its own folder, STATE/attempts/<time>-aN-<task>-<process>: attempt.json (asked, granted, started, first output, ended, freed)
 and output.log. A folder is never used twice.
 """
@@ -40,8 +44,10 @@ for folder in (HERE, HERE.parent / "gate"):
         sys.path.insert(0, str(folder))
 import background  # noqa: E402
 import hosts  # noqa: E402
+import interactive  # noqa: E402
 import leases  # noqa: E402
 import winproc  # noqa: E402
+import yielding  # noqa: E402
 
 BUSY, LIMIT, STALL, NO_START, NOT_FREED, LOST, LEFT, STOPPED = 75, 124, 125, 126, 70, 71, 72, 130
 SETTLE = 15.0       # what the run started may take this long to end after it
@@ -115,9 +121,31 @@ def newest(patterns):
     return tuple(sorted(seen))
 
 
-def watch(job, log, record, limit, stall, progress, echo, stopped, poll=0.1):
-    """Follows the run to its end: (outcome, detail). Its output goes on to `echo`."""
-    began = changed = looked = time.monotonic()
+def stand_aside(job, why, owner, stopped, every=0.5, say_=None):
+    """Suspends the run's processes while `owner()` says an interactive session holds the card, then resumes each as often as it was
+    suspended. Returns the seconds it stood still. Nothing is ended."""
+    tell = say_ or say
+    tell("fleet: the run stands still: the graphics card is kept for %s" % why)
+    began, done = time.monotonic(), {}
+    try:
+        while owner() and job.child.poll() is None and not stopped.is_set():
+            for pid, _ in job.running():
+                if done.get(pid, 0) < yielding.AGAIN_AT_MOST and not yielding.suspended(pid) and yielding.suspend(pid):
+                    done[pid] = done.get(pid, 0) + 1
+            time.sleep(every)
+    finally:
+        for pid, times in done.items():
+            for _ in range(times):
+                yielding.resume(pid)
+    seconds = time.monotonic() - began
+    tell("fleet: the run goes on after %.0f s" % seconds)
+    return seconds
+
+
+def watch(job, log, record, limit, stall, progress, echo, stopped, poll=0.1, owner=None, aside=stand_aside):
+    """Follows the run to its end: (outcome, detail). Its output goes on to `echo`. `owner`: for a run holding the card, why an interactive
+    session holds it now ("" when none); while one does, `aside` holds the run still and the time is not counted against it."""
+    began = changed = looked = owner_looked = time.monotonic()
     at, state = 0, newest(progress)
 
     def pass_on():
@@ -140,6 +168,15 @@ def watch(job, log, record, limit, stall, progress, echo, stopped, poll=0.1):
             return "ended", ""
         if stopped.is_set():
             return "stopped", "ended from outside"
+        if owner is not None and now - owner_looked >= 1.0:
+            owner_looked = now
+            why = owner()
+            if why:
+                seconds = aside(job, why, owner, stopped)
+                began, changed, looked, owner_looked = began + seconds, changed + seconds, looked + seconds, time.monotonic()
+                spans = record.facts["spans"]
+                spans["yielded_s"] = round(spans.get("yielded_s", 0.0) + seconds, 3)
+                continue
         if now - began >= limit:
             return "limit", "still running after %.0f s" % limit
         if stall and now - looked >= min(1.0, stall / 4):
@@ -173,7 +210,8 @@ def play(args, asked, record, folder, command, env, echo, stopped):
             job.start(background.wrap(command, env), stdout=out, stderr=out, env=env, stdin=subprocess.DEVNULL,
                       cwd=args.cwd or None)
         record.mark("started", outcome="running", child=job.child.pid)
-        outcome, detail = watch(job, folder / "output.log", record, args.limit, args.stall, args.progress, echo, stopped)
+        outcome, detail = watch(job, folder / "output.log", record, args.limit, args.stall, args.progress, echo, stopped,
+                                owner=asked.owner if "gpu" in asked.resources else None)
     except OSError as error:
         detail = "%s: %s" % (type(error).__name__, error)
         say("fleet: the run could not be made: " + detail)
@@ -345,6 +383,8 @@ def status(places, as_json):
         for w in row["waiting"]:
             print("        waits %.0f s (%s), starts in %s: %s" % (w["waited_s"], w["class"],
                                                                  "?" if w["starts_in_s"] is None else "%.0f s" % w["starts_in_s"], w["who"]))
+    session = interactive.owner_session(places.plan)
+    print("session %s" % ("gpu kept for " + session if session else "none: scheduled gpu work may run"))
     return 0
 
 

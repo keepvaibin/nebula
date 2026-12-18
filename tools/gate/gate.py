@@ -137,6 +137,7 @@ import gate_tour  # noqa: E402
 import gamedata  # noqa: E402
 import github_rule  # noqa: E402
 import icarus  # noqa: E402
+import interactive  # noqa: E402
 import kinds  # noqa: E402
 import landing  # noqa: E402
 import lockholder  # noqa: E402
@@ -3168,13 +3169,18 @@ def locks_for(mode, patterns, gate_lock, long_lock):
 
 
 def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, sleep=time.sleep, poll=30.0,
-                   pid=None, clock=time.time, started=lockholder.process_started):
+                   pid=None, clock=time.time, started=lockholder.process_started, owner=None):
     """Takes the gate lock for `holder` (a line naming the run, with "pid N"): None when taken, else why not. Waits
     up to wait_minutes while another holds it; a holder whose process has ended (or runs from another start than its line's `since`:
     the number was used again) loses it, and one printed line and the board say so, naming the old pid.
     A gate that has to wait joins the lock's queue and takes the lock only when it is the queue's first (queue_rank,
-    then first come). A lock taken by hand (a holder.txt naming no process) holds until its holder frees it."""
+    then first come). A lock taken by hand (a holder.txt naming no process) holds until its holder frees it.
+    The gate lock (gate.lock: the graphics card) is not taken while an interactive session holds the card (tools/gate/interactive.py:
+    the owner's reservation, or a Nebula game on the player's desktop that nobody scheduled); the place in the queue is kept. `owner()`:
+    why one holds it, "" when none (default: interactive.owner_session for the lock's folder)."""
     lock = pathlib.Path(path)
+    if owner is None:
+        owner = (lambda: interactive.owner_session(lock.parent)) if lock.name == "gate.lock" else (lambda: "")
     pid = os.getpid() if pid is None else pid
     deadline = clock() + 60.0 * wait_minutes
     said_waiting = False
@@ -3188,7 +3194,10 @@ def take_gate_lock(path, holder, wait_minutes, board, who, alive=process_alive, 
                 mine.write_text(holder + "\n", encoding="utf-8")        # its place was taken away: it takes it again
                 continue
             first = not order if mine is None else order[0][3] == mine
-            if first:
+            session = owner() if first else ""
+            if session:
+                text = "the graphics card is kept for %s" % session
+            elif first:
                 try:
                     lock.mkdir()
                 except FileExistsError:

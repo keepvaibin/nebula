@@ -14,8 +14,8 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parent.parent
-FILES = ["tools/fleet/" + n for n in ("fleet.py", "leases.py", "hosts.py", "winproc.py", "verdict.py", "background.py")] + \
-        ["tools/gate/" + n for n in ("lockholder.py", "measure_wait.py", "yielding.py")]
+FILES = ["tools/fleet/" + n for n in ("fleet.py", "leases.py", "hosts.py", "winproc.py", "verdict.py", "background.py", "owner_play.py")] + \
+        ["tools/gate/" + n for n in ("lockholder.py", "measure_wait.py", "yielding.py", "interactive.py")]
 
 
 def digest(path):

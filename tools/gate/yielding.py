@@ -8,6 +8,10 @@ adds it to the run's limit and takes it out of the pauses it judges (luma_test.p
 
 A measure trusts a paused game only by what the system says (quiet.py): every thread of the process is suspended (`suspended`).
 Windows only: elsewhere nothing is paused and no process reads as suspended.
+
+A Pause may also stand still for an interactive session (`session`, tools/gate/interactive.py: the owner's reservation, or a Nebula
+game on the player's desktop that nobody scheduled): the harness gives every run one, so no scheduled game starts or runs on the card
+while a person plays on it. Nothing is ended.
 """
 import os
 import pathlib
@@ -143,14 +147,17 @@ class Pause:
     """The pauses of one run for the lock `lock`. The lock is held as tools/gate/measure_wait.py reads it: the folder is there and
     its holder runs, or names no process."""
 
-    def __init__(self, lock, limit=LIMIT_SECONDS, every=LOOK_SECONDS, clock=time.monotonic, sleep=time.sleep, say=print):
-        self.lock, self.limit, self.every = lock, limit, every
+    def __init__(self, lock, limit=LIMIT_SECONDS, every=LOOK_SECONDS, clock=time.monotonic, sleep=time.sleep, say=print, session=None):
+        self.lock, self.limit, self.every, self.session = lock, limit, every, session
         self.clock, self.sleep, self.say = clock, sleep, say
         self.total = 0.0  # seconds waited or stood still so far
 
     def held(self):
-        """The holder's line while the lock is held, else None."""
-        return measure_wait.holder_of(self.lock)
+        """The holder's line while the lock is held (or why an interactive session holds the card), else None."""
+        held = measure_wait.holder_of(self.lock) if self.lock else None
+        if held is None and self.session is not None:
+            held = self.session() or None
+        return held
 
     def over(self, since):
         return self.total + (self.clock() - since) > self.limit
@@ -161,7 +168,7 @@ class Pause:
         why = self.held()
         if why is None:
             return True
-        self.say("harness: the game is not started while a speed measure runs (%s)" % why)
+        self.say("harness: the game is not started while a speed measure runs or a person plays (%s)" % why)
         while self.held() is not None:
             if self.over(began):
                 return False
@@ -177,7 +184,7 @@ class Pause:
         why = self.held()
         if why is None:
             return 0.0, True
-        self.say("harness: the game stands still while a speed measure runs (%s)" % why)
+        self.say("harness: the game stands still while a speed measure runs or a person plays (%s)" % why)
         done = {}
         free = True
         try:
