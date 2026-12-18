@@ -99,9 +99,10 @@ struct FallPlace {
     float v0;                // its speed over the lip, units/s
     float breakup;           // how far it falls whole (water_pak.h rt_fall_breakup), units
     float drop;              // lip to foot, units
+    float thick;             // its sheet at its lip (water_pak.h rt_fall_thickness), units
 };
 // With no fall bound: a fall leaving its lip at kFallFreeSpeed, broken at kFallFreeBreakup, kFallFreeDrop high.
-static const float kFallFreeSpeed = 600.0f, kFallFreeBreakup = 600.0f, kFallFreeDrop = 2000.0f;
+static const float kFallFreeSpeed = 600.0f, kFallFreeBreakup = 600.0f, kFallFreeDrop = 2000.0f, kFallFreeThick = 18.0f;
 FallPlace fall_place(float3 p) {
     FallPlace f;
     uint width, count;
@@ -117,6 +118,7 @@ FallPlace fall_place(float3 p) {
         f.v0 = kFallFreeSpeed;
         f.breakup = kFallFreeBreakup;
         f.drop = kFallFreeDrop;
+        f.thick = kFallFreeThick;
         return f;
     }
     float best = 3.0e38f;
@@ -150,6 +152,7 @@ FallPlace fall_place(float3 p) {
             f.v0 = max(d.x, 1.0f);
             f.breakup = max(d.y, 1.0f);
             f.drop = max(drop, 1.0f);
+            f.thick = max(d.z, kFallFreeThick);
         }
     }
     return f;
@@ -206,10 +209,19 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
 // strands are spray and foam: covered and white. Strands are long narrow noise across the flow (kStrandWide units at the
 // lip, wider by the foot) and along it in launch time (kStrandTime seconds a cell), so they stretch as they fall, and the
 // field closes on itself over the clock's hour (kStrandCells): nothing in it ever restarts.
+// A torn curtain is no one layer of strands: it is as deep as its sheet was, and deeper as it spreads (a broken jet
+// grows kFallJetSpread a side for each unit it falls, Ervine and Falvey 1987), its strands kFallStrand thick. A look
+// through it crosses its depth over a strand of layers, each covering kFallCoverBroken to kFallCoverSpread of the way,
+// so it meets water on 1 - (1 - cover)^layers of it. One layer for every fall tore Honeyhive's 842-unit fall and Beach
+// Bowl's 1990-unit curtain into the few strands of a trickle, open air between (owner 12-17: large falls substantial,
+// narrow streams apart); the Astro Dome's well, a strand thick, keeps its gaps.
+//   way     the water a straight look crosses where it meets the sheet, units: the sheet at its lip thinned as it
+//           speeds up (continuity: thick x v0 / v), a strand's at least.
 struct FallWater {
-    float water, white, broken;
+    float water, white, broken, way;
 };
 static const float kFallWholeShare = 0.4f, kFallCoverBroken = 0.65f, kFallCoverSpread = 0.45f;
+static const float kFallJetSpread = 0.04f, kFallStrand = 18.0f;
 static const float kFallWhiteTime = 0.35f, kStrandEdgeWhite = 0.95f, kStrandCoreWhite = 0.5f, kFallSkinWhite = 0.04f;
 static const float kFallImpactShare = 0.2f, kFallImpactLeast = 150.0f, kFallImpactMost = 600.0f;
 static const float kStrandWide = 46.0f, kStrandTime = 0.4f, kStrandFine = 0.37f, kStrandSoft = 0.1f;
@@ -248,7 +260,9 @@ FallWater fall_water_of(FallPlace f, float across) {
     const float tear = kFallWholeShare * f.breakup;
     const float broken = saturate((s - tear) / max(f.breakup - tear, 1.0f));
     const float spread = saturate((s - f.breakup) / (2.0f * f.breakup));
-    const float cover = 1.0f - (1.0f - kFallCoverBroken) * broken - (kFallCoverBroken - kFallCoverSpread) * spread;
+    const float layer = 1.0f - (1.0f - kFallCoverBroken) * broken - (kFallCoverBroken - kFallCoverSpread) * spread;
+    const float layers = max((f.thick + 2.0f * kFallJetSpread * max(s - tear, 0.0f)) / kFallStrand, 1.0f);
+    const float cover = 1.0f - pow(max(1.0f - layer, 0.0f), layers);
     // The field's value above which a point is in a strand, so `cover` of the sheet is (the field's spread about its
     // middle some 0.2): a whole sheet 0.08 (all of it), spread strands 0.54.
     const float edge = 0.5f - 0.84f * (cover - 0.5f);
@@ -270,6 +284,7 @@ FallWater fall_water_of(FallPlace f, float across) {
     w.water = lerp(w.water, 1.0f, 0.85f * impact);
     w.white = lerp(w.white, 1.0f, impact);
     w.broken = max(broken, impact);
+    w.way = max(f.thick * f.v0 / sqrt(f.v0 * f.v0 + 2.0f * kWaterGravity * max(s, 0.0f)), kFallStrand);
     return w;
 }
 // At `p`, its face `n`, both the world's: a curtain's face across its lip, its side along it, blended.
@@ -280,17 +295,20 @@ FallWater fall_water_at(float3 p, float3 n) {
     w.water = 0.0f;
     w.white = 0.0f;
     w.broken = 0.0f;
+    w.way = kFallStrand;
     [branch] if (faces > 0.0f) {
         const FallWater a = fall_water_of(f, f.at.x);
         w.water += faces * a.water;
         w.white += faces * a.white;
         w.broken += faces * a.broken;
+        w.way = a.way;
     }
     [branch] if (faces < 1.0f) {
         const FallWater b = fall_water_of(f, f.at.y + kFallPhaseSeed.y);
         w.water += (1.0f - faces) * b.water;
         w.white += (1.0f - faces) * b.white;
         w.broken += (1.0f - faces) * b.broken;
+        w.way = b.way;
     }
     return w;
 }

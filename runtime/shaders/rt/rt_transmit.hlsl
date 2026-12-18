@@ -360,6 +360,14 @@ float3 water_sun_toward(float3 n, float ior) {
 float3 water_through(WaterMedium m, float way) {
     return rt_water_hue(exp(-m.sigma_a * max(way, 0.0f))) * exp(-m.sigma_s * max(way, 0.0f));
 }
+// A fall's white water's colour: light scattered among a strand's bubbles crosses some kFallWhitePaths strands of its
+// water before it leaves (a strand's water, kFallStrand, a few times over: bubbles scatter, the water between them takes
+// its colour), so a lagoon's white water is a little cyan (its red kept 0.69) and a clear river's all but white (0.85),
+// by each body's own absorption, no tint of its own (owner 12-17: Beach Bowl's falls turquoise, Honeyhive's clear).
+static const float kFallWhitePaths = 4.0f;
+float3 fall_white_tint(WaterMedium m) {
+    return water_through(m, kFallWhitePaths * kFallStrand);
+}
 // The light the water itself sends toward the eye along `way` units of the view `dir` (into the water, the surface's
 // normal `n` toward the eye): the refracted sun scattered once by Henyey-Greenstein's lobe (single_scatter, its way
 // down lengthening with depth), and the sky's and the sun's light the water sends back, kWaterDeepBody of it where it
@@ -1353,10 +1361,11 @@ void transmit_pixel(uint3 id, bool lone) {
             // (foam_light: every colour alike) by its share; the gaps between torn strands are air, the view straight
             // through. T is the whole view through: rt_clear.hlsl lays the surface's Fresnel mirror over its clear water.
             const WaterMedium medium = water_medium();
-            const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
+            const float sheet = fall_w.way / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
             const float3 clear_way = seen * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v);
             const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
-            const float3 white = foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
+            const float3 white = fall_white_tint(medium) *
+                                 foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
             t = lerp(seen, lerp(clear_way, white, fall_w.white), fall_w.water);
             foam_passed = 0.0f;
             fall_sum += t;
@@ -1367,9 +1376,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 // medium with the sea, kFoamVeil units of it, and its white water by its share, where the water is; the
                 // wet cliff behind shows through the air between its strands, as a fall's sheet's (above).
                 const WaterMedium medium = water_medium();
-                const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
+                const float sheet = fall_w.way / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
                 const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
-                const float3 white = foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
+                const float3 white = fall_white_tint(medium) * foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
                 t = lerp(t, lerp(t * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v), white, fall_w.white), fall_w.water);
             }
         } else if (water_body) {

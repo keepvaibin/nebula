@@ -1069,12 +1069,20 @@ void test_pak_golden() {
     const NfldBody& fall_body = d.bodies()[2];
     check(texels.size() == kRtFallTexels && texels[0][0] == -200.0f && texels[0][3] == 1300.0f && texels[1][0] == 200.0f &&
               texels[1][1] == 2350.0f && texels[1][3] == 400.0f && texels[2][1] == -1.0f && texels[3][0] == fall_body.v0 &&
-              texels[3][1] == rt_fall_breakup(fall_body.v0),
-          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow), (v0, breakup length)");
-    // The breakup length (Horeni's nappe): Beach Bowl's cliff fall and Honeyhive's as their paks give them.
-    check(std::fabs(rt_fall_breakup(208.0f) - 437.0f) < 5.0f && std::fabs(rt_fall_breakup(846.0f) - 686.0f) < 5.0f &&
-              rt_fall_breakup(0.0f) > 0.0f && rt_fall_breakup(2000.0f) > rt_fall_breakup(1000.0f),
-          "a fall breaks into strands further down the faster it leaves its lip (Horeni: 6 q^0.32 m)");
+              texels[3][2] == rt_fall_thickness(fall_body.v0, fall_body.width) &&
+              texels[3][1] == rt_fall_breakup(fall_body.v0, texels[3][2]),
+          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow), (v0, breakup length, thickness)");
+    // A sheet's thickness at its lip (critical depth, a stream's width over 12 at most) and its breakup length (Horeni's
+    // nappe): Beach Bowl's cliff fall, Honeyhive's and the Astro Dome's well as their paks give them.
+    const float bb = rt_fall_thickness(208.0f, 1990.0f), hh = rt_fall_thickness(846.0f, 842.0f), well = rt_fall_thickness(154.0f, 168.0f);
+    std::printf("falls: thickness %.1f %.1f %.1f, breakup %.0f %.0f %.0f\n", bb, hh, well, rt_fall_breakup(208.0f, bb),
+                rt_fall_breakup(846.0f, hh), rt_fall_breakup(154.0f, well));
+    check(std::fabs(bb - 44.1f) < 0.5f && std::fabs(hh - 842.0f / 12.0f) < 0.5f && well == kRtFallSheet &&
+              rt_fall_thickness(0.0f, 5000.0f) == kRtFallSheet,
+          "a fall's sheet is its critical depth at its lip, a stream's width over 12 at most, a strand's at least");
+    check(std::fabs(rt_fall_breakup(208.0f, bb) - 584.0f) < 8.0f && rt_fall_breakup(0.0f, 0.0f) > 0.0f &&
+              rt_fall_breakup(2000.0f, 50.0f) > rt_fall_breakup(1000.0f, 50.0f) && rt_fall_breakup(500.0f, 80.0f) > rt_fall_breakup(500.0f, 20.0f),
+          "a fall breaks into strands further down the more water crosses its lip (Horeni: 6 q^0.32 m)");
     // The golden fall's lip runs along x at z 900, down -y: its plane's normal is z, and the bow is the box's farthest z.
     float far_z = std::fabs(fall_body.origin[2] - 900.0f);
     far_z += std::fabs(fall_body.side[2]) * fall_body.size[0] + std::fabs(fall_body.up[2]) * fall_body.size[1] + std::fabs(fall_body.front[2]) * fall_body.size[2];
@@ -2029,9 +2037,9 @@ void test_shader_guard() {
           "shader guard: a point within a sheet's bow is on it");
     const std::string place = squash(function_body(code("rt/rt_waves.hlsli"), "FallPlace fall_place("));
     check(place.find("if(count==0u||width<4u){") != std::string::npos &&
-              place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;returnf;}") != std::string::npos &&
-              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos,
-          "shader guard: with no falls bound a fall takes a free speed, breakup and drop; bound, its own fourth texel");
+              place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;f.thick=kFallFreeThick;returnf;}") != std::string::npos &&
+              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos && place.find("f.thick=max(d.z,kFallFreeThick);") != std::string::npos,
+          "shader guard: with no falls bound a fall takes a free speed, breakup, drop and sheet; bound, its own fourth texel");
     const std::string e = squash(code("water/water_enhanced.hlsl"));
     for (const char* need : {"clear_medium(", "water_light(", "meniscus_fresnel(", "decide_paths(", "bed_with_caustics(",
                              "wet_bed_factor(", "shore_foam(", "g_fall_normal", "g_planar", "screen_march(",
