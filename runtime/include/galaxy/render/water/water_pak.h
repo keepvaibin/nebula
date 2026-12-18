@@ -277,6 +277,14 @@ struct NfldZonePlaced {
 // Whether the chosen scenario places a body: its zone is among `zones` with its layer's bit set. With no zones given (the
 // game has named none: outside a stage, before the scenario is chosen) every body is, as before the scenario key.
 [[nodiscard]] bool nfld_body_placed(const NfldBody& body, std::span<const NfldZonePlaced> zones) noexcept;
+// A fall's drop to the water it falls into: the authored drop (its mesh's top to its bottom, which a pool's surface
+// commonly covers, the sheet run on under it) shortened to the level of the highest water surface standing above its
+// foot within kFallMeetsReach of its drop: a level body's (a pool's or a bowl's at its origin, an area's at its top) whose
+// footprint holds the fall's middle, or the lip of another fall within the fall's width of its middle (the pool that
+// spills into it). By the mesh's bottom the sheet came down whole through the pool's surface and the pool's faces cut it
+// along their edges (Honeyhive, owner 12-18). A fall over no water keeps its drop.
+inline constexpr float kFallMeetsReach = 0.25f;
+[[nodiscard]] float rt_fall_drop(const WaterStageData& stage, const NfldBody& fall, std::span<const NfldZonePlaced> zones = {}) noexcept;
 // The falls' texels of the bodies the scenario places (nfld_body_placed): a fall of another scenario's layer (a
 // galaxy's later star that brings its water) is no fall of this one's.
 [[nodiscard]] std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage, std::span<const NfldZonePlaced> zones = {});

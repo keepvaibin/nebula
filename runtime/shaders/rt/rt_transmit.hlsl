@@ -419,7 +419,11 @@ float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 
     froth = sun_lit + max(front, 0.0f) + max(back, 0.0f) + lamps;
     return sun_lit * (max(facing, 0.0f) + kFoamThroughShare * max(-facing, 0.0f)) + max(front, 0.0f) + kFallBackShare * max(back, 0.0f) + lamps;
 }
-static const float kFallFootShare = 0.25f, kFallFootFade = 0.06f;  // a fall's foot (transmit_pixel)
+static const float kFallFootShare = 0.25f, kFallFootFade = 2.0f;  // a fall's foot (transmit_pixel): its share of the drop, its sheets
+// The sheet's last kFallFootTaper of its impact (rt_waves.hlsli kFallImpactShare) thins to nothing at its foot, the
+// receiving water's surface (water_pak.cpp rt_fall_meets_water): what runs on under the water is none of the fall's.
+// Whole to its foot and past it, the sheet stood at full cover where the pool's surface met it (owner 12-18).
+static const float kFallFootTaper = 0.1f;  // 60 units at Honeyhive: a feather at the waterline, no gap above it
 // What is drawn under a fall's foot lies across its way down: its face within acos 0.5 (60 degrees) of level, whole by acos 0.8.
 static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // The light the water itself sends toward the eye along `way` units of the view `dir` (into the water, the surface's
@@ -821,22 +825,32 @@ void transmit_pixel(uint3 id, bool lone) {
             }
         }
         // A fall's foot, where it plunges into the pool or meets the rock it falls on: faded in over kFallFootFade of
-        // its drop in front of what is drawn there, over the last kFallFootShare of its drop alone (the sheet down a
-        // cliff stands near the rock all the way). Cut where it went behind, a hard line showed across its foot, from
-        // the cave behind Beach Bowl's fall most.
+        // its sheet's thickness in front of what is drawn there, over the last kFallFootShare of its drop alone (the
+        // sheet down a cliff stands near the rock all the way). Cut where it went behind, a hard line showed across its
+        // foot, from the cave behind Beach Bowl's fall most. Faded over 6% of its drop (260 units at Honeyhive), the
+        // sheet thinned to nothing wherever the bank behind it stood that near, along a straight line of the bank's
+        // depth: the diagonal cut across Honeyhive's foot, where the Original draws the sheet whole (owner 12-18).
         // Only where what is drawn there lies across the fall's way down (the pool, the ground it falls on: its face by
         // the drawn depth's neighbours): a bank or a wall behind the sheet, however near, is no foot. By the depth's gap
         // alone Honeyhive's sheet was cut along a diagonal where its lower half stands before the grassy bank (fk-i7).
+        const FallPlace fp = fall_place(rt_wave_world(s.at));  // read for a fall alone
+        if (foam) {
+            const float taper = kFallFootTaper * clamp(kFallImpactShare * fp.drop, kFallImpactLeast, kFallImpactMost);
+            fall_foot = 1.0f - smoothstep(fp.drop - taper, fp.drop, fp.at.z);
+            if (fall_foot < 1.0f / 255.0f) {
+                g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                return;
+            }
+        }
         if (foam && dot(drawn, drawn) > 0.0f) {
-            const FallPlace fp = fall_place(rt_wave_world(s.at));
             const float near_foot = smoothstep((1.0f - kFallFootShare) * fp.drop, fp.drop, fp.at.z);
-            const float fade = max(kFallFootFade * fp.drop, kShoreEdge * slack);
+            const float fade = max(kFallFootFade * fp.thick, kShoreEdge * slack);
             const float3 right = place_at(int2(id.xy) + int2(1, 0)), below = place_at(int2(id.xy) + int2(0, 1));
             const float3 across_drawn = cross(right - drawn, below - drawn);
             const bool faced = dot(right, right) > 0.0f && dot(below, below) > 0.0f && dot(across_drawn, across_drawn) > 0.0f;
             const float lies_across = faced ? smoothstep(kFallFootFloorFrom, kFallFootFloorWhole,
                                                          abs(dot(normalize(rt_world_dir(across_drawn)), fp.down))) : 1.0f;
-            fall_foot = lerp(1.0f, smoothstep(-kShoreEdge * slack, fade, drawn_z + s.at.z), near_foot * lies_across);
+            fall_foot *= lerp(1.0f, smoothstep(-kShoreEdge * slack, fade, drawn_z + s.at.z), near_foot * lies_across);
             if (fall_foot < 1.0f / 255.0f) {
                 g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
                 return;

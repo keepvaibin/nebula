@@ -123,6 +123,8 @@ static const float kGlazeWrap = 0.5f, kGlazeShade = 0.5f;
 static const float kSilver = 0.92f;
 // A body lit softly (a glaze, a frost): the sky, and the sun wrapped about the face (kGlazeWrap) and through its shadow
 // (kGlazeShade), where its program sums the lights (item word 1 kItemLit); whole where it takes none.
+// White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
+static const float kPlungeAlbedo = 0.85f;
 float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) {
     if ((g_items.Load(at + 4u) & kItemLit) == 0u) {
         return float3(1.0f, 1.0f, 1.0f);
@@ -364,6 +366,11 @@ void clear_pixel(uint3 id, bool lone) {
     // A fall's water, white water and tearing (rt_waves.hlsli fall_water_at): its face polished water while whole and
     // its strands rougher (fall_sheet_roughness), its white water no rough mirror but light scattered (rt_transmit.hlsl).
     FallWater fall_w = (FallWater)0;
+    // Water a fall strikes (rt_waves.hlsli fall_plunge): its white water's share, a dense froth over the water's T that
+    // scatters the light reaching it from every side, kPlungeAlbedo of it (the fall's own white water, rt_transmit.hlsl
+    // fall_light: the sun whole, as it reaches the surface, and the sky), no mirror. Laid here, not in T: a second walk
+    // of the falls in the transmit pass put it over a start pass's DXIL bound (rt_caps_tests).
+    const float plunge = water ? fall_plunge(rt_wave_world(s.at)) : 0.0f;
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
     }
@@ -416,7 +423,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
                            : water || foam ? water_f : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
-                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f);
+                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)
@@ -443,10 +450,13 @@ void clear_pixel(uint3 id, bool lone) {
         // A silvered pane passes what its silver does not send back, through the glass's two crossings.
         under *= 1.0f - silver;
     }
+    if (plunge > 0.0f) {
+        under = lerp(under, kPlungeAlbedo * (sun * v + sky), plunge);
+    }
     // Water's traced mirror whole, by its Fresnel share (the owner, 12-08: "more reflective"; RT-AAA spec, Subsystem
     // 4.1: the sky, the clouds, the islands, the piers and Mario mirrored over shallow and deep water alike); a fall's
     // over all but its white water (fall_matte: aerated water scatters, it mirrors nothing crisp).
-    const float matte_share = foam ? fall_matte : 0.0f;
+    const float matte_share = foam ? fall_matte : plunge;
     // A film: its near face sends back film_r and passes the rest, 1 - film_r (Airy: every light it does not send back
     // goes through). Its far face (a sphere's chord meets both at one angle) sends back film_r of what lies about the
     // bubble on the eye's side, seen through the near face twice ((1 - film_r)^2), the near face's mirror standing for

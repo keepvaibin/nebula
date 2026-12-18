@@ -1129,6 +1129,43 @@ void test_pak_golden() {
                           : "NFLD: the tracer's medium is the larger water body's (the bowl, the ring made smaller)");
     }
 
+    // A fall's foot at the water it falls into (rt_fall_drop, owner 12-18): the ring made a level pool about the fall's
+    // middle, its surface `over` above the authored foot. Within kFallMeetsReach of the drop the drop is shortened to the
+    // surface; a pool beyond that reach, one beside the fall or one below its foot leaves it whole; the table's drop and
+    // the ribbon's are the same.
+    {
+        const float foot = 0.5f * (fall_body.lip0[1] + fall_body.lip1[1]) - fall_body.drop;
+        const auto drop_over = [&](float over, float aside) {
+            Blob b = blob_of(kGolden, n);
+            const std::size_t at = 96 + 256;
+            put_u32(b, at + offsetof(NfldBody, kind), static_cast<std::uint32_t>(FluidBodyKind::Pool));
+            put_u32(b, at + offsetof(NfldBody, flags), 0u);
+            put_u32(b, at + offsetof(NfldBody, rail_first), 0u);  // a pool has no rail
+            put_u32(b, at + offsetof(NfldBody, rail_count), 0u);
+            const float origin[3] = {fall_body.origin[0] + aside, foot + over, fall_body.origin[2]};
+            const float side[3] = {1.0f, 0.0f, 0.0f}, up[3] = {0.0f, 1.0f, 0.0f}, front[3] = {0.0f, 0.0f, 1.0f}, size[3] = {600.0f, 0.0f, 600.0f};
+            for (int k = 0; k < 3; ++k) {
+                put_f32(b, at + offsetof(NfldBody, origin) + 4 * k, origin[k]);
+                put_f32(b, at + offsetof(NfldBody, side) + 4 * k, side[k]);
+                put_f32(b, at + offsetof(NfldBody, up) + 4 * k, up[k]);
+                put_f32(b, at + offsetof(NfldBody, front) + 4 * k, front[k]);
+                put_f32(b, at + offsetof(NfldBody, size) + 4 * k, size[k]);
+            }
+            reseal(b);
+            WaterStageData pooled;
+            if (load_water_pak(b.span(), pooled) != PakError::None) {
+                return -1.0f;
+            }
+            const auto rows = rt_fall_texels(pooled);
+            return rows.size() == kRtFallTexels && pooled.fall_desc(2).drop == rows[0][3] ? rows[0][3] : -2.0f;
+        };
+        check(std::fabs(drop_over(100.0f, 0.0f) - (fall_body.drop - 100.0f)) < 1e-2f,
+              "NFLD: a fall's foot is the surface of the pool it falls into, 100 units over its mesh's bottom");
+        check(drop_over(0.5f * fall_body.drop, 0.0f) == fall_body.drop, "NFLD: a pool half the drop up is not the fall's foot");
+        check(drop_over(100.0f, 2000.0f) == fall_body.drop, "NFLD: a pool beside the fall is not its foot");
+        check(drop_over(-100.0f, 0.0f) == fall_body.drop, "NFLD: a pool under the foot leaves the drop whole");
+    }
+
     // Every truncation and every flipped byte is refused.
     std::uint32_t short_taken = 0;
     for (std::size_t k = 0; k < n; ++k) {
@@ -2075,12 +2112,41 @@ void test_shader_guard() {
     // guide's packed normal: its 1.5 degree steps stepped the refracted cliff edge under Beach Bowl's lip.
     check(t.find("constfloat3shape=rt_unoct(g_shape.Load(here));") != std::string::npos && t.find("rt_unpack_normal(guide.a)") == std::string::npos,
           "shader guard: a fall's shape is its smooth normal whole, not the guide's packed one");
+    // Where a fall strikes the water below, its plunge's white water lies on that water, lit in T, with no mirror: the
+    // receiving surface no longer meets the sheet at a hard line (Honeyhive's diagonal cut at its foot).
+    {
+        const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        check(t.find("fall_plunge(") == std::string::npos &&
+                  clear_t.find("under=lerp(under,kPlungeAlbedo*(sun*v+sky),plunge);") != std::string::npos &&
+                  clear_t.find("constfloatplunge=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
+                  clear_t.find("constfloatmatte_share=foam?fall_matte:plunge;") != std::string::npos,
+              "shader guard: a fall's plunge is white water on the water it strikes, mirrorless");
+    }
     {
         const std::string waves = squash(strip_comments(shader_source("rt/rt_waves.hlsli")));
         const std::string threads = squash(function_body(waves, "floatfall_filaments("));
         check(threads.find("threads=max(threads,amp*pow(") != std::string::npos && threads.find("returnthreads;") != std::string::npos,
               "shader guard: white water is threads, the brightest octave's, never thickened into solid masses");
+        // The impact is the filaments at full churn, never a solid white over its last 600 units (a grey curtain above
+        // Honeyhive's pool, owner 12-18).
+        const std::string of = squash(function_body(waves, "FallWaterfall_water_of("));
+        check(of.find("constfloatband=max(smoothstep(kFallRibbonFrom,kFallRibbonFrom+kFallRibbonRise,churn),impact);") != std::string::npos &&
+                  of.find("w.white=lerp(w.white,1.0f,impact);") == std::string::npos,
+              "shader guard: a fall's impact is white threads at full churn, not a solid white");
+        // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
+        // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
+        check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
+                  std::string::npos,
+              "shader guard: a fall's frame is its own down to its foot, never the next fall's lip above that one's span");
     }
+    // The sheet thins to nothing over the last kFallFootTaper of its impact, ending at its foot (the water's surface,
+    // rt_fall_drop), wherever it is drawn: whole to its foot, a pool's angled face nearer cut it along a diagonal.
+    check(t.find("fall_foot=1.0f-smoothstep(fp.drop-taper,fp.drop,fp.at.z);") != std::string::npos &&
+              t.find("fall_foot*=lerp(1.0f,smoothstep(") != std::string::npos,
+          "shader guard: a fall's sheet tapers to nothing at its foot, then fades in front of what is drawn there");
+    check(t.find("constfloatfade=max(kFallFootFade*fp.thick,kShoreEdge*slack);") != std::string::npos,
+          "shader guard: a fall fades where it meets what is drawn over its sheet's thickness, not a share of its drop "
+          "(Honeyhive's bank cut its foot along a diagonal)");
 
     // Under water: the exact Fresnel (whole past the critical angle), R1, no Schlick taps.
     const std::string under = between(t, "if(from_under){", "#else");
