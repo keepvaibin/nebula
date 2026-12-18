@@ -49,8 +49,15 @@ inline constexpr const char* kLookNames[] = {"original", "enhanced", "ray_traced
 // What enlarges the scene to the output. Auto: the best one the device runs (set_auto_upscaler). Off: a plain resample.
 enum class UpscalerChoice : std::uint8_t { Auto, Off, Dlss, Fsr3, Xess, MetalFx, Sgsr2, Fsr1 };
 inline constexpr unsigned kUpscalerChoices = 8u;
-enum class RtPreset : std::uint8_t { Low, Medium, High, Ultra };
-inline constexpr const char* kRtPresetNames[] = {"low", "medium", "high", "ultra"};
+// The ray tracing presets by their stable ids, as config.ini's rt_preset holds them (by name, or by id): 0 to 3 the
+// real-time tracer at four levels, High by default; 4 path traced, its own integrator (ray_tracing_integrator). Path
+// traced runs only where the renderer says it does (path_traced_runs); elsewhere it stays chosen and Ultra runs, and the
+// menu says why. An id the file holds that is none of these is not read (the setting keeps what it had), and a value out
+// of range in memory becomes High, never path traced (settings_keys.inc).
+enum class RtPreset : std::uint8_t { Low, Medium, High, Ultra, PathTraced };
+inline constexpr const char* kRtPresetNames[] = {"low", "medium", "high", "ultra", "path_traced"};
+inline constexpr unsigned kRtRealTimePresets = 4u;  // Low to Ultra
+inline constexpr unsigned kRtPresetUnknownAs = 2u;   // High
 // What cleans the traced light's noise. Auto: DLSS Ray Reconstruction where it runs with DLSS, MetalFX's on Apple's
 // systems, else the tracer's own filters.
 enum class RtDenoiser : std::uint8_t { Auto, RayReconstruction, BuiltIn };
@@ -151,6 +158,17 @@ struct RenderConfig {
     // Derived (rt_preset). Its quality (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High, 3 Ultra. High by
     // default: a device that traces at all traces every part well.
     unsigned ray_tracing_quality = 2;
+    // Derived (rt_preset and path_traced_runs). The mode that runs, by the preset ids: 0-3 as chosen; 4 only where the
+    // renderer path traces, else 3 with ray_tracing_mode_fallback saying why. ray_tracing_quality stays 0-3 (the parts'
+    // levels and the old key); what mode 4 runs is the tracer's (core/rt_walk.h, rt_glue.cpp).
+    unsigned ray_tracing_mode = 2;
+    // Derived (ray_tracing_mode). Which integrator traces: 0 the real-time tracer (Low to Ultra), 1 the path tracer.
+    unsigned ray_tracing_integrator = 0;
+    static constexpr unsigned kRtIntegratorRealTime = 0u, kRtIntegratorPath = 1u;
+    // Derived. Why ray_tracing_mode is not the preset chosen: 0 it is; 1 path traced was chosen and this renderer does
+    // not path trace (Ultra runs).
+    unsigned ray_tracing_mode_fallback = 0;
+    static constexpr unsigned kRtFallbackNone = 0u, kRtFallbackNoPathTracer = 1u;
     // Derived (rt_preset). Each part's own level: the sun's shadows, the local and glowing lights, the sky and bounce
     // light, the reflections, water and glass, the light in the air; each 0 off, 1 low, 2 medium, 3 high, 4 ultra
     // (core/rt_walk.h rt_parts_of_levels). The presets are the four sets there are: a file that named its own levels
@@ -318,6 +336,27 @@ void note_output_lines(unsigned lines) noexcept;
 // The settings file read last named its own ray tracing levels and they became the nearest preset: the GRAPHICS page says
 // so until the player applies or the next start.
 [[nodiscard]] bool ray_tracing_levels_rounded() noexcept;
+
+// Whether the running renderer path traces (RtPreset::PathTraced runs): the renderer says so once its tracer is made
+// (core/rt_glue.cpp); false until then and on every renderer that does not. Ultra runs in its place.
+void note_path_traced_runs(bool runs) noexcept;
+[[nodiscard]] inline bool path_traced_runs() noexcept;
+// The mode that runs for a preset chosen, and why it is another (RenderConfig::ray_tracing_mode, _mode_fallback).
+struct RtModeRun {
+    unsigned mode;
+    unsigned fallback;
+};
+[[nodiscard]] constexpr RtModeRun rt_mode_run(RtPreset chosen, bool path_traced) noexcept {
+    const unsigned id = static_cast<unsigned>(chosen);
+    if (id < kRtRealTimePresets) return {id, RenderConfig::kRtFallbackNone};
+    if (chosen == RtPreset::PathTraced) {
+        return path_traced ? RtModeRun{id, RenderConfig::kRtFallbackNone} : RtModeRun{3u, RenderConfig::kRtFallbackNoPathTracer};
+    }
+    return {kRtPresetUnknownAs, RenderConfig::kRtFallbackNone};  // never the heaviest for a value that is no preset
+}
+[[nodiscard]] constexpr const char* rt_mode_name(unsigned mode) noexcept {
+    return mode < 5u ? kRtPresetNames[mode] : "unknown";
+}
 
 // Whether the lit colour channels are summed at the pixel: asked for, or needed by the enhanced lighting.
 [[nodiscard]] inline bool lights_at_pixel(const RenderConfig& config) noexcept {
@@ -731,6 +770,9 @@ namespace detail {
 
 inline std::atomic<unsigned> auto_upscaler_running{0u};
 
+// Whether the running renderer path traces (note_path_traced_runs sets it; path_traced_runs reads it).
+inline std::atomic<bool> path_traced_running{false};
+
 // The scale each mode of 2.0.0 stood for, by its number there.
 inline constexpr unsigned kOldModeScales[6] = {100u, 67u, 58u, 50u, 33u, 77u};
 
@@ -792,13 +834,20 @@ inline void note_temporal_upscaler_running(unsigned engine) noexcept {
     return engine == 2u ? "FSR 3.1" : engine == 3u ? "DLSS" : engine == 4u ? "XeSS" : engine == 5u ? "SGSR 2" : engine == 6u ? "MetalFX" : "none";
 }
 
+inline bool path_traced_runs() noexcept { return detail::path_traced_running.load(std::memory_order_relaxed); }
+
 inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noexcept {
     const GraphicsChoices& chosen = cfg.chosen;
     // Ray traced is its own picture: the raster lighting under it is the plain one, whatever was chosen before it.
     cfg.enhanced_lighting = chosen.look == Look::Enhanced;
     cfg.per_pixel_lighting = false;
     cfg.ray_tracing_enabled = chosen.look == Look::RayTraced;
-    cfg.ray_tracing_quality = static_cast<unsigned>(chosen.rt_preset);
+    const RtModeRun run = rt_mode_run(chosen.rt_preset, path_traced_runs());
+    cfg.ray_tracing_mode = run.mode;
+    cfg.ray_tracing_mode_fallback = run.fallback;
+    cfg.ray_tracing_integrator = run.mode == static_cast<unsigned>(RtPreset::PathTraced) ? RenderConfig::kRtIntegratorPath
+                                                                                         : RenderConfig::kRtIntegratorRealTime;
+    cfg.ray_tracing_quality = std::min(run.mode, 3u);
     cfg.ray_tracing_custom = false;
     RenderConfig::ray_tracing_preset_levels(cfg.ray_tracing_quality, cfg.ray_tracing_levels);
     cfg.ray_tracing_denoiser = static_cast<unsigned>(chosen.rt_denoiser);

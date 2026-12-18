@@ -44,6 +44,22 @@ To select a GPU, use **Settings** or set `gpu=` in `config.ini`. Leaving `gpu=` 
 
 To select a renderer persistently on Windows, open **Settings** > **System** > **Renderer** or set `renderer=` in `config.ini` to `d3d12`, `vulkan`, or `d3d11`. When set to `auto` or empty, Nebula tries Direct3D 12, then Vulkan, then Direct3D 11 in order. Switching GPUs resets the renderer to the newest backend supported by that GPU. If no GPU supports the chosen renderer, Nebula restarts with the next available backend and resets the saved setting to `auto`.
 
+### About ray tracing presets
+
+With the **Ray Traced** look, **Settings** > **Graphics** > **Ray tracing preset** chooses how much light is traced. In `config.ini`, `rt_preset=` takes a name or its number:
+
+| Number | Name | Behavior |
+|---|---|---|
+| 0 | `low` | The real-time tracer at its lowest level. |
+| 1 | `medium` | The real-time tracer at medium. |
+| 2 | `high` | The real-time tracer at high. This is the default. |
+| 3 | `ultra` | The real-time tracer at its highest level. |
+| 4 | `path_traced` | The path tracer. Offered only where the renderer path traces. |
+
+Where the renderer cannot path trace, the menu stops at Ultra. A saved `path_traced` stays chosen, but Ultra runs and the row shows **Path traced (not with this renderer)**. The log records the preset asked for, the mode that runs and the reason, for example `[rt] mode: asked path_traced, runs ultra (integrator real-time): this renderer does not path trace, Ultra runs`.
+
+A value that is not one of these names or numbers is ignored, and the setting keeps its previous value. Custom per-part levels saved by Nebula 2.0.0 become the nearest preset from Low to Ultra, never Path traced. Nebula also writes the older `ray_tracing_quality=` key with the real-time level that runs (`ultra` for Path traced), so an earlier version that reads the file runs Ultra.
+
 ### About safe starts
 
 If Nebula crashes while mods are enabled, the next launch enters safe start automatically. If only mod code was active, only mod code is disabled. A safe start loads the plain game module without mod-code hooks and logs `game module: plain (safe start: REASON)`.

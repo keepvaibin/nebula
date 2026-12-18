@@ -91,6 +91,9 @@ _NATIVE = ("GALAXY_UPSCALER=off", "GALAXY_RAY_TRACING_DENOISER=built-in")
 
 
 def _traced(preset: str) -> tuple:
+    # The fifth preset (render_config.h RtPreset 4) has only rt_preset's name: 2.0.0's ray_tracing_quality never names it.
+    if preset == "path_traced":
+        return ("GALAXY_RAY_TRACING=1", "GALAXY_RT_PRESET=path_traced")
     return ("GALAXY_RAY_TRACING=1", f"GALAXY_RAY_TRACING_QUALITY={preset}")
 
 
@@ -111,6 +114,8 @@ CONFIGS = (
     Config("4k-native-medium", "4K native, Medium", _4K + _traced("medium") + _NATIVE, (3840, 2160)),
     Config("4k-native-high", "4K native, High", _4K + _traced("high") + _NATIVE, (3840, 2160)),
     Config("4k-native-ultra", "4K native, Ultra", _4K + _traced("ultra") + _NATIVE, (3840, 2160)),
+    # Path traced where the renderer path traces; elsewhere the game runs Ultra and says so, and the cell is flagged (mode).
+    Config("4k-native-path-traced", "4K native, Path traced", _4K + _traced("path_traced") + _NATIVE, (3840, 2160)),
     Config("4k-dlss-quality", "4K DLSS Quality, RR, High", _4K + _traced("high") + ("GALAXY_UPSCALER=dlss", "GALAXY_TEMPORAL_QUALITY=quality",
                                                                                     "GALAXY_RAY_TRACING_DENOISER=dlss"), (3840, 2160)),
     Config("4k-dlss-performance", "4K DLSS Performance, RR, High", _4K + _traced("high") + ("GALAXY_UPSCALER=dlss", "GALAXY_TEMPORAL_QUALITY=performance",
@@ -129,6 +134,100 @@ ADAPTER = "GeForce RTX"
 
 def setting_of(config: Config, name: str, default: str = "") -> str:
     return next((v.split("=", 1)[1] for v in _ALWAYS + config.settings if v.split("=", 1)[0] == name), default)
+
+
+def preset_asked(config: Config) -> str:
+    """The ray tracing preset a cell asks for by name ('' where it names none)."""
+    return setting_of(config, "GALAXY_RT_PRESET") or setting_of(config, "GALAXY_RAY_TRACING_QUALITY")
+
+
+# ---- what the log says ran, in each measured window -------------------------------------------------------------------
+# benchmark.cpp progress_line starts each item of the run: "[benchmark] 3/13 EggStarGalaxy your settings". Only the items
+# labelled "your settings" are measured windows; the start, the probes (calibration) and "again" (thermal) are not. A state
+# the log says once (the preset, the denoiser, the mode, the tracer's plan) holds from its line until the next: a window's
+# states are the last said before it begins and each said inside it.
+PROGRESS = re.compile(r"^\[benchmark\] (\d+)/(\d+) (\S+) (.+)$")
+MEASURED_LABEL = "your settings"
+STATES = {
+    "preset": re.compile(r"^\[rt\] parts: preset (\w+)"),
+    "denoiser": re.compile(r"^\[rt\] denoiser: (.*)$"),
+    # render_config.cpp log_rt_mode
+    "mode": re.compile(r"^\[rt\] mode: asked (\S+), runs (\S+) \(integrator ([\w-]+)\)(?:: (.*))?$"),
+    # The tracer's plan (core/rt_glue.cpp, Agent 2's): one JSON object of what the mode asked maps to, said on each change:
+    # {"mode", "integrator", "part_word", "internal": [w, h], "output": [w, h], "reconstruction", "samples": {...},
+    #  "frame_generation"}.
+    "plan": re.compile(r"^\[rt\] plan: (\{.*\})\s*$"),
+}
+
+
+def _state_value(name: str, match: re.Match):
+    if name == "mode":
+        asked, runs, integrator, why = match.groups()
+        return {"asked": asked, "runs": runs, "integrator": integrator, "fallback": why or ""}
+    if name == "plan":
+        try:
+            value = json.loads(match.group(1))
+            return value if isinstance(value, dict) else {"unreadable": match.group(1)}
+        except ValueError:
+            return {"unreadable": match.group(1)}
+    return match.group(1).strip()
+
+
+def measured_windows(log: str) -> list:
+    """[{stage, states: {name: [values in effect]}}] for each measured item, in the run's order."""
+    windows, said, current = [], {name: None for name in STATES}, None
+    for line in log.splitlines():
+        progress = PROGRESS.match(line)
+        if progress:
+            current = None
+            if progress.group(4).strip() == MEASURED_LABEL:
+                current = {"stage": progress.group(3), "states": {n: ([said[n]] if said[n] is not None else []) for n in STATES}}
+                windows.append(current)
+            continue
+        for name, pattern in STATES.items():
+            m = pattern.match(line)
+            if m:
+                said[name] = _state_value(name, m)
+                if current is not None:
+                    current["states"][name].append(said[name])
+    return windows
+
+
+def window_flags(states: dict, config: Config) -> list:
+    """What in one measured window is not what the cell asked for."""
+    flags = []
+    preset, denoiser = preset_asked(config), setting_of(config, "GALAXY_RAY_TRACING_DENOISER")
+    if preset:
+        found = sorted(set(states["preset"]))
+        parts = ("ultra", "path_traced") if preset == "path_traced" else (preset,)   # path traced keeps the parts at Ultra's
+        if not found or any(f.lower() not in parts for f in found):
+            flags.append(f"preset: the log says {'; '.join(found) or 'nothing'} in the window, asked for {preset}")
+        for mode in states["mode"]:
+            if mode["asked"] != preset:
+                flags.append(f"mode: asked {mode['asked']} in the window, the cell asked for {preset}")
+            elif mode["runs"] != preset:
+                flags.append(f"mode: runs {mode['runs']} (integrator {mode['integrator']}), asked for {preset}"
+                             + (f": {mode['fallback']}" if mode["fallback"] else ""))
+    if denoiser:
+        found = sorted(set(states["denoiser"]))
+        if not found or any(("own filters" in f) != (denoiser == "built-in") for f in found):
+            flags.append(f"denoiser: the log says {'; '.join(found) or 'nothing'} in the window, asked for {denoiser}")
+    for plan in states["plan"]:
+        if "unreadable" in plan:
+            flags.append(f"plan: unreadable: {plan['unreadable'][:80]}")
+            continue
+        if str(plan.get("frame_generation", "off")).lower() not in ("off", "0", "none"):
+            flags.append(f"plan: frame generation {plan.get('frame_generation')} ran, asked for none")
+        rec = str(plan.get("reconstruction", "")).lower()
+        if denoiser == "built-in" and rec and ("rr" in rec or "reconstruction" in rec):
+            flags.append(f"plan: reconstruction {plan.get('reconstruction')}, asked for the built-in filters")
+    return flags
+
+
+def attribution(states: dict) -> dict:
+    """What ran in one window, for the table: the last of each state said by its end."""
+    last = {name: (values[-1] if values else None) for name, values in states.items()}
+    return {"preset": last["preset"], "denoiser": last["denoiser"], "mode": last["mode"], "plan": last["plan"]}
 
 
 def stage_names(stages: str) -> list:
@@ -250,15 +349,14 @@ def cell_flags(data: dict, log: str, config: Config, stages: str, adapter: str) 
     measured, asked = [s.get("stage") for s in yours.get("scenes") or []], stage_names(stages)
     if measured != asked:
         flags.append(f"incomplete: the stages measured are {measured}, asked for {asked}")
-    # benchmark.json does not name the tracer's preset or its denoiser. The log does, when the run left one.
-    for name, pattern, said in (("preset", r"\[rt\] parts: preset (\w+)", setting_of(config, "GALAXY_RAY_TRACING_QUALITY")),
-                                ("denoiser", r"\[rt\] denoiser: ([^\n]*)", setting_of(config, "GALAXY_RAY_TRACING_DENOISER"))):
-        found = sorted(set(re.findall(pattern, log)))
-        if not said or not log.strip():
-            continue
-        good = all((f.lower() == said if name == "preset" else ("own filters" in f) == (said == "built-in")) for f in found)
-        if not found or not good:
-            flags.append(f"{name}: the log says {'; '.join(found) or 'nothing'}, asked for {said}")
+    # benchmark.json does not name the tracer's preset, its denoiser or its mode. The log does, in each measured window
+    # (read_cell judges each stage by its own window; the start and the probes before it are not what was measured).
+    if log.strip() and (preset_asked(config) or setting_of(config, "GALAXY_RAY_TRACING_DENOISER")):
+        windows = measured_windows(log)
+        if not windows:
+            flags.append("log: no measured window is marked ([benchmark] N/M STAGE your settings): what ran is not shown")
+        elif [w["stage"] for w in windows] != measured:
+            flags.append(f"log: the measured windows are {[w['stage'] for w in windows]}, the result's stages {measured}")
     return flags
 
 
@@ -288,9 +386,16 @@ def read_cell(work: pathlib.Path, config: Config, renderer: str, stages: str | N
         runs = data.get("runs") or []
         yours = next((r for r in runs if r.get("part") == "yours"), runs[0] if runs else {})
         traced = "GALAXY_RAY_TRACING=1" in config.settings
-        for scene in yours.get("scenes") or []:
+        windows = measured_windows(text)
+        for at, scene in enumerate(yours.get("scenes") or []):
             row = scene_row(scene)
             row["flags"] = flags_of(row, config, traced)
+            # what ran in this stage's own window (its preset, denoiser, mode and the tracer's plan)
+            window = windows[at] if at < len(windows) and windows[at]["stage"] == row["stage"] else None
+            if window is not None:
+                row["ran"] = attribution(window["states"])
+                if traced and text.strip():
+                    row["flags"] += window_flags(window["states"], config)
             row["north_star_gap_ms"] = None if row["frame_ms"] is None else row["frame_ms"] - NORTH_STAR_MS
             cell["rows"].append(row)
         if cell["status"] != "complete":
@@ -499,6 +604,16 @@ def table_md(matrix: dict) -> str:
             if b:
                 lines.append(f"| {cell['config']} | {cell['renderer']} | {STAGE_TITLES.get(row['stage'], row['stage'])} | "
                              + " | ".join(_f(b.get(k)) for k in order) + " |")
+    lines += ["", "## What ran, by stage (the log in each measured window)", "",
+              "| config | renderer | stage | preset | mode asked | mode run | integrator | fallback | denoiser | plan |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for cell in matrix["cells"]:
+        for row in cell["rows"]:
+            ran = row.get("ran") or {}
+            mode = ran.get("mode") or {}
+            plan = ran.get("plan")
+            lines.append(f"| {cell['config']} | {cell['renderer']} | {STAGE_TITLES.get(row['stage'], row['stage'])} | {ran.get('preset') or '—'} | "
+                         f"{mode.get('asked', '—')} | {mode.get('runs', '—')} | {mode.get('integrator', '—')} | {mode.get('fallback') or '—'} | "
+                         f"{ran.get('denoiser') or '—'} | {json.dumps(plan, sort_keys=True) if plan else 'not stated'} |")
     lines += ["", "## Tracer passes (ms, average)", ""]
     for cell in matrix["cells"]:
         for row in cell["rows"]:
@@ -648,14 +763,60 @@ def self_test() -> int:
             print("self-test: a card time over the frame time was not flagged")
             return 1
         refused += 1
-        good_log = "[rt] parts: preset high (x)\n[rt] denoiser: the tracer's own filters\n"
-        for log, flag in ((good_log, None), (good_log.replace("high", "ultra"), "preset"), (good_log.replace("the tracer's own filters", "DLSS RR"), "denoiser"),
-                          ("[boot] x\n", "preset")):
-            flags = cell_for("", log)["flags"]
+        stage_ids = stage_names(STAGES)
+
+        def run_log(before: str, inside: str = "", calibration: str = "") -> str:
+            """A log as the benchmark leaves it: the start, a probe (calibration), then each stage's measured window."""
+            text = before + "[benchmark] 1/7 BattleShipGalaxy probe\n" + calibration
+            for i, stage in enumerate(stage_ids):
+                text += f"[benchmark] {i + 2}/7 {stage} your settings\n" + (inside if i == 2 else "")
+            return text + "[benchmark] complete: result written\n"
+
+        good = "[rt] parts: preset high (x)\n[rt] denoiser: the tracer's own filters\n"
+        mode = "[rt] mode: asked high, runs high (integrator real-time)\n"
+        plan_ok = '[rt] plan: {"mode": "high", "integrator": "real-time", "reconstruction": "built-in", "frame_generation": "off"}\n'
+        cases = (
+            (run_log(good), None),
+            (run_log(good + mode + plan_ok), None),
+            # calibration says another preset and DLSS RR: not what was measured, so no flag (the whole-log check flagged it)
+            (run_log(good, calibration="[rt] parts: preset low (x)\n[rt] denoiser: DLSS RR\n" + good), None),
+            (run_log(good.replace("high", "ultra")), "preset"),
+            (run_log(good, inside="[rt] parts: preset low (x)\n"), "preset"),
+            (run_log(good.replace("the tracer's own filters", "DLSS RR")), "denoiser"),
+            (run_log(good, inside="[rt] denoiser: DLSS RR\n"), "denoiser"),
+            (run_log(good + "[rt] mode: asked high, runs ultra (integrator real-time)\n"), "mode"),
+            (run_log(good + plan_ok.replace('"off"', '"dlss"')), "plan"),
+            (run_log(good + plan_ok.replace('"built-in"', '"dlss-rr"')), "plan"),
+            (run_log(good + "[rt] plan: {not json}\n"), "plan"),
+            (good, "log: no measured window"),
+            ("[boot] x\n", "log: no measured window"),
+        )
+        for log, flag in cases:
+            cell = cell_for("", log)
+            flags = [f for r in cell["rows"] for f in r["flags"]] + cell["flags"]
             if (flag is None and flags) or (flag and not any(f.startswith(flag) for f in flags)):
                 print(f"self-test: the log {log!r} gives {flags}, expected {flag}")
                 return 1
-        refused += 3
+        refused += sum(1 for _, flag in cases if flag)
+        # Path traced asked: where Ultra ran instead the stage is flagged with the reason; where it ran, not.
+        pt = BY_KEY["4k-native-path-traced"]
+        pt_work = root / "pt"
+        pt_work.mkdir()
+        (pt_work / "benchmark.json").write_text(json.dumps(made_result(pt, "d3d12")), encoding="utf-8")
+        (pt_work / "meta.json").write_text('{"exit": 0}', encoding="utf-8")
+        pt_good = "[rt] parts: preset ultra (x)\n[rt] denoiser: the tracer's own filters\n"
+        for said, flag in (("[rt] mode: asked path_traced, runs path_traced (integrator path)\n", None),
+                           ("[rt] mode: asked path_traced, runs ultra (integrator real-time): this renderer does not path trace, Ultra runs\n", "mode: runs ultra")):
+            (pt_work / "run.log").write_text(run_log(pt_good + said), encoding="utf-8")
+            cell = read_cell(pt_work, pt, "d3d12")
+            flags = [f for r in cell["rows"] for f in r["flags"]] + cell["flags"]
+            if (flag is None and flags) or (flag and not any(f.startswith(flag) for f in flags)):
+                print(f"self-test: path traced {said!r} gives {flags}, expected {flag}")
+                return 1
+            if flag is None and cell["rows"][0].get("ran", {}).get("mode", {}).get("integrator") != "path":
+                print("self-test: the stage's own mode is not attributed")
+                return 1
+        refused += 1
         lost = cell_for("", "[d3d12] DXGI_ERROR_DEVICE_REMOVED 0x887a0006\n")
         if not any(f.startswith("device") for f in lost["flags"]):
             print("self-test: a lost card in the log was not flagged")

@@ -3288,8 +3288,11 @@ def box_in_picture(box, window, width, height):
 RAN_RENDERER = re.compile(r"^\[gpu\] (?:adapter=.* api=|(?=d3d12 debug-layer))(d3d12|d3d11|vulkan|metal)\b")
 RAN_SOFTWARE = re.compile(r'^\[gpu\] adapter="(?:[^"]*(?:Microsoft Basic Render|llvmpipe|lavapipe|SwiftShader)[^"]*"|.*" .*\bsoftware=1\b)', re.I)
 RAN_PRESET = re.compile(r"^\[rt\] parts: preset (\S+)")
+# render_config.cpp log_rt_mode: the preset asked and the mode that runs ("[rt] mode: asked path_traced, runs ultra (integrator
+# real-time): this renderer does not path trace, Ultra runs").
+RAN_MODE = re.compile(r"^\[rt\] mode: asked (\S+), runs (\S+) \(integrator ([\w-]+)\)(?:: (.*))?$")
 RAN_SHOWN = re.compile(r"\bhost: frame (\d+),.* renderer frames (\d+)$")
-PRESETS = ("low", "medium", "high", "ultra")      # render_config.h RtPreset; High where a test names none
+PRESETS = ("low", "medium", "high", "ultra", "path_traced")   # render_config.h RtPreset by id; High where a test names none
 # A picture is taken within a second of the game from the step that asked it (0 to 37 frames in the 4,000 kept ones of December 2026).
 PICTURE_LATE = 60
 # The host shows two pictures a game step on every renderer and device; under one, whole steps were never drawn.
@@ -3335,7 +3338,9 @@ def preset_asked(test):
     if any(s["action"] in ("settings", "row", "key", "text") for s in test["steps"]) or "rt-toggle" in str(test.get("diagnostics")):
         return None
     value = given.get("GALAXY_RT_PRESET", given.get("GALAXY_RAY_TRACING_QUALITY", "high"))
-    return PRESETS[int(value)] if value in ("0", "1", "2", "3") else value
+    if value in ("0", "1", "2", "3", "4"):
+        return PRESETS[int(value)]
+    return value.lower() if value.lower() in PRESETS else None   # a value that is no preset is not read: the run's own default stands
 
 
 def one_colour(path):
@@ -3369,8 +3374,15 @@ def request_checks(test, renderer, run_folder, ran, log_lines, by_key, add):
         add("a graphics card drew it", not software, software[:1])
     presets = [m.group(1) for m in map(RAN_PRESET.match, log_lines) if m]
     wanted = preset_asked(test)
+    modes = [m.groups() for m in map(RAN_MODE.match, log_lines) if m]
     if presets and wanted is not None:
-        add("the tracer's preset is %s" % wanted, presets[0] == wanted, presets[0])
+        # Path traced keeps the parts' levels at their highest: the parts line says Ultra's
+        parts = ("ultra", "path_traced") if wanted == "path_traced" else (wanted,)
+        add("the tracer's preset is %s" % wanted, presets[0] in parts, presets[0])
+    if modes and wanted is not None:
+        asked, runs, integrator, why = modes[0]
+        add("the preset asked is %s" % wanted, asked == wanted, asked)
+        add("the tracer runs %s" % wanted, runs == wanted, "%s (integrator %s)%s" % (runs, integrator, ": " + why if why else ""))
     shown = [(int(m.group(1)), int(m.group(2))) for m in map(RAN_SHOWN.search, log_lines) if m]
     if shown and shown[-1][0] >= SHOWN_FROM:
         add("a picture was shown for every game step", shown[-1][1] >= SHOWN_LEAST * shown[-1][0], "%d pictures over %d steps" % shown[-1][::-1])

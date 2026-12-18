@@ -268,6 +268,13 @@ struct NamesCodec {
     std::array<const char*, N> names;
     std::array<Alias, A> aliases;
     bool numbers;
+    // What a value out of range becomes (clamp): the last name, unless the setting names a safer one (unknown_as).
+    unsigned fallback = static_cast<unsigned>(N - 1u);
+    [[nodiscard]] constexpr NamesCodec unknown_as(unsigned value) const noexcept {
+        NamesCodec copy = *this;
+        copy.fallback = value < N ? value : static_cast<unsigned>(N - 1u);
+        return copy;
+    }
     [[nodiscard]] constexpr const char* kind() const noexcept { return "enum"; }
     template <class T>
     [[nodiscard]] bool read(std::string_view text, T& out) const noexcept {
@@ -289,7 +296,7 @@ struct NamesCodec {
     }
     template <class T>
     void clamp(T& value) const noexcept {
-        if (static_cast<std::size_t>(value) >= N) value = static_cast<T>(N - 1u);
+        if (static_cast<std::size_t>(value) >= N) value = static_cast<T>(fallback);
     }
     [[nodiscard]] std::vector<std::string> values() const {
         std::vector<std::string> texts;

@@ -79,11 +79,24 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         std::move(help)});
     }
     if (traced) {
-        static constexpr const char* kPresets[] = {"LOW", "MEDIUM", "HIGH", "ULTRA"};
-        rows.push_back({"RAY TRACING PRESET", kPresets[static_cast<std::size_t>(render.chosen.rt_preset)],
+        // Low to Ultra always; Path traced where the renderer path traces. Chosen where it does not, it stays chosen and
+        // says why (Ultra runs), and a step down goes to Ultra.
+        static constexpr const char* kPresets[] = {"LOW", "MEDIUM", "HIGH", "ULTRA", "PATH TRACED"};
+        const unsigned preset = std::min(static_cast<unsigned>(render.chosen.rt_preset), 4u);
+        std::string preset_text = kPresets[preset];
+        if (render.chosen.rt_preset == RtPreset::PathTraced && !state.can.path_traced.runs) {
+            preset_text += std::string(" (") + state.can.path_traced.why + ")";
+        }
+        rows.push_back({"RAY TRACING PRESET", std::move(preset_text),
                         [&host](RenderConfig& draft, int delta) {
-                            draft.chosen.rt_preset = static_cast<RtPreset>(
-                                settings_step(static_cast<unsigned>(draft.chosen.rt_preset), 4u, delta));
+                            const GraphicsPageState now = host.query(draft);
+                            const unsigned offered = now.can.path_traced.runs ? 5u : kRtRealTimePresets;
+                            const unsigned at = static_cast<unsigned>(draft.chosen.rt_preset);
+                            if (at >= offered) {
+                                if (delta < 0) draft.chosen.rt_preset = RtPreset::Ultra;
+                            } else {
+                                draft.chosen.rt_preset = static_cast<RtPreset>(settings_step(at, offered, delta));
+                            }
                             settle(draft, host.query(draft));
                         },
                         state.ray_tracing_rounded

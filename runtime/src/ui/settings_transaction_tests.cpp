@@ -71,6 +71,7 @@ constexpr Offer kNot{false, "NOT HERE"};
 Capabilities everything() {
     return {.enhanced = kRuns,
             .ray_traced = kRuns,
+            .path_traced = {false, "NOT WITH THIS RENDERER"},
             .upscalers = {kRuns, kRuns, kRuns, kRuns, kRuns, kRuns, kRuns},
             .ray_reconstruction = kRuns,
             .dlss_frames = kRuns,

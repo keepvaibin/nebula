@@ -23,6 +23,7 @@ struct Offer {
 struct Capabilities {
     Offer enhanced;
     Offer ray_traced;
+    Offer path_traced;  // RtPreset::PathTraced: the renderer path traces (render::path_traced_runs)
     std::array<Offer, 7> upscalers;  // by RenderConfig::upscaler; Off is always offered
     Offer ray_reconstruction;
     Offer dlss_frames;

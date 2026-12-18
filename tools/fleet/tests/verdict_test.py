@@ -274,6 +274,15 @@ AFTER = {
 
 
 class Judged(unittest.TestCase):
+    def test_rt_mode_is_what_ran(self):
+        """The mode the log says ran is the fact: a path traced run that fell back to Ultra reads ultra; no mode line, no fact."""
+        fell = LOG + "[rt] mode: asked path_traced, runs ultra (integrator real-time): this renderer does not path trace, Ultra runs\n"
+        ran = LOG + "[rt] mode: asked path_traced, runs path_traced (integrator path)\n"
+        self.assertEqual(verdict.log_facts(fell)["rt_mode"], "ultra")
+        self.assertEqual(verdict.log_facts(ran)["rt_mode"], "path_traced")
+        self.assertNotIn("rt_mode", verdict.log_facts(LOG))
+        self.assertEqual(verdict.log_facts(ran + fell.splitlines()[-1] + "\n")["rt_mode"], {"changed": ["path_traced", "ultra"]})
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="verdict-test-")
         self.addCleanup(folder.cleanup)

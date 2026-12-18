@@ -29,6 +29,7 @@ constexpr Offer no(const char* why) { return {false, why}; }
 Capabilities plain_pc() {
     return {.enhanced = kRuns,
             .ray_traced = no("NEEDS A GRAPHICS CARD THAT TRACES RAYS"),
+            .path_traced = no("NOT WITH THIS RENDERER"),
             .upscalers = {kRuns, kRuns, kRuns, no("NEEDS AN NVIDIA RTX GPU"), no("NEEDS NEWER GPU FEATURES"), kRuns,
                           no("NOT WITH THIS RENDERER")},
             .ray_reconstruction = no("NEEDS AN NVIDIA RTX GPU"),
@@ -155,6 +156,29 @@ void look_rows() {
     step(host, config, "RAY TRACING PRESET", 1);
     check(config.chosen.rt_preset == RtPreset::Ultra && config.ray_tracing_quality == 3u && config.ray_tracing_levels[2] == 4u,
           "up past Ultra stays Ultra, every part with it");
+    check(value_of(host, config, "RAY TRACING PRESET") == "ULTRA", "path traced is not offered where the renderer does not path trace");
+    // Where the renderer path traces, a fifth step: path traced, its own integrator.
+    host.can.path_traced = kRuns;
+    galaxy::render::note_path_traced_runs(true);
+    step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::PathTraced && config.ray_tracing_mode == 4u &&
+              config.ray_tracing_integrator == RenderConfig::kRtIntegratorPath && value_of(host, config, "RAY TRACING PRESET") == "PATH TRACED",
+          "where the renderer path traces, up past Ultra is path traced");
+    step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::PathTraced, "and up past path traced stays there");
+    // The same choice where it does not run: kept, said, Ultra runs; a step down is Ultra, a step up stays.
+    host.can.path_traced = no("NOT WITH THIS RENDERER");
+    galaxy::render::note_path_traced_runs(false);
+    derive_engine_fields(config, 0u);
+    check(value_of(host, config, "RAY TRACING PRESET") == "PATH TRACED (NOT WITH THIS RENDERER)" && config.ray_tracing_mode == 3u &&
+              config.ray_tracing_mode_fallback == RenderConfig::kRtFallbackNoPathTracer,
+          "path traced where it does not run says why, and Ultra runs");
+    step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::PathTraced, "a step up from it changes nothing");
+    step(host, config, "RAY TRACING PRESET", -1);
+    check(config.chosen.rt_preset == RtPreset::Ultra && config.ray_tracing_mode == 3u, "a step down from it is Ultra");
+    step(host, config, "RAY TRACING PRESET", 1);
+    check(config.chosen.rt_preset == RtPreset::Ultra, "and from Ultra it is not offered again");
     for (int s = 0; s < 5; ++s) step(host, config, "RAY TRACING PRESET", -1);
     check(config.chosen.rt_preset == RtPreset::Low && config.ray_tracing_enabled, "and down past Low stays Low, still ray traced");
     host.rounded = true;

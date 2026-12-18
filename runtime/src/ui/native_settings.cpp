@@ -282,6 +282,7 @@ ui::Capabilities graphics_capabilities() {
     return {
         .enhanced = {true, nullptr},  // the core every renderer shares lights it
         .ray_traced = offer(ray_tracing_offered(), d3d11 ? "NEEDS DIRECT3D 12 OR VULKAN" : "NEEDS A GRAPHICS CARD THAT TRACES RAYS"),
+        .path_traced = offer(ray_tracing_offered() && path_traced_runs(), "NOT WITH THIS RENDERER"),
         .upscalers = {ui::Offer{true, nullptr}, ui::Offer{true, nullptr}, upscaler(2u, fsr3_available()), upscaler(3u, window.dlss),
                       upscaler(4u, window.xess), upscaler(5u, sgsr2_available()), upscaler(6u, metalfx_available())},
         .ray_reconstruction = offer(window.dlss_rr, rtx ? "NEEDS ITS DLSS FILES" : "NEEDS AN NVIDIA RTX GPU"),

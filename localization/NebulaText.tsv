@@ -2590,6 +2590,7 @@ S.ON_AND_BOOST	On and boost		Activé et boost	Activé et boost	Activado y aceler
 S.ORIGINAL	Original		Original	Original	Original	Original	Original	Originale	Origineel	Original	オリジナル	원본	原版	原版
 S.PICTURE	Visuals		Image	Image	Imagen	Imagen	Bild	Immagine	Beeld	Imagem	画面	화면	画面	畫面
 S.RAY_TRACED	Ray traced		Lancer de rayons	Lancer de rayons	Trazado de rayos	Trazado de rayos	Raytracing	Ray tracing	Raytracing	Traçado de raios	レイトレーシング	레이 트레이싱	光线追踪	光線追蹤
+S.PATH_TRACED	Path traced		Tracé de chemins	Tracé de chemins	Trazado de trayectorias	Trazado de trayectorias	Pathtracing	Path tracing	Pathtracing	Traçado de caminhos	パストレーシング	패스 트레이싱	路径追踪	路徑追蹤
 S.REFLEX	NVIDIA Reflex		NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex	NVIDIA Reflex
 S.ANTI-LAG	AMD Anti-Lag 2		AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2	AMD Anti-Lag 2
 S.XELL	Intel XeLL		Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL	Intel XeLL

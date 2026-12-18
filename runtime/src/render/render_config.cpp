@@ -261,6 +261,8 @@ static constexpr const char* kOldTemporalNames[] = {"native", "quality", "balanc
 static constexpr const char* kOldSpatialNames[] = {"manual", "quality", "balanced", "performance", "ultra_performance",
                                                    "ultra_quality"};
 static constexpr const char* kOldLevelNames[] = {"off", "low", "medium", "high", "ultra"};
+// 2.0.0's ray_tracing_quality: the four real-time presets, never path traced (that id is rt_preset's alone).
+static constexpr const char* kOldQualityNames[] = {"low", "medium", "high", "ultra"};
 static constexpr const char* kOldDenoiserNames[] = {"auto", "dlss", "built-in"};
 static constexpr const char* kOldReconstructionNames[] = {"auto", "on", "off"};
 // The parts' keys, in the order of RenderConfig::ray_tracing_levels.
@@ -294,7 +296,7 @@ struct OldKeys {
         if (key == "per_pixel_lighting") return flag(per_pixel_lighting);
         if (key == "temporal_quality") return place(temporal_quality, Named(kOldTemporalNames));
         if (key == "spatial_quality") return place(spatial_quality, Named(kOldSpatialNames));
-        if (key == "ray_tracing_quality") return place(ray_tracing_quality, Named(kRtPresetNames));
+        if (key == "ray_tracing_quality") return place(ray_tracing_quality, Named(kOldQualityNames));
         if (key == "ray_tracing_denoiser") {
             // The denoiser Nebula no longer has (the one line that may name it) loads as auto.
             return place(denoiser, Named(kOldDenoiserNames, Alias{"nrd", 0u}, Alias{"3", 0u}, Alias{"dlss-rr", 1u},
@@ -323,7 +325,7 @@ struct OldKeys {
 static RtPreset nearest_preset(const unsigned (&levels)[6]) noexcept {
     unsigned best = 0u;
     unsigned nearest = ~0u;
-    for (unsigned preset = 0; preset < 4u; ++preset) {
+    for (unsigned preset = 0; preset < kRtRealTimePresets; ++preset) {  // custom levels never become path traced
         unsigned parts[6]{};
         RenderConfig::ray_tracing_preset_levels(preset, parts);
         unsigned distance = 0u;
@@ -410,6 +412,9 @@ static void clamp_render_config(RenderConfig& cfg) {
     cfg.spatial_quality = std::min(cfg.spatial_quality, 5u);
     cfg.ray_tracing_quality = std::min(cfg.ray_tracing_quality, 3u);
     cfg.ray_tracing_denoiser = std::min(cfg.ray_tracing_denoiser, 2u);
+    cfg.ray_tracing_mode = std::min(cfg.ray_tracing_mode, 4u);
+    cfg.ray_tracing_integrator = std::min(cfg.ray_tracing_integrator, 1u);
+    cfg.ray_tracing_mode_fallback = std::min(cfg.ray_tracing_mode_fallback, 1u);
     cfg.gpu.back() = '\0';
 }
 
@@ -542,7 +547,7 @@ std::string config_text(const ConfigFile& file) {
     line("per_pixel_lighting", old.per_pixel_lighting ? "1" : "0");
     line("temporal_quality", std::to_string(old.temporal_quality));
     line("spatial_quality", std::to_string(old.spatial_quality));
-    line("ray_tracing_quality", kRtPresetNames[old.ray_tracing_quality]);
+    line("ray_tracing_quality", kOldQualityNames[std::min(old.ray_tracing_quality, 3u)]);
     line("ray_tracing_denoiser", kOldDenoiserNames[old.ray_tracing_denoiser]);
     return text;
 }
@@ -737,11 +742,35 @@ bool curved_surfaces_offered() noexcept {
 }
 
 namespace {
+// The mode the preset chosen runs as on this renderer (ray_tracing_mode, _integrator, _mode_fallback), for a config whose
+// other derived fields its caller set.
+void settle_rt_mode(RenderConfig& cfg) noexcept {
+    const RtModeRun run = rt_mode_run(cfg.chosen.rt_preset, path_traced_runs());
+    cfg.ray_tracing_mode = run.mode;
+    cfg.ray_tracing_mode_fallback = run.fallback;
+    cfg.ray_tracing_integrator = run.mode == static_cast<unsigned>(RtPreset::PathTraced) ? RenderConfig::kRtIntegratorPath
+                                                                                         : RenderConfig::kRtIntegratorRealTime;
+}
+
+// The log says the preset asked for and the mode that runs, and why they differ, each time either changes while traced.
+void log_rt_mode(const RenderConfig& cfg) {
+    static std::atomic<unsigned> s_logged{~0u};
+    const unsigned asked = static_cast<unsigned>(cfg.chosen.rt_preset);
+    const unsigned key = cfg.ray_tracing_enabled ? (asked << 8u) | (cfg.ray_tracing_mode << 4u) | cfg.ray_tracing_mode_fallback : ~1u;
+    if (s_logged.exchange(key, std::memory_order_relaxed) == key || !cfg.ray_tracing_enabled) return;
+    std::fprintf(stderr, "[rt] mode: asked %s, runs %s (integrator %s)%s\n", rt_mode_name(asked), rt_mode_name(cfg.ray_tracing_mode),
+                 cfg.ray_tracing_integrator == RenderConfig::kRtIntegratorPath ? "path" : "real-time",
+                 cfg.ray_tracing_mode_fallback == RenderConfig::kRtFallbackNoPathTracer
+                     ? ": this renderer does not path trace, Ultra runs"
+                     : "");
+}
+
 void publish_render_config(const RenderConfig& cfg) {
     s_lock.lock();
     s_config = cfg;
     s_config_generation.fetch_add(1u, std::memory_order_release);
     s_lock.unlock();
+    log_rt_mode(cfg);
 }
 
 // config.ini whole; nothing when it is not there or cannot be read.
@@ -773,8 +802,22 @@ void set_render_config(const RenderConfig& cfg, ui::EngineCaller) {
     RenderConfig next = cfg;
     clamp_render_config(next);
     choices_from_engine(next, auto_upscaler());
+    settle_rt_mode(next);
     publish_render_config(next);
 }
+
+void note_path_traced_runs(bool runs) noexcept {
+    if (detail::path_traced_running.exchange(runs, std::memory_order_relaxed) == runs) return;
+    // What runs follows at once: the published config's mode is settled again, its choices untouched.
+    s_lock.lock();
+    settle_rt_mode(s_config);
+    s_config.ray_tracing_quality = std::min(s_config.ray_tracing_mode, 3u);
+    s_config_generation.fetch_add(1u, std::memory_order_release);
+    const RenderConfig now = s_config;
+    s_lock.unlock();
+    log_rt_mode(now);
+}
+
 
 RenderFeatureCaps get_render_feature_caps() {
     s_lock.lock_shared();

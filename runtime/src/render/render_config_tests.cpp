@@ -287,8 +287,100 @@ bool old_files() {
 
 }  // namespace
 
+// The five ray tracing presets by their stable ids (render_config.h RtPreset): 0-3 the real-time tracer, 4 path traced,
+// which runs only where the renderer path traces and is never reached by a value that is no preset.
+bool five_presets() {
+    using namespace galaxy::render;
+    bool passed = true;
+    const auto preset_of = [](std::string_view text) {
+        bool rounded = false;
+        return read_config_text(text, {}, &rounded).render.chosen.rt_preset;
+    };
+    const auto key_of = [](const ConfigFile& file, const char* key) {
+        const Lines lines = lines_of(config_text(file));
+        return lines.contains(key) ? lines.at(key) : std::string("(none)");
+    };
+    // Each id and name reads as itself, and is written as its name; the old key beside it says the real-time level.
+    const char* const names[] = {"low", "medium", "high", "ultra", "path_traced"};
+    for (unsigned id = 0; id < 5u; ++id) {
+        const ConfigFile by_name = read_config_text(std::string("look=ray_traced\nrt_preset=") + names[id] + "\n", {});
+        const ConfigFile by_id = read_config_text("look=ray_traced\nrt_preset=" + std::to_string(id) + "\n", {});
+        passed &= expect(static_cast<unsigned>(by_name.render.chosen.rt_preset) == id && by_id.render.chosen.rt_preset == by_name.render.chosen.rt_preset,
+                         (std::string("rt_preset ") + names[id] + " and its id read as that preset").c_str());
+        passed &= expect(key_of(by_name, "rt_preset") == names[id], (std::string("rt_preset ") + names[id] + " is written by name").c_str());
+        passed &= expect(key_of(by_name, "ray_tracing_quality") == names[id < 4u ? id : 3u],
+                         (std::string("the old key beside rt_preset ") + names[id] + " is its real-time level").c_str());
+        const ConfigFile again = read_config_text(config_text(by_name), {});
+        passed &= expect(again.render.chosen.rt_preset == by_name.render.chosen.rt_preset,
+                         (std::string("rt_preset ") + names[id] + " is read back as written").c_str());
+    }
+    // A value that is no preset is not read: the setting keeps what it had (High, or the file's other word for it).
+    for (const char* bad : {"5", "9", "255", "4294967300", "-1", "pathtraced", "path traced", "path_traced_max", "max", "reference", ""}) {
+        passed &= expect(preset_of(std::string("rt_preset=") + bad + "\n") == RtPreset::High,
+                         (std::string("rt_preset=") + bad + " is not read (High stays)").c_str());
+        passed &= expect(preset_of(std::string("rt_preset=") + bad + "\nray_tracing_quality=ultra\n") == RtPreset::Ultra,
+                         (std::string("rt_preset=") + bad + " beside the old key: the old key's Ultra, as an older Nebula reads a newer file").c_str());
+    }
+    // 2.0.0's key names the real-time levels only.
+    passed &= expect(preset_of("ray_tracing_quality=path_traced\n") == RtPreset::High && preset_of("ray_tracing_quality=4\n") == RtPreset::High,
+                     "the old key never names path traced");
+    // Custom levels, every part at its highest, are Ultra (the nearest real-time preset), never path traced.
+    {
+        bool rounded = false;
+        const ConfigFile custom = read_config_text("ray_tracing_custom=1\nray_tracing_sun=ultra\nray_tracing_lights=ultra\nray_tracing_gi=ultra\n"
+                                                   "ray_tracing_reflections=ultra\nray_tracing_clear=ultra\nray_tracing_volume=ultra\n", {}, &rounded);
+        passed &= expect(custom.render.chosen.rt_preset == RtPreset::Ultra && rounded, "custom levels at their highest are Ultra, said as rounded");
+    }
+    // A value out of range in memory becomes High, never path traced.
+    {
+        ConfigFile file{};
+        file.render.chosen.rt_preset = static_cast<RtPreset>(7);
+        for (const galaxy::settings::Descriptor& setting : config_descriptors()) {
+            if (std::string_view(setting.key) == "rt_preset") setting.clamp(&file);
+        }
+        passed &= expect(file.render.chosen.rt_preset == RtPreset::High, "a preset out of range becomes High");
+        passed &= expect(rt_mode_run(static_cast<RtPreset>(7), true).mode == 2u, "and runs as High even where path tracing runs");
+    }
+    // What runs: path traced only where the renderer path traces; else Ultra, said.
+    {
+        note_path_traced_runs(false);
+        RenderConfig cfg{};
+        cfg.chosen.look = Look::RayTraced;
+        cfg.chosen.rt_preset = RtPreset::PathTraced;
+        derive_engine_fields(cfg, 0u);
+        passed &= expect(cfg.ray_tracing_mode == 3u && cfg.ray_tracing_mode_fallback == RenderConfig::kRtFallbackNoPathTracer &&
+                             cfg.ray_tracing_integrator == RenderConfig::kRtIntegratorRealTime && cfg.ray_tracing_quality == 3u &&
+                             cfg.chosen.rt_preset == RtPreset::PathTraced,
+                         "path traced where the renderer does not path trace: Ultra runs, said, the choice kept");
+        set_render_config(cfg);
+        note_path_traced_runs(true);
+        const RenderConfig live = get_render_config();
+        passed &= expect(live.ray_tracing_mode == 4u && live.ray_tracing_integrator == RenderConfig::kRtIntegratorPath &&
+                             live.ray_tracing_mode_fallback == RenderConfig::kRtFallbackNone && live.ray_tracing_quality == 3u,
+                         "the renderer saying it path traces runs the chosen path traced at once");
+        RenderConfig ultra = cfg;
+        ultra.chosen.rt_preset = RtPreset::Ultra;
+        derive_engine_fields(ultra, 0u);
+        passed &= expect(ultra.ray_tracing_mode == 3u && ultra.ray_tracing_integrator == RenderConfig::kRtIntegratorRealTime &&
+                             ultra.ray_tracing_mode_fallback == RenderConfig::kRtFallbackNone,
+                         "Ultra is the real-time tracer wherever path tracing runs");
+        for (unsigned id = 0; id < 4u; ++id) {
+            RenderConfig each = cfg;
+            each.chosen.rt_preset = static_cast<RtPreset>(id);
+            derive_engine_fields(each, 0u);
+            passed &= expect(each.ray_tracing_mode == id && each.ray_tracing_quality == id, "each real-time preset runs as itself");
+        }
+        note_path_traced_runs(false);
+        passed &= expect(get_render_config().ray_tracing_mode == 3u && get_render_config().chosen.rt_preset == RtPreset::PathTraced,
+                         "and back to Ultra when it no longer does, still chosen");
+        set_render_config(RenderConfig{});
+    }
+    return passed;
+}
+
 int main() {
     bool passed = old_files();
+    passed &= five_presets();
 
     {
         // GH/45: frame generation chosen holds presents to 60 only while frames are generated; while the game does not

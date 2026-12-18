@@ -1894,6 +1894,8 @@ const NebulaTextRow cNebulaTextRows[] = {
      {u"White level", nullptr, u"Niveau de blanc", u"Niveau de blanc", u"Nivel de blanco", u"Nivel de blanco", u"Wei\u00DFwert", u"Livello del bianco", u"Witniveau", u"N\u00EDvel de branco", u"\u767D\u30EC\u30D9\u30EB", u"\uD654\uC774\uD2B8 \uB808\uBCA8", u"\u767D\u8272\u7535\u5E73", u"\u767D\u8272\u6E96\u4F4D"}},
     {"S.PARTICLES_AND_EFFECTS",
      {u"Particles and effects", nullptr, u"Particules et effets", u"Particules et effets", u"Part\u00EDculas y efectos", u"Part\u00EDculas y efectos", u"Partikel und Effekte", u"Particelle ed effetti", u"Deeltjes en effecten", u"Part\u00EDculas e efeitos", u"\u30D1\u30FC\u30C6\u30A3\u30AF\u30EB\u3068\u30A8\u30D5\u30A7\u30AF\u30C8", u"\uD30C\uD2F0\uD074\uACFC \uD6A8\uACFC", u"\u7C92\u5B50\u548C\u7279\u6548", u"\u7C92\u5B50\u548C\u7279\u6548"}},
+    {"S.PATH_TRACED",
+     {u"Path traced", nullptr, u"Trac\u00E9 de chemins", u"Trac\u00E9 de chemins", u"Trazado de trayectorias", u"Trazado de trayectorias", u"Pathtracing", u"Path tracing", u"Pathtracing", u"Tra\u00E7ado de caminhos", u"\u30D1\u30B9\u30C8\u30EC\u30FC\u30B7\u30F3\u30B0", u"\uD328\uC2A4 \uD2B8\uB808\uC774\uC2F1", u"\u8DEF\u5F84\u8FFD\u8E2A", u"\u8DEF\u5F91\u8FFD\u8E64"}},
     {"S.PAUSE",
      {u"Pause", nullptr, u"Pause", u"Pause", u"Pausa", u"Pausa", u"Pause", u"Pausa", u"Pauze", u"Pausar", u"\u30DD\u30FC\u30BA", u"\uC77C\uC2DC \uC815\uC9C0", u"\u6682\u505C", u"\u66AB\u505C"}},
     {"S.PERFORMANCE",

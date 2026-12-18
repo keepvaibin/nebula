@@ -43,7 +43,7 @@ anisotropic_filtering	config	render.anisotropic_filtering	set	1|2|4|8|16	1	Graph
 curved_surfaces	config	render.curved_surfaces	bool	0|1	1	Graphics	CurvedSurfaces	now	-	y	y	the renderer offers it (curved_surfaces_offered)	Curved surfaces
 ambient_occlusion	config	render.ambient_occlusion	bool	0|1	0	Graphics	AmbientOcclusion	now	-	y	y	not ray traced; one choice with ambient_occlusion_ssao	Ambient occlusion
 ambient_occlusion_ssao	config	render.ambient_occlusion_ssao	bool	0|1	0	Graphics	AmbientOcclusion	now	-	y	y	not ray traced; one choice with ambient_occlusion	Ambient occlusion
-rt_preset	config	render.chosen.rt_preset	enum	low|medium|high|ultra	high	Graphics	RtPreset	now	-	y	n	look ray_traced	Ray tracing preset
+rt_preset	config	render.chosen.rt_preset	enum	low|medium|high|ultra|path_traced	high	Graphics	RtPreset	now	-	y	n	look ray_traced; path_traced (4) where the renderer path traces, else Ultra runs	Ray tracing preset
 rt_denoiser	config	render.chosen.rt_denoiser	enum	auto|ray_reconstruction|built_in	auto	Graphics	RtDenoiser	rebuild	-	y	-	look ray_traced; ray_reconstruction with DLSS on NVIDIA RTX where its files are installed	Denoiser
 ray_tracing_landing_shadow	config	render.ray_tracing_landing_shadow	enum	off|airborne|classic	airborne	Graphics	RtLandingShadow	now	-	y	-	look ray_traced; the tracer's mark under the player: off, only in the air, or always	Landing shadow
 bloom	config	render.bloom	int	0..200/10	100	Graphics	Bloom	now	-	y	y	-	Bloom
