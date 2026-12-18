@@ -89,11 +89,11 @@ SnowCapsuleGalaxy	stage				aurorasky		50 130		ice under an aurora, over an ice p
 SnowCapsuleGalaxy	sky-sun	sky-mean	1	290 300 314					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 SnowCapsuleGalaxy	planet-shine	-0.0429 -0.9991 0.0073	75.2	21.7 51.8 73.1	aurorasky/GreenPlanetMat_v
 HoneyBeeKingdomGalaxy	stage				halfgalaxysky		80 160		day above, night below
-HoneyBeeKingdomGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its day half is brightest in a haze along the horizon all the way round, no glow of a sun, and every key the game names for it follows the camera
+HoneyBeeKingdomGalaxy	sky-sun	0.2666 0.766 0.5849	1	314 300 275					its sky's mean light lies straight overhead (a haze along the horizon all the way round), which leaves every upright face at grazing while the game's own key, which follows the camera, lights them: here 50 degrees up on the bearing the Queen Bee faces (HoneyQueenZone turned 24.5 degrees, she faces its +z), so her face and the hive's walls take it as the game shows them
 ReverseKingdomGalaxy	stage				halfgalaxysky		80 160		autumn: the same sky, a warmer sun
 ReverseKingdomGalaxy	sky-sun	sky-mean	1	314 280 225					where its sky's light comes from in the mean, over its horizon: its day half is brightest in a haze along the horizon all the way round, no glow of a sun, and every key the game names for it follows the camera
 HoneyBeeExGalaxy	stage				cloudsky		80 160		above the clouds
-HoneyBeeExGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
+HoneyBeeExGalaxy	sky-sun	0.4545 0.766 0.4545	1	314 300 275					its sky's mean light lies straight overhead, which leaves the climbing walls at grazing while the game's own key follows the camera: here 50 degrees up between the bearings the first two walls face (WallClimbEXAZone +z, WallClimbEXBZone +x; the summit's wall faces away)
 BeltConveyerExGalaxy	stage				cloudsky		80 160		above the clouds
 BeltConveyerExGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 TamakoroExLv1Galaxy	stage				cloudsky		80 160		above the clouds
