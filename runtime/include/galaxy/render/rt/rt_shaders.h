@@ -85,6 +85,11 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves
 // (rt_stage.h rt_pipelines_made, for a watchdog; RtHoldWatch).
 inline std::atomic<std::uint32_t> g_rt_pipelines_made{0u};
+// Every pass a start's thread (RtMaking) has been asked for and not yet finished (made or refused), this process: what a
+// scene's load still waits for (RenderCore::pipeline_progress, NEBULA_OPTION_SCENE_PIPELINES), so play begins with no
+// pass in flight. On Direct3D 12 a pass's creation holds the frame's Present (core/present_gate.h): transmit's 16 s
+// compile on a cold driver cache held rt-arrival's at frame 9 in play's first seconds, read as NEB-N05 (TO-PEER 33).
+inline std::atomic<std::uint32_t> g_rt_pipelines_making{0u};
 
 // A start's hold for its passes (RenderCore::rt_hold_for_start) ends when no pass has been made for kRtStartStillMost:
 // a compile that froze, never a slow one (the slowest seen, a cold reference pass, 20.6 s). The game then goes on and
@@ -173,15 +178,22 @@ public:
         // The clear layer's first: the slowest begin at once, beside the rest.
         std::stable_partition(passes.begin(), passes.end(),
                               [](unsigned p) { return p < kPasses && rt_shader_clear_layer(static_cast<RtShader>(p)); });
-        thread_ = std::thread([this, passes = std::move(passes), make]() mutable {
-            const bool all = rt_make_each(passes, [this, &make](unsigned p) {
+        const auto asked = static_cast<std::uint32_t>(passes.size());
+        g_rt_pipelines_making.fetch_add(asked, std::memory_order_release);
+        thread_ = std::thread([this, passes = std::move(passes), make, asked]() mutable {
+            std::atomic<std::uint32_t> finished{0u};
+            const bool all = rt_make_each(passes, [this, &make, &finished](unsigned p) {
                 const bool made = make(p);
                 if (made && p < kPasses) {
                     made_[p].store(true, std::memory_order_release);
                     g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
                 }
+                finished.fetch_add(1u, std::memory_order_relaxed);
+                g_rt_pipelines_making.fetch_sub(1u, std::memory_order_release);
                 return made;
             });
+            // Each pass is asked of make once (rt_make_each); any it never reached is no longer waited for either.
+            g_rt_pipelines_making.fetch_sub(asked - std::min(asked, finished.load()), std::memory_order_release);
             result_.store(all ? 1 : -1, std::memory_order_release);
         });
     }

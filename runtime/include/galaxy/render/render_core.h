@@ -23,6 +23,7 @@
 #include "galaxy/render/interval_bins.h"
 #include "galaxy/render/render_queue.h"
 #include "galaxy/render/renderer_common.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/frame_interpolation.h"
@@ -194,8 +195,10 @@ public:
         // Registered counts from the moment the game names a pipeline: the cook's list, registered at the start, is
         // still to make before the render thread has been handed it (the title's wait asks in those first frames).
         const std::uint32_t count = registries_.registered_pipeline_count();
+        // The tracer's passes still being made count with the forms left for a load (rt_shaders.h g_rt_pipelines_making):
+        // the scene's load waits for them too, and play begins with none in flight (TO-PEER 33).
         return {static_cast<std::uint32_t>(pipelines_.created()), pipelines_.pending() + (count > queued ? count - queued : 0u),
-                pipelines_.later(), pipelines_.warm()};
+                pipelines_.later() + g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
     // Taken by the render thread's next queueing of the registered pipelines (render_api.h).
@@ -556,7 +559,9 @@ private:
     void note_load_end_shown(const NebulaFrameList& list) noexcept;
     unsigned load_end_shown_ = 0u;
     void scan_list(core::ListData& now);
-    void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
+    // False: the matrix ring had no room for the walk's rows or instance table (its frame asked too few, or the ring could
+    // not grow): nothing of the list is drawn this frame, the picture shown stays, and the ring grows before the next.
+    [[nodiscard]] bool prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     // `placed`: which pointer sources placed views this picture (bit 0 the pointer, bit 1 the finger); their blocks
     // (walk_block_placed_) are packed without motions.
     void plan_compose(core::ListData& now, const core::ListData* before, bool moving, std::uint8_t placed);
@@ -781,6 +786,7 @@ private:
     // The compose pass's jobs dispatched, and the walks whose compose blocks the CPU made (the renderer could not run it).
     std::uint64_t stat_compose_jobs_ = 0u, stat_compose_missed_walks_ = 0u;
     unsigned compose_room_missed_ = 0u;  // walks the matrix ring had no room for the compose pass in (logged five times)
+    unsigned matrix_rows_missed_ = 0u;   // walks the matrix ring had no room for the rows of (logged five times)
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
     // begin_walk_frame's, kept from frame to frame: the frame's incoming models (id, place) sorted, and each block's model.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_incoming_models_;
