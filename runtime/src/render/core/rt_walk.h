@@ -337,6 +337,16 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
+// Stretches timed beside the nodes' own: transmit's second and third dispatches, the water seen from under it
+// (TransmitUnder, the camera under water) and glass, crystals and bubbles (TransmitGlass), each a line of its own in the
+// pass times and the benchmark's table, so the water's three parts are told apart (rt_walk.cpp record). "transmit" is
+// then the water and falls alone.
+inline constexpr const char* kRtTimedExtraNames[] = {"transmit-under", "transmit-glass"};
+inline constexpr std::size_t kRtTimedTransmitUnder = kRtNodeCount, kRtTimedTransmitGlass = kRtNodeCount + 1u;
+inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
+inline constexpr const char* rt_timed_name(std::size_t n) {
+    return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];
+}
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
 inline constexpr const char* kRtBuildsName = "builds";
@@ -1079,8 +1089,8 @@ struct RtImageLife {
 // level's passes is the level's, and the walk's stretch is the whole.
 inline constexpr std::uint32_t kRtPassTimesFrames = 300u;
 struct RtPassTimes {
-    std::array<double, kRtNodeCount> ms{};             // summed over the frames that timed the node
-    std::array<std::uint32_t, kRtNodeCount> frames{};  // frames that timed it
+    std::array<double, kRtTimedCount> ms{};             // summed over the frames that timed the node (or extra stretch)
+    std::array<std::uint32_t, kRtTimedCount> frames{};  // frames that timed it
     double walk_ms = 0.0;
     std::uint32_t walk_frames = 0u;
     unsigned width = 0u, height = 0u;

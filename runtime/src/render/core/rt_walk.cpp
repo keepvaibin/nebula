@@ -145,7 +145,7 @@ constexpr std::size_t kNodeAccumulateFirst = node_named("accumulate-first");
 constexpr std::size_t kNodeAccumulate = node_named("accumulate");
 constexpr std::size_t kNodeAccumulateBack = node_named("accumulate-back");
 constexpr std::size_t kNodeSharcClear = node_named("sharc-clear");
-static_assert(kRtNodeCount <= rt::kTimedPasses, "every node of the frame graph has a timed stretch of its own");
+static_assert(kRtTimedCount <= rt::kTimedPasses, "every node of the frame graph, and each extra stretch, has a timed stretch of its own");
 static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && kNodeAccumulate < kRtNodeCount &&
               kNodeAccumulateBack < kRtNodeCount && kNodeSharcClear < kRtNodeCount);
 
@@ -598,9 +598,9 @@ std::string rt_pass_times_line(const RtPassTimes& times) {
     std::snprintf(text, sizeof(text), "%ux%u parts 0x%X, mean of %u frames: walk %.3f ms (%u passes in %u levels);", times.width,
                   times.height, times.parts, times.walk_frames, times.walk_ms / times.walk_frames, times.passes, times.levels);
     std::string line = text;
-    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+    for (std::size_t n = 0; n < kRtTimedCount; ++n) {
         if (times.frames[n] != 0u) {
-            std::snprintf(text, sizeof(text), " %s %.3f", kRtNodes[n].name, times.ms[n] / times.frames[n]);
+            std::snprintf(text, sizeof(text), " %s %.3f", rt_timed_name(n), times.ms[n] / times.frames[n]);
             line += text;
         }
     }
@@ -633,16 +633,16 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     }
     // Each pass's ticks, read once (timed_ticks clears them): the benchmark's table and the window's means both take them
     // (the means read 0 for every pass under the benchmark before: its table had cleared them first).
-    std::array<std::uint64_t, kRtNodeCount> ends{};  // from the walk's first mark (timed_since), read before any is cleared
-    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+    std::array<std::uint64_t, kRtTimedCount> ends{};  // from the walk's first mark (timed_since), read before any is cleared
+    for (std::size_t n = 0; n < kRtTimedCount; ++n) {
         ends[n] = backend_.timed_since(rt::kTimedWalk, rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot);
     }
     const std::uint64_t walk = backend_.timed_ticks(rt::kTimedWalk, frame_slot);
-    std::array<std::uint64_t, kRtNodeCount> ticks{};
-    std::array<std::uint32_t, kRtNodeCount> order{};
+    std::array<std::uint64_t, kRtTimedCount> ticks{};
+    std::array<std::uint32_t, kRtTimedCount> order{};
     std::size_t timed = 0u;
     bool tiled = walk != 0u;
-    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+    for (std::size_t n = 0; n < kRtTimedCount; ++n) {
         ticks[n] = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot);
         if (ticks[n] != 0u) {
             order[timed++] = static_cast<std::uint32_t>(n);
@@ -672,13 +672,13 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     }
     if (walk != 0u && ::galaxy::bench::tracer_timed()) {
         // The benchmark's table (benchmark.h): the frame's own passes, and the structures' builds before them as one more.
-        std::array<const char*, kRtNodeCount + 1u> names{};
-        std::array<double, kRtNodeCount + 1u> ms{};
+        std::array<const char*, kRtTimedCount + 1u> names{};
+        std::array<double, kRtTimedCount + 1u> ms{};
         std::size_t count = 0u;
         double whole = static_cast<double>(walk) * ms_per_tick;
-        for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+        for (std::size_t n = 0; n < kRtTimedCount; ++n) {
             if (ticks[n] != 0u) {
-                names[count] = kRtNodes[n].name;
+                names[count] = rt_timed_name(n);
                 ms[count++] = static_cast<double>(ticks[n]) * ms_per_tick;
             }
         }
@@ -689,7 +689,7 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
         }
         ::galaxy::bench::note_tracer_frame(names.data(), ms.data(), count, whole);
     }
-    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+    for (std::size_t n = 0; n < kRtTimedCount; ++n) {
         if (ticks[n] != 0u) {
             pass_times_.ms[n] += static_cast<double>(ticks[n]) * ms_per_tick;
             ++pass_times_.frames[n];
@@ -2405,19 +2405,31 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 backend_.time_mark(stretch, false);
             }
             done = backend_.dispatch(node.shader, binds, staged.groups[0], staged.groups[1]);
+            // Transmit's three dispatches are timed apart (kRtTimedExtraNames): its own stretch ends after the water's,
+            // each of the other two has its own.
+            unsigned last_stretch = stretch;
+            const auto timed_dispatch = [&](RtShader shader, std::size_t extra) {
+                const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(extra);
+                if (timing_) {
+                    backend_.time_mark(last_stretch, true);
+                    backend_.time_mark(own, false);
+                }
+                last_stretch = own;
+                return backend_.dispatch(shader, binds, staged.groups[0], staged.groups[1]);
+            };
             // The camera under water: the water seen from under its surface is transmit_under's, with transmit's binds
             // and grid (rt_transmit.hlsl RT_TRANSMIT_PIXELS; transmit leaves those pixels). Refused, T is not written:
             // half of it is not one the clear pass may read.
             if (done && node.shader == RtShader::Transmit && in.under_water) {
-                done = backend_.dispatch(RtShader::TransmitUnder, binds, staged.groups[0], staged.groups[1]);
+                done = timed_dispatch(RtShader::TransmitUnder, kRtTimedTransmitUnder);
             }
             // Glass, crystals and bubbles are transmit_glass's, with transmit's binds and grid (RT_TRANSMIT_PIXELS 3;
             // transmit leaves them): one build of the walk's water and its gems compiled 19.7 s cold (RTQA-051).
             if (done && node.shader == RtShader::Transmit) {
-                done = backend_.dispatch(RtShader::TransmitGlass, binds, staged.groups[0], staged.groups[1]);
+                done = timed_dispatch(RtShader::TransmitGlass, kRtTimedTransmitGlass);
             }
             if (timing_ && done) {
-                backend_.time_mark(stretch, true);
+                backend_.time_mark(last_stretch, true);
             }
         }
         if (done) {
