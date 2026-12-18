@@ -6,6 +6,7 @@
 #include "Game/System/ResourceHolder.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DrawUtil.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
@@ -45,16 +46,16 @@ VolumeModelDrawer::VolumeModelDrawer(const char* pName, const char* pFileName, M
 // behind one unmark it, so what stays marked has the surface between them. The colour goes on at its alpha squared, each
 // pixel once.
 void VolumeModelDrawer::draw() const {
-    // The enhanced picture lights the beam in the air and on what stands in it (ScreenLens.hpp, hdr_lens.hlsli), with no
-    // stencil volume. The traced picture traces a lamp's beam that shines down itself, its draws giving way to it
-    // (rt_glue.cpp rt_light_volumes): those it draws as the console did, for the tracer to find; one that runs across
-    // the ground it lights as the enhanced picture does.
+    // An enhanced picture that takes the lens lights the beam in the air and on what stands in it (ScreenLens.hpp,
+    // hdr_lens.hlsli), with no stencil volume. The traced picture traces a lamp's beam that shines down itself, its draws
+    // giving way to it (rt_glue.cpp rt_light_volumes): those it draws as the console did, for the tracer to find; one that
+    // runs across the ground goes to the lens too. A picture that takes no lens gets the console's volumes (beamStencil).
     const u32 look = NebulaHost::option(NEBULA_OPTION_LOOK);
     if (look != 0u && mBeamKnown) {
         const Vec3f* pGravity = MR::getPlayerGravity();
         const f32 up[3] = {pGravity != nullptr ? -pGravity->x : 0.0f, pGravity != nullptr ? -pGravity->y : 0.0f, pGravity != nullptr ? -pGravity->z : 0.0f};
         const bool across = ScreenLens::beamAcross(mBeam, mMtx, up);
-        if (!ScreenLens::beamStencil(look, across)) {
+        if (!ScreenLens::beamStencil(look, across, GameLightSignal::pictureTakes())) {
             const u32 strength = mColor.a;
             ScreenLens::addBeam(ScreenLens::record(), MR::getCameraInvViewMtx().mMtx, mMtx, mBeam, mColor.r, mColor.g, mColor.b,
                                 static_cast< u8 >(strength * strength / 255));

@@ -46,6 +46,9 @@ extern "C" {
 #define NEBULA_PICTURE_TAKES_EXPORT "nebula_picture_takes"
 #define NEBULA_PICTURE_TAKES_DECALS 1u
 #define NEBULA_PICTURE_TAKES_LENS 2u
+/* The picture darkens what stands close to a surface itself (the enhanced look's ambient occlusion running; the traced
+   light always does): the player's wall shade, which stands in for it, is left out. */
+#define NEBULA_PICTURE_TAKES_OCCLUSION 4u
 
 /* Capacities. A frame with more lights or drop shadows keeps the first ones and counts the rest in *_overflow. */
 #define NEBULA_RT_MAX_LIGHTS 512u
