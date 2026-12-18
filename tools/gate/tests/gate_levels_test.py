@@ -309,7 +309,7 @@ def main():
                     seen.append((name, getattr(gate.LANE, "below_normal", False)))
 
             cpu_lane(CpuGate(), ("RMGE01",))()
-            check([n for n, _ in seen] == ["rust", "import/collision/RMGE01", "description/self"]
+            check([n for n, _ in seen] == ["rust", "rust/shaders", "import/collision/RMGE01", "description/self"]
                   and all(low for _, low in seen) and not getattr(gate.LANE, "below_normal", False),
                   "the lane's checks run in order at below-normal priority, and the lane gives the flag back (no LumaLink: mods = off)")
             if os.name == "nt":

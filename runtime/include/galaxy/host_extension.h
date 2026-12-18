@@ -56,6 +56,8 @@ void ending(bool again) noexcept;
 // The extensions' latency of a read ahead (asset_read_async), in game steps (0: none).
 [[nodiscard]] std::uint32_t read_ahead_delay_steps() noexcept;
 [[nodiscard]] std::uint32_t save_write_delay_us() noexcept;
+// Whether the extensions make the game's file `name` unreadable (NebulaHostExtension.unreadable_files); any thread.
+[[nodiscard]] bool unreadable(const char* name) noexcept;
 // Nonzero: the worker threads an extension asks for, plus one (NebulaHostExtension.worker_threads).
 [[nodiscard]] std::uint32_t worker_threads() noexcept;
 // Nonzero: an extension asks for G5's switch on, every actor running (NebulaHostExtension.run_all).

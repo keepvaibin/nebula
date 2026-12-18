@@ -4121,6 +4121,17 @@ int32_t read_asset(int32_t file, uint64_t file_offset, uint32_t size, void* dst,
                      static_cast<unsigned long long>(file_offset), size, entry && entry->name != nullptr ? entry->name : "?",
                      cold.cold, cold.pages, thread_page_reads_since_last());
     }
+    // A test's failing drive (GALAXY_TEST_UNREADABLE): every read of the file fails as a lost drive's does; the first is logged.
+    if (entry && entry->name != nullptr && galaxy::extensions::unreadable(entry->name)) {
+        static std::mutex said_lock;
+        static std::vector<int32_t> said;
+        const std::lock_guard<std::mutex> hold(said_lock);
+        if (std::find(said.begin(), said.end(), file) == said.end()) {
+            said.push_back(file);
+            log_line("host:", ("test: a read of " + std::string(entry->name) + " fails (GALAXY_TEST_UNREADABLE)").c_str());
+        }
+        return -1;
+    }
     if (provided) {
         return galaxy::luma_assets::provided_read(file, file_offset, size, dst) ? static_cast<int32_t>(size) : -1;
     }
