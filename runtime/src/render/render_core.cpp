@@ -1524,8 +1524,12 @@ bool RenderCore::bear_device_loss(std::exception_ptr error) {
         }
         // One line for every loss, on every renderer and however it was seen (a removed device, a fence that never came):
         // what a log search and the harness look for.
-        std::cerr << "[render] the graphics card was reset (DEVICE REMOVED, loss " << ++device_losses_seen_ << " of this run): "
-                  << lost.what() << '\n';
+        // A loss a test asked for is named so, whichever call saw it first (DUO1/F-003: the matrix ring's grow, before).
+        std::cerr << "[render] the graphics card was reset (DEVICE REMOVED, loss " << ++device_losses_seen_ << " of this run): ";
+        if (asked_loss_frame_ != 0u) {
+            std::cerr << "the loss asked at frame " << asked_loss_frame_ << ", first seen by: ";
+        }
+        std::cerr << lost.what() << '\n';
     } catch (...) {
         return false;
     }
@@ -1691,11 +1695,13 @@ bool RenderCore::restart_device() {
         queue_space_cv_.notify_all();
         return false;
     }
-    // Each step's time, so a slow restore names the step that took it (N-1072).
+    // Each step's time, so a slow restore names the step that took it (N-1072), the pipeline stop's in its parts (F-003).
+    const core::Pipelines::StopTimes stop = pipelines_.last_stop();
     std::cerr << "[render] a new device in " << (galaxy::qpc_now() - started) * 1000 / galaxy::qpc_frequency()
               << " ms (the gate " << steps.waited << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
-              << steps.starts << ")\n";
+              << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
+              << " in a build, cache " << stop.cache_ms << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;

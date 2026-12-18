@@ -31,6 +31,13 @@ public:
 #endif
     void initialize(gpu::Device* device, RootLayout root, void* backend = nullptr);
     void shutdown() noexcept;
+    // The last stop's parts (DUO1/F-003): the joins, the workers that were in a job as it began (a build in the driver,
+    // which the stop waits out: the driver call holds the device), and the cache's write with the pipelines' release.
+    struct StopTimes {
+        std::int64_t joins_ms = 0, cache_ms = 0;
+        std::uint32_t in_jobs = 0u;
+    };
+    [[nodiscard]] StopTimes last_stop() const noexcept { return last_stop_; }
 
     // The pipeline of `id` for a target of `variant` (samples, HDR, a texture target) with `aux` beside the colour: 0 none,
     // 1 the motion, 2 the reactive mask, 3 the reactive mask and the effects layer, 4 the motion target there but not
@@ -277,6 +284,8 @@ private:
     bool quit_ = false;
     // From the start of a stop to its end: every worker is raised (shutdown), and none lowers itself again (worker).
     std::atomic<bool> stopping_{false};
+    std::atomic<std::uint32_t> in_jobs_{0u};  // workers between taking a job and its end
+    StopTimes last_stop_{};
 };
 
 
