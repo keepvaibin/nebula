@@ -19,7 +19,7 @@ from verdict import WHOLE, Finding, Region, unseen
 SCREEN = 456.0
 MARGIN, PAD_X, PANEL_MOST = 12.0, 22.0, 900.0
 LIST_TOP, LIST_FOOT = 60.0, 365.0       # where the rows begin and end, from the screen's top
-ROWS_LEAST = 9.0
+ROWS_LEAST = 8.0                        # rows of cRowLeast 35 in the list: eight at 16:9 since 5046566fc2 (nine of 31.5 before)
 PITCH_MOST = 0.04
 EDGE_LEAST = 0.45
 APART_LEAST = 0.02

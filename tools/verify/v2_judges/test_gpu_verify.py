@@ -809,6 +809,13 @@ def plant(monkeypatch, where, name, value):
     monkeypatch.setattr(where, name, value)
 
 
+class _Usage:
+    """shutil.disk_usage's answer with `free` bytes free."""
+
+    def __init__(self, free):
+        self.free = free
+
+
 DRY_FAULTS = {
     "an argument the game has not": (run.check_programs, lambda m: plant(m, run, "benchmark_command", lambda *a: ["e", "--no-such-argument"]), "--no-such-argument"),
     "an argument the test runner has not": (run.check_programs, lambda m: plant(m, run, "test_command", lambda *a: ["--no-such-argument"]), "--no-such-argument"),
@@ -825,6 +832,7 @@ DRY_FAULTS = {
     "a check no scene makes": (run.check_bindings, lambda m: plant(m, run.calibration, "LIMITS", dict(run.calibration.LIMITS, **{"water.new": 1.0})), "water.new"),
     "a furnace that gives light": (run.check_furnace, lambda m: plant(m, run.lighting, "white_furnace", lambda a: [Finding("lighting.furnace_most", 1.2, 1.02, "")]), "FAIL"),
     "a machine without the disc": (run.check_machine, lambda m: None, "no disc image"),
+    "a drive without room": (run.check_machine, lambda m: plant(m, run.shutil, "disk_usage", lambda place: _Usage(10e9)), "a whole run needs 80"),
     "a git that pushes": (run.check_hands_off, lambda m: plant(m, run, "GIT_READS", ("rev-parse", "push", "apply")), "push"),
     "speed limits that hold nothing": (run.check_speed, lambda m: plant(m, vr, "judge_benchmark", lambda *a: [vr.Row("x", True)]), "passes"),
     "a cold compile nobody judges": (run.check_speed, lambda m: plant(m, vr, "judge_cold", lambda *a: [vr.Row("x", True)]), "passes"),
@@ -842,6 +850,7 @@ def test_the_dry_run_tells_a_fault(fault, monkeypatch):
     check, spoil, word = DRY_FAULTS[fault]
     monkeypatch.setattr(run, "BINS", ())        # this machine's own builds may be whole or not
     monkeypatch.setattr(run.calibration, "ISSUES", HERE)     # and the owner's pictures may be elsewhere
+    monkeypatch.setattr(run.shutil, "disk_usage", lambda place: _Usage(200e9))   # and its drives fuller or emptier
     args = run.arguments(["--dry-run"] + (["--disc-image", "Z:/nowhere.iso"] if "disc" in fault else []))
     if "disc" not in fault:
         assert check(args, None)

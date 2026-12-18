@@ -458,21 +458,21 @@ def cut_pictures(fault: bool) -> tuple:
 # ---- the settings menu, high dynamic range and the effects of judge_milestones.py --------------------------------------
 
 def menu(fault: str = "", page: int = 0, height: int = 1080) -> np.ndarray:
-    """The settings menu by NebulaSettingsLayout.hpp and NebulaSettingsPalette.hpp: nine rows, two of them headings, some
+    """The settings menu by NebulaSettingsLayout.hpp and NebulaSettingsPalette.hpp: eight rows, two of them headings, some
     that only show something. Faults: "few" (rows as high as the design before: five), "uneven" (the last row lower than its
     place), "soft" (its letters a quarter as large, stretched)."""
     from PIL import Image, ImageDraw, ImageFont
     width, unit = height * 16 // 9, height / 456.0
     half = min(width / unit - 24.0, 900.0) * 0.5
     left, right = width * 0.5 - (half - 22.0) * unit, width * 0.5 + (half - 22.0) * unit
-    count = 5 if fault == "few" else 9
+    count = 5 if fault == "few" else 8
     pitch = 305.0 / count
 
     def boxes(draw) -> None:
         draw.rounded_rectangle((width * 0.5 - half * unit, 12 * unit, width * 0.5 + half * unit, height - 12 * unit), 18 * unit, (255, 255, 255))
         draw.rounded_rectangle((width * 0.5 - (half - 7) * unit, 19 * unit, width * 0.5 + (half - 7) * unit, height - 19 * unit), 12 * unit, (200, 219, 245))
         for i in range(count):
-            middle = (60.0 + (i + 0.5) * pitch + (2.5 if fault == "uneven" and i == 8 else 0.0)) * unit
+            middle = (60.0 + (i + 0.5) * pitch + (2.5 if fault == "uneven" and i == count - 1 else 0.0)) * unit
             if i in (0, 4) and fault != "few":
                 draw.rectangle((left + 110 * unit, middle + unit, right, middle + 3 * unit), (180, 194, 222))
                 continue
