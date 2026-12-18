@@ -718,6 +718,7 @@ void RtWalk::stop() noexcept {
     water_programs_ = false;
     water_changes_ = 0u;
     pose_schedule_.reset(0u);
+    pose_hold_.clear();
     posed_buffer_ = rt::kNoBuffer;
     pose_streams_.clear();
     particle_indices_ = rt::kNoBuffer;
@@ -1150,7 +1151,7 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     if (!rt::pose_palette(joints, *streams->streams.tables.inverse_binds, to_tracer, pose_tracer_scratch_)) {
         return false;
     }
-    const std::uint64_t hash = rt::pose_hash(pose_tracer_scratch_);
+    const std::uint64_t hash = pose_hold_.identity(skin.key, pose_tracer_scratch_, in.frame_index);
     rt::PoseStep step;
     if (!pose_schedule_.name(skin.key, skin.vertex_count, hash, in.frame_index, step)) {
         // No room left in a buffer of this size (its slots scattered): a larger one, every draw placed anew in it.
@@ -1305,6 +1306,7 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
         backend_.buffer_for(posed_buffer_, true);
     }
     pose_schedule_.end_frame(in.frame_index);
+    pose_hold_.forget_unseen(in.frame_index, 120u);
     pose_particles(in, report);
     const rt::BufferView rows = in.mesh[rt::kPassMeshArenas];
     std::uint64_t bytes = 0u;

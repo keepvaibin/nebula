@@ -1538,6 +1538,7 @@ private:
     bool vis_missing_told_ = false;    // said once: the renderer gave no visibility buffer
     // The pose pass: the posed buffer (each draw's two slots: rt::PoseSchedule) and the meshes' stream buffers.
     rt::PoseSchedule pose_schedule_;
+    rt::PoseHold pose_hold_;  // each draw's pose identity, through the camera's rounding (RB-15)
     std::uint32_t posed_buffer_ = rt::kNoBuffer;
     std::unordered_map<std::uint32_t, PoseStreamBuffer> pose_streams_;
     std::vector<float> pose_palette_scratch_, pose_tracer_scratch_;

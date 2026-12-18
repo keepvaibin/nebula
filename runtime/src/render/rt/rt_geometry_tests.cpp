@@ -29,6 +29,8 @@ namespace {
 
 using namespace galaxy::render::rt;
 using galaxy::render::Affine34;
+using galaxy::render::affine_inverse;
+using galaxy::render::affine_multiply;
 using galaxy::render::detail_fade;
 using galaxy::render::detail_share;
 using galaxy::render::eased_detail_share;
@@ -667,6 +669,51 @@ bool the_pose_palette_places_vertices_as_the_joints_do() {
     const NebulaModelDrawMatrix bad[1] = {{0u, 5u}};
     ok &= expect(!pose_bind_table(bad, inverse, binds) && binds.empty(), "a draw matrix naming a joint past the table is refused");
     ok &= expect(!pose_palette(std::span<const float>(joints.data(), 12u), inverse, tracer, palette), "joints and binds of other counts are refused");
+    return ok;
+}
+
+// RB-15: a standing actor seen by a moving camera keeps its pose identity. The game gives its joints in eye space; the
+// tracer's palette is world_from_eye * eye_from_joint * joint_from_bind, rounded otherwise each frame: 240 frames of a
+// camera circling at 900 units a second about an actor 40000 units out hold the first identity (no pose after frame 1),
+// where the palette's bits changed. A joint moved by 0.1 unit, or turned by a thousandth of a radian, is posed again.
+bool a_standing_actor_holds_its_pose_while_the_camera_moves() {
+    const Affine34 world_from_joint = {0.8f, -0.6f, 0.0f, 40000.25f, 0.6f, 0.8f, 0.0f, 900.5f, 0.0f, 0.0f, 1.0f, -39999.75f};
+    const Affine34 joint_from_bind = {1.0f, 0.0f, 0.0f, -3.0f, 0.0f, 1.0f, 0.0f, -80.0f, 0.0f, 0.0f, 1.0f, 2.0f};
+    const std::vector<float> inverse(joint_from_bind.begin(), joint_from_bind.end());
+    const auto palette_for = [&](float frame, const Affine34& joint_world) {
+        // The camera 600 units off, circling: its world_from_eye, and the game's eye_from_joint through its inverse.
+        const float a = frame * 1.5f / 600.0f, c = std::cos(a), s = std::sin(a);
+        const Affine34 world_from_eye = {c, 0.0f, s, 40000.0f + 600.0f * s, 0.0f, 1.0f, 0.0f, 1000.0f, -s, 0.0f, c, -40000.0f + 600.0f * c};
+        Affine34 eye_from_world{};
+        (void)affine_inverse(world_from_eye, eye_from_world);
+        const Affine34 eye_from_joint = affine_multiply(eye_from_world, joint_world);
+        std::vector<float> out;
+        (void)pose_palette(std::span<const float>(eye_from_joint.data(), 12u), inverse, world_from_eye, out);
+        return out;
+    };
+    PoseHold hold;
+    const std::vector<float> first = palette_for(0.0f, world_from_joint);
+    const std::uint64_t id = hold.identity(9u, first, 1u);
+    bool held = true, bits_changed = false;
+    for (std::uint64_t f = 1u; f < 240u; ++f) {
+        const std::vector<float> p = palette_for(static_cast<float>(f), world_from_joint);
+        bits_changed |= pose_hash(p) != pose_hash(first);
+        held &= hold.identity(9u, p, f + 1u) == id;
+    }
+    bool ok = expect(bits_changed, "a moving camera changes the palette's bits (the rounding the hold is for)");
+    ok &= expect(held, "a standing actor keeps its pose identity through 240 frames of a moving camera");
+    Affine34 moved = world_from_joint;
+    moved[3] += 0.1f;
+    ok &= expect(hold.identity(9u, palette_for(240.0f, moved), 241u) != id, "planted: a joint moved by 0.1 unit is posed again");
+    Affine34 turned = world_from_joint;
+    turned[1] -= 0.001f;
+    turned[4] += 0.001f;
+    PoseHold fresh;
+    const std::uint64_t before = fresh.identity(3u, first, 1u);
+    ok &= expect(fresh.identity(3u, palette_for(0.0f, turned), 2u) != before,
+                 "planted: a joint turned by a thousandth of a radian is posed again");
+    hold.forget_unseen(500u, 120u);
+    ok &= expect(hold.size() == 0u, "draws unseen for 120 frames are forgotten");
     return ok;
 }
 
@@ -1461,6 +1508,7 @@ int main() {
     ok &= no_detail_level_drops_curved_geometry();
     ok &= the_pose_palette_places_vertices_as_the_joints_do();
     ok &= the_pose_schedule_skips_unchanged_palettes();
+    ok &= a_standing_actor_holds_its_pose_while_the_camera_moves();
     ok &= particle_quads_hold_every_particle();
     ok &= moving_rebuilds_are_staggered_and_capped();
     ok &= a_held_moving_mesh_stays_without_refits();
