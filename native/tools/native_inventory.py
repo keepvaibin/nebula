@@ -83,8 +83,10 @@ SIGNALS = [
     ("guest", r"\b[Gg]uest\w*", "recompiler-era guest model"),
     ("wii_report", r"\bwpad_report\b|\bWpadReport\w*|\bIR dot\w*|\bir_dot\w*",
      "Wii Remote report model"),
+    # audio_dsp: the host service that ran the console's DSP command words (services.audio_dsp, host->audio_dsp(user,
+    # words, count), the member (*audio_dsp)), not the native sound path's module of that name (galaxy/audio_dsp.h).
     ("dsp_program", r"\bDSP data memory\b|\bIRAM\b|\bDRAM\b|\bucode\b|\bCH_BUF\b|\bFX_BUF\b|\bDSPRES_FILTER\b|"
-                    r"\baudio_dsp\b|\bai_dma\b", "DSP program model"),
+                    r"(?:\.|->)\s*audio_dsp\b|\(\s*\*\s*audio_dsp\s*\)|\baudio_dsp\s*\(|\bai_dma\b", "DSP program model"),
     ("test_seam", r"\bnebula_switch::|tools/test_driver/", "call into the test driver, compiled out of a release"),
     ("env_read", r"L?\"(?:GALAXY|NEBULA)_[A-Z0-9_]+\"", "an environment name a release can still read"),
     ("test_option", r"\brun_options\(\)|\brun_option_\w+\(|\bNEBULA_DEV\b|\bNEBULA_OPTION_TEST_\w+|\bNebulaTestAction\b",
@@ -95,6 +97,39 @@ SIGNALS = [
      "decompilation residue: console/native dual paths, CodeWarrior assembly"),
 ]
 COMPILED = [(k, re.compile(p), d) for k, p, d in SIGNALS]
+
+
+def _root(n, k):
+    """The integer k-th root of n, rounded down."""
+    r = int(round(n ** (1.0 / k)))
+    while r ** k > n:
+        r -= 1
+    while (r + 1) ** k <= n:
+        r += 1
+    return r
+
+
+def _primes(count):
+    found, n = [], 2
+    while len(found) < count:
+        if all(n % p for p in found if p * p <= n):
+            found.append(n)
+        n += 1
+    return found
+
+
+# FIPS 180-4's SHA-256 constants (4.2.2 and 5.3.3: the first 32 bits of the fractional parts of the cube roots of the
+# first 64 primes and of the square roots of the first 8), worked out here so this file holds no table of them: a hash's
+# round constants are no console address, though seven of eight hex digits after 0x8, 0x9, 0xC or 0xD fit the form.
+HASH_CONSTANTS = {_root(p << 96, 3) & 0xFFFFFFFF for p in _primes(64)} | {_root(p << 64, 2) & 0xFFFFFFFF for p in _primes(8)}
+STRINGS = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+
+
+def addresses(rx, body):
+    """The console addresses in code: not inside a string (a message naming CPUID leaf 0x80000001), not a hash's
+    constant."""
+    return sum(1 for m in rx.finditer(STRINGS.sub('""', body))
+               if not re.fullmatch(r"0[xX][0-9A-Fa-f]{8}", m.group(0)) or int(m.group(0), 16) not in HASH_CONSTANTS)
 HYGIENE = {"test_hook", "test_seam", "env_read", "os_report"}
 SOURCE_EXT = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".hlsl", ".hlsli", ".glsl", ".metal",
               ".rs", ".cs", ".kt", ".java", ".py", ".ps1", ".sh", ".cmake", ".txt", ".kts", ".gradle"}
@@ -272,7 +307,7 @@ for rel in files:
             # A test file is not in a release.
             if key in ("env_read", "test_option", "test_seam") and re.search(r"(_tests?\.|(?:^|/)tests/)", rel):
                 continue
-            n = len(rx.findall(body))
+            n = addresses(rx, body) if key == "address" else len(rx.findall(body))
             if n:
                 counts[key] = n
     rows.append((rel, area, disp, lines, counts, what, reqs))
