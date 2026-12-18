@@ -270,6 +270,14 @@ class Device:
         r = self.adb("logcat", "-d", "-v", "raw", "--pid=%s" % pid, "-t", "200", "-s", "Nebula")
         return r.stdout.decode("utf-8", "replace").replace("\r\n", "\n") if r.returncode == 0 else ""
 
+    def crash_log(self, pid):
+        """The Java crash of the game process `pid` from the device's crash log ("FATAL EXCEPTION" and its stack, tag
+        AndroidRuntime), "" when it has none. A process that crashed in Java can stay listed by pidof while Android shows
+        its crash: it took no step, so neither the hang rule nor its end ends the run, and only this says it crashed."""
+        r = self.adb("logcat", "-d", "-b", "crash", "-v", "raw", "--pid=%s" % pid, "-t", "60")
+        text = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n") if r.returncode == 0 else ""
+        return java_crash(text)
+
     def exit_record(self, pid, clock=time.time, sleep=time.sleep):
         """Android's record of the game process's end (dumpsys activity exit-info): its exit status when it ended
         itself (reason 1, EXIT_SELF), 128 + the signal when a signal ended it (reason 2), 134 for a crash (reasons 4
@@ -478,6 +486,12 @@ def life_events(device):
              if PACKAGE in line or any(kill in line for kill in LIFE_EVENT_KILLS) or line.startswith(LOG_STUCK)]
     return ("the activity's life and the process's end (logcat events, %d lines, the last %d):\n%s"
             % (len(lines), min(len(lines), LIFE_LINES), "\n".join(lines[-LIFE_LINES:]) or "none"))
+
+
+def java_crash(text):
+    """The crash a crash log holds, from its "FATAL EXCEPTION" line to its end; "" when it holds none."""
+    at = text.find("FATAL EXCEPTION")
+    return text[at:].strip() if at >= 0 else ""
 
 
 def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
@@ -777,9 +791,10 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     placed, imports = lt.place_mods(test, settings, previous, frozen)
     assert not imports, imports
     lt.write_run_settings(test, settings)
+    # No sound from the device either: Harness.java sets GALAXY_AUDIO_WAV_DUMP_ONLY on every run itself. env.txt holds the
+    # test's GALAXY_TEST_ hooks only, the names Harness.java takes from it; another name stops the game at its start (from
+    # 12-16 to 12-18 the background mode's no-sound line written here stopped every tablet run started in it).
     hooks = [a for a in test.get("settings", []) if a.partition("=")[0] in lt.TEST_HOOKS]
-    if lt.gate_module("background") is not None and lt.gate_module("background").on():
-        hooks = [*hooks, "GALAXY_AUDIO_WAV_DUMP_ONLY=1"]       # no sound from the device either (tools/fleet/background.py)
     if hooks:
         (run_folder / "env.txt").write_text("".join(h + "\n" for h in hooks), encoding="utf-8", newline="\n")
     # The game's --diagnostics, which the game screen reads from diagnostics.txt (Harness.java): a timeline is
@@ -850,6 +865,14 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
                 looked = clock()
                 tail = device.log_tail(now_pid)
                 progress.feed_lines(tail.split("\n"))
+                crash = device.crash_log(now_pid)
+                if crash:
+                    # Crashed in Java, its process still listed: the run ends here as a crash (134, as Android's record
+                    # of a CRASH end), not at its limit; the stack is kept in the run's folder.
+                    (run_folder / "java-crash.txt").write_text(crash + "\n", encoding="utf-8")
+                    device.shell("am force-stop " + PACKAGE)
+                    ended, gone = 134, True
+                    break
                 if capture is not None:
                     capture.poll(now_pid, tail)
                 quiet = progress.quiet()
