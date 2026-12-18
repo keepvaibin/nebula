@@ -139,7 +139,12 @@ jobs:
           TAG: ${{ steps.what.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && exit 0
+          # A draft there already is used again (a run again before signing); a published release is never built into
+          # (tools/release_upload.sh refuses it too).
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$draft" = true ] && exit 0
+            echo "$TAG is published already: a release is built once (tag a new version)"; exit 1
+          fi
           prerelease=
           case $VERSION in *-*) prerelease=--prerelease ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Nebula $VERSION" \
@@ -456,14 +461,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
+        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe
       - name: Add its manifest to the release
         if: needs.release.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe.manifest --repo "$GITHUB_REPOSITORY" --clobber
+        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe.manifest
 
   linux:
     name: Linux package
@@ -657,7 +662,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP"/dist-appimage/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP"/dist-appimage/*
 
   macos:
     name: Mac app
@@ -809,7 +814,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*
 
   # The Mac app's Intel half on an Intel Mac (GitHub's last Intel image): the universal app as packed, started to its first
   # pictures on Metal. The macos job above starts only its Apple silicon half (and the Intel half through Rosetta, told).
@@ -945,4 +950,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*

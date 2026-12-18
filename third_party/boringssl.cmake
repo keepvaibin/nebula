@@ -56,9 +56,14 @@ foreach(target nebula_bssl_crypto nebula_bssl_ssl)
         # Third-party code: its warnings are upstream's (/w); the game's targets keep /W4 /WX.
         target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/w /utf-8>
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/clang:-ffile-prefix-map=${nebula_bssl_dir}=boringssl>")
+        endif()
     else()
+        # Its errors name their source file (OPENSSL_PUT_ERROR: __FILE__), so the program held the build folder's path
+        # over 200 times (/home/<name>/... on a Linux build: tools/release_check.ps1 refuses it); named from the library.
         target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-w -fno-strict-aliasing -fno-common
-            -fvisibility=hidden> $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
+            -fvisibility=hidden "-ffile-prefix-map=${nebula_bssl_dir}=boringssl"> $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
     endif()
     if(WIN32)
         target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
