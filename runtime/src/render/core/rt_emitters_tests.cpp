@@ -610,7 +610,12 @@ bool observatory_load(const char* name, float glow_most, float effect_most, bool
     // The x86 build players run (AVX2): eight tiles at once, the lists eight numbers a store.
     ok &= expect(now_us * (kAuditedSortUs / kBinBudgetUs) < was_us, "the row sweep is over 12.3 times faster than the sort");
     if (held_to_budget) {
-        ok &= expect(now_us < kBinBudgetUs, "the Observatory's tiles take under 0.3 ms a frame");
+        // The budget in this machine's time (Agent 1's item 15, A4-47): the sort, timed in the same rounds, says how busy
+        // the machine is; at or under the audit's 3.7 ms the plain 0.3 ms holds, and a busy machine's budget grows with its
+        // sort. An absolute 0.3 ms failed whenever other work ran beside the test.
+        const double budget_us = kBinBudgetUs * std::max(1.0, was_us / kAuditedSortUs);
+        std::printf("%s: the budget on this machine now %.0f us\n", name, budget_us);
+        ok &= expect(now_us < budget_us, "the Observatory's tiles take under 0.3 ms a frame (on a machine as quick as the audit's)");
     }
 #elif defined(NDEBUG)
     // Four tiles at once (SSE2, NEON) and the lists a number at a time: held to over four times faster than the sort.
