@@ -25,12 +25,12 @@
       "link_5": "Modding",
       "link_6": "Help",
       "link_8": "Blog",
-      "link_9": "Donate",
+      "link_9": "Support keepvaibin",
       "link_7": "Download"
     },
     "stats": {
       "aria_label_1": "Nebula at a glance",
-      "emphasis_1": "9",
+      "emphasis_1": "5",
       "label_1": "Platforms",
       "emphasis_2": "14",
       "label_2": "Languages",
@@ -61,7 +61,7 @@
       "label_5": "Graphics",
       "subheading_3": "Resolution and upscaling",
       "label_6": "→",
-      "paragraph_5": "Internal resolution up to 4K, aspect ratios from 4:3 to 32:9, and DLSS, FSR 3, XeSS and MetalFX upscaling.",
+      "paragraph_5": "Internal resolution up to 4K, aspect ratios from 4:3 to 32:9, and DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX upscaling.",
       "label_7": "Controls",
       "subheading_4": "Controllers",
       "label_8": "→",
@@ -89,7 +89,7 @@
       "heading_1": "Getting started",
       "label_1": "01",
       "subheading_1": "Check your specs",
-      "paragraph_1": "Windows 7 SP1 or later (64-bit; Direct3D 12 needs Windows 10), an x86-64 CPU with SSE4.2, a Direct3D 12 or 11 GPU, 4 GB RAM and 8 GB of free space for setup.",
+      "paragraph_1": "Windows 7 SP1 or later (64-bit) with a Direct3D 12, Direct3D 11 or Vulkan GPU; Direct3D 12 needs Windows 10. Linux, macOS 12, Android 8 and iOS 16 or later run it too. You need about 4 GB RAM and 8 GB free for setup.",
       "label_2": "02",
       "subheading_2": "Get your game",
       "paragraph_2": "You need Super Mario Galaxy for Wii (North America RMGE01, Europe RMGP01 or Japan RMGJ01; Korea RMGK01 is experimental). Import your disc image (ISO, RVZ, WIA, WBFS, CISO or GCZ) or extracted game folder.",
@@ -98,13 +98,6 @@
       "paragraph_3": "Choose your game, install, then open Nebula from the Start menu. The setup guide covers the steps and your first settings.",
       "link_1": "Open the setup guide",
       "link_2": "Check downloads"
-    },
-    "support": {
-      "div_1": "KO-FI",
-      "heading_1": "Support Nebula on Ko-fi",
-      "paragraph_1": "Donations go straight to keepvaibin through Ko-fi. Any amount is super welcome!",
-      "paragraph_2": "Donating is completely optional and does not unlock anything. But any donations help build the features that you request!",
-      "link_1": "Donate on Ko-fi ↗"
     },
     "community": {
       "div_1": "COMMUNITY",
@@ -169,7 +162,7 @@
       "subheading_4": "Nebula",
       "link_12": "Credits",
       "link_13": "Legal & privacy",
-      "link_16": "Donate",
+      "link_16": "Support keepvaibin",
       "link_14": "GitHub ↗",
       "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
       "credit_1": "Made by",
@@ -188,7 +181,6 @@
     "formed": "Nebula formed. Sweep over the letters to collect their star bits.",
     "released": "Star bits released.",
     "collected": "{count} star bits collected. Regenerate to bring them back.",
-    "regenerated": "All star bits regenerated.",
-    "fallbackHint": "A quiet corner of the galaxy"
+    "regenerated": "All star bits regenerated."
   }
 }

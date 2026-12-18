@@ -460,55 +460,6 @@ footer p {
   pointer-events: none;
   overflow: hidden;
 }
-.planet {
-  position: absolute;
-  border-radius: 50%;
-  box-shadow:
-    inset -30px -20px 35px #020719cc,
-    0 0 35px #7ad8ff16;
-}
-.planet.moon {
-  background:
-    radial-gradient(ellipse at 35% 30%, #6d7e9e 0 5%, transparent 6%),
-    radial-gradient(ellipse at 64% 50%, #55617e 0 8%, transparent 9%),
-    radial-gradient(ellipse at 32% 68%, #596d8a 0 10%, transparent 11%),
-    radial-gradient(circle at 30% 25%, #bccbdd, #8493b2 40%, #24314e 78%);
-  transform: rotate(-20deg);
-}
-.planet.garden {
-  width: 210px;
-  height: 210px;
-  background:
-    radial-gradient(ellipse at 30% 28%, #b2dc7f 0 9%, transparent 10%),
-    radial-gradient(ellipse at 65% 35%, #648c48 0 18%, transparent 19%),
-    radial-gradient(ellipse at 25% 65%, #699259 0 22%, transparent 23%),
-    radial-gradient(circle at 30% 20%, #90cda7, #317b82 47%, #142844 78%);
-  box-shadow:
-    inset -35px -35px 38px #020719cc,
-    0 0 0 2px #b0f5ff55,
-    0 0 25px #6ddbff44,
-    0 0 90px #60b5e433;
-}
-.planet.garden:after {
-  content: '';
-  position: absolute;
-  inset: -14px;
-  border: 1px solid #9bddff15;
-  border-radius: 50%;
-}
-.horizon {
-  position: absolute;
-  width: 140%;
-  height: 260px;
-  border-radius: 50%;
-  left: -20%;
-  bottom: -225px;
-  border-top: 2px solid #a5efff88;
-  box-shadow:
-    0 -8px 25px #5acfff33,
-    0 -45px 95px #3175d32b;
-  background: #071027;
-}
 .chapter-caption {
   position: absolute;
   right: 5%;

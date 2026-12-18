@@ -2,7 +2,7 @@
   "page": "/v2/",
   "metadata": {
     "title": "Nebula v2 — Native Super Mario Galaxy PC Port",
-    "description": "Native code from the Petari decompilation, every language, four platforms, more controllers, mods and 35 achievements."
+    "description": "Native code from the Petari decompilation, every language, Windows, Linux, macOS, Android, iPhone and iPad, more controllers, mods and 35 achievements."
   },
   "text": {
     "general": {
@@ -20,7 +20,7 @@
       "link_5": "Modding",
       "link_6": "Help",
       "link_8": "Blog",
-      "link_9": "Donate",
+      "link_9": "Support keepvaibin",
       "link_7": "Download"
     },
     "page": {
@@ -34,7 +34,8 @@
       "link_1": "OVERVIEW",
       "link_3": "A CLOSER LOOK",
       "link_4": "WHAT’S NEW",
-      "link_5": "ACHIEVEMENTS"
+      "link_5": "ACHIEVEMENTS",
+      "link_6": "RAY TRACING"
     },
     "overview": {
       "div_1": "OVERVIEW",
@@ -72,7 +73,65 @@
       "item_12": "Mii import for file icons.",
       "item_13": "Discord status with your current galaxy and mission.",
       "item_14": "Save import and export in the game, from a Wii, Dolphin or the Switch release.",
-      "item_15": "Menus in the game’s language, and error codes with a saved report."
+      "item_15": "Menus in the game’s language, and error codes with a saved report.",
+      "item_16": "Ray tracing (beta) on Direct3D 12 and Vulkan, off by default."
+    },
+    "raytracing": {
+      "div_1": "RAY TRACING (BETA)",
+      "heading_1": "Ray tracing (beta)",
+      "paragraph_1": "Nebula v2 can trace light through the whole scene in real time: sun shadows, local and emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and volumetrics. It is off by default and runs on GPUs with hardware ray tracing, on Windows with Direct3D 12 and on Windows and Linux with Vulkan.",
+      "paragraph_2": "Turn it on with LOOK on the GRAPHICS page: choose Ray Traced, then a RAY TRACING PRESET. While it is on, MSAA and ambient occlusion are not offered.",
+      "item_1": "Presets: Low, Medium, High, Ultra and Custom. Higher presets trace more light and lower the frame rate.",
+      "item_2": "Custom: set Sun shadows, Local and emissive lights, Sky and indirect lighting, Reflections, Water, glass and crystals, and Volumetrics each from Off to Ultra. Changing one of them switches the preset to Custom, which keeps your levels.",
+      "item_3": "Denoiser: Auto, Ray Reconstruction or Built-in. Auto uses DLSS Ray Reconstruction with DLSS upscaling, and the game’s built-in filters otherwise. Ray Reconstruction is offered on NVIDIA RTX GPUs once DLSS is installed.",
+      "item_4": "Landing shadow: a soft mark under the player to judge a landing. Off, Airborne (only in the air, the default) or Classic (always, like the original game).",
+      "subheading_1": "Performance and hardware",
+      "paragraph_3": "Measured with Benchmark on the home screen, on an RTX 5090 with a Ryzen 9 9950X3D, Direct3D 12 and NVIDIA driver 610.88. Every run outputs 3840 x 2160: DLSS upscales to it, and with Upscaling off the render resolution is scaled up with a plain filter. Frame generation, dynamic resolution and HDR were off.",
+      "aria_label_1": "Ray tracing performance",
+      "column_1": "Preset",
+      "column_2": "Render resolution",
+      "column_3": "Upscaling",
+      "column_4": "Average FPS",
+      "column_5": "1% low",
+      "column_6": "Target GPU for 60 FPS",
+      "row_1": "Ray tracing off",
+      "cell_1_1": "2160p",
+      "cell_1_2": "Off",
+      "cell_1_3": "1150",
+      "cell_1_4": "468",
+      "cell_1_5": "No ray tracing hardware needed",
+      "row_2": "Medium",
+      "cell_2_1": "1080p",
+      "cell_2_2": "Off",
+      "cell_2_3": "220",
+      "cell_2_4": "117",
+      "cell_2_5": "RTX 4060 Ti, RTX 3070",
+      "row_3": "High",
+      "cell_3_1": "1440p",
+      "cell_3_2": "Off",
+      "cell_3_3": "128",
+      "cell_3_4": "65",
+      "cell_3_5": "RTX 4070 Ti Super, RTX 5070 Ti",
+      "row_4": "High",
+      "cell_4_1": "1440p",
+      "cell_4_2": "DLSS Quality",
+      "cell_4_3": "114",
+      "cell_4_4": "66",
+      "cell_4_5": "RTX 4080, RTX 5070 Ti",
+      "row_5": "High",
+      "cell_5_1": "1080p",
+      "cell_5_2": "DLSS Performance",
+      "cell_5_3": "165",
+      "cell_5_4": "109",
+      "cell_5_5": "RTX 4070 Super, RTX 5070",
+      "row_6": "Ultra",
+      "cell_6_1": "1440p",
+      "cell_6_2": "DLSS Quality",
+      "cell_6_3": "106",
+      "cell_6_4": "67",
+      "cell_6_5": "RTX 4080 Super, RTX 5080",
+      "paragraph_5": "The target GPUs are estimates scaled from these results, for about 60 FPS on average at the same settings. They were not measured on those cards. The DLSS rows need an NVIDIA RTX GPU.",
+      "paragraph_4": "Ray tracing is optional. With it off, Nebula v2 runs on every supported GPU: Direct3D 11, Direct3D 12 and Vulkan on Windows, Vulkan on Linux and Android, and Metal on macOS."
     },
     "achievements": {
       "div_1": "ACHIEVEMENTS",
@@ -105,7 +164,7 @@
       "subheading_4": "Nebula",
       "link_12": "Credits",
       "link_13": "Legal & privacy",
-      "link_16": "Donate",
+      "link_16": "Support keepvaibin",
       "link_14": "GitHub ↗",
       "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
       "credit_1": "Made by",

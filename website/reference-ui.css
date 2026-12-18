@@ -1,14 +1,14 @@
 @font-face {
-  font-family: Delfino;
+  font-family: NebulaDisplay;
   src:
-    url('/fonts/Delfino.woff2') format('woff2'),
-    url('/fonts/Delfino.ttf') format('truetype');
+    url('/fonts/NebulaDisplay.woff2') format('woff2'),
+    url('/fonts/NebulaDisplay.ttf') format('truetype');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
 :root {
-  font-family: Delfino, 'Trebuchet MS', sans-serif;
+  font-family: NebulaDisplay, 'Trebuchet MS', sans-serif;
   --ui-ink: #34455e;
   --ui-blue: #31769c;
   --ui-rim: #f8fdff;
@@ -30,7 +30,7 @@ summary,
 .platform,
 .scroll,
 .chapter-caption {
-  font-family: Delfino, 'Trebuchet MS', sans-serif;
+  font-family: NebulaDisplay, 'Trebuchet MS', sans-serif;
 }
 /* Gloss, white upper bevel, and a shaded blue base match the supplied settings clip. */
 .button,
@@ -507,7 +507,7 @@ nav > a.source {
 nav > a.source:hover {
   color: #193e55;
 }
-/* Original Galaxy textures replace the procedural space and placeholder planets. */
+/* The sky: a night gradient, a tiling starfield and a nebula band, all drawn by scripts/make-sky.mjs. */
 #space {
   background:
     radial-gradient(ellipse at 50% 110%, #08588788, transparent 53%),
@@ -517,7 +517,7 @@ nav > a.source:hover {
   content: '';
   position: absolute;
   inset: 0;
-  background-image: url('/environment/sky/AstroDomeUniverse.webp');
+  background-image: url('/sky/starfield.webp');
   mix-blend-mode: screen;
   pointer-events: none;
 }
@@ -530,25 +530,12 @@ nav > a.source:hover {
   background: linear-gradient(transparent 80%, #030716);
 }
 .galaxy-scenery {
-  background-image: url('/environment/sky/AstroDomeGalaxy.webp');
+  background-image: url('/sky/nebula-clouds.webp');
   background-repeat: no-repeat;
   background-size: 130% 66%;
   background-position: 50% -20%;
   mix-blend-mode: screen;
   z-index: 0;
-}
-.planet.moon,
-.planet.garden {
-  background: none;
-  box-shadow: none;
-  border: 0;
-  visibility: hidden;
-}
-.planet.garden:after {
-  display: none;
-}
-.horizon {
-  display: none;
 }
 .chapter-caption {
   display: none;
@@ -564,10 +551,6 @@ header,
   .galaxy-scenery {
     background-size: 200% 50%;
     background-position: 48% -5%;
-  }
-  .planet.garden {
-    width: 180px;
-    height: 180px;
   }
 }
 
@@ -586,33 +569,6 @@ header,
 
 #space {
   z-index: 0;
-}
-.planet.garden {
-  right: 2%;
-  top: 65%;
-}
-@media (max-width: 700px) {
-  .planet.garden {
-    right: -28px;
-    top: 63%;
-  }
-}
-
-/* Honeyhive replaces the upper-left asteroid field. */
-
-.planet.moon {
-  width: 175px;
-  height: 175px;
-  left: -30px;
-  top: 19%;
-}
-@media (max-width: 700px) {
-  .planet.moon {
-    width: 115px;
-    height: 115px;
-    left: -60px;
-    top: 17%;
-  }
 }
 
 .section-body > p a {

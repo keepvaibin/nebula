@@ -11,7 +11,13 @@
     <meta name="description" content="{{metadata.description}}" />
     <meta property="og:title" content="{{metadata.title}}" />
     <meta property="og:description" content="{{metadata.description}}" />
-    <link rel="preload" href="../fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="../fonts/NebulaDisplay.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="../style.css" />
     <link rel="stylesheet" href="../reference-ui.css" />
     <link rel="stylesheet" href="../player-site.css" />
@@ -31,7 +37,7 @@
         ><a href="../play/">{{text.header.link_4}}</a
         ><a href="../modding/docs/">{{text.header.link_5}}</a
         ><a href="../help/">{{text.header.link_6}}</a><a href="../blog/">{{text.header.link_8}}</a
-        ><a href="../donate/">{{text.header.link_9}}</a
+        ><a href="https://keepvaibin.com/donate" rel="noopener">{{text.header.link_9}}</a
         ><a href="../download/">{{text.header.link_7}}</a>
       </nav>
     </header>
@@ -98,6 +104,13 @@
               </tbody>
             </table>
           </div>
+          <p class="rt-note">
+            <strong>{{text.before.emphasis_1}}</strong> {{text.before.paragraph_3}}
+          </p>
+          <p class="rt-note-links">
+            <a class="text-link" href="../v2/#ray-tracing">{{text.before.link_1}}</a
+            ><a class="text-link" href="../play/graphics/#resolution">{{text.before.link_2}}</a>
+          </p>
           <p>{{text.before.paragraph_2}}</p>
         </div>
       </section>
@@ -149,6 +162,10 @@
               >
             </li>
             <li>{{text.install.item_2}}</li>
+            <li>{{text.install.item_3}}</li>
+            <li>{{text.install.item_4}}</li>
+            <li>{{text.install.item_5}}</li>
+            <li>{{text.install.item_6}}</li>
           </ul>
         </div>
       </section>
@@ -174,8 +191,11 @@
             <li>{{text.iphone-ipad.item_2}}</li>
             <li>{{text.iphone-ipad.item_3}}</li>
           </ul>
+          <p><code>{{text.iphone-ipad.code_4}}</code></p>
+          <p>{{text.iphone-ipad.paragraph_9}}</p>
           <h3>{{text.iphone-ipad.subheading_5}}</h3>
           <p>{{text.iphone-ipad.paragraph_7}}</p>
+          <p>{{text.iphone-ipad.paragraph_10}}</p>
           <h3>{{text.iphone-ipad.subheading_6}}</h3>
           <p>{{text.iphone-ipad.paragraph_8}}</p>
         </div>
@@ -209,6 +229,7 @@
             <li>{{text.updates.item_2}}</li>
             <li>{{text.updates.item_3}}</li>
             <li>{{text.updates.item_4}}</li>
+            <li>{{text.updates.item_5}}</li>
           </ul>
           <p>{{text.updates.paragraph_2}}</p>
           <a class="button primary" href="../play/saves/">{{text.updates.link_1}}</a>
@@ -247,7 +268,8 @@
           <h3>{{text.footer.subheading_4}}</h3>
           <a class="text-link" href="../credits/">{{text.footer.link_12}}</a
           ><a class="text-link" href="../legal/">{{text.footer.link_13}}</a
-          ><a class="text-link" href="../donate/">{{text.footer.link_16}}</a
+          ><a class="text-link" href="https://keepvaibin.com/donate" rel="noopener"
+            >{{text.footer.link_16}}</a
           ><a class="text-link" href="https://github.com/keepvaibin/nebula"
             >{{text.footer.link_14}}</a
           >

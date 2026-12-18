@@ -11,7 +11,13 @@
     <meta name="description" content="{{metadata.description}}" />
     <meta property="og:title" content="{{metadata.title}}" />
     <meta property="og:description" content="{{metadata.description}}" />
-    <link rel="preload" href="../fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="../fonts/NebulaDisplay.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="../style.css" />
     <link rel="stylesheet" href="../reference-ui.css" />
     <link rel="stylesheet" href="../player-site.css" />
@@ -30,7 +36,7 @@
         ><a href="../guide/">{{text.header.link_3}}</a><a href="../play/">{{text.header.link_4}}</a
         ><a href="../modding/docs/">{{text.header.link_5}}</a
         ><a href="../help/">{{text.header.link_6}}</a><a href="../blog/">{{text.header.link_8}}</a
-        ><a href="../donate/">{{text.header.link_9}}</a
+        ><a href="https://keepvaibin.com/donate" rel="noopener">{{text.header.link_9}}</a
         ><a href="../download/">{{text.header.link_7}}</a>
       </nav>
     </header>
@@ -45,6 +51,7 @@
         <a href="#overview">{{text.contents.link_1}}</a
         ><a href="#showcase" hidden>{{text.contents.link_3}}</a
         ><a href="#comforts">{{text.contents.link_4}}</a
+        ><a href="#ray-tracing">{{text.contents.link_6}}</a
         ><a href="#achievements">{{text.contents.link_5}}</a>
       </nav>
       <section class="content" id="overview">
@@ -109,7 +116,95 @@
             <li>{{text.comforts.item_13}}</li>
             <li>{{text.comforts.item_14}}</li>
             <li>{{text.comforts.item_15}}</li>
+            <li>{{text.comforts.item_16}}</li>
           </ul>
+        </div>
+      </section>
+      <section class="content" id="ray-tracing">
+        <div class="section-label">{{text.raytracing.div_1}}</div>
+        <div class="section-body">
+          <h2>{{text.raytracing.heading_1}}</h2>
+          <p>{{text.raytracing.paragraph_1}}</p>
+          <p>{{text.raytracing.paragraph_2}}</p>
+          <ul class="player-list">
+            <li>{{text.raytracing.item_1}}</li>
+            <li>{{text.raytracing.item_2}}</li>
+            <li>{{text.raytracing.item_3}}</li>
+            <li>{{text.raytracing.item_4}}</li>
+          </ul>
+          <h3>{{text.raytracing.subheading_1}}</h3>
+          <p>{{text.raytracing.paragraph_3}}</p>
+          <div
+            class="table-scroll"
+            tabindex="0"
+            role="region"
+            aria-label="{{text.raytracing.aria_label_1}}"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{{text.raytracing.column_1}}</th>
+                  <th scope="col">{{text.raytracing.column_2}}</th>
+                  <th scope="col">{{text.raytracing.column_3}}</th>
+                  <th scope="col">{{text.raytracing.column_4}}</th>
+                  <th scope="col">{{text.raytracing.column_5}}</th>
+                  <th scope="col">{{text.raytracing.column_6}}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">{{text.raytracing.row_1}}</th>
+                  <td>{{text.raytracing.cell_1_1}}</td>
+                  <td>{{text.raytracing.cell_1_2}}</td>
+                  <td>{{text.raytracing.cell_1_3}}</td>
+                  <td>{{text.raytracing.cell_1_4}}</td>
+                  <td>{{text.raytracing.cell_1_5}}</td>
+                </tr>
+                <tr>
+                  <th scope="row">{{text.raytracing.row_2}}</th>
+                  <td>{{text.raytracing.cell_2_1}}</td>
+                  <td>{{text.raytracing.cell_2_2}}</td>
+                  <td>{{text.raytracing.cell_2_3}}</td>
+                  <td>{{text.raytracing.cell_2_4}}</td>
+                  <td>{{text.raytracing.cell_2_5}}</td>
+                </tr>
+                <tr>
+                  <th scope="row">{{text.raytracing.row_3}}</th>
+                  <td>{{text.raytracing.cell_3_1}}</td>
+                  <td>{{text.raytracing.cell_3_2}}</td>
+                  <td>{{text.raytracing.cell_3_3}}</td>
+                  <td>{{text.raytracing.cell_3_4}}</td>
+                  <td>{{text.raytracing.cell_3_5}}</td>
+                </tr>
+                <tr>
+                  <th scope="row">{{text.raytracing.row_4}}</th>
+                  <td>{{text.raytracing.cell_4_1}}</td>
+                  <td>{{text.raytracing.cell_4_2}}</td>
+                  <td>{{text.raytracing.cell_4_3}}</td>
+                  <td>{{text.raytracing.cell_4_4}}</td>
+                  <td>{{text.raytracing.cell_4_5}}</td>
+                </tr>
+                <tr>
+                  <th scope="row">{{text.raytracing.row_5}}</th>
+                  <td>{{text.raytracing.cell_5_1}}</td>
+                  <td>{{text.raytracing.cell_5_2}}</td>
+                  <td>{{text.raytracing.cell_5_3}}</td>
+                  <td>{{text.raytracing.cell_5_4}}</td>
+                  <td>{{text.raytracing.cell_5_5}}</td>
+                </tr>
+                <tr>
+                  <th scope="row">{{text.raytracing.row_6}}</th>
+                  <td>{{text.raytracing.cell_6_1}}</td>
+                  <td>{{text.raytracing.cell_6_2}}</td>
+                  <td>{{text.raytracing.cell_6_3}}</td>
+                  <td>{{text.raytracing.cell_6_4}}</td>
+                  <td>{{text.raytracing.cell_6_5}}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>{{text.raytracing.paragraph_5}}</p>
+          <p>{{text.raytracing.paragraph_4}}</p>
         </div>
       </section>
       <section class="content" id="achievements">
@@ -167,7 +262,8 @@
           <h3>{{text.footer.subheading_4}}</h3>
           <a class="text-link" href="../credits/">{{text.footer.link_12}}</a
           ><a class="text-link" href="../legal/">{{text.footer.link_13}}</a
-          ><a class="text-link" href="../donate/">{{text.footer.link_16}}</a
+          ><a class="text-link" href="https://keepvaibin.com/donate" rel="noopener"
+            >{{text.footer.link_16}}</a
           ><a class="text-link" href="https://github.com/keepvaibin/nebula"
             >{{text.footer.link_14}}</a
           >
