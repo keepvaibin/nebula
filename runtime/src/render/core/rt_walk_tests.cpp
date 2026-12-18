@@ -3248,6 +3248,12 @@ bool a_glowing_room_takes_a_spine() {
     ok &= expect(glow_lights_as_chain(ring, ring_area, true), "a blended glowing ring lights as a chain");
     ok &= expect(!glow_lights_as_chain(ring, ring_area, false), "an opaque one keeps its area light");
     ok &= expect(glow_lights_as_chain(rail, -1.0f, false), "a long rail is a chain, blended or not");
+    // A glow by luminance (Melty Molten's lava sea, -500 cd/m2) is an area light, room-wide or not; by candela (the
+    // capsule room's fixtures, 450 cd) a chain; long, thin or blended a chain whatever its row.
+    ok &= expect(glow_lights_by_surface(-500.0f, false, false), "a lava sea by its luminance is an area light");
+    ok &= expect(!glow_lights_by_surface(450.0f, false, false), "a room's fixtures by their candela are not");
+    ok &= expect(!glow_lights_by_surface(-500.0f, true, false), "a long or thin glow by luminance is a chain");
+    ok &= expect(!glow_lights_by_surface(-500.0f, false, true), "a blended one, which has no area light, is a chain");
     return ok;
 }
 

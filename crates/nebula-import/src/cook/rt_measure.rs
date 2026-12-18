@@ -304,7 +304,13 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
         r.decided = hit_record::Decided { roughness: true, metal: true, index: true, kind: 0, ..r.decided };
     }
     // A metal's F0 by its kind, the art a tint.
+    let named_kind = reviewed && r.metal_kind != 0 && r.metal_kind != 255;
     hit_record::metal_finish(stem, &m.name, r);
+    // A kind its review names over a painted map: the kind's hue, never the map's (Battlerock's iron disks, owner 12-17).
+    // The record's colour is a gain on the map alone, so the map's own mean (the material's registers are not in the gain).
+    if let Some(map) = colour_map_mean(ir, m) {
+        hit_record::metal_kind_over_paint(named_kind, [map[0], map[1], map[2]], r);
+    }
     // An unlit tone shows itself (hit_record::unlit_tone_rule), whatever a review row named it but a bare metal.
     hit_record::unlit_tone_rule(m, r);
     hit_record::review_unmetal(reviewed && was_metal, art, r);

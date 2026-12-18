@@ -555,7 +555,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     // Held whole, not by channel (pbr_within): the gain that takes painted shade out may lift a colour past what a surface
     // sends back, and a channel at a time that made Mario's face grey and a coin silver.
     const float3 albedo = pbr_within(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
-    const float3 f0 = m.art_f0 ? pbr_within(look, 1.0f) : m.s.f0;
+    const float3 f0 = pbr_within(rt_metal_f0(m, m.art_f0 ? look : m.s.f0), 1.0f);
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
     p.emission = m.s.emission * pbr_srgb_decode(pbr_art_light(m.light, glow.rgb, face.vertex)) * clean_light;

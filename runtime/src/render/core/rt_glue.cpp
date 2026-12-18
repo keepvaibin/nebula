@@ -4764,8 +4764,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
+                // A glowing surface by its luminance (a row's negative strength: a lava sea, a sun's face), opaque and
+                // neither long nor thin, is no chain: it is an area light, met by the rays, its light where its surface
+                // is. Melty Molten's lava sea (48 x 105 x 138 metres, its surface 1.4 times its longest side squared)
+                // was a chain of 15 point lamps at its vertices' cells, and the volcano standing in it took no light from
+                // it at 30 cd/m2 or 500 (owner 12-17: lava a genuine light). A candela row (a room's lamp fixtures,
+                // RTAAA-033) stays a chain.
+                const bool surface_glow = core::glow_lights_by_surface(lamp_strength, long_shape, second);
                 std::vector<RtGlowLink> chain;
-                if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride >= 12u) {
+                if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && !surface_glow &&
+                    mesh.site_stride >= 12u) {
                     if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
@@ -4777,7 +4785,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         });
                     }
                 } else if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride == 0u &&
-                           mesh.spine.size() >= 3u && core::glow_lights_as_chain(sides, mesh.area, second) &&
+                           mesh.spine.size() >= 3u && !surface_glow && core::glow_lights_as_chain(sides, mesh.area, second) &&
                            block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
                            (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && block.joints != nullptr) {
                     // A model's long glowing part (an electric rail's model, RTQA-022): the chain along its spine
@@ -4966,6 +4974,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             (item_set_kind(item) == kRtItemSetCharacter ? ", a character's" : "") +
                             (key_follows ? ", its key follows the camera" : "") + ((words[1] & kRtItemLit) != 0u ? ", lit" : ", unlit") +
                             masks + ")";
+                }
+                // Its kind and light as the tracer reads them: word 1 (hot, area, listed kinds), word 14 (emission bytes,
+                // listed bits), word 15 (index or metal kind, tint keep).
+                {
+                    char words_told[64];
+                    std::snprintf(words_told, sizeof(words_told), " [words 1 %08x, 14 %08x, 15 %08x]", words[1], words[14], words[15]);
+                    name += words_told;
                 }
                 // What a ray that meets it reads for its colour: its program on the draw's own values (live), on the cooked
                 // ones, or no program (the record's colour by its map and vertex).
