@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "star-lockstep",
+  "name": "star-lockstep",
+  "version": "1.0.0",
+  "summary": "star-lockstep (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

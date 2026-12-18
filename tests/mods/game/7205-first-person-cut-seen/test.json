@@ -1,0 +1,63 @@
+{
+  "harness": 1,
+  "name": "7205-first-person-cut-seen",
+  "about": "The measure of 7204-first-person-motion on a planted cut: the mod fp-cut puts the way in at its last frame as it starts (CameraDirector.mSubjectiveFrame 19), so the eye jumps into his head in one step. The same facts must say so (the largest move most of the way, in a step or two), or 7204 would pass an uneased entry.",
+  "proves": [
+    "kernel.field",
+    "kernel.hook.after",
+    "services.time"
+  ],
+  "mods": [
+    "../mods/fp-cut"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 600,
+      "call": "MR::startSubjectiveCamera",
+      "signature": "void(s32)",
+      "args": [
+        0
+      ]
+    },
+    {
+      "at": 700,
+      "call": "MR::endSubjectiveCamera",
+      "signature": "void(s32)",
+      "args": [
+        2
+      ]
+    },
+    {
+      "at": 780,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7204
+      ]
+    },
+    {
+      "at": 800,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fp-cut.in_most_pct10",
+      "at_least": 500
+    },
+    {
+      "fact": "mod.fp-cut.in_steps",
+      "at_most": 3
+    }
+  ]
+}

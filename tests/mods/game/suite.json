@@ -1,6 +1,12 @@
 {
   "harness": 1,
   "tests": [
-    "7201-game-rules"
+    "7201-game-rules",
+    "7202-star-bits-motion",
+    "7203-star-bits-lockstep-seen",
+    "7204-first-person-motion",
+    "7205-first-person-cut-seen",
+    "7206-first-person-21x9",
+    "7207-first-person-32x9"
   ]
 }
