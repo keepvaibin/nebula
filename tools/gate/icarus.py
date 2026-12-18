@@ -93,7 +93,7 @@ SELF_SEES = (
     ("platform/android/app/src/main/AndroidManifest.xml", ("mod_support_package_test",)),
     ("platform/android/build_apk.ps1", ("rules_doc_test", "scope_test")),
     ("platform/sdl/CMakeLists.txt", ("scope_test",)),
-    ("installer/**", ("linux_install_test", "linux_launch_test", "mod_support_package_test")),
+    ("installer/**", ("linux_install_test", "linux_launch_test", "mod_support_package_test", "sign_release_test")),
     (".github/**", ("fsr3_build_test", "gate_candidate_test", "gate_github_test", "github_after_test", "github_first_test",
                     "github_rule_test", "release_guard_test", "release_workflow_test", "strictness_test")),
     ("cmake/unit_tests.cmake", ("icarus_test",)),
