@@ -65,6 +65,10 @@ int main() {
             }
         }
         expect(rows(40.0f, cRowLeast).mCount == 1, "a list too low for two rows shows one");
+        // The window's title asks no more height than when rows were 31.5 and it took ten (315): a 4:3 screen of 720 lines
+        // kept it then (mod test safestart/6606), and a 16:9 one did not.
+        expect(cRowLeast * cTitledRows <= 31.5f * 10.0f + 0.01f && cRowLeast * (cTitledRows + 1.0f) > 31.5f * 10.0f,
+               "the title's rows take the room ten rows of 31.5 took", cRowLeast * cTitledRows, cTitledRows);
     }
     // A row's own buttons inside its card: chosen and grown, a button and its edge stay clear of the card's ring by a unit
     // above and below, and its inset above and below is the inset at the card's right end (within 1), on every row a

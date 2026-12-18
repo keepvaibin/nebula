@@ -26,7 +26,8 @@ import measure_wait  # noqa: E402
 SWAPS = [(re.compile(p), r) for p, r in (
     (r"(?<=[\w\)\]] )<(?= [\w\(])", ">="), (r"(?<=[\w\)\]] )>(?= [\w\(])", "<="), (r"==", "!="), (r"!=", "=="), (r"(?<= )\+(?= \w)", "-"), (r"(?<= )-(?= \w)", "+"),
     (r"&&", "||"), (r"\|\|", "&&"), (r"\btrue\b", "false"), (r"\bfalse\b", "true"), (r"(?<![\w.\"])(\d+)\.(\d+)f", r"\1.\g<2>9f"), (r"(?<![\w.\"x])([1-9]\d*)(?![\w.\"])", r"1\1"))]
-KINDS = {"code": (".c", ".cc", ".cpp"), "header": (".h", ".hpp", ".inl"), "data": (".hlsl", ".hlsli", ".tsv", ".json", ".txt", ".xml", ".py")}
+# Rust too: a unit test may open a crate's source (galaxy_water_tests reads cook/fluid_embed.rs); the swaps read as Rust as well.
+KINDS = {"code": (".c", ".cc", ".cpp", ".rs"), "header": (".h", ".hpp", ".inl"), "data": (".hlsl", ".hlsli", ".tsv", ".json", ".txt", ".xml", ".py")}
 OURS = ("runtime/", "native/", "crates/", "platform/", "localization/", "tools/", "tests/", "installer/")
 
 

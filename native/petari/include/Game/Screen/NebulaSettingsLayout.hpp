@@ -17,6 +17,9 @@ namespace NebulaSettingsLayout {
     const f32 cRowLeast = 35.0f;      // a row
     const f32 cRowTouchDp = 44.0f;    // a row under a finger, in density-independent units
     const f32 cRowsLeast = 3.0f;      // rows that stay whatever the text's size
+    // The window's title shows where this many rows keep their place beside it: a picture higher than 16:9's (4:3, 16:10,
+    // portrait). Nine of 35 are the 315 units ten of 31.5 took before the rows grew, so every screen that had its title keeps it.
+    const f32 cTitledRows = 9.0f;
     const f32 cRowGap = 4.5f;         // between two rows' frames
     // A row's card (its frame, mRowHeight - cRowGap high) and what sits on it. The card's own buttons (a setting's
     // arrows, a slider's knob, IMPORT, OPEN) keep cRowCardInset from its top, its bottom and its right end alike, and

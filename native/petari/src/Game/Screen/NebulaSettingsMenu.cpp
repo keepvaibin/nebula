@@ -2604,8 +2604,8 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
         // the whole menu instead).
         mWidth = (cMinWindowWidth + cMargin * 2.0f) * mZoom;
     }
-    // The title where the list keeps its ten rows beside it (a picture higher than 16:9's).
-    const bool titled = mHeight / mZoom >= around + titleRoom + NebulaSettingsLayout::cRowLeast * 10.0f;
+    // The title where the list keeps cTitledRows rows beside it (a picture higher than 16:9's).
+    const bool titled = mHeight / mZoom >= around + titleRoom + NebulaSettingsLayout::cRowLeast * NebulaSettingsLayout::cTitledRows;
     const f32 dpUnit = wide > 0 ? static_cast< f32 >(wide) / mScreenWidth * mZoom : 0.0f;
     mTitle->SetVisible(titled);
     mWidth /= mZoom;
