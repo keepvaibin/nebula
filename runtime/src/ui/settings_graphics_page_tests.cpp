@@ -57,6 +57,7 @@ public:
     unsigned msaa_max = 8;
     unsigned refresh_hz = 144;
     bool generated = false;
+    RtStart rt_start = RtStart::Running;
     mutable int opened = -1;
     GraphicsPageState query(const RenderConfig& render) const override {
         GraphicsPageState state{.can = can, .upscalers = upscalers, .output_size = output};
@@ -77,6 +78,7 @@ public:
         state.folders_open = folders;
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
         state.texture_packs = {7, 2, true, {}, {}};
+        state.rt_start = rt_start;
         return state;
     }
     void open_folder(GraphicsFolder folder) const override { opened = static_cast<int>(folder); }
@@ -192,6 +194,17 @@ void look_rows() {
               value_of(host, config, "  VOLUMETRICS") == "ULTRA",
           "a part changed from Ultra starts from Ultra's levels");
     for (const char* part : kParts) check(!help_of(host, config, part).empty(), std::string(part) + " says what it does");
+
+    // The applied ray tracing still getting ready: the preset row says so, and how it will start; tracing, nothing.
+    const auto says = [&](const char* words) { return help_of(host, config, "RAY TRACING PRESET").find(words) != std::string::npos; };
+    check(!says("PREPARED") && !says("NEXT AREA LOAD"), "nothing said while it traces");
+    host.rt_start = RtStart::Preparing;
+    check(says(". RAY TRACING IS BEING PREPARED AND STARTS BY ITSELF") && !says("NEXT AREA LOAD"), "preparing is said");
+    host.rt_start = RtStart::NextLoad;
+    check(says(". RAY TRACING STARTS AT THE NEXT AREA LOAD. PLAY NEVER WAITS FOR ITS SHADERS") && !says("PREPARED"),
+          "the next load is said");
+    check(help_of(host, config, "RAY TRACING PRESET").rfind("HIGHER PRESETS TRACE MORE LIGHT", 0) == 0u, "after what the row is for");
+    host.rt_start = RtStart::Running;
 }
 
 void denoiser_and_landing() {

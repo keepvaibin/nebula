@@ -3,6 +3,7 @@
 #include "galaxy/ui/graphics_rules.h"
 #include "galaxy/ui/settings_model.h"
 #include <array>
+#include <cstdint>
 #include <utility>
 
 namespace galaxy::ui {
@@ -14,6 +15,11 @@ struct TexturePackSummary {
     std::vector<std::string> dolphin;  // tex1_ files outside the mods (not converted)
     std::vector<std::string> unknown;  // files naming none of the game's textures
 };
+
+// Ray tracing applied and the renderer not yet tracing (rt_stage.h rt_readiness): what the preset row says meanwhile.
+// Preparing: its passes or the raster's visibility forms are being made beside the frames. NextLoad: passes the cache does
+// not hold are made at the next scene load, nothing being compiled in play (Direct3D 12).
+enum class RtStart : std::uint8_t { Running, Preparing, NextLoad };
 
 struct GraphicsPageState {
     Capabilities can;                 // what this device runs, and why not (graphics_rules.h)
@@ -38,6 +44,7 @@ struct GraphicsPageState {
     FrameRateCaps frame_rates;
     std::string anti_aliasing_text;
     TexturePackSummary texture_packs;
+    RtStart rt_start = RtStart::Running;
 };
 
 enum class GraphicsFolder { TextureDumps, Movies };

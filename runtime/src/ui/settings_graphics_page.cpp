@@ -91,7 +91,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             draft.chosen.rt_preset = static_cast<RtPreset>(settings_step(preset_at(draft.chosen), kPresetSteps, delta));
                             settle(draft, host.query(draft));
                         },
-                        "HIGHER PRESETS TRACE MORE LIGHT AND LOWER THE FRAME RATE. CHANGING A PART BELOW MAKES IT CUSTOM"});
+                        // While the applied ray tracing gets ready the raster look stays on screen; the row says why.
+                        std::string("HIGHER PRESETS TRACE MORE LIGHT AND LOWER THE FRAME RATE. CHANGING A PART BELOW MAKES IT CUSTOM") +
+                            (state.rt_start == RtStart::Preparing ? ". RAY TRACING IS BEING PREPARED AND STARTS BY ITSELF"
+                             : state.rt_start == RtStart::NextLoad
+                                 ? ". RAY TRACING STARTS AT THE NEXT AREA LOAD. PLAY NEVER WAITS FOR ITS SHADERS"
+                                 : "")});
         // Each part's own level (kRtParts' order). One changed makes the preset Custom from the levels shown, the other
         // five kept; a step past the ends changes nothing, and so does not make it Custom either.
         static constexpr const char* kLevels[kRtPartLevels] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"};
