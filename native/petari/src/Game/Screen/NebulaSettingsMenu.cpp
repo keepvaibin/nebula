@@ -59,6 +59,10 @@ using namespace NebulaUi;
 namespace {
     // Screen units (NebulaUi::readScreen): 456 high, 810 wide at 16:9.
     using namespace NebulaSettingsPalette;
+    // The inks the menu's texts and marks are drawn with now: the high-contrast set while the Accessibility page's HIGH
+    // CONTRAST is on. Latched by NebulaSettingsScreen::restyle, so no picture mixes the two.
+    bool sHighInks = false;
+    const Inks& ink() { return inks(sHighInks); }
     using NebulaSettingsLayout::cMargin;
     using NebulaSettingsLayout::cRowGap;
     using NebulaSettingsLayout::cTabHeight;
@@ -159,7 +163,6 @@ namespace {
     const u32 cSliderTrack = NEBULA_RGBA(0xCB, 0xD6, 0xEB, 0xFF);
     const u32 cSliderFill = 0x6FA6EAFF;
     const u32 cRowButtonRing = 0x5CC4F0FF;
-    const u32 cRowButtonLitRing = cHighlightRing;
     const u32 cRowButtonEdge = 0x3E86C8FF;
 
     enum { FooterApply, FooterBack, FooterNum };
@@ -1139,7 +1142,7 @@ namespace {
         if (pCap->mWord == nullptr) {
             return false;
         }
-        setTextStyle(pCap->mWord, size, cAccent, cAccent, 4);
+        setTextStyle(pCap->mWord, size, ink().mAccent, ink().mAccent, 4);
         for (s32 i = 0; i < 2; i++) {
             name.format("%sB%d", pName, static_cast< int >(i));
             pCap->mBadges[i] = makeWindow(rKits, pParent, name.c_str());
@@ -1197,7 +1200,7 @@ namespace {
         } else if (key >= 0 && !pad) {
             MR::Text16 text;
             getKeyName(text, key);
-            setTextStyle(rCap.mWord, rCap.mSize, cAccent, cAccent, 4);
+            setTextStyle(rCap.mWord, rCap.mSize, ink().mAccent, ink().mAccent, 4);
             setText(rCap.mWord, text.c_str());
             measure(rCap.mWord, 4000.0f, &rCap.mWidth, &height);
         } else if (key == KeyChange) {
@@ -1510,6 +1513,7 @@ private:
     void takeModPicture(const NebulaSettingsView& rView);
     void placeModPicture(bool shown, f32 width, f32 top, f32 bottom);
     void paintJoyCon(u32 budgetMicros, f32* pPixelsX, f32* pPixelsY) const;
+    void inkTexts();
     void fillHome(s32 homeView);
     void fillLauncher(s32 view);
     void readPointer(const NebulaSettingsView& rView);
@@ -2074,7 +2078,7 @@ void NebulaSettingsScreen::init(const TableIter& /*rIter*/) {
 }
 
 bool NebulaSettingsScreen::makeButton(Pane* pParent, Button* pButton, const char* pName) {
-    if (!makeChip(mKits, pParent, &pButton->mChip, pName, false, cButtonSize, cButtonText)) {
+    if (!makeChip(mKits, pParent, &pButton->mChip, pName, false, cButtonSize, ink().mButtonText)) {
         return false;
     }
     return makeKeyCap(mKits, pButton->mChip.mRoot, &pButton->mKey, pName, cButtonSize);
@@ -2086,7 +2090,7 @@ bool NebulaSettingsScreen::addRowChip() {
     RowChip& rPooled = mRowChips.room(static_cast< u32 >(i) + 1)[i];
     memset(static_cast< void* >(&rPooled), 0, sizeof(rPooled));
     MR::FormattedName name("NsRowBtn%d", static_cast< int >(i));
-    if (!makeChip(mKits, mList, &rPooled.mChip, name.c_str(), false, cRowButtonSize, cButtonText)) {
+    if (!makeChip(mKits, mList, &rPooled.mChip, name.c_str(), false, cRowButtonSize, ink().mButtonText)) {
         return false;
     }
     // The box behind the word.
@@ -2114,7 +2118,7 @@ bool NebulaSettingsScreen::addModButtons(s32 count) {
         Chip& rChip = mModButtons.room(static_cast< u32 >(i) + 1)[i];
         memset(static_cast< void* >(&rChip), 0, sizeof(rChip));
         const MR::FormattedName name("NsModBtn%d", static_cast< int >(i));
-        if (!makeChip(mKits, mPage, &rChip, name.c_str(), false, cButtonSize, cButtonText)) {
+        if (!makeChip(mKits, mPage, &rChip, name.c_str(), false, cButtonSize, ink().mButtonText)) {
             return false;
         }
         mModButtonsMade++;
@@ -2130,7 +2134,7 @@ bool NebulaSettingsScreen::addTab() {
     memset(static_cast< void* >(&mTabLines.room(static_cast< u32 >(i) + 1)[i]), 0, sizeof(FitLine));
     char name[16];
     nebula_snprintf(name, sizeof(name), "NsTab%d", static_cast< int >(i));
-    if (!makeChip(mKits, mPage, &rTab, name, false, cTabSize, cButtonText)) {
+    if (!makeChip(mKits, mPage, &rTab, name, false, cTabSize, ink().mButtonText)) {
         return false;
     }
     setInfluencedAlphaRecursive(rTab.mRoot, 0);
@@ -2170,7 +2174,7 @@ bool NebulaSettingsScreen::addRow() {
     paint(rRow.mRule, cRule, cRule);
     paint(rRow.mSliderTrack, cSliderTrack, cSliderTrack);
     paint(rRow.mSliderFill, cSliderFill, cSliderFill);
-    paint(rRow.mMark, cChanged, cChanged);
+    paint(rRow.mMark, ink().mChanged, ink().mChanged);
     setInfluencedAlphaRecursive(rRow.mRoot, 0);
     mRowsMade++;
     return true;
@@ -2260,12 +2264,12 @@ bool NebulaSettingsScreen::build() {
     if (mTitle == nullptr) {
         return false;
     }
-    setTextStyle(mTitle, cTitleSize, cText, cText, 3);
+    setTextStyle(mTitle, cTitleSize, ink().mText, ink().mText, 3);
     mCrumb = makeText(mKits, mPage, "NsCrumb", 160);
     if (mCrumb == nullptr) {
         return false;
     }
-    setTextStyle(mCrumb, cTabSize, cAccent, cAccent, 3);
+    setTextStyle(mCrumb, cTabSize, ink().mAccent, ink().mAccent, 3);
     mCrumb->SetVisible(false);
     while (mTabsMade < cTabsFirst) {
         if (!addTab()) {
@@ -2286,20 +2290,20 @@ bool NebulaSettingsScreen::build() {
             return false;
         }
         paint(mModPanels[i], 0xFFFFFF70, cRule);
-        setTextStyle(mModTitles[i], cHeadingSize, cAccent, cAccent, 3);
-        setTextStyle(mModEmpty[i], cFooterSize, cSubText, cSubText, 4);
+        setTextStyle(mModTitles[i], cHeadingSize, ink().mAccent, ink().mAccent, 3);
+        setTextStyle(mModEmpty[i], cFooterSize, ink().mSubText, ink().mSubText, 4);
     }
     mModNotice = makeText(mKits, mPage, "NsModNotice", 320);
     if (mModNotice == nullptr) {
         return false;
     }
-    setTextStyle(mModNotice, cHeadingSize, cAccent, cAccent, 3);
+    setTextStyle(mModNotice, cHeadingSize, ink().mAccent, ink().mAccent, 3);
     mList = makeGroup(mPage, "NsList");
     mHighlight = mList != nullptr ? makeWindow(mKits, mList, "NsHighlight") : nullptr;
     if (mHighlight == nullptr) {
         return false;
     }
-    paint(mHighlight, cHighlightFill, cHighlightRing);
+    paint(mHighlight, cHighlightFill, ink().mHighlightRing);
     while (mRowsMade < cRowsFirst) {
         if (!addRow()) {
             return false;
@@ -2314,7 +2318,7 @@ bool NebulaSettingsScreen::build() {
     if (mDropLine == nullptr) {
         return false;
     }
-    paint(mDropLine, cAccent, cAccent);
+    paint(mDropLine, ink().mAccent, ink().mAccent);
     if (!addModButtons(cRowButtonsFirst)) {
         return false;
     }
@@ -2329,7 +2333,7 @@ bool NebulaSettingsScreen::build() {
             return false;
         }
         paint(rBar.mTrack, cTrack, cTrack);
-        paint(rBar.mThumb, cThumb, cThumb);
+        paint(rBar.mThumb, ink().mThumb, ink().mThumb);
         placeBar(rBar, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
     }
     for (s32 i = 0; i < 2; i++) {
@@ -2337,7 +2341,7 @@ bool NebulaSettingsScreen::build() {
         if (mTabMore[i] == nullptr) {
             return false;
         }
-        setTextStyle(mTabMore[i], cTabSize, cAccent, cAccent, 4);
+        setTextStyle(mTabMore[i], cTabSize, ink().mAccent, ink().mAccent, 4);
         setText(mTabMore[i], u"\u25B2");
         mTabMore[i]->mRotate.z = i == 0 ? 90.0f : -90.0f;
         f32 width = 0.0f;
@@ -2349,7 +2353,7 @@ bool NebulaSettingsScreen::build() {
     if (mStatus == nullptr) {
         return false;
     }
-    setTextStyle(mStatus, cFooterSize, cSubText, cSubText, 3);
+    setTextStyle(mStatus, cFooterSize, ink().mSubText, ink().mSubText, 3);
     for (s32 i = 0; i < cHintsMax; i++) {
         char name[16];
         nebula_snprintf(name, sizeof(name), "NsHint%d", static_cast< int >(i));
@@ -2362,7 +2366,7 @@ bool NebulaSettingsScreen::build() {
         if (mHints[i].mWord == nullptr) {
             return false;
         }
-        setTextStyle(mHints[i].mWord, cFooterSize, cSubText, cSubText, 3);
+        setTextStyle(mHints[i].mWord, cFooterSize, ink().mSubText, ink().mSubText, 3);
     }
     if (!makeButton(mPage, &mFooter[FooterApply], "NsApply") || !makeButton(mPage, &mFooter[FooterBack], "NsBack")) {
         return false;
@@ -2398,7 +2402,7 @@ bool NebulaSettingsScreen::build() {
     if (mQuestionText == nullptr) {
         return false;
     }
-    setTextStyle(mQuestionText, cTextSize + 1.0f, cText, cText, 4);
+    setTextStyle(mQuestionText, cTextSize + 1.0f, ink().mText, ink().mText, 4);
     mProgressTrack = makeWindow(mKits, mQuestionBody, "NsQBarTrack");
     mProgressFill = makeWindow(mKits, mQuestionBody, "NsQBarFill");
     if (mProgressTrack == nullptr || mProgressFill == nullptr) {
@@ -2416,7 +2420,7 @@ bool NebulaSettingsScreen::build() {
     if (mRichRoot == nullptr || mRichUnder == nullptr || mRichText == nullptr || mRichOver == nullptr || mRichMeasure == nullptr) {
         return false;
     }
-    setTextStyle(mRichMeasure, cLicenseTextSize, cText, cText, 3);
+    setTextStyle(mRichMeasure, cLicenseTextSize, ink().mText, ink().mText, 3);
     mRichMeasure->SetVisible(false);
     mRichRoot->SetVisible(false);
     for (s32 i = 0; i < ChoiceNum; i++) {
@@ -2437,7 +2441,7 @@ bool NebulaSettingsScreen::build() {
         if (mHalves[half].mLetter == nullptr) {
             return false;
         }
-        setTextStyle(mHalves[half].mLetter, cTextSize, cText, cText, 4);
+        setTextStyle(mHalves[half].mLetter, cTextSize, ink().mText, ink().mText, 4);
         setText(mHalves[half].mLetter, half == 0 ? u"L" : u"R");
         mHalves[half].mMap = nullptr;
         mHalves[half].mPresses = -1;
@@ -2448,7 +2452,7 @@ bool NebulaSettingsScreen::build() {
     if (mResultsNumber == nullptr) {
         return false;
     }
-    setTextStyle(mResultsNumber, cResultsNumberSize, cSubText, cSubText, 5);
+    setTextStyle(mResultsNumber, cResultsNumberSize, ink().mSubText, ink().mSubText, 5);
     // The HDR calibration's title, level and its keys, and the slider's knob (a row's knob: a face over its edge).
     mHdrTitle = makeText(mKits, mQuestionBody, "NsHdrTitle", 64);
     mHdrValue = makeText(mKits, mQuestionBody, "NsHdrValue", 32);
@@ -2464,8 +2468,8 @@ bool NebulaSettingsScreen::build() {
         return false;
     }
     paint(mHdrShade, 0x000000FF, 0x000000FF);
-    setTextStyle(mHdrTitle, cResultsTitleSize, cText, cText, 3);
-    setTextStyle(mHdrValue, cHdrValueSize, cAccent, cAccent, 3);
+    setTextStyle(mHdrTitle, cResultsTitleSize, ink().mText, ink().mText, 3);
+    setTextStyle(mHdrValue, cHdrValueSize, ink().mAccent, ink().mAccent, 3);
     paint(mHdrKnobEdge, cRowButtonEdge, cRowButtonEdge);
     for (s32 i = 0; i < cGraphValuesMax; i++) {
         const MR::FormattedName name("NsGrVal%d", static_cast< int >(i));
@@ -2473,7 +2477,7 @@ bool NebulaSettingsScreen::build() {
         if (mGraphValues[i] == nullptr) {
             return false;
         }
-        setTextStyle(mGraphValues[i], cGraphLabelSize, cSubText, cSubText, 5);
+        setTextStyle(mGraphValues[i], cGraphLabelSize, ink().mSubText, ink().mSubText, 5);
     }
     for (s32 i = 0; i < 2; i++) {
         const MR::FormattedName name("NsGrLine%d", static_cast< int >(i));
@@ -2481,7 +2485,7 @@ bool NebulaSettingsScreen::build() {
         if (mGraphLines[i] == nullptr) {
             return false;
         }
-        setTextStyle(mGraphLines[i], cGraphLabelSize, cSubText, cSubText, 3);
+        setTextStyle(mGraphLines[i], cGraphLabelSize, ink().mSubText, ink().mSubText, 3);
     }
     for (s32 i = 0; i < cGraphStagesMax; i++) {
         const MR::FormattedName name("NsGrStage%d", static_cast< int >(i));
@@ -2489,7 +2493,7 @@ bool NebulaSettingsScreen::build() {
         if (mGraphStages[i] == nullptr) {
             return false;
         }
-        setTextStyle(mGraphStages[i], cGraphLabelSize, cSubText, cSubText, 4);
+        setTextStyle(mGraphStages[i], cGraphLabelSize, ink().mSubText, ink().mSubText, 4);
     }
     while (mCellBoxesMade < cTableCellsFirst) {
         if (!addCellBox()) {
@@ -2503,6 +2507,45 @@ bool NebulaSettingsScreen::build() {
 }
 
 // The next box of the pool the results window's cells are drawn with, hidden until a page needs it.
+// The inks of what build() makes and fill or place never colours again, set once more when HIGH CONTRAST is switched.
+// Chips, tabs, row words, hints, captions and table cells take theirs as they are filled or placed.
+void NebulaSettingsScreen::inkTexts() {
+    const Inks& k = ink();
+    setTextColor(mTitle, k.mText, k.mText);
+    setTextColor(mCrumb, k.mAccent, k.mAccent);
+    for (s32 i = 0; i < 2; i++) {
+        setTextColor(mModTitles[i], k.mAccent, k.mAccent);
+        setTextColor(mModEmpty[i], k.mSubText, k.mSubText);
+        setTextColor(mTabMore[i], k.mAccent, k.mAccent);
+        setTextColor(mHalves[i].mLetter, k.mText, k.mText);
+        setTextColor(mGraphLines[i], k.mSubText, k.mSubText);
+    }
+    setTextColor(mModNotice, k.mAccent, k.mAccent);
+    paint(mHighlight, cHighlightFill, k.mHighlightRing);
+    paint(mDropLine, k.mAccent, k.mAccent);
+    paint(mBar.mThumb, k.mThumb, k.mThumb);
+    paint(mModBars[0].mThumb, k.mThumb, k.mThumb);
+    paint(mModBars[1].mThumb, k.mThumb, k.mThumb);
+    setTextColor(mStatus, k.mSubText, k.mSubText);
+    for (s32 i = 0; i < cHintsMax; i++) {
+        setTextColor(mHints[i].mWord, k.mSubText, k.mSubText);
+    }
+    setTextColor(mQuestionText, k.mText, k.mText);
+    setTextColor(mRichMeasure, k.mText, k.mText);
+    setTextColor(mResultsNumber, k.mSubText, k.mSubText);
+    setTextColor(mHdrTitle, k.mText, k.mText);
+    setTextColor(mHdrValue, k.mAccent, k.mAccent);
+    for (s32 i = 0; i < cGraphValuesMax; i++) {
+        setTextColor(mGraphValues[i], k.mSubText, k.mSubText);
+    }
+    for (s32 i = 0; i < cGraphStagesMax; i++) {
+        setTextColor(mGraphStages[i], k.mSubText, k.mSubText);
+    }
+    for (s32 i = 0; i < mRowsMade; i++) {
+        paint(mRows[i].mMark, k.mChanged, k.mChanged);
+    }
+}
+
 bool NebulaSettingsScreen::addCellBox() {
     const s32 i = mCellBoxesMade;
     const MR::FormattedName name("NsCell%d", static_cast< int >(i));
@@ -2510,7 +2553,7 @@ bool NebulaSettingsScreen::addCellBox() {
     if (pBox == nullptr) {
         return false;
     }
-    setTextStyle(pBox, cTableSize, cText, cText, 3);
+    setTextStyle(pBox, cTableSize, ink().mText, ink().mText, 3);
     setInfluencedAlphaRecursive(pBox, 0);
     pBox->SetVisible(false);
     mCellBoxes.room(static_cast< u32 >(i) + 1)[i] = pBox;
@@ -2716,7 +2759,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 pText[k] = static_cast< char16_t >(digits.c_str()[k]);
             }
         }
-        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, heading ? cAccent : cText, heading ? cAccent : cText, 3);
+        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, heading ? ink().mAccent : ink().mText, heading ? ink().mAccent : ink().mText, 3);
         setLine(rRow.mLabel, rRow.mLabelLine, text.c_str());
         rRow.mLabelWidth = rRow.mLabelLine.mFullWidth;
         rRow.mRule->SetVisible(heading);
@@ -2755,9 +2798,9 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             continue;
         }
         // A binding whose input another control shares is red: both act together.
-        const u32 valueColor = (rData.flags & NEBULA_SETTINGS_ROW_SHARED) != 0    ? cWarning
-                               : (rData.flags & NEBULA_SETTINGS_ROW_CHANGES) != 0 ? cText
-                                                                                  : cDisabled;
+        const u32 valueColor = (rData.flags & NEBULA_SETTINGS_ROW_SHARED) != 0    ? ink().mWarning
+                               : (rData.flags & NEBULA_SETTINGS_ROW_CHANGES) != 0 ? ink().mText
+                                                                                  : ink().mDisabled;
         translateLine(text, rData.value, (rData.flags & NEBULA_SETTINGS_ROW_NAME) != 0);
         if ((rData.flags & NEBULA_SETTINGS_ROW_ACTIVE) != 0) {
             // Two spaces and the word for it after the value.
@@ -2789,7 +2832,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     // The line under the page: what is happening, or the selected row's description.
     const char* pStatusId = nullptr;
     const char* pStatusText = rView.help;
-    u32 statusColor = cAccent;
+    u32 statusColor = ink().mAccent;
     switch (rView.status) {
     case NEBULA_SETTINGS_STATUS_CAPTURE_KEY:
         pStatusId = "SettingsCaptureKey";
@@ -2799,19 +2842,19 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         break;
     case NEBULA_SETTINGS_STATUS_MESSAGE:
         pStatusText = rView.status_text;
-        statusColor = cWarning;
+        statusColor = ink().mWarning;
         break;
     case NEBULA_SETTINGS_STATUS_DLSS_FAILED:
         pStatusId = "SettingsDlssFailed";
-        statusColor = cWarning;
+        statusColor = ink().mWarning;
         break;
     case NEBULA_SETTINGS_STATUS_XESS_FAILED:
         pStatusId = "SettingsXessFailed";
-        statusColor = cWarning;
+        statusColor = ink().mWarning;
         break;
     case NEBULA_SETTINGS_STATUS_SAVE_FAILED:
         pStatusId = "SettingsSaveFailed";
-        statusColor = cWarning;
+        statusColor = ink().mWarning;
         break;
     case NEBULA_SETTINGS_STATUS_PENDING:
         pStatusId = rView.status_number == 1 ? "SettingsPendingOne" : "SettingsPending";
@@ -2835,7 +2878,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         pStatusId = "SettingsRendererRestart";
         break;
     default:
-        statusColor = cSubText;
+        statusColor = ink().mSubText;
         break;
     }
     if (pStatusId != nullptr) {
@@ -2873,7 +2916,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         fillKeyCap(rHint.mKey, key, rView.input);
         const bool faint = i == 1 && !binding && rView.pending == 0;  // nothing to undo
         dimKeyCap(rHint.mKey, faint);
-        setTextColor(rHint.mWord, faint ? cDisabled : cSubText, faint ? cDisabled : cSubText);
+        setTextColor(rHint.mWord, faint ? ink().mDisabled : ink().mSubText, faint ? ink().mDisabled : ink().mSubText);
         text.room(1);
         if (pWord != nullptr && rView.input != NEBULA_SETTINGS_INPUT_TOUCH) {
             getText(text, pWord);
@@ -3493,7 +3536,7 @@ void NebulaSettingsScreen::hideQuestionExtras() {
 
 void NebulaSettingsScreen::setOff(Button& rButton, bool off) {
     rButton.mOff = off;
-    setTextColor(rButton.mChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
+    setTextColor(rButton.mChip.mText, off ? ink().mButtonOffText : ink().mButtonText, off ? ink().mButtonOffText : ink().mButtonText);
     // The word keeps its contrast (NebulaSettingsPalette.hpp), so its plate and its key tell that it does nothing now.
     rButton.mChip.mArt->SetAlpha(off ? cOffPlate : 1.0f);
     dimKeyCap(rButton.mKey, off);
@@ -3794,7 +3837,7 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     mHdrKnobFace->SetVisible(true);
     shape(mHdrKnobEdge, knob, sliderY - cEdgeDrop * 0.5f, cKnobSize, cKnobSize, cKnobSize * 0.5f);
     shape(mHdrKnobFace, knob, sliderY + cEdgeDrop * 0.5f, cKnobSize, cKnobSize, cKnobSize * 0.5f);
-    paint(mHdrKnobFace, mix(cRowButtonFill, cRowButtonLit, mHdrKnobFocus), mix(cRowButtonRing, cRowButtonLitRing, mHdrKnobFocus));
+    paint(mHdrKnobFace, mix(cRowButtonFill, cRowButtonLit, mHdrKnobFocus), mix(cRowButtonRing, ink().mHighlightRing, mHdrKnobFocus));
     mHdrSliderLeft = mHdrX + left * mHdrScale;
     mHdrSliderRight = mHdrX + right * mHdrScale;
     mHdrSliderY = mHdrY + sliderY * mHdrScale;
@@ -3956,9 +3999,9 @@ bool NebulaSettingsScreen::addCell(s32 line, s32 column, const char* pBegin, con
         translateLine(text, cellText.c_str(), false);
     }
     TextBox* const pBox = mCellBoxes[mCellCount];
-    const u32 ink = rCell.mShown ? cAccent : rCell.mHeading ? cSubText : cText;
+    const u32 cellInk = rCell.mShown ? ink().mAccent : rCell.mHeading ? ink().mSubText : ink().mText;
     setTextSize(pBox, cTableSize);
-    setTextColor(pBox, ink, ink);
+    setTextColor(pBox, cellInk, cellInk);
     setText(pBox, text.c_str());
     f32 height = 0.0f;
     measure(pBox, 4000.0f, &rCell.mWidth, &height);
@@ -5089,7 +5132,7 @@ void NebulaSettingsScreen::placeBar(Bar& rBar, f32 x, f32 top, f32 bottom, f32 o
     rBar.mThumbY = thumbMiddle(top, rBar.mHigh, rBar.mThumbHigh, over, scroll);
     const bool lit = rBar.mHover || rBar.mDrag;
     const f32 width = lit ? cBarWidth + 2.0f : cBarWidth;
-    paint(rBar.mThumb, lit ? cThumbLit : cThumb, lit ? cThumbLit : cThumb);
+    paint(rBar.mThumb, lit ? ink().mThumbLit : ink().mThumb, lit ? ink().mThumbLit : ink().mThumb);
     shape(rBar.mTrack, x, (top + bottom) * 0.5f, width, rBar.mHigh, width * 0.5f);
     shape(rBar.mThumb, x, rBar.mThumbY, width, rBar.mThumbHigh, width * 0.5f);
 }
@@ -5154,7 +5197,7 @@ void NebulaSettingsScreen::placeRowBox(RowChip& rPooled, f32 x, f32 y, f32 width
     shape(rPooled.mFace, 0.0f, 0.0f, width, height, radius);
     rPooled.mEdge->SetVisible(!off);
     paint(rPooled.mFace, off ? cRowButtonOff : mix(cRowButtonFill, cRowButtonLit, rChip.mFocusLevel),
-          off ? cFrameRing : mix(cRowButtonRing, cRowButtonLitRing, rChip.mFocusLevel));
+          off ? cFrameRing : mix(cRowButtonRing, ink().mHighlightRing, rChip.mFocusLevel));
 }
 
 // A button's art for `width`, its key and word centred together on it; it grows and shines under the pointer.
@@ -5404,15 +5447,15 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     // The selection's highlight; a mod picked up or dragged rides a little higher, ringed in the game's blue.
     const bool lifted = held || mDragging;
     mHighlightY = mFrame <= 1 || mDragging ? highlightY : mHighlightY + (highlightY - mHighlightY) * 0.45f;
-    paint(mHighlight, cHighlightFill, lifted ? cAccent : cHighlightRing);
+    paint(mHighlight, cHighlightFill, lifted ? ink().mAccent : ink().mHighlightRing);
     shape(mHighlight, highlightX, mHighlightY, mModWidth - 8.0f, mRowHeight - 2.0f, 9.0f);
     mHighlight->SetVisible(selectedList >= 0 && mQuestionShown < 0);
     for (s32 i = 0; i < static_cast< s32 >(rView.total_rows); i++) {
         if (mItemList[i] >= 0 && mRows[i].mRoot->IsVisible()) {
             // A mod with errors in red (MODQA-051), the one picked up in the accent.
-            const u32 color = lifted && i == static_cast< s32 >(rView.selected)              ? cAccent
-                              : (rView.rows[i].flags & NEBULA_SETTINGS_ROW_SHARED) != 0 ? cWarning
-                                                                                          : cText;
+            const u32 color = lifted && i == static_cast< s32 >(rView.selected)              ? ink().mAccent
+                              : (rView.rows[i].flags & NEBULA_SETTINGS_ROW_SHARED) != 0 ? ink().mWarning
+                                                                                          : ink().mText;
             setTextColor(mRows[i].mLabel, color, color);
         }
     }
@@ -5471,7 +5514,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         const f32 x = mLeft + (mModButtonsPerRow - inRow) * (width + cModButtonsGap) * 0.5f + width * 0.5f +
                       (i - row * mModButtonsPerRow) * (width + cModButtonsGap);
         placeChip(rChip, x, modButtonY(i), width, cButtonHeight, focused);
-        setTextColor(rChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
+        setTextColor(rChip.mText, off ? ink().mButtonOffText : ink().mButtonText, off ? ink().mButtonOffText : ink().mButtonText);
         const f32 word = rChip.mText->mSize.width;
         const f32 room = width - 20.0f;
         rChip.mText->mScale = uniform(scaleOf(word, room));
@@ -5544,7 +5587,7 @@ RowChip* NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, cons
         rPooled.mVersion = version;
         rChip.mFocusLevel = 0.0f;
         const bool arrow = button == ChipLess || button == ChipMore;
-        setTextStyle(rChip.mText, arrow ? cArrowSize : cRowButtonSize, arrow ? cAccent : cButtonText, arrow ? cAccent : cButtonText, 4);
+        setTextStyle(rChip.mText, arrow ? cArrowSize : cRowButtonSize, arrow ? ink().mAccent : ink().mButtonText, arrow ? ink().mAccent : ink().mButtonText, 4);
         setText(rChip.mText, pWord);
         rChip.mText->mRotate.z = button == ChipLess ? 90.0f : button == ChipMore ? -90.0f : 0.0f;
         f32 height = 0.0f;
@@ -5629,7 +5672,7 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
                                  (row == mHoverRow && b == mHoverRowButton);
             const bool off = rRow.mButtons[b].mOff;
             placeRowBox(rPooled, x, y, width, mRowButton, cRowButtonRadius, focused && !off, off);
-            setTextColor(rChip.mText, off ? cButtonOffText : cButtonText, off ? cButtonOffText : cButtonText);
+            setTextColor(rChip.mText, off ? ink().mButtonOffText : ink().mButtonText, off ? ink().mButtonOffText : ink().mButtonText);
             rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cRowButtonSize), 0.0f);
             x -= width * 0.5f + cRowButtonGap;
         }
@@ -5713,7 +5756,7 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         const bool fixed = (rData.flags & (NEBULA_SETTINGS_ROW_CHANGES | NEBULA_SETTINGS_ROW_BUTTONS)) == 0;
         // The others' ring in their fill: their whole box shows (the ring's colour is near the window's).
         const u32 fill = selected ? cHighlightFill : fixed ? cFrameFixed : cFrameFill;
-        paint(rRow.mFrame, fill, selected ? cHighlightRing : fill);
+        paint(rRow.mFrame, fill, selected ? ink().mHighlightRing : fill);
         shape(rRow.mFrame, (mLeft + mRight) * 0.5f, 0.0f, mRight - mLeft, mRowHeight - cRowGap, 12.0f);
         // A setting's arrows around its value, or its slider with its value after it, at the row's end in the same
         // place on every row; the label in the room left.
@@ -5834,7 +5877,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         rTab.mLayers[LayerShine]->SetVisible(rTab.mFocusLevel > 0.02f);
         rTab.mLayers[LayerShine]->SetAlpha(rTab.mFocusLevel * 0.7f);
         placeLine(rTab.mText, mTabLines[i], 0.0f, 0.0f, tabWidth - cTabEnds + 1.0f, cTabHeight);
-        setTextColor(rTab.mText, active ? cAccent : cButtonText, active ? cAccent : cButtonText);
+        setTextColor(rTab.mText, active ? ink().mAccent : ink().mButtonText, active ? ink().mAccent : ink().mButtonText);
     }
 
     const bool asking = mQuestionShown >= 0;
@@ -6171,7 +6214,7 @@ void NebulaSettingsScreen::placeJoyCon(f32 top) {
         const f32 bob = both && !paired && !held ? wave * 0.7f * k : 0.0f;
         rHalf.mLetter->mTranslate = Vec3f(x + (left ? -cJoyConLetter : cJoyConLetter) * k,
                                                      textCentre(letterY - bob + lift, cTextSize), 0.0f);
-        const u32 letter = !connected ? cDisabled : held || paired ? NebulaIcons::cJoyConColours[half] : cText;
+        const u32 letter = !connected ? ink().mDisabled : held || paired ? NebulaIcons::cJoyConColours[half] : ink().mText;
         setTextColor(rHalf.mLetter, letter, letter);
     }
 }
@@ -6325,6 +6368,19 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             refill = true;  // a question's text broken again for its window (below, from this step's view)
         }
     }
+    // HIGH CONTRAST switched (the Accessibility page, at once): every text and mark in the other inks, those made once
+    // first, then the whole page filled from nothing (a fill against the page shown skips the rows that did not change).
+    bool inked = false;
+    if (PlayOptionsOf::now().mHighContrast != sHighInks) {
+        sHighInks = !sHighInks;
+        inkTexts();
+        if (mHome) {
+            mHomeView = -1;
+        } else {
+            inked = true;
+            refill = true;
+        }
+    }
     if (!mHome && rView.page == rView.controls_page && rView.status != NEBULA_SETTINGS_STATUS_JOYCON) {
         f32 pixelsX;
         f32 pixelsY;
@@ -6414,13 +6470,13 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mPlacedSelected = static_cast< s32 >(rView.selected);
             mPlacedButton = static_cast< s32 >(rView.selected_button);
         }
-        fillTexts(view, &mShown);
+        fillTexts(view, inked ? nullptr : &mShown);
         if (!mBuilt) {
             return;
         }
         mShown.copyFrom(view);
     } else if (refill && view.open) {
-        fillTexts(view, &mShown);
+        fillTexts(view, inked ? nullptr : &mShown);
         if (!mBuilt) {
             return;
         }
@@ -6793,25 +6849,25 @@ private:
         if (!parts) {
             return false;
         }
-        setTextStyle(mTimeName, cRunSmallSize, cSubText, cSubText, 3);
-        setTextStyle(mTimeValue, cRunSmallSize, cText, cText, 5);
-        setTextStyle(mBudgetName, cRunSmallSize, cSubText, cSubText, 5);
+        setTextStyle(mTimeName, cRunSmallSize, ink().mSubText, ink().mSubText, 3);
+        setTextStyle(mTimeValue, cRunSmallSize, ink().mText, ink().mText, 5);
+        setTextStyle(mBudgetName, cRunSmallSize, ink().mSubText, ink().mSubText, 5);
         for (u32 i = 0; i < 2; i++) {
-            setTextStyle(mListNames[i], cRunSmallSize, cText, cText, 3);
+            setTextStyle(mListNames[i], cRunSmallSize, ink().mText, ink().mText, 3);
         }
         for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
-            setTextStyle(mPartNames[i], cRunSmallSize, cSubText, cSubText, 3);
-            setTextStyle(mPartValues[i], cRunSmallSize, cText, cText, 5);
+            setTextStyle(mPartNames[i], cRunSmallSize, ink().mSubText, ink().mSubText, 3);
+            setTextStyle(mPartValues[i], cRunSmallSize, ink().mText, ink().mText, 5);
         }
         if (mName == nullptr || mRate == nullptr || mStep == nullptr || mPart == nullptr || mTrack == nullptr ||
             mFill == nullptr || mStop == nullptr || !makeKeyCap(mKits, mWindow, &mKey, "BrKey", cRunLineSize)) {
             return false;
         }
-        setTextStyle(mName, cRunTitleSize, cText, cText, 3);
-        setTextStyle(mRate, cRunTitleSize, cAccent, cAccent, 5);
-        setTextStyle(mStep, cRunLineSize, cSubText, cSubText, 3);
-        setTextStyle(mPart, cRunLineSize, cSubText, cSubText, 5);
-        setTextStyle(mStop, cRunLineSize, cSubText, cSubText, 3);
+        setTextStyle(mName, cRunTitleSize, ink().mText, ink().mText, 3);
+        setTextStyle(mRate, cRunTitleSize, ink().mAccent, ink().mAccent, 5);
+        setTextStyle(mStep, cRunLineSize, ink().mSubText, ink().mSubText, 3);
+        setTextStyle(mPart, cRunLineSize, ink().mSubText, ink().mSubText, 5);
+        setTextStyle(mStop, cRunLineSize, ink().mSubText, ink().mSubText, 3);
         paint(mTrack, cRunTrack, cRunTrack);
         paint(mFill, cRunFill, cRunFill);
         setInfluencedAlphaRecursive(mRoot, 0);

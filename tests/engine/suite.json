@@ -13,6 +13,8 @@
     "device-lost-menu",
     "settings-pointer-release",
     "settings-reduce-motion",
+    "settings-high-contrast",
+    "settings-high-contrast-start",
     "camera-step",
     "low-vram-budget",
     "window-small",

@@ -171,6 +171,10 @@ void save_layout(NSString* key, const Layout& layout) {
     CAShapeLayer* _stickKnob;
     CAShapeLayer* _ringOuter;
     CAShapeLayer* _ringInner;
+
+    // What VoiceOver is told (accessibleRefresh): an element a control on screen, and what they were made from.
+    NSArray<UIAccessibilityElement*>* _accessible;
+    std::uint64_t _accessibleSignature;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1083,6 +1087,85 @@ static UIBezierPath* home_path(CGFloat r) {
         _ringInner.strokeColor = [UIColor colorWithWhite:1.0 alpha:(_dragTouch != nil ? 255.0 : 210.0) / 255.0].CGColor;
     }
     [CATransaction commit];
+    [self accessibleRefresh];
+}
+
+// What VoiceOver is told (C-35). The controls are layers, so each one shown is an element of this view, by its place in
+// a saved layout (the ten buttons, kItemStick, kItemDpad): its name in the player's language (Localizable.strings,
+// tools/package_text.py --touch: the rows TalkBack reads on Android), its circle, and, while playing, direct
+// interaction: VoiceOver hands a finger on it to the view as a touch, so the stick and the buttons play as they do
+// without it. Arranging leaves them plain elements: VoiceOver's own gestures move between them.
+- (bool)accessibleShown:(int)item {
+    if (item < 0 || item >= kItems || (!_arranging && !_shown)) {
+        return false;
+    }
+    return _arranging || !_pointerScreen || item == kHomeButton;
+}
+
+- (NSString*)accessibleName:(int)item {
+    if (item == kItemStick) {
+        return NSLocalizedString(@"TouchStick", nil);
+    }
+    if (item == kItemDpad) {
+        return NSLocalizedString(@"TouchDpad", nil);
+    }
+    const Button& button = _buttons[item];
+    switch (button.bit) {
+    case kShake:
+        return NSLocalizedString(@"TouchShake", nil);
+    case kMinus:
+        return NSLocalizedString(@"TouchMinus", nil);
+    case kPlus:
+        return NSLocalizedString(@"TouchPlus", nil);
+    case kHome:
+        return NSLocalizedString(@"TouchHome", nil);
+    default:
+        return [NSString stringWithFormat:NSLocalizedString(@"TouchButton", nil), @(button.label)];
+    }
+}
+
+- (void)accessibleRefresh {
+    std::uint64_t signature = _arranging ? 1u : 0u;
+    for (int i = 0; i < kItems; ++i) {
+        if ([self accessibleShown:i]) {
+            signature = signature * 1000003u + static_cast<std::uint64_t>(i) * 7919u
+                + static_cast<std::uint64_t>(std::lround([self itemX:i])) * 31u
+                + static_cast<std::uint64_t>(std::lround([self itemY:i])) * 17u
+                + static_cast<std::uint64_t>(std::lround([self itemRadius:i]));
+        }
+    }
+    if (_accessible != nil && signature == _accessibleSignature) {
+        return;
+    }
+    _accessibleSignature = signature;
+    NSMutableArray<UIAccessibilityElement*>* elements = [NSMutableArray array];
+    for (int i = 0; i < kItems; ++i) {
+        if (![self accessibleShown:i]) {
+            continue;
+        }
+        UIAccessibilityElement* const element = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:self];
+        const CGFloat x = [self itemX:i], y = [self itemY:i], r = [self itemRadius:i];
+        element.accessibilityLabel = [self accessibleName:i];
+        element.accessibilityFrameInContainerSpace = CGRectMake(x - r, y - r, 2 * r, 2 * r);
+        element.accessibilityTraits = (i < kButtons ? UIAccessibilityTraitButton : UIAccessibilityTraitNone)
+            | (_arranging ? UIAccessibilityTraitNone : UIAccessibilityTraitAllowsDirectInteraction);
+        [elements addObject:element];
+    }
+    _accessible = elements;
+    if (UIAccessibilityIsVoiceOverRunning()) {
+        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+    }
+}
+
+- (BOOL)isAccessibilityElement {
+    return NO;
+}
+
+- (NSArray*)accessibilityElements {
+    if (_accessible == nil) {
+        [self accessibleRefresh];
+    }
+    return _accessible;
 }
 
 @end

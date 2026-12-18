@@ -1,0 +1,19 @@
+{
+  "harness": 1,
+  "name": "settings-high-contrast-start",
+  "about": "HIGH CONTRAST (Accessibility, C-35) on from the start: the Accessibility page with the switch chosen, drawn in the darker inks from the first frame. 'high.png' is the picture settings-high-contrast must reach when the switch is turned on in the open menu; 'chosen.png' is that test's standard picture.",
+  "bare": true,
+  "settings": ["GALAXY_HIGH_CONTRAST=1"],
+  "limit_seconds": 180,
+  "steps": [
+    {"at": 400, "settings": "accessibility"},
+    {"at": 440, "row": "HIGH CONTRAST"},
+    {"at": 520, "picture": "on"},
+    {"at": 540, "end": true}
+  ],
+  "expect": [
+    {"log": "\\[settings\\] overlay open"},
+    {"picture": "on", "like": "refs/{renderer}/high.png", "within": {"rmse": 3.0}},
+    {"picture": "on", "unlike": "refs/{renderer}/chosen.png", "beyond": {"rmse": 1.0}}
+  ]
+}

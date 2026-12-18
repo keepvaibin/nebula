@@ -150,10 +150,12 @@ namespace {
         expect(o.mScreenShake == 0.0f, "no shake");
         PlayOptionsOf::aids(&o, NEBULA_AID_GIVEN | NEBULA_AID_HOLD_TO_SPIN | NEBULA_AID_CLEAR_POINTER);
         expect(o.mHoldToSpin && o.mClearPointer && !o.mEarlySpin && !o.mToggleCrouch && !o.mSpeakerNames && !o.mCometBadges &&
-                   !o.mReduceMotion,
+                   !o.mReduceMotion && !o.mHighContrast,
                "the aids by their bits");
         PlayOptionsOf::aids(&o, NEBULA_AID_GIVEN | NEBULA_AID_REDUCE_MOTION);
-        expect(o.mReduceMotion && !o.mClearPointer && !o.mHoldToSpin, "reduced motion by its own bit");
+        expect(o.mReduceMotion && !o.mClearPointer && !o.mHoldToSpin && !o.mHighContrast, "reduced motion by its own bit");
+        PlayOptionsOf::aids(&o, NEBULA_AID_GIVEN | NEBULA_AID_HIGH_CONTRAST);
+        expect(o.mHighContrast && !o.mReduceMotion && !o.mClearPointer, "high contrast by its own bit");
     }
 
     // The controller battery's sign: nothing without a battery, its middle and size where they are asked for, the charge

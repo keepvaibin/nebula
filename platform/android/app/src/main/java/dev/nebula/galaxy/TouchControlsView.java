@@ -7,13 +7,19 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -398,6 +404,7 @@ final class TouchControlsView extends View {
             return;
         }
         collectOverlayRects();
+        accessibleMaybeChanged();
         final int width = getWidth();
         final int count = overlayRects.size();
         if (overlayPieces.length < count * 6) {
@@ -765,6 +772,206 @@ final class TouchControlsView extends View {
         place(button, (float) (centre.x + reach * Math.cos(angle)), (float) (centre.y - reach * Math.sin(angle)), radius);
     }
 
+    // What a screen reader is told (C-35). The game draws every control, so each is a virtual view of this one, by its
+    // place in a saved layout (the ten buttons, ITEM_STICK, ITEM_DPAD): its name in the player's language, its circle's
+    // bounds. With TalkBack on, a double tap on the focused button presses it (ACTION_CLICK, for CLICK_MS), and TalkBack's
+    // double tap and hold reaches this view as a held touch on it, so the stick and a held button still play. (No app may
+    // ask TalkBack to pass touches straight through: only an accessibility service sets that region.)
+    private static final int NODE_HOST = AccessibilityNodeProvider.HOST_VIEW_ID;
+    private static final long CLICK_MS = 150;
+    private int hoveredNode = NODE_HOST;
+    private int focusedNode = NODE_HOST;
+    private long accessibleSignature;
+    private int clickBits;
+    private AccessibilityNodeProvider accessibleNodes;
+
+    /** Whether item `id` is on screen now: as collectOverlayRects draws them. */
+    private boolean accessibleShown(int id) {
+        if (id < 0 || id >= TouchLayouts.ITEMS || (!arranging && !shown)) {
+            return false;
+        }
+        return !pointerScreen || arranging || id == HOME_BUTTON;
+    }
+
+    private String accessibleName(int id) {
+        final Context c = getContext();
+        if (id == ITEM_STICK) {
+            return c.getString(R.string.TouchStick);
+        }
+        if (id == ITEM_DPAD) {
+            return c.getString(R.string.TouchDpad);
+        }
+        final int bit = buttons.get(id).bit;
+        return bit == SHAKE ? c.getString(R.string.TouchShake) : bit == MINUS ? c.getString(R.string.TouchMinus)
+                : bit == PLUS ? c.getString(R.string.TouchPlus) : bit == HOME ? c.getString(R.string.TouchHome)
+                : c.getString(R.string.TouchButton, buttons.get(id).label);
+    }
+
+    private boolean accessibilityOn() {
+        final AccessibilityManager manager = (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+        return manager != null && manager.isEnabled();
+    }
+
+    @Override
+    public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+        if (accessibleNodes == null) {
+            accessibleNodes = new AccessibilityNodeProvider() {
+                @Override
+                public AccessibilityNodeInfo createAccessibilityNodeInfo(int id) {
+                    return accessibleNode(id);
+                }
+
+                @Override
+                public boolean performAction(int id, int action, android.os.Bundle arguments) {
+                    return accessibleAction(id, action);
+                }
+            };
+        }
+        return accessibleNodes;
+    }
+
+    private AccessibilityNodeInfo accessibleNode(int id) {
+        if (id == NODE_HOST) {
+            final AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(this);
+            onInitializeAccessibilityNodeInfo(info);
+            info.setContentDescription(getContext().getString(R.string.TouchControlsName));
+            for (int i = 0; i < TouchLayouts.ITEMS; ++i) {
+                if (accessibleShown(i)) {
+                    info.addChild(this, i);
+                }
+            }
+            return info;
+        }
+        if (!accessibleShown(id)) {
+            return null;
+        }
+        final AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(this, id);
+        final boolean button = id < buttons.size();
+        info.setPackageName(getContext().getPackageName());
+        info.setClassName(button ? "android.widget.Button" : View.class.getName());
+        info.setParent(this);
+        info.setSource(this, id);
+        info.setContentDescription(accessibleName(id));
+        info.setEnabled(true);
+        info.setVisibleToUser(true);
+        final float x = itemX(id), y = itemY(id), r = itemRadius(id);
+        final Rect bounds = new Rect((int) Math.floor(x - r), (int) Math.floor(y - r), (int) Math.ceil(x + r), (int) Math.ceil(y + r));
+        info.setBoundsInParent(bounds);
+        final int[] at = new int[2];
+        getLocationOnScreen(at);
+        bounds.offset(at[0], at[1]);
+        info.setBoundsInScreen(bounds);
+        info.setAccessibilityFocused(focusedNode == id);
+        info.addAction(focusedNode == id ? AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS
+                : AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS);
+        if (button && !arranging) {
+            info.setClickable(true);
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+        }
+        return info;
+    }
+
+    private boolean accessibleAction(int id, int action) {
+        if (id == NODE_HOST) {
+            return performAccessibilityAction(action, null);
+        }
+        if (!accessibleShown(id)) {
+            return false;
+        }
+        if (action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) {
+            if (focusedNode == id) {
+                return false;
+            }
+            if (focusedNode != NODE_HOST) {
+                sendNodeEvent(focusedNode, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+            }
+            focusedNode = id;
+            sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+            return true;
+        }
+        if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+            if (focusedNode != id) {
+                return false;
+            }
+            focusedNode = NODE_HOST;
+            sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+            return true;
+        }
+        if (action == AccessibilityNodeInfo.ACTION_CLICK && id < buttons.size() && !arranging) {
+            final int bit = buttons.get(id).bit;
+            clickBits |= bit;
+            recompute();
+            postDelayed(() -> {
+                clickBits &= ~bit;
+                recompute();
+            }, CLICK_MS);
+            sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
+            return true;
+        }
+        return false;
+    }
+
+    private void sendNodeEvent(int id, int type) {
+        final ViewParent parent = getParent();
+        if (parent == null || !accessibilityOn()) {
+            return;
+        }
+        final AccessibilityEvent event = AccessibilityEvent.obtain(type);
+        event.setPackageName(getContext().getPackageName());
+        event.setClassName(id < buttons.size() ? "android.widget.Button" : View.class.getName());
+        event.setContentDescription(accessibleName(id));
+        event.setEnabled(true);
+        event.setSource(this, id);
+        parent.requestSendAccessibilityEvent(this, event);
+    }
+
+    // Touch exploration (TalkBack before a control asks for its touches): a finger moving over a control names it.
+    @Override
+    protected boolean dispatchHoverEvent(MotionEvent event) {
+        final AccessibilityManager manager = (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+        if (manager == null || !manager.isTouchExplorationEnabled()) {
+            return super.dispatchHoverEvent(event);
+        }
+        int id = NODE_HOST;
+        if (event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT) {
+            final int item = itemAt(event.getX(), event.getY());
+            id = accessibleShown(item) ? item : NODE_HOST;
+        }
+        if (id != hoveredNode) {
+            final int was = hoveredNode;
+            hoveredNode = id;
+            if (was != NODE_HOST) {
+                sendNodeEvent(was, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+            }
+            if (id != NODE_HOST) {
+                sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+            }
+        }
+        return id != NODE_HOST || super.dispatchHoverEvent(event);
+    }
+
+    // After the overlay is collected: a screen reader hears of controls that came, went or moved.
+    private void accessibleMaybeChanged() {
+        long signature = arranging ? 1 : 0;
+        for (int i = 0; i < TouchLayouts.ITEMS; ++i) {
+            if (accessibleShown(i)) {
+                signature = signature * 1000003L + i * 7919L + Math.round(itemX(i)) * 31L + Math.round(itemY(i)) * 17L
+                        + Math.round(itemRadius(i));
+            }
+        }
+        if (signature == accessibleSignature) {
+            return;
+        }
+        accessibleSignature = signature;
+        if (focusedNode != NODE_HOST && !accessibleShown(focusedNode)) {
+            focusedNode = NODE_HOST;
+        }
+        final ViewParent parent = getParent();
+        if (parent != null && accessibilityOn()) {
+            parent.notifySubtreeAccessibilityStateChanged(this, this, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+        }
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (arranging) {
@@ -911,7 +1118,7 @@ final class TouchControlsView extends View {
     }
 
     private void recompute() {
-        int bits = 0;
+        int bits = clickBits;
         for (int held : pointerBits) {
             bits |= held;
         }

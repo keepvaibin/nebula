@@ -130,37 +130,47 @@ int main() {
             u32 mUnder;
             double mLeast;
         };
-        const Pair pairs[] = {
-            {"a row's text", cText, row, 4.5},
-            {"a fixed row's text", cText, fixedRow, 4.5},
-            {"the chosen row's text", cText, cHighlightFill, 4.5},
-            {"a title on the window", cText, cWindowArt, 4.5},
-            {"a fixed row's value", cDisabled, fixedRow, 4.5},
-            {"the chosen fixed row's value", cDisabled, cHighlightFill, 4.5},
-            {"a hint that does nothing now", cDisabled, cWindowArt, 4.5},
-            {"the line under the list", cSubText, cWindowArt, 4.5},
-            {"a heading", cAccent, cWindowArt, 4.5},
-            {"the open page's name", cAccent, cButtonArt, 4.5},
-            {"an arrow", cAccent, cRowButtonFill, 4.5},
-            {"a warning on the window", cWarning, cWindowArt, 4.5},
-            {"a shared binding", cWarning, row, 4.5},
-            {"a button's word", cButtonText, cButtonArt, 4.5},
-            {"a row button's word", cButtonText, cRowButtonFill, 4.5},
-            {"a row button's word, lit", cButtonText, cRowButtonLit, 4.5},
-            {"an unavailable row button's word", cButtonOffText, cRowButtonOff, 4.5},
-            {"an unavailable button's word", cButtonOffText, offPlate, 4.5},
-            {"a changed row's mark", cChanged, row, 3.0},
-            {"a changed fixed row's mark", cChanged, fixedRow, 3.0},
-            {"the ring round what is chosen, on its fill", cHighlightRing, cHighlightFill, 3.0},
-            {"the ring round what is chosen, on the window", cHighlightRing, cWindowArt, 3.0},
-            {"the ring round what is chosen, on a row", cHighlightRing, row, 3.0},
-            {"the ring round a chosen button", cHighlightRing, cRowButtonFill, 3.0},
-            {"the scroll bar's thumb", cThumb, cWindowArt, 3.0},
-            {"the thumb under the pointer", cThumbLit, cWindowArt, 3.0},
-        };
-        for (const Pair& rPair : pairs) {
-            expect(contrast(rPair.mText, rPair.mUnder) >= rPair.mLeast, rPair.mName, contrast(rPair.mText, rPair.mUnder), rPair.mLeast);
+        // Standard: a text 4.5 to 1 (AA), a mark 3 to 1. HIGH CONTRAST: a text 7 to 1 (AAA), a mark 4.5 to 1.
+        for (int set = 0; set < 2; set++) {
+            const bool high = set == 1;
+            const Inks& k = inks(high);
+            const double text = high ? 7.0 : 4.5;
+            const double mark = high ? 4.5 : 3.0;
+            const Pair pairs[] = {
+                {"a row's text", k.mText, row, text},
+                {"a fixed row's text", k.mText, fixedRow, text},
+                {"the chosen row's text", k.mText, cHighlightFill, text},
+                {"a title on the window", k.mText, cWindowArt, text},
+                {"a fixed row's value", k.mDisabled, fixedRow, text},
+                {"the chosen fixed row's value", k.mDisabled, cHighlightFill, text},
+                {"a hint that does nothing now", k.mDisabled, cWindowArt, text},
+                {"the line under the list", k.mSubText, cWindowArt, text},
+                {"a heading", k.mAccent, cWindowArt, text},
+                {"the open page's name", k.mAccent, cButtonArt, text},
+                {"an arrow", k.mAccent, cRowButtonFill, text},
+                {"a warning on the window", k.mWarning, cWindowArt, text},
+                {"a shared binding", k.mWarning, row, text},
+                {"a button's word", k.mButtonText, cButtonArt, text},
+                {"a row button's word", k.mButtonText, cRowButtonFill, text},
+                {"a row button's word, lit", k.mButtonText, cRowButtonLit, text},
+                {"an unavailable row button's word", k.mButtonOffText, cRowButtonOff, text},
+                {"an unavailable button's word", k.mButtonOffText, offPlate, text},
+                {"a changed row's mark", k.mChanged, row, mark},
+                {"a changed fixed row's mark", k.mChanged, fixedRow, mark},
+                {"the ring round what is chosen, on its fill", k.mHighlightRing, cHighlightFill, mark},
+                {"the ring round what is chosen, on the window", k.mHighlightRing, cWindowArt, mark},
+                {"the ring round what is chosen, on a row", k.mHighlightRing, row, mark},
+                {"the ring round a chosen button", k.mHighlightRing, cRowButtonFill, mark},
+                {"the scroll bar's thumb", k.mThumb, cWindowArt, mark},
+                {"the thumb under the pointer", k.mThumbLit, cWindowArt, mark},
+            };
+            for (const Pair& rPair : pairs) {
+                expect(contrast(rPair.mText, rPair.mUnder) >= rPair.mLeast, rPair.mName, contrast(rPair.mText, rPair.mUnder),
+                       rPair.mLeast);
+            }
         }
+        expect(&inks(false) == &cStandardInks && cStandardInks.mText == cText && cStandardInks.mThumbLit == cThumbLit,
+               "the standard set is the palette's own colours", 0.0, 0.0);
     }
     if (sFailures == 0) {
         std::puts("settings layout: all passed");

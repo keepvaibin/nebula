@@ -138,6 +138,7 @@ struct AccessSettings {
     bool clear_pointer = false;        // the star pointer in two plain colours with a thick edge
     unsigned screen_shake = 100u;      // percent of the game's own; 0 none
     bool reduce_motion = false;        // Nebula's menus fade in and out and turn pages at once, nothing slides
+    bool high_contrast = false;        // Nebula's menus in darker inks, every text at least 7:1
     unsigned subtitle_scale = 100u;    // the dialogue's and captions' letters, percent (80 to 180)
     unsigned subtitle_backing = 0u;    // a dark plate behind them, percent
     bool speaker_names = false;        // who speaks, above what they say

@@ -1,0 +1,21 @@
+{
+  "harness": 1,
+  "name": "settings-high-contrast",
+  "about": "HIGH CONTRAST (Accessibility, C-35) switched on while the menu is open: every text and mark at once in the darker inks (NebulaSettingsPalette cHighInks), also those the menu colours only when it builds. 'chosen' is the Accessibility page in the standard inks with the switch chosen; 'switched', a moment after a press of right, must match 'high.png', the same page opened with the switch already on (settings-high-contrast-start), and differ from 'chosen'.",
+  "bare": true,
+  "limit_seconds": 180,
+  "steps": [
+    {"at": 400, "settings": "accessibility"},
+    {"at": 440, "row": "HIGH CONTRAST"},
+    {"at": 470, "picture": "chosen"},
+    {"at": 480, "key": "right"},
+    {"at": 520, "picture": "switched"},
+    {"at": 540, "end": true}
+  ],
+  "expect": [
+    {"log": "\\[settings\\] overlay open"},
+    {"picture": "chosen", "like": "refs/{renderer}/chosen.png", "within": {"rmse": 3.0}},
+    {"picture": "switched", "like": "refs/{renderer}/high.png", "within": {"rmse": 3.0}},
+    {"picture": "switched", "unlike": "refs/{renderer}/chosen.png", "beyond": {"rmse": 1.0}}
+  ]
+}
