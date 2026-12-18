@@ -2358,13 +2358,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         return staged;
     };
-    const auto record = [&](const Staged& staged, const rt::PassBinds& binds) {
+    // `begun`: the pass's first mark is already recorded, before its level's barriers (the scheduled walk, below).
+    const auto record = [&](const Staged& staged, const rt::PassBinds& binds, bool begun = false) {
         const std::size_t node_index = staged.node;
         const RtNode& node = kRtNodes[node_index];
         bool done = false;
         if (staged.ready) {
             const unsigned stretch = rt::kTimedPassFirst + static_cast<unsigned>(node_index);
-            if (timing_) {
+            if (timing_ && !begun) {
                 backend_.time_mark(stretch, false);
             }
             done = backend_.dispatch(node.shader, binds, staged.groups[0], staged.groups[1]);
@@ -2478,6 +2479,13 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 }
                 staged[count++] = one;
             }
+            // The level's barriers are its first pass's time (the matrix's untimed gate): recorded between the last
+            // level's end and this one's first mark, the caches' flush and the images' changes of use were in no pass,
+            // 0.15-0.23 ms a frame of the walk at 4K. Should that pass be refused after all, its stretch is never ended
+            // and so never read (the backend reads a stretch its end marked).
+            if (timing_ && count != 0u) {
+                backend_.time_mark(rt::kTimedPassFirst + static_cast<unsigned>(staged[0].node), false);
+            }
             // The images that take memory another held (the transient heap) begin here: their aliasing barriers, before
             // the level's own barriers put them in the use its passes have.
             for (const AliasAt& at_level : alias_at_) {
@@ -2487,7 +2495,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             backend_.prepare(level_binds.data(), count);
             for (std::uint32_t k = 0; k < count; ++k) {
-                record(staged[k], level_binds[k]);
+                record(staged[k], level_binds[k], k == 0u);
             }
         }
         if (clear_tried) {
