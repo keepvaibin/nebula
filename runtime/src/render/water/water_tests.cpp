@@ -2014,13 +2014,57 @@ void test_shader_guard() {
     // Laid by its smooth shape, never its facets (owner 12-17: slats under Beach Bowl's lip); clear tinted water and white
     // ribbons by fall_water_light, no frosted body (owner 12-17: jelly), lit from both sides (fall_light: the cache's).
     check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){fall_w=fall_water_at(rt_wave_world(s.at),rt_world_dir(shape_eye));}") != std::string::npos &&
-              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,dir,n,sheet,sun_v,light,froth,fall_w.white),fall_w.water);") != std::string::npos &&
+              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,sheet,light,froth,fall_w.white,mirror),fall_w.water);") != std::string::npos &&
               t.find("returnlerp(water_,fall_aerated(m,kFallWhiteGreen)*froth,white);") != std::string::npos && t.find("fall_body_share") == std::string::npos &&
               t.find("rt_sharc_find_smooth(at,-n,") != std::string::npos && foam_branch.find("fall_opacity(") == std::string::npos &&
               foam_branch.find("g_sky_light") == std::string::npos,
           "shader guard: a fall's white water lies within its water, lit from both sides, and its gaps are air");
     check(clear_fall.find("fall_matte=1.0f-fall_mirror_share(fall_w);") != std::string::npos,
           "shader guard: rt_clear's fall mirror lies over its clear water alone");
+    // TO-PEER Batch A: L = (1 - W) L_gap + W Q L_foam + W (1 - Q)[F L_mirror + (1 - F)(T L_behind + L_scatter)]. The
+    // clear water passes (1 - F) into the sheet in rt_transmit, its F the same face's as rt_clear's; rt_clear adds the
+    // mirror and takes nothing more from a fall's T; the sheet's optics are its kind's authored medium over its own way,
+    // the medium's light (water_glow) not added again, no fixed tint or glow by its deep colour.
+    check(foam_branch.find("constfloatmirror=meniscus_fresnel(saturate(-dot(n_eye,look)),ior,1.0e4f);") != std::string::npos &&
+              t.find("constfloat3water_=(1.0f-mirror)*fall_sheet(seen,sheet,light);") != std::string::npos &&
+              c.find("constfloat3keep_rgb=foam?float3(1.0f,1.0f,1.0f):1.0f-mirror_rgb;") != std::string::npos &&
+              c.find("paths.fresnel=water||foam?meniscus_fresnel(c,seen_ior,water?waterline_seen(int2(id.xy),guide.r):1.0e4f):f;") != std::string::npos,
+          "shader guard: a fall's mirror and its sheet share its clear water once (energy kept)");
+    const std::string sheet_fn = squash(function_body(transmit, "float3 fall_sheet("));
+    check(sheet_fn.find("constfloat3pass_=exp(-sigma_t*max(sheet,0.0f));") != std::string::npos &&
+              sheet_fn.find("returnpass_*seen+albedo*(1.0f-pass_)*light;") != std::string::npos &&
+              squash(function_body(transmit, "float3 fall_sigma_a(")).find("g_fall.x*") != std::string::npos &&
+              foam_branch.find("water_glow(") == std::string::npos && t.find("fall_tint") == std::string::npos &&
+              t.find("kFallGlow=") == std::string::npos && t.find("deep.b-deep.g") == std::string::npos,
+          "shader guard: a fall's sheet is its kind's authored medium over its own way, nothing laid by its deep colour");
+    {
+        // The authored media (water_plan.h fall_absorb, fall_scatter) over a strand's way, as fall_sheet reads them.
+        const auto pass_of = [](const WaterOptics& o, float ratio, float way) {
+            return std::exp(-(o.fall_absorb * ratio + o.fall_scatter) / kFallStrandWay * way);
+        };
+        const WaterOptics& lagoon = water_optics(WaterKind::Lagoon);
+        const WaterOptics& fresh = water_optics(WaterKind::Fresh);
+        const float green_depth = lagoon.fall_absorb + lagoon.fall_scatter;
+        const float red_kept = pass_of(lagoon, lagoon.absorb.x, kFallStrandWay);
+        check(green_depth >= 0.085f && green_depth <= 0.133f && red_kept >= 0.45f && red_kept <= 0.60f,
+              "a lagoon's fall (Beach Bowl's) is its sea glass: green 0.085 to 0.133 deep at mid-sheet, red 45 to 60% kept");
+        check(pass_of(fresh, fresh.absorb.x, kFallStrandWay) > 0.9f && pass_of(fresh, 1.0f, kFallStrandWay) > 0.97f,
+              "a fresh fall (Honeyhive's) is clear water");
+        check(pass_of(lagoon, lagoon.absorb.x, 0.0f) == 1.0f && pass_of(lagoon, 1.0f, 2.0f * kFallStrandWay) < pass_of(lagoon, 1.0f, kFallStrandWay),
+              "a sheet's colour grows with its way and none is left as it thins to nothing");
+        const std::string rt_frame = squash(strip_comments(shader_source("rt/rt_frame.hlsli")));
+        check(rt_frame.find("float4g_fall;") != std::string::npos, "shader guard: the frame carries the kind's fall");
+    }
+    // A fall's ribs bend its way out against its smooth shape at full precision (rt_surface.hlsl g_shape), never the
+    // guide's packed normal: its 1.5 degree steps stepped the refracted cliff edge under Beach Bowl's lip.
+    check(t.find("constfloat3shape=rt_unoct(g_shape.Load(here));") != std::string::npos && t.find("rt_unpack_normal(guide.a)") == std::string::npos,
+          "shader guard: a fall's shape is its smooth normal whole, not the guide's packed one");
+    {
+        const std::string waves = squash(strip_comments(shader_source("rt/rt_waves.hlsli")));
+        const std::string threads = squash(function_body(waves, "floatfall_filaments("));
+        check(threads.find("threads=max(threads,amp*pow(") != std::string::npos && threads.find("returnthreads;") != std::string::npos,
+              "shader guard: white water is threads, the brightest octave's, never thickened into solid masses");
+    }
 
     // Under water: the exact Fresnel (whole past the critical angle), R1, no Schlick taps.
     const std::string under = between(t, "if(from_under){", "#else");

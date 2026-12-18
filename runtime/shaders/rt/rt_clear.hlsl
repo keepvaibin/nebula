@@ -456,9 +456,11 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 film_back = film ? (1.0f - film_r) * (1.0f - film_r) * film_r * r : float3(0.0f, 0.0f, 0.0f);
     const float3 mirror_rgb = film ? film_r : (mirror_f * (1.0f - matte_share)).xxx;
     const float3 mirrored = mirror_rgb * r + film_back;
-    // What the mirror takes from the face: its Fresnel share (a film's, each colour), over all but a fall's white water.
-    const float keep = 1.0f - mirror_f * (1.0f - matte_share);
-    const float3 keep_rgb = 1.0f - mirror_rgb;
+    // What the mirror takes from the face: its Fresnel share (a film's, each colour). A fall's T has its clear water's
+    // share taken already (rt_transmit.hlsl fall_water_light: (1 - F) of the light into the sheet), its air gaps and white
+    // water none: by taking the share of the whole of T here too, the gaps and the froth were dimmed by a mirror they do
+    // not have and the clear water twice (TO-PEER Batch A).
+    const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - mirror_rgb;
     float3 colour = view == 2u ? keep_rgb * under : view == 5u ? mirrored + glint : mirrored + glint + keep_rgb * under;
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;

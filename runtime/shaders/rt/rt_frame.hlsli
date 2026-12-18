@@ -72,6 +72,8 @@ cbuffer FrameConstants : register(b0) {
     float4 g_water_absorb;  // the stage's water (water_plan.h kWaterOptics, rt_stages.tsv water): xyz its absorption to green's,
                             // w the share of its colour in its loss
     float4 g_water_body;    // rgb what it sends back where deep; w its particles' way, in clear ways
+    float4 g_fall;          // x: the stage's water kind's fall, its green absorption a unit of its sheet; y its bubbles'
+                            // scattering a unit, every colour alike (water_plan.h fall_absorb, fall_scatter); zw unused
 };
 
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).

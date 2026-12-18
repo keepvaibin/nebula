@@ -27,6 +27,9 @@ RT_FORMAT(rgba8) RWTexture2D<float4> g_base : register(u4);
 // The second layer's item at the pixel, from 1 (0: none), as its low ten bits and the rest, each exact in a half: the
 // blended draws own this layer's light where it is theirs (program.hlsli traced_mirror_own). Bound on that layer only.
 RT_FORMAT(rg16f) RWTexture2D<float2> g_layer_item : register(u5);
+// The second layer's smooth normal whole (octahedral: rt_walk.h Shape2), which the guide carries packed to 1.5 degree
+// steps. Bound on that layer only.
+RT_FORMAT(rg16f) RWTexture2D<float2> g_shape : register(u6);
 
 // The most reads along a pixel's footprint on a map (rt_shade.hlsli rt_map): a floor seen at a grazing look keeps its detail.
 static const uint kSurfaceTaps = 8u;
@@ -138,6 +141,7 @@ float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out f
 // ---- The pixel.
 struct SurfacePixel {
     float4 guide, normals, motion, material, base;
+    float2 shape;  // the smooth normal, octahedral (g_shape)
 };
 SurfacePixel surface_none() {
     SurfacePixel p;
@@ -146,6 +150,7 @@ SurfacePixel surface_none() {
     p.motion = p.guide;
     p.material = p.guide;
     p.base = p.guide;
+    p.shape = float2(0.0f, 0.0f);
     return p;
 }
 
@@ -232,6 +237,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                                   (before.y / max(away_before, 1.0f) - g_ray_before.w) / g_ray_before.z);
         p.motion = float4(away_before > 0.0f ? was - centre : float2(0.0f, 0.0f), away_before, lift);
         p.guide = float4(away, float(w0.x & 1023u), float(w0.x >> 10u), rt_pack_normal(smooth_));
+        p.shape = rt_oct(smooth_);
 
         // Water and falling water shade by their waves; the guide keeps the smooth normal for the filters. Its roughness
         // is the slope the footprint's filter took from the waves (Toksvig), 0 where it took none.
@@ -317,6 +323,7 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
                               (before.y / max(away_before, 1.0f) - g_ray_before.w) / g_ray_before.z);
     p.motion = float4(away_before > 0.0f ? was - centre : float2(0.0f, 0.0f), away_before, lift);
     p.guide = float4(away, float(w0.x & 1023u), float(w0.x >> 10u), rt_pack_normal(facet));
+    p.shape = rt_oct(facet);
 
     const RtMaterial m = rt_material(at, w0, w2, w3);
     p.normals = float4(rt_oct(shading), rt_oct(facet));
@@ -348,6 +355,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         g_guide[id.xy] = rt_finite(p.guide);
         g_normals[id.xy] = rt_finite(p.normals);
+        if (second) {
+            g_shape[id.xy] = rt_finite(p.shape);
+        }
         g_motion[id.xy] = rt_finite(p.motion);
         g_material[id.xy] = saturate(rt_finite(p.material));
         g_base[id.xy] = saturate(rt_finite(p.base));

@@ -116,7 +116,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Material", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Base", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Layer Item", ImageFormat::Rg16f, RtSize::Full, false},
-    {"Nebula RT Clear Framed", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Clear Shape", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -2053,6 +2053,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const float body[4] = {o.deep.x, o.deep.y, o.deep.z, o.particle_ways};
         std::copy(std::begin(absorb), std::end(absorb), fc.water_absorb);
         std::copy(std::begin(body), std::end(body), fc.water_body);
+        // The kind's fall, authored (rt_transmit.hlsl fall_water_light): never read off its deep colour.
+        const float fall[4] = {o.fall_absorb / water::kFallStrandWay, o.fall_scatter / water::kFallStrandWay, 0.0f, 0.0f};
+        std::copy(std::begin(fall), std::end(fall), fc.fall);
     }
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a

@@ -232,9 +232,16 @@ struct FallWater {
 };
 static const float kFallCoverBroken = 0.65f, kFallCoverSpread = 0.45f;
 static const float kFallJetSpread = 0.04f, kFallStrand = 18.0f;
-static const float kFallWhiteTime = 0.35f, kFallRibbonWhite = 0.9f, kFallRibbonFrom = 0.55f, kFallRibbonRise = 0.12f,
-                    kFallRibbonWide = 70.0f, kFallRibbonStreak = 0.6f,
-                    kFallStreakWide = 9.0f;
+static const float kFallWhiteTime = 0.35f, kFallRibbonWhite = 0.9f, kFallRibbonFrom = 0.42f, kFallRibbonRise = 0.30f,
+                    kFallRibbonWide = 70.0f, kFallRibbonRate = 0.25f;
+static const int kFallRibbonPeriods = 4;  // 1 / kFallRibbonRate: kStrandCells / 4 closes on itself at the hour
+// White water's filaments (fall_filaments): kFilamentOctaves fields of thread, the first kFilamentWide units across,
+// each kFilamentNarrow of the one before and kFilamentFade of its weight, faster down the fall as they narrow (launch
+// time at 1, 2, 4 times the strands' rate: the finer threads tear and run on faster); a thread is a field's ridge
+// (1 - |2n - 1|) to kFilamentSharp, so it is thin with soft sides, never a cut edge.
+static const uint kFilamentOctaves = 3u;
+static const float kFilamentWide = 22.0f, kFilamentNarrow = 0.42f, kFilamentFade = 0.62f, kFilamentSharp = 2.5f,
+                   kFilamentSharpHeart = 1.0f;
 static const float kFallImpactShare = 0.2f, kFallImpactLeast = 150.0f, kFallImpactMost = 600.0f;
 static const float kStrandWide = 30.0f, kStrandTime = 0.4f, kStrandFine = 0.37f, kStrandSoft = 0.1f;
 static const int kStrandCells = 9000;  // 3600 s (g_stage.z's hour) / kStrandTime
@@ -267,6 +274,24 @@ float fall_strands(float across, float cells, float wide) {
     return 0.64f * fall_strand_noise(float2(x + 5.3f, cells), kStrandCells) +
            0.36f * fall_strand_noise(float2(x / kStrandFine + 71.9f, 2.0f * cells + 3.0f), 2 * kStrandCells);
 }
+// The white water's threads at `x` units across the sheet, `cells` of launch time: 0 to 1. `band`, the ribbon's churn
+// (0 to 1), thickens them, its ridges' power from kFilamentSharp to kFilamentSharpHeart: wider threads at a ribbon's
+// heart, a few fine ones at its edge, clear water between them everywhere. The brightest octave's thread at a point
+// (each octave a fainter, finer one), not their mean: a mean of the octaves blurred the threads into a grey, and threads
+// thickened by a gain merged into solid white masses with clear holes between, dark blotches on Honeyhive's fall (12-17).
+float fall_filaments(float x, float cells, float band) {
+    const float sharp = lerp(kFilamentSharp, kFilamentSharpHeart, band);
+    float threads = 0.0f, wide = kFilamentWide, amp = 1.0f, rate = 1.0f;
+    [unroll] for (uint o = 0u; o < kFilamentOctaves; ++o) {
+        const int period = kStrandCells * int(rate);  // closes on itself each hour at every rate
+        const float n = fall_strand_noise(float2(x / wide + 13.3f * float(o + 1u), rate * cells + 7.1f * float(o)), period);
+        threads = max(threads, amp * pow(saturate(1.0f - abs(2.0f * n - 1.0f)), sharp));
+        wide *= kFilamentNarrow;
+        amp *= kFilamentFade;
+        rate *= 2.0f;
+    }
+    return threads;
+}
 FallWater fall_water_of(FallPlace f, float across) {
     const float s = f.at.z;
     const float tear = kFallWholeShare * f.breakup;
@@ -288,18 +313,19 @@ FallWater fall_water_of(FallPlace f, float across) {
     FallWater w;
     w.water = smoothstep(edge - kStrandSoft, edge + kStrandSoft, lumped);
     const float aged = 1.0f - exp(-max(time - fall_time(tear, f.v0), 0.0f) / kFallWhiteTime);
-    // White in ribbons, sharp: bands of churning water kFallRibbonWide units across, laid in launch time as the strands
-    // are (they run down at the water's speed), swung by the clumps, rising fast to kFallRibbonWhite where the field
-    // passes kFallRibbonFrom; clear water between them. White water is water: it covers what is behind (on a strand's
-    // thin edge alone it was half what is behind, grey slivers). Owner 12-17: a white haze over every strand read as
-    // grey soup.
-    const float ribbon = fall_strand_noise(float2(x / kFallRibbonWide + 41.7f, 0.5f * cells), kStrandCells);
-    // Streaked within a band by a fine field kFallStreakWide units across, long down the fall (launch time at twice
-    // the strands' rate): white water is torn water in threads, never a flat band (a smooth field over a threshold
-    // laid round grey blobs).
-    const float streak = fall_strand_noise(float2(x / kFallStreakWide + 3.7f, 2.0f * cells + 11.0f), 2 * kStrandCells);
-    const float churn = broken * aged * (ribbon * lerp(1.0f - kFallRibbonStreak, 1.0f + kFallRibbonStreak, streak) + kClumpWhite * clump);
-    w.white = kFallRibbonWhite * smoothstep(kFallRibbonFrom, kFallRibbonFrom + kFallRibbonRise, churn);
+    // White water in ribbons of filaments: a ribbon (kFallRibbonWide units across, laid in launch time as the strands are,
+    // swung by the clumps) is where the water churns, rising smoothly over kFallRibbonRise from kFallRibbonFrom, and
+    // inside it the white is threads (fall_filaments), clear water between them. White water is water: it covers what is
+    // behind (on a strand's thin edge alone it was half what is behind, grey slivers). Replaced (TO-PEER Batch A): one
+    // band field over a hard threshold, streaked by a second, cut flat-edged ribbons and round grey blobs; and before
+    // that a white haze over every strand read as grey soup (owner 12-17).
+    // Laid at a quarter of the strands' launch time, so a ribbon runs long down the fall (at a half it was nearly round:
+    // round clear holes in Honeyhive's white water), its period a quarter of the hour's cells, so it closes on itself
+    // at the hour as the strands do (at kStrandCells it jumped from half its period back to 0 there, a seam each hour).
+    const float ribbon = fall_strand_noise(float2(x / kFallRibbonWide + 41.7f, kFallRibbonRate * cells), kStrandCells / kFallRibbonPeriods);
+    const float churn = broken * aged * (ribbon + kClumpWhite * clump);
+    const float band = smoothstep(kFallRibbonFrom, kFallRibbonFrom + kFallRibbonRise, churn);
+    w.white = kFallRibbonWhite * band * fall_filaments(x, cells, band);
     w.water = max(w.water, w.white);
     const float impact_height = clamp(kFallImpactShare * f.drop, kFallImpactLeast, kFallImpactMost);
     const float impact = smoothstep(f.drop - impact_height, f.drop, s);

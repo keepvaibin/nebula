@@ -122,8 +122,10 @@ enum class RtRes : std::uint8_t {
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
     // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over); that colour
     // over time (rt_clear_time.hlsl: rgb, a this frame's cover), which the renderer draws in its place where it ran. The
-    // guide keeps the frame before's for its test of the same surface.
-    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Framed2, SunRaw2, Transmit, Clear,
+    // guide keeps the frame before's for its test of the same surface. Shape2 is the surface's smooth normal whole
+    // (octahedral, two halves): the guide's packed one is 1.5 degree steps, and a fall's sheet bent by its ribs against
+    // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
+    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, Transmit, Clear,
     ClearAverage, ClearAverageBefore,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
@@ -281,7 +283,7 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, true},
     {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     {RtShader::Surface, "surface-clear", {},
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem, RtRes::Framed2}, RtCache::None,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem, RtRes::Shape2}, RtCache::None,
      RtGrid::Pixels,
      0u, 0u, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
@@ -289,14 +291,15 @@ inline constexpr RtNode kRtNodes[] = {
     // T's last hit through glass takes the opaque layer's I where the screen shows it (t15 the guide, t16 I where it ran
     // this frame: rt_optional_read), as a mirror's hit does.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
      {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
-    {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2},
+    {RtShader::TransmitReference, "transmit-paths",
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::Framed2,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::None,
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
@@ -546,6 +549,7 @@ struct RtFrameConstants {
     float lens[4][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none), the nearest first
     float water_absorb[4];  // g_water_absorb: the stage's water kind's absorption to green's, the share of its colour kept
     float water_body[4];    // g_water_body: what it sends back where deep, its particles' way
+    float fall[4];          // g_fall: the kind's fall, sigma_a green and sigma_s a unit of its sheet (water_plan.h fall_absorb)
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -561,7 +565,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 36u * 16u);
+static_assert(sizeof(RtFrameConstants) == 37u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 

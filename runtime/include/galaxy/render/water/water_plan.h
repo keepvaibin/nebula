@@ -131,19 +131,29 @@ inline constexpr float kFallFlowSpeed = 1800.0f;       // units/s down a fall's 
 //           water dark and near grey, so it reads as clear water over its bed with no sea's colour laid on it
 //   cave    a sea in a cave: the sea's
 //   still   a ball of water the game draws with no absorption at all (Bonefin's arena): the sea's, with a grey loss
+// A fall of each kind (rt_transmit.hlsl fall_water_light): its sheet a thin slab of that water, aerated, its optical depth
+// at a strand's way (kFallStrand, 18 units, rt_waves.hlsli: a sheet's middle) authored, green's absorption
+// `fall_absorb` (the other colours by `absorb`'s ratios, at `hue`) and its bubbles' scattering `fall_scatter`, every colour
+// alike. Over `d` units of the sheet: sigma_t = sigma_a + sigma_s, T = exp(-sigma_t d), and the light it scatters toward
+// the eye (sigma_s / sigma_t)(1 - T) of the light about it: none as d goes to 0 (TO-PEER Batch A). A stage's own clear
+// way (thousands of units) gives a sheet no colour: a grey veil. A lagoon's: green 0.09 + 0.02 = 0.11 (0.085 to 0.133),
+// red 6.0 x 0.09 + 0.02, 57% kept (45 to 60%): the lagoon's sea glass. Fresh: 0.012 + 0.012, clear and bright.
 enum class WaterKind : std::uint8_t { Sea = 0, Lagoon = 1, Fresh = 2, Cave = 3, Still = 4 };
 struct WaterOptics {
     Vec3 absorb{};          // to green
     float hue = 1.0f;       // the share of its colour in its loss
     Vec3 deep{};            // what it sends back where deep, linear
     float particle_ways = 8.0f;
+    float fall_absorb = 0.07f;   // a fall's green optical depth by absorption over kFallStrandWay
+    float fall_scatter = 0.02f;  // and by its bubbles' scattering, every colour alike
 };
+inline constexpr float kFallStrandWay = 18.0f;  // rt_waves.hlsli kFallStrand
 inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
-    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f},
-    {{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f}, 1.0f, {0.0260f, 0.2900f, 0.4200f}, 8.0f},
-    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0400f, 0.0600f, 0.0550f}, 8.0f},
-    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f},
-    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 0.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f},
+    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.070f, 0.020f},
+    {{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f}, 1.0f, {0.0260f, 0.2900f, 0.4200f}, 8.0f, 0.090f, 0.020f},
+    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0400f, 0.0600f, 0.0550f}, 8.0f, 0.012f, 0.012f},
+    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.070f, 0.020f},
+    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 0.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.050f, 0.020f},
 }};
 [[nodiscard]] constexpr const WaterOptics& water_optics(WaterKind kind) noexcept {
     return kWaterOptics[static_cast<std::size_t>(kind) < kWaterOptics.size() ? static_cast<std::size_t>(kind) : 0u];
