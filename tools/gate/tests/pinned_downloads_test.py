@@ -1,0 +1,200 @@
+"""pinned_downloads_test.py: what the builds fetch is pinned and checked (D-10).
+
+python -X utf8 -I tools/gate/tests/pinned_downloads_test.py
+
+- Every action a workflow or composite action uses (.github/workflows, .github/actions) is named by a 40-hex commit,
+  not a tag or branch that can be moved.
+- Every curl download is followed in its step by a SHA-256 check of the file it wrote (shasum -a 256 -c, sha256sum -c,
+  or Get-FileHash), and every digest it is checked against is 64 hex digits; a git clone by tag checks the commit.
+- The workflows agree on LLVM_VERSION, its four LLVM_SHA256_* digests and RUST_TOOLCHAIN (an exact version), and every
+  dtolnay/rust-toolchain step installs RUST_TOOLCHAIN.
+- tools/fetch_build_deps.sh pins a tree digest for each fetch and MoltenVK's archive SHA-256; its tree_digest agrees with
+  the one computed here; run with a stand-in curl on a folder that lacks one dependency, it keeps an archive that unpacks
+  to the pinned digest and refuses one that does not (nothing kept, no work folder left).
+Each rule is also run on a planted text or archive that breaks it, which it must refuse.
+"""
+import hashlib
+import io
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+TREE = HERE.parents[2]
+FETCH = TREE / "tools" / "fetch_build_deps.sh"
+SHA = re.compile(r"^[0-9a-f]{64}$")
+failures = []
+
+
+def check(ok, what):
+    if not ok:
+        failures.append(what)
+
+
+def workflow_texts():
+    files = sorted((TREE / ".github" / "workflows").glob("*.yml")) + sorted((TREE / ".github" / "actions").glob("*/action.yml"))
+    return {str(p.relative_to(TREE)).replace("\\", "/"): p.read_text(encoding="utf-8").replace("\r\n", "\n") for p in files}
+
+
+def unpinned_actions(text):
+    bad = []
+    for m in re.finditer(r"^\s*(?:- )?uses: (\S+)", text, re.M):
+        ref = m.group(1)
+        if ref.startswith("./"):
+            continue
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}", ref):
+            bad.append(ref)
+    return bad
+
+
+def unchecked_downloads(text):
+    """Each curl -o FILE (bash) or curl.exe -o FILE (pwsh) with no SHA-256 check of FILE in the next eight lines."""
+    lines = text.split("\n")
+    bad = []
+    for i, line in enumerate(lines):
+        m = re.search(r"\bcurl(?:\.exe)? [^\n]*-o (\"[^\"]+\"|\S+)", line)
+        if not m:
+            continue
+        name = m.group(1).strip('"').replace("$RUNNER_TEMP/", "").split("/")[-1]
+        after = "\n".join(lines[i + 1:i + 9])
+        checked = [l for l in after.split("\n") if re.search(r"shasum -a 256 -c|sha256sum -c|Get-FileHash", l) and name in l]
+        if not checked:
+            bad.append("%d: %s" % (i + 1, name))
+    return bad
+
+
+def bad_digests(text):
+    return ["%s=%s" % (k, v) for k, v in re.findall(r"^\s*([A-Z0-9_]*SHA256[A-Z0-9_]*): *'?([^'\s]*)'?", text, re.M) if not SHA.match(v)]
+
+
+def clones_unchecked(text):
+    """A git clone by tag (-b) with no commit check after it."""
+    lines = text.split("\n")
+    return [str(i + 1) for i, line in enumerate(lines) if re.search(r"git clone [^\n]*-b ", line)
+            and not re.search(r"rev-parse HEAD\) -ne \$env:\w+_COMMIT", "\n".join(lines[i + 1:i + 4]))]
+
+
+def env_value(text, name):
+    m = re.search(r"^  %s: '?([^'\s]+)'?" % name, text, re.M)
+    return m.group(1) if m else None
+
+
+texts = workflow_texts()
+for name, text in texts.items():
+    check(not unpinned_actions(text), "%s: actions not pinned by commit: %s" % (name, unpinned_actions(text)))
+    check(not unchecked_downloads(text), "%s: downloads with no SHA-256 check: %s" % (name, unchecked_downloads(text)))
+    check(not bad_digests(text), "%s: digests that are not SHA-256: %s" % (name, bad_digests(text)))
+    check(not clones_unchecked(text), "%s: clones by tag with no commit check at lines %s" % (name, clones_unchecked(text)))
+    for m in re.finditer(r"uses: dtolnay/rust-toolchain@\S+[^\n]*\n((?:\s+[^\n]*\n){1,3})", text):
+        check("toolchain: ${{ env.RUST_TOOLCHAIN }}" in m.group(1), "%s: a rust-toolchain step without RUST_TOOLCHAIN" % name)
+    if "rustup target add" in text:
+        check('rustup toolchain install "$RUST_TOOLCHAIN"' in text, "%s: the runner's rustup takes no pinned toolchain" % name)
+workflows = {n: t for n, t in texts.items() if n.startswith(".github/workflows/")}
+for var in ("LLVM_VERSION", "LLVM_SHA256_WINDOWS", "LLVM_SHA256_LINUX", "LLVM_SHA256_MACOS", "LLVM_SHA256_SOURCE", "RUST_TOOLCHAIN"):
+    values = {n: env_value(t, var) for n, t in workflows.items() if "LLVM_VERSION" in t}
+    check(len(set(values.values())) == 1 and None not in values.values(), "the workflows agree on %s: %s" % (var, values))
+check(re.fullmatch(r"\d+\.\d+\.\d+", env_value(workflows[".github/workflows/release.yml"], "RUST_TOOLCHAIN") or "") is not None,
+      "RUST_TOOLCHAIN is an exact version")
+
+# The rules refuse planted texts.
+release = workflows[".github/workflows/release.yml"]
+check(unpinned_actions(release.replace("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7", 1)),
+      "planted: an action by tag is refused")
+dropped = re.sub(r"\n\s*echo \"\$LLVM_SHA256_LINUX  llvm\.tar\.xz\" \| shasum -a 256 -c -", "", release, count=1)
+check(dropped != release and unchecked_downloads(dropped), "planted: an LLVM download with its check taken away is refused")
+check(bad_digests(release.replace("LLVM_SHA256_LINUX: c5ac", "LLVM_SHA256_LINUX: zz", 1)), "planted: a digest that is not SHA-256 is refused")
+action = texts[".github/actions/start-check-windows/action.yml"]
+check(clones_unchecked(re.sub(r"\n[^\n]*rev-parse HEAD[^\n]*", "", action)), "planted: a clone by tag without its commit check is refused")
+
+# tools/fetch_build_deps.sh
+script = FETCH.read_text(encoding="utf-8")
+calls = re.findall(r'^\s*fetch "\$github/(?:[^\n]*\\\n)*[^\n]*', script, re.M)
+check(len(calls) == 10, "fetch_build_deps.sh has its 10 fetches: %d" % len(calls))
+for call in calls:
+    check(re.search(r"\b[0-9a-f]{64}\s*$", call) is not None, "a fetch with no pinned digest: %s" % call[:90])
+check(re.search(r"^MOLTENVK_SHA256=[0-9a-f]{64}$", script, re.M) is not None, "MoltenVK's archive is pinned")
+
+
+def tree_digest(folder):
+    """The digest fetch_build_deps.sh computes, from its rule: SHA-256 of the sorted '<sha256> ./<path>' lines."""
+    lines = []
+    for path in sorted(folder.rglob("*")):
+        rel = "./" + path.relative_to(folder).as_posix()
+        if path.is_symlink():
+            lines.append("link %s %s" % (rel, os.readlink(path)))
+        elif path.is_file():
+            lines.append("%s %s" % (hashlib.sha256(path.read_bytes()).hexdigest(), rel))
+    data = "".join(line + "\n" for line in sorted(lines, key=lambda s: s.encode())).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def bash():
+    for candidate in (r"C:\Program Files\Git\bin\bash.exe", "/bin/bash", "/usr/bin/bash"):
+        if pathlib.Path(candidate).is_file():
+            return candidate
+    return shutil.which("bash")
+
+
+def tarball(files):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for name, body in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+    return data.getvalue()
+
+
+VOLK = "volk-vulkan-sdk-1.4.350.1"
+with tempfile.TemporaryDirectory() as root:
+    root = pathlib.Path(root)
+    sample = root / "sample"
+    (sample / "src" / "deep").mkdir(parents=True)
+    (sample / "README.md").write_bytes(b"volk\n")
+    (sample / "src" / "deep" / "volk.h").write_bytes(b"#pragma once\r\nint x;\n")
+    (sample / "a b.txt").write_bytes(b"spaced name\n")
+    done = subprocess.run([bash(), str(FETCH), "--digest", str(sample)], capture_output=True, text=True)
+    check(done.returncode == 0 and done.stdout.strip() == tree_digest(sample),
+          "fetch_build_deps.sh --digest is the rule's digest: %r %r" % (done.stdout.strip(), tree_digest(sample)))
+    good = tarball({VOLK + "/README.md": b"volk\n", VOLK + "/src/deep/volk.h": b"#pragma once\r\nint x;\n", VOLK + "/a b.txt": b"spaced name\n"})
+    planted = tarball({VOLK + "/README.md": b"volk\n", VOLK + "/src/deep/volk.h": b"#pragma once\r\nint y;\n", VOLK + "/a b.txt": b"spaced name\n"})
+    pin = re.search(r'"volk-\$VULKAN_SDK" "volk-\$VULKAN_SDK" \\\n\s*([0-9a-f]{64})', script)
+    check(pin is not None, "volk's pin is found")
+    copy = root / "fetch_build_deps.sh"
+    copy.write_text(script.replace(pin.group(1), tree_digest(sample)) if pin else script, encoding="utf-8", newline="\n")
+    # A folder name of its own: the guard below must never take the real curl (a download) for the stand-in.
+    bin_dir = root / ("stand-in-curl-" + os.urandom(6).hex())
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$ARCHIVE" "$2"; exit 0; }; shift; done; exit 1\n',
+                                  encoding="utf-8", newline="\n")
+    (bin_dir / "curl").chmod(0o755)
+    for case, body, keep in (("matching", good, True), ("planted", planted, False)):
+        deps = root / ("deps-" + case)
+        for folder in ("SDL3-3.4.18", "Vulkan-Headers-vulkan-sdk-1.4.350.1", "VulkanMemoryAllocator-v3.4.0", "glslang-src",
+                       "glslang-src/External/spirv-tools", "glslang-src/External/spirv-tools/external/spirv-headers"):
+            (deps / folder).mkdir(parents=True, exist_ok=True)
+            (deps / folder / "kept.txt").write_bytes(b"there already\n")
+        archive = root / (case + ".tar.gz")
+        archive.write_bytes(body)
+        # Git Bash puts its own folders (with a curl) first at its start: the stand-in is put first in the script itself.
+        env = dict(os.environ, ARCHIVE=archive.as_posix(), STAND_IN=str(bin_dir))
+        guard = ('PATH="$(cygpath -u "$STAND_IN" 2>/dev/null || echo "$STAND_IN"):$PATH"; '
+                 'case "$(command -v curl)" in */%s/curl) ;; *) echo "the stand-in curl is not the one found"; exit 99 ;; esac; ' % bin_dir.name)
+        done = subprocess.run([bash(), "-c", guard + 'sh "$0" "$1"', copy.as_posix(), deps.as_posix()], env=env, capture_output=True, text=True)
+        left = [p.name for p in deps.iterdir() if p.name.startswith(".fetch")]
+        if keep:
+            check(done.returncode == 0 and (deps / VOLK / "src" / "deep" / "volk.h").is_file() and not left,
+                  "an archive of the pinned digest is kept: %d %s" % (done.returncode, (done.stdout + done.stderr)[-300:]))
+        else:
+            check(done.returncode == 1 and not (deps / VOLK).exists() and not left and "not the pinned" in done.stderr,
+                  "planted: an archive of another digest is refused, nothing kept: %d %s %s" % (done.returncode, left, done.stderr[-300:]))
+
+if failures:
+    print("pinned_downloads_test.py: FAILED:\n  " + "\n  ".join(failures))
+    sys.exit(1)
+print("pinned_downloads_test.py: pass (5 planted faults refused)")

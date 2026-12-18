@@ -46,8 +46,17 @@ concurrency:
 
 env:
   LLVM_VERSION: '22.1.6'
+  # The Rust every job builds with (D-10): the runners' rustup and dtolnay/rust-toolchain both install this one.
+  RUST_TOOLCHAIN: '1.100.1'
+  # The SHA-256 of each LLVM archive the jobs fetch (GitHub's digest of the release asset): a download that is not these
+  # bytes stops the job (D-10). A new LLVM_VERSION comes with its four digests (gh api repos/llvm/llvm-project/releases/tags/llvmorg-<version>).
+  LLVM_SHA256_WINDOWS: 657343edf361ca463bd642e39c74b251c6338b96cdbd55ff277555298b027696
+  LLVM_SHA256_LINUX: c5ac8ef89ca39d30cb32e9b83772f995dd891c685ebc188d593c943a64d5f8b5
+  LLVM_SHA256_MACOS: 8059d9d9eeb059c30d812b4a37291888f8dcba04d2b5ace61fd12d2904eaa0e9
+  LLVM_SHA256_SOURCE: 6e0b376a1f6d9873e7dfb09ae6e04b9c7024400f01733fa4c29be69d5c138bc2
   DXC_RELEASE: v1.9.2609
   DXC_ARCHIVE: dxc_2026_09_29.zip
+  DXC_SHA256: ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
   ANDROID_NDK: '28.2.13676358'
   # The Linux AppImage's packer and the runtime it puts in front (P-353), pinned with their SHA-256 (GitHub's digest of each
   # asset): the runtime is the static one, which needs no FUSE 2 on the player's system.
@@ -92,7 +101,7 @@ jobs:
             echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ steps.what.outputs.ref }}
       - name: On main, its Check run green
@@ -156,13 +165,13 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - uses: ./.github/actions/ffx-vk-shaders
         with:
           folder: ${{ runner.temp }}/ffx-vk-shaders
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
@@ -186,7 +195,7 @@ jobs:
           - level: x86-64-v2
             baseline: 'ON'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - name: Diagnostics address
@@ -215,7 +224,7 @@ jobs:
           Copy-Item (Join-Path $build 'glslang-tool\glslang.exe'), (Join-Path $build 'glslang-tool\LICENSE.txt') (Join-Path $out 'glslang')
           Copy-Item (Join-Path $build 'galaxy_native_spirv.exe'), (Join-Path $build 'galaxy_utility_spirv.exe') (Join-Path $out 'host-tools')
           Get-ChildItem -Recurse -File $out | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($out.Length + 1) }
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: windows-hosts-${{ matrix.level }}
           path: ${{ runner.temp }}/out
@@ -230,7 +239,7 @@ jobs:
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - name: LLVM
@@ -239,6 +248,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
@@ -289,7 +299,7 @@ jobs:
             Pop-Location
           }
           Remove-Item -Recurse -Force $names
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: windows-game
           path: ${{ runner.temp }}/out
@@ -303,7 +313,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
@@ -316,7 +326,9 @@ jobs:
           # LumaLink builds with the Nebula commit it names (its crates use Nebula's importer).
           git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
           git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: Build LumaLink
         shell: bash
         run: |
@@ -328,10 +340,11 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: windows-game
           path: ${{ runner.temp }}/game
@@ -359,19 +372,21 @@ jobs:
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v8
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: windows-hosts-avx2
           path: ${{ runner.temp }}/avx2
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: windows-hosts-x86-64-v2
           path: ${{ runner.temp }}/v2
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: windows-game
           path: ${{ runner.temp }}/game
@@ -381,6 +396,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o dxc.zip \
             "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DXC_RELEASE/$DXC_ARCHIVE"
+          echo "$DXC_SHA256  dxc.zip" | shasum -a 256 -c -
           # The archive's paths use backslashes, which unzip warns about (exit 1); .NET's reader takes them as folders.
           pwsh -NoProfile -Command 'Expand-Archive -LiteralPath dxc.zip -DestinationPath dxc'
       - name: Build the Setup
@@ -443,14 +459,14 @@ jobs:
           done
       - name: Keep it (dry run)
         if: needs.release.outputs.publish != 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: windows-setup
           path: ${{ runner.temp }}/dist/*Setup.exe
           if-no-files-found: error
       - name: Keep its manifest (dry run)
         if: needs.release.outputs.publish != 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: windows-setup-manifest
           path: ${{ runner.temp }}/dist/*Setup.exe.manifest
@@ -481,7 +497,7 @@ jobs:
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - name: Diagnostics address
@@ -497,12 +513,15 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: LLVM
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
+          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
@@ -510,7 +529,7 @@ jobs:
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"
       # FSR 3's shader headers, made by the ffx-shaders job (its compiler runs on Windows only).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
@@ -650,7 +669,7 @@ jobs:
           done
       - name: Keep it (dry run)
         if: needs.release.outputs.publish != 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: linux-x64
           path: |
@@ -676,7 +695,7 @@ jobs:
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - name: Diagnostics address
@@ -695,15 +714,17 @@ jobs:
           mkdir -p "$llvm"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          echo "$LLVM_SHA256_MACOS  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar.xz"
           test "$("$llvm/bin/llvm-config" --version)" = "$LLVM_VERSION"
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
           echo "LLVM_ROOT=$llvm" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Restore libc++
         id: libcxx-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: libcxx-macos-universal-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
@@ -714,6 +735,7 @@ jobs:
           mkdir -p "$src"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components 1
           # One for each processor of the universal app (Intel and Apple silicon).
           for arch in arm64 x86_64; do
@@ -722,7 +744,7 @@ jobs:
           done
       - name: Save libc++
         if: steps.libcxx-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: ${{ steps.libcxx-cache.outputs.cache-primary-key }}
@@ -803,7 +825,7 @@ jobs:
           done
       # Kept in a dry run, and for a day in a release run: the Intel Mac's start check below takes it from here.
       - name: Keep it (dry run) and hand it to the Intel check
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: macos-universal
           path: ${{ runner.temp }}/dist/*
@@ -826,10 +848,10 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: macos-universal
           path: ${{ runner.temp }}/dist
@@ -864,7 +886,7 @@ jobs:
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
       - name: Diagnostics address
@@ -873,12 +895,13 @@ jobs:
           NEBULA_DIAG_ENDPOINT: ${{ vars.NEBULA_DIAG_ENDPOINT }}
           NEBULA_DIAG_PUBLIC_KEY: ${{ vars.NEBULA_DIAG_PUBLIC_KEY }}
         run: bash tools/diag_endpoint_local.sh
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: aarch64-linux-android,x86_64-linux-android
       - name: Android NDK
         shell: pwsh
@@ -892,6 +915,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
@@ -899,7 +923,7 @@ jobs:
       - name: Dependencies
         shell: bash
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" android
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: windows-hosts-avx2
           path: ${{ runner.temp }}/avx2
@@ -939,7 +963,7 @@ jobs:
           done
       - name: Keep it (dry run)
         if: needs.release.outputs.publish != 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: android
           path: ${{ runner.temp }}/dist/*

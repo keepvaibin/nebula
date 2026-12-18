@@ -61,7 +61,7 @@
       "has": {
         "twice": true,
         "enabled": false,
-        "text": "crash-start closed Nebula unexpectedly at two starts in a row. It is off until you turn it on."
+        "text": "crash-start closed Nebula unexpectedly twice in a row and has been disabled."
       }
     },
     {
@@ -75,7 +75,7 @@
       "has": {
         "line": 0,
         "page": "list",
-        "label": "crash-start closed Nebula unexpectedly at two starts in a row. It is off until you turn it on."
+        "label": "crash-start closed Nebula unexpectedly twice in a row and has been disabled."
       },
       "when": "any",
       "scope": "installation"

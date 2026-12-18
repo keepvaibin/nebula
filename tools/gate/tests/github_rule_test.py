@@ -430,7 +430,7 @@ class Steps(unittest.TestCase):
     def test_setup_step_is_rerun_not_red(self):
         def red_at(*steps, name="Mac", jid=31):
             return with_steps(job(name, conclusion="failure", jid=jid), *steps)
-        checkout = red_at(step("Set up job", 1), step("Run actions/checkout@v7", 2, "failure"), step("Build Nebula.app", 3, "skipped"))
+        checkout = red_at(step("Set up job", 1), step("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", 2, "failure"), step("Build Nebula.app", 3, "skipped"))
         runs = [run(4, "gate/x", rest("Mac") + [checkout])]
         rerunner = Rerunner()
         r, clock = self.rule_of(lambda sha: runs, rerunner)
@@ -438,16 +438,16 @@ class Steps(unittest.TestCase):
         reading = r.read()
         self.assertEqual((reading.reds, reading.pending, rerunner.calls), ([], ["Mac"], [(4, 31)]), "run again once")
         # Twice: the run again ends at the same set-up step.
-        again = red_at(step("Run actions/checkout@v7", 2, "failure"), jid=32)
+        again = red_at(step("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", 2, "failure"), jid=32)
         r2, clock2 = self.rule_of(sequence([run(4, "gate/x", rest("Mac") + [checkout])], [run(4, "gate/x", rest("Mac") + [running("Mac")])],
                                            [run(4, "gate/x", rest("Mac") + [again])]), Rerunner())
         kind, detail, _ = r2.wait(120, sleep=clock2.sleep)
         self.assertEqual(kind, "env")
         self.assertIn("GitHub could not run Mac", detail)
-        self.assertIn("Run actions/checkout@v7", detail, "it names the set-up step")
+        self.assertIn("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", detail, "it names the set-up step")
         # Every kind of `uses:` step of the workflow, and GitHub's own.
         for name in ("Set up job", "Run ./.github/actions/compiler-cache", "Restore libc++", "Save libc++", "Save the compiler cache",
-                     "Post Run actions/checkout@v7"):
+                     "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"):
             j = red_at(step(name, 5, "failure"))
             r3, _ = self.rule_of(lambda sha, j=j: [run(4, "gate/x", rest("Mac") + [j])], Rerunner())
             self.assertEqual(r3.read().reds, [], "%s is a set-up step" % name)
@@ -455,14 +455,14 @@ class Steps(unittest.TestCase):
         for j in (red_at(step("Set up job", 1), step("Build Nebula.app", 2, "failure")),
                   red_at(step("Start check (Metal)", 2, "failure")),
                   red_at(step("A step the workflow never had", 2, "failure")),
-                  red_at(step("Run actions/checkout@v7", 2), step("Build tools", 3, "failure")),
+                  red_at(step("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", 2), step("Build tools", 3, "failure")),
                   red_at(),
                   job("Mac", conclusion="failure", jid=33)):
             r4, _ = self.rule_of(lambda sha, j=j: [run(4, "gate/x", rest("Mac") + [j])], Rerunner())
             self.assertEqual([f.job for f in r4.read().reds], ["Mac"], j.get("steps"))
             self.assertIn("Mac failure", r4.red_before())
         # The first failed step decides, whatever came after it (a `run:` step that always runs, after a set-up failure).
-        j = red_at(step("Run actions/checkout@v7", 2, "failure"), step("The compiler cache's hits and misses", 9, "failure"))
+        j = red_at(step("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", 2, "failure"), step("The compiler cache's hits and misses", 9, "failure"))
         r5, _ = self.rule_of(lambda sha: [run(4, "gate/x", rest("Mac") + [j])], Rerunner())
         self.assertEqual(r5.read().reds, [])
         # The start-check action of the Windows job is the check itself, not a set-up.
@@ -471,7 +471,7 @@ class Steps(unittest.TestCase):
         self.assertIsNone(windows)
         # The same for an advisory job: run again once, red twice is told, never blocks.
         start = ADVISORY[0]
-        adv = with_steps(job(start, conclusion="failure", jid=41), step("Run actions/download-artifact@v8", 2, "failure"))
+        adv = with_steps(job(start, conclusion="failure", jid=41), step("Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", 2, "failure"))
         rerunner = Rerunner()
         r6, _ = self.rule_of(lambda sha: [run(4, "gate/x", rest(start) + [adv])], rerunner)
         self.assertTrue(r6.read().done)
@@ -481,9 +481,9 @@ class Steps(unittest.TestCase):
         steps = rule.workflow_steps(WORKFLOW_TEXT)
         self.assertEqual(sorted(steps), sorted(REAL_RUN_NAMES))
         mac = steps["Mac"]
-        self.assertEqual((mac["Run actions/checkout@v7"], mac["Build Nebula.app"], mac["Save libc++"], mac["Build tools"]),
+        self.assertEqual((mac["Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"], mac["Build Nebula.app"], mac["Save libc++"], mac["Build tools"]),
                          ("uses", "run", "uses", "run"))
-        self.assertEqual(steps["Android (x86_64)"]["Run actions/upload-artifact@v7"], "uses")
+        self.assertEqual(steps["Android (x86_64)"]["Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"], "uses")
         self.assertEqual(steps["Windows (three renderers, unit tests)"]["Start check (Direct3D 12, Vulkan and Direct3D 11)"], "run",
                          "the start-check action is the check itself")
         self.assertEqual(steps["Linux sanitizers (thread)"]["Unit tests"], "run")
@@ -492,6 +492,9 @@ class Steps(unittest.TestCase):
         small = ("jobs:\n  a:\n    name: A\n    steps:\n      - uses: actions/checkout@v7\n      - name: Say\n        run: |\n          echo x\n"
                  "      - run: make\n      - id: c\n        uses: ./x\n")
         self.assertEqual(rule.workflow_steps(small)["A"], {"Run actions/checkout@v7": "uses", "Say": "run", "Run make": "run", "Run ./x": "uses"})
+        # A pinned action with its tag in a comment, and a one-line command with a comment: GitHub names them without it.
+        pinned = "jobs:\n  a:\n    name: A\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7\n      - run: make  # all\n"
+        self.assertEqual(rule.workflow_steps(pinned)["A"], {"Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": "uses", "Run make": "run"})
 
 
 class Again(unittest.TestCase):

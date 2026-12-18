@@ -148,6 +148,10 @@ def parse_steps(block):
                 value = m.group(2)
                 if value in ("|", ">", "|-", ">-") and n + 1 < len(lines):
                     value = lines[n + 1].strip()
+                elif not value.startswith(("'", '"')):
+                    # A plain value ends at a comment, as YAML reads it: `uses: actions/checkout@<commit>  # v7` is the step
+                    # GitHub names "Run actions/checkout@<commit>" (the actions are pinned by commit: D-10).
+                    value = re.sub(r"\s+#.*$", "", value)
                 fields[m.group(1)] = value.strip("'\"")
         if "name" in fields:
             name = fields["name"]

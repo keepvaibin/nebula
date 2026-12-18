@@ -17,6 +17,14 @@ concurrency:
 
 env:
   LLVM_VERSION: '22.1.6'
+  # The Rust every job builds with (D-10): the runners' rustup and dtolnay/rust-toolchain both install this one.
+  RUST_TOOLCHAIN: '1.100.1'
+  # The SHA-256 of each LLVM archive the jobs fetch (GitHub's digest of the release asset): a download that is not these
+  # bytes stops the job (D-10). A new LLVM_VERSION comes with its four digests (gh api repos/llvm/llvm-project/releases/tags/llvmorg-<version>).
+  LLVM_SHA256_WINDOWS: 657343edf361ca463bd642e39c74b251c6338b96cdbd55ff277555298b027696
+  LLVM_SHA256_LINUX: c5ac8ef89ca39d30cb32e9b83772f995dd891c685ebc188d593c943a64d5f8b5
+  LLVM_SHA256_MACOS: 8059d9d9eeb059c30d812b4a37291888f8dcba04d2b5ace61fd12d2904eaa0e9
+  LLVM_SHA256_SOURCE: 6e0b376a1f6d9873e7dfb09ae6e04b9c7024400f01733fa4c29be69d5c138bc2
 
 jobs:
   unit:
@@ -26,7 +34,7 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Build and run
         run: |
           brew install ninja
@@ -51,7 +59,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -66,19 +74,21 @@ jobs:
           mkdir -p "$llvm"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          echo "$LLVM_SHA256_MACOS  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar.xz"
           echo "LLVM_ROOT=$llvm" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
       - name: Restore libc++ (Mac)
         id: libcxx-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: libcxx-macos-universal-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
       - name: Restore libc++ (iOS)
         id: libcxx-ios-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/libcxx-ios
           key: libcxx-ios-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
@@ -89,6 +99,7 @@ jobs:
           mkdir -p "$src"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components 1
           if [ "${{ steps.libcxx-cache.outputs.cache-hit }}" != true ]; then
             for arch in arm64 x86_64; do
@@ -104,7 +115,7 @@ jobs:
           fi
       - name: Save libc++ (iOS)
         if: steps.libcxx-ios-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/libcxx-ios
           key: ${{ steps.libcxx-ios-cache.outputs.cache-primary-key }}
@@ -191,7 +202,7 @@ jobs:
         run: sccache --show-stats
       - name: Logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: apple-logs
           path: |

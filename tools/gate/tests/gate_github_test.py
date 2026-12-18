@@ -423,7 +423,7 @@ class Rule(unittest.TestCase):
         def turn(world):
             if world.slept == 1:
                 world.runs = runs_of(green())
-        bad = dict(job("Mac", conclusion="failure"), steps=[{"name": "Run actions/checkout@v7", "number": 2, "conclusion": "failure"}])
+        bad = dict(job("Mac", conclusion="failure"), steps=[{"name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "number": 2, "conclusion": "failure"}])
         world = World(runs_of(green("Mac") + [bad]), hook=turn)
         code, lines, _ = drive(self, world)
         self.assertEqual(code, 0, "\n".join(lines))
