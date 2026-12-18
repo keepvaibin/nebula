@@ -75,26 +75,31 @@ namespace {
     const f32 cTabSize = 12.5f;
     const f32 cTabGap = 5.0f;
     const s32 cSwipeHoverFrames = 12;
-    const f32 cTextSize = 15.5f;
-    const f32 cHeadingSize = 13.5f;
-    const f32 cFooterSize = 12.0f;
+    const f32 cTextSize = 13.5f;
+    const f32 cHeadingSize = 12.0f;
+    const f32 cFooterSize = 11.5f;
     const f32 cButtonHeight = 30.0f;
     const f32 cButtonSize = 12.5f;
     const f32 cButtonGap = 10.0f;
     const f32 cRowButtonMost = 38.0f;  // a row's own buttons (IMPORT, OPEN) and a setting's arrows, at their highest
-    const f32 cRowButtonSize = 13.5f;
+    const f32 cRowButtonSize = 12.0f;
     const f32 cRowButtonGap = NebulaRowButtons::cGap;
-    const f32 cArrowWidth = 46.0f;
-    const f32 cArrowSize = 17.0f;
+    const f32 cArrowWidth = 38.0f;
+    const f32 cArrowSize = 12.0f;
     const f32 cValueMin = 120.0f;  // a setting's value between its arrows, the same on every row
     const f32 cValueMax = 250.0f;
-    const f32 cSliderHeight = 8.0f;  // a slider's track; its knob is the game's round button
+    const f32 cSliderHeight = 8.0f;  // a question's bar; its knob is the game's round button
+    const f32 cRowSliderHeight = 6.0f;  // a row's slider track
+    const f32 cRowButtonLeast = 18.0f;  // a row button's face on the lowest row
     const f32 cKnobSize = 32.0f;
     const f32 cSliderValue = 64.0f;  // its value after it
     const s32 cRepeatDelay = 18;     // an arrow held down: the frames before it steps again, then between steps
     const s32 cRepeatEvery = 5;
-    const f32 cEdgeDrop = 2.0f;  // a row's own button's darker edge under it; the two centred together on the row
-    const f32 cRowButtonRadius = 11.0f;  // a row's own buttons have the rows' corners, near enough (the rows': 12)
+    using NebulaSettingsLayout::cEdgeDrop;
+    using NebulaSettingsLayout::cRowCardInset;
+    using NebulaSettingsLayout::cRowCardRadius;
+    const f32 cRowButtonRadius = cRowCardRadius - cRowCardInset;  // concentric with the card's corners
+    const f32 cTextAxis = cEdgeDrop * 0.5f;  // a row's words, values and track: on the middle of its buttons' faces
     const f32 cReach = 8.0f;  // how far past a button's edge above and below the pointer still has it
     // A text is never narrowed. Too long for its place it is drawn a little smaller, down to cOneLine of its size; then on
     // two lines (cTwoLines down to cLeastScale). Past that (a mod's own long name) it ends in an ellipsis.
@@ -2622,8 +2627,8 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
     const f32 room = mListTop - mListBottom;
     mTouchRows = mShown.input == NEBULA_SETTINGS_INPUT_TOUCH;
     mRowHeight = NebulaSettingsLayout::rows(room, NebulaSettingsLayout::leastRow(mTouchRows, dpUnit, room)).mHeight;
-    mRowButton = clamp(mRowHeight - cRowGap - 5.0f, 20.0f, cRowButtonMost);
-    mKnob = clamp(mRowHeight - cRowGap - 5.0f, 20.0f, cKnobSize);
+    mRowButton = NebulaSettingsLayout::rowButton(mRowHeight, cRowButtonLeast, cRowButtonMost);
+    mKnob = NebulaSettingsLayout::rowButton(mRowHeight, cRowButtonLeast, cKnobSize);
     mValueRight = mRight - 16.0f;
 
     mDim->mSize = Ui::Size(mWidth * 1.5f, mHeight * 1.5f);
@@ -5197,7 +5202,7 @@ void NebulaSettingsScreen::placeRowBox(RowChip& rPooled, f32 x, f32 y, f32 width
     rChip.mX = x;
     rChip.mWidth = width;
     rChip.mHeight = height;
-    const f32 grow = 1.0f + 0.05f * rChip.mFocusLevel;
+    const f32 grow = 1.0f + (NebulaSettingsLayout::cFocusGrow - 1.0f) * rChip.mFocusLevel;
     rChip.mRoot->mTranslate = Vec3f(x, y + cEdgeDrop * 0.5f, 0.0f);
     rChip.mRoot->mScale = Vec2f(grow, grow);
     shape(rPooled.mEdge, 0.0f, -cEdgeDrop, width, height, radius);
@@ -5661,7 +5666,7 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
                 rPooled.mChip.mRoot->mpMove = &mKnobMove;
             }
         }
-        f32 x = mRight - 8.0f;
+        f32 x = mRight - cRowCardInset;
         for (s32 b = rRow.mButtonCount - 1; b >= 0; b--) {
             RowChip* pButton = useRowChip(i, b, rRow.mButtonsVersion, rRow.mButtons[b].mWord.mItems);
             if (pButton == nullptr) {
@@ -5764,10 +5769,10 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         // The others' ring in their fill: their whole box shows (the ring's colour is near the window's).
         const u32 fill = selected ? cHighlightFill : fixed ? cFrameFixed : cFrameFill;
         paint(rRow.mFrame, fill, selected ? ink().mHighlightRing : fill);
-        shape(rRow.mFrame, (mLeft + mRight) * 0.5f, 0.0f, mRight - mLeft, mRowHeight - cRowGap, 12.0f);
+        shape(rRow.mFrame, (mLeft + mRight) * 0.5f, 0.0f, mRight - mLeft, mRowHeight - cRowGap, cRowCardRadius);
         // A setting's arrows around its value, or its slider with its value after it, at the row's end in the same
         // place on every row; the label in the room left.
-        const f32 end = mRight - 6.0f;
+        const f32 end = mRight - cRowCardInset;
         const f32 box = clamp((mRight - mLeft) * 0.3f, cValueMin, cValueMax);
         const f32 start = end - cArrowWidth * 2.0f - cRowButtonGap * 2.0f - box;
         f32 labelRoom = 4000.0f;  // a row's own value or buttons leave it whole
@@ -5775,21 +5780,21 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
             rRow.mArrows = true;
             rRow.mArrowX[0] = start + cArrowWidth * 0.5f;
             rRow.mArrowX[1] = end - cArrowWidth * 0.5f;
-            placeLine(rRow.mValue, rRow.mValueLine, end - cArrowWidth - cRowButtonGap - box * 0.5f, cEdgeDrop * 0.5f, box - 6.0f, high);
+            placeLine(rRow.mValue, rRow.mValueLine, end - cArrowWidth - cRowButtonGap - box * 0.5f, cTextAxis, box - 6.0f, high);
             labelRoom = start - labelX - 12.0f;
         } else if (hasSlider(rData)) {
             rRow.mSliderLeft = start + mKnob * 0.5f;
             rRow.mSliderRight = mValueRight - cSliderValue - 12.0f;
             const f32 at = static_cast< f32 >(rData.slider_at) / static_cast< f32 >(rData.slider_steps);
             const f32 knob = rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at;
-            const f32 trackLeft = rRow.mSliderLeft - cSliderHeight * 0.5f;
+            const f32 trackLeft = rRow.mSliderLeft - cRowSliderHeight * 0.5f;
             // On the knob's face, as the arrows' values are.
-            shape(rRow.mSliderTrack, (trackLeft + rRow.mSliderRight + cSliderHeight * 0.5f) * 0.5f, cEdgeDrop * 0.5f,
-                  rRow.mSliderRight - rRow.mSliderLeft + cSliderHeight, cSliderHeight, cSliderHeight * 0.5f);
-            shape(rRow.mSliderFill, (trackLeft + knob) * 0.5f, cEdgeDrop * 0.5f, knob - trackLeft, cSliderHeight, cSliderHeight * 0.5f);
+            shape(rRow.mSliderTrack, (trackLeft + rRow.mSliderRight + cRowSliderHeight * 0.5f) * 0.5f, cTextAxis,
+                  rRow.mSliderRight - rRow.mSliderLeft + cRowSliderHeight, cRowSliderHeight, cRowSliderHeight * 0.5f);
+            shape(rRow.mSliderFill, (trackLeft + knob) * 0.5f, cTextAxis, knob - trackLeft, cRowSliderHeight, cRowSliderHeight * 0.5f);
             rRow.mSliderTrack->SetVisible(true);
             rRow.mSliderFill->SetVisible(true);
-            placeLine(rRow.mValue, rRow.mValueLine, mValueRight, cEdgeDrop * 0.5f, cSliderValue, high);
+            placeLine(rRow.mValue, rRow.mValueLine, mValueRight, cTextAxis, cSliderValue, high);
             labelRoom = start - labelX - 12.0f;
         } else {
             // A label and a value too long to stand side by side share the row: the value takes what it needs up to a
@@ -5801,15 +5806,15 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
                 labelRoom = rowRoom - (valueFull < most ? valueFull : most);
             }
             const f32 room = rowRoom - (rRow.mLabelWidth < labelRoom ? rRow.mLabelWidth : labelRoom);
-            placeLine(rRow.mValue, rRow.mValueLine, mValueRight, 0.0f, room, high);
-            // The row's own buttons (placeRowButtons, from mRight - 8): the label ends before them.
+            placeLine(rRow.mValue, rRow.mValueLine, mValueRight, cTextAxis, room, high);
+            // The row's own buttons (placeRowButtons, cRowCardInset from the card's end): the label ends before them.
             f32 span = 0.0f;
             for (s32 b = 0; b < rRow.mButtonCount; b++) {
                 span = NebulaRowButtons::more(span, rRow.mButtons[b].mWordWidth);
             }
-            labelRoom = NebulaRowButtons::labelRoom(labelX, mRight - 8.0f, span, labelRoom);
+            labelRoom = NebulaRowButtons::labelRoom(labelX, mRight - cRowCardInset, span, labelRoom);
         }
-        placeLine(rRow.mLabel, rRow.mLabelLine, labelX, 0.0f, labelRoom, high);
+        placeLine(rRow.mLabel, rRow.mLabelLine, labelX, cTextAxis, labelRoom, high);
         shape(rRow.mMark, mLeft + 8.0f, 0.0f, cMarkWidth, mRowHeight - 14.0f, cMarkWidth * 0.5f);
     }
 

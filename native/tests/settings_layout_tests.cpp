@@ -50,8 +50,8 @@ int main() {
     {
         const f32 room = 456.0f - around();
         const Rows usual = rows(room, leastRow(false, 2.37f, room));
-        expect(usual.mCount >= 9 && usual.mCount <= 10, "nine or ten rows show", usual.mCount);
-        expect(usual.mHeight >= 31.0f && usual.mHeight <= 36.0f, "each a little over twice its text's size high", usual.mHeight);
+        expect(usual.mCount >= 8 && usual.mCount <= 9, "eight or nine rows show", usual.mCount);
+        expect(usual.mHeight >= 35.0f && usual.mHeight <= 40.0f, "each near three times its text's size high", usual.mHeight);
         expect(std::fabs(usual.mHeight * usual.mCount - room) < 0.01f, "whole, filling the list", usual.mHeight * usual.mCount, room);
         for (f32 zoom = 1.0f; zoom <= 1.8f; zoom += 0.1f) {
             const f32 high = 456.0f / zoom - around();
@@ -65,6 +65,31 @@ int main() {
             }
         }
         expect(rows(40.0f, cRowLeast).mCount == 1, "a list too low for two rows shows one");
+    }
+    // A row's own buttons inside its card: chosen and grown, a button and its edge stay clear of the card's ring by 2 units
+    // above and below, and its inset above and below is the inset at the card's right end (within 1), on every row a
+    // window can have without a finger; under a finger (taller rows) it stays inside.
+    {
+        const f32 most = 38.0f;  // NebulaSettingsMenu.cpp cRowButtonMost
+        for (s32 touch = 0; touch < 2; touch++) {
+            for (f32 zoom = 1.0f; zoom <= 1.8f; zoom += 0.1f) {
+                const f32 high = 456.0f / zoom - around();
+                for (f32 wide = 480.0f; wide <= 1400.0f; wide += 46.0f) {
+                    const f32 dpUnit = wide / 810.0f * zoom;
+                    const f32 rowHeight = rows(high, leastRow(touch == 1, dpUnit, high)).mHeight;
+                    const f32 card = rowHeight - cRowGap;
+                    const f32 face = rowButton(rowHeight, 18.0f, most);
+                    const f32 drawn = (face + cEdgeDrop) * cFocusGrow;
+                    expect(drawn <= card - cRingWidth * 2.0f - 4.0f, "a chosen row button clears the card's ring", drawn, card);
+                    const f32 vertical = (card - face - cEdgeDrop) * 0.5f;
+                    if (touch == 0) {
+                        expect(std::fabs(vertical - cRowCardInset) <= 1.0f, "a row button's inset is the same above, below and at the right",
+                               vertical, cRowCardInset);
+                    }
+                }
+            }
+        }
+        expect(cRowCardRadius - cRowCardInset > 0.0f, "a row button's corners round inside the card's");
     }
     // The page buttons.
     {
