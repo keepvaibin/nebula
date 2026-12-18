@@ -7,12 +7,19 @@ contentType: reference
 
 ## About error codes
 
-When Nebula stops unexpectedly, it displays an error code and writes a crash report to `%LOCALAPPDATA%\Nebula\crashes`. Each report consists of two files:
+When Nebula stops unexpectedly, it displays an error code and writes a crash report. Where it goes depends on the system:
 
-* A `.txt` file containing the error code, enabled mods, and technical details.
-* A `.dmp` minidump file for developer analysis.
+* **Windows:** `%LOCALAPPDATA%\Nebula\crashes` (a portable copy: `data\crashes` in its folder). Each report consists of two files:
+  * A `.txt` file containing the error code, enabled mods, and technical details.
+  * A `.dmp` minidump file for developer analysis.
 
-Attach both files whenever you file a bug report.
+  Attach both files whenever you file a bug report.
+* **Linux:** the report is written into the log, `~/.local/share/Nebula/logs/game.log` (or `$XDG_DATA_HOME/Nebula/logs/game.log`). The run before it is kept as `game.previous.log`. Attach the log.
+* **macOS:** the same, in `~/Library/Application Support/Nebula/logs/game.log`.
+* **Android:** the report is written into the game's log. In the Nebula app, open **Settings** and choose **Share the game's log**, or choose **Share the log** on the message shown after the game stops.
+* **iPhone and iPad:** the report is written into the game's log inside the app's private folder, which the Files app does not show.
+
+A folder given with `--data` replaces the data folder in each of these paths.
 
 Report filenames include the timestamp (down to the millisecond), process ID, and a sequence counter so reports never overwrite each other.
 

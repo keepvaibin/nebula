@@ -20,7 +20,7 @@ Run `Nebula.exe --help` to print player and modder options and exit, or `Nebula.
 | `--pak FILE` | Path to the prepared game archive (`game.pak`). Required. | None |
 | `--saves FOLDER` | Path to the saves directory. Required unless `--benchmark 1` is set. | None |
 | `--module FILE` | Path to the game module library. | `smg_game.dll` (`libsmg_game.so` on Linux/Android, `libsmg_game.dylib` on macOS) next to the executable (or in `Contents/Frameworks` on macOS). In builds without mod support, only the plain module (`smg_game_plain`) is shipped beside the expected module path. |
-| `--data FOLDER` | Nebula's data directory for shader caches, crash dumps, downloaded libraries (`vendor`), and settings (unless overridden with `--settings`). | `%LOCALAPPDATA%\Nebula` on Windows; `$XDG_DATA_HOME/Nebula` or `~/.local/share/Nebula` elsewhere |
+| `--data FOLDER` | Nebula's data directory for shader caches, crash dumps, downloaded libraries (`vendor`), and settings (unless overridden with `--settings`). | `%LOCALAPPDATA%\Nebula` on Windows (a portable copy: `data` in its folder); `~/Library/Application Support/Nebula` on macOS and iOS; `$XDG_DATA_HOME/Nebula` or `~/.local/share/Nebula` on Linux; the app's private folder on Android |
 | `--settings FOLDER` | Directory storing `config.ini` and `runtime_settings.ini`, alongside `Movies`, `TextureDumps`, and `mods`. | Same as `--data` |
 | `--crash-dumps FOLDER` | Directory for crash dumps and crash reports. | `crashes` inside `--data` |
 | `--shipped-mods FOLDER` | Directory containing bundled `.luma` files installed automatically at startup. Passed by the Android app after unpacking. | `luma/mods` in the program directory (`Contents/Resources/luma/mods` on macOS) |

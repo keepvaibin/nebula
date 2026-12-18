@@ -31,11 +31,13 @@ Nebula 1 was a static recompilation of the original executable for Windows. Nebu
 audio, loading, UI, particles, input and saves) with native ones while keeping the original gameplay, physics and
 60 Hz game logic intact.
 
-- **Platforms and renderers:** Windows 7 SP1–11 (Direct3D 12, Direct3D 11 and Vulkan in one install), Linux (x86-64 and
-  ARM64, Vulkan), macOS 12+ (Apple Silicon and Intel, Metal) and Android 8+ (Vulkan, including custom Turnip drivers).
+- **Platforms and renderers:** Windows 7 SP1–11 (Direct3D 12, Direct3D 11 and Vulkan in one install), Linux (x86-64,
+  Vulkan), macOS 12+ (Apple Silicon and Intel, Metal) and Android 8+ (Vulkan, including custom Turnip drivers).
 - **Regions and languages:** North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01) discs, each in its own
   languages, with Nebula's menus in the game's language. Korea (RMGK01) is experimental: not yet tested on a real disc.
-- **Graphics:** Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader pipelines, arbitrary
+- **Graphics:** Three looks: Original, Enhanced, and Ray Traced (traced lighting, shadows, reflections and water on
+  Direct3D 12 or Vulkan, with a GPU that has inline ray queries; LOW to ULTRA presets; DLSS Ray Reconstruction or the
+  built-in denoiser). Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader pipelines, arbitrary
   aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface smoothing, Dolphin-format
   texture packs and replacement movies (MP4, MKV, WebM).
 - **Upscaling and frame rate:** DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX, plus native frame interpolation for high
@@ -270,7 +272,7 @@ or `-m`): copy `installer/lumakit/lumakit.luma` there. `tools/build_lumakit.py` 
 - HD replacement movies at 4K need hardware video decoding.
 
 Report problems on the [issue tracker](https://github.com/keepvaibin/nebula/issues). If Nebula closes unexpectedly,
-attach the crash report from `%LOCALAPPDATA%\Nebula\crashes`.
+attach the crash report: [where it is on each system](docs/using-nebula/error-codes.md#about-error-codes).
 
 ## License
 
