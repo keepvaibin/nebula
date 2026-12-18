@@ -579,6 +579,10 @@ public:
 
     // The falls' table (the clear layer's t8 view: core/rt_walk.h RtFrameInput falls), null without falls.
     [[nodiscard]] const void* falls_view(WaterGpuDevice& device, std::uint32_t& format) const;
+    // The falls' table made again from `texels` (rt_fall_texels' rows, RGBA32F): the chosen scenario's falls once the
+    // game names its zones. The table before is freed (the device keeps it until the frames that read it are done); no
+    // rows leave none. False when the device would not make it.
+    [[nodiscard]] bool set_falls(WaterGpuDevice& device, std::span<const std::array<float, 4>> texels);
     [[nodiscard]] WaterHandle falls_image() const noexcept { return falls_; }
 
     // The sea for the tracer, as the last record_async left it: its images in rt_sea.hlsli's order (the waves' shift, their slopes,

@@ -29,7 +29,10 @@ namespace galaxy::render::water {
 
 static_assert(std::endian::native == std::endian::little, "NFLD is little-endian and read in place");
 
-inline constexpr std::uint32_t kNfldVersion = 1;
+// 2: each body names its scenario key, its zone's hash and its layer (fluid_pack.rs VERSION, agreed with Agent 1 12-17).
+inline constexpr std::uint32_t kNfldVersion = 2;
+// The last layer a body may name: LayerAE (fluid_pack.rs LAYER_MOST).
+inline constexpr std::uint32_t kNfldLayerMost = 31u;
 inline constexpr std::size_t kNfldAlign = 16;
 inline constexpr std::uint32_t kNfldFlagMobile = 1u;
 inline constexpr std::uint32_t kNfldNoField = 0xFFFFFFFFu;
@@ -104,7 +107,11 @@ struct NfldBody {
     float scroll[2];
     float aeration_length;
     float down[3];
-    std::uint32_t zero;
+    // The scenario key (fluid_pack.rs zone_hash, layer_index): FNV-1a 32 of the zone's lower-cased StageObjInfo name,
+    // and the layer folder the body came from (0 Common, 1 LayerA ... 26 LayerZ, 27 LayerAA ... 31 LayerAE).
+    std::uint32_t zone_hash;
+    std::uint8_t layer;
+    std::uint8_t zero[15];
 };
 
 struct NfldRailPoint {
@@ -135,7 +142,7 @@ struct NfldField {
 
 // The file's layout (fluid_pack.rs's header, put_body, put_rail and field record).
 static_assert(sizeof(NfldHeader) == 96 && offsetof(NfldHeader, crc32) == 56 && offsetof(NfldHeader, stage) == 64);
-static_assert(sizeof(NfldBody) == 240);
+static_assert(sizeof(NfldBody) == 256 && offsetof(NfldBody, zone_hash) == 236 && offsetof(NfldBody, layer) == 240);
 static_assert(offsetof(NfldBody, rail_first) == 108 && offsetof(NfldBody, rail_count) == 124);
 static_assert(offsetof(NfldBody, wind_speed) == 128 && offsetof(NfldBody, physics_count) == 156);
 static_assert(offsetof(NfldBody, tiles) == 160 && offsetof(NfldBody, l_id) == 172);
@@ -261,6 +268,17 @@ struct RtWaterMedium {
     float values[2][4]{};
 };
 [[nodiscard]] RtWaterMedium rt_water_medium(const WaterStageData& stage) noexcept;
-[[nodiscard]] std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage);
+// A zone of the stage and the layers of it the chosen scenario placed (nebula_frame_list.h NebulaZoneLayers): bit i set
+// for its layer i, as NfldBody layer counts them.
+struct NfldZonePlaced {
+    std::uint32_t zone_hash = 0u;
+    std::uint32_t layers = 0u;
+};
+// Whether the chosen scenario places a body: its zone is among `zones` with its layer's bit set. With no zones given (the
+// game has named none: outside a stage, before the scenario is chosen) every body is, as before the scenario key.
+[[nodiscard]] bool nfld_body_placed(const NfldBody& body, std::span<const NfldZonePlaced> zones) noexcept;
+// The falls' texels of the bodies the scenario places (nfld_body_placed): a fall of another scenario's layer (a
+// galaxy's later star that brings its water) is no fall of this one's.
+[[nodiscard]] std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage, std::span<const NfldZonePlaced> zones = {});
 
 }  // namespace galaxy::render::water

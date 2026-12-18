@@ -76,8 +76,9 @@ bool all_zero(const float* v, std::size_t n) noexcept {
 
 // fluid_pack.rs validate's body rules (the cross references to rails and fields checked by the caller).
 PakError check_body(const NfldBody& b, std::uint32_t index, std::size_t rail_count, std::size_t field_count) noexcept {
-    if (b.kind >= kKinds || b.fluid_class >= kClasses || (b.flags & ~kBodyFlags) != 0u || b.zero != 0u) {
-        return b.zero != 0u ? PakError::BadPadding : PakError::BadBody;
+    const bool padded = std::all_of(std::begin(b.zero), std::end(b.zero), [](std::uint8_t z) { return z == 0u; });
+    if (b.kind >= kKinds || b.fluid_class >= kClasses || (b.flags & ~kBodyFlags) != 0u || b.layer > kNfldLayerMost || !padded) {
+        return !padded ? PakError::BadPadding : PakError::BadBody;
     }
     const float* vectors[] = {b.origin, b.side, b.up, b.front, b.size, b.sigma_a, b.sigma_s, b.tiles, b.lip0, b.lip1, b.down};
     for (const float* v : vectors) {
@@ -455,10 +456,22 @@ RtWaterMedium rt_water_medium(const WaterStageData& stage) noexcept {
     return m;
 }
 
-std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage) {
+bool nfld_body_placed(const NfldBody& body, std::span<const NfldZonePlaced> zones) noexcept {
+    if (zones.empty()) {
+        return true;
+    }
+    for (const NfldZonePlaced& z : zones) {
+        if (z.zone_hash == body.zone_hash && body.layer <= kNfldLayerMost && (z.layers >> body.layer & 1u) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage, std::span<const NfldZonePlaced> zones) {
     std::vector<std::array<float, 4>> texels;
     for (const NfldBody& b : stage.bodies()) {
-        if ((b.flags & kNfldBodyFall) == 0u || texels.size() >= kRtFallsMost * kRtFallTexels) {
+        if ((b.flags & kNfldBodyFall) == 0u || !nfld_body_placed(b, zones) || texels.size() >= kRtFallsMost * kRtFallTexels) {
             continue;
         }
         texels.push_back({b.lip0[0], b.lip0[1], b.lip0[2], b.drop});

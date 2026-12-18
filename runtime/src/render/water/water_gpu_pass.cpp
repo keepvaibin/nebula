@@ -586,6 +586,23 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
     froxel_w_ = froxel_h_ = froxel_d_ = 0u;
 }
 
+bool WaterGpuPass::set_falls(WaterGpuDevice& device, std::span<const std::array<float, 4>> texels) {
+    device.free(falls_);
+    falls_ = kNoWaterHandle;
+    const std::uint32_t rows = static_cast<std::uint32_t>(texels.size() / kRtFallTexels);
+    if (rows == 0u) {
+        return true;
+    }
+    WaterImageDesc d;
+    d.format = WaterFormat::Rgba32f;
+    d.width = static_cast<std::uint32_t>(kRtFallTexels);
+    d.height = rows;
+    d.name = "Nebula Water Falls";
+    falls_ = device.make_filled_image(
+        d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(texels.data()), std::size_t{rows} * kRtFallTexels * sizeof(texels[0])));
+    return falls_ != kNoWaterHandle;
+}
+
 const void* WaterGpuPass::falls_view(WaterGpuDevice& device, std::uint32_t& format) const {
     format = 0u;
     return falls_ != kNoWaterHandle ? device.view_of(falls_, format) : nullptr;

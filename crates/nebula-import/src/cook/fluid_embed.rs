@@ -1,5 +1,5 @@
 //! Each stage's fluid paks in the game's store (audit 03 §5.1; W3 pillar 4): the desktop pack `Fluid.nfld` and the mobile
-//! pack `FluidMobile.nfld` (fluid_pack.rs, NFLD v1) of every stage the fluid cook knows (fluid_bodies.rs stage_names),
+//! pack `FluidMobile.nfld` (fluid_pack.rs, NFLD v2) of every stage the fluid cook knows (fluid_bodies.rs stage_names),
 //! under `NebulaData/Fluid/<stage>/`, and a manifest `NebulaData/Fluid/Fluid.sha256` naming each file with its length
 //! and its SHA-256 (FIPS 180-4), in the stages' order and the tiers' (desktop, mobile).
 //!
