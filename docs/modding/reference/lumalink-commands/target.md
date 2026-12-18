@@ -1,17 +1,17 @@
 ---
 title: lumalink target
 shortTitle: target
-intro: List the game targets, choose one, add a target's SDK, or sync the installed Nebula's own target. A target is the Nebula release a mod is made for.
+intro: List, select, add, or synchronize game targets representing Nebula releases.
 contentType: reference
 ---
 
 ## About lumalink target
 
-List the game targets, choose one, add a target's SDK, or sync the installed Nebula's own target. A target is the Nebula release a mod is made for.
+`lumalink target` manages game targets—the specific Nebula releases that your mods build and validate against. You can list available targets, set the active target, install a release's Mod SDK, or synchronize a target from your installed Nebula.
 
-Each target has its mod SDK: the game's self-description, the headers for C mods and LumaKit. LumaLink comes with the SDK of the Nebula release it was made with, so you can build, check and pack mods with no Nebula installed.
+Every target includes its Mod SDK: game metadata, C headers, and LumaKit. LumaLink bundles the SDK for the Nebula release it shipped with, so you can build, validate, and pack mods without having Nebula installed.
 
-`lumalink run` and `lumalink test` start Nebula only when the installed Nebula is the target's release. With another release installed, they stop and name the release to install. They never start another Nebula.
+`lumalink run` and `lumalink test` launch Nebula only when the installed release matches the active target. If a different release is installed, both commands stop and report the required Nebula version rather than launching a mismatched build.
 
 ## Example
 
@@ -32,37 +32,37 @@ lumalink target [OPTIONS] [ACTION] [VALUE]
 
 | Argument | Description |
 |---|---|
-| `[ACTION]` | list (the default), use, add or sync. |
-| `[VALUE]` | use: the target. add: the SDK's folder or .zip. |
+| `[ACTION]` | Action to perform: `list` (default), `use`, `add`, or `sync`. |
+| `[VALUE]` | Target identifier for `use`, or path to a Mod SDK directory or `.zip` archive for `add`. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
 ## Choosing a target
 
-The target comes from, in this order:
+LumaLink resolves the active target using the following precedence order:
 
-1. The `--target` option of any command.
+1. The `--target` option passed to the command.
 2. The `LUMALINK_TARGET` environment variable.
-3. The one you chose with `lumalink target use`.
-4. The newest target LumaLink has.
+3. The target selected with `lumalink target use`.
+4. The newest target installed in LumaLink.
 
-`lumalink target list` marks the chosen target with `*`. For each target it shows where its SDK is, whether its game files are imported and whether the installed Nebula matches it.
+`lumalink target list` marks the active target with `*` and shows each target's SDK location, whether game files have been imported for it, and whether it matches your installed copy of Nebula.
 
 ## Adding a target
 
-Each Nebula release publishes its mod SDK as `Nebula-<version>-ModSDK.zip` on its release page. `lumalink target add` takes that .zip or its unpacked folder. LumaLink refuses an SDK that holds game files, programs or links, and it adds nothing then.
+Every Nebula release publishes a Mod SDK archive named `Nebula-<version>-ModSDK.zip` on its release page. Pass that `.zip` archive or its extracted folder to `lumalink target add`. LumaLink rejects any SDK archive containing game files, executables, or symbolic links and leaves existing targets unchanged.
 
-`lumalink target sync` adds the installed Nebula's own target the same way, from the self-description, headers and mods it installed. A Nebula newer than every target LumaLink has is then a target with no LumaLink update. A Nebula too old to describe its target is refused.
+`lumalink target sync` registers the installed Nebula release as a target using its installed metadata, headers, and bundled mods. This lets you target a newer Nebula release immediately without waiting for a LumaLink update. Nebula builds too old to expose target metadata are rejected.
 
-The targets that come with LumaLink are in the `targets` folder beside its program, and `target list` says "comes with LumaLink" for them.
+Bundled targets live in the `targets` directory alongside the `lumalink` executable and appear as bundled entries in `lumalink target list`.
 
-Added targets go to LumaLink's data folder (`LUMALINK_DATA`, when it is set). Uninstalling LumaLink removes them, and it keeps your mods.
+Added targets are stored in LumaLink's data directory (controlled by `LUMALINK_DATA` when set). Uninstalling LumaLink removes added targets while preserving your mod folders.
 
 ## Further reading
 

@@ -1,47 +1,47 @@
 ---
 title: About mod files and layers
 shortTitle: Mod files and layers
-intro: Learn how a mod folder is laid out, how layers group a mod's content, and how a mod replaces, patches and adds the game's files.
+intro: Learn how a Nebula mod directory is structured, how layers organize conditional content, and how mods replace, patch, and add game assets.
 contentType: concepts
 ---
 
-## About the mod folder
+## Mod directory structure
 
-A mod is a folder. LumaLink packs it into a `.luma` file, which is a zip file with the same folders. Every folder and file has a fixed meaning, and LumaLink refuses anything it does not know.
+Every Nebula mod starts as a standard directory. When you package a mod, LumaLink bundles that directory into a `.luma` archive (a ZIP file with the same layout). Every path in a mod has a defined role, and LumaLink rejects unrecognized files and directories.
 
 ```text
 moon-jump/
-  luma.json           the mod's name, ID, version, options, permissions and layers
-  layers/base/        content: files, patches, new assets, textures
-  source/main.lum     code, in LumaScript or C
-  code/               the built code, one folder for each platform
-  media/              the icon and pictures for the Mods page
-  tests/              the mod's tests
+  luma.json           Manifest: name, ID, version, options, permissions, and layers
+  layers/base/        Content: replacement files, table patches, new assets, and textures
+  source/main.lum     Source code in LumaScript or C
+  code/               Compiled native libraries, one directory per platform
+  media/              Icon and screenshots shown on the Mods page
+  tests/              Automated mod tests
 ```
 
-| Folder | What it holds | Read by the game |
-|---|---|---|
-| `luma.json` | The manifest. For more information, see [luma.json](../reference/luma-json.md). | Yes |
-| `layers/LAYER/` | Content, in layers. | Yes |
-| `code/PLATFORM/` | The built libraries for each platform. `lumalink build` writes them. | Yes |
-| `media/` | The icon and pictures named in `luma.json`. | Yes, on the **Mods** page |
-| `saves/REGION/` | Save files the mod offers the player. | Yes, offered to the player |
-| `certs/` | Certificates the mod trusts for its own internet hosts. | Yes, through a network permission |
-| `kit/MODULE/` | Data for library mods such as LumaKit. | By the library mod |
-| `source/` | LumaScript and C sources. | No. `lumalink verify` reads it. |
-| `tests/` | The mod's tests. | No. `lumalink test` reads it. |
+| Path | Contents | Read by Nebula at runtime |
+| --- | --- | --- |
+| `luma.json` | Mod manifest. See [luma.json](../reference/luma-json.md). | Yes |
+| `layers/LAYER/` | Mod content organized into layers. | Yes |
+| `code/PLATFORM/` | Compiled native libraries written by `lumalink build`. | Yes |
+| `media/` | Icon and screenshots referenced in `luma.json`. | Yes, on the **Mods** page |
+| `saves/REGION/` | Save files offered to the player. | Yes, offered to the player |
+| `certs/` | TLS certificates trusted for custom internet hosts. | Yes, via a network permission |
+| `kit/MODULE/` | Data definitions for library mods such as LumaKit. | Read by the library mod |
+| `source/` | LumaScript and C source files. | No (verified by `lumalink verify`) |
+| `tests/` | Automated test suites. | No (executed by `lumalink test`) |
 
-For every rule of the file format, see [The .luma file format](../reference/luma-file-format.md).
+For the complete format specification, see [The .luma file format](../reference/luma-file-format.md).
 
 ## About layers
 
-A layer is a folder of content under `layers/`. Most mods have one layer, `base`. A mod with more than one layer lists them in `luma.json`, in the order they apply, and can turn each one on or off with a condition:
+A layer is a content directory under `layers/`. Most mods use a single `base` layer. If your mod includes multiple layers, list them in `luma.json` in the order Nebula should apply them, and attach optional `when` conditions to control when each layer activates:
 
-* `option`: one of the mod's options has a given value. For example, a "Look" option with the values "Shiny" and "Matte" can choose between two layers of textures.
-* `region`: the player's game is one of the listed regions.
-* `language`: the game runs in one of the listed languages.
-* `platform`: the game runs on one of the listed platforms.
-* `code`: the mod's code chooses the layer when the game starts.
+* `option`: Activates when a mod option matches a specified value (for example, switching between "Shiny" and "Matte" texture layers based on a "Look" option).
+* `region`: Activates for specific game disc regions.
+* `language`: Activates for specific game languages.
+* `platform`: Activates on specific operating systems or hardware platforms.
+* `code`: Activates dynamically when selected by your mod's startup code.
 
 ```json
 "layers": [
@@ -50,33 +50,35 @@ A layer is a folder of content under `layers/`. Most mods have one layer, `base`
 ]
 ```
 
-## What a layer holds
+## Inside a layer
+
+Each layer supports four content subdirectories:
 
 ```text
 layers/base/
-  files/GAME-PATH            a whole file at a game path, new or replacing the game's
-  patches/GAME-PATH.json     rows changed, added or removed in a file that has rows
-  assets/MOD-PATH            new assets of the mod's own
-  textures/TEXTURE.png       the game's textures replaced by name
+  files/GAME-PATH            Whole replacement or added file at a game disc path
+  patches/GAME-PATH.json     Row-level patches for tables and other structured files
+  assets/MOD-PATH            Mod-private assets addressed by MOD-ID:PATH
+  textures/TEXTURE.png       Game texture replacements matched by name
 ```
 
 ### Replacing a whole file
 
-A file in `files/` replaces the game's file at the same path, or adds a new one. Game paths are the paths on the disc, such as `ObjectData/Kuribo.arc`. A file inside an archive is written as a path inside it, such as `ObjectData/Kuribo.arc/Kuribo.bdl`.
+Files under `files/` replace an existing game file at the same disc path or add a new file there. Disc paths follow the game's layout (such as `ObjectData/Kuribo.arc`), and files inside an archive are addressed directly through the archive path (such as `ObjectData/Kuribo.arc/Kuribo.bdl`).
 
-A whole file can be in the game's own format, or in an ordinary format that Nebula converts: glTF models, PNG and DDS pictures, WAV and Ogg sounds, TrueType fonts, WebM and MP4 movies. Put it at the game path with its own extension, for example `files/ObjectData/Mario.arc/Mario.glb`.
+You can provide either native game binary formats or standard source formats that Nebula converts automatically: glTF models, PNG and DDS textures, WAV and Ogg Vorbis audio, TrueType fonts, and WebM or MP4 video. Place converted source files at the target game path using the source format's extension—for example, `files/ObjectData/Mario.arc/Mario.glb`.
 
-### Patching a file with rows
+### Patching tabular files
 
-Files with rows are never replaced whole. Tables, stage placements, scenario data and message files are patched by key: a patch names the rows it changes, adds or removes. Two mods can patch different rows of the same file. For more information, see [Patching game tables](../how-tos/patching-game-tables.md).
+Never replace tabular files whole. Tables, stage placements, scenario metadata, and message files are patched by row key so multiple mods can modify different rows in the same file without conflicting. For step-by-step instructions, see [Patching game tables](../how-tos/patching-game-tables.md).
 
 ### Adding new assets
 
-Files in `assets/` belong to the mod alone. The game knows them as `MOD-ID:PATH`, so they never collide with the game's files or another mod's.
+Files under `assets/` are private to your mod. Nebula exposes them using the namespaced identifier `MOD-ID:PATH`, preventing collisions with base game files or other mods.
 
 ### Replacing textures
 
-Pictures in `textures/` replace the game's textures by name, as a texture pack does. A mod can consist of textures alone:
+Images under `textures/` replace game textures by name, just like a texture pack. A mod can consist exclusively of textures:
 
 ```text
 shiny-coins/
@@ -84,11 +86,11 @@ shiny-coins/
   layers/base/textures/Coin/Env2.png
 ```
 
-A picture's folder is the model's name and its file is the name of one of the model's textures. To find them, list the models: `lumalink list models Coin` shows `ObjectData/Coin.arc/coin.bdl` with `textures: Env2`, so the coin's texture is `Coin/Env2.png`. Case doesn't matter. With your imported game, `lumalink check` names a picture that the game has no texture for (L302).
+Place each replacement image inside a folder named after the model, using the texture's name as the filename (case-insensitive). To discover model and texture names, run `lumalink list models Coin`—it prints `ObjectData/Coin.arc/coin.bdl` with `textures: Env2`, corresponding to `Coin/Env2.png`. When Nebula is installed with an imported game, `lumalink check` flags any texture path that does not match a game texture (`L302`).
 
-## When two mods change the same file
+## Conflict resolution between mods
 
-When two mods replace the same file, or set the same value in a table, the mod higher in the **Mods** list wins. The **Mods** page names both mods and the file. For more information, see [How Nebula loads mods](how-nebula-loads-mods.md).
+When two enabled mods replace the same file or modify the same table cell, the mod higher in the **Mods** list takes priority. The **Mods** page identifies both conflicting mods and the affected file. For more information, see [How Nebula loads mods](how-nebula-loads-mods.md).
 
 ## Further reading
 

@@ -1,17 +1,17 @@
 ---
 title: lumalink import
 shortTitle: import
-intro: Prepare the game files for the chosen target from your own disc image, as Nebula's Setup does. Nebula need not be installed.
+intro: Import game files for the active target from your disc image without requiring Nebula to be installed.
 contentType: reference
 ---
 
 ## About lumalink import
 
-Prepare the game files for the chosen target from your own disc image, as Nebula's Setup does. Nebula need not be installed.
+`lumalink import` reads your disc image and prepares the game files that LumaLink uses to validate and pack mods for the active target, matching what Nebula Setup generates.
 
-`lumalink import` reads your own disc image and writes the game files that the chosen target's mods are checked and packed against, as Nebula's Setup does. You need it only when Nebula is not installed, or when the installed Nebula is another release than the target's. LumaLink never ships game files.
+You only need `lumalink import` when Nebula is not installed, or when the installed Nebula release differs from your active target. LumaLink never bundles game files.
 
-If the import fails, the files you had stay as they were.
+If an import fails, any previously imported game files remain intact.
 
 ## Example
 
@@ -30,22 +30,22 @@ lumalink import [OPTIONS] [DISC]
 
 | Argument | Description |
 |---|---|
-| `[DISC]` | Your disc image (.iso, .rvz, .wbfs and the others Nebula reads) or an extracted disc folder. |
+| `[DISC]` | Path to your disc image (`.iso`, `.rvz`, `.wbfs`, or any other format Nebula supports) or an extracted disc directory. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--remove` | Remove the game files imported for the chosen target. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--remove` | Delete the imported game files for the active target. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
 ## Where the files go
 
-The game files go into the target's folder in LumaLink's data folder, apart from Nebula's own. Commands use them when no `--game` is given and the installed Nebula is not the target's release. `lumalink target list` shows whether a target has them.
+Imported game files are stored under the target's directory inside LumaLink's data directory, separate from any Nebula installation. Commands use these files automatically when `--game` is omitted and the installed Nebula does not match the active target. Run `lumalink target list` to check whether a target has imported game files.
 
-In the LumaLink window, **Settings** has the same import under **Import your disc**, and **Remove the imported game files** to delete them.
+In the LumaLink window, **Settings** provides the same actions under **Import your disc** and **Remove the imported game files**.
 
 ## Further reading
 

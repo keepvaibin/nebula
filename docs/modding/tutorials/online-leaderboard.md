@@ -1,51 +1,51 @@
 ---
 title: Adding an online leaderboard
 shortTitle: Online leaderboard
-intro: Send each star's time to a leaderboard server, and show the fastest times from the pause menu.
+intro: Submit each star's clear time to an HTTP leaderboard server under a saved player name, and display the top ten times from the pause menu.
 contentType: tutorials
 example: online-leaderboard
 ---
 
 ## Introduction
 
-In this tutorial, you make a mod that sends each star's time to a leaderboard server, under a name the player types once. A new **Leaderboard** entry in the pause menu shows the server's ten fastest times for the current star and the player's place.
+In this tutorial, you will build a mod that times every star attempt, prompts the player once for a leaderboard name, submits each clear time to a configurable HTTP server, and adds a **Leaderboard** entry to the pause menu displaying the top ten fastest times and the player's rank.
 
-The server address is an option. It can be any server that answers the two requests described in [Setting up a leaderboard server](#setting-up-a-leaderboard-server), on the internet, on the local network or on the same computer.
+The server URL is configured via a mod option, so it works with any server matching the contract in [Setting up a leaderboard server](#setting-up-a-leaderboard-server)—whether hosted on the internet, on your LAN, or on localhost.
 
-You learn how to:
+You will learn how to:
 
-* Ask for optional permissions, and keep the mod working when the player refuses one.
-* Choose between `net.local` and `net.internet` from the server address.
-* Ask the player for text once, and keep it with the `save` service.
-* Show a list that loads while a request is in progress.
+* Import optional network services (`use optional svc.net.internet`, `use optional svc.net.local`) so your mod degrades gracefully if a player declines a permission.
+* Route requests strictly between `net.local` and `net.internet` based on the server URL's host.
+* Prompt once for a player name with `svc.input` and persist it across save files using `svc.save.global`.
+* Render an asynchronous loading list with `kit.screen` and surface clear, localized error messages.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* We recommend that you complete [Connecting to LiveSplit](livesplit-link.md) first.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* Completion of [Connecting to LiveSplit](livesplit-link.md) is recommended.
 
-## Mod folder layout
+## Target folder layout
 
-When you finish, the mod folder contains these files:
+When finished, your mod folder will contain these files:
 
 ```text
 online-leaderboard/
   luma.json
   source/main.lum
-  layers/base/merge/MessageData/messages.json   the lines it shows, in the game's 14 languages
-  tests/board/test.json                         a name typed, two times sent, the board read
-  tests/board/server/                           the test's leaderboard server, a mod of its own
-  tests/no-name/test.json                       the name prompt closed with Esc
-  tests/local-declined/test.json                net.local declined
-  tests/internet-declined/test.json             net.internet declined
-  tests/unresolvable/test.json                  a server name with no address
-  tests/server-down/test.json                   nothing listening at the server's address
+  layers/base/merge/MessageData/messages.json   all UI and error strings in 14 game languages
+  tests/board/test.json                         enters a name, submits two times, views top ten
+  tests/board/server/                           companion mock leaderboard server mod
+  tests/no-name/test.json                       cancels the name prompt with Esc
+  tests/local-declined/test.json                verifies behavior when net.local is declined
+  tests/internet-declined/test.json             verifies behavior when net.internet is declined
+  tests/unresolvable/test.json                  verifies handling of an unresolvable host
+  tests/server-down/test.json                   verifies handling when no server is listening
 ```
 
-## Creating the mod
+## Step 1: Create the mod, permissions, and server option
 
-Create the mod folder, and add the mod's needs, permissions and option.
+Scaffold the project, add LumaKit, declare both network permissions, and add the `server` URL option:
 
 ```sh
 lumalink new online-leaderboard --id online-leaderboard --name "Online Leaderboard" --summary "Sends each star's time to a leaderboard server under the name you type, and shows the server's top ten from the pause menu." --author YOUR-NAME
@@ -55,20 +55,17 @@ lumalink add permission net.local online-leaderboard --why "Reaches a leaderboar
 lumalink add option server online-leaderboard --kind text --default "https://example.invalid/board" --max-length 256 --name "Leaderboard server"
 ```
 
-The mod asks for two permissions, and the player can refuse either one:
+Replace `YOUR-NAME` with your name or handle.
 
-* `net.internet` with the host `*` reaches any public address.
-* `net.local` reaches this computer and the local network.
+* Requesting both `net.internet` (`--host "*"`) and `net.local` lets players point the mod at either a public server or a local test server. Because `source/main.lum` imports both with `use optional`, declining either permission keeps the mod running and shows a clear explanation when that scope is needed.
+* The default URL uses `.invalid` (an RFC 2606 reserved domain that never resolves), guaranteeing no accidental traffic until the player configures a real server.
 
-The code imports both services as optional, so if the player refuses one, the mod keeps running without it.
+> [!TIP]
+> To localize the mod's name and summary for another language, run `lumalink add text LANGUAGE online-leaderboard --name NAME --summary SUMMARY`, then add `"options": { "server": { "name": "..." } }` to the same language entry in `luma.json`.
 
-The `server` option is the leaderboard's address. Its default address ends in `.invalid`, a domain that never has an address, so the mod sends nothing until the player sets a server.
+## Step 2: Add localized UI text
 
-To add the mod's name and summary in another language, run `lumalink add text LANGUAGE online-leaderboard --name NAME --summary SUMMARY`. Add the option's name to the same `text` block by hand, as `"options": { "server": { "name": "..." } }`.
-
-## Adding the mod's text
-
-Create `layers/base/merge/MessageData/messages.json`. It adds the mod's lines to the game's text: the pause menu entry, the titles of the leaderboard, the name prompt, and the messages that explain why a time was not sent. `default` is English, and the other keys are the game's languages. `fr` and `es` are used for both regions of each language. A line that contains `{place}` takes a value from the code.
+Create `online-leaderboard/layers/base/merge/MessageData/messages.json` (or copy the complete 14-language file from the finished mod):
 
 ```json
 {
@@ -81,9 +78,9 @@ Create `layers/base/merge/MessageData/messages.json`. It adds the mod's lines to
 }
 ```
 
-The code refers to each line by name, for example `text "Board.Menu"`, or `text "Board.TitlePlace"(place: 3)` for a line with a value.
+Named placeholders like `{place}` and `{name}` accept runtime values from LumaScript, such as `text "Board.TitlePlace"(place: 3)`.
 
-## Writing the code
+## Step 3: Implement the leaderboard client in `source/main.lum`
 
 Create `online-leaderboard/source/main.lum` with this code:
 
@@ -556,85 +553,101 @@ fn unreserved(c: u8) -> bool {
 
 ### Timing a star
 
-`startStagePlayFirst` and `startStagePlayRetry` run when a stage starts, and when it starts again after Mario loses a life. In a galaxy, they prepare the attempt. The file select screen and the observatory are not timed. The attempt begins at the first call to `GameScene::exeSceneAction`, when play begins, so the opening camera is not timed.
-
-`time.now().step` counts the world's steps, which stop while the game is paused. The star cutscene (`requestPowerStarGetDemo`) ends the attempt and sends its step count. A game over discards it. The star is identified by the stage's name and the star's number, for example `EggStarGalaxy/1`.
+`startStagePlayFirst` and `startStagePlayRetry` arm a new attempt in any playable galaxy (excluding the file select screen and Comet Observatory). On the first call to `GameScene::exeSceneAction()`, the mod snapshots `time.now().step`, which pauses automatically while the pause menu is open. When Mario triggers `requestPowerStarGetDemo`, `submit` sends `(step() - started) as u32` under `<StageName>/<ScenarioNo>` (for example, `EggStarGalaxy/1`). A game over clears `playing`.
 
 ### Asking for a name
 
-The first time the mod sends a time without a name, `input.text_request` opens the platform's text entry: the keyboard or input method on a computer, or the system keyboard on an Android device. `hud.text` shows the prompt over the game with the text typed so far (`input.text_peek`).
+When `player` is empty on the first star clear, `ask_name` opens the platform's text input via `input.text_request` and mirrors typed text onto a top-of-screen HUD prompt using `input.text_peek`. Pressing <kbd>Enter</kbd> saves the name globally with `svc.save.global` so it persists across all save slots. Pressing <kbd>Esc</kbd>, pressing Back on Android, or losing window focus cancels the prompt and skips submitting that run.
 
-<kbd>Enter</kbd> accepts the name. <kbd>Esc</kbd>, the Back button on Android, or a lost window focus cancels the prompt, and that star's time is not sent. The name is stored with `save.global`, so the mod asks once, not once for each save file.
+### Submitting times and showing the leaderboard
 
-### Sending a time
-
-`submit` sends the time as JSON. When a time is not sent, `say` uses `screen.message` to explain why, and the message stays until the player presses <kbd>A</kbd> or <kbd>B</kbd>. A HUD line holds at most 64 characters, so `hud.text` is used only for the short name prompt.
-
-### Showing the leaderboard
-
-`menu.add_pause_entry` adds **Leaderboard** to the pause menu. `screen.list` shows the leaderboard with **Loading...** while the server answers, then the ten fastest times, with the player's place in the title. When the request fails, `screen.message` explains why. <kbd>B</kbd> closes the leaderboard.
+* If a submission fails, `say` displays the reason in a modal `screen.message` dialog (dismissed with <kbd>A</kbd> or <kbd>B</kbd>) because a single HUD text line is limited to 64 characters.
+* Choosing **Leaderboard** from the pause menu opens `screen.list` immediately with a **Loading...** placeholder row while `fill_board` fetches `/top`. If the player closes the list with <kbd>B</kbd> before the server responds, `screen.alive(board)` returns `false` and the response is discarded cleanly.
 
 ### Choosing a network service
 
-`local_url` reads the host of the server address. These hosts use `net.local`: `localhost`, `127.x.x.x`, `10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `169.254.x.x`, `[::1]`, `[fc..]`, `[fd..]` and `[fe80..]`, and any of those written as `[::ffff:...]`. Any other host uses `net.internet`.
+`local_url` classifies URL hosts to match Nebula's network boundaries:
 
-These are exactly the addresses each service accepts, and neither service replaces the other. If the player refuses `net.local`, the mod never tries the same address through `net.internet`. A refused service is empty (`local == none`), and the mod tells the player which kind of access is not allowed. This computer's own public address is not in the list above: it goes to `net.internet`, which refuses it as a local address.
+* **`net.local`**: `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `[::1]`, `[fc00::]/7`, `[fe80::]/10`, and IPv4-mapped `[::ffff:...]` equivalents.
+* **`net.internet`**: All other HTTP/HTTPS hosts.
+
+The two services never substitute for one another. If the player declines `net.local`, `local` evaluates to `none` and `send` returns `error = "local"` without attempting `net.internet`, allowing `why` to explain exactly which permission to enable on the **Mods** page.
 
 ## Setting up a leaderboard server
 
-The mod works with any HTTP server that answers these two requests. `{server}` is the value of the `server` option, without a trailing `/`.
+This mod works with any HTTP server implementing two JSON endpoints (`{server}` is the **Leaderboard server** option with any trailing `/` removed):
 
-| Request | Body | Answer |
+| Request | Request body | Expected `200 OK` response |
 |---|---|---|
-| `POST {server}/submit` | `{"star": "EggStarGalaxy/1", "name": "Mario", "frames": 689}`, with `Content-Type: application/json` | Status 200 and any body. |
-| `GET {server}/top?star=EggStarGalaxy%2F1&name=Mario` | None | Status 200 and `{"top": [{"name": "Rosalina", "frames": 6}, ...], "place": 11}`. |
+| `POST {server}/submit` | `{"star": "EggStarGalaxy/1", "name": "Mario", "frames": 689}` (`Content-Type: application/json`) | Any response body. |
+| `GET {server}/top?star=EggStarGalaxy%2F1&name=Mario` | None | `{"top": [{"name": "Rosalina", "frames": 6}, ...], "place": 11}` |
 
-* `frames` is a time in world steps, at 60 per second.
-* `top` lists the star's best times, fastest first. The leaderboard shows the first ten.
-* `place` is the name's place by its best time, or `0` when the name has no time.
+* `frames` is elapsed gameplay time in world steps (60 steps per second).
+* `top` returns the star's fastest times in ascending order (the mod displays up to 10 entries).
+* `place` is the player's rank based on their best time, or `0` if they have no submitted time yet.
 
-Any other status, or no answer within 10 seconds, is shown to the player as the reason the request failed.
+Any non-200 HTTP status or timeout after 10 seconds surfaces an explanatory error dialog to the player.
 
-## Building and checking the mod
+## Step 4: Build and validate the mod
 
 ```sh
 lumalink build online-leaderboard
 lumalink check online-leaderboard
 ```
 
-The last line of the `check` output is `Errors: 0`.
+Confirm that `lumalink check` finishes with `Errors: 0`.
 
-## Testing the mod
+## Step 5: Run the automated tests
 
-A test must not reach the internet. The finished mod's `tests/board/server/` folder contains a second small mod that listens on `127.0.0.1`, on the port its `port` option names, through `net.local` and answers as described in [Setting up a leaderboard server](#setting-up-a-leaderboard-server). It holds ten times for the first star of Good Egg Galaxy, from Rosalina's 0.10 seconds to Spike's 1.00 seconds, and writes each request it receives as facts.
+To run every network and error path offline, the finished mod includes a mock leaderboard server mod in `tests/board/server/` listening on `127.0.0.1` on a free test port (`{"free_port": "board", "text": "http://127.0.0.1:{port}/board"}`). It comes pre-seeded with 10 times for Good Egg Galaxy Star 1 (0.10 s through 1.00 s). Internet error tests use `.invalid` domains so no test ever contacts external hosts.
 
-Each test gives the server a free port and sets the `server` option to `http://127.0.0.1:` that port `/board` (`{"free_port": "board", "text": "http://127.0.0.1:{port}/board"}`), so tests run side by side. The tests for the internet path use domains ending in `.invalid`, which never have an address, so no test connects to a host on the internet.
+| Test | Scenario verified |
+|---|---|
+| `tests/board` | Clears Good Egg Galaxy Star 1 at frame 600, types `Marix`, <kbd>Backspace</kbd>, `o`, <kbd>Enter</kbd> to submit as `Mario`, verifies the pause-menu leaderboard displays **Your place: 11**, and submits a second star without re-prompting. |
+| `tests/no-name` | Cancels the name prompt with <kbd>Esc</kbd>, confirms nothing is posted, displays the no-name notice, and prompts again on the next star. |
+| `tests/local-declined` | Denies `net.local` while allowing `net.internet`; confirms the local-permission error appears and the mock server receives no request. |
+| `tests/internet-declined` | Denies `net.internet` against `https://board.invalid/board`; confirms the internet-permission error appears. |
+| `tests/unresolvable` | Allows both permissions against `https://example.invalid/board`; confirms the unreachable-server error appears. |
+| `tests/server-down` | Points at `http://127.0.0.1:47614/board` with no listener; confirms the unreachable-server error appears. |
+
+Copy the `tests/` folder from the finished mod into `online-leaderboard/`, then run:
 
 ```sh
 lumalink test online-leaderboard
 ```
 
-* `tests/board` plays Good Egg Galaxy, star 1. The test calls the star cutscene at frame 600. The prompt opens, and the test types `Marix`, <kbd>Backspace</kbd>, `o` and <kbd>Enter</kbd> to enter the name Mario. The server receives the star, the name and a time of more than 600 steps as JSON. In the galaxy again, <kbd>+</kbd> and <kbd>A</kbd> on **Leaderboard** show the ten times with **Your place: 11** in the title, and <kbd>B</kbd> closes it. A second star is sent under the name Mario without the prompt.
-* `tests/no-name` presses <kbd>Esc</kbd> at the prompt. Nothing is sent, the message says that no name was entered, and the next star asks again.
-* `tests/local-declined` refuses `net.local` and allows `net.internet`. The leaderboard and the message say that the mod cannot reach this computer, and the server receives no request.
-* `tests/internet-declined` refuses `net.internet` and uses the server `https://board.invalid/board`. The leaderboard and the message say that the mod cannot reach the internet.
-* `tests/unresolvable` allows both services and leaves the option at `https://example.invalid/board`. The leaderboard and the message say that the server cannot be reached.
-* `tests/server-down` uses the server `http://127.0.0.1:47614/board`, where nothing is listening. The leaderboard and the message say that the server cannot be reached.
+Confirm that all six tests print `pass`.
 
-To run the tests, copy the `tests` folder from the finished mod into `online-leaderboard`, then run the command above. Each test runs the game hidden and silent, and ends with `pass` or `fail` and the path of its run folder.
+## Step 6: Pack and play the mod
 
-## Playing the mod
-
-1. Pack the mod.
+1. Package the mod:
 
    ```sh
    lumalink pack online-leaderboard
    ```
 
-1. Drag the `.luma` file onto the game's window, and turn the mod on in the **Mods** page.
-1. Allow the permissions the mod asks for, and set **Leaderboard server** to the leaderboard's address.
-1. Collect a star and type your name.
-1. To see the star's ten fastest times, pause the game and choose **Leaderboard**.
+1. Drag the `.luma` file onto the Nebula window and enable **Online Leaderboard** on the **Mods** page.
+1. Approve the network permission matching your server (local or internet) and enter your server URL in **Leaderboard server**.
+1. Collect a star, enter your leaderboard name, and press <kbd>Enter</kbd>.
+1. Pause the game with <kbd>+</kbd> and select **Leaderboard** to view the top ten times and your rank.
+
+## Quick check
+
+Why does `source/main.lum` import `svc.net.local` and `svc.net.internet` with `use optional` instead of plain `use`?
+
+- **A.** `use optional` reduces binary size on Android.
+- **B.** If a player declines one network permission (for example, allowing local LAN play while refusing public internet access), the mod still starts and gracefully reports which permission is missing only when a request needs it.
+- **C.** LumaScript does not allow importing two network services in the same file without `optional`.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** With `use optional`, a declined service evaluates to `none` at runtime instead of blocking the entire mod from loading, letting your mod work on localhost even if the player declines internet access (or vice versa).
+
+</details>
+
+### Try it yourself
+
+Start the mod with `server` left at its default `https://example.invalid/board`, open the pause menu, and select **Leaderboard** to verify that the mod displays a localized unreachable-server message instead of stalling on **Loading...**.
 
 ## Next steps
 

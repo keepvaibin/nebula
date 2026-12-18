@@ -1,37 +1,37 @@
 ---
 title: Connecting to LiveSplit
 shortTitle: LiveSplit link
-intro: Control LiveSplit, the speedrun timer, from the game over a local connection.
+intro: Drive the LiveSplit speedrun timer directly from Nebula over a local TCP socket or Windows named pipe with automatic load removal and reconnection.
 contentType: tutorials
 example: livesplit-link
 ---
 
 ## Introduction
 
-In this tutorial, you make a mod that controls [LiveSplit](https://livesplit.org/), the speedrun timer, through its server on the same computer:
+In this tutorial, you will build a speedrun autosplitter mod that controls [LiveSplit](https://livesplit.org/) running on the same computer:
 
-* Choosing a file on the file select screen starts the timer.
-* Every Power Star and Grand Star splits.
-* Game time pauses while the game loads.
-* The credits take the last split.
+* Selecting a save file starts the timer and initializes game time.
+* Collecting any Power Star or Grand Star triggers a split.
+* Loading screens automatically pause and resume LiveSplit's game time.
+* Starting the credits triggers the final split.
 * Returning to the title screen resets the timer.
 
-You learn how to:
+You will learn how to:
 
-* Ask for the `net.local` permission and open a TCP connection to a program on the same computer.
-* Reconnect automatically when the other program starts later or closes.
-* Hook the game's own moments, such as collecting a star or starting the credits.
-* Test a mod that talks to another program, with a second mod that listens in its place.
+* Request the `net.local` permission and open local TCP or Windows named-pipe connections (`svc.net.local`).
+* Queue outgoing commands and reconnect automatically if LiveSplit starts after the game or restarts mid-session.
+* Detect loading transitions with `time.now().state` and hook key game progression functions.
+* Test a local-socket mod without running LiveSplit by pairing it with a mock TCP listener mod.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* LiveSplit, for playing the finished mod. The tests do not need it.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* [LiveSplit](https://livesplit.org/) installed to try the finished mod live (not required to run automated tests).
 
-## Creating the mod
+## Step 1: Create the mod, permission, and port option
 
-Create the mod folder, and add the mod's permission and option.
+Scaffold the project, add the `net.local` permission, and expose LiveSplit's TCP port as a numeric option:
 
 ```sh
 lumalink new livesplit-link --id livesplit-link --name "LiveSplit Link" --summary "Starts, splits and resets LiveSplit, and pauses its game time while the game loads." --author YOUR-NAME
@@ -39,12 +39,22 @@ lumalink add permission net.local livesplit-link --why "Talks to LiveSplit's ser
 lumalink add option port livesplit-link --kind number --default 16834 --name "LiveSplit server port"
 ```
 
-* `net.local` lets the mod open connections to this computer only. The player sees the text after `--why` when the mod asks for the permission.
-* The `port` option stores LiveSplit's server port on the **Mods** page. LiveSplit uses port 16834 unless you change it. The option's range is set with `"min"`, `"max"` and `"step"` in `luma.json`.
+Replace `YOUR-NAME` with your name or handle.
 
-To start LiveSplit's server, right-click LiveSplit and choose **Control** > **Start TCP Server**. On Windows, the mod can also connect through LiveSplit's named pipe, which does not need the server.
+* `net.local` grants loopback and LAN socket access; Nebula displays the `--why` message when asking the player to approve it.
+* `port` defaults to `16834`, LiveSplit's default TCP server port. You can also restrict its range in `luma.json` with `"min"`, `"max"`, and `"step"`.
 
-## Writing the code
+> [!TIP]
+> To enable LiveSplit's TCP server, right-click the LiveSplit window and select **Control** > **Start TCP Server**. On Windows, this mod also tries LiveSplit's built-in named pipe (`LiveSplit`), which works without starting the TCP server manually.
+
+## Step 2: Implement the LiveSplit client in `source/main.lum`
+
+`livesplit-link/source/main.lum` handles four responsibilities:
+
+1. **Alternating TCP / named-pipe connection (`connect`, `heard`, `lost`, `retry`)**: Tries TCP on `127.0.0.1:<port>` first, falls back to the `LiveSplit` IPC pipe on error, and retries every 5 seconds (`5_000_000_000` ns) using `time.monotonic_ns()`.
+2. **Buffered command sender (`say`)**: Sends `<command>\r\n` immediately when connected, or queues up to 32 commands in `waiting` and flushes them as soon as a connection succeeds.
+3. **Automatic load removal (`on frame`)**: Compares `time.now().state == time.State.Loading` frame to frame and sends `pausegametime` or `unpausegametime` on transitions.
+4. **Autosplitter hooks**: Starts/resets the run on file load, splits on Power Stars, Grand Stars, and credits, and resets on return to the title screen.
 
 Create `livesplit-link/source/main.lum` with this code:
 
@@ -203,25 +213,31 @@ hook before MR::requestChangeSceneTitle() {
 }
 ```
 
-* `connect` opens a TCP connection to `127.0.0.1` on the option's port, or on Windows to LiveSplit's named pipe, `LiveSplit`. `heard` runs for each connection event. On `Connected`, it sends the commands that were waiting. On `Error` and `Closed`, it tries the other kind of connection, then both again every 5 seconds, so LiveSplit can start before or after the game.
-* `say` sends one of LiveSplit's server commands, followed by the line ending LiveSplit expects (`\r\n`).
-* `on frame` compares the game's state with the previous frame. The start and end of `time.State.Loading` pause and resume game time.
-* The hooks run at the game's own moments: the file loading after the file select screen, the cutscenes for collecting a Power Star and a Grand Star, the credits, and the change to the title screen.
+Here is how the game hooks map to LiveSplit server commands:
 
-## Building and checking the mod
+| Game hook / event | LiveSplit command sent |
+|---|---|
+| `GameSequenceFunction::startGameDataLoadSequence` | `reset` (if already running), `starttimer`, `initgametime`, plus `pausegametime` if currently loading |
+| `time.State.Loading` begins / ends | `pausegametime` / `unpausegametime` |
+| `GameSceneFunction::requestPowerStarGetDemo` | `split` |
+| `GameSceneFunction::requestGrandStarGetDemo` | `split` |
+| `GameSceneFunction::requestStaffRoll` | `split` (and marks run ended) |
+| `MR::requestChangeSceneTitle` | `reset` (and marks run ended) |
+
+Changing **LiveSplit server port** on the **Mods** page triggers `on option port`, which closes the active connection and reconnects immediately on the new port.
+
+## Step 3: Build and validate the mod
 
 ```sh
 lumalink build livesplit-link
 lumalink check livesplit-link
 ```
 
-The last line of the `check` output is `Errors: 0`, and the output lists `net.local` among the permissions the mod asks for.
+Confirm that `lumalink check` finishes with `Errors: 0` and lists `net.local` under the mod's requested permissions.
 
-## Testing the mod
+## Step 4: Run the automated tests
 
-A test needs a program that listens where LiveSplit would. The finished mod's `tests/run/server/` folder contains a second small mod that listens on its own `port` option and writes everything it receives as the fact `said`. `lumalink test` builds it with the test.
-
-Each test gives both mods the same port, which the test harness picks from the free ports for that run (`{"port": {"free_port": "livesplit"}}`). Two test runs at the same time never connect to each other's listener.
+To test the mod without requiring LiveSplit to be installed, the finished mod includes a lightweight mock-server mod in `tests/run/server/` that opens a TCP listener on its `port` option and logs every received byte sequence as the fact `said`:
 
 ```lumascript
 use svc.net.local as local
@@ -246,25 +262,50 @@ on start {
 }
 ```
 
-* `tests/run` creates a file, enters Good Egg Galaxy, and calls the star cutscene. The test passes when the listener receives `starttimer`, `initgametime`, a pause and resume for each load, and then `split`, in that order.
-* `tests/reset` does the same, then returns to the title screen. The test passes when the last command is `reset`.
+Each test assigns both mods a unique free port via `{"port": {"free_port": "livesplit"}}`, preventing port collisions when tests run in parallel:
 
-To run the tests, copy the `tests` folder from the finished mod into `livesplit-link`, then run:
+| Test | What it verifies |
+|---|---|
+| `tests/run` | Creates a save file, enters Good Egg Galaxy, and triggers the Power Star cutscene. Passes when the listener receives `starttimer`, `initgametime`, load pause/unpause pairs, and `split` in order. |
+| `tests/reset` | Runs the same sequence and then returns to the title screen. Passes when the final received command is `reset`. |
+
+Copy the `tests/` folder from the finished mod into `livesplit-link/`, then run:
 
 ```sh
 lumalink test livesplit-link
 ```
 
-## Playing the mod
+Confirm that both tests print `pass`.
 
-1. Pack the mod.
+## Step 5: Pack and connect to LiveSplit
+
+1. Package the mod:
 
    ```sh
    lumalink pack livesplit-link
    ```
 
-1. Drag the `.luma` file onto the game's window, turn the mod on in the **Mods** page, and allow the connections on this computer that it asks for.
-1. Start LiveSplit's server, then choose a file in the game.
+1. Drag the `.luma` file onto the Nebula window, enable **LiveSplit Link** on the **Mods** page, and approve the local network permission prompt.
+1. Start LiveSplit and enable its TCP server (**Control** > **Start TCP Server**), or leave it open on Windows to connect via its named pipe.
+1. Select a save file in Nebula and verify that LiveSplit starts, pauses game time during loading screens, and splits when you collect a star.
+
+## Quick check
+
+What happens if you launch Nebula before opening LiveSplit?
+
+- **A.** The mod crashes on startup and must be re-enabled after LiveSplit opens.
+- **B.** `lost()` alternates between TCP and the named pipe, waits 5 seconds via `retry()`, and keeps retrying until LiveSplit responds—then flushes up to 32 queued commands.
+- **C.** You must manually edit **LiveSplit server port** on the **Mods** page to trigger a connection.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** `lost()` falls back between TCP and the Windows named pipe and schedules a 5-second `retry()` task. Any commands generated before connection are buffered in `waiting` (up to 32 entries) and sent as soon as `local.Event.Connected` fires.
+
+</details>
+
+### Try it yourself
+
+Open the mod log while LiveSplit is closed to watch the 5-second retry messages, then start LiveSplit's TCP server and watch `connected to LiveSplit on port 16834` appear automatically.
 
 ## Next steps
 

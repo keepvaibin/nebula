@@ -1,19 +1,19 @@
 ---
 title: About services
 shortTitle: Services
-intro: Services are the functions Nebula gives mod code for input, saves, files, the network, audio, drawing, time and more.
+intro: Services are Nebula's host APIs for mod code, covering input, saves, file I/O, networking, audio, rendering, timing, and system information.
 contentType: concepts
 ---
 
 ## About services
 
-The game's own functions let your code change how the game plays. Services give your code what the game never had: your own controls, values saved with the player's file, internet connections, sounds you mix yourself, extra views of the world, and facts about the device.
+Game functions let your mod alter existing gameplay logic. Services provide host capabilities the original game never had: custom rebindable actions, per-save mod storage, network sockets, custom audio mixing, extra render views, and device information.
 
-Each service has a name and a version, such as `net.internet` 1.4. Your code asks for the services it uses, and Nebula binds them when it loads your mod. A service the game does not have, or a version newer than the game's, stops your mod from loading with a message naming the service, unless your code uses it as optional.
+Every service has a name and version (such as `net.internet` 1.4). Your mod declares the services it imports, and Nebula binds them at load time. If a running build of Nebula lacks a required service or only offers an older version, Nebula disables your mod and logs the missing service—unless your code imports that service as optional.
 
 ## Using a service
 
-In LumaScript, write `use svc.NAME` and call its functions:
+In LumaScript, import a service with `use svc.NAME` and call its functions directly:
 
 ```lumascript
 use svc.save
@@ -26,52 +26,52 @@ on start {
 }
 ```
 
-The `save` service keeps the value with the player's game file, so each file has its own.
+In this example, the `save` service stores data alongside the active game save slot, keeping each save file isolated.
 
-In C, import the service in your import list and call it through its table. For more information, see [Calling services](../reference/services/calling-services.md).
+In C, declare the service in your import list and invoke functions through its service table. For more information, see [Calling services](../reference/services/calling-services.md).
 
-Services that wait for the outside world, such as a web request, answer with an event at the start of a frame. In LumaScript, handle it with `on`, or wait for it in a task with `wait`.
+Asynchronous operations—such as HTTP requests—deliver their results as frame-start events. In LumaScript, handle them with an `on` event handler or suspend a `task` with `wait`.
 
-## The services
+## Available services
 
-| Service | Permission | What it does |
-|---|---|---|
-| `anim` | None | Plays and blends animations on models. |
-| `assets` | None | Reads the game's and mods' files, and gives the game files at run time. |
-| `audio` | None | Plays sounds and music, and mixes sound of your own. |
-| `audio.microphone` | `audio.microphone` | Reads the microphone. |
-| `capture.camera` | `capture.camera` | Reads the camera. |
-| `content.fx`, `content.model` | None | Makes particle effects and models at run time. |
-| `draw` | None | Draws shapes, text and pictures over the game. |
-| `draw.inst`, `draw.light`, `draw.post`, `draw.view` | None | Draws many copies of a model, adds lights, adds full-screen effects, and renders extra views of the world. |
-| `draw.native` | `native` | Draws with the device's graphics API. |
-| `fs` | None | Reads and writes files in the mod's own folder. |
-| `fs.exchange` | `fs.exchange` | Reads and writes files in the Exchange folder. |
-| `input` | None | The mod's own actions, which the player binds in **Controls**. |
-| `input.dev` | `input.devices` | Bluetooth, USB and MIDI devices. |
-| `input.inject` | `input.inject` | Presses buttons as if the mod were the player. |
-| `inspect` | None (`inspect.progress` for one function) | Reads the stage list, the scene's actors, and collision and gravity near a point, for tools. Restarts the scenario and sets the Grand Stars the Observatory shows. |
-| `game` | None | Sets rules of the game for the session: new galaxies with their map place and hungry Luma, progression rows, object swaps, a comet dome's schedule, a comet mission's time limit, and Mario's and Luigi's movement constants. |
-| `mods`, `mods.ids`, `mods.install` | None | The list of mods, unique numbers for your names, and asking to install a mod. |
-| `movie` | None | Plays movies on the screen or on a model. |
-| `net.internet` | `net.internet` | Connects to hosts on the internet: HTTP, WebSocket, TCP and UDP. |
-| `net.local` | `net.local` | Connects to devices on the local network and programs on the same device. |
-| `player` | None | Facts about the player. |
-| `save`, `save.global` | None | Values kept with the player's game file, and values kept across files. |
-| `save.game` | `save.game` | Reads the game's save files and offers one to replace. |
-| `system` | None | The platform, renderer, versions, language, region, window and safe areas. |
-| `system.clipboard` | `system.clipboard` | Reads and writes the clipboard. |
-| `system.links` | `system.links` | Opens web pages in the player's browser. |
-| `time` | None | Frames and world steps, timers, slowing and holding the game. |
-| `ui` | None | Opens layouts as screens, and changes their panes. |
+| Service | Required permission | Capabilities |
+| --- | --- | --- |
+| `anim` | None | Plays and blends skeletal and material animations on models. |
+| `assets` | None | Reads base game and mod files, and supplies virtual files at runtime. |
+| `audio` | None | Plays sound effects and music, and mixes custom audio streams. |
+| `audio.microphone` | `audio.microphone` | Captures microphone input. |
+| `capture.camera` | `capture.camera` | Captures camera video frames. |
+| `content.fx`, `content.model` | None | Creates particle effects and 3D models dynamically at runtime. |
+| `draw` | None | Draws 2D shapes, text, and images over the game frame. |
+| `draw.inst`, `draw.light`, `draw.post`, `draw.view` | None | Renders instanced models, dynamic lights, post-processing effects, and extra camera views. |
+| `draw.native` | `native` | Renders directly using the platform graphics API. |
+| `fs` | None | Reads and writes files in the mod's private storage directory. |
+| `fs.exchange` | `fs.exchange` | Reads and writes files in the shared Exchange directory. |
+| `input` | None | Defines custom mod actions that players can bind in **Controls**. |
+| `input.dev` | `input.devices` | Accesses Bluetooth, USB, and MIDI devices. |
+| `input.inject` | `input.inject` | Injects synthetic button presses and stick movements. |
+| `inspect` | None (`inspect.progress` for one function) | Queries stage lists, active scene actors, nearby collision, and gravity for tooling; restarts scenarios and overrides displayed Observatory Grand Stars. |
+| `game` | None | Configures session-scoped game rules: custom galaxies (world map placement and Hungry Luma), progression rows, object swaps, comet dome schedules, comet time limits, and Mario/Luigi movement constants. |
+| `mods`, `mods.ids`, `mods.install` | None | Lists installed mods, allocates stable numeric IDs for mod names, and prompts to install a mod. |
+| `movie` | None | Plays video full-screen or projected onto a model. |
+| `net.internet` | `net.internet` | Opens HTTP, WebSocket, TCP, and UDP connections to declared internet hosts. |
+| `net.local` | `net.local` | Connects to devices on the local network and local processes on the same host. |
+| `player` | None | Queries player metadata and state. |
+| `save`, `save.global` | None | Stores mod data scoped to the active save slot (`save`) or shared across all slots (`save.global`). |
+| `save.game` | `save.game` | Reads native game save files and proposes save replacements. |
+| `system` | None | Queries platform, renderer, versions, language, region, window dimensions, and safe areas. |
+| `system.clipboard` | `system.clipboard` | Reads from and writes to the system clipboard. |
+| `system.links` | `system.links` | Opens URLs in the system web browser. |
+| `time` | None | Queries frame and simulation steps, creates timers, and scales or pauses game time. |
+| `ui` | None | Displays custom layout screens and updates their UI panes. |
 
-For permissions, see [About permissions](permissions.md).
+For details on declaring and requesting protected capabilities, see [About permissions](permissions.md).
 
-## Rules every service keeps
+## Shared service guarantees
 
-* Nothing costs anything without a mod. A service does no work until a mod uses it.
-* Everything ends with the mod. When a mod stops, its sounds, connections, files, timers and screens end with it.
-* Messages are translated. A service that reports to the player does it through the mod log, in the player's language.
+* **Zero idle overhead:** A service remains inactive and consumes no resources until an enabled mod imports it.
+* **Automatic cleanup:** When a mod stops or reloads, Nebula automatically closes all sounds, sockets, open files, timers, and screens created by that mod.
+* **Localized diagnostics:** Any service message surfaced to players is routed through the mod log in the player's language.
 
 ## Further reading
 

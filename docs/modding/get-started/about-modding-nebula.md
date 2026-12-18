@@ -1,39 +1,44 @@
 ---
 title: About modding Nebula
 shortTitle: About modding
-intro: Learn what a Nebula mod is, what it can change, and which tools you use to make one.
+intro: Learn what a Nebula mod is, what it can change, and which tools you use to build and package one.
 contentType: get-started
 ---
 
 ## About mods
 
-A mod is a folder with a `luma.json` file that describes it. LumaLink packs the folder into one `.luma` file. Players import the `.luma` file on the **Mods** page in Nebula, or drop it on the game's window.
+A Nebula mod is a directory containing a `luma.json` manifest alongside your assets, patches, and source files. LumaLink compiles any code and packs the directory into a single `.luma` archive. Players install `.luma` files from the **Mods** page in Nebula or by dragging them onto the game window.
 
-One `.luma` file works on every platform Nebula runs on: Windows, Linux, macOS, Android and iOS. It holds the mod's content as sources, which Nebula prepares on the player's device, and the mod's code built for each platform. On iPhone and iPad a mod with code or scripts is off, because iOS lets no app load code it did not come with; a mod without them works there.
+A single `.luma` package targets every platform Nebula supports: Windows, Linux, macOS, Android, and iOS. Source assets are cooked on the player's device, while compiled code binaries are bundled per platform.
+
+> [!NOTE]
+> On iOS and iPadOS, mods with native code or LumaScript are disabled because Apple's platform rules prevent apps from loading external executable code. Content-only mods (models, textures, stages, audio, and table patches) work normally on iOS.
 
 ## What a mod can change
 
-A mod can bring content, code, or both.
+Mods can include assets, data patches, native code, or any combination of the three:
 
-* Content: models, animations, materials, particle effects, sounds, music, movies, screens, fonts, text and stages. A mod can replace a file of the game or add a new one.
-* Table patches: changes to single rows and values of the game's tables, such as an enemy's speed or a galaxy's music. Two mods can change different rows of the same table.
-* Code: functions that run before, after or instead of the game's own functions, new kinds of objects, and calls to Nebula's services for input, saves, files, the network, audio, drawing and time.
+* **Content:** Models, animations, materials, ray-tracing overrides, particle effects, sounds, music, movies, UI layouts, fonts, text, and stages. You can replace existing game files or add new ones.
+* **Table patches:** Targeted edits to individual rows and fields in game data tables, such as enemy speed or galaxy music. Multiple mods can safely patch different rows in the same table without conflicting.
+* **Code:** Functions that hook before, after, around, or in place of game functions; custom actor classes; and calls to LumaCore services for input, saves, files, networking, audio, rendering, and time.
 
-Mod code runs as native machine code. There is no interpreter. You write it in LumaScript or in C, and LumaLink compiles it for each platform.
+All mod code compiles to native machine code—there is no runtime interpreter or bytecode VM. You write code in LumaScript or C, and LumaLink builds native binaries for each target platform.
 
 ## Tools
 
-* LumaLink creates, checks, builds, tests and packs mods. It has a window and a command line. For more information, see [Installing LumaLink](installing-lumalink.md).
-* LumaScript is the language for mod code. It reads like a small scripting language and compiles to native code. For more information, see [About LumaScript](../concepts/lumascript.md).
-* LumaKit is a library mod that ships with Nebula. It gives your code ready-made parts: new objects, power-ups, cutscenes, menus, the HUD, cameras and stages. For more information, see [About LumaKit](../concepts/lumakit.md).
+| Tool | Purpose | Learn more |
+| --- | --- | --- |
+| **LumaLink** | Desktop app and CLI (`lumalink`) for creating, validating, building, testing, and packing mods. | [Installing LumaLink](installing-lumalink.md) |
+| **LumaScript** | Purpose-built modding language that reads like a modern scripting language and compiles to native C and machine code. | [About LumaScript](../concepts/lumascript.md) |
+| **LumaKit** | Built-in library mod providing reusable gameplay building blocks: custom actors, power-ups, cutscenes, menus, HUD widgets, cameras, and galaxies. | [About LumaKit](../concepts/lumakit.md) |
 
 ## Safety for players
 
-Nebula checks every mod when the player imports it and again at every start, with the same rules LumaLink uses. A mod that breaks a rule does not start, and the **Mods** page says why in the player's language.
+Nebula protects players automatically when loading mods:
 
-A mod that wants to use the internet, files outside its own folder, or another sensitive service lists it as a permission. The player sees each permission and can turn it off. For more information, see [About permissions](../concepts/permissions.md).
-
-If a mod's code fails while the game runs, Nebula turns that mod off and the game continues. For more information, see [When a mod fails](../concepts/when-a-mod-fails.md).
+* **Validation:** Nebula runs the same validation rules as `lumalink check` on import and startup. Invalid mods are blocked before launch, with clear diagnostics on the **Mods** page.
+* **Explicit permissions:** Any mod requesting sensitive capabilities—such as internet access, file exchange, or save inspection—must declare them in `luma.json` with a reason. Players can review and toggle each permission individually. For details, see [About permissions](../concepts/permissions.md).
+* **Crash isolation:** If mod code faults during gameplay, Nebula's runtime guard catches the fault, disables that mod for the session, and keeps the game running. For details, see [When a mod fails](../concepts/when-a-mod-fails.md).
 
 ## Next steps
 

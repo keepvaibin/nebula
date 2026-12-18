@@ -1,249 +1,257 @@
 ---
 title: LumaCore C API
 shortTitle: LumaCore C API
-intro: Look up the LumaCore table that a C mod uses to find game functions, hook them, read fields, define classes and reach services.
+intro: Reference for the LumaCore C ABI and function table used by native mods to bind game symbols, install hooks, inspect fields, define classes, and access services.
 contentType: reference
 ---
 
 ## About the LumaCore C API
 
-A C mod includes `luma.h`. LumaCore gives the mod a table of functions, LumaCore, which it uses to find the game's functions, hook them, read fields, define classes, keep values across a reload and reach services. LumaScript mods use the same table through the code LumaLink writes. For how to write a C mod, see [Writing code in C](../how-tos/writing-code-in-c.md).
+Native C and C++ mods include `native/include/luma.h`. At load time, Nebula passes a `LumaCore` function table that your mod uses to look up and hook game functions, inspect struct layouts, register custom actor and gravity classes, persist state across hot reloads, and call host services. Compiled LumaScript mods target the exact same ABI. For a practical walkthrough, see [Writing code in C](../how-tos/writing-code-in-c.md).
 
-From the header:
-
-> LumaCore: what a mod's native code is written against. A mod's library links nothing. It exports one thing, `luma_mod` (LUMA_MOD), which lists what it asks the game for by name. The game fills each slot before the mod's first line runs. A name the game does not have stops the mod from loading, and the **Mods** page says which name; a slot marked LUMA_OPTIONAL is left empty instead. Names do not change between builds of the game. A function's signature is part of what a mod asks for: the same name with other parameters does not bind.
-
-Header: `native/include/luma.h`.
+> [!NOTE]
+> Native mod entry libraries do not link against system or game libraries. Instead, they export a single `luma_mod` symbol (via `LUMA_MOD`) listing required game symbols by name and exact signature. Nebula resolves every slot before executing your mod's `start` callback. Any unresolved non-optional symbol prevents the mod from loading and names the missing symbol on the **Mods** page; slots flagged with `LUMA_OPTIONAL` remain null.
 
 ## Constants
 
 | Name | Value | Description |
 |---|---|---|
-| `LUMA_API` | `1` | The layout version. A struct with a `size` field grows only at its end, and each side reads only what both sizes cover. A struct without one (`LumaFunction`, `LumaCall`, `LumaImport`, `LumaExport`, `LumaOverride`, `LumaTable`) keeps its layout for every mod whose `LumaModInfo`.api is 1; a game that changes one reads and writes the old layout for such a mod. Enum values and LumaCore's order never change. |
-| `LUMA_OPTIONAL` | `1` |  |
-| `LUMA_MAKE_DEAD` | `1` | Made, then dead (makeActorDead) until something makes it appear; actors only. |
-| `LUMA_REPORT_OUT_OF_MEMORY` | `1` | `Hook.OutOfMemory`: args[0] the size; luma.h's `new` then traps, a fault the guard turns the mod off for (the game goes on). |
-| `LUMA_EXPORT` | `__declspec(dllexport)` |  |
-| `LUMA_EXPORT` | `__attribute__((visibility("default")))` |  |
-| `LUMA_C_EXTERN` | `extern "C"` |  |
-| `LUMA_C_EXTERN` | `extern` |  |
-| `LUMA_OWN` | `__attribute__((visibility("hidden")))` |  |
-| `LUMA_ZERO_NAME` | `__bzero` |  |
-| `LUMA_ZERO_NAME` | `bzero` |  |
-| `LUMA_ZERO` | `\` |  |
-| `LUMA_MEMORY` | `\` |  |
-| `LUMA_STACK_PROBE` | `\` |  |
-| `LUMA_STACK_PROBE` | `\` |  |
-| `LUMA_CTORS` | `\` |  |
-| `LUMA_CTORS` | `\` |  |
-| `LUMA_CTORS` | `\` |  |
-| `LUMA_LIFE` | `\` |  |
-| `LUMA_RUNTIME` | `\` |  |
-| `LUMA_NEW` | `\` | Off Windows these are visible by the language's rule; the build's luma_mod.map exports luma_mod alone and -Bsymbolic binds the mod's own calls to them. |
+| `LUMA_API` | `1` | ABI layout version. Sized structs (`size` field) only grow by appending fields, and both sides read only the common prefix. Unsized structs (`LumaFunction`, `LumaCall`, `LumaImport`, `LumaExport`, `LumaOverride`, `LumaTable`), enum values, and `LumaCore` field order remain stable for all `api == 1` mods. |
+| `LUMA_OPTIONAL` | `1` | Import flag allowing an unresolved symbol to remain null instead of failing load. |
+| `LUMA_MAKE_DEAD` | `1` | Flag for `make`: spawns actors in the dead state (`makeActorDead`) until activated. |
+| `LUMA_REPORT_OUT_OF_MEMORY` | `1` | Report code for `Hook.OutOfMemory` (`args[0]` holds requested size); `luma.h`'s `operator new` traps so the fault guard disables only the mod. |
+| `LUMA_EXPORT` | `__declspec(dllexport)` | Export attribute on Windows. |
+| `LUMA_EXPORT` | `__attribute__((visibility("default")))` | Export attribute on non-Windows targets. |
+| `LUMA_C_EXTERN` | `extern "C"` | C linkage macro in C++. |
+| `LUMA_C_EXTERN` | `extern` | Linkage macro in C. |
+| `LUMA_OWN` | `__attribute__((visibility("hidden")))` | Internal hidden visibility macro for mod-local runtime helpers. |
+| `LUMA_ZERO_NAME` | `__bzero` | Zero-fill symbol name on Apple targets. |
+| `LUMA_ZERO_NAME` | `bzero` | Zero-fill symbol name on other POSIX targets. |
+| `LUMA_ZERO` | `\` | Internal macro defining zero-fill helper. |
+| `LUMA_MEMORY` | `\` | Internal macro providing freestanding `memcpy`/`memset`. |
+| `LUMA_STACK_PROBE` | `\` | Internal macro providing Windows stack-probe helpers (`__chkstk`). |
+| `LUMA_CTORS` | `\` | Internal macro managing custom global constructor/destructor sections. |
+| `LUMA_LIFE` | `\` | Internal macro wiring `begin`/`finish` lifecycle hooks. |
+| `LUMA_RUNTIME` | `\` | Internal macro combining freestanding runtime helpers. |
+| `LUMA_NEW` | `\` | Internal macro routing C++ `new`/`delete` through `LumaCore.alloc`/`free`. Off Windows, `luma_mod.map` exports only `luma_mod` and `-Bsymbolic` binds internal calls locally. |
 
 ## Types
 
 | Name | Declaration | Description |
 |---|---|---|
-| `LumaHook` | `typedef int32_t (*LumaHook)(LumaCall* call, void* user);` |  |
-| `LumaCtor` | `typedef void (*LumaCtor)(void);` | A mod's life. Its global constructors run in `begin`, after the core is known; the system's loader runs none: - Windows: the library has no C runtime, so nothing else runs `.CRT$XCU`; luma.h runs what lies between its own `.CRT$XCA` and `.CRT$XCZ` markers. - Linux and Android: the build's `-fno-use-init-array` and luma_ctors.ld put them in `luma_ctors` (always made, a null entry first), not `.init_array`; the bounds are strong, so a link without the script fails. - Apple: the build runs macho_ctors.py over each object, which makes the init section `__DATA,luma_ctors` of type S_REGULAR, so dyld runs none; ld64 gives `___dso_handle`. Destructors registered with `atexit` (Windows) or `__cxa_atexit` (elsewhere) run in `finish`, the last first; the list grows through the core's memory. Then `finish` runs the terminators the C runtime would have run at exit (a destructor attribute's function the compiler did not register with atexit), which the system would otherwise run never (Windows `.CRT$XT*`, ELF `.dtors`) or after the mod's memory is gone (Mach-O `__mod_term_func`): - Windows: what lies between luma.h's `.CRT$XTA` and `.CRT$XTZ` markers, last to first. - Linux and Android: luma_ctors.ld puts `.dtors` in `luma_dtors` (a null entry first), run first to last. On every system the order is GCC's: constructors by priority, 101 first; terminators the other way round. - Apple: macho_ctors.py makes a term section `__DATA,luma_dtors` of type S_REGULAR, run first to last. Apple's clang sends a destructor attribute through `__cxa_atexit`, so only assembly or another compiler makes one. |
+| `LumaHook` | `typedef int32_t (*LumaHook)(LumaCall* call, void* user);` | Callback signature for function hooks and class method overrides. |
+| `LumaCtor` | `typedef void (*LumaCtor)(void);` | Global constructor/destructor function pointer. Because mod libraries run without OS CRT initialization, `luma.h` invokes global constructors inside `begin` (after `LumaCore` is bound) and runs `atexit`/`__cxa_atexit` callbacks in reverse order followed by static terminators inside `finish`: on Windows via `.CRT$XCA`–`.CRT$XCZ` and `.CRT$XTA`–`.CRT$XTZ`; on Linux/Android via `luma_ctors`/`luma_dtors` sections placed by `luma_ctors.ld` with `-fno-use-init-array`; on Apple via `__DATA,luma_ctors` and `__DATA,luma_dtors` (`S_REGULAR`) rewritten by `macho_ctors.py`. Constructors run in ascending priority order (101 first) and terminators in reverse. |
 
 ## Enumerations
 
-### Unnamed constants
+### Hook kinds
 
 | Name | Description |
 |---|---|
-| `LUMA_BEFORE = 0` | Runs first; returning non-zero skips the function (write the result first). |
-| `LUMA_AFTER = 1` | Runs last, the last added first; may change the result. |
-| `LUMA_WRAP = 2` | Runs around the function and calls core->proceed(call) when the rest should run. |
-| `LUMA_REPLACE = 3` | A wrap only one mod may hold on a function; a second mod's is a conflict. |
+| `LUMA_BEFORE = 0` | Runs before the target function. Return non-zero to skip the original function (populate `call->result` first if non-void). |
+| `LUMA_AFTER = 1` | Runs after the target function (most recently added runs first); may inspect or modify `call->result`. |
+| `LUMA_WRAP = 2` | Wraps the target function; call `core->proceed(call)` to invoke remaining wrappers and the original function. |
+| `LUMA_REPLACE = 3` | Exclusive wrapper; only one enabled mod can replace a given function (a second mod fails with a conflict). |
 
-### Unnamed constants
+### Import kinds
 
 | Name | Description |
 |---|---|
-| `LUMA_IMPORT_FUNCTION = 0` | Slot: const `LumaFunction`**. |
-| `LUMA_IMPORT_FIELD = 1` | Name "Type.field" of any record the game defines ("MarioModule::Data.mSpeed", "Vec3<f32>.x", a member of an anonymous type "StarPiece.mFlags.isGettable"; a base's field through the type). One name is one row: a field of a named type's field takes two ("LiveActor.mFlag" and "LiveActorFlag.mIsDead", offsets added). Signature: its type text as the self-description writes it ("f32"); slot: int32_t* (the offset in the object). A bit-field's signature is "<type> : <width>" and its slot gets its position in bits (`LUMA_BITS_GET`, `LUMA_BITS_SET`). |
-| `LUMA_IMPORT_SIZE = 2` | Name any record ("Class", "Vec3<f32>"); slot: int32_t* (its size in bytes). |
-| `LUMA_IMPORT_CLASS = 3` | Name "Class"; slot: int32_t* (its number, for is_a). |
-| `LUMA_IMPORT_HOOK = 4` | A hook on the function `name` with `signature`: `hook`, `hook_kind`, `user`. |
-| `LUMA_IMPORT_SERVICE = 5` | A service: `name`, `signature` its "major.minor"; slot: const void** (its table). |
-| `LUMA_IMPORT_MOD_FUNCTION = 6` | Another mod's function (a library mod's export): `name` "<mod id>/<export name>", `signature` the export's ("lumi1:" and 16 hex digits, docs/modding/language/ compiled-form.md, "A mod's functions for other mods"); slot: const void**. That mod is among this one's `needs`, so it is loaded first. |
-| `LUMA_IMPORT_GLOBAL = 7` | A global the game defines (types 1.2): `name` qualified ("SoundEngine::sEngine"), `signature` its type text; slot: void** (its address; const void** for a const one). |
-| `LUMA_IMPORT_METHOD = 8` | A virtual call (objects 1): name "Class::function" (the declaring class's), signature as kind 0's; slot: const `LumaFunction`** (as LumaCore.method gives it). |
+| `LUMA_IMPORT_FUNCTION = 0` | Game function. Slot type: `const LumaFunction**`. |
+| `LUMA_IMPORT_FIELD = 1` | Field offset (`"Type.field"`, including inherited fields and anonymous nested members such as `"StarPiece.mFlags.isGettable"`; chain two imports for named nested structs). `signature` is the field type (`"f32"`), or `"<type> : <width>"` for bit-fields (slot receives bit position for `LUMA_BITS_GET`/`LUMA_BITS_SET`). Slot type: `int32_t*`. |
+| `LUMA_IMPORT_SIZE = 2` | Record size in bytes (`"Class"`, `"Vec3<f32>"`). Slot type: `int32_t*`. |
+| `LUMA_IMPORT_CLASS = 3` | Class ID for `is_a`/`as_class`. Slot type: `int32_t*`. |
+| `LUMA_IMPORT_HOOK = 4` | Installs `hook` (`hook_kind`, `user`) on function `name` matching `signature`. |
+| `LUMA_IMPORT_SERVICE = 5` | Host service: `name`, `signature` as `"major.minor"`. Slot type: `const void**`. |
+| `LUMA_IMPORT_MOD_FUNCTION = 6` | Exported function from a library mod listed in `needs`: `name` is `"<mod id>/<export name>"`, `signature` is `"lumi1:<16 hex digits>"` (see [The compiled form](lumascript/compiled-form.md)). Slot type: `const void**`. |
+| `LUMA_IMPORT_GLOBAL = 7` | Qualified game global variable (types 1.2, e.g. `"SoundEngine::sEngine"`), `signature` is its type. Slot type: `void**` (or `const void**` for const globals). |
+| `LUMA_IMPORT_METHOD = 8` | Virtual method dispatcher (`"DeclaringClass::method"`), same signature format as kind `0`. Slot type: `const LumaFunction**`. |
 
 ## Structures
 
 ### `LumaFunction`
 
-A function of the game. `invoke` calls it: args[0] is `this` (null for a function without one), args[1..] point at the arguments, and `result` is where what it returns is put. Hooks on the function run. A parameter of reference type is the object itself: its args[n] is the object's address (for `const Vec3f &`, a `Vec3f *`); a pointer parameter's args[n] points at the pointer.
+Descriptor for a callable game function. Calling `invoke(args, result)` executes the function with active hooks: `args[0]` is `this` (or null for free/static functions), `args[1..]` point to each argument value, and `result` receives the return value. For reference parameters (`const Vec3f &`), `args[n]` is the referenced object's address; for pointer parameters, `args[n]` points to the pointer variable.
 
-Some functions read a scene object (the player's holder, the camera's context, the scene's results) or a game system object made after the boot's first frames (`UserFile`: the save files, which every `GameDataFunction` reads; `CometScheduler`; `MarioActor`: the player's actor, set some way into a scene's making) with no test that it is there; the build finds them from the game's source and lists them in luma_functions.json (`needs`). When one of those objects is not there (at boot, between stages, on a title screen), a mod's `invoke` does not call the function: `result` gets its type's empty value (0, null, a default-made record; zero bytes for a record that has no default constructor or has a destructor; for a reference, the address of an object of zero bytes, never null; nothing for void), and the mod's log gets 8 `Call.NotNow` (found: the function, need: the object), once per function and object, then counted. The game's own calls of the function are not checked.
+Some game functions assume global singletons or scene objects exist (`UserFile`, `CometScheduler`, `MarioActor`, etc., tracked in `luma_functions.json` under `needs`). When a mod calls `invoke` while a required dependency is absent (such as during boot or on the title screen), LumaCore skips execution, initializes `result` to an empty default (zero, null, default-constructed record, or zeroed storage; never a null reference), and logs `Call.NotNow` (code `8`) once per function/dependency pair. Direct calls made by the game itself are not intercepted.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `const char* name` | "Kuribo::exeWander"; "Game/Enemy/Kuribo.cpp#name" for one only its file sees. |
-| `const char* signature` | "void(f32, const Vec3f &)", as the game's source writes it. |
-| `void (*invoke)(void** args, void* result)` |  |
-| `unsigned char* hooked` |  |
+| `const char* name` | Qualified name (`"Kuribo::exeWander"`) or file-static name (`"Game/Enemy/Kuribo.cpp#name"`). |
+| `const char* signature` | C++ signature (`"void(f32, const Vec3f &)"`). |
+| `void (*invoke)(void** args, void* result)` | Invocation thunk. |
+| `unsigned char* hooked` | Internal hook state pointer (null for virtual method dispatchers). |
 
 ### `LumaCall`
 
-One call of a hooked function.
+Invocation context passed to a `LumaHook`.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `const LumaFunction* function` |  |
-| `void** args` | As `LumaFunction`.invoke takes them; a hook may change what they point at. A `const char *` the functions file marks `in` may be a caller's text that lives only during the call: a hook that keeps it keeps a copy. |
-| `void* result` | Where the result is, or goes; null for a constructor or destructor. Zero (a class: as its default constructor makes it; a reference: a null pointer) until a hook or the function writes it. |
-| `uint32_t next` | The kernel's. |
-| `uint32_t ran` | The kernel's: whether the function's own code ran, and the deepest wrap entered. |
-| `const void* chain` | The kernel's: the hooks this call runs, fixed when it starts. |
+| `const LumaFunction* function` | Target function descriptor. |
+| `void** args` | Argument pointer array matching `LumaFunction::invoke`; hooks may mutate target values. Copy any `const char*` marked `in` if you retain it past the call. |
+| `void* result` | Return-value storage (null for constructors/destructors). Pre-initialized to zero/default until written by a hook or the original function. |
+| `uint32_t next` | Internal kernel state. |
+| `uint32_t ran` | Internal kernel state tracking whether the target executed and wrap depth. |
+| `const void* chain` | Internal kernel state holding the snapshot hook chain for this invocation. |
 
 ### `LumaImport`
 
-| Name | Description |
+Single entry in a mod's static import table.
+
+| Field | Description |
 |---|---|
-| `uint32_t kind` |  |
-| `uint32_t flags` |  |
-| `const char* name` |  |
-| `const char* signature` |  |
-| `void* slot` |  |
-| `LumaHook hook` |  |
-| `uint32_t hook_kind` |  |
-| `void* user` |  |
+| `uint32_t kind` | One of `LUMA_IMPORT_*`. |
+| `uint32_t flags` | `0` or `LUMA_OPTIONAL`. |
+| `const char* name` | Symbol, field, class, or service name. |
+| `const char* signature` | Type, function signature, or `"major.minor"` service version. |
+| `void* slot` | Destination pointer populated by Nebula before `start`. |
+| `LumaHook hook` | Hook callback (for `LUMA_IMPORT_HOOK`). |
+| `uint32_t hook_kind` | One of `LUMA_BEFORE`, `LUMA_AFTER`, `LUMA_WRAP`, `LUMA_REPLACE`. |
+| `void* user` | Opaque context pointer passed to `hook`. |
 
 ### `LumaOverride`
 
-A mod's own class: derived from a game class, made by the game's own factory, its overrides hooks that run for its objects only, with data of its own per object.
+Virtual method override for a mod-defined class derived from a game class.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `const char* name` | A virtual of the base class as `method` names it: "JetTurtle::control" or the class that declares it first, "LiveActor::control". |
-| `const char* signature` | As `method`'s: "void()". |
-| `LumaHook hook` | A wrap, run only when the object is one of this class's; core->proceed(call) runs the base class's own. |
-| `void* user` |  |
+| `const char* name` | Virtual method name (for example, `"JetTurtle::control"` or declaring class `"LiveActor::control"`). |
+| `const char* signature` | Method signature (for example, `"void()"`). |
+| `LumaHook hook` | Wrap-style override invoked only for instances of this class; call `core->proceed(call)` to invoke the base implementation. |
+| `void* user` | Opaque user context pointer. |
 
 ### `LumaClassDef`
 
-| Name | Description |
+Definition passed to `define_class`.
+
+| Field | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaClassDef`). |
-| `const char* name` | The class's name (1 to 63 bytes): a stage places its objects by it. No game class, factory row or other mod's class may have it; names compare with ASCII case folded, as the game's factory does. |
-| `const char* base` | The game class it derives from ("JetTurtle"): polymorphic, with a row. "PlanetGravity": a gravity class, its objects made by LumaCore.make_gravity only (maker and replaces null; no stage places it, no alias names it). |
-| `const char* maker` | The factory row that makes the base ("JetTurtle"); null: the one named as the base. |
-| `const char* replaces` | Null, or a name the game's stages place: its objects are made as this class instead. |
-| `uint32_t data_size` | Its own data per object, zeroed before `made`; 0: none. |
-| `uint32_t data_align` | A power of two up to 4096; 0: 16. |
-| `void (*made)(void* object, void* data, void* user)` | After the maker made the object and before its init, on the thread that makes the stage's objects. May be null. |
-| `void* user` |  |
-| `const LumaOverride* overrides` |  |
-| `uint32_t override_count` |  |
-| `void (*gone)(void* object, void* data, void* user)` | Once for each object whose `made` ran, before its data is freed: when it is destroyed (`object` is its address, its own parts' destructors already run: read `data`, not the object), or with `object` null when the scene's memory went with it, or when an object is made again at its address. On the thread that destroys it. Not called when the mod is taken out (its memory goes whole). May be null; a definition whose `size` ends before it has none. |
+| `uint32_t size` | `sizeof(LumaClassDef)`. |
+| `const char* name` | Unique class name (`1`–`63` bytes, compared ASCII case-insensitively against game classes, factory entries, and other mod classes). |
+| `const char* base` | Polymorphic game base class (such as `"JetTurtle"`), or `"PlanetGravity"` for custom gravities created exclusively via `make_gravity` (`maker` and `replaces` must be null). |
+| `const char* maker` | Factory entry constructing the base class (null defaults to `base`). |
+| `const char* replaces` | Optional existing stage placement name whose instances are created as this class instead. |
+| `uint32_t data_size` | Per-instance custom data size in bytes (zero-initialized before `made`; `0` for none). |
+| `uint32_t data_align` | Power-of-two alignment up to `4096` (`0` defaults to `16`). |
+| `void (*made)(void* object, void* data, void* user)` | Optional callback invoked after construction and before actor `init` on the spawning thread. |
+| `void* user` | Opaque user context passed to `made` and `gone`. |
+| `const LumaOverride* overrides` | Array of virtual overrides. |
+| `uint32_t override_count` | Number of entries in `overrides`. |
+| `void (*gone)(void* object, void* data, void* user)` | Optional cleanup callback invoked once per instance before freeing `data`: on destruction (`object` points to the already-destructed address—read only `data`), when the scene arena is torn down (`object == NULL`), or when an address is reused. Not called when the mod is unloaded wholesale. |
 
 ### `LumaMakePlace`
 
-Where LumaCore.make puts an object, as a stage's placement row gives it (classes contract, "make").
+Placement transform and arguments passed to `make`.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaMakePlace`); in an array, each place's (the first's is the stride). |
-| `float pos[3]` | In the main stage, as a stage file's pos_x/y/z. |
-| `float rot[3]` | Degrees, as dir_x/y/z. |
-| `float scale[3]` | As scale_x/y/z. |
-| `int32_t args[8]` | Obj_arg0 to 7; -1: not given (the placement file names what each class reads). |
+| `uint32_t size` | `sizeof(LumaMakePlace)` (determines array stride when spawning multiple objects). |
+| `float pos[3]` | World position in the main stage (`pos_x`, `pos_y`, `pos_z`). |
+| `float rot[3]` | Rotation in degrees (`dir_x`, `dir_y`, `dir_z`). |
+| `float scale[3]` | Scale (`scale_x`, `scale_y`, `scale_z`). |
+| `int32_t args[8]` | `Obj_arg0` through `Obj_arg7` (`-1` means unset). |
 
 ### `LumaPlacement`
 
-Where a stage placed an object (classes contract, "placement"): the scene's main stage, the zone (a stage's name; the main stage's own for its objects), the layer ("Common", "LayerA" to "LayerAE") and the object's index among that zone's placements of that layer (its Placement files, then its MapParts files, in the stage archive's order, each file's rows in order). The same on every machine with the same game and mods.
+Deterministic identity of a stage-placed object across runs and platforms.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaPlacement`). |
-| `const char* stage` | Placement_of: valid while the scene lives. placed_at: null, or the main stage's name. |
-| `const char* zone` |  |
-| `const char* layer` |  |
-| `uint32_t index` |  |
+| `uint32_t size` | `sizeof(LumaPlacement)`. |
+| `const char* stage` | Main stage name (valid for the scene lifetime in `placement_of`; optional in `placed_at`). |
+| `const char* zone` | Zone name (equals `stage` for main-stage objects). |
+| `const char* layer` | Placement layer (`"Common"`, `"LayerA"`–`"LayerAE"`). |
+| `uint32_t index` | 0-based index across the zone/layer's `Placement` files followed by `MapParts` files. |
 
 ### `LumaGravityPlace`
 
-A gravity LumaCore.make_gravity makes (classes contract, "gravity"): PlanetGravity's own fields, which the scene's gravity manager sorts and filters by.
+Configuration for custom `PlanetGravity` instances created by `make_gravity`.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaGravityPlace`). |
-| `float range` | MRange: below 0, everywhere; else what PlanetGravity::isInRangeDistance compares with (an override that wants a range calls it, as the game's gravities do). |
-| `int32_t priority` | MPriority: only the highest priority that pulls at a point counts; equal ones add. |
-| `uint32_t types` | MGravityType bits: 1 normal, 2 shadow, 4 magnet, 8 launcher; 0: 1. |
-| `uint32_t inverse` | Nonzero: mIsInverse, the pull reversed. |
+| `uint32_t size` | `sizeof(LumaGravityPlace)`. |
+| `float range` | `mRange`: negative for infinite range, otherwise maximum distance tested by `PlanetGravity::isInRangeDistance`. |
+| `int32_t priority` | `mPriority`: highest active priority wins; equal priorities sum. |
+| `uint32_t types` | `mGravityType` bitmask: `1` normal, `2` shadow, `4` magnet, `8` launcher (`0` defaults to `1`). |
+| `uint32_t inverse` | Non-zero sets `mIsInverse` to invert pull direction. |
 
 ### `LumaTable`
 
-A table of the game's data as LumaCore.table gives it.
+Descriptor returned by `table` for a static game data array or struct.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `const void* data` | As the game reads it now; written only through set_table. |
-| `const char* type` | Its element's type, the compiler's spelling ("unsigned int", "const char *", "MR::ActorMoveParam"). |
-| `uint32_t size` | All of it, in bytes. |
-| `uint32_t count` | Its elements (an array's innermost), 1 for a record. |
+| `const void* data` | Read-only pointer to live table data (modify only through `set_table`). |
+| `const char* type` | Compiler spelling of the element type (for example, `"unsigned int"`, `"const char *"`, `"MR::ActorMoveParam"`). |
+| `uint32_t size` | Total table size in bytes. |
+| `uint32_t count` | Innermost element count (`1` for a single struct). |
 
 ### `LumaExport`
 
-The kernel's own, said for a mod by LumaCore (not passed to report): 2 `Hook.NoResult` and 3 `Hook.SkipRefused` (a hook's result), 4 `Hook.ServiceNotGranted`, and the objects contract's 5 `Object.NoRow` (found: the class's type_info name as the ABI writes it), 6 `Object.NotReadable` (where: the call), 7 `Object.Ambiguous` (where, found: the class), and 8 `Call.NotNow` (found: the function, need: the object that is not there; see `LumaFunction`). One function a library mod gives the mods that need it. Names "<module>.<fn>" and the signature form are described in [The compiled form](lumascript/compiled-form.md); the kernel compares both strings and nothing else. Sorted by name.
+Exported function entry provided by a library mod (sorted by `name`). Format details for `"<module>.<fn>"` names and signatures are documented in [The compiled form](lumascript/compiled-form.md).
 
-| Name | Description |
+> [!NOTE]
+> Reserved LumaCore internal report codes (emitted by the runtime, not passed to `report`): `2` (`Hook.NoResult`), `3` (`Hook.SkipRefused`), `4` (`Hook.ServiceNotGranted`), `5` (`Object.NoRow`), `6` (`Object.NotReadable`), `7` (`Object.Ambiguous`), and `8` (`Call.NotNow`).
+
+| Field | Description |
 |---|---|
-| `const char* name` |  |
-| `const char* signature` |  |
-| `const void* address` |  |
+| `const char* name` | Exported symbol name. |
+| `const char* signature` | Type-hash signature (`"lumi1:..."`). |
+| `const void* address` | Function pointer. |
 
 ### `LumaModInfo`
 
-| Name | Description |
+Root descriptor exported as `luma_mod`.
+
+| Field | Description |
 |---|---|
-| `uint32_t size` |  |
-| `uint32_t api` |  |
-| `const LumaImport* imports` |  |
-| `uint32_t import_count` |  |
-| `int32_t (*start)(const LumaCore* core, const LumaMod* mod)` | After every slot is filled. Non-zero: the mod could not start and is left off. May be null. |
-| `void (*stop)(void)` | When the mod is taken out, after its hooks are: other threads may still be inside its code (a hook, an override of its class, a library's `call_mod` of a function it gave) until the game's grace ends, so it frees nothing they read (memory from `alloc`, its globals and its library go after the grace). From stop and finish (and after a start that refused), hook, define_class, alias_class, set_number, set_table and make_gravity refuse (-1, or null), said in the log: what the mod added then would outlive it. May be null. |
-| `void (*begin)(const LumaCore* core, const LumaMod* mod)` | Luma.h's, filled by `LUMA_MOD`: before `start`, it keeps the core for `new` and runs the C++ globals' constructors (the system's loader runs none). |
-| `void (*finish)(void)` | Luma.h's: after the grace, the destructors `atexit` took, the last first; then the game frees the mod's memory and closes its library. |
-| `const LumaExport* exports` | A library mod's functions for the mods that need it (kind 6 imports); none for most mods. |
-| `uint32_t export_count` |  |
-| `void (*dependent_gone)(const LumaMod* dependent)` | A library mod is told that `dependent`, which imported from it, is being taken out: after the dependent's stop, before its grace, on the game thread. It drops what it keeps for that mod (callbacks into its code). May be null. |
-| `int64_t (*layers)(const LumaCore* core, const LumaMod* mod, char* buf, uint64_t size)` | Which of the mod's layers with `"when": {"code": true}` are on. Called once a start, on the game thread, after every mod's begin and before any mod's start; not called when the mod is loaded again while the game runs. Writes the chosen layer names into buf, each with its NUL, and returns the bytes they need; first called with buf null and size 0, and when size is too small it writes nothing and is called again with the size it returned. 0 or less: none chosen. A name that is not one of the mod's code layers is left out and said in the mod log. The game's content is cooked with the answer: an answer that differs from the one the content was cooked with starts the game again once, before it reads any content. Null: none of its code layers is on. |
-| `uint32_t runtime_layout` | The layout of the data LumaScript's runtime passes between mods (text, lists), as the LumaLink that built the mod numbers it; 0: the mod has no LumaScript runtime or was built before this field. A mod that calls another mod's functions (kind 6) is refused when both numbers are non-zero and differ, and an optional such import stays null: the older mod is rebuilt with a current LumaLink. Read only when `size` covers it. |
-| `void (*cut)(const LumaCut* cut)` | The mod is told that a fault in another mod's code cut a call of its code short, and it stays on: once, right after the fault, on the faulting thread, before any other code of it runs there. It puts back what it records of calls in progress and what the cut call was changing. A fault in it turns it off. Null: none; the log then says its state may be half done. Read only when `size` covers it. Set it with `LUMA_MOD_CUT(imports, start, stop, cut)` or `LUMA_LIBRARY_MOD_CUT(imports, start, stop, exports, dependent_gone, cut)`. For more information, see [When a mod fails](../concepts/when-a-mod-fails.md). |
+| `uint32_t size` | `sizeof(LumaModInfo)`. |
+| `uint32_t api` | `LUMA_API`. |
+| `const LumaImport* imports` | Static import table. |
+| `uint32_t import_count` | Number of entries in `imports`. |
+| `int32_t (*start)(const LumaCore* core, const LumaMod* mod)` | Optional startup callback invoked after imports resolve. Return non-zero to abort loading. |
+| `void (*stop)(void)` | Optional unload callback invoked after hooks are detached. Because other threads may still be exiting in-flight calls until the grace period finishes, do not free shared data here (`alloc` memory, globals, and the library unload after the grace period). Registration calls (`hook`, `define_class`, `alias_class`, `set_number`, `set_table`, `make_gravity`) are rejected during `stop`/`finish` or after a failed `start`. |
+| `void (*begin)(const LumaCore* core, const LumaMod* mod)` | Filled by `LUMA_MOD`: binds `core` for `new` and invokes global C++ constructors before `start`. |
+| `void (*finish)(void)` | Filled by `LUMA_MOD`: runs `atexit` destructors in reverse order after the grace period, before freeing mod memory and unloading the binary. |
+| `const LumaExport* exports` | Functions exported by a library mod for `LUMA_IMPORT_MOD_FUNCTION` consumers. |
+| `uint32_t export_count` | Number of entries in `exports`. |
+| `void (*dependent_gone)(const LumaMod* dependent)` | Optional library-mod callback invoked on the game thread after `dependent`'s `stop` and before its grace period so the library can drop stored callbacks pointing into `dependent`. |
+| `int64_t (*layers)(const LumaCore* core, const LumaMod* mod, char* buf, uint64_t size)` | Optional callback choosing active `"when": {"code": true}` layers once per launch on the game thread (after `begin`, before `start`; skipped on hot reload). Writes NUL-terminated layer names into `buf` and returns required byte count (probed first with `buf == NULL, size == 0`). If the chosen layers differ from cooked assets, Nebula restarts once to recook before loading content. |
+| `uint32_t runtime_layout` | LumaScript inter-mod ABI layout version stamped by LumaLink (`0` if non-LumaScript or older build). Incompatible non-zero layout versions reject kind-6 cross-mod imports (optional imports stay null). |
+| `void (*cut)(const LumaCut* cut)` | Optional recovery callback invoked immediately on the faulting thread when a fault in another mod unwinds through this mod's frames, allowing you to restore in-progress invariants. Register via `LUMA_MOD_CUT` or `LUMA_LIBRARY_MOD_CUT`. See [When a mod fails](../concepts/when-a-mod-fails.md). |
 
 ### `LumaCut`
 
-What a mod's `cut` is told. The mod's frames below `stack` on the thread `cut` runs on were left without returning. Strings live until `cut` returns.
+Context passed to a mod's `cut` callback when another mod's fault unwinds frames below `stack` on the current thread. String pointers remain valid until `cut` returns.
 
-| Name | Description |
+| Field | Description |
 |---|---|
-| `uint32_t size` | `sizeof(LumaCut)` as the game knows it. |
-| `uint32_t boundary` | Where the cut call began (`LumaGuardBoundary` in `luma_guard.h`: 0 a before hook, ..., 8 a call from a library). |
-| `const char* where` | That boundary's function, service or class, for example `MR::getRandom`. |
-| `uintptr_t stack` | The boundary's stack pointer. |
-| `const char* function` | The innermost cut function of this mod, by its export's name when it is one, else `""`. |
-| `const char* place` | That place as the mod's file and offset, for example `my-lib/mod.dll+0x1a2b`. |
-| `const LumaMod* caller` | The mod whose code called this mod's cut code; null when the game called it. |
-| `const char* caller_id` | That mod's ID, or `""`. |
-| `const char* off` | The ID of the mod turned off for the fault. |
-| `const char* faulted` | The ID of the mod whose code failed. |
+| `uint32_t size` | `sizeof(LumaCut)` provided by the runtime. |
+| `uint32_t boundary` | Guard boundary type (`LumaGuardBoundary` in `luma_guard.h`, `0`–`8`). |
+| `const char* where` | Boundary target name (for example, `MR::getRandom`). |
+| `uintptr_t stack` | Stack pointer at the unwound boundary. |
+| `const char* function` | Innermost cut exported function name in this mod, or `""`. |
+| `const char* place` | Module-relative location (for example, `my-lib/mod.dll+0x1a2b`). |
+| `const LumaMod* caller` | Mod that called into this mod (null if called directly by the game). |
+| `const char* caller_id` | Caller mod ID, or `""`. |
+| `const char* off` | ID of the mod disabled due to the fault. |
+| `const char* faulted` | ID of the mod whose code faulted. |
 
 ## LumaCore functions
 
-* `uint32_t size;` 
-* `uint32_t api;` 
+The `LumaCore` struct begins with two metadata fields followed by the API function pointers:
+
+* `uint32_t size;`
+* `uint32_t api;`
+
 ### `log`
 
 ```c
 void log(const LumaMod* mod, const char* text);
 ```
+
+Writes a line to the mod log attributed to `mod`.
 
 ### `function`
 
@@ -251,7 +259,7 @@ void log(const LumaMod* mod, const char* text);
 const LumaFunction* function(const char* name, const char* signature);
 ```
 
-A function by name, after loading. `signature` may be null when the name has one function. Null: not found.
+Looks up a game function dynamically by name and signature (`signature` may be null if `name` is unambiguous). Returns null if not found.
 
 ### `function_at`
 
@@ -259,7 +267,7 @@ A function by name, after loading. `signature` may be null when the name has one
 const LumaFunction* function_at(uint32_t index);
 ```
 
-Every function: `index` from 0 until it returns null, by name.
+Iterates over all game functions sorted by name (`index` starting at `0` until null is returned).
 
 ### `hook`
 
@@ -267,7 +275,14 @@ Every function: `index` from 0 until it returns null, by name.
 int32_t hook(const LumaMod* mod, const LumaFunction* function, uint32_t kind, LumaHook hook, void* user);
 ```
 
-Adds a hook after loading. 0: added; -1: refused (a constructor or destructor takes before and after only, a function whose result has no default takes no skipping hook, and a virtual call from `method` is not one function: hook its rows' own functions, `overrider` names them); -2: another mod replaces the function already; -3: not on the game thread (nothing changes). A call already running keeps the hooks it started with. The same function, kind, hook and user added twice is two hooks: each runs, and unhook takes out one.
+Installs a hook dynamically on the game thread. Returns:
+
+* `0`: Hook added.
+* `-1`: Refused (constructors/destructors accept only `LUMA_BEFORE`/`LUMA_AFTER`; non-default-constructible return types cannot use skipping hooks; virtual dispatchers from `method` cannot be hooked directly—hook concrete implementations returned by `overrider` instead).
+* `-2`: Another mod already holds `LUMA_REPLACE` on `function`.
+* `-3`: Called off the game thread (no change).
+
+In-flight calls keep their original hook chain. Registering the same `(function, kind, hook, user)` tuple twice installs two hooks; each `unhook` removes one.
 
 ### `proceed`
 
@@ -275,7 +290,7 @@ Adds a hook after loading. 0: added; -1: refused (a constructor or destructor ta
 void proceed(LumaCall* call);
 ```
 
-From a wrap or a replace: runs the wraps after it, then the function.
+Invokes the next wrapper in the chain (and ultimately the original function) from inside a `LUMA_WRAP` or `LUMA_REPLACE` hook.
 
 ### `field`
 
@@ -283,7 +298,7 @@ From a wrap or a replace: runs the wraps after it, then the function.
 int32_t field(const char* class_name, const char* field, const char* type);
 ```
 
-A field's offset in an object of any record the game defines (by its name or an alias's; a base's field through the record; a bit-field: its position in bits), or -1, as kind 1 binds it. `type` may be null; when given it must be the field's type text.
+Returns the byte offset (or bit offset for bit-fields) of `field` inside `class_name` (supporting aliases and base classes), or `-1` if not found. If `type` is non-null, it must match the field's exact type text.
 
 ### `size_of`
 
@@ -291,7 +306,7 @@ A field's offset in an object of any record the game defines (by its name or an 
 int32_t size_of(const char* class_name);
 ```
 
-Any record's size, or -1.
+Returns the size in bytes of any game record, or `-1` if unknown.
 
 ### `class_of`
 
@@ -299,7 +314,7 @@ Any record's size, or -1.
 int32_t class_of(const char* class_name);
 ```
 
-A class's number, or -1: its record's index among the record rows sorted by name in byte order (objects O-3; kind 3 gives the same). is_a: 1 when the object's own class is that class or derives from it by one path (as_class's answer, with no report), else 0.
+Returns the class ID (index among record rows sorted in byte order, matching `LUMA_IMPORT_CLASS`), or `-1` if unknown.
 
 ### `is_a`
 
@@ -307,13 +322,15 @@ A class's number, or -1: its record's index among the record rows sorted by name
 int32_t is_a(const void* object, int32_t class_number);
 ```
 
+Returns `1` if `object`'s runtime class equals or unambiguously derives from `class_number`, or `0` otherwise (emits no log reports).
+
 ### `service`
 
 ```c
 const void* service(const LumaMod* mod, const char* name, uint32_t major, uint32_t minor);
 ```
 
-A service by name ("fs", "net", "draw"...): its table of functions, or null when this game has no such service, an older one than `minor`, or one whose permission the player has not granted this mod (logged, named). A `major` is a table of its own; within it a later `minor` only adds at the end.
+Requests a host service table by name (such as `"fs"`, `"net"`, `"draw"`) and version. Returns null (and logs the reason) if unavailable, older than `minor`, or missing player-granted permission. Each `major` version is an independent table; higher `minor` versions only append fields.
 
 ### `game_thread`
 
@@ -321,7 +338,7 @@ A service by name ("fs", "net", "draw"...): its table of functions, or null when
 int32_t game_thread(void);
 ```
 
-1 on the game thread (the thread that runs the game's frames and starts the mods), else 0. A hooked function runs its hooks on whatever thread calls it.
+Returns `1` when executing on the main game thread, or `0` otherwise. Note that hooks run on whichever thread invokes the hooked function.
 
 ### `unhook`
 
@@ -329,7 +346,7 @@ int32_t game_thread(void);
 int32_t unhook(const LumaMod* mod, const LumaFunction* function, uint32_t kind, LumaHook hook, void* user);
 ```
 
-Takes out a hook this mod added (in its imports or with `hook`): the same function, kind, hook and user. 0: taken out; -1: this mod has no such hook; -3: not on the game thread (nothing changes).
+Removes a hook previously installed by `mod` (static or dynamic) matching `(function, kind, hook, user)`. Returns `0` on success, `-1` if not found, or `-3` if called off the game thread.
 
 ### `alloc`
 
@@ -337,7 +354,7 @@ Takes out a hook this mod added (in its imports or with `hook`): the same functi
 void* alloc(const LumaMod* mod, uint64_t size, uint64_t align);
 ```
 
-Memory for the mod, `size` bytes aligned to `align` (a power of two up to 65536), counted on the **Mods** page and freed when the mod is taken out. Null: none left (the mod says so). From any thread. A write in front of a block or past its end is found when the block is freed or the mod taken out: the mod is turned off (MEMORY, the mod log's Memory.WrittenBefore or Memory.WrittenAfter) and the game goes on.
+Allocates `size` bytes aligned to `align` (power of two up to `65536`), tracked on the **Mods** page and automatically reclaimed on unload. Thread-safe. Returns null on exhaustion. Guard bytes detect buffer underflows/overflows on `free` or unload, disabling the offending mod (`Memory.WrittenBefore` / `Memory.WrittenAfter`) without crashing the game.
 
 ### `free`
 
@@ -345,7 +362,7 @@ Memory for the mod, `size` bytes aligned to `align` (a power of two up to 65536)
 void free(const LumaMod* mod, void* p);
 ```
 
-Gives back what `alloc` gave this mod; null does nothing.
+Frees a block returned by `alloc` (null is a no-op).
 
 ### `report`
 
@@ -353,7 +370,7 @@ Gives back what `alloc` gave this mod; null does nothing.
 void report(const LumaMod* mod, const char* file, uint32_t line, uint32_t code, const char* const* args, uint32_t arg_count);
 ```
 
-Something went wrong in the mod's code at `file`:`line`. `code` picks the words: 900 to 9999 are LumaScript's run-time errors (`Script.S0901` and on), with the args as {0}, {1}... in order; 1 to 99 are LumaCore's own (`LUMA_REPORT_`*). Said once in the game's log and kept for the **Mods** page in the player's language; repeats are counted. Args are UTF-8 and copied; at most 8 are kept. From any thread.
+Logs a localized runtime diagnostic at `file:line`. Codes `900`–`9999` map to LumaScript runtime errors (`Script.S0901+`) formatting `{0}`, `{1}`, ... from `args` (UTF-8, copied, up to 8 args); codes `1`–`99` map to `LUMA_REPORT_*`. Deduplicated with repeat counts. Thread-safe.
 
 ### `own_class`
 
@@ -361,7 +378,7 @@ Something went wrong in the mod's code at `file`:`line`. `code` picks the words:
 int32_t own_class(const LumaMod* mod, const void* object);
 ```
 
-Objects (objects contract). The object's own class (the most derived), from the object or any of its polymorphic subobjects: its number (class_of's). -1: object is null. -2: its class has no row (no name a mod can write). -3: not a game object the kernel can read (the object or its vtable pointer not aligned as a pointer, memory that is not there, as for an object kept past its scene; on Windows, a locator that is not one). -2 and -3 are reported for `mod`, once each. Any thread.
+Returns the most-derived class ID of `object` (or any polymorphic subobject), or: `-1` (null), `-2` (unregistered class, logged once), `-3` (unreadable/dangling pointer or misaligned vtable, logged once). Thread-safe.
 
 ### `as_class`
 
@@ -369,7 +386,7 @@ Objects (objects contract). The object's own class (the most derived), from the 
 const void* as_class(const LumaMod* mod, const void* object, int32_t class_number);
 ```
 
-The address of the object's `class_number` subobject when its own class is that class or derives from it, else null. Null too when the class is in the object twice (an ambiguous base) (reported). Any thread.
+Casts `object` to the `class_number` subobject address, or returns null if unrelated or ambiguous (ambiguous bases are logged). Thread-safe.
 
 ### `method`
 
@@ -377,7 +394,7 @@ The address of the object's `class_number` subobject when its own class is that 
 const LumaFunction* method(const char* name, const char* signature);
 ```
 
-The virtual call of a virtual function a record declares ("LiveActor::control", "void()"), as import kind 8 binds it: invoke(args, result) with args[0] the object as the declaring class (as_class gives it); the object's own class's function runs, and that function's hooks with it. `hooked` is null. Null: no such virtual (or one no mod can name).
+Returns a virtual method dispatcher (`"LiveActor::control"`, `"void()"`) matching `LUMA_IMPORT_METHOD`. Call `invoke` with `args[0]` adjusted to the declaring class (via `as_class`) to dispatch to the runtime override and its hooks. Returns null if unknown.
 
 ### `overrider`
 
@@ -385,7 +402,7 @@ The virtual call of a virtual function a record declares ("LiveActor::control", 
 const LumaFunction* overrider(const LumaMod* mod, const void* object, const char* name, const char* signature);
 ```
 
-The function row the object's own class runs for that virtual, or null: no row (inline in a header, implicit), an unknown name, -2 or -3 as own_class, or two subobjects of the declaring class with different overriders and the object pointer at neither (reported, ambiguous). Any thread.
+Returns the concrete `LumaFunction` executed by `object`'s runtime class for virtual method `name`/`signature`, or null if inlined/implicit, unknown, unreadable (`-2`/`-3`), or ambiguous (logged). Thread-safe.
 
 ### `call_method`
 
@@ -393,7 +410,7 @@ The function row the object's own class runs for that virtual, or null: no row (
 int32_t call_method(const LumaMod* mod, const void* object, const char* name, const char* signature, void** args, void* result);
 ```
 
-Method() with the adjustment done: sets args[0] to `object` as the declaring class, then invokes (args may be null for a virtual with no parameters, result null for one that returns void). 0: called; -1: no such virtual, args null for one with parameters, or result null for one with a result; -2: the object is not of that class (or ambiguous (reported)); -3: not readable (reported). The thread the call may run on is the called function's.
+Adjusts `object` to the declaring class and dispatches virtual method `name`/`signature` (`args` may be null for parameterless methods; `result` may be null for `void`). Returns `0` on success, `-1` (unknown method or missing `args`/`result`), `-2` (wrong or ambiguous class), or `-3` (unreadable object). Must run on a thread safe for the target method.
 
 ### `keep`
 
@@ -401,7 +418,7 @@ Method() with the adjustment done: sets args[0] to `object` as the declaring cla
 int32_t keep(const LumaMod* mod, const void* bytes, uint32_t size);
 ```
 
-State across a reload, the only thing carried from one load of the mod to the next. In `stop` only (`mod` the one start was given): the game holds a copy of `size` bytes, at most 1 MiB, for the mod's next load this session; the last call wins, and a size of 0 keeps nothing. 0: kept; -1: not in stop, more than 1 MiB, bytes null with a size, or no memory; -3: not on the game thread.
+Preserves up to 1 MiB of state across a hot reload within the current session. Callable only inside `stop` on the game thread (the last call wins; `size == 0` clears saved state). Returns `0`, `-1` (invalid call/size/OOM), or `-3` (wrong thread).
 
 ### `kept`
 
@@ -409,7 +426,7 @@ State across a reload, the only thing carried from one load of the mod to the ne
 const void* kept(const LumaMod* mod, uint32_t* size);
 ```
 
-In `start` only: the bytes the mod's previous load kept this session, their count in *size, or null (none kept, or not in start; *size 0). Valid until start returns; once read, they are gone.
+Retrieves the byte buffer saved by `keep` from the previous load, writing its length to `*size` (or returns null with `*size = 0`). Callable only inside `start`; the buffer is valid until `start` returns and is consumed on read.
 
 ### `define_class`
 
@@ -417,7 +434,7 @@ In `start` only: the bytes the mod's previous load kept this session, their coun
 int32_t define_class(const LumaMod* mod, const LumaClassDef* def);
 ```
 
-Classes. For more information, see [Defining classes](lumascript/defining-classes.md). Defines a mod's class: its number (>= 0; class_of, own_class, as_class and is_a know it), or -1 the definition is not whole (null, size, empty or long name, base not a polymorphic class with a row, data_align), -2 the name (or `replaces`) is taken, -3 not on the game thread, -4 an override names no virtual of the base, or one the base runs with no row (inline, implicit), or one whose hook is refused, -5 no factory row of the maker's name, or `replaces` is no name the factory makes. Every refusal is said in the log with the name it is about, and nothing of the class is left. Its hooks are the mod's: they go when it goes, and its objects are then plain objects of the base.
+Registers a mod-defined class (see [Defining classes](lumascript/defining-classes.md)). Returns the new class ID (`>= 0`), or: `-1` (invalid definition), `-2` (`name` or `replaces` already taken), `-3` (off game thread), `-4` (invalid/inlined/refused override), or `-5` (unknown `maker` or `replaces`). Errors are logged and leave no partial registration. When the mod unloads, its overrides detach and surviving instances revert to plain base-class objects.
 
 ### `class_data`
 
@@ -425,7 +442,7 @@ Classes. For more information, see [Defining classes](lumascript/defining-classe
 void* class_data(const LumaMod* mod, const void* object, int32_t class_number);
 ```
 
-The object's data when it is one of the class's (from the object or any of its subobjects), else null. Any thread.
+Returns the per-instance custom data buffer for `object` if it is an instance of `class_number`, or null otherwise. Thread-safe.
 
 ### `number`
 
@@ -433,7 +450,7 @@ The object's data when it is one of the class's (from the object or any of its s
 void* number(const LumaMod* mod, const char* name, const char* signature, uint32_t place, uint32_t* kind);
 ```
 
-Numbers in the game's code: every number written in a function's code that the game reads at run time, named by the function's row name, its signature, and its place there (the k-th named number, from 1, in source order; luma_numbers.json lists them all), and every file's number constant by its name, with signature "" and place 0. A null signature asks for the only function of that name with a number at that place. number: its address and, in *kind, its kind (1 f32, 2 f64, 3 s8, 4 u8, 5 s16, 6 u16, 7 s32, 8 u32, 9 s64, 10 u64, 11 bool: a file's constant, 0 or 1), or null and kind 0: no such number, or several (give the signature); said in the log. Any thread.
+Returns a pointer to a runtime numeric constant in game code (`luma_numbers.json`), identified by function `name`, `signature` (null if unambiguous), and 1-based source-order `place` (or file constant with `signature == ""` and `place == 0`). Writes the type tag to `*kind` (`1` f32, `2` f64, `3` s8, `4` u8, `5` s16, `6` u16, `7` s32, `8` u32, `9` s64, `10` u64, `11` bool), or returns null with `*kind = 0` on error (logged). Thread-safe.
 
 ### `set_number`
 
@@ -441,7 +458,7 @@ Numbers in the game's code: every number written in a function's code that the g
 int32_t set_number(const LumaMod* mod, const char* name, const char* signature, uint32_t place, double value);
 ```
 
-Sets one to `value` for the mod. When the mod goes, every number it set is again what the mods still here set last, or the game's own (a write through number's address is not put back). 0: set; -1: no such number, several, or no memory (said); -2: the value is not one of its kind (a fraction for a whole number, out of range; said); -3: not on the game thread.
+Overrides a numeric constant on the game thread with automatic restoration when `mod` unloads (direct writes through `number()` are not restored). Returns `0`, `-1` (not found/ambiguous/OOM), `-2` (type/range mismatch), or `-3` (wrong thread).
 
 ### `table`
 
@@ -449,7 +466,7 @@ Sets one to `value` for the mod. When the mod goes, every number it set is again
 int32_t table(const LumaMod* mod, const char* name, LumaTable* out);
 ```
 
-Tables of the game's data: every file-scope or class-static array or plain record with an initializer, by its name (`File.cpp#name` when only its file sees it; luma_numbers.json "tables" lists them with their types). table: 0 and `*out` filled (data as the game reads it now, its element type, the size in bytes, the count of elements, 1 for a record), or -1: no such table, or no memory (said). Any thread.
+Populates `*out` with metadata for a static game data table (`luma_numbers.json` `"tables"`, using `File.cpp#name` for file-static tables). Returns `0` or `-1` (unknown/OOM, logged). Thread-safe.
 
 ### `set_table`
 
@@ -457,7 +474,7 @@ Tables of the game's data: every file-scope or class-static array or plain recor
 int32_t set_table(const LumaMod* mod, const char* name, uint32_t offset, const void* bytes, uint32_t size);
 ```
 
-Writes `size` bytes at `offset` in the table for the mod. When the mod goes, the table is the game's again with the writes of the mods still here, in their order. 0: written; -1: no such table, or no memory (said); -2: the bytes are not inside the table, or none (said); -3: not on the game thread.
+Patches `size` bytes at `offset` in static table `name` on the game thread, automatically reverting to remaining mods or original data on unload. Returns `0`, `-1` (unknown/OOM), `-2` (out of bounds or empty), or `-3` (wrong thread).
 
 ### `make`
 
@@ -465,7 +482,7 @@ Writes `size` bytes at `offset` in the table for the mod. When the mod goes, the
 int32_t make(const LumaMod* mod, const char* name, uint32_t count, const LumaMakePlace* place, uint32_t flags, void** objects);
 ```
 
-Objects (classes contract, "make"): `count` objects by a name the factory makes (a game object's, a mod class's, a mod's object: as a stage places it, its changes and replacements applied), each made and initialized as a placed one, at `place[i]` (null: the origin, unturned, scale 1, every argument -1). While the scene makes its objects (from a hook that runs then: after StageDataHolder::initPlacementMario, a class's init) or once it is made (during play: each object then takes its after-placement step in this call); they stand in the main stage and live as long as the scene; made inside another object's init, they join that placement's view group. Flags: `LUMA_MAKE_DEAD`. Each object's address in objects[i] (objects may be null). Returns the count made (fewer when a creator makes nothing, said), or -1 the factory makes nothing by that name, -2 its files are not in this game, -3 not on the game thread, no scene, or the scene is starting, -4 a bad argument (count not 1 to 29826104, a place smaller than `LumaMakePlace` or not finite, an unknown flag) or no memory. Every refusal is said in the log with the name.
+Spawns `count` instances of factory object `name` in the main stage (applying active replacements and overrides) using transforms in `place[i]` (or default origin/scale 1/args `-1` if null) and optional `LUMA_MAKE_DEAD`. Callable on the game thread during stage placement (after `StageDataHolder::initPlacementMario`) or live gameplay; objects live for the scene lifetime and inherit the enclosing view group when spawned inside another object's `init`. Stores pointers in `objects` (if non-null) and returns spawned count, or `-1` (unknown factory name), `-2` (missing assets), `-3` (wrong thread or invalid scene state), or `-4` (invalid arguments/OOM).
 
 ### `alias_class`
 
@@ -473,7 +490,7 @@ Objects (classes contract, "make"): `count` objects by a name the factory makes 
 int32_t alias_class(const LumaMod* mod, const char* name, const char* class_name, const int32_t args[8]);
 ```
 
-Another name for a mod's class (classes contract, "alias"): a stage that places `name`, and make by it, make an object of the live mod class `class_name` (any mod's), whose placement argument i (Obj_arg0 to 7) reads as args[i] while it initialises, where args[i] is not -1 (-1: the placement's own). The alias is the calling mod's: it goes when that mod goes or the class does. Called again for a name the mod aliased, it changes that alias. 0: the alias stands; -1 a bad argument (null, a name empty or over 63 bytes, null args), -2 the name is taken (a game class's, a factory row's, a mod class's or another mod's alias), -3 not on the game thread, -5 class_name is no live mod class. Every refusal is said in the log with the name.
+Registers or updates stage-placement alias `name` pointing to live mod class `class_name`, overriding `Obj_arg0`–`7` with non-`-1` values in `args` during initialization. Cleans up automatically when `mod` or `class_name` unloads. Returns `0`, `-1` (invalid arguments), `-2` (`name` taken), `-3` (wrong thread), or `-5` (`class_name` not a live mod class).
 
 ### `placement_of`
 
@@ -481,7 +498,7 @@ Another name for a mod's class (classes contract, "alias"): a stage that places 
 int32_t placement_of(const LumaMod* mod, const void* object, LumaPlacement* out);
 ```
 
-The placement a stage made `object` from (classes contract, "placement"): 0 and `*out`, or -1 none (no scene, an object made by code or by make, or not one the stage's placements made), -3 not on the game thread, -4 a null object or out, or out smaller than `LumaPlacement` (said). The scene's objects live as long as the scene.
+Populates `*out` with the stage placement record that spawned `object`. Returns `0`, `-1` (not stage-placed or no active scene), `-3` (wrong thread), or `-4` (invalid arguments).
 
 ### `placed_at`
 
@@ -489,7 +506,7 @@ The placement a stage made `object` from (classes contract, "placement"): 0 and 
 void* placed_at(const LumaMod* mod, const LumaPlacement* place);
 ```
 
-The object the scene made from a placement (`place`'s zone, layer, index; its stage null or the main stage's name; names compare with ASCII case folded), or null: no such placement in this scene, its creator made nothing, it is not made yet, not on the game thread, or a null place or one smaller than `LumaPlacement` (said).
+Returns the actor created from `place` (case-insensitive `zone`/`layer`, matching `index`), or null if uncreated, absent, off the game thread, or invalid.
 
 ### `make_gravity`
 
@@ -497,7 +514,7 @@ The object the scene made from a placement (`place`'s zone, layer, index; its st
 void* make_gravity(const LumaMod* mod, const char* class_name, const LumaGravityPlace* place);
 ```
 
-A gravity of the live mod class `class_name`, whose base is PlanetGravity (classes contract, "gravity"): made with `place`'s fields, its data zeroed and its `made` run, then registered with the scene's gravity manager, which asks its calcOwnGravityVector (the class's override: pDest the pull's direction, pScalar the distance it falls off with) at every point any object asks its gravity at. It lives as long as the scene (`gone` with a null object when the scene goes); when its mod goes it pulls nowhere. Null: not on the game thread, or said (no such live class, not a gravity class, no scene with gravities, no memory, a null place or one smaller than `LumaGravityPlace`, a range that is not a number, a type bit above 8).
+Instantiates a custom `PlanetGravity` mod class with fields from `place`, invokes `made`, and registers it with the scene gravity manager (calling your `calcOwnGravityVector` override during gravity queries). Active for the scene lifetime (or until `mod` unloads). Returns null on error or off the game thread.
 
 ### `call_mod`
 
@@ -505,16 +522,14 @@ A gravity of the live mod class `class_name`, whose base is PlanetGravity (class
 int32_t call_mod(const LumaMod* mod, const void* fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t* result);
 ```
 
-A library's call of code another mod gave it (a callback it keeps). `fn(a0, a1, a2, a3)` is a function in a mod's library with up to four integer or pointer arguments; its integer result goes to `*result` (may be null). The mod whose library holds `fn` runs under a boundary of its own, so when its code fails that mod is turned off and the call returns: the library goes on to its next user in the same frame. When `fn` is `mod`'s own code, or the code of a mod `mod` needs, it is a plain call.
+Invokes a callback `fn(a0, a1, a2, a3)` registered by another mod inside an isolated fault boundary so a crash disables only the callback's mod and lets the library continue processing other mods in the same frame. Calls to `mod`'s own code or its declared `needs` run directly. Stores return value in `*result` (if non-null). Thread-safe.
 
-| Result | Meaning |
+| Return value | Meaning |
 |---|---|
-| `0` | Called; it returned. |
-| `-1` | Its code failed; the mod that gave it is off until the next start (`*result` 0). |
-| `-2` | Not called; the mod that gave it is off already or being taken out (`*result` 0). |
-| `-4` | `fn` is in no running mod's code, or `mod` is null (said in the log; not called). |
-
-Any thread. A call costs a guarded call's boundary more than a plain call; the measured cost is in `docs/plan/PROGRESS-AGENT-2.md`.
+| `0` | Callback returned normally. |
+| `-1` | Callback faulted; its mod is disabled until restart (`*result = 0`). |
+| `-2` | Skipped; callback's mod is already disabled or unloading (`*result = 0`). |
+| `-4` | `fn` does not belong to any running mod or `mod` is null (logged; not called). |
 
 ### `can_call`
 
@@ -522,7 +537,7 @@ Any thread. A call costs a guarded call's boundary more than a plain call; the m
 int32_t can_call(const LumaFunction* function);
 ```
 
-Whether everything a game function needs is there now: its scene objects, the player, the save files (the game's self-description, `luma_functions.json` "needs"). `1`: all there, so a call of it made now on the game thread is made. `0`: one is missing (the call would give its type's empty value and say `Call.NotNow`), or not on the game thread, or `function` is not one of the game's function rows (null, or not from `function` or `function_at`). Nothing is said. LumaScript's `if can(F) { }` is this test.
+Returns `1` if all `luma_functions.json` dependencies (`needs`) for `function` are currently available on the game thread (backing LumaScript's `if can(F)`), or `0` if any dependency is missing, called off the game thread, or `function` is invalid. Emits no logs.
 
 ### `holds`
 
@@ -530,7 +545,7 @@ Whether everything a game function needs is there now: its scene objects, the pl
 int32_t holds(const char* set);
 ```
 
-Whether a set of needs that handlers prove holds now (`luma_functions.json` "guarantees"): `"system"` (the save files and the comet scheduler), `"stage"` (a game scene whose making is finished, and its scene objects that every stage makes), `"player"` (a stage, and the player's actor). `1`: it holds; `0`: it does not, or not on the game thread; `-1`: no set has that name, or a null name. The handlers that run only while a set holds are in [Lifecycle](lumascript/lifecycle.md).
+Tests whether a named guarantee set holds on the game thread (`"system"`, `"stage"`, or `"player"`). Returns `1` if active, `0` if inactive or off the game thread, or `-1` for an unrecognized or null name. See [Lifecycle](lumascript/lifecycle.md).
 
 ### `weak`
 
@@ -538,7 +553,7 @@ Whether a set of needs that handlers prove holds now (`luma_functions.json` "gua
 uint64_t weak(const LumaMod* mod, const void* object);
 ```
 
-A weak reference to a game object: a handle that reads the object while it lives and null once it is gone. `object` may be any part of a game object; the handle is for its `NameObj`. Every mod gets the same handle for the same object while it lives. `0`: `object` is null or no `NameObj`, or no memory (said in the log). The kernel keeps one table for every mod and empties it as objects go (the object's destructor, `NebulaArena::free` of its block, or the end of its arena), so referring to objects adds no hook. LumaScript's `ref<C>` is made with it. Any thread.
+Creates a weak handle for the `NameObj` containing `object` (backing LumaScript `ref<C>`). All mods receive the same handle while the object lives; LumaCore invalidates handles automatically upon destruction or arena teardown without adding hooks. Returns `0` if `object` is null, not a `NameObj`, or out of memory (logged). Thread-safe.
 
 ### `weak_get`
 
@@ -546,7 +561,7 @@ A weak reference to a game object: a handle that reads the object while it lives
 const void* weak_get(uint64_t handle);
 ```
 
-The object a `weak` handle refers to, as its `NameObj`, while it lives; null once it is gone, for `0`, or for a handle `weak` never gave. Any thread.
+Resolves a `weak` handle to its live `NameObj` pointer, or returns null if the object has been destroyed or the handle is `0`/invalid. Thread-safe.
 
 ## Further reading
 

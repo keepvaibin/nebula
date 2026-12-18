@@ -1,51 +1,51 @@
 ---
 title: Patching game tables
 shortTitle: Patch game tables
-intro: Change, add or remove rows in the game's tables, stage placements and other files with rows, without replacing the whole file.
+intro: Modify, add, or remove individual rows in game tables, stage placements, and other tabular files without replacing the entire file.
 contentType: how-tos
 ---
 
-## About patches
+## About table patches
 
-Many of the game's files are tables: rows with named columns. Stage placements, scenario data, cameras, lights, animation lists and message IDs are all tables. A mod never replaces a table. It patches it: it names the rows it changes, adds or removes, and leaves the rest as the game has it.
+Many Super Mario Galaxy data files are structured tables with named columns—including stage placements, scenario metadata, camera definitions, lighting parameters, animation lists, and message IDs.
 
-Because each mod changes only its own rows, several mods can patch the same table. When two mods change the same cell, the mod higher in the load order wins, and the **Mods** page names both.
+Instead of replacing an entire table, Nebula mods apply row-level patches that modify, add, or remove specific entries while leaving untouched rows intact. Because patches operate per row, multiple mods can safely edit the same table. If two mods modify the same cell, the mod higher in load order wins, and the **Mods** page flags both mods.
 
-## Finding the table and its rows
+## Inspecting a table and its rows
 
-1. Find the table's path in the game. For example, to list the tables whose path contains `EggStar`:
+1. Search for the table's disc path in your imported game. For example, to find tables matching `EggStar`:
 
    ```shell
    lumalink list tables EggStar
    ```
 
-1. Extract the table from your imported game:
+1. Extract the table so you can inspect its columns and values:
 
    ```shell
    lumalink extract StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo --output game-files
    ```
 
-   LumaLink writes the table and a `.json` copy beside it that you can read. The JSON shows every column and row.
+   LumaLink writes both the binary table and a human-readable `.json` export beside it.
 
-1. Note the table's key, the column that names each row. Each kind of table has its own. For example, stage placements use `l_id`. For every kind, see [Table keys](../reference/table-keys.md).
+1. Identify the table's key column (the column that uniquely identifies each row). For example, stage placement tables use `l_id`. For all table key rules, see [Table keys](../reference/table-keys.md).
 
-## Writing a patch
+## Writing a patch file
 
-A patch is a JSON file at `layers/LAYER/patches/GAME-PATH.json` in your mod. For example, a patch of the table above in the `base` layer is:
+Save each patch as a JSON file at `layers/LAYER/patches/GAME-PATH.json`. For the `objinfo` table above in the `base` layer:
 
 ```text
 layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json
 ```
 
-To start one with the table's key already in it, run `lumalink add patch` in your mod's folder:
+To scaffold a patch pre-populated with the correct table key, run `lumalink add patch` from your mod directory:
 
 ```shell
 lumalink add patch StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo
 ```
 
-It writes the file above with `"key": ["l_id"]` and an empty `set`, and never writes over a patch that is there. In the LumaLink window, **Explore the game** does the same for any table you find in it. For more information, see [The LumaLink window](../reference/lumalink-commands/window.md#exploring-your-game).
+This creates the patch file with `"key": ["l_id"]` and an empty `set` array without overwriting existing patches. You can also generate starter patches from **Explore the game** in the LumaLink window. See [The LumaLink window](../reference/lumalink-commands/window.md#exploring-your-game).
 
-The file says which key it uses and what to change:
+A patch specifies its key column(s) and one or more operations:
 
 ```json
 {
@@ -64,21 +64,23 @@ The file says which key it uses and what to change:
 }
 ```
 
-A patch can do five things. Each is a list:
+### Patch operations
 
-| Field | What it does |
-|---|---|
-| `set` | Changes cells of one row. `where` names the row by its key, and `values` gives the new cells. |
-| `add` | Adds a row. The key must not exist yet. A column you leave out takes the value most of the game's rows have: -1 for an object's arguments, 1 for its scale. |
-| `remove` | Removes the rows named by their key. |
-| `select` | Changes every row whose cells match. Each match is `equals`, `prefix` or `glob` on one column, such as `{ "name": { "glob": "Kuribo*" } }`. |
-| `rows` | Replaces the whole table. Only for tables whose rows have no key. |
+Every operation field takes an array:
 
-In one mod, Nebula applies them in this order: `rows`, `remove`, `set`, `add`, `select`.
+| Field | Behavior |
+| --- | --- |
+| `set` | Updates cells in a matching row. `where` identifies the row by key, and `values` sets the updated columns. |
+| `add` | Inserts a new row whose key does not already exist. Omitted columns default to the table's typical value (such as `-1` for object arguments and `1` for scale). |
+| `remove` | Deletes rows matching the specified keys. |
+| `select` | Updates every row matching a column predicate (`equals`, `prefix`, or `glob`, such as `{ "name": { "glob": "Kuribo*" } }`). |
+| `rows` | Replaces the entire table. Allowed only for keyless tables. |
 
-## Tables whose rows have no key
+Within a single mod, Nebula applies operations in strict order: `rows`, `remove`, `set`, `add`, `select`.
 
-Some tables have no column that tells rows apart, such as keyframes, the steps of a cutscene and the points of a rail. The game reads them in order. Their key is `#`, the row's place, starting at 0:
+## Patching keyless tables
+
+Some tables—such as keyframes, cutscene steps, and rail points—have no unique key column and are read sequentially. Address rows in these tables by zero-based index using `"#"`:
 
 ```json
 {
@@ -88,28 +90,32 @@ Some tables have no column that tells rows apart, such as keyframes, the steps o
 }
 ```
 
-On these tables, `add` adds rows after the game's rows, and `remove` is not allowed, because it would move every later row under other mods' patches. To replace the whole table, use `rows`.
+On keyless tables, `add` appends rows after the base game's entries, and `remove` is prohibited because deleting a row would shift indices for other mods' patches. Use `rows` when you need to replace the entire keyless table.
 
-## Patching another mod's file
+## Patching another mod's table
 
-To patch a table that another mod brings, put the patch at `layers/LAYER/patches/@MOD-ID/MOD-PATH.json`, and add that mod to your mod's needs:
+To patch a table introduced by another mod:
 
-```shell
-lumalink add need MOD-ID MOD-FOLDER
-```
+1. Add the target mod as a dependency:
 
-## Checking a patch
+   ```shell
+   lumalink add need MOD-ID MOD-FOLDER
+   ```
 
-Run `lumalink check MOD-FOLDER`. The check reads your patch against your imported game, and reports:
+1. Place your patch at `layers/LAYER/patches/@MOD-ID/MOD-PATH.json`.
 
-* A key that is not the table's key, with the key it expected.
-* A column the table does not have, or a value of the wrong type.
-* A row that `set` or `remove` names but the game does not have.
-* An `add` whose key already exists.
+## Validating patches
 
-For each code, see [Validator rules](../reference/validator-rules.md).
+Run `lumalink check MOD-FOLDER` to validate every patch against your imported game. LumaLink reports:
 
-When the game loads the mod, each `select` reports how many rows it matched. A `select` that matched none is a note in the mod log.
+* Key columns that do not match the table's expected key.
+* Unknown column names or mismatched value types.
+* `set` or `remove` entries targeting a row that does not exist in the game.
+* `add` entries whose key already exists.
+
+For diagnostic codes, see [Validator rules](../reference/validator-rules.md).
+
+At runtime, Nebula logs how many rows each `select` predicate matched. A `select` that matches zero rows records a note in the mod log.
 
 ## Further reading
 

@@ -1,28 +1,29 @@
 ---
 title: Writing code in C
 shortTitle: Write code in C
-intro: Write part of a mod in C or C++, call it from LumaScript, and hook the game's functions from C.
+intro: Add C or C++ source files to a mod, exchange data between C and LumaScript, and hook game functions through the LumaCore C API.
 contentType: how-tos
 ---
 
 ## About C in a mod
 
-A mod's code is LumaScript, and it can also include C or C++ files. Use C when you already have C code, such as a library or a port of an existing mod, or when you want the game's function hooks at their lowest level.
+While most mods are written in LumaScript, you can mix C or C++ files into any mod—or author a mod entirely in C. Use C or C++ when integrating an existing native library, porting an existing native mod, or working directly with low-level function hooks.
 
-LumaLink compiles your C into the same library as the mod's LumaScript, for every platform the mod lists. Nothing is interpreted while the game runs.
+LumaLink compiles your C, C++, and LumaScript sources into a single native shared library for every target platform declared in `luma.json`. No code is interpreted at runtime.
 
-A mod can also be C alone, with no `.lum` file. Its C then declares the mod's entry with `LUMA_MOD` from `luma.h`: what it asks the game for, and its start and stop functions. For more information, see [Writing a mod in C alone](#writing-a-mod-in-c-alone). For more information on LumaScript, see [About LumaScript](../concepts/lumascript.md).
+You can also create a C-only mod with no `.lum` files by declaring your entry point with `LUMA_MOD` from `luma.h`. For details, see [Writing a mod in C alone](#writing-a-mod-in-c-alone) and [About LumaScript](../concepts/lumascript.md).
 
 ## Prerequisites
 
-* LumaLink and an installed Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A mod folder with a `code` entry in its `luma.json`. For more information, see [Creating a mod](creating-a-mod.md).
+* LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* A mod folder with a `code` entry in `luma.json`. For more information, see [Creating a mod](creating-a-mod.md).
 
-You don't need a compiler of your own. LumaLink brings the compilers for every platform.
+> [!NOTE]
+> You do not need to install a local C/C++ toolchain. LumaLink bundles cross-compilers for every supported target platform.
 
 ## Adding C files
 
-Put `.c`, `.cpp` and `.h` files in the mod's `source` folder, beside its `.lum` files:
+Place `.c`, `.cpp`, and `.h` files inside your mod's `source/` directory alongside your `.lum` files:
 
 ```text
 double-bits/
@@ -33,11 +34,11 @@ double-bits/
     bits.h
 ```
 
-`lumalink build` compiles every C and C++ file in `source` and its folders. Include a header by its path from `source`.
+`lumalink build` compiles every `.c` and `.cpp` file under `source/` recursively. Include project headers using paths relative to `source/`.
 
 ## Calling C from LumaScript
 
-1. Declare the C function in a header:
+1. Declare the C function in a header file (for example, `source/bits.h`):
 
    ```c
    #include <stdbool.h>
@@ -45,7 +46,7 @@ double-bits/
    bool bits_on(void);
    ```
 
-1. In LumaScript, read the header with `use c`, and declare the function with `extern c fn`:
+1. Import the header in LumaScript with `use c` and declare the matching `extern c fn`:
 
    ```lumascript
    use c "bits.h"
@@ -59,24 +60,26 @@ double-bits/
    }
    ```
 
-The LumaScript declaration must match the C one. These types cross between the two:
+The LumaScript signature must match the C declaration exactly. The following types can cross the FFI boundary:
 
 | LumaScript | C |
 |---|---|
-| `i8` to `i64`, `u8` to `u64` | `int8_t` to `int64_t`, `uint8_t` to `uint64_t` |
+| `i8`–`i64`, `u8`–`u64` | `int8_t`–`int64_t`, `uint8_t`–`uint64_t` |
 | `f32`, `f64` | `float`, `double` |
 | `bool` | `bool` |
-| `vec2`, `vec3`, `vec4`, `quat` | `lm_vec2`, `lm_vec3`, `lm_vec4`, `lm_quat`: `float x, y` (and `z`, `w`) |
-| `mat34` | `lm_mat34`: `float m[3][4]` |
-| `color` | `lm_color`: `float r, g, b, a` |
-| A struct marked `c struct` | The C struct of the same name |
-| `ref<C>` | `lumart_ref`, a handle C may keep: `lm_ref_get_C(r)` gives the object, or null once it is gone |
-| `text`, `bytes` | A pointer and a length, valid until the call returns |
-| `list<T>`, `T` any type above but `text` and `bytes` | A pointer to the first item and a count (`const int32_t* xs, uint64_t n`), valid until the call returns |
+| `vec2`, `vec3`, `vec4`, `quat` | `lm_vec2`, `lm_vec3`, `lm_vec4`, `lm_quat` (`float x, y`, plus `z`, `w`) |
+| `mat34` | `lm_mat34` (`float m[3][4]`) |
+| `color` | `lm_color` (`float r, g, b, a`) |
+| `c struct` | Generated C `struct` with the same name |
+| `ref<C>` | `lumart_ref` handle (`lm_ref_get_C(r)` returns the object pointer, or `NULL` if destroyed) |
+| `text`, `bytes` | Pointer + length pair, valid only for the duration of the call |
+| `list<T>` (`T` any type above except `text` and `bytes`) | Element pointer + count (`const int32_t* xs, uint64_t n`), valid only for the duration of the call |
 
-A result can be any of these but `text`, `bytes` and lists. Maps, sets and lists of texts or lists don't cross: LumaLink refuses them with S0800.
+Return values support any type in the table except `text`, `bytes`, and `list<T>`. Maps, sets, and lists of strings or nested lists cannot cross the FFI boundary and fail compilation with `S0800`.
 
-A `var` parameter of a number, vector, `bool`, `c struct` or `ref` crosses as a pointer to the variable:
+### Passing mutable arguments (`var`)
+
+A `var` parameter of a primitive, vector, `bool`, `c struct`, or `ref` type crosses into C as a mutable pointer:
 
 <!-- sample file: source/grow.c -->
 ```c
@@ -98,13 +101,17 @@ on start {
 }
 ```
 
-In an `export c fn`, a `var` parameter writes your C's variable. A null pointer runs nothing, and the call gives back zero.
+In an `export c fn`, a `var` parameter writes back through the C pointer. If C passes a null pointer, the function body does not execute and returns zero.
 
-Mark a struct `c struct` to share it with C. Its fields must be types from the table, but not `text` or `bytes`. LumaLink writes it into `lm_exports.h` under its own name, laid out as C lays it out:
+### Sharing structs (`c struct`)
+
+Prefix a LumaScript struct with `c struct` to emit a C-layout struct definition into `lm_exports.h`. Its fields can use any FFI-compatible type except `text` and `bytes`:
 
 ```lumascript
 c struct Spot { at: vec3, radius: f32, lit: bool }
 ```
+
+Generated C declaration in `lm_exports.h`:
 
 ```c
 typedef struct Spot {
@@ -116,7 +123,7 @@ typedef struct Spot {
 
 ## Calling LumaScript from C
 
-Mark a LumaScript function `export c fn`:
+Expose a LumaScript function to your mod's C code with `export c fn`:
 
 ```lumascript
 var times: i32 = 2
@@ -126,7 +133,7 @@ export c fn bits_times() -> i32 {
 }
 ```
 
-LumaLink writes a header, `lm_exports.h`, with every exported function, every `c struct`, the types that cross and the handles' getters. Include it in your C or C++:
+LumaLink generates `lm_exports.h` containing all exported functions, `c struct` definitions, FFI typedefs, and `ref` accessor helpers. Include it from your C or C++ files:
 
 ```c
 #include "lm_exports.h"
@@ -134,14 +141,15 @@ LumaLink writes a header, `lm_exports.h`, with every exported function, every `c
 int n = bits_times();
 ```
 
-Only your mod's own C sees an exported function. The game and other mods can't call it.
+> [!NOTE]
+> Exported functions are private to your mod's own C/C++ translation units. Neither the game nor other mods can call them.
 
 ## Using the game from C
 
-Two headers give your C the game:
+Two headers expose the Nebula runtime to C code:
 
-* `luma.h`, which comes with Nebula: finding the game's functions, hooking them, reading fields, services, memory and the mod log.
-* `lumart.h`, which comes with LumaLink: `luma_rt_core` is the game's table of functions, and `luma_rt_self` is your mod.
+* `luma.h` (provided by Nebula): Core API for function lookup, hooks, field access, services, memory allocation, and logging.
+* `lumart.h` (provided by LumaLink): Exposes `luma_rt_core` (the `LumaCore` function table) and `luma_rt_self` (your mod handle).
 
 ```c
 #include "luma.h"
@@ -150,11 +158,11 @@ Two headers give your C the game:
 luma_rt_core->log(luma_rt_self, "double-bits: on");
 ```
 
-Memory from `luma_rt_core->alloc(luma_rt_self, size, align)` is counted on the **Mods** page and freed when the mod stops. Give it back sooner with `luma_rt_core->free`.
+Allocate heap memory with `luma_rt_core->alloc(luma_rt_self, size, align)` so usage is tracked on the **Mods** page and automatically reclaimed when the mod stops. Release memory earlier with `luma_rt_core->free`.
 
 ### Services
 
-Each service has a header of its own, such as `luma_audio.h` for `audio`. Ask for the service's table by its name and version:
+Each runtime service provides its own header (such as `luma_audio.h` for audio). Request a service table by name and semantic version:
 
 ```c
 #include "luma_audio.h"
@@ -169,11 +177,11 @@ void bits_ding(void) {
 }
 ```
 
-`service` returns null when the game has no such service, or the player didn't grant the permission it needs. The service works as it does from LumaScript. For more information, see [Services](../concepts/services.md).
+`service` returns `NULL` if the game does not provide that service version or if the player denied the required permission. For more information, see [Services](../concepts/services.md).
 
 ## Hooking a game function
 
-A hook is your function, run when the game calls one of its own. This example doubles every star bit Mario collects:
+A hook intercepts calls to a native game function. The following example multiplies every Star Bit Mario collects by the multiplier returned from LumaScript:
 
 ```c
 #include "luma.h"
@@ -186,7 +194,7 @@ static int32_t more_bits(LumaCall* call, void* user) {
     (void)user;
     int* count = (int*)call->args[1];
     *count *= bits_times();
-    return 0; /* 0: the game's own function runs next, with the new count */
+    return 0; /* 0: run the original game function next with the new count */
 }
 
 bool bits_on(void) {
@@ -195,48 +203,50 @@ bool bits_on(void) {
 }
 ```
 
-1. `function(name, signature)` finds the game's function by its name, and its signature as the game's source writes it. It returns null when the game has none.
-1. `hook(mod, function, kind, hook, user)` adds your hook. `user` is passed back to your hook each time.
-1. The hook gets the call:
-   * `call->args[0]` is the object (`this`), or null for a function without one.
-   * `call->args[1]` and on point at the arguments, so a hook can change them. For a reference parameter, it points at the object itself.
-   * `call->result` points at the result.
+1. Call `function(name, signature)` to resolve the target game function by symbol name and C++ signature. It returns `NULL` if the symbol does not exist.
+1. Call `hook(mod, function, kind, callback, user)` to install your hook. `user` is forwarded to every invocation.
+1. Inspect or modify the `LumaCall` struct inside your callback:
+   * `call->args[0]` points to the receiver object (`this`), or `NULL` for static/free functions.
+   * `call->args[1]` and subsequent entries point to each argument (allowing in-place mutation; reference parameters point directly to the referenced object).
+   * `call->result` points to the return value slot.
 
-A hook runs at one of four times:
+Hook kinds:
 
-| Kind | When it runs |
+| Kind | Behavior |
 |---|---|
-| `LUMA_BEFORE` | Before the function. Return 0 to let it run, or non-zero to skip it. Write `call->result` before skipping. |
-| `LUMA_AFTER` | After the function. It can change the result. |
-| `LUMA_WRAP` | Around the function. Call `luma_rt_core->proceed(call)` where the function should run. |
-| `LUMA_REPLACE` | Instead of the function. Only one mod can replace a function. |
+| `LUMA_BEFORE` | Runs before the target function. Return `0` to continue normally, or non-zero to skip the original call (write `call->result` before skipping). |
+| `LUMA_AFTER` | Runs after the target function and can inspect or modify `call->result`. |
+| `LUMA_WRAP` | Surrounds the target function. Call `luma_rt_core->proceed(call)` where the original call should execute. |
+| `LUMA_REPLACE` | Replaces the target function entirely. Only one mod can replace a given function. |
 
-`hook` returns:
+Return codes from `hook`:
 
-| Value | Meaning |
+| Code | Meaning |
 |---|---|
-| 0 | Added. |
-| -1 | Refused. A constructor or destructor takes `LUMA_BEFORE` and `LUMA_AFTER` only, and a function whose result has no default can't be skipped. |
-| -2 | Another mod replaces this function already. |
-| -3 | Not called on the game thread. Add hooks from `on start` or another event. |
+| `0` | Hook installed successfully |
+| `-1` | Rejected (constructors/destructors accept `LUMA_BEFORE` and `LUMA_AFTER` only; functions whose return type has no default value cannot be skipped) |
+| `-2` | Another enabled mod already holds a `LUMA_REPLACE` hook on this function |
+| `-3` | Called off the game thread (install hooks inside `on start` or another game-thread callback) |
 
-`luma_rt_core->unhook`, with the same values, takes a hook out. All of a mod's hooks go when the mod stops.
+Remove a hook early with `luma_rt_core->unhook` using the same parameters. Nebula automatically removes all remaining hooks when your mod stops.
 
-A hook runs on whichever thread calls the function. `luma_rt_core->game_thread()` returns 1 on the game thread.
+> [!WARNING]
+> Hooks execute on whichever thread invokes the hooked function. Call `luma_rt_core->game_thread()` (returns `1` on the game thread) before touching thread-affine state.
 
-To find a function's name and signature, look in the game description. For more information, see [The game description](../concepts/the-game-description.md).
+To browse available function names and exact signatures, inspect the game description. For more information, see [The game description](../concepts/the-game-description.md).
 
-In LumaScript, `before`, `after` and `wrap` hook the game's functions with less code. Use C hooks when the rest of the work is in C.
+> [!TIP]
+> If your mod is primarily LumaScript, prefer `before`, `after`, and `wrap` blocks directly in LumaScript for concise, statically checked hooks. Use C hooks when your logic already lives in C.
 
 ## Writing a mod in C alone
 
-A mod needs no LumaScript. Its C declares the mod's entry with `LUMA_MOD(imports, start, stop)` from `luma.h`:
+You do not need any `.lum` files to build a native mod. Declare the mod entry point with `LUMA_MOD(imports, start, stop)` from `luma.h`:
 
-* `imports` lists what the mod asks the game for by name: functions, fields, hooks and services. The game fills each before `start` runs. A name the game doesn't have stops the mod from loading, and the **Mods** page names it.
-* `start` runs when the mod starts. Return 0, or non-zero to stop the mod.
-* `stop` runs when the mod stops, or is 0.
+* `imports`: Static array declaring required functions, fields, hooks, and services. Nebula resolves all imports before invoking `start`; any missing symbol prevents the mod from loading and is reported on the **Mods** page.
+* `start`: Initialization callback invoked when the mod loads. Return `0` on success, or non-zero to abort startup.
+* `stop`: Optional teardown callback invoked when the mod unloads (pass `0` if unused).
 
-This mod doubles every star bit Mario collects, with no `.lum` file:
+Complete C-only example that doubles collected Star Bits:
 
 ```c
 #include <luma.h>
@@ -261,7 +271,7 @@ static const LumaImport imports[] = {
 LUMA_MOD(imports, start, 0);
 ```
 
-A mod that asks for nothing by name uses `LUMA_MOD_NO_IMPORTS(start, stop)`. For every kind of import, see [LumaCore C API](../reference/lumacore-c-api.md).
+If your C-only mod has no static imports, use `LUMA_MOD_NO_IMPORTS(start, stop)`. For the full import macro reference, see [LumaCore C API](../reference/lumacore-c-api.md).
 
 ## Building and checking
 
@@ -270,19 +280,19 @@ lumalink build double-bits
 lumalink check double-bits
 ```
 
-`build` compiles the C and LumaScript for every platform in `luma.json`, and prints each library it makes. A C error is printed as the compiler gives it, with the file and line.
+`lumalink build` compiles all C, C++, and LumaScript files for every platform listed in `luma.json` and reports compiler diagnostics with exact file names and line numbers.
 
-`check` also checks the game names your LumaScript uses. It can't see inside your C, so a name your C looks up with `function` is found only when the game runs. Always handle the null case, as the example does.
+`lumalink check` validates your manifest, assets, and LumaScript game references. Because static checking cannot inspect dynamic string lookups passed to `luma_rt_core->function(...)` in C, always check for `NULL` at runtime as shown in the examples above.
 
 ## Troubleshooting
 
-| Message | What to do |
+| Error | Resolution |
 |---|---|
-| ... has no code: no .lum, .c or .cpp file in source/ | Put the mod's `.lum`, `.c` or `.cpp` files in `source`. |
-| The compiler's own error, with a file and line | Fix the C. |
-| A type that can't cross | Use a type from the table in [Calling C from LumaScript](#calling-c-from-lumascript). |
+| `... has no code: no .lum, .c or .cpp file in source/` | Place at least one `.lum`, `.c`, or `.cpp` file in `source/`. |
+| Compiler error with filename and line | Fix the reported C/C++ syntax or type error. |
+| Unsupported FFI type (`S0800`) | Use only supported boundary types from [Calling C from LumaScript](#calling-c-from-lumascript). |
 
-While the game runs, a fault in your C stops the mod, and the **Mods** page and the mod log say where. For more information, see [When a mod fails](../concepts/when-a-mod-fails.md).
+If C code crashes at runtime, Nebula's fault guard isolates the failure, disables the mod, and records the fault location on the **Mods** page and in the mod log. For more information, see [When a mod fails](../concepts/when-a-mod-fails.md).
 
 ## Further reading
 

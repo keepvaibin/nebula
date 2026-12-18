@@ -1,47 +1,47 @@
 ---
 title: LumaScript reference
 shortTitle: LumaScript reference
-intro: Look up the rules of the LumaScript language.
+intro: Complete language reference for LumaScript syntax, types, runtime behavior, and compilation.
 contentType: reference
 ---
 
 ## About the LumaScript reference
 
-LumaScript is the language for Nebula mods. LumaLink compiles it to C and then to machine code. For an introduction, see [About LumaScript](../../concepts/lumascript.md).
+LumaScript is the scripting language for Nebula mods. LumaLink compiles LumaScript source files to C and then to native machine code. For a high-level introduction, see [About LumaScript](../../concepts/lumascript.md).
 
 ## Pages
 
 | Page | What it covers |
 |---|---|
-| [LumaScript overview](overview.md) | What LumaScript is for and the rules it keeps. |
-| [Files and modules](modules.md) | How LumaScript source files, modules and use declarations work. |
-| [Lexical structure](lexical-structure.md) | Comments, identifiers, keywords and literals in LumaScript. |
-| [Types](types.md) | The types of LumaScript values. |
-| [Statements and expressions](statements-and-expressions.md) | Declarations, control flow and operators in LumaScript. |
-| [Functions, structs and enums](functions-structs-and-enums.md) | Declaring functions, structs and enums in LumaScript. |
-| [Closures](closures.md) | Functions as values in LumaScript. |
-| [Classes derived from the game's](game-classes.md) | Declaring classes that derive from the game's classes in LumaScript. |
-| [Values, views and memory](values-and-memory.md) | How LumaScript holds game objects, handles, values, scratch memory and module state. |
-| [The game by name](the-game-by-name.md) | How LumaScript names the game's functions, fields, classes and enums, and checks them. |
-| [Hooks](hooks.md) | Running code before, after, around or instead of a game function. |
-| [Errors](errors.md) | Errors LumaLink reports when it builds a mod, and script errors while the game runs. |
-| [Build codes](build-codes.md) | Every code LumaLink gives when it builds a mod's LumaScript, with its message. |
-| [Lifecycle, options, frames and content](lifecycle.md) | The on handlers, options and content names of a LumaScript mod. |
-| [Tasks](tasks.md) | Code that waits across frames. |
-| [State machines](state-machines.md) | States and nerves in LumaScript. |
-| [Services, events and LumaKit](services.md) | Calling services and LumaKit from LumaScript. |
-| [C and C++ in the same mod](c-and-cpp.md) | Mixing LumaScript with C and C++ code. |
-| [Tests in the mod](tests.md) | Writing tests inside a LumaScript mod. |
-| [What the compiler emits](what-the-compiler-emits.md) | A summary of the C code LumaLink writes from LumaScript. |
-| [Standard modules](standard-modules.md) | The modules every LumaScript mod can use. |
-| [Not in LumaScript](not-in-lumascript.md) | Features LumaScript does not have. |
-| [Detailed rules](detailed-rules.md) | The detailed rules of LumaScript that complete the other reference pages. |
-| [Defining classes](defining-classes.md) | How a mod defines classes the game can place and run. |
-| [References to game objects](references.md) | How a mod keeps references to game objects safely. |
-| [Text and service values](text-and-service-values.md) | How a script reads a service's structs, enums and constants, shows them in text, and uses the mod's own text rows. |
-| [Message tags](message-tags.md) | The tags for waits, pages, pictures, sizes, colors and the player's name in game text. |
-| [The compiled form](compiled-form.md) | What LumaLink builds from a mod's LumaScript, in detail. |
-| [Example programs](example-programs.md) | Complete mods written in LumaScript. |
+| [LumaScript overview](overview.md) | Design goals and core principles of LumaScript. |
+| [Files and modules](modules.md) | Source file organization, modules, and `use` declarations. |
+| [Lexical structure](lexical-structure.md) | Comments, identifiers, keywords, and literals. |
+| [Types](types.md) | Built-in types, containers, handles, conversions, and operators. |
+| [Statements and expressions](statements-and-expressions.md) | Variable declarations, control flow, pattern matching, and expressions. |
+| [Functions, structs and enums](functions-structs-and-enums.md) | Declaring functions, structs, methods, and enums. |
+| [Closures](closures.md) | First-class function values and capture rules. |
+| [Classes derived from the game's](game-classes.md) | Defining LumaScript classes that inherit from game classes. |
+| [Values, views and memory](values-and-memory.md) | Game object views, handles, copy-on-write containers, scratch memory, and module state. |
+| [The game by name](the-game-by-name.md) | Referencing game functions, fields, classes, and enums by symbol name. |
+| [Hooks](hooks.md) | Running code before, after, around, or in place of a game function. |
+| [Errors](errors.md) | Compile-time diagnostics and runtime script errors. |
+| [Build codes](build-codes.md) | Complete catalog of LumaScript compiler diagnostic codes (`Sxxxx`). |
+| [Lifecycle, options, frames and content](lifecycle.md) | Lifecycle `on` handlers, mod options, frame hooks, and content identifiers. |
+| [Tasks](tasks.md) | Cooperative routines that suspend across frames. |
+| [State machines](state-machines.md) | Declarative states and transitions modeled on game nerves. |
+| [Services, events and LumaKit](services.md) | Calling SDK services, handling events, and using LumaKit modules. |
+| [C and C++ in the same mod](c-and-cpp.md) | Interoperating between LumaScript and C/C++ in a single mod. |
+| [Tests in the mod](tests.md) | Writing in-game test blocks inside a LumaScript mod. |
+| [What the compiler emits](what-the-compiler-emits.md) | Overview of the C code generated by the LumaScript compiler. |
+| [Standard modules](standard-modules.md) | Built-in standard modules available to every LumaScript mod. |
+| [Not in LumaScript](not-in-lumascript.md) | Language features intentionally excluded from LumaScript. |
+| [Detailed rules](detailed-rules.md) | Formal specification and edge-case rules complementing the other reference pages. |
+| [Defining classes](defining-classes.md) | Defining custom classes that Nebula can instantiate and run in-game. |
+| [References to game objects](references.md) | Holding safe, generation-checked handles to game objects across frames. |
+| [Text and service values](text-and-service-values.md) | Working with service structs, enums, constants, string formatting, and localized mod text. |
+| [Message tags](message-tags.md) | Inline formatting tags for pauses, pagination, icons, text sizing, colors, and the player name. |
+| [The compiled form](compiled-form.md) | Detailed breakdown of the C code and binary artifacts LumaLink generates. |
+| [Example programs](example-programs.md) | Complete example mods written in LumaScript. |
 
 ## Further reading
 

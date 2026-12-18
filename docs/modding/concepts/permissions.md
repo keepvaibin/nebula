@@ -1,40 +1,42 @@
 ---
 title: About permissions
 shortTitle: Permissions
-intro: Mods that run code ask the player before they start, and list each service that reaches outside the game as a permission the player can allow or refuse.
+intro: Code mods require player approval before running and must declare every service that accesses capabilities outside the game.
 contentType: concepts
 ---
 
 ## About permissions
 
-Mod code can call Nebula's services. Most services are safe for any mod, such as drawing on the screen or reading the controls. Some services reach outside the game: the internet, the player's files, the camera or the clipboard. A mod that uses one of these lists it as a permission in its `luma.json`, with a line that says why.
+Mod code interacts with Nebula through services. Most services stay contained within the game—such as drawing overlays or reading mod-defined controls—and require no special permission. Services that reach outside the game, such as the internet, local files, the camera, or the clipboard, require an explicit permission declaration in `luma.json` along with a plain-language explanation.
 
-The player answers once for each mod. Nebula asks again only when an update changes the mod's code or its permissions.
+Players approve a mod once. Nebula prompts again only if a mod update changes its compiled code or declared permissions.
 
-Mod code is native code. It runs in the game's process and can do anything on the device that the game can, with or without a service, and the question tells the player so: "This mod runs its own code and can do anything on this device." Permissions do not limit what code can do. They are how a mod says which of Nebula's outside services it uses, so the player sees it before allowing the mod and can refuse a service. Each of those services checks its permission before it answers. A player who allows a mod with code trusts its author.
+> [!WARNING]
+> Mod code compiles to native machine code running inside Nebula's process. Permissions do not sandbox native code—the approval prompt warns players: "This mod runs its own code and can do anything on this device." Permissions exist to disclose which external Nebula services a mod uses and let players block individual services. Each protected service verifies its permission before servicing a request, but running any code mod requires trusting its author.
 
-## Permissions
+## Available permissions
 
-| Permission | What the player sees | What it allows |
-|---|---|---|
-| `audio.microphone` | Microphone | Hears the microphone. |
-| `capture.camera` | Camera | Sees the camera. |
-| `fs.exchange` | Exchange folder | Reads and writes files in the Exchange folder, which the player and other mods can open. |
-| `input.devices` | Other devices | Uses Bluetooth, USB and MIDI devices. |
-| `input.inject` | Controls | Presses buttons and moves the controls as if the mod were the player. |
-| `inspect.progress` | Observatory progress | Shows the Observatory with a number of Grand Stars it chooses, for this session. The save does not change. Dev mode allows it without the permission. |
-| `native` | Native libraries | Calls the system's own libraries and loads libraries of its own, and draws with the renderer's own handles (`draw.native`). |
-| `net.internet` | Internet | Connects to the internet hosts the mod lists. |
-| `net.local` | Local network | Connects to devices on the local network and to programs on the same device. |
-| `save.game` | Game saves | Reads the player's save files, and offers a save to replace one. The player confirms each replacement. |
-| `system.clipboard` | Clipboard | Reads what the player copies, text and pictures, and replaces it. |
-| `system.links` | Web pages | Opens web pages in the player's browser. |
+| Permission | Label shown to players | Capability granted |
+| --- | --- | --- |
+| `audio.microphone` | Microphone | Captures audio from the microphone. |
+| `capture.camera` | Camera | Captures frames from the camera. |
+| `fs.exchange` | Exchange folder | Reads and writes files in the shared Exchange folder accessible to the player and other mods. |
+| `input.devices` | Other devices | Communicates with Bluetooth, USB, and MIDI devices. |
+| `input.inject` | Controls | Simulates button presses and control inputs as if entered by the player. |
+| `inspect.progress` | Observatory progress | Displays the Observatory with a chosen Grand Star count for the current session without modifying save files. Always allowed in dev mode. |
+| `native` | Native libraries | Calls OS libraries, loads external native libraries, and renders directly with native graphics API handles (`draw.native`). |
+| `net.internet` | Internet | Connects to the internet hosts explicitly listed in `luma.json`. |
+| `net.local` | Local network | Connects to devices on the local network and processes on the same machine. |
+| `save.game` | Game saves | Reads the player's save files and proposes replacements (each replacement requires explicit player confirmation). |
+| `system.clipboard` | Clipboard | Reads and replaces text and images on the system clipboard. |
+| `system.links` | Web pages | Opens URLs in the player's default web browser. |
 
-A build of Nebula with no microphone or camera backend for its system never asks for `audio.microphone` or `capture.camera`, since no answer could make them work there. The mod gets them without a question, unless the player said no to them before, and their calls answer `LUMA_E_ABSENT`, as on a computer without a microphone. The mod's page says **Not available here**. No answer is kept, so a build that has the device asks.
+> [!NOTE]
+> On platforms where Nebula is built without a microphone or camera backend, Nebula does not prompt for `audio.microphone` or `capture.camera`. Unless the player previously denied them, the mod loads without asking, calls to those services return `LUMA_E_ABSENT` (as on a machine without hardware), and the mod's detail page displays **Not available here**. No decision is stored, so a build with backend support will prompt normally.
 
-## Declaring a permission
+## Declaring permissions
 
-List each permission in the `permissions` array of `luma.json`. Every entry has a `name` and a `why`. A `net.internet` entry also lists its `hosts`.
+Add each required or optional permission to the `permissions` array in `luma.json`. Every entry requires `name` and `why`; `net.internet` also requires a `hosts` list:
 
 ```json
 "permissions": [
@@ -46,38 +48,32 @@ List each permission in the `permissions` array of `luma.json`. Every entry has 
 ]
 ```
 
-The player sees `why` as you write it. Write it in plain words and say what the mod does with the permission. To translate it, add it under `text` in `luma.json`. For more information, see [luma.json](../reference/luma-json.md).
+Nebula displays the `why` string verbatim in the approval prompt, so keep it concise and clear. To localize `why`, add translated strings under `text` in `luma.json`. For more information, see [luma.json](../reference/luma-json.md).
 
-A mod without code cannot use a service, so a permission in a mod without code has no effect. LumaLink and Nebula report it as a note.
+Because content-only mods cannot call services, declaring permissions in a mod without code has no effect; LumaLink and Nebula report it as a note.
 
-## Required and optional permissions
+## Required vs. optional permissions
 
-A permission is **required** when the mod's code cannot start without it. The `native` permission is always required.
+* **Required permissions:** The mod cannot start if the player denies the permission. The `native` permission is always required.
+* **Optional permissions:** The mod still starts if the player denies the permission, and the corresponding service is unavailable (`none` in LumaScript, null table pointer in C).
+  * In LumaScript, import optional services with `use optional svc.NAME` and guard every call (for example, `if net != none`). Calling an optional service without a check fails compilation.
+  * In C, import the service with `LUMA_OPTIONAL` and check that its table pointer is non-null before calling it.
 
-A permission is **optional** when the code uses its service as optional. When the player refuses an optional permission, the mod starts and the service is `none`.
+In the approval prompt, Nebula labels required permissions "Needed to start" and optional permissions "It starts without this".
 
-* In LumaScript, write `use optional svc.NAME`, and test the service before each call, for example with `if net != none`. A call without that test is a compile error.
-* In C, import the service with `LUMA_OPTIONAL`. Its table pointer is null when the service is not available.
+## When Nebula prompts the player
 
-The question shows "Needed to start" under each required permission and "It starts without this" under each optional one.
+Nebula displays the approval prompt for a code mod in three situations:
 
-## When Nebula asks
+* **On import:** The mod installs regardless of the player's choice. Selecting **Allow** enables it; selecting **Not now** installs it disabled.
+* **When enabling:** Turning on a disabled code mod from the **Mods** page triggers the prompt.
+* **After an update:** If an update changes the mod's code or adds a permission (or adds a new host to `net.internet`), Nebula disables the mod for the current session, opens the prompt at the title screen, and applies the new decision on the next launch. Editing only a `why` description does not re-prompt.
 
-Nebula asks about a mod with code at these moments:
+The prompt displays the mod's name, version, native-code warning, and each requested permission. Default focus starts on **Not now** to prevent accidental approval, and **Choose** lets players selectively allow or deny optional permissions. No service can open, answer, or bypass this prompt.
 
-* When the player imports the mod. The mod is installed either way. **Allow** turns it on, and **Not now** installs it turned off.
-* When the player turns the mod on, on the **Mods** page.
-* At the start of the game, when an update has changed the mod's code or a permission since the player answered. The mod does not start in that session. The question opens at the title screen, and the answer applies at the next start.
+## Changing decisions later
 
-Changing only the `why` line does not ask again. Adding a host to `net.internet`, or adding a permission, does.
-
-The question lists the mod's name and version, a warning that the mod runs its own code, and one row for each permission. Its focus starts on **Not now**, so a button pressed by accident allows nothing. **Choose** lets the player allow some optional permissions and refuse others.
-
-No service opens, answers or skips the question for a mod.
-
-## Changing answers later
-
-On the mod's page on the **Mods** page, the player can change the answer for the mod's code and for each permission. A refused permission is listed under "Not allowed". A changed answer applies at the next start.
+Players can revoke or re-allow code execution and individual permissions at any time from the mod's detail screen on the **Mods** page. Denied permissions appear under "Not allowed", and changes take effect on the next launch.
 
 ## Further reading
 

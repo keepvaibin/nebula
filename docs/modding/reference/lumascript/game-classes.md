@@ -1,13 +1,13 @@
 ---
 title: Classes derived from the game's
 shortTitle: Classes derived from the game's
-intro: Declaring classes that derive from the game's classes in LumaScript.
+intro: Defining LumaScript subclasses that inherit from game classes and override virtual methods.
 contentType: reference
 ---
 
 ## About classes derived from the game's
 
-A LumaScript class can derive from one of the game's classes and override its functions. This page describes how to declare one.
+A LumaScript `class` can derive from a derivable game class, add custom fields, and override virtual methods.
 
 ```lumascript
 class GoldBall : Kuribo {
@@ -16,14 +16,10 @@ class GoldBall : Kuribo {
 }
 ```
 
-- An override's parameter types may be left out when its name has one virtual in the base (`override fn
-  receiveMsgPlayerAttack(msg, other, mine)`); they are then the virtual's.
-- The base is any game class the self-description lists as derivable. The game's factory makes it; it can be placed
-  in a stage by its name (`GoldBall`) like a game class.
-- Fields declared in the class are the mod's (stored beside the game's object as the kernel provides); the base's
-  fields and functions are reached by name as on any game object.
-- `override` replaces a virtual of the base for this class only; `base.control` calls the base's version. Only
-  virtuals the self-description lists can be overridden; anything else is a compile error naming it.
+- You may omit parameter type annotations on an `override` when the method name matches a single virtual method on the base class (for example, `override fn receiveMsgPlayerAttack(msg, other, mine)`); the compiler infers the parameter types from the base signature.
+- Any game class marked as derivable in the game metadata can serve as a base class. Nebula registers the derived class with the game's actor factory so stages can spawn it by name (`GoldBall`) just like a built-in actor.
+- Fields declared on the subclass belong to the mod and are stored alongside the native object via the kernel extension mechanism. Base class fields and methods are accessed directly by name just like on any game object view.
+- `override` replaces the base virtual method only for instances of the derived class; use `base.control()` to invoke the base implementation. Overriding a non-virtual or unlisted method fails compilation and names the invalid member.
 
 ## Further reading
 

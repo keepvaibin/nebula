@@ -1,114 +1,114 @@
 ---
 title: Modding glossary
 shortTitle: Glossary
-intro: Look up the terms used throughout the Nebula modding documentation.
+intro: Definitions of key terms used across the Nebula modding documentation, LumaLink output, and the Mods menu.
 contentType: get-started
 ---
 
 ## About the glossary
 
-This glossary defines the terms you see in the Nebula modding documentation, in LumaLink's output and on the **Mods** page.
+This glossary defines the core concepts and terminology you will encounter across the Nebula modding documentation, LumaLink CLI output, and Nebula's **Mods** page.
 
 ## .luma file
 
-A packed mod: a ZIP archive of a mod folder, written by `lumalink pack`. One `.luma` file works on every platform Nebula runs on. Players import it on the **Mods** page or drag it onto the game's window. For more information, see [The .luma file format](../reference/luma-file-format.md).
+A packaged Nebula mod created by `lumalink pack`. Stored as a ZIP archive containing your manifest, layers, assets, and compiled code, a single `.luma` file works across every platform Nebula supports. Players install it from the **Mods** page or by dragging it onto the game window. For more information, see [The .luma file format](../reference/luma-file-format.md).
 
 ## Asset
 
-A file in a layer's `assets/` folder that belongs to the mod alone, such as a model or a sound. The game refers to an asset as `MOD-ID:PATH`, so it never collides with the game's files or another mod's. For more information, see [About mod files and layers](../concepts/mod-files-and-layers.md).
+A mod-owned file stored in a layer's `assets/` directory, such as a custom model or sound. Nebula addresses assets as `MOD-ID:PATH` so they never collide with original game files or assets from other mods. For more information, see [About mod files and layers](../concepts/mod-files-and-layers.md).
 
 ## Finding
 
-One problem that the validator reports, at one place in a mod. Each finding has a code, such as `L203`, a level (**Error** or **Note**), the file and, where there is one, the line. For more information, see [Validator rules](../reference/validator-rules.md).
+A diagnostic reported by the mod validator at a specific location in a mod. Each finding includes a rule code (such as `L203`), a severity (**Error** or **Note**), the file path, and the line number when applicable. For more information, see [Validator rules](../reference/validator-rules.md).
 
 ## Game description
 
-The file `smg_game.luma-self.json`, which lists every function, class, field, enum, global, nerve, message and table key that a mod can name. LumaLink checks your mod against it when you build. For more information, see [About the game description](../concepts/the-game-description.md).
+The `smg_game.luma-self.json` metadata file describing every game function, class, field, enum, global, nerve, message, and table key exposed to mods. LumaLink validates all symbol references against this file at compile time. For more information, see [About the game description](../concepts/the-game-description.md).
 
 ## Guard
 
-The part of Nebula that runs every piece of mod code. If the code fails, for example by reading memory it does not own, the guard stops the call, turns the mod off, and returns to the game. For more information, see [When a mod fails](../concepts/when-a-mod-fails.md).
+The runtime isolation layer that wraps every mod entry point. If mod code triggers an invalid memory access, illegal instruction, division by zero, or infinite loop, the guard intercepts the fault, disables that mod for the session, and lets the game continue safely. For more information, see [When a mod fails](../concepts/when-a-mod-fails.md).
 
 ## Hook
 
-Code that runs before, after, around or instead of one of the game's functions. In LumaScript, you write `hook before`, `hook after`, `hook wrap` or `hook replace`. For more information, see [Hooks](../reference/lumascript/hooks.md).
+Mod code attached to an existing game function to run before, after, around, or in place of it. In LumaScript, hooks are declared with `hook before`, `hook after`, `hook wrap`, or `hook replace`. For more information, see [Hooks](../reference/lumascript/hooks.md).
 
 ## Layer
 
-A folder of content under a mod's `layers/` folder. Most mods have one layer, `base`. A mod can turn a layer on or off with a condition, such as an option, the game's region or language, or the platform. For more information, see [About mod files and layers](../concepts/mod-files-and-layers.md).
+A content directory inside a mod's `layers/` folder. Every mod starts with a default `base` layer and can define additional conditional layers activated by mod options, disc region, language, or platform. For more information, see [About mod files and layers](../concepts/mod-files-and-layers.md).
 
 ## Load order
 
-The order of mods on the **Mods** page, from top to bottom. When two mods change the same thing, the mod higher in the list wins. For more information, see [How Nebula loads mods](../concepts/how-nebula-loads-mods.md).
+The top-to-bottom priority list of enabled mods on the **Mods** page. When two mods modify the same file, table row, or setting, the mod higher in the list wins. For more information, see [How Nebula loads mods](../concepts/how-nebula-loads-mods.md).
 
 ## luma.json
 
-The manifest of a mod: its ID, name, version, summary, needs, options, permissions, layers and code platforms. For more information, see [luma.json](../reference/luma-json.md).
+The JSON manifest at the root of a mod directory declaring its ID, name, version, summary, dependencies (`needs`), options, permissions, layers, and target platforms. For more information, see [luma.json](../reference/luma-json.md).
 
 ## LumaCore
 
-The interface that Nebula gives mod code: a table of functions for finding and hooking the game's functions, reading fields, defining classes and reaching services. C code uses it through `luma.h`, and LumaScript code uses it through the code that LumaLink writes. For more information, see [LumaCore C API](../reference/lumacore-c-api.md).
+The binary interface Nebula exposes to native mod code—a function table for resolving and hooking game symbols, accessing object fields, registering custom classes, and calling engine services. C mods access it via `luma.h`, while LumaScript code calls it through generated C wrappers. For more information, see [LumaCore C API](../reference/lumacore-c-api.md).
 
 ## LumaKit
 
-A library mod that ships with Nebula. It gives your mod ready-made parts, such as new kinds of objects, power-ups, cutscenes, HUD elements, menus and galaxies. For more information, see [About LumaKit](../concepts/lumakit.md).
+The standard library mod bundled with Nebula. LumaKit provides high-level building blocks for custom actors, power-ups, cutscenes, HUD elements, menus, cameras, and galaxies. For more information, see [About LumaKit](../concepts/lumakit.md).
 
 ## LumaLink
 
-The tool that creates, checks, builds, tests and packs mods. It has a window and the `lumalink` command-line tool. For more information, see [Installing LumaLink](installing-lumalink.md).
+The official modding toolkit used to scaffold, validate, compile, test, and pack Nebula mods. Available both as a desktop app and as the `lumalink` CLI. For more information, see [Installing LumaLink](installing-lumalink.md).
 
 ## LumaScript
 
-The language for Nebula mod code. LumaLink compiles it to C, and then to native machine code for each platform. For more information, see [About LumaScript](../concepts/lumascript.md).
+The domain-specific language for writing Nebula mod code. LumaLink compiles LumaScript to C and then to native machine code for each target platform. For more information, see [About LumaScript](../concepts/lumascript.md).
 
 ## Mod log
 
-The record of what each mod did and every problem Nebula found with it, in the player's language. For more information, see [Reading the mod log](../how-tos/reading-the-mod-log.md).
+The diagnostic log recording mod activity, validator findings, and runtime errors, translated into the player's language. For more information, see [Reading the mod log](../how-tos/reading-the-mod-log.md).
 
 ## Need
 
-Another mod that a mod requires, such as LumaKit, listed in `needs` in `luma.json` with a version range. A mod always loads after the mods it needs.
+A dependency on another mod (such as `lumakit`), declared with a version constraint under `needs` in `luma.json`. Nebula always loads dependencies before the mods that require them.
 
 ## Nerve
 
-The state that one of the game's objects is in, such as `KuriboNrvWalk`. The nerve's code, such as `Kuribo::exeWalk`, runs every frame until another nerve is set. For more information, see [Nerves](../reference/nerves.md).
+An actor state in Super Mario Galaxy (for example, `KuriboNrvWalk`). While an actor is in a given nerve, its update handler (such as `Kuribo::exeWalk`) executes every world step until the actor transitions to another nerve. For more information, see [Nerves](../reference/nerves.md).
 
 ## Option
 
-A setting that a mod adds to its entry on the **Mods** page, such as a toggle or a number. The mod's code reads it like a variable. For more information, see [Lifecycle, options, frames and content](../reference/lumascript/lifecycle.md).
+A user-configurable setting declared in `luma.json` and displayed on the mod's entry in the **Mods** page (such as a toggle, choice, or number). Mod code reads options directly like typed variables. For more information, see [Lifecycle, options, frames and content](../reference/lumascript/lifecycle.md).
 
 ## Patch
 
-A file in a layer's `patches/` folder that changes, adds or removes rows in one of the game's files that has rows, such as a table, a stage placement or a message file. Two mods can patch different rows of the same file. For more information, see [Patching game tables](../how-tos/patching-game-tables.md).
+A file under a layer's `patches/` directory that modifies, inserts, or removes individual rows in tabular game data—such as parameter tables, stage object placements, or localization tables. Multiple mods can patch separate rows of the same file without overwriting each other. For more information, see [Patching game tables](../how-tos/patching-game-tables.md).
 
 ## Permission
 
-A sensitive service that a mod's code uses, such as the internet or the player's files, declared in `luma.json` with a reason. The player can allow or refuse each permission. For more information, see [About permissions](../concepts/permissions.md).
+A capability declaration in `luma.json` required before a mod can call sensitive services such as networking, file exchange, microphone input, or save inspection. Players review each permission and its stated reason before granting access. For more information, see [About permissions](../concepts/permissions.md).
 
 ## Platform
 
-A system that a mod's code is built for, such as `windows-x64` or `android-arm64`. By default, `lumalink build` builds the seven platforms Nebula runs mods on, and `lumalink check` checks the code for the same seven.
+An operating system and CPU architecture pair that mod code is compiled for, such as `windows-x64` or `android-arm64`. By default, `lumalink build` and `lumalink check` target all seven platforms that support native mod code.
 
 ## Script error
 
-A mistake in LumaScript code that can only show while the game runs, such as an index outside a list or a division by zero. Nebula reports the mod, the file and the line, and the game continues with its own behavior. For more information, see [Errors](../reference/lumascript/errors.md).
+A runtime error caught inside LumaScript code, such as an out-of-bounds list index or division by zero. Nebula logs the mod, source file, and line number, aborts the offending callback, and continues running the game. For more information, see [Errors](../reference/lumascript/errors.md).
 
 ## Service
 
-A set of functions that Nebula gives mod code, such as `save`, `audio` or `net.internet`. Each service has a name and a version. For more information, see [About services](../concepts/services.md).
+A versioned API provided by Nebula to mod code, such as `save`, `audio`, or `net.internet`. For more information, see [About services](../concepts/services.md).
 
 ## Task
 
-LumaScript code that runs over several frames, and waits for time, a condition or an answer. For more information, see [Tasks](../reference/lumascript/tasks.md).
+A LumaScript coroutine that runs across multiple frames, suspending on timers, game conditions, or asynchronous results with `wait`. For more information, see [Tasks](../reference/lumascript/tasks.md).
 
 ## Test harness
 
-The part of LumaLink that runs a mod's tests. It starts the game hidden and silent, plays the steps of each test, and checks what happened. For more information, see [Testing a mod](../how-tos/testing-a-mod.md).
+The automated runner behind `lumalink test`. It launches Nebula hidden and silent, executes scripted inputs and assertions from `test.json`, and saves logs and screenshots for inspection. For more information, see [Testing a mod](../how-tos/testing-a-mod.md).
 
 ## Validator
 
-The set of rules that LumaLink and Nebula check every mod against, when you check or pack a mod, when a player imports it, and at each start. For more information, see [Validator rules](../reference/validator-rules.md).
+The rule engine shared by LumaLink and Nebula that verifies every mod during `lumalink check`, `lumalink pack`, player import, and game startup. For more information, see [Validator rules](../reference/validator-rules.md).
 
 ## World step
 
-One step of the game world, 60 per second. World steps stop while the game is paused, so a time measured in world steps is the same on any computer.
+One fixed-timestep tick of the game simulation, running at 60 steps per second. World steps pause whenever the game is paused, making step-based timers deterministic regardless of display refresh rate.

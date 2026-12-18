@@ -1,13 +1,13 @@
 ---
 title: Functions, structs and enums
 shortTitle: Functions, structs and enums
-intro: Declaring functions, structs and enums in LumaScript.
+intro: Declaring functions, pass-by-reference parameters, structs with methods, and tagged enums in LumaScript.
 contentType: reference
 ---
 
 ## About functions, structs and enums
 
-This page describes how to declare functions, structs with their own functions, and enums.
+This page shows how to declare functions, value structs with methods, and tagged enums in LumaScript.
 
 ## Functions
 
@@ -16,9 +16,7 @@ fn area(w: f32, h: f32) -> f32 { return w * h }
 pub fn greet(name: text, times: int = 1) { for i in 0..times { log "hi {name}" } }
 ```
 
-Parameters are values: a function receives copies (containers are shared until written). A parameter
-marked `var` is passed so the function may change the caller's variable: `fn grow(var l: list<int>)`, called
-`grow(var mine)`.
+Parameters are passed by value (containers share backing storage via copy-on-write until mutated). Prefix a parameter with `var` to pass it by mutable reference so the function can modify the caller's variable: declare `fn grow(var l: list<int>)` and pass `var` explicitly at the call site (`grow(var mine)`).
 
 ## Structs and their functions
 

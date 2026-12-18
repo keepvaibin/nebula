@@ -1,62 +1,62 @@
 ---
 title: The .luma file format
 shortTitle: .luma file format
-intro: Every rule a .luma file follows, from the ZIP container to its folders, layers, patches, code and saves.
+intro: Complete specification for the .luma mod archive, including ZIP container constraints, folder layout, layers, patches, binaries, and bundled saves.
 contentType: reference
 ---
 
 ## About .luma files
 
-A `.luma` file is one mod for every platform. It holds sources and patches, which the game cooks on the player's device, and, when the mod has code, one set of built libraries for each platform. Nothing in it is specific to one computer: it has no absolute paths, no compiled shaders and no cooked game data.
+A `.luma` file packages a complete cross-platform Nebula mod into a single archive. It stores source assets and declarative patches (cooked locally on the player's device) alongside compiled code libraries per target platform when the mod includes code. It contains no machine-specific paths, precompiled shaders, or cooked game data.
 
-The format is strict. Every key, folder and file is known, and anything unknown is an error that names it. There is no "ignored" content and no space for extensions.
+The format is strictly validated: every key, directory, and file must match this specification. Unrecognized entries fail validation rather than being silently ignored.
 
-The format grows only by additions. Format 1 adds keys and folders in minor versions (1.1, 1.2 and so on), and a minor version never changes the meaning of anything in an earlier one. A mod states the format it needs, and an older game refuses a mod made for a newer format with a message that says so. A change of meaning would be format 2, read beside format 1.
+Format evolution is strictly additive within a major version: minor versions (`1.1`, `1.2`, and so on) add new keys and directories without changing existing semantics. Each mod declares its required format version in `luma.json`, and older Nebula builds reject newer formats with an explicit version error. Breaking changes would introduce format `2`.
 
 ## The container
 
-A `.luma` file is a ZIP file whose name ends in `.luma`.
+A `.luma` package is a ZIP archive with the `.luma` file extension.
 
-| Rule | Value |
+| Constraint | Requirement |
 |---|---|
-| Compression | Stored or deflate only. |
-| Zip64 | Allowed. |
-| Encryption and multi-disk archives | Refused. |
-| Entries | Files and folders only: no links and no device files. No entry appears twice, no two entries share data, and a stated size or checksum that differs from the data is an error. |
-| Limits | At most 200,000 entries, each file at most 4 GiB unpacked, and the whole archive at most 64 GiB unpacked. The game checks the stated sizes against the bytes it unpacks. |
-| Case | Two entries that differ only in case are an error, because Windows, macOS and Android storage treat them as one. |
+| Compression | Stored (uncompressed) or deflate only. |
+| Zip64 | Supported. |
+| Encryption and multi-disk archives | Rejected. |
+| Entry types | Regular files and directories only (no symlinks or device nodes). Duplicate paths, overlapping entry data, and mismatched sizes or CRCs are rejected. |
+| Size limits | Maximum 200,000 entries, 4 GiB uncompressed per file, and 64 GiB uncompressed total. Nebula verifies actual decompressed byte counts against headers. |
+| Case sensitivity | Entries that collide case-insensitively are rejected to ensure compatibility with Windows, macOS, and Android filesystems. |
 
 ### Entry names
 
-* Names are UTF-8, use `/` between folders, and are relative.
-* A name has no `.` or `..` part, no empty part, and no part that ends in `.` or a space.
-* A name uses none of the names Windows reserves, such as `CON`, `NUL` or `COM1`, none of the characters `< > : " | ? *`, and no control characters.
-* A name has no combining marks or conjoining jamo. Write names precomposed, because macOS treats a decomposed name as the same file as its precomposed twin.
-* Each name is at most 240 bytes.
-* A layer's name, and the first part of a path under `files/` or `assets/`, does not start with `@`.
+* Paths must be valid UTF-8, relative, and use `/` as the separator.
+* Path segments cannot be empty, `.`, `..`, or end with `.` or a space.
+* Reserved Windows device names (`CON`, `NUL`, `COM1`, etc.), characters `< > : " | ? *`, and control characters are forbidden.
+* Unicode filenames must be precomposed (no combining marks or conjoining jamo) to prevent collisions on macOS filesystems.
+* Maximum path length is 240 bytes.
+* Layer names and the first path component under `files/` or `assets/` cannot start with `@`.
 
-An archive that uses `\` between folders throughout, as .NET Framework's `ZipFile` and PowerShell's `Compress-Archive` write, is read with `/` and a note (L108). An archive that mixes `\` and `/` is refused.
+Archives created with `\` path separators throughout (such as .NET `ZipFile` or PowerShell `Compress-Archive`) are normalized to `/` with an informational note (`L108`). Archives mixing `\` and `/` are rejected.
 
 ## Folders
 
-| Folder | Read by the game | Contents |
+| Path | Loaded at runtime | Contents |
 |---|---|---|
-| `luma.json` | Yes | The manifest. For more information, see [luma.json](luma-json.md). |
-| `layers/LAYER/` | Yes | Content: files placed at game paths, patches, new assets and texture pictures. For more information, see [Layers](#layers). |
-| `code/PLATFORM/` | Yes | The built libraries for each platform: the entry library and any others. For more information, see [Code](#code). |
-| `media/` | Yes, on the **MODS** page | The icon and pictures named in `luma.json`, and nothing else. |
-| `saves/REGION/` | Yes, offered to the player and never written silently | Save files the mod brings, for each region. For more information, see [Saves a mod brings](#saves-a-mod-brings). |
-| `certs/` | Yes, only through a network permission's `roots` | PEM files of the TLS root certificates the mod adds for its own hosts. |
-| `kit/MODULE/` | No | Data for library mods such as LumaKit, checked against the schema that module supplies. A schema is data in a fixed subset of JSON Schema, never code that the validator runs. |
-| `code/ID.kit/MODULE/VERSION.json` | No | In a library mod: the schema of the data that other mods give it in `kit/MODULE/`, one file for each data version (a whole number from 1 to 1000000). |
-| `source/` | No. LumaLink's `verify` reads it. | LumaScript and C sources, and the build description. |
-| `tests/` | No. LumaLink's `test` reads it. | The mod's tests: each `tests/**/test.json` is run by the test harness. |
+| `luma.json` | Yes | Mod manifest. See [luma.json](luma-json.md). |
+| `layers/LAYER/` | Yes | Content layers: replacement files, row patches, merges, custom assets, and texture overrides. See [Layers](#layers). |
+| `code/PLATFORM/` | Yes | Compiled binaries for each supported platform (entry library and optional extra native libraries). See [Code](#code). |
+| `media/` | Yes (on the **MODS** page) | Icon, banner, gallery images, and description files referenced in `luma.json`. |
+| `saves/REGION/` | Yes (with player confirmation) | Optional save files bundled by region. See [Saves a mod brings](#saves-a-mod-brings). |
+| `certs/` | Yes (via `roots`) | PEM-encoded TLS root certificates referenced by a network permission's `roots` field. |
+| `kit/MODULE/` | No (validated against schema) | Data consumed by library mods such as LumaKit, validated against a fixed JSON Schema subset supplied by the library module. |
+| `code/ID.kit/MODULE/VERSION.json` | No | In library mods: JSON Schema definitions validating consumer data under `kit/MODULE/`, keyed by integer version (`1`–`1000000`). |
+| `source/` | No (read by `lumalink verify`) | LumaScript and C source code plus build metadata. |
+| `tests/` | No (read by `lumalink test`) | Automated test suites (`tests/**/test.json`). |
 
-Any other top-level entry is an error. An empty folder is allowed and means nothing.
+Any other top-level file or directory is rejected. Empty directories are allowed and ignored.
 
 ## Layers
 
-A layer is a folder of content under `layers/`. The manifest's `layers` key lists the layers in the order they apply, and when each one is on.
+Layers organize mod content under `layers/`. The manifest's `layers` array defines their order and activation conditions.
 
 ```text
 layers/LAYER/
@@ -69,29 +69,29 @@ layers/LAYER/
 
 ### Game paths
 
-Game paths are the disc's paths, such as `ObjectData/Kuribo.arc` or `StageData/EggStarGalaxy/EggStarGalaxyMap.arc`. Write a file inside an archive as `ObjectData/Kuribo.arc/Kuribo.bdl`.
+Game paths mirror the disc hierarchy, such as `ObjectData/Kuribo.arc` or `StageData/EggStarGalaxy/EggStarGalaxyMap.arc`. Files inside archives use nested paths such as `ObjectData/Kuribo.arc/Kuribo.bdl`.
 
-Game paths match the player's game without regard to case, and the game uses its own case. A path that matches nothing is a new file. New files are allowed only for the kinds of file the game finds by name, such as an archive, a stream or a movie. Each content kind's page says which.
+Paths match existing game files case-insensitively while preserving original casing. Unmatched paths create new files only for asset types the engine looks up by name (such as archives, audio streams, or movies).
 
 ### Whole files and patches
 
-Files with rows are patched, never replaced. These include tables (`.bcsv` and the game data's tables), stage placement, scenario data and message files. A `files/` entry at such a path is an error that names it and says to patch it by key. LumaLink's `convert` makes the patches by comparing a Wii mod's whole file with the player's game.
+Structured tabular files—`.bcsv` tables, stage placements, scenario tables, and message files—must be modified with patches rather than replaced wholesale. Placing a tabular file under `files/` triggers an error directing you to use a keyed patch instead (`lumalink convert` generates these patches automatically when converting Wii mods).
 
-Whole files, such as models, textures, streams, layout pictures and movies, replace the game's. When two mods that are on replace the same path, the one higher in the mod list wins (L305), and the **MODS** page names both mods and the path.
+Binary asset files (models, textures, audio streams, layouts, and movies) replace the original file when placed in `files/`. If multiple enabled mods replace the same path, the mod higher in the load order wins (`L305`), and the **MODS** page displays the conflict.
 
-A whole file can be a game format, such as an `.arc` with `.bdl` files, a `.bti` or an `.ast`. It can also be an ordinary source at the game path with its own extension, for example `files/ObjectData/Mario.arc/Mario.glb`. These source formats are accepted: `.gltf`, `.glb`, `.png`, `.ktx2`, `.dds`, `.wav`, `.ogg`, `.mid`, `.json`, `.ttf`, `.otf`, `.webm` and `.mp4`. Each content kind's page says what a source can stand in for and how it is checked, for example units, joints and materials.
+Files under `files/` may use original game formats (`.arc`, `.bdl`, `.bti`, `.ast`) or standard source formats at the target path (for example, `files/ObjectData/Mario.arc/Mario.glb`). Accepted source extensions are `.gltf`, `.glb`, `.png`, `.ktx2`, `.dds`, `.wav`, `.ogg`, `.mid`, `.json`, `.ttf`, `.otf`, `.webm`, and `.mp4`.
 
 ### Mod paths
 
-Paths under `assets/` are the mod's own. The game knows them as `MOD-ID:PATH`, so nothing else can collide with them.
+Files under `assets/` are namespaced as `MOD-ID:PATH`, guaranteeing they never collide with base-game files or other mods.
 
 ### Texture replacements
 
-`textures/` replaces the game's textures by name, as a texture pack does. Names are the game's `MODEL/TEXTURE.png` (or `.dds`, which keeps its own mip levels), or Dolphin's `tex1_...` names, which the game matches once, at install, against the player's game. `MODEL` is the model file's name without `.bdl` or `.bmd`, and `TEXTURE` one of its textures, in any case: `lumalink list models` lists both. A texture file of the game's own (`.bti`) is named by its file name alone. A name the player's game has no texture for is left out; `lumalink check` with the imported game says so (L302).
+`textures/` overrides game textures by name, matching Nebula's texture pack system. Name files using either `MODEL/TEXTURE.png` (or `.dds`, which preserves custom mipmaps) or Dolphin `tex1_...` hashes (resolved once against your game data at install time). `MODEL` is the model filename without `.bdl`/`.bmd` and `TEXTURE` is the texture name (case-insensitive; run `lumalink list models` to inspect available names). Standalone `.bti` textures use only their filename. Names not present in the player's disc are skipped; running `lumalink check` against an imported game flags them with `L302`.
 
-Nebula reads each picture at start the same way it reads a texture pack. A picture it would refuse is a finding in the mod log that names the mod and the file. Anything else in `textures/` is an error (L306). A texture for the mod's own models goes in the model's file or in `assets/`, not here.
+Nebula loads `textures/` entries through its standard texture pack pipeline, logging any invalid image with the mod ID and path. Non-texture files inside `textures/` trigger error `L306`. Keep textures for custom mod models embedded in the model or under `assets/`, not in `textures/`.
 
-A mod can be texture pictures alone: a `luma.json` and `layers/base/textures/`, with no code and no other files.
+A texture-only mod requires only `luma.json` and `layers/base/textures/`:
 
 ```text
 shiny-coins/
@@ -101,16 +101,16 @@ shiny-coins/
 
 ### Merged files
 
-Some files take additions from many mods at once. Each mod brings only what it adds, in a layer's `merge/` folder, and the game's file gets all of it. A file in `merge/` of any other kind is an error (L309).
+Shared registries that multiple mods commonly extend are placed under `merge/`, allowing all active mods' additions to combine cleanly. Placing unsupported file types in `merge/` triggers error `L309`.
 
-| File in `merge/` | What it adds |
+| Path under `merge/` | Combined content |
 |---|---|
-| `GAME-PATH.json`, for a table | Rows: `{ "rows": [ { "COLUMN": VALUE } ] }`. A column left out is `0` or empty. `remove` and `change` (with `where` and `set`) also work. |
-| `MessageData/messages.json` | Lines and talk flows for every language the game has. |
-| `LANGUAGE/MessageData/Message.arc/message.bmg.json` | Lines and talk flows for one language. |
-| `Particles.jpc`, with `ParticleNames.bcsv.json` beside it | New particles. Each resource's index is its place in the list of names. |
+| `GAME-PATH.json` (table) | Appends `{ "rows": [ { "COLUMN": VALUE } ] }` (omitted columns default to `0` or empty), and supports `remove` and `change` (`where` + `set`). |
+| `MessageData/messages.json` | Dialogue strings and talk flows for all game languages. |
+| `LANGUAGE/MessageData/Message.arc/message.bmg.json` | Dialogue strings and talk flows for a single language. |
+| `Particles.jpc` alongside `ParticleNames.bcsv.json` | Custom particles indexed by their position in the name list. |
 
-When a merge has no table to add to (in the game or the mod), names a column the table lacks, or gives a value of the wrong kind, the game leaves that file out with the reason. A `remove` or `change` that matches no row is a note, and the rest of the file is added.
+If a merge targets a nonexistent table, references an unknown column, or supplies a wrong value type, Nebula skips that file and logs the reason. A `remove` or `change` that matches zero rows logs an informational note while applying the remaining operations.
 
 #### Lines and talk flows
 
@@ -128,19 +128,19 @@ When a merge has no table to add to (in the game or the mod), names a column the
 }
 ```
 
-* A line is a string for every language, or an object with `default` and words for each language. Name a language by code (`fr-CA`, then `fr`) or by the game's language folder (`UsFrench`).
-* A line's words are the game's text, with its message tags in brackets. For more information, see [Message tags](lumascript/message-tags.md).
-* A new line takes the talk settings of the game line it is `like`, or an ordinary talk. `talk` (`normal`, `short`, `event`, `compose`, `flow` or `null`), `balloon`, `camera` (`normal`, `event` or `none`), `camera_set`, `sound`, `area` and `already_read` set them one at a time.
-* A flow says what comes after a line: another line, `null` (the talk ends), a branch or an event.
-* A branch has `ask` (a condition), its `param`, then `yes` and `no`. A `select` that the player answers takes its choices' words in `choices`, or one of the game's 19 choice sets by number in `param`.
-* An event has `event` (`func`, `func_stop`, `none`, `skip`, `anime`, `switch_a`, `switch_b` or `kill`), its `value`, then `next`.
-* The conditions are `select` (the player chooses), `func` (the talker's own test), `near_player`, `switch_a`, `switch_b`, `player_normal`, `player_bee`, `player_boo`, `power_star_appeared`, `already_done`, `player_luigi`, `galaxy_result`, `time_keep_demo` and `message_read`.
+* Each line is either a single string (all languages) or an object with `default` and per-language overrides keyed by BCP-47 tag (`fr-CA`, `fr`) or Nebula language folder (`UsFrench`).
+* Message text supports bracketed game message tags. See [Message tags](lumascript/message-tags.md).
+* New lines inherit talk metadata from `like` (or standard talk defaults) and can override `talk` (`normal`, `short`, `event`, `compose`, `flow`, or `null`), `balloon`, `camera` (`normal`, `event`, or `none`), `camera_set`, `sound`, `area`, and `already_read`.
+* Entries in `flows` specify what follows a line: the next line ID, `null` (end conversation), a conditional branch, or an event.
+* Branches specify `ask` (condition), `param`, `yes`, and `no`. For `select`, pass custom strings in `choices` or index one of the 19 built-in choice sets in `param`.
+* Events specify `event` (`func`, `func_stop`, `none`, `skip`, `anime`, `switch_a`, `switch_b`, or `kill`), `value`, and `next`.
+* Supported conditions: `select`, `func`, `near_player`, `switch_a`, `switch_b`, `player_normal`, `player_bee`, `player_boo`, `power_star_appeared`, `already_done`, `player_luigi`, `galaxy_result`, `time_keep_demo`, and `message_read`.
 
-The game adds the lines to its own messages when the mod is prepared, so nothing is looked up from mods while playing.
+Nebula merges all lines into the game's message tables during mod preparation so there is zero runtime lookup overhead.
 
 ## Patches
 
-A patch is a JSON file at `layers/LAYER/patches/GAME-PATH.json`.
+Row patches live at `layers/LAYER/patches/GAME-PATH.json`:
 
 ```json
 {
@@ -153,30 +153,28 @@ A patch is a JSON file at `layers/LAYER/patches/GAME-PATH.json`.
 }
 ```
 
-| Key | Meaning |
+| Key | Description |
 |---|---|
-| `patch` | The patch format version, `1`. |
-| `key` | The key the game defines for this kind of file. The validator names the key it expects. For each table's key, see [Table keys](table-keys.md). |
-| `set` | Rows found by `where`, with the values to change. |
-| `add` | New rows. Adding a row whose key already exists is an error. |
-| `remove` | Rows to remove, found by their key. |
-| `select` | Every row whose cells match, with the values to change. Each match is `equals`, `prefix` or `glob` on one column, and all of them must hold. |
+| `patch` | Patch schema version (`1`). |
+| `key` | Primary key columns defined for this table (see [Table keys](table-keys.md)). |
+| `set` | Updates fields on rows matching `where`. |
+| `add` | Inserts new rows. Fails if a row with the same key already exists. |
+| `remove` | Deletes rows matching the specified key. |
+| `select` | Updates all rows where every matcher (`equals`, `prefix`, or `glob`) matches its column. |
 
-A row that `where` or `remove` does not find is an error that names the key's values. A table's key matches with or without regard to case, as defined for that table.
+Missing target rows in `where` or `remove` fail validation with the unmatched key values. Key case sensitivity follows the table's definition.
 
-Selectors are data, never code. The validator checks that each column exists for the file's kind. When the game loads the patch, it reports how many rows each selector matched, and a selector that matched none is a note that names it.
-
-The validator checks each value against the column's type, from the game's own description of the file.
+Selectors are declarative data validated against the table schema. At load time, Nebula logs match counts and emits an informational note if a selector matches zero rows. Every field value is type-checked against the game's table metadata.
 
 ### Patch order
 
-* Patches apply from the bottom of the mod list up, then in layer order, then in file order.
-* Within one mod, `set` by key applies before `select`.
-* When two mods `set` the same cell, or one mod adds a row that another removes, the mod higher in the list wins (L404). The **MODS** page names both mods and the cell.
+* Patches apply from the bottom of the load order upward, then in manifest layer order, then in file order.
+* Within a single mod, keyed `set` operations run before `select` operations.
+* When two mods edit the same cell—or one adds a row another removes—the higher mod in the load order wins (`L404`), and the **MODS** page reports both mods and the conflicting cell.
 
 ### Patching another mod's file
 
-To patch a file that another mod brings, use `layers/LAYER/patches/@MOD-ID/MOD-PATH.json`, and list that mod in `needs`.
+To patch a file introduced by another mod, place the patch at `layers/LAYER/patches/@MOD-ID/MOD-PATH.json` and declare that mod in `needs`.
 
 ## Code
 
@@ -187,50 +185,50 @@ code/PLATFORM/LIBRARY-FILE         Each extra library named in code.libraries, l
 
 | Platform | Entry library | Notes |
 |---|---|---|
-| `windows-x64`, `windows-arm64` | `mod.dll` | None |
-| `linux-x64`, `linux-arm64` | `mod.so` | None |
-| `macos-arm64`, `macos-x64` | `mod.dylib` | None |
-| `android-arm64`, `android-x64` | `mod.so` | Loaded by the game's own loader. |
-| `ios-arm64` | `mod.dylib` | Unsigned. Not run on an iPhone or iPad: iOS runs only code signed with the app. The iOS Simulator runs it. |
+| `windows-x64`, `windows-arm64` | `mod.dll` | Standard native DLL. |
+| `linux-x64`, `linux-arm64` | `mod.so` | Standard shared object. |
+| `macos-arm64`, `macos-x64` | `mod.dylib` | Standard dynamic library. |
+| `android-arm64`, `android-x64` | `mod.so` | Loaded by Nebula's custom loader. |
+| `ios-arm64` | `mod.dylib` | Unsigned; runs in the iOS Simulator, not on physical iOS devices (iOS requires app-signed binaries). |
 
-By default, `lumalink build` builds the seven platforms Nebula runs mods on, and any other platform the mod already lists.
+By default, `lumalink build` compiles for the seven standard target platforms plus any additional platforms already listed in `luma.json`.
 
 ### Rules for code
 
-* The entry library exports `luma_mod` (from `luma.h`) and imports nothing from the system except what the platform's loader allows. `luma.h` supplies `memcpy`, `memset` and the stack probe of the Windows targets, so even a stack frame over 4 KiB imports nothing. The validator reads the import list and refuses any other import, naming it.
-* The entry library may import from the mod's extra libraries.
-* An extra library, such as a physics or XR library, imports from the system by nature. It needs the `native` permission, whose consent text says the mod runs code with full access to the device. The validator lists every system import of each extra library in its report. On iOS, an extra library is allowed only as the platform's signing allows.
-* Every name the library asks for (each `LumaImport`) is checked against the game's self-description when the mod is imported, and against the self-description LumaLink built with when the mod is packed. The rule and the message are the same.
-* A service the code uses is an import row of kind 5 (`LUMA_IMPORT_SERVICE`), with its name and `major.minor` version. It binds with the rest.
-* One installed mod at a time can replace a function (`LUMA_REPLACE`). The mod higher in the list wins, and the lower mod's replacement is refused with L805, which names the higher mod.
-* A platform missing from `code.platforms` means the mod's code does not run there. The mod is off on that platform, with the reason, unless it has no code at all.
-* No other files are allowed under `code/`.
+* Entry libraries export `luma_mod` (via `luma.h`) and cannot import OS libraries beyond loader-permitted symbols. `luma.h` provides `memcpy`, `memset`, and Windows stack probes so stack frames over 4 KiB require no CRT imports. Disallowed imports fail validation.
+* Entry libraries may import symbols from extra libraries declared in `code.libraries`.
+* Extra native libraries (such as physics or XR SDKs) require the `native` permission, which warns players that the library runs with full device access. The validator lists every system import of each extra library in its report. On iOS, extra libraries are subject to platform code-signing rules.
+* Every `LumaImport` entry is validated against the game's self-description on import and against LumaLink's build self-description when packing.
+* Service imports use `LUMA_IMPORT_SERVICE` (kind `5`) with a service name and `major.minor` version.
+* Only one enabled mod can hold a `LUMA_REPLACE` hook on a given function; the higher mod wins and the lower mod fails with `L805`.
+* If the player's platform is absent from `code.platforms`, Nebula disables the mod with an explanation (content-only mods without `code/` run on all platforms).
+* Unlisted files under `code/` are rejected.
 
 ## Saves a mod brings
 
-A mod can bring save files of the game in `saves/REGION/`, named in the manifest's `saves` key: for example, a mod that starts later in the game, or a challenge file.
+Mods can bundle optional save files under `saves/REGION/` declared in `luma.json`'s `saves` array (for example, challenge runs or pre-unlocked stages).
 
-Nebula never writes them silently. When the player turns the mod on, Nebula offers each save for the player's region through the game's own save import: the player sees the save's `why`, chooses a file to replace or declines, and confirms on the game's own screen.
+Nebula never overwrites player saves silently. When a player enables the mod, Nebula prompts them through the in-game save import flow—displaying the `why` explanation and requiring explicit slot selection and confirmation.
 
-A save's region is its folder, and the game's own save check reads it. A file that is not a save for the named region, or a region the mod does not list in `game.regions`, is an error.
+Each file must be a valid save for its `REGION` directory, and `REGION` must be listed in `game.regions`.
 
 ## Errors
 
-Every rule on this page is a validator rule with a code and a message in each of the game's languages. A message always names:
+Every constraint on this page corresponds to a localized validator rule. Findings always report:
 
-* The mod, by its `id`, or by its file name when the manifest cannot be read.
-* The entry inside the `.luma` file.
-* The line and column, for JSON.
-* What was expected.
+* The mod ID (or archive filename if `luma.json` cannot be parsed)
+* The exact archive entry path
+* Line and column numbers (for JSON files)
+* What was expected
 
-The validator never stops at the first error. It reports every error it can find in one pass. For every code, see [Validator rules](validator-rules.md).
+The validator collects all findings in a single pass rather than stopping at the first error. See [Validator rules](validator-rules.md).
 
 ## Versions
 
-* Format `1.0` is described on this page.
-* A minor version adds keys, folders, layer conditions and patch kinds. It never changes the meaning of anything in an earlier minor version.
-* A game supports a range of minor versions, and refuses a higher one with "made for a newer Nebula (format 1.N)".
-* Each content kind has its own version inside the format, such as a patch's `patch` key or a source's own version key.
+* Format `1.0` defines the baseline specification on this page.
+* Minor revisions add keys, directories, layer conditions, and patch features without altering earlier behavior.
+* Each Nebula release supports a defined minor-version range and rejects newer archives with `"made for a newer Nebula (format 1.N)"`.
+* Individual sub-formats carry independent version fields (such as `patch: 1`).
 
 ## Further reading
 

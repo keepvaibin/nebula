@@ -1,15 +1,15 @@
 ---
 title: Nebula Rich Text
 shortTitle: Rich text
-intro: The text of a mod's or a modpack's description: headings, lists, callouts, pictures, links and badges.
+intro: Formatting syntax for mod and modpack descriptions, including headings, lists, callouts, images, links, and badges.
 contentType: reference
 ---
 
 ## About Nebula Rich Text
 
-A mod's `description` in `luma.json`, and a modpack's in `pack.json`, is written in Nebula Rich Text. The game shows it on the mod's page. It looks like Markdown, but it is smaller and stricter: every line means one thing, there is no HTML, and anything it doesn't name shows as you wrote it. LumaLink's `check` reads it exactly as the game does, so what passes the check is what players see.
+Mod descriptions in `luma.json` and modpack descriptions in `pack.json` use Nebula Rich Text to format text on the in-game details page. It resembles a strict subset of Markdown: every line maps to a single block construct, raw HTML is forbidden, and unrecognized syntax renders literally or fails validation. `lumalink check` uses the exact same parser as Nebula, guaranteeing that validated text renders identically in-game.
 
-A description is either the text itself in `luma.json`, up to 16 KiB, or a file under `media/` ending in `.md`, up to 64 KiB:
+Specify `description` either as an inline string (up to 16 KiB) or as a `.md` file inside `media/` (up to 64 KiB):
 
 ```json
 {
@@ -18,7 +18,8 @@ A description is either the text itself in `luma.json`, up to 16 KiB, or a file 
 }
 ```
 
-The description needs format 1.1. For more information, see [luma.json](luma-json.md).
+> [!NOTE]
+> The `description` field requires manifest format `1.1`. See [luma.json](luma-json.md).
 
 ## Example
 
@@ -44,51 +45,51 @@ Source and issues: [the mod's page](https://example.org/gold-flower)
 
 ## Blocks
 
-Each block starts at the beginning of a line. A blank line ends a paragraph, a list or a callout.
+Every block begins at column 0. Blank lines separate paragraphs, lists, and callouts.
 
-| Write | Gives |
+| Syntax | Rendered output |
 |---|---|
-| `# Title`, `## Title`, `### Title` | A heading, on one line. |
-| `- item` or `* item` | A bullet item. |
-| `1. item` to `99. item` | A numbered item. |
-| A line indented by 2 or more spaces after an item | More of the same item. |
-| `> [!NOTE]`, `> [!TIP]` or `> [!WARNING]`, then `> ` lines | A callout card of that kind, with the `> ` lines inside it. |
-| `> ` lines with no `[!KIND]` first | A quote. |
-| `![Caption](media/FILE.png)` alone on a line | A picture, with its caption. PNG, JPEG or WebP, directly in the mod's `media/` folder. A WebP must be a still picture. |
-| `---` alone on a line | A line across the page. |
-| Any other line | A paragraph. Lines that follow each other join into one paragraph. |
+| `# Title`, `## Title`, `### Title` | Single-line heading (levels 1–3). |
+| `- item` or `* item` | Bulleted list item. |
+| `1. item` to `99. item` | Numbered list item. |
+| Line indented by 2+ spaces after a list item | Continuation of the preceding list item. |
+| `> [!NOTE]`, `> [!TIP]`, or `> [!WARNING]` followed by `> ` lines | Styled callout card containing the quoted lines. |
+| `> ` lines without a `[!KIND]` header | Block quote. |
+| `![Caption](media/FILE.png)` on its own line | Captioned image (PNG, JPEG, or static WebP directly in `media/`). |
+| `---` on its own line | Horizontal divider. |
+| Any other line | Paragraph (consecutive lines join into one paragraph). |
 
 ## Inside a line
 
-| Write | Gives |
+| Syntax | Rendered output |
 |---|---|
 | `**bold**` | **bold** |
 | `*italic*` | *italic* |
-| `~~struck~~` | Struck-through text. |
-| `` `code` `` | Text in a fixed-width font. |
-| `[label](https://example.org)` | A link. It must start with `https://` or `http://`. |
-| `[badge:gold]NEW[/badge]` | A small colored label of 1 to 24 characters. The colors are `gold`, `cyan`, `green`, `red`, `purple`, `blue` and `gray`. |
-| `[color:#FF8800]text[/color]` | Text in that color, written as `#` and six hex digits. |
+| `~~struck~~` | ~~struck~~ |
+| `` `code` `` | Inline monospace code |
+| `[label](https://example.org)` | Hyperlink (must use `https://` or `http://`) |
+| `[badge:gold]NEW[/badge]` | Colored pill badge (1–24 characters). Valid colors: `gold`, `cyan`, `green`, `red`, `purple`, `blue`, `gray`. |
+| `[color:#FF8800]text[/color]` | Colored text using `#RRGGBB` hex notation |
 
-Marks can hold each other, such as a link in bold, as long as they don't cross: close the inner one before the outer one.
+Inline styles can be nested (such as a bold link) as long as tags close in strict inside-out order.
 
-To show one of `` \ * _ ` ~ [ ] ( ) # > ! - `` as itself, put `\` before it: `\*` shows a star.
+To escape literal formatting characters (`` \ * _ ` ~ [ ] ( ) # > ! - ``), prefix them with `\` (for example, `\*` renders `*`).
 
 ## What is refused
 
-`lumalink check` refuses these with L223, and names the line and what is wrong:
+`lumalink check` rejects any of the following with error `L223`, reporting the line number and cause:
 
-* HTML: `<` followed by a letter, `/` or `!`.
-* A tag it doesn't have, such as `[size:20]`.
-* A mark or a tag left open at the end of its block, such as `**bold` with no closing `**`, or a close with nothing to close.
-* Marks that cross, such as `**bold *both** italic*`. Close the inner one first.
-* A link that isn't an `https://` or `http://` address, or that has a user name in it.
-* A picture that isn't a `.png`, `.jpg`, `.jpeg` or `.webp` file directly in `media/`, one that isn't in the mod, or one that shares its line with other text.
-* A caption that isn't 1 to 120 characters of plain text.
-* A callout kind other than `NOTE`, `TIP` and `WARNING`.
-* A badge color not in the list, or badge text that isn't 1 to 24 characters of plain text.
-* A color that isn't written `#RRGGBB`.
-* A control character, a line over 2,000 characters, more than 400 blocks, or more than 64 KiB of text.
+* Raw HTML (`<` followed by a letter, `/`, or `!`).
+* Unsupported tags such as `[size:20]`.
+* Unclosed inline markers or tags at the end of a block (such as `**bold` without closing `**`), or unmatched closing markers.
+* Overlapping (interleaved) markers such as `**bold *both** italic*`.
+* Links without an `https://` or `http://` scheme, or URLs containing embedded usernames.
+* Images that are not `.png`, `.jpg`, `.jpeg`, or `.webp` directly in `media/`, missing image files, or images placed inline with other text.
+* Captions outside 1–120 characters of plain text.
+* Callout types other than `NOTE`, `TIP`, and `WARNING`.
+* Unknown badge colors, or badge text outside 1–24 characters of plain text.
+* Colors not formatted as `#RRGGBB`.
+* Control characters, lines exceeding 2,000 characters, documents exceeding 400 blocks, or files exceeding 64 KiB.
 
 ## Further reading
 

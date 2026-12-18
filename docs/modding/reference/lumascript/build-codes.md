@@ -1,197 +1,197 @@
 ---
 title: Build codes
 shortTitle: Build codes
-intro: Every code LumaLink gives when it builds a mod's LumaScript, with its message.
+intro: Complete catalog of LumaScript compiler diagnostic codes (`S0001`–`S0800`) reported by LumaLink.
 contentType: reference
 ---
 
 ## About build codes
 
-When LumaLink builds a mod, each mistake it finds in the scripts is a line with a code, the message and the place:
+When LumaLink builds a mod, each LumaScript diagnostic is printed with its severity, code, message, and source location:
 
 ```
 error S0012: `&&` is written `and` (source/main.lum:2:10)
 ```
 
-An error stops the build: nothing is built until every error is put right. A note does not stop it. `lumalink check` on a mod folder runs the same checks on its scripts and lists their errors and notes before the validator's report, with a count line of their own, such as `Scripts (source/): Errors: 0. Notes: 1.` No library is built. LumaLink lists every error and note of a build, not only the first. It writes the message in the language it speaks (`--language`, one of the game's 14).
+Errors stop the build—no binary is produced until every error is resolved. Notes are informational and do not block compilation. Running `lumalink check` on a mod folder executes the same script checks and prints all script errors and notes ahead of the validator report, along with a dedicated summary line (for example, `Scripts (source/): Errors: 0. Notes: 1.`), without compiling a binary. LumaLink collects and reports every error and note in a single pass rather than stopping at the first error, localized in the active `--language` (any of the game's 14 supported languages).
 
-In the messages below, a word in braces is filled in for each mistake: `{found}` is what the script has, `{expected}` what the rule wants, `{what}` the kind of thing, `{name}` a name.
+In the message templates below, braced placeholders represent values filled in per diagnostic: `{found}` is the construct in your script, `{expected}` is what the language requires, `{what}` is the syntactic or semantic category, and `{name}` is a symbol name.
 
-Codes S0901 and above are script errors while the game runs, not build codes. For those, see [Errors](errors.md).
+Codes `S0901` and above are runtime script errors reported while Nebula is running rather than build-time codes. See [Errors](errors.md) and [The compiled form](compiled-form.md#run-time-error-codes).
 
 ## Codes
 
 | Code | Kind | Message |
 |---|---|---|
 | S0001 | error | found {found}, expected {expected} |
-| S0002 | error | a name opened with ` is not closed on its line |
-| S0003 | error | a string is not closed on its line |
-| S0004 | error | a value placed in this string has no closing brace |
-| S0005 | error | {found} is not part of the language |
-| S0006 | error | a /* comment is not closed before the end of the file |
-| S0010 | error | `_` is not a name |
-| S0011 | error | a `!` before a value is written `not` |
+| S0002 | error | backtick-quoted name is not closed on the same line |
+| S0003 | error | string literal is not closed on the same line |
+| S0004 | error | interpolated expression inside string is missing a closing `}` |
+| S0005 | error | {found} is not a valid token in LumaScript |
+| S0006 | error | `/*` block comment is not closed before end of file |
+| S0010 | error | `_` cannot be used as an identifier |
+| S0011 | error | logical negation before a value is written `not`, not `!` |
 | S0012 | error | {found} is written {expected} |
-| S0013 | error | a comparison cannot be compared again; join the two with `and` |
-| S0014 | error | a struct value in a condition goes in parentheses |
-| S0015 | error | {found} takes a plain string, without values placed in it |
-| S0016 | error | a plain name in a match arm would match every value: name an enum case, or write `else =>` |
-| S0017 | error | {found} belongs at the top of the file, not inside a block |
-| S0018 | error | a value without a name cannot follow a named one |
-| S0019 | error | `self` comes only first, in a function of a struct or a class |
-| S0020 | error | `states` needs exactly one `start` line |
-| S0021 | error | `_` does not match every value here: write `else =>` |
-| S0022 | error | nested more than {limit} levels deep; split it up with a `let` or a function |
-| S0023 | error | {found}: a name uses only the letters a to z and A to Z, the digits 0 to 9 and _ |
-| S0024 | error | the compiler could not start its thread ({found}); free some memory and build again |
-| S0025 | error | a call's type arguments and its `(` go on one line |
-| S0026 | error | `{name}` is declared twice here; the first is on line {line} |
-| S0027 | error | `use {found}`: there is no such module |
-| S0028 | error | `use {found}`: add `{need}` to the needs in luma.json (lumalink add need {need}) |
-| S0029 | error | these modules use each other in a cycle: {chain} |
-| S0030 | error | `{name}` is not in the module `{module}` |
-| S0031 | error | `{name}` in the module `{module}` is not `pub` |
-| S0032 | error | `use c {found}`: the mod has no such C header |
-| S0033 | note | `{found}` needs {what}, which this game's self-description does not give yet; not checked |
+| S0013 | error | chained comparisons are not allowed; combine them with `and` |
+| S0014 | error | wrap a struct literal inside a condition in parentheses |
+| S0015 | error | {found} requires a plain string literal without interpolation |
+| S0016 | error | a bare identifier in a `match` arm would match every value; name an enum variant or write `else =>` |
+| S0017 | error | {found} is only allowed at top level, not inside a block |
+| S0018 | error | a positional argument cannot follow a named argument |
+| S0019 | error | `self` is only valid as the first parameter of a struct or class method |
+| S0020 | error | `states` requires exactly one `start` declaration |
+| S0021 | error | `_` is not a catch-all pattern here; write `else =>` |
+| S0022 | error | nesting exceeds {limit} levels; extract intermediate `let` bindings or helper functions |
+| S0023 | error | {found}: identifiers may contain only ASCII letters (`a`–`z`, `A`–`Z`), digits (`0`–`9`), and `_` |
+| S0024 | error | the compiler could not spawn its worker thread ({found}); free system memory and rebuild |
+| S0025 | error | type arguments and the opening `(` of a call must appear on the same line |
+| S0026 | error | `{name}` is already declared in this scope (first declared on line {line}) |
+| S0027 | error | `use {found}`: module not found |
+| S0028 | error | `use {found}`: add `{need}` to `needs` in `luma.json` (`lumalink add need {need}`) |
+| S0029 | error | circular module dependency: {chain} |
+| S0030 | error | `{name}` does not exist in module `{module}` |
+| S0031 | error | `{name}` in module `{module}` is not `pub` |
+| S0032 | error | `use c {found}`: C header not found in this mod |
+| S0033 | note | `{found}` requires {what}, which is not yet present in this target's metadata; check skipped |
 | S0034 | error | `{found}` is not a type |
-| S0035 | error | `{found}` is not a type; nearest: {near} |
-| S0036 | error | `{found}` takes {expected} type arguments |
-| S0037 | error | the game's `{found}` cannot be used in LumaScript: {why} |
-| S0038 | error | a map or set key is an integer, `text`, `bool` or an enum without data, not `{found}` |
-| S0039 | error | a class derives from a game class; `{found}` is not one |
-| S0040 | error | `option {found}`: luma.json has no option with this key |
-| S0041 | error | `option {found}`: luma.json's option needs the type `{expected}` |
-| S0042 | error | `states ... for {found}`: the mod has no class named `{found}` |
-| S0043 | error | `start {found}`: this machine has no state named `{found}` |
-| S0044 | error | `ref<{found}>`: a ref holds a game class or a class of the mod |
-| S0045 | error | these hold each other by value, so they have no size: {chain} (hold one in a list, or as a ref) |
-| S0046 | note | `{found}` here is LumaScript's or the mod's own; the game's `{found}` is written in backquotes: `` `{found}` `` |
-| S0047 | error | `{found}` names nothing here: no local, no name of the module or its uses, no standard name, nothing of the game |
-| S0048 | error | `{found}` names nothing here; nearest: {near} |
-| S0049 | error | a `{found}` where a `{expected}` goes |
-| S0050 | error | the number `{found}` does not fit `{expected}` |
-| S0051 | error | `{found}` has no field, function or case `{name}` |
-| S0052 | error | a `{found}` is called, which is no function |
-| S0053 | error | `{name}` takes {expected} arguments; {found} are given |
-| S0054 | error | `{callee}` has no parameter `{name}` |
-| S0055 | error | the argument `{name}` is given twice |
-| S0056 | error | `{callee}` needs the argument `{name}` |
-| S0057 | error | a game function takes its arguments by position, not as `{name}:` |
-| S0058 | error | no signature of the game's `{found}` takes these arguments; its signatures: {signatures} |
-| S0059 | error | more than one signature of `{found}` takes these arguments ({signatures}): write the one meant in backquotes, with its parameter types |
-| S0060 | error | the game's `{found}` cannot be called from LumaScript; its parameter `{param}`: {why} (a hook reads it as `_`) |
-| S0061 | error | the game's `{found}` cannot be called from LumaScript; its result: {why} |
-| S0062 | error | `{found}` writes its parameter `{param}`: write the argument as `var x` |
-| S0063 | error | `{found}` does not write its parameter `{param}`: the argument takes no `var` |
-| S0064 | error | this cannot be written: {why} |
-| S0065 | error | `{op}` does not take `{left}` and `{right}` |
-| S0066 | error | `{op}` does not take `{found}` |
-| S0067 | error | a `{found}?` where a `{found}` goes: take its value first with `if let`, `guard let` or `??` |
-| S0068 | error | this match does not cover {cases} and has no `else` |
-| S0069 | error | `as` converts numbers, and the game's enums to and from integers; not `{found}` to `{expected}` |
-| S0070 | error | `{found}` outside a loop |
-| S0071 | error | `return` without a value where the function gives `{expected}` |
-| S0072 | error | `return` with a value where the function, task or handler gives none |
-| S0073 | error | `==` and `!=` do not compare `{found}` (views and service handles compare with `same`) |
-| S0074 | error | `<` `<=` `>` `>=` compare numbers and text, not `{found}` |
-| S0075 | error | this `{found}` lacks its field `{name}`, which has no default |
-| S0076 | error | a struct literal of `{found}`, which is no struct (an enum's case is made with `( )`) |
-| S0077 | error | `[ ]` on a `{found}` |
-| S0078 | error | `{found}` where nothing says what type it is |
-| S0079 | error | `self` outside a function of a struct or class |
-| S0080 | error | a `{found}` cannot be shown in text |
-| S0081 | error | this gives no value, and a value goes here |
-| S0082 | error | an `if` that gives a value needs an `else` |
+| S0035 | error | `{found}` is not a type; closest match: {near} |
+| S0036 | error | `{found}` expects {expected} type arguments |
+| S0037 | error | game type `{found}` cannot be used in LumaScript: {why} |
+| S0038 | error | map and set keys must be integers, `text`, `bool`, or dataless enums, not `{found}` |
+| S0039 | error | a `class` must derive from a game class; `{found}` is not a game class |
+| S0040 | error | `option {found}`: no option with this key exists in `luma.json` |
+| S0041 | error | `option {found}`: option declared in `luma.json` requires type `{expected}` |
+| S0042 | error | `states ... for {found}`: no mod class named `{found}` exists |
+| S0043 | error | `start {found}`: this state machine has no state named `{found}` |
+| S0044 | error | `ref<{found}>`: `ref` requires a game class or a mod-defined class |
+| S0045 | error | recursive value types have infinite size: {chain} (store one in a `list` or `ref`) |
+| S0046 | note | `{found}` resolves to a LumaScript or mod symbol here; write `` `{found}` `` in backticks to refer to the game symbol |
+| S0047 | error | `{found}` is undefined (not a local, module symbol, import, standard symbol, or game symbol) |
+| S0048 | error | `{found}` is undefined; closest match: {near} |
+| S0049 | error | type mismatch: found `{found}`, expected `{expected}` |
+| S0050 | error | numeric literal `{found}` does not fit in `{expected}` |
+| S0051 | error | `{found}` has no field, method, or variant named `{name}` |
+| S0052 | error | cannot call value of non-function type `{found}` |
+| S0053 | error | `{name}` expects {expected} arguments, but {found} were provided |
+| S0054 | error | `{callee}` has no parameter named `{name}` |
+| S0055 | error | argument `{name}` was provided more than once |
+| S0056 | error | `{callee}` is missing required argument `{name}` |
+| S0057 | error | game functions accept positional arguments only, not named argument `{name}:` |
+| S0058 | error | no overload of game function `{found}` matches these arguments; candidates: {signatures} |
+| S0059 | error | ambiguous call to `{found}` ({signatures}); qualify the exact signature in backticks |
+| S0060 | error | game function `{found}` cannot be called from LumaScript because of parameter `{param}`: {why} (hooks may ignore it as `_`) |
+| S0061 | error | game function `{found}` cannot be called from LumaScript because of its return type: {why} |
+| S0062 | error | `{found}` mutates parameter `{param}`; pass the argument as `var x` |
+| S0063 | error | `{found}` does not mutate parameter `{param}`; omit `var` |
+| S0064 | error | target is not assignable: {why} |
+| S0065 | error | operator `{op}` cannot be applied to `{left}` and `{right}` |
+| S0066 | error | unary operator `{op}` cannot be applied to `{found}` |
+| S0067 | error | optional `{found}?` used where `{found}` is expected; unwrap it first with `if let`, `guard let`, or `??` |
+| S0068 | error | non-exhaustive `match`: uncovered cases {cases} and no `else` arm |
+| S0069 | error | `as` converts between numeric types and between game enums and integers, not `{found}` to `{expected}` |
+| S0070 | error | `{found}` is only valid inside a loop |
+| S0071 | error | `return` is missing a value of expected type `{expected}` |
+| S0072 | error | `return` cannot take a value in a function, task, or handler with no return type |
+| S0073 | error | `==` and `!=` do not support `{found}` (compare views and service handles with `same`) |
+| S0074 | error | `<`, `<=`, `>`, and `>=` apply only to numbers and `text`, not `{found}` |
+| S0075 | error | `{found}` literal is missing required field `{name}` (no default value) |
+| S0076 | error | struct literal used on non-struct type `{found}` (construct enum variants with `( )`) |
+| S0077 | error | indexing `[ ]` is not supported on `{found}` |
+| S0078 | error | cannot infer type for `{found}` from context |
+| S0079 | error | `self` is only valid inside a struct or class method |
+| S0080 | error | value of type `{found}` cannot be formatted as `text` |
+| S0081 | error | expression produces no value where a value is required |
+| S0082 | error | `if` used as an expression requires an `else` branch |
 | S0083 | error | `{found}` is {what}, not a value |
-| S0084 | error | `{found}` is a task: it runs with `start` |
-| S0085 | error | `start` on `{found}`, which is no task |
-| S0086 | error | `!` on a `{found}`, which is never none |
-| S0087 | error | this `let` or `for` pattern may not match (an enum case, a literal) |
-| S0088 | error | `ref` of `{found}`, which the game does not destroy through NameObj |
-| S0089 | error | nothing here says the type of `{found}`: write it |
-| S0090 | error | no signature of the game's `{found}` can be called from LumaScript ({signatures}) |
-| S0091 | error | `{found}` changes its object, which is read-only here |
-| S0092 | error | a literal in braces with some entries `key: value` and some alone |
-| S0093 | error | `{found}` is no escape in a string |
-| S0094 | error | a `{found}` is not data json reads or writes |
-| S0095 | error | `for` over a `{found}`: a list, set, map, range or game array goes there |
-| S0096 | error | a match on values that cannot all be listed (numbers, text) needs `else` |
-| S0097 | note | a `pending` result is dropped without `wait` |
-| S0098 | error | a game function is called on the script's own copy of a `{found}`; it takes the game's object (a view) |
-| S0099 | error | `wait` takes N frames, N seconds, `until` a condition, a task or a pending result; not a `{found}` |
-| S0100 | error | the game's `{found}` is a member function: call it on an object (`x.name(...)`), or on `self` inside a class or hook of its record |
-| S0101 | error | this function can reach its end without returning a `{expected}` |
-| S0102 | error | this `guard`'s `else` can end without leaving: end it with `return`, `stop`, `break` or `continue` |
-| S0103 | error | `{found}` is a view of a game object and would be kept {why}; keep a handle (`ref`) instead |
-| S0104 | error | `{found}` is a view of a game object made before the `wait` on line {line} and used after it, when the object may be gone; keep a handle (`ref`) and get it again after the wait |
-| S0105 | error | `wait` cannot be here: {why} |
-| S0106 | error | `{found}` cannot be inside `defer`: what `defer` runs must not leave or wait |
-| S0107 | error | `on {event}` is no event of its own: its events go to the function given to {call} |
-| S0108 | error | `{name}` is set by `on {what}`, not called |
-| S0109 | error | a second `on {what}` where one is allowed; the first is at {first}: `on frame`, `on start`, `on stop` and `on mods.stopped` are one a module, the other `on`s one a mod, so put their bodies together |
-| S0110 | error | `wait {found}` is below 0; a wait counts 0 or more |
-| S0111 | error | `{name}`'s `{param}` is {found}; it takes {low} to {high} |
-| S0112 | error | this hook names {found} parameters, but `{name}` takes {expected} |
-| S0113 | error | `{found}` can be hooked only with `before` or `after`: it is a constructor, a destructor or a function the game only tells of |
-| S0114 | error | `every override of {found}`: `{found}` is not virtual, so nothing overrides it; hook it without `every override of` |
-| S0115 | error | this hook is in class `{class}`, but `{found}` is no member function of the game class `{class}` derives from |
-| S0116 | error | `{found}` returns nothing: there is no result to name, type, set or skip with |
-| S0117 | error | `skip` is only in a `before` hook's own body |
-| S0118 | error | `skip` has a value, but `{found}` returns nothing: write `skip` alone |
-| S0119 | error | `skip` needs the result `{found}` gives: write `skip` and a `{expected}` |
-| S0120 | error | `result` cannot be here: {why} |
-| S0121 | error | `proceed()` cannot be here: {why} |
-| S0122 | error | `proceed()` may run a second time on one path (the first is on line {line}), and the game function would run twice |
-| S0123 | error | a path of this hook ends without giving `{found}`'s result (a `{expected}`): call `proceed()` or set `result = ...` on it |
-| S0124 | error | `result` is read before `proceed()` or `result = ...` on some path to it |
-| S0125 | error | `stop` is only in a task, a state machine, or a handler that can wait |
-| S0126 | error | `{what}` is only in a state machine and in the functions of its class |
-| S0127 | error | `{found}` is no state of the machine `{machine}` |
-| S0128 | error | `self` cannot be used here: {why} |
-| S0129 | error | a second `{found}` in this state; the first is on line {line} |
-| S0130 | error | `{what}` from a function of the class must name the machine of `{found}`: write `M.{found}` with M one of {machine} |
-| S0131 | error | `is_state` takes one state, written `S` in its own machine or `M.S` |
-| S0132 | error | `{what}` cannot be here: {why} |
-| S0133 | error | `{found}`'s parameter {param} is an array of exactly {expected}; this list has {count} |
-| S0134 | error | the service's `{found}` cannot be called from LumaScript; its parameter `{param}`: {why} |
-| S0135 | error | the service's `{found}` cannot be called from LumaScript: {why} |
-| S0136 | error | `{kind} "{found}"`: neither the mod, the mods it needs nor the game has this name |
-| S0137 | error | `text "{found}"` uses the placeholder `{name}`; give it as `{name}: value` |
-| S0138 | error | `text "{found}"` has no placeholder `{name}` in any language |
-| S0139 | error | `text "{found}"` takes its placeholders by name: write `name: value` |
-| S0140 | error | `override fn {found}`: the game class `{class}` and its bases have no virtual `{found}`; write it as a `fn` of the class, or hook it |
-| S0141 | error | a mod's class cannot derive from `{found}`: the game makes one only from a class with virtual functions that starts with NameObj |
-| S0142 | error | `override fn {name}` names {found} parameters, but the virtual it replaces takes {expected} |
-| S0143 | error | `base.{found}`: in `override fn {name}`, `base.` calls only the base's own `{name}` |
-| S0144 | error | `{found}` names no object of the game's factory |
-| S0145 | error | class `{found}` cannot replace itself: name the game's object it takes the place of |
-| S0146 | error | class `{found}`: the game's factory has no object `{base}`: say which object makes it with `made by <name>` |
-| S0147 | error | `override fn {found}`: `{class}` has several virtuals `{found}` and the parameter count does not choose one: {signatures} |
-| S0148 | error | `made by` comes before `replaces`: `class X : Base made by <name> replaces <name>` |
-| S0149 | error | `{found}` in the game's factory makes `{made}`, not `{base}`: the game would keep its own object |
-| S0150 | error | `{found}` names no table of the game's data |
-| S0151 | error | set_table and table cannot reach or write `{found}`: {why} |
-| S0152 | error | index {found} is outside the array of {count} |
-| S0153 | error | `as_class<{expected}>` takes a view of a class that `{expected}` derives from or that derives from it; not `{found}` |
-| S0154 | error | `{found}` needs {needs}, which nothing proves here: {how} |
-| S0155 | error | `can` takes one game function's name, as `can(MR::isPlayerDead)` |
-| S0156 | error | `holds` takes the name of a set the game proves: {sets}, as `holds("player")` |
-| S0157 | error | `svc.{found}` may not be given (`use optional`): test it first with `if {alias} != none` or `guard {alias} != none` |
-| S0158 | error | this match is too large to check that it covers every value: add `else` |
-| S0160 | error | {need} was built with another LumaLink (runtime layout {found}, this one {layout}); rebuild {need} with a current LumaLink |
-| S0161 | error | task `{found}` takes no `var` parameter: it runs on after the call, when the caller's value may be gone; give the value back as the task's result |
-| S0162 | error | `optional` goes before a call of a game function, such as `optional MR::f(x)`: only a game function can be missing from a game |
-| S0163 | error | the game reads `{field}` without testing it for none: write a `{expected}`. To clear it on purpose, do it in an `extern c fn` |
-| S0164 | note | `{call}` needs the permission "{permission}", and luma.json does not ask for it: {when}. Add it with lumalink add permission {permission} MOD-FOLDER --why "what it is for" |
-| S0800 | error | LumaLink cannot build {what} yet |
+| S0084 | error | `{found}` is a task; start it with `start` |
+| S0085 | error | `start` requires a task, not `{found}` |
+| S0086 | error | `!` cannot be applied to non-optional type `{found}` |
+| S0087 | error | refutable pattern (such as an enum variant or literal) is not allowed in `let` or `for` |
+| S0088 | error | `ref` cannot track `{found}` because the game does not destroy it via `NameObj` |
+| S0089 | error | cannot infer type of `{found}`; add an explicit type annotation |
+| S0090 | error | no overload of game function `{found}` is callable from LumaScript ({signatures}) |
+| S0091 | error | `{found}` mutates its receiver, which is read-only here |
+| S0092 | error | brace literal cannot mix `key: value` entries with bare elements |
+| S0093 | error | `{found}` is not a valid string escape sequence |
+| S0094 | error | `{found}` cannot be serialized or deserialized as JSON |
+| S0095 | error | cannot iterate over `{found}` with `for`; expected a list, set, map, range, or game array |
+| S0096 | error | `match` over an unbounded type (such as numbers or `text`) requires an `else` arm |
+| S0097 | note | `pending` handle dropped without calling `wait` |
+| S0098 | error | cannot call a game method on a copied `{found}` value; pass a live game object view instead |
+| S0099 | error | `wait` expects `N frames`, `N seconds`, `until <condition>`, a `task`, or a `pending` handle, not `{found}` |
+| S0100 | error | game function `{found}` is a member function; call it on a receiver (`x.name(...)`) or via `self` inside a matching class or hook |
+| S0101 | error | control can reach the end of this function without returning `{expected}` |
+| S0102 | error | `guard` `else` block must exit the enclosing scope with `return`, `stop`, `break`, or `continue` |
+| S0103 | error | `{found}` is a game object view and cannot be stored {why}; store a `ref` handle instead |
+| S0104 | error | game object view `{found}` created before the `wait` on line {line} cannot be used after it; store a `ref` and call `.get()` after waiting |
+| S0105 | error | `wait` is not allowed here: {why} |
+| S0106 | error | `{found}` is not allowed inside `defer` (deferred blocks cannot exit early or suspend) |
+| S0107 | error | `on {event}` is not a standalone handler; pass a callback to {call} instead |
+| S0108 | error | `{name}` must be registered with `on {what}` rather than called directly |
+| S0109 | error | duplicate `on {what}` handler (first declared at {first}); `on frame`, `on start`, `on stop`, and `on mods.stopped` are limited to one per module, and other `on` handlers to one per mod |
+| S0110 | error | `wait {found}` is negative; wait durations must be `0` or greater |
+| S0111 | error | `{name}` parameter `{param}` has value {found}, outside valid range {low}..={high} |
+| S0112 | error | hook declares {found} parameters, but `{name}` takes {expected} |
+| S0113 | error | `{found}` supports only `before` and `after` hooks (constructor, destructor, or notification-only function) |
+| S0114 | error | `every override of {found}`: `{found}` is not virtual; hook it without `every override of` |
+| S0115 | error | hook inside class `{class}` targets `{found}`, which is not a member of `{class}`'s base game class |
+| S0116 | error | `{found}` returns void; it has no result to bind, type, assign, or pass to `skip` |
+| S0117 | error | `skip` is only valid directly inside a `before` hook body |
+| S0118 | error | `skip` cannot take a value because `{found}` returns void; write bare `skip` |
+| S0119 | error | `skip` requires a return value of type `{expected}` for `{found}` |
+| S0120 | error | `result` is not valid here: {why} |
+| S0121 | error | `proceed()` is not valid here: {why} |
+| S0122 | error | `proceed()` can execute more than once along a path (first call on line {line}) |
+| S0123 | error | a path in this hook exits without producing `{found}`'s `{expected}` result; call `proceed()` or assign `result = ...` |
+| S0124 | error | `result` may be read before `proceed()` or `result = ...` executes |
+| S0125 | error | `stop` is only valid inside a task, state machine, or suspendable handler |
+| S0126 | error | `{what}` is only valid inside a state machine or methods of its associated class |
+| S0127 | error | `{found}` is not a state in machine `{machine}` |
+| S0128 | error | `self` is not valid here: {why} |
+| S0129 | error | duplicate `{found}` block in this state (first declared on line {line}) |
+| S0130 | error | `{what}` inside a class method must qualify the machine for `{found}`: write `M.{found}` where `M` is one of {machine} |
+| S0131 | error | `is_state` expects a single state written as `S` inside its machine or `M.S` outside it |
+| S0132 | error | `{what}` is not allowed here: {why} |
+| S0133 | error | parameter {param} of `{found}` expects an array of exactly {expected} elements, got {count} |
+| S0134 | error | service function `{found}` cannot be called from LumaScript because of parameter `{param}`: {why} |
+| S0135 | error | service function `{found}` cannot be called from LumaScript: {why} |
+| S0136 | error | `{kind} "{found}"` was not found in this mod, its dependencies, or the game |
+| S0137 | error | `text "{found}"` requires placeholder `{name}`; pass `{name}: value` |
+| S0138 | error | `text "{found}"` has no placeholder named `{name}` in any language |
+| S0139 | error | `text "{found}"` requires named placeholder arguments (`name: value`) |
+| S0140 | error | `override fn {found}`: game class `{class}` and its ancestors have no virtual `{found}`; declare a regular `fn` or hook it instead |
+| S0141 | error | cannot derive a mod class from `{found}`; base classes must be polymorphic and start with `NameObj` |
+| S0142 | error | `override fn {name}` declares {found} parameters, but the overridden virtual takes {expected} |
+| S0143 | error | `base.{found}`: inside `override fn {name}`, `base.` can only call the base implementation of `{name}` |
+| S0144 | error | `{found}` is not a registered game factory entry |
+| S0145 | error | class `{found}` cannot replace itself; specify the game factory entry to replace |
+| S0146 | error | class `{found}`: the game factory has no entry named `{base}`; specify a creator with `made by <name>` |
+| S0147 | error | `override fn {found}`: `{class}` has multiple virtuals named `{found}` with the same parameter count: {signatures} |
+| S0148 | error | `made by` must precede `replaces`: `class X : Base made by <name> replaces <name>` |
+| S0149 | error | factory entry `{found}` constructs `{made}` instead of `{base}` |
+| S0150 | error | `{found}` is not a known game data table |
+| S0151 | error | `set_table` or `table` cannot access `{found}`: {why} |
+| S0152 | error | index {found} is out of bounds for array of length {count} |
+| S0153 | error | `as_class<{expected}>` requires a view in the same inheritance hierarchy as `{expected}`, not `{found}` |
+| S0154 | error | `{found}` requires preconditions {needs}, which are not proved here: {how} |
+| S0155 | error | `can` expects a single game function name (for example, `can(MR::isPlayerDead)`) |
+| S0156 | error | `holds` expects a valid guarantee-set name ({sets}, for example `holds("player")`) |
+| S0157 | error | optional service `svc.{found}` must be checked before use with `if {alias} != none` or `guard {alias} != none` |
+| S0158 | error | `match` space is too large for exhaustiveness checking; add an `else` arm |
+| S0160 | error | dependency `{need}` was compiled with an incompatible LumaLink runtime layout ({found}, expected {layout}); rebuild `{need}` with a current LumaLink |
+| S0161 | error | task `{found}` cannot accept `var` parameters because it outlives the caller; return the updated value as the task result instead |
+| S0162 | error | `optional` can only prefix a game function call (for example, `optional MR::f(x)`) |
+| S0163 | error | the game dereferences `{field}` without null-checking it; assign a non-optional `{expected}` (to clear it intentionally, use an `extern c fn`) |
+| S0164 | note | `{call}` requires permission `"{permission}"`, which is not declared in `luma.json` ({when}). Add it with `lumalink add permission {permission} MOD-FOLDER --why "reason"` |
+| S0800 | error | LumaLink does not yet support compiling {what} |
 
 ## What S0164 names
 
-S0164 is a call that needs a permission the mod's `luma.json` does not ask for. It is given for a service function whose description names a permission, such as `inspect.set_grand_stars`, and for a library function whose description names one, such as LumaKit's `progress.set_grand_stars`. The message says when the game refuses the call: always, or only outside Dev Mode.
+`S0164` flags a call that requires a permission missing from `luma.json`. It applies both to SDK service functions that declare a per-function permission (such as `inspect.set_grand_stars`) and to library functions that declare one (such as LumaKit's `progress.set_grand_stars`). The diagnostic states whether Nebula rejects the call unconditionally or only outside Dev Mode.
 
 ## What S0800 names
 
-S0800 is a construct that LumaScript has and LumaLink cannot build yet. These are the constructs it names:
+`S0800` reports language constructs that are part of LumaScript's design but not yet implemented in the current LumaLink compiler backend. The following construct descriptions can appear in `{what}`:
 
 * `!`
 * ! on this type

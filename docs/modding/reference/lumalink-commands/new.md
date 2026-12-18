@@ -1,13 +1,13 @@
 ---
 title: lumalink new
 shortTitle: new
-intro: Start a mod: a folder with its luma.json and an empty base layer.
+intro: Scaffold a new mod folder with a `luma.json` manifest, base layer, and optional starter template.
 contentType: reference
 ---
 
 ## About lumalink new
 
-Start a mod: a folder with its luma.json and an empty base layer.
+`lumalink new` creates a new mod folder containing a `luma.json` manifest and an empty base layer, or scaffolds a full starter project when you select a template.
 
 ## Example
 
@@ -26,22 +26,22 @@ lumalink new --id <ID> --name <NAME> --summary <TEXT> --author <AUTHOR>... [OPTI
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | The folder to make; it must not exist. |
+| `<FOLDER>` | Destination path for the new mod folder. Must not already exist. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--id <ID>` | The mod's id: 3 to 64 of a-z, 0-9, '-' and '.', starting with a letter, with no '..' and not ending in '.'. |
-| `--name <NAME>` | The mod's name, as players see it. |
-| `--summary <TEXT>` | One line on what the mod does. |
-| `--author <AUTHOR>` | Who made it (repeat for several). |
-| `--template <TEMPLATE>` | The starter: blank (the default), texture-pack, music-pack, gameplay-script, custom-actor, custom-galaxy, hud-overlay, library or modpack. Each but modpack comes with a test. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--id <ID>` | Mod identifier: 3 to 64 characters using lowercase letters (`a-z`), digits (`0-9`), hyphens (`-`), and periods (`.`). Must start with a letter, cannot contain `..`, and cannot end with `.`. |
+| `--name <NAME>` | Display name shown to players. |
+| `--summary <TEXT>` | Single-line summary describing what the mod does. |
+| `--author <AUTHOR>` | Mod author name (repeatable). |
+| `--template <TEMPLATE>` | Starter template: `blank` (default), `texture-pack`, `music-pack`, `gameplay-script`, `custom-actor`, `custom-galaxy`, `hud-overlay`, `library`, or `modpack`. Every template except `modpack` includes a starter test. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.
 
 ## Further reading
 

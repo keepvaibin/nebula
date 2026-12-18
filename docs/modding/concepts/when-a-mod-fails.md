@@ -1,87 +1,92 @@
 ---
 title: When a mod fails
 shortTitle: When a mod fails
-intro: If a mod's code crashes while the game runs, Nebula turns that mod off and the game continues.
+intro: When mod code triggers a runtime fault, Nebula's fault guard isolates the failure, disables the affected mod, and keeps the game running.
 contentType: concepts
 ---
 
-## About the guard
+## About the fault guard
 
-Nebula runs every piece of mod code inside a guard: hooks, starts and stops, service events, timers, and the functions of classes a mod adds. When the code fails with one of the faults below, the guard stops that call, turns the mod off, and returns to the game as if the code had done nothing.
+Nebula executes every mod entry point inside a fault guard—including hooks, lifecycle callbacks (`on start` and `on stop`), service event handlers, timers, and overridden methods on mod-defined classes. When no code mods are enabled, the guard is completely inactive.
 
-* An access violation: the code read or wrote memory it does not own.
-* An illegal instruction.
-* An integer division by zero, or an integer division that overflows.
+If mod code triggers any of the following hardware faults, the guard aborts that call, disables the responsible mod, and returns control to the game as if the call had not run:
 
-Nothing of the guard runs when no mod with code is on.
+* **Access violation:** Reading from or writing to unowned memory.
+* **Illegal instruction:** Executing an invalid CPU instruction.
+* **Integer arithmetic fault:** Integer division by zero or signed integer division overflow.
 
-## A fault in another mod's code
+## Faults across mod boundaries
 
-Mods call each other: a mod calls the functions a library mod exports, and a library calls functions that mods gave it (callbacks). When the code that fails belongs to another mod than the one whose call the guard stopped, the guard decides by need which mod to turn off:
+Mods frequently call across boundaries: gameplay mods invoke functions exported by library mods, and library mods invoke callbacks provided by caller mods. When a fault occurs in a different mod than the one whose guarded entry point was entered, Nebula walks the dependency chain to attribute the fault:
 
-1. It starts at the mod whose code failed.
-2. While the mod that called it needs it (lists it in its `needs`, directly or through another library), it moves to that caller.
-3. The mod it stops at is turned off.
+1. Start at the mod whose code faulted.
+1. While the immediate caller depends on that mod (listed in `needs`, directly or transitively through another library), move attribution to the caller.
+1. Disable the mod where the walk stops.
 
-A mod that calls a library takes the library's faults as its own, because it chose to need it. The library stays on. For example, when mod A calls library L1, L1 calls library L2 and L2's code fails, A is turned off and both libraries stay on.
+Because a consumer mod explicitly declares a dependency on a library, faults triggered while calling into that library disable the consumer mod while keeping the library active. For example, if mod A calls library L1, L1 calls library L2, and L2 faults, Nebula disables mod A and keeps both L1 and L2 running.
 
-A library never needs the mods that use it. When a library calls a function a mod gave it, the call goes through a boundary of that mod (`LumaCore.call_mod` in C; every call of a function value of another mod in LumaScript). When that function fails, the mod that gave it is turned off, the call returns with nothing done, and the library goes on to its next user in the same frame.
+Conversely, libraries do not depend on their callers. When a library invokes a callback belonging to another mod, the call crosses a mod boundary (`LumaCore.call_mod` in C, or any cross-mod function-value call in LumaScript). If that callback faults, Nebula disables only the callback's owner, returns without effect, and lets the library continue serving other mods on the same frame.
 
-The log names three things: the mod turned off, the mod whose code failed, and the place as the mod's file and offset, for example `guard-lib.dll+0x1a2b`.
+The log records three details for every guarded fault: the disabled mod, the faulting mod, and the faulting offset (for example, `guard-lib.dll+0x1a2b`).
 
-### Code cut short
+### Interrupted calls (`cut` handlers)
 
-The mods whose code was running between the fault and the stopped call, and that stay on, had their calls cut short. Each one is told: its `cut` function (in C, `LumaModInfo.cut`; in LumaScript, `on mods.cut(c)`) runs once, after the fault, with the function that was cut, the mod that called it, the mod turned off and the mod whose code failed. It can put right what the call left half done. A mod without a `cut` function stays on, and the log says that what the call was changing may be half done.
+Any intermediate mod that was active on the call stack between the faulting instruction and the guarded entry point—and remains enabled—had its execution cut short. Nebula notifies each interrupted mod once after the fault via its `cut` handler (`LumaModInfo.cut` in C, or `on mods.cut(c)` in LumaScript), passing the interrupted function, the calling mod, the disabled mod, and the faulting mod.
 
-Nebula itself holds nothing across a cut: no kernel code runs between a guarded call and the mod code under it, and the kernel's per-call values (the running mod, the nesting depth, a start or stop in progress) are put back by the guarded call itself.
+Use this callback to restore invariants left partially updated. If an interrupted mod does not register a `cut` handler, it stays enabled and Nebula logs a warning that its state may be incomplete.
 
-### A library that fails under two mods
+Nebula's own runtime maintains no unclean state across a cut: no kernel code runs between a guarded entry point and mod code, and the guard restores per-call metadata (active mod, nesting depth, and startup/shutdown flags) automatically.
 
-The guard counts, for each mod, the faults in its code that turned another mod off. When a library's code fails under the calls of two different mods, the log says the fault is likely the library's own. The **Mods** page shows it, and offers to turn the library off, or to turn the two mods on again.
+### Detecting faulty libraries
 
-In a test, the fact `guard.under.ID` gives the count and the first two mods (`count`, `first`, `second`).
+The guard tracks how many times faults inside a given mod cause another mod to be disabled. If a library faults while serving two different caller mods, Nebula logs that the defect likely resides in the library itself. The **Mods** page surfaces this warning and offers to disable the library or re-enable the affected caller mods.
 
-## What happens after a fault
+In automated tests, inspect the `guard.under.ID` fact for `count`, `first`, and `second`.
 
-The mod is off for the rest of the session. None of its code runs again, including its stop function, until the next start. Nebula takes the mod out at the next frame, and also takes out every mod that needs it.
+## Behavior after a guarded fault
 
-The call that failed ends as if the mod had done nothing:
+Once faulted, the disabled mod remains inactive for the rest of the session; none of its code—including `on stop`—runs again until the game restarts. On the next frame, Nebula unloads the mod along with any mods that depend on it.
 
-* A `before` hook does not skip the game's function.
-* A `wrap`, a `replace` or an override that had not yet called the game's function calls it.
-* A mod whose start fails does not start.
-* A service event that fails is canceled.
+Nebula completes the aborted call cleanly:
 
-The game's log and the mod log record the fault with the mod's name, where it happened, the kind of fault and the address. The player sees a notice in their language. For more information, see [Reading the mod log](../how-tos/reading-the-mod-log.md).
+| Entry point | Recovery behavior |
+| --- | --- |
+| `hook before` | Does not skip the original game function. |
+| `hook wrap`, `hook replace`, or class override | Calls the original game function if the mod had not already called it. |
+| `on start` | Cancels mod startup. |
+| Service event handler | Cancels the event callback. |
+
+Nebula writes the mod name, fault location, fault type, and address to both the game log and the mod log, and displays a localized notice to the player. For more information, see [Reading the mod log](../how-tos/reading-the-mod-log.md).
 
 > [!WARNING]
-> What the mod was changing when it failed can be half done. For example, a hook that had set half of an object's values leaves the other half as they were.
+> Mutations performed before the faulting instruction remain in memory. For example, if a hook crashes after modifying half of an object's fields, those partial writes persist.
 
-## When the game ends instead
+## When the game terminates instead
 
-The guard returns to the game only when it is certain the game's state is whole. In these cases the game ends, and the crash report names the mod:
+The guard resumes the game only when engine state is guaranteed intact. Nebula lets the game terminate—and attributes the crash to the active mod in the crash report—in four scenarios:
 
-* The fault is a stack overflow.
-* The fault happened outside mods' code (in the game, the host or the system), or outside a guarded call. The crash report still names the mod whose code called the code that failed, and the place in it.
-* A second fault happened while the first one was being handled.
-* The mod called the game and the game called the mod again, so returning would skip game code that is half done.
+* **Stack overflow.**
+* **Fault outside guarded mod code:** The crash occurred in engine, host, or OS code, or outside a guarded entry point. The crash report still identifies the mod and call site that invoked the crashing code.
+* **Nested fault:** A second fault occurred while handling the first fault.
+* **Re-entrant game call:** The mod called into the game, and the game called back into the mod; unwinding would skip partially executed engine code.
 
 ## The next start after a crash
 
-When the game ends with a crash while mods are on, the next start reads what the crash left:
+When Nebula restarts after a crash with mods enabled, it inspects the crash record and applies recovery rules automatically:
 
-* When the crash names a mod, that mod is off for the next start. The other mods stay on. The **Mods** page asks what to do with it: **Keep it off**, **Turn it on again** or **Remove**. Unless the player keeps it off, the mod starts again at the start after.
-* When a mod crashed the game while the game started, before the first frame of the first scene, at two of its starts in a row, it stays off until the player turns it on. Crashes during play never count toward this.
-* When the crash names no mod and mods' code was running, every mod's code is off for the next start. Mods without code stay on.
-* When the crash names no mod and no mod's code was running, every mod is off for the next start, and the **Mods** page says why.
+* **Single mod blamed:** Nebula disables only that mod for the session while keeping other mods enabled. On the **Mods** page, players can choose **Keep it off**, **Turn it on again**, or **Remove**. Unless kept off, the mod re-enables on the following launch.
+* **Repeated startup crash:** If a mod crashes the game during startup (before the first frame of the first scene) on two consecutive launches, Nebula keeps it disabled until the player manually re-enables it. Gameplay crashes never count toward this threshold.
+* **No mod blamed, code mods active:** Nebula disables all code mods for the launch while keeping content-only mods enabled.
+* **No mod blamed, no code mods active:** Nebula disables all mods for the launch and explains why on the **Mods** page.
 
-In dev mode, the mod you are working on stays on after a crash. For more information, see [Reloading a mod while playing](../how-tos/reloading-a-mod-while-playing.md).
+> [!NOTE]
+> In dev mode, the mod you are actively developing remains enabled after a crash. For more information, see [Reloading a mod while playing](../how-tos/reloading-a-mod-while-playing.md).
 
-In a test, the question is the fact `crash.shown.ID` (`twice`, `enabled`, `text`, `focus`) and the player's answer is `crash.answer.ID` (`off`, `on`, `remove` or `closed`). To test the start after a crash, end one test with `"ends": "crash"` and continue from it. For more information, see [Test files](../reference/test-files.md).
+In automated tests, read the `crash.shown.ID` fact (`twice`, `enabled`, `text`, `focus`) and `crash.answer.ID` (`off`, `on`, `remove`, or `closed`). To test post-crash recovery, end a test with `"ends": "crash"` and chain a follow-up test from it. For more information, see [Test files](../reference/test-files.md).
 
-## Code time
+## Measuring per-frame execution time
 
-The guard also measures how long each mod's code runs in each frame. The mod's page on the **Mods** page shows the average and the worst time a frame over the last 120 frames. In a test, the fact `kernel.guard_time` gives the same two values.
+The fault guard also profiles how long each mod's code executes per frame. Open a mod's detail screen on the **Mods** page to view its average and peak frame times over the last 120 frames. In automated tests, the `kernel.guard_time` fact reports the same two measurements.
 
 ## Further reading
 

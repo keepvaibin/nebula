@@ -1,13 +1,13 @@
 ---
 title: Tasks
 shortTitle: Tasks
-intro: Code that waits across frames.
+intro: Writing cooperative tasks that suspend across frames, await events, and return asynchronous values.
 contentType: reference
 ---
 
 ## About tasks
 
-A task is code that runs across several frames. It can wait for frames, time, a condition, another task or a service's answer.
+A task is a cooperative routine that executes across multiple frames, suspending on frame delays, timers, boolean conditions, child tasks, or asynchronous service requests.
 
 ```lumascript
 task blink(h: ref<LiveActor>) {
@@ -24,34 +24,28 @@ task blink(h: ref<LiveActor>) {
 start blink(ref(self))            // runs from the next frame; returns a task handle
 ```
 
-- A task runs on the game thread, at the frame's start (after `on frame`), until it reaches `wait`, `stop` or its
-  end. `wait N frames`, `wait N seconds` (game time; paused when the game pauses), `wait until <condition>` (checked
-  once per frame), `wait <task>` (until it ends), `wait event` for a service's event, and
-  `wait <pending>`: an expression whose value is the result of a call that answers later (`let data = wait
-  fs.read("best.bin")`, `let i = wait screen.choose(...)`).
-- The compiler turns a task into a struct holding its locals and a step number, and a function that runs from the
-  step to the next `wait`. Nothing in the game schedules it: the mod's run-time support calls each live task from the
-  mod's own `on frame` hook (service `time`'s frame event). No stack is kept between frames.
-- Locals that live across a `wait` may not be views; the compiler names the line.
-- `stop` ends the task; `t.stop()` from outside; a task whose `ref` argument empties is not stopped by itself (the
-  script checks, as above).
+- **Execution and `wait` forms:** Tasks run on the game thread at the start of each frame (immediately after `on frame`) until they reach a `wait`, execute `stop`, or return. Supported wait forms are:
+  - `wait N frames` — suspends for `N` game frames.
+  - `wait N seconds` — suspends for `N` seconds of game time (paused while the game is paused).
+  - `wait until <condition>` — polls the condition once per frame until true.
+  - `wait <task>` — suspends until another task finishes.
+  - `wait event` — suspends until a service event fires.
+  - `wait <pending>` — expression that awaits an asynchronous result (for example, `let data = wait fs.read("best.bin")` or `let i = wait screen.choose(...)`).
+- **Compilation model:** The compiler lowers each task into a state struct (storing locals that live across suspension points and a step index) plus a step function that advances to the next `wait`. Tasks require no engine-level scheduler: the mod runtime steps active tasks from the mod's `time` frame callback, keeping zero call stack between frames.
+- **Lifetime rule:** Locals that remain live across a `wait` cannot hold game object views; the compiler reports an error on the offending line. Store `ref<C>` handles instead.
+- **Cancellation:** Call `stop` inside a task to terminate it, or call `t.stop()` on its handle from outside. A task does not automatically stop when a `ref<C>` parameter expires—check `.get()` explicitly after each `wait`, as shown above.
 
 ### A task with a result
 
-`task f(params) -> T { ... }` gives a value: each `return v` is
-checked against `T`, and a path that ends without one is S0101 (MISSING_RETURN), as in a function. A call `f(args)`
-starts the task as `start` does and gives `pending<T>`; `start f(args)` still gives its `task`. `wait p` gives the
-value when the task returns it. `p.stop()` cancels: the task is stopped (its `defer`s run, its way out as any stopped
-task's), and a `wait p` on a task that ended without a value (stopped, its own `stop`, a script error, or `p` waited
-already) stops the waiting task too, its way out run; it never gives `T`'s zero. A library's `pub task f(...) -> T` is
-exported (its interface line `pub task`): the caller gets the handle with
-the library's own operations, and `wait` copies the value into the caller's memory. A `pending` dropped without `wait`
-still gives a warning.
+A task declared with a return type (`task f(params) -> T { ... }`) produces an asynchronous value. Every `return v` is type-checked against `T`, and any control-flow path that reaches the end without returning triggers `S0101` (`MISSING_RETURN`), matching regular functions.
 
-A task without a result called gives `pending<>`: `wait p` goes on once the task ended by
-itself, and stops the waiting task as above when it was stopped or failed. Dropped, it is no warning (it loses
-nothing); `start f(args)` still gives the `task`. A library's result-less `pub task` is exported the same way (its
-`lumi1` result `pending<>`).
+- Calling `f(args)` directly starts the task and returns a `pending<T>` handle, whereas `start f(args)` returns a `task` handle.
+- `wait p` yields the returned `T` once the task completes.
+- `p.stop()` cancels the task, running any active `defer` blocks during cleanup. If a waiting task executes `wait p` on a task that terminated without producing a value (canceled via `p.stop()`, exited via `stop`, failed with a script error, or already awaited), the waiting task stops as well and runs its cleanup blocks—`wait p` never fabricates a zero value of `T`.
+- Exporting a `pub task f(...) -> T` from a library mod exposes the handle across the mod boundary (`pub task` in the library interface), and `wait` copies the result into the caller's memory.
+- Dropping a `pending<T>` without awaiting it emits a compiler warning.
+
+Calling a void task `f(args)` returns `pending<>`: `wait p` resumes when the task completes normally, and stops the waiter if the task was canceled or failed. Dropping a `pending<>` emits no warning, and `start f(args)` continues to return a `task` handle. Library mods can export void `pub task` definitions the same way (emitting `pending<>` in `lumi1`).
 
 ## Further reading
 

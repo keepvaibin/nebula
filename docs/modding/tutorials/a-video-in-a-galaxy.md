@@ -1,55 +1,58 @@
 ---
 title: Playing a video inside a galaxy
 shortTitle: A video in a galaxy
-intro: Play your mod's movie when Mario walks up to a screen placed in a galaxy.
+intro: Place an interactive screen in Good Egg Galaxy that plays a full-screen AV1 movie with audio when Mario walks up to it.
 contentType: tutorials
 example: a-video-in-a-galaxy
 ---
 
 ## Introduction
 
-In this tutorial, you place a screen in front of the starting point of Good Egg Galaxy. When Mario walks up to it, the mod's movie plays full screen with sound. The player can skip it with <kbd>+</kbd>, and the game continues where it was.
+In this tutorial, you will place a screen object just ahead of Mario's starting point in Good Egg Galaxy. When Mario touches the screen, Nebula plays your mod's movie full screen with synchronized audio. Pressing <kbd>+</kbd> skips playback and resumes the game immediately where Mario left off.
 
-You learn how to:
+You will learn how to:
 
-* Add a movie to a mod.
-* Play a movie from code with the `movie` service.
-* React when the player touches an object, and run code for an object every frame.
+* Transcode video and audio into Nebula's AV1/WebM + Ogg Vorbis movie format with FFmpeg.
+* Register a movie asset using a `.movie.json` descriptor.
+* Trigger full-screen playback with `svc.movie` and handle completion callbacks.
+* Prevent repeated retriggers while Mario remains inside the trigger radius.
 
-The finished mod uses a placeholder screen model and a test movie with a tone. To use your own, replace them with files of the same names.
+The finished mod download includes a placeholder `Screen.glb` model and a test video with an audio tone. You can swap in your own `.glb` and video files using the same names.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* [FFmpeg](https://ffmpeg.org/), to convert a video into the format the game plays.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* [FFmpeg](https://ffmpeg.org/) installed if you want to convert your own video file.
 
-## Mod folder layout
+## Target folder layout
 
-When you finish, the mod folder contains these files:
+When finished, your mod folder will contain these files:
 
 ```text
 a-video-in-a-galaxy/
   luma.json
   source/main.lum
   layers/base/assets/Screen.glb
-  layers/base/assets/movies/Trailer.webm         the picture: AV1 in WebM
-  layers/base/assets/movies/Trailer.ogg          the sound
+  layers/base/assets/movies/Trailer.webm         video stream: AV1 in WebM
+  layers/base/assets/movies/Trailer.ogg          audio stream: Ogg Vorbis
   layers/base/assets/movies/Trailer.movie.json
   layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json
   tests/movie/test.json
 ```
 
-## Creating the mod
+## Step 1: Create the mod and add LumaKit
 
-1. Create the mod folder, and add LumaKit to the mod's needs.
+1. Scaffold the mod folder and add LumaKit to `needs`:
 
    ```sh
    lumalink new a-video-in-a-galaxy --id galaxy-screen --name "Galaxy Screen" --summary "A screen in a galaxy that plays the mod's movie when Mario walks up to it." --author YOUR-NAME
    lumalink add need lumakit a-video-in-a-galaxy
    ```
 
-1. Optionally, add the mod's name and summary in each of the game's languages. The finished `luma.json` looks like this:
+   Replace `YOUR-NAME` with your name or handle.
+
+1. Optionally, localize the mod's name and summary across all 14 languages in `luma.json`:
 
    ```json luma.json
    {
@@ -82,27 +85,31 @@ a-video-in-a-galaxy/
    }
    ```
 
-## Adding the movie
+## Step 2: Prepare the movie and screen assets
 
-A movie is an AV1 video in a WebM file, with its sound in a separate file and a `.movie.json` file that names both.
+Nebula plays movies split into two streams—AV1 video in WebM (`.webm`) and Ogg Vorbis audio (`.ogg`)—linked together by a `.movie.json` descriptor.
 
-1. Convert your video. These commands write the picture and the sound from any video file:
+1. Convert your source video with FFmpeg (or copy the pre-built trailer files from the finished mod):
 
    ```sh
    ffmpeg -i trailer.mp4 -c:v libsvtav1 -an Trailer.webm
    ffmpeg -i trailer.mp4 -vn -c:a libvorbis Trailer.ogg
    ```
 
-1. Copy `Trailer.webm` and `Trailer.ogg` to `layers/base/assets/movies/`.
-1. Create `layers/base/assets/movies/Trailer.movie.json`. `skip: true` lets the player skip the movie with <kbd>+</kbd>.
+1. Copy `Trailer.webm` and `Trailer.ogg` into `a-video-in-a-galaxy/layers/base/assets/movies/`.
+1. Create `a-video-in-a-galaxy/layers/base/assets/movies/Trailer.movie.json`:
 
    ```json
    { "file": "Trailer.webm", "audio": "Trailer.ogg", "skip": true }
    ```
 
-## Placing the screen
+   Setting `"skip": true` lets players skip the movie at any time by pressing <kbd>+</kbd>.
 
-Create `layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json`. This patch adds the screen to Good Egg Galaxy, a few steps in front of the starting point.
+1. Copy `Screen.glb` from the finished mod (or your custom model) into `a-video-in-a-galaxy/layers/base/assets/`.
+
+## Step 3: Place the screen in Good Egg Galaxy
+
+Create `a-video-in-a-galaxy/layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json` to place `galaxy-screen/LumaScreen` in front of Mario's starting point:
 
 ```json
 {
@@ -122,9 +129,45 @@ Create `layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/obj
 }
 ```
 
-## Writing the code
+## Step 4: Trigger movie playback on contact
 
-Create `source/main.lum` with this code:
+Start by registering `LumaScreen` with a 150-unit body sensor and launching the movie when Mario touches it. Create `a-video-in-a-galaxy/source/main.lum`:
+
+```lumascript
+use kit.actor
+use svc.movie
+
+var playing: movie.Movie? = none
+
+fn ended(e: movie.Event) {
+    playing = none
+    log fact "playing" false
+}
+
+fn near(screen: LiveActor) {
+    if playing != none { return }
+    // Full screen with its sound; + skips it.
+    playing = movie.play((movie "movies/Trailer").name(), ended)
+    log fact "playing" playing != none
+}
+
+on start {
+    actor.define(actor.Kind {
+        name: "LumaScreen"                     // placed in a stage as "galaxy-screen/LumaScreen"
+        look: model "Screen"
+        sensors: [actor.Sensor.Body(150.0)]
+        on_touch_player: near
+    })
+}
+```
+
+Notice the compile-time asset check: `movie "movies/Trailer"` tells LumaLink to verify that `layers/base/assets/movies/Trailer.movie.json` exists during the build, so a typo fails at build time rather than failing silently in-game.
+
+## Step 5: Re-arm playback only after Mario steps away
+
+The version in Step 4 has one practical flaw: when the movie finishes or is skipped, Mario is still standing inside the 150-unit sensor, so `on_touch_player` fires again on the very next frame and traps the player in an endless replay loop.
+
+Update `a-video-in-a-galaxy/source/main.lum` to add a `ready` flag and an `on_frame: watch` callback that re-arms the screen once Mario moves at least 300 units away:
 
 ```lumascript
 use kit.actor
@@ -164,13 +207,15 @@ on start {
 }
 ```
 
-* `actor.define` defines the screen. Its body sensor is 150 units across, and `on_touch_player` calls `near` when Mario touches it.
-* `near` plays the movie, unless it is already playing or has played since Mario last stepped away. Mario is still touching the screen when the movie ends, so without the `ready` flag the movie would start again immediately. LumaLink checks `movie "movies/Trailer"` when it builds the mod, so a missing movie is a build error rather than a problem for players.
-* `watch` runs every frame. When Mario is more than 300 units from the screen, the next touch plays the movie again.
-* `ended` runs when the movie ends or the player skips it.
-* `log fact` writes values that the mod's test reads.
+Here is how the state transitions work:
 
-## Building, testing and packing the mod
+1. Mario touches the screen (`ready == true`, `playing == none`). `near` sets `ready = false` and starts playback.
+2. When the movie ends or the player presses <kbd>+</kbd>, `ended` clears `playing = none`, while `ready` stays `false`.
+3. `watch` runs every frame until `not actor.near_player(screen, 300.0)` becomes `true`, then sets `ready = true` so Mario can touch the screen again to rewatch.
+
+## Step 6: Build, test, and play the mod
+
+Run the full verification pipeline:
 
 ```sh
 lumalink check a-video-in-a-galaxy
@@ -179,9 +224,27 @@ lumalink test a-video-in-a-galaxy
 lumalink pack a-video-in-a-galaxy
 ```
 
-`lumalink test` starts the game hidden with your mod and LumaKit, walks Mario into the screen, checks that the movie's sound plays, presses <kbd>+</kbd>, and prints `pass` or the check that failed.
+* Confirm `lumalink check` reports `Errors: 0`.
+* `lumalink test` launches Nebula hidden with your mod and LumaKit, walks Mario into the screen, verifies that the movie's audio plays, presses <kbd>+</kbd> to skip, and prints `pass`.
+* Drag the `.luma` file onto the Nebula window, enable **Galaxy Screen** on the **Mods** page, and enter Good Egg Galaxy. Walk up to the screen to play the video, press <kbd>+</kbd> to skip, walk away, and touch it again to verify it replays cleanly.
 
-To play the mod, drag the `.luma` file onto the game's window, turn the mod on in the **Mods** page, and enter Good Egg Galaxy.
+## Quick check
+
+What happens if you remove the `ready` flag and `watch` callback from `source/main.lum`?
+
+- **A.** The movie fails to compile with a missing asset error.
+- **B.** As soon as the movie finishes or is skipped, `on_touch_player` fires again because Mario is still inside the screen's 150-unit sensor, restarting the movie immediately.
+- **C.** Pressing <kbd>+</kbd> no longer skips the movie.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** Mario's position does not change during full-screen video playback. Without `ready` and the 300-unit exit check in `watch`, `near` immediately restarts the video on the next frame after `ended` clears `playing`.
+
+</details>
+
+### Try it yourself
+
+Set `"skip": false` in `Trailer.movie.json` to make an unskippable cutscene trigger, or shrink the reset distance in `watch` from `300.0` to `200.0` and feel how close Mario can turn around to retrigger playback.
 
 ## Next steps
 

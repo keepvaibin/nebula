@@ -1,27 +1,27 @@
 ---
 title: Example programs
 shortTitle: Example programs
-intro: Complete LumaScript mods you can build and test.
+intro: Complete, buildable LumaScript mods accompanying the Nebula modding tutorials.
 contentType: reference
 ---
 
 ## About the example programs
 
-Each tutorial builds one complete mod in LumaScript. You can download each finished mod, with its tests, from its tutorial.
+Each tutorial builds a complete LumaScript mod from start to finish. You can download the finished source code and test suites directly from each tutorial page.
 
-| Program | What it shows |
+| Program | Key concepts demonstrated |
 |---|---|
-| [Quickstart for Nebula mods](../../get-started/quickstart.md) | `use kit.hud`, a hook on the player's jump, a test file. |
-| [Making a small tweak](../../tutorials/a-small-tweak.md) | Changing one number of the game by its name. |
-| [Hiding the HUD](../../tutorials/hide-the-hud.md) | `option`, `on frame`, `hook before` with `skip`, `on option`. |
-| [Adding a new galaxy](../../tutorials/a-new-galaxy.md) | A stage, placements, models, enemies and a boss with `kit.stage`. |
-| [Adding a new character to talk to](../../tutorials/a-new-npc.md) | A character with a model, materials and dialogue with `kit.talk`. |
-| [Adding a new power-up](../../tutorials/a-new-power-up.md) | A form with `kit.player.form`, an item and a projectile. |
-| [Playing a video inside a galaxy](../../tutorials/a-video-in-a-galaxy.md) | The `movie` service. |
-| [Making a game mode: Balloon World](../../tutorials/balloon-world.md) | A game mode with menus, the HUD and `net.local` and `net.internet`. |
-| [Racing a ghost: a time trial with a replay viewer](../../tutorials/ghost-time-trial.md) | `kit.replay`, files and a menu of saved runs. |
-| [Connecting to LiveSplit](../../tutorials/livesplit-link.md) | A TCP connection with `net.local`. |
-| [Adding an online leaderboard](../../tutorials/online-leaderboard.md) | `net.internet` as an optional service, menus and `save.global`. |
+| [Quickstart for Nebula mods](../../get-started/quickstart.md) | `use kit.hud`, hooking the player's jump, and writing a test file. |
+| [Making a small tweak](../../tutorials/a-small-tweak.md) | Modifying a single game constant table entry by symbol name. |
+| [Hiding the HUD](../../tutorials/hide-the-hud.md) | `option`, `on frame`, `hook before` with `skip`, and `on option`. |
+| [Adding a new galaxy](../../tutorials/a-new-galaxy.md) | Custom stages, object placements, models, enemies, and a boss using `kit.stage`. |
+| [Adding a new character to talk to](../../tutorials/a-new-npc.md) | Custom NPC models, materials, and branching dialogue with `kit.talk`. |
+| [Adding a new power-up](../../tutorials/a-new-power-up.md) | Custom player forms using `kit.player.form`, collectible items, and projectiles. |
+| [Playing a video inside a galaxy](../../tutorials/a-video-in-a-galaxy.md) | Video playback with the `movie` service. |
+| [Making a game mode: Balloon World](../../tutorials/balloon-world.md) | Full game mode combining menus, HUD overlays, `net.local`, and `net.internet`. |
+| [Racing a ghost: a time trial with a replay viewer](../../tutorials/ghost-time-trial.md) | `kit.replay`, file persistence, and a saved-runs menu. |
+| [Connecting to LiveSplit](../../tutorials/livesplit-link.md) | Local TCP integration using `net.local`. |
+| [Adding an online leaderboard](../../tutorials/online-leaderboard.md) | Optional `net.internet` usage, custom menus, and `save.global`. |
 
 ## Further reading
 

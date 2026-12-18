@@ -1,150 +1,215 @@
 ---
 title: "Chapter 4: Services and the HUD"
 shortTitle: 4. Services and the HUD
-intro: Give your mod a control the player can rebind, read it every frame, and build a speedometer panel.
+intro: Add a rebindable player control, read input every frame via LumaCore services, and build a live speedometer panel.
 contentType: get-started
 ---
 
 ## What you make
 
-A speedometer in the bottom-right corner: Mario's speed in km/h, a bar that fills as he speeds up, and his best speed. A button of the player's choice shows and hides it.
+You will build a **Speedometer** panel in the bottom-right corner that displays Mario's current speed in km/h, a dynamic fill bar, and his top speed. Players can show or hide the panel with a custom keybind that appears right alongside Nebula's standard controls in **Settings** > **Controls**.
 
 ## How it works
 
-Your code reaches the game in three ways:
+Your mod interacts with the game through three layers:
 
 ```text
  your script
    │
-   ├── the game's own functions     Mario::tryJump, MR::addStarPiece ...   (chapter 7)
+   ├── Game functions    Mario::tryJump, MR::addStarPiece ...   (Chapter 7)
    │
-   ├── services   use svc.NAME      parts of Nebula the game never had:
-   │                                your own controls, saves, sound, network ...
+   ├── Services          use svc.NAME
+   │                     Engine capabilities added by Nebula:
+   │                     custom controls, saves, audio, networking ...
    │
-   └── LumaKit    use kit.NAME      ready-made parts built on the other two:
-                                    HUD text, panels, the player, stages ...
+   └── LumaKit           use kit.NAME
+                         High-level building blocks built on top:
+                         HUD panels, player helpers, stages, cameras ...
 ```
 
-A service is part of Nebula, with a name and a version, such as `input`. LumaKit is a library mod: its modules use the game and the services for you. Start with LumaKit when it has what you need, and use a service when you need more.
+Use **LumaKit** first whenever it covers what you need; reach for a **service** (`use svc.*`) when you want direct access to Nebula features like custom input actions.
 
-Your controls are a good example. A `key` option in `luma.json` gives your mod a control of its own. Players see it on the game's **CONTROLS** page and can bind it to any button or key. The `input` service tells your code when it is pressed.
+Declaring a `key` option in `luma.json` registers a brand-new rebindable action on Nebula's **Controls** page. Your script reads that action each frame through `svc.input`.
 
 ## The script
 
-1. Make the mod, add LumaKit, and add a `key` option. Its default is the left button of the +Control Pad:
+### Step 1: Create the mod with a rebindable `key` option
 
-   ```shell
-   lumalink new speedometer --id speedometer --name "Speedometer" --summary "Shows Mario's speed in a corner of the screen." --author YOUR-NAME
-   lumalink add need lumakit speedometer
-   lumalink add option toggle_panel speedometer --kind key --default dpad_left --name "Show or hide the speedometer"
-   ```
+Scaffold the mod, add LumaKit, and register a `key` option defaulting to D-pad Left (`dpad_left`):
 
-   <!-- sample file: luma.json -->
-   ```json luma.json
-   {
-     "format": "1.1",
-     "id": "speedometer",
-     "version": "0.1.0",
-     "name": "Speedometer",
-     "summary": "Shows Mario's speed in a corner of the screen.",
-     "authors": [
-       "YOUR-NAME"
-     ],
-     "game": {
-       "id": "RMG",
-       "regions": [
-         "RMGE01",
-         "RMGP01",
-         "RMGJ01",
-         "RMGK01"
-       ]
-     },
-     "nebula": ">=2.0.0",
-     "needs": [
-       {
-         "id": "lumakit",
-         "version": "*"
-       }
-     ],
-     "options": [
-       {
-         "default": "dpad_left",
-         "key": "toggle_panel",
-         "kind": "key",
-         "name": "Show or hide the speedometer"
-       }
-     ]
-   }
-   ```
+```shell
+lumalink new speedometer --id speedometer --name "Speedometer" --summary "Shows Mario's speed in a corner of the screen." --author YOUR-NAME
+lumalink add need lumakit speedometer
+lumalink add option toggle_panel speedometer --kind key --default dpad_left --name "Show or hide the speedometer"
+```
 
-1. Create `speedometer/source/main.lum`:
+This produces `speedometer/luma.json`:
 
-   <!-- sample file: source/main.lum -->
-   ```lumascript source/main.lum
-   use svc.input
-   use kit.player
-   use kit.ui.panel
+<!-- sample file: luma.json -->
+```json luma.json
+{
+  "format": "1.1",
+  "id": "speedometer",
+  "version": "0.1.0",
+  "name": "Speedometer",
+  "summary": "Shows Mario's speed in a corner of the screen.",
+  "authors": [
+    "YOUR-NAME"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "nebula": ">=2.0.0",
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": "*"
+    }
+  ],
+  "options": [
+    {
+      "default": "dpad_left",
+      "key": "toggle_panel",
+      "kind": "key",
+      "name": "Show or hide the speedometer"
+    }
+  ]
+}
+```
 
-   let TOP_SPEED: f32 = 80.0           // km/h at a full bar
+### Step 2: Bind the action and open the panel
 
-   var toggle: input.Action? = none
-   var meter: panel.Panel? = none
-   var shown = true
-   var best: f32 = 0.0
+Create `speedometer/source/main.lum`. Look up your `toggle_panel` action in `on start`, open a bottom-right panel in `on player ready`, and toggle its visibility in `on frame`:
 
-   on start {
-       toggle = input.action("toggle_panel")
-   }
+```lumascript
+use svc.input
+use kit.player
+use kit.ui.panel
 
-   on player ready {
-       if meter == none {
-           meter = panel.open(panel.Corner.BottomRight)
-           if let p = meter {
-               panel.show(p, shown)
-           }
-       }
-   }
+let TOP_SPEED: f32 = 80.0
 
-   on frame {
-       guard let a = toggle, let p = meter else { return }
-       if input.read(a).pressed != 0 {
-           shown = not shown
-           panel.show(p, shown)
-       }
-   }
+var toggle: input.Action? = none
+var meter: panel.Panel? = none
+var shown = true
+var best: f32 = 0.0
 
-   on play {
-       guard let p = meter, let v = player.velocity() else { return }
-       // velocity is in units a step: 60 steps a second, 100 units a metre, 3.6 km/h a metre a second
-       let kmh = length(v) * 60.0 / 100.0 * 3.6
-       if kmh > best {
-           best = kmh
-       }
-       panel.set_rows(p, [
-           panel.title("Speed", "{kmh as i64} km/h"),
-           panel.bar("", kmh / TOP_SPEED),
-           panel.value("Best", "{best as i64} km/h")
-       ])
-   }
-   ```
+on start {
+    toggle = input.action("toggle_panel")
+}
 
-* `use svc.input` is the input service. `input.action("toggle_panel")` gives your `key` option's action, and `input.read(a)` its state this frame. `pressed` is 1 on the frame the button goes down.
-* A `let` outside every block is a value for the whole file. By custom, such a name is in capitals.
-* `panel.open` puts an empty panel in a corner. `panel.set_rows` fills it: a title row with a value, a bar from 0 to 1, and a row with a label and a value. The bar stops at full when `kmh` is past `TOP_SPEED`.
-* Buttons are read in `on frame`, so a press is never missed at a high frame rate. The panel is filled in `on play`, which doesn't run in the pause menu.
+on player ready {
+    if meter == none {
+        meter = panel.open(panel.Corner.BottomRight)
+        if let p = meter {
+            panel.show(p, shown)
+        }
+    }
+}
+
+on frame {
+    guard let a = toggle, let p = meter else { return }
+    if input.read(a).pressed != 0 {
+        shown = not shown
+        panel.show(p, shown)
+    }
+}
+```
+
+### Step 3: Calculate speed and update the panel rows
+
+Now add `on play` to convert Mario's velocity vector (measured in units per simulation step) into km/h and render three stacked rows—a title, a progress bar, and the best speed:
+
+<!-- sample file: source/main.lum -->
+```lumascript source/main.lum
+use svc.input
+use kit.player
+use kit.ui.panel
+
+let TOP_SPEED: f32 = 80.0           // km/h that fills the bar to 100%
+
+var toggle: input.Action? = none
+var meter: panel.Panel? = none
+var shown = true
+var best: f32 = 0.0
+
+on start {
+    toggle = input.action("toggle_panel")
+}
+
+on player ready {
+    if meter == none {
+        meter = panel.open(panel.Corner.BottomRight)
+        if let p = meter {
+            panel.show(p, shown)
+        }
+    }
+}
+
+on frame {
+    guard let a = toggle, let p = meter else { return }
+    if input.read(a).pressed != 0 {
+        shown = not shown
+        panel.show(p, shown)
+    }
+}
+
+on play {
+    guard let p = meter, let v = player.velocity() else { return }
+    // velocity is units/step: 60 steps/sec, 100 units/m, 3.6 (km/h)/(m/s)
+    let kmh = length(v) * 60.0 / 100.0 * 3.6
+    if kmh > best {
+        best = kmh
+    }
+    panel.set_rows(p, [
+        panel.title("Speed", "{kmh as i64} km/h"),
+        panel.bar("", kmh / TOP_SPEED),
+        panel.value("Best", "{best as i64} km/h")
+    ])
+}
+```
+
+Why split the work between `on frame` and `on play`?
+
+* **Reading buttons in `on frame`** guarantees you never miss a quick tap at high frame rates—and lets you toggle the panel even while paused.
+* **Updating speed in `on play`** avoids updating the bar during menus or cutscenes when Mario is not moving.
 
 ## Try it
 
-1. Run the mod with `lumalink run speedometer`, and enter a galaxy. The panel appears in the bottom-right corner.
-1. Run, jump and spin. Watch the bar and the best speed.
-1. Press left on the +Control Pad, or the key it is bound to on your keyboard. The panel hides. Press it again to show it.
-1. Open the game's **CONTROLS** page. "Show or hide the speedometer" is there with the game's own controls. Bind it to another button and try it.
+1. Run `lumalink run speedometer` and enter any galaxy. The speedometer appears in the bottom-right corner.
+2. Long-jump, spin, and launch from a Launch Star to watch the bar fill and your **Best** speed climb!
+3. Press <kbd>D-pad Left</kbd> (or its keyboard binding) to hide the panel, then press it again to bring it back.
+4. Open **Settings** > **Controls**. Scroll to find **Show or hide the speedometer** listed alongside the built-in controls—rebind it to any key or controller button and test it immediately.
+
+## Quick check
+
+What value does `input.read(a).pressed` return?
+
+* **A.** `1` for every frame the button is held down.
+* **B.** `1` only on the frame the button is newly pressed (and `0` otherwise).
+* **C.** The number of seconds the button has been held.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** `pressed` fires on the rising edge—the single frame the button transitions from released to pressed—making it ideal for toggles like showing or hiding a panel.
+
+</details>
 
 ## Challenge
 
-Colour the bar: gold while Mario goes faster than 50 km/h. `panel.bar` takes a colour as its last argument, and a colour can be written as `#RRGGBB`.
+Turn the speed bar gold (`#ffcc33`) whenever Mario exceeds 50 km/h. `panel.bar` accepts an optional label and `#RRGGBB` color as its third and fourth arguments.
 
-<details><summary>Show a solution</summary>
+<details><summary>Need a hint?</summary>
+
+Write a helper `fn speed_bar(kmh: f32, top: f32) -> panel.Row` that returns `panel.bar("", kmh / top, "", #ffcc33)` when `kmh > 50.0` and `panel.bar("", kmh / top)` otherwise.
+
+</details>
+
+<details><summary>Show solution</summary>
 
 ```lumascript
 use kit.ui.panel
@@ -157,13 +222,15 @@ fn speed_bar(kmh: f32, top: f32) -> panel.Row {
 }
 ```
 
-In `on play`, put `speed_bar(kmh, TOP_SPEED)` in place of the `panel.bar` row. A bar without a colour uses the panel's own.
+Replace `panel.bar("", kmh / TOP_SPEED)` inside `on play` with `speed_bar(kmh, TOP_SPEED)`. When no color is passed, the bar uses the panel's default accent color.
 
 </details>
 
 ## Watch out
 
-**A comma after the last item of a list.** LumaScript separates items with commas, and the last item has none:
+### Trailing commas in list literals
+
+LumaScript separates list items with commas and does not allow a trailing comma after the final element:
 
 <!-- sample: S0001 -->
 ```lumascript
@@ -177,10 +244,12 @@ let ROWS = [
 error S0001: found `]`, expected an expression (source/main.lum:4:1)
 ```
 
-Remove the last comma.
+**Fix:** Remove the comma after the last item.
 
-**`const`.** LumaScript has no `const`. A `let` outside every block is a value that never changes, and that is what you want.
+### Writing `const` instead of `let`
+
+LumaScript has no `const` keyword. A top-level `let` (like `let TOP_SPEED: f32 = 80.0`) defines a module-wide constant.
 
 ## Next
 
-In [Chapter 5: Tasks and waiting](05-tasks-and-waiting.md), you count down, wait 30 seconds, and count coins, without keeping track of time yourself.
+In [Chapter 5: Tasks and waiting](05-tasks-and-waiting.md), you will build a 30-second Coin Rush minigame with countdowns and automatic cleanup using tasks.

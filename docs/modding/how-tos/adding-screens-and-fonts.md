@@ -1,35 +1,35 @@
 ---
 title: Adding screens and fonts
 shortTitle: Add screens and fonts
-intro: Add screens of your own, such as a timer or a counter, change the game's screens, add fonts, and control screens from code.
+intro: Build custom HUD screens such as timers and counters, patch existing game screens, bundle TrueType or OpenType fonts, and control layouts from code.
 contentType: how-tos
 ---
 
 ## About screens in a mod
 
-The game's screens, such as the coin counter, the star counter and the pause menu, are layouts: panes of pictures and text, with animations. A mod writes a layout in JSON. Nebula cooks it into the game's own layout format, so it is drawn like the game's screens, widened for wide screens the same way.
+In-game UI screens—such as the coin counter, star counter, and pause menu—are layouts composed of animated image and text panes. You author custom layouts in JSON, and Nebula cooks them into the game's native layout format so they render and scale for widescreen displays identically to base game UI.
 
 A mod can:
 
-* Add a screen, and show it from code.
-* Change the game's screens by pane name: move, hide, resize or recolor a pane, or change its text.
-* Add a font from a TrueType or OpenType file.
+* Create custom screens and open or animate them from code.
+* Patch base game screens by pane name to move, hide, resize, recolor, or rewrite text.
+* Bundle custom TrueType or OpenType fonts.
 
 ## Prerequisites
 
-* LumaLink and an installed Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A mod folder. For more information, see [Creating a mod](creating-a-mod.md).
+* LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* An existing mod folder. For more information, see [Creating a mod](creating-a-mod.md).
 
 ## Adding a screen
 
-A screen is a layout file in an archive of `LayoutData`, with its pictures beside it:
+Place a `.layout.json` file inside a `LayoutData` archive directory, with any PNG images stored in its `timg/` subdirectory:
 
 ```text
 layers/base/files/LayoutData/Timer.arc/Timer.layout.json
 layers/base/files/LayoutData/Timer.arc/timg/Clock.png
 ```
 
-The layout file:
+Example `Timer.layout.json`:
 
 ```json
 {
@@ -43,61 +43,62 @@ The layout file:
 }
 ```
 
-The screen is 608 units wide and 456 high, with (0, 0) at its center, x to the right and y up. To use another size, set `"size": [WIDTH, HEIGHT]`.
+The default layout canvas is `608 × 456` units, centered at `(0, 0)` with `+X` pointing right and `+Y` pointing up. To override the canvas dimensions, set `"size": [WIDTH, HEIGHT]` at the root of the JSON file.
 
 ### Panes
 
-Every pane has a `name` (1 to 16 letters, digits or `_`, different from every other pane's) and a `type`:
+Every pane requires a unique `name` (1 to 16 letters, digits, or `_`) and a `type`:
 
-| Type | What it is |
+| Type | Description |
 |---|---|
-| `pane` | A group. It draws nothing, and moves its `children` together. |
-| `picture` | A picture, from a texture or a color. |
-| `text` | Text. |
-| `window` | A frame that stretches without stretching its corners. |
-| `bounding` | An area that draws nothing, for pointing and touching. |
+| `pane` | Invisible container that groups and transforms its `children` together |
+| `picture` | Displays a texture, a solid color, or a 4-corner gradient |
+| `text` | Renders text using a game or custom font |
+| `window` | 9-slice frame that stretches without distorting its corners |
+| `bounding` | Invisible hit-test region for pointer and touch input |
 
-What every pane can set:
+Common properties available on all pane types:
 
-| Field | What it does | Default |
+| Field | Description | Default |
 |---|---|---|
-| `position` | `[x, y]`: where its anchor stands, from its parent's position. | `[0, 0]` |
-| `size` | `[width, height]`. Required for every type but `pane`. | |
-| `anchor` | Which point of the pane stands at `position`: `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom` or `bottom_right`. | `center` |
-| `scale` | A number, or `[x, y]`. | 1 |
-| `rotation` | Degrees, or `[x, y, z]`. | 0 |
-| `alpha` | 0 (clear) to 255 (solid). | 255 |
-| `alpha_to_children` | Its alpha fades its children too. | `true` |
-| `visible` | Whether it shows. | `true` |
-| `widen` | On a wide screen, its place moves out with the screen's edges, as the game's counters do. | `false` |
-| `children` | The panes inside it. | None |
+| `position` | `[x, y]` offset of the pane's anchor relative to its parent | `[0, 0]` |
+| `size` | `[width, height]` (required for all types except `pane`) | None |
+| `anchor` | Origin point on the pane: `top_left`, `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, or `bottom_right` | `center` |
+| `scale` | Uniform float or `[x, y]` scale pair | `1` |
+| `rotation` | Z-axis angle in degrees, or `[x, y, z]` Euler angles | `0` |
+| `alpha` | Opacity from `0` (transparent) to `255` (opaque) | `255` |
+| `alpha_to_children` | Multiplies child pane opacity by this pane's `alpha` | `true` |
+| `visible` | Initial visibility | `true` |
+| `widen` | Shifts the pane outward toward widescreen edges, matching base HUD counters | `false` |
+| `children` | Array of nested child panes | None |
 
 ### Pictures
 
-A picture's `texture` is a PNG in the archive's `timg/` folder, by its name without `.png`. `colour` (`rrggbbaa`) tints the whole picture, or `corners` gives four colors: top left, top right, bottom left, bottom right. Without a texture, the colors are the picture.
+A `picture` pane's `texture` references a PNG file in the archive's `timg/` folder without the `.png` extension. Use `colour` (`rrggbbaa`) to tint the image uniformly, or `corners` with an array of four `rrggbbaa` colors (`[top_left, top_right, bottom_left, bottom_right]`) for a gradient. If `texture` is omitted, the pane renders the solid color or gradient directly.
 
 ### Text
 
-| Field | What it does | Default |
+| Field | Description | Default |
 |---|---|---|
-| `text` | The words, in any language. `\n` starts a new line. | |
-| `length` | The most characters the pane holds, 1 to 255. Text your code sets is cut there. | 255 |
-| `font` | One of the game's fonts, `MessageFont26`, `NumberFont`, `MenuFont64`, `PictureFont` or `CinemaFont26`, or a mod's font. See [Adding a font](#adding-a-font). | `MessageFont26` |
-| `font_size` | A number, or `[width, height]`. | 26 |
-| `place` | Where the text sits in its pane, by the anchor names. | `center` |
-| `align` | How its lines line up: `as_place`, `left`, `center` or `right`. | `as_place` |
-| `colour`, or `colours` | One color, or `[top, bottom]`. | White |
-| `char_space`, `line_space` | Space added between characters and between lines. | 0 |
+| `text` | Initial UTF-8 string (`\n` inserts a line break) | Empty |
+| `length` | Maximum character capacity (`1`–`255`); runtime updates truncate at this limit | `255` |
+| `font` | Base game font (`MessageFont26`, `NumberFont`, `MenuFont64`, `PictureFont`, `CinemaFont26`) or custom font path (see [Adding a font](#adding-a-font)) | `MessageFont26` |
+| `font_size` | Uniform size or `[width, height]` | `26` |
+| `place` | Text block placement within the pane (same values as `anchor`) | `center` |
+| `align` | Line justification: `as_place`, `left`, `center`, or `right` | `as_place` |
+| `colour` / `colours` | Single `rrggbbaa` color or `[top, bottom]` vertical gradient | White |
+| `char_space`, `line_space` | Additional tracking between characters and leading between lines | `0` |
 
-The text in the file must fit its pane at its font size. Text that is too long, too wide or too tall is refused, with the line and the room it has.
+> [!WARNING]
+> Initial `text` in a `.layout.json` file must fit inside its pane bounds at the configured `font_size`. Overflowing text fails `lumalink check` with the offending line and available space.
 
 ### Windows
 
-A `window` pane names its frame picture in `frame`. `inflation`, `[left, right, top, bottom]`, grows its inside past the pane. `colour` or `corners` color its inside.
+A `window` pane specifies its frame texture in `frame`. Use `inflation` (`[left, right, top, bottom]`) to expand the interior fill beyond the pane bounds, and `colour` or `corners` to tint the interior.
 
 ### Groups
 
-`groups` names sets of panes, for your code:
+Define named pane sets in `groups` to reference multiple panes from code:
 
 ```json
 "groups": [ { "name": "Counter", "panes": ["Clock", "Time"] } ]
@@ -105,7 +106,7 @@ A `window` pane names its frame picture in `frame`. `inflation`, `[left, right, 
 
 ## Animating a screen
 
-A layout's `animations` move its panes over frames, 60 a second:
+Define keyframe animations under `animations` at 60 frames per second:
 
 ```json
 "animations": [
@@ -116,23 +117,23 @@ A layout's `animations` move its panes over frames, 60 a second:
 ]
 ```
 
-Each track moves one value of one pane:
+Each track animates one property on a single pane:
 
-| `what` | What it moves |
+| `what` | Animated property |
 |---|---|
-| `position_x`, `position_y`, `position_z` | Its position. |
-| `rotation_x`, `rotation_y`, `rotation_z` | Its rotation, in degrees. |
-| `scale_x`, `scale_y` | Its scale. |
-| `width`, `height` | Its size. |
-| `alpha` | Its alpha. |
-| `colour` | Its colors. |
-| `visible` | Whether it shows: 0 or 1. |
+| `position_x`, `position_y`, `position_z` | Position coordinates |
+| `rotation_x`, `rotation_y`, `rotation_z` | Rotation angles in degrees |
+| `scale_x`, `scale_y` | Scale axes |
+| `width`, `height` | Pane dimensions |
+| `alpha` | Opacity (`0`–`255`) |
+| `colour` | Tint color |
+| `visible` | Visibility (`0` or `1`) |
 
-A key is `[frame, value]`, or `[frame, value, slope]`. Without slopes, the value moves smoothly through the keys.
+Write keyframes as `[frame, value]` or `[frame, value, slope]`. When slopes are omitted, Nebula interpolates smoothly between keys.
 
 ## Showing a screen from code
 
-The `ui` service opens a layout as a screen, changes its panes and plays its animations. It needs no permission.
+Use the `svc.ui` service to open layouts, update panes, and trigger animations. No special permissions are required.
 
 ```lumascript
 use svc.ui
@@ -148,34 +149,37 @@ on stage "EggStarGalaxy" {
 }
 ```
 
-* `ui.open(layout, layer)` opens `LayoutData/LAYOUT.arc`, yours or the game's. `ui.Layer.Hud` shows it with the game's HUD, stopped under the pause menu. `ui.Layer.Pause` shows it over the pause menu too.
-* `ui.pane(screen, name)` finds a pane. `ui.set_text`, `ui.set_visible`, `ui.set_position` and `ui.set_scale` change it.
-* `ui.play(screen, animation, loop, function)` plays an animation. The function, if you give one, is told when it ends.
-* `ui.show(screen, false)` hides the screen, and `ui.close(screen)` closes it.
+Core UI operations:
 
-A screen opens while a stage runs. All of a mod's screens close when the stage changes or the mod stops.
+* `ui.open(layout, layer)` opens `LayoutData/LAYOUT.arc` from your mod or the base game. `ui.Layer.Hud` draws in the HUD layer and freezes under the pause menu; `ui.Layer.Pause` remains active over the pause menu.
+* `ui.pane(screen, name)` looks up a pane handle for updates via `ui.set_text`, `ui.set_visible`, `ui.set_position`, and `ui.set_scale`.
+* `ui.play(screen, animation, loop, function)` plays a named layout animation and optionally invokes a callback when it completes.
+* `ui.show(screen, false)` hides a screen without closing it; `ui.close(screen)` destroys it.
 
-LumaKit builds on this for HUD counters, menus and talk boxes. For more information, see [About LumaKit](../concepts/lumakit.md).
+Screens can only be opened while a stage is active. Nebula closes all screens opened by your mod automatically when the stage unloads or the mod stops.
+
+> [!TIP]
+> For higher-level HUD counters, menus, and dialog boxes, see [About LumaKit](../concepts/lumakit.md).
 
 ## Changing a game screen
 
-You change one of the game's screens with a patch that names its panes. Only the panes and values you name change, so several mods can change the same screen.
+To modify a base game layout without replacing the entire archive, write a pane patch. Because patches specify only changed panes and properties, multiple mods can safely modify different panes on the same screen.
 
-1. Extract the screen's archive, for example the coin counter:
+1. Extract the target layout archive (for example, the coin counter):
 
    ```shell
    lumalink extract LayoutData/CoinCounter.arc --output game-files
    ```
 
-   Beside the layout, LumaLink writes `blyt/coincounter.brlyt.json`: every pane of the screen by name, with the values a patch can change, as the game has them.
+   LumaLink writes `blyt/coincounter.brlyt.json` next to the extracted layout, listing every pane name and patchable property with its base game values.
 
-1. Add a patch at the layout's path, with `.json` added:
+1. Create a patch file in `patches/` at the layout's path with `.json` appended:
 
    ```text
    layers/base/patches/LayoutData/CoinCounter.arc/blyt/coincounter.brlyt.json
    ```
 
-1. Copy in only the panes you change, with only the values you change:
+1. Include only the panes and properties you want to override:
 
    ```json
    {
@@ -188,55 +192,63 @@ You change one of the game's screens with a patch that names its panes. Only the
    }
    ```
 
-1. Check the mod. LumaLink applies the patch to the game's screen, as the game does when it starts, and names a pane the screen doesn't have, or a value a pane doesn't take:
+1. Validate the patch against the game layout:
 
    ```shell
    lumalink check my-mod
    ```
 
-Each pane, by name, can take `position`, `size`, `scale`, `rotation`, `alpha` and `visible`. A text pane can also take `text` and `colour` or `colours`. A picture can take `colour` or `corners`. Text can't be longer than the game's pane holds.
+   LumaLink tests applying the patch and reports any nonexistent pane names or invalid property values.
 
-When several mods patch the same screen, each value comes from the mod highest in the load order that sets it, so two mods that change different panes both work.
+Patchable properties by pane type:
+
+* **All panes:** `position`, `size`, `scale`, `rotation`, `alpha`, `visible`
+* **Text panes:** `text` (must not exceed the base pane's character capacity), `colour` or `colours`
+* **Picture panes:** `colour` or `corners`
+
+When multiple mods patch the same screen, each property resolves from the highest-priority mod in the load order that sets it.
 
 ## Adding a font
 
-A mod's font is a TrueType or OpenType file with a short JSON file beside it, in `assets/`:
+Bundle a TrueType or OpenType font in `assets/` alongside a `.font.json` descriptor:
 
 ```text
 layers/base/assets/fonts/Title.ttf
 layers/base/assets/fonts/Title.font.json
 ```
 
+Example `Title.font.json`:
+
 ```json
 { "file": "Title.ttf", "size": 48, "glyphs": { "chars": "★♥" }, "fallback": "MessageFont26" }
 ```
 
-| Field | What it does | Default |
+| Field | Description | Default |
 |---|---|---|
-| `file` | The font file beside it: `.ttf`, `.otf`, `.ttc` or `.otc`. | Required |
-| `size` | The detail it is drawn at, 8 to 96 pixels. Text stays sharp at any size on screen. | 48 |
-| `glyphs` | Characters to draw besides Latin, its punctuation and the euro sign. `chars` lists characters, `ranges` lists `["U+0400", "U+04FF"]` pairs, and `"all": true` draws every character the font has. | Latin |
-| `fallback` | The game font that draws characters your font lacks. | `MessageFont26` |
+| `file` | Font filename in the same directory (`.ttf`, `.otf`, `.ttc`, or `.otc`) | Required |
+| `size` | Rasterization detail from `8` to `96` pixels (text scales sharply on screen) | `48` |
+| `glyphs` | Extra characters beyond basic Latin, punctuation, and the euro sign: `chars` string, `ranges` array of `["U+0400", "U+04FF"]` pairs, or `"all": true` | Latin |
+| `fallback` | Base game font used for characters missing from your font | `MessageFont26` |
 
-A text pane names the font as `Luma/MOD-ID/PATH`, its path in `assets/` without `.font.json`:
+Reference a custom font in a text pane using `Luma/MOD-ID/PATH` (relative to `assets/`, without `.font.json`):
 
 ```json
 { "name": "Title", "type": "text", "size": [400, 60], "text": "Gold Rush", "font": "Luma/my-mod/fonts/Title" }
 ```
 
-Kerning comes from the font. When the font lacks a character you asked for, LumaLink names it in a note, and the fallback font draws it.
+Kerning metrics are read from the font file automatically. If any requested glyphs are missing from the font, `lumalink check` logs a note and Nebula falls back to the configured `fallback` font at runtime.
 
 ## Troubleshooting
 
-| Message | What to do |
+| Error or note | Resolution |
 |---|---|
-| A layout goes in an archive | Put the file in `LayoutData/NAME.arc/`. |
-| The texture NAME is not in the archive | Add `timg/NAME.png` beside the layout. |
-| ... names the pane "NAME", which the layout does not have | Check the pane's name in the extracted `.brlyt.json`. |
-| The text is longer, wider or taller than its pane | Make the pane bigger, the font smaller, or the text shorter. |
-| The font has no glyph for some characters | A note: the fallback font draws them. Use a font that has them. |
+| `A layout goes in an archive` | Place `.layout.json` inside `LayoutData/NAME.arc/`. |
+| `The texture NAME is not in the archive` | Add `timg/NAME.png` inside the same layout archive directory. |
+| `... names the pane "NAME", which the layout does not have` | Check the exact pane name in the extracted `.brlyt.json`. |
+| `The text is longer, wider or taller than its pane` | Increase the pane `size`, reduce `font_size`, or shorten the initial `text`. |
+| `The font has no glyph for some characters` | Informational note: the fallback font renders those glyphs. Switch to a font containing them if needed. |
 
-While the game runs, a layout in no store is a line in the mod log, `Ui.MissingLayout`. For more information, see [Reading the mod log](reading-the-mod-log.md).
+At runtime, opening a layout that does not exist logs `Ui.MissingLayout` in the mod log. For more information, see [Reading the mod log](reading-the-mod-log.md).
 
 ## Further reading
 

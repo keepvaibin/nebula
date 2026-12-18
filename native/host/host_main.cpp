@@ -2402,6 +2402,55 @@ int show_crash_report_dialog() {
 }
 #endif
 
+#if defined(_WIN32)
+// ST1's dump of a stall, once a run. The watch loop asks for it on a thread of its own and reads the answer on a later
+// tick: the loop is the window's on Windows, and a dump of a big process on a loaded machine has taken past 30 s
+// (device-lost-busy-cpu, rc4g: the window went unanswered meanwhile and the next tick read the wait as sleep). The
+// thread writes the answer's fields, then kAnswered (release); the loop reads them after it (acquire).
+struct StallDump {
+    enum State : int { kIdle, kWriting, kAnswered, kTold };
+    static constexpr DWORD kWaitMs = 120000u;  // the watcher's own bound; nothing waits on it but its own thread
+    std::atomic<int> state{kIdle};
+    galaxy::crash_watch::Result written = galaxy::crash_watch::Result::kFailed;
+    wchar_t path[galaxy::crash::kCrashPathChars] = {};
+    DWORD error = 0;
+    DWORD snapshot = 0;
+    std::chrono::steady_clock::time_point asked{};
+    std::chrono::steady_clock::time_point answered{};  // when write_dump returned, on the dump's thread
+    uint32_t frames_asked = 0;
+    char facts[384] = {};
+};
+StallDump gStallDump;
+
+// The answer's line: the dump (or why there is none), how long the watcher took, and the frame the game is at now.
+std::string stall_dump_answer(uint32_t frames_now) {
+    const long long took_ms = std::chrono::duration_cast<std::chrono::milliseconds>(gStallDump.answered - gStallDump.asked).count();
+    char text[MAX_PATH + 256];
+    std::snprintf(text, sizeof(text), "the stall's dump: %s %ls (0x%08lX, snapshot 0x%08lX), answered in %lld ms; the game %s (frame %u)",
+                  gStallDump.written == galaxy::crash_watch::Result::kWritten ? "every thread's stack in" : "no stall dump",
+                  file_name_of(gStallDump.path), gStallDump.error, gStallDump.snapshot, took_ms,
+                  frames_now != gStallDump.frames_asked ? "has made frames since" : "has made none since", frames_now);
+    return text;
+}
+
+// The loop's end: a dump still being written is waited for (to its own bound), so its file is whole and said.
+void finish_stall_dump() {
+    if (gStallDump.state.load(std::memory_order_acquire) != StallDump::kWriting) return;
+    const auto bound = gStallDump.asked + std::chrono::milliseconds(StallDump::kWaitMs) + std::chrono::seconds(1);
+    while (gStallDump.state.load(std::memory_order_acquire) == StallDump::kWriting && std::chrono::steady_clock::now() < bound) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (gStallDump.state.load(std::memory_order_acquire) == StallDump::kAnswered) {
+        gStallDump.state.store(StallDump::kTold, std::memory_order_relaxed);
+        log_line("host:", stall_dump_answer(gGameFrames.load(std::memory_order_relaxed)).c_str());
+        if (gCrashing.load() == 0) {
+            gather_crash_facts(galaxy::crash::Facts::Kind::Hang, gStallDump.facts);
+            report_crash_facts(gStallDump.written == galaxy::crash_watch::Result::kWritten ? gStallDump.path : nullptr, false);
+        }
+    }
+}
+#endif
+
 // ST1: the player is asked, on a thread of its own (the loop that found the stall goes on watching), whether to start
 // again. Yes: the loop ends the game with a new start (finish_and_exit(true), whose waits are each bounded).
 std::atomic<bool> gHangRestart{false};
@@ -8959,26 +9008,32 @@ int main(int argc, char** argv) {
                                                                                   : kStall)) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
-            static wchar_t hang[galaxy::crash::kCrashPathChars];
-            DWORD hang_error = 0;
-            DWORD hang_snapshot = 0;
-            const galaxy::crash_watch::Result written = galaxy::crash_watch::write_dump(
-                GetCurrentThreadId(), nullptr, dump_type_for(false), hang, std::size(hang), &hang_error, &hang_snapshot, 30000u,
-                L"nebula-hang");
-            char text[MAX_PATH + 160];
-            std::snprintf(text, sizeof(text), "the game made no frame for %lld s at frame %u: %s %ls (0x%08lX, snapshot 0x%08lX)",
-                          static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(tick - stall_since).count()), frames,
-                          written == galaxy::crash_watch::Result::kWritten ? "every thread's stack in" : "no stall dump",
-                          file_name_of(hang), hang_error, hang_snapshot);
-            log_line("host:", text);
+            // Said now, with what the stall is now; the dump is the watcher's, on a thread of its own (StallDump), so
+            // this loop goes on (on Windows it is the window's: its messages stay answered while a dump takes long).
             const char* const inside = gHostWait.load(std::memory_order_acquire);
-            char facts[384];
-            std::snprintf(facts, sizeof(facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
+            std::snprintf(gStallDump.facts, sizeof(gStallDump.facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
                           static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(tick - stall_since).count()), frames,
                           inside != nullptr ? inside : "the game's own code, or a wait not named here");
+            log_line("host:", (std::string(gStallDump.facts) + "; every thread's stack is being written").c_str());
+            gStallDump.asked = tick;
+            gStallDump.frames_asked = frames;
+            gStallDump.state.store(StallDump::kWriting, std::memory_order_release);
+            std::thread([type = dump_type_for(false)] {
+                gStallDump.written = galaxy::crash_watch::write_dump(GetCurrentThreadId(), nullptr, type, gStallDump.path,
+                                                                     std::size(gStallDump.path), &gStallDump.error,
+                                                                     &gStallDump.snapshot, StallDump::kWaitMs, L"nebula-hang");
+                gStallDump.answered = std::chrono::steady_clock::now();
+                gStallDump.state.store(StallDump::kAnswered, std::memory_order_release);
+            }).detach();
+        }
+        // The dump's answer: what it is and how long it took, and the game as it is now (it may have gone on meanwhile:
+        // the stall was still one). Then the report and the player's choice, as before the answer.
+        if (gStallDump.state.load(std::memory_order_acquire) == StallDump::kAnswered) {
+            gStallDump.state.store(StallDump::kTold, std::memory_order_relaxed);
+            log_line("host:", stall_dump_answer(gGameFrames.load(std::memory_order_relaxed)).c_str());
             if (gCrashing.load() == 0) {
-                gather_crash_facts(galaxy::crash::Facts::Kind::Hang, facts);
-                report_crash_facts(written == galaxy::crash_watch::Result::kWritten ? hang : nullptr, false);
+                gather_crash_facts(galaxy::crash::Facts::Kind::Hang, gStallDump.facts);
+                report_crash_facts(gStallDump.written == galaxy::crash_watch::Result::kWritten ? gStallDump.path : nullptr, false);
             }
             if (crash_dialog_wanted()) hang_offer();
         }
@@ -9024,6 +9079,9 @@ int main(int argc, char** argv) {
         }
     }
     log_line("host:", Clock::now() < end ? "the window was closed" : "time limit reached");
+#if defined(_WIN32)
+    finish_stall_dump();
+#endif
     // The mods' stops run on the game thread before the process ends, so a mod writes what it keeps in memory.
     galaxy::mods::quit_mods(kQuitModsWait);
     log_line("host:", ("3D scenes " + std::to_string(gSceneBegins.load(std::memory_order_relaxed))).c_str());

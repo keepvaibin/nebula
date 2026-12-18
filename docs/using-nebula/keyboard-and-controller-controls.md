@@ -1,270 +1,270 @@
 ---
 title: Keyboard and controller controls
 shortTitle: Controls
-intro: Play with a keyboard and mouse or almost any controller, change the default buttons, and tune the pointer, gyro and vibration.
+intro: Play with a keyboard and mouse or almost any controller, rebind inputs, and tune pointer, gyro, and vibration settings.
 contentType: reference
 ---
 
 ## About controls
 
-The game sees one Wii Remote with a Nunchuk. Nebula turns your keyboard, mouse and controllers into that remote, and you can rebind every Wii input.
+Super Mario Galaxy expects a single Wii Remote with a Nunchuk. Nebula maps your keyboard, mouse, and controllers onto that virtual Wii Remote, and you can rebind every Wii input.
 
-These devices work at the same time:
+All of the following devices work simultaneously:
 
 * Keyboard and mouse
 * Xbox (XInput) controllers
-* Nintendo Switch Pro Controller, Joy-Con (a left and a right half play as one controller) and Nintendo Switch 2 Pro Controller
-* PlayStation controllers: DualShock 4, DualSense and DualSense Edge
-* Steam Controller (2026 and 2015) and the Steam Deck's controls
+* Nintendo Switch Pro Controller, Joy-Con (a left and right pair act as one controller), and Nintendo Switch 2 Pro Controller
+* PlayStation DualShock 4, DualSense, and DualSense Edge controllers
+* Steam Controller (2026 and 2015) and built-in Steam Deck controls
 * Generic HID game controllers
-* A real Wii Remote. For more information, see [Using a Wii Remote](using-a-wii-remote.md).
+* Real Wii Remotes (see [Using a Wii Remote](using-a-wii-remote.md))
 
-Nebula reads each controller report as it arrives, and the game takes the newest state when it reads its remotes each frame. A press made just before the game reads its remotes shows in that frame.
+Nebula processes each controller report as it arrives, and the game reads the latest input state every frame—so a button press just before the frame polls takes effect on that frame.
 
 ## Default controls
 
-Controllers follow Super Mario Galaxy on Nintendo Switch (Super Mario 3D All-Stars), with these changes:
+Controller defaults follow *Super Mario Galaxy* in *Super Mario 3D All-Stars* on Nintendo Switch, with three changes:
 
-* Star Bits are on L, LB or L1. Nintendo uses ZR.
-* ZR, RT or R2 is a spin button.
-* ZL, LT or L2 is crouch.
+* Star Bits are bound to **L**, **LB**, or **L1** (instead of **ZR**).
+* **ZR**, **RT**, or **R2** triggers a spin.
+* **ZL**, **LT**, or **L2** crouches.
 
 | Action (Wii input) | Keyboard and mouse | Xbox | Switch Pro and Switch 2 Pro | PlayStation | Steam |
 |---|---|---|---|---|---|
 | Jump, confirm (<kbd>A</kbd>) | <kbd>Space</kbd>, <kbd>Enter</kbd>, left mouse button | A | A | Cross | A |
-| Jump in play, back in menus | None | B | B | Circle | B |
+| Jump in gameplay, back in menus | None | B | B | Circle | B |
 | Star Bits, back (<kbd>B</kbd>) | <kbd>Left Shift</kbd>, <kbd>Right Shift</kbd>, right mouse button | LB | L | L1 | LB |
 | Crouch, ground pound (<kbd>Z</kbd>) | <kbd>Z</kbd>, <kbd>Left Ctrl</kbd>, <kbd>Right Ctrl</kbd> | LT | ZL | L2 | LT |
 | Reset camera (<kbd>C</kbd>) | <kbd>C</kbd> | Left stick click | Left stick click | L3 | Left stick click |
-| Spin (shake the Wii Remote) | <kbd>Q</kbd>, <kbd>E</kbd> | X, Y, RB, RT | X, Y, ZR, shake the controller | Square, Triangle, R2, shake the controller | X, Y, RT, shake the controller |
+| Spin (shake Wii Remote) | <kbd>Q</kbd>, <kbd>E</kbd> | X, Y, RB, RT | X, Y, ZR, shake controller | Square, Triangle, R2, shake controller | X, Y, RT, shake controller |
 | Move (Nunchuk stick) | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Left stick | Left stick | Left stick | Left stick |
-| Camera, first person (D-pad) | Arrow keys | D-pad | D-pad, or the right stick while the gyro points | D-pad, or the right stick while the gyro points | D-pad, or the right stick while the gyro points |
-| Pointer | Mouse, <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> | Right stick | Gyro, or the right stick when the gyro is off | Gyro, or the right stick when the gyro is off | Gyro, or the right stick when the gyro is off |
-| Recenter the pointer | <kbd>R</kbd> | Right stick click | R | R1 | RB |
+| Camera, first person (D-pad) | Arrow keys | D-pad | D-pad, or right stick while gyro points | D-pad, or right stick while gyro points | D-pad, or right stick while gyro points |
+| Pointer | Mouse, <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> | Right stick | Gyro, or right stick when gyro is off | Gyro, or right stick when gyro is off | Gyro, or right stick when gyro is off |
+| Recenter pointer | <kbd>R</kbd> | Right stick click | R | R1 | RB |
 | Pause (<kbd>Plus</kbd>) | <kbd>=</kbd>, <kbd>P</kbd> | Menu | Plus | Options | Menu |
 | <kbd>Minus</kbd> | <kbd>-</kbd>, <kbd>M</kbd> | View | Minus | Create (Share) | View |
 | HOME Menu | <kbd>H</kbd> | None | Home | PS | Steam |
-| <kbd>1</kbd>, <kbd>2</kbd> | <kbd>1</kbd>, <kbd>2</kbd> (and the number pad) | None | None | None | None |
-| Shake the Nunchuk | None | None | None | None | None |
+| <kbd>1</kbd>, <kbd>2</kbd> | <kbd>1</kbd>, <kbd>2</kbd> (and numpad) | None | None | None | None |
+| Shake Nunchuk | None | None | None | None | None |
 
-Switch buttons follow their labels: Nintendo A is Wii A. Xbox, PlayStation and Steam buttons follow their position: Cross is the bottom button, like Xbox A.
+Switch controllers follow Nintendo button labels (Nintendo **A** maps to Wii <kbd>A</kbd>). Xbox, PlayStation, and Steam controllers follow physical position (**Cross** is the bottom face button, matching Xbox **A**).
 
-These buttons have no default action: Capture, GL, GR and C (Switch 2 Pro Controller); the touchpad click, mute and the paddles (PlayStation); and QAM, L4, R4, L5, R5 and the trackpad clicks (Steam).
+The following extra buttons have no default binding: **Capture**, **GL**, **GR**, and **C** (Switch 2 Pro Controller); touchpad click, mute, and paddles (PlayStation); and **QAM**, **L4**, **R4**, **L5**, **R5**, and trackpad clicks (Steam).
 
 ### How B works on a controller
 
-B on a controller never shoots Star Bits. It is Wii <kbd>B</kbd> (back) while a screen with a back action is open, and Wii <kbd>A</kbd> (jump) otherwise. Menus include the HOME Menu, the pause menu, the galaxy map, the title screen, file select, star select, yes and no questions, the storybook and the galaxy selector in the dome. Nebula decides when you press B and keeps that choice until you release it. L, LB and L1 always send Wii <kbd>B</kbd>.
+Pressing **B** on a controller never fires Star Bits. Instead, it acts as Wii <kbd>B</kbd> (back) on menus and confirmation prompts—including the HOME Menu, pause menu, galaxy map, title screen, file select, star select, yes/no dialogs, the storybook, and the observatory dome selector—and as Wii <kbd>A</kbd> (jump) during gameplay. Nebula chooses the role when you press **B** and holds that role until you release it. **L**, **LB**, and **L1** always send Wii <kbd>B</kbd>.
 
 ### Pausing
 
-A tap of <kbd>Plus</kbd> or <kbd>Minus</kbd> pauses the game. If you press one while holding <kbd>A</kbd> or <kbd>B</kbd>, the game pauses once you release them.
+Tap <kbd>Plus</kbd> or <kbd>Minus</kbd> to pause. If you press either button while holding <kbd>A</kbd> or <kbd>B</kbd>, the game pauses as soon as you release them.
 
 ### Button pictures
 
-The game's button pictures (<kbd>A</kbd>, <kbd>B</kbd>, <kbd>C</kbd>, <kbd>Z</kbd>, <kbd>1</kbd>, <kbd>2</kbd>, <kbd>Plus</kbd> and <kbd>Minus</kbd> in the title screen, dialogue, tutorials and menus) show the button each one is bound to on the controller in use:
+In-game button prompts (<kbd>A</kbd>, <kbd>B</kbd>, <kbd>C</kbd>, <kbd>Z</kbd>, <kbd>1</kbd>, <kbd>2</kbd>, <kbd>Plus</kbd>, and <kbd>Minus</kbd> across the title screen, dialogue, tutorials, and menus) automatically adapt to the active controller and your bindings:
 
-* Xbox buttons show in their colors.
-* Switch and PlayStation buttons show in white.
-* Shoulders, triggers and stick clicks show by name.
-* A generic controller shows Xbox buttons by position.
-* A DualShock 3 shows Select and Start. A GameCube controller shows L, R, ZL, Z and Start.
+* Xbox face buttons appear in their standard colors.
+* Switch and PlayStation face buttons appear in white.
+* Shoulder buttons, triggers, and stick clicks display by label.
+* Generic controllers display Xbox-style icons by button position.
+* DualShock 3 displays **Select** and **Start**; GameCube controllers display **L**, **R**, **ZL**, **Z**, and **Start**.
 
-To keep one style whatever you use, set **Button icons** on the **GENERAL** page to **Wii**, **Xbox**, **Nintendo Switch** or **PlayStation**. With **Xbox**, **Nintendo Switch** or **PlayStation**, the settings menu's hints use that style too. With **Wii** or **Auto**, they follow the device you used last.
+To force a single icon style regardless of device, open **Settings** > **GENERAL** and set **Button icons** to **Wii**, **Xbox**, **Nintendo Switch**, or **PlayStation**. Choosing **Xbox**, **Nintendo Switch**, or **PlayStation** also applies that style to the Settings menu hints, while **Wii** and **Auto** follow the most recently used device.
 
-A texture pack that replaces the game's button pictures still shows with the **Wii** style. Nebula's own button pictures show as drawn unless a pack replaces them by name.
+Texture packs that replace original button icons remain visible when **Button icons** is set to **Wii**. Nebula's custom icon set renders as drawn unless a texture pack explicitly replaces those icon textures by name.
 
 ## Input modes
 
-Choose the input mode on the **CONTROLS** page, in its first row.
+Select an input mode in the first row of the **CONTROLS** page in Settings:
 
-| Mode | `input_mode` value | What the game reads |
+| Mode | `input_mode` value | Active input sources |
 |---|---|---|
-| **INPUT: AUTO** (default) | `auto` | Every device at once. The row shows the device in use. |
-| **INPUT: KEYBOARD+MOUSE ONLY** | `keyboard_mouse` | The keyboard and mouse only. The settings menu still answers controllers. |
-| **INPUT: CONTROLLER ONLY** | `controller` | Controllers only. |
-| **INPUT: WII REMOTE (SENSOR BAR)** | `real_wiimote` | A real Wii Remote, pointing at a sensor bar. |
-| **INPUT: WII REMOTE (MOTION)** | `wiimote_motion` | A real Wii Remote, pointing with Wii MotionPlus. |
-| **INPUT: PHONE** | `phone` | Android only. The on-screen controls. |
+| **INPUT: AUTO** (default) | `auto` | All connected devices simultaneously. The row displays the active device. |
+| **INPUT: KEYBOARD+MOUSE ONLY** | `keyboard_mouse` | Keyboard and mouse only (controllers still navigate the Settings menu). |
+| **INPUT: CONTROLLER ONLY** | `controller` | Game controllers only. |
+| **INPUT: WII REMOTE (SENSOR BAR)** | `real_wiimote` | Real Wii Remote pointing at a sensor bar. |
+| **INPUT: WII REMOTE (MOTION)** | `wiimote_motion` | Real Wii Remote pointing with Wii MotionPlus. |
+| **INPUT: PHONE** | `phone` | Android only. On-screen touch controls. |
 
-If the chosen mode has nothing to play with, for example **CONTROLLER ONLY** with no controller connected, the game stops and says so until a device is back. Press <kbd>F1</kbd> or <kbd>Enter</kbd> to open the settings menu and choose another mode.
+If no device is available for the selected mode (for example, **CONTROLLER ONLY** with no controller connected), Nebula pauses gameplay and notifies you until a device reconnects. Press <kbd>F1</kbd> or <kbd>Enter</kbd> to open Settings and switch modes.
 
 ### How Auto mode shares the pointer
 
-In **INPUT: AUTO**, the pointer belongs to the source that moved last: the mouse, the pointer keys, a right stick or a gyro. Another source takes over once the current one has been still for 250 milliseconds. A connected controller keeps the pointer on the screen.
+In **INPUT: AUTO**, whichever pointer source moved last (mouse, pointer keys, right stick, or gyro) controls the Star Pointer. Another source takes over after the active source stays still for 250 milliseconds. Keeping a controller connected keeps the pointer active on screen.
 
-With a controller connected, Auto mode ignores keys and mouse movement that software generates, such as Steam's desktop controller layout. This keeps a press from counting twice.
+While a controller is connected, Auto mode ignores synthetic keyboard and mouse input generated by software such as Steam's desktop controller layout to prevent double inputs.
 
-A real Wii Remote takes over at its first button press, and hands back when you use a key, a mouse button or a controller.
+A real Wii Remote takes priority on its first button press and yields control when you press a key, mouse button, or another controller input.
 
 ## Pointer, gyro and motion
 
 ### Mouse
 
-The mouse points while the cursor is inside the game picture, even when another window has focus. Keys and mouse buttons need the game window to have focus. The mouse pointer never hides on its own.
+Moving the mouse moves the pointer whenever the cursor is inside the game viewport, even if another window has focus. Keyboard keys and mouse buttons still require window focus. The mouse pointer never auto-hides.
 
 ### Right stick
 
-The right stick moves the pointer slowly near the center and at `pointer_speed` at full tilt. The pointer stops at the edge of the picture.
+Tilting the right stick moves the pointer slowly near the center and up to `pointer_speed` at full deflection. The pointer stops at the edges of the viewport.
 
 ### Gyro
 
-Switch, PlayStation and Steam controllers point with their gyro:
+Switch, PlayStation, and Steam controllers aim using their built-in gyroscope:
 
-* Turning the controller left or right moves the pointer sideways.
-* Tilting it up or down moves the pointer up and down.
+* Rotating left or right moves the pointer horizontally.
+* Tilting up or down moves the pointer vertically.
 
-This works with the controller held flat or upright. One picture width is 40 degrees of turn at `gyro_sensitivity=1`. Nebula measures the gyro's drift again whenever the controller rests. When you point past the picture, the pointer disappears, as with a Wii Remote, and comes back when you turn back.
+Gyro aiming works whether you hold the controller flat or upright. At `gyro_sensitivity=1`, turning 40 degrees spans one full screen width. Nebula recalibrates gyro drift whenever the controller rests. Pointing past the viewport hides the pointer (like a Wii Remote), and turning back brings it back into view.
 
 ### Touchpad
 
-PlayStation controllers can also point with their touchpad, and Steam controllers with their right trackpad. Slide a finger on it to move the pointer, as on a laptop's touchpad. When you lift the finger, the pointer stays where it is. A finger on the touchpad takes the pointer at once, even while the gyro is pointing.
+PlayStation controllers can aim with their touchpad, and Steam controllers with their right trackpad. Sliding your finger moves the pointer like a laptop trackpad, and lifting your finger leaves the pointer in place. Touching the pad takes over the pointer immediately, even when gyro aiming is active.
 
-To choose what points, open the **CONTROLS** page and set **POINTER**:
+To choose which pointer inputs are enabled, open **CONTROLS** and set **POINTER**:
 
-* **STICK**: the right stick only.
-* **MOTION**: the gyro.
-* **TOUCHPAD**: the touchpad.
-* **MOTION + TOUCHPAD**: the gyro and the touchpad. This is the default.
+* **STICK:** Right stick only.
+* **MOTION:** Gyro only.
+* **TOUCHPAD:** Touchpad only.
+* **MOTION + TOUCHPAD:** Both gyro and touchpad (default).
 
-The **POINTER** row lists only the choices the connected controller supports.
+The **POINTER** setting only displays options supported by the connected controller.
 
-**TOUCHPAD SENSITIVITY** sets how far a slide moves the pointer. At `1.0`, a slide across the whole touchpad moves the pointer one picture width. The range is `0.2` to `5.0`.
+**TOUCHPAD SENSITIVITY** controls slide distance (`0.2` to `5.0`). At `1.0`, sliding across the full width of the touchpad spans one screen width.
 
 ### Recentering the pointer
 
-Press R (Switch), R1 or RB (PlayStation, Steam), the right stick click (Xbox) or <kbd>R</kbd> (keyboard) to move the pointer to the middle of the picture. This also brings back a hidden pointer, on any menu. While you hold the button, the pointer stays in the middle and ignores gyro and stick movement. When you release it, the pointer moves from the middle, so the controller's direction at that moment becomes the new center.
+Press **R** (Switch), **R1** or **RB** (PlayStation/Steam), right stick click (Xbox), or <kbd>R</kbd> (keyboard) to center the pointer and restore a hidden pointer on any screen. Holding the button locks the pointer to the center and ignores stick or gyro movement; releasing it sets your current aim direction as the new center.
 
 ### Hiding a still pointer
 
-A controller pointer that stays within `pointer_hide_radius` of one place for `pointer_hide_seconds` disappears, as in the Switch release. The defaults are 0.12 (2.4 degrees of turn) and 4 seconds. Hand tremor inside the radius does not restart the timer.
+Like the Nintendo Switch release, a controller pointer that stays within `pointer_hide_radius` (default `0.12`, or 2.4 degrees of rotation) for `pointer_hide_seconds` (default `4` seconds) automatically hides. Small hand movements inside the radius do not reset the timer.
 
-* A hidden gyro pointer comes back only with the recenter button, at the center.
-* A hidden stick pointer also comes back when you push the stick.
+* A hidden gyro pointer reappears at the center when you press the recenter button.
+* A hidden stick pointer also reappears when you move the right stick.
 
 ### Shake
 
-On Switch, PlayStation and Steam controllers, a jolt of the controller or a fast flick of the wrist is a shake. A shake lasts 60 milliseconds, with at most one every 280 milliseconds.
+On Switch, PlayStation, and Steam controllers, a sharp jolt or quick wrist flick registers as a Wii Remote shake. Each shake lasts 60 milliseconds with a 280-millisecond cooldown.
 
 ### Tilt
 
-The game steers the Star Ball and Ray Surfing with the Wii Remote's tilt.
+Star Ball and Ray Surfing stages steer using Wii Remote tilt:
 
-* Switch, PlayStation and Steam controllers: the way you hold the controller when the section starts is level. Tilt to roll the ball, or tilt left or right to steer the ray. Press R to take the current hold as level again.
-* Xbox controllers: steer with the left stick.
-* Keyboard: steer with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.
+* **Switch, PlayStation, and Steam controllers:** Your grip orientation when the section begins is treated as level. Tilt to roll the Star Ball or tilt left and right to steer the ray. Press **R** to recalibrate level to your current grip.
+* **Xbox controllers:** Steer with the left stick.
+* **Keyboard:** Steer with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.
 
-The controller you used last decides. The pointer stays on in these sections. Outside them, the tilt stays at rest, and the pointer never rotates with the controller.
+The most recently used device controls steering, and the pointer stays visible during tilt sections. Outside tilt sections, tilt rests neutral and the pointer does not rotate with the controller.
 
 ### Camera on the right stick
 
-The game turns the camera one step for each press of the D-pad left or right. One push of the stick is one step, like one press of the Wii D-pad.
+Pushing the right stick left or right rotates the camera by one step per push, matching a single press of the Wii D-pad.
 
 ## Vibration
 
-When the game runs the Wii Remote's motor, for example for a Star Bit shot, a hit or an earthquake, the controller in use vibrates:
+When the game activates the Wii Remote rumble motor (for example, when firing Star Bits, taking damage, or during tremors), the active controller vibrates:
 
-* Xbox, PlayStation and Steam controllers use their light (high-frequency) motor.
-* Switch Pro Controllers and Joy-Con use HD Rumble.
-* The Switch 2 Pro Controller (USB) uses its rumble report.
-* A real Wii Remote gets the game's own motor commands.
+* **Xbox, PlayStation, and Steam controllers:** High-frequency (light) motor.
+* **Switch Pro Controller and Joy-Con:** HD Rumble.
+* **Switch 2 Pro Controller (USB):** Native rumble report.
+* **Real Wii Remote:** Original Wii Remote motor commands.
 
-Nebula copies the Wii Remote motor's feel: it spins up over about 30 milliseconds and down over about 60 milliseconds, so the game's short pulses feel like one soft buzz. A key or mouse button bound to a Wii input gives vibration to the keyboard, which has none.
+Nebula models the Wii Remote motor's inertia—ramping up over roughly 30 milliseconds and spinning down over 60 milliseconds—so short game pulses feel smooth. Triggering a Wii input from a keyboard or mouse routes rumble to the keyboard (which has no motor).
 
-The motor stops at once when any of these happens:
+Vibration stops immediately if any of the following occur:
 
 * The game window loses focus.
-* A pause, HOME or settings menu opens.
-* The game stalls for 100 milliseconds.
+* A pause menu, HOME Menu, or Settings menu opens.
+* Gameplay stalls for 100 milliseconds.
 * The controller disconnects.
 * Nebula exits or crashes.
 
-Turn vibration on or off with `vibration`, and set its strength with `rumble`. For more information, see [Tuning values](#tuning-values).
+Configure vibration with `vibration` (on/off) and `rumble` (strength). See [Tuning values](#tuning-values).
 
 ## Joy-Con
 
-1. Pair each Joy-Con in Windows Bluetooth settings: hold the sync button on its rail. Or attach both halves to the charging grip by USB.
-1. Start Nebula. One left and one right half pair by themselves, as Joy-Con (L/R), at every start.
+1. Pair both Joy-Con in Windows Bluetooth settings by holding the sync button on each rail, or connect both halves to a charging grip via USB.
+1. Launch Nebula. A single left and right Joy-Con pair automatically as **Joy-Con (L/R)** on startup.
 
-A Joy-Con pair uses the Switch layout and button pictures: the left half's stick, D-pad, L, ZL, Minus and Capture, and the right half's buttons, stick, R, ZR, Plus and Home. The right half points and tilts, a shake of either half counts, and both halves vibrate.
+A paired Joy-Con set uses the Nintendo Switch layout and icons: the left half provides the stick, D-pad, **L**, **ZL**, **Minus**, and **Capture**, while the right half provides face buttons, stick, **R**, **ZR**, **Plus**, and **Home**. The right half handles pointer and tilt input, shaking either half triggers a spin, and both halves vibrate.
 
 ### Pairing more than two halves
 
-With more halves connected, for two players or to swap halves, open **PAIR JOY-CON** on the **CONTROLS** page. Hold L on a left half and R on a right half to pair them, as on the Switch's **Change Grip/Order** screen. One held shoulder alone never splits another pair. Pairs are not kept between starts.
+If more than two Joy-Con are connected (for two-player setups or swapping halves), select **PAIR JOY-CON** on the **CONTROLS** page. Hold **L** on a left Joy-Con and **R** on a right Joy-Con simultaneously to pair them, just like the Switch **Change Grip/Order** screen. Holding a single shoulder button does not split an existing pair. Custom pairings are not saved across restarts.
 
-Nebula checks an empty rail on the charging grip every 2 seconds, so it finds a Joy-Con you slide in later.
+Nebula polls empty rails on a connected charging grip every 2 seconds to detect newly attached Joy-Con.
 
 ## Steam Deck, Steam Controller and 8BitDo
 
-The Steam column of the default controls covers the Steam Deck's controls and both Steam Controllers. Nebula turns off their keyboard and mouse emulation itself.
+The **Steam** column in the default controls table applies to Steam Deck controls and both Steam Controller models. Nebula disables their built-in keyboard/mouse lizard mode automatically.
 
-* Steam Deck: sticks, triggers, gyro, both trackpads' clicks, L4, R4, L5, R5 and QAM (no default action) and vibration.
-* Steam Controller (2015), by USB or its wireless receiver: the stick; the right trackpad as the right stick (the pointer); the left trackpad's clicks as the D-pad; the grips as L4 and R4; gyro; and vibration through the trackpads. Its Bluetooth LE mode is not supported. Use the receiver or USB.
-* Steam Controller (2026), by USB, Bluetooth LE or its wireless receivers: buttons, sticks, gyro and vibration. The trackpads' surfaces are not read, only their clicks.
+* **Steam Deck:** Sticks, triggers, gyro, both trackpad clicks, **L4**, **R4**, **L5**, **R5**, **QAM** (unbound by default), and vibration.
+* **Steam Controller (2015, USB or wireless dongle):** Stick, right trackpad as right stick/pointer, left trackpad clicks as D-pad, grip paddles as **L4**/**R4**, gyro, and trackpad haptics. Bluetooth LE mode is not supported—use USB or the wireless dongle.
+* **Steam Controller (2026, USB, Bluetooth LE, or wireless dongle):** Buttons, sticks, gyro, and vibration. Only trackpad clicks are read (not touch surfaces).
 
-When Steam starts Nebula as a game, Steam Input reads its own controllers and passes them to Nebula as an Xbox controller. Nebula leaves those controllers to Steam, so a press never counts twice. When you start Nebula outside Steam with Steam's controller support on, Steam keeps its desktop layout on Nebula's window. Auto mode ignores the keys and mouse movement that layout makes while a controller is connected.
+When launched through Steam, Steam Input exposes Steam controllers as Xbox controllers; Nebula yields those devices to Steam so inputs are not duplicated. When launched outside Steam with Steam's desktop controller configuration enabled, Auto mode ignores Steam's synthetic keyboard and mouse input whenever a controller is connected.
 
-8BitDo controllers work in every mode:
+8BitDo controllers work in every switch mode:
 
-* X-input works as an Xbox controller.
-* Switch works as a Pro Controller, with stick calibration and motion only where the controller supports them.
-* D-input works as a generic controller. Rebind it on the **CONTROLS** page.
+* **X-Input:** Works as an Xbox controller.
+* **Switch:** Works as a Switch Pro Controller (stick calibration and motion work if supported by the model).
+* **D-Input:** Works as a generic HID controller; rebind as needed on the **CONTROLS** page.
 
 ## Supported controllers
 
 | Controller | Connection | Notes |
 |---|---|---|
-| Xbox | XInput, slots 0 to 3 | Read while the game window has focus. |
-| Switch Pro Controller | USB or Bluetooth | Nebula reads the stick and motion calibration from the controller, and sets player light 1. |
-| Switch 2 Pro Controller | USB only | Needs the WinUSB driver on its second USB interface ("Interface 1"), for example installed with Zadig. Without it, the **CONTROLS** page shows "NEEDS WINUSB". Its Bluetooth LE connection is not supported. |
-| DualShock 4, DualSense, DualSense Edge | USB or Bluetooth | Nebula reads the motion calibration, sets the light bar to gray once and uses the light motor for vibration. Buttons, sticks, analog triggers, the touchpad click, mute and the Edge's paddles and Fn buttons are read. The touchpad surface, Sony's USB wireless adapter and third-party copies are not supported. |
-| Steam Controller (2026) | USB, Bluetooth LE or wireless receiver | See [Steam Deck, Steam Controller and 8BitDo](#steam-deck-steam-controller-and-8bitdo). |
+| Xbox | XInput (slots 0–3) | Active while the game window has focus. |
+| Switch Pro Controller | USB or Bluetooth | Reads factory stick and motion calibration and lights player LED 1. |
+| Switch 2 Pro Controller | USB only | Requires the WinUSB driver on its second USB interface ("Interface 1"), installable with Zadig. Without WinUSB, the **CONTROLS** page displays `NEEDS WINUSB`. Bluetooth LE is not supported. |
+| DualShock 4, DualSense, DualSense Edge | USB or Bluetooth | Reads motion calibration, sets the light bar to gray once, and uses the light motor for rumble. Supports buttons, sticks, analog triggers, touchpad click, mute, and Edge paddles/Fn buttons. Sony's USB wireless adapter and third-party clones are not supported. |
+| Steam Controller (2026) | USB, Bluetooth LE, or wireless receiver | See [Steam Deck, Steam Controller and 8BitDo](#steam-deck-steam-controller-and-8bitdo). |
 | Steam Controller (2015) | USB or wireless receiver | See [Steam Deck, Steam Controller and 8BitDo](#steam-deck-steam-controller-and-8bitdo). |
-| Generic controller | USB or Bluetooth (HID) | Any HID joystick or gamepad that no other row covers, listed by its product name. No vibration. |
+| Generic controller | USB or Bluetooth (HID) | Any other HID joystick or gamepad, shown by product name. Vibration is not supported. |
 
 ### Generic controller layout
 
-Nebula reads a generic controller's buttons by number. Layouts differ between controllers, so rebind it on the **CONTROLS** page if the layout is wrong.
+Generic HID controllers map inputs by button index. Because layouts vary across models, rebind inputs on the **CONTROLS** page if needed.
 
-| Input | Meaning |
+| Input | Default mapping |
 |---|---|
-| Buttons 1 to 4 | Face buttons. Button 1 jumps, and button 2 goes back in menus. |
-| Buttons 5 and 6 | Shoulders |
-| Buttons 7 and 8 | Triggers, when the controller reports them as buttons |
+| Buttons 1–4 | Face buttons (Button 1 jumps; Button 2 goes back in menus) |
+| Buttons 5–6 | Shoulders |
+| Buttons 7–8 | Triggers (when reported as buttons) |
 | Button 9 | Back |
 | Button 10 | Start |
-| Buttons 11 and 12 | Stick clicks |
+| Buttons 11–12 | Stick clicks |
 | Button 13 | Home |
 | X and Y axes | Left stick |
 | Z and Rz axes (or Rx and Ry) | Right stick |
-| The remaining pair of axes (or Brake and Accelerator) | Triggers |
+| Remaining axis pair (or Brake and Accelerator) | Triggers |
 | Hat | D-pad |
 
 ## Changing controls
 
-To change controls in the game, open the settings menu and go to the **CONTROLS** page. To open the settings menu, press <kbd>F1</kbd>, View+Menu (Xbox, Steam), Share+Options (PlayStation) or Minus+Plus (Switch). Nebula Settings has the same choices on its **Controls** tab.
+Open the in-game Settings menu by pressing <kbd>F1</kbd>, **View+Menu** (Xbox/Steam), **Share+Options** (PlayStation), or **Minus+Plus** (Switch), then go to **CONTROLS**. The external **Nebula Settings** app offers the same options on its **Controls** tab.
 
-| Row | Keyboard | Controller |
+| Row / action | Keyboard | Controller |
 |---|---|---|
-| **INPUT**: choose the input mode | <kbd>Left</kbd> or <kbd>Right</kbd> | D-pad or stick |
-| **EDIT**: choose the device to edit | <kbd>Left</kbd> or <kbd>Right</kbd> | D-pad or stick |
-| A binding row: add the next input you press | <kbd>Enter</kbd> or <kbd>Right</kbd> | A |
-| A binding row: clear it | <kbd>Backspace</kbd> | X |
-| Stop waiting for an input | <kbd>Esc</kbd> | None |
-| Apply the page | <kbd>Space</kbd> | Y |
+| **INPUT:** select input mode | <kbd>Left</kbd> / <kbd>Right</kbd> | D-pad or stick |
+| **EDIT:** select device profile to edit | <kbd>Left</kbd> / <kbd>Right</kbd> | D-pad or stick |
+| Binding row: add next pressed input | <kbd>Enter</kbd> or <kbd>Right</kbd> | A |
+| Binding row: clear bindings | <kbd>Backspace</kbd> | X |
+| Cancel waiting for input | <kbd>Esc</kbd> | None |
+| Apply changes | <kbd>Space</kbd> | Y |
 
-The **EDIT** row lists the keyboard and mouse, and each controller connected now, by model name. A model connected more than once is numbered, with its connection: USB, Bluetooth or wireless. "ACTIVE" marks the device that gave input last. A controller edits the bindings and tuning of its family: Xbox, Switch Pro, Switch 2 Pro, PlayStation or Steam.
+The **EDIT** row lists **Keyboard and mouse** alongside every currently connected controller by model name (duplicate models are numbered with their transport: USB, Bluetooth, or wireless). `ACTIVE` marks the device that most recently sent input. Editing a controller updates bindings and tuning for its entire controller family (Xbox, Switch Pro, Switch 2 Pro, PlayStation, or Steam).
 
 ### Binding rules
 
-* Each Wii input holds up to four inputs. Adding a fifth replaces the last.
-* Stick and pointer directions accept stick directions and buttons. Mouse buttons bind only to button rows.
-* A stick direction bound to a button row presses at half tilt and releases below 35%.
-* A right stick direction bound to a pointer row and to another row is the pointer while the gyro is off, and the other row while the gyro points.
-* Controller-only inputs can be chosen only while a controller is connected.
+* Each Wii input accepts up to four bindings. Adding a fifth replaces the fourth.
+* Stick and pointer direction rows accept stick axes and buttons. Mouse buttons can only be bound to button rows.
+* A stick direction bound to a button triggers at 50% tilt and releases below 35%.
+* A right-stick direction bound to both a pointer row and another row acts as the pointer while gyro is off and as the other row while gyro is active.
+* Controller-only inputs can only be bound while a controller is connected.
 
 ## The controls file
 
-Nebula saves controls in `runtime_settings.ini`, next to `config.ini`.
+Nebula stores control bindings and tuning in `runtime_settings.ini` next to `config.ini`:
 
 ```ini
 input_mode=auto
@@ -275,116 +275,117 @@ bind.switch_pro.b=L
 tune.switch_pro.gyro_sensitivity=1
 ```
 
-Each `bind.SCHEME.TARGET` line lists the inputs bound to one Wii input. Each `tune.SCHEME.NAME` line sets one tuning value.
+Each `bind.SCHEME.TARGET` line lists the inputs mapped to a Wii target, and each `tune.SCHEME.NAME` line sets a tuning parameter.
 
-When Nebula loads a file with an older `controls_version`, it updates the file: bindings and tuning values that still hold an older version's defaults take the current defaults, and values you changed stay.
+When Nebula loads an older `controls_version`, it migrates entries that still match old defaults to the current defaults while preserving your custom edits.
 
 ### Schemes
 
-`keyboard`, `xbox`, `switch_pro`, `switch_pro2`, `playstation`, `steam` and `generic`.
+`keyboard`, `xbox`, `switch_pro`, `switch_pro2`, `playstation`, `steam`, and `generic`.
 
 ### Targets
 
-`a`, `b`, `c`, `dpad_down`, `dpad_left`, `dpad_right`, `dpad_up`, `home`, `jump_back`, `minus`, `nunchuk_shake`, `one`, `plus`, `pointer_down`, `pointer_left`, `pointer_recenter`, `pointer_right`, `pointer_up`, `shake`, `stick_down`, `stick_left`, `stick_right`, `stick_up`, `two` and `z`.
+`a`, `b`, `c`, `dpad_down`, `dpad_left`, `dpad_right`, `dpad_up`, `home`, `jump_back`, `minus`, `nunchuk_shake`, `one`, `plus`, `pointer_down`, `pointer_left`, `pointer_recenter`, `pointer_right`, `pointer_up`, `shake`, `stick_down`, `stick_left`, `stick_right`, `stick_up`, `two`, and `z`.
 
 ### Input names
 
-| Device | Names |
+| Device | Valid names |
 |---|---|
-| Keyboard | Key names, for example `Space`, `LShift`, `W`, `Num1`, `F5`, `Equals`, or `VK2E` for a virtual-key code |
+| Keyboard | Key names such as `Space`, `LShift`, `W`, `Num1`, `F5`, `Equals`, or `VK2E` for a raw virtual-key code |
 | Mouse | `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5` |
 | Xbox | `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `Menu`, `View`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
 | Switch | `A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `LS`, `RS`, `Plus`, `Minus`, `Home`, `Capture`, `GL`, `GR`, `C`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
 | PlayStation | `Cross`, `Circle`, `Square`, `Triangle`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, `Options`, `Share`, `Create`, `PS`, `Touchpad`, `LeftPaddle`, `RightPaddle`, `Mute`, `LeftFn`, `RightFn`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
 | Steam | `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `Menu`, `View`, `Steam`, `QAM`, `L4`, `R4`, `L5`, `R5`, `LPad`, `RPad`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
 | Generic | `Button1` to `Button19`, `LT`, `RT`, `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight` |
-| Sticks (every controller) | `LX+`, `LX-`, `LY+`, `LY-`, `RX+`, `RX-`, `RY+`, `RY-` |
+| Sticks (all controllers) | `LX+`, `LX-`, `LY+`, `LY-`, `RX+`, `RX-`, `RY+`, `RY-` |
 
 ### Tuning values
 
-| Value (`tune.SCHEME.`) | Applies to | Range | Default |
+| Parameter (`tune.SCHEME.`) | Applies to | Range | Default |
 |---|---|---|---|
 | `gyro_pointer` | Gyro controllers | `0` or `1` | `1` |
-| `gyro_sensitivity` | Gyro controllers | `0.2` to `5.0`. At `1`, one picture width is 40 degrees. | `1` |
-| `invert_pointer_y` | Every scheme | `0` or `1` | `0` |
-| `motion` | Gyro controllers | `off`, `remote` or `nunchuk`: which Wii controller the controller's motion acts as | `remote` |
-| `pointer_deadzone` | Every scheme | `0` to `0.5` of full tilt, measured around the center | Xbox: `0.27`. Other controllers: `0.12`. |
-| `pointer_hide_radius` | Controllers | `0` to `0.5` pointer units (2 is the picture width) | `0.12` |
-| `pointer_hide_seconds` | Controllers | `0` to `60` seconds. `0` never hides the pointer. | `4` |
-| `pointer_speed` | Every scheme | `0.2` to `6.0` pointer units each second at full tilt (2 is the picture width) | Keyboard: `1.6`. Controllers: `2.4`. |
-| `rumble` | Controllers | `10` to `100` percent, in steps of 10 | `50` |
+| `gyro_sensitivity` | Gyro controllers | `0.2` to `5.0` (at `1`, 40 degrees spans one screen width) | `1` |
+| `invert_pointer_y` | All schemes | `0` or `1` | `0` |
+| `motion` | Gyro controllers | `off`, `remote`, or `nunchuk` (target Wii controller for motion) | `remote` |
+| `pointer_deadzone` | All schemes | `0` to `0.5` of full tilt from center | Xbox: `0.27`; others: `0.12` |
+| `pointer_hide_radius` | Controllers | `0` to `0.5` pointer units (`2` equals one screen width) | `0.12` |
+| `pointer_hide_seconds` | Controllers | `0` to `60` seconds (`0` disables auto-hide) | `4` |
+| `pointer_speed` | All schemes | `0.2` to `6.0` pointer units per second at full tilt (`2` equals one screen width) | Keyboard: `1.6`; controllers: `2.4` |
+| `rumble` | Controllers | `10` to `100` percent, in steps of `10` | `50` |
 | `shake_sensitivity` | Gyro controllers | `1` (hard shake) to `5` (light shake) | `3` |
-| `stick_deadzone` | Every scheme | `0` to `0.5` of full tilt | Xbox: `0.24`. Other controllers: `0.12`. |
+| `stick_deadzone` | All schemes | `0` to `0.5` of full tilt | Xbox: `0.24`; others: `0.12` |
 | `touch_pointer` | PlayStation and Steam | `0` or `1` | `1` |
-| `touch_sensitivity` | PlayStation and Steam | `0.2` to `5.0`. At `1`, a slide across the whole touchpad is one picture width. | `1` |
+| `touch_sensitivity` | PlayStation and Steam | `0.2` to `5.0` (at `1`, one full touchpad slide spans one screen width) | `1` |
 | `vibration` | Controllers | `0` or `1` | `1` |
 
 ## Settings menu
 
-To open or close the settings menu, press <kbd>F1</kbd>, View+Menu (Xbox, Steam), Share+Options (PlayStation) or Minus+Plus (Switch), or select **Settings** in the pause menu. The menu opens once you have chosen a save file, not over the logos, the title screen or file select. While it is open, the game holds still: the scene stops, the music pauses, the game's sounds fade out and a movie waits. Buttons you hold when the menu closes stay hidden from the game until you release them.
+Open or close the Settings menu by pressing <kbd>F1</kbd>, **View+Menu** (Xbox/Steam), **Share+Options** (PlayStation), or **Minus+Plus** (Switch), or by choosing **Settings** from the pause menu. Settings can be opened after you select a save file (not during boot logos, the title screen, or file select). While open, gameplay, music, sound effects, and video playback pause. Any buttons held when closing the menu are ignored by the game until you release them.
 
 | Keyboard | Controller | Action |
 |---|---|---|
-| <kbd>F1</kbd> | View+Menu, Share+Options, Minus+Plus | Open or close the menu |
-| <kbd>Tab</kbd> or <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | RB or R, LB or L | Next page, previous page |
-| <kbd>Up</kbd>, <kbd>Down</kbd> | D-pad or left stick up and down | Select a row |
-| <kbd>Left</kbd>, <kbd>Right</kbd> | D-pad or left stick left and right, A | Change the selected row |
-| <kbd>Left</kbd>, <kbd>Right</kbd>, <kbd>Space</kbd> | D-pad or left stick left and right, A | In a row of buttons, such as **Import file** and **Open**: select one and press it |
-| <kbd>Enter</kbd> | Y | Apply. On the **CONTROLS** page, use <kbd>Space</kbd> or Y. |
-| <kbd>Backspace</kbd> | X | Undo the changes. On a binding row, clear it. |
-| <kbd>Esc</kbd> | B, or Menu or Plus | Close the menu |
+| <kbd>F1</kbd> | View+Menu, Share+Options, Minus+Plus | Open or close menu |
+| <kbd>Tab</kbd> / <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | RB / R, LB / L | Next page, previous page |
+| <kbd>Up</kbd>, <kbd>Down</kbd> | D-pad or left stick up/down | Move selection |
+| <kbd>Left</kbd>, <kbd>Right</kbd> | D-pad or left stick left/right, A | Change selected value |
+| <kbd>Left</kbd>, <kbd>Right</kbd>, <kbd>Space</kbd> | D-pad or left stick left/right, A | Choose and activate a button in a button row (such as **Import file** or **Open**) |
+| <kbd>Enter</kbd> | Y | Apply changes (use <kbd>Space</kbd> or **Y** on the **CONTROLS** page) |
+| <kbd>Backspace</kbd> | X | Revert unsaved changes (clears the row on a binding row) |
+| <kbd>Esc</kbd> | B, Menu, or Plus | Close menu |
 
-On Switch controllers, A changes and B closes. On PlayStation controllers, Cross changes, Circle closes, Square clears and Triangle applies.
+On Switch controllers, **A** confirms and **B** closes. On PlayStation controllers, **Cross** confirms, **Circle** closes, **Square** clears/undoes, and **Triangle** applies.
 
 ### Using a pointer in the settings menu
 
-The mouse or a Wii Remote also works the menu: the row under the pointer is selected.
+You can also navigate Settings with a mouse or Wii Remote; hovering selects the row beneath the pointer:
 
-* A setting's arrows step it, and repeat while held. Clicking elsewhere on the row also steps it.
-* Volumes, sharpening and the controls' numbers are sliders: drag the knob, or click the track.
-* Hold A or the left mouse button on the list and move to scroll it.
-* The mouse wheel moves the selection.
+* Click a setting's arrows (or anywhere on the row) to step values; holding repeats.
+* Drag slider handles or click along the track to adjust volume, sharpening, and numeric control sliders.
+* Hold **A** or the left mouse button and drag to scroll long lists.
+* Scroll the mouse wheel to move the selection.
 
 ### Applying changes
 
-Every change waits for **Apply**, including the sound mix and text speed. Closing the menu or pressing **Undo** drops changes you did not apply. If you close the menu with changes not applied, Nebula asks first:
+All edits—including audio mix and text speed—remain staged until you select **Apply**. Pressing **Undo** or closing the menu discards unapplied changes. If you attempt to close with pending edits, Nebula prompts you:
 
-* <kbd>Enter</kbd> or Y applies them and closes.
-* <kbd>Backspace</kbd> or X discards them.
-* <kbd>Esc</kbd> or B goes back to the page.
+* <kbd>Enter</kbd> or **Y:** Apply changes and close.
+* <kbd>Backspace</kbd> or **X:** Discard changes and close.
+* <kbd>Esc</kbd> or **B:** Return to the Settings menu.
 
-A new language applies the next time Nebula starts, because the game reads it once at start.
+> [!NOTE]
+> Changing the UI or game language takes effect after you restart Nebula, because language tables are loaded once during startup.
 
 ### Pages
 
-The settings menu has these pages: **DISPLAY**, **GRAPHICS**, **CONTROLS**, **AUDIO**, **GENERAL** (text speed, button icons, language, Discord and Miis), **MODS** and **SYSTEM**. Texture packs, texture dumps and the movies folder are on the **GRAPHICS** page.
+The Settings menu contains seven pages: **DISPLAY**, **GRAPHICS**, **CONTROLS**, **AUDIO**, **GENERAL** (text speed, button icons, language, Discord integration, and Miis), **MODS**, and **SYSTEM**. Texture packs, texture dumping, and the movies folder are located under **GRAPHICS**.
 
 ### The MODS page
 
-The **MODS** page has two lists: mods that are off on the left, and mods that are on on the right. Where two mods change the same file or texture, the higher one wins.
+The **MODS** page displays two columns: disabled mods on the left and enabled mods on the right. When two enabled mods modify the same file or texture, the higher mod in the list takes priority.
 
-To move a mod, do one of these:
+To enable, disable, or reorder a mod:
 
-* Drag it with the pointer: hold A or the left mouse button on it, and release where the line shows.
-* Press A (<kbd>Space</kbd>) on it, move it with the D-pad or stick (left turns it off, right turns it on, up and down change its place), and press A again to put it down.
+* **Pointer:** Hold **A** or the left mouse button on a mod, drag it to the insertion line, and release.
+* **Keyboard or controller:** Press **A** (or <kbd>Space</kbd>) to pick up the mod, move it with the D-pad or stick (left disables, right enables, up/down reorders), and press **A** again to drop it.
 
-The buttons under the lists import a file or a folder, open the selected mod's options, open the mods folder and read the folder again. Changes wait for **Apply**, which then offers to restart, because mods load when Nebula starts. To remove a mod, use Nebula Settings.
+Action buttons below the lists let you import a file or folder, open the selected mod's options, open the `mods` folder, and rescan the folder. Selecting **Apply** prompts you to restart Nebula so the updated mod load order takes effect. To uninstall a mod permanently, use the external **Nebula Settings** application.
 
 ## HOME Menu
 
-Press <kbd>H</kbd>, Home (Switch), PS (PlayStation) or Steam (Steam controllers) to open the HOME Menu over the paused game. It has **Return to game**, **Reset** and **Quit**. **Reset** and **Quit** ask first.
+Press <kbd>H</kbd>, **Home** (Switch), **PS** (PlayStation), or **Steam** (Steam controllers) to open the HOME Menu over the paused game. It provides **Return to game**, **Reset**, and **Quit** (**Reset** and **Quit** ask for confirmation).
 
 | Keyboard | Controller | Action |
 |---|---|---|
-| <kbd>Up</kbd>, <kbd>Down</kbd>, <kbd>Left</kbd>, <kbd>Right</kbd> | D-pad or left stick | Select |
-| <kbd>Enter</kbd>, <kbd>Space</kbd> | A | Choose |
-| <kbd>Esc</kbd>, <kbd>Backspace</kbd> | B | Go back, or close the menu from the list |
+| <kbd>Up</kbd>, <kbd>Down</kbd>, <kbd>Left</kbd>, <kbd>Right</kbd> | D-pad or left stick | Select item |
+| <kbd>Enter</kbd>, <kbd>Space</kbd> | A | Confirm |
+| <kbd>Esc</kbd>, <kbd>Backspace</kbd> | B | Go back or close menu |
 
-The pointer selects the item under it, and a click chooses it.
+You can also hover with the pointer and click to select an option.
 
 ## Acknowledgements
 
-Nebula's controller code is its own implementation. Its protocol details follow SDL's zlib-licensed HIDAPI drivers for Switch, Switch 2, PlayStation 4, PlayStation 5 and the Steam Controller, Valve's zlib-licensed `controller_structs.h` and `controller_constants.h`, the Linux `hid-steam.c` driver, and dekuNukem's Nintendo Switch reverse-engineering notes. The gyro pointer's axes follow JoyShockMapper's description of player space and world space.
+Nebula implements its controller stack natively. Protocol handling references SDL's zlib-licensed HIDAPI drivers (Switch, Switch 2, PlayStation 4, PlayStation 5, and Steam Controller), Valve's zlib-licensed `controller_structs.h` and `controller_constants.h`, the Linux `hid-steam.c` driver, and dekuNukem's Nintendo Switch reverse-engineering documentation. Gyro pointer axes follow JoyShockMapper's player-space and world-space conventions.
 
 ## Further reading
 

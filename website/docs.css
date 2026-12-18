@@ -1402,3 +1402,217 @@ a.docs-nav-heading[aria-current='page'] {
     transition: none !important;
   }
 }
+
+/* --- Interactive learning widgets (Quick Check, Hints/Solutions, Language Tabs, Try-it Steps) --- */
+.docs-quiz {
+  margin: 18px 0 26px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-raised);
+}
+.docs-quiz-options {
+  display: grid;
+  gap: 10px;
+}
+.docs-quiz-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--bg-sunk);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.docs-quiz-option:hover {
+  border-color: var(--link);
+  background: #102044;
+}
+.docs-quiz-option.is-correct {
+  border-color: #46d18a;
+  background: #0d2b24;
+}
+.docs-quiz-option.is-wrong {
+  border-color: #f06e7a;
+  background: #2c1420;
+}
+.docs-quiz-letter {
+  flex: 0 0 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  font: 700 13px/1 var(--mono);
+  background: #16284f;
+  color: var(--link);
+}
+.docs-quiz-option.is-correct .docs-quiz-letter {
+  background: #1e6e48;
+  color: #dcffe9;
+}
+.docs-quiz-option.is-wrong .docs-quiz-letter {
+  background: #732331;
+  color: #ffe0e4;
+}
+.docs-quiz-text {
+  flex: 1;
+  min-width: 0;
+}
+.docs-quiz-feedback {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #09132a;
+  font-size: 15px;
+}
+.docs-quiz-feedback.is-correct {
+  border-color: #2f8b5d;
+  background: #0b241d;
+}
+.docs-quiz-feedback.is-wrong {
+  border-color: #9e3d49;
+  background: #24111a;
+}
+.docs-quiz-verdict {
+  margin: 0 0 6px;
+  font-weight: 700;
+  color: var(--heading);
+}
+.docs-quiz-feedback p:last-child {
+  margin-bottom: 0;
+}
+.docs-quiz-actions {
+  display: flex;
+  gap: 14px;
+  margin-top: 12px;
+}
+.docs-quiz-link {
+  padding: 4px 2px;
+  background: none;
+  border: 0;
+  color: var(--link);
+  font-size: 14px;
+  cursor: pointer;
+}
+.docs-quiz-link:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+}
+
+.docs-reveal {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+.docs-reveal > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  font-weight: 700;
+  color: var(--heading);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.docs-reveal > summary::before {
+  content: '\25B8';
+  color: var(--link);
+  transition: transform 0.15s ease;
+}
+.docs-reveal[open] > summary::before {
+  transform: rotate(90deg);
+}
+.docs-reveal-hint > summary::before {
+  color: var(--accent);
+}
+.docs-reveal > :not(summary) {
+  margin-left: 16px;
+  margin-right: 16px;
+}
+.docs-reveal > :last-child {
+  margin-bottom: 16px;
+}
+
+.docs-lang-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 12px;
+}
+.docs-lang-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+  color: var(--ink-soft);
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.docs-lang-pill:hover {
+  border-color: var(--link);
+  color: var(--heading);
+}
+.docs-lang-pill.is-active {
+  border-color: var(--link);
+  background: #173062;
+  color: var(--heading);
+  font-weight: 700;
+}
+
+.docs-step-progress {
+  margin-left: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+  font: 600 12px/1.4 var(--text);
+  color: var(--ink-soft);
+  vertical-align: middle;
+}
+.docs-step-progress.is-done {
+  border-color: #2f8b5d;
+  background: #0d2b24;
+  color: #a4f5c9;
+}
+.docs-try-list > li {
+  position: relative;
+  padding-left: 8px;
+}
+.docs-try-list > li.is-done {
+  color: var(--ink-soft);
+}
+.docs-step-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  border-radius: 6px;
+  border: 1px solid #36507a;
+  background: var(--bg-sunk);
+  color: transparent;
+  vertical-align: -3px;
+  cursor: pointer;
+}
+.docs-step-check[aria-pressed='true'] {
+  border-color: #46d18a;
+  background: #1e6e48;
+  color: #dcffe9;
+}
+.docs-step-check[aria-pressed='true']::after {
+  content: '\2713';
+  font-size: 13px;
+  font-weight: 700;
+}

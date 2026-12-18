@@ -1,100 +1,104 @@
 ---
 title: Adding models
 shortTitle: Add models
-intro: Replace one of the game's models, or add a model of your own, from a glTF file exported by Blender or any other 3D tool.
+intro: Replace an existing game model or add a custom 3D model from a glTF 2.0 file exported by Blender or another 3D editor.
 contentType: how-tos
 ---
 
 ## About models in a mod
 
-A mod's models are glTF 2.0 files (`.glb`, or `.gltf` with its files beside it). When the game loads the mod, Nebula cooks each one into the game's own model format, so a mod's model is drawn exactly like the game's models, on every renderer, at no extra cost.
+Nebula imports custom models from glTF 2.0 files (`.glb`, or `.gltf` alongside its external buffers and textures). When Nebula loads your mod, it cooks each glTF file into the native model format used by the game, so custom models render identically across all graphics backends with no runtime overhead.
 
-There are two ways to use a model:
+You can use models in two ways:
 
-* Replace a game model. Put the file at the game model's path. Everywhere the game draws that model, it draws yours.
-* Add a new model. Put the file in the mod's `assets/` folder. Your code draws it, or your objects use it.
+* **Replace a game model:** Place your model at the target game model's path. Everywhere the game renders that model, it renders yours instead.
+* **Add a new model:** Place your model in the mod's `assets/` directory, then reference it from your code or custom object definitions.
 
-LumaLink cooks every model when you run `lumalink check`, so a model the game can't use is found on your computer, before you share the mod.
+Running `lumalink check` cooks every model locally, catching invalid geometry, missing joints, or unsupported extensions before you distribute your mod.
 
 ## Prerequisites
 
-* LumaLink and an installed Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A mod folder. For more information, see [Creating a mod](creating-a-mod.md).
-* A 3D tool that exports glTF 2.0, such as Blender.
+* LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* An existing mod folder. For more information, see [Creating a mod](creating-a-mod.md).
+* A 3D authoring tool that exports glTF 2.0, such as Blender.
 
 ## Exporting from your 3D tool
 
-Export with these settings:
+Configure your glTF 2.0 exporter with the following settings:
 
-| Setting | Value |
+| Setting | Requirement |
 |---|---|
-| Format | glTF Binary (`.glb`), or glTF Separate (`.gltf` with its files) |
-| Up axis | +Y up. The model faces +Z. These are glTF's defaults. |
-| Unit | 1 meter is 100 of the game's units. A 1 m cube is 100 units on each side. |
-| Geometry | Triangles. Strips and fans are turned into triangles. Points and lines are refused. |
-| Skin weights | At most 4 joints for each vertex. |
-| Textures | PNG or JPEG. |
+| Format | glTF Binary (`.glb`) or glTF Separate (`.gltf` with accompanying `.bin` and texture files) |
+| Coordinate system | `+Y` up, facing `+Z` (standard glTF defaults) |
+| Scale | 1 meter equals 100 game units (a 1 m cube is 100 units on each side) |
+| Geometry | Triangles only. Triangle strips and fans are triangulated automatically; points and lines are rejected. |
+| Skin weights | Maximum of 4 joint influences per vertex |
+| Textures | PNG or JPEG |
 
-Don't change the axes or the winding of triangles: Nebula converts them to the game's own.
+> [!NOTE]
+> Keep the default glTF axis orientation and triangle winding order. Nebula converts them to the game's coordinate space automatically during cooking.
 
 ## Replacing a game model
 
-1. Find the model's archive and name. To list the game's models whose path contains `Kuribo`:
+1. Find the target model's archive and filename. For example, to list all game models whose paths contain `Kuribo`:
 
    ```shell
    lumalink list models Kuribo
    ```
 
-   Each line names a model and how many animations it has, for example `ObjectData/Kuribo.arc/Kuribo.bdl: animations: 12`.
-1. Add your file at the same path, with `.glb` in place of the game's ending:
+   Each line shows a model path and its animation count, such as `ObjectData/Kuribo.arc/Kuribo.bdl: animations: 12`.
+
+1. Add your `.glb` file at the same archive path, replacing the `.bdl` or `.bmd` extension with `.glb`:
 
    ```shell
    lumalink add file Kuribo.glb my-mod --at ObjectData/Kuribo.arc/Kuribo.glb
    ```
 
-   LumaLink copies it to `layers/base/files/ObjectData/Kuribo.arc/Kuribo.glb`.
-1. Check the mod:
+   LumaLink copies the file to `layers/base/files/ObjectData/Kuribo.arc/Kuribo.glb`.
+
+1. Validate the mod:
 
    ```shell
    lumalink check my-mod
    ```
 
-Your model replaces only the model file. The archive's other files stay as the game has them: its animations, collision and other models.
+Your replacement overrides only the model file. All other files in the archive—animations, collision meshes, and sibling models—remain untouched.
 
-If an archive has both a `NAME.bdl` and a `NAME.bmd`, name your file `NAME.bdl.glb` or `NAME.bmd.glb` to say which one it replaces.
+> [!TIP]
+> If an archive contains both `NAME.bdl` and `NAME.bmd`, name your file `NAME.bdl.glb` or `NAME.bmd.glb` to specify which model to replace.
 
 ### Keeping the game's joints
 
-The game's animations and code move a model's joints by number and by name. When your model replaces a game model, Nebula matches your joints to the game model's joints by name, so each keeps the game's number.
+Game animations and gameplay code drive model skeletons by joint index and joint name. When you replace a game model, Nebula matches your skeleton's joints to the original model by name so every joint keeps its original index.
 
-* Every joint of the game model must be in your model, with the same name. A missing joint is an error that names it.
-* Your model can have extra joints. They follow their parents and play none of the game's animations.
-* If the game model has only one joint, as most objects and map parts do, your model's root is that joint whatever its name.
+* **Required joints:** Every joint present in the original game model must exist in your model with the exact same name. Missing joints cause a validation error listing each missing name.
+* **Extra joints:** You can include additional joints. They inherit transforms from their parent joints and are unaffected by original game animations.
+* **Single-joint models:** If the original game model has only one joint (typical for static props and map parts), Nebula maps your model's root joint to it regardless of name.
 
-The error for a missing joint names the joint the game uses.
-
-To replace Mario or Luigi, use `lumalink add character`, which matches joints for you. For more information, see [lumalink add](../reference/lumalink-commands/add.md).
+> [!TIP]
+> To replace Mario or Luigi, use `lumalink add character`, which handles joint matching automatically. For more information, see [lumalink add](../reference/lumalink-commands/add.md).
 
 ### Hiding a game model
 
-To hide a game model without replacing it, add a file named `NAME.model.json` beside where the model would be, holding only:
+To hide a game model without replacing its geometry, place a `NAME.model.json` file at the model's path containing:
 
 ```json
 { "hide": true }
 ```
 
-The game keeps the model's joints, so its animations and code still work, and draws nothing.
+The game preserves the model's skeleton—so animations, hitboxes, and gameplay logic continue working—while skipping rendering.
 
 ## Adding a new model
 
-1. Add the file to the mod's assets:
+1. Copy the model into your mod's `assets/` directory:
 
    ```shell
    lumalink add asset Keeper.glb my-mod
    ```
 
-   LumaLink copies it to `layers/base/assets/Keeper.glb`. To put it in a folder, add `--at characters/Keeper.glb`.
-1. Name the model in your code by its path in `assets/`, without the ending. In LumaScript, `model "Keeper"` names it, and the build checks that the file exists. This example uses LumaKit, so add it to the mod's needs with `lumalink add need lumakit my-mod`:
+   LumaLink copies the file to `layers/base/assets/Keeper.glb`. Pass `--at characters/Keeper.glb` to place it in a subdirectory.
+
+1. Reference the model in LumaScript using `model "PATH"` (relative to `assets/`, without the file extension). The compiler verifies at build time that the asset exists. The following example uses LumaKit, so add it as a dependency first with `lumalink add need lumakit my-mod`:
 
    ```lumascript
    use kit.actor
@@ -108,19 +112,19 @@ The game keeps the model's joints, so its animations and code still work, and dr
    }
    ```
 
-   The kind's `name` is the class name a stage places it by. For more information, see [Placing objects in stages](placing-objects-in-stages.md).
+   The `name` field defines the object class name used in stage placement tables. For more information, see [Placing objects in stages](placing-objects-in-stages.md).
 
-The game knows a mod's model as `MOD-ID:PATH`, so it never collides with the game's models or another mod's.
+Nebula namespaces custom models as `MOD-ID:PATH`, preventing naming collisions with base game models or other mods.
 
 ### Attaching a model to an object
 
-To draw a model on an object that already exists, attach it to one of the object's joints. LumaKit does this for you. Add it to the mod's needs first:
+To render a custom model on an existing in-game actor, attach it to one of the actor's joints with LumaKit. First, add LumaKit to your mod's dependencies:
 
 ```shell
 lumalink add need lumakit my-mod
 ```
 
-For example, to put a model in Mario's right hand in the Good Egg Galaxy:
+For example, to attach a lantern model to Mario's right hand in Good Egg Galaxy:
 
 ```lumascript
 use kit.actor
@@ -132,71 +136,79 @@ on stage "EggStarGalaxy" {
 }
 ```
 
-The model moves to the joint every frame. To place it away from the joint, pass an offset as the fourth argument. It stays until you call `held.remove()` or the object is gone. While the object is hidden, so is the model.
+The attached model tracks the joint every frame and hides automatically whenever the parent actor is hidden. Pass a fourth offset argument to shift the model relative to the joint. The attachment persists until you call `held.remove()` or the parent actor is destroyed.
 
-If the model isn't in the mod or the game, nothing is attached and the mod log says so.
+If the requested model does not exist in your mod or the base game, nothing is attached and Nebula logs a warning in the mod log.
 
 ## Levels of detail
 
-The game draws a simpler model of some objects when the player is far away. The far model has `Low` at the end of its name, with that capital:
+The game swaps certain objects to simplified low-detail meshes when they are far from the camera. Low-detail models end with the exact uppercase suffix `Low`:
 
-* To replace a game model's far model, replace `ObjectData/NAMELow.arc/NAMELow.glb` like any other model.
-* To give a new model a far model, add `assets/PATHLow.glb` beside `assets/PATH.glb`. Nebula switches between them where the game switches its own: in the parts of a stage where the game draws its far models.
+* **Replacing a game LOD model:** Replace `ObjectData/NAMELow.arc/NAMELow.glb` just like any other model replacement.
+* **Adding a LOD model for a custom asset:** Place `assets/PATHLow.glb` alongside `assets/PATH.glb`. Nebula switches between the base and low-detail meshes automatically in stage zones that use distance LODs.
 
-A far model whose base model isn't in the mod is an error.
+> [!WARNING]
+> Including a `*Low.glb` asset without a matching base model in your mod fails validation.
 
 ## Sockets
 
-A socket is a named point on a model where effects and other models are attached. To add one, add an empty node (one with no mesh) named `socket:NAME` under the joint it follows. Nebula makes it a joint named `NAME`.
+A socket is a named attachment point on a model for spawning particle effects or attaching secondary models. To define a socket, create an empty node (a node with no mesh) named `socket:NAME` parented under the joint it should follow. Nebula cooks it into a joint named `NAME`.
 
-Each socket needs a name of its own, different from every joint's name.
+Each socket name must be unique and must not match any existing joint name on the model.
 
 ## Billboards
 
-A part of a model that always turns to face the camera is a billboard. To make a node a billboard, set its custom properties (glTF `extras`):
+A billboard node rotates automatically to face the camera. To mark a node as a billboard, add a custom property in its glTF `extras` object:
 
 ```json
 "extras": { "nebula": { "billboard": "y" } }
 ```
 
-`"y"` turns it around its vertical axis only. `"xy"` turns it fully to face the camera.
+* `"y"` rotates the node around its vertical axis only (cylindrical billboard).
+* `"xy"` rotates the node on both axes to face the camera directly (spherical billboard).
 
 ## Special drawing passes
 
-Some of the game's objects draw a model again with values of their own in place of its materials: the player's light, reflection and fading, the flexible sphere's bending, and the search light's cone. A model gets these passes only when its file says it is drawn under them. Name them in the file's top-level custom properties:
+Some game objects re-render their models with custom override materials—for example, player lighting, reflections, and fade effects, flexible sphere deformation, or searchlight cones. Custom models opt into these passes by declaring them in the glTF file's top-level `extras`:
 
 ```json
 "extras": { "nebula": { "passes": ["player"] } }
 ```
 
-* `"player"`: drawn as the player (light, reflection, fading).
-* `"flexible"`: drawn by the flexible sphere.
-* `"search_light"`: drawn as the search light's cone (its first material).
+Supported pass names:
 
-A model that replaces a game model under the same name is drawn under that model's passes without this. A name not in this list is refused.
+| Pass | Behavior |
+|---|---|
+| `"player"` | Enables player-specific lighting, reflection, and fade passes |
+| `"flexible"` | Enables flexible sphere mesh deformation |
+| `"search_light"` | Renders the model's first material as a searchlight cone |
+
+Replacement models that keep the original game model's name inherit its drawing passes automatically and do not need this declaration. Unknown pass names are rejected by `lumalink check`.
 
 ## Materials
 
-Each glTF material becomes a material of the game's model:
+Nebula converts each glTF material into a native game material with PBR lighting support:
 
-* The base color, from the factor and the texture.
-* Metallic, roughness, normal, emissive and occlusion maps, lit by Nebula's lighting.
-* `alphaMode`: `OPAQUE`, `MASK` with `alphaCutoff`, or `BLEND`.
-* `doubleSided`.
-* `KHR_texture_transform` on the base color texture, with equal scales on both axes. It can be animated with `KHR_animation_pointer`.
-* `KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_materials_ior` and `KHR_materials_transmission`.
+* **Base color:** `baseColorFactor` and `baseColorTexture`.
+* **PBR maps:** Metallic-roughness, normal, emissive, and ambient occlusion maps, lit by Nebula's renderer (including ray tracing). For details on how glTF PBR properties map to ray tracing, see [Customizing ray tracing](customizing-ray-tracing.md).
+* **Alpha modes:** `OPAQUE`, `MASK` (with `alphaCutoff`), and `BLEND`.
+* **Face culling:** `doubleSided`.
+* **UV transforms:** `KHR_texture_transform` on the base color texture with uniform X/Y scale (animatable via `KHR_animation_pointer`).
+* **Material extensions:** `KHR_materials_unlit`, `KHR_materials_emissive_strength`, `KHR_materials_ior`, and `KHR_materials_transmission`.
 
-Nebula reads the extensions `KHR_texture_transform`, `KHR_animation_pointer`, `KHR_mesh_quantization` and the material extensions above. A file that requires any other extension is refused. Export it without.
+Nebula supports `KHR_texture_transform`, `KHR_animation_pointer`, `KHR_mesh_quantization`, and the material extensions listed above. Models that list any other extension in `extensionsRequired` are rejected—disable unsupported extensions before exporting.
 
-To write a material's look in code, see [Writing material shaders](writing-material-shaders.md).
+To drive material appearance with custom shader logic, see [Writing material shaders](writing-material-shaders.md).
 
 ## Animations
 
-Each animation in a model's file is cooked beside the model. An animation with the same name as one of the game's animations for that model replaces it, and the game's other animations stay. For more information, see [Adding animations](adding-animations.md).
+Every animation clip stored inside a model's `.glb` or `.gltf` file is cooked alongside the model. When replacing a game model, any clip sharing a name with an original game animation overrides that animation while leaving all other game animations intact. For more information, see [Adding animations](adding-animations.md).
 
 ## Collision
 
-A model named `NAME.kcl.glb` is solid ground the player stands on, not something drawn. Put it beside the model of the same name, in the same archive or in `assets/`. Each of its materials is one kind of ground. Set the kind in the material's custom properties:
+A glTF file named `NAME.kcl.glb` defines solid collision geometry rather than a rendered mesh. Place it beside the corresponding visual model in the same archive or in `assets/`.
+
+Each material on the collision mesh defines a surface type via its glTF `extras`:
 
 ```json
 "extras": { "Floor_code": 0, "Wall_code": 0, "Sound_code": 1, "Camera_id": -1, "Camera_through": 0 }
@@ -204,21 +216,22 @@ A model named `NAME.kcl.glb` is solid ground the player stands on, not something
 
 ## Troubleshooting
 
-`lumalink check` reports each problem with the file, and the mesh, joint, node or material by its name. The most common:
+`lumalink check` reports the exact file along with the offending mesh, joint, node, or material name:
 
-| Message | What to do |
+| Error or note | Resolution |
 |---|---|
-| The game's model has the joint "NAME", which this model lacks | Add a joint with that name, or rename yours to match. |
-| ARCHIVE has no game model of this name | The file is in `files/` but the game has no model there. Check the name with `lumalink list models`, or put a new model in `assets/`. |
-| ARCHIVE has both NAME.bdl and NAME.bmd | Name the file `NAME.bdl.glb` or `NAME.bmd.glb`. |
-| The mesh weighs vertices on more than four joints | Limit the weights to 4 for each vertex in your 3D tool, and export again. |
-| The mesh has no normals | A note: Nebula gives each triangle its own normal. Export normals for smooth shading. |
-| The file requires an extension Nebula does not read | Turn off that extension when you export. |
-| A joint or material name has a letter the game's models cannot hold | Use English letters, digits and signs only. |
+| `The game's model has the joint "NAME", which this model lacks` | Add a joint named `NAME` to your skeleton, or rename an existing joint to match. |
+| `ARCHIVE has no game model of this name` | You placed a file in `files/` where no base game model exists. Verify the path with `lumalink list models`, or move new models to `assets/`. |
+| `ARCHIVE has both NAME.bdl and NAME.bmd` | Rename your file to `NAME.bdl.glb` or `NAME.bmd.glb` to specify which model to replace. |
+| `The mesh weighs vertices on more than four joints` | Limit skinning weights to 4 joints per vertex in your 3D tool and re-export. |
+| `The mesh has no normals` | Informational note: Nebula generates flat per-triangle normals. Export vertex normals for smooth shading. |
+| `The file requires an extension Nebula does not read` | Disable the unsupported glTF extension in your exporter and re-export. |
+| `A joint or material name has a letter the game's models cannot hold` | Rename joints and materials using ASCII letters, digits, and standard punctuation only. |
 
 ## Further reading
 
 * [Adding animations](adding-animations.md)
 * [Writing material shaders](writing-material-shaders.md)
+* [Customizing ray tracing](customizing-ray-tracing.md)
 * [Placing objects in stages](placing-objects-in-stages.md)
 * [About mod files and layers](../concepts/mod-files-and-layers.md)

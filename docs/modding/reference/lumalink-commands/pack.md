@@ -1,13 +1,13 @@
 ---
 title: lumalink pack
 shortTitle: pack
-intro: Write a mod folder as a .luma, after the validator passes it with every rule checked.
+intro: Validate a mod folder against every rule and package it into a distributable `.luma` archive.
 contentType: reference
 ---
 
 ## About lumalink pack
 
-Write a mod folder as a .luma, after the validator passes it with every rule checked.
+`lumalink pack` runs the full Nebula validator on a mod folder and packages it into a `.luma` archive once every check passes.
 
 ## Example
 
@@ -25,24 +25,24 @@ lumalink pack [OPTIONS] <FOLDER>
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | The mod folder. |
+| `<FOLDER>` | Path to the mod folder. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `-o, --output <FILE>` | The .luma to write. Default: <id>-<version>.luma beside the folder. |
-| `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |
-| `--platform <PLATFORM>` | A platform to check the code for (repeat for several). Default: the seven the game runs mods on, as build makes. |
-| `--game <FILE>` | Your imported game (Nebula's game.pak): its files, tables and keys. Default: the installed Nebula's when it is the target's release, else the disc imported for the target. |
-| `--no-installed` | Leave out the installed game: only what --game and --names name is read, and the rules they would check are named as not checked. |
-| `--mods <FOLDER>` | Your mod folder: the mods (folders and .luma files) a mod's needs are found in. Without it, they are looked for beside the mod, in the installed game's mods and in the mods that come with the game. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `-o, --output <FILE>` | Destination path for the `.luma` archive. Default: `<id>-<version>.luma` alongside `<FOLDER>`. |
+| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release, otherwise the target's bundled metadata. |
+| `--platform <PLATFORM>` | Target platform to check code for (repeatable). Default: the seven platforms that run mod code. |
+| `--game <FILE>` | Path to your imported game archive (`game.pak`) containing game files, tables, and keys. Default: the installed Nebula's `game.pak` if it matches the target release, otherwise the disc imported for the target. |
+| `--no-installed` | Ignore the installed copy of Nebula. Reads only the paths passed via `--game` and `--names`, and reports skipped rules whose inputs were omitted. |
+| `--mods <FOLDER>` | Directory containing dependency mods (mod folders and `.luma` files). If omitted, LumaLink searches beside the mod folder, in the installed Nebula's mods directory, and in bundled mods. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
-Findings carry the validator's codes, the same ones the game shows.
+All output and help text support the game's 14 languages via `--language`.
+Diagnostic findings report the same validator codes shown in Nebula.
 
 ## Further reading
 

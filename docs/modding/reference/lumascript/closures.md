@@ -1,17 +1,15 @@
 ---
 title: Closures
 shortTitle: Closures
-intro: Functions as values in LumaScript.
+intro: First-class function values, by-value captures, and object-handle restrictions in LumaScript.
 contentType: reference
 ---
 
 ## About closures
 
-A closure is a function written as a value. You pass closures to services and LumaKit to receive events and answers.
+A closure is an anonymous function treated as a value. Closures are commonly passed to SDK services and LumaKit APIs as event handlers or asynchronous callbacks.
 
-`fn(x: int) -> int { return x + step }` makes a closure; it copies what it uses from around it when made (it
-never refers to a local that may end). A closure may be stored and called later. It may not capture a view of a
-game object; it captures a `ref` instead.
+The expression `fn(x: int) -> int { return x + step }` creates a closure that captures referenced outer variables by value at creation time, so it never holds dangling references to stack locals. Closures can be stored and invoked later, but they cannot capture a live view of a game object—capture a `ref<C>` handle instead.
 
 ## Further reading
 

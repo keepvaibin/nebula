@@ -1,13 +1,13 @@
 ---
 title: lumalink convert
 shortTitle: convert
-intro: Convert a published mod (Riivolution pack, disc-layout folder, loose files, texture pack, Gecko list) to a mod folder, each file cooked as the game cooks it.
+intro: Convert an existing Wii mod into a Nebula mod folder with assets cooked for Nebula.
 contentType: reference
 ---
 
 ## About lumalink convert
 
-Convert a published mod (Riivolution pack, disc-layout folder, loose files, texture pack, Gecko list) to a mod folder, each file cooked as the game cooks it.
+`lumalink convert` converts a published Wii mod—including Riivolution packs, disc-layout folders, loose files, texture packs, and Gecko code lists—into a Nebula mod folder, cooking each supported asset into the format Nebula expects.
 
 ## Example
 
@@ -25,23 +25,23 @@ lumalink convert [OPTIONS] <PATH> <FOLDER>
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | The mod folder to write; it must not exist. |
-| `<PATH>` | The mod: a folder, an archive (.zip, .7z, .rar) or a file. |
+| `<FOLDER>` | Destination path for the new mod folder. Must not already exist. |
+| `<PATH>` | Source mod to convert: a folder, archive (`.zip`, `.7z`, `.rar`), or single file. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--game <FILE>` | Your imported game (Nebula's game.pak): files are placed and textures named against it. |
-| `--name <NAME>` | The mod's name, in place of the pack's or the file's. |
-| `--author <AUTHOR>` | Who made it (repeat for several), in place of the pack's authors. |
-| `--accept-losses` | Write the mod without the files the game cannot use, naming each. |
-| `--base <DISC>` | Your own disc (an image or an extracted folder): patches that write part of a file are applied to its bytes, and a changed program is compared with its program. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--game <FILE>` | Path to your imported game archive (`game.pak`), used to resolve file placement and texture names. |
+| `--name <NAME>` | Mod name to use instead of the source pack or filename. |
+| `--author <AUTHOR>` | Mod author to record instead of the source pack's authors (repeatable). |
+| `--accept-losses` | Write the converted mod while omitting unsupported files, listing each skipped file in the output. |
+| `--base <DISC>` | Path to your disc image or extracted disc folder. Used to apply partial-file binary patches and diff modified executables against the base binary. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.
 
 ## Further reading
 

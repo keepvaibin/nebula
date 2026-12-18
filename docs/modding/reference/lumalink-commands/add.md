@@ -1,13 +1,13 @@
 ---
 title: lumalink add
 shortTitle: add
-intro: Add a part to a mod by command, checked before it is kept: `add need lumakit <folder>`, `add option balls <folder> --kind number --default 3 --name Balls`, `add file title.arc <folder> --at LayoutData/Title.arc`, `add character <model.glb> <folder> --replaces mario`.
+intro: Add a validated dependency, option, asset, character, or manifest entry to a mod folder.
 contentType: reference
 ---
 
 ## About lumalink add
 
-Add a part to a mod by command, checked before it is kept: `add need lumakit <folder>`, `add option balls <folder> --kind number --default 3 --name Balls`, `add file title.arc <folder> --at LayoutData/Title.arc`, `add character <model.glb> <folder> --replaces mario`.
+`lumalink add` adds a component, asset, or manifest entry to a mod folder and validates the change before saving it. Common uses include adding dependencies (`add need lumakit <folder>`), configurable options (`add option balls <folder> --kind number --default 3 --name Balls`), game file replacements (`add file title.arc <folder> --at LayoutData/Title.arc`), and custom character models (`add character <model.glb> <folder> --replaces mario`).
 
 ## Example
 
@@ -27,49 +27,49 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 
 | Argument | Description |
 |---|---|
-| `<FOLDER>` | The mod folder. |
-| `<VALUE>` | What the item takes: a model (.glb), a mod's id, a name, a language, a file, a table's game path. |
-| `<ITEM>` | What to add: character, need, conflict, after, before, takes-over, author, text, permission, option, layer, file, asset, texture, icon, picture, save, patch, script. |
+| `<FOLDER>` | Path to the mod folder. |
+| `<VALUE>` | Value for the item type: a model (`.glb`), mod ID, name, language code, file path, or game table path. |
+| `<ITEM>` | Kind of item to add: `character`, `need`, `conflict`, `after`, `before`, `takes-over`, `author`, `text`, `permission`, `option`, `layer`, `file`, `asset`, `texture`, `icon`, `picture`, `save`, `patch`, or `script`. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--replaces <NAME>` | The game character or model it stands in for: mario, luigi, or a model's name. |
-| `--as <PATH>` | character: written as the mod's own model layers/base/assets/PATH.glb, drawn on that character's skeleton by the mod's code; the game's model and its parts stay. |
-| `--joint <GAME=SOURCE>` | character: the game's joint GAME follows the model's joint SOURCE, whatever the automatic match finds; GAME= follows none (repeat for several). |
-| `--version <RANGE>` | need: the versions of the mod that do (a semver range). Default: any. |
-| `--why <TEXT>` | conflict, permission, save: why, one line shown to the player. |
-| `--host <HOST>` | permission net.internet: a host it reaches (repeat for several). |
-| `--root <ROOT>` | permission fs.exchange: a root it reads or writes (repeat for several). |
-| `--kind <KIND>` | option: choice, number, toggle, text or key. |
-| `--default <VALUE>` | option: its value until the player sets one. For a key, a JSON object as in luma.json gives each device its own, for example keyboard key:q and pad dpad_up. |
-| `--name <TEXT>` | option: its name on the Mods screen; text: the mod's name in that language. |
-| `--summary <TEXT>` | text: the mod's summary in that language. |
-| `--min <NUMBER>` | option number: the least value. |
-| `--max <NUMBER>` | option number: the most value. |
-| `--step <NUMBER>` | option number: the step between values. |
-| `--value <VALUE>` | option choice: a value, or value=name shown (repeat for each, in order). |
-| `--max-length <COUNT>` | option text: the most characters. |
-| `--when-option <KEY=VALUE>` | layer: it applies when the option has the value (repeat; a key twice: any of its values). |
-| `--when-region <REGION>` | layer: it applies in these regions (repeat for several). |
-| `--when-language <LANGUAGE>` | layer: it applies in these languages' folders (repeat for several). |
-| `--when-platform <PLATFORM>` | layer: it applies on these platforms (repeat for several). |
-| `--when-code` | layer: the mod's code chooses it before content loads. |
-| `--at <PATH>` | file: the game path it is placed at; asset: its path in the mod (default its name); texture: the game texture's name (default the file's name). |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--layer <LAYER>` | file, asset, texture, patch: the layer it goes into. |
-| `--region <REGION>` | save: the region the save file is for. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
-| `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |
-| `--platform <PLATFORM>` | A platform to check the code for (repeat for several). Default: the seven the game runs mods on, as build makes. |
-| `--game <FILE>` | Your imported game (Nebula's game.pak): its files, tables and keys. Default: the installed Nebula's when it is the target's release, else the disc imported for the target. |
-| `--no-installed` | Leave out the installed game: only what --game and --names name is read, and the rules they would check are named as not checked. |
-| `--mods <FOLDER>` | Your mod folder: the mods (folders and .luma files) a mod's needs are found in. Without it, they are looked for beside the mod, in the installed game's mods and in the mods that come with the game. |
-| `-h, --help` | Print this help. |
+| `--replaces <NAME>` | Game character or model to replace: `mario`, `luigi`, or a model name. |
+| `--as <PATH>` | For `character`: write the model as a mod asset at `layers/base/assets/<PATH>.glb` so your mod code can render it on the target character's skeleton without replacing the base game model. |
+| `--joint <GAME=SOURCE>` | For `character`: map game joint `GAME` to model joint `SOURCE`, overriding automatic joint matching. Use `GAME=` to leave a joint unmapped. Repeatable. |
+| `--version <RANGE>` | For `need`: compatible semver version range for the dependency. Default: any version. |
+| `--why <TEXT>` | For `conflict`, `permission`, and `save`: single-line explanation displayed to players. |
+| `--host <HOST>` | For `permission net.internet`: allowed destination host (repeatable). |
+| `--root <ROOT>` | For `permission fs.exchange`: allowed directory root for reading or writing (repeatable). |
+| `--kind <KIND>` | For `option`: option type (`choice`, `number`, `toggle`, `text`, or `key`). |
+| `--default <VALUE>` | For `option`: default value used until the player changes it. For `key` options, pass a JSON object matching the `luma.json` schema to assign per-device bindings (for example, keyboard `key:q` and gamepad `dpad_up`). |
+| `--name <TEXT>` | For `option`: label displayed on the Mods screen. For `text`: localized mod name for that language. |
+| `--summary <TEXT>` | For `text`: localized mod summary for that language. |
+| `--min <NUMBER>` | For `option` (`number`): minimum allowed value. |
+| `--max <NUMBER>` | For `option` (`number`): maximum allowed value. |
+| `--step <NUMBER>` | For `option` (`number`): increment between allowed values. |
+| `--value <VALUE>` | For `option` (`choice`): choice entry, written as `value` or `value=display name` (repeatable, order preserved). |
+| `--max-length <COUNT>` | For `option` (`text`): maximum character count. |
+| `--when-option <KEY=VALUE>` | For `layer`: activate the layer when option `KEY` equals `VALUE` (repeatable; repeating the same key matches any of its values). |
+| `--when-region <REGION>` | For `layer`: activate the layer in the specified game regions (repeatable). |
+| `--when-language <LANGUAGE>` | For `layer`: activate the layer for the specified language folders (repeatable). |
+| `--when-platform <PLATFORM>` | For `layer`: activate the layer on the specified platforms (repeatable). |
+| `--when-code` | For `layer`: let mod code decide whether to activate the layer before content loads. |
+| `--at <PATH>` | Target path: for `file`, the game path to replace; for `asset`, the path inside the mod (default: filename); for `texture`, the game texture name (default: filename). |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--layer <LAYER>` | For `file`, `asset`, `texture`, and `patch`: target layer name. |
+| `--region <REGION>` | For `save`: game region for the save file. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
+| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release, otherwise the target's bundled metadata. |
+| `--platform <PLATFORM>` | Target platform to check code for (repeatable). Default: the seven platforms that run mod code. |
+| `--game <FILE>` | Path to your imported game archive (`game.pak`) containing game files, tables, and keys. Default: the installed Nebula's `game.pak` if it matches the target release, otherwise the disc imported for the target. |
+| `--no-installed` | Ignore the installed copy of Nebula. Reads only the paths passed via `--game` and `--names`, and reports skipped rules whose inputs were omitted. |
+| `--mods <FOLDER>` | Directory containing dependency mods (mod folders and `.luma` files). If omitted, LumaLink searches beside the mod folder, in the installed Nebula's mods directory, and in bundled mods. |
+| `-h, --help` | Print help information. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
-Findings carry the validator's codes, the same ones the game shows.
+All output and help text support the game's 14 languages via `--language`.
+Diagnostic findings report the same validator codes shown in Nebula.
 
 ## Further reading
 

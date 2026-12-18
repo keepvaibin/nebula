@@ -1,92 +1,95 @@
 ---
 title: Adding animations
 shortTitle: Add animations
-intro: Replace the game's animations, add animations to your own models, name events at frames of an animation, and play animations from code.
+intro: Replace existing game animations, author animations for custom models, trigger frame events, and control playback from code.
 contentType: how-tos
 ---
 
 ## About animations in a mod
 
-Animations are glTF 2.0 animations, made in Blender or any other 3D tool. Nebula cooks each one into the game's own animation files, so the game plays it like its own: with its sounds and effects, and at no extra cost.
+Nebula imports animations from glTF 2.0 files exported by Blender or another 3D editor. During cooking, Nebula converts each glTF clip into native game animation data so clips play with full sound, effect, and blending support with no runtime overhead.
 
-An animation can move:
+Animations can drive the following targets:
 
-| What moves | In glTF |
+| Animated property | glTF representation |
 |---|---|
-| Joints | The `translation`, `rotation` and `scale` of joint nodes. |
-| A material's color | `KHR_animation_pointer` to `baseColorFactor`. |
-| A material's texture position | `KHR_animation_pointer` to the base color texture's `KHR_texture_transform` offset, scale or rotation. |
-| A material's texture | `extras.nebula.texture_swaps`. For more information, see [Swapping textures](#swapping-textures). |
+| Joint transforms | `translation`, `rotation`, and `scale` channels on skeleton joint nodes |
+| Material color | `KHR_animation_pointer` targeting `baseColorFactor` |
+| Material UV transform | `KHR_animation_pointer` targeting `KHR_texture_transform` offset, scale, or rotation on the base color texture |
+| Material texture swaps | `extras.nebula.texture_swaps` (see [Swapping textures](#swapping-textures)) |
 
-There are three ways to add animations:
+You can add animations in three ways:
 
-* In a model's own file. Every animation in a model's `.glb` comes with the model. See [Adding models](adding-models.md).
-* In an animation file. A file with animations only, for a game model that you don't replace. For example, a new walk for the Goomba.
-* From code. Your code plays any animation of a model, at any speed, and is told when it ends.
+* **Embedded in a model file:** Every animation clip inside a model's `.glb` or `.gltf` is cooked automatically with that model. See [Adding models](adding-models.md).
+* **Standalone animation file (`.anim.glb`):** Overrides or adds animations for an existing game model without replacing its mesh.
+* **Runtime playback from code:** Your scripts can play any clip on a model at custom speeds, configure blending and looping, and respond to frame events.
 
 ## Prerequisites
 
-* LumaLink and an installed Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A mod folder. For more information, see [Creating a mod](creating-a-mod.md).
+* LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* An existing mod folder. For more information, see [Creating a mod](creating-a-mod.md).
 
 ## Replacing a game animation
 
-To change how a game model moves without replacing the model, add an animation file to the model's archive.
+To override animations on a base game model without replacing its geometry, add a `.anim.glb` file to that model's archive.
 
-1. Find the model and its animations. To list the models whose path contains `Kuribo`, with how many animations each has:
+1. Look up the target model archive and check its animation count:
 
    ```shell
    lumalink list models Kuribo
    ```
 
-1. In your 3D tool, make the model's skeleton: the same joints, with the same names and the same parents as the game's model. Animate it.
-1. Name each animation after the game animation it replaces, for example `Walk`. Case doesn't matter: `Walk` replaces `walk`.
-1. Export the animations only, as `NAME.anim.glb`. The name before `.anim.glb` is yours to choose.
+1. In your 3D editor, recreate the target model's skeleton using the exact same joint names and parent-child hierarchy, then animate it.
+1. Name each animation clip to match the game animation you want to replace (for example, `Walk`). Clip matching is case-insensitive, so `Walk` replaces `walk`.
+1. Export the skeleton and animations as `NAME.anim.glb`. You can choose any prefix before `.anim.glb`.
 1. Add the file to the model's archive:
 
    ```shell
    lumalink add file GoombaWalk.anim.glb my-mod --at ObjectData/Kuribo.arc/GoombaWalk.anim.glb
    ```
 
-1. Check the mod:
+1. Validate the mod:
 
    ```shell
    lumalink check my-mod
    ```
 
-Each animation in the file replaces the game's animation with the same name. The game's other animations stay. A joint your animation doesn't move keeps its rest pose from your file.
+Each clip in your `.anim.glb` replaces the matching game clip while leaving all other clips in the archive unchanged. Any joint not keyed by your clip remains in the rest pose exported in your file.
 
-An animation file is checked against the game's model, so the game must be known. If LumaLink finds no installed Nebula, give the game with `--game`.
+> [!NOTE]
+> LumaLink validates `.anim.glb` files against the target game model's skeleton. If LumaLink cannot detect your installed Nebula automatically, pass `--game PATH` to `lumalink check`.
 
 ### Which model an animation file moves
 
-An animation file moves the one model of its archive. If the archive has several models, it moves the one named like the archive, such as `Kuribo.bdl` in `Kuribo.arc`. If none has the archive's name, the file is refused.
+A `.anim.glb` file targets the sole model in its archive. If the archive contains multiple models, Nebula targets the model whose name matches the archive name (for example, `Kuribo.bdl` inside `Kuribo.arc`). If no model matches the archive name, validation fails.
 
 ### Materials in an animation file
 
-An animation file can also change the game model's materials. Give the file's material the same name as the game's material, and animate its color, texture position or texture. A swapped-in texture is the game's texture with the same name as your image. Name the image after the game's texture, for example `KuriboAll.2`.
+A `.anim.glb` file can also animate materials on the base game model. Name your glTF material identically to the game material, then animate its color, texture transform, or texture swaps.
+
+To swap textures in an animation file, name each glTF image after the base game texture you want to reference (for example, `KuriboAll.2`).
 
 ## How an animation plays
 
-By default an animation loops. To make it play another way, set its custom properties (glTF `extras`):
+Clips loop by default. To change the playback mode, add a `nebula.play` property to the animation's glTF `extras`:
 
 ```json
 "extras": { "nebula": { "play": "once" } }
 ```
 
-| Value | How it plays |
+| Value | Playback behavior |
 |---|---|
-| `once` | Once, then stays on its last frame. |
-| `once_then_first` | Once, then goes back to its first frame. |
-| `loop` | Over and over. The default. |
-| `there_and_back` | To the end, then back to the start, once. |
-| `loop_there_and_back` | To the end and back, over and over. |
+| `once` | Plays once and holds on the final frame |
+| `once_then_first` | Plays once and resets to the first frame |
+| `loop` | Loops continuously (default) |
+| `there_and_back` | Plays forward to the end, then reverses to the start once |
+| `loop_there_and_back` | Loops forward and backward continuously (ping-pong) |
 
-The game runs at 60 frames a second. An animation lasts at most 65,535 frames, about 18 minutes.
+The game updates animations at 60 frames per second. A single clip can be up to 65,535 frames long (approximately 18 minutes).
 
 ## Swapping textures
 
-To show different textures over time, such as eyes that blink, list the swaps in the animation's custom properties. Each swap names a material by its number in the file, and a list of keys. Each key is a time in seconds and a texture by its number in the file. Each texture shows from its time until the next key.
+To switch a material's base color texture at specific timestamps (for example, blinking eyes), declare `texture_swaps` in the animation's glTF `extras`. Each entry specifies a glTF `material` index and a list of `[time_seconds, texture_index]` keyframes. Each texture stays active from its timestamp until the next keyframe.
 
 ```json
 "extras": {
@@ -98,11 +101,12 @@ To show different textures over time, such as eyes that blink, list the swaps in
 }
 ```
 
-The material must have a base color texture.
+> [!NOTE]
+> The target material must already have a base color texture assigned in the glTF file.
 
 ## Naming events at frames
 
-Your code can be told when an animation reaches a frame, for example to play a footstep sound. To name events at frames of an animation, add a file named `CLIP.anim.json` to the model's archive, where `CLIP` is the animation's name:
+To notify your scripts when an animation reaches specific frames (for example, to trigger footstep sounds), add a `CLIP.anim.json` file to the model's archive where `CLIP` matches the animation name:
 
 ```json
 {
@@ -113,19 +117,23 @@ Your code can be told when an animation reaches a frame, for example to play a f
 }
 ```
 
+Add the file to the model's archive:
+
 ```shell
 lumalink add file Walk.anim.json my-mod --at ObjectData/Kuribo.arc/Walk.anim.json
 ```
 
-* `frame` is a whole number from 0 to the animation's last frame.
-* `event` is 1 to 63 of the letters `A-Z` and `a-z`, the digits `0-9`, `_` and `.`.
-* A file has 1 to 64 events. Two events can share a frame.
+Event constraints:
 
-When your code plays the animation, each event comes to it with its name. For more information, see [Playing an animation from code](#playing-an-animation-from-code).
+* `frame` must be an integer between `0` and the clip's final frame.
+* `event` must be 1 to 63 characters using `A-Z`, `a-z`, `0-9`, `_`, and `.`.
+* A file can define 1 to 64 events. Multiple events can fire on the same frame.
+
+When your code plays the clip, each event fires as a `Mark` callback carrying the event name. For details, see [Playing an animation from code](#playing-an-animation-from-code).
 
 ## Playing an animation from code
 
-The `anim` service plays an animation on any object with a model. It needs no permission.
+Use the `svc.anim` service to play animations on any actor that has a model. This service requires no special permissions.
 
 ```lumascript
 use svc.anim
@@ -146,37 +154,41 @@ on stage "EggStarGalaxy" {
 }
 ```
 
-`anim.How` says how it plays:
+Configure playback options with `anim.How`:
 
-| Field | What it does |
+| Field | Description |
 |---|---|
-| `rate` | Frames of the animation for each frame of the game. 1 is normal speed, 0.5 half speed, up to 16. 0 is 1. |
-| `blend` | For joints: frames to blend from the pose before. 0 blends as the game does for that animation. -1 doesn't blend. |
-| `loop` | 0 plays as the animation says, 1 plays once, 2 loops. |
-| `start` | The frame it starts from. |
-| `marks` | Up to 16 frames. Each gives a `Mark` event every time the animation passes it. |
+| `rate` | Playback speed in animation frames per game frame (`1` is normal speed, `0.5` is half speed, up to `16`; `0` defaults to `1`) |
+| `blend` | Joint blend duration in frames from the previous pose (`0` uses the clip's default blend; `-1` disables blending) |
+| `loop` | `0` uses the clip's authored mode, `1` forces play-once, `2` forces looping |
+| `start` | Starting frame |
+| `marks` | Up to 16 frame numbers that emit a `Mark` event each time playback crosses them |
 
-The function you give gets each event at the start of a frame:
+Your callback receives events at the start of each frame:
 
-* `Mark` when the animation passes one of your marks, or an event of its `.anim.json` file. For a file's event, `data` is the event's name.
-* `End` when the play ends: a once animation reached its end, your code called `anim.stop`, another animation replaced it, or the object or stage is gone.
+* `anim.Event.Mark` fires when playback crosses a frame listed in `marks` or defined in the clip's `.anim.json` file. For `.anim.json` events, `data` contains the event name.
+* `anim.Event.End` fires when playback stops—either because a non-looping clip finished, your code called `anim.stop`, another animation replaced it, or the actor or stage unloaded.
 
-To play an animation on a model your mod attached, use `anim.play_on_model`. To stop a play where it is, use `anim.stop(play)`. To read its frame, use `anim.frame(play)`.
+Additional playback helpers:
 
-A play starts every kind of animation of that name together: joints, colors and textures, as the game starts its own.
+* `anim.play_on_model` plays a clip on a custom model you attached to an actor.
+* `anim.stop(play)` stops an active playback immediately.
+* `anim.frame(play)` returns the current frame of an active playback.
+
+Starting a clip automatically plays all matching track types (joints, material colors, UV transforms, and texture swaps) together.
 
 ## Troubleshooting
 
-| Message | What to do |
+| Error message | Resolution |
 |---|---|
-| Joint NAME hangs from FOUND here but from PARENT in the game's model | Put the joint under the same parent as in the game's model. |
-| Animation NAME moves NODE, which is no joint of the game's model | Remove the animation of that node, or name it as a joint of the game's model. |
-| An animation file goes in the archive of the model it moves | Put the file inside `ObjectData/NAME.arc/`. |
-| An animation file is made from the game's model, which is not known here | Install Nebula, or give the game with `--game`. |
-| Two animations are named NAME | Give each animation its own name. |
-| Frame FRAME is past the end of clip CLIP | Use a frame from 0 to the last frame the message names. |
+| `Joint NAME hangs from FOUND here but from PARENT in the game's model` | Re-parent the joint under `PARENT` to match the base game skeleton hierarchy. |
+| `Animation NAME moves NODE, which is no joint of the game's model` | Remove animation tracks for `NODE` or rename it to match an existing joint in the base game model. |
+| `An animation file goes in the archive of the model it moves` | Place the `.anim.glb` file inside `ObjectData/NAME.arc/`. |
+| `An animation file is made from the game's model, which is not known here` | Install Nebula or pass `--game PATH` to `lumalink check`. |
+| `Two animations are named NAME` | Give every animation clip in the file a unique name. |
+| `Frame FRAME is past the end of clip CLIP` | Set `frame` to a value between `0` and the clip's final frame reported in the error. |
 
-In the game, an animation your code plays that the model doesn't have is a line in the mod log: `Content.MissingAnimation`. For more information, see [Reading the mod log](reading-the-mod-log.md).
+At runtime, attempting to play a clip that does not exist on the target model logs a `Content.MissingAnimation` entry in the mod log. For more information, see [Reading the mod log](reading-the-mod-log.md).
 
 ## Further reading
 

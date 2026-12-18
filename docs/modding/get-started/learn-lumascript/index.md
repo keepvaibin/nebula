@@ -1,28 +1,30 @@
 ---
 title: Learn LumaScript
 shortTitle: Learn LumaScript
-intro: Eight short chapters that take you from your first line of LumaScript to a photo mode with its own automated test.
+intro: Eight hands-on chapters that take you from your first line of LumaScript to a complete photo mode mod with automated tests.
 contentType: landing
 ---
 
 ## About this course
 
-This course teaches LumaScript by building small mods you can play right away. Each chapter takes 15 to 30 minutes. You don't need to know another programming language, but if you do, the table at the end of this page shows how LumaScript says the same things.
+This course teaches LumaScript by building small, playable mods from scratch—no wall-to-wall theory before you see something happen in-game. Each chapter takes 15 to 30 minutes and builds on the last.
 
-Every chapter has the same parts:
+You do not need prior programming experience to start. If you already know Python, JavaScript, C#, Rust, or C++, use the interactive comparison table below to map familiar concepts straight to LumaScript.
 
-1. **What you make.** The mod you build in the chapter, in a few lines.
-1. **How it works.** One picture of the idea the chapter is about.
-1. **The script.** A complete mod, from 10 to 60 lines, that builds as it is.
-1. **Try it.** How to play it in the game, and what to change while it runs.
-1. **Challenge.** A small change for you to make, with a solution you can open.
-1. **Watch out.** The mistakes people make most often at this point, with the message LumaLink shows and the fix.
+Every chapter follows the same hands-on rhythm:
+
+1. **What you will build:** A quick preview of the playable mod you are making.
+2. **How it works:** A visual mental model of the core concept.
+3. **Build it step by step:** Assemble the mod piece by piece, understanding every line.
+4. **Try it in Nebula:** Run it live with hot reload and watch edits take effect while playing.
+5. **Quick check & challenge:** Test your intuition with an interactive check, then stretch the mod with a guided coding challenge (complete with hints and a solution).
+6. **Watch out:** Real compiler errors you are likely to hit—and how to fix them fast.
 
 ## Before you start
 
-* Install LumaLink. For more information, see [Installing LumaLink](../installing-lumalink.md).
-* Install Nebula 2.0.0 with Nebula Setup, so you can play your mods. LumaLink builds and checks mods without it.
-* Use any text editor. Visual Studio Code with the LumaScript extension colours the code and shows mistakes as you type. For more information, see [Setting up an editor](../../how-tos/setting-up-an-editor.md).
+* **Install LumaLink.** See [Installing LumaLink](../installing-lumalink.md).
+* **Install Nebula 2.0.0** via Nebula Setup so you can run and hot-reload your mods in-game. (`lumalink build` and `lumalink check` work even without Nebula installed.)
+* **Set up your editor.** Any text editor works, and Visual Studio Code with the LumaScript extension adds syntax highlighting and live diagnostics as you type. See [Setting up an editor](../../how-tos/setting-up-an-editor.md).
 
 ## Chapters
 
@@ -39,26 +41,32 @@ Every chapter has the same parts:
 
 ## LumaScript in 60 seconds
 
+Here is a complete jump-counting mod in twelve lines:
+
 ```lumascript
-use kit.hud                             // a LumaKit module: ready-made parts of a mod
+use kit.hud                             // import LumaKit's HUD helpers
 
-var jumps = 0                           // var changes; let never does
+var jumps = 0                           // var is mutable; let is immutable
 
-on stage ready {                        // runs when a stage is ready to play
+on stage ready {                        // runs whenever a stage finishes loading
     hud.popup("Hello", "Jumps so far: {jumps}")
 }
 
-hook before Mario::tryJump() {          // runs each time the game is about to make Mario jump
+hook before Mario::tryJump() {          // runs right before Mario jumps
     jumps += 1
 }
 ```
 
-* A mod reacts to the game. `on` runs code when something happens: the game starts, a stage is ready, a frame begins. `hook` runs code when the game calls one of its own functions.
-* Names of the game are in scope as they are: `Mario::tryJump`, `MR::addStarPiece`, `Kuribo`. LumaLink checks each one against the game when it builds.
-* A value that might be missing has a `?` in its type, and you check it before you use it. LumaLink refuses to build a mod that skips the check.
-* LumaLink compiles your script to native code. Nothing is interpreted while the game runs.
+Four things make LumaScript feel different from general-purpose languages:
+
+* **Event-driven by default:** You rarely write a `main` loop. `on` handlers react to game lifecycle moments, and `hook` attaches directly to game functions.
+* **Game symbols are built in:** Functions and classes like `Mario::tryJump`, `MR::addStarPiece`, and `Kuribo` are directly in scope and verified against the game at compile time.
+* **No null crashes:** Values that might be absent carry `?` in their type (like `vec3?`). LumaLink refuses to compile until you handle the `none` case.
+* **100% native speed:** LumaLink compiles your script to C and native machine code. Nothing is interpreted at runtime.
 
 ## If you know another language
+
+Pick a language you already know to compare syntax side by side:
 
 | LumaScript | Python | JavaScript | C# | Rust | C++ |
 |---|---|---|---|---|---|

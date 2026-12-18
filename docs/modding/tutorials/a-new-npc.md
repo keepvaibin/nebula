@@ -1,54 +1,56 @@
 ---
 title: Adding a new character to talk to
 shortTitle: A new character to talk to
-intro: Add a character with its own model, materials and dialogue, and place it in Good Egg Galaxy.
+intro: Create a custom NPC with a glTF model, materials, animation, and multilingual dialogue, and place it in Good Egg Galaxy.
 contentType: tutorials
 example: a-new-npc
 ---
 
 ## Introduction
 
-In this tutorial, you add a character named the Keeper in front of the starting point of Good Egg Galaxy. When Mario walks up to the Keeper, the game shows its <kbd>A</kbd> prompt. When the player presses <kbd>A</kbd>, the Keeper greets Mario and asks a question with two answers, then replies with a different line for each answer.
+In this tutorial, you will add a new non-player character named the Keeper just ahead of the starting point in Good Egg Galaxy. When Mario walks up to the Keeper, the game displays the standard <kbd>A</kbd> talk prompt. Pressing <kbd>A</kbd> opens a dialogue where the Keeper greets Mario by name, asks a yes-or-no question, and gives a different reply depending on the choice.
 
-You learn how to:
+You will learn how to:
 
-* Add a model of your own to a mod.
-* Add lines of text in every language the game supports.
-* Place a new object in one of the game's stages with a table patch.
-* Define a new kind of object with LumaKit's `actor` module, and run a conversation with the `talk` module.
+* Import a custom glTF (`.glb`) character model with its materials, texture, and idle animation.
+* Add localized dialogue lines covering all 14 languages supported by the game.
+* Place a custom actor in an existing stage using a non-destructive table patch.
+* Register an actor type with `kit.actor` and run a multi-frame conversation with `kit.talk`.
 
-The finished mod uses a simple placeholder model with its own materials, a cloth texture and a `Wait` animation. To use your own model, replace `Keeper.glb` with a model of the same name.
+The finished mod download includes a placeholder `Keeper.glb` model with a cloth texture and a `Wait` animation. You can swap in any `.glb` file of the same name.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A model in glTF format (`.glb`), or the placeholder model from the finished mod.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* A character model in glTF binary format (`.glb`), or the placeholder `Keeper.glb` from the finished mod download.
 
-## Mod folder layout
+## Target folder layout
 
-When you finish, the mod folder contains these files:
+By the end of this tutorial, your mod folder will contain these files:
 
 ```text
 a-new-npc/
   luma.json
   source/main.lum
-  layers/base/assets/Keeper.glb                     the model: meshes, materials, textures, the Wait clip
-  layers/base/merge/MessageData/messages.json       his lines in every language
+  layers/base/assets/Keeper.glb                     model: meshes, materials, textures, and Wait animation
+  layers/base/merge/MessageData/messages.json       dialogue lines in all 14 game languages
   layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json
   tests/talk/test.json
 ```
 
-## Creating the mod
+## Step 1: Create the mod and add LumaKit
 
-1. Create the mod folder, and add LumaKit to the mod's needs.
+1. Scaffold the mod folder and add LumaKit to its dependencies:
 
    ```sh
    lumalink new a-new-npc --id luma-keeper --name "The Keeper" --summary "A new character to talk to, with its own model, materials and lines." --author YOUR-NAME
    lumalink add need lumakit a-new-npc
    ```
 
-1. Optionally, add the mod's name and summary in each of the game's languages. The finished `luma.json` looks like this:
+   Replace `YOUR-NAME` with your name or handle.
+
+1. Optionally, localize the mod's name and summary for the **Mods** page across all 14 game languages. Your finished `luma.json` looks like this:
 
    ```json luma.json
    {
@@ -81,15 +83,17 @@ a-new-npc/
    }
    ```
 
-## Adding the model
+## Step 2: Add the character model
 
-Copy your model to `layers/base/assets/Keeper.glb`. When LumaLink packs the mod, it converts the model's meshes, materials, textures and animations into the game's formats. The code refers to the model as `model "Keeper"` and to its animation as `"Wait"`.
+Copy `Keeper.glb` to `a-new-npc/layers/base/assets/Keeper.glb`.
 
-For more information, see [Adding models](../how-tos/adding-models.md).
+When LumaLink checks or packs the mod, it converts the `.glb` file's meshes, materials, textures, and animations into the formats Nebula expects. In LumaScript, you reference this asset as `model "Keeper"` and start its idle clip by name (`"Wait"`).
 
-## Adding the character's lines
+For details on model scale, materials, and bone naming, see [Adding models](../how-tos/adding-models.md).
 
-Create `layers/base/merge/MessageData/messages.json`. Each line has a `default` text, used for English, and one text for each other language: `fr`, `es`, `de`, `it`, `nl`, `pt`, `ja`, `ko`, `zh-Hans` and `zh-Hant`. Together they cover all 14 of the game's languages.
+## Step 3: Add localized dialogue lines
+
+Create `a-new-npc/layers/base/merge/MessageData/messages.json`:
 
 ```json
 {
@@ -103,11 +107,13 @@ Create `layers/base/merge/MessageData/messages.json`. Each line has a `default` 
 }
 ```
 
-The text `[player]` is replaced with the player's name. For more information, see [Message tags](../reference/lumascript/message-tags.md).
+* `"default"` provides the English string (used for both US and EU English).
+* The remaining language keys (`fr`, `es`, `de`, `it`, `nl`, `pt`, `ja`, `ko`, `zh-Hans`, `zh-Hant`) cover the rest of the game's 14 locales.
+* The `[player]` tag resolves dynamically to Mario or Luigi at runtime. For more formatting tags, see [Message tags](../reference/lumascript/message-tags.md).
 
-## Placing the character
+## Step 4: Place the Keeper in Good Egg Galaxy
 
-Create `layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json`. This patch adds one row to Good Egg Galaxy's object table: the Keeper, under the mod's ID, a few steps in front of the starting point.
+Create `a-new-npc/layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json`:
 
 ```json
 {
@@ -127,11 +133,34 @@ Create `layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/obj
 }
 ```
 
-For more information, see [Placing objects in stages](../how-tos/placing-objects-in-stages.md).
+This table patch appends one row to Good Egg Galaxy's common object list a few steps ahead of Mario's spawn point. Custom actor types are always addressed as `MOD-ID/ACTOR-NAME`—here, `luma-keeper/LumaKeeper`.
 
-## Writing the code
+For more information on stage coordinates and table patches, see [Placing objects in stages](../how-tos/placing-objects-in-stages.md).
 
-Create `source/main.lum` with this code:
+## Step 5: Register the Keeper actor
+
+First, register the custom actor kind so Good Egg Galaxy can spawn the Keeper with its model, animation, and collision sensor. Create `a-new-npc/source/main.lum`:
+
+```lumascript
+use kit.actor
+
+on start {
+    actor.define(actor.Kind {
+        name: "LumaKeeper"                     // placed in a stage as "luma-keeper/LumaKeeper"
+        look: model "Keeper"                   // its materials and textures are cooked from the glTF
+        idle_action: "Wait"                    // the model's idle animation clip, looped
+        sensors: [actor.Sensor.Body(70.0)]
+    })
+}
+```
+
+By default, an actor defined with `actor.define` has `on_ground: true` and `shadow: true`, so it automatically settles onto the planet surface beneath it, aligns upright with local gravity, and casts a shadow.
+
+## Step 6: Add the interactive conversation
+
+Next, wire up `kit.talk` so approaching the Keeper shows the <kbd>A</kbd> button prompt and pressing <kbd>A</kbd> runs a branching conversation.
+
+Update `a-new-npc/source/main.lum` to the complete script:
 
 ```lumascript
 use kit.actor
@@ -155,18 +184,24 @@ on start {
     actor.define(actor.Kind {
         name: "LumaKeeper"                     // placed in a stage as "luma-keeper/LumaKeeper"
         look: model "Keeper"                   // its materials and textures are cooked from the glTF
-        idle_action: "Wait"                    // the model's own clip, looped
+        idle_action: "Wait"                    // the model's idle animation clip, looped
         sensors: [actor.Sensor.Body(70.0)]
         on_talk: chat
     })
 }
 ```
 
-* `actor.define` defines the new kind of object. By default, an object stands on the ground: it falls onto the ground below it and stays upright relative to the planet's gravity. `on_talk` gives the object the game's <kbd>A</kbd> prompt, and calls `chat` when the player presses <kbd>A</kbd> near it.
-* `chat` starts a task, because a conversation lasts many frames. `talk.ask` shows the question and waits for the answer, which is `0` for the first choice. `talk.say` shows a line and waits until the player closes it.
-* `log fact` writes values that the mod's test reads.
+Here is how the dialogue flow works:
 
-## Building, testing and packing the mod
+* Setting `on_talk: chat` enables the <kbd>A</kbd> talk prompt whenever Mario stands near the Keeper. Pressing <kbd>A</kbd> pauses player movement and invokes `chat`.
+* `chat` launches `chat_task` with `start` because conversations span many frames and must `wait` for player input. Passing `ref(keeper)` creates a safe actor reference that remains valid across suspension points.
+* `talk.ask` displays `Keeper_Hello` with the choices `Keeper_Yes` (`0`) and `Keeper_No` (`1`) and suspends until the player selects an option.
+* The `match` block plays either `Keeper_Thanks` or `Keeper_Bye` via `talk.say`, waiting until the player dismisses the dialog box.
+* `log fact` emits structured test assertions that `lumalink test` inspects automatically.
+
+## Step 7: Build, test, and play the mod
+
+Validate, compile, test, and pack your mod:
 
 ```sh
 lumalink check a-new-npc
@@ -175,9 +210,27 @@ lumalink test a-new-npc
 lumalink pack a-new-npc
 ```
 
-`lumalink test` starts the game hidden with your mod and LumaKit, walks Mario up to the Keeper, presses <kbd>A</kbd> through the conversation, and prints `pass` or the check that failed.
+* Confirm that `lumalink check` finishes with `Errors: 0`.
+* `lumalink test` launches Nebula hidden with your mod and LumaKit, walks Mario up to the Keeper, presses <kbd>A</kbd> through the conversation, checks the logged `answer` and `talked` facts, and prints `pass`.
+* To try the mod yourself, drag the generated `.luma` file onto the Nebula window, enable **The Keeper** on the **Mods** page, and enter Good Egg Galaxy. Walk forward until the <kbd>A</kbd> prompt appears and talk to the Keeper.
 
-To play the mod, drag the `.luma` file onto the game's window, turn the mod on in the **Mods** page, and enter Good Egg Galaxy.
+## Quick check
+
+Why does `chat` call `start chat_task(ref(keeper))` instead of calling `talk.ask` directly inside `chat`?
+
+- **A.** `talk.ask` can only run inside a `task` because it suspends across multiple frames while waiting for the player to pick an answer.
+- **B.** `fn` functions cannot read `text` entries from `messages.json`.
+- **C.** `on_talk` callbacks cannot take a `LiveActor` parameter.
+
+<details><summary>Check your answer</summary>
+
+**Answer: A.** Regular functions (`fn`) finish within a single frame. Dialogue calls like `talk.ask` and `talk.say` use `wait` to suspend across frames until the player responds, which requires a `task` and a `ref<LiveActor>` handle.
+
+</details>
+
+### Try it yourself
+
+Add a third choice to `Keeper_Hello` in `messages.json` (for example, `Keeper_Later`), pass it in the choices list `[text "Keeper_Yes", text "Keeper_No", text "Keeper_Later"]`, and add a `1 =>` arm in `match answer` to give each option a unique reply.
 
 ## Next steps
 

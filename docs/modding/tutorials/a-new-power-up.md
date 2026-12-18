@@ -1,51 +1,51 @@
 ---
 title: Adding a new power-up
 shortTitle: A new power-up
-intro: Add a Gold Flower that turns Mario gold and lets him throw bouncing gold balls.
+intro: Create a Gold Flower power-up that transforms Mario into Gold Mario and lets him spin-throw bouncing gold balls.
 contentType: tutorials
 example: a-new-power-up
 ---
 
 ## Introduction
 
-In this tutorial, you add a power-up called the Gold Flower in front of the starting point of Good Egg Galaxy. When Mario touches it, he turns gold and glows. When the player spins, Mario throws a gold ball that bounces along the ground. An enemy that the ball hits flashes, drops three coins and disappears. Taking damage ends the form.
+In this tutorial, you will build a custom power-up—the Gold Flower—and place it near the starting point of Good Egg Galaxy. Touching the flower transforms Mario into glowing Gold Mario. Spinning throws a bouncing gold ball that makes defeated enemies flash gold, drop three coins, and disappear. Taking damage ends the form.
 
-You learn how to:
+You will learn how to:
 
-* Add a character model that uses Mario's skeleton.
-* Add particle effects and sounds.
-* Define a new form for Mario with LumaKit's `player.form` module, and the item that gives it with the `item` module.
-* Throw projectiles and decide what happens when they hit something.
+* Bind a custom character model to Mario's skeleton with `lumalink add character`.
+* Customize built-in particle effects and add positioned sound effects.
+* Register a custom player form (`kit.player.form`) and collectible item (`kit.item`).
+* Spawn bouncing projectiles (`kit.projectile`), handle collision responses, and tint defeated actors over multiple frames.
 
-The finished mod uses simple placeholder models. To use your own, replace the `.glb` files with models of the same names.
+The finished mod download includes placeholder models for Gold Mario, the flower, and the ball. You can replace any of those `.glb` files with custom models of the same names.
 
 ## Prerequisites
 
 * Nebula, installed with Nebula Setup.
-* LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
-* A character model in glTF format (`.glb`) for Gold Mario, or the placeholder model from the finished mod.
+* LumaLink installed and available on your `PATH`. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
+* A character model in glTF binary format (`.glb`) for Gold Mario, or the placeholder models from the finished mod download.
 
-## Mod folder layout
+## Target folder layout
 
-When you finish, the mod folder contains these files:
+When finished, your mod directory will look like this:
 
 ```text
 a-new-power-up/
   luma.json
   source/main.lum
-  layers/base/assets/GoldFlower.glb        the flower
-  layers/base/assets/GoldBall.glb          the ball
-  layers/base/assets/GoldMario.glb         gold Mario, bound to Mario's skeleton
-  layers/base/assets/effects.json          the glow, the shine, the trail and the burst
+  layers/base/assets/GoldFlower.glb        the collectible flower
+  layers/base/assets/GoldBall.glb          the projectile
+  layers/base/assets/GoldMario.glb         Gold Mario bound to Mario's skeleton
+  layers/base/assets/effects.json          aura, shine, trail, and burst particle effects
   layers/base/assets/GetGold.wav, GetGold.sound.json
   layers/base/assets/ThrowGold.wav, ThrowGold.sound.json
   layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json
   tests/gold/test.json
 ```
 
-## Creating the mod
+## Step 1: Create the mod, dependencies, and options
 
-1. Create the mod folder, add LumaKit to the mod's needs, and add the mod's options.
+1. Scaffold the project, add LumaKit as a dependency, and define two player-configurable numeric options:
 
    ```sh
    lumalink new a-new-power-up --id gold-flower --name "Gold Flower" --summary "A flower that turns Mario gold; a spin throws a gold ball." --author YOUR-NAME
@@ -54,7 +54,9 @@ a-new-power-up/
    lumalink add option flash_frames a-new-power-up --kind number --default 20 --min 5 --max 60 --step 5 --name "Flash frames"
    ```
 
-1. Optionally, add the mod's name, summary and option names in each of the game's languages. To add the name and summary for one language, run `lumalink add text LANGUAGE a-new-power-up --name NAME --summary SUMMARY`. Add the option names to the `text` block by hand. The finished `luma.json` looks like this:
+   Replace `YOUR-NAME` with your name or handle.
+
+1. Optionally, localize the mod's name, summary, and option labels for all 14 game languages. You can run `lumalink add text LANGUAGE a-new-power-up --name NAME --summary SUMMARY` for each language, then add option labels under `"options"` in `luma.json`:
 
    ```json luma.json
    {
@@ -91,50 +93,52 @@ a-new-power-up/
    }
    ```
 
-## Adding the models
+## Step 2: Import the models
 
-Gold Mario is a figure bound to Mario's skeleton. Give LumaLink your model and the name to store it under:
+1. Bind your Gold Mario character model to Mario's skeleton:
 
-```sh
-lumalink add character figure.glb a-new-power-up --as GoldMario
-```
+   ```sh
+   lumalink add character figure.glb a-new-power-up --as GoldMario
+   ```
 
-LumaLink matches the figure's joints to Mario's, scales it to his height, and writes `layers/base/assets/GoldMario.glb`. A glTF meter is 100 game units. The game's own Mario model does not change: while the form lasts, the mod's code draws the figure on Mario's skeleton.
+   LumaLink maps the source joints to Mario's skeleton, scales the mesh to match Mario's height (1 glTF meter = 100 game units), and outputs `layers/base/assets/GoldMario.glb`. Base Mario remains unmodified—LumaKit swaps in `GoldMario` only while the power-up form is active.
 
-`GoldFlower.glb` and `GoldBall.glb` are ordinary models. Copy them to `layers/base/assets/`.
+1. Copy `GoldFlower.glb` and `GoldBall.glb` into `a-new-power-up/layers/base/assets/`.
 
-## Adding effects and sounds
+## Step 3: Add particle effects and sounds
 
-Each effect starts from one of the game's particle effects (`like`) and changes its color (`primary`, as RRGGBBAA):
+1. Create `a-new-power-up/layers/base/assets/effects.json`. Each entry clones a base game particle emitter (`"like"`) and overrides its primary color in `RRGGBBAA` hex format:
 
-```json
-{
-  "effects": {
-    "gold_aura": { "particles": [ { "like": "CoinFlowerGlow00", "shape": { "primary": "ffd040ff" } } ] },
-    "gold_flower_shine": { "particles": [ { "like": "CommonGlow00", "shape": { "primary": "ffe070ff" } } ] },
-    "gold_ball_trail": { "particles": [ { "like": "FireBall00", "shape": { "primary": "ffc830ff" } } ] },
-    "gold_ball_burst": { "particles": [ { "like": "FireBallBreak00", "shape": { "primary": "ffd040ff" } } ] }
-  }
-}
-```
+   ```json
+   {
+     "effects": {
+       "gold_aura": { "particles": [ { "like": "CoinFlowerGlow00", "shape": { "primary": "ffd040ff" } } ] },
+       "gold_flower_shine": { "particles": [ { "like": "CommonGlow00", "shape": { "primary": "ffe070ff" } } ] },
+       "gold_ball_trail": { "particles": [ { "like": "FireBall00", "shape": { "primary": "ffc830ff" } } ] },
+       "gold_ball_burst": { "particles": [ { "like": "FireBallBreak00", "shape": { "primary": "ffd040ff" } } ] }
+     }
+   }
+   ```
 
-A sound is a `.wav` file with a `.sound.json` file beside it. The flower's sound plays at full volume wherever Mario is:
+1. Copy `GetGold.wav` and `ThrowGold.wav` into `a-new-power-up/layers/base/assets/`.
 
-```json
-{ "kind": "effect", "file": "GetGold.wav", "volume": 0.9, "positioned": false }
-```
+1. Create `GetGold.sound.json` for the pickup sound (non-positional, full volume anywhere):
 
-The throw sound plays from the position where the ball starts, with a small random change of pitch each time:
+   ```json
+   { "kind": "effect", "file": "GetGold.wav", "volume": 0.9, "positioned": false }
+   ```
 
-```json
-{ "kind": "effect", "file": "ThrowGold.wav", "volume": 0.8, "pitch": [0.95, 1.05], "distance": [300, 3000] }
-```
+1. Create `ThrowGold.sound.json` for the throw sound (3D positioned at the projectile origin with subtle random pitch variation):
 
-For more information, see [Adding particle effects](../how-tos/adding-particle-effects.md) and [Adding sounds and music](../how-tos/adding-sounds-and-music.md).
+   ```json
+   { "kind": "effect", "file": "ThrowGold.wav", "volume": 0.8, "pitch": [0.95, 1.05], "distance": [300, 3000] }
+   ```
 
-## Placing the flower
+For more details, see [Adding particle effects](../how-tos/adding-particle-effects.md) and [Adding sounds and music](../how-tos/adding-sounds-and-music.md).
 
-Create `layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json`. This patch adds the flower to Good Egg Galaxy's object table, under the mod's ID, a few steps in front of the starting point.
+## Step 4: Place the Gold Flower in Good Egg Galaxy
+
+Create `a-new-power-up/layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json` to spawn the flower a few steps ahead of Mario's starting position:
 
 ```json
 {
@@ -154,9 +158,16 @@ Create `layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/obj
 }
 ```
 
-## Writing the code
+## Step 5: Implement the form, item, and projectile logic
 
-Create `source/main.lum` with this code:
+The script in `a-new-power-up/source/main.lum` ties four parts together:
+
+1. **Form and item registration (`on start`)**: Defines the `gold` form with `form.define` and links it to the `GoldFlower` collectible via `item.define`.
+2. **Spin throwing (`throw_ball`)**: Prunes despawned balls, enforces the `balls_at_once` cap, and launches a bouncing projectile ahead of Mario.
+3. **Collision resolution (`hit`)**: Bounces off terrain, passes through Mario and immune objects, sends the standard fireball attack message to enemies, triggers the gold flash, and pops three coins.
+4. **Hit flash animation (`flash`)**: A frame-by-frame task that tints the defeated enemy gold and fades the tint over `flash_frames` frames.
+
+Create `a-new-power-up/source/main.lum` with this code:
 
 ```lumascript
 use kit.player.form
@@ -212,7 +223,7 @@ fn hit(h: projectile.Hit, mine: HitSensor, other: HitSensor) -> projectile.Then 
     }
     if let enemy = other.mHost {
         start flash(ref(enemy))
-        if can(MR::appearCoinPop) {                       // a function given as a value proves nothing: ask
+        if can(MR::appearCoinPop) {                       // callback arguments do not prove stage preconditions
             MR::appearCoinPop(enemy, enemy.mPosition, 3)
         }
         log fact "defeated" true
@@ -252,13 +263,17 @@ on start {
 }
 ```
 
-* `form.define` defines the gold form: the figure drawn on Mario's skeleton, the glow, what a spin does (`throw_ball`), and two functions that log when the form starts and ends. `ends_on_damage` ends the form when Mario is hurt.
-* `item.define` defines the flower. Touching it gives Mario the form.
-* `throw_ball` keeps at most `balls_at_once` balls out at a time. Each ball starts in front of Mario, a little above him, and `falls: true` makes it drop and bounce along the ground.
-* `hit` runs each time a ball touches something. The ball bounces off the map and passes through the player. Anything else receives the same message that Fire Mario's fireball sends. An enemy that the ball hurts flashes gold for `flash_frames` frames and drops three coins. The ball continues through anything it does not hurt.
-* `log fact` writes values that the mod's test reads.
+Key implementation details:
 
-## Building, testing and packing the mod
+* **Active projectile cap**: `balls.filter(...)` removes references whose actors have burst or expired, keeping active projectiles at or below `balls_at_once`.
+* **Launch offset**: `player.mPosition + front * 80.0 + up * 60.0` spawns each ball ahead of and above Mario's feet, using `player.mGravity * -1.0` so the offset works at any spherical planet orientation.
+* **Fireball attack message**: `MR::sendArbitraryMsg(ACTMES_FIREBALL_ATTACK as u32, other, mine)` reuses the same damage channel as Fire Mario's fireballs. Returning `projectile.Then.Pass` lets the ball fly through objects that ignore fireballs, while returning `projectile.Then.Burst` destroys the ball on a successful hit.
+* **Runtime capability check**: Because `hit` is passed as a callback value, LumaLink cannot statically prove stage preconditions inside it. Checking `can(MR::appearCoinPop)` verifies those preconditions safely before spawning coins.
+* **Releasing draw handles**: Every `inst.of(a)` handle acquired inside `flash` is released with `inst.release(i)` before `wait 1 frames`.
+
+## Step 6: Build, validate, and test the mod
+
+Run the full check, build, test, and pack sequence:
 
 ```sh
 lumalink check a-new-power-up
@@ -267,11 +282,35 @@ lumalink test a-new-power-up
 lumalink pack a-new-power-up
 ```
 
-* `lumalink build` builds the code for every platform listed in `luma.json`.
-* `lumalink test` starts the game hidden with your mod and LumaKit, and runs `tests/gold/test.json`. The test walks Mario into the flower, places a Goomba ahead of him, and spins so that a ball hits it. Three more spins throw more balls, never more than two at once. Then a second Goomba walks into Mario and ends the form. The command prints `pass` or the check that failed.
+* `lumalink check` validates all assets, JSON patches, and LumaScript types (`Errors: 0`).
+* `lumalink build` compiles native code for every platform listed in `luma.json`.
+* `lumalink test` runs `tests/gold/test.json`: Mario picks up the Gold Flower, spins to hit a spawned Goomba, spins three more times (confirming at most 2 active balls), and takes damage from a second Goomba to end the form. Confirm it prints `pass`.
 * `lumalink pack` writes `gold-flower-1.0.0.luma` beside the mod folder.
 
-To play the mod, drag the `.luma` file onto the game's window, turn the mod on in the **Mods** page, and enter Good Egg Galaxy.
+## Step 7: Play the mod in Nebula
+
+1. Drag `gold-flower-1.0.0.luma` onto the Nebula window and enable **Gold Flower** on the **Mods** page.
+1. Enter Good Egg Galaxy and walk into the Gold Flower ahead of Mario. Confirm Mario turns gold and emits a golden aura.
+1. Spin to throw gold balls at enemies and confirm they flash gold and drop three coins.
+1. Take damage from an enemy and confirm Mario returns to normal.
+
+## Quick check
+
+Why does `hit` check `if can(MR::appearCoinPop)` before calling `MR::appearCoinPop(enemy, enemy.mPosition, 3)`?
+
+- **A.** Because `MR::appearCoinPop` is only available on Windows and Linux builds.
+- **B.** Because `hit` is passed as a callback function value, so LumaLink requires a runtime proof (`can(...)`) before allowing calls with stage preconditions.
+- **C.** Because Goombas cannot drop coins unless the player has at least one coin.
+
+<details><summary>Check your answer</summary>
+
+**Answer: B.** When a function is passed as a callback (like `on_hit: hit`), the compiler cannot statically prove which scene state holds when it runs. Wrapping the call in `if can(MR::appearCoinPop)` checks its preconditions safely at runtime.
+
+</details>
+
+### Try it yourself
+
+Open the **Mods** page while playing and raise **Balls at once** from `2` to `4`, then spin rapidly in Good Egg Galaxy to verify the live option limit without restarting.
 
 ## Next steps
 

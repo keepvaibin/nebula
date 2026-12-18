@@ -249,8 +249,15 @@ test('sitemap.xml lists every page with its date, and robots.txt lets every craw
   );
 });
 
-test('no page, doc or post mentions ray tracing', () => {
-  for (const [path, html] of [...rendered, ...docs, ...blog]) assert.doesNotMatch(html, RT, path);
+// The modding docs describe ray tracing for mods (how-tos/customizing-ray-tracing.md, owner-approved 12-18): the tables
+// of surfaces, lamps, water and skies a layer merges, as crates/luma-validate/src/tables.rs reads them. The site's own
+// pages, their copy and the blog still never mention it.
+test('no page or post mentions ray tracing; the modding docs describe it by the tables Nebula reads', () => {
+  for (const [path, html] of [...rendered, ...blog]) assert.doesNotMatch(html, RT, path);
   for (const route of routes)
     assert.doesNotMatch(JSON.stringify(copies.get(route.path)), RT, route.copy);
+  const howTo = [...docs].find(([path]) => path.endsWith('how-tos/customizing-ray-tracing/index.html'));
+  assert.ok(howTo, 'the ray tracing how-to is rendered');
+  for (const table of ['NebulaData/Materials.tsv', 'NebulaData/Glow.tsv', 'NebulaData/Water.tsv', 'NebulaData/Celestial.tsv'])
+    assert.ok(howTo[1].includes(table), table);
 });

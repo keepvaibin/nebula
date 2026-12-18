@@ -1,47 +1,51 @@
 ---
 title: Quickstart for Nebula mods
 shortTitle: Quickstart
-intro: Make a mod that counts Mario's jumps on the screen, test it in the game, and pack it into a .luma file.
+intro: Build a working Nebula mod that counts Mario's jumps on screen, test it automatically in the game, and pack it into a .luma file.
 contentType: get-started
 example: first-mod
 ---
 
 ## Introduction
 
-In this quickstart, you make a mod that shows how many times Mario has jumped, in the top-left corner of the screen. You write its code in LumaScript, build and check it with LumaLink, test it in the game, and pack it into a `.luma` file that anyone can import.
+In this quickstart, you will create a complete Nebula mod from scratch. Your mod will display a live jump counter in the top-left corner of the screen, increment it each time Mario jumps, pass an automated in-game test, and package cleanly into a shareable `.luma` archive.
 
 ## Prerequisites
 
-* LumaLink. For more information, see [Installing LumaLink](installing-lumalink.md).
-* Nebula 2.0.0, installed with Nebula Setup, to test and play the mod. LumaLink builds, checks and packs the mod without it.
+* **LumaLink** installed on Windows, Linux, or macOS. See [Installing LumaLink](installing-lumalink.md).
+* **Nebula 2.0.0** installed via Nebula Setup if you want to run tests or play your mod locally. (`new`, `build`, `check`, and `pack` work without Nebula installed.)
 
 ## Creating the mod
 
-1. Create the mod folder.
+1. Open a terminal and scaffold a new mod folder with `lumalink new`:
 
    ```shell
    lumalink new jump-counter --id jump-counter --name "Jump Counter" --summary "Counts Mario's jumps in the top left corner." --author YOUR-NAME
    ```
 
-   Replace YOUR-NAME with your name. LumaLink writes `jump-counter/luma.json` with the mod's name, ID, version and the Nebula releases it runs on (`"nebula": ">=2.0.0"`), and creates an empty `base` layer.
+   Replace `YOUR-NAME` with your name or handle. This generates `jump-counter/luma.json` targeting Nebula `>=2.0.0` along with an empty `layers/base/` directory.
 
-1. Add LumaKit to the mod's needs. LumaKit draws the counter.
+2. Add **LumaKit** as a dependency so your mod can draw HUD widgets:
 
    ```shell
    lumalink add need lumakit jump-counter
    ```
 
-1. Optionally, add the mod's name and summary in another language. This example adds German.
+3. *(Optional)* Add localized metadata for another language. For example, to add German:
 
    ```shell
    lumalink add text EuGerman jump-counter --name "Sprungzähler" --summary "Zählt Marios Sprünge oben links."
    ```
 
-   The game supports 14 languages. The finished mod includes all of them.
+   Nebula's interface supports 14 languages, while in-game dialogue uses the languages present on the player's disc. The downloadable example includes translations for every Nebula UI language.
 
 ## Writing the code
 
-Create `jump-counter/source/main.lum` with this code:
+Create `jump-counter/source/main.lum` and add the following LumaScript module. Let's walk through its three parts:
+
+1. **Import LumaKit's HUD module and declare module state** to hold the jump count and the HUD counter handle.
+2. **Create the counter in `on start`** so it appears as soon as the mod initializes.
+3. **Hook `Mario::tryJump()`** so every jump increments the counter, updates the HUD, and writes a line to the mod log.
 
 ```lumascript
 use kit.hud
@@ -62,30 +66,32 @@ hook before Mario::tryJump() {
 }
 ```
 
-* `on start` runs once, when the game starts with the mod turned on. It puts a counter showing 0 in the top-left corner.
-* `hook before Mario::tryJump()` runs each time the game is about to try a jump. It adds one to the count, shows the new number, and writes `jump 1`, `jump 2` and so on to the mod log.
+> [!TIP]
+> `counter` has type `hud.Counter?` (an optional value) because it starts as `none` before `on start` runs. `if let c = counter` safely unwraps it before calling `hud.set_counter`.
 
 ## Building and checking the mod
 
-1. Build the mod's code.
+1. Compile your LumaScript code into native binaries:
 
    ```shell
    lumalink build jump-counter
    ```
 
-   LumaLink compiles the code in `source` into native code for every platform, in `code/PLATFORM`. If the code has a mistake, the build stops and reports the file, line and column.
+   LumaLink compiles `source/main.lum` for every supported platform under `code/PLATFORM`. If there is a type or syntax error, the compiler stops and prints the exact file, line, and column.
 
-1. Check the mod.
+2. Run the mod validator to verify the manifest, dependencies, and layout:
 
    ```shell
    lumalink check jump-counter
    ```
 
-   LumaLink reads the folder the way the game will, and prints each finding with its code. The last line of the output is `Errors: 0`.
+   LumaLink applies the exact checks Nebula runs on startup. Confirm that the summary ends with `Errors: 0`.
 
 ## Testing the mod
 
-1. Create `jump-counter/tests/jump/test.json` with this test:
+Automated tests launch Nebula hidden and silent, enter a stage, send scripted controller inputs, and check the mod log and screenshots.
+
+1. Create `jump-counter/tests/jump/test.json`:
 
    ```json
    {
@@ -107,31 +113,31 @@ hook before Mario::tryJump() {
    }
    ```
 
-1. Run the test.
+2. Run the test suite:
 
    ```shell
    lumalink test jump-counter
    ```
 
-LumaLink starts the game hidden and silent with your mod, enters Good Egg Galaxy, presses <kbd>A</kbd> once, and takes a picture before and after the jump. The test passes when the mod log contains `jump 1`. The pictures are saved in the run folder that LumaLink prints.
+   LumaLink loads Good Egg Galaxy, captures a `before` screenshot at frame 20, holds <kbd>A</kbd> for 8 frames at frame 30, captures an `after` screenshot at frame 120, and checks that `jump 1` appears in the mod log. Open the printed run directory to inspect the captured screenshots.
 
-For more information, see [Testing a mod](../how-tos/testing-a-mod.md).
+For more information on writing test cases, see [Testing a mod](../how-tos/testing-a-mod.md).
 
 ## Playing the mod
 
-1. Pack the mod.
+1. Package your mod into a single `.luma` file:
 
    ```shell
    lumalink pack jump-counter
    ```
 
-   LumaLink writes a `.luma` file beside the mod folder, named after the mod's ID and version.
+   LumaLink writes `jump-counter-<version>.luma` beside your mod directory.
 
-1. Drag the `.luma` file onto the game's window, and turn the mod on in the **Mods** page.
-1. Play. Each jump adds one to the counter.
+2. Drag the `.luma` file onto the Nebula window, open **Settings** > **Mods**, enable **Jump Counter**, select **Apply**, and restart Nebula.
+3. Load any galaxy and press <kbd>A</kbd> to jump. The counter in the top-left corner increments on every jump.
 
 ## Next steps
 
-* [Making a small tweak](../tutorials/a-small-tweak.md)
-* [About LumaScript](../concepts/lumascript.md)
-* [About mod files and layers](../concepts/mod-files-and-layers.md)
+* [Learn LumaScript](learn-lumascript/index.md) for a step-by-step course covering variables, events, tasks, and hooks.
+* [Making a small tweak](../tutorials/a-small-tweak.md) to build your next mod.
+* [About LumaScript](../concepts/lumascript.md) and [About mod files and layers](../concepts/mod-files-and-layers.md) to understand the architecture.

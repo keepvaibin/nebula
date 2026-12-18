@@ -1,13 +1,13 @@
 ---
 title: lumalink lsp
 shortTitle: lsp
-intro: The editor server: the Language Server Protocol over stdin and stdout for a mod's LumaScript (errors, completion, hover, go to definition, rename).
+intro: Run the Language Server Protocol server over `stdin` and `stdout` for LumaScript editor integration.
 contentType: reference
 ---
 
 ## About lumalink lsp
 
-The editor server: the Language Server Protocol over stdin and stdout for a mod's LumaScript (errors, completion, hover, go to definition, rename).
+`lumalink lsp` starts the LumaScript language server over `stdin` and `stdout`, providing diagnostics, code completion, hover documentation, go to definition, and symbol rename for editors that support the Language Server Protocol (LSP).
 
 ## Example
 
@@ -25,14 +25,14 @@ lumalink lsp [OPTIONS]
 
 | Option | Description |
 |---|---|
-| `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |
-| `--sdk <FOLDER>` | The folder with the game's luma.h, for the services' functions. Default: LUMA_INCLUDE, then the self-description folder's sdk. |
-| `--no-installed` | Leave out the installed game: only what --game and --names name is read, and the rules they would check are named as not checked. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--names <FOLDER>` | Path to the game metadata directory (function tables and type definitions) used to validate mod code. Default: the installed Nebula's metadata if it matches the target release, otherwise the target's bundled metadata. |
+| `--sdk <FOLDER>` | Path to the directory containing `luma.h`, used to resolve SDK service signatures. Resolution order: `--sdk`, `LUMA_INCLUDE`, then the metadata directory's `sdk` folder. |
+| `--no-installed` | Ignore the installed copy of Nebula. Reads only the paths passed via `--game` and `--names`, and reports skipped rules whose inputs were omitted. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.
 
 ## Further reading
 

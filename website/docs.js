@@ -220,3 +220,244 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault();
   input.focus();
 });
+
+/* --- Interactive learning widgets (progressive enhancement; safe with no JS and on GitHub) --- */
+(() => {
+  const article = document.querySelector('.docs-article');
+  if (!article) return;
+
+  const store = {
+    get(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    },
+    set(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {}
+    },
+  };
+
+  /* 1. Interactive Quick Check quizzes: <ul> with A./B./C. followed by <details><summary>Check your answer</summary> */
+  let quizIndex = 0;
+  for (const details of article.querySelectorAll('details')) {
+    const summary = details.querySelector(':scope > summary');
+    if (!summary) continue;
+    const label = summary.textContent.trim();
+    if (/^need a hint\??$/i.test(label)) {
+      details.classList.add('docs-reveal', 'docs-reveal-hint');
+      continue;
+    }
+    if (/^show (a )?solution$/i.test(label)) {
+      details.classList.add('docs-reveal', 'docs-reveal-solution');
+      continue;
+    }
+    if (!/^check your answer$/i.test(label)) continue;
+
+    const list = details.previousElementSibling;
+    if (!list || list.tagName !== 'UL') continue;
+    const items = [...list.querySelectorAll(':scope > li')];
+    const choices = items
+      .map((li) => {
+        const strong = li.querySelector('strong');
+        const m = strong && /^([A-D])\.$/.exec(strong.textContent.trim());
+        return m ? { letter: m[1], li } : null;
+      })
+      .filter(Boolean);
+    if (choices.length < 2 || choices.length !== items.length) continue;
+
+    const answerNodes = [...details.children].filter((el) => el !== summary);
+    const answerMatch = /Answer:\s*([A-D])\./i.exec(details.textContent || '');
+    if (!answerMatch) continue;
+    const correct = answerMatch[1].toUpperCase();
+    const qId = `nebula-quiz:${location.pathname}:${quizIndex++}`;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'docs-quiz';
+
+    const grid = document.createElement('div');
+    grid.className = 'docs-quiz-options';
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Answer choices');
+
+    const feedback = document.createElement('div');
+    feedback.className = 'docs-quiz-feedback';
+    feedback.setAttribute('aria-live', 'polite');
+    feedback.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'docs-quiz-actions';
+    const revealBtn = document.createElement('button');
+    revealBtn.type = 'button';
+    revealBtn.className = 'docs-quiz-link';
+    revealBtn.textContent = 'Show explanation';
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'docs-quiz-link';
+    resetBtn.textContent = 'Try again';
+    resetBtn.hidden = true;
+    actions.append(revealBtn, resetBtn);
+
+    const explainHtml = answerNodes.map((n) => n.outerHTML).join('');
+    const buttons = [];
+
+    const setState = (picked, revealOnly = false) => {
+      for (const btn of buttons) {
+        const isPicked = btn.dataset.letter === picked;
+        const isCorrect = btn.dataset.letter === correct;
+        btn.classList.remove('is-correct', 'is-wrong');
+        btn.setAttribute('aria-pressed', String(isPicked));
+        if (revealOnly) {
+          if (isCorrect) btn.classList.add('is-correct');
+        } else if (isPicked) {
+          btn.classList.add(isCorrect ? 'is-correct' : 'is-wrong');
+        }
+      }
+      feedback.hidden = false;
+      if (revealOnly) {
+        feedback.className = 'docs-quiz-feedback is-info';
+        feedback.innerHTML = explainHtml;
+        revealBtn.hidden = true;
+        resetBtn.hidden = false;
+      } else if (picked === correct) {
+        feedback.className = 'docs-quiz-feedback is-correct';
+        feedback.innerHTML = `<p class="docs-quiz-verdict">Correct!</p>${explainHtml}`;
+        revealBtn.hidden = true;
+        resetBtn.hidden = false;
+        store.set(qId, correct);
+      } else {
+        feedback.className = 'docs-quiz-feedback is-wrong';
+        feedback.innerHTML = '<p class="docs-quiz-verdict">Not quite — give another choice a try.</p>';
+        resetBtn.hidden = false;
+      }
+    };
+
+    for (const { letter, li } of choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'docs-quiz-option';
+      btn.dataset.letter = letter;
+      btn.setAttribute('aria-pressed', 'false');
+      const badge = document.createElement('span');
+      badge.className = 'docs-quiz-letter';
+      badge.textContent = letter;
+      const body = document.createElement('span');
+      body.className = 'docs-quiz-text';
+      body.innerHTML = li.innerHTML.replace(/^\s*<strong>[A-D]\.<\/strong>\s*/i, '');
+      btn.append(badge, body);
+      btn.addEventListener('click', () => setState(letter));
+      buttons.push(btn);
+      grid.appendChild(btn);
+    }
+
+    revealBtn.addEventListener('click', () => setState(null, true));
+    resetBtn.addEventListener('click', () => {
+      for (const btn of buttons) {
+        btn.classList.remove('is-correct', 'is-wrong');
+        btn.setAttribute('aria-pressed', 'false');
+      }
+      feedback.hidden = true;
+      revealBtn.hidden = false;
+      resetBtn.hidden = true;
+      store.set(qId, null);
+    });
+
+    wrap.append(grid, feedback, actions);
+    list.replaceWith(wrap);
+    details.hidden = true;
+
+    const saved = store.get(qId, null);
+    if (saved === correct) setState(correct);
+  }
+
+  /* 2. Interactive language comparison switcher on Learn LumaScript */
+  for (const table of article.querySelectorAll('table')) {
+    const headers = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    if (headers.length < 4 || headers[0] !== 'LumaScript') continue;
+    const langs = headers.slice(1);
+    const bar = document.createElement('div');
+    bar.className = 'docs-lang-tabs';
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', 'Compare LumaScript with another language');
+
+    const prefKey = 'nebula-docs-lang-compare';
+    const applyLang = (selected) => {
+      for (const pill of bar.querySelectorAll('button')) {
+        const active = pill.dataset.lang === selected;
+        pill.classList.toggle('is-active', active);
+        pill.setAttribute('aria-selected', String(active));
+      }
+      const targetIdx = selected === 'All' ? -1 : headers.indexOf(selected);
+      for (const row of table.querySelectorAll('tr')) {
+        [...row.children].forEach((cell, idx) => {
+          cell.hidden = targetIdx > 0 && idx !== 0 && idx !== targetIdx;
+        });
+      }
+      store.set(prefKey, selected);
+    };
+
+    for (const lang of ['All', ...langs]) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.setAttribute('role', 'tab');
+      pill.className = 'docs-lang-pill';
+      pill.dataset.lang = lang;
+      pill.textContent = lang;
+      pill.addEventListener('click', () => applyLang(lang));
+      bar.appendChild(pill);
+    }
+
+    const tableWrap = table.closest('.table-wrap') || table;
+    tableWrap.before(bar);
+    const saved = store.get(prefKey, 'All');
+    applyLang(langs.includes(saved) ? saved : 'All');
+  }
+
+  /* 3. Interactive Try-it step checklist (remembered per page) */
+  const tryHeading = [...article.querySelectorAll('h2')].find((h) =>
+    /^try it\b/i.test(h.textContent.replace(/#$/, '').trim()),
+  );
+  if (tryHeading) {
+    const next = tryHeading.nextElementSibling;
+    if (next && next.tagName === 'OL') {
+      const steps = [...next.querySelectorAll(':scope > li')];
+      if (steps.length >= 2) {
+        const key = `nebula-steps:${location.pathname}`;
+        const checked = new Set(store.get(key, []));
+        const badge = document.createElement('span');
+        badge.className = 'docs-step-progress';
+        const updateBadge = () => {
+          badge.textContent = `${checked.size} of ${steps.length} done`;
+          badge.classList.toggle('is-done', checked.size === steps.length);
+        };
+        tryHeading.appendChild(badge);
+        next.classList.add('docs-try-list');
+        steps.forEach((li, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'docs-step-check';
+          btn.setAttribute('aria-label', `Mark step ${idx + 1} complete`);
+          const sync = () => {
+            const done = checked.has(idx);
+            btn.setAttribute('aria-pressed', String(done));
+            li.classList.toggle('is-done', done);
+          };
+          btn.addEventListener('click', () => {
+            if (checked.has(idx)) checked.delete(idx);
+            else checked.add(idx);
+            store.set(key, [...checked]);
+            sync();
+            updateBadge();
+          });
+          li.prepend(btn);
+          sync();
+        });
+        updateBadge();
+      }
+    }
+  }
+})();

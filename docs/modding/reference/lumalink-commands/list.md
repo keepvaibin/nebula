@@ -1,13 +1,13 @@
 ---
 title: lumalink list
 shortTitle: list
-intro: List what is in a .luma, or a kind of thing in your imported game.
+intro: List the contents of a `.luma` or `.lumas` package, or query assets in your imported game archive.
 contentType: reference
 ---
 
 ## About lumalink list
 
-List what is in a .luma, or a kind of thing in your imported game.
+`lumalink list` lists the files inside a `.luma` or `.lumas` archive, or queries tables, models, messages, sounds, and files from your imported game archive.
 
 ## Example
 
@@ -27,17 +27,17 @@ lumalink list [OPTIONS] <ITEM> [FILTER]
 
 | Argument | Description |
 |---|---|
-| `[FILTER]` | Only those whose path or column holds this (tables, models); the folder (files); the language (messages). |
-| `<ITEM>` | A .luma or .lumas file, or what to list from your imported game: tables, models, messages, sounds or files. |
+| `[FILTER]` | Optional filter: a path or column substring for `tables` and `models`, a directory prefix for `files`, or a language name for `messages`. |
+| `<ITEM>` | Path to a `.luma` or `.lumas` file, or a game asset category to list: `tables`, `models`, `messages`, `sounds`, or `files`. |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--game <FILE>` | Your imported game (Nebula's game.pak): its files, tables and keys. Default: the installed Nebula's when it is the target's release, else the disc imported for the target. |
-| `--self <FILE>` | The game's self-description, for the names of table columns. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--game <FILE>` | Path to your imported game archive (`game.pak`) containing game files, tables, and keys. Default: the installed Nebula's `game.pak` if it matches the target release, otherwise the disc imported for the target. |
+| `--self <FILE>` | Path to the game metadata file used to resolve table column names. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.

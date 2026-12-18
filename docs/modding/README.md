@@ -1,35 +1,41 @@
-# Writing the modding docs
+# Writing the Nebula modding documentation
 
-The website's modding documentation (`nebula.keepvaibin.com/modding/docs/`) is generated from the Markdown files in this folder. In `website/`, `npm run content` (and `npm run dev` and `npm run build`) turns them into HTML with the sidebar, search, "In this article" links and previous and next links. The pages also read well on GitHub, and the code's comments link to them by path, so keep file names stable; when a page must move, add its old address to `redirects.json`.
+The modding documentation at `nebula.keepvaibin.com/modding/docs/` is built from the Markdown files in this directory. Running `npm run content` (as well as `npm run dev` and `npm run build`) inside `website/` compiles these files into HTML with sidebar navigation, search, on-page tables of contents, and previous/next links.
 
-## Folders
+Because these pages are also read directly on GitHub and referenced from source comments, keep filenames stable. If you move or rename a page, add the old path to `redirects.json`.
+
+## Directory structure
 
 | Folder | Sidebar section | Content type |
 | --- | --- | --- |
-| `get-started/` | Get started | Introductions, installation and the quickstart. |
-| `concepts/` | Concepts | Explanations of how mods and their parts work. |
-| `how-tos/` | How-tos | One task at a time, as numbered steps. |
-| `tutorials/` | Tutorials | Complete mods built from start to finish. |
-| `reference/lumascript/` | LumaScript | The language. |
-| `reference/lumakit/` | LumaKit | One page for each LumaKit module. |
-| `reference/services/` | Services | One page for each service. |
-| `reference/lumalink-commands/` | LumaLink commands | One page for each `lumalink` command. |
-| `reference/` (selected files) | Mod files, Game data | Formats, validator codes, the C API, and the game's names. |
-| `examples/` | None | The finished mod of each tutorial. Each folder is published as a `.zip` file. |
+| `get-started/` | Get started | Introductions, installation guides, and the quickstart. |
+| `concepts/` | Concepts | Architectural explanations of how mods and subsystems work. |
+| `how-tos/` | How-tos | Task-focused guides written as numbered steps. |
+| `tutorials/` | Tutorials | End-to-end walkthroughs that build complete mods. |
+| `reference/lumascript/` | LumaScript | Language specification and compiler reference. |
+| `reference/lumakit/` | LumaKit | API reference for each LumaKit module. |
+| `reference/services/` | Services | API reference for each LumaCore service. |
+| `reference/lumalink-commands/` | LumaLink commands | CLI reference for each `lumalink` subcommand. |
+| `reference/` (top-level files) | Mod files, Game data | File formats, validator codes, the C API, and game symbols. |
+| `examples/` | None | Complete example mods published as downloadable `.zip` archives. |
 
-`sections.json` maps folders to sidebar sections and groups. `site.json` holds the text of the page chrome and the docs home page. `redirects.json` maps addresses that no longer exist to their new pages.
+* `sections.json` maps folders to sidebar sections and groups.
+* `site.json` defines navigation chrome and homepage copy.
+* `redirects.json` maps retired URLs to their replacements.
 
-## Order of pages
+## Page ordering
 
-Each folder's `index.md` is the section's landing page. Pages appear in the sidebar in the order the landing page links to them. A table on a landing page whose first column is **Article**, **Tutorial** or **Section** is shown as a grid of cards, with each page's `intro` as its description.
+Each directory's `index.md` is its section landing page. Sidebar items appear in the order they are linked from `index.md`. Any table on a landing page whose first column is **Article**, **Tutorial**, or **Section** renders as a card grid using each target page's `intro` field as its card description.
 
 ## Front matter
+
+Every documentation page starts with YAML front matter:
 
 ```markdown
 ---
 title: Testing a mod
 shortTitle: Test a mod
-intro: Write tests that start the game with your mod, play it for you, and check what happened.
+intro: Write automated tests that launch Nebula with your mod, simulate input, and verify the results.
 contentType: how-tos
 example: first-mod
 ---
@@ -37,48 +43,50 @@ example: first-mod
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `title` | Yes | The page's heading and browser title. Use sentence case. For how-tos and tutorials, start with a gerund ("Adding models"). |
-| `shortTitle` | No | A shorter label for the sidebar and breadcrumbs. |
-| `intro` | Yes | One or two sentences under the title. Also used on cards, in search results and for search engines. |
-| `contentType` | Yes | `landing`, `get-started`, `concepts`, `how-tos`, `tutorials` or `reference`. |
-| `example` | No | The name of a folder in `examples/`. The page shows a button to download it. |
+| `title` | Yes | Page heading and browser title in sentence case. Start how-tos and tutorials with a gerund (for example, `Adding models`). |
+| `shortTitle` | No | Shorter label used in the sidebar and breadcrumbs. |
+| `intro` | Yes | One or two sentences displayed beneath the title, on landing cards, and in search results. |
+| `contentType` | Yes | One of `landing`, `get-started`, `concepts`, `how-tos`, `tutorials`, or `reference`. |
+| `example` | No | Directory name under `examples/`. Displays a download button on the page. |
 
-Do not write a `#` heading: the title comes from the front matter. Use `##` for the page's main parts, which appear in "In this article", and `###` below them.
+Do not include a `#` top-level heading—the site generator renders `title` as the page's H1. Start sections with `##` (included in the "In this article" menu) and use `###` for subsections.
 
 ## Links
 
-Link to another page with a relative path, as on GitHub, with an optional heading anchor:
+Use relative paths so links work both on the generated site and on GitHub:
 
 ```markdown
 For more information, see [LumaKit: hud](../reference/lumakit/hud.md#counter).
 ```
 
-Anchors follow GitHub's rule: the heading's text in lower case, with punctuation removed and spaces replaced by `-`. The build stops with an error naming any link that does not lead to a page or heading.
+Heading anchors follow GitHub's slug rules: lowercase text, punctuation removed, and spaces replaced with hyphens (`-`). The documentation build fails if any link points to a missing page or heading.
 
 ## Code blocks
 
-Name the language after the opening fence: `lumascript`, `json`, `shell`, `c`, `hlsl` or `text`. A second word is shown as the file name. Before a code block, say which file it belongs in or where to run it. After a command, say what the reader should see.
+Always specify a language after the opening fence: `lumascript`, `json`, `shell`, `c`, `hlsl`, or `text`. Adding a second token displays a filename label above the block. State which file a snippet belongs in (or which directory to run a command from), and show expected output after commands where helpful.
 
 ## Callouts
 
+Use GitHub-flavored alerts for side notes, tips, and warnings:
+
 ```markdown
 > [!NOTE]
-> Information the reader should notice.
+> Useful context that readers should keep in mind.
 
 > [!TIP]
-> A shortcut or a better way to do something.
+> A helpful shortcut or recommended practice.
 
 > [!WARNING]
-> Something that can break a mod or lose a player's data.
+> Actions that can break a mod or overwrite player data.
 ```
 
-## Style
+## Style guide
 
-Follow the [GitHub Docs style guide](https://docs.github.com/en/contributing/style-guide-and-content-model/style-guide).
+Follow the [GitHub Docs style guide](https://docs.github.com/en/contributing/style-guide-and-content-model/style-guide):
 
-* Write for someone who has played the game and may have written a little code.
-* Use "you", the present tense and the active voice. Keep sentences short.
-* Put what most readers need first. Move details to later headings or to a reference page, and link to it.
-* Write UI text in bold, as it appears: the **Mods** page, **Play in Nebula**. Write keys and buttons with `<kbd>`: <kbd>A</kbd>, <kbd>Enter</kbd>.
-* Write placeholders in capitals with hyphens, such as `MOD-FOLDER`, and say what to replace them with.
-* Keep facts exact: names, codes, limits and defaults must match the toolkit.
+* Write for players who know Super Mario Galaxy and may be new to modding.
+* Use second person ("you"), present tense, and active voice. Keep paragraphs concise and scannable.
+* Put the most common workflow first; move advanced edge cases to later sections or reference pages.
+* Format UI elements in **bold** exactly as they appear in the interface (for example, the **Mods** page, **Apply**). Format keyboard keys and controller buttons with `<kbd>` (for example, <kbd>A</kbd>, <kbd>Enter</kbd>).
+* Write placeholders in uppercase with hyphens (for example, `MOD-FOLDER`) and explain what to replace them with.
+* Verify all names, error codes, limits, and defaults directly against LumaLink and Nebula.

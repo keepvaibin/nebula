@@ -1,165 +1,165 @@
 ---
 title: The LumaLink window
 shortTitle: The LumaLink window
-intro: Every screen and button of the LumaLink window, and the command each one runs.
+intro: Reference for every screen, button, and setting in the LumaLink desktop app and its equivalent CLI command.
 contentType: reference
 ---
 
 ## About the LumaLink window
 
-The LumaLink window does the same work as the `lumalink` commands, without typing them. LumaLink Setup installs both. The window's words are in your system's language when it is one of the game's 14, and you can choose another in **Settings**. LumaLink keeps the language you choose for the next start.
+The LumaLink desktop app performs the same operations as the `lumalink` CLI without requiring you to type commands. LumaLink Setup installs both the GUI and CLI together. The interface automatically matches your system language if it is one of the game's 14 supported languages, and you can switch languages in **Settings**. Your language choice persists across sessions.
 
-Each button runs the same code as a command, so a mod the window passes is one `lumalink check` passes, and the other way round. The window shows each finding with its validator code; select the code to read what it means, or the file name to show the file in its folder.
+Every button invokes the same underlying implementation as its CLI counterpart, so validation results in the window always match `lumalink check`. Findings display their validator code; select a code to view its explanation, or select a filename to reveal that file in your file manager.
 
 ## Home
 
-Home shows the mods you work with as tiles, with the time and date in the bar at the bottom. Drop files or folders on the window to add them, or select **Add mods**. Select a tile to open it, or **Remove from the list** to take it off the list. Removing a tile never deletes its files. The tiles are kept for the next start; a file or folder that is gone by then is left out.
+Home displays your tracked mods and files as tiles, with the current date and time in the bottom bar. Drag and drop files or folders onto the window to add them, or select **Add mods**. Select a tile to open its detail screen, or choose **Remove from the list** to remove it from Home without deleting any files on disk. Your tile list persists across launches, and missing files or folders are automatically removed when LumaLink restarts.
 
-**Add mods** offers:
+**Add mods** provides three options:
 
 | Choice | What it adds |
 |---|---|
-| **Open mod files** | `.luma` and `.lumas` files, Wii mods (`.zip`, `.7z`, `.rar` or patches), and models (`.glb`, `.gltf`). |
-| **Open a folder** | A mod folder you are making, a modpack folder, or a Wii mod that is a folder. |
-| **Make a new mod** | A new mod folder from a template. For more information, see [Making a new mod](#making-a-new-mod). |
+| **Open mod files** | `.luma` and `.lumas` archives, Wii mods (`.zip`, `.7z`, `.rar`, or patches), and 3D models (`.glb`, `.gltf`). |
+| **Open a folder** | A mod folder in development, a modpack folder, or an extracted Wii mod folder. |
+| **Make a new mod** | Creates a new mod folder from a starter template. See [Making a new mod](#making-a-new-mod). |
 
-LumaLink tells the kind of each item from its files, and gives it a color and its own buttons.
+LumaLink detects the type of each added item automatically and displays the matching color accent and action buttons.
 
 ## A mod you are making
 
-A folder with a `luma.json`. Its screen and its tile on Home show the mod's `name` from `luma.json`.
+Represents a mod folder containing a `luma.json` manifest. Both its Home tile and detail screen display the `name` field from `luma.json`.
 
 | Button | What it does | Command |
 |---|---|---|
-| **Play in Nebula** | Packs the mod, adds it to the installed Nebula, and starts the game with it. Each change you save is put into the running game. | [`lumalink run`](run.md) |
-| **Check** | Checks the mod with the game's rules and lists every problem. | [`lumalink check`](check.md) |
-| **Build code** | Builds the mod's LumaScript and C for every platform. Shown when the mod has code. | [`lumalink build`](build.md) |
-| **Make a .luma** | Packs the mod into a `.luma` file to share. | [`lumalink pack`](pack.md) |
-| **Add to Nebula** | Packs the mod and adds it to the installed Nebula's mods, without starting the game. | [`lumalink install`](install.md) |
-| **Compare a .luma with its folder** | Asks for a `.luma` and says whether it is exactly what this folder packs to. | [`lumalink verify`](verify.md) |
-| **Explore the game** | Opens [Exploring your game](#exploring-your-game) for this mod, so you can make a table patch in it from there. | [`lumalink list`](list.md) |
+| **Play in Nebula** | Packs the mod, installs it into Nebula, and launches the game in Dev Mode so saved edits reload live. | [`lumalink run`](run.md) |
+| **Check** | Runs the Nebula validator and lists every finding. | [`lumalink check`](check.md) |
+| **Build code** | Compiles the mod's LumaScript and C code for all supported platforms. Shown only when the mod contains code. | [`lumalink build`](build.md) |
+| **Make a .luma** | Packages the mod into a distributable `.luma` archive. | [`lumalink pack`](pack.md) |
+| **Add to Nebula** | Packs and installs the mod into Nebula's mods directory without launching the game. | [`lumalink install`](install.md) |
+| **Compare a .luma with its folder** | Prompts for a `.luma` file and verifies whether it matches the exact packed output of this folder. | [`lumalink verify`](verify.md) |
+| **Explore the game** | Opens [Exploring your game](#exploring-your-game) scoped to this mod so you can generate table patches directly. | [`lumalink list`](list.md) |
 
-When the installed Nebula has Dev Mode, two more choices set how **Play in Nebula** runs:
+When the installed Nebula release supports Dev Mode, two additional controls configure **Play in Nebula**:
 
-* **Dev Mode saves**: **Saves of its own**, a fresh save for the session (the default); **Your saves**; or **A file with every star**. Your own saves are written only with **Your saves**.
-* **Load the dev toolkit**: starts the dev toolkit with your mod, when the target has one.
+* **Dev Mode saves**: chooses between isolated session saves (default, a clean save per session), **Your saves** (writes to your personal save data), or **A file with every star** (120-star preset). Your personal saves are modified only when **Your saves** is selected.
+* **Load the dev toolkit**: loads the target's dev toolkit alongside your mod when available.
 
 For more information, see [Reloading a mod while playing](../../how-tos/reloading-a-mod-while-playing.md).
 
-**Play in Nebula** and **Add to Nebula** need the Nebula the game target is for. When it isn't installed, the mod's screen says why, and **Check**, **Build code** and **Make a .luma** still work. To play with a portable Nebula, one that was not installed with Setup, run [`lumalink run`](run.md) or [`lumalink test`](test.md) with `--bin` and its folder.
+**Play in Nebula** and **Add to Nebula** require an installed Nebula build matching the active game target. If it is not installed, the mod screen explains the mismatch while **Check**, **Build code**, and **Make a .luma** remain available. To launch a portable Nebula build that was not installed via Setup, run [`lumalink run`](run.md) or [`lumalink test`](test.md) with `--bin`.
 
 ## A .luma file
 
 | Button | What it does | Command |
 |---|---|---|
-| **Play in Nebula** | Adds the mod to the installed Nebula and starts the game with it. | [`lumalink run`](run.md) |
-| **Check** | Checks the file with the game's rules. | [`lumalink check`](check.md) |
-| **Add to Nebula** | Adds the mod to the installed Nebula's mods. | [`lumalink install`](install.md) |
-| **See what's inside** | Lists the files in the `.luma`, with their sizes. | [`lumalink list`](list.md) |
-| **Unpack to a folder** | Writes the files out to a folder you choose. | [`lumalink extract`](extract.md) |
-| **Compare a .luma with its folder** | Asks for the mod's folder and says whether the file is exactly what it packs to. | [`lumalink verify`](verify.md) |
+| **Play in Nebula** | Installs the mod into Nebula and launches the game with it. | [`lumalink run`](run.md) |
+| **Check** | Validates the `.luma` archive against Nebula's rules. | [`lumalink check`](check.md) |
+| **Add to Nebula** | Installs the mod into Nebula's mods directory. | [`lumalink install`](install.md) |
+| **See what's inside** | Lists every file inside the `.luma` archive along with its size. | [`lumalink list`](list.md) |
+| **Unpack to a folder** | Extracts all files to a destination directory you choose. | [`lumalink extract`](extract.md) |
+| **Compare a .luma with its folder** | Prompts for the source mod folder and verifies whether the archive matches its packed output. | [`lumalink verify`](verify.md) |
 
 ## A modpack
 
-A modpack folder has a `pack.json` and its mods' `.luma` files under `mods/`. A modpack file ends in `.lumas`.
+A modpack folder contains `pack.json` and its member `.luma` files under `mods/`. A packaged modpack uses the `.lumas` extension.
 
 | Button | For | What it does | Command |
 |---|---|---|---|
-| **Make .lumas** | A folder | Packs the modpack into a `.lumas` file. | [`lumalink pack-modpack`](pack-modpack.md) |
-| **Add to Nebula** | Both | Checks the modpack the way Nebula does and adds it to the installed Nebula's mods, as one entry of your list. A folder is packed first. | [`lumalink install`](install.md) |
-| **Check** | Both | Checks the modpack and each of its mods. | [`lumalink check`](check.md) |
-| **See what's inside** | A file | Lists the mods in the `.lumas`. | [`lumalink list`](list.md) |
-| **Unpack to a folder** | A file | Writes the files out to a folder you choose. | [`lumalink extract`](extract.md) |
-| **Compare a .luma with its folder** | Both | Says whether the `.lumas` is exactly what the folder packs to. | [`lumalink verify`](verify.md) |
+| **Make .lumas** | A folder | Packages the modpack folder into a `.lumas` archive. | [`lumalink pack-modpack`](pack-modpack.md) |
+| **Add to Nebula** | Both | Validates the modpack with Nebula's rules and installs it as a single entry in your mod list (folders are packed first). | [`lumalink install`](install.md) |
+| **Check** | Both | Validates the modpack and every member mod inside it. | [`lumalink check`](check.md) |
+| **See what's inside** | A file | Lists the member mods inside the `.lumas` archive. | [`lumalink list`](list.md) |
+| **Unpack to a folder** | A file | Extracts the archive contents to a directory you choose. | [`lumalink extract`](extract.md) |
+| **Compare a .luma with its folder** | Both | Verifies whether the `.lumas` archive matches the packed output of the source folder. | [`lumalink verify`](verify.md) |
 
 ## A Wii mod
 
-A Riivolution pack, a folder laid out like the disc, loose files, a texture pack or a Gecko code list.
+Supports Riivolution packs, disc-layout folders, loose files, texture packs, and Gecko code lists.
 
 | Button | What it does | Command |
 |---|---|---|
-| **Make a .luma** | Asks where to save the file, then converts the mod and packs it in one step. | [`lumalink convert`](convert.md), then [`lumalink pack`](pack.md) |
-| **Make an editable folder** | Converts the mod to a mod folder you choose, to change it before you pack it. | [`lumalink convert`](convert.md) |
+| **Make a .luma** | Prompts for an output location, then converts and packs the mod into a `.luma` file in one step. | [`lumalink convert`](convert.md), then [`lumalink pack`](pack.md) |
+| **Make an editable folder** | Converts the Wii mod into a Nebula mod folder so you can edit it before packing. | [`lumalink convert`](convert.md) |
 
-Some files of a Wii mod can't work in Nebula, such as code patches. The window lists them and why. To make the `.luma` without them, turn on **Leave out the files the game cannot use**. For more information, see [Converting existing mods](../../how-tos/converting-existing-mods.md).
+Some Wii mod files—such as compiled PowerPC code patches—cannot run in Nebula. The window lists each incompatible file and the reason it cannot be used. To pack a `.luma` archive without those files, enable **Leave out the files the game cannot use**. For more information, see [Converting existing mods](../../how-tos/converting-existing-mods.md).
 
 ## A model
 
-A `.glb` or `.gltf` file.
+Supports `.glb` and `.gltf` 3D model files.
 
 | Button | What it does | Command |
 |---|---|---|
-| **Make a character mod** | Makes a new mod folder beside the model, in which the model plays in place of Mario or Luigi. | [`lumalink new`](new.md), then [`lumalink add character`](add.md) |
-| **Add to a mod I have** | Adds the model as a character to a mod folder you choose. | [`lumalink add character`](add.md) |
+| **Make a character mod** | Creates a new mod folder beside the model that replaces Mario or Luigi with your model. | [`lumalink new`](new.md), then [`lumalink add character`](add.md) |
+| **Add to a mod I have** | Adds the model as a character replacement inside an existing mod folder. | [`lumalink add character`](add.md) |
 
-Choose who the model replaces in **Stands in for**: **Mario** or **Luigi**. Both buttons need the game files, because the model is fitted to the character's own. For more information, see [Adding models](../../how-tos/adding-models.md).
+Select which character the model replaces under **Stands in for** (**Mario** or **Luigi**). Both actions require imported game files so LumaLink can retarget the model to the character's skeleton. For more information, see [Adding models](../../how-tos/adding-models.md).
 
 ## Making a new mod
 
-**Make a new mod**, in **Add mods** or in **Settings**, asks for a name, a template and a place for the folder. Select **Make** to write it. The new mod is added to Home and opens on its own screen.
+**Make a new mod** (available from **Add mods** or **Settings**) prompts for a mod name, starter template, and destination folder. Select **Make** to generate the project; LumaLink adds the new mod to Home and opens its detail screen.
 
 | Template | What you get |
 |---|---|
-| **Blank mod** | A mod with nothing in it yet: `luma.json`, an empty layer and a test that starts the game with it. |
-| **Texture pack** | Textures that replace the game's by name, as a texture pack does. It starts with a gold coin. |
-| **Music pack** | Music that replaces the game's tracks. It starts with a quiet loop over the Comet Observatory's music. |
-| **Gameplay script** | LumaScript that changes how the game plays. It starts by counting Mario's jumps in the mod log. |
-| **New character** | A new character, placed in Good Egg Galaxy, who greets Mario when he talks to it. |
-| **New galaxy** | A new galaxy: a planet to walk around, its own music, and a star on the far side. |
-| **HUD panel** | A panel in a corner of the screen with live facts: the stage, coins and star bits. An option hides it. |
-| **Library** | Functions other mods use. A small mod in its test uses it. For more information, see [Sharing code between mods](../../tutorials/sharing-code.md). |
-| **Modpack** | Several mods in one `.lumas`, with their order and defaults. It starts with one member to pack. |
+| **Blank mod** | A minimal mod with `luma.json`, an empty base layer, and a smoke test that launches the game with the mod loaded. |
+| **Texture pack** | A texture replacement starter pack that replaces textures by name, starting with a gold coin texture. |
+| **Music pack** | A music replacement starter pack that overrides the Comet Observatory theme with a quiet loop. |
+| **Gameplay script** | A LumaScript starter project that counts Mario's jumps and logs them to the mod log. |
+| **New character** | A custom NPC placed in Good Egg Galaxy that greets Mario when spoken to. |
+| **New galaxy** | A custom galaxy with a walkable planet, custom music, and a Power Star on the far side. |
+| **HUD panel** | A corner HUD overlay showing live stage, coin, and Star Bit counts, with a toggle option to hide it. |
+| **Library** | A reusable library mod exposing functions for other mods, paired with a consumer test mod. See [Sharing code between mods](../../tutorials/sharing-code.md). |
+| **Modpack** | A multi-mod `.lumas` starter with load order and default settings, pre-populated with one member mod. |
 
-The same templates are in `lumalink new --template`. For more information, see [lumalink new](new.md).
+These match the templates available in `lumalink new --template`. See [lumalink new](new.md).
 
 ## Exploring your game
 
-**Explore the game**, in **Settings** or on a mod's screen, shows what is in your game, by the names a mod uses for it. It reads the game files the window uses: the installed Nebula's, the `game.pak` you chose, or the ones you imported. **Functions** reads the mod SDK and the LumaKit that come with the game instead.
+**Explore the game** (available from **Settings** or a mod's detail screen) lets you inspect game assets using the exact names and paths that mods reference. It reads from the active game archive (installed Nebula, selected `game.pak`, or imported disc files). The **Functions** tab instead reads from the active target's Mod SDK and bundled LumaKit.
 
 | Tab | What it lists |
 |---|---|
-| **Galaxies** | Each galaxy by its name in the game, with its stage folder and its stars. |
-| **Tables** | Each table, with its rows, its columns and the column a patch finds its rows by. |
-| **Models** | Each model, with its textures as small pictures (point at one for its name and size), its parts and its animations. |
-| **Messages** | Each line of the game's words, by its id, in your language when the game has it. |
-| **Sounds** | The music tracks, by the name a stream sound's `replace` takes, and the sound effects. On Windows, select **Play** to hear a track; a track with layers plays its first. |
-| **Files** | Every file of the game, with its size (such as 277.5 MB, with its bytes). |
-| **Functions** | What a mod can call: each LumaCore service (`svc.ui`, `svc.inspect`...) with its functions as a script writes them, and each LumaKit module (`lumakit.actor`...) with its declarations. Each says what it does, the version that added it and any permission it needs. A service function's notes for C mods (what it returns in C, and its `*out` and `user` arguments) are under **In C**, after what a script reads. |
+| **Galaxies** | Every galaxy by internal game name, including its stage folder and stars. |
+| **Tables** | Every BCSV table, including its rows, columns, and primary key column used by patches. |
+| **Models** | Every 3D model, including texture thumbnails (hover to see name and dimensions), meshes, and animations. |
+| **Messages** | Every localized message entry by ID, displayed in your selected language when available. |
+| **Sounds** | Streamed music tracks (using the names accepted by `replace`) and sound effects. On Windows, select **Play** to preview a track (multi-layer tracks play their first layer). |
+| **Files** | Every file in the game archive with formatted and exact byte sizes (for example, 277.5 MB). |
+| **Functions** | Callable mod APIs: every LumaCore service (`svc.ui`, `svc.inspect`, and others) with LumaScript call syntax, plus every LumaKit module (`lumakit.actor`, and others) with declarations, descriptions, version history, and required permissions. C-specific notes (return values, `*out` pointers, and `user` context parameters) appear under **In C**. |
 
-Type in **Search** to narrow the list; it finds a name or a word of what it is. On **Functions**, a search for a function shows its service or module with that function alone. Select an item to see it in full, then select **Copy the name** to use it in your mod. What a button did is said under the item's name.
+Use **Search** to filter items by name or description. In **Functions**, searching for a function filters each service or module down to matching entries. Select any item to inspect full details, then select **Copy the name** to copy its identifier to the clipboard. Confirmation messages appear beneath the item name.
 
-In a narrow window, the tabs become one list to open beside **Search**, and the list and the selected item take turns: select an item to see it in full, and select **Back** or press Esc to return to the list. In a short window, the list shows each item by its name alone, without the count; select an item to read the rest.
+In a narrow window, tabs collapse into a single dropdown next to **Search**, and the list and detail views alternate—select an item to inspect it, then select **Back** or press `Esc` to return to the list. In a short window, the list displays item names without counts; select an item to view full details.
 
-Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It writes an empty patch, keyed as the table needs, to `layers/base/patches/`. A patch that is there already is never written over. For more information, see [`lumalink add patch`](add.md).
+When opened from a mod screen, each table includes **Make a patch of it in** *your mod*, which generates an empty patch pre-keyed for that table under `layers/base/patches/`. Existing patch files are never overwritten. See [`lumalink add patch`](add.md).
 
 ## Settings
 
 | Row | What it does | Command |
 |---|---|---|
-| **Game target** | The Nebula release your mods are made for. Select it to choose the next target, when there is more than one. | [`lumalink target use`](target.md) |
-| **Choose game.pak** | Uses a `game.pak` you choose, the game files Nebula's Setup prepared, for the checks that read the game. | |
-| **Import your disc** | Prepares the game files from your own disc image, as Nebula's Setup does. | [`lumalink import`](import.md) |
-| **Remove the imported game files** | Deletes the game files LumaLink prepared for the target. | [`lumalink import --remove`](import.md) |
-| **Add a target SDK** | Adds a target from a Nebula Mod SDK `.zip` or folder. | [`lumalink target add`](target.md) |
-| **Take the installed Nebula's target** | Copies the target of the Nebula that is installed. | [`lumalink target sync`](target.md) |
-| **Language** | The window's language. | `--language` |
-| **Check for updates when LumaLink starts** | Turns the start-up check on or off. | |
-| **Check for updates now** | Looks for a newer LumaLink. | [`lumalink update`](update.md) |
-| **Make a new mod** | The same as in **Add mods**. | [`lumalink new`](new.md) |
+| **Game target** | Displays the active target Nebula release. Select to cycle to the next target when multiple targets are installed. | [`lumalink target use`](target.md) |
+| **Choose game.pak** | Selects a custom `game.pak` archive prepared by Nebula Setup for game-dependent checks. | |
+| **Import your disc** | Imports game files directly from your disc image, matching Nebula Setup. | [`lumalink import`](import.md) |
+| **Remove the imported game files** | Deletes the game files imported by LumaLink for the active target. | [`lumalink import --remove`](import.md) |
+| **Add a target SDK** | Registers a new target from a Nebula Mod SDK `.zip` archive or extracted folder. | [`lumalink target add`](target.md) |
+| **Take the installed Nebula's target** | Synchronizes a target from your installed copy of Nebula. | [`lumalink target sync`](target.md) |
+| **Language** | Changes the interface and validator language. | `--language` |
+| **Check for updates when LumaLink starts** | Toggles automatic startup update checks on or off. | |
+| **Check for updates now** | Checks immediately for a newer LumaLink release. | [`lumalink update`](update.md) |
+| **Make a new mod** | Opens the new-mod wizard (identical to **Add mods**). | [`lumalink new`](new.md) |
 | **Explore the game** | Opens [Exploring your game](#exploring-your-game). | [`lumalink list`](list.md) |
 | **Add LumaScript to Visual Studio Code** | Installs the LumaScript extension in Visual Studio Code. | |
 
-While **Import your disc** runs, its progress shows on every screen, with **Cancel**. Cancel stops it and leaves the files you had as they were. The window stays open until the import ends or you cancel it, and the target, game and import rows wait for it, as they wait for a mod's running job.
+While **Import your disc** is running, progress appears across every screen alongside a **Cancel** button. Canceling aborts the import and leaves any previously imported files untouched. The window stays open until the import finishes or is canceled, and the target, game, and import controls wait for active imports or mod jobs to finish.
 
-Without game files, mods are checked without the rules that read the game, and the window says so until you import your disc or choose a `game.pak`.
+Without imported game files, LumaLink runs all checks that do not require game data and displays a banner until you import a disc or select a `game.pak`.
 
-When a newer LumaLink is available, the window says so, with **What's new**, **Not now** and **Skip this version**. When LumaLink was installed with Setup, **Update** downloads the new version and installs it when the running jobs finish. Otherwise, **Download** opens the release's page.
+When a newer version of LumaLink is available, the window displays a notification with **What's new**, **Not now**, and **Skip this version**. If LumaLink was installed via Setup, **Update** downloads and installs the update once running jobs complete; otherwise, **Download** opens the release page.
 
 ## Keys
 
 | Key | What it does |
 |---|---|
-| Esc | Goes back: from a mod's screen or **Settings** to Home, and from **Explore the game** to where you opened it. In a narrow window, from a selected item in **Explore the game** to its list first. With the list of kinds open, Esc closes that list only. |
+| `Esc` | Navigates back: returns from a mod screen or **Settings** to Home, and from **Explore the game** to the previous screen. In a narrow window, returns from an item detail view in **Explore the game** to the list first; if the category dropdown is open, closes only the dropdown. |
 
 ## Further reading
 

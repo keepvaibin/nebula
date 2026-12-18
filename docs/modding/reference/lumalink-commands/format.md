@@ -1,13 +1,13 @@
 ---
 title: lumalink format
 shortTitle: format
-intro: Format LumaScript files: four spaces of indent for each open bracket, at most one blank line, LF line ends. Strings and comments are not changed.
+intro: Format LumaScript source files with canonical indentation, spacing, and LF line endings.
 contentType: reference
 ---
 
 ## About lumalink format
 
-Format LumaScript files: four spaces of indent for each open bracket, at most one blank line, LF line ends. Strings and comments are not changed.
+`lumalink format` formats LumaScript (`.lum`) files using four spaces per open delimiter, at most one consecutive blank line, and LF line endings. String literals and comments are preserved unchanged.
 
 ## Example
 
@@ -25,15 +25,15 @@ lumalink format [OPTIONS] <PATH>...
 
 | Argument | Description |
 |---|---|
-| `<PATH>...` | .lum files, or folders (every .lum under each). |
+| `<PATH>...` | One or more `.lum` files or directories (directories are searched recursively for `.lum` files). |
 
 ## Options
 
 | Option | Description |
 |---|---|
-| `--check` | Write nothing: name each file not in the style, and exit 1 if there is one. |
-| `-h, --help` | Print this help. |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
+| `--check` | Check formatting without modifying files. Prints any unformatted file paths and exits with status `1` if changes are needed. |
+| `-h, --help` | Print help information. |
+| `--language <LANGUAGE>` | Language for LumaLink and validator messages. Accepts any of the game's 14 language names (`UsEnglish`, `EuGerman`, `JpJapanese`, and so on). Default: `UsEnglish`. |
+| `--target <TARGET>` | Target Nebula release, specified by ID (`nebula-2.0`), short ID (`2.0`), or name. Resolution order: `--target`, `LUMALINK_TARGET`, the target set with `lumalink target use`, then the newest installed target. |
 
-Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
+All output and help text support the game's 14 languages via `--language`.

@@ -1,17 +1,19 @@
 ---
 title: Standard modules
 shortTitle: Standard modules
-intro: The modules every LumaScript mod can use.
+intro: Built-in modules and helper functions available automatically in every LumaScript file without `use`.
 contentType: reference
 ---
 
 ## About standard modules
 
-This page lists the modules every LumaScript mod can use without declaring them.
+The following modules and functions are always in scope in every LumaScript module without an explicit `use` declaration:
 
-Always available without `use`: `json` (`encode`, `decode<T>`, `Value` with `.text .int .list .map`),
-`math` names (`min max abs clamp lerp sqrt sin cos atan2 dot cross length normal`), `hash32(text)`, `low_bits<T>(n)`
-(an integer's low bits in the type named). Everything else is a service or a library mod.
+- **`json`**: `encode`, `decode<T>`, and `Value` (with `.text`, `.int`, `.list`, and `.map` accessors).
+- **`math` functions**: `min`, `max`, `abs`, `clamp`, `lerp`, `sqrt`, `sin`, `cos`, `atan2`, `dot`, `cross`, `length`, and `normal`.
+- **Utilities**: `hash32(text)` for 32-bit string hashing, and `low_bits<T>(n)` to truncate an integer to the low bits of integer type `T`.
+
+All other APIs come from SDK services (`use svc.*`) or library mods (`use kit.*`, `use <mod-id>.*`).
 
 ## Further reading
 

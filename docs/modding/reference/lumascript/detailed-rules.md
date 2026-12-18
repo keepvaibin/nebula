@@ -1,195 +1,136 @@
 ---
 title: Detailed rules
 shortTitle: Detailed rules
-intro: The detailed rules of LumaScript that complete the other reference pages.
+intro: Formal grammar, operator semantics, type-checking edge cases, control flow, and SDK header binding rules for LumaScript.
 contentType: reference
 ---
 
 ## About the detailed rules
 
-This page holds the detailed rules of LumaScript that complete the other reference pages: the grammar, operators, conversions, `json`, flow checks, `wait`, `defer`, and how the compiler reads services from their headers.
+This page specifies the complete formal rules that supplement the other LumaScript reference pages: the executable EBNF grammar, operators, conversions, JSON serialization, control-flow analysis, `wait`, `defer`, and how LumaLink derives service interfaces from C SDK headers.
 
 ## More types and calls
 
-1. `if let`: takes the same list as `guard`: `if let r = room, not r.host, let p = r.peers.get() { }`
-   checks each in order; the names bound are in scope in the `if` block only.
-2. container functions (each a compile error on the wrong type, never a run-time lookup):
-   - `list<T>`: `len() -> int`, `push(T)`, `pop() -> T?`, `insert(int, T)`, `remove(int) -> T` (out of range: a
-     script error), `get(int) -> T?`, `[int]` (out of range: a script error), `contains(T) -> bool` (T with `==`),
-     `indexed() -> list<(int, T)>`, `map(fn(T) -> U) -> list<U>`, `filter(fn(T) -> bool) -> list<T>`,
-     `any(fn(T) -> bool) -> bool`, `all(fn(T) -> bool) -> bool`, `sum(fn(T) -> N) -> N` (N a number type),
-     `sort()` (T with `<`), `sort_by(fn(T, T) -> bool)`, `first() -> T?`, `last() -> T?`. The `fn` argument is a closure
-     written there or any function value.
-   - `map<K, V>`: `len()`, `get(K) -> V?`, `[K]` (read: a missing key is a script error; write: adds or replaces),
-     `contains(K)`, `remove(K) -> V?`, `keys() -> list<K>`, `values() -> list<V>` (both in key order: integers and
-     enums by value, `text` by bytes, so the same on every platform); `for (k, v) in m`.
-   - `set<T>`: `len()`, `add(T) -> bool`, `remove(T) -> bool`, `contains(T)`, `values() -> list<T>` (in order).
-   - `text`: `len()` (bytes), `chars()`, `split(text) -> list<text>`, `starts_with(text)`, `ends_with(text)`, `find(text) -> int?`,
-     `slice(int, int)` (byte offsets on code point boundaries, else a script error), `lower()`, `upper()` (Unicode
-     simple case mapping), `parse_int() -> i64?`, `parse_float() -> f64?`.
-   - `bytes`: `len()`, `[int]`, `slice(int, int)`, `push(u8)`, `read_u16/u32/u64/f32/f64(at, big: bool)`,
-     `write_u16/...(at, value, big: bool)` (out of range: a script error).
-3. nerves by name: `nerve "DinoPackunVs1.BattleLv2"` is the game's `const Nerve *` for that class's
-   step, usable where a game function takes `const Nerve *` (`self.setNerve(nerve "...")`) and comparable with
-   `same(...)` to `getCurrentNerve`. Checked at compile time against the self-description's list of each class's
-   nerves; a name not listed is a compile error naming the class and its nerves. A nerve
-   named by a run-time `text` is not possible (no run-time lookup): a nerve chosen while running is a `match`
-   over the class's steps, which the mod's build can generate from the same list.
-4. `wrap ... every override of`: `wrap every override of LiveActor::movement { ... }` as `hook`
-   allows; `self` is the object, of the virtual's class.
-5. a hook calling the function it hooks: inside any hook of a mod, a call to a function the same mod
-   hooks runs the other mods' hooks and the game's code, not this mod's hooks on it (no recursion through one's own
-   hooks); another mod's hooks run as usual (an `after MR::getPlayerPos` that calls `MR::getPlayerPos` gets the value
-   without its own hook).
-6. `result =` for a function returning a pointer to a vector (`Vec3f *`, `const TVec3f &`): the value
-   is kept in a slot of that hook (one per hook, on the game thread) and the caller receives a pointer to the slot,
-   valid until the hook next runs. A caller that keeps the pointer across a second call of the same function sees the
-   newer value.
-7. The self-description's nerves come from the game source's `NEW_NERVE` and `NEW_NERVE_ONEND` declarations:
-   `NEW_NERVE(BossKameckVs1NrvBattleLv2, BossKameckVs1, BattleLv2)` is
-   `nerve "BossKameckVs1.BattleLv2"`, with its address per build.
+1. **Compound `if let`:** `if let` accepts the same comma-separated condition list as `guard` (for example, `if let r = room, not r.host, let p = r.peers.get() { }`), evaluating left to right. Bound names are scoped strictly to the `if` block.
+2. **Container methods:** All built-in container methods are statically checked (never resolved dynamically):
+   - `list<T>`: `len() -> int`, `push(T)`, `pop() -> T?`, `insert(int, T)`, `remove(int) -> T` (out-of-bounds triggers a script error), `get(int) -> T?`, `[int]` (out-of-bounds triggers a script error), `contains(T) -> bool` (requires `T` to support `==`), `indexed() -> list<(int, T)>`, `map(fn(T) -> U) -> list<U>`, `filter(fn(T) -> bool) -> list<T>`, `any(fn(T) -> bool) -> bool`, `all(fn(T) -> bool) -> bool`, `sum(fn(T) -> N) -> N` (`N` numeric), `sort()` (requires `T` to support `<`), `sort_by(fn(T, T) -> bool)`, `first() -> T?`, `last() -> T?`. Callback parameters accept inline closures or any matching function value.
+   - `map<K, V>`: `len()`, `get(K) -> V?`, `[K]` (reading a missing key triggers a script error; assigning inserts or overwrites), `contains(K)`, `remove(K) -> V?`, `keys() -> list<K>`, `values() -> list<V>` (deterministically sorted across platforms: integers and enums by numeric value, `text` by UTF-8 byte order); supports `for (k, v) in m`.
+   - `set<T>`: `len()`, `add(T) -> bool`, `remove(T) -> bool`, `contains(T)`, `values() -> list<T>` (in deterministic sorted order).
+   - `text`: `len()` (UTF-8 byte length), `chars()`, `split(text) -> list<text>`, `starts_with(text)`, `ends_with(text)`, `find(text) -> int?`, `slice(int, int)` (byte offsets must fall on UTF-8 code-point boundaries, otherwise a script error occurs), `lower()`, `upper()` (Unicode simple case mapping), `parse_int() -> i64?`, `parse_float() -> f64?`.
+   - `bytes`: `len()`, `[int]`, `slice(int, int)`, `push(u8)`, `read_u16`/`u32`/`u64`/`f32`/`f64(at, big: bool)`, `write_u16`/…`(at, value, big: bool)` (out-of-bounds triggers a script error).
+3. **Nerves by name:** `nerve "DinoPackunVs1.BattleLv2"` resolves to the game's `const Nerve *` for that class state, accepted wherever a game function expects `const Nerve *` (such as `self.setNerve(nerve "...")`) and comparable to `getCurrentNerve` via `same(...)`. LumaLink validates nerve literals against the game metadata at compile time and lists valid nerves for the class if a name is missing. Runtime string lookup for nerves is not supported—use a `match` over known nerve literals instead.
+4. **`wrap ... every override of`:** Supported just like `hook` (for example, `wrap every override of LiveActor::movement { ... }`), with `self` typed as the virtual's declaring class.
+5. **Re-entering a hooked function:** Calling a game function from inside a hook on that same function within the same mod bypasses that mod's hooks on the function while still invoking other mods' hooks and the game implementation (for example, an `after MR::getPlayerPos` hook calling `MR::getPlayerPos` avoids infinite recursion).
+6. **Assigning `result =` for pointer-to-vector returns:** When a game function returns `Vec3f *` or `const TVec3f &`, assigning `result = v` stores `v` in a per-hook static slot on the game thread and returns its address, valid until that hook runs again.
+7. **Nerve metadata source:** Game nerve symbols derive from `NEW_NERVE` and `NEW_NERVE_ONEND` macros in the game source (for example, `NEW_NERVE(BossKameckVs1NrvBattleLv2, BossKameckVs1, BattleLv2)` maps to `nerve "BossKameckVs1.BattleLv2"` with its per-build address).
 
 ---
 
-The rules below refine the sections above; the grammar (Appendix G) is executable.
+The sections below refine the language rules in full detail; the grammar under [Grammar](#grammar) is executable.
 
 ## Words
 
-- Reserved (never a name of the mod's own): `use pub let var fn return if else while for in break continue match
-  struct enum class override hook wrap replace proceed skip state states go wait task stop on option true false none
-  self result as and or not extern export defer test expect guard start log ref`. `const` and `is` are gone.
-- Contextual (a word only where the grammar places it, a name everywhere else): `before after every override of until
-  frames seconds fact optional enter update exit game c draw layers stage frame load`, and the content words `model
-  effect sound layout text font movie data nerve` (a content literal only when a string follows).
-- After `::` or `.` any word is a name: `GameScene::start`, `GameScene::update`, `x.frames`, `p.0`.
-- A `use` path's parts are words, reserved ones included (`use kit.player.state`, `use ./player/state`). The module's
-  name is its last part (unless `as`), and a reserved word right before `.` in an expression names that module
-  (`state.enter(...)`).
-- The game's statics are written as the game names them, `GameSystem::sInstance` so `game` names nothing of the
-  language and `use svc.save.game` names the service.
+- **Reserved keywords** (cannot be used as mod identifiers): `use`, `pub`, `let`, `var`, `fn`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `match`, `struct`, `enum`, `class`, `override`, `hook`, `wrap`, `replace`, `proceed`, `skip`, `state`, `states`, `go`, `wait`, `task`, `stop`, `on`, `option`, `true`, `false`, `none`, `self`, `result`, `as`, `and`, `or`, `not`, `extern`, `export`, `defer`, `test`, `expect`, `guard`, `start`, `log`, `ref`. (`const` and `is` are no longer keywords.)
+- **Contextual keywords** (special only in specific grammar positions; usable as normal identifiers elsewhere): `before`, `after`, `every`, `override`, `of`, `until`, `frames`, `seconds`, `fact`, `optional`, `enter`, `update`, `exit`, `game`, `c`, `draw`, `layers`, `stage`, `frame`, `load`, and the content keywords `model`, `effect`, `sound`, `layout`, `text`, `font`, `movie`, `data`, `nerve` (which act as content literals only when immediately followed by a string literal).
+- **Member and scope segments:** Any word is permitted after `::` or `.` (for example, `GameScene::start`, `GameScene::update`, `x.frames`, `p.0`).
+- **Module paths:** `use` paths may contain reserved words (such as `use kit.player.state` or `use ./player/state`). Without `as`, the module binds under its final segment, and a reserved word immediately before `.` in an expression resolves to that imported module (`state.enter(...)`).
+- **Game statics:** Qualified game statics use their C++ name (`GameSystem::sInstance`), so `game` is not reserved and `use svc.save.game` binds `game` cleanly.
 
 ## Lines
 
-A line end ends a statement, a field, a case, an entry or a match arm. It does not when: it is inside `` or `[ ]`
-(but inside a `{ }` within them it does again); the line ends with an operator, `,`, `:`, `->`, `=>` or an open
-bracket; or the next line starts with `else` (except `else =>`, a match arm). Inside `{ }` of a literal, a struct, an
-enum or a match, entries are separated by `,` or a line end, either or both. After a statement that ends with a
-block's `}`, the next statement may follow on the same line (`enter { ... } wait 180 frames`).
+A newline terminates a statement, field, enum variant, literal entry, or `match` arm unless:
+- It occurs inside `(...)` or `[...]` (newlines resume terminating inside nested `{...}` blocks).
+- The line ends with an operator, `,`, `:`, `->`, `=>`, or an opening delimiter.
+- The following line begins with `else` (except `else =>` inside `match`).
+
+Inside `{...}` for literals, structs, enums, and `match` expressions, entries may be separated by `,`, newlines, or both. After a statement ending in a block's closing `}`, another statement may follow on the same line (`enter { ... } wait 180 frames`).
 
 ## Hooks: re-entry, replace's error path, threads, order
 
-- The hook flag is cleared around `core->proceed(call)` and set again after it, so a
-  recursive game function, or an override that calls its base under `every override of`, runs every mod's hooks each
-  time, as the game would.
-- A `replace` whose body ends in a script error gives the game's own result by `core->proceed(call)` (which runs
-  the wraps after it and then the function), not by `invoke` (which would enter the function from the top and run
-  every hook twice).
-- Every script hook, task and handler runs on the game thread only. The generated code tests it first; a call on
-  another thread does nothing (a `before` does not skip, a `wrap` proceeds, an `after` leaves the result) and logs
-  once per hook `S0901: <function> was called off the game thread, so the mod's script did not run there`. An
-  `export c fn` the mod's own C calls on another thread runs none of its script either: it returns its result's zero
-  and logs the same S0901. So does a library's export another mod's C calls on another thread: the call is a
-  script error of the caller's, and the library runs nothing. Which functions the game calls off the game thread is not in the self-description: the
-  build does not warn, and the log line is how a mod learns it.
-- Between mods: the mod higher in the list is outermost: its `before` runs first, its `after` last (its result
-  stands), its `wrap` encloses the lower mods' wraps.
+- **Recursive re-entry:** The per-hook re-entrancy flag clears immediately before `core->proceed(call)` and is restored afterward, ensuring recursive game functions—and overrides calling base methods under `every override of`—invoke every mod's hooks on each nested call.
+- **`replace` error fallback:** If a `replace` hook raises a runtime script error, Nebula falls back via `core->proceed(call)` (running downstream wraps and the game function) rather than `invoke` (which would re-enter all hooks from the top).
+- **Game-thread enforcement:** All LumaScript hooks, tasks, and handlers execute exclusively on the game thread. Generated entry guards check the thread first; invocations from other threads are skipped (`before` does not skip, `wrap` proceeds, `after` preserves the result) and log `S0901` once per hook. Calling an `export c fn` from C on another thread similarly skips execution, returns the zero value for its return type, and logs `S0901`; calling a library export off-thread attributes `S0901` to the caller without executing the library body. Because game metadata does not track which game functions run off-thread, off-thread hooks are diagnosed via `S0901` at runtime rather than at build time.
+- **Cross-mod order:** Higher-priority mods in the player's load order wrap lower-priority mods: their `before` hooks run first, their `after` hooks run last (so their `result` wins), and their `wrap` hooks enclose lower-priority wraps.
 
 ## Handles across a stage change
 
-An object goes in one of two ways, and a handle notices both: one at a time, when the object's destructor runs, and
-all at once when a stage is unloaded, which frees most actors without running their destructors. Either way, every
-handle to a freed object becomes empty. So a `ref<Kuribo>` kept in a module `var` across a stage change gives
-`none`. `ref<C>` takes only a class derived
-from `NameObj` (or one the self-description marks with a lifetime); anything else is a compile error naming it.
+Game objects end in two ways, both tracked automatically by `ref<C>`: individually when the destructor runs, and in bulk when a stage unloads (which frees most actors without invoking destructors). In either case, every `ref<C>` pointing to a freed object expires and returns `none` from `.get()`. Only classes derived from `NameObj` (or explicitly marked with a tracked lifetime in metadata) may be used with `ref<C>`; any other type fails compilation.
 
 ## Operators and precedence
 
-Loosest first: `??` (right to left); `or`; `and`; `not` (prefix); comparisons `== != < <= > >=` (one per expression:
-`a == b == c` is an error); `..` `..=`; `|`; `^`; `&`; `<< >>`; `+ -`; `* / %`; prefix `-`, `wait`, `start`, `optional`; `as`
-(binds tighter than every binary operator: `a as u32 * b as u32` is `(a as u32) * (b as u32)`); postfix: a call
-`(...)`, `[i]`, `.name`, `?.name`, and `!` ("the value, which must not be `none`", a script error when it
-is). There is no prefix `!` and no `&&`, `||`, `? :`. `x == none` and `x != none` test any `T?` (T need not have
-`==`).
+Listed from lowest to highest precedence:
+
+1. `??` (right-associative)
+2. `or`
+3. `and`
+4. Prefix `not`
+5. Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=` (non-chaining; `a == b == c` is a compile error)
+6. Ranges: `..`, `..=`
+7. Bitwise OR: `|`
+8. Bitwise XOR: `^`
+9. Bitwise AND: `&`
+10. Shifts: `<<`, `>>`
+11. Addition and subtraction: `+`, `-`
+12. Multiplication, division, remainder: `*`, `/`, `%`
+13. Prefix `-`, `wait`, `start`, `optional`
+14. Type cast: `as` (binds tighter than all binary operators: `a as u32 * b as u32` parses as `(a as u32) * (b as u32)`)
+15. Postfix: call `(...)`, index `[i]`, member access `.name`, optional chaining `?.name`, and force unwrap `!` (raises a runtime script error if `none`)
+
+LumaScript has no prefix `!`, `&&`, `||`, or ternary `? :` operators. `x == none` and `x != none` work on any `T?` even when `T` does not support `==`.
 
 ## Calls: named arguments
 
-A call gives its positional arguments first, then any by name, `name: value`: `draw.tint(a, multiply: #FFFFFF, add:
-c)`. A name the function lacks, a parameter given twice, or a required one missing is a compile error naming it.
-Named arguments are for the mod's functions, LumaKit's and services' (whose parameters have names); a game function
-takes positional ones only (the self-description may not name its parameters). An enum case with fields is
-constructed as a call, `actor.Sensor.Body(radius: 70.0)`, positional or named by its fields. A `var` argument is
-written `var x`.
+Function calls list positional arguments first, followed by named arguments (`name: value`), such as `draw.tint(a, multiply: #FFFFFF, add: c)`. Passing an unknown parameter name, duplicating an argument, or omitting a required argument fails compilation.
+
+Named arguments work on mod functions, LumaKit functions, and SDK services. Game functions accept positional arguments only because game metadata may omit parameter names. Enum variants with named fields are constructed using call syntax (`actor.Sensor.Body(radius: 70.0)`) with positional or named arguments. Mutable pass-by-reference arguments use `var x`.
 
 ## Null game pointers
 
-Every game pointer or reference result, every pointer field read from a game object, and every pointer
-parameter is `T?` (and `const char *` is `text?`), unless the self-description marks it never-null. The self-description takes
-that mark only from a C++ reference type `T &`. So `MarioAccess::getPlayerActor` is `MarioActor?`
-(`if let p = MarioAccess::getPlayerActor() { ... }`, none while there is no player), and `none`
-may be passed for a pointer parameter (`initModelManagerWithAnm("Crumble", none, false)`). `self` in a hook or a class
-is never `none`.
+Every game pointer result, pointer field read, and `const char *` value has type `T?` (or `text?`) unless metadata marks it non-null (derived from C++ reference types `T &`). Accordingly, `MarioAccess::getPlayerActor()` returns `MarioActor?` (yielding `none` when no player exists), and `none` can be passed to nullable pointer parameters (`initModelManagerWithAnm("Crumble", none, false)`). `self` inside hooks and classes is always non-null.
 
 ## Hook heads
 
-The function is named `Class::name`, by backquotes (`` `MR::isNear(const LiveActor *, f32)` ``), or as either followed
-by its parameters: names only (`(actor, at, dist)`), or names with LumaScript types (`MR::isInWater(at: vec3)`), which
-choose the overload whose parameters map to those types (none or two: a compile error listing the signatures). `->
-name` names the result in an `after`; `-> type` gives the result's type in a `before` that may `skip` with a value.
+A hook target may be written as `Class::name`, as a backtick-quoted overload signature (`` `MR::isNear(const LiveActor *, f32)` ``), or followed by a parameter list. Parameter lists accept bare names (`(actor, at, dist)`) or LumaScript-typed parameters (`MR::isInWater(at: vec3)`) to disambiguate overloads (matching zero or multiple overloads fails compilation and lists candidates). `-> name` binds the return value in an `after` hook; `-> type` annotates the return type in a `before` hook that uses `skip <value>`.
 
 ## Module level
 
-A module holds only declarations: `use`, `option`, `let`, `var`, `fn`, `struct`, `enum`, `class`, `task`, hooks,
-`on`, `states`, `test`, `extern`, `export`. A module `let` or `var` may be any expression; they run when the mod
-starts, in module order, before every `on start` (as abi 8 already says); one that reads the game runs after every
-import is bound. `const` is withdrawn: a module `let` is the one way (the compiler folds it when it is constant).
-A bare statement at module level is an error (`on start { }` holds it).
+Only top-level declarations may appear at module scope: `use`, `option`, `let`, `var`, `fn`, `struct`, `enum`, `class`, `task`, hooks, `on`, `states`, `test`, `extern`, and `export`. Module-level `let` and `var` initializers may be arbitrary expressions; they execute at mod startup in module order before `on start` (after all imports are bound). `const` has been removed—use module-level `let` (the compiler constant-folds constant initializers automatically). Bare statements at module scope are not allowed; place startup logic inside `on start { }`.
 
 ## Literals
 
-- `[a, b]` a list; `{}` an empty map or set, by its place; `{k: v, ...}` a map; `{a, b}` a set; `Name { field: v,
-  shorthand }` a struct (a capitalized name, or a module's: `item.Item { ... }`), fields by `,` or line ends.
-- A struct literal is not allowed directly in the condition of `if`, `while`, `match`, `guard` or `for ... in` (it would
-  read as the block); put it in parentheses.
-- `json.Value`: a literal (list, map, text, number, bool, `none`) in a place that takes a `json.Value` becomes one,
-  each value by its kind, recursively; a map's keys are `text`. `json.Value` has `.text .int .float .bool
-  .list .map` (each `T?`) and `.get(text) -> Value?`, `.at(int) -> Value?`.
+- `[a, b]`: list literal; `{}`: empty map or set inferred from context; `{k: v, ...}`: map literal; `{a, b}`: set literal; `Name { field: v, shorthand }`: struct literal (capitalized type name or module-qualified such as `item.Item { ... }`), separated by `,` or newlines.
+- Struct literals cannot appear directly in conditions of `if`, `while`, `match`, `guard`, or `for ... in` because `{` would be ambiguous with a block; wrap them in parentheses.
+- **`json.Value`:** Literals (lists, maps with `text` keys, strings, numbers, booleans, and `none`) automatically convert recursively when expected as `json.Value`. `json.Value` provides `.text`, `.int`, `.float`, `.bool`, `.list`, `.map` (each returning `T?`), plus `.get(text) -> Value?` and `.at(int) -> Value?`.
 
 ## Conversions
 
-`wrap(...)` as a conversion is withdrawn: `wrap` is the hook form only. Keeping an integer's low bits is
-`low_bits<T>(n)`. Built-ins that take a type (`json.decode<T>`, `low_bits<T>`) write it in `< >` right before the
-call's `(`; that is the only place a type follows an expression (user generics stay out; see [Not in LumaScript](not-in-lumascript.md)).
-`u32.max`, `i16.min`... are each integer type's limits.
+`wrap(...)` is no longer a conversion—`wrap` is reserved strictly for hooks. Use `low_bits<T>(n)` to keep the low bits of an integer in type `T`. Built-ins that accept a type parameter (`json.decode<T>`, `low_bits<T>`) take `<T>` immediately before `(`; no other expressions accept type arguments (see [Not in LumaScript](not-in-lumascript.md)). Integer bounds are available as `u32.max`, `i16.min`, and so on.
 
 ## Options
 
-`option <key>: <type>` declares an option of `luma.json`'s `options` by its key; the types match its `kind`: `toggle`
--> `bool`; `number` -> `int` when its `default`, `min`, `max` and `step` are whole, else `f32` (declaring `int` for a
-number with a fraction is an error naming it); `text` -> `text`; `choice` -> `text` (one of its `values`, which a
-`match` on it may list); `key` -> `input.Action`. An option is read by its key as a name (`balls_at_once`); there is
-no `option("key")` call.
+`option <key>: <type>` binds an entry from `luma.json`'s `options` object by key. Expected LumaScript types match each option's `kind`:
+- `toggle` -> `bool`
+- `number` -> `int` when `default` and every present `min`, `max`, and `step` are whole numbers; otherwise `f32` (declaring `int` for a fractional option fails compilation)
+- `text` -> `text`
+- `choice` -> `text` (one of the declared `values`, usable directly in `match`)
+- `key` -> `input.Action`
+
+Options are read directly by identifier (`balls_at_once`); there is no `option("key")` function.
 
 ## Smaller words
 
-- One container way each: `filter` (no `retain`: `balls = balls.filter(...)`), `set.add` (no `insert`), `filter(...)
-  .last` (no `last_where`). A handle is empty when `h.get() == none` (no `empty`).
-- `map[K]` gives `V` (a missing key is a script error); `map.get(K)` gives `V?`.
-- `same(a, b)` for views and service handles (no `same_stream`).
-- `self` is the first parameter of a struct's function or a class member only; a free function names its own.
-- `match` arms may be integer, text or bool literals, a negative number, an enum case (`E.Case(x)`, `E.Case { a }`) or
-  a tuple of patterns; `else =>` for the rest (no `_ =>`). An arm's body is a statement or a block.
-- A closure's parameters are typed; its result type may be left out when it gives none (`fn(i: int) { ... }`).
+- Prefer single canonical APIs: `filter` (no `retain`: write `balls = balls.filter(...)`), `set.add` (no `insert`), `filter(...).last` (no `last_where`), and `h.get() == none` (no `empty`).
+- `map[K]` returns `V` (script error if absent); `map.get(K)` returns `V?`.
+- Compare object views and service handles for identity with `same(a, b)` (no `same_stream`).
+- `self` is valid only as the first parameter of a struct or class method; free functions declare explicit parameter names.
+- `match` patterns accept integer, `text`, or `bool` literals, negated numeric literals, qualified enum variants (`E.Case(x)`, `E.Case { a }`), and tuples of patterns, with `else =>` as the catch-all arm (not `_ =>`). Each arm body is a single statement or block.
+- Closure parameters must be typed; the return type may be omitted for void closures (`fn(i: int) { ... }`).
 
 ## `pending<T>` and text with placeholders
 
-- A call that answers later (a service request such as `fs.read`, or LumaKit's `screen.choose`, `talk.ask` and `cutscene.play`) returns
-  `pending<T>`. Only `wait` reads one, and `wait` is allowed only in a `task`, a state's body or `enter`, or a
-  `wait`-holding handler that the compiler makes a task (`on start` and events): in a `fn` or a hook it is an error
-  naming the line (a function that waits is a `task`). A `pending` dropped without `wait` is note S0097.
-- `text "Key"` is the mod's text row in the player's language. Its placeholders `{name}` are filled by named arguments
-  right after it: `text "Coop.Hosting"(address: outside)`. Each placeholder of the row must be given (in every
-  language's row), and no other: checked when building, as content names are.
-- Content literals take a plain string (no `{...}`): content is named when building (`nerve "{a}.{b}"` is an error).
+- Asynchronous operations (such as `fs.read`, `screen.choose`, `talk.ask`, and `cutscene.play`) return `pending<T>`. Only `wait` consumes a `pending<T>`, and `wait` is permitted only inside a `task`, a state body or `enter` block, or a wait-capable `on` handler (`on start` and service events, which the compiler lowers into tasks). Using `wait` in a regular `fn` or hook is a compile error. Dropping a `pending<T>` without `wait` emits note `S0097`.
+- `text "Key"` looks up a localized mod message row and fills `{name}` placeholders via trailing named arguments (`text "Coop.Hosting"(address: outside)`). Every placeholder declared across all languages in that row must be supplied, with no extras; validation runs at compile time.
+- Content literals require plain string literals without `{...}` interpolation (`nerve "{a}.{b}"` is a compile error).
 
 ## Grammar
 
@@ -278,616 +219,373 @@ assignop = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" |
 
 ## A `replace` off the game thread
 
-A call on another thread runs no script hook. A `before` does not skip, a `wrap` proceeds, an
-`after` leaves the result, and a `replace` proceeds: the game's own function runs and its result stands. Each is
-logged once per hook as S0901.
+Off-thread invocations execute no script hooks: `before` does not skip, `wrap` proceeds, `after` preserves the return value, and `replace` proceeds so the original game function runs and its return value stands. Each skipped hook logs `S0901` once.
 
 ## Match patterns
 
-A match arm's pattern names an enum case written with its enum: `Shape.Ball(r)`, `Shape.Box { w, h }`,
-`(Shape.Dot, 0)`. A bare name at the arm, or as an element of the arm's tuple, is an error. It would match every
-value, so a misspelt case would quietly take everything: "an enum case written with its enum (`E.Case`), a literal
-or `else`". Inside a case's fields a bare name binds the field (`Shape.Ball(r)`). `_` is not a name anywhere
-(arms, `let`, parameters); the rest of a match is `else =>`. `let`, `if let` and `for` patterns take names as before.
+Enum variants in `match` arms must be qualified with their enum name (`Shape.Ball(r)`, `Shape.Box { w, h }`, `(Shape.Dot, 0)`). A bare identifier at the top level of an arm or tuple pattern is a compile error (`S0016`) so typos cannot silently act as catch-alls. Inside variant payloads, bare identifiers bind fields (`Shape.Ball(r)`). `_` is never a valid identifier or wildcard pattern (`S0010`/`S0021`); use `else =>` for catch-all arms. `let`, `if let`, and `for` accept binding identifiers as usual.
 
 ## Options: which values decide `int` or `f32`
 
-A `number` option is `int` when its `default` (always present, luma.json) and those of `min`, `max` and `step`
-that are present are all whole; an absent one does not count. Otherwise it is `f32`.
+A `number` option in `luma.json` resolves to `int` when `default` (always required) and every present `min`, `max`, and `step` field are whole numbers (omitted bounds are ignored). If any present value is fractional, the option resolves to `f32`.
 
 ## A struct literal in a condition
 
-A struct literal cannot start a condition: `if Point { x: 1 } == p` is refused at the `{` with "no struct literal in
-the condition of if, while, match, guard or for: put it in parentheses". (A `{` after a capitalised name
-whose next words are `name:` cannot open a block, since no statement starts so.) The parser likewise names the word
-for `&&` (`and`), `||` (`or`) and a prefix `!` (`not`).
+Struct literals cannot appear directly in conditions: `if Point { x: 1 } == p` fails at `{` (`S0014`), directing you to wrap the struct literal in parentheses. The parser also emits targeted suggestions when encountering C-style `&&` (`and`), `||` (`or`), or prefix `!` (`not`).
 
 ## What may be `none`, by evidence, both ways
 
-- Results and fields are `T?` unless the self-description marks them never-null.
-- Parameters change. A pointer parameter takes `T`, not `T?`, unless the self-description marks it may-be-null.
-  It marks it only from evidence:
-  - the function tests it (`if (p)`, `p != nullptr`, `p == nullptr` before any use);
-  - or it passes it only to a parameter that is itself may-be-null, followed through the calls;
-  - or a reviewed exception, written down with its reason.
-  Passing `none`, or a `T?`, to a `T` parameter is a compile error naming the function and the parameter: "test it
-  first (`if let`) or give a value". A `var x` argument is never null.
-  For example, these parameters may be none: the 2nd of `LiveActor::initModelManagerWithAnm`, the 3rd and 4th of
-  `MR::calcGravityVector(const LiveActor *, ...)`, and the 1st and 2nd of `MR::getFirstPolyOnLineToMap`.
-- Text with a `T?`. Interpolating a `T?` (`"{x}"`) is a compile error: "`x` may be none: write
-  `{x ?? ...}` or test it with `if let`". A `T?` given where a `T` goes is the same error, for the mod's own
-  functions as for the game's.
-- A pointer result that is never null in fact is still `T?` when its type is a pointer: `MR::getCurrentStageName`
-  never gives null (it is `""` before any stage), but its type is `const char *`, so it is `text?`. Write
-  `MR::getCurrentStageName() ?? ""`.
-- The player. There is no player at the boot, on the file select, and while a scene is being built.
-  - `MarioAccess::getPlayerActor` is none then (`MarioActor?`). Test it before using the player:
-    `if let p = MarioAccess::getPlayerActor() { ... }`.
-  - These rows answer with no player instead of reading one: `MR::getPlayerPos`, `getPlayerCenterPos`,
-    `getPlayerRotate`, `getPlayerShadowRotate` and `getPlayerGravity` give none (`vec3?`); `getPlayerHitRadius`
-    gives 0; `isPlayerInAreaObj` gives false; `getPlayerUpVec`, `getPlayerFrontVec`, `getPlayerSideVec` and
-    `getPlayerGroundPos` leave their out-parameter as it was.
-  - Every other function of `MarioAccess` and of the player in `MR` reads the player with no test, as the game
-    calls it only with one: call it inside `if let p = MarioAccess::getPlayerActor() { ... }`. Called with no player,
-    it faults inside the game, and the game stops.
+- **Results and fields:** Pointer-typed results and fields default to `T?` unless game metadata proves them non-null.
+- **Parameters:** Pointer parameters default to non-optional `T` unless metadata explicitly marks them nullable based on evidence:
+  - The game function checks the pointer before dereferencing (`if (p)`, `p != nullptr`, `p == nullptr`).
+  - The function only forwards the pointer to parameters already proved nullable.
+  - A reviewed manual annotation with a documented rationale.
+  Passing `none` or `T?` to a non-optional `T` parameter fails compilation (`S0067`), prompting you to unwrap with `if let`, `guard let`, or `??`. `var x` arguments are never null. Examples of nullable parameters include parameter 2 of `LiveActor::initModelManagerWithAnm`, parameters 3 and 4 of `MR::calcGravityVector(const LiveActor *, ...)`, and parameters 1 and 2 of `MR::getFirstPolyOnLineToMap`.
+- **Interpolating `T?`:** String interpolation (`"{x}"`) rejects `T?` (`S0067`); write `{x ?? ...}` or unwrap first. Passing `T?` where `T` is expected produces the same error for both mod functions and game functions.
+- **Pointer results never returning null:** Even if a function never returns null in practice (for example, `MR::getCurrentStageName`, which returns `""` before a stage loads), its `const char *` C signature still maps to `text?`, so write `MR::getCurrentStageName() ?? ""`.
+- **Player availability:** No player actor exists during boot, on file select, or while a scene is initializing:
+  - `MarioAccess::getPlayerActor()` returns `MarioActor?`, which evaluates to `none` until the player exists. Guard access with `if let p = MarioAccess::getPlayerActor() { ... }`.
+  - Safe query helpers that handle a missing player gracefully include `MR::getPlayerPos`, `getPlayerCenterPos`, `getPlayerRotate`, `getPlayerShadowRotate`, and `getPlayerGravity` (return `none` as `vec3?`); `getPlayerHitRadius` (returns `0`); `isPlayerInAreaObj` (returns `false`); and `getPlayerUpVec`, `getPlayerFrontVec`, `getPlayerSideVec`, and `getPlayerGroundPos` (leave their output parameter unchanged).
+  - All other `MarioAccess` and `MR` player functions assume a live player and will crash the game if called without one—always guard them with `holds("player")` or `if let p = MarioAccess::getPlayerActor()`.
 
 ## Nested wraps
 
-Under `every override of`, a base's wrap runs inside its override's. A wrap that sets module state
-around `proceed` saves and restores it: `let was = current; current = self; proceed; current = was`, never
-`current = none` after.
+Under `every override of`, a base method's `wrap` executes inside an override's `wrap`. When modifying module-level state around `proceed()`, always save and restore the previous value (`let was = current; current = self; proceed(); current = was`) rather than resetting unconditionally to `none`.
 
-- In an `after`, `-> IDENT` right before the block names the result (`-> n {`, `-> bool {` too: an after's
-  result type is the game's). Anything else after `->` is a type.
-- `on draw <dotted>` takes any dotted point (`d.Point.Hud` after `use draw as d`). `on <word>.<...>` is always
-  an event path, whatever the word (`on stage.entered`, `on frame.x`): start, stop, frame, load, stage, layers and draw
-  are the event words only when no `.` follows.
-- `log fact`: `fact` is the word when a value starts right after it (a string, a number, a name, a color, a
-  game name, true, false, none, self, result). `log fact + 1` and `log fact.n` log a variable named fact.
-  A fact's name that starts with a text is that text and the terms `+` joins to it (`"hits_" + n`); the value
-  starts after it, so it may start with `(`, `[` or `-` (`log fact "odd" (n & 1) != 0`). Any other name is one
-  expression (`log fact name_of(k) v`).
-- No comma before the `)` or `]` of a comma list (parameters, arguments, lists, tuples, fn types, patterns,
-  event names). Brace lists (SEP) may end with `,` or a line end.
-- Only a block's `}` lets the next statement follow on the same line. After a struct literal's, a map's, a match's or a declaration's
-  `}` the next statement needs a line end or `;`.
-- `lparams` (a hook's or an override's) is names, each with an optional type: `var` and defaults are errors.
-- `use` takes `.{names}` after a local path too, and `as` after any form.
-- After type arguments, a token that starts with `>` gives up its first `>`: `list<int>= []`,
-  `map<text, list<int>>= {}`.
-- One `start` line per `states`; a second is S0020 at the second.
-
-- A program nests at most 512 levels deep (`MAX_DEPTH`). Each of these is one level: a bracket, a block, a type
-  inside a type, a pattern inside a pattern, `not`, a prefix `-`, `wait`'s amount, `defer`'s statement, a value in an
-  interpolation, and each node an operator or a postfix wraps around what came before (`a + b + c` is two deep,
-  `f` two, `x as A as B` two). Past it is S0022 at the place, and the parse goes on. The compiler works on a stack
-  of its own (64 MB), so any program within the limit is read in any build.
-- Structs and enums nest through their fields within the same limit. A struct is one level more than its deepest
-  field's type, and a type inside a type is one level (`list<S>` is one more than `S`). Structs that reach each other
-  through a list count the sum of their levels. Past it is S0022, once, at the struct or enum that starts the chain,
-  and the fields of each one past it are not checked further.
-- A line end after `>` or `>>` is not dropped by the lexer, so a type ending in them ends its
-  line (`items: list<int>`, `target: ref<Actor>`, `var m: map<text, list<int>>`). As operators they still go on to the
-  next line (`a >` / `b` is one comparison, `a >>` / `b` one shift): the parser skips the line end after them.
-- An interpolation, and a string inside one, ends on its line; one that does not is S0004 at its `{`.
-- One leading UTF-8 byte-order mark is skipped; CR LF and a lone CR each end a line.
-- A word with a letter outside ASCII (`café`) is S0023, said once for the whole word, which
-  reads on as a name.
-- Build-time codes S0001 to S0024 (S0022 the limit, S0023 names, S0024 the compiler could not start its thread)
-  are worded in LumaLink's rows `LumaLink.Script.*` in the 14 languages; codes from S0901 are the run time's. Of two diagnostics at one place only the first is said.
-- Type arguments take their `(` on the same line: `json.decode<list<int>>` / `(data)` is S0025 (below).
+- In an `after` hook, `-> IDENT` immediately before `{` binds the result variable (even if the identifier happens to be a type name like `bool`, since the return type is fixed by the game signature). Any other token sequence after `->` parses as a type.
+- `on draw <dotted>` accepts any dotted path (`d.Point.Hud` after `use draw as d`). Any `on <word>.<...>` parses as a service event path (`on stage.entered`, `on frame.x`); `start`, `stop`, `frame`, `load`, `stage`, `layers`, and `draw` act as built-in lifecycle keywords only when not followed by `.`.
+- `log fact` recognizes `fact` as a keyword only when immediately followed by the start of a value expression (string, number, identifier, color, game name, `true`, `false`, `none`, `self`, `result`). Expressions like `log fact + 1` or `log fact.n` log a variable named `fact`. When the fact key begins with a string literal, `+`-concatenated terms belong to the key (`"hits_" + n`) and the following expression is the value (allowing values starting with `(`, `[`, or `-`, such as `log fact "odd" (n & 1) != 0`). Otherwise, the key is a single expression (`log fact name_of(k) v`).
+- Trailing commas are disallowed before `)` and `]` in parenthesized/bracketed lists (parameters, arguments, lists, tuples, function types, patterns, event parameter lists), but allowed before `}` in brace-delimited `SEP` lists.
+- Only a block's closing `}` permits another statement on the same line; struct literals, maps, `match` expressions, and declarations require a newline or `;` before the next statement.
+- Hook and override parameter lists (`lparams`) allow only names with optional types; `var` and default values are rejected.
+- `use` supports `.{names}` on local module paths and `as` on every import form.
+- When closing type arguments, tokens starting with `>` split off their leading `>` (so `list<int>= []` and `map<text, list<int>>= {}` parse cleanly).
+- Every `states` block must have exactly one `start` line (`S0020`).
+- **Nesting depth (`MAX_DEPTH = 512`):** Each nested delimiter, block, nested type, nested pattern, `not`, unary `-`, `wait` argument, `defer` body, interpolation expression, or chained binary/postfix node counts toward the 512-level limit (`a + b + c` is depth 2; `x as A as B` is depth 2). Exceeding the limit reports `S0022` and continues parsing. The compiler runs on a dedicated 64 MB worker stack so every valid program under the limit parses reliably.
+- Structs and enums share the same 512-level field nesting limit (including recursive cycles through `list<S>`), reporting `S0022` once on the root type and skipping deeper checks on the cycle.
+- The lexer preserves newlines after `>` and `>>` so type annotations ending in `>` terminate lines (`items: list<int>`, `target: ref<Actor>`, `var m: map<text, list<int>>`), while the parser skips newlines after binary `>` and `>>` operators (`a >` / `b` still parses as one comparison).
+- String interpolations (and nested strings inside them) must close on the same line (`S0004`).
+- A single leading UTF-8 BOM is ignored; `CRLF` and lone `CR` both terminate lines.
+- Non-ASCII letters inside identifiers (`café`) report `S0023` once for the token and continue parsing as an identifier.
+- Diagnostic codes `S0001`–`S0024` are localized via `LumaLink.Script.*` in all 14 languages; runtime codes start at `S0901`. When two diagnostics occur at the exact same source location, only the first is emitted.
+- Type arguments must appear on the same line as the call's `(` (`S0025`).
 
 ## Type arguments at a line end
 
-- A call's type arguments that end a line, with its `(` at the start of the next
-  (`json.decode<list<int>>` / `(data)`), are S0025 at the `(`, said once; the compiler reads on as the call. Such text
-  was an error already (as written it is no call, and its comparison reading is a chained comparison, S0013). A
-  comparison whose `>>` ends a line still goes on as a shift (`a < b >>` / `(c)` is `a < (b >> (c))`).
+Splitting a generic built-in call's type arguments and opening `(` across lines (`json.decode<list<int>>` followed by `(data)` on the next line) triggers `S0025` at `(` and recovers as a call. Shift comparisons such as `a < b >>` followed by `(c)` continue to parse as `a < (b >> (c))`.
 
 ## What the checker reads
 
-Each item is what LumaLink's checker does with a function's body. Codes S0047 to S0100 are worded in the 14 languages.
+The following sections specify type-checking behavior inside function bodies (`S0047`–`S0100`, localized in all 14 languages).
 
 ## Strings
 
-- Escapes (S0093 names any other, with what follows the `\`): `\n \t \r \0 \\ \" \' \{ \}`; `\xHH` (two hex
-  digits: below 80 in text, any byte in `b"..."`); `\u{H}` to `\u{HHHHHH}` (one to six hex digits, a Unicode scalar
-  value, not a surrogate). A raw string has none. The lexer reads `\u{...}` whole, so its `{` opens no
-  interpolation (as `\{` does not).
-- Text is joined by interpolation (`"{a}{b}"`), not by `+`. A value put in text (an interpolation, `log`) is a
-  number, `bool`, `text`, `json.Value`, a vector, `quat`, `color`, `mat34`, an enum of the mod or the game, or a
-  list, set, map or tuple of those; a `T?` is S0067 (test it or give a value with `??`); anything else S0080.
-- `t.bytes` gives a text's UTF-8 as `bytes`.
+- **Escape sequences:** `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}`; `\xHH` (below `0x80` in `text`, any byte in `b"..."`); `\u{H}` through `\u{HHHHHH}` (valid Unicode scalar values, excluding surrogates). Any other escape triggers `S0093`. Raw strings (`r"..."`) perform no escaping. Because the lexer consumes `\u{...}` as one escape, its `{` does not start interpolation.
+- **String building:** Combine text via interpolation (`"{a}{b}"`) rather than `+`. Formattable types are numbers, `bool`, `text`, `json.Value`, vectors, `quat`, `color`, `mat34`, mod/game enums, and lists/sets/maps/tuples of formattable types. Interpolating `T?` triggers `S0067`; non-formattable types trigger `S0080`.
+- `t.bytes` returns the UTF-8 byte sequence of `t` as `bytes`.
 
 ## Operators
 
-| Operator | Takes | Gives |
+| Operator | Operands | Result |
 |---|---|---|
-| `+ - * / %` | two numbers of one type | that type |
-| `+ -` | two vectors of one size | that vector |
-| `* /` | a vector and `f32` (`f32 * v` too, for `*`) | the vector |
-| `+` | two colors | `color` |
+| `+`, `-`, `*`, `/`, `%` | Two numbers of the same type | Same numeric type |
+| `+`, `-` | Two vectors of the same dimension | Same vector type |
+| `*`, `/` | Vector and `f32` (`f32 * v` also valid for `*`) | Same vector type |
+| `+` | Two `color` values | `color` |
 | `*` | `color` and `f32` | `color` |
-| `& \| ^` | two integers of one type | that type |
-| `<< >>` | an integer, shifted by any integer | the left side's type |
-| `== !=` | two of one type that compares (below) | `bool` |
-| `< <= > >=` | two numbers of one type, or two texts | `bool` |
-| `..` `..=` | two integers of one type | a range |
-| `and or not` | `bool` | `bool` |
-| `??` | a `T?` and a `T` (or a `T?`) | `T` (or `T?`) |
+| `&`, `\|`, `^` | Two integers of the same type | Same integer type |
+| `<<`, `>>` | Integer shifted by any integer type | Left operand's integer type |
+| `==`, `!=` | Two values of the same comparable type | `bool` |
+| `<`, `<=`, `>`, `>=` | Two numbers of the same type, or two `text` values | `bool` |
+| `..`, `..=` | Two integers of the same type | Range |
+| `and`, `or`, `not` | `bool` | `bool` |
+| `??` | `T?` and `T` (or `T?`) | `T` (or `T?`) |
 
-- `%` is the remainder of a division rounded toward zero, so it keeps the left side's sign (`-7 % 2` is `-1`). On
-  floats it is exact, with no rounding (`-7.5 % 2.0` is `-1.5`); a zero right side gives NaN.
-- A literal side takes the other side's type (`x + 1` with `x: u8` is `u8`; `1.5 * v` is `f32 * vec3`); two literals
-  are `int`, or `f32` when either is a float. A mismatch is S0065, a wrong single side S0066, said once.
-- What compares (`==`, `!=`, a list's `contains`): every type but functions, views, game arrays, service
-  handles, classes, tasks, pending results and content names; a list, set, optional, map or tuple when what it holds
-  compares; a struct or enum of the mod when each field it holds compares (one that holds itself through a list
-  compares by its other fields). Views and service handles: `same(a, b)` (S0073 says so).
-- `x == none` and `x != none` take any `T?`; on a value that is never none, S0086.
+- `%` computes truncated remainder toward zero, preserving the left operand's sign (`-7 % 2 == -1`). Floating-point `%` is exact (`-7.5 % 2.0 == -1.5`), yielding `NaN` if the divisor is zero.
+- A numeric literal adopts the type of its peer operand (`x + 1` with `x: u8` produces `u8`; `1.5 * v` produces `f32 * vec3`). Two literals default to `int`, or `f32` if either is a float. Binary mismatches emit `S0065`; unary mismatches emit `S0066`.
+- **Comparable types (`==`, `!=`, `list.contains`):** All types except functions, object views, game arrays, service handles, classes, tasks, `pending`, and content literals. Containers, optionals, tuples, structs, and enums are comparable when all contained fields are comparable (self-referential structs via lists compare by their remaining fields). Use `same(a, b)` for object views and service handles (`S0073`).
+- `x == none` and `x != none` require an optional `T?`; applying them to a non-optional value emits `S0086`.
 
 ## Built-in calls
 
-| Call | Takes | Gives |
+| Call | Parameters | Return type |
 |---|---|---|
-| `min max clamp` | numbers of one type | that type |
-| `abs` | a signed integer or a float | that type |
-| `sqrt sin cos`, `atan2` | floats of one type (literals: `f32`) | that type |
-| `lerp(a, b, t)` | two floats, vectors or colors of one type, and `t` (`f32`, or the floats' type) | the type of `a` |
-| `dot length` | vectors of one size | `f32` |
-| `cross` | two `vec3` | `vec3` |
-| `normal` | a vector | that vector |
+| `min`, `max`, `clamp` | Numbers of the same type | Same numeric type |
+| `abs` | Signed integer or float | Same numeric type |
+| `sqrt`, `sin`, `cos`, `atan2` | Floats of the same type (literals default to `f32`) | Same float type |
+| `lerp(a, b, t)` | Two floats, vectors, or colors of the same type, plus `t` (`f32` or matching float type) | Type of `a` |
+| `dot`, `length` | Vectors of the same dimension | `f32` |
+| `cross` | Two `vec3` | `vec3` |
+| `normal` | Any vector | Same vector type |
 | `hash32(t)` | `text` | `u32` |
-| `low_bits<T>(n)` | an integer type `T`, any integer `n` | `T` |
-| `vec2 vec3 vec4 quat` | 2, 3, 4, 4 `f32` | the value |
-| `color(r, g, b)`, `color(r, g, b, a)` | `f32` 0..1 each | `color` |
-| `same(a, b)` | two views of related records, the mod's object and a view of its base, a nerve and the game's `const Nerve *`, two handles of one service type (each may be `T?`) | `bool` |
+| `low_bits<T>(n)` | Integer type `T`, any integer `n` | `T` |
+| `vec2`, `vec3`, `vec4`, `quat` | 2, 3, 4, or 4 `f32` arguments | Matching vector or quaternion |
+| `color(r, g, b)`, `color(r, g, b, a)` | `f32` channels in `0..1` | `color` |
+| `same(a, b)` | Related object views, mod class instance and base view, `nerve` and `const Nerve *`, or two handles of the same service type (all may be `T?`) | `bool` |
 
-Built-in names take positional arguments only. `json` alone is no value (S0083).
+Built-in functions accept positional arguments only. Bare `json` is not a value (`S0083`).
 
 ## json
 
-- json data is: `bool`, a number, `text`, `json.Value`, a vector, `quat`, `color`, `mat34`, a game enum; a list,
-  set, optional or tuple of json data; a map whose keys are `text`, an integer, `bool` or an enum and whose values
-  are json data; a struct or enum of the mod whose fields are json data. A game struct by value is not (its fields
-  may be pointers: copy what is wanted into a struct of the mod). Views, `ref`s, functions, `bytes`, tasks, pending
-  results, classes and service handles are not either (S0094).
-- How it is written (`json.decode` reads the same back):
+- **JSON-compatible types:** `bool`, numbers, `text`, `json.Value`, vectors, `quat`, `color`, `mat34`, game enums; lists, sets, optionals, and tuples of JSON data; maps keyed by `text`, integers, `bool`, or enums with JSON values; mod structs and enums whose fields are JSON data. Value game structs are excluded because they may contain pointers (copy needed fields into a mod struct instead). Object views, `ref<C>`, functions, `bytes`, tasks, `pending`, classes, and service handles are rejected (`S0094`).
+- **JSON encoding (`json.decode` uses the exact inverse):**
 
-  | Value | json |
+  | Value | JSON representation |
   |---|---|
-  | `bool`, a number, `text` | `true`/`false`, a number (integers exactly, past 2^53 too), a string |
+  | `bool`, number, `text` | `true`/`false`, JSON number (integers serialized exactly, even past `2^53`), JSON string |
   | `none` | `null` |
-  | `vec2 vec3 vec4 quat` | `[x, y]`, `[x, y, z]`, `[x, y, z, w]`, `[x, y, z, w]` |
-  | `color` | `[r, g, b, a]`, each 0..1 |
-  | `mat34` | `[[...], [...], [...]]`, its three rows of four |
-  | a list, set or tuple | an array |
-  | a map | an object; an integer key in decimal, `bool` as `"true"`/`"false"`, an enum's by its name |
-  | a struct of the mod | an object of its fields by name |
-  | an enum's case without fields | its name, a string (`"Walk"`) |
-  | an enum's case with fields | `{"Case": {fields by name}}` |
-  | a game enum | its value's name (the first declared, for values with two) |
+  | `vec2`, `vec3`, `vec4`, `quat` | `[x, y]`, `[x, y, z]`, `[x, y, z, w]`, `[x, y, z, w]` |
+  | `color` | `[r, g, b, a]` (each channel `0..1`) |
+  | `mat34` | `[[...], [...], [...]]` (3 rows of 4) |
+  | List, set, or tuple | JSON array |
+  | Map | JSON object (integer keys in decimal, `bool` as `"true"`/`"false"`, enum keys by variant name) |
+  | Mod struct | JSON object keyed by field name |
+  | Unit enum variant | String variant name (`"Walk"`) |
+  | Payload enum variant | `{"Case": {fields by name}}` |
+  | Game enum | Variant name (first declared name for aliased values) |
 
-  A float that is NaN or infinite is a script error when written (json has none). Reading, an object's extra keys
-  are skipped, and a missing field takes its default, else the whole decode is `none`.
-- A literal in a place that takes a `json.Value` becomes one; inside it, a value that is no literal must be json
-  data, as above.
-- `json.encode(x)` takes json data (a written list or map literal is read as a `json.Value`) and gives `text`.
-- `json.decode<T>(data)` takes `text` or `bytes` and gives `T?` (`none` when the data does not read as a `T`); `T` is
-  json data.
-- A `json.Value`'s `.int` is `int?` (`i32`) and `.float` is `f32?`: `none` when the value is no number or does
-  not fit (an integer past `i32`, a fraction for `.int`). `.text .bool .list .map .get(k) .at(i)` work the same way.
+  Encoding `NaN` or infinite floats raises runtime script error `S0917`. When decoding objects, unknown keys are ignored, missing fields use their defaults if present, and missing required fields cause `json.decode` to return `none`.
+- Literals in a `json.Value` position convert recursively; non-literal expressions nested inside them must be JSON-compatible.
+- `json.encode(x)` serializes JSON-compatible values (reading bare list/map literals as `json.Value`) to `text`.
+- `json.decode<T>(data)` parses `text` or `bytes` into `T?` (returning `none` on parse or schema mismatch).
+- `json.Value` accessors `.int` (`i32?`) and `.float` (`f32?`) return `none` if the value is not numeric or does not fit (for example, out-of-range integers or fractional values for `.int`). `.text`, `.bool`, `.list`, `.map`, `.get(k)`, and `.at(i)` follow the same optional pattern.
 
 ## Calls
 
-- A named argument may be a `var` one: `name: var x`.
-- A game function is chosen from its signatures so: those that take the arguments (S0058 lists them when none does);
-  among several, those each argument fits as it is: an integer literal is exact for `i32` only and a float literal for
-  `f32` only, as C++ picks (`pick` with `pick(s32)` and `pick(u32)` is `s32`); among several still, on a const view
-  the const member. More than one left is S0059, naming them, and backquotes choose.
-- Members and statics (`luma_functions.json`): a member function is called on an object (`actor.appear`), or by its
-  full name on `self` inside a class or hook of its record (`LiveActor::appear` in a class derived from LiveActor);
-  elsewhere it is S0100. A static or free function takes no object. Without the facts file, S0033 is said once per
-  name and calls are read as written.
-- A signature none of whose forms crosses (variadic, unreadable) is S0090; one whose parameter or result does not
-  cross is S0060 or S0061 with the reason.
-- A pointer to a number, vector or enum as a parameter does not cross; `T &` not const is a `var` parameter, written
-  `var x` (S0062, S0063).
-- A game function that takes a record by pointer or reference is given the game's object (a view), never the script's
-  own copy of a plain game struct (`let b = a.mBox` copies it): S0098. `MR::useBox(a.mBox)` passes the game's object.
+- Named arguments may include `var` (`name: var x`).
+- **Game overload resolution:** Filters overloads matching the argument types (`S0058` if none match). If multiple match, prefers exact matches (integer literals match `i32` exactly, float literals match `f32` exactly—matching C++ for integers while defaulting floats to `f32`). If still ambiguous on a view, prefers matching `const` qualification. Remaining ambiguity fails with `S0059` listing all candidates; disambiguate with a backtick-quoted signature.
+- **Members vs. statics (`luma_functions.json`):** Member functions must be called on a receiver (`actor.appear()`) or via qualified name on `self` inside a matching class or hook (`LiveActor::appear()`); calling them without a receiver emits `S0100`. Static and free functions take no receiver. If `luma_functions.json` is absent, note `S0033` is emitted once per name and calls are accepted as written.
+- Game overloads with no callable forms (such as variadics) emit `S0090`; individual unmarshalable parameters or return types emit `S0060` or `S0061` with the specific reason.
+- Unmarked pointers to numbers, vectors, or enums cannot cross; non-const `T &` parameters require `var x` (`S0062`, `S0063`).
+- Game functions taking a record by pointer or reference require a live view, never a copied value struct (`let b = a.mBox` creates a copy and triggers `S0098`; pass `a.mBox` directly as in `MR::useBox(a.mBox)`).
 
 ## `as`
 
-`as` converts a number to a number, a game enum to an integer and an integer to a game enum, and an enum of the mod
-without data to an integer. Nothing else (S0069).
+`as` converts between numeric types, between game enums and integers in both directions, and from dataless mod enums to integers. All other casts fail with `S0069`.
 
 ## The game's enums
 
-- A value is written `Mode::Walk` in an expression (an unscoped enum's also by its scope and value alone, `Walk` at
-  global scope); a value of an unnamed enum is an `int`.
-- In a `match` arm it is written dotted, `Mode.Walk` (patterns have no `::`; the checker joins the path with `::`),
-  and S0068 names missing values that way. Two names of one value are one case, so an arm for each value is a
-  complete `match`.
-- `as` converts a game enum to an integer and back.
+- In expressions, reference game enum values as `Mode::Walk` (unscoped global enums may also be written unqualified, such as `Walk`); values of unnamed enums have type `int`.
+- In `match` patterns, write enum paths with `.` (`Mode.Walk`), since patterns do not use `::`. Missing-case diagnostics (`S0068`) format cases the same way. Aliased enumerators sharing a numeric value count as a single case for exhaustiveness.
+- `as` converts game enums to and from integer types.
 
 ## Places
 
-A write (`=`, `+=`, a `var` argument) goes to: a `var` local; a field, component (`v.x`), tuple part or element
-(list, map, `bytes`) of a place; a field of the mod's class object; in a struct's function, a part of `self` when
-it is `var self`, and in a class or hook a member of `self`; a game field, global or array element that is not
-const, reached through a view that is not const; an after hook's `result`. S0064 says why anything else is not: a
-`let`, a parameter that is not `var`, an option, a value (a call's result, a literal, `self` itself), const in the
-game, a const view, or a name a function value captured.
+Valid assignment targets (`=`, `+=`, and `var` arguments) are: `var` locals; fields, vector components (`v.x`), tuple elements, or indexed elements (`list`, `map`, `bytes`) of a writable place; fields of a mod class; parts of `self` inside a `var self` struct method; members of `self` inside a class or hook; mutable game fields, globals, and array elements accessed through a non-const view; and `result` inside `after`/`wrap`/`replace` hooks. Attempting to write anywhere else triggers `S0064` (`let` bindings, non-`var` parameters, options, temporaries, `self` itself, `const` game members, `const` views, or closure-captured variables).
 
-- Literals: an expression of
-  literals only (`1 + 2`, `1 << 4`, `(1 << 4) - 17`) takes its place's number type, an integer one also a float
-  place; with no number place it is `int`, or `f32` when a literal in it is a float. An integer expression's value is
-  worked out and checked to fit once, for the whole (`let x: u8 = 200 + 100` is S0050 naming 300). A shift's literal
-  left side takes the place's integer type, else `int`, never the count's: `1 << n` with `n: u8` is an
-  `int`.
-- Const members: among several still,
-  the member whose const matches the view's: the const one on a const view, the other on a view that is not const.
-- Float literals: a float literal is exact
-  for `f32` only. A float literal is an `f32`, which fits the game, whose float
-  functions take `f32`; C++ would pick `double`.
+- **Constant literal expressions:** Pure literal expressions (`1 + 2`, `1 << 4`, `(1 << 4) - 17`) adopt the expected numeric type (including integer literals in float contexts), defaulting to `int` (or `f32` if any literal is a float). Integer literal expressions evaluate at compile time and check range against the target type (`let x: u8 = 200 + 100` emits `S0050` for `300`). In bit shifts, a literal left operand adopts the target type or `int`, never the shift count's type (`1 << n` with `n: u8` has type `int`).
+- **`const` overload tie-breaking:** When `const` and non-`const` overloads both match, a `const` view selects the `const` overload and a mutable view selects the non-`const` overload.
+- **Float literals:** Float literals match `f32` exactly (unlike C++, which defaults to `double`), matching the game's `f32`-based math APIs.
 
 ## Flow, as the checker reads it
 
-These rules describe exactly what the checker verifies about control flow.
+The following sections specify LumaLink's control-flow, lifetime, and suspension checks.
 
 ## Returns and `guard`
 
-- A function, a struct's or class's function, an export, a closure or a local `fn` with a result, and an `on layers`
-  handler, must not reach its closing `}`. Every path ends in `return value`, or in a statement that never ends:
-  `while true` that no `break` of its own leaves (a `break` of a loop inside it does not count). An `if` or `match`
-  leaves only when all of its branches do, and an `if` without `else` never does. The error is said at the closing `}`
-  and names the result type: S0101.
-- `guard`'s `else` block must leave by `return`, `stop`, `break`, `continue`, `go` or `skip`, or by an `if` or `match`
-  whose every branch leaves: S0102, said at the `else` block's `{`.
-- Hooks: a `wrap` that proceeds, and a `before` that skips, are its rules.
+- Every function, struct/class method, exported function, non-void closure, local `fn`, and `on layers` handler with a return type must terminate on every path with `return value` or an unbreakable `while true` loop (a `break` inside a nested inner loop does not break the outer loop). `if` and `match` terminate only when every branch terminates (`if` without `else` never terminates). Reaching the closing `}` emits `S0101` naming the expected return type.
+- A `guard` `else` block must exit on every path via `return`, `stop`, `break`, `continue`, `go`, `skip`, or an exhaustive branching statement (`S0102` at the `else` block's `{`).
+- Hook-specific return rules for `wrap` and `before` are covered under **A hook's body** below.
 
 ## Views
 
-A view, which is a value of a game class, a game array or place, a class's object or a field group, is kept past its
-statement in these places, and only these. Each is S0103, naming the name and where:
-- a module value (`let` or `var` at module level): `Script.Keep.Module`;
-- a field of a struct, of an enum's case or of a class: `Script.Keep.Field`;
-- a task's parameter, because a task runs on later frames than the statement that starts it: `Script.Keep.Task`;
-- a closure that may run later, when it reads a local view of the body around it, `self`, or a member through
-  `self`: `Script.Keep.Closure`. A closure written directly as a built-in's closure argument (`filter`, `map`, `any`,
-  `all`, `sum`, `sort_by`) runs at once, inside its statement, and may read them. A closure inside such a closure
-  that may itself run later may not.
-- a local of a state's body read in its `update` or `exit`, which run on later frames: `Script.Keep.State`.
+A **view**—any game class instance, game array or field group, or mod class instance—cannot outlive its enclosing statement. Attempting to store a view in any of the following positions emits `S0103` with the corresponding reason:
 
-The rule follows the type through `?`, tuples, lists, sets and maps. A local list of views lives as long as a local
-view, so it is allowed. It is refused wherever the view itself would be.
+- Module-level `let` or `var` (`Script.Keep.Module`).
+- Struct field, enum variant field, or class field (`Script.Keep.Field`).
+- Task parameter, since tasks run on subsequent frames (`Script.Keep.Task`).
+- Deferred closure capturing an outer view, `self`, or member through `self` (`Script.Keep.Closure`). Immediate built-in closures (`filter`, `map`, `any`, `all`, `sum`, `sort_by`) execute synchronously within the statement and may capture views, though nested deferred closures inside them may not.
+- Local declared in a state body and read inside `update` or `exit` on later frames (`Script.Keep.State`).
 
-A plain game struct (no vtable, crossing by value) read through a view is the script's copy, and also through `?.`
-(`let b = a?.mBox` is `Box?`, a copy). It is no view.
+View restrictions propagate recursively through `?`, tuples, lists, sets, and maps: a local `list<Kuribo>` is permitted within a single statement or frame, but cannot be stored anywhere a single view is disallowed.
 
-The way to keep an object is a handle: `ref(x)`, then `h.get()`, which gives `none` once the object is gone.
+Plain value game structs (no vtable, crossing by value) are copied when read through a view or `?.` (`let b = a?.mBox` yields `Box?`) and are not views.
+
+To retain a reference to a game object across frames or callbacks, wrap it in `ref(x)` and dereference with `h.get()`, which returns `none` after destruction.
 
 ## `wait`
 
-- Where. `wait` may be in a `task`; in a state's body or its `enter`; in `on start`, `on stage`, `on option` or
-  `on <service>.<event>`, which the compiler makes tasks when they wait; and in a `test game`. It may not be in a
-  `fn`, a hook, a closure, a state's `update` or `exit`, `on stop`, `on frame`, `on load`, `on draw`, `on layers`, or
-  a plain `test`. That is S0105 with `Script.Wait.Where`.
-- Where in a statement. A `wait` is the first thing its statement reads, so nothing of the statement is held
-  across it. It can be the whole of an expression statement, of a `let`'s or `var`'s value, of an assignment's value
-  (`=`), or of a condition of `if` or `guard`. It can also be what those read first: `wait p ?? ""`,
-  `(wait p).name`, `wait p as int`, `not wait p`, `(wait p).f(x)`. Anywhere else (`1 + wait p`, `f(wait p)`,
-  `x += wait p`) it is S0105 with `Script.Wait.Inside`. The fix is a `let` of its own.
-- Views across it. A local view made before a `wait` and read after it is S0104, naming the local and the wait's
-  line, said once per local. These count as read after the wait:
-  - a read the next time round a loop that waits;
-  - `wait until`'s condition, which is read on each frame after the wait starts;
-  - the local a `for` goes on through when its body waits;
-  - the local whose view an assignment writes through (`a.x = wait p`), since the place is written after the wait.
-  A task's own `self` does not exist. A state's `self` is its object, which the machine lives with, so it may be read
-  after a wait.
+- **Allowed contexts:** `wait` is allowed inside a `task`, a state body or `enter` block, `on start`, `on stage`, `on option`, `on <service>.<event>` (lowered into tasks when they contain `wait`), and `test game`. It is forbidden inside `fn`, hooks, closures, state `update`/`exit` blocks, `on stop`, `on frame`, `on load`, `on draw`, `on layers`, and plain `test` blocks (`S0105`, `Script.Wait.Where`).
+- **Statement position:** `wait` must be the first operation evaluated in its statement so no temporary subexpressions live across suspension. It may stand as an expression statement, the initializer of `let`/`var`, the right-hand side of `=`, or the condition of `if`/`guard`, optionally wrapped by immediate outer operations that evaluate after it (`wait p ?? ""`, `(wait p).name`, `wait p as int`, `not wait p`, `(wait p).f(x)`). Embedding `wait` inside larger expressions (`1 + wait p`, `f(wait p)`, `x += wait p`) fails with `S0105` (`Script.Wait.Inside`); extract the awaited value into a separate `let` binding first.
+- **Views across `wait`:** Using a local view created before a `wait` after that `wait` emits `S0104` once per local, naming the wait line. This includes:
+  - Views read on a later iteration of a loop that contains `wait`.
+  - Views referenced in a `wait until` predicate (evaluated on subsequent frames).
+  - The iterated view collection of a `for` loop whose body waits.
+  - The target view of an assignment whose right-hand side waits (`a.x = wait p`).
+  Tasks have no `self`. Inside a `states` block for a class, `self` belongs to the state machine's actor and remains valid across `wait`.
 
 ## `defer`
 
-What `defer` runs must end where it started. It may not contain `return`, `stop`, `go`, `skip`, `wait`, or a `break`
-or `continue` of a loop outside it. A loop inside the deferred statement may `break`. Each of these is S0106, naming
-the word.
+Code inside `defer` must complete normally without escaping its enclosing scope: `return`, `stop`, `go`, `skip`, `wait`, and `break`/`continue` targeting an outer loop are all rejected (`S0106`). Loops wholly inside the `defer` statement may `break` and `continue` normally.
 
 ## The `time` service in LumaScript
 
-
 ## `use svc.time`: the table as it is
 
-- The functions are the header's, by their names, with `mod` given by the compiler: `time.now -> time.Now`,
-  `time.monotonic_ns -> i64`, `time.wall -> time.Wall`, `time.set_rate(rate: u32)`, `time.hold`,
-  `time.release`, `time.step(count: u32) -> bool`, `time.timer(clock: time.Clock, after: u64, every: u64, fn(count:
-  u32)) -> time.Timer?`, `time.cancel(timer: time.Timer)`. No property or other sugar: the docs show one list, the
-  header's.
-- What the C results become: `set_rate`, `hold`, `release` and `cancel` return nothing (a mistake is reported by the
-  service to the mod log); `step` is false for LUMA_E_BUSY (another mod holds too, or loading: an answer,
-  not a mistake) and true for LUMA_OK; `timer` is `none` when it was refused (reported). `now` and `wall` cannot fail.
-- A service's struct `Luma<Service><Name>` is `<service>.<Name>` (`time.Now`, `time.Wall`), its enums likewise
-  (`time.Clock.Frames`, `.Steps`, `.Nanoseconds`; the state's `time.State`); a handle is `<service>.<Name>` of the
-  kind it opens (`time.Timer`). The leading `size` field and `reserved` fields are not the script's: the compiler sets
-  `size` to the struct of the minor the mod imports and zeroes `reserved`. This rule is for every service.
-- `time.on_frame` and `time.on_step` are not names of the script: `on frame` and `on step` are. Writing them
-  is S0108 with `Script.Svc.Handler` (`{name} is set by "on {what}", not called`).
+- Functions match the C header directly with `mod` supplied automatically by the compiler: `time.now -> time.Now`, `time.monotonic_ns -> i64`, `time.wall -> time.Wall`, `time.set_rate(rate: u32)`, `time.hold`, `time.release`, `time.step(count: u32) -> bool`, `time.timer(clock: time.Clock, after: u64, every: u64, fn(count: u32)) -> time.Timer?`, and `time.cancel(timer: time.Timer)`.
+- Status mapping: `set_rate`, `hold`, `release`, and `cancel` return void (misuse is logged by the service); `step` returns `false` on `LUMA_E_BUSY` (another mod holds time or the game is loading) and `true` on `LUMA_OK`; `timer` returns `none` if refused; `now` and `wall` cannot fail.
+- Type naming (shared across all services): `Luma<Service><Name>` structs and enums become `<service>.<Name>` (`time.Now`, `time.Wall`, `time.Clock.Frames`/`.Steps`/`.Nanoseconds`, `time.State`), and handles become `<service>.<Name>` (`time.Timer`). Leading `size` and `reserved` fields are hidden—the compiler sets `size` for the imported minor version and zero-initializes `reserved`.
+- `time.on_frame` and `time.on_step` cannot be called directly; use `on frame` and `on step` instead (`S0108`, `Script.Svc.Handler`).
 
 ## `on frame` and `on step`
 
-- `on frame { }` is the mod's frame pass: at the frame's start in list order, before the mod's tasks
- . It runs while the world is held. One per module: the mod's one frame pass calls each module's in
-  module list order. `on start` and `on stop` are one per module the same way (starts in module order, stops in
-  reverse), as is LumaKit's `on mods.stopped`.
-- `on step { }` and `on step(now: time.Now) { }` are new: one per mod, compiled onto `time.on_step`, run once per
-  world step before the scene's update, so 0 times in a held frame and up to 16 in a fast one.
-  `now` is the handler's own: its `step` and `step_in_frame` are this step's. A second `on step` in a mod is S0109
-  (`Script.On.Twice`: `a second "on {what}"; the first is at line {line}`), as is a second `on load` or `on layers` in
-  a mod, and a second `on frame`, `on start`, `on stop`, `on mods.stopped` or `on mods.cut` in one module.
-- `on mods.stopped(gone)` with its parameter untyped or `u64` is always the LumaKit rule for stopped mods (a mod that called this
-  library's exports is gone); svc.mods' STOPPED event is `on mods.stopped(e: mods.StoppedEvent)`, its record type
-  written.
-- `on mods.cut(name)` with its parameter untyped or `text` runs when a fault in another mod's code ended a call of
-  this mod's code and this mod stays on (LumaModInfo.cut; when-a-mod-fails.md, "Code cut short"): once, on the
-  faulting thread, before any other code of the mod runs there. `name` is the export the cut call was in, or "". The
-  runtime has already put back its own calls in progress (the mod its reports go to, its scratch); the handler puts
-  back the mod's own state. It may not wait. Each module's runs, in module order.
-- A call of a function value another mod made goes to its maker through LumaCore.call_mod (the maker's entry for
-  the value's type), not as a plain C call: a fault in its code turns the maker off, and the call ends with the
-  result type's empty value; a script error in it is reported in the maker's log and ends the call the same way.
-  The caller goes on. A value the mod made itself is a plain call, as before.
-- `on step` may not wait (S0105 `Script.Wait.Where`), and it is never a task. It may start one.
+- `on frame { }` runs at the beginning of each presented frame (even while game time is held) in mod load order, before the mod's tasks advance. Each module may define at most one `on frame` (invoked in module order). `on start`, `on stop` (reverse module order), `on mods.stopped`, and `on mods.cut` likewise allow one definition per module.
+- `on step { }` and `on step(now: time.Now) { }` register a mod-wide handler (at most one per mod) bound to `time.on_step`, running once per simulation step before scene update (0 times on a held frame, up to 16 times at high speed). `now` carries the current step's `step` and `step_in_frame`. Duplicate `on step`, `on load`, or `on layers` handlers across a mod—or duplicate per-module `on frame`, `on start`, `on stop`, `on mods.stopped`, or `on mods.cut` handlers—emit `S0109` (`Script.On.Twice`).
+- `on mods.stopped(gone)` (untyped or `u64`) handles LumaKit/library consumer teardown (when a mod that called this library stops). To handle `svc.mods`'s `STOPPED` event, annotate the parameter type explicitly: `on mods.stopped(e: mods.StoppedEvent)`.
+- `on mods.cut(name)` (untyped or `text`) runs when a fault in another mod aborts a call into this mod while this mod remains active (`LumaModInfo.cut`; see [When a mod fails](../../concepts/when-a-mod-fails.md)). It runs once on the faulting thread before any other code in this mod executes, passing the aborted export name (or `""`). The runtime restores internal error-reporting and scratch state beforehand so the handler can clean up mod state. It cannot `wait`, and runs per module in module order.
+- Calling a function value owned by another mod dispatches through `LumaCore.call_mod`: if the callback faults, the owning mod is disabled and the call returns the zero/empty value for its return type; if it raises a script error, the error logs against the owner and returns the empty value while the caller continues. Local function values call directly without boundary overhead.
+- `on step` cannot `wait` (`S0105`, `Script.Wait.Where`) and is never lowered into a task, though it may `start` one.
 
 ## `wait N frames` and `wait N seconds`
 
-- `wait N frames` counts frames presented: it goes on while the world is held. `wait 0 frames` resumes at the next
-  frame's pass.
-- `wait N seconds` counts world steps at 60 a second: ceil(N × 60) steps, N an `int` or `f32` of at least 0. It
-  follows the world's rate and stops while the world is held, as "game time; paused when the game
-  pauses" said. A real-time wait is `wait until time.monotonic_ns >= end`.
-- How it works: in the mod's frame pass it reads `time.now` once; a frames wait resumes when `frame` reaches its
-  end, a seconds wait when `step` does. No timer is opened for a wait, so the service's 64 timers a mod are the
-  script's own (`time.timer`). A mod whose code waits imports `time` 1.0 (the compiler adds the import; it needs no
-  permission).
-- After an `after`/`every` of other languages, LumaScript's way is a task: `task t { wait 2 seconds; ... }`, a
-  loop for `every`.
+- `wait N frames` counts presented frames and continues advancing even while simulation time is held. `wait 0 frames` resumes on the next frame pass.
+- `wait N seconds` counts simulation steps at 60 steps per second (`ceil(N * 60)` steps, where `N` is a non-negative `int` or `f32`). It respects the simulation rate and pauses when the game pauses. For wall-clock delays, use `wait until time.monotonic_ns >= end`.
+- Implementation: the mod's frame pass reads `time.now` once per frame, resuming frame waits against `frame` and second waits against `step`. Waits do not consume any of the 64 per-mod `time.timer` slots. Any mod that uses `wait` automatically imports `time` 1.0 (requiring no permission).
+- To schedule delayed or repeating actions, write a `task` with `wait` (and a loop for periodic work).
 
 ## `on time.timer` is refused
 
-Registry 2's event naming makes `on time.timer(...)` a path, but a timer's events go to the function given to
-`time.timer`, not to a mod-wide handler. `on <service>.<event>` for an event that has a per-request function is S0107
-with `Script.On.PerRequest` (`{event}'s events go to the function given to {call}; it is not an "on" event`). `time`'s
-`timer` is the first.
+Although service event syntax allows `on time.timer(...)`, timer events dispatch exclusively to the callback passed to `time.timer(...)` rather than to a mod-wide handler. Writing `on <service>.<event>` for any per-request event emits `S0107` (`Script.On.PerRequest`).
 
 ## Codes
 
-S0107 `Script.On.PerRequest`, S0108 `Script.Svc.Handler`, S0109 `Script.On.Twice`; S0105
-as before with `on step` in its list. Rows in the 14 languages come with the checker's commit.
+The rules above correspond to `S0107` (`Script.On.PerRequest`), `S0108` (`Script.Svc.Handler`), `S0109` (`Script.On.Twice`), and `S0105` (including `on step`), localized in all 14 languages.
 
 ## Hooks, tasks and states as the checker reads them; `is_state`; `keep`/`kept`
 
-For what hooks, tasks and states do, see [Hooks](hooks.md), [Tasks](tasks.md) and [State machines](state-machines.md). This part describes exactly how LumaLink reads and checks a head and a body.
+For usage overviews, see [Hooks](hooks.md), [Tasks](tasks.md), and [State machines](state-machines.md). The rules below detail how LumaLink validates hook heads, hook bodies, state transitions, and reload persistence.
 
 ## A hook's head
 
-- The row. `Name::function` names a game function; its row is chosen by, in order: a quoted signature
-  (``MR::isNear(const LiveActor *, const Vec3f &, f32)``); the number of parameters written; their written types,
-  matched as a call's arguments are. A name no row has is S0047. A count no row of that name takes is S0112.
-- The parameters take the row's types, as a hook receives them: numbers, values, enums and records by value as
-  for a call; a pointer to a number, value or enum is `T?`, the place it points at (`none` for null); `const T &`
-  is read, never written; other pointers as views. A parameter written with a type must be that type.
-- `self` is the object for a method, a constructor and a destructor; a free or static function has none.
-- Which hooks: `before`, `after`, `wrap`, `replace` on a function; `before` and `after` only on a constructor,
-  a destructor, or a function the game only tells of (S0113). `every override of` only on a virtual (S0114).
-  A hook in a class only on a member function of the game class it derives from, directly or through a base (S0115).
-- The result: `-> name` names it for the body; `-> T` must be its type. A function returning nothing has none
-  (S0116). A pointer or reference result is a place and may be written.
-- Texts. A `const char *` parameter is `text?`, read from the game's bytes at the hook's
-  start; a text written to it reaches the call as its kept copy (abi addition 6), in a `wrap` before `proceed` and
-  in a `before` on its way out, only when it changed (a script error writes nothing). A `const char16_t *` result
-  takes `text`/`text?`: its UTF-16 kept copy, made once per distinct text; a NUL inside is S0918.
-- A parameter that does not cross may be bound as `_` (never read; the kernel passes it through untouched), or the
-  list left out. Bound by a name it is S0060, whose message says to bind it as `_`.
+- **Target resolution:** `Name::function` resolves in priority order by: backtick-quoted signature (`` `MR::isNear(const LiveActor *, const Vec3f &, f32)` ``), parameter count, and explicit parameter types (matching call overload rules). Unknown names emit `S0047`; mismatched parameter counts emit `S0112`.
+- **Parameter typing:** Numbers, value types, enums, and value structs map identically to calls; pointers to numbers, values, or enums map to mutable `T?` (`none` for `NULL`); `const T &` is read-only; object pointers map to views. Explicit parameter type annotations must match the resolved signature.
+- **`self`:** Available for member functions, constructors, and destructors; unavailable for free and static functions.
+- **Allowed hook kinds:** General functions allow `before`, `after`, `wrap`, and `replace`; constructors, destructors, and notification-only functions allow only `before` and `after` (`S0113`). `every override of` requires a virtual method (`S0114`). Hooks declared inside a `class` must target a member of that class's base game class or ancestor (`S0115`).
+- **Return values:** `-> name` binds the result in the body; `-> T` asserts its type. Void functions reject any return binding, type, assignment, or valued `skip` (`S0116`). Pointer and reference results are assignable.
+- **Strings:** `const char *` parameters arrive as `text?`; assigning a new value writes an interned copy (`lumart_text_keep`) before `proceed()` in `wrap` or upon exit in `before` (only if mutated, and never on script error). `const char16_t *` return values accept `text`/`text?` via an interned UTF-16 copy (interior NUL bytes raise `S0918`).
+- **Unreachable parameters:** Unmarshalable parameters may be ignored with `_` (passed through untouched by the kernel) or omitted by omitting the entire parameter list; naming them emits `S0060`.
 
 ## A hook's body
 
-- `skip` only in a `before` hook's own body (S0117): `skip` alone when the function returns nothing (S0118), `skip v`
-  with the result's value when it returns one (S0119).
-- `result` in an `after`, a `wrap` or a `replace`, in the hook's own body only, never in a closure in it (S0120).
-  In a `wrap` or `replace`, reading `result` before `proceed` or `result = v` on some path is S0124.
-- `proceed` only in a `wrap`'s own body (S0121); at most once on any path, a loop's next round included (S0122).
-- Every path of a `wrap` or `replace` of a function with a result gives the result, by `proceed` or `result = v`,
-  at the body's end and at each `return` (S0123).
-- `self` in a constructor's `before` (the object is not built) or a destructor's `after` (it is gone) is S0128.
+- `skip` is allowed only directly inside a `before` hook body (`S0117`): bare `skip` for void functions (`S0118`) and `skip v` with a value of the return type for non-void functions (`S0119`).
+- `result` is allowed only directly inside `after`, `wrap`, or `replace` hook bodies, never inside nested closures (`S0120`). Reading `result` in `wrap` or `replace` on a path before `proceed()` or `result = v` emits `S0124`.
+- `proceed()` is allowed only directly inside a `wrap` body (`S0121`) and may execute at most once along any path, including loop back-edges (`S0122`).
+- Every exit path (implicit end or `return`) of a non-void `wrap` or `replace` must produce a return value via `proceed()` or `result = v` (`S0123`).
+- Accessing `self` in a constructor's `before` hook (before initialization) or a destructor's `after` hook (after destruction) emits `S0128`.
 
 ## `stop`, `go` and `is_state`
 
-- `stop` in a task, a state machine, or a handler that may wait (S0125).
-- `go S` in a state machine, for one of its own states; `go M.S` in a machine or in a function or hook of the
-  machine's class (S0126 elsewhere). `go S` from the class is S0130, which lists the class's machines. A state gives
-  `enter`, `update` and `exit` at most once each (S0129).
-- New: `is_state(S)` and `is_state(M.S)`, a standard function, `bool`: true while the object's machine M is in state
-  S. It is placed and read exactly as `go` (S0126, S0127, S0130 name it); its argument is a state's name, never a
-  value (S0131 otherwise). For example: `not
-  is_state(OrbKingStates.Dizzy)`.
-
-- The rows are by code, `Script.S0109` and so on, in the 14 languages.
-- S0109's place is `first`, the first handler's file and line (`src/main.lum:12`), since the two may be in two of the
-  mod's modules: `a second "on {what}" in the mod; the first is at {first}`.
-- S0110: `wait -N frames` or `wait -N seconds` with a literal N above 0. S0902 (a computed negative wait, at run time)
-  is the run time's. S0107, S0108 and S0111 are the services'.
+- `stop` is permitted only inside a `task`, a `states` machine, or a wait-capable handler (`S0125`).
+- `go S` transitions within the enclosing state machine; `go M.S` transitions from a machine, method, or hook of machine `M`'s class (`S0126` elsewhere). Using unqualified `go S` from a class method emits `S0130` listing the class's machines. Each state may declare at most one `enter`, `update`, and `exit` block (`S0129`).
+- `is_state(S)` and `is_state(M.S)` return `bool`, evaluating to `true` while machine `M` is in state `S`. Scope and qualification rules match `go` (`S0126`, `S0127`, `S0130`); passing a runtime expression instead of a state name emits `S0131` (for example, `not is_state(OrbKingStates.Dizzy)`).
+- Diagnostic messages map by code (`Script.S0109`, etc.) across all 14 languages. `S0109` reports the file and line of the first declaration (`first`, such as `src/main.lum:12`). `S0110` catches negative literal waits at compile time (`wait -N frames`/`seconds`); runtime negative waits trigger `S0902`.
 
 ## `keep` and `kept`
 
-- `keep(value) -> bool` in `on stop`'s own body: the value, json data, encoded by the compiler, handed to
-  LumaCore's `keep`; true when kept, false when over 1 MiB encoded (the Mod Log also says so). The last call wins.
-- `kept<T> -> T?` in `on start`'s own body, before any `wait` on its path (the kept bytes last until `start`
-  returns): what the previous load of the mod's code kept this session, decoded as T; `none` when nothing was kept
-  or the bytes are not a T (a changed struct after a reload), the latter also in the mod log.
-- Elsewhere S0132 (`Script.Keep.Stop`, `Script.Kept.Start`); T or the value not json data is S0094.
-- Both are standard names; a mod's own `keep` or `kept` hides them, as for every standard name.
+- `keep(value) -> bool` (valid only directly inside `on stop`) JSON-encodes `value` and stores it via `LumaCore.keep` for Dev Mode hot-reloads. Returns `true` on success, or `false` (and logs a notice) if the encoded payload exceeds 1 MiB. If called multiple times, the last call wins.
+- `kept<T>() -> T?` (valid only directly inside `on start`, before any `wait`, since stored bytes expire once `start` returns) decodes the payload saved by the previous reload as `T`, returning `none` if nothing was saved or if schema decoding fails (decoding mismatches also log a notice).
+- Calling `keep` or `kept` outside those contexts emits `S0132` (`Script.Keep.Stop`, `Script.Kept.Start`); non-JSON types emit `S0094`. Both are standard names and can be shadowed by local mod declarations.
 
 ## Codes
 
-S0112 to S0132 as above, with rows and the phrases `Script.Result.Before`/`NotHook`, `Script.Proceed.NotWrap`/
-`Replace`, `Script.Self.NotYet`/`Gone`, `Script.Keep.Stop`, `Script.Kept.Start` in the 14 languages.
+The hook, state, and reload-persistence checks correspond to `S0112`–`S0132` along with sub-phrases `Script.Result.Before`/`NotHook`, `Script.Proceed.NotWrap`/`Replace`, `Script.Self.NotYet`/`Gone`, `Script.Keep.Stop`, and `Script.Kept.Start` in all 14 languages.
 
 ## Services as the checker reads them from their headers
 
-LumaLink reads every service from its header, each the one way below; `time` is
-its first case. What a header does not state yet is a note
-S0047 "not known in this game's self-description", never a guess.
+LumaLink derives every SDK service interface mechanically from its C header using the uniform rules below (`time` serves as the reference example). Anything not declared in the target metadata reports `S0047` rather than guessing.
 
 ## Where a face comes from
 
-- `use svc.<name>` needs a row of the self-description's `services` and the header `luma_<name>.h`
-  of the game's SDK that LumaLink carries for that game version (its `native/include`, embedded when LumaLink is
-  built). A dotted service (`system.clipboard`) is in its first part's header.
-- A header out of the one form fails LumaLink's own mirror test when LumaLink is built. A modder never sees that
-  as their error.
+- `use svc.<name>` requires a matching entry in the target metadata's `services` list and the corresponding `luma_<name>.h` header from the bundled SDK (`native/include`). Dotted sub-services (such as `system.clipboard`) live in the top-level service's header (`luma_system.h`).
+- Header formatting is verified by LumaLink's automated mirror tests during LumaLink builds so malformed headers never surface as modder errors.
 
 ## Names
 
-- The table `Luma<Name>Service` gives functions `<name>.<member>`. `base` is not a function, and `mod` is
-  passed by the compiler.
-- The prefix is the service's CamelCase name (`LumaSystemClipboard` for `system.clipboard`). A struct
-  `<Prefix><T>` is `<name>.<T>`. A named enum `<Prefix><T>` is `<name>.<T>`, and its cases drop the
-  enum's common `LUMA_..._` prefix, each `_` word in CamelCase: `LUMA_TIME_FRAMES` -> `time.Clock.Frames`,
-  `LUMA_SYSTEM_D3D12` -> `system.Renderer.D3d12`.
-- The event enum `<Prefix>Event` gives events `<name>.<kind>`, the kind in lower case.
-- A `#define LUMA_<NAME>_<C>` of a whole number is a constant `<name>.<C>`, upper case as written
-  (`time.TIMERS_MOST`). The cases of an unnamed enum are constants too.
+- Service struct `Luma<Name>Service` exposes methods as `<name>.<member>` (excluding `base`; `mod` is supplied automatically).
+- Using the service's CamelCase prefix (`LumaSystemClipboard` for `system.clipboard`), structs `<Prefix><T>` and named enums `<Prefix><T>` map to `<name>.<T>`. Enum variants strip their common `LUMA_..._` prefix and convert to CamelCase (`LUMA_TIME_FRAMES` -> `time.Clock.Frames`, `LUMA_SYSTEM_D3D12` -> `system.Renderer.D3d12`).
+- Event enum `<Prefix>Event` defines lowercase event kinds `<name>.<kind>`.
+- Integer `#define LUMA_<NAME>_<C>` macros and unnamed enum members map to uppercase constants `<name>.<C>` (such as `time.TIMERS_MOST`).
 
 ## Parameters, after `mod`
 
-| C | LumaScript |
+| C parameter signature | LumaScript mapping |
 |---|---|
-| a number, `bool` | the same type |
-| a named service enum | that enum |
-| `const char *x` with no size after it | `text` (a NUL inside: abi 6's run-time error) |
-| `const char *` or `const void *` or `const uint8_t *`, then `uint64_t` | one argument: `text` for `char`, else `bytes`; the compiler passes its length |
-| `const <Prefix><T> *` | the struct by value; the compiler sets `size` and zeroes `reserved` fields; `T?` when the comment says `` `x` (null: ``, or `null:` among the parenthesis's other words |
-| `<Prefix><T>` by value, `LumaColor` | the struct; `color` (passed as 0xRRGGBBAA) |
-| `X fn, void *user`, `typedef void (*X)(void *user, args...)` in the header | one `fn(args)` argument the service calls back: kept until the mod ends, called through the compiler's trampoline (draw.at) |
-| a handle kind `<Prefix><K>` (a typedef of LumaHandle) | `<name>.<K>` |
-| a bare `LumaHandle` | `<name>.Request` |
-| `LumaEventFn fn, void *user` | one closure argument |
-| a non-const pointer to a number, enum or struct | an out: not an argument, part of the result |
-| `char *` or `void *` or `uint8_t *`, then `uint64_t` | an out buffer: the result is `text` or `bytes` |
+| Numeric type or `bool` | Same type |
+| Named service enum | Matching service enum |
+| `const char *x` (without trailing length) | `text` (interior NUL raises `S0918`) |
+| `const char *`, `const void *`, or `const uint8_t *` followed by `uint64_t` | Single `text` (for `char`) or `bytes` argument; length passed automatically |
+| `const <Prefix><T> *` | Struct by value (`size` populated and `reserved` zeroed automatically); optional `T?` if the header comment documents `null:` |
+| `<Prefix><T>` by value, or `LumaColor` | Struct by value; `color` (packed as `0xRRGGBBAA`) |
+| `X fn, void *user` (`typedef void (*X)(void *user, args...)`) | Single `fn(args)` callback retained until mod stop and invoked via a compiler trampoline (for example, `draw.at`) |
+| Typed handle `<Prefix><K>` (`typedef` of `LumaHandle`) | `<name>.<K>` |
+| Untyped `LumaHandle` | `<name>.Request` |
+| `LumaEventFn fn, void *user` | Single callback closure argument |
+| Non-const pointer to number, enum, or struct | Output value (omitted from arguments; returned in result) |
+| `char *`, `void *`, or `uint8_t *` followed by `uint64_t` | Output buffer returned as `text` or `bytes` |
 
-Any other parameter makes that function not callable from LumaScript (S0060, why ServiceParam). It stays a C
-function of the header for C mods.
+Functions with any other parameter form are excluded from LumaScript (`S0060`, `ServiceParam`) while remaining callable from C mods.
 
 ## Results
 
-- Statuses. Each member's comment names every status it returns. The mod's mistakes (ARGUMENT, THREAD,
-  HANDLE, LIMIT) are reported by the service, and Canceled never reaches running code. Neither is a value a script
-  sees. The function's answers are its other `LUMA_E_*`.
-- Outs, in order: one is `T`, more are a tuple. An out buffer is `text` or `bytes`. The compiler asks the
-  whole length first (a null buffer with size 0), then fills.
-- Without LUMA_PENDING:
-  - an `int32_t` status with no answers: the outs, or nothing. A mistake gives zeros or nothing; it was reported.
-  - an `int32_t` status with answers: `T?` of the outs (`none` for any answer or mistake), or `bool` with no
-    outs (true for LUMA_OK).
-  - an `int64_t` or `uint32_t` or `uint64_t` that is not a status (no `LUMA_E_` in its comment beyond the
-    mistakes) is the number.
-  - an `int64_t` length with answers (save.get) is folded into its out buffer's `T?`.
-- With LUMA_PENDING, see [Requests and their events](#requests-and-their-events).
+- **Status filtering:** Header comments list every returned status. Programmer errors (`ARGUMENT`, `THREAD`, `HANDLE`, `LIMIT`) are reported directly by the service and `CANCELLED` never reaches running code; neither is surfaced as a script return value. Remaining `LUMA_E_*` codes are operational answers.
+- **Output values:** A single output maps to `T`; multiple outputs map to a tuple. Output buffers (`text` or `bytes`) are queried for required length first (`NULL`, `0`) and then populated.
+- **Synchronous return mapping (without `LUMA_PENDING`):**
+  - `int32_t` status with no operational answers: returns outputs (or void); misuse yields zero/empty values after logging.
+  - `int32_t` status with operational answers: returns `T?` wrapping outputs (`none` on error/answer), or `bool` (`true` for `LUMA_OK`) when there are no outputs.
+  - Non-status `int64_t`, `uint32_t`, or `uint64_t`: returns the integer directly.
+  - Length-returning `int64_t` with operational answers (such as `save.get`): folded into the output buffer's `T?`.
+- **Asynchronous operations (`LUMA_PENDING`):** See [Requests and their events](#requests-and-their-events).
 
 ## Requests and their events
 
-- A request takes `LumaEventFn fn, void *user` and gives its handle through `LumaHandle *out`. In LumaScript it
-  is called in one of two ways:
-  - with a closure `f(args, fn(e: <name>.<Kind>Event) { })`: it returns the handle `<name>.<K>?` (`none`
-    when refused), and the closure runs for each of its events, at a frame's start, under the rules in [Views](#views). The
-    event record has `status` (`svc.Answer?`: `none` for LUMA_OK, else the answer), `value` (u64, as the
-    event kind's comment says) and `flags`.
-  - waited, without a closure: `f(args) -> pending<R?>`, only for a request whose comment says it closes after
-    its event. `R` is the event's value (u64), or the take's result
-    (below). It is `none` for any answer, including refusal.
-- Take functions. A member whose comment says `inside the <KIND> event's call` is that event's take. It is not
-  callable from a script: the closure's event record has the taken `text` or `bytes` as `data`. A waited request's `R` is that data.
-- `svc.Answer` is the enum of the answers the registry defines (`Denied`, `Absent`, `NotFound`, `Exists`,
-  `Io`, `Timeout`, `Closed`, `Memory`, `Busy`, `Format`, `TooLarge`, `Unreachable`, `State`): every `LUMA_E_*` status
-  except the mistakes (`ARGUMENT`, `THREAD`, `HANDLE`, `LIMIT`) and `CANCELLED`. It is one
-  language-wide type for every service.
-- A table's `cancel(LumaHandle)` is `<name>.cancel(h)`, returning nothing.
+- A request function taking `LumaEventFn fn, void *user` and `LumaHandle *out` can be invoked in two ways:
+  - **Callback form:** `f(args, fn(e: <name>.<Kind>Event) { })` returns `<name>.<K>?` (`none` if refused) and dispatches the closure at frame start for each event (subject to [Views](#views)). The event struct exposes `status: svc.Answer?` (`none` on `LUMA_OK`), `value: u64`, and `flags`.
+  - **Awaitable form:** `f(args) -> pending<R?>` (available when the header documents that the request closes after delivering its event). `R` is the event's `value` (`u64`) or its paired take payload (below), evaluating to `none` on any error or refusal.
+- **Take functions:** Any service member documented as callable `inside the <KIND> event's call` is invoked automatically by the runtime rather than exposed directly to scripts: its extracted `text` or `bytes` populates `e.data` in callbacks and serves as `R` for awaited requests.
+- **`svc.Answer`:** Shared status enum across all services (`Denied`, `Absent`, `NotFound`, `Exists`, `Io`, `Timeout`, `Closed`, `Memory`, `Busy`, `Format`, `TooLarge`, `Unreachable`, `State`), covering every operational `LUMA_E_*` code.
+- `cancel(LumaHandle)` maps to `<name>.cancel(h)` returning void.
 
 ## Handlers and codes
 
-- `on <name>.<kind>(e) { }` is for an event kind that is the table's own mod-wide events: a kind no request names
-  in its comment. For a kind whose events go to the function a request was given, it is S0107
-  `{event}'s events go to the function given to {call}; it is not an "on" event`.
-- A member whose comment says it is set by `on <x>` (the phrase `set by on <x>`; time's on_frame and
-  on_step) is not a name of the script. Calling or naming it is S0108 `{name} is set by "on {what}", not called`.
-- S0111: a literal outside a parameter's range that its comment states as `<a> to <b>` (the form
-  `<param>: <a> to <b>`; time.step's count 1 to 16, time.set_rate's rate 1 to 16000). `{name}'s {param} is
-  {found}; it takes {low} to {high}`.
-- A service used without its permission is the validator's L506, said by LumaLink at check time
-  with the `use`'s line.
+- `on <name>.<kind>(e) { }` binds mod-wide service events (event kinds not claimed by any request comment). Using `on` for a per-request event emits `S0107`.
+- Members documented with `set by on <x>` (such as `time.on_frame` and `time.on_step`) are registered via `on` and cannot be referenced or called directly (`S0108`).
+- Literal arguments outside documented header ranges (`<param>: <a> to <b>`, such as `time.step` `1..=16` and `time.set_rate` `1..=16000`) fail at compile time with `S0111`.
+- Importing a service without declaring its required permission in `luma.json` fails validation with `L506` at the `use` line.
 
 ## `time` read from its header
 
-- `time.now -> time.Now` and `time.wall -> time.Wall`, `time.monotonic_ns -> i64`, `hold`,
-  `release`, `set_rate(rate: u32)` and `step(count: u32) -> bool` work as the `time` service describes. For more information, see [time](../services/time.md).
-- `time.timer(clock: time.Clock, after: u64, every: u64, fn(e: time.TimerEvent)) -> time.Timer?`: the closure takes
-  the event record, whose `value` is the count. Every request reads the same
-  way, so a script reads `e.value`.
-- `time.Clock` and `time.State` are the header's named enums `LumaTimeClock` and `LumaTimeState`, and `time.Timer`
-  is its timer handle.
+- `time.now -> time.Now`, `time.wall -> time.Wall`, `time.monotonic_ns -> i64`, `hold`, `release`, `set_rate(rate: u32)`, and `step(count: u32) -> bool` match the [time](../services/time.md) service specification.
+- `time.timer(clock: time.Clock, after: u64, every: u64, fn(e: time.TimerEvent)) -> time.Timer?` passes an event record whose `e.value` holds the firing count, matching the uniform request event shape.
+- `time.Clock`, `time.State`, and `time.Timer` derive directly from `LumaTimeClock`, `LumaTimeState`, and the timer handle typedef.
 
 ## Codes
 
-S0107, S0108 and S0111 as above, with rows in the 14 languages.
+The service header checks above emit `S0107`, `S0108`, and `S0111`, localized across all 14 languages.
 
-- A handle a call opens at once (no LUMA_PENDING, no closure: content.fx's `start` with `LumaContentFxEffect *out`)
-  is an out like any other: `content.fx.start(...) -> content.fx.Effect`. A mistake gives the zero handle; it was
-  reported, and the next call on it is LUMA_E_HANDLE, reported.
-- A request's event kind is the `a <KIND> event follows` (or `an`) of its comment. The closure is
-  `fn(e: <name>.<Kind>Event)`. A request whose comment names no kind, or a kind its table's event enum lacks, is not
-  callable (S0060, why ServiceParam). A request has no out but its handle.
-- `LumaColor` is `color`: the compiler packs 0xRRGGBBAA, each channel `round(c * 255)` of the 0..1 value.
-- A header with several tables (luma_mods.h: mods, mods.ids, mods.install) names them in its
-  `#define LUMA_<X>_NAME "<a.b>"` texts; a face takes none of the names of a dotted service under it.
-- The shared statuses (registry 4: ARGUMENT for a null or unknown mod, Canceled, THREAD) are not in each member's
-  comment; none is an answer, so no result changes.
+- Synchronous handle creators (returning `LUMA_OK` without `LUMA_PENDING` or a callback, such as `content.fx.start` writing `LumaContentFxEffect *out`) return the handle directly (`content.fx.Effect`); failures report an error and yield a zero handle (subsequent calls report `LUMA_E_HANDLE`).
+- Each request's event kind is extracted from `a <KIND> event follows` (or `an <KIND> event follows`) in its header comment, yielding `fn(e: <name>.<Kind>Event)`. Requests with missing or unknown event kinds are rejected (`S0060`, `ServiceParam`). Requests may not declare output pointers other than their handle.
+- `LumaColor` packs `color` channels (`0..1`) into `0xRRGGBBAA` via `round(c * 255)`.
+- Multi-table headers (such as `luma_mods.h` for `mods`, `mods.ids`, and `mods.install`) declare each service name via `#define LUMA_<X>_NAME "<a.b>"`; parent services do not inherit symbols from dotted child services.
+- Shared status codes (`ARGUMENT`, `CANCELLED`, `THREAD`) are omitted from per-member comments and never alter return types.
 
 ## Streams
 
-- A member that takes `LumaEventFn fn, void *user` and whose comment has a line `events: KIND(fields), KIND(fields)`
-  is a stream: one handle (or a listener and the sockets it accepts) and many events of several kinds. It may return
-  LUMA_OK with its handle at once (net's udp_open, tcp_listen) or LUMA_PENDING; members without the line use the request form in
-  [Requests and their events](#requests-and-their-events).
-- In LumaScript it takes `fn(e: <name>.Event)`. `<name>.Event` is one enum for the service: a case per KIND any of
-  its lines lists, CamelCase (`DATAGRAM` -> `Datagram`), carrying the listed fields in order, read by `match`. A KIND
-  has the same fields on every line of its service:
-  - `socket`: the event's handle (`LumaEvent.handle`) as the member's handle kind; ACCEPTED's is the new socket
-    (`LumaEvent.value` as a handle), and an accepted socket's own events (DATA, SENT, CLOSED) reach the listener's
-    function with their own `socket`.
-  - `data`: `bytes` (`text` where the kind's comment says UTF-8 text): the kind's take (`take`, `take_datagram`),
-    taken whole by the compiler in the call, else `LumaEvent.data`.
-  - `from`: the take's other out (take_datagram's `LumaNetPeer` -> `net.Peer { host: text, port: u16 }`).
-  - `status`: `svc.Answer?` (`none` for LUMA_OK). `value`: `u64`. `flags`: `u32`.
-- The closure runs once per event, at a frame's start, as for a request. The handle the call returns is `<name>.<K>?`, as for a request. C mods and the C ABI are unchanged; the line is a comment.
-- First headers: luma_net.h (both tables, 10 members). The other streams (audio stream_open
-  and tap_open, capture open, input watch_device and open, mods watch_options and watch_mods, a repeating time.timer)
-  take the line next.
+- A service function accepting `LumaEventFn fn, void *user` whose header comment contains `events: KIND(fields), KIND(fields)` defines a **stream**—a persistent handle (or listener plus accepted sockets) delivering multiple event kinds. Streams may return `LUMA_OK` immediately (such as `net.udp_open` or `net.tcp_listen`) or `LUMA_PENDING`. Functions without an `events:` line use the single-event request form in [Requests and their events](#requests-and-their-events).
+- Streams accept `fn(e: <name>.Event)`, where `<name>.Event` is a service-wide tagged enum with one CamelCase variant per listed `KIND` (`DATAGRAM` -> `Datagram`) carrying consistent typed fields:
+  - `socket`: event handle (`LumaEvent.handle`) typed as the member's handle kind; for `ACCEPTED`, carries the newly accepted socket (`LumaEvent.value`), and subsequent events (`DATA`, `SENT`, `CLOSED`) on accepted sockets invoke the listener's callback with that socket handle.
+  - `data`: `bytes` (or `text` when documented as UTF-8), automatically fetched via the kind's take function (`take`, `take_datagram`) or read from `LumaEvent.data`.
+  - `from`: secondary take output (for example, `LumaNetPeer` mapped to `net.Peer { host: text, port: u16 }`).
+  - `status`: `svc.Answer?` (`none` for `LUMA_OK`), `value`: `u64`, and `flags`: `u32`.
+- Stream callbacks run at frame start and stream creation returns `<name>.<K>?`, matching requests. The C ABI is unaffected because `events:` lives strictly in header comments.
+- Stream headers include `luma_net.h` (10 members across both tables), followed by audio (`stream_open`, `tap_open`), capture (`open`), input (`watch_device`, `open`), mods (`watch_options`, `watch_mods`), and repeating timers.
 
 ## Struct fields, constants and text
 
-- A service struct's pointer field is a value: `const char *` is `text`, `const void *` (or `const uint8_t *`) with
-  a `uint64_t` size after it is `bytes`, and `const <Prefix><T> *` with a `uint32_t` count after it is a list of
-  `<name>.<T>`. The compiler writes the pointer and the count or size for the call; the script never names the count
-  or size field, nor `size`. A pointer field left out of the literal is null in C; every other field must be written
-  (S0075). A pointer of any other form makes the struct unusable from LumaScript.
-- The cases of an unnamed `enum { }` of a header are constants of the service, upper case as written:
-  `LUMA_INPUT_TEXT_NAME` is `input.TEXT_NAME`, a whole number. The event enum's cases are events, not constants.
-- A service enum, a game enum and `svc.Answer` are shown in text by the case's name; a constant by its number.
-- `text "Key"` is the mod's line `Key` in the player's language, the key when the game has none. Made before the game
-  has read its messages (`on start`), it holds the key and reads as the line when it is used. Read before then, it
-  is its key there, and the mod log says so once. The message tags in a line are bracket words
-  (see [Message tags](message-tags.md)).
-- `log` takes any `text`: a literal, a string with values placed in it, a `text "Key"` row, a variable or a result.
+- Pointer fields in service structs map to safe values: `const char *` -> `text`, `const void *`/`const uint8_t *` + `uint64_t` -> `bytes`, and `const <Prefix><T> *` + `uint32_t` -> `list<<name>.<T>>`. Length, count, and `size` fields are populated automatically and omitted in scripts. Omitting a pointer field passes `NULL`; all non-pointer fields are required (`S0075`). Structs containing other pointer forms cannot be used from LumaScript.
+- Unnamed `enum { }` values in service headers become uppercase numeric constants (for example, `LUMA_INPUT_TEXT_NAME` -> `input.TEXT_NAME`). Event enum entries represent events rather than constants.
+- Service enums, game enums, and `svc.Answer` format as variant names in text; numeric constants format as integers.
+- `text "Key"` resolves localized mod message row `Key` in the player's language, falling back to `Key` if undefined. Created in `on start` before game messages load, it defers lookup until evaluated; evaluating it early returns the raw key and logs a one-time notice. Inline message formatting uses bracketed tags (see [Message tags](message-tags.md)).
+- `log` accepts any `text` expression (literal, interpolated string, `text "Key"`, variable, or function result).
 
 ```lumascript
 use svc.input
@@ -908,9 +606,7 @@ on start {
 }
 ```
 
-The game's log gets `pad CoStar, name kind 2, ok`, then `Title`: the row is read in `on start`, before the game's
-messages exist, so it is its key, and the mod log says so. Kept in a variable and logged in `on stage`, it is the
-mod's line. For each rule with its own example, see [Text and service values](text-and-service-values.md).
+Running this logs `pad CoStar, name kind 2, ok` followed by `Title` (because `title` is evaluated during `on start` before game message tables load, triggering a one-time notice). Storing `title` in a variable and logging it later in `on stage` outputs the localized message text. For standalone examples of each rule, see [Text and service values](text-and-service-values.md).
 
 ## Further reading
 
