@@ -73,6 +73,21 @@ int main() {
             check(render::largest_fitting_height(fast, 1920u, 1080u, 1.0, budget, 1440u) == 1440u, "never above the cap");
             check(render::largest_fitting_height(fast, 1920u, 1080u, 1.0, budget) == 0u, "no cap: match display");
         }
+        {
+            // RB-32: the tracer's scene-sized images go with the scene's pixels, from what it holds at its own size.
+            const double held = 998.0e6, held_pixels = 3840.0 * 2160.0;
+            check(render::tracer_resident_bytes(held, held_pixels, held_pixels) == held, "the tracer at its own size holds what it holds");
+            check(std::abs(render::tracer_resident_bytes(held, held_pixels, 1920.0 * 1080.0) - held / 4.0) < 1.0,
+                  "a quarter of the pixels, a quarter of its bytes");
+            check(render::tracer_resident_bytes(0.0, held_pixels, held_pixels) == 0.0 && render::tracer_resident_bytes(held, 0.0, held_pixels) == 0.0,
+                  "no tracer images: nothing to count");
+            // 1440p to 4K: the scene's growth alone is a fraction of the tracer's, so a budget that takes the first and not
+            // both was let in before (the tracer unseen) and is refused now.
+            const double from = 2560.0 * 1440.0, to = 3840.0 * 2160.0;
+            const double scene = render::scene_resident_bytes(to, 1u, 8.0) - render::scene_resident_bytes(from, 1u, 8.0);
+            const double tracer = render::tracer_resident_bytes(held, held_pixels, to) - render::tracer_resident_bytes(held, held_pixels, from);
+            check(tracer > scene, "the tracer's growth passes the scene targets' (the sum it was missing)");
+        }
     } catch (const std::exception& failure) {
         std::cerr << "resolution_fit: " << failure.what() << '\n';
         return 1;

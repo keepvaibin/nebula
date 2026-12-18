@@ -28,6 +28,7 @@
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/resolution_fit.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/crash_report.h"
@@ -448,7 +449,13 @@ bool RendererVk::scene_fits_memory(const FrameMap& map) const {
     const auto bytes = [depth_bytes, samples](const FrameMap& m) {
         return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, depth_bytes);
     };
-    const double needed = bytes(map) - bytes(scene_extent_);
+    // The tracer's scene-sized images, as they are now and at the asked size (tracer_resident_bytes; 0 with none).
+    const double held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
+    const double held_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
+    const auto tracer = [held, held_pixels](const FrameMap& m) {
+        return tracer_resident_bytes(held, held_pixels, static_cast<double>(m.width) * m.height);
+    };
+    const double needed = bytes(map) - bytes(scene_extent_) + tracer(map) - tracer(scene_extent_);
     return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
 }
 

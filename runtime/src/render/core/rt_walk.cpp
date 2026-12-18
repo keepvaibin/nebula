@@ -831,6 +831,8 @@ void RtWalk::retire_heap(std::uint64_t frame_index) noexcept {
 }
 
 void RtWalk::free_images(std::uint64_t frame_index) noexcept {
+    g_rt_scaled_bytes.store(0u, std::memory_order_relaxed);
+    g_rt_scaled_pixels.store(0u, std::memory_order_relaxed);
     retire_heap(frame_index);
     for (auto& set : images_) {
         for (std::uint32_t& image : set) {
@@ -984,6 +986,31 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     }
     if (made) {
         history_ = false;
+    }
+    if (made || width != images_width_ || height != images_height_) {
+        // The scene-sized images' bytes for the renderers' memory fit (rt_shaders.h g_rt_scaled_bytes): each made one by
+        // one at its footprint (twice with its history), and the shared heap by the scene-sized share of what it holds.
+        std::uint64_t own = 0u, shared_scaled = 0u, shared_all = 0u;
+        for (std::size_t r = 1; r < kRtResCount; ++r) {
+            const RtResInfo& info = kInfo[r];
+            if (images_[0][r] == rt::kNoImage) {
+                continue;
+            }
+            unsigned w = 0u, h = 0u, d = 1u;
+            extent(info, w, h, d);
+            const std::uint64_t bytes = backend_.image_footprint(info.format, w, h, d).bytes;
+            const bool scaled = info.size != RtSize::Noise && info.size != RtSize::Froxel;
+            if (aliased_[r]) {
+                shared_all += bytes;
+                shared_scaled += scaled ? bytes : 0u;
+            } else if (scaled) {
+                own += bytes * (info.history ? 2u : 1u);
+            }
+        }
+        const double heap = alias_heap_ != rt::kNoHeap ? static_cast<double>(alias_plan_.heap_bytes) : 0.0;
+        const double heap_scaled = shared_all != 0u ? heap * static_cast<double>(shared_scaled) / static_cast<double>(shared_all) : 0.0;
+        g_rt_scaled_bytes.store(own + static_cast<std::uint64_t>(heap_scaled), std::memory_order_relaxed);
+        g_rt_scaled_pixels.store(std::uint64_t{width} * height, std::memory_order_relaxed);
     }
     images_width_ = width;
     images_height_ = height;

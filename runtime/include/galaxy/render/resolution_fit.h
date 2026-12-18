@@ -64,6 +64,13 @@ inline constexpr double kFitMemoryShare = 0.9;
     return ((4.0 + depth_bytes) * static_cast<double>(samples != 0u ? samples : 1u) + 12.0) * pixels;
 }
 
+// The tracer's images at a scene of `pixels`: the bytes it holds for its scene-sized images (`held`, made for a scene of
+// `held_pixels`; rt_shaders.h g_rt_scaled_bytes), in proportion. 0 when it holds none. Left out, a larger size was let in
+// with the tracer's passes unseen (998 MB at 4K: RB-32).
+[[nodiscard]] inline double tracer_resident_bytes(double held, double held_pixels, double pixels) noexcept {
+    return held > 0.0 && held_pixels > 0.0 && pixels > 0.0 ? held * pixels / held_pixels : 0.0;
+}
+
 // The 3D scene's pixels at internal height `height` (0: match display) on a `width` x `lines` output, as the renderer sizes
 // it (internal_extent).
 [[nodiscard]] inline double scene_pixels(unsigned height, unsigned width, unsigned lines, unsigned max_dimension = 16384u) {
