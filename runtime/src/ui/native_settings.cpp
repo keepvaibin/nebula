@@ -27,6 +27,7 @@
 #include "galaxy/render/galaxy_select.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/render/renderer_choice.h"
 #include "galaxy/render/renderer_common.h"
 #if defined(_WIN32)
@@ -2197,6 +2198,10 @@ public:
                              (frame_generation_running() ? static_cast<double>(host_window::upscaler_caps().frames_presented) : 1.0);
         state.frame_rates = settings_frame_rate_caps(render, true);
         state.target_missed = g_target_missed.load(std::memory_order_relaxed);
+        // The renderer's readiness is the applied setting's: said only while the draft still asks for ray tracing.
+        if (const rt::RtReadiness ready = rt::rt_readiness(); ready.requested && !ready.active && render.chosen.look == Look::RayTraced) {
+            state.rt_start = (ready.waiting_for & rt::kRtWaitPassesLater) != 0u ? ui::RtStart::NextLoad : ui::RtStart::Preparing;
+        }
         state.anti_aliasing_text = anti_aliasing_row_text(render.aa_mode, render.smaa_quality, get_post_process_status());
         if (render.texture_packs) {
             const auto packs = TexturePacks::summary();
