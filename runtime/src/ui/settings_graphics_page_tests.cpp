@@ -459,8 +459,29 @@ void far_scenery_rows() {
     }
 }
 
+// D-29: what the page counts as a running temporal upscaler is what the renderers run, FSR 3.1 in DLSS's or XeSS's place
+// included, and the scene keeps the configured one's size then.
+void temporal_rule() {
+    using ::galaxy::ui::render_scale_engine;
+    using ::galaxy::ui::temporal_upscaler_runs;
+    check(temporal_upscaler_runs(3u, false, false, true, false, false) == 2u, "upscaler: DLSS that cannot run here is FSR 3.1");
+    check(temporal_upscaler_runs(4u, false, false, true, false, false) == 2u, "upscaler: XeSS that cannot run here is FSR 3.1");
+    check(temporal_upscaler_runs(3u, false, false, false, false, false) == 0u, "upscaler: neither DLSS nor FSR 3.1: none runs");
+    check(temporal_upscaler_runs(3u, false, false, true, true, false) == 3u, "upscaler: DLSS that runs is DLSS");
+    check(temporal_upscaler_runs(5u, true, false, true, true, true) == 5u && temporal_upscaler_runs(5u, false, false, true, true, true) == 0u,
+          "upscaler: SGSR 2 only where it runs");
+    check(temporal_upscaler_runs(6u, false, true, false, false, false) == 6u, "upscaler: MetalFX where it runs");
+    check(temporal_upscaler_runs(1u, true, true, true, true, true) == 0u && temporal_upscaler_runs(0u, true, true, true, true, true) == 0u,
+          "upscaler: FSR 1 and none are no temporal upscaler");
+    check(render_scale_engine(3u, 2u) == 3u && render_scale_engine(4u, 2u) == 4u, "upscaler: FSR 3.1 standing in keeps the chosen size");
+    check(render_scale_engine(3u, 3u) == 3u && render_scale_engine(2u, 2u) == 2u && render_scale_engine(3u, 0u) == 3u &&
+              render_scale_engine(5u, 5u) == 5u,
+          "upscaler: the size follows the one that runs, else the one chosen");
+}
+
 int main() {
     try {
+        temporal_rule();
         look_rows();
         denoiser_and_landing();
         resolution_rows();
