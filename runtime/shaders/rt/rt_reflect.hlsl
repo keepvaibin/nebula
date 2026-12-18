@@ -35,6 +35,8 @@ Texture2D<float4> g_lights_spec : register(t14);  // the local lights' highlight
 Texture2D<float4> g_base : register(t15);
 Texture2D<float4> g_added_before : register(t16);    // the walk before's D out: the screen's own lamps at hits
 Texture2D<float4> g_blended_before : register(t17);  // the walk before's blended guide (rt_screen_lights)
+Texture2D<float4> g_guide_before : register(t18);    // the walk before's guide (Ultra's second ray: below)
+Texture2D<float4> g_frames_before : register(t19);   // the walk before's n (rt_reflect_time.hlsl g_frames)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);
 
 static const float kReflectReach = 4000000.0f;
@@ -66,6 +68,36 @@ bool reflects(uint bits, float roughness, uint item) {
 static const float kReflectLift = 0.02f;
 
 #include "rt_offset.hlsli"  // offset_ray_toward: the metal bounce's start, off its face on the side it leaves
+#include "rt_same_surface.hlsli"  // rt_same_surface_before: the history's tap on the pixel's surface
+#include "rt_lobe.hlsli"          // rt_lobe_rough: the roughness reflect-time sets its frames by
+
+// Ultra's second ray for a rough lobe or a coat, where the history wants it: while the average over time
+// (rt_reflect_time.hlsl) holds a quarter of its frames or fewer (a pixel just uncovered, a moving thing, a surface
+// not seen before), both rays; from a quarter to a half, the second with a chance falling to none; past a half, one.
+// The frames at a roughness are reflect-time's own, and its n read where the frame before saw the surface (one tap, the
+// shared surface test); a pixel with no such history (g_pass.z bit 4 clear: the walk before's frames are not this
+// average's) takes both. Each frame's estimate is the mean of its rays: one ray or two, the same light on average,
+// with the history's frames doing what the second ray did once they are held. A chance, not a cut: no line where
+// the count changes moves across a surface as the camera turns.
+bool second_ray_wanted(uint2 px, float4 guide, float material_rough, inout uint seed) {
+    if ((g_pass.z & 16u) == 0u) {
+        return true;
+    }
+    const float4 motion = g_motion.Load(int3(px, 0));
+    uint width, height;
+    g_raw.GetDimensions(width, height);
+    const int2 from = int2(floor(float2(px) + 0.5f + motion.xy));
+    if (!(motion.z > 0.0f) || any(from < 0) || from.x >= int(width) || from.y >= int(height)) {
+        return true;
+    }
+    if (!rt_same_surface_before(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
+        return true;
+    }
+    const float roughness = rt_lobe_rough(int2(px), material_rough);
+    const float frames = lerp(8.0f, 32.0f, saturate((roughness - 0.05f) / 0.25f)) * fb_history_scale();
+    const float held = g_frames_before.Load(int3(from, 0)).r / frames;
+    return rt_random(seed) < saturate((0.5f - held) / 0.25f);
+}
 
 // Metal in metal (audit 05 S1b): a mirror ray that meets a smooth metal (a saucer, a coin, a polished rim) traces one
 // more mirror ray from it, and the metal shows what that ray meets, not the sky or the cache's flat light: a chrome
@@ -165,7 +197,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const PbrLook shares = pbr_look(made, -dot(n, look), 0.0f, kRtFlat);
         const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u;  // their highlights are there (rt_lights.hlsl)
         float far_ = kReflectReach;
-        const uint rays = g_pass.y >= 3u && (made.roughness >= 0.03f || shares.coat > 0.0f) ? 2u : 1u;
+        const uint rays = g_pass.y >= 3u && (made.roughness >= 0.03f || shares.coat > 0.0f) &&
+                          second_ray_wanted(px, guide, material.r, seed) ? 2u : 1u;
         float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
         for (uint ray_ = 0u; ray_ < rays; ++ray_) {
             float roughness;

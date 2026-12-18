@@ -240,7 +240,8 @@ inline constexpr RtNode kRtNodes[] = {
     // cache, which run for them whatever the sky and bounce light's part). R traced (I at t13 and the lamps' highlights at t14 where they ran this
     // frame: rt_optional_read), over time, over space.
     {RtShader::Reflect, "reflect",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Indirect, RtRes::LightsSpec, RtRes::Base, RtRes::LampsSeenBefore},
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Indirect, RtRes::LightsSpec, RtRes::Base, RtRes::LampsSeenBefore,
+      RtRes::None, RtRes::GuideBefore, RtRes::ReflectFramesBefore},
      {RtRes::ReflectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     {RtShader::ReflectTime, "reflect-time",
      {RtRes::ReflectRaw, RtRes::ReflectAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::Material,

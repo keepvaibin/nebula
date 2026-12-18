@@ -2307,10 +2307,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::IndirectUp) {
                 pc.value[0][2] = near_in_indirect ? 1.0f : 0.0f;
             } else if (node.shader == RtShader::Reflect) {
-                // g_pass.y 3 Ultra (two rays a pixel), 2 High, 1 below it; z bit 0 I is there to read, 1 the walk
-                // before's lamps' light (LampsSeen), 2 the lamps' highlights; w the shading frame.
+                // g_pass.y 3 Ultra (a second ray where the history wants it), 2 High, 1 below it; z bit 0 I is there to
+                // read, 1 the walk before's lamps' light (LampsSeen), 2 the lamps' highlights, 4 the walk before's
+                // guide and reflection frames are this average's (t18, t19: reflect-time's own history); w the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
-                pc.pass[2] = (indirect_ran ? 1u : 0u) | (history && lamps_seen_before_ ? 2u : 0u) | (lights_spec ? 4u : 0u);
+                pc.pass[2] = (indirect_ran ? 1u : 0u) | (history && lamps_seen_before_ ? 2u : 0u) | (lights_spec ? 4u : 0u) |
+                             (history && reflect_before_ ? 16u : 0u);
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::ReflectTime) {
                 pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
