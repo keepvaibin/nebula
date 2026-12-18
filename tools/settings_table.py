@@ -10,7 +10,10 @@ the test itself refuses a table that is not its own). What this compares needs n
     is read there;
   - the Android app (platform/android/app) writes to config.ini and runtime_settings.ini only keys whose row says y, and
     every row of those files that says y;
-  - native_settings.cpp compares no settings field by field: the count of changes is settings_transaction.cpp's.
+  - native_settings.cpp compares no settings field by field: the count of changes is settings_transaction.cpp's;
+  - the controls guide (docs/using-nebula/keyboard-and-controller-controls.md) has a row in its tuning table for every
+    tune.SCHEME.NAME the controls file accepts (input_bindings.cpp), and no other; and its "### Pages" paragraph names in
+    bold every page of the menu (native_settings.cpp kNativeSettingsTabNames), and no other.
 """
 import glob
 import os
@@ -154,6 +157,52 @@ def field_comparisons(root):
     return found
 
 
+GUIDE = 'docs/using-nebula/keyboard-and-controller-controls.md'
+CONTROLS = 'runtime/src/input_bindings.cpp'
+MENU = 'runtime/src/ui/native_settings.cpp'
+
+
+def guide_section(text, heading):
+    """The lines under a heading of the guide, to the next heading of any level."""
+    lines = text.splitlines()
+    try:
+        start = lines.index(heading) + 1
+    except ValueError:
+        return None
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith('#')), len(lines))
+    return lines[start:end]
+
+
+def guide_differences(root):
+    """How the controls guide's tuning table and page list differ from the code."""
+    errors = []
+    guide = read(root, GUIDE).replace('\r\n', '\n')
+    accepted = set(re.findall(r'\bname == "([a-z_]+)"', strip_comments(read(root, CONTROLS))))
+    rows = guide_section(guide, '### Tuning values')
+    if rows is None:
+        errors.append('%s: no "### Tuning values" table' % GUIDE)
+    else:
+        named = {m.group(1) for m in (re.match(r'\| `([a-z_]+)` \|', line) for line in rows) if m}
+        for name in sorted(accepted - named):
+            errors.append('the controls file accepts tune.SCHEME.%s: the guide\'s tuning table has no row for it' % name)
+        for name in sorted(named - accepted):
+            errors.append('the guide\'s tuning table has %s: the controls file accepts no such tune name' % name)
+    menu = re.search(r'kNativeSettingsTabNames\[\]\s*=\s*\{([^}]*)\}', strip_comments(read(root, MENU)))
+    pages = guide_section(guide, '### Pages')
+    if menu is None:
+        errors.append('%s: no kNativeSettingsTabNames' % MENU)
+    elif pages is None:
+        errors.append('%s: no "### Pages" paragraph' % GUIDE)
+    else:
+        tabs = set(re.findall(r'"([A-Z]+)"', menu.group(1)))
+        said = set(re.findall(r'\*\*([A-Z]+)\*\*', '\n'.join(pages)))
+        for tab in sorted(tabs - said):
+            errors.append('the menu has the page %s: the guide\'s "### Pages" does not name it' % tab)
+        for tab in sorted(said - tabs):
+            errors.append('the guide\'s "### Pages" names %s: the menu has no such page' % tab)
+    return errors
+
+
 def check(root=ROOT):
     errors = []
     listed, table = list_rows(root, errors), table_rows(root, errors)
@@ -187,6 +236,7 @@ def check(root=ROOT):
 
     for found in field_comparisons(root):
         errors.append('native_settings.cpp compares settings itself: %s (changed_settings counts them)' % found)
+    errors.extend(guide_differences(root))
     return errors
 
 

@@ -88,7 +88,7 @@ Free Personal Team provisioning profiles expire after 7 days, just like sideload
 
 ## Setting up the game
 
-On first launch, Nebula prompts you for your Super Mario Galaxy disc image and prepares the game data once. Preparation takes about a minute and requires roughly 5.6 GB of free storage.
+On first launch, Nebula prompts you for your Super Mario Galaxy disc image and prepares the game data once. Preparation takes several minutes (about six on a fast PC) and requires roughly 5.6 GB of free storage.
 
 Provide your disc image in either of two ways:
 

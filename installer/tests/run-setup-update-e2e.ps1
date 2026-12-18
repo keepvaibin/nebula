@@ -1,9 +1,11 @@
 # A built native Setup (-Setup, its version -New) on a copy of an installed Nebula (-Source, with its packed game): an update
 # interrupted half way, the update, rollback, forward again, rollback refused while Nebula runs, and the installed
 # version started to its title. Its own folders (-Work) and data root: the player's install, saves and settings stay.
-#   run-setup-update-e2e.ps1 -Setup <Nebula-Setup-X.exe> -New <X> -Source <install root> -Work <folder>
+#   run-setup-update-e2e.ps1 -Setup <Nebula-Setup-X.exe> -New <X> -Source <install root> -Work <folder> [-StartCheck]
+# -StartCheck: where there is no game (CI, run-setup-ci.ps1's stand-in packed game), the last step is the installed
+# version's own start check (--start-check, as .github/actions/start-check-windows runs it) instead of the title.
 param([Parameter(Mandatory = $true)][string]$Setup, [Parameter(Mandatory = $true)][string]$New,
-      [Parameter(Mandatory = $true)][string]$Source, [Parameter(Mandatory = $true)][string]$Work)
+      [Parameter(Mandatory = $true)][string]$Source, [Parameter(Mandatory = $true)][string]$Work, [switch]$StartCheck)
 $ErrorActionPreference = 'Stop'
 $base = $Work
 $source = $Source
@@ -106,12 +108,21 @@ $env:NEBULA_WORK = $base; $env:NEBULA_APPDATA = $appdata; $env:NEBULA_SAVES = Jo
 $env:LOCALAPPDATA = $appdata
 $env:GALAXY_AUDIO_WAV_DUMP_ONLY = '1'; $env:GALAXY_AUDIO_WAV_DUMP = Join-Path $base 'audio.wav'
 $log = Join-Path $base 'boot.log'
-$p = Start-Process -FilePath (Join-Path $bin 'Nebula.exe') -ArgumentList @('--pak', "`"$(Join-Path $root 'content\game.pak')`"", '--saves', "`"$(Join-Path $base 'saves')`"", '--settings', "`"$base`"", '--crash-dumps', "`"$base`"", '--seconds', '6') -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError (Join-Path $base 'boot-err.log')
-$p.WaitForExit()
-Check ((Select-String -LiteralPath $log -Pattern 'boot: title screen' -Quiet)) "the installed $New starts and reaches the title"
+if ($StartCheck) {
+    $p = Start-Process -FilePath (Join-Path $bin 'Nebula.exe') -ArgumentList @('--start-check', '300', '--data', "`"$appdata`"", '--settings', "`"$base`"", '--crash-dumps', "`"$base`"") -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError (Join-Path $base 'boot-err.log')
+    $null = $p.Handle
+    if (-not $p.WaitForExit(300000)) { $p.Kill(); $p.WaitForExit() }
+    Check ($p.ExitCode -eq 0) "the installed $New passes its start check (exit $($p.ExitCode))"
+} else {
+    $p = Start-Process -FilePath (Join-Path $bin 'Nebula.exe') -ArgumentList @('--pak', "`"$(Join-Path $root 'content\game.pak')`"", '--saves', "`"$(Join-Path $base 'saves')`"", '--settings', "`"$base`"", '--crash-dumps', "`"$base`"", '--seconds', '6') -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError (Join-Path $base 'boot-err.log')
+    $p.WaitForExit()
+    Check ((Select-String -LiteralPath $log -Pattern 'boot: title screen' -Quiet)) "the installed $New starts and reaches the title"
+}
 
 $dataAfter = (Hash-Tree (Join-Path $data 'saves')) + (Hash-Tree (Join-Path $data 'settings'))
 "setup logs written: $((Get-ChildItem -LiteralPath (Join-Path $data 'setup-logs') -File).Count)"
 Check ($dataBefore -eq $dataAfter) "saves and settings unchanged through it all"
 "$failures failure(s)"
+# Said in both cases: a caller reads $LASTEXITCODE, which robocopy above left at 1 (files copied).
 if ($failures -ne 0) { exit 1 }
+exit 0

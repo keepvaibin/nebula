@@ -16,6 +16,8 @@ import settings_table  # noqa: E402
 LIST, TABLE = settings_table.LIST, settings_table.TABLE
 RENDER, RUNTIME = "runtime/src/render/render_config.cpp", "runtime/src/runtime_settings.cpp"
 MENU = "runtime/src/ui/native_settings.cpp"
+GUIDE, CONTROLS = settings_table.GUIDE, settings_table.CONTROLS
+CURVE = "| `stick_curve` | Controllers |"
 APP = "platform/android/app/src/main/java/Planted.kt"
 SHARPNESS = 'SETTING_CONFIG(Sharpness, render.sharpness, "sharpness", Whole(0u, 100u, 10u), Graphics, Sharpness, Now, "-yy", "Sharpening (0-100)", "")\n'
 
@@ -46,6 +48,15 @@ FAULTS = [
      "sharpness says Android y"),
     ("the menu counting a change itself", MENU, None,
      "bool planted() { return s_settings_draft.sharpness != s_settings_base.sharpness; }\n", "compares settings itself"),
+    ("a tune name the guide leaves out", CONTROLS, 'name == "stick_curve"', 'name == "stick_curve" || name == "planted_tune"',
+     "tune.SCHEME.planted_tune"),
+    ("a guide row the controls file does not read", GUIDE, CURVE, "| `planted_row` | Controllers | `0` | `0` |\n" + CURVE,
+     "has planted_row"),
+    ("a tune row taken from the guide", GUIDE, CURVE, "| stick curve | Controllers |", "tune.SCHEME.stick_curve"),
+    ("a menu page the guide does not name", MENU, '"ADVANCED", "ACCESSIBILITY"}', '"ADVANCED", "ACCESSIBILITY", "PLANTED"}',
+     "the page PLANTED"),
+    ("a page named in the guide that the menu does not have", GUIDE, "**SYSTEM**, and **ACCESSIBILITY**",
+     "**SYSTEM**, **PLANTED**, and **ACCESSIBILITY**", "names PLANTED"),
 ]
 
 
@@ -53,7 +64,7 @@ class SettingsTable(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.folder.name)
-        for path in (LIST, TABLE, RENDER, RUNTIME, MENU):
+        for path in (LIST, TABLE, RENDER, RUNTIME, MENU, GUIDE, CONTROLS):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(TREE / path, self.root / path)
 

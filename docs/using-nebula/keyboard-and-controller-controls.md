@@ -308,15 +308,18 @@ When Nebula loads an older `controls_version`, it migrates entries that still ma
 | `gyro_sensitivity` | Gyro controllers | `0.2` to `5.0` (at `1`, 40 degrees spans one screen width) | `1` |
 | `invert_pointer_y` | All schemes | `0` or `1` | `0` |
 | `motion` | Gyro controllers | `off`, `remote`, or `nunchuk` (target Wii controller for motion) | `remote` |
-| `pointer_deadzone` | All schemes | `0` to `0.5` of full tilt from center | Xbox: `0.27`; others: `0.12` |
+| `pointer_deadzone` | Controllers | `0` to `0.9` of full tilt from center | Xbox: `0.27`; generic controllers: `0.15`; others: `0.12` |
 | `pointer_hide_radius` | Controllers | `0` to `0.5` pointer units (`2` equals one screen width) | `0.12` |
 | `pointer_hide_seconds` | Controllers | `0` to `60` seconds (`0` disables auto-hide) | `4` |
 | `pointer_speed` | All schemes | `0.2` to `6.0` pointer units per second at full tilt (`2` equals one screen width) | Keyboard: `1.6`; controllers: `2.4` |
 | `rumble` | Controllers | `10` to `100` percent, in steps of `10` | `50` |
 | `shake_sensitivity` | Gyro controllers | `1` (hard shake) to `5` (light shake) | `3` |
-| `stick_deadzone` | All schemes | `0` to `0.5` of full tilt | Xbox: `0.24`; others: `0.12` |
+| `stick_curve` | Controllers | `1` (straight) to `3`: the move stick's response between the dead zone and `stick_outer`, as that share of the travel raised to this power | `1` |
+| `stick_deadzone` | Controllers | `0` to `0.9` of full tilt | Xbox: `0.24`; generic controllers: `0.15`; others: `0.12` |
+| `stick_outer` | Controllers | `0.5` to `1` of full tilt: the push that already counts as full | `1` |
 | `touch_pointer` | PlayStation and Steam | `0` or `1` | `1` |
 | `touch_sensitivity` | PlayStation and Steam | `0.2` to `5.0` (at `1`, one full touchpad slide spans one screen width) | `1` |
+| `trigger_threshold` | Controllers | `0.05` to `0.95` of a trigger's travel, from which it counts as pressed | `0.376` (96 of 255) |
 | `vibration` | Controllers | `0` or `1` | `1` |
 
 ## Settings menu
@@ -358,7 +361,26 @@ All edits—including audio mix and text speed—remain staged until you select 
 
 ### Pages
 
-The Settings menu contains seven pages: **DISPLAY**, **GRAPHICS**, **CONTROLS**, **AUDIO**, **GENERAL** (text speed, button icons, language, Discord integration, and Miis), **MODS**, and **SYSTEM**. Texture packs, texture dumping, and the movies folder are located under **GRAPHICS**.
+The Settings menu contains eight pages: **DISPLAY** (with the HUD's shape, size and margin and the controller battery sign), **GRAPHICS**, **CONTROLS**, **AUDIO**, **GENERAL** (text speed, button icons, language, Discord integration, and Miis), **MODS**, **SYSTEM**, and **ACCESSIBILITY**. Texture packs, texture dumping, and the movies folder are located under **GRAPHICS**. A ninth page, **ADVANCED** (any galaxy and star, the Grand Stars), is a testing tool: it appears only when Nebula is started with `--mod-dev`, never in a normal release.
+
+### The ACCESSIBILITY page
+
+| Group | Setting | Values | What it does |
+|---|---|---|---|
+| VISION | COLOUR FILTER | OFF, PROTANOPIA, DEUTERANOPIA, TRITANOPIA | Separates colors that are hard to tell apart: protanopia and deuteranopia for red and green, tritanopia for blue and yellow. |
+| | FILTER STRENGTH | 0 to 100% (shown while a filter is on) | How strongly the colors are shifted. |
+| | COMET SHAPES | OFF, ON | Gives each Prankster Comet a shape as well as a color. |
+| | HIGH-CONTRAST POINTER | OFF, ON | A larger Star Pointer in yellow and black. |
+| | SCREEN SHAKE | OFF, 10 to 100% | How much the camera shakes. OFF keeps it still. |
+| | REDUCE MOTION | OFF, ON | Menus fade in and out and change pages at once, without sliding. |
+| | HIGH CONTRAST | OFF, ON | Darker text and marks in the menus. |
+| DIALOGUE | DIALOGUE SIZE | 80 to 180% | The text size of dialogue and story scenes. |
+| | DIALOGUE BACKGROUND | OFF, 10 to 100% | A dark background behind story scene text. |
+| | SPEAKER NAMES | OFF, ON | Shows who is speaking above their lines. |
+| GAMEPLAY | CROUCH | HOLD, TOGGLE | TOGGLE crouches on one press and stands up on the next. |
+| | SPIN WHILE HELD | OFF, ON | Hold the spin button to keep spinning. |
+| | SPIN HELP | OFF, ON | A spin pressed slightly too early still happens. |
+| HEARING | MONO SOUND | OFF, ON | Plays the same sound from both sides. |
 
 ### The MODS page
 
