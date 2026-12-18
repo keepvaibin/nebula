@@ -1419,12 +1419,15 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
         // The denoiser that draws the traced light, named in the log when it changes (a capture says which drew it).
-        const int denoiser_now = in.guides ? 1 : 0;
+        // A Ray Reconstruction asked for that does not run is named with its reason (never a silent fallback).
+        const char* const refusal = in.guides ? nullptr : renderer_.rt_denoiser_refusal();
+        const int denoiser_now = in.guides ? 1 : refusal != nullptr ? 2 : 0;
         if (denoiser_now != rt_->denoiser_told) {
             rt_->denoiser_told = denoiser_now;
-            std::fprintf(stderr, "[rt] denoiser: %s\n",
+            std::fprintf(stderr, "[rt] denoiser: %s%s%s\n",
                          in.guides ? "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)"
-                                   : "the tracer's own filters (space and time, per signal)");
+                                   : "the tracer's own filters (space and time, per signal)",
+                         refusal != nullptr ? "; DLSS Ray Reconstruction was asked for: " : "", refusal != nullptr ? refusal : "");
         }
         in.no_history = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoHistory);
         in.budget_triangles = kRtBuildBudget;
@@ -1885,12 +1888,35 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             const char* const preset = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) ? "rt-toggle"
                                        : config.ray_tracing_custom                      ? "custom"
                                        : config.ray_tracing_quality < core::kRtPresetCount ? kPresets[config.ray_tracing_quality]
-                                                                                           : "refused (no such preset)";
+                                                                                           : "refused";  // one word: wave7_perf_matrix.py reads the name
             std::fprintf(stderr, "[rt] parts: preset %s sun %s lights %s gi %s reflections %s clear %s volume %s (word 0x%05x)\n",
                          preset, kLevels[core::rt_part_level(in.parts, 0u)], kLevels[core::rt_part_level(in.parts, 1u)],
                          kLevels[core::rt_part_level(in.parts, 2u)], kLevels[core::rt_part_level(in.parts, 3u)],
                          kLevels[core::rt_part_level(in.parts, 4u)], kLevels[core::rt_part_level(in.parts, 5u)],
                          static_cast<unsigned>(in.parts));
+        }
+        {
+            // What runs, as one JSON object on each change (wave7_perf_matrix.py reads it per measured stage): the
+            // preset, the parts word, the traced size and the picture's, who denoises, and the frame generation running.
+            const unsigned out_w = renderer_.temporal_output_width() != 0u ? renderer_.temporal_output_width() : width;
+            const unsigned out_h = renderer_.temporal_output_height() != 0u ? renderer_.temporal_output_height() : height;
+            const RenderConfig& config = get_render_config();
+            const unsigned generation = frame_generation_running() ? (config.frame_generation == 2u ? 2u : 1u) : 0u;
+            const std::array<unsigned, 9> plan{static_cast<unsigned>(in.parts), width, height, out_w, out_h, in.guides ? 1u : 0u,
+                                               generation, config.ray_tracing_custom ? 1u : 0u, config.ray_tracing_quality};
+            if (plan != rt_->plan_told) {
+                rt_->plan_told = plan;
+                static constexpr const char* kModes[] = {"low", "medium", "high", "ultra"};
+                const char* const mode = config.ray_tracing_custom                          ? "custom"
+                                         : config.ray_tracing_quality < core::kRtPresetCount ? kModes[config.ray_tracing_quality]
+                                                                                             : "refused";
+                std::fprintf(stderr,
+                             "[rt] plan: {\"mode\": \"%s\", \"integrator\": \"real-time\", \"part_word\": \"0x%05X\", "
+                             "\"internal\": [%u, %u], \"output\": [%u, %u], \"reconstruction\": \"%s\", "
+                             "\"frame_generation\": \"%s\"}\n",
+                             mode, static_cast<unsigned>(in.parts), width, height, out_w, out_h, in.guides ? "rr" : "built-in",
+                             generation == 2u ? "fsr" : generation == 1u ? "dlss" : "off");
+            }
         }
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;

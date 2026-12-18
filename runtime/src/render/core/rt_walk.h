@@ -1402,6 +1402,7 @@ public:
     std::uint32_t frame_glow_cones = 0;       // glowing parts shaped as cones of light made spotlights (core::rt_cone_of)
     int denoiser_told = -1;
     std::uint32_t parts_told = ~0u;  // the parts word last named in the log (rt_glue.cpp)
+    std::array<unsigned, 9> plan_told{~0u};  // the plan last named in the log (rt_glue.cpp): parts, sizes, denoiser, generation, preset
     std::uint64_t toggle_spell_told = ~0ull;  // rt-toggle: the spell whose parts the log last named  // the denoiser last named in the log: 0 the tracer's own filters, 1 DLSS Ray Reconstruction
     std::uint32_t moved_stage = 0xFFFFFFFFu;
     std::unordered_map<std::uint64_t, std::uint64_t> part_rows;

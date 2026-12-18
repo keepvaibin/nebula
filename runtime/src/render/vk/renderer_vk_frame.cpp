@@ -1130,6 +1130,34 @@ bool RendererVk::temporal_mode() const {
            (upscaler == 4u && vk::Context::get().xess_upscaling()) || (upscaler == 5u && vk::Context::get().independent_blend());
 }
 
+// The settings ask for DLSS Ray Reconstruction when DLSS upscales and the denoiser is DLSS or Auto (Auto: it, where it
+// runs), or when the denoiser is DLSS whatever the upscaler.
+const char* RendererVk::rt_denoiser_refusal() const {
+#if defined(NEBULA_RT_HOST) && defined(_WIN32)
+    const RenderConfig cfg = get_render_config();
+    const bool asked =
+        cfg.ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss || (cfg.upscaler == 3u && cfg.ray_tracing_denoiser_allows_rr());
+    if (!asked || !rt::rt_active()) {
+        return nullptr;
+    }
+    if (cfg.upscaler != 3u) {
+        return "it runs with DLSS upscaling, and another upscaler is chosen";
+    }
+    if (!streamline::dlss_supported()) {
+        return "DLSS does not run here (the [streamline] lines say why)";
+    }
+    if (!streamline::dlss_rr_supported()) {
+        return "not installed (sl.dlss_d.dll, nvngx_dlssd.dll), or this adapter does not run it";
+    }
+    if (!true) {
+        return "DLSS upscaling is not running yet";
+    }
+    return nullptr;
+#else
+    return nullptr;
+#endif
+}
+
 bool RendererVk::denoiser_takes_light() const {
 #if defined(NEBULA_RT_HOST) && defined(_WIN32)
     const RenderConfig cfg = get_render_config();

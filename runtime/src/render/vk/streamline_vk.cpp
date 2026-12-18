@@ -14,6 +14,7 @@
 #include "../streamline_frame_generation.h"
 #include "../streamline_plugins.h"
 
+#include <atomic>
 #include <dxgi1_4.h>
 
 #include <sl.h>
@@ -61,6 +62,20 @@ std::wstring g_directory;
 streamline_common::FrameGeneration g_generation;
 HMODULE g_interposer = nullptr;
 bool g_presents_hooked = false;
+// DLSS evaluations since the last present, and the most between two presents (Streamline's common plugin reports
+// "presentCommon() was not observed" past 60 evaluations without a present: its bookkeeping then waits).
+std::atomic<unsigned> g_evaluations_since_present{0u};
+std::atomic<unsigned> g_evaluations_between_presents{0u};
+void note_evaluation() noexcept {
+    const unsigned now = g_evaluations_since_present.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    unsigned most = g_evaluations_between_presents.load(std::memory_order_relaxed);
+    while (now > most && !g_evaluations_between_presents.compare_exchange_weak(most, now, std::memory_order_relaxed)) {
+    }
+    if (now == 61u) {
+        std::cerr << "[dlss] 61 evaluations since the last present (presents through Streamline: "
+                  << (g_presents_hooked ? "yes" : "no") << ")\n";
+    }
+}
 
 // A2.1: Reflex on Vulkan as one vendor of the low latency pacer (galaxy/math/latency_policy.h), as on Direct3D 12
 // (streamline_bridge.cpp): the player's mode through slReflexSetOptions when it changes, the sleep and the markers
@@ -633,6 +648,10 @@ public:
     ~DlssUpscaler() override {
         // Destroyed by the renderer's retire ring once the last frame that evaluated it has passed its fence; its own
         // viewport leaves the context that replaced it untouched.
+        // What it did, as a count (a run's receipt: every evaluation recorded, or how many Streamline refused).
+        std::cerr << "[dlss] " << (rr_ ? "DLSS with Ray Reconstruction" : "DLSS") << " (Vulkan) ends: " << recorded_count_
+                  << " evaluations recorded, " << refused_count_ << " refused, at most "
+                  << g_evaluations_between_presents.load(std::memory_order_relaxed) << " between two presents\n";
         if (g_api.dlss && g_api.free_resources != nullptr) {
             (void)g_api.free_resources(sl::kFeatureDLSS, viewport_);
             if (rr_) {
@@ -713,6 +732,9 @@ public:
             recorded = result == sl::Result::eOk;
             if (!recorded) {
                 failed("evaluate");
+            } else {
+                ++recorded_count_;
+                note_evaluation();
             }
         }
         temporal_barriers(in, true);
@@ -820,6 +842,9 @@ private:
             recorded = g_api.evaluate_feature(sl::kFeatureDLSS_RR, token, inputs, 1u, in.commands) == sl::Result::eOk;
             if (!recorded) {
                 failed("ray reconstruction evaluate");
+            } else {
+                ++recorded_count_;
+                note_evaluation();
             }
         }
         temporal_barriers(in, true);
@@ -828,6 +853,7 @@ private:
 
     // Each different failure once (the reasons are literals).
     bool failed(const char* what) {
+        ++refused_count_;
         for (const char*& seen : reported_) {
             if (seen == what) {
                 break;
@@ -842,6 +868,7 @@ private:
     }
 
     sl::ViewportHandle viewport_{streamline_common::next_dlss_viewport()};
+    std::uint64_t recorded_count_ = 0u, refused_count_ = 0u;  // evaluations Streamline recorded, and refusals at any step
     sl::DLSSMode mode_;
     sl::DLSSOptions options_{};
     const char* reported_[16] = {};
@@ -888,7 +915,10 @@ void mark_submit_end() noexcept { latency_stage(streamline::Marker::kRenderSubmi
 
 void mark_present_start() noexcept { latency_stage(streamline::Marker::kPresentStart); }
 
-void mark_present_end() noexcept { latency_stage(streamline::Marker::kPresentEnd); }
+void mark_present_end() noexcept {
+    g_evaluations_since_present.store(0u, std::memory_order_relaxed);
+    latency_stage(streamline::Marker::kPresentEnd);
+}
 
 bool generation_vsync() noexcept { return g_generation.vsync(); }
 

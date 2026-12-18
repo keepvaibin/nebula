@@ -172,6 +172,8 @@ public:
     void suspend_temporal_interpolation(double ms_per_frame);
     [[nodiscard]] bool temporal_interpolation() const noexcept { return temporal_interp_; }
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return temporal_output_w_; }
+    [[nodiscard]] unsigned temporal_output_height() const noexcept { return temporal_output_h_; }
+    [[nodiscard]] const char* rt_denoiser_refusal() const noexcept { return nullptr; }  // no DLSS on Metal
     // The settings' level bias the samplers cannot take (before macOS 26 and iOS 26), for the programs to add.
     [[nodiscard]] float program_mip_bias() const;
     void set_scene_view(const std::array<float, 12>* view) noexcept {

@@ -581,6 +581,9 @@ public:
         : mode_(dlss_mode(quality)), rr_(ray_reconstruction), wide_(wide), smallest_width_(smallest_width) {}
 
     ~DlssUpscaler() override {
+        // What it did, as a count (a run's receipt: every evaluation recorded, or how many Streamline refused).
+        std::cerr << "[dlss] " << (rr_ ? "DLSS with Ray Reconstruction" : "DLSS") << " (Direct3D 12) ends: " << recorded_count_
+                  << " evaluations recorded, " << refused_count_ << " refused\n";
         // Destroyed by the renderer's retire ring once the last frame that evaluated it has passed its fence; its own
         // viewport leaves the context that replaced it untouched.
         if (g_api.dlss && g_api.free_resources != nullptr) {
@@ -664,6 +667,7 @@ public:
         if (result != sl::Result::eOk) {
             return failed(result_name(result));
         }
+        ++recorded_count_;
         return true;
     }
 
@@ -761,11 +765,13 @@ private:
         if (result != sl::Result::eOk) {
             return failed(result_name(result));
         }
+        ++recorded_count_;
         return true;
     }
 
     // Each different failure once (the reasons are literals).
     bool failed(const char* what) {
+        ++refused_count_;
         for (const char*& seen : reported_) {
             if (seen == what) {
                 break;
@@ -780,6 +786,7 @@ private:
     }
 
     sl::ViewportHandle viewport_{streamline_common::next_dlss_viewport()};
+    std::uint64_t recorded_count_ = 0u, refused_count_ = 0u;  // evaluations Streamline recorded, and refusals at any step
     sl::DLSSMode mode_;
     sl::DLSSOptions options_{};
     const char* reported_[16] = {};
