@@ -81,8 +81,9 @@ def walk(luma_test, test, args, work, done):
     mods, extra = luma_test.place_mods(test, settings, previous, {})
     luma_test.write_run_settings(test, settings)
     if test["ends"] == "crash":
-        # No game to crash: what its crash reporter leaves (galaxy/mod_crash.h), naming the mod the test is about.
-        named = next(m.group(1) for c in test["expect"] for m in [re.match(r"mod\.([a-z0-9-]+)\.(?:entered|started)$", c.get("key", ""))] if m)
+        # No game to crash: what its crash reporter leaves (galaxy/mod_crash.h), naming the mod the test is about: an id of
+        # the characters the record takes (mods.cpp id_char), a modpack's member as pack+mod.
+        named = next(m.group(1) for c in test["expect"] for m in [re.match(r"mod\.([a-z0-9._+-]+)\.(?:entered|started)$", c.get("key", ""))] if m)
         phase = "play" if test["has_stage"] else "start"
         (settings / "mods" / ".crash").write_bytes(("nebula crash 1\nphase %s\ncode 1\nmod %s\n" % (phase, named)).encode())
         done[test["folder"]] = (run, 0, mods)
