@@ -50,6 +50,10 @@ constexpr DWORD kOpenWaitMs = 2000;
 // Tests: the next gOpenDelayCount opens of an endpoint each take gOpenDelayMs longer (a stuck driver).
 std::atomic<std::uint32_t> gOpenDelayMs{0u};
 std::atomic<std::uint32_t> gOpenDelayCount{0u};
+// Tests: every live device's change event, so a test can raise what the system raises when the default output changes (a
+// controller's speaker that Windows makes the default, GH/89). Kept by each core from its making to its end.
+std::mutex gChangeEventsLock;
+std::vector<HANDLE> gChangeEvents;
 
 [[nodiscard]] std::int64_t now_ns() noexcept {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -144,6 +148,10 @@ public:
     WasapiCore() {
         ready_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         changed_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        {
+            std::lock_guard guard(gChangeEventsLock);
+            gChangeEvents.push_back(changed_);
+        }
         samples_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         out_of_open_ = CreateEventW(nullptr, TRUE, TRUE, nullptr);
@@ -151,6 +159,10 @@ public:
     }
 
     ~WasapiCore() {
+        {
+            std::lock_guard guard(gChangeEventsLock);
+            std::erase(gChangeEvents, changed_);
+        }
         for (const HANDLE handle : {ready_, changed_, samples_, stop_, out_of_open_, open_began_}) {
             CloseHandle(handle);
         }
@@ -214,6 +226,7 @@ public:
         out.fill_frames = fill_report_.load(std::memory_order_relaxed);
         out.underruns = underruns_.load(std::memory_order_relaxed);
         out.changes = changes_.load(std::memory_order_acquire);
+        out.opens = opens_.load(std::memory_order_relaxed);
         return out;
     }
 
@@ -407,6 +420,7 @@ private:
         rate_.store(rate, std::memory_order_relaxed);
         buffer_report_.store(buffer_frames_, std::memory_order_relaxed);
         period_report_.store(std::max(period_frames, 1u), std::memory_order_relaxed);
+        opens_.fetch_add(1u, std::memory_order_relaxed);
         return true;
     }
 
@@ -679,6 +693,7 @@ private:
     std::atomic<std::uint32_t> fill_report_{0u};
     std::atomic<std::uint64_t> underruns_{0u};
     std::atomic<std::uint64_t> changes_{0u};
+    std::atomic<std::uint64_t> opens_{0u};
     std::atomic<std::uint32_t> queued_{0u};
     std::atomic<bool> paused_{false};
     std::atomic<bool> all_{false};
@@ -722,6 +737,12 @@ namespace detail {
 void set_audio_open_delay_for_tests(std::uint32_t milliseconds, std::uint32_t opens) {
     gOpenDelayMs.store(milliseconds, std::memory_order_relaxed);
     gOpenDelayCount.store(opens);
+}
+void raise_audio_device_change_for_tests() {
+    std::lock_guard guard(gChangeEventsLock);
+    for (const HANDLE changed : gChangeEvents) {
+        SetEvent(changed);
+    }
 }
 }  // namespace detail
 
