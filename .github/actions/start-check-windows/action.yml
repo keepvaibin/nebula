@@ -19,7 +19,11 @@ runs:
       shell: pwsh
       env:
         MESA_WIN_VERSION: '26.2.7'
+        # GitHub's digest of the release asset: another file stops the step (D-10).
+        MESA_WIN_SHA256: e61153fb1a8e58b9d80b403030cda619eaffbddd9ff99b34163b996ead03d596
         VULKAN_LOADER_TAG: 'vulkan-sdk-1.4.363.0'
+        # The commit the tag names (a tag can be moved): another stops the step (D-10).
+        VULKAN_LOADER_COMMIT: fa218055ff4948b159f31d43f800c808a13d51df
         FOLDER: ${{ inputs.folder }}
       run: |
         . .\tools\enter_msvc_environment.ps1 | Out-Null
@@ -27,10 +31,12 @@ runs:
         New-Item -ItemType Directory -Force $t | Out-Null
         curl.exe -fsSL --retry 3 -o "$t/mesa.7z" "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN_VERSION/mesa3d-$env:MESA_WIN_VERSION-release-msvc.7z"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ((Get-FileHash -LiteralPath "$t/mesa.7z" -Algorithm SHA256).Hash -ne $env:MESA_WIN_SHA256) { Write-Output "mesa.7z is not the pinned file (MESA_WIN_SHA256)"; exit 1 }
         7z x "$t/mesa.7z" "-o$t/mesa" x64 | Out-Null
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         git clone -q --depth 1 -b $env:VULKAN_LOADER_TAG https://github.com/KhronosGroup/Vulkan-Loader "$t/loader-src"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ((git -C "$t/loader-src" rev-parse HEAD) -ne $env:VULKAN_LOADER_COMMIT) { Write-Output "Vulkan-Loader $env:VULKAN_LOADER_TAG is not commit $env:VULKAN_LOADER_COMMIT"; exit 1 }
         cmake -S "$t/loader-src" -B "$t/loader" -G Ninja -DCMAKE_BUILD_TYPE=Release -DUPDATE_DEPS=ON -DBUILD_TESTS=OFF
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build "$t/loader"

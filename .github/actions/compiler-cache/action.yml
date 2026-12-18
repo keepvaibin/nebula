@@ -26,7 +26,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: mozilla-actions/sccache-action@v0.0.9
+    - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad  # v0.0.9
     - id: key
       shell: bash
       run: |
@@ -45,12 +45,12 @@ runs:
           echo "RUSTC_WRAPPER=sccache"
           echo "NEBULA_PROGRAM_STAGES=$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/program-stages"
         } >> "$GITHUB_ENV"
-    - uses: actions/cache/restore@v6
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/sccache
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.prefix }}
-    - uses: actions/cache/restore@v6
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
       with:
         path: ${{ runner.temp }}/program-stages
         key: ${{ steps.key.outputs.stages-key }}

@@ -10,8 +10,31 @@
 #   apple    also SPIRV-Cross and MoltenVK's macOS release
 #
 # A folder already there is kept: the script fetches only what is missing. curl and tar are taken from PATH.
+# Each fetched folder is checked before it is kept: the digest of what the archive unpacked to (tree_digest) must be the
+# one pinned beside it, and MoltenVK's release archive must have its pinned SHA-256 (GitHub's digest of the asset). A
+# changed or replaced download stops the script and keeps nothing. A new version is pinned from a folder fetched and
+# read through, with the digest this script prints for it:
+#
+#   tools/fetch_build_deps.sh --digest <folder>
 set -eu
 
+# The digest of an unpacked folder: SHA-256 over the sorted lines "<sha256> ./<path>" for each file and "link ./<path>
+# <target>" for each symbolic link. A tag's source archive is made by GitHub on request and its bytes may change; what it
+# unpacks to may not. (A build can leave files in a source folder, such as SPIRV-Tools' __pycache__: pin from a fresh one.)
+tree_digest() {
+    if command -v sha256sum > /dev/null 2>&1; then sum=sha256sum; else sum="shasum -a 256"; fi
+    (
+        cd "$1"
+        find . -type f -exec $sum {} + | sed 's/^\([0-9a-f]*\) [ *]/\1 /'
+        find . -type l -exec sh -c 'for f; do printf "link %s %s\n" "$f" "$(readlink "$f")"; done' sh {} +
+    ) | LC_ALL=C sort | $sum | cut -c1-64
+}
+
+if [ "${1:-}" = --digest ]; then
+    [ $# -eq 2 ] || { echo "usage: fetch_build_deps.sh --digest <folder>" >&2; exit 2; }
+    tree_digest "$2"
+    exit 0
+fi
 [ $# -ge 1 ] || { sed -n '7,12p' "$0" >&2; exit 2; }
 deps=$1
 shift
@@ -23,10 +46,11 @@ VULKAN_SDK=vulkan-sdk-1.4.350.1
 GLSLANG=16.6.0
 VMA=3.4.0
 MOLTENVK=v1.4.2
+MOLTENVK_SHA256=f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
 ADRENOTOOLS=8fae8ce254dfc1344527e05301e43f37dea2df80
 LINKERNSBYPASS=aa3975893d83ef1bc84c321ec60c65fbf1287887
 
-# fetch <url> <folder the archive unpacks to> <folder it is kept as>
+# fetch <url> <folder the archive unpacks to> <folder it is kept as> <its tree_digest>
 fetch() {
     # An empty folder is not a checkout (a source archive keeps a submodule's folder empty).
     if [ -d "$deps/$3" ] && [ -n "$(ls -A "$deps/$3")" ]; then
@@ -38,41 +62,61 @@ fetch() {
     curl -fsSL --retry 3 "$1" -o "$work/archive.tar.gz"
     # Relative paths: on Windows, Git's tar reads "D:\..." as a remote host.
     (cd "$work" && tar -xzf archive.tar.gz)
+    got=$(tree_digest "$work/$2")
+    if [ "$got" != "$4" ]; then
+        rm -rf "$work"
+        echo "fetch_build_deps.sh: $1 unpacked to a folder of digest $got, not the pinned $4: nothing kept" >&2
+        exit 1
+    fi
     mkdir -p "$(dirname "$deps/$3")"
     mv "$work/$2" "$deps/$3"
     rm -rf "$work"
 }
 
 github=https://github.com
-fetch "$github/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.tar.gz" "SDL3-$SDL" "SDL3-$SDL"
+fetch "$github/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.tar.gz" "SDL3-$SDL" "SDL3-$SDL" \
+    c31816616819644509a800ddd38c8a90a1149c68a93d562384f0c2e20fef771b
 fetch "$github/KhronosGroup/Vulkan-Headers/archive/refs/tags/$VULKAN_SDK.tar.gz" "Vulkan-Headers-$VULKAN_SDK" \
-    "Vulkan-Headers-$VULKAN_SDK"
-fetch "$github/zeux/volk/archive/refs/tags/$VULKAN_SDK.tar.gz" "volk-$VULKAN_SDK" "volk-$VULKAN_SDK"
+    "Vulkan-Headers-$VULKAN_SDK" 0b12e58eb857baf11c4c94ad1e43bf3081d473b6ab8197c5116dd6e9daa915d6
+fetch "$github/zeux/volk/archive/refs/tags/$VULKAN_SDK.tar.gz" "volk-$VULKAN_SDK" "volk-$VULKAN_SDK" \
+    8d17ceb221ce0fc12ba07975cdccc94c71f3ad1b06b98ad41363017279d49858
 fetch "$github/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v$VMA.tar.gz" \
-    "VulkanMemoryAllocator-$VMA" "VulkanMemoryAllocator-v$VMA"
+    "VulkanMemoryAllocator-$VMA" "VulkanMemoryAllocator-v$VMA" 6109b8cf7b5e4a471cef084b03cc3d5480f92079a0b10c3d1a5f05bca1546404
 # glslang with the SPIR-V tools and headers of the same Vulkan SDK in the folders its build looks in.
-fetch "$github/KhronosGroup/glslang/archive/refs/tags/$GLSLANG.tar.gz" "glslang-$GLSLANG" glslang-src
+fetch "$github/KhronosGroup/glslang/archive/refs/tags/$GLSLANG.tar.gz" "glslang-$GLSLANG" glslang-src \
+    32d079b97def9be38f34520eec672210b7e5fa1018324b70045fc37859af5d15
 fetch "$github/KhronosGroup/SPIRV-Tools/archive/refs/tags/$VULKAN_SDK.tar.gz" "SPIRV-Tools-$VULKAN_SDK" \
-    glslang-src/External/spirv-tools
+    glslang-src/External/spirv-tools 9c49ea67fbb62ae4ba63e9878889974bcce107a2feba324e8bbca645c7ff28b5
 fetch "$github/KhronosGroup/SPIRV-Headers/archive/refs/tags/$VULKAN_SDK.tar.gz" "SPIRV-Headers-$VULKAN_SDK" \
-    glslang-src/External/spirv-tools/external/spirv-headers
+    glslang-src/External/spirv-tools/external/spirv-headers b4e3f48f51d162402b510660434aaa64308fd7caca7729c49684936734538f10
 
 for extra in "$@"; do
     case $extra in
     android)
         fetch "$github/bylaws/libadrenotools/archive/$ADRENOTOOLS.tar.gz" "libadrenotools-$ADRENOTOOLS" \
-            "libadrenotools-$(echo "$ADRENOTOOLS" | cut -c1-7)"
+            "libadrenotools-$(echo "$ADRENOTOOLS" | cut -c1-7)" a32cbabe97d10fec33d0f5fff7e461053525b87abd72651b8dde9909175a294e
         fetch "$github/bylaws/liblinkernsbypass/archive/$LINKERNSBYPASS.tar.gz" "liblinkernsbypass-$LINKERNSBYPASS" \
-            "libadrenotools-$(echo "$ADRENOTOOLS" | cut -c1-7)/lib/linkernsbypass"
+            "libadrenotools-$(echo "$ADRENOTOOLS" | cut -c1-7)/lib/linkernsbypass" \
+            1ccf70f11ded455b96f88f830ed371e85e360f3791d13fa2c9bc901823b69b11
         ;;
     apple)
         fetch "$github/KhronosGroup/SPIRV-Cross/archive/refs/tags/$VULKAN_SDK.tar.gz" "SPIRV-Cross-$VULKAN_SDK" \
-            "SPIRV-Cross-$VULKAN_SDK"
+            "SPIRV-Cross-$VULKAN_SDK" be66d26159989ab08850bfb05ca28c7dd766f08a2d1f686dde1ee765d6588fd8
         if [ ! -d "$deps/MoltenVK" ]; then
             echo "fetching MoltenVK $MOLTENVK"
-            mkdir -p "$deps/MoltenVK"
-            curl -fsSL --retry 3 "$github/KhronosGroup/MoltenVK/releases/download/$MOLTENVK/MoltenVK-macos.tar" |
-                tar -x -C "$deps/MoltenVK"
+            work=$(mktemp -d "$deps/.fetch.XXXXXX")
+            curl -fsSL --retry 3 "$github/KhronosGroup/MoltenVK/releases/download/$MOLTENVK/MoltenVK-macos.tar" -o "$work/MoltenVK-macos.tar"
+            if command -v sha256sum > /dev/null 2>&1; then got=$(sha256sum "$work/MoltenVK-macos.tar"); else got=$(shasum -a 256 "$work/MoltenVK-macos.tar"); fi
+            got=$(echo "$got" | cut -c1-64)
+            if [ "$got" != "$MOLTENVK_SHA256" ]; then
+                rm -rf "$work"
+                echo "fetch_build_deps.sh: MoltenVK-macos.tar has SHA-256 $got, not the pinned $MOLTENVK_SHA256: nothing kept" >&2
+                exit 1
+            fi
+            mkdir -p "$work/MoltenVK"
+            tar -xf "$work/MoltenVK-macos.tar" -C "$work/MoltenVK"
+            mv "$work/MoltenVK" "$deps/MoltenVK"
+            rm -rf "$work"
         fi
         ;;
     *)

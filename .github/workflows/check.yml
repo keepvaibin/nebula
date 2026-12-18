@@ -26,6 +26,14 @@ concurrency:
 
 env:
   LLVM_VERSION: '22.1.6'
+  # The Rust every job builds with (D-10): the runners' rustup and dtolnay/rust-toolchain both install this one.
+  RUST_TOOLCHAIN: '1.100.1'
+  # The SHA-256 of each LLVM archive the jobs fetch (GitHub's digest of the release asset): a download that is not these
+  # bytes stops the job (D-10). A new LLVM_VERSION comes with its four digests (gh api repos/llvm/llvm-project/releases/tags/llvmorg-<version>).
+  LLVM_SHA256_WINDOWS: 657343edf361ca463bd642e39c74b251c6338b96cdbd55ff277555298b027696
+  LLVM_SHA256_LINUX: c5ac8ef89ca39d30cb32e9b83772f995dd891c685ebc188d593c943a64d5f8b5
+  LLVM_SHA256_MACOS: 8059d9d9eeb059c30d812b4a37291888f8dcba04d2b5ace61fd12d2904eaa0e9
+  LLVM_SHA256_SOURCE: 6e0b376a1f6d9873e7dfb09ae6e04b9c7024400f01733fa4c29be69d5c138bc2
   ANDROID_NDK: '28.2.13676358'
 
 jobs:
@@ -35,11 +43,11 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - uses: ./.github/actions/ffx-vk-shaders
         with:
           folder: ${{ runner.temp }}/ffx-vk-shaders
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
@@ -56,7 +64,7 @@ jobs:
     env:
       NEBULA_REQUIRE_FSR3: 'ON'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -94,13 +102,13 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
       - name: Save the program stages
         if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/program-stages
           key: ${{ steps.cache.outputs.stages-key }}
@@ -119,7 +127,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -131,6 +139,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
@@ -147,7 +156,7 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
@@ -166,7 +175,9 @@ jobs:
           git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)"
           git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
           git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: installer/lumakit/lumakit.luma is LumaLink's LumaKit, as built for this game
         shell: bash
         run: |
@@ -191,8 +202,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: cargo test
         shell: bash
         run: cargo test --release --locked -p nebula-import -p luma-validate
@@ -202,7 +215,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -225,6 +238,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
+          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
@@ -252,7 +266,7 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
@@ -274,7 +288,7 @@ jobs:
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
       TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -287,6 +301,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
+          echo "$LLVM_SHA256_LINUX  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
           mkdir -p "$NEBULA_LLVM"
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$NEBULA_LLVM" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar.xz"
@@ -314,7 +329,7 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
@@ -326,7 +341,7 @@ jobs:
     env:
       NEBULA_REQUIRE_FSR3: 'ON'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -339,19 +354,22 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: LLVM
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
+          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"
       # FSR 3's shader headers, made by the ffx-shaders job (its compiler runs on Windows only).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
@@ -366,13 +384,13 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
       - name: Save the program stages
         if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/program-stages
           key: ${{ steps.cache.outputs.stages-key }}
@@ -470,7 +488,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -485,15 +503,17 @@ jobs:
           mkdir -p "$llvm"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          echo "$LLVM_SHA256_MACOS  $RUNNER_TEMP/llvm.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar.xz"
           test "$("$llvm/bin/llvm-config" --version)" = "$LLVM_VERSION"
           # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
           echo "LLVM_ROOT=$llvm" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Restore libc++
         id: libcxx-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: libcxx-macos-universal-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
@@ -504,6 +524,7 @@ jobs:
           mkdir -p "$src"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          echo "$LLVM_SHA256_SOURCE  $RUNNER_TEMP/llvm-project.tar.xz" | shasum -a 256 -c -
           tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components 1
           # One for each processor of the universal app (Intel and Apple silicon).
           for arch in arm64 x86_64; do
@@ -512,7 +533,7 @@ jobs:
           done
       - name: Save libc++
         if: steps.libcxx-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ~/nebula-tools/toolchain/libcxx
           key: ${{ steps.libcxx-cache.outputs.cache-primary-key }}
@@ -529,7 +550,7 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
@@ -578,19 +599,20 @@ jobs:
       matrix:
         abi: [arm64-v8a, x86_64]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - id: cache
         uses: ./.github/actions/compiler-cache
         with:
           name: android-${{ matrix.abi }}
           size: 2560M
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master on 2026-12-10; the toolchain is RUST_TOOLCHAIN
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: aarch64-linux-android,x86_64-linux-android
       # Ninja, and the system libraries SDL's project looks for when it is configured for this machine (the shader tools).
       - name: Build tools and SDL's system libraries
@@ -611,6 +633,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
+          echo "$LLVM_SHA256_LINUX  llvm.tar.xz" | shasum -a 256 -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
@@ -618,7 +641,7 @@ jobs:
           echo "NEBULA_LLVM=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" android
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
@@ -661,17 +684,17 @@ jobs:
         run: sccache --show-stats
       - name: Save the compiler cache
         if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
       - name: Save the program stages
         if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
         with:
           path: ${{ runner.temp }}/program-stages
           key: ${{ steps.cache.outputs.stages-key }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: matrix.abi == 'x86_64'
         with:
           name: android-test-app
@@ -688,8 +711,8 @@ jobs:
     env:
       SYSTEM_IMAGE: system-images;android-34;google_apis;x86_64
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: android-test-app
           path: ${{ runner.temp }}/app
