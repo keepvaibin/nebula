@@ -1,0 +1,21 @@
+{
+  "harness": 1,
+  "name": "device-lost-menu",
+  "about": "The graphics device lost with the settings menu open: the game makes a new device and draws the menu on it, its words and its buttons' icons as before. Both pictures, before the loss and after the new device, are like the menu's reference (refs/{renderer}/menu.png), so a menu drawn without its letters or icons on the new device fails. Only the left half is compared: the right names this computer's display and its sizes. It replaces device-lost-icons (gone with the built-in pictures it was for, 1753b433bc), which only asked that the pictures be looked at.",
+  "bare": true,
+  "limit_seconds": 180,
+  "steps": [
+    {"at": 400, "settings": "display"},
+    {"at": 520, "picture": "before"},
+    {"at": 540, "lose_device": true},
+    {"at": 840, "picture": "after"},
+    {"at": 900, "end": true}
+  ],
+  "expect": [
+    {"log": "the graphics card was reset", "times": 1},
+    {"log": "a new device in", "times": 1},
+    {"no_log": "refused twice"},
+    {"picture": "before", "like": "refs/{renderer}/menu.png", "box": [0, 0, 640, 720], "within": {"rmse": 3.0}},
+    {"picture": "after", "like": "refs/{renderer}/menu.png", "box": [0, 0, 640, 720], "within": {"rmse": 3.0}}
+  ]
+}
