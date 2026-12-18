@@ -183,6 +183,10 @@ namespace Frame {
     // The bodies moving through the water at this world step (NebulaWaterContact; WaterContacts::gather): the next list
     // made carries them, a later one none. Past NEBULA_WATER_CONTACTS_MOST the rest are dropped.
     void setWaterContacts(const NebulaWaterContact* pContacts, u32 count);
+    // The stage's zones and their placed layers in the scenario `scenario` (StageDataHolder, once it is chosen): every
+    // list made after carries them until the next call; none (count 0, scenario 0) when the stage ends. Past
+    // NEBULA_ZONES_MOST the rest are dropped.
+    void setZones(const NebulaZoneLayers* pZones, u32 count, u32 scenario);
 
     // A light as a record (FRAME-MODEL 2.14): its values in the world, or in the eye for one that follows the camera, and
     // a stamp that moves only when they do (no two contents share a stamp). Its owner keeps it, with the source it is made
