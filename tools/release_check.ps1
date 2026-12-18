@@ -4,9 +4,11 @@
 #      NEBULA_DEV, NEBULA_RELEASE or a test option (NEBULA_OPTION_TEST_), or includes tools/test_driver; no CMake file
 #      defines either name; -Path holds no test extension (nebula_test_extension.*).
 #   2. Every file of -Path and every -Installer file, as bytes (ASCII and UTF-8 text) and as UTF-16 text, holds none of
-#      the following. A zip-format file (.zip, .apk, .jar, .nupkg, .aar, .luma) is read as its entries' names and
-#      unpacked contents, and a PNG (by its signature) as its text chunks (tEXt, zTXt, iTXt), since compressed bytes are arbitrary. The
-#      checks: a test's environment name (the
+#      the following. A zip-format file (.zip, .apk, .jar, .nupkg, .aar, .luma) and a tar file (.tar, .tar.gz, .tgz: the
+#      Linux package) are read as their entries' names and unpacked contents, an AppImage as the files of its file system
+#      (unpacked by 7-Zip; without 7-Zip it fails), and a PNG (by its signature) as its text chunks (tEXt, zTXt, iTXt),
+#      since compressed bytes are arbitrary. An archive that does not open, or of a kind nothing here reads (.tar.xz, .7z,
+#      .dmg, ...), fails: its files were not checked. The checks: a test's environment name (the
 #      prefixes below: GALAXY_TEST_, NEBULA_OPTION_TEST_, NEBULA_TEST_, NEBULA_DEV and others), a Windows or Unix user-profile path (drive:\Users\<name>\, /Users/<name>/, /home/<name>/), an
 #      e-mail address other than a GitHub noreply one (a one-letter name right after a control byte is binary data, such
 #      as a float constant's last byte "@" before a string, and a name right after another "@" is part of a decorated C++
@@ -31,7 +33,9 @@
 #      installer/release-public-key.xml): a .sig that does not verify is a failure; a missing .sig is a failure when
 #      signing is configured (the release key's private file exists where installer/build-native-setup.ps1 looks for it,
 #      or -RequireSigned is given) and otherwise reported "unsigned" (updates will not run it). Only the existence of the
-#      private key file is tested; no key is read or written here.
+#      private key file is tested; no key is read or written here. Each package manifest of -Path (<package>.manifest,
+#      tools/release_manifest.py) must name the package beside it with its size and SHA-256, and its <package>.manifest.sig
+#      is held to the same rule as an installer's .sig.
 #   5. Microsoft Defender finds nothing in any file (scanned without remediation); -SkipDefender leaves this out.
 param(
     [Parameter(Mandatory = $true)][string]$Path,
@@ -167,11 +171,19 @@ public static class NebulaReleaseScan
                lower.EndsWith(".aar") || lower.EndsWith(".luma");
     }
 
+    // A tar file, plain or gzip-compressed (the Linux package, Nebula-Linux-<arch>.tar.gz).
+    private static bool IsTar(string name)
+    {
+        string lower = name.ToLowerInvariant();
+        return lower.EndsWith(".tar.gz") || lower.EndsWith(".tgz") || lower.EndsWith(".tar");
+    }
+
     private static void ScanStream(Stream stream, string label, NebulaScanOptions o, List<string> results, int depth)
     {
-        // A zip-format file is read as its entries, a PNG as its text chunks; their bytes as they are only when they do
-        // not open as one.
+        // A zip-format file is read as its entries, a tar file as its entries, a PNG as its text chunks; their bytes as
+        // they are only when they do not open as one (which is a finding of its own).
         if (depth < 2 && stream.CanSeek && IsZip(label) && ScanArchive(stream, label, o, results, depth)) return;
+        if (depth < 2 && IsTar(label) && ScanTar(stream, label, o, results, depth)) return;
         if (label.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || StartsAsPng(stream))
         {
             MemoryStream copy = new MemoryStream();
@@ -253,6 +265,172 @@ public static class NebulaReleaseScan
         {
             results.Add(label + ": an archive that could not be opened, its bytes were read as they are");
             stream.Position = 0;
+            return false;
+        }
+    }
+
+    // A tar entry's bytes, at most its size, read from the archive's stream.
+    private sealed class EntryStream : Stream
+    {
+        private readonly Stream inner;
+        private long left;
+        public EntryStream(Stream inner, long size) { this.inner = inner; left = size; }
+        public long Left { get { return left; } }
+        public override bool CanRead { get { return true; } }
+        public override bool CanSeek { get { return false; } }
+        public override bool CanWrite { get { return false; } }
+        public override long Length { get { throw new NotSupportedException(); } }
+        public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+        public override void SetLength(long value) { throw new NotSupportedException(); }
+        public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (left <= 0) return 0;
+            int n = inner.Read(buffer, offset, (int)Math.Min(count, left));
+            if (n <= 0) throw new InvalidDataException("the archive ends inside an entry");
+            left -= n;
+            return n;
+        }
+    }
+
+    private static bool ReadBlock(Stream stream, byte[] block)
+    {
+        int got = 0, n;
+        while (got < block.Length && (n = stream.Read(block, got, block.Length - got)) > 0) got += n;
+        if (got == 0) return false;
+        if (got != block.Length) throw new InvalidDataException("the archive ends inside a header");
+        return true;
+    }
+
+    private static void Skip(Stream stream, long count)
+    {
+        byte[] sink = new byte[65536];
+        while (count > 0)
+        {
+            int n = stream.Read(sink, 0, (int)Math.Min(sink.Length, count));
+            if (n <= 0) throw new InvalidDataException("the archive ends inside an entry");
+            count -= n;
+        }
+    }
+
+    private static string Field(byte[] block, int at, int length)
+    {
+        int end = at;
+        while (end < at + length && block[end] != 0) end++;
+        return Encoding.UTF8.GetString(block, at, end - at);
+    }
+
+    // A header's number: octal digits, or GNU's base-256 form (the top bit of its first byte set) for a large size.
+    private static long Number(byte[] block, int at, int length)
+    {
+        if ((block[at] & 0x80) != 0)
+        {
+            long big = block[at] & 0x7F;
+            for (int i = 1; i < length; i++) big = checked((big << 8) | block[at + i]);
+            return big;
+        }
+        string text = Field(block, at, length).Trim(' ', '\0');
+        if (text.Length == 0) return 0;
+        long value = 0;
+        foreach (char c in text)
+        {
+            if (c < '0' || c > '7') throw new InvalidDataException("a header's number is not octal");
+            value = checked(value * 8 + (c - '0'));
+        }
+        return value;
+    }
+
+    // Each entry's name (and a link's target), then its contents; false when the file does not read as a tar archive,
+    // plain or gzip-compressed. GNU long names (L) and POSIX extended headers' paths (x) name the entry after them.
+    private static bool ScanTar(Stream stream, string label, NebulaScanOptions o, List<string> results, int depth)
+    {
+        long start = stream.CanSeek ? stream.Position : -1;
+        string lower = label.ToLowerInvariant();
+        bool gzip = lower.EndsWith(".gz") || lower.EndsWith(".tgz");
+        Dictionary<string, int> counts = new Dictionary<string, int>();
+        try
+        {
+            Stream tar = gzip ? (Stream)new GZipStream(stream, CompressionMode.Decompress, true) : stream;
+            byte[] block = new byte[512];
+            string nextName = null;
+            int entries = 0;
+            while (ReadBlock(tar, block))
+            {
+                bool empty = true;
+                foreach (byte b in block) { if (b != 0) { empty = false; break; } }
+                if (empty) break;
+                long sum = 0;
+                for (int i = 0; i < 512; i++) sum += (i >= 148 && i < 156) ? 32 : block[i];
+                if (Number(block, 148, 8) != sum) throw new InvalidDataException("a header's checksum does not match");
+                entries++;
+                string name = Field(block, 0, 100);
+                if (Field(block, 257, 5) == "ustar")
+                {
+                    string prefix = Field(block, 345, 155);
+                    if (prefix.Length != 0) name = prefix + "/" + name;
+                }
+                if (nextName != null) { name = nextName; nextName = null; }
+                long size = Number(block, 124, 12);
+                char type = (char)block[156];
+                long padding = (512 - size % 512) % 512;
+                if (type == 'L' || type == 'x' || type == 'g' || type == 'K')
+                {
+                    if (size > 1 << 20) throw new InvalidDataException("a long name or extended header of " + size + " bytes");
+                    byte[] data = new byte[size];
+                    int got = 0, n;
+                    while (got < size && (n = tar.Read(data, got, (int)size - got)) > 0) got += n;
+                    if (got != size) throw new InvalidDataException("the archive ends inside a header's data");
+                    Skip(tar, padding);
+                    if (type == 'L') nextName = Field(data, 0, data.Length);
+                    if (type == 'x')
+                    {
+                        foreach (string record in Encoding.UTF8.GetString(data).Split('\n'))
+                        {
+                            int space = record.IndexOf(' ');
+                            if (space > 0 && record.Substring(space + 1).StartsWith("path=")) nextName = record.Substring(space + 6);
+                        }
+                    }
+                    continue;
+                }
+                ScanText(name, 0, 1, 0, name.Length, label + "!" + name + " (its name)", o, results, counts, false);
+                if (type == '1' || type == '2')
+                {
+                    string target = Field(block, 157, 100);
+                    ScanText(target, 0, 1, 0, target.Length, label + "!" + name + " (its link)", o, results, counts, false);
+                }
+                bool contents = type == '0' || type == '\0' || type == '7';
+                if (contents && size > 0)
+                {
+                    EntryStream entry = new EntryStream(tar, size);
+                    if (size <= 64 * 1024 * 1024)
+                    {
+                        // Small enough to hold: a zip or a PNG inside is read as one, which needs a seekable stream.
+                        MemoryStream copy = new MemoryStream((int)size);
+                        entry.CopyTo(copy);
+                        copy.Position = 0;
+                        ScanStream(copy, label + "!" + name, o, results, depth + 1);
+                    }
+                    else
+                    {
+                        ScanStream(entry, label + "!" + name, o, results, depth + 1);
+                        Skip(entry, entry.Left);
+                    }
+                }
+                else
+                {
+                    Skip(tar, size);
+                }
+                Skip(tar, padding);
+            }
+            if (entries == 0) throw new InvalidDataException("no entry");
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            results.Add(label + ": a tar archive that could not be read (" + e.Message + "), its bytes were read as they are");
+            if (start >= 0) stream.Position = start;
             return false;
         }
     }
@@ -666,6 +844,37 @@ foreach ($item in @($shipped | Where-Object { $_.Installer -and $_.Full.ToLowerI
     $notes.Add("$($item.Label): the $count files of its payload were checked as shipped files")
 }
 
+# An AppImage is a program with a squashfs file system after it: 7-Zip unpacks the file system, whose files are then checked
+# as shipped files (the AppImage's own bytes are compressed, so read as they are they show nothing). Without 7-Zip it fails:
+# a package whose files were not read does not pass. An archive of a kind nothing here reads fails the same way.
+$sevenZip = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
+if (-not (Test-Path -LiteralPath $sevenZip)) {
+    $found = Get-Command 7z -ErrorAction SilentlyContinue
+    $sevenZip = if ($null -ne $found) { $found.Source } else { "" }
+}
+foreach ($item in @($shipped | Where-Object { $_.Full -match '\.AppImage$' })) {
+    if ($sevenZip -eq "") { $failures.Add("$($item.Label): an AppImage, and 7-Zip (7z.exe), which unpacks its file system, is not installed: its files were not checked"); continue }
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ("nebula-release-check-" + [Guid]::NewGuid().ToString("N"))
+    $payloadFolders.Add($folder)
+    $output = & $sevenZip x -y "-o$folder" $item.Full 2>&1
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $folder)) {
+        $failures.Add("$($item.Label): 7-Zip could not unpack the AppImage (exit $LASTEXITCODE): $(($output | Select-Object -Last 2) -join ' ')")
+        continue
+    }
+    $count = 0
+    foreach ($entry in Get-ChildItem -LiteralPath $folder -Recurse -File) {
+        $shipped.Add([pscustomobject]@{ Full = $entry.FullName; Label = "$($item.Label) > " + $entry.FullName.Substring($folder.Length + 1).Replace('\', '/'); Installer = $false })
+        $count++
+    }
+    if ($count -eq 0) { $failures.Add("$($item.Label): the AppImage unpacked to no file") }
+    else { $notes.Add("$($item.Label): the $count files of its file system were checked as shipped files") }
+}
+foreach ($item in $shipped) {
+    if ($item.Full -match '\.(tar\.(xz|bz2|zst|lz)|txz|tbz2?|7z|rar|dmg|xz|bz2|zst|cab|squashfs|sqfs)$') {
+        $failures.Add("$($item.Label): an archive of a kind release_check cannot open: its files were not checked")
+    }
+}
+
 foreach ($item in $shipped) {
     $extension = [IO.Path]::GetExtension($item.Full).ToLowerInvariant()
     if ($extension -in @(".exe", ".dll")) {
@@ -725,6 +934,43 @@ foreach ($item in $shipped) {
     catch { $failures.Add("$($item.Label): the .sig is not base64"); continue }
     $verified = $rsa.VerifyData([IO.File]::ReadAllBytes($item.Full), [Security.Cryptography.CryptoConfig]::MapNameToOID("SHA256"), $signatureBytes)
     if (-not $verified) { $failures.Add("$($item.Label): the release-key signature does not verify against installer/release-public-key.xml") }
+}
+
+# A package's manifest (<package>.manifest, tools/release_manifest.py; the Linux and macOS updates read it) names the package,
+# its size and its SHA-256: each must be the package's beside it, and the manifest's own release-key signature
+# (<package>.manifest.sig) must verify, or be missing only where signing is not configured.
+foreach ($item in @($shipped | Where-Object { -not $_.Installer -and $_.Full -match '\.manifest$' -and $_.Label -notmatch ' > ' })) {
+    $said = @{}
+    foreach ($line in Get-Content -LiteralPath $item.Full) { if ($line -match '^([a-z0-9]+)=(.*)$') { $said[$Matches[1]] = $Matches[2] } }
+    # A Windows program's side-by-side manifest (XML) is no package manifest.
+    if ($said.Count -eq 0) { continue }
+    $package = $item.Full.Substring(0, $item.Full.Length - ".manifest".Length)
+    $packageName = [IO.Path]::GetFileName($package)
+    if (-not $said.ContainsKey('asset') -or -not $said.ContainsKey('size') -or -not $said.ContainsKey('sha256') -or -not $said.ContainsKey('version')) {
+        $failures.Add("$($item.Label): not a manifest of version, asset, size and sha256"); continue
+    }
+    if ($said['asset'] -ne $packageName) { $failures.Add("$($item.Label) names $($said['asset']), not $packageName") }
+    if ($said['version'] -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { $failures.Add("$($item.Label): version $($said['version']) is no release version") }
+    if (-not (Test-Path -LiteralPath $package)) { $failures.Add("$($item.Label): its package $packageName is not beside it"); continue }
+    if ([string](Get-Item -LiteralPath $package).Length -ne $said['size']) { $failures.Add("$($item.Label): size $($said['size']), the package has $((Get-Item -LiteralPath $package).Length) bytes") }
+    if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -ne $said['sha256'].ToLowerInvariant()) {
+        $failures.Add("$($item.Label): its SHA-256 is not the package's")
+    }
+    $signatureFile = $item.Full + ".sig"
+    if (-not (Test-Path -LiteralPath $signatureFile)) {
+        if ($signingConfigured) { $failures.Add("$($item.Label): no release-key .sig although signing is configured (updates will refuse $packageName)") }
+        else { $notes.Add("$($item.Label): unsigned (no release-key .sig; updates will refuse $packageName)") }
+        continue
+    }
+    if (-not (Test-Path -LiteralPath $publicKeyFile)) { $failures.Add("installer/release-public-key.xml is missing: $($item.Label) could not be verified"); continue }
+    $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+    $rsa.PersistKeyInCsp = $false
+    $rsa.FromXmlString((Get-Content -LiteralPath $publicKeyFile -Raw))
+    try { $signatureBytes = [Convert]::FromBase64String((Get-Content -LiteralPath $signatureFile -Raw).Trim()) }
+    catch { $failures.Add("$($item.Label): its .sig is not base64"); continue }
+    if (-not $rsa.VerifyData([IO.File]::ReadAllBytes($item.Full), [Security.Cryptography.CryptoConfig]::MapNameToOID("SHA256"), $signatureBytes)) {
+        $failures.Add("$($item.Label): its release-key signature does not verify against installer/release-public-key.xml")
+    }
 }
 
 # ---- 5. Defender ------------------------------------------------------------------------------------------------------
