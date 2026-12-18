@@ -178,6 +178,7 @@ plutil -lint "$app/Info.plist"
 printf 'APPL????' > "$app/PkgInfo"
 # Nebula's license and the notices of what the app carries.
 python3 -I "$root/tools/package_notices.py" "$app"
+python3 -I "$root/tools/package_notices.py" --check "$app"
 
 # The icon: the asset catalog (platform/ios/Assets.xcassets, one 1024 px opaque picture, every size made from it)
 # compiled by actool into Assets.car and the iPhone and iPad sizes, its Info.plist keys (CFBundleIcons,

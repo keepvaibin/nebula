@@ -266,12 +266,16 @@ if ($NoMods) {
     Write-Warning "No -ShippedMods: the app carries no LumaKit."
 }
 
-# The license texts the About screen opens (assets/licenses; the list is app/src/main/kotlin/.../Licenses.kt).
+# The license texts the About screen opens (assets/licenses; the list is app/src/main/kotlin/.../Licenses.kt). NOTICES.md
+# is the notices as every package carries them (tools/package_notices.py): with the texts under third_party/ they name.
 $licenses = Join-Path $Work "assets/licenses"
 New-Item -ItemType Directory -Force $licenses | Out-Null
+$notices = Join-Path $Work "notices"
+& $python -X utf8 -I (Join-Path $root "tools/package_notices.py") $notices
+if ($LASTEXITCODE -ne 0) { throw "tools/package_notices.py failed ($LASTEXITCODE)" }
 $texts = [ordered]@{
     "GPL-3.0.txt" = @("$root/LICENSE")
-    "NOTICES.md" = @("$root/THIRD-PARTY-NOTICES.md")
+    "NOTICES.md" = @("$notices/THIRD-PARTY-NOTICES.md")
     "Petari.txt" = @("$root/native/petari/LICENSE")
     "SDL.txt" = @("$Deps/SDL3-3.4.18/LICENSE.txt")
     "glslang.txt" = @("$Deps/glslang-src/LICENSE.txt")

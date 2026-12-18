@@ -204,6 +204,7 @@ fi
 # Nebula's license and the notices of what the app carries, with the license texts they name (BoringSSL's, FidelityFX FSR
 # 1's, ...): the app holds none of the repository's other files. Before the signature, which covers them.
 python3 -I "$root/tools/package_notices.py" "$app/Contents/Resources"
+python3 -I "$root/tools/package_notices.py" --check "$app/Contents/Resources"
 
 # The icon: every size of the iconset from the 1024 px picture.
 iconset="$work/Nebula.iconset"

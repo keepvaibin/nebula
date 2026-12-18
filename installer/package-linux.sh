@@ -112,7 +112,12 @@ if [ -z "$nomods" ]; then
         exit 1
     fi
 fi
-for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do cp "$repo/$f" "$files/"; done
+cp "$repo/README.md" "$files/"
+# Nebula's license, the notices with the license texts they name, and the license lists they link to (docs/licenses):
+# the package holds none of the repository's other files, so they have to be in it. The check refuses a package without
+# one of them.
+python3 -I "$repo/tools/package_notices.py" "$files"
+python3 -I "$repo/tools/package_notices.py" --check "$files"
 # The form of the game.pak this importer writes (galaxy/store_version.inc): nebula-launch, install.sh and AppRun prepare
 # a game of another form again (an update), as the game cannot read it.
 tr -d ' \r\n' < "$repo/runtime/include/galaxy/store_version.inc" > "$files/STORE_VERSION"

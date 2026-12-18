@@ -241,6 +241,15 @@ for gone in ("Contents/Resources/LICENSE", "Contents/Resources/THIRD-PARTY-NOTIC
 short = clean()
 short["Contents/Resources/THIRD-PARTY-NOTICES.md"] = NOTICES.replace("### third_party/boringssl/LICENSE", "BoringSSL: see its file")
 refused(short, ["no text of third_party/boringssl/LICENSE"], "notices that only name BoringSSL's license", "--no-mods")
+# Notices that link to a license list (docs/licenses, D-37): the app passes with the list, and is refused without it.
+listed = clean()
+listed["Contents/Resources/THIRD-PARTY-NOTICES.md"] = NOTICES + "\nCrates: [docs/licenses/rust-dependencies.txt](docs/licenses/rust-dependencies.txt)\n"
+refused(listed, ["no Contents/Resources/docs/licenses/rust-dependencies.txt"], "notices whose license list the app lacks", "--no-mods")
+listed["Contents/Resources/docs/licenses/rust-dependencies.txt"] = "crate texts"
+with tempfile.TemporaryDirectory() as folder:
+    plant(pathlib.Path(folder) / "Nebula.app", listed)
+    code, out = run(pathlib.Path(folder) / "Nebula.app", "--no-mods")
+    check(code == 0, "an app with the license list its notices link to passes: %s" % out)
 with tempfile.TemporaryDirectory() as folder:
     target = pathlib.Path(folder) / "Nebula-macOS.zip"
     target.write_bytes(zipped(clean(), extra=("Nebula-macOS/Nebula.app/Contents/MacOS/._Nebula",)))

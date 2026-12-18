@@ -161,7 +161,11 @@ try {
     foreach ($name in 'bin\x64\dxc.exe', 'bin\x64\dxcompiler.dll', 'bin\x64\dxil.dll', 'LICENSE-MS.txt', 'LICENCE-MIT.txt', 'LICENSE-LLVM.txt') {
         Copy-Item -LiteralPath (Join-Path $Dxc $name) -Destination (Join-Path $app "dxc\$(Split-Path -Leaf $name)")
     }
-    foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md') { Copy-Item -LiteralPath (Join-Path $repo $name) -Destination (Join-Path $app $name) }
+    Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination (Join-Path $app 'README.md')
+    # Nebula's license, the notices with the license texts they name, and the license lists they link to (docs\licenses):
+    # Setup holds none of the repository's other files, so they have to be in it. The check refuses a Setup without one.
+    Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path $repo 'tools\package_notices.py'), $app)
+    Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path $repo 'tools\package_notices.py'), '--check', $app)
 
     # The game's self-description, as LumaLink reads it from versions\<version>\luma: the rows, the type description,
     # the placement facts, and the services list this game module gives. A Setup with no mod support has none of it.
